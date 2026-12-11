@@ -39,6 +39,12 @@ public partial class PlayerInput : Node
     /// <summary>The tick of <see cref="Frame"/>; use it as "now" when reading <see cref="Buffer"/>.</summary>
     public long Tick => Frame.Tick;
 
+    /// <summary>
+    /// Yaw of the camera that Move is relative to (radians), set by the camera
+    /// whenever it turns. Stamped into every frame and command.
+    /// </summary>
+    public float CameraYaw { get; set; }
+
     private static readonly StringName MoveLeft = InputActions.MoveLeft;
     private static readonly StringName MoveRight = InputActions.MoveRight;
     private static readonly StringName MoveBack = InputActions.MoveBack;
@@ -70,7 +76,7 @@ public partial class PlayerInput : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        Frame = CommandTranslator.Translate((long)Engine.GetPhysicsFrames(), Sample(), DirectionDeadzone);
+        Frame = CommandTranslator.Translate((long)Engine.GetPhysicsFrames(), Sample(CameraYaw), DirectionDeadzone);
         Buffer.AddRange(Frame.Presses);
     }
 
@@ -81,7 +87,7 @@ public partial class PlayerInput : Node
         return InputBuffer.TicksFor(fallback, ticksPerSecond);
     }
 
-    private static RawInput Sample()
+    private static RawInput Sample(float cameraYaw)
     {
         var move = Input.GetVector(MoveLeft, MoveRight, MoveBack, MoveForward);
         var justPressed = HeldButtons.None;
@@ -95,6 +101,6 @@ public partial class PlayerInput : Node
         var skills = 0;
         for (var slot = 1; slot <= SkillActions.Length; slot++)
             if (Input.IsActionJustPressed(SkillActions[slot - 1])) skills |= RawInput.SkillBit(slot);
-        return new RawInput(new System.Numerics.Vector2(move.X, move.Y), justPressed, held, skills);
+        return new RawInput(new System.Numerics.Vector2(move.X, move.Y), justPressed, held, skills, cameraYaw);
     }
 }

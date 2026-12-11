@@ -93,6 +93,7 @@ public sealed class DodgeScenario : Scenario
 - Frame 0 is right after the scene is ready, before any gameplay physics tick. Steps on frame N see the game after N physics ticks and run before gameplay nodes' `_PhysicsProcess` for that tick. Steps on the same frame run in the order written.
 - `Press`/`Release`/`Tap` use InputMap actions (from frame 1). On frame N gameplay sees the action pressed and just pressed together, exactly like a real key, and `_Input` handlers get the event.
 - `Check(frame, description, predicate)` fails the scenario when false. In `At(frame, ctx => ...)`, call `ScenarioContext.Fail("why")` to fail with a message. `ctx.Get<T>(path)` finds a node under the scene root.
+- `MouseMotion(frame, new Vector2(dx, dy))` moves the mouse by that many pixels; `_Input`/`_UnhandledInput` handlers have seen it on that frame (from frame 1). During a scenario the runner swallows real mouse motion, so the real mouse can't disturb a windowed run.
 - A `Press` and `Release` on the same frame is a tap shorter than one frame: just pressed and just released are both true, `IsActionPressed` is false. Gameplay must not miss such taps.
 - `Screenshot(frame, label)` saves `<dir>/<name>_<frame>_<label>.png` in screenshot mode, showing the same state a `Check` on that frame sees (from frame 1). It does nothing otherwise. Keep screenshots out of the repo unless a PR needs one.
 - The scenario passes when it reaches `End(frame)` (default: the last step's frame) with no failed step.

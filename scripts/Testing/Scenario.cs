@@ -59,7 +59,7 @@ public sealed class ScenarioFailure(string message) : Exception(message);
 /// </summary>
 public sealed class ScenarioScript
 {
-    public enum StepKind { Action, Press, Release, Check, Screenshot }
+    public enum StepKind { Action, Press, Release, MouseMotion, Check, Screenshot }
 
     public sealed record Step(int Frame, StepKind Kind, string Label, Action<ScenarioContext>? Run, Func<ScenarioContext, bool>? Predicate);
 
@@ -94,6 +94,16 @@ public sealed class ScenarioScript
         if (holdFrames < 1) throw new ArgumentOutOfRangeException(nameof(holdFrames), "Hold at least one frame.");
         return Press(frame, action).Release(frame + holdFrames, action);
     }
+
+    /// <summary>
+    /// Moves the mouse by <paramref name="relative"/> pixels (an
+    /// <c>InputEventMouseMotion</c>). Like a press, it is delivered just before
+    /// <paramref name="frame"/>'s physics tick, so input handlers have seen it
+    /// on that frame. Starts at frame 1. During a scenario, real mouse motion
+    /// is swallowed so it can't disturb the script.
+    /// </summary>
+    public ScenarioScript MouseMotion(int frame, Godot.Vector2 relative) =>
+        Add(new Step(frame, StepKind.MouseMotion, $"mouse {relative}", _ => ScenarioRunner.SendMouseMotion(relative), null));
 
     /// <summary>Fails the scenario with <paramref name="description"/> if the predicate is false.</summary>
     public ScenarioScript Check(int frame, string description, Func<ScenarioContext, bool> predicate) =>
@@ -132,7 +142,7 @@ public sealed class ScenarioScript
     /// input (buffered until the next tick) and screenshots (drawn after
     /// gameplay's tick).
     /// </summary>
-    public static bool IsSentEarly(StepKind kind) => kind is StepKind.Press or StepKind.Release or StepKind.Screenshot;
+    public static bool IsSentEarly(StepKind kind) => kind is StepKind.Press or StepKind.Release or StepKind.MouseMotion or StepKind.Screenshot;
 
     private ScenarioScript Add(Step step)
     {

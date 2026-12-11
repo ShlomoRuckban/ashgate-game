@@ -26,6 +26,9 @@ public partial class ScenarioRunner : Node
     /// <summary>Global RNG seed, so scenarios that touch randomness repeat exactly.</summary>
     public const ulong RandomSeed = 1;
 
+    /// <summary>Device id on scripted mouse events, to tell them from the real mouse.</summary>
+    public const int ScriptedDevice = 0x5CE7;
+
     private enum Phase { Idle, Loading, Running, Finishing }
 
     private Phase _phase = Phase.Idle;
@@ -60,7 +63,11 @@ public partial class ScenarioRunner : Node
             return;
         }
 
-        if (!args.Contains("--scenario")) return; // Normal game run.
+        if (!args.Contains("--scenario"))
+        {
+            SetProcessInput(false); // Normal game run.
+            return;
+        }
 
         // Run before every gameplay node in each physics tick, and ignore pause.
         ProcessPhysicsPriority = int.MinValue;
@@ -235,6 +242,7 @@ public partial class ScenarioRunner : Node
             switch (step.Kind)
             {
                 case ScenarioScript.StepKind.Action:
+                case ScenarioScript.StepKind.MouseMotion:
                     step.Run!(ctx);
                     break;
                 case ScenarioScript.StepKind.Check:
@@ -314,6 +322,17 @@ public partial class ScenarioRunner : Node
         GD.PrintErr($"{Tag} FAIL ({message})");
         GetTree().Quit(1);
     }
+
+    public override void _Input(InputEvent @event)
+    {
+        // In a windowed (screenshot) run, the real mouse would turn the camera.
+        if (_phase != Phase.Idle && @event is InputEventMouseMotion && @event.Device != ScriptedDevice)
+            GetViewport().SetInputAsHandled();
+    }
+
+    /// <summary>Sends a scripted mouse move of <paramref name="relative"/> pixels.</summary>
+    public static void SendMouseMotion(Vector2 relative) =>
+        Input.ParseInputEvent(new InputEventMouseMotion { Relative = relative, ScreenRelative = relative, Device = ScriptedDevice });
 
     private static void SendAction(string action, bool pressed) =>
         Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = pressed, Strength = pressed ? 1f : 0f });

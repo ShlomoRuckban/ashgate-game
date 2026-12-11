@@ -21,13 +21,23 @@ task in docs/plan/ first.
 The chat then:
 
 1. Reads `CLAUDE.md`, `docs/progress.md`, its milestone file, and only the parts of `docs/design.md` the task touches.
-2. Creates a branch `m2.1-short-name` from `main`.
-3. Implements the task, with tests for every rule that lives in `Ashgate.Combat`.
-4. Runs the **test-runner** agent, then the **plan-reviewer** and **designer** agents, and fixes what they find.
-5. Updates `docs/progress.md` (status, decisions, anything the next chat must know).
-6. Opens a PR with a playtest note and stops.
+2. Moves the task's card to **In Progress** on the board.
+3. Creates a branch `m2.1-short-name` from `main`.
+4. Implements the task, with tests for every rule that lives in `Ashgate.Combat`.
+5. Runs the **test-runner** agent, then the **plan-reviewer** and **designer** agents, and fixes what they find.
+6. Updates `docs/progress.md` (status, decisions, anything the next chat must know).
+7. Opens a PR whose body contains `Closes #<issue>`, moves the card to **In Review**, and stops.
 
-SR reviews, playtests and merges. The next chat starts from the updated `main`.
+SR reviews, playtests and merges. Merging closes the issue and the card moves to **Done**. The next chat starts from the updated `main`.
+
+## Board
+
+The plan is mirrored as issues on the **Ashgate** GitHub project: https://github.com/users/ShlomoRuckban/projects/2
+
+- One issue per task, titled with its task id (`M2.3 Dodge with invulnerability frames`), grouped by GitHub milestones M1 to M8. M7 backend tasks live in `ashgate-backend`; everything else in `ashgate-game`.
+- Columns: **Todo**, **In Progress** (a chat is working on it), **In Review** (PR open for SR), **Done** (merged).
+- The plan files stay the source of truth. When a chat splits or refines a task (`M3.2a`, `Mx.0`), it updates the plan file **and** creates, edits or closes the matching issues so the board matches.
+- Moving a card from the command line: `gh project item-edit` with the project's Status field. Find the ids with `gh project item-list 2 --owner ShlomoRuckban --format json` and `gh project field-list 2 --owner ShlomoRuckban --format json`.
 
 ## Sizing rule
 

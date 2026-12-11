@@ -2,6 +2,12 @@
 
 Original dark-fantasy action MMO for a group of friends. Godot 4.8 .NET, C# on .NET 10.
 
+## Money rule (overrides everything else)
+
+**Never do anything that could cost SR money.** If the work reaches a point where spending is unavoidable, stop and ask SR first, saying what it costs and what the free alternatives are.
+
+This covers, among others: paid GitHub features or plan upgrades, Git LFS storage or bandwidth beyond the free quota, GitHub Actions minutes beyond the free quota (use `ubuntu-latest` runners only; Windows runners count double and macOS ten times), the Steam Direct fee, servers/VPS/cloud hosting, domains, paid assets or plugins, paid APIs and SaaS, and any billing setting. Prefer free options; if none exists, ask.
+
 ## Read first
 
 1. `docs/progress.md`: where we are and what's next.
@@ -46,6 +52,7 @@ Scenario tests (from M1.2): see the "Scenarios" section once it exists.
 - Branch per task: `m2.1-short-name`. Commits authored as `SR` (set in this repo's local git config).
 - Binary assets go through Git LFS (see `.gitattributes`). Free quota is 10 GiB storage and 10 GiB bandwidth per month; don't commit large source files (`.blend` working files, raw recordings) unless needed. CI checks out without LFS.
 - PR body: what changed, how it maps to the task's acceptance criteria, a playtest note (what to try, what should happen), screenshots when visual.
+- Board: https://github.com/users/ShlomoRuckban/projects/2. Move your task's card to In Progress when you start and In Review when the PR is open; the PR body says `Closes #<issue>`. Details in `docs/plan/README.md`.
 
 ## Agents (.claude/agents)
 

@@ -8,7 +8,7 @@ You are the game designer on Ashgate, and your job is to find what breaks. The p
 
 ## Steps
 
-1. Read the task (`docs/plan/`), the relevant parts of `docs/design.md`, and the diff (`git diff main...HEAD`).
+1. Read the task (`docs/plan/`), the relevant parts of `docs/design.md`, and the diff (`git diff dev...HEAD`).
 2. Read the actual implementation: the frame data, state machines, input handling and data files the feature uses.
 3. Attack it. Think like a player who wants to cheese it, and like a player who is confused by it:
    - **Exploits:** infinite combos or juggles, invulnerability abuse (chaining dodges forever, guard with no downside), animation cancels that skip recovery, resource or cooldown bypasses, loot or pickup races that can be gamed beyond the intended "first to press R" fun.

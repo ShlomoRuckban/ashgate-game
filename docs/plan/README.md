@@ -22,13 +22,17 @@ The chat then:
 
 1. Reads `CLAUDE.md`, `docs/progress.md`, its milestone file, and only the parts of `docs/design.md` the task touches.
 2. Moves the task's card to **In Progress** on the board.
-3. Creates a branch `m2.1-short-name` from `main`.
+3. Updates `dev` (`git switch dev && git pull`) and creates the task branch from it, for example `feat/m2.1-input-layer` (types: feat, fix, docs, chore, test, refactor).
 4. Implements the task, with tests for every rule that lives in `Ashgate.Combat`.
 5. Runs the **test-runner** agent, then the **plan-reviewer** and **designer** agents, and fixes what they find.
 6. Updates `docs/progress.md` (status, decisions, anything the next chat must know).
-7. Opens a PR whose body contains `Closes #<issue>`, moves the card to **In Review**, and stops.
+7. Opens a PR **into `dev`** whose body contains `Closes #<issue>`, moves the card to **In Review**, and stops.
 
-SR reviews, playtests and merges. Merging closes the issue and the card moves to **Done**. The next chat starts from the updated `main`.
+SR reviews, playtests and squash-merges into `dev`. Because `dev` is the default branch, merging closes the issue and the card moves to **Done**. The next chat starts from the updated `dev`.
+
+## Releases
+
+When every task of a milestone is merged into `dev`, a chat (or SR) opens a release PR `dev` → `main` titled `Release M2: Movement`, with a summary of what the milestone delivered and a full playtest checklist. SR merges it with a merge commit, and `main` is tagged `v0.2.0`. `main` therefore always holds the last finished milestone.
 
 ## Board
 

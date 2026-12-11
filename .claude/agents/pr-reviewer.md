@@ -27,6 +27,7 @@ You'll be given a PR number. If not, use the open PR for the current branch (`gh
    - Branch is named `<type>/<task-id>-<short-name>` with type feat, fix, docs, chore, test or refactor.
    - The PR covers one task. Work for other tasks or later milestones is a scope finding.
    - The title works as a squash commit message: imperative and short.
+   - No commit on the PR has a `Co-Authored-By` trailer or other AI attribution (check each commit's `messageBody`), and the body has no AI attribution line such as "Generated with Claude Code". GitHub copies commit trailers into the squash commit on `dev`, so this is blocking.
    - The body has: what changed, how it maps to each acceptance criterion, a playtest note (what to try, what should happen), screenshots if the change is visual, and `Closes #<issue>` naming the task's issue.
    - CI checks are green. Pending counts as not yet; failing is blocking.
    - `docs/progress.md` has a new entry on top and an updated "Next up".

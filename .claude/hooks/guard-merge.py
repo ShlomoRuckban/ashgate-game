@@ -4,6 +4,7 @@ Blocks (exit 2) any `gh pr merge` unless:
 - a PR number is given and `--squash` is used,
 - the PR targets `dev` and is open,
 - it has no `needs-SR` or `sr-playtest` label,
+- no commit has a Co-Authored-By trailer and the body has no AI attribution line,
 - every CI check finished successfully,
 - the newest pr-reviewer comment is an APPROVE for the current head commit.
 
@@ -20,6 +21,20 @@ import sys
 MERGE_RE = re.compile(r"""\bgh(?:\.exe)?["']?\s+pr\s+merge\b(?P<rest>[^;&|\n]*)""")
 BLOCKING_LABELS = {"needs-SR", "sr-playtest"}
 OK_CONCLUSIONS = {"SUCCESS", "SKIPPED", "NEUTRAL"}
+# GitHub copies Co-Authored-By trailers from a PR's commits into the squash commit.
+CO_AUTHOR_RE = re.compile(r"^\s*co-authored-by\s*:", re.IGNORECASE | re.MULTILINE)
+BODY_ATTRIBUTION_RE = re.compile(r"generated with \[?claude|co-authored-by\s*:", re.IGNORECASE)
+
+
+def attribution_problem(info: dict) -> str | None:
+    for commit in info.get("commits") or []:
+        message = f"{commit.get('messageHeadline') or ''}\n{commit.get('messageBody') or ''}"
+        if CO_AUTHOR_RE.search(message):
+            sha = (commit.get("oid") or "")[:7]
+            return f"commit {sha} has a Co-Authored-By trailer; GitHub would copy it into `dev`. Rewrite the branch's commits without it."
+    if BODY_ATTRIBUTION_RE.search(info.get("body") or ""):
+        return "the PR body has an AI attribution line; remove it with `gh pr edit`."
+    return None
 
 
 def block(msg: str) -> None:
@@ -62,7 +77,7 @@ def main() -> None:
 
     result = subprocess.run(
         [gh_path(), "pr", "view", pr, "--json",
-         "state,baseRefName,labels,headRefOid,statusCheckRollup,comments"],
+         "state,baseRefName,labels,headRefOid,statusCheckRollup,comments,commits,body"],
         capture_output=True, text=True, encoding="utf-8",
     )
     if result.returncode != 0:
@@ -78,6 +93,10 @@ def main() -> None:
     held = labels & BLOCKING_LABELS
     if held:
         block(f"PR #{pr} has label(s) {', '.join(sorted(held))}: SR merges it, or removes the label first.")
+
+    problem = attribution_problem(info)
+    if problem:
+        block(f"PR #{pr}: {problem}")
 
     checks = info.get("statusCheckRollup") or []
     if not checks:

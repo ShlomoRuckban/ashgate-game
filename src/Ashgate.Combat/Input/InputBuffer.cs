@@ -95,7 +95,7 @@ public sealed class InputBuffer
 
     /// <summary>
     /// The current run of presses, oldest first: empty when the newest press is
-    /// more than <see cref="SequenceGapTicks"/> old at <paramref name="now"/>;
+    /// more than <see cref="WindowTicks"/> old at <paramref name="now"/>;
     /// otherwise it goes back from the newest press while each gap to the next
     /// press is within <see cref="SequenceGapTicks"/>, stopping at the last <see cref="EndChain"/>.
     /// </summary>
@@ -103,7 +103,7 @@ public sealed class InputBuffer
     {
         if (_entries.Count <= _chainStart) return [];
         var newest = _entries[^1].Command.Tick;
-        if (now < newest || now - newest > SequenceGapTicks) return [];
+        if (now < newest || now - newest > WindowTicks) return [];
         var start = _entries.Count - 1;
         while (start > _chainStart && _entries[start].Command.Tick - _entries[start - 1].Command.Tick <= SequenceGapTicks) start--;
         var chain = new InputCommand[_entries.Count - start];

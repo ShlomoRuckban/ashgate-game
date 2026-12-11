@@ -93,6 +93,8 @@ public class InputSequenceTests
         Assert.NotEqual(InputSequence.Parse("S+L"), InputSequence.Parse("L"));
     }
 
+    private static bool Any(string id) => true;
+
     private static SequenceMatcher<string> Matcher(params (string Id, string Seq)[] entries) =>
         new(entries.Select(e => KeyValuePair.Create(e.Id, InputSequence.Parse(e.Seq))));
 
@@ -190,11 +192,11 @@ public class InputSequenceTests
         buffer.Add(L(tick: 0));
         buffer.Add(L(tick: 5));
 
-        Assert.True(m.TryFire(buffer, 5, out var id));
+        Assert.True(m.TryFire(buffer, 5, Any, out var id));
         Assert.Equal("double", id);
 
         buffer.Add(L(tick: 10));
-        Assert.False(m.TryFire(buffer, 10, out _));
+        Assert.False(m.TryFire(buffer, 10, Any, out _));
         Assert.Equal([10L], buffer.Chain(10).Select(c => c.Tick));
     }
 
@@ -206,8 +208,38 @@ public class InputSequenceTests
         buffer.Add(L(tick: 0));
         buffer.Add(L(tick: 5));
 
-        Assert.True(m.TryFire(buffer, 5, out _));
+        Assert.True(m.TryFire(buffer, 5, Any, out var id));
+        Assert.Equal("double", id);
         Assert.False(buffer.TryConsume(6, CommandKind.AttackLeft, out _));
+    }
+
+    [Fact]
+    public void A_match_that_cannot_fire_gives_way_to_the_next_best()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("pair", "L R"), ("triple", "L L R"));
+        buffer.Add(L(tick: 0));
+        buffer.Add(L(tick: 5));
+        buffer.Add(R(tick: 10));
+
+        Assert.True(m.TryFire(buffer, 10, id => id != "triple", out var fired));
+        Assert.Equal("pair", fired);
+        Assert.Empty(buffer.Chain(10));
+    }
+
+    [Fact]
+    public void When_nothing_can_fire_the_presses_stay_for_basic_attacks()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("pair", "L R"), ("triple", "L L R"));
+        buffer.Add(L(tick: 0));
+        buffer.Add(L(tick: 5));
+        buffer.Add(R(tick: 10));
+
+        Assert.False(m.TryFire(buffer, 10, _ => false, out _));
+        Assert.Equal(3, buffer.Chain(10).Count);
+        Assert.True(buffer.TryConsume(10, CommandKind.AttackRight, out var r));
+        Assert.Equal(10, r.Tick);
     }
 
     [Fact]
@@ -218,7 +250,7 @@ public class InputSequenceTests
         buffer.Add(L(tick: 0));
         buffer.Add(L(tick: 5));
 
-        Assert.False(m.TryFire(buffer, 5, out _));
+        Assert.False(m.TryFire(buffer, 5, Any, out _));
         Assert.Equal(2, buffer.Chain(5).Count);
         Assert.True(buffer.TryConsume(5, CommandKind.AttackLeft, out _));
     }

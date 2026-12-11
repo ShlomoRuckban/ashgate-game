@@ -61,8 +61,9 @@ public partial class PlayerInput : Node
     {
         ProcessPhysicsPriority = int.MinValue + 1;
         var tps = Math.Max(1, Engine.PhysicsTicksPerSecond);
-        var window = InputBuffer.TicksFor(ValidSeconds(BufferSeconds, DefaultBufferSeconds, nameof(BufferSeconds)), tps);
-        var gap = InputBuffer.TicksFor(ValidSeconds(SequenceGapSeconds, DefaultSequenceGapSeconds, nameof(SequenceGapSeconds)), tps);
+        var window = ValidTicks(BufferSeconds, DefaultBufferSeconds, 0, tps, nameof(BufferSeconds));
+        // A gap under one tick would make every multi-step sequence impossible.
+        var gap = ValidTicks(SequenceGapSeconds, DefaultSequenceGapSeconds, 1, tps, nameof(SequenceGapSeconds));
         Buffer = new InputBuffer(window, gap);
         Frame = InputFrame.Empty((long)Engine.GetPhysicsFrames());
     }
@@ -73,11 +74,11 @@ public partial class PlayerInput : Node
         Buffer.AddRange(Frame.Presses);
     }
 
-    private double ValidSeconds(double seconds, double fallback, string property)
+    private int ValidTicks(double seconds, double fallback, int minTicks, int ticksPerSecond, string property)
     {
-        if (seconds >= 0) return seconds;
-        GD.PushWarning($"[input] {Name}: {property} {seconds} is invalid; using {fallback}");
-        return fallback;
+        if (seconds >= 0 && InputBuffer.TicksFor(seconds, ticksPerSecond) is var ticks && ticks >= minTicks) return ticks;
+        GD.PushWarning($"[input] {Name}: {property} {seconds} is invalid (minimum {minTicks} ticks); using {fallback}");
+        return InputBuffer.TicksFor(fallback, ticksPerSecond);
     }
 
     private static RawInput Sample()

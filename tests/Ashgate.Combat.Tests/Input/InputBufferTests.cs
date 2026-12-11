@@ -224,7 +224,6 @@ public class InputBufferTests
 
         Assert.Equal(5, buffer.SequenceGapTicks);
         Assert.Equal([110L], buffer.Chain(110).Select(c => c.Tick));
-        Assert.Empty(buffer.Chain(116));
         Assert.True(buffer.TryConsume(116, c => c.Tick == 100, out _));
     }
 
@@ -258,5 +257,31 @@ public class InputBufferTests
         Assert.False(buffer.TryConsume(105, CommandKind.Jump, out _));
         Assert.Equal([CommandKind.AttackRight], buffer.Chain(105).Select(c => c.Kind));
         Assert.True(buffer.TryConsume(105, CommandKind.AttackRight, out _));
+    }
+    [Fact]
+    public void Last_step_age_uses_the_press_window_not_the_gap()
+    {
+        var buffer = new InputBuffer(18, sequenceGapTicks: 6);
+        buffer.Add(Cmd(0));
+        buffer.Add(Cmd(4, CommandKind.AttackRight));
+
+        Assert.True(InputSequence.Parse("L R").MatchesEndOf(buffer.Chain(20)));
+        Assert.True(InputSequence.Parse("L R").MatchesEndOf(buffer.Chain(22)));
+        Assert.Empty(buffer.Chain(23));
+    }
+
+    [Fact]
+    public void EndChain_holds_when_a_full_buffer_drops_its_oldest_press()
+    {
+        var buffer = new InputBuffer(Window, capacity: 2);
+        buffer.Add(Cmd(100));
+        buffer.Add(Cmd(101));
+        buffer.EndChain();
+        buffer.Add(Cmd(102, CommandKind.AttackRight));
+
+        Assert.Equal(2, buffer.Count);
+        Assert.Equal([102L], buffer.Chain(102).Select(c => c.Tick));
+        buffer.Add(Cmd(103));
+        Assert.Equal([102L, 103L], buffer.Chain(103).Select(c => c.Tick));
     }
 }

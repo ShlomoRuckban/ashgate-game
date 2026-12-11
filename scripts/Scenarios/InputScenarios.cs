@@ -101,6 +101,15 @@ public sealed class InputCommandsScenario : Scenario
         .At(0, _ => _base = (long)Engine.GetPhysicsFrames(), "record the tick of frame 0")
         .Check(0, "buffer window and sequence gap are 0.3 s = 18 ticks", ctx =>
             Pi(ctx).Buffer is { WindowTicks: 18, SequenceGapTicks: 18 })
+        .Check(0, "a sequence gap under one tick falls back to the default (gap 0 would make sequences impossible)", ctx =>
+        {
+            var probe = new PlayerInput { SequenceGapSeconds = 0.001 };
+            ctx.Scene.AddChild(probe);
+            var gap = probe.Buffer.SequenceGapTicks;
+            ctx.Scene.RemoveChild(probe);
+            probe.QueueFree();
+            return gap == 18;
+        })
 
         // S + LMB: an attack command carrying the Back direction.
         .Press(2, InputActions.MoveBack)
@@ -124,7 +133,7 @@ public sealed class InputCommandsScenario : Scenario
                 KeyValuePair.Create("pair", InputSequence.Parse("L R")),
                 KeyValuePair.Create("triple", InputSequence.Parse("S+L L R")),
             ]);
-            return matcher.TryFire(pi.Buffer, pi.Tick, out var id) && id == "triple";
+            return matcher.TryFire(pi.Buffer, pi.Tick, _ => true, out var id) && id == "triple";
         })
         .Check(13, "firing used the presses up", ctx =>
             Pi(ctx).Buffer.Chain(Pi(ctx).Tick).Count == 0 && !Pi(ctx).Buffer.TryConsume(Pi(ctx).Tick, CommandKind.AttackRight, out _))

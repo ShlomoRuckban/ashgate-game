@@ -147,13 +147,16 @@ public sealed class SequenceMatcher<TId> where TId : notnull
     }
 
     /// <summary>The best entry completed by the end of <paramref name="chain"/>, if any.</summary>
-    public bool TryMatch(IReadOnlyList<InputCommand> chain, out TId id)
+    public bool TryMatch(IReadOnlyList<InputCommand> chain, out TId id) => TryMatch(chain, static _ => true, out id);
+
+    /// <summary>The best entry completed by the end of <paramref name="chain"/> among those <paramref name="allowed"/> accepts.</summary>
+    public bool TryMatch(IReadOnlyList<InputCommand> chain, Func<TId, bool> allowed, out TId id)
     {
         var best = -1;
         for (var i = 0; i < _entries.Length; i++)
         {
             var seq = _entries[i].Sequence;
-            if (!seq.MatchesEndOf(chain)) continue;
+            if (!seq.MatchesEndOf(chain) || !allowed(_entries[i].Id)) continue;
             if (best < 0 || IsBetter(seq, _entries[best].Sequence)) best = i;
         }
         id = best >= 0 ? _entries[best].Id : default!;
@@ -161,13 +164,16 @@ public sealed class SequenceMatcher<TId> where TId : notnull
     }
 
     /// <summary>
-    /// Matches the buffer's chain at <paramref name="now"/> and, on a match, ends
-    /// the chain (<see cref="InputBuffer.EndChain"/>) so the same presses can't fire
-    /// it again or also count as buffered basic attacks.
+    /// Fires the best match in the buffer's chain at <paramref name="now"/> that
+    /// <paramref name="canFire"/> allows (it says no for a skill on cooldown or
+    /// short of MP), then ends the chain (<see cref="InputBuffer.EndChain"/>) so the
+    /// same presses can't fire again or also count as buffered basic attacks.
+    /// If nothing can fire, the buffer is left untouched and the presses fall back
+    /// to basic attacks (design.md, Skills).
     /// </summary>
-    public bool TryFire(InputBuffer buffer, long now, out TId id)
+    public bool TryFire(InputBuffer buffer, long now, Func<TId, bool> canFire, out TId id)
     {
-        if (!TryMatch(buffer.Chain(now), out id)) return false;
+        if (!TryMatch(buffer.Chain(now), canFire, out id)) return false;
         buffer.EndChain();
         return true;
     }

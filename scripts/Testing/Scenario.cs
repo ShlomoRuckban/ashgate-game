@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace Ashgate.Testing;
 
@@ -26,12 +27,26 @@ public abstract class Scenario
     /// <summary>Describes the scenario's timeline. Called once before the scene loads.</summary>
     public abstract void Build(ScenarioScript script);
 
-    public static IReadOnlyList<Scenario> All() =>
-        typeof(Scenario).Assembly.GetTypes()
+    /// <summary>
+    /// Every scenario in the game assembly, sorted by name. Throws if a name is
+    /// used twice or isn't lower_snake_case, so a copied class can't silently
+    /// shadow another.
+    /// </summary>
+    public static IReadOnlyList<Scenario> All()
+    {
+        var all = typeof(Scenario).Assembly.GetTypes()
             .Where(t => !t.IsAbstract && typeof(Scenario).IsAssignableFrom(t))
             .Select(t => (Scenario)Activator.CreateInstance(t)!)
             .OrderBy(s => s.Name, StringComparer.Ordinal)
             .ToList();
+        foreach (var s in all.Where(s => !ValidName.IsMatch(s.Name)))
+            throw new InvalidOperationException($"scenario name '{s.Name}' ({s.GetType().Name}) must be lower_snake_case");
+        foreach (var dup in all.GroupBy(s => s.Name).Where(g => g.Count() > 1))
+            throw new InvalidOperationException($"scenario name '{dup.Key}' is used by {string.Join(" and ", dup.Select(s => s.GetType().Name))}");
+        return all;
+    }
+
+    private static readonly Regex ValidName = new("^[a-z0-9_]+$");
 }
 
 /// <summary>Thrown by <see cref="ScenarioContext.Fail"/> to fail the running scenario.</summary>
@@ -63,7 +78,9 @@ public sealed class ScenarioScript
     /// <summary>
     /// Presses an input action (from the project's InputMap) and holds it. On
     /// <paramref name="frame"/> gameplay sees it pressed and just pressed, like
-    /// a real key. Input steps start at frame 1.
+    /// a real key. Input steps start at frame 1. A Press and Release on the
+    /// same frame is a tap shorter than a frame: just pressed and just released
+    /// are both true, and IsActionPressed is false.
     /// </summary>
     public ScenarioScript Press(int frame, string action) =>
         Add(new Step(frame, StepKind.Press, action, null, null));
@@ -82,7 +99,10 @@ public sealed class ScenarioScript
     public ScenarioScript Check(int frame, string description, Func<ScenarioContext, bool> predicate) =>
         Add(new Step(frame, StepKind.Check, description, null, predicate));
 
-    /// <summary>In screenshot mode, saves a PNG of this frame. Ignored otherwise.</summary>
+    /// <summary>
+    /// In screenshot mode, saves a PNG showing the state that a Check on the
+    /// same frame sees. Ignored otherwise. Starts at frame 1.
+    /// </summary>
     public ScenarioScript Screenshot(int frame, string label) =>
         Add(new Step(frame, StepKind.Screenshot, label, null, null));
 
@@ -103,9 +123,16 @@ public sealed class ScenarioScript
         if (_steps.Count == 0) return "the scenario has no steps";
         var late = _steps.FirstOrDefault(s => s.Frame > EndFrame);
         if (late is not null) return $"step '{late.Label}' at frame {late.Frame} is after End({EndFrame})";
-        var early = _steps.FirstOrDefault(s => s.Frame == 0 && s.Kind is StepKind.Press or StepKind.Release);
-        return early is null ? null : $"input step '{early.Label}' is at frame 0; input starts at frame 1";
+        var early = _steps.FirstOrDefault(s => s.Frame == 0 && IsSentEarly(s.Kind));
+        return early is null ? null : $"{early.Kind} step '{early.Label}' is at frame 0; input and screenshots start at frame 1";
     }
+
+    /// <summary>
+    /// Steps the runner issues one tick ahead so they land on their frame:
+    /// input (buffered until the next tick) and screenshots (drawn after
+    /// gameplay's tick).
+    /// </summary>
+    public static bool IsSentEarly(StepKind kind) => kind is StepKind.Press or StepKind.Release or StepKind.Screenshot;
 
     private ScenarioScript Add(Step step)
     {

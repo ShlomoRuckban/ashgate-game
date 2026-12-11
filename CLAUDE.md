@@ -44,7 +44,7 @@ tools/run-scenarios.sh boot               # only some
 "$GODOT" --path . --fixed-fps 60 -- --scenario boot --screenshot <dir>   # also save PNGs (needs a window, no --headless)
 ```
 
-`--fixed-fps 60` is required: the runner fails the scenario if physics ticks and rendered frames drift apart. `tools/run-scenarios.sh` also fails a scenario whose log has `ERROR:` or `SCRIPT ERROR:` lines, because Godot only logs exceptions thrown in gameplay code, so the exit code alone misses them.
+`--fixed-fps 60` is required: the runner fails the scenario if physics ticks and rendered frames drift apart. Any error the engine logs during a scenario fails it, including C# exceptions in node callbacks (Godot logs those instead of crashing). `tools/run-scenarios.sh` additionally requires the runner's own `PASS` line, so game code calling `Quit(0)` early doesn't count as a pass.
 
 Writing one: add a class in `scripts/Scenarios/` deriving from `Ashgate.Testing.Scenario`. It's found by reflection, so there's nothing to register.
 
@@ -65,9 +65,13 @@ public sealed class DodgeScenario : Scenario
 - Frame 0 is right after the scene is ready, before any gameplay physics tick. Steps on frame N see the game after N physics ticks and run before gameplay nodes' `_PhysicsProcess` for that tick. Steps on the same frame run in the order written.
 - `Press`/`Release`/`Tap` use InputMap actions (from frame 1). On frame N gameplay sees the action pressed and just pressed together, exactly like a real key, and `_Input` handlers get the event.
 - `Check(frame, description, predicate)` fails the scenario when false. In `At(frame, ctx => ...)`, call `ScenarioContext.Fail("why")` to fail with a message. `ctx.Get<T>(path)` finds a node under the scene root.
-- `Screenshot(frame, label)` saves `<dir>/<name>_<frame>_<label>.png` in screenshot mode and does nothing otherwise. Keep screenshots out of the repo unless a PR needs one.
+- A `Press` and `Release` on the same frame is a tap shorter than one frame: just pressed and just released are both true, `IsActionPressed` is false. Gameplay must not miss such taps.
+- `Screenshot(frame, label)` saves `<dir>/<name>_<frame>_<label>.png` in screenshot mode, showing the same state a `Check` on that frame sees (from frame 1). It does nothing otherwise. Keep screenshots out of the repo unless a PR needs one.
 - The scenario passes when it reaches `End(frame)` (default: the last step's frame) with no failed step.
-- Self-tests that must fail set `ExpectFailure => true`; the script expects exit code 1 for them (`selftest_fail` proves failures are reported).
+- Names are unique and lower_snake_case; a duplicate makes every run fail.
+- Self-tests that must fail set `ExpectFailure => true`. The script expects exit code 1 and a failed check for them (`selftest_fail` proves failures are reported).
+- The global RNG is seeded with `ScenarioRunner.RandomSeed` before the scene loads. Gameplay timing must use `delta` or tick counts, never wall-clock time (`Time.GetTicksMsec`): scenarios run much faster than real time.
+- Every run boots `Main` first, then switches to the scenario's scene (a fresh instance, even if it is `Main.tscn`). Anything `Main` sets up globally in `_Ready` is still there when the scenario starts.
 
 ## Code rules
 

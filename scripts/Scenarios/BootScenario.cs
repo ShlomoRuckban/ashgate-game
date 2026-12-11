@@ -16,5 +16,7 @@ public sealed class BootScenario : Scenario
         .At(0, _ => _startFrame = Engine.GetPhysicsFrames(), "record start frame")
         .Screenshot(Frames, "booted")
         .Check(Frames, $"{Frames} physics frames advanced", _ => Engine.GetPhysicsFrames() - _startFrame == Frames)
+        .Check(Frames, "the scenario's scene is still the live current scene",
+            ctx => GodotObject.IsInstanceValid(ctx.Scene) && ctx.Scene == ctx.Tree.CurrentScene)
         .End(Frames);
 }

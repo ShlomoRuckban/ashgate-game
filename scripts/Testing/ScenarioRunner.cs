@@ -10,10 +10,11 @@ namespace Ashgate.Testing;
 /// <summary>
 /// Autoload. Does nothing in a normal run. With <c>-- --scenario &lt;name&gt;</c> it
 /// loads the scenario's scene, plays its timeline one physics frame at a time,
-/// and quits with exit code 0 (pass) or 1 (fail). With
-/// <c>--screenshot &lt;dir&gt;</c> it also saves PNGs at the scenario's marked frames
-/// (needs a window, so don't pass <c>--headless</c>). <c>--list-scenarios</c>
-/// prints every scenario and its expected result.
+/// and quits with exit code 0 (pass) or 1 (fail). Any engine or script error
+/// logged during the run fails it. With <c>--screenshot &lt;dir&gt;</c> it also saves
+/// PNGs at the scenario's marked frames (needs a window, so don't pass
+/// <c>--headless</c>). <c>--list-scenarios</c> prints every scenario and its
+/// expected result.
 /// </summary>
 public partial class ScenarioRunner : Node
 {
@@ -22,13 +23,19 @@ public partial class ScenarioRunner : Node
     /// <summary>Frames to wait for the scenario's scene before giving up.</summary>
     private const int LoadTimeoutFrames = 600;
 
+    /// <summary>Global RNG seed, so scenarios that touch randomness repeat exactly.</summary>
+    public const ulong RandomSeed = 1;
+
     private enum Phase { Idle, Loading, Running, Finishing }
 
     private Phase _phase = Phase.Idle;
     private Scenario? _scenario;
     private ScenarioScript? _script;
     private ScenarioContext? _context;
+    private ScenarioErrorLogger? _errors;
     private string? _screenshotDir;
+    private bool _loadRequested;
+    private ulong _bootSceneId;
     private int _loadFrames;
     private int _pendingScreenshots;
     private ulong _lastProcessFrame;
@@ -40,29 +47,53 @@ public partial class ScenarioRunner : Node
 
         if (args.Contains("--list-scenarios"))
         {
-            foreach (var s in Scenario.All())
-                GD.Print($"SCENARIO {s.Name} {(s.ExpectFailure ? "fail" : "pass")}");
-            GetTree().Quit(0);
+            try
+            {
+                foreach (var s in Scenario.All())
+                    GD.Print($"SCENARIO {s.Name} {(s.ExpectFailure ? "fail" : "pass")}");
+                GetTree().Quit(0);
+            }
+            catch (Exception e)
+            {
+                Abort(e.Message);
+            }
             return;
         }
 
         if (!args.Contains("--scenario")) return; // Normal game run.
-        var name = ValueAfter(args, "--scenario");
 
         // Run before every gameplay node in each physics tick, and ignore pause.
         ProcessPhysicsPriority = int.MinValue;
         ProcessMode = ProcessModeEnum.Always;
 
+        // Any error the engine logs from here on fails the scenario, so the
+        // exit code alone can be trusted (Godot logs exceptions thrown in node
+        // callbacks instead of crashing).
+        _errors = new ScenarioErrorLogger();
+        OS.AddLogger(_errors);
+
+        var name = ValueAfter(args, "--scenario");
         if (name is null)
         {
             Abort("--scenario needs a name (see --list-scenarios)");
             return;
         }
 
-        _scenario = Scenario.All().FirstOrDefault(s => s.Name == name);
+        IReadOnlyList<Scenario> all;
+        try
+        {
+            all = Scenario.All();
+        }
+        catch (Exception e)
+        {
+            Abort(e.Message);
+            return;
+        }
+
+        _scenario = all.FirstOrDefault(s => s.Name == name);
         if (_scenario is null)
         {
-            Abort($"unknown scenario '{name}'. Known: {string.Join(", ", Scenario.All().Select(s => s.Name))}");
+            Abort($"unknown scenario '{name}'. Known: {string.Join(", ", all.Select(s => s.Name))}");
             return;
         }
 
@@ -99,13 +130,18 @@ public partial class ScenarioRunner : Node
             return;
         }
 
-        GD.Print($"{Tag} {name}: loading {_scenario.ScenePath}");
+        GD.Seed(RandomSeed);
+        GD.Print($"{Tag} {name}: loading {_scenario.ScenePath} (seed {RandomSeed})");
         _phase = Phase.Loading;
         CallDeferred(MethodName.LoadScene);
     }
 
     private void LoadScene()
     {
+        // The main scene booted before this ran. Remember it, so a scenario on
+        // Main.tscn waits for its own fresh instance instead of the boot one.
+        _bootSceneId = GetTree().CurrentScene?.GetInstanceId() ?? 0;
+        _loadRequested = true;
         var err = GetTree().ChangeSceneToFile(_scenario!.ScenePath);
         if (err != Error.Ok) Finish(false, $"could not load {_scenario.ScenePath}: {err}");
     }
@@ -116,7 +152,8 @@ public partial class ScenarioRunner : Node
         {
             case Phase.Loading:
                 var scene = GetTree().CurrentScene;
-                if (scene is not null && scene.SceneFilePath == _scenario!.ScenePath && scene.IsNodeReady())
+                if (_loadRequested && scene is not null && scene.GetInstanceId() != _bootSceneId
+                    && scene.SceneFilePath == _scenario!.ScenePath && scene.IsNodeReady())
                 {
                     _context = new ScenarioContext(GetTree(), scene);
                     _phase = Phase.Running;
@@ -125,6 +162,10 @@ public partial class ScenarioRunner : Node
                 else if (++_loadFrames > LoadTimeoutFrames)
                 {
                     Finish(false, $"scene {_scenario!.ScenePath} did not load within {LoadTimeoutFrames} frames");
+                }
+                else if (_errors!.FirstError is { } loadError)
+                {
+                    Finish(false, $"error while loading: {loadError}");
                 }
                 break;
             case Phase.Running:
@@ -146,7 +187,15 @@ public partial class ScenarioRunner : Node
     {
         _lastProcessFrame = Engine.GetProcessFrames();
         var ctx = _context!;
-        foreach (var step in _script!.StepsAt(ctx.Frame).Where(s => !IsInput(s)))
+
+        // An error logged during the previous tick (gameplay ran after us).
+        if (_errors!.FirstError is { } error)
+        {
+            Finish(false, $"frame {ctx.Frame}: error logged: {error}");
+            return;
+        }
+
+        foreach (var step in _script!.StepsAt(ctx.Frame).Where(s => !IsSentEarly(s)))
         {
             if (RunStep(step, ctx) is { } failure)
             {
@@ -160,11 +209,13 @@ public partial class ScenarioRunner : Node
             return;
         }
 
-        // Input for the next frame is sent now. Godot buffers the event and
-        // flushes it before the next physics tick, so on frame N gameplay sees
-        // IsActionPressed and IsActionJustPressed together, the same as with
-        // a real key press, and _Input handlers receive it too.
-        foreach (var step in _script.StepsAt(ctx.Frame + 1).Where(IsInput))
+        // Input and screenshots for the next frame are sent now.
+        // Input: Godot buffers the event and flushes it before the next physics
+        // tick, so on frame N gameplay sees IsActionPressed and
+        // IsActionJustPressed together, like a real key, and _Input gets it.
+        // Screenshot: this frame is drawn after gameplay's tick, so the image
+        // shows the state that Check on the next frame sees.
+        foreach (var step in _script.StepsAt(ctx.Frame + 1).Where(IsSentEarly))
         {
             if (RunStep(step, ctx) is { } failure)
             {
@@ -174,8 +225,7 @@ public partial class ScenarioRunner : Node
         }
     }
 
-    private static bool IsInput(ScenarioScript.Step step) =>
-        step.Kind is ScenarioScript.StepKind.Press or ScenarioScript.StepKind.Release;
+    private static bool IsSentEarly(ScenarioScript.Step step) => ScenarioScript.IsSentEarly(step.Kind);
 
     /// <summary>Runs one step; returns a failure message or null.</summary>
     private string? RunStep(ScenarioScript.Step step, ScenarioContext ctx)
@@ -199,7 +249,7 @@ public partial class ScenarioRunner : Node
                     else _held.Remove(step.Label);
                     break;
                 case ScenarioScript.StepKind.Screenshot:
-                    if (_screenshotDir is not null) Capture(step.Label, ctx.Frame);
+                    if (_screenshotDir is not null) Capture(step.Label, step.Frame);
                     break;
             }
             return null;
@@ -219,7 +269,7 @@ public partial class ScenarioRunner : Node
         _pendingScreenshots++;
         try
         {
-            // Wait until this frame has been drawn, then read the window back.
+            // Wait until the current frame has been drawn, then read the window back.
             await ToSignal(RenderingServer.Singleton, RenderingServerInstance.SignalName.FramePostDraw);
             var safe = Regex.Replace(label, "[^A-Za-z0-9_-]", "_");
             var file = Path.Combine(_screenshotDir!, $"{_scenario!.Name}_{frame:D4}_{safe}.png");
@@ -243,6 +293,13 @@ public partial class ScenarioRunner : Node
 
         while (_pendingScreenshots > 0)
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+
+        // Errors logged during the last tick or while saving screenshots.
+        if (passed && _errors!.FirstError is { } error)
+        {
+            passed = false;
+            detail = $"error logged: {error}";
+        }
 
         var line = $"{Tag} {_scenario!.Name}: {(passed ? "PASS" : "FAIL")} ({detail})";
         if (passed) GD.Print(line);

@@ -146,6 +146,7 @@ Steam's AI disclosure (rewritten January 2026) covers AI-generated **content pla
 
 ## Working agreement
 
+- **Money rule:** nothing may cost SR money without asking SR first (paid services, hosting, LFS or Actions overage, the Steam fee, paid assets). Free options come first.
 - **Claude writes all code** and opens a PR per task. **SR reviews, playtests and merges.**
 - Every PR builds and tests on GitHub Actions before review.
 - Small PRs, each with a playtest note (what to try, what should happen) and screenshots where useful.

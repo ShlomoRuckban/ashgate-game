@@ -4,7 +4,12 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M1.2: Headless test harness** (see `plan/M1-setup.md`).
+- **M1.2: Headless test harness**: issue #2 (see `plan/M1-setup.md`).
+
+## 2026-12-11: Board and money rule
+
+- Plan mirrored as GitHub issues (53, milestones M1 to M8) on the "Ashgate" project board: https://github.com/users/ShlomoRuckban/projects/2. Columns Todo / In Progress / In Review / Done.
+- Money rule added to CLAUDE.md (both repos): never do anything that could cost SR money; ask first if unavoidable.
 
 ## 2026-12-11: M1.1 Repos and scaffold
 

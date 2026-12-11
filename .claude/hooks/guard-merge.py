@@ -73,6 +73,8 @@ def main() -> None:
         block("task PRs are squash-merged: add `--squash`.")
     if "--admin" in rest:
         block("`--admin` is not allowed.")
+    if BODY_ATTRIBUTION_RE.search(command[match.start():]):
+        block("the merge command itself carries a Co-Authored-By or attribution line; drop it.")
     pr = number.group(1)
 
     result = subprocess.run(

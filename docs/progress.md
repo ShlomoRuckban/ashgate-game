@@ -7,6 +7,12 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M1.3: Placeholder art kit** (see `plan/M1-setup.md`), then M2.1 and M2.5, which M1.2 unblocked.
 - Run the rest of M1 and M2 with `/run-milestone M1` and `/run-milestone M2`.
 
+## 2026-12-11: No AI attribution in commits or PRs
+
+- Commits carry no `Co-Authored-By` or other AI attribution trailer, and PR bodies no attribution line (CLAUDE.md, "Git" and "Merging"). The blank squash message is not enough: GitHub copies `Co-Authored-By` trailers from a PR's commits into the squash commit.
+- `.claude/hooks/guard-merge.py` blocks the merge when a PR commit, the PR body or the merge command has one; `pr-reviewer` treats it as blocking.
+- The M1.2 squash commit on `dev` had such a trailer. At SR's request `dev` was rewritten once to drop it (same tree, now `8299340`).
+
 ## 2026-12-11: M1.2 Headless test harness
 
 - `ScenarioRunner` autoload (`scripts/Testing/`): `-- --scenario <name>` loads the scenario's scene, plays a frame-indexed timeline (input, checks, screenshots) and exits 0/1. `--screenshot <dir>` saves PNGs at marked frames (needs a window). `--list-scenarios` lists them. How to write and run one: "Scenarios" in `CLAUDE.md`.

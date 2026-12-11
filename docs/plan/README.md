@@ -26,9 +26,10 @@ The chat then:
 4. Implements the task, with tests for every rule that lives in `Ashgate.Combat`.
 5. Runs the **test-runner** agent, then the **plan-reviewer** and **designer** agents, and fixes what they find.
 6. Updates `docs/progress.md` (status, decisions, anything the next chat must know).
-7. Opens a PR **into `dev`** whose body contains `Closes #<issue>`, moves the card to **In Review**, and stops.
+7. Opens a PR **into `dev`** whose body contains `Closes #<issue>` and moves the card to **In Review**.
+8. Runs the **pr-reviewer** agent on the PR. It posts its verdict as a PR comment. On REQUEST CHANGES the chat fixes, pushes and runs it again; on WAITING it re-runs once CI finishes. After 3 rounds that still request changes, the chat stops and asks SR. On APPROVE the chat stops.
 
-SR reviews, playtests and squash-merges into `dev`. Because `dev` is the default branch, merging closes the issue and the card moves to **Done**. The next chat starts from the updated `dev`.
+The pr-reviewer verdict replaces SR's code review. SR reads the verdict and the playtest note, playtests, and squash-merges into `dev`. Because `dev` is the default branch, merging closes the issue and the card moves to **Done**. The next chat starts from the updated `dev`.
 
 ## Releases
 

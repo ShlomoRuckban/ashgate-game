@@ -76,6 +76,8 @@ jobs:
           rm /tmp/templates.tpz
           ls -la "$dest"
 
+      # Without a built assembly the import logs "ScenarioRunner.cs is not compiling".
+      - run: dotnet build Ashgate.csproj -c Debug
       - name: Import project
         run: ~/godot/godot --headless --path . --import
 

@@ -13,6 +13,9 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - `scenes/TestRoom.tscn`: a closed 10 x 10 m room with four torches, the character at the origin, the dummy 3 m ahead, and a fixed camera behind the character.
 - Scenario `test_room` checks the capsule, sword, dummy, environment, a torch in range of the character, the camera seeing the character, a floor under the character and walls on all four sides (raycasts). Screenshot: `docs/screenshots/m1.3-test-room.png` (LFS; `docs/screenshots/.gdignore` keeps Godot from importing it, since CI checks out LFS pointers).
 - For M2.2: `Character` is visual only (`Node3D` root, no collision); wrap or reparent it under the `CharacterBody3D`. Floor, wall and pillar tiles are `StaticBody3D` with box collision. The room camera is a fixed placeholder for the screenshot, not the game camera.
+- For M2.4/M3: `TrainingDummy` is visual only: no collision and no hit area yet.
+- For M2.2: the floor is 25 separate box colliders edge to edge, so a sliding capsule may catch on the seams. Either use one floor collider (tiles visual only) or prove the seams are harmless with a walk-across-seams scenario.
+- For M2.2: the placeholder camera sits straight behind the character, so the capsule hides a target 3 m ahead. The real camera should keep a target in front visible (for example an over-the-shoulder offset).
 - No torch flicker yet; add it with the mood/art work if wanted (it must use `delta`, not wall-clock time).
 
 ## 2026-12-11: No AI attribution in commits or PRs

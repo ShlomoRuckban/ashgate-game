@@ -4,7 +4,15 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M1.2: Headless test harness**: issue #2 (see `plan/M1-setup.md`).
+- **M1.3: Placeholder art kit** (see `plan/M1-setup.md`).
+
+## 2026-12-11: M1.2 Headless test harness
+
+- `ScenarioRunner` autoload (`scripts/Testing/`): `-- --scenario <name>` loads the scenario's scene, plays a frame-indexed timeline (input, checks, screenshots) and exits 0/1. `--screenshot <dir>` saves PNGs at marked frames (needs a window). `--list-scenarios` lists them. How to write and run one: "Scenarios" in `CLAUDE.md`.
+- Scenarios: `boot` (Main loads, physics frames advance), `selftest_input` (scripted presses behave like real ones), `selftest_fail` (must exit 1; kept as a self-test).
+- `tools/run-scenarios.sh` runs them, one Godot process each, and also fails on `ERROR:` lines in the log. CI runs it after the unit tests, with Godot 4.8 .NET for Linux downloaded once and cached.
+- Decisions: scripted input goes through `Input.ParseInputEvent` one tick early, so on frame N gameplay sees "pressed" and "just pressed" together, like a real key (`Input.ActionPress` in 4.8 sets "just pressed" a tick late). This needs exactly one physics tick per rendered frame, so scenarios run with `--fixed-fps 60` and the runner fails if ticks and frames drift apart.
+- For later tasks: Godot only logs exceptions thrown in node callbacks; it doesn't crash. That's why the script checks the log.
 
 ## 2026-12-11: dev branch flow
 

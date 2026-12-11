@@ -1,0 +1,116 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace Ashgate.Testing;
+
+/// <summary>
+/// A scripted gameplay test. Subclasses are found by reflection, so adding a
+/// class is enough to register a scenario. See "Scenarios" in CLAUDE.md.
+/// </summary>
+public abstract class Scenario
+{
+    /// <summary>Name used on the command line: <c>-- --scenario &lt;name&gt;</c>.</summary>
+    public abstract string Name { get; }
+
+    /// <summary>Scene loaded before frame 0.</summary>
+    public virtual string ScenePath => "res://scenes/Main.tscn";
+
+    /// <summary>
+    /// Harness self-tests that prove a failure is reported set this to true.
+    /// The runner still exits 1 for them; <c>tools/run-scenarios.sh</c> counts
+    /// that as the expected result.
+    /// </summary>
+    public virtual bool ExpectFailure => false;
+
+    /// <summary>Describes the scenario's timeline. Called once before the scene loads.</summary>
+    public abstract void Build(ScenarioScript script);
+
+    public static IReadOnlyList<Scenario> All() =>
+        typeof(Scenario).Assembly.GetTypes()
+            .Where(t => !t.IsAbstract && typeof(Scenario).IsAssignableFrom(t))
+            .Select(t => (Scenario)Activator.CreateInstance(t)!)
+            .OrderBy(s => s.Name, StringComparer.Ordinal)
+            .ToList();
+}
+
+/// <summary>Thrown by <see cref="ScenarioContext.Fail"/> to fail the running scenario.</summary>
+public sealed class ScenarioFailure(string message) : Exception(message);
+
+/// <summary>
+/// A frame-indexed timeline. Frame 0 runs right after the scene is ready and
+/// before any gameplay physics tick; steps at frame N see the game after N
+/// physics ticks. Steps on the same frame run in the order they were added.
+/// </summary>
+public sealed class ScenarioScript
+{
+    public enum StepKind { Action, Press, Release, Check, Screenshot }
+
+    public sealed record Step(int Frame, StepKind Kind, string Label, Action<ScenarioContext>? Run, Func<ScenarioContext, bool>? Predicate);
+
+    private readonly List<Step> _steps = [];
+    private int? _endFrame;
+
+    public IReadOnlyList<Step> Steps => _steps;
+
+    /// <summary>The last frame. Defaults to the frame of the last step.</summary>
+    public int EndFrame => _endFrame ?? (_steps.Count == 0 ? 0 : _steps.Max(s => s.Frame));
+
+    /// <summary>Runs arbitrary code. Call <see cref="ScenarioContext.Fail"/> to fail with a message.</summary>
+    public ScenarioScript At(int frame, Action<ScenarioContext> action, string label = "action") =>
+        Add(new Step(frame, StepKind.Action, label, action, null));
+
+    /// <summary>
+    /// Presses an input action (from the project's InputMap) and holds it. On
+    /// <paramref name="frame"/> gameplay sees it pressed and just pressed, like
+    /// a real key. Input steps start at frame 1.
+    /// </summary>
+    public ScenarioScript Press(int frame, string action) =>
+        Add(new Step(frame, StepKind.Press, action, null, null));
+
+    public ScenarioScript Release(int frame, string action) =>
+        Add(new Step(frame, StepKind.Release, action, null, null));
+
+    /// <summary>Presses at <paramref name="frame"/> and releases <paramref name="holdFrames"/> frames later.</summary>
+    public ScenarioScript Tap(int frame, string action, int holdFrames = 1)
+    {
+        if (holdFrames < 1) throw new ArgumentOutOfRangeException(nameof(holdFrames), "Hold at least one frame.");
+        return Press(frame, action).Release(frame + holdFrames, action);
+    }
+
+    /// <summary>Fails the scenario with <paramref name="description"/> if the predicate is false.</summary>
+    public ScenarioScript Check(int frame, string description, Func<ScenarioContext, bool> predicate) =>
+        Add(new Step(frame, StepKind.Check, description, null, predicate));
+
+    /// <summary>In screenshot mode, saves a PNG of this frame. Ignored otherwise.</summary>
+    public ScenarioScript Screenshot(int frame, string label) =>
+        Add(new Step(frame, StepKind.Screenshot, label, null, null));
+
+    /// <summary>Sets the last frame. The scenario passes if it gets there without a failed step.</summary>
+    public ScenarioScript End(int frame)
+    {
+        if (frame < 0) throw new ArgumentOutOfRangeException(nameof(frame));
+        _endFrame = frame;
+        return this;
+    }
+
+    /// <summary>Steps of one frame, in the order they were added.</summary>
+    public IEnumerable<Step> StepsAt(int frame) => _steps.Where(s => s.Frame == frame);
+
+    /// <summary>Returns a problem with the timeline, or null when it is valid.</summary>
+    public string? Validate()
+    {
+        if (_steps.Count == 0) return "the scenario has no steps";
+        var late = _steps.FirstOrDefault(s => s.Frame > EndFrame);
+        if (late is not null) return $"step '{late.Label}' at frame {late.Frame} is after End({EndFrame})";
+        var early = _steps.FirstOrDefault(s => s.Frame == 0 && s.Kind is StepKind.Press or StepKind.Release);
+        return early is null ? null : $"input step '{early.Label}' is at frame 0; input starts at frame 1";
+    }
+
+    private ScenarioScript Add(Step step)
+    {
+        if (step.Frame < 0) throw new ArgumentOutOfRangeException(nameof(step), "Frames start at 0.");
+        _steps.Add(step);
+        return this;
+    }
+}

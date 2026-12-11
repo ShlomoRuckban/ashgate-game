@@ -30,7 +30,44 @@ dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat)
 "$GODOT" --headless --path . --quit-after 30   # smoke run; prints "Ashgate boot OK"
 ```
 
-Scenario tests (from M1.2): see the "Scenarios" section once it exists.
+Scenario tests: see "Scenarios" below.
+
+## Scenarios
+
+Scenarios are scripted gameplay tests that run in the real game, headless. The runner is the `ScenarioRunner` autoload (`scripts/Testing/`); it does nothing in a normal run.
+
+```bash
+dotnet build Ashgate.sln && "$GODOT" --headless --path . --import   # after changing C# or assets
+tools/run-scenarios.sh                    # all scenarios (also what CI runs)
+tools/run-scenarios.sh boot               # only some
+"$GODOT" --headless --path . --fixed-fps 60 -- --scenario boot      # one, raw: exit 0 = pass, 1 = fail
+"$GODOT" --path . --fixed-fps 60 -- --scenario boot --screenshot <dir>   # also save PNGs (needs a window, no --headless)
+```
+
+`--fixed-fps 60` is required: the runner fails the scenario if physics ticks and rendered frames drift apart. `tools/run-scenarios.sh` also fails a scenario whose log has `ERROR:` or `SCRIPT ERROR:` lines, because Godot only logs exceptions thrown in gameplay code, so the exit code alone misses them.
+
+Writing one: add a class in `scripts/Scenarios/` deriving from `Ashgate.Testing.Scenario`. It's found by reflection, so there's nothing to register.
+
+```csharp
+public sealed class DodgeScenario : Scenario
+{
+    public override string Name => "dodge_iframes";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";   // default: Main.tscn
+
+    public override void Build(ScenarioScript s) => s
+        .Tap(10, "dodge")                                   // press on frame 10, release on 11
+        .Check(14, "player is invulnerable", ctx => ctx.Get<Player>("Player").IsInvulnerable)
+        .Screenshot(14, "mid_dodge")
+        .End(60);
+}
+```
+
+- Frame 0 is right after the scene is ready, before any gameplay physics tick. Steps on frame N see the game after N physics ticks and run before gameplay nodes' `_PhysicsProcess` for that tick. Steps on the same frame run in the order written.
+- `Press`/`Release`/`Tap` use InputMap actions (from frame 1). On frame N gameplay sees the action pressed and just pressed together, exactly like a real key, and `_Input` handlers get the event.
+- `Check(frame, description, predicate)` fails the scenario when false. In `At(frame, ctx => ...)`, call `ScenarioContext.Fail("why")` to fail with a message. `ctx.Get<T>(path)` finds a node under the scene root.
+- `Screenshot(frame, label)` saves `<dir>/<name>_<frame>_<label>.png` in screenshot mode and does nothing otherwise. Keep screenshots out of the repo unless a PR needs one.
+- The scenario passes when it reaches `End(frame)` (default: the last step's frame) with no failed step.
+- Self-tests that must fail set `ExpectFailure => true`; the script expects exit code 1 for them (`selftest_fail` proves failures are reported).
 
 ## Code rules
 

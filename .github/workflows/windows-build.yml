@@ -77,26 +77,35 @@ jobs:
 
       # Without a built assembly the import logs "ScenarioRunner.cs is not compiling".
       - run: dotnet build Ashgate.csproj -c Debug
+      # Godot can log errors and still exit 0, so the logs are checked too.
       - name: Import project
-        run: ~/godot/godot --headless --path . --import
+        run: |
+          set -o pipefail
+          ~/godot/godot --headless --path . --import 2>&1 | tee /tmp/import.log
+          if grep -nE 'ERROR:|SCRIPT ERROR' /tmp/import.log; then echo "::error::Godot import logged errors"; exit 1; fi
 
       # Release configuration (ExportRelease): DEBUG is not defined, so
       # dev-only code under #if DEBUG is compiled out.
       - name: Export Windows build
         run: |
+          set -o pipefail
           mkdir -p build/windows
-          ~/godot/godot --headless --path . --export-release "Windows Desktop" build/windows/Ashgate.exe
+          ~/godot/godot --headless --path . --export-release "Windows Desktop" build/windows/Ashgate.exe 2>&1 | tee /tmp/export.log
+          if grep -nE 'ERROR:|SCRIPT ERROR' /tmp/export.log; then echo "::error::Godot export logged errors"; exit 1; fi
           test -f build/windows/Ashgate.exe
           test -f build/windows/Ashgate.console.exe
           test -f build/windows/data_Ashgate_windows_x86_64/Ashgate.dll
 
+      # On pull_request, github.sha is GitHub's temporary merge commit.
       - name: Name the build
         id: name
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
             echo "name=Ashgate-${GITHUB_REF_NAME}-windows" >> "$GITHUB_OUTPUT"
           else
-            echo "name=Ashgate-${GITHUB_SHA::7}-windows" >> "$GITHUB_OUTPUT"
+            echo "name=Ashgate-${HEAD_SHA::7}-windows" >> "$GITHUB_OUTPUT"
           fi
 
       # GitHub zips the folder on download. Short retention: artifact storage

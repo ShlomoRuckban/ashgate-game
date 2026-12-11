@@ -112,7 +112,9 @@ build/windows/Ashgate.console.exe --headless --quit-after 30   # prints "Ashgate
 ```
 
 - Needs the official Godot 4.8 .NET export templates (free) in `%APPDATA%\Godot\export_templates\4.8.stable.mono\`: from `Godot_v4.8-stable_mono_export_templates.tpz` on the Godot GitHub release, `version.txt`, `windows_release_x86_64.exe` and `windows_release_x86_64_console.exe` are enough. `build/` is git-ignored.
-- CI: `.github/workflows/windows-build.yml` (`ubuntu-latest`) runs on PRs into `main` (release PRs), by hand (`gh workflow run windows-build.yml --ref <branch>`), and on `v0.*` tags. The build is the run's `Ashgate-<sha>-windows` artifact (kept 7 days); on a tag, `Ashgate-<tag>-windows.zip` is also attached to the GitHub Release. Editor and templates are cached.
+- CI: `.github/workflows/windows-build.yml` (`ubuntu-latest`) runs on PRs into `main` (release PRs), by hand (`gh workflow run windows-build.yml --ref <branch>`), and on `v0.*` tags. The build is the run's `Ashgate-<sha>-windows` artifact (kept 7 days); on a tag, `Ashgate-<tag>-windows.zip` is also attached to the GitHub Release. The job fails if the Godot import or export log has `ERROR:` or `SCRIPT ERROR`.
+- Cache scope: editor and templates are cached, but a cache saved on a PR (`refs/pull/N/merge`) or a tag can't be restored by other refs. Only caches saved on the default branch (`dev`) are shared, and unused caches go after 7 days. A cold run downloads the 1.2 GB templates again. Optional warm-up before a release: `gh workflow run windows-build.yml --ref dev`.
+- The exe is unsigned, so Windows SmartScreen warns on first start: "More info", then "Run anyway". Keep `data_Ashgate_windows_x86_64/` next to the exe.
 - Release exports build the `ExportRelease` configuration, where `DEBUG` is not defined. Put dev-only code (the M2.4 cheat console) under `#if DEBUG` so it is compiled out of the zip; the editor (`Debug`) still has it. The `ScenarioRunner` autoload stays in release builds on purpose (it does nothing without `-- --scenario`).
 
 ## Code rules

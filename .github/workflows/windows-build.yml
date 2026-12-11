@@ -22,7 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write   # gh release create/upload on tags
+      contents: read
+    outputs:
+      name: ${{ steps.name.outputs.name }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -117,12 +119,26 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+  # Separate job so only tag runs get write access to the repo.
+  release:
+    needs: export-windows
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # gh release create/upload
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.export-windows.outputs.name }}
+          path: build/windows
       - name: Attach zip to GitHub Release
-        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
-          NAME: ${{ steps.name.outputs.name }}
+          GH_REPO: ${{ github.repository }}
+          NAME: ${{ needs.export-windows.outputs.name }}
         run: |
+          test -f build/windows/Ashgate.exe
           (cd build/windows && zip -q -r "../../${NAME}.zip" .)
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes

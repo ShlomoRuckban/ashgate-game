@@ -101,6 +101,22 @@ public sealed class DodgeScenario : Scenario
 - The global RNG is seeded with `ScenarioRunner.RandomSeed` before the scene loads. Gameplay timing must use `delta` or tick counts, never wall-clock time (`Time.GetTicksMsec`): scenarios run much faster than real time.
 - Every run boots `Main` first, then switches to the scenario's scene (a fresh instance, even if it is `Main.tscn`). Anything `Main` sets up globally in `_Ready` is still there when the scenario starts.
 
+## Windows build
+
+The `Windows Desktop` preset in `export_presets.cfg` exports a release build (`Ashgate.exe`, `Ashgate.console.exe` for log output, and the `data_Ashgate_windows_x86_64/` folder; ship all three together).
+
+```bash
+dotnet build Ashgate.sln && "$GODOT" --headless --path . --import
+"$GODOT" --headless --path . --export-release "Windows Desktop" build/windows/Ashgate.exe
+build/windows/Ashgate.console.exe --headless --quit-after 30   # prints "Ashgate boot OK"
+```
+
+- Needs the official Godot 4.8 .NET export templates (free) in `%APPDATA%\Godot\export_templates\4.8.stable.mono\`: from `Godot_v4.8-stable_mono_export_templates.tpz` on the Godot GitHub release, `version.txt`, `windows_release_x86_64.exe` and `windows_release_x86_64_console.exe` are enough. `build/` is git-ignored.
+- CI: `.github/workflows/windows-build.yml` (`ubuntu-latest`) runs on PRs into `main` (release PRs), by hand (`gh workflow run windows-build.yml --ref <branch>`), and on `v0.*` tags. The build is the run's `Ashgate-<sha>-windows` artifact (kept 7 days); on a tag, `Ashgate-<tag>-windows.zip` is also attached to the GitHub Release. The job fails if the Godot import or export log has `ERROR:` or `SCRIPT ERROR`.
+- Cache scope: editor and templates are cached, but a cache saved on a PR (`refs/pull/N/merge`) or a tag can't be restored by other refs. Only caches saved on the default branch (`dev`) are shared, and unused caches go after 7 days. A cold run downloads the 1.2 GB templates again. Optional warm-up before a release: `gh workflow run windows-build.yml --ref dev`.
+- The exe is unsigned, so Windows SmartScreen warns on first start: "More info", then "Run anyway". Keep `data_Ashgate_windows_x86_64/` next to the exe.
+- Release exports build the `ExportRelease` configuration, where `DEBUG` is not defined. Put dev-only code (the M2.4 cheat console) under `#if DEBUG` so it is compiled out of the zip; the editor (`Debug`) still has it. The `ScenarioRunner` autoload stays in release builds on purpose (it does nothing without `-- --scenario`).
+
 ## Code rules
 
 - `src/Ashgate.Combat` never references Godot. Rules, math, frame data and state machines go there, with xUnit tests. Godot code in `scripts/` is presentation and glue.
@@ -124,7 +140,7 @@ public sealed class DodgeScenario : Scenario
 - **Hotfixes** (rare): branch `fix/...` from `main`, PR into `main`, then merge `main` back into `dev`.
 - Never push to `main` or `dev` directly and never force-push. Never merge into `main`. GitHub Pro would enforce this but costs money, so the project settings deny these commands and the merge hook guards `gh pr merge` instead.
 - Commit messages: imperative and short (`Add dodge frame data`), with no `Co-Authored-By` or other AI attribution trailer. Commits authored as `SR` (set in this repo's local git config). Squash merges use the PR title with a blank message (repo setting), but GitHub still copies `Co-Authored-By` trailers from the PR's commits into the squash commit, so every commit on a branch must be free of them. PR bodies carry no AI attribution line either.
-- Binary assets go through Git LFS (see `.gitattributes`). Free quota is 10 GiB storage and 10 GiB bandwidth per month; don't commit large source files (`.blend` working files, raw recordings) unless needed. CI checks out without LFS.
+- Binary assets go through Git LFS (see `.gitattributes`). Free quota is 10 GiB storage and 10 GiB bandwidth per month; don't commit large source files (`.blend` working files, raw recordings) unless needed. The test CI (`ci.yml`) checks out without LFS; the Windows build workflow pulls LFS files except `docs/`.
 - PR body: what changed, how it maps to the task's acceptance criteria, a playtest note (what to try, what should happen), screenshots when visual.
 - Board: https://github.com/users/ShlomoRuckban/projects/2. Move your task's card to In Progress when you start and In Review when the PR is open; the PR body says `Closes #<issue>`. Details in `docs/plan/README.md`.
 

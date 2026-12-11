@@ -46,7 +46,7 @@ The `Mx.0` chat that turns an outline into a milestone file fills in both lines 
 
 ## Releases
 
-When every task of a milestone is merged into `dev`, the orchestrator (or any chat) opens a release PR `dev` → `main` titled `Release M2: Movement`, with a summary of what the milestone delivered and a full playtest checklist, labels it `needs-SR`, and stops. From M2.5 on, CI attaches a Windows build zip to the release PR, so the playtest is "download, unzip, play". SR playtests, merges it with a merge commit, and `main` is tagged `v0.2.0`. `main` therefore always holds the last finished milestone. This is the one merge that is always SR's.
+When every task of a milestone is merged into `dev`, the orchestrator (or any chat) opens a release PR `dev` → `main` titled `Release M2: Movement`, with a summary of what the milestone delivered and a full playtest checklist, labels it `needs-SR`, and stops. From M2.5 on, a release PR runs the Windows build workflow; the zip is an artifact on that workflow run, found from the PR's Checks tab, so the playtest is "download, unzip, play". SR playtests, merges it with a merge commit, and `main` is tagged `v0.2.0`. `main` therefore always holds the last finished milestone. This is the one merge that is always SR's.
 
 ## Board
 

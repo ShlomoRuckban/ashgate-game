@@ -4,8 +4,14 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- M1 is complete once M1.3 merges: open the `Release M1: Setup` PR.
-- **M2.1: Input layer** and **M2.5: Playable Windows build** (both unblocked); M2.2 and M2.4 also need M1.3. Run with `/run-milestone M2`.
+- **M2: Movement** (see `plan/M2-movement.md`). Run with `/run-milestone M2`. M2.1 (input layer) and M2.5 (Windows build) start first.
+- The `Release M1: Setup` PR (`dev` → `main`) waits for SR's playtest and merge, then the `v0.1.0` tag.
+- M2.2 handoff notes from the M1.3 review are on issue #5 (ceiling blocker, facing cue, ledge tile); questions for SR are on #52.
+
+## 2026-12-12: M1 Setup complete
+
+- M1.1 scaffold, M1.2 headless scenario harness (#54) and M1.3 greybox art kit with a torch-lit test room (#56) are all in `dev`. CI runs build, unit tests and 4 scenarios on `ubuntu-latest`.
+- Workflow added along the way: hands-off merges into `dev` guarded by `.claude/hooks/guard-merge.py`, the `pr-reviewer` agent, and the no-AI-attribution rule (#55).
 
 ## 2026-12-12: M1.3 Placeholder art kit
 

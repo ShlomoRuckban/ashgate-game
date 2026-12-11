@@ -6,6 +6,12 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 - **M1.2: Headless test harness**: issue #2 (see `plan/M1-setup.md`).
 
+## 2026-12-11: pr-reviewer agent
+
+- New agent `.claude/agents/pr-reviewer.md`: reviews each open PR (process checks from the plan flow, acceptance criteria, code-level correctness and CLAUDE.md rules) and posts APPROVE / REQUEST CHANGES / WAITING as a PR comment. It replaces SR's code review; SR still playtests and merges.
+- Flow step 8 in `plan/README.md`: run it after opening the PR, fix and re-run until APPROVE, ask SR after 3 failed rounds.
+- It comments instead of approving because GitHub blocks approving your own PR (all PRs are opened from SR's account). It runs locally as a subagent, not as a GitHub Action, so it costs nothing extra (money rule).
+
 ## 2026-12-11: dev branch flow
 
 - `dev` is now the default and integration branch; task branches `<type>/<task-id>-<name>` from `dev`, squash-merged PRs into `dev`, milestone release PRs `dev` → `main` tagged `v0.<m>.0`. See `adr/0003-branching.md`.

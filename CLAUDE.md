@@ -17,7 +17,8 @@ This covers, among others: paid GitHub features or plan upgrades, Git LFS storag
 ## Roles
 
 - **Claude writes all code**, tests and docs, and opens PRs.
-- **SR reviews, playtests and merges.** Never merge your own PR. Never push to `main` or `dev` directly.
+- **The `pr-reviewer` agent does the code review** of every PR and posts its verdict as a PR comment.
+- **SR playtests and merges**, reading the `pr-reviewer` verdict instead of the code (SR can still review code whenever they want). Never merge your own PR. Never push to `main` or `dev` directly.
 
 ## Commands
 
@@ -65,3 +66,6 @@ Before opening a PR, run them in this order and fix what they find:
 1. `test-runner`: builds, runs unit and scenario tests, reports failures.
 2. `plan-reviewer`: checks the diff against design.md, the task's acceptance criteria and the content rule.
 3. `designer`: tries to break the feature (exploits, edge cases, feel problems) against the design pillars.
+
+After opening the PR (and after every push that answers a review):
+4. `pr-reviewer`: reviews the PR on GitHub (diff, body, CI, board card) against the plan flow, the acceptance criteria and the code rules, and posts APPROVE, REQUEST CHANGES or WAITING as a PR comment. On REQUEST CHANGES, fix, push and run it again. Stop after 3 rounds that still request changes and ask SR. The task is done for the chat only on APPROVE.

@@ -4,7 +4,57 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M1.2: Headless test harness**: issue #2 (see `plan/M1-setup.md`).
+- **M2: Movement** (see `plan/M2-movement.md`). Run with `/run-milestone M2`. M2.1 (input layer) and M2.5 (Windows build) start first.
+- The `Release M1: Setup` PR (`dev` → `main`) waits for SR's playtest and merge, then the `v0.1.0` tag.
+- M2.2 handoff notes from the M1.3 review are on issue #5 (ceiling blocker, facing cue, ledge tile); questions for SR are on #52.
+
+## 2026-12-12: M1 Setup complete
+
+- M1.1 scaffold, M1.2 headless scenario harness (#54) and M1.3 greybox art kit with a torch-lit test room (#56) are all in `dev`. CI runs build, unit tests and 4 scenarios on `ubuntu-latest`.
+- Workflow added along the way: hands-off merges into `dev` guarded by `.claude/hooks/guard-merge.py`, the `pr-reviewer` agent, and the no-AI-attribution rule (#55).
+
+## 2026-12-12: M1.3 Placeholder art kit
+
+- Greybox kit in `scenes/kit/`, all Godot primitives in text scenes: `Character` (1.8 m capsule, origin at the feet, facing -Z, a visor marks the front, `WeaponSocket` holding `Greatsword`), `Greatsword`, `TrainingDummy`, `FloorTile` / `FloorTileAlt` (2 x 2 m, top at y = 0, checkerboard), `WallTile` (2 x 3 m), `Pillar`, `Torch` (warm `OmniLight3D` with shadows), and `Lighting` (dark `WorldEnvironment` plus a faint cool moonlight). Flat materials in `scenes/kit/materials/`.
+- `scenes/TestRoom.tscn`: a closed 10 x 10 m room with four torches, the character at the origin, the dummy 3 m ahead, and a fixed camera behind the character.
+- Scenario `test_room` checks the capsule, sword, dummy, environment, a torch in range of the character, the camera seeing the character, a floor under the character and walls on all four sides (raycasts). Screenshot: `docs/screenshots/m1.3-test-room.png` (LFS; `docs/screenshots/.gdignore` keeps Godot from importing it, since CI checks out LFS pointers).
+- For M2.2: `Character` is visual only (`Node3D` root, no collision); wrap or reparent it under the `CharacterBody3D`. Floor, wall and pillar tiles are `StaticBody3D` with box collision. The room camera is a fixed placeholder for the screenshot, not the game camera.
+- For M2.4/M3: `TrainingDummy` is visual only: no collision and no hit area yet.
+- For M2.2: the floor is 25 separate box colliders edge to edge, so a sliding capsule may catch on the seams. Either use one floor collider (tiles visual only) or prove the seams are harmless with a walk-across-seams scenario.
+- For M2.2: the placeholder camera sits straight behind the character, so the capsule hides a target 3 m ahead. The real camera should keep a target in front visible (for example an over-the-shoulder offset).
+- No torch flicker yet; add it with the mood/art work if wanted (it must use `delta`, not wall-clock time).
+
+## 2026-12-11: No AI attribution in commits or PRs
+
+- Commits carry no `Co-Authored-By` or other AI attribution trailer, and PR bodies no attribution line (CLAUDE.md, "Git" and "Merging"). The blank squash message is not enough: GitHub copies `Co-Authored-By` trailers from a PR's commits into the squash commit.
+- `.claude/hooks/guard-merge.py` blocks the merge when a PR commit, the PR body or the merge command has one; `pr-reviewer` treats it as blocking.
+- The M1.2 squash commit on `dev` had such a trailer. At SR's request `dev` was rewritten once to drop it (same tree, now `8299340`).
+
+## 2026-12-11: M1.2 Headless test harness
+
+- `ScenarioRunner` autoload (`scripts/Testing/`): `-- --scenario <name>` loads the scenario's scene, plays a frame-indexed timeline (input, checks, screenshots) and exits 0/1. `--screenshot <dir>` saves PNGs at marked frames (needs a window). `--list-scenarios` lists them. How to write and run one: "Scenarios" in `CLAUDE.md`.
+- Scenarios: `boot` (Main loads, physics frames advance), `selftest_input` (scripted presses behave like real ones), `selftest_fail` (must exit 1; kept as a self-test).
+- Any engine or script error logged during a scenario fails it (a `Logger` added via `OS.AddLogger`); the RNG is seeded; scenario names must be unique. `tools/run-scenarios.sh` runs each scenario in its own Godot process and also requires the runner's PASS line. CI runs it after the unit tests, with Godot 4.8 .NET for Linux downloaded once and cached.
+- Decisions: scripted input goes through `Input.ParseInputEvent` one tick early, so on frame N gameplay sees "pressed" and "just pressed" together, like a real key (`Input.ActionPress` in 4.8 sets "just pressed" a tick late). This needs exactly one physics tick per rendered frame, so scenarios run with `--fixed-fps 60` and the runner fails if ticks and frames drift apart.
+- Screenshots are also taken one tick early, so `Screenshot(N)` shows what `Check(N)` sees.
+- Open for M2.1: the harness only presses InputMap actions. Mouse position/aim and analog axes need new step kinds before the first combat scenario.
+- For M2.5: the `ScenarioRunner` autoload and the scenarios ship in every build, so `-- --scenario` also works in exported zips. Decide there whether to strip them from release exports.
+
+## 2026-12-11: Hands-off workflow (experiment)
+
+SR wants to be involved only at critical points, and chose to try this in this repo to see how far the agents can run.
+- **pr-reviewer agent** (`.claude/agents/pr-reviewer.md`) does the code review of every PR and posts APPROVE / REQUEST CHANGES / WAITING as a PR comment that names the head commit it reviewed. It comments instead of approving because GitHub blocks approving your own PR. It runs locally, not as a paid GitHub Action (money rule).
+- **Chats merge task PRs into `dev` themselves** on APPROVE + green CI, unless the PR has `needs-SR` or `sr-playtest`. `.claude/hooks/guard-merge.py` (PreToolUse) enforces this and only allows `gh pr merge <n> --squash` into `dev`. Releases into `main` stay SR's.
+- **Critical points** are listed in CLAUDE.md, "When to stop and ask SR". Non-blocking questions go to the pinned issue #52 "Decisions for SR".
+- **Gates:** plan tasks now have `Depends on:` and `Gate:` lines. Gated so far: M2.2 and M2.3 (SR playtest). Labels: `needs-SR`, `sr-playtest`, `decisions`.
+- **Orchestrator:** `/run-milestone M2` (`.claude/skills/run-milestone/`) runs a milestone from one chat, with parallel workers in worktrees.
+- **New task M2.5** (issue #53): Windows build zip from CI on ubuntu, attached to release PRs and tagged releases.
+- If this causes trouble, go back to "SR merges every PR" by restoring the `gh pr merge` deny in `.claude/settings.json`.
+
+## 2026-12-11: dev branch flow
+
+- `dev` is now the default and integration branch; task branches `<type>/<task-id>-<name>` from `dev`, squash-merged PRs into `dev`, milestone release PRs `dev` → `main` tagged `v0.<m>.0`. See `adr/0003-branching.md`.
+- Repo settings: branches auto-delete on merge, rebase merge off.
 
 ## 2026-12-11: Board and money rule
 

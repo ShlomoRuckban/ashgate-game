@@ -16,8 +16,36 @@ This covers, among others: paid GitHub features or plan upgrades, Git LFS storag
 
 ## Roles
 
-- **Claude writes all code**, tests and docs, and opens PRs.
-- **SR reviews, playtests and merges.** Never merge your own PR. Never push to `main` directly.
+- **Claude writes all code**, tests and docs, opens PRs, and merges task PRs into `dev` under the rules in "Merging" below.
+- **The `pr-reviewer` agent does the code review** of every PR and posts its verdict as a PR comment.
+- **SR is involved only at the critical points** listed in "When to stop and ask SR": feel playtests, release playtests and real decisions. SR can still read code or merge anything whenever they want.
+- Never push to `main` or `dev` directly.
+
+This hands-off setup is an experiment SR chose for this repo only (2026-12-11). If it causes trouble, SR may switch back to "SR merges every PR".
+
+## Merging
+
+A chat may squash-merge its own task PR into `dev` with `gh pr merge <n> --squash` when all of these hold. The hook `.claude/hooks/guard-merge.py` checks them and blocks the merge otherwise; never work around it.
+- The PR targets `dev`. Releases (`dev` → `main`) and hotfixes into `main` are always merged by SR.
+- CI is green.
+- The latest `pr-reviewer` comment is APPROVE for the current head commit.
+- The PR has neither the `needs-SR` label (waiting for an SR decision) nor `sr-playtest` (the task is gated on SR's playtest; SR merges it or removes the label).
+- No commit on the PR has a `Co-Authored-By` trailer and the body has no AI attribution line (see "Git").
+
+After merging, pull `dev` and check that CI on `dev` is green. If `dev` breaks, fixing it comes before any other task.
+
+## When to stop and ask SR
+
+Stop, label the PR (or issue) `needs-SR`, and say why in a comment only when:
+1. The design has to change (design.md would need editing).
+2. Something could cost money (money rule).
+3. A content-rule question you can't settle from `docs/adr/0002`.
+4. `pr-reviewer` still requests changes after 3 rounds.
+5. A task marked `Gate: SR playtest` in its plan file has an approved PR: label it `sr-playtest` instead, and put what to try in the PR body.
+6. A milestone's release PR is ready.
+7. A decision that would be expensive to undo.
+
+Anything else: choose the option you'd recommend, record it in `docs/progress.md`, and keep going. Post non-blocking questions (including the designer's "Open design questions for SR") as a comment on the pinned **Decisions for SR** issue, one comment per question, phrased so "yes" accepts what you did. SR answers in batches; a "no" becomes a follow-up task.
 
 ## Commands
 
@@ -30,7 +58,48 @@ dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat)
 "$GODOT" --headless --path . --quit-after 30   # smoke run; prints "Ashgate boot OK"
 ```
 
-Scenario tests (from M1.2): see the "Scenarios" section once it exists.
+Scenario tests: see "Scenarios" below.
+
+## Scenarios
+
+Scenarios are scripted gameplay tests that run in the real game, headless. The runner is the `ScenarioRunner` autoload (`scripts/Testing/`); it does nothing in a normal run.
+
+```bash
+dotnet build Ashgate.sln && "$GODOT" --headless --path . --import   # after changing C# or assets
+tools/run-scenarios.sh                    # all scenarios (also what CI runs)
+tools/run-scenarios.sh boot               # only some
+"$GODOT" --headless --path . --fixed-fps 60 -- --scenario boot      # one, raw: exit 0 = pass, 1 = fail
+"$GODOT" --path . --fixed-fps 60 -- --scenario boot --screenshot <dir>   # also save PNGs (needs a window, no --headless)
+```
+
+`--fixed-fps 60` is required: the runner fails the scenario if physics ticks and rendered frames drift apart. Any error the engine logs during a scenario fails it, including C# exceptions in node callbacks (Godot logs those instead of crashing). `tools/run-scenarios.sh` additionally requires the runner's own `PASS` line, so game code calling `Quit(0)` early doesn't count as a pass.
+
+Writing one: add a class in `scripts/Scenarios/` deriving from `Ashgate.Testing.Scenario`. It's found by reflection, so there's nothing to register.
+
+```csharp
+public sealed class DodgeScenario : Scenario
+{
+    public override string Name => "dodge_iframes";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";   // default: Main.tscn
+
+    public override void Build(ScenarioScript s) => s
+        .Tap(10, "dodge")                                   // press on frame 10, release on 11
+        .Check(14, "player is invulnerable", ctx => ctx.Get<Player>("Player").IsInvulnerable)
+        .Screenshot(14, "mid_dodge")
+        .End(60);
+}
+```
+
+- Frame 0 is right after the scene is ready, before any gameplay physics tick. Steps on frame N see the game after N physics ticks and run before gameplay nodes' `_PhysicsProcess` for that tick. Steps on the same frame run in the order written.
+- `Press`/`Release`/`Tap` use InputMap actions (from frame 1). On frame N gameplay sees the action pressed and just pressed together, exactly like a real key, and `_Input` handlers get the event.
+- `Check(frame, description, predicate)` fails the scenario when false. In `At(frame, ctx => ...)`, call `ScenarioContext.Fail("why")` to fail with a message. `ctx.Get<T>(path)` finds a node under the scene root.
+- A `Press` and `Release` on the same frame is a tap shorter than one frame: just pressed and just released are both true, `IsActionPressed` is false. Gameplay must not miss such taps.
+- `Screenshot(frame, label)` saves `<dir>/<name>_<frame>_<label>.png` in screenshot mode, showing the same state a `Check` on that frame sees (from frame 1). It does nothing otherwise. Keep screenshots out of the repo unless a PR needs one.
+- The scenario passes when it reaches `End(frame)` (default: the last step's frame) with no failed step.
+- Names are unique and lower_snake_case; a duplicate makes every run fail.
+- Self-tests that must fail set `ExpectFailure => true`. The script expects exit code 1 and a failed check for them (`selftest_fail` proves failures are reported).
+- The global RNG is seeded with `ScenarioRunner.RandomSeed` before the scene loads. Gameplay timing must use `delta` or tick counts, never wall-clock time (`Time.GetTicksMsec`): scenarios run much faster than real time.
+- Every run boots `Main` first, then switches to the scenario's scene (a fresh instance, even if it is `Main.tscn`). Anything `Main` sets up globally in `_Ready` is still there when the scenario starts.
 
 ## Code rules
 
@@ -49,7 +118,12 @@ Scenario tests (from M1.2): see the "Scenarios" section once it exists.
 
 ## Git
 
-- Branch per task: `m2.1-short-name`. Commits authored as `SR` (set in this repo's local git config).
+- **Branches:** `main` is stable and only changes at milestone releases. `dev` is the integration branch and the repo's default. Every task starts from an up-to-date `dev` on its own branch named `<type>/<task-id>-<short-name>`, where type is `feat`, `fix`, `docs`, `chore`, `test` or `refactor` (for example `feat/m2.3-dodge-iframes`).
+- **Task PRs** target `dev` and are squash-merged (one commit per task on `dev`, titled with the PR title) by the chat under "Merging" above, or by SR for gated tasks. Branches are deleted on merge automatically. To catch up with `dev`, merge `origin/dev` into your branch; never rebase a pushed branch (force-push is denied).
+- **Releases:** when a milestone's tasks are all in `dev`, open a PR `dev` → `main` titled `Release M2: Movement`, merged with a merge commit (not squash). After SR merges it, tag `main` as `v0.<milestone>.0` (for example `v0.2.0`) with `git tag -a v0.2.0 -m "M2: Movement"` and push the tag.
+- **Hotfixes** (rare): branch `fix/...` from `main`, PR into `main`, then merge `main` back into `dev`.
+- Never push to `main` or `dev` directly and never force-push. Never merge into `main`. GitHub Pro would enforce this but costs money, so the project settings deny these commands and the merge hook guards `gh pr merge` instead.
+- Commit messages: imperative and short (`Add dodge frame data`), with no `Co-Authored-By` or other AI attribution trailer. Commits authored as `SR` (set in this repo's local git config). Squash merges use the PR title with a blank message (repo setting), but GitHub still copies `Co-Authored-By` trailers from the PR's commits into the squash commit, so every commit on a branch must be free of them. PR bodies carry no AI attribution line either.
 - Binary assets go through Git LFS (see `.gitattributes`). Free quota is 10 GiB storage and 10 GiB bandwidth per month; don't commit large source files (`.blend` working files, raw recordings) unless needed. CI checks out without LFS.
 - PR body: what changed, how it maps to the task's acceptance criteria, a playtest note (what to try, what should happen), screenshots when visual.
 - Board: https://github.com/users/ShlomoRuckban/projects/2. Move your task's card to In Progress when you start and In Review when the PR is open; the PR body says `Closes #<issue>`. Details in `docs/plan/README.md`.
@@ -60,3 +134,8 @@ Before opening a PR, run them in this order and fix what they find:
 1. `test-runner`: builds, runs unit and scenario tests, reports failures.
 2. `plan-reviewer`: checks the diff against design.md, the task's acceptance criteria and the content rule.
 3. `designer`: tries to break the feature (exploits, edge cases, feel problems) against the design pillars.
+
+After opening the PR (and after every push that answers a review):
+4. `pr-reviewer`: reviews the PR on GitHub (diff, body, CI, board card) against the plan flow, the acceptance criteria and the code rules, and posts APPROVE, REQUEST CHANGES or WAITING as a PR comment. On REQUEST CHANGES, fix, push and run it again. Stop after 3 rounds that still request changes and ask SR. On APPROVE, merge under "Merging" (or label `sr-playtest` for gated tasks).
+
+To run a whole milestone from one chat, use the `run-milestone` skill (`/run-milestone M2`).

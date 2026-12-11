@@ -3,11 +3,14 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, dev]
 
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  GODOT_VERSION: '4.8'
 
 jobs:
   build-test:
@@ -24,3 +27,27 @@ jobs:
       - run: dotnet restore Ashgate.sln
       - run: dotnet build Ashgate.sln --no-restore -c Release
       - run: dotnet test Ashgate.sln --no-build -c Release --logger "console;verbosity=normal"
+
+      # Scenario tests: Godot .NET, headless. The download (~100 MB) is cached
+      # by version, so it only happens when GODOT_VERSION changes.
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-mono-linux-x86_64
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          name="Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64"
+          curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/${name}.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot-unzip
+          mv "/tmp/godot-unzip/${name}" ~/godot
+          mv ~/godot/"Godot_v${GODOT_VERSION}-stable_mono_linux.x86_64" ~/godot/godot
+          chmod +x ~/godot/godot
+      # Running the project from the editor binary loads the Debug assembly.
+      - run: dotnet build Ashgate.csproj --no-restore -c Debug
+      - name: Import project
+        run: ~/godot/godot --headless --path . --import
+      - name: Run scenarios
+        run: GODOT=~/godot/godot tools/run-scenarios.sh

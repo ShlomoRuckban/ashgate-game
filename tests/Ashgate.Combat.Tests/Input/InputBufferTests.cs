@@ -211,7 +211,52 @@ public class InputBufferTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new InputBuffer(-1));
         Assert.Throws<ArgumentOutOfRangeException>(() => new InputBuffer(Window, capacity: 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new InputBuffer(Window, sequenceGapTicks: -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => InputBuffer.TicksFor(-0.1, 60));
         Assert.Throws<ArgumentOutOfRangeException>(() => InputBuffer.TicksFor(0.3, 0));
+    }
+    [Fact]
+    public void Sequence_gap_is_independent_of_the_press_window()
+    {
+        var buffer = new InputBuffer(Window, sequenceGapTicks: 5);
+        buffer.Add(Cmd(100));
+        buffer.Add(Cmd(110));
+
+        Assert.Equal(5, buffer.SequenceGapTicks);
+        Assert.Equal([110L], buffer.Chain(110).Select(c => c.Tick));
+        Assert.Empty(buffer.Chain(116));
+        Assert.True(buffer.TryConsume(116, c => c.Tick == 100, out _));
+    }
+
+    [Fact]
+    public void Sequence_gap_can_be_longer_than_the_press_window()
+    {
+        var buffer = new InputBuffer(5, sequenceGapTicks: 30);
+        buffer.Add(Cmd(100));
+        buffer.Add(Cmd(125));
+
+        Assert.Equal(2, buffer.Chain(125).Count);
+        Assert.False(buffer.TryConsume(125, c => c.Tick == 100, out _));
+    }
+
+    [Fact]
+    public void Sequence_gap_defaults_to_the_press_window()
+    {
+        Assert.Equal(Window, new InputBuffer(Window).SequenceGapTicks);
+    }
+
+    [Fact]
+    public void EndChain_consumes_everything_and_starts_a_new_chain()
+    {
+        var buffer = new InputBuffer(Window);
+        buffer.Add(Cmd(100));
+        buffer.Add(Cmd(104, CommandKind.Jump));
+        buffer.EndChain();
+        buffer.Add(Cmd(104, CommandKind.AttackRight));
+
+        Assert.False(buffer.TryConsume(105, CommandKind.AttackLeft, out _));
+        Assert.False(buffer.TryConsume(105, CommandKind.Jump, out _));
+        Assert.Equal([CommandKind.AttackRight], buffer.Chain(105).Select(c => c.Kind));
+        Assert.True(buffer.TryConsume(105, CommandKind.AttackRight, out _));
     }
 }

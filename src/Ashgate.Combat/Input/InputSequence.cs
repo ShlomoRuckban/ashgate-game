@@ -160,6 +160,18 @@ public sealed class SequenceMatcher<TId> where TId : notnull
         return best >= 0;
     }
 
+    /// <summary>
+    /// Matches the buffer's chain at <paramref name="now"/> and, on a match, ends
+    /// the chain (<see cref="InputBuffer.EndChain"/>) so the same presses can't fire
+    /// it again or also count as buffered basic attacks.
+    /// </summary>
+    public bool TryFire(InputBuffer buffer, long now, out TId id)
+    {
+        if (!TryMatch(buffer.Chain(now), out id)) return false;
+        buffer.EndChain();
+        return true;
+    }
+
     private static bool IsBetter(InputSequence a, InputSequence b) =>
         a.Steps.Count != b.Steps.Count ? a.Steps.Count > b.Steps.Count : a.DirectedSteps > b.DirectedSteps;
 }

@@ -15,9 +15,16 @@ namespace Ashgate.Controls;
 /// </summary>
 public partial class PlayerInput : Node
 {
+    public const double DefaultBufferSeconds = 0.3;
+    public const double DefaultSequenceGapSeconds = 0.3;
+
     /// <summary>How long a press stays usable (design.md, Skills: "~0.3 s").</summary>
     [Export(PropertyHint.Range, "0,1,0.01,suffix:s")]
-    public double BufferSeconds { get; set; } = 0.3;
+    public double BufferSeconds { get; set; } = DefaultBufferSeconds;
+
+    /// <summary>Longest gap between two steps of a skill sequence.</summary>
+    [Export(PropertyHint.Range, "0,1,0.01,suffix:s")]
+    public double SequenceGapSeconds { get; set; } = DefaultSequenceGapSeconds;
 
     /// <summary>Move length below which no direction counts as held.</summary>
     [Export(PropertyHint.Range, "0,1,0.01")]
@@ -53,13 +60,10 @@ public partial class PlayerInput : Node
     public override void _Ready()
     {
         ProcessPhysicsPriority = int.MinValue + 1;
-        var seconds = BufferSeconds;
-        if (!(seconds >= 0))
-        {
-            GD.PushWarning($"[input] {Name}: BufferSeconds {seconds} is invalid; using 0.3");
-            seconds = 0.3;
-        }
-        Buffer = new InputBuffer(InputBuffer.TicksFor(seconds, Math.Max(1, Engine.PhysicsTicksPerSecond)));
+        var tps = Math.Max(1, Engine.PhysicsTicksPerSecond);
+        var window = InputBuffer.TicksFor(ValidSeconds(BufferSeconds, DefaultBufferSeconds, nameof(BufferSeconds)), tps);
+        var gap = InputBuffer.TicksFor(ValidSeconds(SequenceGapSeconds, DefaultSequenceGapSeconds, nameof(SequenceGapSeconds)), tps);
+        Buffer = new InputBuffer(window, gap);
         Frame = InputFrame.Empty((long)Engine.GetPhysicsFrames());
     }
 
@@ -67,6 +71,13 @@ public partial class PlayerInput : Node
     {
         Frame = CommandTranslator.Translate((long)Engine.GetPhysicsFrames(), Sample(), DirectionDeadzone);
         Buffer.AddRange(Frame.Presses);
+    }
+
+    private double ValidSeconds(double seconds, double fallback, string property)
+    {
+        if (seconds >= 0) return seconds;
+        GD.PushWarning($"[input] {Name}: {property} {seconds} is invalid; using {fallback}");
+        return fallback;
     }
 
     private static RawInput Sample()

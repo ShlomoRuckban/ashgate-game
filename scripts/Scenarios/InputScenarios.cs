@@ -99,7 +99,8 @@ public sealed class InputCommandsScenario : Scenario
 
     public override void Build(ScenarioScript s) => s
         .At(0, _ => _base = (long)Engine.GetPhysicsFrames(), "record the tick of frame 0")
-        .Check(0, "buffer window is 0.3 s = 18 ticks", ctx => Pi(ctx).Buffer.WindowTicks == 18)
+        .Check(0, "buffer window and sequence gap are 0.3 s = 18 ticks", ctx =>
+            Pi(ctx).Buffer is { WindowTicks: 18, SequenceGapTicks: 18 })
 
         // S + LMB: an attack command carrying the Back direction.
         .Press(2, InputActions.MoveBack)
@@ -115,7 +116,7 @@ public sealed class InputCommandsScenario : Scenario
         .Check(9, "plain LMB has no direction", ctx =>
             Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft, Direction: Direction.None }])
         .Tap(12, InputActions.AttackRight)
-        .Check(13, "the buffer completes S+L L R", ctx =>
+        .Check(13, "the buffer fires S+L L R", ctx =>
         {
             var pi = Pi(ctx);
             var matcher = new SequenceMatcher<string>(
@@ -123,8 +124,10 @@ public sealed class InputCommandsScenario : Scenario
                 KeyValuePair.Create("pair", InputSequence.Parse("L R")),
                 KeyValuePair.Create("triple", InputSequence.Parse("S+L L R")),
             ]);
-            return matcher.TryMatch(pi.Buffer.Chain(pi.Tick), out var id) && id == "triple";
+            return matcher.TryFire(pi.Buffer, pi.Tick, out var id) && id == "triple";
         })
+        .Check(13, "firing used the presses up", ctx =>
+            Pi(ctx).Buffer.Chain(Pi(ctx).Tick).Count == 0 && !Pi(ctx).Buffer.TryConsume(Pi(ctx).Tick, CommandKind.AttackRight, out _))
 
         // Shift with A held, pressed and released inside one frame: still a dodge to the left.
         .Press(18, InputActions.MoveLeft)

@@ -182,4 +182,44 @@ public class InputSequenceTests
         Assert.True(m.TryMatch(buffer.Chain(125), out var id));
         Assert.Equal("pair", id);
     }
+    [Fact]
+    public void A_fired_sequence_is_used_up()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("double", "L L"));
+        buffer.Add(L(tick: 0));
+        buffer.Add(L(tick: 5));
+
+        Assert.True(m.TryFire(buffer, 5, out var id));
+        Assert.Equal("double", id);
+
+        buffer.Add(L(tick: 10));
+        Assert.False(m.TryFire(buffer, 10, out _));
+        Assert.Equal([10L], buffer.Chain(10).Select(c => c.Tick));
+    }
+
+    [Fact]
+    public void The_press_that_fires_a_sequence_is_not_also_a_buffered_attack()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("double", "L L"));
+        buffer.Add(L(tick: 0));
+        buffer.Add(L(tick: 5));
+
+        Assert.True(m.TryFire(buffer, 5, out _));
+        Assert.False(buffer.TryConsume(6, CommandKind.AttackLeft, out _));
+    }
+
+    [Fact]
+    public void TryFire_without_a_match_leaves_the_buffer_alone()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("triple", "L L R"));
+        buffer.Add(L(tick: 0));
+        buffer.Add(L(tick: 5));
+
+        Assert.False(m.TryFire(buffer, 5, out _));
+        Assert.Equal(2, buffer.Chain(5).Count);
+        Assert.True(buffer.TryConsume(5, CommandKind.AttackLeft, out _));
+    }
 }

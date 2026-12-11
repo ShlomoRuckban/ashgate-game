@@ -17,7 +17,7 @@ This covers, among others: paid GitHub features or plan upgrades, Git LFS storag
 ## Roles
 
 - **Claude writes all code**, tests and docs, and opens PRs.
-- **SR reviews, playtests and merges.** Never merge your own PR. Never push to `main` directly.
+- **SR reviews, playtests and merges.** Never merge your own PR. Never push to `main` or `dev` directly.
 
 ## Commands
 
@@ -49,7 +49,12 @@ Scenario tests (from M1.2): see the "Scenarios" section once it exists.
 
 ## Git
 
-- Branch per task: `m2.1-short-name`. Commits authored as `SR` (set in this repo's local git config).
+- **Branches:** `main` is stable and only changes at milestone releases. `dev` is the integration branch and the repo's default. Every task starts from an up-to-date `dev` on its own branch named `<type>/<task-id>-<short-name>`, where type is `feat`, `fix`, `docs`, `chore`, `test` or `refactor` (for example `feat/m2.3-dodge-iframes`).
+- **Task PRs** target `dev` and are squash-merged by SR (one commit per task on `dev`, titled with the PR title). Branches are deleted on merge automatically.
+- **Releases:** when a milestone's tasks are all in `dev`, open a PR `dev` → `main` titled `Release M2: Movement`, merged with a merge commit (not squash). After SR merges it, tag `main` as `v0.<milestone>.0` (for example `v0.2.0`) with `git tag -a v0.2.0 -m "M2: Movement"` and push the tag.
+- **Hotfixes** (rare): branch `fix/...` from `main`, PR into `main`, then merge `main` back into `dev`.
+- Never push to `main` or `dev` directly, never force-push them, never merge your own PR. GitHub Pro would enforce this but costs money, so the project settings deny these commands instead.
+- Commit messages: imperative and short (`Add dodge frame data`). Commits authored as `SR` (set in this repo's local git config).
 - Binary assets go through Git LFS (see `.gitattributes`). Free quota is 10 GiB storage and 10 GiB bandwidth per month; don't commit large source files (`.blend` working files, raw recordings) unless needed. CI checks out without LFS.
 - PR body: what changed, how it maps to the task's acceptance criteria, a playtest note (what to try, what should happen), screenshots when visual.
 - Board: https://github.com/users/ShlomoRuckban/projects/2. Move your task's card to In Progress when you start and In Review when the PR is open; the PR body says `Closes #<issue>`. Details in `docs/plan/README.md`.

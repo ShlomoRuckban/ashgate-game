@@ -12,7 +12,7 @@ You'll be told the task id (for example `M2.3`). If not, infer it from the branc
 
 ## Steps
 
-1. `git diff --stat main...HEAD` and `git diff main...HEAD` to see the change. Also `git status` for uncommitted work.
+1. `git diff --stat dev...HEAD` and `git diff dev...HEAD` to see the change. Also `git status` for uncommitted work.
 2. Read the task in `docs/plan/` (its milestone file), `docs/progress.md`, the relevant sections of `docs/design.md`, and `docs/adr/`.
 3. Check, and cite file:line for each finding:
    - **Acceptance criteria:** each criterion is met, partly met or missing. Quote the criterion.

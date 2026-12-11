@@ -10,6 +10,7 @@ config/features=PackedStringArray("4.8", "C#", "Forward Plus")
 
 [autoload]
 
+InputBindings="*res://scripts/Controls/InputBindings.cs"
 ScenarioRunner="*res://scripts/Testing/ScenarioRunner.cs"
 
 [dotnet]

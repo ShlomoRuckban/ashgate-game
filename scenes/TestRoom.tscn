@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=11 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
 [ext_resource type="PackedScene" path="res://scenes/kit/FloorTile.tscn" id="floor"]
@@ -8,8 +8,12 @@
 [ext_resource type="PackedScene" path="res://scenes/kit/Torch.tscn" id="torch"]
 [ext_resource type="PackedScene" path="res://scenes/kit/Character.tscn" id="character"]
 [ext_resource type="PackedScene" path="res://scenes/kit/TrainingDummy.tscn" id="dummy"]
+[ext_resource type="Script" path="res://scripts/Controls/PlayerInput.cs" id="player_input"]
 
 [node name="TestRoom" type="Node3D"]
+
+[node name="PlayerInput" type="Node" parent="."]
+script = ExtResource("player_input")
 
 [node name="Lighting" parent="." instance=ExtResource("lighting")]
 

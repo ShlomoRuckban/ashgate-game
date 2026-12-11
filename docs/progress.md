@@ -8,6 +8,18 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - The `Release M1: Setup` PR (`dev` → `main`) waits for SR's playtest and merge, then the `v0.1.0` tag.
 - M2.2 handoff notes from the M1.3 review are on issue #5 (ceiling blocker, facing cue, ledge tile); questions for SR are on #52.
 
+## 2026-12-12: M2.1 Input layer and rebindable keys
+
+- Every action in the design's control table is an InputMap action (names in `scripts/Controls/InputActions.cs`). Default keys live in `config/input_bindings.json`; the `InputBindings` autoload loads them at startup, then lays the player's `user://input_bindings.json` (same format) over them per action. A bad player entry logs a warning and keeps the default; a problem in the shipped file is an error. Keys bind by physical keycode (WASD stays put on AZERTY). Scenarios ignore the player file. No rebinding UI yet.
+- Engine-free input rules in `src/Ashgate.Combat/Input/`: `CommandTranslator` (raw button state → `InputFrame` of tick-stamped `InputCommand`s with the direction held at press time), `InputBuffer` (window 0.3 s = 18 ticks; `TryConsume` for buffered actions, `Chain` for sequences), `InputSequence` / `SequenceMatcher` (design notation `S+L`, `L L R`, `Jump → L → L → S+R`). 68 unit tests.
+- `PlayerInput` node (`scripts/Controls/`) is the only gameplay code that reads keys: each physics tick it builds the `InputFrame` and fills its buffer. It runs right after the scenario runner and before every gameplay node. `scenes/TestRoom.tscn` has one; M2.2's player should read `Frame` / `Buffer` from it.
+- Scenarios: `input_bindings` (every default key, player override and fallback rules, broken files), `input_commands` (presses become commands, sub-frame taps, held state, buffer expiry, a sequence matched from the buffer).
+- Decisions: timestamps are physics ticks (`Engine.GetPhysicsFrames()`), never wall-clock. Move is camera-relative intent, X right and Y forward (M2.2 maps it to world space). Direction = dominant axis with a 0.3 deadzone; an exact diagonal counts as forward/back so `S+LMB` still works while strafing. Same-tick presses are ordered Jump, Dodge, Guard, DownAttack, AttackLeft, AttackRight, skills. Dodge fires on the Shift press with the direction held at that moment; none held = backstep.
+- Sequence rules chosen: each step must follow the previous within the buffer window (the whole sequence may be longer than 0.3 s); the last step must be the newest press; any other press in between (dodge, guard, skill key) breaks it; a step without a direction accepts any direction (`N+L` means none held). When several match: longest wins, then more required directions, then the first registered. Two entries can't share a sequence or an id.
+- For M5: sequence steps don't know air state yet ("Jump + LMB = aerial" needs the character's state, not input). Skill-key presses are commands (`Skill`, slot 1–9) but nothing consumes them.
+- For M2.2: the camera zoom and show-cursor actions exist but aren't commands (camera and UI read them). Ctrl-held clicks still produce attack commands; decide there whether the cursor mode should block them.
+- For M2.5: `config/input_bindings.json` is a recognised resource (`ResourceLoader.Exists` is true), so an "export all resources" preset includes it; the export check should still confirm the game finds it.
+
 ## 2026-12-12: M1 Setup complete
 
 - M1.1 scaffold, M1.2 headless scenario harness (#54) and M1.3 greybox art kit with a torch-lit test room (#56) are all in `dev`. CI runs build, unit tests and 4 scenarios on `ubuntu-latest`.

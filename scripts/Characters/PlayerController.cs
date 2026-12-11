@@ -41,7 +41,7 @@ public partial class PlayerController : CharacterBody3D
 
     [ExportGroup("Landing")]
     [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int LandingTicks { get; set; } = 6;
-    [Export(PropertyHint.Range, "0,30,0.5,suffix:m/s")] public float LandingMinFallSpeed { get; set; } = 5f;
+    [Export(PropertyHint.Range, "0,30,0.5,suffix:m/s")] public float LandingMinFallSpeed { get; set; } = 11f;
     [Export(PropertyHint.Range, "0,1,0.05")] public float LandingSpeedFactor { get; set; } = 0.5f;
 
     /// <summary>How much the visual squashes at the start of the landing state (0 = none).</summary>

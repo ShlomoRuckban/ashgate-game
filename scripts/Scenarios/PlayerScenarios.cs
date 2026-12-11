@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Movement;
 using Ashgate.Controls;
@@ -73,8 +75,8 @@ public sealed class PlayerMovementScenario : Scenario
         s.Check(260, "standing on the ledge", ctx =>
                 Player(ctx) is var p && p.IsOnFloor() && p.Motor.State == MotorState.Grounded
                 && Mathf.Abs(p.GlobalPosition.Y - LedgeTop) < 0.02f && p.GlobalPosition.X < -3.2f && Mathf.Abs(p.GlobalPosition.Z) < 0.05f)
-            .Check(260, "the jump peaked near the jump height and landed hard", ctx =>
-                Mathf.Abs(_peakY - Player(ctx).JumpHeight) < 0.1f && _sawLanding)
+            .Check(260, "the jump peaked near the jump height and landed without the landing slowdown", ctx =>
+                Mathf.Abs(_peakY - Player(ctx).JumpHeight) < 0.1f && !_sawLanding)
             .Screenshot(260, "on_ledge")
             .End(260);
     }
@@ -89,6 +91,45 @@ public sealed class PlayerMovementScenario : Scenario
     internal static PlayerController Player(ScenarioContext ctx) => ctx.Get<PlayerController>("Player");
 
     internal static ThirdPersonCamera Camera(ScenarioContext ctx) => ctx.Get<ThirdPersonCamera>("PlayerCamera");
+}
+
+/// <summary>
+/// A running jump on flat ground keeps its pace: no landing slowdown after an
+/// ordinary jump, only after falls longer than a full jump.
+/// </summary>
+public sealed class PlayerRunningJumpScenario : Scenario
+{
+    private const float MinSpeed = 5.5f;
+    private const int AfterLandingTicks = 15;
+
+    private int _landedFrame = -1;
+    private float _minSpeed = float.MaxValue;
+
+    public override string Name => "player_running_jump";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => PlayerMovementScenario.Player(ctx).Teleport(new Vector3(2, 0, 4.5f)), "start at the south side")
+            .Press(10, InputActions.MoveForward)
+            .Tap(40, InputActions.Jump)
+            .Release(110, InputActions.MoveForward);
+        for (var f = 41; f <= 110; f++)
+            s.At(f, ctx =>
+            {
+                var p = PlayerMovementScenario.Player(ctx);
+                if (_landedFrame < 0 && p.LastEvents.HasFlag(Combat.Movement.MotorEvents.Landed)) _landedFrame = ctx.Frame;
+                if (_landedFrame >= 0 && ctx.Frame <= _landedFrame + AfterLandingTicks)
+                    _minSpeed = Mathf.Min(_minSpeed, new Vector2(p.Velocity.X, p.Velocity.Z).Length());
+            }, "track speed after landing");
+        s.Check(110, "the jump landed", _ => _landedFrame > 0 && _landedFrame + AfterLandingTicks <= 110)
+            .Check(110, $"running speed stays above {MinSpeed} m/s for {AfterLandingTicks} ticks after landing", ctx =>
+            {
+                ctx.Log($"landed on frame {_landedFrame}, lowest speed after {_minSpeed:F2} m/s");
+                return _minSpeed >= MinSpeed;
+            })
+            .End(110);
+    }
 }
 
 /// <summary>
@@ -112,10 +153,24 @@ public sealed class PlayerCameraScenario : Scenario
             var player = Player(ctx).GlobalPosition;
             return cam.Z > player.Z + 3f && cam.X > player.X + 0.3f && cam.Y > 2f;
         })
-        .Check(1, "the dummy ahead is in view and the player doesn't hide it", ctx =>
+        .Check(1, "the dummy's torso is on screen, clear of the player's body and sword", ctx =>
         {
+            var cam = Cam(ctx);
             var torso = ctx.Get<Node3D>("TrainingDummy/Torso").GlobalPosition;
-            return Cam(ctx).IsPositionInFrustum(torso) && !Hits(ctx, Cam(ctx).GlobalPosition, torso, 2);
+            var shapes = ScreenHulls(cam, ctx.Get<Node>("Player/Character/Body"))
+                .Concat(ScreenHulls(cam, ctx.Get<Node>("Player/Character/WeaponSocket/Greatsword"))).ToList();
+            // Middle and 0.25 m above and below it (the torso is 0.8 m tall).
+            foreach (var y in new[] { -0.25f, 0f, 0.25f })
+            {
+                var point = torso + Vector3.Up * y;
+                var screen = cam.UnprojectPosition(point);
+                if (!cam.IsPositionInFrustum(point) || shapes.Any(h => Geometry2D.IsPointInPolygon(screen, h)))
+                {
+                    ctx.Log($"torso point {point} at {screen} is hidden behind the player");
+                    return false;
+                }
+            }
+            return true;
         })
         .Screenshot(2, "start")
 
@@ -159,16 +214,19 @@ public sealed class PlayerCameraScenario : Scenario
         // A wall right behind: the camera pulls in and still sees the player.
         .At(50, ctx =>
         {
-            Player(ctx).Teleport(new Vector3(0, 0, 3.5f));
+            Player(ctx).Teleport(new Vector3(0, 0, 4.2f));
             Rig(ctx).SetLook(0, Mathf.DegToRad(-15));
         }, "back the player up to the south wall")
         .Check(52, "the camera pulled in front of the wall", ctx =>
             Cam(ctx).GlobalPosition.Z < 4.8f && Rig(ctx).ArmLength < Rig(ctx).ZoomTarget - 1f)
         .Check(52, "nothing solid between the camera and the player's head", ctx =>
             !Hits(ctx, Cam(ctx).GlobalPosition, Player(ctx).GlobalPosition + Vector3.Up * 1.6f, 1))
+        .Check(52, "with the arm that short, the player's visual is hidden so it doesn't fill the screen", ctx =>
+            Rig(ctx).ArmLength < Rig(ctx).HideTargetBelowArm && !ctx.Get<Node3D>("Player/Character").Visible)
         .Screenshot(52, "against_wall")
         .At(55, ctx => Player(ctx).Teleport(Vector3.Zero), "back to the middle")
         .Check(115, "the arm eases back out once clear", ctx => Mathf.Abs(Rig(ctx).ArmLength - Rig(ctx).ZoomTarget) < 0.05f)
+        .Check(115, "the player's visual shows again", ctx => ctx.Get<Node3D>("Player/Character").Visible)
 
         // Wheel zoom, clamped. Stand at the north side so the south wall doesn't cut the arm short.
         .At(117, ctx => Player(ctx).Teleport(new Vector3(0, 0, -2)), "move north")
@@ -188,6 +246,22 @@ public sealed class PlayerCameraScenario : Scenario
     private static ThirdPersonCamera Rig(ScenarioContext ctx) => PlayerMovementScenario.Camera(ctx);
     private static Camera3D Cam(ScenarioContext ctx) => ctx.Get<Camera3D>("PlayerCamera/Camera");
     private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
+
+    /// <summary>
+    /// Screen-space outline of each mesh at or under <paramref name="root"/>: the
+    /// convex hull of its projected bounding-box corners (never smaller than the mesh).
+    /// </summary>
+    private static IEnumerable<Vector2[]> ScreenHulls(Camera3D cam, Node root)
+    {
+        foreach (var node in root.FindChildren("*", nameof(MeshInstance3D), true, false).Append(root))
+        {
+            if (node is not MeshInstance3D mesh) continue;
+            var box = mesh.GetAabb();
+            var corners = new Vector2[8];
+            for (var i = 0; i < 8; i++) corners[i] = cam.UnprojectPosition(mesh.GlobalTransform * box.GetEndpoint(i));
+            yield return Geometry2D.ConvexHull(corners);
+        }
+    }
 
     /// <summary>True if a ray on <paramref name="mask"/> layers hits something between the two points.</summary>
     private static bool Hits(ScenarioContext ctx, Vector3 from, Vector3 to, uint mask)

@@ -34,8 +34,8 @@ public sealed record MovementTuning
     /// <summary>Ticks of the landing state after a hard landing (0 = none).</summary>
     public int LandingTicks { get; init; } = 6;
 
-    /// <summary>Fall speed at touchdown from which a landing is hard.</summary>
-    public float LandingMinFallSpeed { get; init; } = 5f;
+    /// <summary>Fall speed at touchdown from which a landing is hard (a full jump lands at about 10.6 m/s).</summary>
+    public float LandingMinFallSpeed { get; init; } = 11f;
 
     /// <summary>Run speed multiplier during the landing state.</summary>
     public float LandingSpeedFactor { get; init; } = 0.5f;

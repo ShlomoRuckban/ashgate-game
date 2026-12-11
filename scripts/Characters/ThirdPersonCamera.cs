@@ -22,11 +22,14 @@ public partial class ThirdPersonCamera : Node3D
     [Export] public NodePath PlayerInputPath { get; set; } = "../PlayerInput";
     [Export] public NodePath CameraPath { get; set; } = "Camera";
 
+    /// <summary>Player visual hidden when a wall pulls the camera very close.</summary>
+    [Export] public NodePath TargetVisualPath { get; set; } = "../Player/Character";
+
     /// <summary>Pivot height above the player's feet.</summary>
     [ExportGroup("Framing")]
-    [Export(PropertyHint.Range, "0,3,0.05,suffix:m")] public float PivotHeight { get; set; } = 1.6f;
+    [Export(PropertyHint.Range, "0,3,0.05,suffix:m")] public float PivotHeight { get; set; } = 2.1f;
     /// <summary>Sideways offset to the right, so the player doesn't hide what's ahead.</summary>
-    [Export(PropertyHint.Range, "-2,2,0.05,suffix:m")] public float ShoulderOffset { get; set; } = 0.55f;
+    [Export(PropertyHint.Range, "-2,2,0.05,suffix:m")] public float ShoulderOffset { get; set; } = 0.9f;
     [Export(PropertyHint.Range, "-89,89,1,suffix:°")] public float StartPitchDegrees { get; set; } = -15f;
     [Export(PropertyHint.Range, "-89,0,1,suffix:°")] public float MinPitchDegrees { get; set; } = -65f;
     [Export(PropertyHint.Range, "0,89,1,suffix:°")] public float MaxPitchDegrees { get; set; } = 35f;
@@ -45,13 +48,16 @@ public partial class ThirdPersonCamera : Node3D
     /// <summary>How fast the arm eases to a new zoom or back out after a wall (1/s).</summary>
     [Export(PropertyHint.Range, "0.5,60,0.5")] public float ZoomSharpness { get; set; } = 10f;
 
-    /// <summary>Radius of the sphere swept from the pivot to the camera.</summary>
+    /// <summary>Arm length below which the player's visual is hidden (0 = never).</summary>
     [ExportGroup("Collision")]
+    [Export(PropertyHint.Range, "0,3,0.05,suffix:m")] public float HideTargetBelowArm { get; set; } = 1.2f;
+    /// <summary>Radius of the sphere swept from the pivot to the camera.</summary>
     [Export(PropertyHint.Range, "0.05,1,0.01,suffix:m")] public float CollisionRadius { get; set; } = 0.25f;
     /// <summary>Layers that block the camera (world geometry only; not the player or invisible blockers).</summary>
     [Export(PropertyHint.Layers3DPhysics)] public uint CollisionMask { get; set; } = 1;
 
     private Node3D? _target;
+    private Node3D? _targetVisual;
     private PlayerInput? _input;
     private Camera3D? _camera;
     private readonly SphereShape3D _probe = new();
@@ -86,6 +92,7 @@ public partial class ThirdPersonCamera : Node3D
         _target = GetNodeOrNull<Node3D>(TargetPath);
         _input = GetNodeOrNull<PlayerInput>(PlayerInputPath);
         _camera = GetNodeOrNull<Camera3D>(CameraPath);
+        _targetVisual = GetNodeOrNull<Node3D>(TargetVisualPath);
         if (_target is null || _camera is null)
         {
             GD.PushError($"[camera] {Name}: needs a target at '{TargetPath}' and a Camera3D at '{CameraPath}'");
@@ -186,6 +193,7 @@ public partial class ThirdPersonCamera : Node3D
         _shoulder = Mathf.Abs(shoulderFree) < Mathf.Abs(_shoulder) ? shoulderFree : Mathf.Lerp(_shoulder, shoulderFree, ease);
         _arm = armFree < _arm ? armFree : Mathf.Lerp(_arm, armFree, ease);
         _camera!.Position = new Vector3(_shoulder, 0, _arm);
+        if (_targetVisual is not null) _targetVisual.Visible = _arm >= HideTargetBelowArm;
     }
 
     /// <summary>Fraction of <paramref name="motion"/> a sphere can travel from <paramref name="from"/> without touching the world.</summary>

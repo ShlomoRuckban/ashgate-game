@@ -207,11 +207,7 @@ public class CharacterMotorTests
     [Fact]
     public void A_hard_landing_slows_for_the_landing_ticks_then_recovers()
     {
-        var sim = new Sim();
-        sim.Settle();
-        sim.Tick(jump: true);
-        MotorEvents events;
-        do events = sim.Tick(jumpHeld: true); while (!events.HasFlag(MotorEvents.Landed));
+        var sim = FallFrom(3f);
         Assert.Equal(MotorState.Landing, sim.Motor.State);
         for (var i = 1; i < 6; i++)
         {
@@ -221,6 +217,31 @@ public class CharacterMotorTests
         Assert.True(sim.Motor.Velocity.Length() <= 3f + 1e-4f); // half speed
         sim.Tick(Forward);
         Assert.Equal(MotorState.Grounded, sim.Motor.State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void An_ordinary_jump_lands_without_the_landing_state(bool held)
+    {
+        var sim = new Sim();
+        sim.Settle();
+        sim.Tick(jump: true);
+        MotorEvents events;
+        do events = sim.Tick(jumpHeld: held); while (!events.HasFlag(MotorEvents.Landed));
+        Assert.Equal(MotorState.Grounded, sim.Motor.State);
+    }
+
+    /// <summary>Stands on a floor <paramref name="height"/> m up that then vanishes; returns on the landing tick at y = 0.</summary>
+    private static Sim FallFrom(float height)
+    {
+        var sim = new Sim { FloorY = height };
+        sim.Position.Y = height;
+        sim.Settle();
+        sim.FloorY = 0f;
+        MotorEvents events;
+        do events = sim.Tick(); while (!events.HasFlag(MotorEvents.Landed));
+        return sim;
     }
 
     [Fact]
@@ -239,11 +260,8 @@ public class CharacterMotorTests
     [Fact]
     public void Jumping_is_allowed_during_the_landing_state()
     {
-        var sim = new Sim();
-        sim.Settle();
-        sim.Tick(jump: true);
-        MotorEvents events;
-        do events = sim.Tick(jumpHeld: true); while (!events.HasFlag(MotorEvents.Landed));
+        var sim = FallFrom(3f);
+        Assert.Equal(MotorState.Landing, sim.Motor.State);
         Assert.True(sim.Motor.CanJump);
         Assert.True(sim.Tick(jump: true).HasFlag(MotorEvents.Jumped));
     }

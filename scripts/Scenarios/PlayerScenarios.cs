@@ -133,7 +133,7 @@ public sealed class PlayerRunningJumpScenario : Scenario
 }
 
 /// <summary>
-/// The camera starts behind the player's right shoulder with the dummy ahead
+/// The camera starts behind the player's shoulder with the dummy ahead
 /// in view, turns with scripted mouse motion (clamped pitch), hands its yaw to
 /// movement, ignores the mouse while Ctrl shows the cursor, zooms with the
 /// wheel, and pulls in in front of a wall.
@@ -147,11 +147,12 @@ public sealed class PlayerCameraScenario : Scenario
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s) => s
-        .Check(0, "the camera is behind the player and over the right shoulder", ctx =>
+        .Check(0, "the camera is behind the player, above and off to the shoulder side", ctx =>
         {
             var cam = Cam(ctx).GlobalPosition;
             var player = Player(ctx).GlobalPosition;
-            return cam.Z > player.Z + 3f && cam.X > player.X + 0.3f && cam.Y > 2f;
+            var side = Mathf.Sign(Rig(ctx).ShoulderOffset);
+            return cam.Z > player.Z + 3f && (cam.X - player.X) * side > 0.3f && cam.Y > 2f;
         })
         .Check(1, "the dummy's torso is on screen, clear of the player's body and sword", ctx =>
         {
@@ -159,10 +160,12 @@ public sealed class PlayerCameraScenario : Scenario
             var torso = ctx.Get<Node3D>("TrainingDummy/Torso").GlobalPosition;
             var shapes = ScreenHulls(cam, ctx.Get<Node>("Player/Character/Body"))
                 .Concat(ScreenHulls(cam, ctx.Get<Node>("Player/Character/WeaponSocket/Greatsword"))).ToList();
-            // Middle and 0.25 m above and below it (the torso is 0.8 m tall).
+            // A 3 x 3 grid over the torso (0.8 m tall, about 0.5 m wide), sideways as the camera sees it.
+            var right = cam.GlobalBasis.X;
             foreach (var y in new[] { -0.25f, 0f, 0.25f })
+            foreach (var x in new[] { -0.2f, 0f, 0.2f })
             {
-                var point = torso + Vector3.Up * y;
+                var point = torso + Vector3.Up * y + right * x;
                 var screen = cam.UnprojectPosition(point);
                 if (!cam.IsPositionInFrustum(point) || shapes.Any(h => Geometry2D.IsPointInPolygon(screen, h)))
                 {

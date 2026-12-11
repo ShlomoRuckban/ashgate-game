@@ -4,7 +4,7 @@ using Godot;
 namespace Ashgate.Characters;
 
 /// <summary>
-/// Over-the-shoulder camera rig. Mouse motion turns it, the wheel zooms, Ctrl
+/// Over-the-shoulder camera rig (left shoulder by default, see <see cref="ShoulderOffset"/>). Mouse motion turns it, the wheel zooms, Ctrl
 /// (held) shows the cursor and pauses mouse-look. It pulls in when a wall is
 /// between the player and the camera. Its yaw goes to <see cref="PlayerInput"/>
 /// so movement is camera-relative.
@@ -28,8 +28,11 @@ public partial class ThirdPersonCamera : Node3D
     /// <summary>Pivot height above the player's feet.</summary>
     [ExportGroup("Framing")]
     [Export(PropertyHint.Range, "0,3,0.05,suffix:m")] public float PivotHeight { get; set; } = 2.1f;
-    /// <summary>Sideways offset to the right, so the player doesn't hide what's ahead.</summary>
-    [Export(PropertyHint.Range, "-2,2,0.05,suffix:m")] public float ShoulderOffset { get; set; } = 0.9f;
+    /// <summary>
+    /// Sideways offset (positive = right), so the player doesn't hide what's ahead.
+    /// Left by default: the placeholder greatsword stands upright on the right.
+    /// </summary>
+    [Export(PropertyHint.Range, "-2,2,0.05,suffix:m")] public float ShoulderOffset { get; set; } = -0.9f;
     [Export(PropertyHint.Range, "-89,89,1,suffix:°")] public float StartPitchDegrees { get; set; } = -15f;
     [Export(PropertyHint.Range, "-89,0,1,suffix:°")] public float MinPitchDegrees { get; set; } = -65f;
     [Export(PropertyHint.Range, "0,89,1,suffix:°")] public float MaxPitchDegrees { get; set; } = 35f;
@@ -85,6 +88,14 @@ public partial class ThirdPersonCamera : Node3D
 
     public Camera3D? Camera => _camera;
 
+    /// <summary>
+    /// True while gameplay input is off (the dev console is open) or a text field
+    /// has focus: the camera then ignores the mouse and wheel and leaves the
+    /// cursor mode to whoever owns it.
+    /// </summary>
+    public bool LookBlocked =>
+        _input is { Enabled: false } || GetViewport()?.GuiGetFocusOwner() is LineEdit or TextEdit;
+
     public override void _Ready()
     {
         AddToGroup(Group);
@@ -124,11 +135,12 @@ public partial class ThirdPersonCamera : Node3D
     public override void _Notification(int what)
     {
         // Windows drops the mouse capture when the window loses focus; take it back.
-        if (what == NotificationApplicationFocusIn && IsInsideTree()) ApplyCursor();
+        if (what == NotificationApplicationFocusIn && IsInsideTree() && !LookBlocked) ApplyCursor();
     }
 
     public override void _UnhandledInput(InputEvent @event)
     {
+        if (LookBlocked) return;
         if (@event is InputEventMouseMotion motion && !_cursorShown)
         {
             var delta = motion.ScreenRelative;
@@ -150,7 +162,7 @@ public partial class ThirdPersonCamera : Node3D
     public override void _Process(double delta)
     {
         var show = Input.IsActionPressed(InputActions.ShowCursor);
-        if (show != _cursorShown)
+        if (show != _cursorShown && !LookBlocked)
         {
             _cursorShown = show;
             ApplyCursor();

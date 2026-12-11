@@ -2,6 +2,7 @@ using System;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Controls;
+using Ashgate.Dev;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -12,10 +13,10 @@ namespace Ashgate.Characters;
 /// moves with <c>MoveAndSlide</c> and turns to the motor's facing.
 /// Tunables are the exported properties below.
 /// </summary>
-public partial class PlayerController : CharacterBody3D
+public partial class PlayerController : CharacterBody3D, IDevCheatTarget
 {
     /// <summary>Group the player is in, so tools (camera, dev console) can find it from any scene.</summary>
-    public const string Group = "player";
+    public const string Group = IDevCheatTarget.PlayerGroup;
 
     [Export] public NodePath PlayerInputPath { get; set; } = "../PlayerInput";
 
@@ -57,6 +58,9 @@ public partial class PlayerController : CharacterBody3D
 
     /// <summary>Events of the latest physics tick.</summary>
     public MotorEvents LastEvents { get; private set; }
+
+    /// <summary>Dev cheat: takes no damage once damage exists (M3). Only the dev console sets it.</summary>
+    public bool GodMode { get; set; }
 
     /// <summary>Raised after <see cref="Teleport"/>, so followers (the camera) can snap.</summary>
     public event Action? Teleported;
@@ -114,6 +118,9 @@ public partial class PlayerController : CharacterBody3D
         ResetPhysicsInterpolation();
         Teleported?.Invoke();
     }
+
+    /// <summary>Dev console teleport: keeps the current facing.</summary>
+    public void TeleportTo(Vector3 position) => Teleport(position, _motor.Yaw);
 
     private void UpdateVisual()
     {

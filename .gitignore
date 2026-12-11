@@ -1,0 +1,26 @@
+# Godot
+.godot/
+/android/
+*.translation
+export_presets.cfg.local
+
+# .NET
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.idea/
+TestResults/
+
+# Builds and local output
+/build/
+/exports/
+*.log
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Claude Code local settings (personal, never shared)
+.claude/settings.local.json

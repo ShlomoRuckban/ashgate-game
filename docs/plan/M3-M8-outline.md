@@ -1,0 +1,61 @@
+# M3 to M8: outline
+
+These are outlines. The first chat of each milestone (task `Mx.0`) turns its outline into its own file (`M3-combat.md` and so on) with task-level acceptance criteria, checked against what earlier milestones actually built.
+
+## M3: Combat core
+
+- M3.1: Hit detection: hitboxes and hurtboxes, damage events, the server-authority boundary (who decides a hit).
+- M3.2: LMB and RMB chains with cancel windows and frame data in data files; `Ashgate.Combat` owns chain logic.
+- M3.3: Hit feel: hit-stop, screen shake, knockback, hit sparks, damage numbers.
+- M3.4: Launch, air juggle, Jump + LMB aerial attack, S + LMB air slam.
+- M3.5: Guard (Q): frontal block, slow movement, perfect guard stagger, orange guard-break attacks.
+- M3.6: Down Attack (F) on grounded enemies.
+- M3.7: Training dummy with HP and a combo counter.
+
+## M4: Enemies and dungeon rooms
+
+- M4.1: Enemy base: HP, poise and stagger, death, spawn-in.
+- M4.2: Telegraphs: red (dodge or guard) and orange (dodge only) floor zones, shapes as data.
+- M4.3: Three enemy archetypes (melee grunt, ranged, heavy), simple state-machine AI.
+- M4.4: Room flow: gates seal, waves, gates open on clear; a run of rooms.
+- M4.5: Mid-boss and boss pattern framework (phases, break gauge).
+- M4.6: Results screen and grade (time, max combo, damage taken, revives); 3 revives per player.
+
+## M5: Skills
+
+- M5.1: Skill data format: sequence, cost, cooldown, frame data, effects.
+- M5.2: Sequence matching including directions and air state, fallback to basic attacks on cooldown or low MP.
+- M5.3: Skillbar 1–9, equip rules (no duplicate sequences), HUD.
+- M5.4: Skill tree: unlock, rank, milestone modifier choice. No stat nodes.
+- M5.5: Warrior base skills (placeholder names) and the two advanced branches at level 10.
+- M5.6: Wrath gauge and ultimate.
+- M5.7: XP and levels to 20.
+
+## M6: Loot and progression
+
+- M6.1: Item and rarity data; drop tables (chances tuned later).
+- M6.2: Shared ground drops, R to pick up, rarity beams.
+- M6.3: Inventory and equipment UI.
+- M6.4: Enhancement with falling success rates; failure never destroys the item.
+- M6.5: Rune board: about 9 slots, skill-specific runes, set bonuses at 3/4/5/6 with a preview, rarity effects, Mythic skill changes.
+- M6.6: Per-player end-of-dungeon rewards.
+
+## M7: Backend (`ashgate-backend`) and persistence
+
+- M7.1: Accounts with a dev login; Steam login designed but not wired.
+- M7.2: Roles: Admin, Dev, Moderator, Player.
+- M7.3: Characters, inventory, equipment, runes and progress in PostgreSQL, behind an OpenAPI contract.
+- M7.4: The game talks to the backend through a generated or hand-written client that matches the contract.
+- M7.5: Server-authoritative saving: only game servers can write progress.
+
+## M8: Online
+
+- M8.1: Dedicated server export of the game; the town server process.
+- M8.2: Login, character select and joining the town.
+- M8.3: Town presence: other players move and animate; proximity chat; party channel.
+- M8.4: Parties (up to 4) formed in town.
+- M8.5: Dungeon instance process per party, handoff from town and back.
+- M8.6: Combat replication in dungeons with the server deciding hits, damage and loot.
+- M8.7: Trading between players.
+- M8.8: Role-gated commands (cheat console becomes GM tools).
+- M8.9: Steam integration on test app 480.

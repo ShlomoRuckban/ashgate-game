@@ -1,0 +1,152 @@
+# Ashgate: game design
+
+Status: agreed in the design grilling on 2026-12-11. This is the source of truth the plan, the reviewers and every chat work from. Change it only through a PR that says what changed and why.
+
+"Ashgate", "Duskblade", "Warden of Ash", "Wrath" and every other name in this repo are **placeholders** written by Claude. Final names and all player-facing text are written by humans (see [Content rule](#content-rule)).
+
+## What it is
+
+An original dark-fantasy action MMO, made for a group of long-time friends. It is inspired by the *feel and structure* of Korean action MMOs from the late 2000s (Continent of the Ninth Seal in particular), but it copies nothing from them: no names, classes as a set, characters, places, story, maps, UI look, music, code or assets. Genre mechanics are fair game.
+
+- Non-commercial. No microtransactions, ever.
+- Lore and setting come later. The early focus is how it plays.
+- First goal: a **vertical slice**: one town, one class (Warrior) with two advanced branches, three dungeons, level cap 20, advanced class at level 10.
+
+Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art > town**.
+
+## Combat
+
+- Third-person camera behind the character, free mouse-look. Camera-relative WASD movement.
+- **Basic attacks:** left and right mouse button chains. Hit-stop, screen shake, knockback, launches and air juggles.
+- **Jump (Space)** is part of combat: Jump + LMB = aerial attack, LMB on a launched enemy continues the juggle, S + LMB in the air = downward slam.
+- **Dodge (Shift + direction; Shift alone = backstep):** unlimited, with a committed animation and an invulnerability window the player has to time. No stamina.
+- **Guard (Q):** hold to block frontal attacks, free to hold, slow movement, no attacking while guarding. Some enemy attacks are unblockable/guard-breaking and are telegraphed in **orange** instead of red. Blocking at the last moment is a **perfect guard** that staggers the attacker.
+- **Down Attack (F):** hits enemies lying on the ground.
+- Enemy attacks are telegraphed with red floor zones (orange = can't be guarded).
+- **Resources:** HP, MP, and a **Wrath gauge** (placeholder name) that fills by dealing and taking damage. When full it enables an ultimate skill / empowered state. Wrath unlocks with the advanced class. No combat stamina.
+
+## Skills
+
+- A skill is an **input sequence** of mouse buttons, directions and air state, e.g. `S+LMB`, `L L R`, `Jump → L → L → S+R`. Directions are camera-relative.
+- Up to **9 equipped skills**. Equipped skills also sit on the **skillbar, keys 1 to 9**. Firing from the sequence or the key is identical: same effect, cost, cooldown and cancel rules, no penalty.
+- Two equipped skills can't share a sequence. Longer sequences hit harder. Short input buffer (~0.3 s).
+- If a skill is on cooldown or MP is short, its input falls back to basic attacks.
+- Skills cost MP and have cooldowns. Skills can cancel out of basic attack chains.
+
+### Skill tree
+
+- Skill points come from levels.
+- Points **unlock skills and raise their rank** (damage, cooldown, extra hit).
+- At milestone ranks the player **chooses one of two modifiers** (for example "launches higher" or "pulls enemies in").
+- The advanced class adds its own skills to the tree.
+- **No character stat nodes, anywhere.**
+
+## Runes
+
+- Each rune upgrades **one specific skill** and belongs to **one rune set**.
+- Runes are placed on a separate **rune board** with about **9 slots**. Skills themselves have no rune slots, and only selected skills have runes at all.
+- **Set bonuses at 3, 4, 5 and 6 pieces.** Sets can be mixed on the board. After the first rune of a set is placed, the board previews that set's bonuses.
+- **Rarity** sets a rune's own power: low tiers add stats (damage, cooldown, cost), middle tiers add effects (extra hit, shock, extra projectiles), and the very rare **Mythic** tier changes the skill in a major way.
+- No armor set bonuses for now. The "class set" is the rune set.
+
+## Gear and loot
+
+- Gear drops with rarity. Gear can be **enhanced** with materials earned only by playing. Success chance falls at higher levels. A failure costs materials or a level but **never destroys the item**.
+- **Mob drops are shared on the ground** for the whole party. Whoever presses **R** first takes it, and that race is part of the fun. Rarity shows as a colored light beam.
+- **End-of-dungeon rewards are separate for each player.**
+- Direct player-to-player trading. No auction house for now.
+
+## Dungeons
+
+- A chain of 3 to 5 rooms. Each room's gates seal until it is cleared. Mid-boss, then a final boss.
+- Results screen: grade **S/A/B/C/D** from clear time, max combo, damage taken and revives used.
+- Difficulty tiers (Normal, Hard, a nightmare tier unlocked later).
+- **3 revives per player per run.**
+- Parties of up to **4**.
+
+## Leveling
+
+- Level cap 20 in the slice. Advanced class choice at level 10.
+- Levels give skill points (see Skill tree).
+
+## Classes
+
+- Generic archetype names are fine (warrior, ranger, shaman...). Don't recreate another game's exact class lineup or its distinctive names.
+- Slice class: **Warrior**: greatsword, slow, heavy, lots of launches, two advanced branches (names and identities to be decided).
+
+## Social
+
+- Players meet in a persistent **town**, form parties there, and the party enters a dungeon together.
+- **Chat:** in town, players within a set range see your messages. In a dungeon, chat goes to the party only. In town a player can switch to a party-only channel.
+- Direct trading in town.
+
+## Controls (default preset, everything rebindable)
+
+| Key | Action |
+|---|---|
+| W A S D | Move (camera-relative) |
+| Mouse | Camera; wheel zooms |
+| LMB / RMB (hold to chain) | Basic attack / sub-attack |
+| Space | Jump |
+| Shift + direction | Dodge (Shift alone: backstep) |
+| Q | Guard |
+| F | Down attack |
+| R | Pick up |
+| 1 to 9 | Skillbar |
+| 0, Z, X, C, T, G, V | Consumable quick slots |
+| I / P / K / L / M | Inventory / Character / Skills / Quests / World map |
+| U | Guild (later) |
+| Enter / Tab | Chat / switch chat channel |
+| Ctrl | Show cursor |
+| Esc | System menu |
+| F1 | Help |
+| Num Lock | Auto-run |
+
+The layout follows the classic action-MMO defaults (WASD, mouse combos, number-row skills). Key layouts are functional, not creative expression.
+
+## Architecture
+
+- **Engine:** Godot 4.8 (.NET), game code in **C#**. Everything in the project is text where possible so it can be reviewed in PRs.
+- **`Ashgate.Combat`**: a pure C# library with no Godot references. It holds combat rules (damage, combos, sequences, rune math). It is unit-tested on its own, and the client and servers share it.
+- Built **co-op-ready from day one**: game logic separate from presentation, player input as commands, the server decides hits, damage and loot.
+- **Servers (milestones 7 and 8):** an always-on **town server**, a **dungeon instance** process per party that exits when the run ends, and a **backend** (`ashgate-backend`, ASP.NET Core + PostgreSQL) that owns accounts, characters, inventory, runes and progress. Game servers read and write through the backend's API. Clients never write progress.
+- **Online only.** Even solo play connects to the server.
+- **Hosting:** everything on SR's PC first, a VPS later if needed.
+- **Login:** a dev login during development, the Steam account later.
+- **Roles:** Admin (everything, assigns roles, server control), Dev (game-master tools: spawn items and enemies, teleport, god mode, edit characters), Moderator (kick, mute, ban, logs; no item creation or character edits), Player. A local cheat console exists in dev builds from milestone 2. Roles live in the backend from milestone 7 and are enforced by the servers from milestone 8.
+- **Anti-cheat:** not needed now. Everyone knows each other.
+
+## Distribution
+
+1. Local builds while solo.
+2. Friend testing: Steam integration on Valve's shared test app 480, plus manual zip builds.
+3. Real co-op: SR's own Steam App ID ($100 Steam Direct fee), kept **unreleased**, with Release State Override keys for friends. Steam acts as the launcher and auto-updater.
+
+A public Steam release is possible in the far future. Keep that option clean (see the content rule).
+
+## Content rule
+
+Steam's AI disclosure (rewritten January 2026) covers AI-generated **content players see, hear or read**, not AI-assisted code.
+
+- **Claude writes the code. Humans make everything players see, hear or read.**
+- Art, models, animation, audio: human-made **CC0** packs only (Quaternius, KayKit, Kenney, Poly Haven, Mixamo animations) or human-made originals. No AI-generated shipped assets.
+- Text written by Claude (names, item and skill descriptions, dialogue, lore, store page) is a **placeholder** and must be written or rewritten by a human before any Steam release.
+- [`PROVENANCE.md`](../PROVENANCE.md) records every shipped asset's source, author and license, and the status of player-facing text.
+- Re-check Valve's current survey wording before any submission.
+
+## Backlog (designed, not scheduled)
+
+- Dungeon-entry stamina.
+- Raids with larger parties.
+- Items that grant extra revives.
+- Auction house.
+- Guilds or other systems for larger groups.
+- A persistent shared world beyond the town.
+- Lore, story, setting.
+
+## Working agreement
+
+- **Claude writes all code** and opens a PR per task. **SR reviews, playtests and merges.**
+- Every PR builds and tests on GitHub Actions before review.
+- Small PRs, each with a playtest note (what to try, what should happen) and screenshots where useful.
+- Commits are authored as `SR`.

@@ -14,8 +14,8 @@ Godot path (Git Bash): `GODOT=/d/Dev/Tools/Godot/4.8/Godot_v4.8-stable_mono_win6
 2. **Unit tests:** `dotnet test Ashgate.sln --no-build 2>&1 | tail -40`. Report failing tests with their assertion messages.
 3. **Import:** `"$GODOT" --headless --path . --import 2>&1 | tail -20`. Report any `ERROR` or `SCRIPT ERROR` lines.
 4. **Smoke run:** `timeout 90 "$GODOT" --headless --path . --quit-after 60 2>&1 | tail -30`. It must print `Ashgate boot OK` and no `ERROR` / `SCRIPT ERROR` / unhandled exception lines.
-5. **Scenarios** (once M1.2 exists; see the Scenarios section in CLAUDE.md): run every scenario. Report each one's name and pass/fail; for failures include the assertion message and the last log lines.
-6. If the task is visual and the scenario runner supports screenshots, capture the screenshots the task asks for and list their paths.
+5. **Scenarios:** `GODOT="$GODOT" tools/run-scenarios.sh 2>&1 | tail -40` (see "Scenarios" in CLAUDE.md). Report each scenario's name and pass/fail; for failures include the failed check and the log lines the script prints.
+6. If the task is visual, capture the screenshots the task asks for with `"$GODOT" --path . --fixed-fps 60 -- --scenario <name> --screenshot <scratch dir>` (no `--headless`) and list their paths.
 
 ## Report
 

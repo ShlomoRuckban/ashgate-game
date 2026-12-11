@@ -14,6 +14,8 @@ Rules:
 | `scenes/kit/*.tscn` | Throwaway placeholder greybox kit: capsule character, greatsword, training dummy, floor/wall tiles, pillar, torch, lighting preset. To be replaced with human-made art before shipping (ADR 0002) | Godot built-in primitive meshes, lights and environment (no imported meshes or textures) | Arranged by Claude from engine primitives | MIT (engine) | 2026-12-12 |
 | `scenes/kit/materials/*.tres` | Throwaway placeholder flat-colour greybox materials. To be replaced with human-made art before shipping (ADR 0002) | Godot `StandardMaterial3D` | Colours set by Claude | MIT (engine) | 2026-12-12 |
 | `scenes/TestRoom.tscn` | Throwaway placeholder greybox test room built from the kit. To be replaced with human-made art before shipping (ADR 0002) | Godot primitives (via the kit) | Arranged by Claude | MIT (engine) | 2026-12-12 |
+| `scripts/Dev/DevConsole.cs`, `scripts/Dev/HitboxOverlay.cs` | Dev console panel and hitbox wireframes (debug builds only, compiled out of release exports) | Godot built-in controls with the engine default theme, `StyleBoxFlat` and `StandardMaterial3D` colours set in code | Colours set by Claude | MIT (engine) | 2026-12-12 |
+| `docs/screenshots/m2.4-dev-console.png` | Engine render of the dev console and hitbox overlay for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m1.3-test-room.png` | Engine render of the test room for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 
 ## Player-facing text
@@ -22,3 +24,4 @@ Rules:
 |---|---|---|---|
 | `project.godot` | Game title "Ashgate" | Claude | Placeholder |
 | `docs/design.md` | Names: Duskblade, Warden of Ash, Wrath | Claude | Placeholder |
+| `scripts/Dev/DevConsole.cs`, `scripts/Dev/DevCheats.cs`, `src/Ashgate.Combat/Commands/` | Dev console text: command names, usage, help and result messages (debug builds only) | Claude | Placeholder |

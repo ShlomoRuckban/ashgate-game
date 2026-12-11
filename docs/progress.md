@@ -4,9 +4,23 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M2: Movement** (see `plan/M2-movement.md`). Run with `/run-milestone M2`. M2.5 merged (#59); M2.1 in review (#60); M2.2 and M2.4 start after M2.1; M2.3 after M2.2.
+- **M2: Movement** (see `plan/M2-movement.md`). Run with `/run-milestone M2`. M2.5 (#59) and M2.1 (#60) merged; M2.4 in review; M2.2 in progress; M2.3 after M2.2.
 - The `Release M1: Setup` PR (`dev` → `main`) waits for SR's playtest and merge, then the `v0.1.0` tag.
 - M2.2 handoff notes from the M1.3 review are on issue #5 (ceiling blocker, facing cue, ledge tile); questions for SR are on #52.
+
+## 2026-12-12: M2.4 Dev cheat console
+
+- `DevConsole` (`scripts/Dev/`), debug builds only: the key left of 1 (InputMap action `dev_console`, physical key, added at runtime so it is not in the bindings file) opens a panel at the top with a log and a text field; the same key or Esc closes it. It lives under a new `DevTools` autoload, so it exists in every scene. Commands: `help [command]`, `teleport <x> <y> <z>`, `god [on|off]`, `timescale [scale]` (0.1 to 4, sets `Engine.TimeScale`), `spawn_dummy [x y z]` (`scenes/kit/TrainingDummy.tscn`, default 3 m in front of the player), `hitboxes [on|off]`. Log capped at 200 lines.
+- Registry: `src/Ashgate.Combat/Commands/` (engine-free, unit-tested): `CommandRegistry.Execute(line)` is the one entry point; it splits the line (double quotes group words), finds the command, asks `Gate` (null = allowed, otherwise the refusal text; allows everything now), then runs it. Bad input, refusals and exceptions inside commands come back as error results, never throws. M8 puts role checks in `Gate`.
+- Compiled out of release exports: `DevConsole`, `DevCheats`, `HitboxOverlay` and the scenario files are under `#if DEBUG`; `DevTools` stays as an empty autoload in release. Checked with a local `--export-release`: the release `Ashgate.dll` has no `DevConsole`, `DevCheats` or `HitboxOverlay` names (the debug one has them), its `--list-scenarios` has no `dev_console` while the editor build lists it, and the release build still boots and passes `input_commands`.
+- `PlayerInput` gate: new `Enabled` property, and input also reads as nothing while a `LineEdit`/`TextEdit` has keyboard focus (the console field, later chat). `Active` says whether the last tick read keys. Proved red-first: with the gate bypassed, the scenario fails at "with the console open, D gives no move".
+- Player hookup without the controller: the console finds the player as the first node in group `IDevCheatTarget.PlayerGroup` (`"player"`). `IDevCheatTarget` (`scripts/Dev/`, not debug-only, so gameplay code can use it in release) has `GodMode` and `TeleportTo(Vector3)`. A player node that doesn't implement it still teleports (position set, `CharacterBody3D` velocity zeroed) but `god` says it has no god mode. With no player, `teleport`, `god` and `spawn_dummy` without a position say "No player in this scene."
+- Decision: `hitboxes` draws its own wireframe overlay (line surfaces of each `CollisionShape3D`'s debug mesh, no depth test; area shapes orange, bodies cyan), including shapes added while it is on, instead of `SceneTree.DebugCollisionsHint`. It is under our control at runtime and scenarios can count what it draws.
+- Scenario `dev_console` (TestRoom, `#if DEBUG`): toggle opens and focuses the field; console open, D and Space give no move, press or buffered command; a line submitted through the text field's `text_submitted` signal sets the time scale; no-player messages; a stand-in player (`DevCheatTestPlayer`) is teleported, god mode flips, dummies spawn at a position and in front of the player; hitboxes cover every shape, also a late one, and are removed; closing gives the keys back. Screenshot: `docs/screenshots/m2.4-dev-console.png`.
+- For M2.2: put the player character in group `IDevCheatTarget.PlayerGroup` and implement `IDevCheatTarget` (`TeleportTo` should also reset its movement state). Camera code that reads input directly (mouse-look, zoom) should also stop while a text field has focus; `PlayerInput.Active` or the same focus check works. The console shows the mouse cursor while open and restores the previous mouse mode on close.
+- For M3: god mode is only a flag until there is damage; damage code should skip a target whose `GodMode` is true. On the server (M8) god mode must be decided server-side like any other damage rule.
+- Any scenario that uses the console must be under `#if DEBUG` (scenarios ship in release exports).
+- Not done: command history (up arrow), autocomplete. `timescale` above 1 runs more physics ticks per frame, so on a machine below about 30 fps values near 4 may hit Godot's max physics steps per frame (default 8; estimate, unmeasured).
 
 ## 2026-12-12: M2.1 Input layer and rebindable keys
 

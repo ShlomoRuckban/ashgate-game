@@ -9,9 +9,13 @@ The work is cut so that **one task = one chat = one PR**. A chat never has to re
 - [`../progress.md`](../progress.md): the running log. Which task is done, which is next, decisions made along the way, open questions.
 - [`../adr/`](../adr/): decision records for choices that change how the code is built.
 
-## Starting a chat
+## Running a milestone (the usual way)
 
-Paste this (fill in the task id):
+Start one chat and type `/run-milestone M2`. That chat is the **orchestrator**: it works out which tasks can run at the same time from their `Depends on:` lines, starts a worker for each ready task in its own git worktree, runs the review agents on each PR, merges the approved ones, starts the tasks they unblocked, and at the end opens the release PR. It stops only at the points in CLAUDE.md, "When to stop and ask SR". Details in `.claude/skills/run-milestone/SKILL.md`.
+
+## Starting a single task
+
+To run one task by hand, paste this (fill in the task id):
 
 ```
 Work on task M2.1 in ashgate-game. Read CLAUDE.md, docs/progress.md and the
@@ -26,20 +30,31 @@ The chat then:
 4. Implements the task, with tests for every rule that lives in `Ashgate.Combat`.
 5. Runs the **test-runner** agent, then the **plan-reviewer** and **designer** agents, and fixes what they find.
 6. Updates `docs/progress.md` (status, decisions, anything the next chat must know).
-7. Opens a PR **into `dev`** whose body contains `Closes #<issue>`, moves the card to **In Review**, and stops.
+7. Opens a PR **into `dev`** whose body contains `Closes #<issue>` and moves the card to **In Review**.
+8. Runs the **pr-reviewer** agent on the PR. It posts its verdict as a PR comment. On REQUEST CHANGES the chat fixes, pushes and runs it again; on WAITING it re-runs once CI finishes. After 3 rounds that still request changes, the chat labels the PR `needs-SR` and stops.
+9. On APPROVE: if the task says `Gate: SR playtest`, the chat labels the PR `sr-playtest` and stops; SR playtests and merges. Otherwise the chat squash-merges it into `dev` itself (CLAUDE.md, "Merging"; a hook enforces the conditions) and checks that `dev` stays green.
 
-SR reviews, playtests and squash-merges into `dev`. Because `dev` is the default branch, merging closes the issue and the card moves to **Done**. The next chat starts from the updated `dev`.
+Because `dev` is the default branch, merging closes the issue and the card moves to **Done**. The next task starts from the updated `dev`.
+
+## Task fields
+
+Every task in a milestone file has two lines under its heading:
+- `Depends on:` the task ids that must be merged first (or `none`). The orchestrator runs tasks with no open dependencies in parallel.
+- `Gate:` `SR playtest` when the result is mostly about feel or looks and only a human can judge it (movement, dodge, combat feel, telegraphs, boss patterns), otherwise `none`. Keep gates rare: every gate is a stop for SR.
+
+The `Mx.0` chat that turns an outline into a milestone file fills in both lines for each task.
 
 ## Releases
 
-When every task of a milestone is merged into `dev`, a chat (or SR) opens a release PR `dev` → `main` titled `Release M2: Movement`, with a summary of what the milestone delivered and a full playtest checklist. SR merges it with a merge commit, and `main` is tagged `v0.2.0`. `main` therefore always holds the last finished milestone.
+When every task of a milestone is merged into `dev`, the orchestrator (or any chat) opens a release PR `dev` → `main` titled `Release M2: Movement`, with a summary of what the milestone delivered and a full playtest checklist, labels it `needs-SR`, and stops. From M2.5 on, CI attaches a Windows build zip to the release PR, so the playtest is "download, unzip, play". SR playtests, merges it with a merge commit, and `main` is tagged `v0.2.0`. `main` therefore always holds the last finished milestone. This is the one merge that is always SR's.
 
 ## Board
 
 The plan is mirrored as issues on the **Ashgate** GitHub project: https://github.com/users/ShlomoRuckban/projects/2
 
 - One issue per task, titled with its task id (`M2.3 Dodge with invulnerability frames`), grouped by GitHub milestones M1 to M8. M7 backend tasks live in `ashgate-backend`; everything else in `ashgate-game`.
-- Columns: **Todo**, **In Progress** (a chat is working on it), **In Review** (PR open for SR), **Done** (merged).
+- Columns: **Todo**, **In Progress** (a chat is working on it), **In Review** (PR open, under pr-reviewer or waiting for an SR gate), **Done** (merged).
+- Labels: `needs-SR` (stopped, waiting for an SR decision), `sr-playtest` (approved, waiting for SR's playtest and merge). Both block the merge hook. SR can watch just these two labels and the pinned **Decisions for SR** issue and ignore everything else.
 - The plan files stay the source of truth. When a chat splits or refines a task (`M3.2a`, `Mx.0`), it updates the plan file **and** creates, edits or closes the matching issues so the board matches.
 - Moving a card from the command line: `gh project item-edit` with the project's Status field. Find the ids with `gh project item-list 2 --owner ShlomoRuckban --format json` and `gh project field-list 2 --owner ShlomoRuckban --format json`.
 
@@ -52,7 +67,7 @@ A task should be finishable in one chat: roughly one feature, a few hundred line
 | # | Milestone | Playable result |
 |---|---|---|
 | M1 | Setup | Empty project builds, tests run, CI green |
-| M2 | Movement | Run, jump, dodge with invulnerability, camera, cheat console |
+| M2 | Movement | Run, jump, dodge with invulnerability, camera, cheat console, Windows build zip |
 | M3 | Combat core | Click combos, hit-stop, launches and juggles, guard, down attack on a training dummy |
 | M4 | Enemies and rooms | A dungeon room with enemies, telegraphs and sealed gates |
 | M5 | Skills | Sequences, skillbar 1–9, skill tree, Wrath |

@@ -107,4 +107,16 @@ public class CommandTranslatorTests
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => RawInput.SkillBit(slot));
     }
+
+    [Fact]
+    public void Camera_yaw_is_stamped_on_the_frame_and_every_press()
+    {
+        var raw = new RawInput(new Vector2(0, 1), HeldButtons.Dodge, HeldButtons.Dodge, RawInput.SkillBit(2), CameraYaw: 1.25f);
+
+        var frame = CommandTranslator.Translate(7, raw);
+
+        Assert.Equal(1.25f, frame.CameraYaw);
+        Assert.Equal(2, frame.Presses.Count);
+        Assert.All(frame.Presses, c => Assert.Equal(1.25f, c.CameraYaw));
+    }
 }

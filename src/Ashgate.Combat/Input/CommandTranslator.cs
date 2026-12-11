@@ -5,8 +5,9 @@ namespace Ashgate.Combat.Input;
 /// <summary>
 /// Raw button state for one tick, as sampled by the client. The client knows
 /// keys and mice; everything after this point only sees commands.
+/// <see cref="CameraYaw"/> is the camera's yaw this tick (radians); Move is relative to it.
 /// </summary>
-public readonly record struct RawInput(Vector2 Move, HeldButtons JustPressed, HeldButtons Held, int SkillSlotsJustPressed = 0)
+public readonly record struct RawInput(Vector2 Move, HeldButtons JustPressed, HeldButtons Held, int SkillSlotsJustPressed = 0, float CameraYaw = 0f)
 {
     /// <summary>True if skillbar slot <paramref name="slot"/> (1 to 9) was pressed this tick.</summary>
     public bool SkillPressed(int slot) => (SkillSlotsJustPressed & (1 << slot)) != 0;
@@ -37,7 +38,7 @@ public static class CommandTranslator
 
         void Add(HeldButtons button, CommandKind kind)
         {
-            if ((raw.JustPressed & button) != 0) (presses ??= []).Add(new InputCommand(tick, kind, direction));
+            if ((raw.JustPressed & button) != 0) (presses ??= []).Add(new InputCommand(tick, kind, direction, 0, raw.CameraYaw));
         }
 
         Add(HeldButtons.Jump, CommandKind.Jump);
@@ -47,9 +48,9 @@ public static class CommandTranslator
         Add(HeldButtons.AttackLeft, CommandKind.AttackLeft);
         Add(HeldButtons.AttackRight, CommandKind.AttackRight);
         for (var slot = 1; slot <= SkillSlots; slot++)
-            if (raw.SkillPressed(slot)) (presses ??= []).Add(new InputCommand(tick, CommandKind.Skill, direction, slot));
+            if (raw.SkillPressed(slot)) (presses ??= []).Add(new InputCommand(tick, CommandKind.Skill, direction, slot, raw.CameraYaw));
 
-        return new InputFrame(tick, move, direction, raw.Held, presses is null ? [] : presses);
+        return new InputFrame(tick, move, direction, raw.Held, presses is null ? [] : presses, raw.CameraYaw);
     }
 }
 

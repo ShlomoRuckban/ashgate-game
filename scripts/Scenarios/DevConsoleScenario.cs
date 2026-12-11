@@ -1,5 +1,6 @@
 #if DEBUG
 using System.Linq;
+using Ashgate.Characters;
 using Ashgate.Combat.Commands;
 using Ashgate.Combat.Input;
 using Ashgate.Controls;
@@ -19,6 +20,7 @@ public sealed class DevConsoleScenario : Scenario
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     private DevCheatTestPlayer? _player;
+    private float _yaw;
 
     public override void Build(ScenarioScript s) => s
         .Check(0, "the console exists and starts closed", ctx => Console(ctx) is { IsOpen: false })
@@ -34,6 +36,10 @@ public sealed class DevConsoleScenario : Scenario
         .Check(7, "the toggle key opens the console", ctx => Console(ctx).IsOpen)
         .Check(7, "its text field has keyboard focus", ctx => Console(ctx).InputField.HasFocus())
         .Check(7, "opening the console disables PlayerInput", ctx => !Pi(ctx).Enabled)
+        .Check(7, "the console shows the cursor", _ => DisplayServer.GetName() == "headless" || Input.MouseMode == Input.MouseModeEnum.Visible)
+        .At(7, ctx => _yaw = Cam(ctx).Yaw, "record the camera yaw")
+        .MouseMotion(8, new Vector2(200, 0))
+        .Check(8, "with the console open, the mouse doesn't turn the camera", ctx => Cam(ctx).LookBlocked && Cam(ctx).Yaw == _yaw)
 
         // Open: typing must not drive the character.
         .Press(8, InputActions.MoveRight)
@@ -74,7 +80,8 @@ public sealed class DevConsoleScenario : Scenario
             Ok(ctx, "timescale 1") && Engine.TimeScale == 1.0 && Engine.PhysicsTicksPerSecond == 60)
         .Check(14, "the corner tag goes away at time scale 1", ctx => !Console(ctx).CheatTag.Visible)
 
-        // No player in the room yet: clear messages, no crash.
+        // No player: take the room's player out of the group for these checks.
+        .At(15, ctx => RealPlayer(ctx).RemoveFromGroup(IDevCheatTarget.PlayerGroup), "hide the room's player from the console")
         .Check(15, "teleport without a player says so", ctx => Result(ctx, "teleport 1 0 1") is { Ok: false, Message: "No player in this scene." })
         .Check(15, "god without a player says so", ctx => Result(ctx, "god") is { Ok: false, Message: "No player in this scene." })
         .Check(15, "spawn_dummy without a player needs a position", ctx => Fails(ctx, "spawn_dummy"))
@@ -98,6 +105,29 @@ public sealed class DevConsoleScenario : Scenario
             && Ok(ctx, "god on") && _player.GodMode && Ok(ctx, "god off") && !_player.GodMode)
         .Check(16, "spawn_dummy puts a dummy 3 m in front of the player", ctx =>
             Ok(ctx, "spawn_dummy") && Dummies(ctx).Count(d => d.GlobalPosition.IsEqualApprox(new Vector3(2, 0.5f, -4))) == 1)
+
+        // The real player (PlayerController) back in the group, the stand-in out.
+        .At(16, ctx =>
+        {
+            _player!.RemoveFromGroup(IDevCheatTarget.PlayerGroup);
+            RealPlayer(ctx).AddToGroup(IDevCheatTarget.PlayerGroup);
+        }, "swap the stand-in for the room's player")
+        .Check(16, "the room's player is the console's target", ctx =>
+            ctx.Tree.GetFirstNodeInGroup(IDevCheatTarget.PlayerGroup) == RealPlayer(ctx) && RealPlayer(ctx) is IDevCheatTarget)
+        .Check(16, "teleport moves the room's player, at rest", ctx =>
+            Ok(ctx, "teleport 1 0 2") && RealPlayer(ctx).GlobalPosition.IsEqualApprox(new Vector3(1, 0, 2))
+            && RealPlayer(ctx).Velocity == Vector3.Zero && RealPlayer(ctx).Motor.Velocity == System.Numerics.Vector3.Zero)
+        .Check(16, "god mode reaches the room's player", ctx =>
+            Ok(ctx, "god on") && RealPlayer(ctx).GodMode && Ok(ctx, "god off") && !RealPlayer(ctx).GodMode)
+        .Check(16, "spawn_dummy lands 3 m ahead of where the player faces, at its feet", ctx =>
+        {
+            var p = RealPlayer(ctx);
+            var yaw = p.Motor.Yaw; // the body started turning toward +X while D was held
+            var want = p.GlobalPosition + new Vector3(-Mathf.Sin(yaw), 0, -Mathf.Cos(yaw)) * DevCheats.DummyDistance;
+            ctx.Log($"player yaw {yaw:F3}, dummy expected at {want}");
+            return yaw < -0.1f && Ok(ctx, "spawn_dummy")
+                && Dummies(ctx).Count(d => d.GlobalPosition.IsEqualApprox(want)) == 1;
+        })
 
         // Hitboxes: every collision shape in the room gets an overlay, also ones added later.
         .Check(17, "hitboxes on draws every collision shape", ctx =>
@@ -124,6 +154,8 @@ public sealed class DevConsoleScenario : Scenario
         .Tap(22, DevConsole.ToggleAction)
         .Check(23, "the toggle key closes the console", ctx => !Console(ctx).IsOpen && !Console(ctx).InputField.HasFocus())
         .Check(23, "closing the console enables PlayerInput again", ctx => Pi(ctx).Enabled)
+        .MouseMotion(24, new Vector2(200, 0))
+        .Check(24, "with the console closed, the mouse turns the camera again", ctx => !Cam(ctx).LookBlocked && Cam(ctx).Yaw != _yaw)
         .Press(24, InputActions.MoveRight)
         .Check(25, "with the console closed again, D moves right", ctx => Pi(ctx) is { Active: true, Frame.Move.X: > 0.99f })
         .Release(26, InputActions.MoveRight)
@@ -133,6 +165,10 @@ public sealed class DevConsoleScenario : Scenario
         ctx.Tree.Root.GetNodeOrNull<DevConsole>("DevTools/DevConsole") ?? throw new ScenarioFailure("no DevTools/DevConsole under the root");
 
     private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
+
+    private static PlayerController RealPlayer(ScenarioContext ctx) => ctx.Get<PlayerController>("Player");
+
+    private static ThirdPersonCamera Cam(ScenarioContext ctx) => ctx.Get<ThirdPersonCamera>("PlayerCamera");
 
     private static CommandResult Result(ScenarioContext ctx, string line)
     {

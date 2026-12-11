@@ -15,6 +15,9 @@ namespace Ashgate.Controls;
 /// </summary>
 public partial class PlayerInput : Node
 {
+    /// <summary>Node group every PlayerInput joins, so UI (the dev console) can switch them off.</summary>
+    public const string Group = "player_input";
+
     public const double DefaultBufferSeconds = 0.3;
     public const double DefaultSequenceGapSeconds = 0.3;
 
@@ -29,6 +32,15 @@ public partial class PlayerInput : Node
     /// <summary>Move length below which no direction counts as held.</summary>
     [Export(PropertyHint.Range, "0,1,0.01")]
     public float DirectionDeadzone { get; set; } = Directions.DefaultDeadzone;
+
+    /// <summary>
+    /// When false, every tick reads as nothing held or pressed. Input is also
+    /// off while a text field (dev console, later chat) has keyboard focus.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>Whether the latest tick read the keys (see <see cref="Enabled"/>).</summary>
+    public bool Active { get; private set; } = true;
 
     /// <summary>Input for the latest tick this node processed.</summary>
     public InputFrame Frame { get; private set; } = InputFrame.Empty(0);
@@ -60,7 +72,9 @@ public partial class PlayerInput : Node
     public override void _Ready()
     {
         ProcessPhysicsPriority = int.MinValue + 1;
-        var tps = Math.Max(1, Engine.PhysicsTicksPerSecond);
+        AddToGroup(Group);
+        // The configured rate, not Engine.PhysicsTicksPerSecond: dev slow motion changes that.
+        var tps = GameTime.BaseTicksPerSecond;
         var window = ValidTicks(BufferSeconds, DefaultBufferSeconds, 0, tps, nameof(BufferSeconds));
         // A gap under one tick would make every multi-step sequence impossible.
         var gap = ValidTicks(SequenceGapSeconds, DefaultSequenceGapSeconds, 1, tps, nameof(SequenceGapSeconds));
@@ -70,7 +84,9 @@ public partial class PlayerInput : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        Frame = CommandTranslator.Translate((long)Engine.GetPhysicsFrames(), Sample(), DirectionDeadzone);
+        Active = Enabled && !TextFieldFocused();
+        var raw = Active ? Sample() : new RawInput(System.Numerics.Vector2.Zero, HeldButtons.None, HeldButtons.None);
+        Frame = CommandTranslator.Translate((long)Engine.GetPhysicsFrames(), raw, DirectionDeadzone);
         Buffer.AddRange(Frame.Presses);
     }
 
@@ -80,6 +96,8 @@ public partial class PlayerInput : Node
         GD.PushWarning($"[input] {Name}: {property} {seconds} is invalid (minimum {minTicks} ticks); using {fallback}");
         return InputBuffer.TicksFor(fallback, ticksPerSecond);
     }
+
+    private bool TextFieldFocused() => GetViewport()?.GuiGetFocusOwner() is LineEdit or TextEdit;
 
     private static RawInput Sample()
     {

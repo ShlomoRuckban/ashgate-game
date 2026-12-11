@@ -8,7 +8,6 @@ on:
   workflow_dispatch:
   push:
     tags: ['v0.*']
-    branches: [chore/m2.5-windows-build]   # TEMP: prove the workflow before it is on dev; removed before merge
 
 concurrency:
   group: windows-build-${{ github.ref }}

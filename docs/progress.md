@@ -8,6 +8,16 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - The `Release M1: Setup` PR (`dev` → `main`) waits for SR's playtest and merge, then the `v0.1.0` tag.
 - M2.2 handoff notes from the M1.3 review are on issue #5 (ceiling blocker, facing cue, ledge tile); questions for SR are on #52.
 
+## 2026-12-12: M2.5 Playable Windows build
+
+- `export_presets.cfg`: one `Windows Desktop` preset, x86_64, release export (`ExportRelease`, so `DEBUG` is not defined). Output: `Ashgate.exe`, `Ashgate.console.exe` (console wrapper always exported, for logs) and `data_Ashgate_windows_x86_64/` (.NET assemblies). PCK embedded in the exe. About 184 MB unpacked, 77 MB zipped.
+- `.github/workflows/windows-build.yml` on `ubuntu-latest`: runs on PRs into `main`, `workflow_dispatch` and `v0.*` tags. Caches the editor (same key as `ci.yml`) and only the three Windows release files from the official templates `.tpz` (~105 MB instead of 1.2 GB). Uploads the build folder as artifact `Ashgate-<sha>-windows` (7-day retention, 500 MB free artifact storage on a private repo); on a tag it also attaches `Ashgate-<tag>-windows.zip` to a GitHub Release. How to export locally: CLAUDE.md, "Windows build".
+- Verified: local export run with `--headless --quit-after 30` prints `Ashgate boot OK`, exit 0. CI runs on this branch took about 1.5 minutes with a cold template cache and about 1 minute with a warm one (cache hit, no `ERROR` lines in the log); the first run's its artifact, downloaded and run on Windows, also prints `Ashgate boot OK` and passes `-- --scenario test_room`. Since `workflow_dispatch` only works once the file is on the default branch, the branch got a temporary push trigger for that run, removed before the PR.
+- Decision: the `ScenarioRunner` autoload and scenarios stay in release exports (they do nothing without `-- --scenario`, and let us run scenarios against a shipped build).
+- Decision: the export job pulls LFS files except `docs/**`, so future art is real in the zip, not pointers. Only rare runs, so the LFS bandwidth cost is small.
+- For M2.4: put the cheat console under `#if DEBUG`; it is then compiled out of the zip and still there in the editor. Nothing to strip yet.
+- `workflow_dispatch` (`gh workflow run windows-build.yml --ref <branch>`) works only after this PR is in `dev`.
+
 ## 2026-12-12: M1 Setup complete
 
 - M1.1 scaffold, M1.2 headless scenario harness (#54) and M1.3 greybox art kit with a torch-lit test room (#56) are all in `dev`. CI runs build, unit tests and 4 scenarios on `ubuntu-latest`.

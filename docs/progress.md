@@ -4,8 +4,18 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M1.2: Headless test harness**: issue #2, in progress (see `plan/M1-setup.md`).
-- Then run the rest of M1 and M2 with `/run-milestone M1` and `/run-milestone M2`. Ready in parallel now: M1.3; after M1.2: M2.1, M2.5.
+- **M1.3: Placeholder art kit** (see `plan/M1-setup.md`), then M2.1 and M2.5, which M1.2 unblocked.
+- Run the rest of M1 and M2 with `/run-milestone M1` and `/run-milestone M2`.
+
+## 2026-12-11: M1.2 Headless test harness
+
+- `ScenarioRunner` autoload (`scripts/Testing/`): `-- --scenario <name>` loads the scenario's scene, plays a frame-indexed timeline (input, checks, screenshots) and exits 0/1. `--screenshot <dir>` saves PNGs at marked frames (needs a window). `--list-scenarios` lists them. How to write and run one: "Scenarios" in `CLAUDE.md`.
+- Scenarios: `boot` (Main loads, physics frames advance), `selftest_input` (scripted presses behave like real ones), `selftest_fail` (must exit 1; kept as a self-test).
+- Any engine or script error logged during a scenario fails it (a `Logger` added via `OS.AddLogger`); the RNG is seeded; scenario names must be unique. `tools/run-scenarios.sh` runs each scenario in its own Godot process and also requires the runner's PASS line. CI runs it after the unit tests, with Godot 4.8 .NET for Linux downloaded once and cached.
+- Decisions: scripted input goes through `Input.ParseInputEvent` one tick early, so on frame N gameplay sees "pressed" and "just pressed" together, like a real key (`Input.ActionPress` in 4.8 sets "just pressed" a tick late). This needs exactly one physics tick per rendered frame, so scenarios run with `--fixed-fps 60` and the runner fails if ticks and frames drift apart.
+- Screenshots are also taken one tick early, so `Screenshot(N)` shows what `Check(N)` sees.
+- Open for M2.1: the harness only presses InputMap actions. Mouse position/aim and analog axes need new step kinds before the first combat scenario.
+- For M2.5: the `ScenarioRunner` autoload and the scenarios ship in every build, so `-- --scenario` also works in exported zips. Decide there whether to strip them from release exports.
 
 ## 2026-12-11: Hands-off workflow (experiment)
 

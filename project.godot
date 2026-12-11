@@ -8,6 +8,10 @@ config/description="Working title. Original dark-fantasy action MMO prototype."
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.8", "C#", "Forward Plus")
 
+[autoload]
+
+ScenarioRunner="*res://scripts/Testing/ScenarioRunner.cs"
+
 [dotnet]
 
 project/assembly_name="Ashgate"

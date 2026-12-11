@@ -22,6 +22,7 @@ public sealed class DevConsoleScenario : Scenario
 
     public override void Build(ScenarioScript s) => s
         .Check(0, "the console exists and starts closed", ctx => Console(ctx) is { IsOpen: false })
+        .Check(0, "no cheat tag while every cheat is at its default", ctx => !Console(ctx).CheatTag.Visible)
         .Check(0, "the toggle action is in the InputMap", _ => InputMap.HasAction(DevConsole.ToggleAction))
 
         // Closed: D moves the character.
@@ -32,6 +33,7 @@ public sealed class DevConsoleScenario : Scenario
         .Tap(6, DevConsole.ToggleAction)
         .Check(7, "the toggle key opens the console", ctx => Console(ctx).IsOpen)
         .Check(7, "its text field has keyboard focus", ctx => Console(ctx).InputField.HasFocus())
+        .Check(7, "opening the console disables PlayerInput", ctx => !Pi(ctx).Enabled)
 
         // Open: typing must not drive the character.
         .Press(8, InputActions.MoveRight)
@@ -49,11 +51,28 @@ public sealed class DevConsoleScenario : Scenario
             field.EmitSignal(LineEdit.SignalName.TextSubmitted, field.Text);
         }, "submit 'timescale 0.5' in the text field")
         .Check(14, "time scale is 0.5", _ => Mathf.IsEqualApprox(Engine.TimeScale, 0.5))
+        // True slow motion: fewer ticks per second, each still 1/60 s of game time, so tick-counted rules slow down too.
+        // Checked within one frame: the harness needs one tick per rendered frame, so no frame may pass in slow motion.
+        .Check(14, "the corner tag shows the time scale", ctx => Console(ctx).CheatTag is { Visible: true, Text: "CHEATS: time x0.5" })
+        .Check(14, "half speed halves the tick rate", _ => Engine.PhysicsTicksPerSecond == 30)
+        .Check(14, "each tick still covers 1/60 s of game time", _ =>
+            Mathf.IsEqualApprox(Engine.TimeScale / Engine.PhysicsTicksPerSecond, 1.0 / 60))
+        .Check(14, "a PlayerInput created in slow motion still gets 0.3 s = 18-tick windows", ctx =>
+        {
+            var probe = new PlayerInput();
+            ctx.Scene.AddChild(probe);
+            var window = probe.Buffer.WindowTicks;
+            ctx.Scene.RemoveChild(probe);
+            probe.QueueFree();
+            return window == 18;
+        })
         .Check(14, "the console echoed the line and its result", ctx =>
             Console(ctx).Output.TakeLast(2).SequenceEqual(["> timescale 0.5", "Time scale set to 0.5."]))
         .Check(14, "the field is cleared and keeps focus", ctx => Console(ctx).InputField is { Text: "" } f && f.HasFocus())
         .Check(14, "out-of-range time scale is refused", ctx => Fails(ctx, "timescale 0") && Fails(ctx, "timescale 5"))
-        .Check(14, "timescale 1 restores it", ctx => Ok(ctx, "timescale 1") && Engine.TimeScale == 1.0)
+        .Check(14, "timescale 1 restores scale and tick rate", ctx =>
+            Ok(ctx, "timescale 1") && Engine.TimeScale == 1.0 && Engine.PhysicsTicksPerSecond == 60)
+        .Check(14, "the corner tag goes away at time scale 1", ctx => !Console(ctx).CheatTag.Visible)
 
         // No player in the room yet: clear messages, no crash.
         .Check(15, "teleport without a player says so", ctx => Result(ctx, "teleport 1 0 1") is { Ok: false, Message: "No player in this scene." })
@@ -73,6 +92,7 @@ public sealed class DevConsoleScenario : Scenario
         }, "add a stand-in player")
         .Check(16, "teleport moves the player", ctx =>
             Ok(ctx, "teleport 2 0.5 -1") && _player!.Teleports == 1 && _player.GlobalPosition.IsEqualApprox(new Vector3(2, 0.5f, -1)))
+        .Check(16, "the corner tag shows god mode", ctx => Ok(ctx, "god on") && Console(ctx).CheatTag.Text == "CHEATS: god mode" && Ok(ctx, "god off") && !Console(ctx).CheatTag.Visible)
         .Check(16, "god flips god mode, god off turns it off", ctx =>
             Ok(ctx, "god") && _player!.GodMode && Ok(ctx, "god") && !_player.GodMode
             && Ok(ctx, "god on") && _player.GodMode && Ok(ctx, "god off") && !_player.GodMode)
@@ -95,12 +115,15 @@ public sealed class DevConsoleScenario : Scenario
         .Screenshot(18, "console_and_hitboxes")
         .Check(18, "the late shape is drawn too", ctx =>
             ctx.Get<Node>("LateBody").GetChild(0).HasNode(HitboxOverlay.OverlayName) && Console(ctx).Hitboxes.Count == Shapes(ctx).Count)
+        .Check(17, "the corner tag shows hitboxes", ctx => Console(ctx).CheatTag is { Visible: true, Text: "CHEATS: hitboxes" })
         .Check(19, "hitboxes off removes them", ctx => Ok(ctx, "hitboxes off") && Console(ctx).Hitboxes.Count == 0)
+        .Check(19, "and the corner tag", ctx => !Console(ctx).CheatTag.Visible)
         .Check(20, "no overlay nodes are left", ctx => Shapes(ctx).All(sh => !sh.HasNode(HitboxOverlay.OverlayName)))
 
         // Closing gives the keys back to the character.
         .Tap(22, DevConsole.ToggleAction)
         .Check(23, "the toggle key closes the console", ctx => !Console(ctx).IsOpen && !Console(ctx).InputField.HasFocus())
+        .Check(23, "closing the console enables PlayerInput again", ctx => Pi(ctx).Enabled)
         .Press(24, InputActions.MoveRight)
         .Check(25, "with the console closed again, D moves right", ctx => Pi(ctx) is { Active: true, Frame.Move.X: > 0.99f })
         .Release(26, InputActions.MoveRight)

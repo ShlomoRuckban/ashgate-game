@@ -58,15 +58,14 @@ public static class DevCheats
         }));
 
         registry.Register(new ConsoleCommand("timescale", "[scale]",
-            $"Speeds up or slows down the game ({Format(MinTimeScale)} to {Format(MaxTimeScale)}, 1 is normal). No argument shows it.", args =>
+            $"Slows down or speeds up the whole game, physics tick rate included ({Format(MinTimeScale)} to {Format(MaxTimeScale)}, 1 is normal). No argument shows it.", args =>
         {
             args.ExpectAtMost(1);
             if (args.Count == 0) return CommandResult.Success($"Time scale is {Format((float)Engine.TimeScale)}.");
             var scale = args.Float(0);
             if (scale < MinTimeScale || scale > MaxTimeScale)
                 throw new CommandArgException($"Time scale must be from {Format(MinTimeScale)} to {Format(MaxTimeScale)}.");
-            Engine.TimeScale = scale;
-            return CommandResult.Success($"Time scale set to {Format(scale)}.");
+            return CommandResult.Success($"Time scale set to {Format(SetTimeScale(scale))}.");
         }));
 
         registry.Register(new ConsoleCommand("spawn_dummy", "[x y z]",
@@ -105,6 +104,21 @@ public static class DevCheats
                 ? $"Hitboxes shown ({console.Hitboxes.Count} shapes)."
                 : "Hitboxes hidden.");
         }));
+    }
+
+    /// <summary>
+    /// True slow or fast motion: the tick rate scales with the time scale, so
+    /// every tick is still 1/base s of game time and tick-counted rules (input
+    /// buffer, frame data) scale too. Returns the scale actually applied
+    /// (rounded to a whole tick rate).
+    /// </summary>
+    public static float SetTimeScale(float scale)
+    {
+        var baseRate = GameTime.BaseTicksPerSecond;
+        var ticks = Mathf.Max(1, Mathf.RoundToInt(baseRate * scale));
+        Engine.PhysicsTicksPerSecond = ticks;
+        Engine.TimeScale = (double)ticks / baseRate;
+        return (float)Engine.TimeScale;
     }
 
     private static Node? Player(SceneTree tree) => tree.GetFirstNodeInGroup(IDevCheatTarget.PlayerGroup);

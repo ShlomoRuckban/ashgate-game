@@ -1,6 +1,7 @@
 #if DEBUG
 using System.Collections.Generic;
 using Ashgate.Combat.Commands;
+using Ashgate.Controls;
 using Godot;
 
 namespace Ashgate.Dev;
@@ -8,8 +9,8 @@ namespace Ashgate.Dev;
 /// <summary>
 /// Dev-build cheat console, toggled with the key left of 1 (<see cref="ToggleAction"/>).
 /// Every line goes through <see cref="Registry"/>. While it is open its text
-/// field has focus, which turns <c>PlayerInput</c> off, so typing doesn't move
-/// the character. Compiled out of release exports.
+/// field has focus and every <see cref="PlayerInput"/> is disabled, so typing
+/// doesn't move the character. Compiled out of release exports.
 /// </summary>
 public partial class DevConsole : CanvasLayer
 {
@@ -22,7 +23,10 @@ public partial class DevConsole : CanvasLayer
 
     public HitboxOverlay Hitboxes { get; } = new() { Name = nameof(HitboxOverlay) };
 
-    public bool IsOpen => Visible;
+    public bool IsOpen => _panel.Visible;
+
+    /// <summary>Corner tag listing the cheats not at their default (empty when none), so nobody playtests in slow motion by accident.</summary>
+    public Label CheatTag { get; } = new() { Name = "CheatTag" };
 
     /// <summary>The console's text, oldest line first (at most <see cref="MaxOutputLines"/>).</summary>
     public IReadOnlyList<string> Output => _output;
@@ -31,12 +35,13 @@ public partial class DevConsole : CanvasLayer
 
     private readonly List<string> _output = [];
     private readonly RichTextLabel _log = new() { Name = "Log" };
+    private readonly PanelContainer _panel = new() { Name = "Panel" };
+    private (double TimeScale, bool God, bool Hitboxes)? _tagState;
     private Input.MouseModeEnum _mouseModeBeforeOpen = Input.MouseModeEnum.Visible;
 
     public override void _Ready()
     {
         Layer = 100;
-        Visible = false;
         ProcessMode = ProcessModeEnum.Always;
 
         if (!InputMap.HasAction(ToggleAction))
@@ -49,6 +54,14 @@ public partial class DevConsole : CanvasLayer
         AddChild(Hitboxes);
         DevCheats.Register(Registry, this);
         Print("Dev console. Type 'help' for commands.");
+        RefreshCheatTag();
+    }
+
+    public override void _Process(double delta) => RefreshCheatTag();
+
+    public override void _ExitTree()
+    {
+        if (IsOpen) SetPlayerInputEnabled(true);
     }
 
     public override void _Input(InputEvent @event)
@@ -69,7 +82,8 @@ public partial class DevConsole : CanvasLayer
     public void Open()
     {
         if (IsOpen) return;
-        Visible = true;
+        _panel.Visible = true;
+        SetPlayerInputEnabled(false);
         _mouseModeBeforeOpen = Input.MouseMode;
         Input.MouseMode = Input.MouseModeEnum.Visible;
         InputField.GrabFocus();
@@ -79,8 +93,24 @@ public partial class DevConsole : CanvasLayer
     {
         if (!IsOpen) return;
         InputField.ReleaseFocus();
-        Visible = false;
+        _panel.Visible = false;
+        SetPlayerInputEnabled(true);
         Input.MouseMode = _mouseModeBeforeOpen;
+    }
+
+    private void SetPlayerInputEnabled(bool enabled)
+    {
+        var tree = GetTree();
+        foreach (var node in tree.GetNodesInGroup(PlayerInput.Group))
+            if (node is PlayerInput input) input.Enabled = enabled;
+        // A scene loaded while the console is open brings a new PlayerInput.
+        if (enabled) tree.NodeAdded -= DisableNewPlayerInput;
+        else tree.NodeAdded += DisableNewPlayerInput;
+    }
+
+    private static void DisableNewPlayerInput(Node node)
+    {
+        if (node is PlayerInput input) input.Enabled = false;
     }
 
     /// <summary>Runs one line as if typed and submitted, and prints it with its result.</summary>
@@ -89,7 +119,23 @@ public partial class DevConsole : CanvasLayer
         Print($"> {line}");
         var result = Registry.Execute(line);
         if (result.Message.Length > 0) Print(result.Message);
+        RefreshCheatTag();
         return result;
+    }
+
+    /// <summary>Updates <see cref="CheatTag"/>; rebuilds its text only when a cheat changed.</summary>
+    public void RefreshCheatTag()
+    {
+        var god = GetTree().GetFirstNodeInGroup(IDevCheatTarget.PlayerGroup) is IDevCheatTarget { GodMode: true };
+        var state = (Engine.TimeScale, god, Hitboxes.Enabled);
+        if (_tagState == state) return;
+        _tagState = state;
+        var parts = new List<string>();
+        if (state.TimeScale != 1.0) parts.Add($"time x{state.TimeScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}");
+        if (god) parts.Add("god mode");
+        if (state.Item3) parts.Add("hitboxes");
+        CheatTag.Text = parts.Count == 0 ? "" : $"CHEATS: {string.Join(", ", parts)}";
+        CheatTag.Visible = parts.Count > 0;
     }
 
     public void Print(string text)
@@ -101,7 +147,9 @@ public partial class DevConsole : CanvasLayer
 
     private void BuildUi()
     {
-        var panel = new PanelContainer { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Stop };
+        var panel = _panel;
+        panel.Visible = false;
+        panel.MouseFilter = Control.MouseFilterEnum.Stop;
         panel.SetAnchorsPreset(Control.LayoutPreset.TopWide);
         panel.OffsetBottom = 280;
         panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
@@ -124,6 +172,15 @@ public partial class DevConsole : CanvasLayer
         InputField.KeepEditingOnTextSubmit = true;
         InputField.TextSubmitted += OnSubmitted;
         box.AddChild(InputField);
+
+        CheatTag.SetAnchorsPreset(Control.LayoutPreset.BottomLeft);
+        CheatTag.GrowVertical = Control.GrowDirection.Begin;
+        CheatTag.Position += new Vector2(8, -8);
+        CheatTag.MouseFilter = Control.MouseFilterEnum.Ignore;
+        CheatTag.AddThemeColorOverride("font_color", new Color(1f, 0.8f, 0.2f));
+        CheatTag.AddThemeColorOverride("font_outline_color", Colors.Black);
+        CheatTag.AddThemeConstantOverride("outline_size", 4);
+        AddChild(CheatTag);
     }
 
     private void OnSubmitted(string text)

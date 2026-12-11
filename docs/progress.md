@@ -6,6 +6,11 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 - **M1.2: Headless test harness**: issue #2 (see `plan/M1-setup.md`).
 
+## 2026-12-11: dev branch flow
+
+- `dev` is now the default and integration branch; task branches `<type>/<task-id>-<name>` from `dev`, squash-merged PRs into `dev`, milestone release PRs `dev` → `main` tagged `v0.<m>.0`. See `adr/0003-branching.md`.
+- Repo settings: branches auto-delete on merge, rebase merge off.
+
 ## 2026-12-11: Board and money rule
 
 - Plan mirrored as GitHub issues (53, milestones M1 to M8) on the "Ashgate" project board: https://github.com/users/ShlomoRuckban/projects/2. Columns Todo / In Progress / In Review / Done.

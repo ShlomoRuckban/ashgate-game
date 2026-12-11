@@ -4,8 +4,16 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M1.3: Placeholder art kit** (see `plan/M1-setup.md`), then M2.1 and M2.5, which M1.2 unblocked.
-- Run the rest of M1 and M2 with `/run-milestone M1` and `/run-milestone M2`.
+- M1 is complete once M1.3 merges: open the `Release M1: Setup` PR.
+- **M2.1: Input layer** and **M2.5: Playable Windows build** (both unblocked); M2.2 and M2.4 also need M1.3. Run with `/run-milestone M2`.
+
+## 2026-12-12: M1.3 Placeholder art kit
+
+- Greybox kit in `scenes/kit/`, all Godot primitives in text scenes: `Character` (1.8 m capsule, origin at the feet, facing -Z, a visor marks the front, `WeaponSocket` holding `Greatsword`), `Greatsword`, `TrainingDummy`, `FloorTile` / `FloorTileAlt` (2 x 2 m, top at y = 0, checkerboard), `WallTile` (2 x 3 m), `Pillar`, `Torch` (warm `OmniLight3D` with shadows), and `Lighting` (dark `WorldEnvironment` plus a faint cool moonlight). Flat materials in `scenes/kit/materials/`.
+- `scenes/TestRoom.tscn`: a closed 10 x 10 m room with four torches, the character at the origin, the dummy 3 m ahead, and a fixed camera behind the character.
+- Scenario `test_room` checks the capsule, sword, dummy, environment, a torch in range of the character, the camera seeing the character, a floor under the character and walls on all four sides (raycasts). Screenshot: `docs/screenshots/m1.3-test-room.png` (LFS; `docs/screenshots/.gdignore` keeps Godot from importing it, since CI checks out LFS pointers).
+- For M2.2: `Character` is visual only (`Node3D` root, no collision); wrap or reparent it under the `CharacterBody3D`. Floor, wall and pillar tiles are `StaticBody3D` with box collision. The room camera is a fixed placeholder for the screenshot, not the game camera.
+- No torch flicker yet; add it with the mood/art work if wanted (it must use `delta`, not wall-clock time).
 
 ## 2026-12-11: No AI attribution in commits or PRs
 

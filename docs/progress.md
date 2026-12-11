@@ -15,6 +15,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - Decisions: scripted input goes through `Input.ParseInputEvent` one tick early, so on frame N gameplay sees "pressed" and "just pressed" together, like a real key (`Input.ActionPress` in 4.8 sets "just pressed" a tick late). This needs exactly one physics tick per rendered frame, so scenarios run with `--fixed-fps 60` and the runner fails if ticks and frames drift apart.
 - Screenshots are also taken one tick early, so `Screenshot(N)` shows what `Check(N)` sees.
 - Open for M2.1: the harness only presses InputMap actions. Mouse position/aim and analog axes need new step kinds before the first combat scenario.
+- For M2.5: the `ScenarioRunner` autoload and the scenarios ship in every build, so `-- --scenario` also works in exported zips. Decide there whether to strip them from release exports.
 
 ## 2026-12-11: Hands-off workflow (experiment)
 

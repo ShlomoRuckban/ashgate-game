@@ -159,13 +159,13 @@ public partial class ScenarioRunner : Node
                     _phase = Phase.Running;
                     RunFrame();
                 }
-                else if (++_loadFrames > LoadTimeoutFrames)
-                {
-                    Finish(false, $"scene {_scenario!.ScenePath} did not load within {LoadTimeoutFrames} frames");
-                }
                 else if (_errors!.FirstError is { } loadError)
                 {
                     Finish(false, $"error while loading: {loadError}");
+                }
+                else if (++_loadFrames > LoadTimeoutFrames)
+                {
+                    Finish(false, $"scene {_scenario!.ScenePath} did not load within {LoadTimeoutFrames} frames");
                 }
                 break;
             case Phase.Running:

@@ -41,7 +41,7 @@ while read -r _ name expected; do
   if [ $# -gt 0 ] && [[ ! " $* " == *" $name "* ]]; then continue; fi
   ran=$((ran + 1))
   log=$(timeout "$TIMEOUT" "$GODOT" "${GODOT_ARGS[@]}" -- --scenario "$name" 2>&1 | tr -d '\r')
-  code=${PIPESTATUS[0]}
+  code=$?   # Godot's exit code (pipefail), or 124 on timeout
 
   want=0
   [ "$expected" = fail ] && want=1

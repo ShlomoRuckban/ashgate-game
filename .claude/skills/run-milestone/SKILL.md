@@ -1,0 +1,54 @@
+---
+name: run-milestone
+description: Run a whole Ashgate milestone from one chat. Works out which tasks can run in parallel, starts a worker per task in its own git worktree, runs the review agents on each PR, merges approved PRs into dev, and opens the release PR at the end. Stops only at SR's critical points. Use when SR says "run M2", "/run-milestone M3", or "continue the milestone".
+---
+
+# Run a milestone
+
+You are the **orchestrator** for one milestone (the argument, for example `M2`). You coordinate. Workers write the code, the review agents judge it, and you merge what passes. SR wants to be involved only at the critical points in CLAUDE.md, "When to stop and ask SR"; don't ask SR anything else.
+
+`gh` may not be on PATH. If `gh` fails, use `"/c/Program Files/GitHub CLI/gh.exe"`.
+
+## 0. Prepare
+
+1. Read `CLAUDE.md`, `docs/plan/README.md`, `docs/progress.md` and the milestone's plan file. If the milestone only has an outline (M3 to M8 in `docs/plan/M3-M8-outline.md`), the first task is `Mx.0`: run it alone first, since it writes the milestone file with `Depends on:` and `Gate:` lines.
+2. `git fetch origin`. Find each task's issue (`gh issue list --milestone "<milestone title>" --state all`) and its state: merged (issue closed), PR open, or not started (Todo). Pick up PRs that are already open instead of restarting their task.
+3. Build the dependency graph from the `Depends on:` lines. A task is **ready** when every dependency is merged into `dev`.
+
+## 1. Loop until every task is merged
+
+**Start ready tasks.** For each ready task with no worker yet, at most 3 at a time, start a worker: an `Agent` with `subagent_type: "general-purpose"`, `isolation: "worktree"`, running in the background. Give it this brief, with the blanks filled in:
+
+> You are implementing task <ID> (<title>, issue #<n>) in the Ashgate game repo. Read CLAUDE.md, docs/progress.md, the task in docs/plan/<file>, and only the parts of docs/design.md the task touches. Follow docs/plan/README.md steps 2 to 7: move the card to In Progress, create branch `<type>/<id>-<short-name>` from `origin/dev`, implement with tests, run `dotnet build Ashgate.sln`, `dotnet test Ashgate.sln` and the scenarios from CLAUDE.md yourself, update docs/progress.md, push, open a PR into `dev` with `Closes #<n>` and the body CLAUDE.md asks for, and move the card to In Review. If the task's Gate is `SR playtest`, include screenshots and a precise playtest note. Don't merge, and don't run the review agents (the orchestrator does that). If the task needs a design change, money, or a content-rule call, stop and report instead of guessing. Other tasks run in parallel on other branches: touch only what your task needs. Your last lines must be: `PR <url>`, `Branch <name>`, `Worktree <absolute path>`, then any open design questions.
+
+Workers can't start subagents, so the review agents are yours to run.
+
+**When a worker reports back with a PR**, review it:
+1. Run `test-runner`, then `plan-reviewer`, then `designer`, telling each one the worktree path to `cd` into and the task id. Run them in the foreground, one at a time.
+2. If they find problems, send the findings to the same worker with `SendMessage` (it keeps its context) and ask it to fix, push and report again. Then repeat step 1.
+3. Run `pr-reviewer` on the PR number. On REQUEST CHANGES, send its findings to the worker, then re-run `pr-reviewer` after the push. On WAITING, run it again once CI has finished (check with `gh pr checks <n>`; don't poll in a loop, check again after your next piece of other work).
+4. After 3 `pr-reviewer` rounds that still request changes: label the PR `needs-SR`, comment why, and leave that task. Keep running the others.
+5. Post each designer "Open design question for SR" as a comment on the pinned **Decisions for SR** issue. If one is marked blocking, label the PR `needs-SR` and leave that task.
+
+**On APPROVE:**
+- If the task's Gate is `SR playtest`: label the PR `sr-playtest` and send SR one line (PR link and what to try). Treat the task as not merged until SR merges it or removes the label. Keep running the tasks that don't depend on it.
+- Otherwise: `gh pr merge <n> --squash`. The guard hook checks the conditions; if it blocks, fix the cause and never work around the hook. Then check CI on `dev` (`gh run list --branch dev --limit 1`). If `dev` is red, fixing it comes before starting anything new.
+
+**After every merge:** open PRs from other tasks may now be behind `dev` or conflict. Ask their workers to merge `origin/dev` into their branch (no rebase; force-push is denied) and push. A new head commit means `pr-reviewer` has to run again before merging. Then start the tasks this merge made ready.
+
+**Splits:** if a worker says its task is too big, it records the split in the plan file (`M2.2a`, `M2.2b`) and creates the issues. Add the new tasks to the graph.
+
+## 2. Release
+
+When every task is merged (gated ones by SR):
+1. Make sure `dev` CI is green.
+2. Open the release PR `dev` → `main` titled `Release <Mx>: <name>`, with what the milestone delivered and a full playtest checklist built from the tasks' playtest notes. Label it `needs-SR`.
+3. Update `docs/progress.md` with a short milestone summary and set "Next up" to the next milestone, in a small `docs/` PR into `dev` that you review and merge like a task.
+4. Tell SR: the release PR link, the playtest checklist, and how many questions are open on **Decisions for SR**. Then stop. SR merges the release and tags it.
+
+## Ground rules
+
+- Never merge into `main`, never push to `main` or `dev`, never force-push, never bypass the merge hook.
+- Stop for SR only at the points in CLAUDE.md, "When to stop and ask SR". Everything else you decide, and record the decision in the PR body or `docs/progress.md`.
+- At the end of each round, send SR at most one short status line (merged, in review, blocked on SR). No other chatter.
+- If this chat's context gets long, finish the current merges, write the state into `docs/progress.md` ("Next up" lists in-flight PRs and their state), and tell SR to start a new chat with `/run-milestone <Mx>`. Step 0 picks the work up from there.

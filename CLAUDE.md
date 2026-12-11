@@ -1,0 +1,55 @@
+# Ashgate (game)
+
+Original dark-fantasy action MMO for a group of friends. Godot 4.8 .NET, C# on .NET 10.
+
+## Read first
+
+1. `docs/progress.md`: where we are and what's next.
+2. Your task in `docs/plan/`. One task = one chat = one PR. Workflow in `docs/plan/README.md`.
+3. Only the sections of `docs/design.md` your task touches. design.md is the source of truth; if the code needs to differ from it, stop and ask SR, then update design.md in the same PR.
+
+## Roles
+
+- **Claude writes all code**, tests and docs, and opens PRs.
+- **SR reviews, playtests and merges.** Never merge your own PR. Never push to `main` directly.
+
+## Commands
+
+Godot (not on PATH): `D:\Dev\Tools\Godot\4.8\Godot_v4.8-stable_mono_win64\Godot_v4.8-stable_mono_win64_console.exe` (from Git Bash: `/d/Dev/Tools/Godot/4.8/Godot_v4.8-stable_mono_win64/Godot_v4.8-stable_mono_win64_console.exe`). Below, `$GODOT` means that path.
+
+```bash
+dotnet build Ashgate.sln                       # build everything
+dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat)
+"$GODOT" --headless --path . --import          # import assets after adding or changing them
+"$GODOT" --headless --path . --quit-after 30   # smoke run; prints "Ashgate boot OK"
+```
+
+Scenario tests (from M1.2): see the "Scenarios" section once it exists.
+
+## Code rules
+
+- `src/Ashgate.Combat` never references Godot. Rules, math, frame data and state machines go there, with xUnit tests. Godot code in `scripts/` is presentation and glue.
+- Input is turned into commands before gameplay reads it. The server will decide hits, damage and loot (M8), so don't let client-only code decide outcomes.
+- Tunable values (frame data, damage, drop chances) live in data files or exported properties, not hard-coded.
+- Scenes and resources stay text (`.tscn`, `.tres`). Nullable enabled; warnings are errors in libraries.
+- Keep PRs small. Follow the task's acceptance criteria; don't build ahead of the plan.
+
+## Content rule (docs/adr/0002)
+
+- Never add AI-generated art, models, audio or music. Use human-made CC0 packs (Quaternius, KayKit, Kenney, Poly Haven, Mixamo) or Godot primitives.
+- Any player-facing text you write is a placeholder. Record it in `PROVENANCE.md`.
+- Every new asset gets a row in `PROVENANCE.md` in the same PR.
+- Nothing copied from Continent of the Ninth Seal or any other game: no names, characters, places, story, maps, UI look, music, code or assets. Genre mechanics are fine.
+
+## Git
+
+- Branch per task: `m2.1-short-name`. Commits authored as `SR` (set in this repo's local git config).
+- Binary assets go through Git LFS (see `.gitattributes`). Free quota is 10 GiB storage and 10 GiB bandwidth per month; don't commit large source files (`.blend` working files, raw recordings) unless needed. CI checks out without LFS.
+- PR body: what changed, how it maps to the task's acceptance criteria, a playtest note (what to try, what should happen), screenshots when visual.
+
+## Agents (.claude/agents)
+
+Before opening a PR, run them in this order and fix what they find:
+1. `test-runner`: builds, runs unit and scenario tests, reports failures.
+2. `plan-reviewer`: checks the diff against design.md, the task's acceptance criteria and the content rule.
+3. `designer`: tries to break the feature (exploits, edge cases, feel problems) against the design pillars.

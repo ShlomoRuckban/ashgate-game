@@ -1,0 +1,16 @@
+# Progress log
+
+Newest entry on top. Every chat adds an entry before it opens its PR.
+
+## Next up
+
+- **M1.2: Headless test harness** (see `plan/M1-setup.md`).
+
+## 2026-12-11: M1.1 Repos and scaffold
+
+- Design grilling finished. Result in `design.md`.
+- Engine: Godot 4.8 .NET (C#, .NET 10). Godot installed at `D:\Dev\Tools\Godot\4.8\`.
+- `Ashgate.sln`: the Godot project (`Ashgate.csproj`), `src/Ashgate.Combat` (engine-free rules), `tests/Ashgate.Combat.Tests` (xUnit).
+- Agents in `.claude/agents/`: `plan-reviewer`, `test-runner`, `designer`.
+- Decisions: see `adr/0001-godot-csharp.md` and `adr/0002-content-rule.md`.
+- Earlier browser prototype (`ashgate/index.html` in the old scratch folder) was a feel test only. It isn't part of this repo.

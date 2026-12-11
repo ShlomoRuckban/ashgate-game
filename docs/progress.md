@@ -4,13 +4,19 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M1.2: Headless test harness**: issue #2 (see `plan/M1-setup.md`).
+- **M1.2: Headless test harness**: issue #2, in progress (see `plan/M1-setup.md`).
+- Then run the rest of M1 and M2 with `/run-milestone M1` and `/run-milestone M2`. Ready in parallel now: M1.3; after M1.2: M2.1, M2.5.
 
-## 2026-12-11: pr-reviewer agent
+## 2026-12-11: Hands-off workflow (experiment)
 
-- New agent `.claude/agents/pr-reviewer.md`: reviews each open PR (process checks from the plan flow, acceptance criteria, code-level correctness and CLAUDE.md rules) and posts APPROVE / REQUEST CHANGES / WAITING as a PR comment. It replaces SR's code review; SR still playtests and merges.
-- Flow step 8 in `plan/README.md`: run it after opening the PR, fix and re-run until APPROVE, ask SR after 3 failed rounds.
-- It comments instead of approving because GitHub blocks approving your own PR (all PRs are opened from SR's account). It runs locally as a subagent, not as a GitHub Action, so it costs nothing extra (money rule).
+SR wants to be involved only at critical points, and chose to try this in this repo to see how far the agents can run.
+- **pr-reviewer agent** (`.claude/agents/pr-reviewer.md`) does the code review of every PR and posts APPROVE / REQUEST CHANGES / WAITING as a PR comment that names the head commit it reviewed. It comments instead of approving because GitHub blocks approving your own PR. It runs locally, not as a paid GitHub Action (money rule).
+- **Chats merge task PRs into `dev` themselves** on APPROVE + green CI, unless the PR has `needs-SR` or `sr-playtest`. `.claude/hooks/guard-merge.py` (PreToolUse) enforces this and only allows `gh pr merge <n> --squash` into `dev`. Releases into `main` stay SR's.
+- **Critical points** are listed in CLAUDE.md, "When to stop and ask SR". Non-blocking questions go to the pinned issue #52 "Decisions for SR".
+- **Gates:** plan tasks now have `Depends on:` and `Gate:` lines. Gated so far: M2.2 and M2.3 (SR playtest). Labels: `needs-SR`, `sr-playtest`, `decisions`.
+- **Orchestrator:** `/run-milestone M2` (`.claude/skills/run-milestone/`) runs a milestone from one chat, with parallel workers in worktrees.
+- **New task M2.5** (issue #53): Windows build zip from CI on ubuntu, attached to release PRs and tagged releases.
+- If this causes trouble, go back to "SR merges every PR" by restoring the `gh pr merge` deny in `.claude/settings.json`.
 
 ## 2026-12-11: dev branch flow
 

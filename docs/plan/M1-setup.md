@@ -15,6 +15,9 @@ Acceptance:
 
 ## M1.2: Headless test harness
 
+Depends on: none  
+Gate: none
+
 Goal: the test-runner agent can check gameplay without a human.
 
 - A scenario runner in the game: launch with `-- --scenario <name>` to load a test scene, feed scripted input frame by frame, assert on game state, and exit with code 0 (pass) or 1 (fail).
@@ -28,6 +31,9 @@ Acceptance:
 - `CLAUDE.md` documents how to write and run a scenario.
 
 ## M1.3: Placeholder art kit
+
+Depends on: none  
+Gate: none
 
 Goal: the next milestones have something to look at, without committing to final art.
 

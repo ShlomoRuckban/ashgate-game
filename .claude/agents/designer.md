@@ -37,4 +37,6 @@ Open design questions for SR
 - (only real decisions, phrased so "yes" accepts your recommendation)
 ```
 
+Don't wait on open questions. The chat goes ahead with your recommendation and posts each question to the pinned "Decisions for SR" issue (see CLAUDE.md, "When to stop and ask SR"). Mark a question **blocking** only if going ahead with the recommendation would be expensive to undo; then the chat stops and labels the PR `needs-SR`.
+
 Severity labels: exploit, bug, edge-case, feel, drift, co-op. Be concrete. No generic advice.

@@ -1,0 +1,118 @@
+name: Windows build
+
+# Not on every task PR, to save Actions minutes: only release PRs into main,
+# manual runs, and v0.* tags (which also attach the zip to a GitHub Release).
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  push:
+    tags: ['v0.*']
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GODOT_VERSION: '4.8'
+
+jobs:
+  export-windows:
+    # Never a Windows runner: they bill double (money rule in CLAUDE.md).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # gh release create/upload on tags
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      # The build needs real assets, not LFS pointers. docs/ is skipped to save
+      # LFS bandwidth (screenshots there are not part of the game).
+      - name: Pull LFS assets
+        run: git lfs pull --exclude="docs/**"
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      # Same key as ci.yml, so the editor download is shared.
+      - name: Cache Godot
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/godot
+          key: godot-${{ env.GODOT_VERSION }}-mono-linux-x86_64
+      - name: Download Godot
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        run: |
+          name="Godot_v${GODOT_VERSION}-stable_mono_linux_x86_64"
+          curl -fsSL -o /tmp/godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/${name}.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot-unzip
+          mv "/tmp/godot-unzip/${name}" ~/godot
+          mv ~/godot/"Godot_v${GODOT_VERSION}-stable_mono_linux.x86_64" ~/godot/godot
+          chmod +x ~/godot/godot
+
+      # Official templates (~1.2 GB .tpz). Only the Windows x86_64 release
+      # templates are kept (~105 MB), so the cache stays small.
+      - name: Cache export templates
+        id: templates-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/share/godot/export_templates/${{ env.GODOT_VERSION }}.stable.mono
+          key: godot-templates-${{ env.GODOT_VERSION }}-mono-windows-x86_64-release
+      - name: Download export templates
+        if: steps.templates-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_mono_export_templates.tpz"
+          dest=~/.local/share/godot/export_templates/${GODOT_VERSION}.stable.mono
+          mkdir -p "$dest"
+          unzip -j -q /tmp/templates.tpz \
+            templates/version.txt \
+            templates/windows_release_x86_64.exe \
+            templates/windows_release_x86_64_console.exe \
+            -d "$dest"
+          rm /tmp/templates.tpz
+          ls -la "$dest"
+
+      - name: Import project
+        run: ~/godot/godot --headless --path . --import
+
+      # Release configuration (ExportRelease): DEBUG is not defined, so
+      # dev-only code under #if DEBUG is compiled out.
+      - name: Export Windows build
+        run: |
+          mkdir -p build/windows
+          ~/godot/godot --headless --path . --export-release "Windows Desktop" build/windows/Ashgate.exe
+          test -f build/windows/Ashgate.exe
+          test -f build/windows/Ashgate.console.exe
+          test -f build/windows/data_Ashgate_windows_x86_64/Ashgate.dll
+
+      - name: Name the build
+        id: name
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            echo "name=Ashgate-${GITHUB_REF_NAME}-windows" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=Ashgate-${GITHUB_SHA::7}-windows" >> "$GITHUB_OUTPUT"
+          fi
+
+      # GitHub zips the folder on download. Short retention: artifact storage
+      # on a private repo has a 500 MB free quota.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.name.outputs.name }}
+          path: build/windows/
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Attach zip to GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ steps.name.outputs.name }}
+        run: |
+          (cd build/windows && zip -q -r "../../${NAME}.zip" .)
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" "${NAME}.zip" --clobber

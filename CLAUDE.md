@@ -101,6 +101,20 @@ public sealed class DodgeScenario : Scenario
 - The global RNG is seeded with `ScenarioRunner.RandomSeed` before the scene loads. Gameplay timing must use `delta` or tick counts, never wall-clock time (`Time.GetTicksMsec`): scenarios run much faster than real time.
 - Every run boots `Main` first, then switches to the scenario's scene (a fresh instance, even if it is `Main.tscn`). Anything `Main` sets up globally in `_Ready` is still there when the scenario starts.
 
+## Windows build
+
+The `Windows Desktop` preset in `export_presets.cfg` exports a release build (`Ashgate.exe`, `Ashgate.console.exe` for log output, and the `data_Ashgate_windows_x86_64/` folder; ship all three together).
+
+```bash
+dotnet build Ashgate.sln && "$GODOT" --headless --path . --import
+"$GODOT" --headless --path . --export-release "Windows Desktop" build/windows/Ashgate.exe
+build/windows/Ashgate.console.exe --headless --quit-after 30   # prints "Ashgate boot OK"
+```
+
+- Needs the official Godot 4.8 .NET export templates (free) in `%APPDATA%\Godot\export_templates\4.8.stable.mono\`: from `Godot_v4.8-stable_mono_export_templates.tpz` on the Godot GitHub release, `version.txt`, `windows_release_x86_64.exe` and `windows_release_x86_64_console.exe` are enough. `build/` is git-ignored.
+- CI: `.github/workflows/windows-build.yml` (`ubuntu-latest`) runs on PRs into `main` (release PRs), by hand (`gh workflow run windows-build.yml --ref <branch>`), and on `v0.*` tags. The build is the run's `Ashgate-<sha>-windows` artifact (kept 7 days); on a tag, `Ashgate-<tag>-windows.zip` is also attached to the GitHub Release. Editor and templates are cached.
+- Release exports build the `ExportRelease` configuration, where `DEBUG` is not defined. Put dev-only code (the M2.4 cheat console) under `#if DEBUG` so it is compiled out of the zip; the editor (`Debug`) still has it. The `ScenarioRunner` autoload stays in release builds on purpose (it does nothing without `-- --scenario`).
+
 ## Code rules
 
 - `src/Ashgate.Combat` never references Godot. Rules, math, frame data and state machines go there, with xUnit tests. Godot code in `scripts/` is presentation and glue.

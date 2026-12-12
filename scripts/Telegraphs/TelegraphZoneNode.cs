@@ -109,7 +109,12 @@ public partial class TelegraphZoneNode : Node3D
         UpdateVisual();
     }
 
-    public override void _ExitTree() => Cancel();
+    // A fired shot's line (active and warning-only) belongs to the shot, which ends it; a reparented caster keeps it.
+    public override void _ExitTree()
+    {
+        if (Run is { IsActive: true, Data.WarningOnly: true }) return;
+        Cancel();
+    }
 
     /// <summary>
     /// Begins a zone on this tick, the first of its lead: <paramref name="data"/> is sanitized, the zone is
@@ -117,7 +122,7 @@ public partial class TelegraphZoneNode : Node3D
     /// guard source. Its floor is <paramref name="floorY"/>, or else the ground found by a ray straight down at the
     /// zone's anchor from just above <paramref name="anchorHeight"/> (default: the caster's height). The attack is
     /// registered through <see cref="TelegraphZone.HitSpec"/>, so the colour alone decides the guard break and the
-    /// caster is never frozen by it. Cancels a zone still under way. Returns false (and draws nothing) if the
+    /// caster is never frozen by it; a warning-only zone registers nothing. Cancels a zone still under way. Returns false (and draws nothing) if the
     /// attack can't be registered.
     /// </summary>
     public bool Start(TelegraphZone data, AttackSpec spec, Node3D caster, Team team, BodyPose? anchor = null,
@@ -135,12 +140,16 @@ public partial class TelegraphZoneNode : Node3D
         var floor = floorY ?? GroundBelow(at, anchorHeight ?? caster.GlobalPosition.Y);
         var run = new TelegraphRun(data, casterPose, anchor, floor);
         foreach (var p in run.Problems) GD.PushWarning($"[zones] {Name}: {p}");
-        var hitSpec = run.Data.HitSpec(spec, out var specProblems);
-        foreach (var p in specProblems) GD.PushWarning($"[zones] {Name}: {p}");
-        if (!_pipeline.RegisterAttack(hitSpec)) return false;
+        // A warning-only zone never hits, so it registers nothing (its projectile registers the attack, measured from itself).
+        if (!run.Data.WarningOnly)
+        {
+            var hitSpec = run.Data.HitSpec(spec, out var specProblems);
+            foreach (var p in specProblems) GD.PushWarning($"[zones] {Name}: {p}");
+            if (!_pipeline.RegisterAttack(hitSpec)) return false;
+        }
 
         Run = run;
-        AttackId = hitSpec.Id;
+        AttackId = spec.Id;
         Team = team;
         _attackerId = caster.GetInstanceId();
         _startTick = (long)Engine.GetPhysicsFrames();

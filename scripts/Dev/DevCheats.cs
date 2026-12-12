@@ -22,6 +22,7 @@ public static class DevCheats
     {
         [DefaultEnemyKind] = "res://scenes/enemies/BasicEnemy.tscn",
         ["grunt"] = "res://scenes/enemies/Grunt.tscn",
+        ["ranged"] = "res://scenes/enemies/Ranged.tscn",
         ["heavy"] = "res://scenes/enemies/Heavy.tscn",
     };
 

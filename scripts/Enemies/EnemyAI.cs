@@ -5,6 +5,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Targets;
+using Ashgate.Combat.Telegraphs;
 using Ashgate.Hits;
 using Ashgate.Telegraphs;
 using Godot;
@@ -22,7 +23,10 @@ namespace Ashgate.Enemies;
 /// the path's next corner while the target is out of sight or that corner is far off the target's direction (not
 /// behind it: backing off, it keeps facing the target). A resolved perfect guard against its attack staggers it.
 /// Leaving the tree ends its attack and gives back its slot; entering under another slots owner (a reparent) joins
-/// that owner's slots.
+/// that owner's slots. The kind picks its tactics (<see cref="EnemyKindData.CreateTactics"/>). A projectile attack fires
+/// a <see cref="ProjectileNode"/> (a sibling of the enemy, so it outlives it) on its line zone's first active tick; the
+/// line, cut at the first wall in its way, stays up through the flight, so a new attack takes zone nodes that aren't
+/// showing, and a reset or reparent ends only zones still in their lead (<see cref="CancelZonesInLead"/>).
 /// </summary>
 public partial class EnemyAI : Node
 {
@@ -43,10 +47,18 @@ public partial class EnemyAI : Node
     /// <summary>While walking a path, it faces the next corner instead of the target once they are this far apart.</summary>
     [Export(PropertyHint.Range, "0,180,1,suffix:deg")] public float FaceCornerAngleDegrees { get; set; } = 60f;
 
+    /// <summary>What a shot's drawn line stops at ("world", as the shot's own wall check).</summary>
+    [Export(PropertyHint.Layers3DPhysics)] public uint ShotWallMask { get; set; } = 1;
+
+    /// <summary>A line cut by a wall is never drawn shorter than this.</summary>
+    private const float MinLineLength = 0.05f;
+
     private Enemy? _enemy;
     private EnemyBrain? _brain;
     private EnemyBrainTuning? _tuning;
+    private IEnemyTactics? _tactics;
     private AttackSlots? _slots;
+    private PendingShot? _pendingShot;
     private long _navIteration = -1;
     private bool _hasNavigation;
     private PhysicsRayQueryParameters3D? _sightQuery;
@@ -85,6 +97,20 @@ public partial class EnemyAI : Node
     /// <summary>Raised on the tick an attack starts, after its zones were placed.</summary>
     public event Action<EnemyAttackStart>? AttackStarted;
 
+    /// <summary>Its tactics (ranged kinds: <see cref="RangedTactics"/>).</summary>
+    public IEnemyTactics? Tactics => _tactics;
+
+    /// <summary>Shots fired, and the latest one (freed once it ends).</summary>
+    public int ProjectilesFired { get; private set; }
+
+    public ProjectileNode? LastProjectile { get; private set; }
+
+    /// <summary>Raised on the tick a shot is fired (its line zone's first active tick).</summary>
+    public event Action<ProjectileNode>? ProjectileFired;
+
+    // A projectile attack's line zone, waiting for its first active tick to fire the shot.
+    private sealed record PendingShot(EnemyAttack Attack, BodyPose Aim, TelegraphZoneNode Zone, TelegraphRun Run);
+
     public override void _Ready()
     {
         ProcessPhysicsPriority = PhysicsPriority;
@@ -101,6 +127,8 @@ public partial class EnemyAI : Node
         _turnSpeed = Mathf.DegToRad(Mathf.Max(kind.TurnSpeedDegrees, 0f));
         _stopDistance = Mathf.Max(kind.StopDistance, 0f);
         _tuning = kind.ToBrainTuning();
+        _tactics = kind.CreateTactics(out var tacticsProblems);
+        foreach (var p in tacticsProblems) GD.PushWarning($"[enemy-ai] {_enemy.Name}: {p}");
         BuildBrain();
         foreach (var p in _brain!.Problems) GD.PushWarning($"[enemy-ai] {_enemy.Name}: {p}");
         _agent = _enemy.GetNodeOrNull<NavigationAgent3D>("NavigationAgent");
@@ -109,7 +137,7 @@ public partial class EnemyAI : Node
     private void BuildBrain()
     {
         _slots = EnemySlots.For(_enemy!);
-        _brain = new EnemyBrain(_enemy!.GetInstanceId(), _tuning!, _slots);
+        _brain = new EnemyBrain(_enemy!.GetInstanceId(), _tuning!, _slots, _tactics);
     }
 
     public override void _EnterTree()
@@ -125,8 +153,18 @@ public partial class EnemyAI : Node
         if (_brain is null) return;
         _brain.Reset();
         _brain.Leave();
-        foreach (var zone in _zones) zone.Cancel();
+        CancelZonesInLead();
         if (_enemy is not null) _enemy.WindupArmor = false;
+    }
+
+    /// <summary>
+    /// Ends every zone still in its lead, so it never hits, and the shot it would fire. Call after resetting the brain
+    /// from outside. A line whose shot is in flight belongs to the shot and stays until the shot ends.
+    /// </summary>
+    public void CancelZonesInLead()
+    {
+        foreach (var zone in _zones) zone.CasterInterrupted();
+        _pendingShot = null;
     }
 
     public override void _PhysicsProcess(double delta)
@@ -179,6 +217,9 @@ public partial class EnemyAI : Node
         return offBy > Mathf.DegToRad(FaceCornerAngleDegrees) && offBy <= Mathf.Pi / 2f ? cornerYaw : output.Facing;
     }
 
+    /// <summary>Whether it saw its target on its latest tick.</summary>
+    public bool SeesTarget => _brain is not null && TargetInSight();
+
     private bool TargetInSight()
     {
         foreach (var p in _players)
@@ -191,20 +232,67 @@ public partial class EnemyAI : Node
         var enemy = _enemy!;
         // The zones are drawn from the locked facing, so the body snaps to it.
         enemy.Rotation = enemy.Rotation with { Y = started.CasterPose.Yaw };
-        while (_zones.Count < started.Zones.Count)
-        {
-            var node = new TelegraphZoneNode { Name = $"Zone{_zones.Count}" };
-            AddChild(node);
-            _zones.Add(node);
-        }
         var spec = started.Attack.HitSpec();
+        _pendingShot = null;
+        var next = 0;
         for (var i = 0; i < started.Zones.Count; i++)
         {
             var zone = started.Zones[i];
-            _zones[i].Start(zone.Zone, spec, enemy, Team.Enemies, anchor: zone.Anchor);
+            var node = FreeZone(ref next);
+            node.Start(zone.Zone, spec, enemy, Team.Enemies, anchor: zone.Anchor);
+            if (i == 0 && started.Attack.Projectile is { } shot && node.Run is { } run
+                && TrimLineAtWall(node, run, zone.Zone, shot, spec, zone.Anchor) is { } line)
+                _pendingShot = new PendingShot(started.Attack, started.CasterPose, node, line);
         }
         AttacksStarted++;
         AttackStarted?.Invoke(started);
+    }
+
+    /// <summary>
+    /// Restarts a shot's line cut at the first wall in its way when the windup starts, so it isn't drawn through walls
+    /// (the shot itself still checks walls as it flies). Returns the line's run, or null if the restart failed.
+    /// </summary>
+    private TelegraphRun? TrimLineAtWall(TelegraphZoneNode node, TelegraphRun run, TelegraphZone data, ProjectileSpec shot, AttackSpec spec, BodyPose anchor)
+    {
+        var placed = run.Zone;
+        var forward = new BodyPose(placed.Origin, placed.Yaw).Forward;
+        var from = new Vector3(placed.Origin.X, placed.FloorY + shot.MuzzleHeight, placed.Origin.Y);
+        var to = from + new Vector3(forward.X, 0f, forward.Y) * data.Shape.Length;
+        var hit = _enemy!.GetWorld3D().DirectSpaceState.IntersectRay(PhysicsRayQueryParameters3D.Create(from, to, ShotWallMask));
+        if (hit.Count == 0) return run;
+        var length = Mathf.Max(from.DistanceTo(hit["position"].AsVector3()), MinLineLength);
+        var trimmed = data with { Shape = data.Shape with { Length = length } };
+        return node.Start(trimmed, spec, _enemy, Team.Enemies, anchor: anchor, floorY: placed.FloorY) ? node.Run : null;
+    }
+
+    /// <summary>The next zone node from <paramref name="next"/> on that isn't showing anything (a shot's line stays up through its flight), or a new one.</summary>
+    private TelegraphZoneNode FreeZone(ref int next)
+    {
+        while (next < _zones.Count)
+        {
+            var candidate = _zones[next++];
+            if (!candidate.IsShown) return candidate;
+        }
+        var node = new TelegraphZoneNode { Name = $"Zone{_zones.Count}" };
+        AddChild(node);
+        node.Activated += () => OnZoneActivated(node);
+        _zones.Add(node);
+        next = _zones.Count;
+        return node;
+    }
+
+    /// <summary>A projectile attack fires on its line zone's first active tick, so the shot never comes before the line showed its whole lead.</summary>
+    private void OnZoneActivated(TelegraphZoneNode node)
+    {
+        if (_pendingShot is not { } shot || !ReferenceEquals(shot.Zone, node) || !ReferenceEquals(node.Run, shot.Run)) return;
+        _pendingShot = null;
+        var enemy = _enemy!;
+        var parent = enemy.GetParent() ?? (Node)GetTree().CurrentScene;
+        var projectile = ProjectileNode.Fire(parent, shot.Attack, enemy, Team.Enemies, shot.Aim, shot.Run.Zone.FloorY, node);
+        if (projectile is null) return;
+        ProjectilesFired++;
+        LastProjectile = projectile;
+        ProjectileFired?.Invoke(projectile);
     }
 
     private void Turn(float facing, float delta)

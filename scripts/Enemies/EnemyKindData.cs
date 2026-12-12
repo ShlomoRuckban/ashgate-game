@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Targets;
@@ -58,7 +59,7 @@ public partial class EnemyKindData : Resource
 
     [Export] public SlotClass SlotClass { get; set; } = BrainDefaults.SlotClass;
 
-    /// <summary>How far from its target it waits without an attack slot.</summary>
+    /// <summary>How far from its target it waits without an attack slot. Melee tactics only: a kind with <see cref="Ranged"/> distances ignores it.</summary>
     [Export(PropertyHint.Range, "0,30,0.05,suffix:m")] public float HoldDistance { get; set; } = BrainDefaults.HoldDistance;
 
     [Export(PropertyHint.Range, "0,30,0.05,suffix:m")] public float SlotSwitchDistance { get; set; } = BrainDefaults.SlotSwitchDistance;
@@ -69,6 +70,20 @@ public partial class EnemyKindData : Resource
 
     /// <summary>Tried in this order.</summary>
     [Export] public EnemyAttackData[] Attacks { get; set; } = [];
+
+    /// <summary>Set: it keeps these distances from its target (<see cref="RangedTactics"/>); unset: it closes in (<see cref="MeleeTactics"/>).</summary>
+    [ExportGroup("Tactics")]
+    [Export] public RangedTacticsData? Ranged { get; set; }
+
+    /// <summary>A new tactics instance for one enemy's brain (ranged tactics remember whether they are walking in or backing off).</summary>
+    public IEnemyTactics CreateTactics(out IReadOnlyList<string> problems)
+    {
+        problems = [];
+        if (Ranged is null) return MeleeTactics.Instance;
+        var tactics = new RangedTactics(Ranged.ToTuning());
+        problems = tactics.Problems;
+        return tactics;
+    }
 
     /// <summary>The poise numbers as engine-free data (sanitized with the enemy's tuning).</summary>
     public PoiseTuning ToPoiseTuning() => new()

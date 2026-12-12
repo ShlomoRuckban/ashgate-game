@@ -51,7 +51,10 @@ public partial class DodgeOverlay : CanvasLayer
         {
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            AlbedoColor = new Color(InvulnerableColor, 0.45f),
+            AlbedoColor = new Color(InvulnerableColor, 0.6f),
+            // Drawn over other transparent geometry (a hitbox box), or its red washes the cyan out.
+            NoDepthTest = true,
+            RenderPriority = (int)Material.RenderPriorityMax,
         };
     }
 
@@ -65,10 +68,11 @@ public partial class DodgeOverlay : CanvasLayer
             foreach (var g in _tinted) g.MaterialOverlay = invulnerable ? _tint : null;
         ShowingInvulnerable = invulnerable;
 
+        ShownPhaseLabel = motor is null ? "" : PhaseLabel(motor.Dodge, ShownPhase, motor.DodgeTick);
         if (_label is not null && motor is not null)
         {
             var d = motor.Dodge;
-            var phase = ShownPhase == DodgePhase.None ? "" : $"   {ShownPhase.ToString().ToUpperInvariant()} {motor.DodgeTick}";
+            var phase = ShownPhase == DodgePhase.None ? "" : $"   {ShownPhaseLabel}";
             _label.Text = $"Dodge: startup {d.StartupTicks}, i-frames {d.InvulnerableTicks}, recovery {d.RecoveryTicks}, {d.Distance:0.#} m{phase}\n"
                 + $"Hits taken {_player!.HitsTaken} (damage {_player.DamageTaken}), avoided {_player.HitsAvoided}";
         }
@@ -87,6 +91,18 @@ public partial class DodgeOverlay : CanvasLayer
             if (IsInstanceValid(g)) g.MaterialOverlay = null;
         if (_player is not null && IsInstanceValid(_player)) _player.HitReceived -= OnHit;
     }
+
+    /// <summary>The phase and the tick within it, 1-based: <c>INVULNERABLE 4/12</c>.</summary>
+    public static string PhaseLabel(DodgeTuning d, DodgePhase phase, int dodgeTick) => phase switch
+    {
+        DodgePhase.Startup => $"STARTUP {dodgeTick + 1}/{d.StartupTicks}",
+        DodgePhase.Invulnerable => $"INVULNERABLE {dodgeTick - d.StartupTicks + 1}/{d.InvulnerableTicks}",
+        DodgePhase.Recovery => $"RECOVERY {dodgeTick - d.StartupTicks - d.InvulnerableTicks + 1}/{d.RecoveryTicks}",
+        _ => "",
+    };
+
+    /// <summary>The bar's phase text on the latest rendered frame (empty when not dodging).</summary>
+    public string ShownPhaseLabel { get; private set; } = "";
 
     private void FindPlayer()
     {

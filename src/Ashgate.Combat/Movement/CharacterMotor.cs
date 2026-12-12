@@ -225,7 +225,8 @@ public sealed class CharacterMotor
         {
             DodgePhase.Startup => MoveMath.MoveToward(current, Vector2.Zero, Tuning.GroundDeceleration * delta),
             DodgePhase.Invulnerable => DodgeDirection * (Dodge.DistancePerTick / delta),
-            _ => Vector2.Zero,
+            // Off a ledge the recovery doesn't stop dead in mid-air; momentum decays like air braking.
+            _ => _onFloor ? Vector2.Zero : MoveMath.MoveToward(current, Vector2.Zero, Tuning.AirDeceleration * delta),
         };
         var vy = _onFloor ? 0f : Fall(Velocity.Y, input.JumpHeld, delta);
         Velocity = new Vector3(horizontal.X, vy, horizontal.Y);

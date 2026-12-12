@@ -9,4 +9,4 @@ InvulnerableTicks = 12
 RecoveryTicks = 9
 Distance = 4.0
 DirectionLenienceTicks = 3
-BufferTicks = 8
+BufferTicks = 9

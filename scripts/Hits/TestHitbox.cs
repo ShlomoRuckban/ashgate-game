@@ -80,6 +80,9 @@ public partial class TestHitbox : Area3D
         _activeLeft = Mathf.Max(ticks, 1);
     }
 
+    /// <summary>With <see cref="CycleTicks"/> set: the next physics tick starts a cycle (and an activation).</summary>
+    public void RestartCycle() => _cycleTick = 0;
+
     public override void _PhysicsProcess(double delta)
     {
         if (CycleTicks > 0 && _cycleTick++ % CycleTicks == 0) Activate(ActiveTicks);

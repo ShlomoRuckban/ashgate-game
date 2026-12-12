@@ -60,17 +60,21 @@ public sealed class DodgeIframesScenario : Scenario
         Dodge(s, OnTimeHit - 3, "on_time");
         s.Check(OnTimeHit - 3 + 1, "startup: committed, not invulnerable", ctx =>
                 DodgeSetup.Player(ctx).Motor is { State: MotorState.Dodging, DodgePhase: DodgePhase.Startup, IsInvulnerable: false })
+            .Check(OnTimeHit - 3 + 1, "overlay: STARTUP 1/3", ctx => Label(ctx) == "STARTUP 1/3")
             .Check(OnTimeHit, "still vulnerable on the last startup tick", ctx => !DodgeSetup.Player(ctx).IsInvulnerable)
             .Check(OnTimeHit + 1, "invulnerable on the tick the hitbox switched on, overlay shows it", ctx =>
                 DodgeSetup.Player(ctx).IsInvulnerable && ctx.Get<DodgeOverlay>("DodgeOverlay").ShowingInvulnerable)
             .Check(OnTimeHit + 1, "the hitbox touched the player and the hit was avoided", ctx =>
                 DodgeSetup.Player(ctx) is { HitsAvoided: 1, DamageTaken: 0, LastHitOutcome: HitOutcome.Invulnerable } p
                 && p.LastHitTick == _activationTick)
+            .Check(OnTimeHit + 1, "overlay: INVULNERABLE 1/12", ctx => Label(ctx) == "INVULNERABLE 1/12")
+            .Check(OnTimeHit + 4, "overlay: INVULNERABLE 4/12", ctx => Label(ctx) == "INVULNERABLE 4/12")
             .Screenshot(OnTimeHit + 4, "on_time_inside_hitbox")
             .Check(OnTimeHit + 12, "last invulnerable tick", ctx => DodgeSetup.Player(ctx).IsInvulnerable)
             .Check(OnTimeHit + 13, "recovery: vulnerable again, overlay off", ctx =>
                 DodgeSetup.Player(ctx).Motor is { DodgePhase: DodgePhase.Recovery, IsInvulnerable: false }
                 && !ctx.Get<DodgeOverlay>("DodgeOverlay").ShowingInvulnerable)
+            .Check(OnTimeHit + 13, "overlay: RECOVERY 1/9", ctx => Label(ctx) == "RECOVERY 1/9")
             .Check(OnTimeHit + 30, "on time: through the hitbox, 4 m forward, no damage", ctx =>
                 DodgeSetup.Player(ctx) is var p && p.DamageTaken == 0 && p.HitsTaken == 0
                 && Mathf.Abs(p.GlobalPosition.Z - (Start.Z - 4f)) < 0.01f && Mathf.Abs(p.GlobalPosition.X) < 0.01f
@@ -89,6 +93,8 @@ public sealed class DodgeIframesScenario : Scenario
             .End(LateHit + 30);
     }
 
+    private static string Label(ScenarioContext ctx) => ctx.Get<DodgeOverlay>("DodgeOverlay").ShownPhaseLabel;
+
     /// <summary>W and a one-tick Shift tap on <paramref name="frame"/>, and the hitbox switching on 3 or 1 ticks later.</summary>
     private void Dodge(ScenarioScript s, int frame, string label)
     {
@@ -102,6 +108,68 @@ public sealed class DodgeIframesScenario : Scenario
                 _hitbox!.Activate(ActiveTicks);
             }, $"switch the hitbox on ({label})");
     }
+}
+
+/// <summary>
+/// The test room's practice strip (2 x 8 m, fires 6 ticks every 2 s) teaches
+/// timing: dodging into it lengthwise from outside, the dodge ends inside, so
+/// pressing too early leaves the player standing in it when it fires (hit),
+/// while a dodge whose invulnerable window covers the firing avoids it.
+/// </summary>
+public sealed class DodgeHazardTimingScenario : Scenario
+{
+    private const int Cycle = 120;
+    private const int Restart = 100;
+    private const int OnTimeFire = Restart + Cycle;
+    private const int EarlyFire = Restart + 2 * Cycle;
+    private static readonly Vector3 Start = new(3.75f, 0, 4.2f);
+
+    private long _fireTick;
+
+    public override string Name => "dodge_hazard_timing";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => DodgeSetup.Place(ctx, Start), "place the player just south of the strip")
+            .Check(Restart, "the strip is 2 x 8 m and fires every 2 s", ctx =>
+                Hazard(ctx) is { Size: var size, CycleTicks: Cycle, ActiveTicks: 6 } && size.IsEqualApprox(new Vector3(2, 1.8f, 8)))
+            .At(Restart, ctx => Hazard(ctx).RestartCycle(), "restart the strip's cycle: it fires now and every 120 ticks")
+            .Check(Restart + 10, "standing outside the strip: it fired and touched nothing", ctx =>
+                DodgeSetup.Player(ctx) is { HitsTaken: 0, HitsAvoided: 0 });
+
+        // On time: the 4th of 12 invulnerable ticks when it fires, already inside the strip.
+        Dodge(s, OnTimeFire - 6);
+        s.At(OnTimeFire, _ => _fireTick = (long)Engine.GetPhysicsFrames(), "note the firing tick")
+            .Check(OnTimeFire + 1, "on time: inside the strip, invulnerable, avoided", ctx =>
+                DodgeSetup.Player(ctx) is { HitsAvoided: 1, HitsTaken: 0, LastHitOutcome: HitOutcome.Invulnerable } p
+                && p.LastHitTick == _fireTick && Inside(p))
+            .Screenshot(OnTimeFire + 2, "strip_on_time")
+            .Check(OnTimeFire + 30, "on time: no damage", ctx => DodgeSetup.Player(ctx).DamageTaken == 0);
+
+        // 20 ticks earlier than that: the dodge is over and the player stands in the strip when it fires.
+        s.At(EarlyFire - 60, ctx => DodgeSetup.Place(ctx, Start), "back to the start");
+        Dodge(s, EarlyFire - 26);
+        s.At(EarlyFire, _ => _fireTick = (long)Engine.GetPhysicsFrames(), "note the firing tick")
+            .Check(EarlyFire, "early: the dodge is over, standing inside the strip", ctx =>
+                DodgeSetup.Player(ctx) is { Motor.State: MotorState.Grounded } p && Inside(p))
+            .Check(EarlyFire + 1, "early: hit when it fires", ctx =>
+                DodgeSetup.Player(ctx) is { HitsTaken: 1, DamageTaken: 10, HitsAvoided: 1, LastHitOutcome: HitOutcome.Hit } p
+                && p.LastHitTick == _fireTick)
+            .Screenshot(EarlyFire + 2, "strip_early_hit")
+            .End(EarlyFire + 10);
+    }
+
+    private static TestHitbox Hazard(ScenarioContext ctx) => ctx.Get<TestHitbox>("DodgeHazard");
+
+    /// <summary>The capsule (radius 0.35) is fully within the strip (x 2.75 to 4.75, z -4.5 to 3.5).</summary>
+    private static bool Inside(PlayerController p) =>
+        p.GlobalPosition is { X: > 3.1f and < 4.4f, Z: > -4.15f and < 3.15f };
+
+    private static void Dodge(ScenarioScript s, int frame) => s
+        .Press(frame, InputActions.MoveForward)
+        .Tap(frame, InputActions.Dodge)
+        .Release(frame + 2, InputActions.MoveForward);
 }
 
 /// <summary>God mode and invulnerability go through the same rule: in god mode a hit standing still does nothing; off, it lands.</summary>

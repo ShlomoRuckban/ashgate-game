@@ -281,14 +281,21 @@ public class DodgeMotorTests
         sim.FloorEndsAtZ = -1f;
         sim.Tick(new Vector2(0, 1), dodge: true);
         var leftGround = false;
+        var dodgeSpeed = Frames.DistancePerTick / Dt;
         for (var i = 1; i < Frames.TotalTicks; i++)
         {
             leftGround |= sim.Tick().HasFlag(MotorEvents.LeftGround);
             Assert.Equal(MotorState.Dodging, sim.Motor.State);
+            if (sim.Motor.DodgePhase == DodgePhase.Recovery)
+            {
+                // In the air the recovery keeps the dodge's momentum and lets it decay like air braking.
+                var recoveryTick = i - Frames.StartupTicks - Frames.InvulnerableTicks + 1;
+                Assert.Equal(-(dodgeSpeed - 4f * Dt * recoveryTick), sim.Motor.Velocity.Z, 3);
+            }
         }
         Assert.True(leftGround);
         Assert.True(sim.Position.Y < 0f);
-        Assert.Equal(-4f, sim.Position.Z, 4);
+        Assert.True(sim.Position.Z < -4.5f);
         sim.Tick();
         Assert.Equal(MotorState.Airborne, sim.Motor.State);
         Assert.False(sim.Motor.CanJump);
@@ -317,6 +324,41 @@ public class DodgeMotorTests
 
 public class BufferedMotorActionsTests
 {
+    [Fact]
+    public void Default_dodge_buffer_covers_the_whole_recovery()
+    {
+        var d = new DodgeTuning();
+        Assert.True(d.BufferTicks >= d.RecoveryTicks);
+    }
+
+    [Fact]
+    public void A_press_on_the_first_recovery_tick_starts_the_next_dodge_on_the_free_tick()
+    {
+        var dodge = new DodgeTuning();
+        var motor = new CharacterMotor(new MovementTuning(), 0f, dodge);
+        var buffer = new InputBuffer(18);
+        var actions = new BufferedMotorActions(buffer, new MovementTuning().JumpBufferTicks, dodge.BufferTicks);
+        long tick = 0;
+        MotorEvents Step()
+        {
+            actions.Now = tick;
+            var e = motor.Step(new MotorInput(Vector2.Zero, 0f, false), true, actions, 1f / 60f);
+            tick++;
+            return e;
+        }
+
+        Step();
+        buffer.Add(new InputCommand(tick, CommandKind.Dodge, Direction.None));
+        var start = tick;
+        Assert.True(Step().HasFlag(MotorEvents.DodgeStarted));
+        while (tick < start + dodge.StartupTicks + dodge.InvulnerableTicks) Assert.False(Step().HasFlag(MotorEvents.DodgeStarted));
+
+        Assert.Equal(DodgePhase.Recovery, dodge.PhaseAt((int)(tick - start)));
+        buffer.Add(new InputCommand(tick, CommandKind.Dodge, Direction.None));
+        while (tick < start + dodge.TotalTicks) Assert.False(Step().HasFlag(MotorEvents.DodgeStarted));
+        Assert.True(Step().HasFlag(MotorEvents.DodgeStarted));
+    }
+
     [Fact]
     public void Takes_a_dodge_at_most_the_dodge_buffer_old()
     {

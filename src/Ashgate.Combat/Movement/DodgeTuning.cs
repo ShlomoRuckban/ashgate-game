@@ -39,8 +39,11 @@ public sealed record DodgeTuning
     /// </summary>
     public int DirectionLenienceTicks { get; init; } = 3;
 
-    /// <summary>Ticks a Dodge press made while the character is busy is kept for when it is free.</summary>
-    public int BufferTicks { get; init; } = 8;
+    /// <summary>
+    /// Ticks a Dodge press made while the character is busy is kept for when it is free.
+    /// Below <see cref="RecoveryTicks"/>, a press early in the recovery is dropped.
+    /// </summary>
+    public int BufferTicks { get; init; } = 9;
 
     public int TotalTicks => StartupTicks + InvulnerableTicks + RecoveryTicks;
 

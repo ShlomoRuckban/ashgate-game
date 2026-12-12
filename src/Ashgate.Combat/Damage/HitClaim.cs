@@ -5,8 +5,25 @@ namespace Ashgate.Combat.Damage;
 /// names the attack. <see cref="GuardBreak"/> attacks go through a guard (orange warning).
 /// <see cref="Reaction"/> is the hit-stop and knockback a landed hit causes.
 /// <see cref="Kind"/> says how the target reacts (a launcher launches it).
+/// <see cref="Source"/> is where the guard arc and the event's away direction measure from.
+/// <see cref="PoiseDamage"/> is what a landed hit takes off the target's poise (null = its damage).
 /// </summary>
-public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default, AttackKind Kind = AttackKind.Basic);
+public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default, AttackKind Kind = AttackKind.Basic,
+    GuardSource Source = GuardSource.Caster, int? PoiseDamage = null)
+{
+    /// <summary>The poise a landed hit takes: <see cref="PoiseDamage"/>, or the damage when it is unset; never below 0.</summary>
+    public int PoiseDamageDealt => Math.Max(0, PoiseDamage ?? Damage);
+}
+
+/// <summary>Where a guard has to face to block an attack, and where its knockback pushes from.</summary>
+public enum GuardSource
+{
+    /// <summary>The attacker: melee swings and every telegraph zone, also zones placed on or around the target.</summary>
+    Caster,
+
+    /// <summary>The projectile the activation was opened with: a guard must face back along its travel, which is also the push direction.</summary>
+    Projectile,
+}
 
 /// <summary>How a target reacts to an attack that lands.</summary>
 public enum AttackKind
@@ -102,6 +119,7 @@ public readonly record struct HitClaim(
 /// <see cref="Kind"/> is the attack's kind from its spec. <see cref="Away"/> is the ground
 /// direction (X, Z) from the attacker to the target, unit length, from the resolver's own
 /// positions (zero when it has none); a block pushes the target along it and a knockback drives it.
+/// <see cref="PoiseDamage"/> is what it takes off the target's poise (0 unless it lands).
 /// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
@@ -113,7 +131,8 @@ public readonly record struct HitEvent(
     HitReaction Reaction = default,
     bool StopsAttacker = false,
     AttackKind Kind = AttackKind.Basic,
-    System.Numerics.Vector2 Away = default);
+    System.Numerics.Vector2 Away = default,
+    int PoiseDamage = 0);
 
 public enum ClaimProblemKind
 {

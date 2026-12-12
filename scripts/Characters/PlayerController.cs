@@ -195,6 +195,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         else
         {
             Local = this;
+            _input.BufferCleared += DropPendingGuardPress;
         }
         _visual = GetNodeOrNull<Node3D>(VisualPath);
 
@@ -213,14 +214,22 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
         // On first entry _Ready sets it (the input is found there); this restores it when the player re-enters the tree.
-        if (_input is not null) Local = this;
+        if (_input is not null)
+        {
+            Local = this;
+            _input.BufferCleared += DropPendingGuardPress;
+        }
     }
 
     public override void _ExitTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
         if (Local == this) Local = null;
+        if (_input is not null) _input.BufferCleared -= DropPendingGuardPress;
     }
+
+    /// <summary>A Q press kept through hit-stop is a buffered press too: clearing the input buffer drops it.</summary>
+    private void DropPendingGuardPress() => _pendingGuardPressTick = -1;
 
     private void BuildMotor()
     {

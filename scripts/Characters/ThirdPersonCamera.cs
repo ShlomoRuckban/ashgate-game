@@ -117,24 +117,27 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
     /// </summary>
     public bool CaptureWanted => _captureWanted;
 
+    /// <inheritdoc/>
+    public bool UiWantsCursor => UiInputGate.UiWantsCursor;
+
     /// <summary>
     /// The mouse mode this camera applies while look isn't blocked: captured only
-    /// with the window focused, capture wanted and Ctrl not held.
+    /// with no UI panel open, the window focused, capture wanted and Ctrl not held.
     /// </summary>
     public Input.MouseModeEnum WantedMouseMode =>
-        _captureWanted && !_cursorShown && DisplayServer.WindowIsFocused()
+        !UiWantsCursor && _captureWanted && !_cursorShown && DisplayServer.WindowIsFocused()
             ? Input.MouseModeEnum.Captured
             : Input.MouseModeEnum.Visible;
 
     public Camera3D? Camera => _camera;
 
     /// <summary>
-    /// True while gameplay input is off (the dev console or system menu is open) or a text field
+    /// True while a UI panel holds the input gate, gameplay input is off, or a text field
     /// has focus: the camera then ignores the mouse and wheel and leaves the
     /// cursor mode to whoever owns it.
     /// </summary>
     public bool LookBlocked =>
-        _input is { Enabled: false } || GetViewport()?.GuiGetFocusOwner() is LineEdit or TextEdit;
+        UiWantsCursor || _input is { Enabled: false } || GetViewport()?.GuiGetFocusOwner() is LineEdit or TextEdit;
 
     public override void _Ready()
     {
@@ -191,7 +194,10 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
         if (Input.MouseMode == Input.MouseModeEnum.Captured) Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
-    /// <summary>Takes the mouse again once look is unblocked (the system menu calls this when it closes, PlayerInput on a click into the game).</summary>
+    /// <summary>
+    /// Takes the mouse again once look is unblocked and no UI panel is open (the system menu calls this
+    /// when it closes, PlayerInput on a click into the game).
+    /// </summary>
     public void Recapture() => _captureWanted = true;
 
     public override void _UnhandledInput(InputEvent @event)
@@ -253,7 +259,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
 
     public override void _Process(double delta)
     {
-        // While look is blocked, the console or the menu owns the cursor.
+        // While look is blocked, the open UI panels (or a focused text field) own the cursor.
         if (!LookBlocked)
         {
             _cursorShown = Input.IsActionPressed(InputActions.ShowCursor);

@@ -19,6 +19,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M4.1d** poise, launch resistance and freeze budget (#118) is merged (PR #127), so M4.1c player reactions to enemy hits (#107) is unblocked; it wires `HitStop.StartReceived` into the player.
 - **M4.1b** enemy base in the game (#106) is merged (PR #130).
 - **M4.6b** run stats and grades (#116) is merged (PR #128). M4.6c builds on its `RunTracker` and `GradeTuning` (see its entry).
+- **M4.1e** lying hurtbox when downed (#120) is merged (PR #129); it also makes the enemy's hurtbox lie down.
 
 ## 2026-12-12: M4.2b Telegraph zones in the game
 
@@ -45,7 +46,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Look: orange is lifted 4 cm (red 3 cm) and drawn later (render priority 1), so red never fills orange's stripe gaps; red's edge is now 10 cm (orange 18 cm, was 5 and 14) and the unfilled part brighter (alpha 0.2, was 0.12); live ticks draw brighter and denser with a doubled edge (shader `live`, `DrawnLive`).
   - Robustness: zone claims skip a hurtbox whose layer is off (a dead enemy's), as hitboxes do; `Step` on a node with `StepsItself` set is ignored with one warning; the practice spot's attack ids include the damage (`zone_practice_red_10`, `zone_practice_orange_20`), and a failed start waits a full rest instead of retrying (and logging) every tick.
 - **Proved red**, each on a revert shaped like a real mistake: claims ignoring the body radius (`zone_shapes_edges` circle inside: 0 hits; `sparring_marker_honest`); the guard source taken from the zone's anchor instead of the caster (`placed_zone_on_player_guard_facing_away`: Blocked while facing away); a floor-only zone skipping targets 0.5 m up (`zone_guard_jump`: no hit at the peak); the drawn fill not updated on step (`zone_fill_and_free`, frame 4); `_ExitTree` not ending the activation (`zone_fill_and_free`, the live free); stepping on the creating tick (`zone_shapes_edges`: live after 23 drawn frames, minimum 24); the practice spot running with no player near (`zone_practice_shapes`). Review round: floor at the caster's height (`zone_anchor_on_ledge`, frame 6); one activation per zone (`zone_pool_rehits`: 1 hit); the resolver ignoring `FreezesAttacker` (`zone_pool_rehits`: every hit stops the caster); `CasterInterrupted` doing nothing (`zone_caster_interrupted`, frame 13); no freed-caster check (frame 131); no `StepsItself` guard (frame 10); no layer check (the dead enemy got 6 claims); live look never drawn (`zone_fill_and_free`, frame 39); orange at render priority 0 (frame 2). Unit tests cover re-hit timing, open-ended pools, out-of-range `RehitTicks`, `CancelLead` in each phase and `FreezesAttacker`.
-- Checks run here after merging `origin/dev` (M4.1b, M4.1d, M4.6d, then M4.6b) and the review round: `dotnet build` 0 warnings, `dotnet test` 1158 passed, import clean, `tools/run-scenarios.sh` 136 of 136 (the `enemy_*` scenarios from M4.1b included).
+- Checks run here after merging `origin/dev` (M4.1b, M4.1d, M4.6d, then M4.6b, then M4.1e) and the review round: `dotnet build` 0 warnings, `dotnet test` 1158 passed, import clean, `tools/run-scenarios.sh` 140 of 140 (the `enemy_*` and M4.1e scenarios included).
 - **Review agents** (before the PR, at 171409d): test-runner PASS (847 unit tests, 113 of 113 scenarios; windowed screenshots show red and orange clearly apart); plan-reviewer: every acceptance criterion met, but the branch had to merge `origin/dev` (done); designer: the findings above, all adopted.
 - **Screenshots** (`docs/screenshots/m4.2b-*.png`, windowed `--screenshot` runs, retaken after the review round): each shape in red and orange mid-fill at the practice spot, an orange zone at full fill on its first live tick, the sparring post's red and orange zones, and a zone on the ledge.
 - **Working assumptions** (to go to #52, each phrased so "yes" accepts it): the practice spot runs while a player stands within 6 m of it, not from a dev command, so it works in the release zip, where the dev console is compiled out; the post hits a player whose body touches its zone (before: only with the centre inside); the ring fills from its hole outward and the rectangle from its near end forward; a box hurtbox counts as a disc of half its larger side; a zone's floor is found up to 1.5 m above its caster.
@@ -56,6 +57,54 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - M4.5a: overlapping zones from one caster on the same tick should hit once (the highest damage); today each zone is its own activation and each hits.
 - For M4.3b: start a `TelegraphZoneNode` per zone when the windup starts (caster = the enemy, team Enemies), call `Step(casterTicked)` from the enemy's own tick every physics tick, call `CasterInterrupted()` when the enemy dies or is staggered, and `Cancel()` only to remove a zone outright; one node per zone that shows at the same time. Freeing the node also ends its activation.
 - For M4.1c: the post's zone attack (`SparringPost.StartZone`) carries no hit reaction; give its `AttackSpec` the hit-stop and knockback data there (`HitSpec` only changes the guard break, the source and `FreezesAttacker`). M4.1c's merge also meets the post's rewrite (`SparringPost.cs`).
+- After M4.1e: `Hurtbox.TryFootprint` assumes an upright shape, so a lying hurtbox (downed or getting up) gives a wrong footprint. Zones can't hit those postures today (basic attacks pass over anything not upright, `HitResolver.CanHit`); a zone that should hit downed targets needs a footprint along the lying body.
+
+## 2026-12-12: M4.1e Lying hurtbox when downed
+
+- **Training dummy (`scripts/Characters/TrainingDummy.cs`):** the `Hurtbox` node tips over about the feet with the drawn body, 80° toward the dummy's -Z while downed. It rises with the meshes while getting up, so it is upright again once the dummy stands.
+  - It takes only the downed tilt, not the airborne hit jolt (presentation only). The tilt comes from the same state switch as the mesh pose (`PoseTilt`).
+  - The `Area3D` itself turns (not its shape child), so `Hurtbox.SyncTransforms` pushes it to the physics server before hitboxes query.
+  - `UpdateHurtboxPose` runs after the pose and again after the move, so the hurtbox lies flat on the tick the dummy lands downed (scenario below). That is one tick before the meshes, which still update before the move, as before.
+  - A Dead target keeps the tilt it had when it died (from the review, adopted): `_deadTilt` is set once, from the last living tilt, on the first tick it is seen Dead. The dummy never dies, so this isn't exercised here.
+  - `HurtboxTiltDegrees` lets scenarios read the tilt. The body capsule stays upright.
+- **Enemy (`scripts/Enemies/Enemy.cs`, merged after M4.1b):** the same hurtbox tilt, from the model's pose (`PoseTilt`), about the feet and without the spawn-in sink. It is updated after the pose, after the move, on death and on `Reposition`.
+  - A dead enemy keeps M4.1b's pose: flat, whatever it was doing when it died. A body killed while down never snaps upright. Its hurtbox is off its layer once dead anyway.
+- **Hit spark (`scripts/Feedback/HitFeedback.cs`, from the review):** the spark used to sit at min(X, Z)/2 from the bounds' centre, which put it inside a lying body hit along its length (0.77 m short of the head end). It now sits on the edge of the ellipse inscribed in the bounds' footprint, along the outward direction (`EdgeDistance`). For a round upright target that is the same radius as before; for a lying one it is the near end. The guard flash fallback for targets without a shield uses the same distance. `TargetBounds` is public so scenarios can measure against it.
+- **Side effect:** damage numbers on a downed target now sit over the lying body.
+- **No engine-free change:** the posture rules (`HitResolver.CanHit`) are unchanged; this task only moves the volume the hitboxes query.
+- **Scenarios (`scripts/Scenarios/LyingHurtboxScenarios.cs`):**
+  - `downed_dummy_hurtbox_lies_flat`:
+    - a scripted launcher puts the dummy down, and its hurtbox axis is 80.0° off upright;
+    - F from 2.9 m past the feet along the lying body (beyond the head end, out of the upright hurtbox's reach) hits it once;
+    - its spark sits 0.000 m from the hurtbox bounds' head end face (tolerance 0.1 m);
+    - a down-attack box over the feet, from 0.9 m up (inside the upright hurtbox, above the lying one), finds nothing on the downed dummy: no hit, nothing passed over;
+    - known positive: the same box over the standing dummy before the launch is passed over once.
+  - `dummy_hurtbox_upright_after_get_up`: after the scripted launch the hurtbox reaches 80°. Once the dummy stands and its invulnerable window ends, the hurtbox is back at its rest transform, and a standing L1 from 1 m in front lands a Hit on the standing dummy.
+  - `lying_hurtbox_on_landing_tick`: a scripted down-attack box at the head end, live from the launch, hits the dummy on its landing own tick (49).
+  - `downed_enemy_hit_at_head_end`: a basic enemy (no spawn-in, no spawn grace) is launched by a scripted launcher. While downed its hurtbox is 80.0° off upright, and F from 2.7 m past its feet hits it once.
+  - **Proved red:**
+    - With the dummy's hurtbox kept upright, the tilt checks fail. With the tilt check bypassed, the box over the lying body hits. With that check also bypassed, F from past the head end makes no hit.
+    - Without the second `UpdateHurtboxPose` call, the landing-tick hit comes one tick late (50).
+    - With the old min(X, Z)/2 spark distance, the spark sits 0.770 m inside the head end face.
+    - With the enemy's hurtbox kept upright, F from past its head end makes no hit.
+- **Kept intent:** every `down_attack_*`, `launch_*` and enemy scenario passes unchanged. F from 1 m in front still reaches the feet end of the lying dummy, and F on the getting-up dummy still overlaps it and is passed over.
+- **Playtest item (from the review; not changed):** lying down, the feet end reaches about 0.26 m less toward the attacker than the upright cylinder did. Upright, the cylinder reaches 0.32 m past the feet; lying, only about 0.055 m. The drawn body doesn't reach further either (its base disc reaches about 0.08 m past the feet), so the hurtbox wasn't extended past the model. F from 1 m in front still hits the downed dummy. If F from the feet side feels short at the playtest, extend the lying hurtbox toward the feet.
+- **For the enemy archetypes (M4.3b to M4.3d):**
+  - Don't turn the enemy (yaw) while it is Downed or GettingUp: the hurtbox and the model lie along the body's -Z.
+  - The tilt pivots at the node origin, so the feet must stay at the origin in every enemy scene, and so must the hurtbox's and the model's rest transforms.
+  - The enemy body's physics priority must stay below `Hitbox.PhysicsPriority` (100). Otherwise the hurtbox pose set after the move isn't current when hitboxes query on the landing tick.
+- **Review round 1 (at a900f8b, via the orchestrator):** test-runner PASS (770 unit tests, 110 of 110 scenarios). plan-reviewer READY. The designer found 7 items:
+  1. The hit spark sat inside the body when hit along its length. Fixed (`EdgeDistance`), with a scenario check.
+  2. Dead tilt: a body killed while down would snap upright. Fixed: the dummy keeps the tilt it died with, and a dead enemy keeps M4.1b's flat pose.
+  3. Turning while down would swing the lying hurtbox. Recorded as an M4.3b to M4.3d note above; nothing turns an enemy yet.
+  4. The pivot (feet at the node origin) and the physics priority (below `Hitbox.PhysicsPriority`) are assumptions. Recorded as notes above; both hold for the dummy and the basic enemy today.
+  5. The feet-end reach drops by about 0.26 m. Recorded as a playtest item (above), not changed.
+  6. Test gap: the landing-tick claim had no test. Added `lying_hurtbox_on_landing_tick`, proved red.
+  7. Damage number placement: numbers on a downed target now sit over the lying body. Kept as is and noted as a side effect.
+- **pr-reviewer round 1 (at 9d5e715): REQUEST CHANGES** because the designer review wasn't recorded (now above). Nits fixed in the same round: the misplaced doc comments on the enemy's `PoseTilt` and `UpdatePose`, and the dummy's `PoseTilt` no longer writes a stored value.
+- **Merges:** `origin/dev` with M4.2a, M4.4a, M4.6d, M4.1d, then M4.1b, then M4.6b. Only `progress.md` conflicted.
+- **Checks (after the M4.6b merge):** `dotnet build` 0 warnings, `dotnet test` 1150 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 131 of 131.
+- Screenshot: `docs/screenshots/m4.1e-down-attack-head-end.png`.
 
 ## 2026-12-12: M4.6b Run stats and grades (engine-free)
 

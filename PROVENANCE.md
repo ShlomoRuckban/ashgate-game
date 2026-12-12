@@ -47,6 +47,7 @@ Rules:
 | `scenes/enemies/BasicEnemy.tscn`, `scripts/Enemies/Enemy.cs` | Throwaway placeholder basic test enemy (capsule body, sphere head, box arms, glowing box eyes), its spawn-in effect (a glowing floor ring, the model rising out of the floor), its death pose and fade, and the HP bar over it (a camera-facing quad drawn by a shader written in code). To be replaced before shipping (ADR 0002) | Godot `CapsuleMesh`, `SphereMesh`, `BoxMesh`, `TorusMesh`, `QuadMesh`, `StandardMaterial3D` and a `ShaderMaterial` written in code, colours set by Claude | Arranged by Claude from engine primitives | MIT (engine) | 2026-12-12 |
 | `docs/screenshots/m4.1b-spawning.png`, `m4.1b-hp-bar.png`, `m4.1b-dead.png`, `m4.1b-fading.png`, `m4.1b-on-head.png` | Engine renders of the enemy base scenarios (spawning in, the HP bar after a hit, the killing hit, the dead body fading out, a launched enemy landing on another's head) for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m2.2-*.png` | Engine renders of the M2.2 movement and camera scenarios for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
+| `docs/screenshots/m4.1e-down-attack-head-end.png` | Engine render of a down attack hitting the downed training dummy from past its head end, for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 
 ## Player-facing text
 

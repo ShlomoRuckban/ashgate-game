@@ -73,7 +73,8 @@ public class BossAvoidabilityTests
         Assert.False(neither.IFrameable);
         Assert.False(neither.Escapable);
         Assert.False(neither.Passes);
-        Assert.Equal(6f + Body, neither.WorstEscape, Tolerance);
+        // The worst spot is against the boss's body: 0.7 m from its centre, 5.65 m from the edge.
+        Assert.Equal(6f + Body - Rules.BlockedRadius, neither.WorstEscape, Tolerance);
         Assert.Equal(Rules.Reach(40 - 23), neither.Reach, 1e-4f);
     }
 
@@ -170,15 +171,15 @@ public class BossAvoidabilityTests
     {
         // A circle and a ring hitting 2 ticks apart, 14 active ticks each, so one dodge can't cover them.
         var inner = Zone(ZoneShape.Circle(1f));
-        var noGap = Check(Attack("flood", 40, 14, inner, Zone(ZoneShape.Ring(1f, 4f), delay: 2)));
+        var noGap = Check(Attack("flood", 40, 14, inner, Zone(ZoneShape.Ring(1.5f, 6f), delay: 2)));
         Assert.False(noGap.IFrameable);
         Assert.False(noGap.Escapable);
-        Assert.Equal(4f + Body, noGap.WorstEscape, Tolerance);
+        Assert.Equal(6f + Body - Rules.BlockedRadius, noGap.WorstEscape, Tolerance);
         // Each zone alone could be left in time; together they leave no spot within reach.
         Assert.True(Check(Attack("inner", 40, 14, inner)).Passes);
-        Assert.True(Check(Attack("ring", 42, 14, Zone(ZoneShape.Ring(1f, 4f)))).Passes);
+        Assert.True(Check(Attack("ring", 42, 14, Zone(ZoneShape.Ring(1.5f, 6f)))).Passes);
 
-        var gap = Check(Attack("rings", 40, 14, inner, Zone(ZoneShape.Ring(2.5f, 4f), delay: 2)));
+        var gap = Check(Attack("rings", 40, 14, inner, Zone(ZoneShape.Ring(2.5f, 6f), delay: 2)));
         Assert.True(gap.Escapable);
         Assert.True(gap.Passes);
     }
@@ -265,7 +266,10 @@ public class BossAvoidabilityTests
         Assert.Single(t.Phases);
         Assert.Contains(problems, p => p.StartsWith("phase 1 step 0: knockdown slam can land 51 ticks after knockdown slam (phase 0 step 0)")
             && p.EndsWith("phase 1 dropped"));
-        Assert.Equal(2, Tuning(attacks, Phase(1f, ("slam", 200)), Phase(0.5f, ("a", 45), ("slam", 200))).Sanitized(out _).Phases.Count);
+        // A step that starts while the player is down needs a long windup (the follow-up check); slam then lands 54 + 94 + 5 + 30 - 33 = 150 ticks later.
+        var late = Attack("late", 70, 4);
+        Assert.Equal(2, Tuning([.. attacks, late], Phase(1f, ("slam", 200)), Phase(0.5f, ("late", 5), ("slam", 200))).Sanitized(out _).Phases.Count);
+        Assert.Single(Tuning([.. attacks, late], Phase(1f, ("slam", 200)), Phase(0.5f, ("late", 4), ("slam", 200))).Sanitized(out _).Phases);
     }
 
     [Fact]
@@ -275,10 +279,10 @@ public class BossAvoidabilityTests
         Assert.Empty(Tuning([Knockdown("slam", hitStop: 10)], Phase(1f, ("slam", 99))).Sanitized(out _).Phases);
         Assert.Single(Tuning([Knockdown("slam", hitStop: 10)], Phase(1f, ("slam", 109))).Sanitized(out _).Phases);
 
-        var noGuard = new BossAvoidabilityRules { Reactions = new ReactionTuning { KnockdownGuardTicks = 0 } };
-        // 40 + 20 = 60: a wait of 9 is enough.
-        Assert.Single(Tuning([Knockdown("slam")], Phase(1f, ("slam", 9))).Sanitized(noGuard, out _).Phases);
-        Assert.Empty(Tuning([Knockdown("slam")], Phase(1f, ("slam", 8))).Sanitized(noGuard, out _).Phases);
+        var quick = new BossAvoidabilityRules { Reactions = new ReactionTuning { KnockdownTicks = 10, GetUpTicks = 0, KnockdownGuardTicks = 50 } };
+        // 10 + 0 + 50 = 60: a wait of 9 is enough.
+        Assert.Single(Tuning([Knockdown("slam")], Phase(1f, ("slam", 9))).Sanitized(quick, out _).Phases);
+        Assert.Empty(Tuning([Knockdown("slam")], Phase(1f, ("slam", 8))).Sanitized(quick, out _).Phases);
     }
 
     [Fact]
@@ -317,13 +321,125 @@ public class BossAvoidabilityTests
     }
 
     [Fact]
+    public void Ring_hole_inside_caster_body_is_rejected()
+    {
+        // 13 active ticks outlast the dodge, so the ring must be escaped within 38 - 23 = 15 ticks (4.85 m).
+        EnemyAttack Ring(float inner, float outer, float ahead = 0f) =>
+            Attack("ring", 38, 13, Zone(ZoneShape.Ring(inner, outer) with { Offset = new Vector2(0f, ahead) }));
+        // The hole's safe part (0.65 m from the centre) is inside the boss's body (0.35 + 0.35 m).
+        Assert.False(Check(Ring(1f, 8f)).Passes);
+        // A point-sized boss leaves a 0.3 m wide safe band in the hole; a 1.5 m hole leaves one beyond the boss's body.
+        Assert.True(Check(Ring(1f, 8f), Rules with { CasterBodyRadius = 0f }).Passes);
+        Assert.True(Check(Ring(1.5f, 8f)).Passes);
+
+        // Away from the boss, a hole only 0.1 m wider than the player's body is still too narrow a safe spot.
+        Assert.False(Check(Ring(0.4f, 6f, ahead: 5f)).Passes);
+        Assert.True(Check(Ring(0.4f, 6f, ahead: 5f), Rules with { MinSafeWidth = 0f }).Passes);
+    }
+
+    [Fact]
+    public void The_way_out_goes_around_the_boss()
+    {
+        // A 300-degree cone around the boss (1.5 m with the player's body here) leaves a safe wedge behind it. From in
+        // front the wedge is nearer in a straight line than the cone's rim, but the way there goes around the boss.
+        const float blocked = 1.5f;
+        var zones = new[] { PlacedZone.At(ZoneShape.Cone(6f, 300f).Sanitized(out _), new BodyPose(Vector2.Zero, 0f)) };
+        var worst = BossAvoidability.WorstEscape(zones, Body, blocked);
+        Assert.True(worst.Point.Length() >= blocked - Tolerance);
+
+        // Reference: safe points sampled finely, walked to straight or around the boss's disc.
+        var safe = new List<Vector2>();
+        for (var r = blocked; r <= 7f; r += 0.01f)
+            for (var a = 0; a < 1440; a++)
+            {
+                var s = new Vector2(MathF.Cos(a * MathF.PI / 720f), MathF.Sin(a * MathF.PI / 720f)) * r;
+                if (zones.All(z => z.SignedDistance(s, Body) > 0f)) safe.Add(s);
+            }
+        var straight = safe.Min(s => Vector2.Distance(worst.Point, s));
+        var around = safe.Min(s => Around(worst.Point, s, blocked));
+        // About 4.4 m around the boss (or out through the rim), where a straight line through it would say 3.4 m.
+        Assert.Equal(around, worst.Distance, Tolerance);
+        Assert.True(worst.Distance > straight + 0.5f, $"{worst.Distance} m against {straight} m straight");
+    }
+
+    // Shortest walk between two points outside a disc of `radius` at the origin.
+    private static float Around(Vector2 from, Vector2 to, float radius)
+    {
+        var d = to - from;
+        var t = Math.Clamp(-Vector2.Dot(from, d) / MathF.Max(d.LengthSquared(), 1e-12f), 0f, 1f);
+        if ((from + d * t).Length() >= radius) return d.Length();
+        float a = MathF.Max(from.Length(), radius), b = MathF.Max(to.Length(), radius);
+        var angle = MathF.Acos(Math.Clamp(Vector2.Dot(from, to) / (from.Length() * to.Length()), -1f, 1f)) - MathF.Acos(radius / a) - MathF.Acos(radius / b);
+        return MathF.Sqrt(a * a - radius * radius) + MathF.Sqrt(b * b - radius * radius) + radius * MathF.Max(angle, 0f);
+    }
+
+    [Fact]
+    public void Lingering_zone_left_by_one_dodge_passes()
+    {
+        // 20 active ticks outlast the dodge's invulnerability, and running gets only 0.35 m in the 7 ticks there are,
+        // but a dodge pressed 3 ticks before the hit is invulnerable while it covers its 4 m.
+        var lingering = Check(Attack("pool", 30, 20, Zone(ZoneShape.Circle(1.5f) with { Offset = new Vector2(0f, 3f) })));
+        Assert.False(lingering.IFrameable);
+        Assert.True(lingering.Escapable);
+        Assert.True(lingering.Passes);
+    }
+
+    [Fact]
+    public void A_step_after_a_knockdown_must_be_avoidable_by_a_player_getting_up()
+    {
+        // The slam's latest hit is tick 33; the player can act again 40 + 20 ticks later, on tick 93.
+        var big = Attack("big", 30, 4, Zone(ZoneShape.Circle(6f)));
+        Assert.True(Check(big).Passes);
+        var t = Tuning([Knockdown("slam"), big], Phase(1f, ("slam", 0), ("big", 45))).Sanitized(out var problems);
+        Assert.Empty(t.Phases);
+        // big starts on tick 54, so the player acts 39 ticks after its zone appears: too late to dodge a 30-tick windup.
+        Assert.Contains(problems, p => p.StartsWith("phase 0 step 1: after knockdown slam (phase 0 step 0) the player can act only 39 ticks after its zones appear; attack big can't be avoided")
+            && p.EndsWith("phase 0 dropped"));
+
+        // Starting once the player is up, or with a windup long enough, it passes.
+        Assert.Single(Tuning([Knockdown("slam"), big], Phase(1f, ("slam", 40), ("big", 45))).Sanitized(out _).Phases);
+        var slow = big with { WindupTicks = 70 };
+        Assert.Single(Tuning([Knockdown("slam"), slow], Phase(1f, ("slam", 0), ("big", 5))).Sanitized(out _).Phases);
+    }
+
+    [Fact]
+    public void A_multi_zone_attack_needs_a_reachable_gap_even_when_one_dodge_covers_it()
+    {
+        var inner = Zone(ZoneShape.Circle(1f));
+        var noGap = Check(Attack("flood", 30, 4, inner, Zone(ZoneShape.Ring(1f, 6f), delay: 2)));
+        Assert.True(noGap.IFrameable);
+        Assert.False(noGap.Passes);
+        Assert.True(Check(Attack("rings", 30, 4, inner, Zone(ZoneShape.Ring(2.5f, 6f), delay: 2))).Passes);
+    }
+
+    [Fact]
+    public void Target_spots_start_where_the_bodies_touch_and_are_at_most_a_metre_apart()
+    {
+        // Behind the boss and on the target: they overlap only if the target stood inside the boss (closer than 0.7 m).
+        var behind = Zone(ZoneShape.Circle(0.1f) with { Offset = new Vector2(0f, -0.3f) });
+        var onTarget = Zone(ZoneShape.Circle(0.1f), anchor: ZoneAnchor.Target);
+        Assert.Null(Check(Attack("close", 30, 4, behind, onTarget)).OverlapDelay);
+
+        // 28.4 m ahead, at range 50: only a target spot within 0.9 m of it overlaps, which 8 even samples would miss.
+        var far = Zone(ZoneShape.Circle(0.1f) with { Offset = new Vector2(0f, 28.4f) });
+        Assert.Equal(0, Check(Attack("far", 30, 4, far, onTarget) with { Range = 50f }).OverlapDelay);
+
+        // A zone on the target never has the boss in its middle: its centre is a standing point (4.65 m out), unlike a circle on the boss (3.95 m).
+        var onBoss = Attack("pool", 30, 20, Zone(ZoneShape.Circle(4.3f)));
+        Assert.True(Check(onBoss).Passes);
+        Assert.False(Check(onBoss with { Zones = [Zone(ZoneShape.Circle(4.3f), anchor: ZoneAnchor.Target)] }).Passes);
+    }
+
+    [Fact]
     public void Reach_is_the_farther_of_a_run_from_standing_and_one_dodge()
     {
         Assert.Equal(0f, Rules.Reach(0));
-        // A dodge: 4 m over 12 invulnerable ticks after 3 of startup.
-        Assert.Equal(4f * 7 / 12, Rules.Reach(10), 1e-4f);
-        Assert.Equal(4f, Rules.Reach(15), 1e-4f);
         // A run: 0.75 m/s more each tick up to 6 m/s (0.45 m in the first 8 ticks), then 0.1 m a tick.
-        Assert.Equal(0.45f + 92 * 0.1f, Rules.Reach(100), 1e-3f);
+        // Under the 3-tick dodge startup no dodge is invulnerable in time: run only.
+        Assert.Equal((0.75f + 1.5f) / 60f, Rules.Reach(2), 1e-4f);
+        // Run, then a dodge pressed 3 ticks before the hit: invulnerable from it on while its 4 m are covered.
+        Assert.Equal(0.75f * 28 / 60f + 4f, Rules.Reach(10), 1e-4f);
+        Assert.Equal(0.45f + 89 * 0.1f + 4f, Rules.Reach(100), 1e-3f);
+        Assert.Equal(0.45f + 92 * 0.1f, (Rules with { Dodge = new DodgeTuning { Distance = 0f } }).Reach(100), 1e-3f);
     }
 }

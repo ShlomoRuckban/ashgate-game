@@ -76,7 +76,8 @@ public sealed record BossTuning
     /// <paramref name="rules"/>: an attack whose windup is below its colour's minimum lead (instead of raising it, as
     /// for enemies), or that is neither i-frameable nor escapable, or whose zones hitting on the same tick overlap, is
     /// reported, and a phase whose pattern uses it is dropped. Then, while two knockdowns can land within the
-    /// knockdown-loop guard, the phase of the later one is dropped (the first phase left starts at full HP).
+    /// knockdown-loop guard, or a step after a knockdown can't be avoided by a player getting up, the phase of the later
+    /// step is dropped (the first phase left starts at full HP).
     /// </summary>
     public BossTuning Sanitized(BossAvoidabilityRules rules, out List<string> problems)
     {
@@ -212,17 +213,33 @@ public sealed record BossTuning
         }
 
         var attacksById = brain.Attacks.ToDictionary(a => a.Id);
-        while (BossAvoidability.KnockdownLoop(phases, attacksById, checkRules) is { } loop)
+        while (true)
         {
-            var first = $"phase {phaseSource[loop.FirstPhase]}";
-            var second = $"phase {phaseSource[loop.SecondPhase]}";
-            var firstId = phases[loop.FirstPhase].Pattern[loop.FirstStep].AttackId;
-            var secondId = phases[loop.SecondPhase].Pattern[loop.SecondStep].AttackId;
-            found.Add($"{second} step {loop.SecondStep}: knockdown {secondId} can land {loop.GapTicks} ticks after knockdown {firstId} "
-                + $"({first} step {loop.FirstStep}), inside the knockdown-loop guard ({loop.GuardTicks} ticks); {second} dropped");
-            phases.RemoveAt(loop.SecondPhase);
-            phaseSource.RemoveAt(loop.SecondPhase);
-            if (loop.SecondPhase == 0 && phases.Count > 0)
+            int drop;
+            if (BossAvoidability.KnockdownLoop(phases, attacksById, checkRules) is { } loop)
+            {
+                var first = $"phase {phaseSource[loop.FirstPhase]}";
+                var second = $"phase {phaseSource[loop.SecondPhase]}";
+                var firstId = phases[loop.FirstPhase].Pattern[loop.FirstStep].AttackId;
+                var secondId = phases[loop.SecondPhase].Pattern[loop.SecondStep].AttackId;
+                found.Add($"{second} step {loop.SecondStep}: knockdown {secondId} can land {loop.GapTicks} ticks after knockdown {firstId} "
+                    + $"({first} step {loop.FirstStep}), inside the knockdown-loop guard ({loop.GuardTicks} ticks); {second} dropped");
+                drop = loop.SecondPhase;
+            }
+            else if (BossAvoidability.KnockdownFollowUp(phases, attacksById, checkRules) is { } next)
+            {
+                var first = $"phase {phaseSource[next.FirstPhase]}";
+                var second = $"phase {phaseSource[next.SecondPhase]}";
+                var firstId = phases[next.FirstPhase].Pattern[next.FirstStep].AttackId;
+                var attack = attacksById[phases[next.SecondPhase].Pattern[next.SecondStep].AttackId];
+                found.Add($"{second} step {next.SecondStep}: after knockdown {firstId} ({first} step {next.FirstStep}) the player can act only "
+                    + $"{next.ReactionTicks} ticks after its zones appear; {BossAvoidability.Describe(attack, next.Result, checkRules, next.ReactionTicks)}; {second} dropped");
+                drop = next.SecondPhase;
+            }
+            else break;
+            phases.RemoveAt(drop);
+            phaseSource.RemoveAt(drop);
+            if (drop == 0 && phases.Count > 0)
             {
                 found.Add($"phase {phaseSource[0]} is the first phase left; it starts at full HP");
                 phases[0] = phases[0] with { HpThreshold = 1f };

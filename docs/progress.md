@@ -14,6 +14,20 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - M4.4b + M4.3c + M4.3d → M4.4c the dungeon run (#112). M4.4c + M4.5d + M4.6a → M4.5b mid-boss (#113, gate) → M4.5c final boss (#114, gate). M4.4c + M4.6a + M4.6b → M4.6c grade badge and results screen (#22).
 - Gates in M4 work as in M3 (SR decision, 2026-12-12): approved gated PRs (M4.2b, M4.5b, M4.5c) merge at once without `sr-playtest`, and SR playtests on the release PR. The 16 M4 working assumptions at the top of the plan are to be posted on #52.
 - **M4.1a** enemy life and death (#17) is in review (PR #123). Once it merges, M4.1b enemy base in the game (#106) is unblocked.
+- **M4.1e** lying hurtbox when downed (#120) is in review. Whichever of M4.1b and M4.1e merges second makes the enemy base's hurtbox lie down the same way (plan, "Known merge overlaps").
+
+## 2026-12-12: M4.1e Lying hurtbox when downed
+
+- **What changed (`scripts/Characters/TrainingDummy.cs`):** the dummy's `Hurtbox` node now tips over about the feet with the drawn body: 80° toward the dummy's -Z while downed, and it rises with the meshes while getting up, so it is upright again once the dummy stands. It takes only the downed tilt, not the airborne hit jolt (presentation only). The tilt comes from the same state switch as the mesh pose (`PoseTilt`). The `Area3D` itself turns (not its shape child), so `Hurtbox.SyncTransforms` pushes it to the physics server before hitboxes query. `UpdateHurtboxPose` runs after the pose and again after the move, so the hurtbox lies flat on the tick the dummy lands downed, one tick before the meshes (they still update before the move, as before). `HurtboxTiltDegrees` lets scenarios read it. The body capsule stays upright (unchanged).
+- **Side effect:** `HitFeedback` places sparks and damage numbers from the hurtbox's world bounds, so on a downed dummy they now sit over the lying body instead of over the upright column. The HP label stays where it was.
+- **No engine-free change:** the posture rules (`HitResolver.CanHit`) are unchanged; this task only moves the volume the hitboxes query.
+- **Scenarios (`scripts/Scenarios/LyingHurtboxScenarios.cs`):**
+  - `downed_dummy_hurtbox_lies_flat`: a scripted launcher puts the dummy down; its hurtbox axis is 80.0° off upright. F from 2.9 m past the feet along the lying body (beyond the head end, out of reach of the upright hurtbox) hits it once. A down-attack box over the feet, from 0.9 m up (inside the upright hurtbox, above the lying one), finds nothing on the downed dummy: no hit, nothing passed over. As a known positive, the same box over the standing dummy before the launch is passed over once.
+  - `dummy_hurtbox_upright_after_get_up`: after the scripted launch the hurtbox reaches 80°, and once the dummy stands with its invulnerable window over, the hurtbox is back at its rest transform and a standing L1 from 1 m in front hits it (Hit, on Standing).
+  - Proved red with the hurtbox kept upright: the tilt checks fail in both; with the tilt check bypassed, the box over the lying body hits it; with that check bypassed too, F from past the head end makes no hit.
+- **Kept intent:** every `down_attack_*` and `launch_*` scenario passes unchanged (F from 1 m in front still reaches the feet end of the lying body; F on the getting-up dummy still overlaps and is passed over).
+- **Checks:** `dotnet build` 0 warnings, `dotnet test` 770 passed, import clean, `tools/run-scenarios.sh` 110 of 110.
+- Screenshot: `docs/screenshots/m4.1e-down-attack-head-end.png`.
 
 ## 2026-12-12: M4.1a Enemy life and death (engine-free)
 

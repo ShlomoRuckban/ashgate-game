@@ -101,10 +101,11 @@ public class BossTests
     [Fact]
     public void Zones_in_sequence_show_from_the_windup_and_hit_one_after_another()
     {
+        // Small enough to leave by one dodge after the reaction time (the avoidability check), since the span is too long to i-frame.
         var trail = Attack("trail",
-            new EnemyAttackZone(ZoneShape.Circle(1f) with { Offset = new Vector2(0f, 1f) }),
-            new EnemyAttackZone(ZoneShape.Circle(1f) with { Offset = new Vector2(0f, 3f) }, DelayTicks: 12),
-            new EnemyAttackZone(ZoneShape.Circle(1f) with { Offset = new Vector2(0f, 5f) }, DelayTicks: 24));
+            new EnemyAttackZone(ZoneShape.Circle(0.8f) with { Offset = new Vector2(0f, 1f) }),
+            new EnemyAttackZone(ZoneShape.Circle(0.8f) with { Offset = new Vector2(0f, 3f) }, DelayTicks: 12),
+            new EnemyAttackZone(ZoneShape.Circle(0.8f) with { Offset = new Vector2(0f, 5f) }, DelayTicks: 24));
         var sim = new BossSim(Tuning([Phase(1f, ("trail", 0), ("a", 0))], [trail, Attack("a")]));
         sim.StepUntil(() => sim.Starts.Count == 1);
         var start = sim.Starts[0].Tick;
@@ -121,8 +122,8 @@ public class BossTests
     public void An_interrupt_between_zones_of_a_sequence_cancels_the_zones_still_to_come()
     {
         var trail = Attack("trail",
-            new EnemyAttackZone(ZoneShape.Circle(1f)),
-            new EnemyAttackZone(ZoneShape.Circle(1f) with { Offset = new Vector2(0f, 3f) }, DelayTicks: 12));
+            new EnemyAttackZone(ZoneShape.Circle(0.8f)),
+            new EnemyAttackZone(ZoneShape.Circle(0.8f) with { Offset = new Vector2(0f, 3f) }, DelayTicks: 12));
         var sim = new BossSim(Tuning([Phase(1f, ("trail", 0), ("a", 0))], [trail, Attack("a")]));
         sim.StepUntil(() => sim.Starts.Count == 1);
         var start = sim.Starts[0].Tick;

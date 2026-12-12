@@ -150,7 +150,7 @@ public sealed class EnemyDeathScenario : Scenario
     private const int KillHit = 30;
     private const int AfterDeath = 36;
     private const int WalkFrom = 40;
-    private const int WalkUntil = 85;
+    private const int WalkUntil = 82;
     private const int Last = KillHit + DespawnTicks + 5;
 
     private readonly List<HitEvent> _events = [];
@@ -221,7 +221,14 @@ public sealed class EnemyDeathScenario : Scenario
             {
                 GD.Print($"[scenario] closest {_closest}, min z {_minPlayerZ}, body {_bodyAt} now {_enemy!.GlobalPosition}");
                 return _closest < 0.1f && _minPlayerZ < _bodyAt.Z - 1f && _enemy.GlobalPosition.IsEqualApprox(_bodyAt);
-            });
+            })
+            .At(WalkUntil + 1, ctx =>
+            {
+                DodgeSetup.Place(ctx, _bodyAt + new Vector3(1.2f, 0f, 3f));
+                PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-30));
+            }, "player 3 m from the body, the camera looking at it past the player")
+            .Check(KillHit + DespawnTicks - 6, "it is fading out", _ => _enemy!.Fade is > 0.3f and < 0.8f)
+            .Screenshot(KillHit + DespawnTicks - 6, "fading");
 
         for (var f = WalkUntil + 1; f <= Last; f++)
             s.At(f, ctx =>
@@ -389,41 +396,60 @@ public sealed class EnemiesCollideScenario : Scenario
 }
 
 /// <summary>
-/// An enemy dropped onto another's head slides off and lands on the floor beside it within
-/// <see cref="LandWithinTicks"/>, never resting on the head (still there for two ticks in a row).
+/// An enemy launched by a launcher hitbox comes down on another enemy that walked in under it, dead centre.
+/// It slides off and lands on the floor beside it within <see cref="LandWithinTicks"/> of first touching the
+/// head, never resting on it (still there for two ticks in a row).
 /// </summary>
-public sealed class EnemyLandsOnEnemyHeadScenario : Scenario
+public abstract class EnemyLandsOnHeadScenarioBase : Scenario
 {
-    /// <summary>How long the top enemy may take to reach the floor beside the other.</summary>
+    /// <summary>
+    /// How long the top enemy may take, from first touching the head, to reach the floor beside the other:
+    /// 1 s, past which a slide reads as resting on the head. A scenario value, not game data.
+    /// </summary>
     public const int LandWithinTicks = 60;
 
-    private const int DropAt = 5;
-    private const int Last = DropAt + LandWithinTicks + 30;
+    /// <summary>High enough that the launched feet clear the other enemy's 1.9 m head.</summary>
+    private const float TopLaunchHeight = 3f;
+
+    private const float Apart = 2.5f;
+    private const int LaunchAt = 5;
+    private const int WalkUnderAt = LaunchAt + 12;
+    private const int WalkTicks = 25;
+    private const int Last = LaunchAt + 150;
 
     private Enemy? _top;
     private Enemy? _bottom;
+    private Hitbox? _launcher;
     private int _onHeadRun;
     private int _longestOnHeadRun;
     private int _touchedHead = -1;
     private int _landedFrame = -1;
     private string? _problem;
 
-    public override string Name => "enemy_lands_on_enemy_head";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    /// <summary>Whether the top enemy is told to hold still every tick (as an AI driving it would), from the launch on.</summary>
+    protected abstract bool HeldStill { get; }
 
     public override void Build(ScenarioScript s)
     {
         s.At(0, ctx =>
             {
                 EnemySetup.ClearRoom(ctx, EnemySetup.Spot + new Vector3(0f, 0f, 4f));
-                _bottom = EnemySetup.Spawn(ctx, EnemySetup.Spot, "Bottom", e => e.SpawnInTicks = 0);
-                _top = EnemySetup.Spawn(ctx, EnemySetup.Spot + new Vector3(4f, 0f, 0f), "Top", e => e.SpawnInTicks = 0);
-            }, "two enemies")
-            .At(DropAt, _ => _top!.Teleport(EnemySetup.Spot + new Vector3(0f, 2.2f, 0f)), "drop one onto the other's head, dead centre");
+                _top = EnemySetup.Spawn(ctx, EnemySetup.Spot, "Top", e => { e.SpawnInTicks = 0; e.SpawnGraceTicks = 0; e.LaunchHeight = TopLaunchHeight; });
+                _bottom = EnemySetup.Spawn(ctx, EnemySetup.Spot + new Vector3(-Apart, 0f, 0f), "Bottom", e => e.SpawnInTicks = 0);
+                _launcher = EnemySetup.HitboxOn(ctx, _top, "scenario_enemy_head_launch", 1, kind: AttackKind.Launcher);
+            }, "two enemies 2.5 m apart and a launcher on one of them")
+            .At(LaunchAt, _ => _launcher!.Activate(2), "launch the top enemy straight up")
+            .Check(LaunchAt + 1, "it is launched, the other untouched", _ =>
+                _top!.State.State == TargetState.Airborne && _bottom!.HitsTaken == 0)
+            .At(WalkUnderAt, _ => _bottom!.State.Drive(new System.Numerics.Vector3(Apart * 60f / WalkTicks, 0f, 0f), WalkTicks),
+                "the other enemy walks in under it");
 
-        for (var f = DropAt + 1; f <= Last; f++)
+        for (var f = LaunchAt + 1; f <= Last; f++)
             s.At(f, ctx =>
             {
+                if (HeldStill) _top!.State.Drive(System.Numerics.Vector3.Zero, 1);
                 var top = _top!.GlobalPosition;
                 var gap = EnemySetup.FlatDistance(top, _bottom!.GlobalPosition);
                 var onHead = top.Y > 1f && gap < EnemySetup.ContactDistance && _top.IsOnFloor();
@@ -432,25 +458,279 @@ public sealed class EnemyLandsOnEnemyHeadScenario : Scenario
                 _onHeadRun = onHead && still ? _onHeadRun + 1 : 0;
                 _longestOnHeadRun = Math.Max(_longestOnHeadRun, _onHeadRun);
                 var landed = _top.IsOnFloor() && top.Y < 0.02f;
-                if (landed && _landedFrame < 0)
+                if (landed && _landedFrame < 0 && ctx.Frame > LaunchAt + 2)
                 {
                     _landedFrame = ctx.Frame;
                     if (gap < EnemySetup.ContactDistance - 0.02f) _problem ??= $"landed overlapping, gap {gap}";
                 }
                 if (_landedFrame >= 0 && !landed) _problem ??= $"frame {ctx.Frame}: left the floor again at {top}";
-                if (ctx.Frame == DropAt + 8) ctx.Screenshot("on_head");
+                if (_touchedHead >= 0 && ctx.Frame == _touchedHead + 2) ctx.Screenshot("on_head");
             }, "watch the top enemy");
 
-        s.Check(Last, "it touched the head, slid off without resting, and landed beside the other in time", ctx =>
+        s.Check(Last, "it came down on the head, slid off without resting, and landed beside the other in time", ctx =>
             {
                 ctx.Log($"touched head {_touchedHead}, longest still run on head {_longestOnHeadRun}, landed {_landedFrame}, problem {_problem ?? "none"}");
-                return _problem is null && _touchedHead > DropAt && _longestOnHeadRun < 2
-                    && _landedFrame > _touchedHead && _landedFrame - DropAt <= LandWithinTicks;
+                return _problem is null && _touchedHead > WalkUnderAt && _longestOnHeadRun < 2
+                    && _landedFrame > _touchedHead && _landedFrame - _touchedHead <= LandWithinTicks;
             })
             .Screenshot(Last, "beside")
             .End(Last);
     }
 }
+
+public sealed class EnemyLandsOnEnemyHeadScenario : EnemyLandsOnHeadScenarioBase
+{
+    public override string Name => "enemy_lands_on_enemy_head";
+    protected override bool HeldStill => false;
+}
+
+/// <summary>The same with the top enemy given <c>Drive(0, 1)</c> every tick, as an AI holding it still would: it still slides off.</summary>
+public sealed class EnemyOnHeadWhileDrivenScenario : EnemyLandsOnHeadScenarioBase
+{
+    public override string Name => "enemy_on_head_while_driven";
+    protected override bool HeldStill => true;
+}
+
+/// <summary>
+/// While spawning in, an enemy doesn't block the player: the player walks straight through it. An enemy that
+/// stands up overlapping the player is pushed apart from them by the normal collision.
+/// </summary>
+public sealed class EnemySpawningNotSolidScenario : Scenario
+{
+    private const int WalkFrom = 2;
+    private const int WalkUntil = 40;
+    private const int SpawnOnPlayer = 50;
+    private const int Last = 160;
+
+    private Enemy? _walkedThrough;
+    private Enemy? _onPlayer;
+    private Vector3 _enemyAt;
+    private float _closest = float.MaxValue;
+    private float _minPlayerZ = float.MaxValue;
+    private int _apartFrame = -1;
+    private int _stoodFrame = -1;
+
+    public override string Name => "enemy_spawning_not_solid";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                EnemySetup.ClearRoom(ctx, EnemySetup.Spot + new Vector3(0f, 0f, 2f));
+                PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-15));
+                _walkedThrough = EnemySetup.Spawn(ctx, EnemySetup.Spot, "SpawningEnemy");
+                _enemyAt = _walkedThrough.GlobalPosition;
+            }, "an enemy starts spawning in 2 m ahead of the player")
+            .Check(1, "it is on the spawning layer, without players in its mask", _ =>
+                _walkedThrough is { IsSpawning: true, CollisionLayer: Enemy.SpawningLayer } e && (e.CollisionMask & Enemy.PlayerLayer) == 0)
+            .Press(WalkFrom, InputActions.MoveForward);
+
+        for (var f = WalkFrom + 1; f <= WalkUntil; f++)
+            s.At(f, ctx =>
+            {
+                var p = DodgeSetup.Player(ctx).GlobalPosition;
+                if (_walkedThrough!.IsSpawning) _closest = Mathf.Min(_closest, EnemySetup.FlatDistance(p, _enemyAt));
+                _minPlayerZ = Mathf.Min(_minPlayerZ, p.Z);
+            }, "watch the walk");
+
+        s.Release(WalkUntil, InputActions.MoveForward)
+            .Check(WalkUntil, "the player walked straight through it while it was spawning in, and it didn't move", _ =>
+            {
+                GD.Print($"[scenario] closest {_closest}, min z {_minPlayerZ}");
+                return _closest < 0.1f && _minPlayerZ < _enemyAt.Z - 1f && _walkedThrough!.GlobalPosition.IsEqualApprox(_enemyAt);
+            })
+            .Check(Last - 1, "once standing it is solid: on the enemies layer, with players in its mask", _ =>
+                _walkedThrough is { IsSpawning: false, CollisionLayer: Enemy.EnemiesLayer, CollisionMask: Enemy.BodyMask })
+            .At(SpawnOnPlayer, ctx =>
+            {
+                var at = DodgeSetup.Player(ctx).GlobalPosition with { Y = 0f };
+                _onPlayer = EnemySetup.Spawn(ctx, at, "OnPlayerEnemy");
+            }, "spawn an enemy right where the player stands");
+
+        for (var f = SpawnOnPlayer + 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                if (_stoodFrame < 0 && !_onPlayer!.IsSpawning) _stoodFrame = ctx.Frame;
+                var gap = EnemySetup.FlatDistance(DodgeSetup.Player(ctx).GlobalPosition, _onPlayer!.GlobalPosition);
+                if (_stoodFrame >= 0 && _apartFrame < 0 && gap >= EnemySetup.ContactDistance - 0.02f) _apartFrame = ctx.Frame;
+            }, "watch the overlap");
+
+        s.Check(Last, "after it stood up overlapping the player, they were pushed apart", ctx =>
+            {
+                var gap = EnemySetup.FlatDistance(DodgeSetup.Player(ctx).GlobalPosition, _onPlayer!.GlobalPosition);
+                ctx.Log($"stood {_stoodFrame}, apart {_apartFrame}, gap now {gap}");
+                return _stoodFrame > SpawnOnPlayer && _apartFrame >= _stoodFrame && gap >= EnemySetup.ContactDistance - 0.02f;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>A dead body that never comes to rest on the floor still fades and is removed, <c>WedgedFadeAfterTicks</c> after its despawn time.</summary>
+public sealed class EnemyWedgedBodyFadesScenario : Scenario
+{
+    private const int DespawnTicks = 20;
+    private const int WedgedAfter = 30;
+    private const int FadeTicks = 10;
+    private const int LaunchAt = 5;
+    private const int KillAt = 10;
+    private const int Last = 120;
+
+    private Enemy? _enemy;
+    private Hitbox? _launcher;
+    private ulong _enemyId;
+    private int _firstFadeFrame = -1;
+    private int _removedFrame = -1;
+    private bool _airborneAtFade;
+
+    public override string Name => "enemy_wedged_body_fades";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                EnemySetup.ClearRoom(ctx, EnemySetup.Spot + new Vector3(0f, 0f, 3f));
+                // Gravity 1 m/s²: a launched body stays in the air for seconds, standing in for a body wedged off the floor.
+                _enemy = EnemySetup.Spawn(ctx, EnemySetup.Spot, "WedgedEnemy", e =>
+                {
+                    e.SpawnInTicks = 0;
+                    e.SpawnGraceTicks = 0;
+                    e.Gravity = 1f;
+                    e.DespawnTicks = DespawnTicks;
+                    e.WedgedFadeAfterTicks = WedgedAfter;
+                    e.FadeTicks = FadeTicks;
+                });
+                _enemyId = _enemy.GetInstanceId();
+                _launcher = EnemySetup.HitboxOn(ctx, _enemy, "scenario_enemy_wedge_launch", 1, kind: AttackKind.Launcher);
+            }, "a low-gravity enemy and a launcher")
+            .At(LaunchAt, _ => _launcher!.Activate(2), "launch it")
+            .Check(KillAt, "it is in the air", _ => _enemy!.State.State == TargetState.Airborne && !_enemy.IsOnFloor())
+            .Check(KillAt, "a scripted kill kills it, firing Died", _ =>
+            {
+                var died = 0;
+                _enemy!.Died += (_, _) => died++;
+                return _enemy.Kill((long)Engine.GetPhysicsFrames()) && died == 1 && !_enemy.Kill(0) && died == 1;
+            });
+
+        for (var f = KillAt + 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                if (_removedFrame >= 0) return;
+                if (!GodotObject.IsInstanceIdValid(_enemyId))
+                {
+                    _removedFrame = ctx.Frame;
+                    return;
+                }
+                if (_firstFadeFrame < 0 && _enemy!.Fade > 0f)
+                {
+                    _firstFadeFrame = ctx.Frame;
+                    _airborneAtFade = !_enemy.IsOnFloor();
+                }
+            }, "watch the fade");
+
+        s.Check(Last, "still in the air, it started fading after despawn + the wedged cap and was removed when the fade ended", ctx =>
+            {
+                ctx.Log($"first fade {_firstFadeFrame}, removed {_removedFrame}, airborne at fade {_airborneAtFade}");
+                // Killed from a step, before frame KillAt's tick: on frame KillAt + n the body has been dead n + 1 own ticks.
+                return _airborneAtFade && _firstFadeFrame == KillAt + DespawnTicks + WedgedAfter + 1
+                    && _removedFrame == KillAt + DespawnTicks + WedgedAfter + FadeTicks;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// Spawn camping: a launcher hitting every tick through the spawn-in and the spawn grace deals damage but never
+/// launches or flinches the enemy. The first launcher hit after the grace ends launches it.
+/// </summary>
+public sealed class SpawnCampLaunchScenario : Scenario
+{
+    private const int Last = 120;
+
+    private Enemy? _enemy;
+    private Hitbox? _launcher;
+    private int _stoodFrame = -1;
+    private int _graceEndFrame = -1;
+    private int _launchedFrame = -1;
+    private int _hitsInGrace;
+    private string? _problem;
+
+    public override string Name => "spawn_camp_launch";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                EnemySetup.ClearRoom(ctx, EnemySetup.Spot + new Vector3(0f, 0f, 3f));
+                _enemy = EnemySetup.Spawn(ctx, EnemySetup.Spot, "CampedEnemy");
+                _launcher = EnemySetup.HitboxOn(ctx, _enemy, "scenario_enemy_camp_launch", 5, kind: AttackKind.Launcher);
+            }, "an enemy spawning in with a launcher on it")
+            .Check(0, "default spawn-in 45 ticks and spawn grace 20 ticks", _ => _enemy is { SpawnInTicks: 45, SpawnGraceTicks: 20 });
+
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                var e = _enemy!;
+                if (_stoodFrame < 0 && !e.IsSpawning) _stoodFrame = ctx.Frame;
+                var graced = e.IsSpawning || e.SpawnGraceTicksLeft > 0;
+                if (_stoodFrame >= 0 && _graceEndFrame < 0 && !graced) _graceEndFrame = ctx.Frame;
+                if (graced && e.State.State is TargetState.Airborne or TargetState.Flinch)
+                    _problem ??= $"frame {ctx.Frame}: {e.State.State} during spawn-in or grace";
+                if (graced && !e.IsSpawning) _hitsInGrace = e.HitsTaken;
+                if (_graceEndFrame >= 0 && _launchedFrame < 0 && e.State.State == TargetState.Airborne) _launchedFrame = ctx.Frame;
+                // A fresh one-tick activation every tick until it is launched: one activation hits a target once.
+                if (_launchedFrame < 0) _launcher!.Activate(1);
+            }, "launch it every tick and watch");
+
+        s.Check(Last, "camped hits dealt damage but never launched or flinched it; the first hit after the grace launched it", ctx =>
+            {
+                ctx.Log($"stood {_stoodFrame}, grace ended {_graceEndFrame}, hits in grace {_hitsInGrace}, launched {_launchedFrame}, problem {_problem ?? "none"}");
+                return _problem is null && _graceEndFrame - _stoodFrame == 20 && _hitsInGrace >= 20
+                    && _enemy!.Health.Hp < _enemy.MaxHp && _launchedFrame > _graceEndFrame && _launchedFrame <= _graceEndFrame + 2;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>A hitbox under an enemy, live when the enemy dies, is cancelled on that tick: its remaining active ticks hit nothing.</summary>
+public sealed class EnemyDiesMidSwingScenario : Scenario
+{
+    private const int SwingAt = 10;
+    private const int KillAt = 14;
+    private const int StepInAt = 18;
+    private const int Last = 40;
+
+    private Enemy? _enemy;
+    private Hitbox? _swing;
+    private int _openBefore;
+
+    public override string Name => "enemy_dies_mid_swing";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                EnemySetup.ClearRoom(ctx, EnemySetup.Spot + new Vector3(0f, 0f, 5f));
+                _enemy = EnemySetup.Spawn(ctx, EnemySetup.Spot, "SwingingEnemy", e => e.SpawnInTicks = 0);
+                // A stand-in swing 2 m in front of the enemy (its -Z), clear of the player for now.
+                _swing = new Hitbox { Name = "StandInSwing", AttackId = "scenario_enemy_swing", Damage = 10, StepsItself = true, Position = new Vector3(0f, 0f, -2f) };
+                _swing.Attacker = _enemy;
+                _enemy.AddChild(_swing);
+            }, "an enemy with a stand-in swing hitbox, the player away from it")
+            .At(SwingAt, _ => { _openBefore = HitPipeline.Instance!.OpenActivations; _swing!.Activate(30); }, "the swing goes live for 30 ticks")
+            .Check(SwingAt + 1, "the swing is live", _ => _swing!.IsActive && HitPipeline.Instance!.OpenActivations == _openBefore + 1)
+            .At(KillAt, _ => _enemy!.Kill((long)Engine.GetPhysicsFrames()), "kill the enemy mid-swing")
+            .Check(KillAt + 1, "its swing was cancelled on the death tick and the activation closed", _ =>
+                _enemy!.IsDead && !_swing!.IsActive && !_swing.IsLive && HitPipeline.Instance!.OpenActivations == _openBefore)
+            .At(StepInAt, ctx => DodgeSetup.Place(ctx, EnemySetup.Spot + new Vector3(0f, 0f, -2f)), "put the player inside the swing's volume")
+            .Check(Last, "the player was never hit", ctx => DodgeSetup.Player(ctx) is { HitsTaken: 0, HitsAvoided: 0 })
+            .End(Last);
+    }
+}
+
 
 #if DEBUG
 /// <summary>
@@ -475,11 +755,23 @@ public sealed class SpawnEnemyConsoleScenario : Scenario
         .Check(2, "an unknown kind and bad argument counts are errors and spawn nothing", ctx =>
             Fails(ctx, "spawn_enemy dragon") && Fails(ctx, "spawn_enemy 1 2") && Fails(ctx, "spawn_enemy basic 1 2 3 4")
             && Fails(ctx, "spawn_enemy basic 1 0") && Enemies(ctx).Count == 4)
-        .Check(2, "every spawned enemy is spawning in on the enemies layer", ctx =>
-            Enemies(ctx).All(e => e is { IsSpawning: true, CollisionLayer: Enemy.EnemiesLayer }))
-        .Check(60, "they stood up on the floor after their spawn-in", ctx =>
-            Enemies(ctx).All(e => e is { IsSpawning: false, IsDead: false } && e.IsOnFloor()))
-        .End(60);
+        .Check(2, "every spawned enemy is spawning in, on the spawning layer", ctx =>
+            Enemies(ctx).All(e => e is { IsSpawning: true, CollisionLayer: Enemy.SpawningLayer }))
+        .Check(90, "they stood up on the floor (not on each other) after their spawn-in", ctx =>
+        {
+            foreach (var e in Enemies(ctx))
+                ctx.Log($"{e.Name}: {e.State.State} at {e.GlobalPosition}, on floor {e.IsOnFloor()}, stands {Characters.BodyContacts.StandsOnFloor(e, Enemy.NotFloor)}");
+            return Enemies(ctx).All(e => e is { IsSpawning: false, IsDead: false } && Characters.BodyContacts.StandsOnFloor(e, Enemy.NotFloor)
+                && Mathf.Abs(e.GlobalPosition.Y) < 0.02f);
+        })
+        .Check(90, "the two spawned on the same spot were pushed apart", ctx =>
+        {
+            var both = Enemies(ctx).Take(2).ToList();
+            var gap = EnemySetup.FlatDistance(both[0].GlobalPosition, both[1].GlobalPosition);
+            ctx.Log($"gap between the first two {gap}");
+            return gap >= EnemySetup.ContactDistance - 0.02f;
+        })
+        .End(90);
 
     private static bool Ok(ScenarioContext ctx, string line) => Result(ctx, line).Ok;
 

@@ -24,14 +24,20 @@ public partial class Enemy : CharacterBody3D, IHittable
     public const uint EnemiesLayer = TrainingDummy.EnemiesLayer;
     public const uint PlayerLayer = TrainingDummy.PlayerLayer;
 
-    /// <summary>"world", "player", "player_blockers" and "enemies" (set in the scene).</summary>
-    public const uint BodyMask = (1u << 0) | PlayerLayer | (1u << 2) | EnemiesLayer;
+    /// <summary>Layer 6, "spawning_enemies": an enemy spawning in. Other enemies collide with it; players don't.</summary>
+    public const uint SpawningLayer = 1u << 5;
+
+    /// <summary>"world", "player", "player_blockers", "enemies" and "spawning_enemies".</summary>
+    public const uint BodyMask = (1u << 0) | PlayerLayer | (1u << 2) | EnemiesLayer | SpawningLayer;
+
+    /// <summary>While spawning in it doesn't collide with players, nor block them.</summary>
+    public const uint SpawningMask = BodyMask & ~PlayerLayer;
 
     /// <summary>A dead body only lands on the room ("world"): nothing collides with it and it rests on nobody.</summary>
     public const uint DeadBodyMask = 1u << 0;
 
     /// <summary>What an enemy never stands on: it slides off players and other enemies.</summary>
-    public const uint NotFloor = PlayerLayer | EnemiesLayer;
+    public const uint NotFloor = PlayerLayer | EnemiesLayer | SpawningLayer;
 
     /// <summary>How far the meshes tip over while downed or dead (placeholder pose).</summary>
     public const float LyingTiltDegrees = 80f;
@@ -42,10 +48,17 @@ public partial class Enemy : CharacterBody3D, IHittable
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int DespawnTicks { get; set; } = new EnemyTuning().DespawnTicks;
     [Export(PropertyHint.Range, "0,3,0.05")] public float DeathKnockbackMultiplier { get; set; } = new EnemyTuning().DeathKnockbackMultiplier;
 
+    /// <summary>Own ticks after standing in which hits deal damage but don't flinch, launch or knock it back (no spawn camping).</summary>
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int SpawnGraceTicks { get; set; } = 20;
+
+    /// <summary>A dead body that never comes to rest on the floor (wedged) fades anyway this many own ticks after its despawn time.</summary>
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int WedgedFadeAfterTicks { get; set; } = 120;
+
     [ExportGroup("Body")]
     [Export(PropertyHint.Range, "0,120,1,suffix:ticks")] public int FlinchTicks { get; set; } = new TargetTuning().FlinchTicks;
     [Export(PropertyHint.Range, "1,100,0.5,suffix:m/s²")] public float Gravity { get; set; } = new TargetTuning().Gravity;
     [Export(PropertyHint.Range, "1,100,1,suffix:m/s")] public float MaxFallSpeed { get; set; } = new TargetTuning().MaxFallSpeed;
+    [Export(PropertyHint.Range, "0.1,5,0.05,suffix:m")] public float LaunchHeight { get; set; } = new TargetTuning().LaunchHeight;
 
     /// <summary>Least horizontal speed off a player or another enemy it lands on.</summary>
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffSpeed { get; set; } = 3f;
@@ -147,10 +160,19 @@ public partial class Enemy : CharacterBody3D, IHittable
 
     private int FadeLength => Math.Clamp(FadeTicks, 1, _life.Tuning.DespawnTicks);
 
+    /// <summary>Raised when a living enemy fell below <see cref="KillPlaneY"/> and was put back at its spawn point.</summary>
+    public event Action<Enemy>? FellOut;
+
+    /// <summary>Own ticks of spawn grace left (<see cref="SpawnGraceTicks"/>).</summary>
+    public int SpawnGraceTicksLeft { get; private set; }
+
     public override void _Ready()
     {
         _spawnPoint = GlobalPosition;
-        var target = new TargetTuning { FlinchTicks = FlinchTicks, Gravity = Gravity, MaxFallSpeed = MaxFallSpeed };
+        // Only the room carries it as a moving floor: two overlapping enemies inheriting each other's upward speed fly off.
+        PlatformFloorLayers = DeadBodyMask;
+        PlatformOnLeave = PlatformOnLeaveEnum.DoNothing;
+        var target = new TargetTuning { FlinchTicks = FlinchTicks, Gravity = Gravity, MaxFallSpeed = MaxFallSpeed, LaunchHeight = LaunchHeight };
         _life = new EnemyLife(new EnemyTuning
         {
             MaxHp = MaxHp,
@@ -167,6 +189,7 @@ public partial class Enemy : CharacterBody3D, IHittable
         if (_model is not null) CollectMeshes(_model);
         _hpBar = BuildHpBar();
         AddChild(_hpBar);
+        UpdateCollision();
         UpdatePose();
     }
 
@@ -174,17 +197,20 @@ public partial class Enemy : CharacterBody3D, IHittable
     {
         if (_removed) return;
         State.Frozen = _hitStop.Holds((long)Engine.GetPhysicsFrames());
+        var wasSpawning = IsSpawning;
+        var tick = State.Tick;
         State.Step((float)delta);
+        if (State.Tick != tick) StepSpawnGrace(wasSpawning);
+        UpdateCollision();
         UpdatePose();
         if (State.Frozen) return;
         var v = State.Velocity;
         Velocity = new Vector3(v.X, v.Y, v.Z);
+        // Added on top of the machine's velocity, so whatever drives the enemy can't hold it on a head.
+        if (!IsDead) BodyContacts.SlideOff(this, NotFloor, SlideOffSpeed);
         MoveAndSlide();
         State.SyncAfterMove(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z),
             IsDead ? IsOnFloor() : BodyContacts.StandsOnFloor(this, NotFloor), GlobalPosition.Y);
-        // Through the machine, so the push survives to the next tick; it replaces a running drive.
-        if (!IsDead && BodyContacts.RestsOn(this, NotFloor, out var away))
-            State.Drive(new System.Numerics.Vector3(away.X, 0f, away.Z) * SlideOffSpeed, 1);
         if (IsDead) StepDeath();
         if (_removed || GlobalPosition.Y >= KillPlaneY) return;
         if (IsDead)
@@ -193,17 +219,37 @@ public partial class Enemy : CharacterBody3D, IHittable
             return;
         }
         Respawns++;
-        Teleport(_spawnPoint);
+        Reposition(_spawnPoint);
+        FellOut?.Invoke(this);
+    }
+
+    /// <summary>One own tick of the spawn grace, which starts on the tick the enemy stands.</summary>
+    private void StepSpawnGrace(bool wasSpawning)
+    {
+        if (wasSpawning && !IsSpawning && !IsDead) SpawnGraceTicksLeft = Math.Max(SpawnGraceTicks, 0);
+        else if (SpawnGraceTicksLeft > 0) SpawnGraceTicksLeft--;
+        if (IsDead) SpawnGraceTicksLeft = 0;
+    }
+
+    /// <summary>Spawning in: players pass through it. Standing: solid. Dead: only lands on the room.</summary>
+    private void UpdateCollision()
+    {
+        var (layer, mask) = IsDead ? (0u, DeadBodyMask) : IsSpawning ? (SpawningLayer, SpawningMask) : (EnemiesLayer, BodyMask);
+        if (CollisionLayer != layer) CollisionLayer = layer;
+        if (CollisionMask != mask) CollisionMask = mask;
     }
 
     /// <summary>
     /// One tick of the dead body's own clock: it lies until the last <see cref="FadeTicks"/> of the despawn
-    /// time, then fades and is removed. A body still in the air waits to land before it fades.
+    /// time, then fades and is removed. A body still in the air waits to land before it fades, but one that
+    /// never comes to rest (wedged) fades anyway <see cref="WedgedFadeAfterTicks"/> after the despawn time.
     /// </summary>
     private void StepDeath()
     {
         var dead = State.Tick - DiedAtOwnTick;
-        if (_fadeTicks == 0 && !(State.OnFloor && dead > _life.Tuning.DespawnTicks - FadeLength)) return;
+        var despawn = _life.Tuning.DespawnTicks;
+        var due = State.OnFloor ? dead > despawn - FadeLength : dead > despawn + Math.Max(WedgedFadeAfterTicks, 0);
+        if (_fadeTicks == 0 && !due) return;
         _fadeTicks++;
         UpdatePose();
         if (_fadeTicks >= FadeLength) Remove();
@@ -228,17 +274,43 @@ public partial class Enemy : CharacterBody3D, IHittable
         _hpBar.SetInstanceShaderParameter("fill", fill);
     }
 
-    /// <summary>Puts the enemy at <paramref name="position"/> at rest (it falls if that is in the air) and makes it the spawn point.</summary>
-    public void Teleport(Vector3 position)
+    /// <summary>
+    /// Puts the enemy at <paramref name="position"/> at rest (it falls if that is in the air) and makes it the spawn
+    /// point. A dead body isn't moved (returns false): it lies where it fell until it is removed.
+    /// </summary>
+    public bool Teleport(Vector3 position)
     {
+        if (!Reposition(position)) return false;
         _spawnPoint = position;
-        GlobalPosition = position;
+        return true;
+    }
+
+    /// <summary>Like <see cref="Teleport"/>, but keeps the spawn point.</summary>
+    public bool Reposition(Vector3 position)
+    {
+        if (IsDead) return false;
+        GlobalPosition = OffCentres(position);
         Velocity = Vector3.Zero;
         State.Stop();
         _hitStop.Clear();
         State.Frozen = false;
         UpdatePose();
         ResetPhysicsInterpolation();
+        return true;
+    }
+
+    /// <summary>Id of the attack <see cref="Kill"/> reports in its event.</summary>
+    public const string ScriptedKillAttackId = "scripted_kill";
+
+    /// <summary>
+    /// Kills it now, for room and wave tests: a landed hit of all its HP left from no attacker, with no
+    /// reaction, so <see cref="Died"/> fires as for any death. Returns false if it was already dead.
+    /// </summary>
+    public bool Kill(long worldTick)
+    {
+        if (IsDead || _removed) return false;
+        ApplyHit(new HitEvent(0, GetInstanceId(), ScriptedKillAttackId, Health.Hp, HitOutcome.Hit, worldTick, new HitReaction(0, 0f, 1)));
+        return IsDead;
     }
 
     public void ApplyHit(HitEvent hit)
@@ -262,9 +334,11 @@ public partial class Enemy : CharacterBody3D, IHittable
     private void OnDied(long worldTick)
     {
         DiedAtOwnTick = State.Tick;
-        CollisionLayer = 0;
-        CollisionMask = DeadBodyMask;
+        SpawnGraceTicksLeft = 0;
+        UpdateCollision();
         if (_hurtbox is not null) _hurtbox.CollisionLayer = 0;
+        // A swing still live when it dies must not land its remaining active ticks.
+        CancelHitboxes(this);
         if (_hpBar is not null) _hpBar.Visible = false;
         UpdatePose();
         Died?.Invoke(this, worldTick);
@@ -299,6 +373,52 @@ public partial class Enemy : CharacterBody3D, IHittable
         if (fade == _shownFade) return;
         _shownFade = fade;
         foreach (var mesh in _meshes) mesh.Transparency = fade;
+    }
+
+    /// <summary>Living enemies in the tree, for <see cref="OffCentres"/>.</summary>
+    private static readonly List<Enemy> InTree = [];
+
+    /// <summary>How close two enemy centres may be placed before the new one is moved aside.</summary>
+    public const float CoincidentCentreDistance = 0.01f;
+
+    /// <summary>How far aside a placement that coincides with another enemy's centre is moved.</summary>
+    public const float CoincidentNudge = 0.05f;
+
+    public override void _EnterTree() => InTree.Add(this);
+
+    public override void _ExitTree() => InTree.Remove(this);
+
+    /// <summary>
+    /// <paramref name="position"/>, moved aside if it lies on another living enemy's centre. Measured: two enemies on
+    /// exactly the same centre each push out of the other straight up, every tick, and climb without end; any
+    /// sideways offset makes the push sideways.
+    /// </summary>
+    private Vector3 OffCentres(Vector3 position)
+    {
+        for (var i = 0; i < InTree.Count; i++)
+        {
+            var other = InTree[i];
+            var o = other.GlobalPosition;
+            if (other == this || other.IsDead || FlatDistance(o, position) >= CoincidentCentreDistance
+                || Mathf.Abs(o.Y - position.Y) >= CoincidentHeight) continue;
+            position.X += CoincidentNudge;
+            i = -1;
+        }
+        return position;
+    }
+
+    /// <summary>Feet closer than this in height count as overlapping (the basic enemy's body is 1.9 m tall).</summary>
+    private const float CoincidentHeight = 1.9f;
+
+    private static float FlatDistance(Vector3 a, Vector3 b) => new Vector2(a.X - b.X, a.Z - b.Z).Length();
+
+    private static void CancelHitboxes(Node node)
+    {
+        foreach (var child in node.GetChildren())
+        {
+            if (child is Hitbox hitbox) hitbox.Cancel();
+            CancelHitboxes(child);
+        }
     }
 
     private void CollectMeshes(Node node)

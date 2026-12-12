@@ -148,7 +148,7 @@ public static class DevCheats
             enemy.Name = "DevEnemy";
             scene.AddChild(enemy, forceReadableName: true);
             enemy.Teleport(position);
-            return CommandResult.Success($"Spawned a {kind} enemy at {Format(position)}{(movedOutOfWall ? " (pulled in front of a wall)" : "")}.");
+            return CommandResult.Success($"Spawned a {kind} enemy at {Format(enemy.GlobalPosition)}{(movedOutOfWall ? " (pulled in front of a wall)" : "")}.");
         }));
 
         registry.Register(new ConsoleCommand("hitboxes", "[on|off]", "Shows collision shapes. No argument flips it.", args =>

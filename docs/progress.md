@@ -48,8 +48,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The menu without the top rule fails `input_gate_esc_top_only`.
   - `Top` returning the oldest owner fails 38 unit tests.
   - First round: a gate that gives input back on any close, a camera ignoring `UiWantsCursor`, and the old console Esc branch each fail the gate scenarios.
-- **Review round 1 on #126:** test-runner PASS at 39b7c89, plan-reviewer READY. The designer found 5 problems, all fixed in this round: the gate overwrote gameplay's `Enabled`, an out-of-tree open left the gate stuck, panels had no shared base, keys and focus didn't follow the top panel, and the guard press survived `ClearBuffer`. The top-panel rule is the orchestrator's decision, to be posted on #52. Merged `origin/dev` (M4.1a).
-- Checks run here (after the merge): `dotnet build` 0 warnings, `dotnet test` 850 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 116 of 116.
+- **Review round 1 on #126:** test-runner PASS at 39b7c89, plan-reviewer READY. The designer found 5 problems, all fixed in this round: the gate overwrote gameplay's `Enabled`, an out-of-tree open left the gate stuck, panels had no shared base, keys and focus didn't follow the top panel, and the guard press survived `ClearBuffer`. The top-panel rule is the orchestrator's decision, to be posted on #52. Merged `origin/dev` (M4.1a). pr-reviewer round 1 at fbcad50: REQUEST CHANGES for a `progress.md` conflict with dev (M4.2a, M4.4a merged) and CI not run since 39b7c89; merged `origin/dev` again.
+- Checks run here (after merging `origin/dev` with M4.1a, M4.2a and M4.4a): `dotnet build` 0 warnings, `dotnet test` 964 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 116 of 116.
 - Merge overlap: M4.1b and M4.3b add `spawn_enemy` to the dev console; this PR changes the console's base class, `_Input`, `Open`/`Close` (now from the base) and removes its `_ExitTree`.
 ## 2026-12-12: M4.4a Room and wave rules (engine-free)
 

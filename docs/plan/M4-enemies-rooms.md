@@ -3,12 +3,14 @@
 Goal: the Warrior clears a short greybox dungeon. Its rooms seal their gates until their waves of enemies are dead. Three enemy archetypes warn before they hit with red and orange floor zones, and a mid-boss and a final boss have phases and a break gauge. A results screen gives a grade per category. The player has HP, can die, and has 3 revives per run. See design.md, sections Combat (telegraphs, guard, resources), Dungeons, and Gear and loot (what the grade sets).
 
 Refined in task M4.0 against what M3 built (`docs/progress.md`, the M3 entries, their "For M4" notes and the M4 questions on #52), then revised after plan-reviewer and designer review on #117. Tasks too big for one chat are split:
-- the outline's M4.1 into M4.1a/b/c/d (M4.1c is new: how the player reacts to enemy hits);
+- the outline's M4.1 into M4.1a/b/c/d/e (M4.1c is new: how the player reacts to enemy hits; M4.1e is the M3 lying-hurtbox follow-up);
 - M4.2 into M4.2a/b;
 - M4.3 into M4.3a/b/c/d (the engine-free brain is split from the grunt in the game);
 - M4.4 into M4.4a/b/c;
-- M4.5 into M4.5a/b/c;
-- M4.6 into M4.6a/b/c (M4.6a adds player HP and death, which M3 left out and revives need).
+- M4.5 into M4.5a/b/c/d (M4.5d is the boss avoidability check);
+- M4.6 into M4.6a/b/c/d (M4.6a adds player HP and death, which M3 left out and revives need; M4.6d is the stacked input gate the new panels need).
+
+Revised again after plan-reviewer round 2: the avoidability check, the input gate and the lying hurtbox became their own tasks.
 
 ## How gates work in M4 (SR decision, 2026-12-12)
 
@@ -87,6 +89,7 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
 - **M3 rules still hold:** the clocks (each character's gameplay tick, the world tick for the resolver), scenarios keyed off observed state, the authority boundary (ADR 0004: hitboxes claim, the resolver decides), and tunables in data with sanitizing.
 - **Engine-free first.** Enemy rules, AI decisions, telegraph shapes and timing, room and wave flow, boss patterns and grades live in `Ashgate.Combat`, with unit tests. Godot code is bodies, navigation, visuals and glue. The dungeon server (M8) will run the engine-free parts.
 - **Co-op ready.** Code that picks or counts players takes a list of players, not "the player": targeting, revives, "out" and grades are per player.
+- **"Living" is an input until M4.6a.** Targeting (M4.3a), room sealing (M4.4a, M4.4b, M4.4c) and the run outcome read a per-player living flag as an input. Engine-free tests set it both ways. In the game it stays always true until M4.6a adds death; M4.6a wires it and tests the in-game checks (an out player isn't targeted and doesn't seal a room).
 - **Activations end with their node.** Every node that opens a hit activation (zones, projectiles, enemy swings) ends it in `_ExitTree`, so a freed node leaves no open activation.
 - **Placeholders only.** Enemies, gates, zones and UI are built from Godot primitives and the greybox kit. Each new mesh, shader or UI piece gets a `PROVENANCE.md` row. Enemy names, UI labels and boss names are placeholder text, also recorded there.
 - **Test room stays.** The training dummy, the sparring post and the practice strip keep working, and their scenarios keep their intent. Enemy scenarios that need navigation use `scenes/scenarios/EnemyArena.tscn` (created in M4.3b), not the test room.
@@ -107,37 +110,45 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
 ## Dependency graph
 
 ```
-Start together:   M4.1a   M4.1d   M4.2a   M4.4a   M4.6b
+Start together:   M4.1a   M4.1d   M4.1e   M4.2a   M4.4a   M4.6b   M4.6d
 
 M4.1a                  ──► M4.1b
 M4.1d                  ──► M4.1c
 M4.2a                  ──► M4.2b
 M4.1a + M4.1c + M4.2a  ──► M4.3a
 M4.3a + M4.1b + M4.2b  ──► M4.3b
-M4.3b                  ──► M4.3c, M4.3d, M4.6a
+M4.3b                  ──► M4.3c, M4.3d
+M4.1c + M4.3b + M4.6d  ──► M4.6a
 M4.3a                  ──► M4.5a
+M4.5a                  ──► M4.5d
 M4.3b + M4.4a          ──► M4.4b
 M4.4b + M4.3c + M4.3d  ──► M4.4c
-M4.4c + M4.5a          ──► M4.5b
+M4.4c + M4.5d + M4.6a  ──► M4.5b
 M4.5b                  ──► M4.5c
 M4.4c + M4.6a + M4.6b  ──► M4.6c
 ```
 
 How the graph runs:
-- M4.1a, M4.1d, M4.2a, M4.4a and M4.6b start together. All five are engine-free.
+- M4.1a, M4.1d, M4.1e, M4.2a, M4.4a, M4.6b and M4.6d start together. M4.1a, M4.1d, M4.2a, M4.4a and M4.6b are engine-free; M4.1e changes only the training dummy, and M4.6d only the input gate.
 - M4.1b runs once M4.1a is in, M4.1c once M4.1d is in, and M4.2b once M4.2a is in.
-- The engine-free brain (M4.3a) needs the enemy states, the player's knockdown flag and the zone shapes. M4.5a can start as soon as M4.3a is in.
-- The grunt in the game (M4.3b) also needs the enemy node and the zone node. After M4.3b, the ranged (M4.3c) and heavy (M4.3d) enemies, the rooms (M4.4b, once M4.4a is in) and player death (M4.6a) run in parallel.
-- The dungeon (M4.4c) needs all three archetypes. The bosses need the dungeon for their rooms. The results screen needs the dungeon, player death and the grade rules.
+- The engine-free brain (M4.3a) needs the enemy states, the player's knockdown flag and the zone shapes. M4.5a can start as soon as M4.3a is in, and M4.5d once M4.5a is in.
+- The grunt in the game (M4.3b) also needs the enemy node and the zone node. After M4.3b, the ranged (M4.3c) and heavy (M4.3d) enemies, the rooms (M4.4b, once M4.4a is in) and player death (M4.6a, once M4.6d is in) run in parallel.
+- The dungeon (M4.4c) needs all three archetypes. The bosses need the dungeon for their rooms, the avoidability check, and player HP (M4.6a) for the HP refill on entering a boss room. The results screen needs the dungeon, player death and the grade rules.
 
 **Known merge overlaps** (the task that merges second merges `origin/dev` and combines):
 - M4.1a and M4.1d: the target-state machine and the resolver (spawning and dead states vs poise, launch resistance and the freeze budget).
 - M4.1b and M4.1c: `HitPipeline` and the resolver's target state (dead targets vs the player's knockdown).
 - M4.1b and M4.2b: `scenes/TestRoom.tscn` (the dev spawn spot vs the sparring post's new zones).
+- M4.1a and M4.1c: the resolver's pass-over rule (spawning and dead targets vs a player getting up).
+- M4.2a with M4.1a and M4.1d: `HitResolver.cs` and `HitClaim.cs` (the guard source and attack-spec fields vs the new target states, poise damage and launch rule).
+- M4.1c and M4.2b: the sparring post (`SparringPost.cs`, `scenes/kit/SparringPost.tscn`): attack data for the player's reactions vs the post's new zones.
+- M4.1b and M4.1e: `TrainingDummy` and any base it shares with `Enemy` (whichever merges second makes the lying hurtbox work on enemies too).
+- M4.6d with M4.1b and M4.3b: the dev console (the input gate vs the `spawn_enemy` command).
 - M4.3c, M4.3d and M4.4b: `config/enemies/`, `scenes/scenarios/EnemyArena.tscn`, the brain's archetype hooks and the dev `spawn_enemy` kinds.
 - M4.3c, M4.3d and M4.5a: the engine-free brain (new behaviours vs the boss pattern runner).
 - M4.6a and M4.3c/M4.3d/M4.4b: `PlayerController`, `CharacterMotor` (the death state) and the HUD.
 - M4.5b, M4.5c and M4.6c: the dungeon scene and the HUD (the boss bar vs the grade badge).
+- M4.5b and M4.6a: the HUD (the boss bar vs the player's HP bar). M4.5b merges after M4.6a, so it combines them.
 
 ## M4.1a: Enemy life and death (engine-free)
 
@@ -183,17 +194,30 @@ The Godot node every enemy builds on.
 - **Spawn-in:** a placeholder effect (for example rising out of a glowing floor ring) for the spawn-in ticks.
 - **Death:** at 0 HP the enemy leaves every collision layer, drops (or falls, if airborne), fades, and is removed after the despawn time. A `Died` event (with the enemy and the world tick) fires once, on the tick it died.
 - **HP bar** over each enemy (placeholder), hidden at full HP until it is first hit.
-- **Lying hurtbox** (#52, M3.4a/M3.6 question, "yes"): while downed, the hurtbox lies along the drawn body, for enemies and the training dummy.
 - **Enemy-enemy collision** (working assumption 9): enemy bodies collide with each other, and an enemy that lands on another slides off.
 - Dev console `spawn_enemy [kind] [x y z]` (debug builds) spawns a basic test enemy for now. M4.3b, M4.3c and M4.3d add their kinds.
 
 Acceptance:
 - Scenario: a spawned enemy is hit by nothing during spawn-in (a scripted hitbox activation gives no event), then takes hits. The spawn effect shows for the spawn-in ticks.
 - Scenario: hits take its HP to 0, and it dies on that tick with one `Died` event. On that tick its body leaves the collision layers (the player walks through where it lies), attacks pass over it, and the combo counter doesn't rise on it. It is removed after the despawn time. A launched enemy killed in the air falls to the floor before it fades.
-- Scenario: the downed dummy's hurtbox lies flat. A down attack reaches its head end, and a hitbox above the lying body misses.
 - Scenario: two enemies pushed into each other don't overlap (their centres never come closer than two body radii minus a tolerance).
 - Scenario `enemy_lands_on_enemy_head`: an enemy launched over another lands on the floor beside it within a data number of ticks and never rests on its head.
 - Every training dummy scenario passes with its intent kept.
+
+## M4.1e: Lying hurtbox when downed
+
+Depends on: none  
+Gate: none
+
+The M3 follow-up (#52, M3.4a/M3.6 question, "yes"): the downed training dummy is drawn lying down, but its hurtbox stays upright at its feet.
+
+- While downed, the dummy's hurtbox lies along the drawn body. It goes back upright when the dummy stands.
+- If M4.1b is already merged, the enemy base gets the same. Otherwise M4.1b carries it through the code it shares with the dummy (see the merge overlaps).
+
+Acceptance:
+- Scenario: the downed dummy's hurtbox lies flat. A down attack reaches its head end, and a hitbox above the lying body misses.
+- Scenario: after the get-up the hurtbox is upright again, and a standing LMB hits the dummy as before.
+- The `down_attack_*` and `launch_*` scenarios keep their intent.
 
 ## M4.1c: Player reactions to enemy hits
 
@@ -232,6 +256,7 @@ The shapes and timing of red and orange floor zones, as data.
 Acceptance (unit tests):
 - Containment for each shape at its edges (a body just inside and just outside, counting the body radius), rotated and offset. A target inside the footprint above the zone's height isn't contained, and one just below it is.
 - The lead clamps for red and orange, the orange guard-break flag, and sanitizing (negative sizes, a cone angle outside 0-360).
+- The PR edits ADR 0004's M4 note to say zone hits are measured from the caster (also zones placed on or around the target), and projectiles from the projectile.
 - Guard source: a zone placed on the player's own spot is blocked by a guard facing the caster and lands on a guard facing away from it. A guard facing the caster blocks a zone centred behind the player. `Away` points from the caster. A missing source position blocks.
 
 ## M4.2b: Telegraph zones in the game
@@ -265,7 +290,7 @@ The decisions every enemy makes, in `Ashgate.Combat`, with no Godot.
 
 Acceptance (unit tests):
 - Chase until in range, then windup, attack and recover. A flinch before the tail cancels the windup, so its zone goes away and no hit comes. A hit in the tail deals damage but doesn't cancel it.
-- Retargeting to the nearest living player. A player who is out is never targeted.
+- Retargeting to the nearest living player. A player whose living flag is false is never targeted (the flag is an input; see "Rules for every M4 task").
 - Attack slots: a third enemy on the same player waits until a slot frees. A slot is released on each of these: flinch, stagger, launch, knockdown, broken, death and retarget. Four enemies on one player over 10 s of simulated ticks each attack at least once.
 - The facing and zone placement don't change after the windup starts, whatever the target does.
 - Sanitizing of attack data.
@@ -394,22 +419,36 @@ Built on M4.3a's brain and enemy attack data, so bosses and enemies share one at
 - **Phases** at HP thresholds (data). HP stops at each threshold until that phase starts. A phase change happens after the current attack ends and starts the new phase's pattern from its first attack (working assumption 14).
 - **Super armor, hit-stop and the break gauge** (working assumption 14): no flinch or knockback from hits, and no hit-stop taken. Break damage is per attack (default: its damage). A perfect guard staggers the boss for the boss stagger length and lowers the gauge by a data chunk. At 0 the boss is Broken for data ticks: the pattern pauses, and it can be launched and downed. Super armor and the pattern come back once it is Standing. The gauge then refills, and the pattern resumes from its next attack.
 - **Launch rule** "only while broken" (M4.1d).
-- **Avoidability check** in sanitizing (reported, the boss refuses to load the pattern), with a reaction time of 15 ticks (data). Every attack must be one of these:
-  - **i-frameable:** its active ticks fit within the dodge's invulnerable window (12 ticks with `config/dodge.tres`);
-  - **escapable:** from its worst standing point inside the zones, the player can leave every zone within lead − reaction ticks at run speed or with one dodge.
-
-  A multi-zone attack must leave a reachable spot that no zone covers. Leads keep the red and orange minimums. Two `KnocksDown` attacks can't land on one player within the knockdown-loop guard.
-
 Acceptance (unit tests):
 - Pattern order and waits; multi-zone attacks. A phase change happens at the threshold after the current attack, never mid-attack. A hit that would cross two thresholds stops HP at the first, and the second phase plays before the third.
 - Break gauge: hits lower it by their break value. A perfect guard staggers for the boss stagger length and lowers the gauge by the chunk. At 0 the boss is broken for exactly its ticks. Super armor and the pattern return only once it is Standing (not while it is airborne, downed or getting up). Then the gauge refills and the pattern resumes from the next attack.
 - Bosses take no hit-stop: the pattern's tick matches the world tick through a string of hits. There is no flinch from hits while the boss isn't broken, and it is launchable only while broken.
-- Avoidability: an attack that is neither i-frameable nor escapable is rejected, as is a multi-zone attack with no gap and an orange lead under 36 ticks.
 - Sanitizing (thresholds out of order, empty patterns).
+
+## M4.5d: Boss avoidability check (engine-free)
+
+Depends on: M4.5a  
+Gate: none
+
+A check that a player who reacts in time can avoid every boss attack (designer review). It runs when boss data loads.
+
+- Part of the boss data's sanitizing: a failing attack is reported, and the boss refuses to load that pattern. The reaction time is data (default 15 ticks).
+- Every attack must be one of these:
+  - **i-frameable:** its active ticks fit within the dodge's invulnerable window (12 ticks with `config/dodge.tres`);
+  - **escapable:** from its worst standing point inside its zones, the player can leave every zone within lead − reaction ticks, at run speed or with one dodge.
+- A multi-zone attack must leave a reachable spot that no zone covers.
+- Leads keep the red (24) and orange (36) minimums.
+- Two `KnocksDown` attacks can't land on one player within the knockdown-loop guard.
+
+Acceptance (unit tests):
+- An attack that is neither i-frameable nor escapable is rejected; one that is either passes. The worst standing point is found for each shape.
+- A multi-zone attack with no uncovered reachable spot is rejected; one with a gap passes.
+- An orange lead under 36 ticks is rejected, and so are two knockdowns inside the loop guard.
+- M4.5b and M4.5c run this check on their shipped boss data in their own tests.
 
 ## M4.5b: Mid-boss
 
-Depends on: M4.4c, M4.5a  
+Depends on: M4.4c, M4.5d, M4.6a  
 Gate: SR playtest (boss patterns)
 
 - A mid-boss with two phases built on M4.5a (`config/enemies/midboss.tres`), using at least three zone shapes and both colours. It goes in the dungeon's mid-boss room, in place of the stand-in.
@@ -439,7 +478,7 @@ Acceptance:
 
 ## M4.6a: Player HP, death and revives
 
-Depends on: M4.1c, M4.3b  
+Depends on: M4.1c, M4.3b, M4.6d  
 Gate: none (judged at the release playtest)
 
 - **Player HP** (working assumption 1) in data. Landed hits lower it by their damage; god mode and avoided hits take none. A HUD HP bar (placeholder).
@@ -448,14 +487,33 @@ Gate: none (judged at the release playtest)
   - There is a per-run revive count (3, data), reset on run start: the M4.4c hook, or a scenario hook before M4.4c is in. Outside a run, revives are unlimited.
   - A death with no revive left shows no revive button.
 - **Events, not counts:** the player raises "damage taken (amount)", "died", "revived" and "out" events. M4.6b's run stats own every run count (damage taken, revives used, who is out). M4.6c shows the "run failed" panel.
-- **Input gate:** the revive panel joins the Esc menu and the dev console as a third owner of the mouse and gameplay input, and M4.6c adds two more. The gate becomes stacked (or reference-counted). `IMouseCapture` gets a "UI wants the cursor" state that holds while any owner is open, so closing one owner never recaptures the mouse or passes gameplay input while another is still open.
+- **Living flag:** death and revive drive the per-player living flag that targeting, room sealing and the run outcome read (see "Rules for every M4 task").
+- The revive panel is an owner in M4.6d's input gate.
 
 Acceptance:
-- Unit tests: HP never goes below 0, and death comes on the exact tick. A revive restores full HP and starts the invulnerable window. The revive count is per run, reset on run start and unlimited outside a run. A death after the third revive offers no revive. The input gate opens and closes owners in any order.
+- Unit tests: HP never goes below 0, and death comes on the exact tick. A revive restores full HP and starts the invulnerable window. The revive count is per run, reset on run start and unlimited outside a run. A death after the third revive offers no revive.
 - Scenario: a counted series of enemy hits, whose damage the scenario asserts sums to the player's max HP, takes the player to 0. The player falls on the last hit's tick, and enemies stop attacking them. Reviving restores full HP. The player is invulnerable for the window and can act again, and no press made while dead or on the panel reaches gameplay.
 - Scenario: in a run, the fourth death raises "out" and offers no revive.
+- Scenario: a dead player standing in a room's entry trigger doesn't seal it, and a grunt beside a dead player doesn't target them.
 - Scenario: in the test room, dying and reviving five times always offers a revive.
 - Scenario `dead_open_close_menu`: dead, open the Esc menu and close it. The revive panel still has the cursor, the mouse isn't recaptured, and no gameplay input passes until the player revives.
+
+## M4.6d: Stacked input gate
+
+Depends on: none  
+Gate: none
+
+Today the Esc menu and the dev console each switch the mouse capture and gameplay input themselves. M4 adds three more panels (revive, results, run failed; designer review), so the gate becomes one shared piece before they arrive.
+
+- A stacked (or reference-counted) gate for the mouse and gameplay input: each open owner holds it, and it releases only when no owner is open.
+- `IMouseCapture` gets a "UI wants the cursor" state that holds while any owner is open. Closing one owner never recaptures the mouse or passes gameplay input while another is still open.
+- The Esc menu and the dev console move onto it, with their behaviour unchanged.
+- A hook clears the gameplay input buffer (M4.6a calls it on death and revive).
+
+Acceptance:
+- Unit tests: owners open and close in any order; the gate releases only after the last one closes; the cursor state follows it.
+- Scenario: open the dev console, then the Esc menu, then close the Esc menu. The cursor stays shown, the mouse isn't recaptured, and no gameplay input passes until the console closes too.
+- The `system_menu*`, `dodge_system_menu`, `dev_console` and input scenarios keep their intent.
 
 ## M4.6b: Run stats and grades (engine-free)
 
@@ -481,7 +539,7 @@ Gate: none (judged at the release playtest)
 - **HUD grade badge** during a run: the live overall grade, updating as the stats change (placeholder look).
 - **Results screen** when the run ends: the grade per category with its value, the overall grade, the EXP multiplier and the chest count. These are shown only; EXP is M5.7 and chests are M6.6. A button sends the player back to the test room. Placeholder text goes in `PROVENANCE.md`.
 - **Run failed panel** when the run fails: no grade, and a button sends the player back to the test room.
-- Both panels are owners in M4.6a's input gate.
+- Both panels are owners in M4.6d's input gate.
 
 Acceptance:
 - Scenario: in a scripted run, the badge changes when damage is taken and when time passes a clear-time threshold. When the run ends, the results screen shows the grades M4.6b computes for the run's stats, and the button sends the player back to the test room.

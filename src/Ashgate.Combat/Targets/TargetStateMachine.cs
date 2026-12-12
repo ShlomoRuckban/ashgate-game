@@ -51,6 +51,12 @@ public sealed record TargetTuning
     /// <summary>Pops per airtime: pop k (0-based) rises <see cref="PopHeight"/> × (1 − k / PopCount); from then on hits don't pop (0 = never).</summary>
     public int PopCount { get; init; } = 4;
 
+    /// <summary>
+    /// How much lower each pop peaks than the launch or pop before it in the same airtime, metres,
+    /// so a juggle steps down instead of returning to the launch peak.
+    /// </summary>
+    public float PopPeakDrop { get; init; } = 0.2f;
+
     /// <summary>Ticks the target lies on the ground after landing from a launch.</summary>
     public int DownedTicks { get; init; } = 60;
 
@@ -108,6 +114,11 @@ public sealed record TargetTuning
             problems.Add($"{nameof(PopHeight)} {PopHeight} must be 0 or more; using {defaults.PopHeight}");
             result = result with { PopHeight = defaults.PopHeight };
         }
+        if (!(PopPeakDrop >= 0f) || !float.IsFinite(PopPeakDrop) || PopPeakDrop > MaxLaunchHeight)
+        {
+            problems.Add($"{nameof(PopPeakDrop)} {PopPeakDrop} must be 0 to {MaxLaunchHeight}; using {defaults.PopPeakDrop}");
+            result = result with { PopPeakDrop = defaults.PopPeakDrop };
+        }
         if (!(SlamDriveSpeed > 0f) || !float.IsFinite(SlamDriveSpeed))
         {
             problems.Add($"{nameof(SlamDriveSpeed)} {SlamDriveSpeed} must be above 0; using {defaults.SlamDriveSpeed}");
@@ -151,10 +162,11 @@ public sealed class TargetStateMachine
     private int _planarTicksLeft;
     private float _verticalSpeed;
 
-    // Launch and juggle: the body's height (feet), the floor it last stood on, the airtime's peak and pops used.
+    // Launch and juggle: the body's height (feet), the floor it last stood on, the airtime's peak, the latest launch or pop peak and pops used.
     private float _height;
     private float _floorHeight;
     private float _peakHeight;
+    private float _lastPeak;
     private int _popsUsed;
     private float _tickSeconds = DefaultTickSeconds;
 
@@ -213,6 +225,9 @@ public sealed class TargetStateMachine
     /// <summary>Highest the feet may get in the current airtime: the launch floor plus <see cref="TargetTuning.LaunchHeight"/>.</summary>
     public float PeakHeight => _peakHeight;
 
+    /// <summary>Peak of the latest launch or pop in the current airtime; the next pop peaks at least <see cref="TargetTuning.PopPeakDrop"/> lower.</summary>
+    public float LastPeak => _lastPeak;
+
     /// <summary>Pops used in the current airtime.</summary>
     public int PopsUsed => _popsUsed;
 
@@ -262,21 +277,34 @@ public sealed class TargetStateMachine
         // Off a ledge the last floor is above it: measuring from there would send it past every hitbox.
         var from = OnFloor ? _floorHeight : MathF.Min(_floorHeight, _height);
         _peakHeight = from + Tuning.LaunchHeight;
+        _lastPeak = _peakHeight;
         _verticalSpeed = SpeedForRise(_peakHeight - _height);
     }
 
     /// <summary>
     /// A basic hit in the air sets (never adds) the upward speed for this
-    /// airtime's next pop, capped so the feet never pass <see cref="PeakHeight"/>;
-    /// a target already rising faster keeps its speed, so a hit never lowers a
-    /// launch. Once the pops are used up, hits leave the fall alone.
+    /// airtime's next pop, so it peaks at most that pop's rise above where it is and
+    /// at least <see cref="TargetTuning.PopPeakDrop"/> below <see cref="LastPeak"/>
+    /// (never above <see cref="PeakHeight"/>). That also slows a target rising
+    /// toward a higher peak; a target already above the new peak doesn't rise
+    /// further. Once the pops are used up, hits leave the fall alone.
     /// </summary>
     private void Pop()
     {
         var rise = Tuning.PopRise(_popsUsed);
         if (rise <= 0f) return;
         _popsUsed++;
-        _verticalSpeed = MathF.Max(_verticalSpeed, SpeedForRise(MathF.Min(rise, _peakHeight - _height)));
+        var peak = MathF.Min(_height + rise, _lastPeak - Tuning.PopPeakDrop);
+        if (peak > _height)
+        {
+            _verticalSpeed = SpeedForRise(peak - _height);
+            _lastPeak = peak;
+        }
+        else
+        {
+            _verticalSpeed = MathF.Min(_verticalSpeed, 0f);
+            _lastPeak = MathF.Min(_lastPeak, _height);
+        }
     }
 
     /// <summary>

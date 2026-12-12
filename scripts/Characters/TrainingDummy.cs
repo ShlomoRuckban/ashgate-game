@@ -45,6 +45,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     [Export(PropertyHint.Range, "0.1,5,0.05,suffix:m")] public float LaunchHeight { get; set; } = new TargetTuning().LaunchHeight;
     [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float PopHeight { get; set; } = new TargetTuning().PopHeight;
     [Export(PropertyHint.Range, "0,20,1")] public int PopCount { get; set; } = new TargetTuning().PopCount;
+    [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float PopPeakDrop { get; set; } = new TargetTuning().PopPeakDrop;
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int DownedTicks { get; set; } = new TargetTuning().DownedTicks;
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int GetUpTicks { get; set; } = new TargetTuning().GetUpTicks;
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int GetUpInvulnerableTicks { get; set; } = new TargetTuning().GetUpInvulnerableTicks;
@@ -123,6 +124,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
             LaunchHeight = LaunchHeight,
             PopHeight = PopHeight,
             PopCount = PopCount,
+            PopPeakDrop = PopPeakDrop,
             DownedTicks = DownedTicks,
             GetUpTicks = GetUpTicks,
             GetUpInvulnerableTicks = GetUpInvulnerableTicks,

@@ -7,6 +7,7 @@
     "move_right": ["D"],
     "camera_zoom_in": ["WheelUp"],
     "camera_zoom_out": ["WheelDown"],
+    "camera_swap_shoulder": ["MouseMiddle"],
     "attack_left": ["MouseLeft"],
     "attack_right": ["MouseRight"],
     "jump": ["Space"],

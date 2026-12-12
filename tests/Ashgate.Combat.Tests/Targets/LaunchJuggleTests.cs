@@ -406,6 +406,42 @@ public class LaunchJuggleTests
     }
 
     [Fact]
+    public void A_down_attack_hit_neither_relaunches_a_downed_target_nor_extends_or_moves_it()
+    {
+        var b = new Body(new TargetTuning { DownedTicks = 10, GetUpTicks = 5 });
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.AirtimeTicks();
+        Assert.Equal(TargetState.Downed, b.M.State);
+        b.Tick();
+        b.Tick();
+        var left = b.M.StateTicksLeft;
+        b.M.TakeHit(HitOutcome.Hit, new Vector3(1f, 0f, 0f), new HitReaction(5, 2f, 8), Dt, AttackKind.DownAttack);
+        Assert.Equal(TargetState.Downed, b.M.State);
+        Assert.Equal(left, b.M.StateTicksLeft);
+        Assert.Equal(Vector3.Zero, b.M.Velocity);
+        Assert.Equal(0, b.M.DriveTicksLeft);
+        for (var i = 1; i < left; i++) b.Tick();
+        Assert.Equal(TargetState.Downed, b.M.State);
+        b.Tick();
+        Assert.Equal(TargetState.GettingUp, b.M.State);
+    }
+
+    [Fact]
+    public void Only_a_downed_target_takes_no_hit_stop()
+    {
+        var b = new Body(new TargetTuning { DownedTicks = 10, GetUpTicks = 5, GetUpInvulnerableTicks = 0 });
+        Assert.True(b.M.TakesHitStop);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        Assert.True(b.M.TakesHitStop);
+        b.AirtimeTicks();
+        Assert.Equal(TargetState.Downed, b.M.State);
+        Assert.False(b.M.TakesHitStop);
+        for (var i = 0; i < 10; i++) b.Tick();
+        Assert.Equal(TargetState.GettingUp, b.M.State);
+        Assert.True(b.M.TakesHitStop);
+    }
+
+    [Fact]
     public void Zero_downed_and_get_up_ticks_stand_up_on_landing()
     {
         var b = new Body(new TargetTuning { DownedTicks = 0, GetUpTicks = 0, GetUpInvulnerableTicks = 0 });

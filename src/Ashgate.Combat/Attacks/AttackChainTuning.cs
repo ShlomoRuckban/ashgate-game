@@ -54,6 +54,9 @@ public sealed record AttackChainTuning
     /// <summary>Ticks of the character's gameplay clock from one launcher start until the next may start.</summary>
     public int LauncherCooldownTicks { get; init; } = 120;
 
+    /// <summary>The down attack (F on the ground): a short low strike that hits only downed targets.</summary>
+    public AttackData DownAttack { get; init; } = DefaultDownAttack;
+
     /// <summary>
     /// The aerial chain (LMB in the air), step 1 first. It runs once per airtime: after it ends,
     /// the next aerial attack needs a landing first, so an airtime holds at most this many.
@@ -157,6 +160,16 @@ public sealed record AttackChainTuning
             cooldown = new AttackChainTuning().LauncherCooldownTicks;
         }
 
+        if (DownAttack is null) found.Add("DownAttack is missing; using the default down attack");
+        var downAttack = (DownAttack ?? DefaultDownAttack).Sanitized(out var downProblems);
+        found.AddRange(downProblems.Select(line => $"down attack: {line}"));
+        if (downAttack.CancelledBy.HasFlag(AttackCancels.DownAttack))
+        {
+            var cancels = downAttack.CancelledBy & ~AttackCancels.DownAttack;
+            found.Add($"down attack: {nameof(AttackData.CancelledBy)} must not include {nameof(AttackCancels.DownAttack)} (F would cancel into F); using {cancels}");
+            downAttack = downAttack with { CancelledBy = cancels };
+        }
+
         if (Slam is null) found.Add("Slam is missing; using the default slam");
         var slam = (Slam ?? DefaultSlam).Sanitized(out var slamProblems);
         found.AddRange(slamProblems.Select(line => $"slam: {line}"));
@@ -176,6 +189,7 @@ public sealed record AttackChainTuning
             Right = Chain(Right, DefaultRight, "R"),
             Launcher = launcher,
             LauncherCooldownTicks = cooldown,
+            DownAttack = downAttack,
             Air = Chain(Air, DefaultAir, "A"),
             AirAttackGravityFactor = Range(AirAttackGravityFactor, 0f, 1f, false, defaults.AirAttackGravityFactor, nameof(AirAttackGravityFactor)),
             AirAttackMaxFallSpeed = Range(AirAttackMaxFallSpeed, 0f, MaxSlamFallSpeed, true, defaults.AirAttackMaxFallSpeed, nameof(AirAttackMaxFallSpeed)),
@@ -189,7 +203,7 @@ public sealed record AttackChainTuning
 
     // Placeholder numbers until M3.2c ships the Warrior's data file; also the fallback for missing data.
     // Finishers can't be dodge-cancelled early in their recovery, and mixing buttons stays below the plain LMB chain.
-    private const AttackCancels BasicCancels = AttackCancels.Dodge | AttackCancels.Launcher | AttackCancels.Guard;
+    private const AttackCancels BasicCancels = AttackCancels.Dodge | AttackCancels.Launcher | AttackCancels.Guard | AttackCancels.DownAttack;
 
     private static readonly AttackData[] DefaultLeft =
     [
@@ -231,6 +245,15 @@ public sealed record AttackChainTuning
         CancelledBy = AttackCancels.Dodge, CancelWindow = new(14, 33), Damage = 14,
         HitboxOffset = new Vector3(0f, 1.1f, -0.825f), HitboxSize = new Vector3(1.6f, 1.4f, 1.05f), LungeDistance = 0.2f,
         HitStopTicks = 6,
+    };
+
+    // A low stab at the ground in front; no knockback, since a downed target doesn't slide.
+    private static readonly AttackData DefaultDownAttack = new()
+    {
+        Id = "DownAttack", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 14, ChainWindow = TickWindow.None,
+        CancelledBy = AttackCancels.Dodge, CancelWindow = new(9, 22), Damage = 12,
+        HitboxOffset = new Vector3(0f, 0.35f, -0.85f), HitboxSize = new Vector3(1.6f, 0.7f, 1.1f), LungeDistance = 0.2f,
+        HitStopTicks = 5,
     };
 
     private static readonly AttackData[] DefaultAir =

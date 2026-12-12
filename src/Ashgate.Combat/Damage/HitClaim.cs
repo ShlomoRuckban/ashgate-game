@@ -17,11 +17,14 @@ public enum AttackKind
     /// <summary>Launches the target to its full launch height.</summary>
     Launcher,
 
+    /// <summary>Hits only a target lying downed; it doesn't relaunch it or extend its downed time.</summary>
+    DownAttack,
+
     /// <summary>The air slam: drives an airborne target down (it lands downed); a target on the ground reacts as to a basic hit.</summary>
     Slam,
 }
 
-/// <summary>How a target lies, as far as hits care. Attacks pass over a target that is down or getting up.</summary>
+/// <summary>How a target lies, as far as hits care. Attacks pass over a target that is down or getting up, except the down attack, which hits only a downed one.</summary>
 public enum TargetPosture
 {
     Upright,
@@ -129,7 +132,10 @@ public enum ClaimProblemKind
     /// <summary>The target is on the attacker's team. Dropped; expected (an enemy's swing over another enemy), not an error.</summary>
     SameTeam,
 
-    /// <summary>The target is down or getting up, and the attack passes over it. Dropped without using the target up; expected, not an error.</summary>
+    /// <summary>
+    /// The attack can't hit the target's posture: a target down or getting up for most attacks, any target not downed for the down attack.
+    /// Dropped without using the target up; expected, not an error.
+    /// </summary>
     PassedOver,
 }
 

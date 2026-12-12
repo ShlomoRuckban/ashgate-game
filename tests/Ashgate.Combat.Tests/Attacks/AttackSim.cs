@@ -18,15 +18,19 @@ internal sealed class AttackSim
     private bool _onFloor;
 
     private readonly BufferedLaunchActions? _launches;
+    private readonly BufferedDownAttackActions? _downAttacks;
 
     /// <param name="launcher">Also fires the launcher's sequence (<c>S+L</c>); off by default, so S+LMB is a plain click.</param>
-    public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null, GuardTuning? guard = null, bool launcher = false)
+    /// <param name="downAttack">Also takes F presses for the down attack; off by default.</param>
+    public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null, GuardTuning? guard = null, bool launcher = false,
+        bool downAttack = false)
     {
         Chains = chains;
         Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains, guard);
         _actions = new BufferedMotorActions(Buffer, Motor.Tuning.JumpBufferTicks, Motor.Dodge.BufferTicks);
         _attacks = new BufferedAttackActions(Buffer, chains.BufferTicks);
         if (launcher) _launches = new BufferedLaunchActions(Buffer, chains.BufferTicks);
+        if (downAttack) _downAttacks = new BufferedDownAttackActions(Buffer, chains.BufferTicks);
         for (var i = 0; i < 3; i++) Tick();
         Log.Clear();
     }
@@ -62,9 +66,10 @@ internal sealed class AttackSim
         _actions.Now = Now;
         _attacks.Now = Now;
         if (_launches is not null) _launches.Now = Now;
+        if (_downAttacks is not null) _downAttacks.Now = Now;
         var floorDistance = _onFloor ? 0f : OverFloor ? Position.Y : float.PositiveInfinity;
         var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump) || HoldJump, GuardHeld, presses.Contains(CommandKind.Guard), floorDistance, OnEnemy);
-        var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks, _launches);
+        var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks, _launches, _downAttacks);
         Position += Motor.Velocity * Dt;
         if (PushAfterMove != Vector2.Zero) Motor.SyncVelocity(Motor.Velocity + new Vector3(PushAfterMove.X, 0f, PushAfterMove.Y));
         var overFloor = OverFloor;
@@ -115,6 +120,9 @@ internal sealed class AttackSim
 
     /// <summary>The ticks on which the launcher started.</summary>
     public List<long> Launches() => Log.Where(r => r.Events.HasFlag(MotorEvents.LauncherStarted)).Select(r => r.Tick).ToList();
+
+    /// <summary>The ticks on which the down attack started.</summary>
+    public List<long> DownAttacks() => Log.Where(r => r.Events.HasFlag(MotorEvents.DownAttackStarted)).Select(r => r.Tick).ToList();
 
     /// <summary>Clicks of either button still waiting (not consumed, within the attack buffer).</summary>
     public bool HasWaitingClick => _attacks.TryPeekAttack(out _);

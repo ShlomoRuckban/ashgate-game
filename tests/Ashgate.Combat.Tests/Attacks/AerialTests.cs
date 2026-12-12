@@ -368,6 +368,27 @@ public class AerialTests
     }
 
     [Fact]
+    public void F_does_nothing_in_the_air_even_inside_an_aerial_attack_that_lists_the_down_attack_cancel()
+    {
+        var air = Tuning().Air.Select(a => a with { CancelledBy = AttackCancels.Slam | AttackCancels.DownAttack }).ToArray();
+        var sim = new AttackSim(Tuning() with { Air = air, DownAttack = AttackSim.Attack("DownAttack") }, launcher: true, downAttack: true) { HoldJump = true };
+        RiseTo(sim, MinHeight);
+        sim.Tick(CommandKind.DownAttack);
+        Assert.Equal(MotorState.Airborne, sim.Motor.State);
+        sim.Tick(L);
+        var a1 = sim.Now;
+        sim.IdleUntil(a1 + 6);
+        sim.Tick(CommandKind.DownAttack);
+        Assert.True(sim.Motor.Chain.CanCancel(AttackCancels.DownAttack), "F was pressed inside A1's down attack cancel window");
+        Assert.Equal(1, sim.Motor.Chain.AirStep);
+        sim.Tick(Back, 0f, L);
+        Assert.Single(sim.Slams());
+        for (var i = 0; i < 120 && !sim.Log[^1].Events.HasFlag(MotorEvents.Landed); i++) sim.Tick(CommandKind.DownAttack);
+        Assert.True(sim.Log[^1].Events.HasFlag(MotorEvents.Landed), "should have landed");
+        Assert.Empty(sim.DownAttacks());
+    }
+
+    [Fact]
     public void The_slam_faces_the_cameras_forward()
     {
         var sim = Sim();

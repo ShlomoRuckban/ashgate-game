@@ -11,7 +11,7 @@ public sealed class AttackChain(AttackChainTuning tuning)
 
     public bool IsAttacking => Tick >= 0;
 
-    /// <summary>The current ground chain step, or null when not attacking or in the launcher, an aerial attack or the slam.</summary>
+    /// <summary>The current ground chain step, or null when not attacking or in the launcher, the down attack, an aerial attack or the slam.</summary>
     public ChainStep? Step { get; private set; }
 
     /// <summary>In the launcher (<see cref="AttackChainTuning.Launcher"/>), which is no chain step.</summary>
@@ -26,9 +26,13 @@ public sealed class AttackChain(AttackChainTuning tuning)
     /// <summary>In the air slam (<see cref="AttackChainTuning.Slam"/>).</summary>
     public bool IsSlam { get; private set; }
 
+    /// <summary>In the down attack (<see cref="AttackChainTuning.DownAttack"/>), which is no chain step.</summary>
+    public bool IsDownAttack { get; private set; }
+
     /// <summary>The current attack's frame data, or null when not attacking.</summary>
     public AttackData? Attack =>
         IsLauncher ? Tuning.Launcher
+        : IsDownAttack ? Tuning.DownAttack
         : IsSlam ? Tuning.Slam
         : AirStep is { } a ? Tuning.Air[a - 1]
         : Step is { } s ? Tuning[s] : null;
@@ -44,12 +48,12 @@ public sealed class AttackChain(AttackChainTuning tuning)
 
     /// <summary>
     /// The ground step a click of <paramref name="click"/> would start now: the next chain step inside the chain window,
-    /// step 1 inside the launcher's chain window or when free, else null. Nothing follows an aerial attack or the slam on the ground.
+    /// step 1 inside the launcher's or down attack's chain window or when free, else null. Nothing follows an aerial attack or the slam on the ground.
     /// </summary>
     public ChainStep? NextFor(AttackButton click)
     {
         if (IsAerial || IsSlam) return null;
-        if (IsLauncher) return InChainWindow ? new ChainStep(click, 1) : null;
+        if (IsLauncher || IsDownAttack) return InChainWindow ? new ChainStep(click, 1) : null;
         if (Step is not { } current) return new ChainStep(click, 1);
         return InChainWindow ? Tuning.Next(current, click) : null;
     }
@@ -81,6 +85,14 @@ public sealed class AttackChain(AttackChainTuning tuning)
     {
         Stop();
         IsLauncher = true;
+        Tick = 0;
+    }
+
+    /// <summary>Starts the down attack on tick 0; it ends any chain.</summary>
+    public void StartDownAttack()
+    {
+        Stop();
+        IsDownAttack = true;
         Tick = 0;
     }
 
@@ -132,6 +144,7 @@ public sealed class AttackChain(AttackChainTuning tuning)
     {
         Step = null;
         IsLauncher = false;
+        IsDownAttack = false;
         AirStep = null;
         IsSlam = false;
         Tick = -1;

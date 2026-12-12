@@ -18,7 +18,8 @@ namespace Ashgate.Characters;
 /// hit-stop ends. Landed hits lower its <see cref="Health"/>, shown over it; at
 /// 0 it refills after a while on the same clock instead of dying. A launcher
 /// sends it up (no knockback); it lands downed, gets up with a short invulnerable
-/// window, and attacks pass over it while it is down or getting up. The player never counts as floor for it,
+/// window, and attacks other than the down attack pass over it while it is down or getting up. While downed a
+/// hit's hit-stop doesn't freeze it, so down attacks can't keep it down longer. The player never counts as floor for it,
 /// and below <see cref="KillPlaneY"/> it goes back to its spawn point.
 /// </summary>
 public partial class TrainingDummy : CharacterBody3D, IHittable
@@ -211,7 +212,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         }
         LastHit = hit;
         LastHitOwnTick = _state.Tick;
-        if (hit.Outcome == HitOutcome.Hit) _hitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
+        if (hit.Outcome == HitOutcome.Hit && _state.TakesHitStop) _hitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
         // The resolver's direction (ADR 0004); worked out here only when the event carries none.
         var away = hit.Away != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Away.X, 0f, hit.Away.Y) : AwayFrom(hit.AttackerId);
         _state.TakeHit(hit.Outcome, away, hit.Reaction, 1f / GameTime.BaseTicksPerSecond, hit.Kind);

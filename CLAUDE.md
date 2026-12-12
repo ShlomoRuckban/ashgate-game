@@ -132,7 +132,7 @@ build/windows/Ashgate.console.exe --headless --quit-after 30   # prints "Ashgate
 - Any player-facing text you write is a placeholder. Record it in `PROVENANCE.md`.
 - Every new asset gets a row in `PROVENANCE.md` in the same PR.
 - Nothing copied from any other game: no names, characters, places, story, maps, UI look, music, code or assets. Genre mechanics are fine.
-- Never name an existing game, its studio or its publisher anywhere: code, docs, commit messages, branch names, PRs, issues or comments. Say "genre" or describe the mechanic instead.
+- Never name the game Ashgate draws its feel from, its developer, its publisher, or any other name that ties Ashgate to it, anywhere: code, docs, commit messages, branch names, PRs, issues or comments. Say "genre" or describe the mechanic instead.
 
 ## Git
 

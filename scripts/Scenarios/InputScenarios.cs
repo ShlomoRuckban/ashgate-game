@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Linq;
+using Ashgate.Characters;
 using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
 using Ashgate.Controls;
 using Ashgate.Testing;
 using Godot;
@@ -110,7 +112,7 @@ public sealed class InputCommandsScenario : Scenario
     private long TickOf(int frame) => _base + frame;
 
     public override void Build(ScenarioScript s) => s
-        .At(0, _ => _base = (long)Engine.GetPhysicsFrames(), "record the tick of frame 0")
+        .At(0, ctx => _base = Pi(ctx).Clock.Tick + 1, "record the tick of frame 0 (PlayerInput advances its clock first)")
         .Check(0, "buffer window and sequence gap are 0.3 s = 18 ticks", ctx =>
             Pi(ctx).Buffer is { WindowTicks: 18, SequenceGapTicks: 18 })
         .Check(0, "a sequence gap under one tick falls back to the default (gap 0 would make sequences impossible)", ctx =>
@@ -185,4 +187,125 @@ public sealed class InputCommandsScenario : Scenario
         .End(44);
 
     private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
+}
+
+/// <summary>
+/// Pausing the player's gameplay clock (what hit-stop will do) freezes the body
+/// and the buffer: the motor doesn't step, and a dodge pressed during a pause
+/// longer than the dodge buffer still fires on the first tick after it.
+/// </summary>
+public sealed class GameplayClockPauseScenario : Scenario
+{
+    private long _pausedTick;
+    private Vector3 _pausedAt;
+
+    public override string Name => "gameplay_clock_pause";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.Press(2, InputActions.MoveRight)
+            .Check(10, "the player is running", ctx => Player(ctx).Velocity.X > 1f)
+            .At(10, ctx =>
+            {
+                Pi(ctx).Clock.Paused = true;
+                _pausedTick = Pi(ctx).Clock.Tick;
+                _pausedAt = Player(ctx).GlobalPosition;
+            }, "pause the player's clock")
+            .Tap(20, InputActions.Dodge);
+        for (var f = 11; f <= 40; f++)
+            s.Check(f, "paused: the gameplay tick holds, the body stays put and doesn't dodge", ctx =>
+                Pi(ctx).Tick == _pausedTick && Player(ctx).GlobalPosition == _pausedAt && Player(ctx).Motor.State != MotorState.Dodging);
+        s.Check(21, "the dodge press is stamped with the paused tick", ctx =>
+                Pi(ctx).Frame.Presses is [{ Kind: CommandKind.Dodge } c] && c.Tick == _pausedTick)
+            .At(40, ctx => Pi(ctx).Clock.Paused = false, "resume the clock")
+            .Check(41, "after 30 paused ticks the buffered dodge fires on the first tick after the pause", ctx =>
+                Pi(ctx).Tick == _pausedTick + 1 && Player(ctx).Motor is { State: MotorState.Dodging, DodgeTick: 0 })
+            .Release(45, InputActions.MoveRight)
+            .End(45);
+    }
+
+    private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
+
+    private static PlayerController Player(ScenarioContext ctx) => ctx.Get<PlayerController>("Player");
+}
+
+/// <summary>
+/// Clicks that aren't attacks never reach gameplay: LMB or RMB while Ctrl shows
+/// the cursor (also a button still held after Ctrl is let go), and the click that
+/// takes the mouse back after a focus loss. Ordinary clicks still attack.
+/// Clicks are real mouse-button events, sent on frame N and seen by gameplay on N + 1.
+/// </summary>
+public sealed class IgnoredClicksScenario : Scenario
+{
+    private int _bufferedBefore;
+
+    public override string Name => "ignored_clicks";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.Check(0, "the buffer starts empty", ctx => Pi(ctx).Buffer.Count == 0);
+
+        // Ctrl down, LMB click, Ctrl up 3 ticks after gameplay saw the click.
+        s.Press(5, InputActions.ShowCursor)
+            .At(6, _ => Mouse(MouseButton.Left, true), "LMB down with Ctrl held")
+            .At(7, _ => Mouse(MouseButton.Left, false), "LMB up")
+            .Check(8, "the Ctrl click doesn't read as held", ctx => !Pi(ctx).Frame.IsHeld(HeldButtons.AttackLeft))
+            .Release(10, InputActions.ShowCursor);
+        NoClickPresses(s, 7, 28, "after the Ctrl+LMB click");
+        s.Check(28, "nothing attack-related was buffered for Ctrl+LMB", ctx => Pi(ctx).Buffer.Count == 0);
+
+        // The same for RMB, held past the Ctrl release: ignored until it is let go.
+        s.Press(30, InputActions.ShowCursor)
+            .At(30, _ => Mouse(MouseButton.Right, true), "RMB down with Ctrl held")
+            .Release(34, InputActions.ShowCursor)
+            .Check(36, "RMB still held after Ctrl is up doesn't read as held", ctx => !Pi(ctx).Frame.IsHeld(HeldButtons.AttackRight))
+            .At(37, _ => Mouse(MouseButton.Right, false), "RMB up");
+        NoClickPresses(s, 31, 52, "after the Ctrl+RMB click");
+        s.Check(52, "nothing attack-related was buffered for Ctrl+RMB", ctx => Pi(ctx).Buffer.Count == 0);
+
+        // Control: without Ctrl, the same clicks attack.
+        s.At(54, _ => Mouse(MouseButton.Left, true), "plain LMB down")
+            .At(55, _ => Mouse(MouseButton.Left, false), "plain LMB up")
+            .Check(56, "a plain LMB click is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
+            .At(57, _ => Mouse(MouseButton.Right, true), "plain RMB down")
+            .At(58, _ => Mouse(MouseButton.Right, false), "plain RMB up")
+            .Check(59, "a plain RMB click is an AttackRight press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackRight }]);
+
+        // Focus loss, then the click that takes the mouse back.
+        s.At(62, ctx =>
+            {
+                ctx.Tree.Root.PropagateNotification((int)Node.NotificationApplicationFocusOut);
+                _bufferedBefore = Pi(ctx).Buffer.Count;
+            }, "the window loses focus")
+            .Check(63, "the camera gave the mouse up", ctx => !Cam(ctx).CaptureWanted)
+            .At(64, _ => Mouse(MouseButton.Left, true), "click into the window")
+            .At(65, _ => Mouse(MouseButton.Left, false), "release the click")
+            .Check(66, "the click took the mouse back", ctx => Cam(ctx).CaptureWanted);
+        NoClickPresses(s, 65, 86, "after the recapture click");
+        s.Check(86, "the recapture click left nothing in the buffer", ctx => Pi(ctx).Buffer.Count == _bufferedBefore);
+
+        // Control: the next click attacks again.
+        s.At(88, _ => Mouse(MouseButton.Left, true), "LMB down")
+            .At(89, _ => Mouse(MouseButton.Left, false), "LMB up")
+            .Check(90, "the click after the recapture is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
+            .End(90);
+    }
+
+    /// <summary>No attack press in the frame gameplay read on each frame from <paramref name="from"/> to <paramref name="to"/>.</summary>
+    private static void NoClickPresses(ScenarioScript s, int from, int to, string when)
+    {
+        for (var f = from; f <= to; f++)
+            s.Check(f, $"no attack press reaches gameplay {when}", ctx =>
+                !Pi(ctx).Frame.Presses.Any(c => c.Kind is CommandKind.AttackLeft or CommandKind.AttackRight));
+    }
+
+    // Device 0 like the real mouse: the InputMap's mouse bindings only match device 0.
+    private static void Mouse(MouseButton button, bool pressed) =>
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = button, Pressed = pressed });
+
+    private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
+
+    private static ThirdPersonCamera Cam(ScenarioContext ctx) => ctx.Get<ThirdPersonCamera>("PlayerCamera");
 }

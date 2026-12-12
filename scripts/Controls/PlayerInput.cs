@@ -1,14 +1,16 @@
 using System;
 using System.Linq;
 using Ashgate.Combat.Input;
+using Ashgate.Combat.Timing;
 using Godot;
 
 namespace Ashgate.Controls;
 
 /// <summary>
 /// The only place gameplay input touches keys and mice. Each physics tick it
-/// samples the InputMap, turns it into an <see cref="InputFrame"/> of commands
-/// stamped with the tick, and adds the presses to <see cref="Buffer"/>.
+/// advances the character's <see cref="Clock"/>, samples the InputMap, turns it
+/// into an <see cref="InputFrame"/> of commands stamped with the gameplay tick,
+/// and adds the presses to <see cref="Buffer"/>.
 /// Gameplay reads <see cref="Frame"/> and <see cref="Buffer"/>, never raw input,
 /// so another source (a network peer, a replay) can feed the same commands.
 /// Runs before every gameplay node in the tick (only the scenario runner goes earlier).
@@ -48,8 +50,15 @@ public partial class PlayerInput : Node
     /// <summary>Recent presses, for buffered actions and sequence matching.</summary>
     public InputBuffer Buffer { get; private set; } = new(0);
 
-    /// <summary>The tick of <see cref="Frame"/>; use it as "now" when reading <see cref="Buffer"/>.</summary>
+    /// <summary>The gameplay tick of <see cref="Frame"/>; use it as "now" when reading <see cref="Buffer"/>.</summary>
     public long Tick => Frame.Tick;
+
+    /// <summary>
+    /// The character's gameplay tick, advanced here at the start of every physics
+    /// tick. Pausing it (hit-stop) stops presses from ageing; presses made while
+    /// it is paused are stamped with the paused tick.
+    /// </summary>
+    public GameplayClock Clock { get; } = new();
 
     /// <summary>
     /// Yaw of the camera that Move is relative to (radians), set by the camera
@@ -72,6 +81,11 @@ public partial class PlayerInput : Node
         (InputActions.DownAttack, HeldButtons.DownAttack),
     ];
 
+    private const HeldButtons Clicks = HeldButtons.AttackLeft | HeldButtons.AttackRight;
+
+    // Buttons whose current press is not gameplay input, ignored until released.
+    private HeldButtons _dropped;
+
     private static readonly StringName[] SkillActions =
         Enumerable.Range(1, CommandTranslator.SkillSlots).Select(s => (StringName)InputActions.Skill(s)).ToArray();
 
@@ -85,17 +99,28 @@ public partial class PlayerInput : Node
         // A gap under one tick would make every multi-step sequence impossible.
         var gap = ValidTicks(SequenceGapSeconds, DefaultSequenceGapSeconds, 1, tps, nameof(SequenceGapSeconds));
         Buffer = new InputBuffer(window, gap);
-        Frame = InputFrame.Empty((long)Engine.GetPhysicsFrames());
+        Frame = InputFrame.Empty(Clock.Tick);
     }
 
     public override void _PhysicsProcess(double delta)
     {
+        Clock.Advance();
         Active = Enabled && !TextFieldFocused();
         var raw = Active
             ? Sample(CameraYaw)
             : new RawInput(System.Numerics.Vector2.Zero, HeldButtons.None, HeldButtons.None, CameraYaw: CameraYaw);
-        Frame = CommandTranslator.Translate((long)Engine.GetPhysicsFrames(), raw, DirectionDeadzone);
+        Frame = CommandTranslator.Translate(Clock.Tick, raw, DirectionDeadzone);
         Buffer.AddRange(Frame.Presses);
+    }
+
+    /// <summary>
+    /// The click in <paramref name="event"/> took the mouse back (the camera calls this),
+    /// so every button it is bound to reads as not pressed until it is released.
+    /// </summary>
+    public void DropPress(InputEvent @event)
+    {
+        foreach (var (action, button) in Buttons)
+            if (@event.IsAction(action)) _dropped |= button;
     }
 
     /// <summary>
@@ -135,16 +160,25 @@ public partial class PlayerInput : Node
 
     private bool TextFieldFocused() => GetViewport()?.GuiGetFocusOwner() is LineEdit or TextEdit;
 
-    private static RawInput Sample(float cameraYaw)
+    private RawInput Sample(float cameraYaw)
     {
         var move = Input.GetVector(MoveLeft, MoveRight, MoveBack, MoveForward);
+        // With Ctrl held the cursor is shown, so a click is for the UI, not an attack.
+        var cursorShown = Input.IsActionPressed(InputActions.ShowCursor);
         var justPressed = HeldButtons.None;
         var held = HeldButtons.None;
         foreach (var (action, button) in Buttons)
         {
+            var pressed = Input.IsActionPressed(action);
+            if (Input.IsActionJustPressed(action) && cursorShown && (Clicks & button) != 0) _dropped |= button;
+            if ((_dropped & button) != 0)
+            {
+                if (!pressed) _dropped &= ~button;
+                continue;
+            }
             // A press and release inside one tick reads as just pressed but not held; it still counts.
             if (Input.IsActionJustPressed(action)) justPressed |= button;
-            if (Input.IsActionPressed(action)) held |= button;
+            if (pressed) held |= button;
         }
         var skills = 0;
         for (var slot = 1; slot <= SkillActions.Length; slot++)

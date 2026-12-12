@@ -254,4 +254,69 @@ public class InputSequenceTests
         Assert.Equal(2, buffer.Chain(5).Count);
         Assert.True(buffer.TryConsume(5, CommandKind.AttackLeft, out _));
     }
+
+    private static InputCommand Dodge(long tick) => new(tick, CommandKind.Dodge, Direction.None);
+
+    [Fact]
+    public void fallback_press_not_reused()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("rising", "S+L"));
+        buffer.Add(L(Direction.Back, tick: 0));
+
+        // The launcher is on cooldown, so the press falls back to a basic attack.
+        Assert.False(m.TryFire(buffer, 0, _ => false, out _));
+        Assert.True(buffer.TryConsume(0, CommandKind.AttackLeft, out _));
+
+        // Off cooldown a few ticks later, the same press must not fire the launcher.
+        Assert.False(m.TryFire(buffer, 3, Any, out _));
+        buffer.Add(L(Direction.Back, tick: 5));
+        Assert.True(m.TryFire(buffer, 5, Any, out var id));
+        Assert.Equal("rising", id);
+    }
+
+    [Fact]
+    public void Earlier_steps_may_be_consumed_presses()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("pair", "L R"));
+        buffer.Add(L(tick: 0));
+        Assert.True(buffer.TryConsume(0, CommandKind.AttackLeft, out _));
+        buffer.Add(R(tick: 5));
+
+        Assert.True(m.TryFire(buffer, 5, Any, out var id));
+        Assert.Equal("pair", id);
+    }
+
+    [Fact]
+    public void sequence_keeps_buffered_dodge()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("rising", "S+L"));
+        buffer.Add(Dodge(tick: 0));
+        buffer.Add(L(Direction.Back, tick: 2));
+
+        Assert.True(m.TryFire(buffer, 2, Any, out var id));
+        Assert.Equal("rising", id);
+        Assert.False(buffer.TryConsume(3, CommandKind.AttackLeft, out _));
+        Assert.True(buffer.TryConsume(3, CommandKind.Dodge, out var dodge));
+        Assert.Equal(0, dodge.Tick);
+    }
+
+    [Fact]
+    public void A_fired_sequence_keeps_a_buffered_jump_but_uses_up_a_jump_step()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("air", "Jump L"));
+        buffer.Add(Jump(tick: 0));
+        buffer.Add(Dodge(tick: 1));
+        buffer.Add(Jump(tick: 2));
+        buffer.Add(L(tick: 4));
+
+        Assert.True(m.TryFire(buffer, 4, Any, out _));
+        Assert.True(buffer.TryConsume(5, CommandKind.Jump, out var jump));
+        Assert.Equal(0, jump.Tick);
+        Assert.False(buffer.TryConsume(5, CommandKind.Jump, out _));
+        Assert.True(buffer.TryConsume(5, CommandKind.Dodge, out _));
+    }
 }

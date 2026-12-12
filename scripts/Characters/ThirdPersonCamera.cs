@@ -176,6 +176,7 @@ public partial class ThirdPersonCamera : Node3D
             // Clicking into the game takes the mouse back after a focus loss. Not the wheel:
             // Windows sends it to an unfocused window under the cursor.
             _captureWanted = true;
+            _input?.DropPress(@event);
         }
         else if (@event is InputEventMouseMotion motion && WantedMouseMode == Input.MouseModeEnum.Captured)
         {

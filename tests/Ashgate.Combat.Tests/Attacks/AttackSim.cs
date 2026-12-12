@@ -17,12 +17,16 @@ internal sealed class AttackSim
     private readonly BufferedAttackActions _attacks;
     private bool _onFloor;
 
-    public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null)
+    private readonly BufferedLaunchActions? _launches;
+
+    /// <param name="launcher">Also fires the launcher's sequence (<c>S+L</c>); off by default, so S+LMB is a plain click.</param>
+    public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null, bool launcher = false)
     {
         Chains = chains;
         Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains);
         _actions = new BufferedMotorActions(Buffer, Motor.Tuning.JumpBufferTicks, Motor.Dodge.BufferTicks);
         _attacks = new BufferedAttackActions(Buffer, chains.BufferTicks);
+        if (launcher) _launches = new BufferedLaunchActions(Buffer, chains.BufferTicks);
         for (var i = 0; i < 3; i++) Tick();
         Log.Clear();
     }
@@ -43,7 +47,7 @@ internal sealed class AttackSim
 
     public List<Record> Log { get; } = [];
 
-    public readonly record struct Record(long Tick, MotorEvents Events, MotorState State, ChainStep? Step, int AttackTick, AttackPhase Phase);
+    public readonly record struct Record(long Tick, MotorEvents Events, MotorState State, ChainStep? Step, int AttackTick, AttackPhase Phase, bool Launcher = false);
 
     public MotorEvents Tick(params CommandKind[] presses) => Tick(default, 0f, presses);
 
@@ -53,7 +57,8 @@ internal sealed class AttackSim
         foreach (var p in presses) Buffer.Add(new InputCommand(Now, p, Directions.FromMove(move), 0, cameraYaw));
         _actions.Now = Now;
         _attacks.Now = Now;
-        var events = Motor.Step(new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump)), _onFloor, _actions, Dt, _attacks);
+        if (_launches is not null) _launches.Now = Now;
+        var events = Motor.Step(new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump)), _onFloor, _actions, Dt, _attacks, _launches);
         Position += Motor.Velocity * Dt;
         var overFloor = FloorEndsAtZ is not { } edge || Position.Z >= edge;
         if (overFloor && Position.Y <= 0 && Motor.Velocity.Y <= 0)
@@ -67,7 +72,7 @@ internal sealed class AttackSim
             _onFloor = false;
         }
         var chain = Motor.Chain;
-        Log.Add(new Record(Now, events, Motor.State, chain.Step, chain.Tick, chain.Phase));
+        Log.Add(new Record(Now, events, Motor.State, chain.Step, chain.Tick, chain.Phase, chain.IsLauncher));
         return events;
     }
 
@@ -81,7 +86,10 @@ internal sealed class AttackSim
 
     /// <summary>The ticks on which an attack started, with the step it started.</summary>
     public List<(long Tick, ChainStep Step)> Starts() =>
-        Log.Where(r => r.Events.HasFlag(MotorEvents.AttackStarted)).Select(r => (r.Tick, r.Step!.Value)).ToList();
+        Log.Where(r => r.Events.HasFlag(MotorEvents.AttackStarted) && r.Step is not null).Select(r => (r.Tick, r.Step!.Value)).ToList();
+
+    /// <summary>The ticks on which the launcher started.</summary>
+    public List<long> Launches() => Log.Where(r => r.Events.HasFlag(MotorEvents.LauncherStarted)).Select(r => r.Tick).ToList();
 
     /// <summary>Clicks of either button still waiting (not consumed, within the attack buffer).</summary>
     public bool HasWaitingClick => _attacks.TryPeekAttack(out _);

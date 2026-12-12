@@ -44,3 +44,44 @@ public sealed class BufferedAttackActions(InputBuffer buffer, int bufferTicks) :
 
     private bool IsWaiting(InputCommand c, long now) => AttackButtons.IsAttackClick(c) && now - c.Tick <= bufferTicks;
 }
+
+/// <summary>Where <see cref="Movement.CharacterMotor"/> gets the launcher's input sequence from.</summary>
+public interface ILaunchActions
+{
+    /// <summary>
+    /// Fires the launcher's sequence if its last press is waiting, and returns that press.
+    /// Firing uses up the presses it matched and every older attack click; a buffered
+    /// dodge or jump stays. The motor asks only when the launcher may start now.
+    /// </summary>
+    bool TryTakeLaunch(out InputCommand press);
+}
+
+/// <summary>
+/// Fires <see cref="Sequence"/> (<c>S+LMB</c>) through the M2.1 <see cref="SequenceMatcher{TId}"/>
+/// with the buffer's consume rules: its press must be unconsumed (one that already fell
+/// back to a basic attack can't fire it) and at most <c>bufferTicks</c> old, like a click.
+/// Set <see cref="Now"/> to the character's current gameplay tick before each motor step.
+/// </summary>
+public sealed class BufferedLaunchActions(InputBuffer buffer, int bufferTicks) : ILaunchActions
+{
+    /// <summary>The launcher's sequence until the skill system (M5) makes it data.</summary>
+    public const string Sequence = "S+L";
+
+    private const string LauncherId = "launcher";
+
+    private static readonly SequenceMatcher<string> Matcher =
+        new([new KeyValuePair<string, InputSequence>(LauncherId, InputSequence.Parse(Sequence))]);
+
+    public long Now { get; set; }
+
+    public bool TryTakeLaunch(out InputCommand press)
+    {
+        press = default;
+        var chain = buffer.Chain(Now);
+        if (chain.Count == 0 || Now - chain[^1].Tick > bufferTicks) return false;
+        var last = chain[^1];
+        if (!Matcher.TryFire(buffer, Now, static _ => true, out _)) return false;
+        press = last;
+        return true;
+    }
+}

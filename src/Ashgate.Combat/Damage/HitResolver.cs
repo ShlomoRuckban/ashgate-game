@@ -8,8 +8,9 @@ namespace Ashgate.Combat.Damage;
 /// view (<c>targetState</c>), never from the claim. Activations are opened
 /// by the authority's own simulation (<see cref="BeginActivation"/>), never by
 /// a claim, so a claim can't invent a swing. A target on the activation's
-/// team is never hit (<see cref="ClaimProblemKind.SameTeam"/>). In solo this runs on the client;
-/// in M8 the dungeon server runs the same code.
+/// team is never hit (<see cref="ClaimProblemKind.SameTeam"/>), and a target
+/// that is down or getting up is passed over (<see cref="ClaimProblemKind.PassedOver"/>).
+/// In solo this runs on the client; in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
 {
@@ -111,6 +112,12 @@ public sealed class HitResolver
                 continue;
             }
             if (state != claim.SeenState) _problems.Add(new ClaimProblem(claim, ClaimProblemKind.StateMismatch, state));
+            // Nothing hits a target lying down or getting up yet (the down attack will); it isn't used up, so it can be hit once up.
+            if (state.Posture != TargetPosture.Upright)
+            {
+                _problems.Add(new ClaimProblem(claim, ClaimProblemKind.PassedOver, state));
+                continue;
+            }
 
             // One swing freezes its attacker once: only its first landed hit stops the attacker.
             var firstLanded = !activation.Hits.AnyLanded;
@@ -118,7 +125,7 @@ public sealed class HitResolver
 
             var landed = outcome == HitOutcome.Hit;
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, landed ? attack.Damage : 0, outcome, claim.Tick,
-                landed ? attack.Reaction : default, landed && firstLanded));
+                landed ? attack.Reaction : default, landed && firstLanded, attack.Kind));
         }
         _pending.Clear();
         return _events;

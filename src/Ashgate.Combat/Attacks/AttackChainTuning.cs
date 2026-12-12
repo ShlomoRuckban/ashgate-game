@@ -45,6 +45,15 @@ public sealed record AttackChainTuning
 
     public IReadOnlyList<AttackData> Right { get; init; } = DefaultRight;
 
+    /// <summary>
+    /// The launcher (<c>S+LMB</c> on the ground), a stand-in for the basic-set launch skill.
+    /// A click in its chain window starts step 1 of that button's chain.
+    /// </summary>
+    public AttackData Launcher { get; init; } = DefaultLauncher;
+
+    /// <summary>Ticks of the character's gameplay clock from one launcher start until the next may start.</summary>
+    public int LauncherCooldownTicks { get; init; } = 120;
+
     public IReadOnlyList<AttackData> ChainOf(AttackButton button) => button == AttackButton.Left ? Left : Right;
 
     public AttackData this[ChainStep step] => ChainOf(step.Button)[step.Step - 1];
@@ -105,11 +114,23 @@ public sealed record AttackChainTuning
             return result;
         }
 
+        if (Launcher is null) found.Add("Launcher is missing; using the default launcher");
+        var launcher = (Launcher ?? DefaultLauncher).Sanitized(out var launcherProblems);
+        found.AddRange(launcherProblems.Select(line => $"launcher: {line}"));
+        var cooldown = LauncherCooldownTicks;
+        if (cooldown < 0)
+        {
+            found.Add($"{nameof(LauncherCooldownTicks)} {cooldown} must be 0 or more; using {new AttackChainTuning().LauncherCooldownTicks}");
+            cooldown = new AttackChainTuning().LauncherCooldownTicks;
+        }
+
         var tuning = new AttackChainTuning
         {
             BufferTicks = buffer,
             Left = Chain(Left, DefaultLeft, "L"),
             Right = Chain(Right, DefaultRight, "R"),
+            Launcher = launcher,
+            LauncherCooldownTicks = cooldown,
         };
         problems = found;
         return tuning;
@@ -117,21 +138,23 @@ public sealed record AttackChainTuning
 
     // Placeholder numbers until M3.2c ships the Warrior's data file; also the fallback for missing data.
     // Finishers can't be dodge-cancelled early in their recovery, and mixing buttons stays below the plain LMB chain.
+    private const AttackCancels BasicCancels = AttackCancels.Dodge | AttackCancels.Launcher;
+
     private static readonly AttackData[] DefaultLeft =
     [
         new()
         {
-            Id = "L1", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 10, LungeDistance = 0.5f,
+            Id = "L1", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelledBy = BasicCancels, CancelWindow = new(9, 23), Damage = 10, LungeDistance = 0.5f,
             HitStopTicks = 4, KnockbackDistance = 0.25f, KnockbackTicks = 6,
         },
         new()
         {
-            Id = "L2", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 12, LungeDistance = 0.5f,
+            Id = "L2", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelledBy = BasicCancels, CancelWindow = new(9, 23), Damage = 12, LungeDistance = 0.5f,
             HitStopTicks = 4, KnockbackDistance = 0.25f, KnockbackTicks = 6,
         },
         new()
         {
-            Id = "L3", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 21, ChainWindow = TickWindow.None, CancelWindow = new(22, 33), Damage = 18,
+            Id = "L3", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 21, ChainWindow = TickWindow.None, CancelledBy = BasicCancels, CancelWindow = new(22, 33), Damage = 18,
             LungeDistance = 1f, HitboxSize = new Vector3(2.2f, 1.2f, 1.6f), HitStopTicks = 8, KnockbackDistance = 0.8f, KnockbackTicks = 10,
         },
     ];
@@ -140,13 +163,22 @@ public sealed record AttackChainTuning
     [
         new()
         {
-            Id = "R1", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 17, ChainWindow = new(13, 29), CancelWindow = new(13, 29), Damage = 10, LungeDistance = 0.6f,
+            Id = "R1", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 17, ChainWindow = new(13, 29), CancelledBy = BasicCancels, CancelWindow = new(13, 29), Damage = 10, LungeDistance = 0.6f,
             HitStopTicks = 6, KnockbackDistance = 0.4f, KnockbackTicks = 8,
         },
         new()
         {
-            Id = "R2", StartupTicks = 10, ActiveTicks = 5, RecoveryTicks = 23, ChainWindow = TickWindow.None, CancelWindow = new(26, 37), Damage = 17,
+            Id = "R2", StartupTicks = 10, ActiveTicks = 5, RecoveryTicks = 23, ChainWindow = TickWindow.None, CancelledBy = BasicCancels, CancelWindow = new(26, 37), Damage = 17,
             LungeDistance = 0.8f, HitboxSize = new Vector3(2f, 1.4f, 1.8f), HitStopTicks = 8, KnockbackDistance = 0.8f, KnockbackTicks = 10,
         },
     ];
+
+    // An upward slash; L1's reach, taller. Its chain window lets the juggle go on with L1 while the target rises.
+    private static readonly AttackData DefaultLauncher = new()
+    {
+        Id = "Launcher", StartupTicks = 8, ActiveTicks = 4, RecoveryTicks = 22, ChainWindow = new(14, 33),
+        CancelledBy = AttackCancels.Dodge, CancelWindow = new(14, 33), Damage = 14,
+        HitboxOffset = new Vector3(0f, 1.1f, -0.825f), HitboxSize = new Vector3(1.6f, 1.4f, 1.05f), LungeDistance = 0.2f,
+        HitStopTicks = 6,
+    };
 }

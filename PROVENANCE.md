@@ -22,6 +22,7 @@ Rules:
 | `docs/screenshots/m3.3b-*.png` | Engine renders of a hit on the training dummy (spark, damage number, shake on) for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m3.3a-*.png` | Engine renders of hit-stop on the training dummy and of knockback against a wall (head-on and at 45°) for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `scripts/UI/ComboHud.cs`, `scenes/kit/TrainingDummy.tscn` (`HpLabel`) | Throwaway placeholder combo HUD text (top right) and HP text over the training dummy. To be replaced with human-made UI art before shipping (ADR 0002) | Godot `Label` and `Label3D` with the engine default font, colours and outline set by Claude | Colours set by Claude | MIT (engine) | 2026-12-12 |
+| `docs/screenshots/m3.4a-*.png` | Engine renders of the launched training dummy at the top of its launch and lying downed, for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m3.7-*.png` | Engine renders of the M3.7 dummy HP and combo HUD for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m3.1b-hitbox-overlay.png` | Engine render of the hitbox overlay's enabled and disabled shape colours for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m2.4-dev-console.png` | Engine render of the dev console and hitbox overlay for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |

@@ -34,6 +34,9 @@ public enum MotorEvents
 
     /// <summary>The attack state ended: the last attack ran out or a dodge cancelled it.</summary>
     AttackEnded = 1 << 6,
+
+    /// <summary>The launcher started (always with <see cref="AttackStarted"/>).</summary>
+    LauncherStarted = 1 << 7,
 }
 
 /// <summary>
@@ -44,7 +47,7 @@ public enum MotorEvents
 public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld);
 
 /// <summary>
-/// Run, turn, jump, land, dodge, basic attacks and holstering, without an engine. Each physics tick the
+/// Run, turn, jump, land, dodge, basic attacks, the launcher and holstering, without an engine. Each physics tick the
 /// client calls <see cref="Step"/> with the floor contact from its last
 /// physics move, moves the body by <see cref="Velocity"/>, and hands back the
 /// velocity the collision response left with <see cref="SyncVelocity"/>.
@@ -118,6 +121,14 @@ public sealed class CharacterMotor
     /// <summary>On the ground (or landing) and free: a click starts a new chain. Ground only until air attacks exist.</summary>
     public bool CanAttack => State is MotorState.Grounded or MotorState.Landing;
 
+    /// <summary>Gameplay ticks until the launcher may start again (0 = ready), as of the last <see cref="Step"/>.</summary>
+    public int LauncherCooldownLeft { get; private set; }
+
+    /// <summary>The launcher is off cooldown, and the character is free on the ground or on the ground inside an attack's launcher cancel window.</summary>
+    public bool CanLaunch => LauncherCooldownLeft == 0
+        && (State is MotorState.Grounded or MotorState.Landing
+            || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Launcher)));
+
     /// <summary>
     /// Weapons stowed: moving is an automatic sprint at <see cref="MovementTuning.SprintSpeed"/>.
     /// Jumps and dodges keep it; starting an attack draws on the same tick.
@@ -130,13 +141,16 @@ public sealed class CharacterMotor
     /// <summary>
     /// Advances one tick. <paramref name="onFloor"/> is the floor contact after
     /// the previous move. <paramref name="actions"/> is asked for a Dodge, then
-    /// a Jump, and <paramref name="attacks"/> for a click, then <paramref name="actions"/>
+    /// a Jump, <paramref name="launches"/> for the launcher's sequence, and
+    /// <paramref name="attacks"/> for a click, then <paramref name="actions"/>
     /// for a Holster unless an attack or jump started, only when the character
     /// is free to do each, after the floor contact is applied. Without
-    /// <paramref name="attacks"/> the character never attacks.
+    /// <paramref name="attacks"/> the character never attacks, and without
+    /// <paramref name="launches"/> it never launches.
     /// </summary>
-    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null)
+    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null, ILaunchActions? launches = null)
     {
+        if (LauncherCooldownLeft > 0) LauncherCooldownLeft--;
         var events = UpdateGround(onFloor);
         events |= AdvanceDodge();
         events |= AdvanceAttack();
@@ -165,7 +179,11 @@ public sealed class CharacterMotor
         if (State == MotorState.Attacking)
         {
             // Off a ledge the current step finishes, but the chain needs the floor to go on.
-            if (_onFloor && attacks is not null && TryTakeAttack(attacks, out var next, out var nextClick))
+            if (TryLaunch(input, actions, launches))
+            {
+                events |= MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
+            }
+            else if (_onFloor && attacks is not null && TryTakeAttack(attacks, out var next, out var nextClick))
             {
                 actions.DropHolster();
                 StartAttack(input, next, nextClick);
@@ -177,7 +195,12 @@ public sealed class CharacterMotor
 
         var t = Tuning;
         var jumped = CanJump && actions.TryTakeJump();
-        // A jump wins over a click on the same tick, and the click stays waiting.
+        // A jump wins over the launcher and a click on the same tick, and they stay waiting.
+        if (!jumped && TryLaunch(input, actions, launches))
+        {
+            StepAttack(input, delta);
+            return events | MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
+        }
         if (!jumped && CanAttack && attacks is not null && TryTakeAttack(attacks, out var first, out var firstClick))
         {
             actions.DropHolster();
@@ -335,13 +358,32 @@ public sealed class CharacterMotor
     /// </summary>
     private void StartAttack(MotorInput input, ChainStep step, InputCommand click)
     {
+        EnterAttack(input, click);
+        Chain.Start(step);
+    }
+
+    /// <summary>
+    /// Starts the launcher when it may start and its sequence fires; it faces and
+    /// draws like any attack, drops a waiting holster press and starts its cooldown.
+    /// </summary>
+    private bool TryLaunch(MotorInput input, IMotorActions actions, ILaunchActions? launches)
+    {
+        if (launches is null || !CanLaunch || !launches.TryTakeLaunch(out var press)) return false;
+        actions.DropHolster();
+        EnterAttack(input, press);
+        Chain.StartLauncher();
+        LauncherCooldownLeft = Chain.Tuning.LauncherCooldownTicks;
+        return true;
+    }
+
+    private void EnterAttack(MotorInput input, InputCommand click)
+    {
         if (State != MotorState.Attacking) _attackDrift = ClampLength(new Vector2(Velocity.X, Velocity.Z), Tuning.RunSpeed);
         if (Directions.FromMove(input.Move) != Direction.None || click.Direction != Direction.None)
             Yaw = MoveMath.WrapAngle(input.CameraYaw);
         State = MotorState.Attacking;
         LandingTicksLeft = 0;
         Holstered = false;
-        Chain.Start(step);
     }
 
     // Every attack started while free carries at most run-speed momentum, so one out of the holstered sprint reaches no further than one out of a run.

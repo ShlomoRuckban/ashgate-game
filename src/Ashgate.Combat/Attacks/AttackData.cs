@@ -26,8 +26,11 @@ public enum AttackCancels
     None = 0,
     Dodge = 1 << 0,
 
+    /// <summary>The launcher (a skill) cuts the attack short.</summary>
+    Launcher = 1 << 1,
+
     /// <summary>Every flag defined above; sanitizing drops the others.</summary>
-    Known = Dodge,
+    Known = Dodge | Launcher,
 }
 
 /// <summary>

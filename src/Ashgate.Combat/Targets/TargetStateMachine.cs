@@ -249,7 +249,8 @@ public sealed class TargetStateMachine
     /// Super armor, set by the owner (a windup's uninterruptible tail, a boss): landed hits still deal damage but
     /// cause no flinch, knockback, launch or pop. Only a launch rule that is gated and open right now
     /// (<see cref="LaunchRule.WhileGaugeBroken"/> with the gauge broken, <see cref="LaunchRule.WhilePoiseBroken"/> with poise
-    /// <see cref="PoiseState.Broken"/>) still lets a launcher launch it and a hit pop or slam it in the air. Poise still takes damage.
+    /// <see cref="PoiseState.Broken"/>) still lets a launcher launch it and a hit pop or slam it in the air. Poise still takes damage,
+    /// and the hit that breaks the poise is earned: it reacts as if the target weren't unflinchable (later hits while broken don't).
     /// </summary>
     public bool Unflinchable { get; set; }
 
@@ -335,9 +336,11 @@ public sealed class TargetStateMachine
     {
         if (outcome != HitOutcome.Hit || State is TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead)
             return TargetReaction.Ignored;
+        var wasBroken = Poise.State == PoiseState.Broken;
         if (!_killingBlow && !Poise.TakeHit(poiseDamage)) return TargetReaction.Absorbed;
+        var breaksPoise = !wasBroken && Poise.State == PoiseState.Broken;
         var launchable = Launchable;
-        var superArmor = Unflinchable && !_killingBlow;
+        var superArmor = Unflinchable && !_killingBlow && !breaksPoise;
         if (superArmor && !LaunchRuleOpen) return TargetReaction.Absorbed;
         if (kind == AttackKind.Launcher && launchable && RelaunchGuardTicksLeft == 0)
         {

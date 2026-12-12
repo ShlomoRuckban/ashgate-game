@@ -84,6 +84,58 @@ public class AttackSlotsTests
     }
 
     [Fact]
+    public void Ranged_slots_have_their_own_cap_and_line()
+    {
+        var slots = new AttackSlots(1, rangedSlotsPerPlayer: 2);
+        Assert.True(slots.Request(1, 100));
+        Assert.True(slots.Request(2, 100, SlotClass.Ranged));
+        Assert.True(slots.Request(3, 100, SlotClass.Ranged));
+        Assert.False(slots.Request(4, 100, SlotClass.Ranged));
+        Assert.False(slots.Request(5, 100));
+        Assert.Equal(new[] { 1UL }, slots.Holders(100));
+        Assert.Equal(new[] { 2UL, 3UL }, slots.Holders(100, SlotClass.Ranged));
+        Assert.Equal(new[] { 4UL }, slots.Waiting(100, SlotClass.Ranged));
+        slots.Release(2);
+        Assert.True(slots.Holds(4, 100, SlotClass.Ranged));
+        Assert.Equal(new[] { 5UL }, slots.Waiting(100));
+    }
+
+    [Fact]
+    public void Slot_class_none_always_may_attack_and_registers_nothing()
+    {
+        var slots = new AttackSlots(1);
+        slots.Request(1, 100);
+        Assert.True(slots.Request(2, 100, SlotClass.None));
+        Assert.False(slots.HoldsAny(2));
+        Assert.False(slots.IsWaiting(2));
+        Assert.Equal(new[] { 1UL }, slots.Holders(100));
+        Assert.Equal(0, slots.Cap(SlotClass.None));
+        Assert.True(slots.HasFreeSlot(100, SlotClass.None));
+    }
+
+    [Fact]
+    public void A_free_slot_means_room_and_nobody_waiting()
+    {
+        var slots = new AttackSlots(2);
+        Assert.True(slots.HasFreeSlot(100));
+        slots.Request(1, 100);
+        Assert.True(slots.HasFreeSlot(100));
+        slots.Request(2, 100);
+        Assert.False(slots.HasFreeSlot(100));
+        slots.Request(3, 100);
+        slots.Release(1);
+        Assert.False(slots.HasFreeSlot(100));
+    }
+
+    [Fact]
+    public void A_bad_ranged_slot_count_falls_back_to_its_default()
+    {
+        var slots = new AttackSlots(2, rangedSlotsPerPlayer: 0);
+        Assert.Equal(AttackSlots.DefaultRangedSlotsPerPlayer, slots.RangedSlotsPerPlayer);
+        Assert.Single(slots.Problems);
+    }
+
+    [Fact]
     public void The_default_is_two_slots()
     {
         var slots = new AttackSlots();

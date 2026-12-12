@@ -47,6 +47,13 @@ public class EnemyBrainTests
         throw new InvalidOperationException($"never reached {phase}; stuck in {sim.Brain.Phase}");
     }
 
+    // Steps the sim until `done` holds, failing instead of spinning forever.
+    private static void StepUntil(EnemySim sim, ref long tick, IReadOnlyList<BrainPlayer> players, Func<bool> done, int limit = 200)
+    {
+        for (var i = 0; i < limit && !done(); i++) sim.Step(++tick, players);
+        if (!done()) throw new InvalidOperationException($"condition never held; brain in {sim.Brain.Phase}");
+    }
+
     [Fact]
     public void It_chases_until_in_range_then_winds_up_attacks_and_recovers()
     {
@@ -113,7 +120,7 @@ public class EnemyBrainTests
         BrainPlayer[] players = [Player(0f, 0f)];
         var tick = 0L;
         RunUntil(sim, ref tick, players, BrainPhase.Windup);
-        while (sim.Brain.WindupElapsed < Windup - Tail) sim.Step(++tick, players);
+        StepUntil(sim, ref tick, players, () => sim.Brain.WindupElapsed >= Windup - Tail);
         Assert.False(sim.Life.State.Unflinchable);
 
         var result = sim.Hit(tick);
@@ -140,7 +147,7 @@ public class EnemyBrainTests
         BrainPlayer[] players = [Player(0f, 0f)];
         var tick = 0L;
         var start = RunUntil(sim, ref tick, players, BrainPhase.Windup);
-        while (sim.Brain.WindupElapsed < Windup - Tail + 1) sim.Step(++tick, players);
+        StepUntil(sim, ref tick, players, () => sim.Brain.WindupElapsed >= Windup - Tail + 1);
         Assert.True(sim.Brain.InUninterruptibleTail);
         Assert.True(sim.Life.State.Unflinchable);
 
@@ -169,7 +176,7 @@ public class EnemyBrainTests
         BrainPlayer[] players = [Player(0f, 0f)];
         var tick = 0L;
         RunUntil(sim, ref tick, players, BrainPhase.Windup);
-        while (sim.Brain.WindupElapsed < hitOnWindupTick) sim.Step(++tick, players);
+        StepUntil(sim, ref tick, players, () => sim.Brain.WindupElapsed >= hitOnWindupTick);
         sim.Hit(tick);
         sim.Step(++tick, players);
         if (cancels) Assert.Equal(BrainPhase.Interrupted, sim.Brain.Phase);
@@ -179,7 +186,8 @@ public class EnemyBrainTests
     [Fact]
     public void It_targets_the_nearest_living_player_and_rechecks_every_retarget_interval()
     {
-        var sim = new EnemySim(1, Tuning() with { Attacks = [Swing(range: 0.1f)] }, new AttackSlots(), new Vector2(0f, 0f));
+        // No attacks, so it never holds a slot (a slot holder never switches).
+        var sim = new EnemySim(1, Tuning() with { Attacks = [] }, new AttackSlots(), new Vector2(0f, 0f));
         var near = Player(0f, 6f, 100);
         var far = Player(0f, -9f, 200);
         var tick = 0L;
@@ -187,7 +195,17 @@ public class EnemyBrainTests
         Assert.Equal(100UL, sim.Brain.TargetId);
         sim.Position = Vector2.Zero;
 
-        // The other player comes closer, but the check waits for the interval.
+        // Closer, but not by the 1 m margin: it stays.
+        var slightly = far with { Position = new Vector2(0f, -5.5f) };
+        for (var i = 0; i < 60; i++)
+        {
+            sim.Step(++tick, [near, slightly]);
+            Assert.Equal(100UL, sim.Brain.TargetId);
+            sim.Position = Vector2.Zero;
+        }
+
+        // Checks ran on ticks 1, 31 and 61. The other player comes closer by more than the margin, but the check waits for tick 91.
+        Assert.Equal(61, tick);
         var closer = far with { Position = new Vector2(0f, -2f) };
         for (var i = 1; i < 30; i++)
         {
@@ -281,18 +299,120 @@ public class EnemyBrainTests
     }
 
     [Fact]
-    public void The_cooldown_runs_from_the_end_of_the_recovery()
+    public void The_cooldown_runs_from_the_first_active_tick()
     {
         // A hold distance inside the reach, so waiting out the cooldown doesn't walk it out of range.
         var sim = new EnemySim(1, Tuning(Swing(cooldown: 50)) with { HoldDistance = 1f }, new AttackSlots(), new Vector2(0f, 1f));
         BrainPlayer[] players = [Player(0f, 0f)];
         var tick = 0L;
         var first = RunUntil(sim, ref tick, players, BrainPhase.Windup);
+        var attack = RunUntil(sim, ref tick, players, BrainPhase.Attack);
+        Assert.Equal(50, sim.Brain.CooldownLeft(0));
         var chase = RunUntil(sim, ref tick, players, BrainPhase.Chase);
         Assert.Equal(first + Windup + Active + Recovery, chase);
-        Assert.Equal(50, sim.Brain.CooldownLeft(0));
+        Assert.Equal(50 - Active - Recovery, sim.Brain.CooldownLeft(0));
         var second = RunUntil(sim, ref tick, players, BrainPhase.Windup);
-        Assert.Equal(chase + 50, second);
+        Assert.Equal(attack + 50, second);
+    }
+
+    [Fact]
+    public void An_interrupt_after_the_first_active_tick_does_not_skip_the_cooldown()
+    {
+        var sim = new EnemySim(1, Tuning(Swing(cooldown: 120)) with { HoldDistance = 1f }, new AttackSlots(), new Vector2(0f, 1f));
+        BrainPlayer[] players = [Player(0f, 0f)];
+        var tick = 0L;
+        RunUntil(sim, ref tick, players, BrainPhase.Windup);
+        var attack = RunUntil(sim, ref tick, players, BrainPhase.Attack);
+        RunUntil(sim, ref tick, players, BrainPhase.Recover);
+        sim.Hit(tick);
+        sim.Step(++tick, players);
+        Assert.Equal(BrainPhase.Interrupted, sim.Brain.Phase);
+        Assert.Equal(attack + 120 - tick, sim.Brain.CooldownLeft(0));
+        var next = RunUntil(sim, ref tick, players, BrainPhase.Windup, limit: 400);
+        Assert.True(next >= attack + 120, $"windup again on tick {next}, before the cooldown ends on {attack + 120}");
+    }
+
+    [Fact]
+    public void Brain_mash_reaches_active()
+    {
+        var sim = new EnemySim(1, Tuning(), new AttackSlots(), new Vector2(0f, 1f));
+        BrainPlayer[] players = [Player(0f, 0f)];
+        var reached = false;
+        var cancelled = 0;
+        for (var tick = 0L; tick < 300 && !reached; tick++)
+        {
+            if (sim.Life.State.Tick % 14 == 0) sim.Hit(tick);
+            if (sim.Step(tick, players).CancelZones) cancelled++;
+            reached = sim.Brain.Phase == BrainPhase.Attack;
+        }
+        Assert.True(reached, "a hit every 14 ticks kept the grunt from ever reaching its active ticks");
+        Assert.True(cancelled >= 1, "the mash never cancelled a windup, so the test proves nothing");
+        Assert.True(sim.Brain.CurrentStart is not null);
+    }
+
+    [Fact]
+    public void A_cancelled_windup_makes_only_the_next_windup_fully_uninterruptible()
+    {
+        var sim = new EnemySim(1, Tuning(), new AttackSlots(), new Vector2(0f, 1f));
+        BrainPlayer[] players = [Player(0f, 0f)];
+        var tick = 0L;
+        RunUntil(sim, ref tick, players, BrainPhase.Windup);
+        Assert.False(sim.Brain.WindupFullyArmored);
+        sim.Hit(tick);
+        sim.Step(++tick, players);
+        Assert.Equal(BrainPhase.Interrupted, sim.Brain.Phase);
+
+        RunUntil(sim, ref tick, players, BrainPhase.Windup);
+        Assert.True(sim.Brain.WindupFullyArmored);
+        Assert.True(sim.Last.Uninterruptible);
+        var hp = sim.Life.HpLeft;
+        Assert.Equal(TargetReaction.Absorbed, sim.Hit(tick).Reaction);
+        Assert.Equal(hp - 5, sim.Life.HpLeft);
+        RunUntil(sim, ref tick, players, BrainPhase.Attack);
+
+        RunUntil(sim, ref tick, players, BrainPhase.Windup);
+        Assert.False(sim.Brain.WindupFullyArmored);
+        Assert.False(sim.Last.Uninterruptible);
+    }
+
+    [Fact]
+    public void A_poise_break_in_the_tail_cancels_the_attack_and_the_body_flinches()
+    {
+        var heavy = new EnemyTuning { SpawnInTicks = 0, Target = new TargetTuning { Poise = new PoiseTuning { MaxPoise = 50 } } };
+        var sim = new EnemySim(1, Tuning(), new AttackSlots(), new Vector2(0f, 1f), heavy);
+        BrainPlayer[] players = [Player(0f, 0f)];
+        var tick = 0L;
+        RunUntil(sim, ref tick, players, BrainPhase.Windup);
+        StepUntil(sim, ref tick, players, () => sim.Brain.InUninterruptibleTail);
+        Assert.True(sim.Life.State.Unflinchable);
+
+        Assert.Equal(TargetReaction.Absorbed, sim.Hit(tick, poiseDamage: 30).Reaction);
+        Assert.Equal(TargetState.Standing, sim.Life.State.State);
+        Assert.Equal(TargetReaction.Moved, sim.Hit(tick, poiseDamage: 30).Reaction);
+        Assert.Equal(TargetState.Flinch, sim.Life.State.State);
+        Assert.Equal(PoiseState.Broken, sim.Life.State.Poise.State);
+
+        Assert.True(sim.Step(++tick, players).CancelZones);
+        Assert.Equal(BrainPhase.Interrupted, sim.Brain.Phase);
+        Assert.All(sim.Runs, r => Assert.Equal(TelegraphPhase.Done, r.Phase));
+        for (var i = 0; i < 60; i++) sim.Step(++tick, players);
+        Assert.Empty(sim.ActivationTicks);
+    }
+
+    [Fact]
+    public void A_broken_gauge_interrupts_like_broken_poise()
+    {
+        var slots = new AttackSlots();
+        var brain = new EnemyBrain(1, Tuning(), slots);
+        var input = new EnemyBrainInput(new BodyPose(new Vector2(0f, 1f), 0f), TargetState.Standing, false, true, [Player(0f, 0f)]);
+        brain.Step(input);
+        Assert.Equal(BrainPhase.Windup, brain.Phase);
+        Assert.True(brain.Step(input with { GaugeBroken = true }).CancelZones);
+        Assert.Equal(BrainPhase.Interrupted, brain.Phase);
+        Assert.False(slots.HoldsAny(1));
+
+        var body = new TargetStateMachine(new TargetTuning()) { GaugeBroken = true };
+        Assert.True(EnemyBrainInput.From(body, default, []).GaugeBroken);
     }
 
     [Fact]
@@ -460,11 +580,140 @@ public class EnemyBrainTests
         Assert.True(slots.Holds(1, 100));
         Assert.Equal(new[] { 3UL }, slots.Waiting(100));
 
+        // A much nearer player doesn't make a slot holder switch.
         var nearer = Player(0f, 9f, 200);
-        for (var i = 0; i < 30 && a.TargetId == 100UL; i++) a.Step(At(new Vector2(0f, 10f), first, nearer));
+        for (var i = 0; i < 90; i++) a.Step(At(new Vector2(0f, 10f), first, nearer));
+        Assert.Equal(100UL, a.TargetId);
+        Assert.True(slots.Holds(1, 100));
+
+        // Its target stops living: it switches at once and the slot goes to C.
+        a.Step(At(new Vector2(0f, 10f), first with { Living = false }, nearer));
         Assert.Equal(200UL, a.TargetId);
         Assert.Equal(new[] { 3UL }, slots.Holders(100));
         Assert.False(slots.Holds(1, 100));
+    }
+
+    [Fact]
+    public void A_waiting_enemy_switches_to_a_player_closer_by_the_margin_and_leaves_the_line()
+    {
+        var slots = new AttackSlots(1);
+        slots.Request(99, 100);
+        var a = new EnemyBrain(1, Tuning(), slots);
+        EnemyBrainInput At(params BrainPlayer[] who) => new(new BodyPose(new Vector2(0f, 10f), 0f), TargetState.Standing, false, true, who);
+        a.Step(At(Player(0f, 0f, 100)));
+        Assert.True(slots.IsWaiting(1));
+        // Not in reach of the free-slot switch (6 m), but closer by more than the margin.
+        for (var i = 0; i < 30 && a.TargetId == 100UL; i++) a.Step(At(Player(0f, 0f, 100), Player(0f, 17f, 200)));
+        Assert.Equal(200UL, a.TargetId);
+        Assert.Empty(slots.Waiting(100));
+    }
+
+    [Fact]
+    public void Two_players_at_nearly_the_same_distance_swapping_do_not_stop_it_attacking()
+    {
+        var sim = new EnemySim(1, Tuning(), new AttackSlots(), new Vector2(0f, 0f));
+        var a = Player(0f, 3.0f, 100);
+        var b = Player(0f, -3.1f, 200);
+        var started = false;
+        var switches = 0;
+        ulong? last = null;
+        for (var tick = 1L; tick <= 600 && !started; tick++)
+        {
+            var swapped = (tick / 30) % 2 == 1;
+            BrainPlayer[] players = swapped
+                ? [a with { Position = new Vector2(0f, -3.1f) }, b with { Position = new Vector2(0f, 3.0f) }]
+                : [a, b];
+            sim.Step(tick, players);
+            if (last is not null && sim.Brain.TargetId != last) switches++;
+            last = sim.Brain.TargetId;
+            started = sim.Last.Started is not null;
+        }
+        Assert.True(started, $"never attacked; switched target {switches} times");
+    }
+
+    [Fact]
+    public void A_waiting_enemy_takes_a_free_slot_on_another_player_within_reach()
+    {
+        var slots = new AttackSlots(1);
+        slots.Request(99, 100);
+        var a = new EnemyBrain(1, Tuning(), slots);
+        var p1 = Player(0f, 0f, 100);
+        var p2 = Player(4f, 0f, 200);
+        EnemyBrainInput At(Vector2 at, params BrainPlayer[] who) => new(new BodyPose(at, 0f), TargetState.Standing, false, true, who);
+
+        a.Step(At(new Vector2(0f, 3f), p1, p2));
+        Assert.Equal(200UL, a.TargetId);
+        Assert.True(slots.Holds(1, 200));
+        Assert.Empty(slots.Waiting(100));
+
+        // Beyond the switch distance, or when that player's slot is taken, it keeps waiting.
+        var far = new EnemyBrain(2, Tuning(), slots);
+        far.Step(At(new Vector2(0f, 3f), p1, p2 with { Position = new Vector2(20f, 0f) }));
+        Assert.Equal(100UL, far.TargetId);
+        Assert.True(slots.IsWaiting(2));
+        var taken = new EnemyBrain(3, Tuning(), slots);
+        taken.Step(At(new Vector2(0f, 3f), p1, p2));
+        Assert.Equal(100UL, taken.TargetId);
+        Assert.Equal(new[] { 2UL, 3UL }, slots.Waiting(100));
+    }
+
+    [Fact]
+    public void Reset_ends_the_attack_gives_the_slot_back_and_reports_the_zones()
+    {
+        var slots = new AttackSlots();
+        var brain = new EnemyBrain(1, Tuning(), slots);
+        var input = new EnemyBrainInput(new BodyPose(new Vector2(0f, 1f), 0f), TargetState.Standing, false, true, [Player(0f, 0f)]);
+        brain.Step(input);
+        Assert.Equal(BrainPhase.Windup, brain.Phase);
+        Assert.True(brain.Reset());
+        Assert.Equal(BrainPhase.Idle, brain.Phase);
+        Assert.Null(brain.CurrentStart);
+        Assert.False(slots.HoldsAny(1));
+        Assert.False(brain.Reset());
+        brain.Step(input);
+        Assert.Equal(BrainPhase.Windup, brain.Phase);
+        Assert.False(brain.WindupFullyArmored);
+
+        brain.Step(input with { State = TargetState.Dead });
+        Assert.False(brain.Reset());
+        Assert.Equal(BrainPhase.Dead, brain.Phase);
+    }
+
+    [Fact]
+    public void A_boss_uses_no_slot_and_ranged_enemies_have_their_own()
+    {
+        var slots = new AttackSlots(1, rangedSlotsPerPlayer: 1);
+        slots.Request(98, 100);
+        var boss = new EnemyBrain(1, Tuning() with { SlotClass = SlotClass.None }, slots);
+        var ranged = new EnemyBrain(2, Tuning() with { SlotClass = SlotClass.Ranged }, slots);
+        var input = new EnemyBrainInput(new BodyPose(new Vector2(0f, 1f), 0f), TargetState.Standing, false, true, [Player(0f, 0f)]);
+        boss.Step(input);
+        ranged.Step(input);
+        Assert.Equal(BrainPhase.Windup, boss.Phase);
+        Assert.Equal(BrainPhase.Windup, ranged.Phase);
+        Assert.False(slots.HoldsAny(1));
+        Assert.Equal(new[] { 2UL }, slots.Holders(100, SlotClass.Ranged));
+        Assert.Equal(new[] { 98UL }, slots.Holders(100));
+    }
+
+    [Fact]
+    public void Tactics_choose_the_attack_and_the_walk()
+    {
+        var brain = new EnemyBrain(1, Tuning(Swing("a"), Swing("b")), new AttackSlots(), new SecondAttackFromAfar());
+        var input = new EnemyBrainInput(new BodyPose(new Vector2(0f, 8f), 0f), TargetState.Standing, false, true, [Player(0f, 0f)]);
+        var output = brain.Step(input);
+        Assert.Equal("b", brain.CurrentAttack!.Id);
+        Assert.Equal("b", output.Started!.Attack.Id);
+
+        var walker = new EnemyBrain(2, Tuning() with { Attacks = [] }, new AttackSlots(), new SecondAttackFromAfar());
+        Assert.Equal(new Vector2(5f, 5f), walker.Step(input).MoveTarget);
+    }
+
+    private sealed class SecondAttackFromAfar : IEnemyTactics
+    {
+        public int ChooseAttack(in TacticsContext context) => 1;
+
+        public Vector2? MoveTarget(in TacticsContext context) => new Vector2(5f, 5f);
     }
 
     [Fact]

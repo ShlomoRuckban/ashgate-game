@@ -178,6 +178,43 @@ public class EnemyAttackTests
     }
 
     [Fact]
+    public void An_attack_cycle_below_the_floor_gets_a_longer_cooldown()
+    {
+        // 24 windup + max(4 + 0, 5) = 29 ticks, below the default floor of 45.
+        var quick = Valid() with { WindupTicks = 24, RecoveryTicks = 0, CooldownTicks = 5 };
+        var clean = new EnemyBrainTuning { Attacks = [quick] }.Sanitized(out var problems);
+        Assert.Equal(45 - 24, clean.Attacks[0].CooldownTicks);
+        Assert.Single(problems);
+        Assert.Contains("cycle of 29", problems[0]);
+
+        // Recovery counts toward the cycle: 24 + max(4 + 20, 0) = 48 passes.
+        new EnemyBrainTuning { Attacks = [quick with { RecoveryTicks = 20, CooldownTicks = 0 }] }.Sanitized(out var fine);
+        Assert.Empty(fine);
+
+        var floorOff = new EnemyBrainTuning { MinAttackCycleTicks = 0, Attacks = [quick] }.Sanitized(out var none);
+        Assert.Equal(5, floorOff.Attacks[0].CooldownTicks);
+        Assert.Empty(none);
+    }
+
+    [Fact]
+    public void Brain_tuning_fixes_bad_distances_slot_class_and_cycle_floor()
+    {
+        var clean = new EnemyBrainTuning
+        {
+            RetargetMargin = -1f,
+            SlotSwitchDistance = float.PositiveInfinity,
+            SlotClass = (SlotClass)9,
+            MinAttackCycleTicks = -3,
+        }.Sanitized(out var problems);
+        var defaults = new EnemyBrainTuning();
+        Assert.Equal(defaults.RetargetMargin, clean.RetargetMargin);
+        Assert.Equal(defaults.SlotSwitchDistance, clean.SlotSwitchDistance);
+        Assert.Equal(SlotClass.Melee, clean.SlotClass);
+        Assert.Equal(defaults.MinAttackCycleTicks, clean.MinAttackCycleTicks);
+        Assert.Equal(4, problems.Count);
+    }
+
+    [Fact]
     public void Brain_tuning_with_no_attacks_left_says_so()
     {
         new EnemyBrainTuning { Attacks = [Valid() with { Zones = [] }] }.Sanitized(out var problems);

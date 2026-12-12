@@ -148,6 +148,8 @@ public partial class TelegraphZoneNode : Node3D
         var zone = run.Zone;
         var lift = run.Data.Colour == WarningColour.Orange ? OrangeLift : RedLift;
         GlobalTransform = new Transform3D(new Basis(Vector3.Up, zone.Yaw), new Vector3(zone.Origin.X, zone.FloorY + lift, zone.Origin.Y));
+        // Placed, not moved: without this the first frame is drawn between the old spot (or the origin) and this one.
+        ResetPhysicsInterpolation();
         EnsureMesh();
         ApplyShape(run.Data);
         UpdateVisual();

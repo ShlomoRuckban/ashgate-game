@@ -21,6 +21,7 @@ public static class DevCheats
     public static readonly IReadOnlyDictionary<string, string> EnemyScenes = new Dictionary<string, string>
     {
         [DefaultEnemyKind] = "res://scenes/enemies/BasicEnemy.tscn",
+        ["grunt"] = "res://scenes/enemies/Grunt.tscn",
     };
 
     /// <summary>How far in front of the player <c>spawn_dummy</c> and <c>spawn_enemy</c> put a dummy or enemy, in metres.</summary>

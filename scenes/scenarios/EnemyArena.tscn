@@ -1,0 +1,199 @@
+[gd_scene load_steps=30 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
+[ext_resource type="Material" path="res://scenes/kit/materials/floor.tres" id="floor_mat"]
+[ext_resource type="Material" path="res://scenes/kit/materials/wall.tres" id="wall_mat"]
+[ext_resource type="PackedScene" path="res://scenes/kit/Torch.tscn" id="torch"]
+[ext_resource type="PackedScene" path="res://scenes/kit/Character.tscn" id="character"]
+[ext_resource type="Script" path="res://scripts/Controls/PlayerInput.cs" id="player_input"]
+[ext_resource type="Script" path="res://scripts/Characters/PlayerController.cs" id="player_controller"]
+[ext_resource type="Script" path="res://scripts/Characters/ThirdPersonCamera.cs" id="player_camera"]
+[ext_resource type="Resource" path="res://config/dodge.tres" id="dodge_frames"]
+[ext_resource type="Resource" path="res://config/warrior_attacks.tres" id="attack_frames"]
+[ext_resource type="Resource" path="res://config/guard.tres" id="guard_frames"]
+[ext_resource type="Resource" path="res://config/player_reactions.tres" id="player_reactions"]
+[ext_resource type="Resource" path="res://config/freeze_budget.tres" id="freeze_budget"]
+[ext_resource type="Script" path="res://scripts/Characters/DodgeOverlay.cs" id="dodge_overlay"]
+[ext_resource type="Script" path="res://scripts/Hits/Hurtbox.cs" id="hurtbox"]
+[ext_resource type="Script" path="res://scripts/Hits/ComboTracker.cs" id="combo_tracker"]
+[ext_resource type="Script" path="res://scripts/UI/ComboHud.cs" id="combo_hud"]
+[ext_resource type="NavigationMesh" path="res://scenes/scenarios/enemy_arena_navmesh.tres" id="arena_navmesh"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.35
+height = 1.8
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player_hurtbox"]
+radius = 0.35
+height = 1.8
+
+[sub_resource type="BoxMesh" id="BoxMesh_floor"]
+material = ExtResource("floor_mat")
+size = Vector3(24, 0.2, 24)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
+size = Vector3(24, 0.2, 24)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wall_ns"]
+material = ExtResource("wall_mat")
+size = Vector3(24.6, 4, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wall_ns"]
+size = Vector3(24.6, 4, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wall_ew"]
+material = ExtResource("wall_mat")
+size = Vector3(0.3, 4, 24)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wall_ew"]
+size = Vector3(0.3, 4, 24)
+
+[sub_resource type="BoxMesh" id="BoxMesh_pillar"]
+material = ExtResource("wall_mat")
+size = Vector3(2, 3.4, 2)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_pillar"]
+size = Vector3(2, 3.4, 2)
+
+[node name="EnemyArena" type="Node3D"]
+
+[node name="PlayerInput" type="Node" parent="."]
+script = ExtResource("player_input")
+
+[node name="Lighting" parent="." instance=ExtResource("lighting")]
+
+[node name="Navigation" type="NavigationRegion3D" parent="."]
+navigation_mesh = ExtResource("arena_navmesh")
+
+[node name="Floor" type="StaticBody3D" parent="Navigation"]
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/Floor"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 0)
+mesh = SubResource("BoxMesh_floor")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/Floor"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 0)
+shape = SubResource("BoxShape3D_floor")
+
+[node name="WallNorth" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, -12.15)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallNorth"]
+mesh = SubResource("BoxMesh_wall_ns")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallNorth"]
+shape = SubResource("BoxShape3D_wall_ns")
+
+[node name="WallSouth" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 12.15)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallSouth"]
+mesh = SubResource("BoxMesh_wall_ns")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallSouth"]
+shape = SubResource("BoxShape3D_wall_ns")
+
+[node name="WallWest" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12.15, 2, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallWest"]
+mesh = SubResource("BoxMesh_wall_ew")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallWest"]
+shape = SubResource("BoxShape3D_wall_ew")
+
+[node name="WallEast" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12.15, 2, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallEast"]
+mesh = SubResource("BoxMesh_wall_ew")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallEast"]
+shape = SubResource("BoxShape3D_wall_ew")
+
+[node name="Pillar" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -4)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/Pillar"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.7, 0)
+mesh = SubResource("BoxMesh_pillar")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/Pillar"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.7, 0)
+shape = SubResource("BoxShape3D_pillar")
+
+[node name="Torches" type="Node3D" parent="."]
+
+[node name="North" parent="Torches" instance=ExtResource("torch")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.9, -12)
+
+[node name="South" parent="Torches" instance=ExtResource("torch")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 1.9, 12)
+
+[node name="West" parent="Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -12, 1.9, 0)
+
+[node name="East" parent="Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 12, 1.9, 0)
+
+[node name="Light" parent="Torches/North" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Torches/South" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Torches/West" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Torches/East" index="2"]
+shadow_enabled = false
+
+[node name="ArenaGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6, 3)
+light_color = Color(1, 0.7, 0.45, 1)
+light_energy = 1.6
+omni_range = 14.0
+omni_attenuation = 1.0
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 6)
+collision_layer = 2
+collision_mask = 21
+script = ExtResource("player_controller")
+DodgeFrames = ExtResource("dodge_frames")
+Attacks = ExtResource("attack_frames")
+GuardFrames = ExtResource("guard_frames")
+Reactions = ExtResource("player_reactions")
+ReceivedFreezeBudget = ExtResource("freeze_budget")
+
+[node name="Collision" type="CollisionShape3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_player")
+
+[node name="Character" parent="Player" instance=ExtResource("character")]
+
+[node name="Hurtbox" type="Area3D" parent="Player"]
+collision_layer = 8
+collision_mask = 0
+monitoring = false
+script = ExtResource("hurtbox")
+
+[node name="Shape" type="CollisionShape3D" parent="Player/Hurtbox"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_player_hurtbox")
+
+[node name="PlayerCamera" type="Node3D" parent="."]
+script = ExtResource("player_camera")
+
+[node name="Camera" type="Camera3D" parent="PlayerCamera"]
+current = true
+fov = 65.0
+
+[node name="DodgeOverlay" type="CanvasLayer" parent="."]
+script = ExtResource("dodge_overlay")
+
+[node name="ComboTracker" type="Node" parent="."]
+script = ExtResource("combo_tracker")
+
+[node name="ComboHud" type="CanvasLayer" parent="."]
+script = ExtResource("combo_hud")

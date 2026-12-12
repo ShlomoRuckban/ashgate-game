@@ -43,6 +43,14 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <summary>How far the meshes tip over while downed or dead (placeholder pose).</summary>
     public const float LyingTiltDegrees = 80f;
 
+    /// <summary>
+    /// The enemy kind's data. When set, its life numbers win over this scene's exports: <see cref="EnemyKindData.MaxHp"/>
+    /// replaces <see cref="MaxHp"/>, its flinch and stagger ticks replace <see cref="FlinchTicks"/> and the default stagger,
+    /// and its max poise and launch rule replace the defaults.
+    /// </summary>
+    [Export] public EnemyKindData? Kind { get; set; }
+
+    /// <summary>Ignored when <see cref="Kind"/> is set (the kind's max HP is used).</summary>
     [ExportGroup("Life")]
     [Export(PropertyHint.Range, "1,100000,1")] public int MaxHp { get; set; } = new EnemyTuning().MaxHp;
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int SpawnInTicks { get; set; } = new EnemyTuning().SpawnInTicks;
@@ -172,6 +180,12 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <summary>Own ticks of spawn grace left (<see cref="SpawnGraceTicks"/>).</summary>
     public int SpawnGraceTicksLeft { get; private set; }
 
+    /// <summary>
+    /// Set each physics tick, before this body's, by whatever drives it (<see cref="EnemyAI"/>: a windup that can't be
+    /// interrupted). With the spawn grace it makes this tick's hits not flinch (<see cref="TargetStateMachine.Unflinchable"/>).
+    /// </summary>
+    public bool WindupArmor { get; set; }
+
     public override void _Ready()
     {
         _spawnPoint = GlobalPosition;
@@ -179,9 +193,18 @@ public partial class Enemy : CharacterBody3D, IHittable
         PlatformFloorLayers = DeadBodyMask;
         PlatformOnLeave = PlatformOnLeaveEnum.DoNothing;
         var target = new TargetTuning { FlinchTicks = FlinchTicks, Gravity = Gravity, MaxFallSpeed = MaxFallSpeed, LaunchHeight = LaunchHeight };
+        // Bad kind values (below 0) fall back to the defaults with a warning when the tuning is sanitized below.
+        if (Kind is { } kind)
+            target = target with
+            {
+                FlinchTicks = kind.FlinchTicks,
+                StaggerTicks = kind.StaggerTicks,
+                Poise = new PoiseTuning { MaxPoise = kind.MaxPoise },
+                Launch = kind.Launch,
+            };
         _life = new EnemyLife(new EnemyTuning
         {
-            MaxHp = MaxHp,
+            MaxHp = Kind?.MaxHp ?? MaxHp,
             SpawnInTicks = SpawnInTicks,
             DespawnTicks = DespawnTicks,
             DeathKnockbackMultiplier = DeathKnockbackMultiplier,
@@ -208,6 +231,9 @@ public partial class Enemy : CharacterBody3D, IHittable
         var tick = State.Tick;
         State.Step((float)delta);
         if (State.Tick != tick) StepSpawnGrace(wasSpawning);
+        // Hits still deal damage and poise damage, but don't flinch, launch or knock it back (M4.1d's super armor).
+        State.Unflinchable = !IsDead && (SpawnGraceTicksLeft > 0 || WindupArmor);
+        UpdateArmorTell();
         UpdateCollision();
         UpdatePose();
         UpdateHurtboxPose();
@@ -239,8 +265,6 @@ public partial class Enemy : CharacterBody3D, IHittable
         if (wasSpawning && !IsSpawning && !IsDead) SpawnGraceTicksLeft = Math.Max(SpawnGraceTicks, 0);
         else if (SpawnGraceTicksLeft > 0) SpawnGraceTicksLeft--;
         if (IsDead) SpawnGraceTicksLeft = 0;
-        // Hits still deal damage and poise damage, but don't flinch, launch or knock it back (M4.1d's super armor).
-        State.Unflinchable = SpawnGraceTicksLeft > 0;
     }
 
     /// <summary>Spawning in: players pass through it. Standing: solid. Dead: only lands on the room.</summary>
@@ -408,6 +432,28 @@ public partial class Enemy : CharacterBody3D, IHittable
         _shownFade = fade;
         foreach (var mesh in _meshes) mesh.Transparency = fade;
     }
+
+    /// <summary>Whether the armored-windup tell (a glow over the body) is shown: while <see cref="WindupArmor"/> is on and it is alive.</summary>
+    public bool ArmorTellShown { get; private set; }
+
+    /// <summary>Puts the tell's glow over every mesh of the model, or takes it off.</summary>
+    private void UpdateArmorTell()
+    {
+        var shown = WindupArmor && !IsDead;
+        if (shown == ArmorTellShown) return;
+        ArmorTellShown = shown;
+        foreach (var mesh in _meshes) mesh.MaterialOverlay = shown ? ArmorTellMaterial : null;
+    }
+
+    // Placeholder: an unlit, additive warm glow over the body, so a windup that can't be interrupted reads at a glance.
+    private static readonly StandardMaterial3D ArmorTellMaterial = new()
+    {
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        BlendMode = BaseMaterial3D.BlendModeEnum.Add,
+        AlbedoColor = new Color(1f, 0.75f, 0.3f, 0.45f),
+        CullMode = BaseMaterial3D.CullModeEnum.Back,
+    };
 
     /// <summary>Living enemies in the tree, for <see cref="OffCentres"/>.</summary>
     private static readonly List<Enemy> InTree = [];

@@ -20,13 +20,13 @@ These are outlines. The first chat of each milestone (task `Mx.0`) turns its out
 - M4.3: Three enemy archetypes (melee grunt, ranged, heavy), simple state-machine AI.
 - M4.4: Room flow: gates seal, waves, gates open on clear; a run of rooms.
 - M4.5: Mid-boss and boss pattern framework (phases, break gauge).
-- M4.6: Results screen and grade (time, max combo, damage taken, revives); 3 revives per player.
+- M4.6: Results screen with a grade per category (time, max combo, damage taken, revives) and an overall grade that scales EXP and sets the number of reward chests, live grade badge on the HUD during the run; 3 revives per player.
 
 ## M5: Skills
 
 - M5.1: Skill data format: sequence, cost, cooldown, frame data, effects.
 - M5.2: Sequence matching including directions and air state, fallback to basic attacks on cooldown or low MP.
-- M5.3: Skillbar 1–9, equip rules (no duplicate sequences), HUD.
+- M5.3: Skillbar 1–9 (skills without a sequence, or shortcuts to basic-set skills), HUD.
 - M5.4: Skill tree: unlock, rank, milestone modifier choice. No stat nodes.
 - M5.5: Warrior base skills (placeholder names) and the two advanced branches at level 10.
 - M5.6: Wrath gauge and ultimate.
@@ -40,7 +40,7 @@ These are outlines. The first chat of each milestone (task `Mx.0`) turns its out
 - M6.3: Inventory and equipment UI.
 - M6.4: Enhancement with falling success rates; failure never destroys the item.
 - M6.5: Rune board: about 9 slots, skill-specific runes, set bonuses at 3/4/5/6 with a preview, rarity effects, Mythic skill changes.
-- M6.6: Per-player end-of-dungeon rewards.
+- M6.6: Per-player end-of-dungeon reward chests (count from the grade), loot straight into the player's inventory.
 
 ## M7: Backend (`ashgate-backend`) and persistence
 

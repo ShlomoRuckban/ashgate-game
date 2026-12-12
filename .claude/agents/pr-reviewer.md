@@ -33,6 +33,7 @@ You'll be given a PR number. If not, use the open PR for the current branch (`gh
    - `docs/progress.md` has a new entry on top and an updated "Next up".
    - `design.md` changed only if the design changed, and the PR says SR approved it.
    - Every new asset or placeholder text has a `PROVENANCE.md` row.
+   - The diff, commit messages, branch name, title and body never name the game Ashgate draws its feel from, its developer, its publisher, or anything tying Ashgate to it (CLAUDE.md, "Content rule"). Blocking. Don't name them in your own comment either.
    - The body or progress entry says test-runner, plan-reviewer and designer were run, and what they found was handled.
    - If the task's plan entry says `Gate: SR playtest`, the PR has the `sr-playtest` label.
    - The task's board card is In Review (`gh project item-list 2 --owner ShlomoRuckban --format json`, find the issue). If you can't read the board, say so; it doesn't block.

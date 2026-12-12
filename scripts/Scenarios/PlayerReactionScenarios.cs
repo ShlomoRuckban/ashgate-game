@@ -306,6 +306,7 @@ public sealed class PlayerKnockdownGetUpScenario : Scenario
         {
             ctx.SendNextFrame(InputActions.Dodge, false);
         }
+        if (motor.State == MotorState.GettingUp && motor.ReactionTick == motor.Reactions.GetUpTicks / 2) ctx.Screenshot("getting_up");
         if (_getUpHitFrame < 0 && motor.State == MotorState.GettingUp && motor.ReactionTick == 2)
         {
             _getUpHitFrame = ctx.Frame;

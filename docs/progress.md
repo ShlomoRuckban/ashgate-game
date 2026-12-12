@@ -65,6 +65,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - M4.6a: HP and death must not run only through `TakeHit`, which returns early on a floored or getting-up player. Dead needs its own pass-over posture. Copy the `IsReacting` early-return pattern. `Reset()` clears the get-up invulnerability, so revive invulnerability needs its own timer.
   - M4.3b: a pack hitting every `FlinchTicks + 1` ticks can flinch-lock the player. Check the grunts' cadence against it; the attack-slot cap is the real limit.
   - M4.3b: the enemy should read `config/freeze_budget.tres` instead of `new FreezeBudget()`.
+  - No `KnocksDown` on the sparring post for now (coordinator decision): the test room has no knockdown source until enemies with knockdown attacks (M4.3d heavy) bring one.
+- Screenshots for the PR: `docs/screenshots/m4.1c-flinch.png`, `m4.1c-knocked-down.png`, `m4.1c-getting-up.png` (from `player_flinch_sparring_swing` and `player_knockdown_get_up`, windowed; the latter now also saves a mid-get-up shot).
 - Checks run here after the review fixes and the merge: `dotnet build` 0 warnings, `dotnet test` 1201 passed, Godot import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 149 of 149.
 
 ## 2026-12-12: M4.2b Telegraph zones in the game

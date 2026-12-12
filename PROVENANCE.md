@@ -48,6 +48,7 @@ Rules:
 | `docs/screenshots/m4.1b-spawning.png`, `m4.1b-hp-bar.png`, `m4.1b-dead.png`, `m4.1b-fading.png`, `m4.1b-on-head.png` | Engine renders of the enemy base scenarios (spawning in, the HP bar after a hit, the killing hit, the dead body fading out, a launched enemy landing on another's head) for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m2.2-*.png` | Engine renders of the M2.2 movement and camera scenarios for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m4.1e-down-attack-head-end.png` | Engine render of a down attack hitting the downed training dummy from past its head end, for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
+| `docs/screenshots/m4.1c-flinch.png`, `m4.1c-knocked-down.png`, `m4.1c-getting-up.png` | Engine renders of the player reaction scenarios (a sparring swing flinching the player, the player floored by a knocks-down hit, the invulnerable get-up) for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 
 ## Player-facing text
 

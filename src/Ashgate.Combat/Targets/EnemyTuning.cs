@@ -28,7 +28,7 @@ public sealed record EnemyTuning
 
     public TargetTuning Target { get; init; } = new();
 
-    /// <summary>The enemy's health (sanitized): <see cref="MaxHp"/>, dying at 0.</summary>
+    /// <summary>The enemy's health (sanitized): <see cref="MaxHp"/>, dying at 0. Sanitizes on every read: cache it.</summary>
     public HealthTuning Health => new() { MaxHp = Sanitized(out _).MaxHp, AtZero = HealthAtZero.Die };
 
     /// <summary>A state machine (sanitized tuning) that starts spawning in for <see cref="SpawnInTicks"/>.</summary>

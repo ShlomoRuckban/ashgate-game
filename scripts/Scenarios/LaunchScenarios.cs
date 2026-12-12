@@ -38,6 +38,15 @@ internal sealed class LaunchWatch
     public long? LaunchOwnTick;
     public long? LandOwnTick;
 
+    /// <summary>The same two moments in world ticks (physics frames), which hit-stop doesn't pause.</summary>
+    public long? LaunchWorldTick;
+    public long? LandWorldTick;
+
+    /// <summary>Hit-stop ticks of the player's landed hits from the launch hit to the landing: the most hit-stop can add to the airtime in world ticks.</summary>
+    public int HitStopInAirtime => LaunchWorldTick is { } up && LandWorldTick is { } down
+        ? Hits.Where(h => h.Hit.Outcome == HitOutcome.Hit && h.Hit.Tick >= up && h.Hit.Tick <= down).Sum(h => h.Hit.Reaction.HitStopTicks)
+        : 0;
+
     /// <summary>Highest the dummy's feet got while airborne, above where it stood.</summary>
     public float MaxRise;
 
@@ -64,7 +73,9 @@ internal sealed class LaunchWatch
         {
             if (hit.AttackerId != player.GetInstanceId()) return;
             Hits.Add((hit, _state));
-            if (hit.Kind == AttackKind.Launcher && dummy.State.State == TargetState.Airborne) LaunchOwnTick = dummy.State.Tick;
+            if (hit.Kind != AttackKind.Launcher || dummy.State.State != TargetState.Airborne) return;
+            LaunchOwnTick = dummy.State.Tick;
+            LaunchWorldTick = hit.Tick;
         };
     }
 
@@ -86,7 +97,11 @@ internal sealed class LaunchWatch
         if (state != _state)
         {
             Changes.Add((state, dummy.State.Tick));
-            if (_state == TargetState.Airborne && state == TargetState.Downed) LandOwnTick = dummy.State.Tick;
+            if (_state == TargetState.Airborne && state == TargetState.Downed)
+            {
+                LandOwnTick = dummy.State.Tick;
+                LandWorldTick = (long)Engine.GetPhysicsFrames();
+            }
         }
         _state = state;
     }
@@ -390,8 +405,9 @@ public sealed class DownedDummyPassedOverScenario : Scenario
 /// <summary>
 /// Launch once, then LMB in every chain window (and whenever free) for 5 s, with
 /// no second launcher: the dummy lands downed no later than the airtime bound
-/// from the shipped launch and pop data, and that bound is under 3 s. The
-/// airborne hits still count for the combo and the dummy's HP.
+/// from the shipped launch and pop data (plus the hits' hit-stop in world
+/// ticks), and that bound is under 3 s. The airborne hits still count for the
+/// combo and the dummy's HP.
 /// </summary>
 public sealed class LaunchThenSpamLmbLandsScenario : Scenario
 {
@@ -426,11 +442,14 @@ public sealed class LaunchThenSpamLmbLandsScenario : Scenario
                 ctx.Log($"hits: {_w.Hits.Count}, in the air: {air}");
                 return _w.Launches.Count == 1 && air >= 2;
             })
-            .Check(Last, "it landed downed within the bound", ctx =>
+            .Check(Last, "it landed downed within the bound: on its own clock, and in world ticks with the hits' hit-stop added", ctx =>
             {
                 var bound = JuggleMath.AirtimeBoundTicks(LaunchWatch.Dummy(ctx).State.Tuning);
-                ctx.Log($"airtime {_w.LandOwnTick - _w.LaunchOwnTick} ticks");
-                return _w.LaunchOwnTick is { } up && _w.LandOwnTick is { } down && down - up <= bound;
+                var hitStop = _w.HitStopInAirtime;
+                ctx.Log($"airtime {_w.LandOwnTick - _w.LaunchOwnTick} own ticks, {_w.LandWorldTick - _w.LaunchWorldTick} world ticks; "
+                    + $"bound {bound} + hit-stop {hitStop} = {bound + hitStop}");
+                return _w.LaunchOwnTick is { } up && _w.LandOwnTick is { } down && down - up <= bound
+                    && _w.LaunchWorldTick is { } upWorld && _w.LandWorldTick is { } downWorld && downWorld - upWorld <= bound + hitStop;
             })
             .Check(Last, "airborne hits count for the combo and the dummy's HP", ctx =>
             {
@@ -463,6 +482,169 @@ public sealed class LaunchThenSpamLmbLandsScenario : Scenario
         if (!tap) return;
         _w.Attacks.Tap(ctx, InputActions.AttackLeft);
         _lastTap = ctx.Frame;
+    }
+}
+
+/// <summary>
+/// Launch with no juggle, then S+LMB every 3 ticks for 10 s from the tick the
+/// launcher's cooldown reaches 0: between every landing and the next launch the
+/// dummy is upright (standing or flinching from the blocked relaunches) and
+/// vulnerable for at least the relaunch guard's ticks of its own clock, so
+/// launch, land, get up, relaunch can't lock it.
+/// </summary>
+public sealed class LaunchWakeRelaunchLoopReleasesScenario : Scenario
+{
+    private const int Begin = 20;
+    private const int Loop = 600;
+    private const int MinGuard = 45;
+    // Room for the launch, the observed cooldown (120 ticks shipped, stretched by hit-stop), the loop and a last landing.
+    private const int Last = Begin + 300 + Loop + 60;
+
+    private readonly LaunchWatch _w = new();
+    private int _loopFrom = -1;
+    private int _lastTap = -100;
+    private TargetState _prev = TargetState.Standing;
+    private long _prevOwnTick = -1;
+    private int? _upright;
+    private readonly List<int> _gaps = [];
+
+    public override string Name => "launch_wake_relaunch_loop_releases";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => _w.Setup(ctx), "player 1 m in front of the dummy");
+        LaunchWatch.EveryFrame(s, _w, Begin, Last, Drive);
+        s.Check(Last, "the 10 s loop ran in full and relaunched the dummy at least twice", ctx =>
+            {
+                ctx.Log($"loop from frame {_loopFrom}, launches {_w.Launches.Count}, upright vulnerable own ticks before each relaunch: {string.Join(", ", _gaps)}");
+                return _loopFrom > 0 && _loopFrom + Loop < Last && _gaps.Count >= 2;
+            })
+            .Check(Last, "between every landing and the next launch it stood vulnerable for at least the guard", _ =>
+                _gaps.All(g => g >= MinGuard))
+            .Check(Last, "the shipped relaunch guard is the one this checks", ctx =>
+                LaunchWatch.Dummy(ctx).State.Tuning.RelaunchGuardTicks == MinGuard)
+            .End(Last);
+    }
+
+    private void Drive(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        var dummy = LaunchWatch.Dummy(ctx);
+        var state = dummy.State.State;
+        var ownTick = dummy.State.Tick;
+        if (_prev == TargetState.Airborne && state == TargetState.Downed) _upright = 0;
+        if (_upright is { } n)
+        {
+            if (state == TargetState.Airborne)
+            {
+                _gaps.Add(n);
+                _upright = null;
+            }
+            else if (ownTick != _prevOwnTick && state is TargetState.Standing or TargetState.Flinch && !dummy.State.IsInvulnerable)
+            {
+                _upright = n + 1;
+            }
+        }
+        _prev = state;
+        _prevOwnTick = ownTick;
+
+        if (ctx.Frame == Begin)
+        {
+            _w.TapLaunch(ctx);
+            return;
+        }
+        if (_loopFrom < 0 && _w.Launches.Count == 1 && player.Motor.LauncherCooldownLeft == 0) _loopFrom = ctx.Frame;
+        if (_loopFrom < 0 || ctx.Frame > _loopFrom + Loop || ctx.Frame - _lastTap < 3) return;
+        _w.TapLaunch(ctx);
+        _lastTap = ctx.Frame;
+    }
+}
+
+/// <summary>
+/// A scripted launcher launches the dummy, then a scripted basic hitbox hits it
+/// every 6 ticks while it is airborne (no hit-stop): the pops run out and it
+/// lands downed within the airtime bound, having used every pop.
+/// </summary>
+public sealed class JugglePopsDecayLandsScenario : Scenario
+{
+    private const int LaunchAt = 10;
+    private const int HitEvery = 6;
+    private const int Last = 400;
+
+    private readonly LaunchWatch _w = new();
+    private Hitbox? _launcher;
+    private Hitbox? _basic;
+    private long? _launchOwnTick;
+    private long? _landOwnTick;
+    private int _popsAtLanding = -1;
+    private int _lastHit = -100;
+    private int _airborneHits;
+
+    public override string Name => "juggle_pops_decay_lands";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _w.Setup(ctx);
+                var dummy = LaunchWatch.Dummy(ctx);
+                _launcher = new Hitbox
+                {
+                    Name = "ScenarioLauncher", AttackId = "scenario_launcher", Damage = 1, Kind = AttackKind.Launcher,
+                    Team = Team.Players, Position = dummy.GlobalPosition, StepsItself = true,
+                };
+                _basic = new Hitbox
+                {
+                    Name = "ScenarioBasic", AttackId = "scenario_basic", Damage = 1, Kind = AttackKind.Basic,
+                    Team = Team.Players, Position = dummy.GlobalPosition, StepsItself = true,
+                };
+                ctx.Scene.AddChild(_launcher);
+                ctx.Scene.AddChild(_basic);
+                dummy.HitReceived += hit =>
+                {
+                    if (hit.Outcome != HitOutcome.Hit) return;
+                    if (hit.Kind == AttackKind.Launcher) _launchOwnTick = dummy.State.Tick;
+                    else if (dummy.State.State == TargetState.Airborne) _airborneHits++;
+                };
+            }, "scripted launcher and basic hitboxes on the dummy")
+            .At(LaunchAt, _ => _launcher!.Activate(1), "launch the dummy");
+        for (var f = LaunchAt + 1; f <= Last; f++) s.At(f, Drive, "hit it every 6 ticks while airborne");
+        s.Check(Last, "it was launched and hit in the air more often than it has pops", ctx =>
+            {
+                ctx.Log($"airborne hits {_airborneHits}, pops used at landing {_popsAtLanding}");
+                return _launchOwnTick is not null && _airborneHits > LaunchWatch.Dummy(ctx).State.Tuning.PopCount;
+            })
+            .Check(Last, "it landed downed within the airtime bound with every pop used", ctx =>
+            {
+                var t = LaunchWatch.Dummy(ctx).State.Tuning;
+                var bound = JuggleMath.AirtimeBoundTicks(t);
+                ctx.Log($"airtime {_landOwnTick - _launchOwnTick} ticks, bound {bound}");
+                return _launchOwnTick is { } up && _landOwnTick is { } down && down - up <= bound && _popsAtLanding == t.PopCount;
+            })
+            .End(Last);
+    }
+
+    private void Drive(ScenarioContext ctx)
+    {
+        var dummy = LaunchWatch.Dummy(ctx);
+        var state = dummy.State.State;
+        if (state == TargetState.Airborne)
+        {
+            // Landing resets the pops, so keep the count from the last airborne frame.
+            _popsAtLanding = dummy.State.PopsUsed;
+            if (ctx.Frame - _lastHit >= HitEvery)
+            {
+                _basic!.GlobalPosition = dummy.GlobalPosition;
+                _basic.Activate(1);
+                _lastHit = ctx.Frame;
+            }
+        }
+        else if (state == TargetState.Downed && _launchOwnTick is not null && _landOwnTick is null)
+        {
+            _landOwnTick = dummy.State.Tick;
+        }
     }
 }
 

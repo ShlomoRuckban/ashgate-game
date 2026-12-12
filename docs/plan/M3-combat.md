@@ -272,7 +272,7 @@ Acceptance:
 Depends on: M3.2c, M3.5a  
 Gate: SR playtest (guard and perfect guard feel)
 
-- **Guard (Q):** hold to guard; free to hold; slow movement (data); no attacking while guarding. Guard can start when free and inside an attack's cancel window. Facing is locked while guarding, so moving strafes and backing off keeps the shield to the front. The shield is raised in the placeholder pose.
+- **Guard (Q):** hold to guard; free to hold; slow movement (data); no attacking while guarding. Guard can start when free and inside an attack's cancel window. Facing is locked while guarding, so moving strafes and backing off keeps the shield to the front (replaced by M3.9: the guard faces the camera's forward). The shield is raised in the placeholder pose.
 - **Frontal block:** hits from within a frontal arc (data) are blocked: no damage, a block event, a pushback (data distance). A blocked hit uses up the swing for that target (one hit per activation). Hits from behind land.
 - **Perfect guard:** a hit whose first touch lands within a few ticks of a fresh guard press (data; working assumption 8) is a perfect guard and staggers the attacker.
 - **Guard-breakers:** swings flagged guard-breaking (orange) go through the guard.
@@ -283,7 +283,7 @@ Acceptance:
 - Unit tests: frontal arc edges, perfect guard window edges measured from the first touch, the fresh-press rule, guard-break, a blocked swing not hitting later in the same activation, no attack while guarding, guard from a cancel window.
 - Scenario: guarding the red swing from the front takes no damage and pushes the player back by the data distance (within a tolerance); from behind it lands; a fresh guard press just before the hit staggers the post; an orange swing goes through the guard.
 - Scenario `perfect_guard_mash`: mashing Q through the swing never gives a perfect guard.
-- Scenario: holding Q and S walks backward with the facing unchanged.
+- Scenario: holding Q and S walks backward with the facing unchanged (replaced by M3.9: the guard faces the camera's forward).
 - Screenshots of a block.
 
 ## M3.6: Down attack
@@ -323,3 +323,20 @@ Gate: none
 Acceptance:
 - Unit tests: holster toggle only when free, sprint speed while holstered, an attack press draws and attacks on the same tick, dodge and jump keep the state.
 - Scenario: over the same number of ticks, holstered sprinting covers more distance than running and more than mashing Shift for chained dodges; the PR states the three distances. LMB while holstered draws and attacks.
+
+## M3.9: Guard faces the camera
+
+Depends on: none  
+Gate: SR playtest (guard turning with the mouse)
+
+From SR's M3 playtest (#98): "when i use the shield in Q i want the character to always look against the camera direction". Replaces the M3.5b facing rule (turn to the camera only when the guard goes up with a direction held, then keep the facing).
+
+- While guarding, the character faces the camera's forward (its yaw) on every tick, from the tick the guard goes up, whether or not a direction is held, and turns with the mouse.
+- WASD moves camera-relative at the guard's slow speed (strafe, back off) without turning the body.
+- The frontal arc follows the facing, so the block direction follows the camera on the same tick.
+- Engine-free in the motor: the facing comes from the camera yaw the motor already gets as input.
+
+Acceptance:
+- Unit tests: the guard faces the camera on its first tick with nothing held; the facing follows the camera on the same tick while guarding (also a turn faster than the body turn speed); S backs away from the camera's forward and strafing keeps facing it; block stun and pushback follow the camera while the pushback keeps its direction.
+- The existing guard scenarios keep their intent with the camera behind the player; `guard_backing_off` starts with the body turned away from the camera, so the guard has to turn to the camera's forward.
+- Scenario `guard_turns_with_camera`: guard up, the mouse turns the camera 90°, the body faces the new camera yaw, and a red swing from the new front is blocked.

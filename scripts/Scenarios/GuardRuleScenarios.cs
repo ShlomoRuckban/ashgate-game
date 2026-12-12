@@ -187,8 +187,9 @@ public sealed class GuardBlockStunScenario : Scenario
         s.At(0, ctx =>
             {
                 SparringSetup.Face(ctx);
+                PostHitLog.GuardCamera(ctx);
                 _log.Start(ctx);
-            }, "post in the open, the player in front facing it")
+            }, "post in the open, the player in front facing it, the camera behind it")
             .Press(1, InputActions.Guard)
             .Check(2, "guard up", ctx => DodgeSetup.Player(ctx).Motor.IsGuarding);
         for (var f = 2; f <= LastFrame; f++) s.At(f, Watch, "block, then let go of Q and mash LMB");
@@ -328,9 +329,9 @@ public sealed class GuardPushbackStopsAtLedgeScenario : Scenario
                 // The post 1 m deeper on the ledge, facing +X; the player faces it (-X), its back to the edge.
                 SparringSetup.Post(ctx).GlobalTransform = new Transform3D(new Basis(Vector3.Up, -Mathf.Pi / 2), new Vector3(Start.X - 1f, LedgeTop, 0));
                 DodgeSetup.Player(ctx).Teleport(Start, Mathf.Pi / 2);
-                PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-30));
+                PlayerMovementScenario.Camera(ctx).SetLook(Mathf.Pi / 2, Mathf.DegToRad(-30));
                 _log.Start(ctx);
-            }, "the post on the ledge, the player 0.3 m from the edge facing it")
+            }, "the post on the ledge, the player 0.3 m from the edge facing it, the camera behind it")
             .Press(1, InputActions.Guard)
             .Check(10, "guarding on the ledge, facing the post", ctx =>
                 DodgeSetup.Player(ctx) is { Motor.IsGuarding: true, StandsOnFloor: true } p && Mathf.IsEqualApprox(p.Rotation.Y, Mathf.Pi / 2, 1e-4f));

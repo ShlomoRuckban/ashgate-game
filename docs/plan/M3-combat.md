@@ -2,7 +2,7 @@
 
 Goal: the Warrior fights a training dummy and it feels good. Click chains, hit feel, launches and juggles, guard, down attack, a combo counter and holstering. See design.md, sections Combat, Skills (the basic set only) and Controls.
 
-Refined in task M3.0 against what M2 built (`docs/progress.md`, M2 entries) and revised after plan-reviewer and designer review. Tasks too big for one chat are split: the outline's M3.1 into M3.1a/b, M3.2 into M3.2a/b/c, M3.3 into M3.3a/b, M3.4 into M3.4a/b, M3.5 into M3.5a/b.
+Refined in task M3.0 against what M2 built (`docs/progress.md`, M2 entries) and revised after plan-reviewer and designer review. Tasks too big for one chat are split: the outline's M3.1 into M3.1a/b/c, M3.2 into M3.2a/b/c, M3.3 into M3.3a/b, M3.4 into M3.4a/b, M3.5 into M3.5a/b.
 
 ## How gates work in M3 (SR decision, 2026-12-12)
 
@@ -27,13 +27,13 @@ These are the options recommended on #52, in M3.0 and in the M3.0 review. Every 
 
 - **Buffer windows** (names used below): `DodgeBufferTicks` (9, `config/dodge.tres` `BufferTicks`), `JumpBufferTicks` (6), `AttackBufferTicks` (new, data, M3.2b). A press older than its window when it could first fire is dropped. Per attack: the **chain window** (ticks of the attack in which a click starts the next step) and the **cancel window** (ticks in which a dodge, and later guard and the launcher, cancel the attack).
 - **Priority each tick when the character could act:** dodge, then jump, then a sequence (the launcher, from M3.4a), then a basic chain step. A dodge drops an attack click that is live on the same tick; a jump doesn't: the click survives the jump and is read in the air as the aerial attack (design.md: Jump + LMB = aerial attack; M3.4b).
-- **Clocks.** Each character's gameplay tick (M3.2a) counts its presses, frame data and the lifetime of its hitboxes, so hit-stop (M3.3a) freezes a swing's hitbox with its owner. The resolver orders claims and stamps hit events by the shared world tick (the physics tick; the server's tick in M8), and within one world tick by attacker id, then target id.
+- **Clocks.** Each character's gameplay tick (M3.2a) counts its presses, frame data and the lifetime of its hitboxes, so hit-stop (M3.3a) freezes a swing's hitbox with its owner. The resolver orders claims and stamps hit events by the shared world tick (the physics tick; the server's tick in M8), and within one world tick by attacker id, then target id. Everything else that belongs to one character runs on that character's gameplay tick, so its hit-stop pauses it: the launch cooldown and the combo timeout (the player's tick), the dummy's HP refill and its target states (the dummy's tick).
 - **Scenarios key off observed state, not fixed frames.** Wait for a phase change or an event (attack started, hit event, landed) and check relative to it, so a later task that adds ticks (M3.3a's hit-stop) doesn't break earlier scenarios.
 - **Gameplay ticks.** From M3.2a on, presses and frame data count each character's own gameplay tick, not `Engine.GetPhysicsFrames()`.
 
 ## Target-state machine
 
-One engine-free state machine for things that get hit, created in **M3.1a** (states Standing and Flinch, a per-tick step, and a freeze flag). Later tasks extend it: M3.3a hit-stop freeze and knockback, M3.4a Airborne, Downed and GettingUp (with get-up invulnerability), M3.5a Staggered. The dummy and the sparring attacker both use it; M4 enemies will too.
+One engine-free state machine for things that get hit, created in **M3.1a** (states Standing and Flinch, a per-tick step, and a freeze flag). **M3.1c** makes the dummy a `CharacterBody3D` that moves by the velocity this machine gives each tick. Later tasks extend it: M3.3a hit-stop freeze and knockback, M3.4a Airborne, Downed and GettingUp (with get-up invulnerability), M3.5a Staggered. The dummy and the sparring attacker both use it; M4 enemies will too.
 
 ## Not in M3
 
@@ -42,24 +42,23 @@ Player HP and death (the player only counts damage taken, as in M2.3), MP, coold
 ## Dependency graph
 
 ```
-M3.1b   (no dependencies, nothing depends on it)
+Start together:   M3.1a   M3.1b   M3.2a   M3.2b
 
-M3.1a ──┬──► M3.3b
-        ├──► M3.7
-        ├──► M3.5a ──────────────────────────┐
-        │                                    │
-M3.2a ──┼──► M3.2c ──┬──► M3.3a              │
-M3.2b ──┘            ├──► M3.4a ──┬──► M3.4b │
-                     │            └──► M3.6  │
-                     ├──► M3.8               ▼
-                     └─────────────────────► M3.5b
+M3.1a          ──► M3.1c, M3.3b, M3.5a, M3.7
+M3.1a + M3.2a + M3.2b ──► M3.2c
+M3.2c + M3.1c  ──► M3.3a, M3.4a
+M3.2c          ──► M3.8
+M3.2c + M3.5a  ──► M3.5b
+M3.4a          ──► M3.4b, M3.6
+M3.1b          ──► (nothing depends on it)
 ```
 
-M3.1a, M3.1b, M3.2a and M3.2b start together; M3.3b, M3.5a and M3.7 start once M3.1a is in. After M3.2c, M3.3a, M3.4a, M3.8 and M3.5b (once M3.5a is in too) run in parallel.
+M3.1a, M3.1b, M3.2a and M3.2b start together; M3.1c, M3.3b, M3.5a and M3.7 start once M3.1a is in. M3.3a and M3.4a need both M3.2c and M3.1c. After M3.2c (and M3.1c), M3.3a, M3.4a, M3.8 and M3.5b (once M3.5a is in too) run in parallel.
 
 **Known merge overlaps** (the task that merges second merges `origin/dev` and combines):
 - M3.1a and M3.2a: `PlayerController` / `PlayerInput` (hurtbox vs gameplay tick).
-- M3.1a and M3.1b: how an inactive hitbox looks to the overlay (disabled shape or non-monitoring area).
+- M3.1a and M3.1b: how an inactive hitbox looks to the overlay (its shape is disabled).
+- M3.1c and M3.2c: `scenes/TestRoom.tscn` and the dummy scene (body vs player attack setup).
 - M3.2a and M3.2b: `InputBuffer` (sequence consume rules vs dropping older clicks), `CharacterMotor` and `BufferedMotorActions` (gameplay tick vs the Attacking state and attack priority).
 - M3.3a, M3.4a, M3.5a, M3.5b and M3.6: the hit resolver, the target-state machine and the dummy.
 - M3.3a, M3.4b, M3.5b and M3.8: `CharacterMotor` states and the chain (hit-stop freeze, air attacks, guarding, holstered).
@@ -78,14 +77,13 @@ Replaces the M2.3 stand-ins (`TestHitbox`, the minimum `HitRules` / `HitActivati
 - **Target-state machine** (see above): Standing and Flinch (a hit makes the target flinch for data ticks), a per-tick step and a freeze flag.
 - **Godot side (`scripts/Hits/`):** a `Hitbox` (box shape and offset from data, active for a given number of ticks, queries hurtboxes each tick after bodies have moved) and a `Hurtbox` whose owner implements `IHittable` (or its successor). A new physics layer for hurtboxes; hitboxes query only that layer. An inactive hitbox has its shape disabled (so the M3.1b overlay can tell it apart).
 - **Clocks** (see "Rules for every M3 task"): a hitbox's lifetime advances only when its owner steps it. In M3.1a every owner (the hazard, scripted test hitboxes) steps it once per physics tick; M3.2c steps the player's hitboxes on the player's gameplay tick. The resolver orders claims by the world tick, then attacker id, then target id.
-- **Training dummy:** a `CharacterBody3D` on a new `enemies` layer whose velocity comes from its target-state machine each tick (standing still in M3.1a; M3.3a knockback and M3.4a launch only add states and velocities to it). It has a hurtbox. The player collides with `enemies`; the camera's mask stays `world` only. The dummy counts hits (no HP yet, M3.7).
+- **Training dummy:** gets a hurtbox (a child `Area3D`, so it works on today's node and on M3.1c's body) and the target-state machine, and counts hits (no HP yet, M3.7). Its body and collision are M3.1c.
 - **Player:** gets a hurtbox and takes hits through the new pipeline (still only counting).
 - **Practice hazard:** the test room's `DodgeHazard` keeps working (SR accepted that it ships until real rooms exist), rebuilt on the real `Hitbox`; `TestHitbox` is deleted.
 
 Acceptance:
 - Unit tests for the resolver: outcomes, one hit per activation, an avoided hit followed by a hit in the same activation, the resolver's own state winning over a mismatching claim, event fields, claims on one world tick ordered by attacker id then target id; for the target-state machine: flinch length, freeze; for the hitbox lifetime: an owner that stops stepping keeps the hitbox active for the remaining ticks once it resumes.
 - Scenario: a scripted hitbox activation on the dummy produces exactly one hit event with the right attacker, damage and tick, and the dummy flinches; a second activation produces a second one.
-- Scenario: the player walks into the dummy and is blocked; the camera doesn't move in when the dummy is between it and the player.
 - The `dodge_*` scenarios pass unchanged in what they check.
 
 ## M3.1b: Hitbox overlay fixes
@@ -95,11 +93,28 @@ Gate: none
 
 The M2.4 handoff for the dev `hitboxes` overlay (`scripts/Dev/HitboxOverlay.cs`, dev builds only). Works on any `Area3D` / `CollisionShape3D`, so it doesn't wait for M3.1a's `Hitbox`.
 
-- Disabled `CollisionShape3D`s and non-monitoring `Area3D`s are drawn differently from active ones (dimmer or dashed), so an inactive hitbox is visibly off.
+- Disabled `CollisionShape3D`s are drawn differently from enabled ones (dimmer or dashed), so an inactive hitbox is visibly off. Inactive means the shape is disabled, as in M3.1a; an `Area3D` with `Monitoring` off is not inactive (hitboxes use shape queries, like `TestHitbox`, and keep `Monitoring` off while live).
 - A shape that is resized or replaced redraws (no stale outline from the per-`Shape3D` cache).
 - Overlays of nodes copied with `Node.Duplicate()` are tracked and cleaned up when the copy is freed.
 
-Acceptance: a scenario (`#if DEBUG`) with `hitboxes` on: an active and a disabled area shape are drawn in different colours, and toggling the shape switches its colour; a resized shape's outline changes size; a duplicated area gets an overlay and the overlay count drops back when the copy is freed.
+Acceptance: a scenario (`#if DEBUG`) with `hitboxes` on: an enabled and a disabled area shape are drawn in different colours, an enabled shape on an area with `Monitoring` off is drawn as active, and toggling the shape switches its colour; a resized shape's outline changes size; a duplicated area gets an overlay and the overlay count drops back when the copy is freed.
+
+## M3.1c: Training dummy body and collision
+
+Depends on: M3.1a  
+Gate: none
+
+The M2 handoffs "`TrainingDummy` has no collision" and "enemy collision vs the camera mask". Only M3.3a (knockback) and M3.4a (launch) need the dummy to move, so it runs alongside M3.2c.
+
+- The dummy becomes a `CharacterBody3D` on a new `enemies` physics layer, with gravity, whose velocity comes from M3.1a's target-state machine each tick, counted on the dummy's own tick (a counter stepped once per physics tick, which M3.3a's hit-stop can pause; standing still for now). M3.3a knockback and M3.4a launch only add states and velocities to the machine; neither changes the body.
+- The player collides with `enemies`, so a dodge or a run no longer passes through the dummy. The camera's mask stays `world` only, so the dummy never pulls the camera in.
+- `spawn_dummy` (dev console) spawns the new body.
+
+Acceptance:
+- Scenario: the player runs into the dummy and is blocked; a dodge into it stops at it.
+- Scenario: with the dummy between the camera and the player, the camera arm length doesn't change.
+- Scenario: a velocity set through the target-state machine moves the dummy by the expected distance and it stops at a wall; with none it stays on the floor.
+- The `dev_console` and `dodge_*` scenarios still pass.
 
 ## M3.2a: Gameplay clock and input buffer fixes
 
@@ -113,7 +128,7 @@ Input groundwork, so the chains aren't built on the old clock or on the M2 buffe
 - **Ignored clicks** (working assumption 5): the recapture click and LMB/RMB while Ctrl is held are dropped before they reach the buffer.
 
 Acceptance:
-- Unit tests: a press buffered while the clock is paused is still live after the pause by the same number of gameplay ticks; `fallback_press_not_reused` (an `S+LMB` press consumed as a basic attack doesn't match `S+LMB` later); `launcher_keeps_buffered_dodge` (a Dodge buffered before a sequence fires is still consumable after it).
+- Unit tests: a press buffered while the clock is paused is still live after the pause by the same number of gameplay ticks; `fallback_press_not_reused` (an `S+LMB` press consumed as a basic attack doesn't match `S+LMB` later); `sequence_keeps_buffered_dodge` (a Dodge buffered before a sequence fires is still consumable after it).
 - Scenario: Ctrl down, LMB click, Ctrl up 3 ticks later: nothing attack-related is in the buffer and no `AttackLeft` press reaches gameplay within 20 ticks; the same for RMB; the click that recaptures the mouse after focus loss leaves no press.
 - All existing unit tests and scenarios pass (the dodge and jump buffers keep their windows, counted in gameplay ticks).
 
@@ -125,8 +140,8 @@ Gate: none
 The chain logic and its frame data, in `Ashgate.Combat`, unit-tested, with no Godot. It takes ticks as input, so it doesn't wait for M3.2a.
 
 - **Frame data per attack:** startup, active and recovery ticks; chain window; cancel window; damage; the hitbox box (offset and size in body space); forward lunge distance; movement while attacking. Plus `AttackBufferTicks` for the chain. Validated like `DodgeTuning.Sanitized`.
-- **Chains:** LMB chains up to 3 attacks, RMB up to 2 (counts come from data). A chain advances only on a new click; holding never chains. A click before the chain window opens is buffered (`AttackBufferTicks`) and starts the next step on the window's first tick; a click inside the window starts it on that tick; a click after the attack ends starts a new chain from step 1. When a click advances the chain, all older attack clicks still buffered are dropped, so mashing stops when the player stops.
-- **Switching buttons:** a click of the other button inside the chain window continues at the next step number in that button's chain (L1 then R gives R2), or ends in that chain's finisher; it never restarts at step 1. After a finisher the chain ends.
+- **Chains:** LMB chains up to 3 attacks, RMB up to 2 (counts come from data). A chain advances only on a new click; holding never chains. A click before the chain window opens is buffered (`AttackBufferTicks`) and starts the next step on the window's first tick; a click inside the window starts it on that tick; a click after the attack ends starts a new chain from step 1. The **newest** live attack click advances the chain (not the oldest, which is what `InputBuffer.TryConsume` takes today), and every attack click pressed at or before it is dropped, so mashing stops when the player stops.
+- **Switching buttons:** a click of the other button inside the chain window continues at the next step number in that button's chain (L1 then R gives R2), or at that chain's finisher if it has fewer steps; a switch click never yields step 1. After a finisher the chain ends, and a click after it starts a new chain at step 1.
 - **Press first:** the first attack starts on the press tick when the character is free (working assumption 1).
 - **Facing** (working assumption 4).
 - **Motor:** an `Attacking` state in `CharacterMotor` (like `Dodging`): run input and turning blocked or slowed per attack data; the lunge moves the body. Ground only here (air is M3.4b).
@@ -136,10 +151,10 @@ The chain logic and its frame data, in `Ashgate.Combat`, unit-tested, with no Go
 Acceptance (unit tests; frame data for these tests, not the shipped data: startup ticks 0-3, active 4-6, recovery 7-18, free on tick 19; chain window 7-18; cancel window 7-18; `AttackBufferTicks` 9; `DodgeBufferTicks` 9):
 - Each phase boundary; three clicks give a 3-step LMB chain; holding LMB gives one attack.
 - LMB at attack tick 2: step 2 starts on tick 7. LMB at tick 12: step 2 starts on tick 12. LMB on tick 19: a new chain at step 1. With the chain window moved to 12-18, LMB at tick 2 is dropped (10 ticks old at tick 12) and the attack ends with no step 2.
-- Mashing before the window: step 1 started by a click on its tick 0, then clicks on ticks 1-6 (all before the chain window): step 2 starts on tick 7 and the other clicks are dropped; with no further click, step 2 runs to its end and no step 3 starts.
+- Mashing before the window: step 1 started by a click on its tick 0, then clicks on ticks 1-6 (all before the chain window): on tick 7 the newest live click (tick 6) starts step 2 and the clicks from ticks 1-6 are all dropped; with no further click, step 2 runs to its end and no step 3 starts.
 - A click after the advance: as above, plus one click on step 1's tick 8 (step 2's tick 1, before step 2's chain window): it is buffered and starts step 3 on the first tick of step 2's chain window.
 - Dodge at attack tick 2: the dodge starts on tick 7. With the cancel window moved to 12-18, a dodge at tick 2 is dropped and the attack runs to tick 18. Dodge and LMB both at tick 9: the dodge starts on tick 9, no step 2.
-- Switching: L1 then R in the window gives R2 (the RMB finisher) and the chain ends after it. Over several frame-data sets, alternating L and R clicks for 5 s of perfect timing never restarts a chain at step 1. (The damage comparison runs on the shipped data in M3.2c.)
+- Switching: L1 then R in the window gives R2 (the RMB finisher) and the chain ends after it; an LMB after R2 ends starts a new chain at L1. Over several frame-data sets, no switch click ever yields step 1. (The damage comparison runs on the shipped data in M3.2c.)
 - Jump and LMB on the same tick while free: the jump starts and the click stays live in the buffer (not consumed, not dropped); a dodge and LMB on the same tick: the dodge starts and the click is dropped.
 - Facing: S held for 3 ticks (body turned) then LMB: the attack faces the camera's forward; nothing held: it keeps the facing.
 - Sanitizing.
@@ -164,7 +179,7 @@ Acceptance (scenarios, keyed off observed attack phases):
 
 ## M3.3a: Hit-stop and knockback
 
-Depends on: M3.2c  
+Depends on: M3.1c, M3.2c  
 Gate: SR playtest (hit feel)
 
 - **Hit-stop:** on a hit, the attacker and the target freeze for a few ticks (per-attack data) by pausing their gameplay ticks (M3.2a), not the global clock or time scale. An airborne target's gravity is frozen with it. Overlapping hit-stops take the max, never the sum.
@@ -192,7 +207,7 @@ Acceptance:
 
 ## M3.4a: Launch and juggle
 
-Depends on: M3.2c  
+Depends on: M3.1c, M3.2c  
 Gate: none (judged in M3.4b's playtest)
 
 - **Launcher:** `S+LMB` on the ground is a launching attack, a stand-in for the Warrior's basic-set launch skill (design.md, Skills), fired through the M2.1 sequence matcher with M3.2a's consume rules. It has a cooldown in data (working assumption 2); on cooldown, `S+LMB` falls back to a basic attack. It faces the camera's forward (working assumption 4). M5 turns it into a real skill with MP cost.

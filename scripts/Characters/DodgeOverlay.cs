@@ -1,0 +1,173 @@
+using System.Collections.Generic;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Movement;
+using Godot;
+
+namespace Ashgate.Characters;
+
+/// <summary>
+/// Debug view of the dodge for tuning: a bar at the bottom of the screen with
+/// the frame data (startup grey, invulnerable cyan, recovery orange) and a
+/// marker on the current dodge tick, a cyan tint on the player while it is
+/// invulnerable, and the latest hit outcome with running counts. Reads the
+/// player found in <see cref="PlayerController.Group"/>; changes nothing.
+/// </summary>
+public partial class DodgeOverlay : CanvasLayer
+{
+    private const float BarWidth = 360f;
+    private const float BarHeight = 14f;
+    private const float BarBottomMargin = 96f;
+    private const int FlashFrames = 45;
+
+    private static readonly Color StartupColor = new(0.55f, 0.55f, 0.55f);
+    private static readonly Color InvulnerableColor = new(0.3f, 0.9f, 1f);
+    private static readonly Color RecoveryColor = new(1f, 0.6f, 0.2f);
+    private static readonly Color HitColor = new(1f, 0.3f, 0.25f);
+
+    private readonly List<GeometryInstance3D> _tinted = [];
+    private PlayerController? _player;
+    private Control? _bar;
+    private Label? _label;
+    private Label? _flash;
+    private StandardMaterial3D? _tint;
+    private int _flashLeft;
+
+    /// <summary>What the overlay showed on the latest rendered frame: the player invulnerable.</summary>
+    public bool ShowingInvulnerable { get; private set; }
+
+    /// <summary>The phase the bar showed on the latest rendered frame.</summary>
+    public DodgePhase ShownPhase { get; private set; }
+
+    public override void _Ready()
+    {
+        Layer = 50;
+        _bar = new Control { Name = "Bar", MouseFilter = Control.MouseFilterEnum.Ignore };
+        _bar.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        _bar.Draw += DrawBar;
+        AddChild(_bar);
+        _label = NewLabel("Label", 12);
+        _flash = NewLabel("Flash", 20);
+        _tint = new StandardMaterial3D
+        {
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            AlbedoColor = new Color(InvulnerableColor, 0.45f),
+        };
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_player is null || !IsInstanceValid(_player)) FindPlayer();
+        var motor = _player?.Motor;
+        ShownPhase = motor?.DodgePhase ?? DodgePhase.None;
+        var invulnerable = _player?.IsInvulnerable ?? false;
+        if (invulnerable != ShowingInvulnerable)
+            foreach (var g in _tinted) g.MaterialOverlay = invulnerable ? _tint : null;
+        ShowingInvulnerable = invulnerable;
+
+        if (_label is not null && motor is not null)
+        {
+            var d = motor.Dodge;
+            var phase = ShownPhase == DodgePhase.None ? "" : $"   {ShownPhase.ToString().ToUpperInvariant()} {motor.DodgeTick}";
+            _label.Text = $"Dodge: startup {d.StartupTicks}, i-frames {d.InvulnerableTicks}, recovery {d.RecoveryTicks}, {d.Distance:0.#} m{phase}\n"
+                + $"Hits taken {_player!.HitsTaken} (damage {_player.DamageTaken}), avoided {_player.HitsAvoided}";
+        }
+        if (_flash is not null)
+        {
+            if (_flashLeft > 0) _flashLeft--;
+            _flash.Modulate = _flash.Modulate with { A = _flashLeft / (float)FlashFrames };
+        }
+        Layout();
+        _bar?.QueueRedraw();
+    }
+
+    public override void _ExitTree()
+    {
+        foreach (var g in _tinted)
+            if (IsInstanceValid(g)) g.MaterialOverlay = null;
+        if (_player is not null && IsInstanceValid(_player)) _player.HitReceived -= OnHit;
+    }
+
+    private void FindPlayer()
+    {
+        _tinted.Clear();
+        _player = GetTree().GetFirstNodeInGroup(PlayerController.Group) as PlayerController;
+        if (_player is null) return;
+        _player.HitReceived += OnHit;
+        CollectMeshes(_player);
+    }
+
+    private void CollectMeshes(Node node)
+    {
+        foreach (var child in node.GetChildren())
+        {
+            if (child is MeshInstance3D mesh) _tinted.Add(mesh);
+            CollectMeshes(child);
+        }
+    }
+
+    private void OnHit(HitOutcome outcome, int damage)
+    {
+        if (_flash is null) return;
+        (_flash.Text, _flash.Modulate) = outcome switch
+        {
+            HitOutcome.Hit => ($"HIT  -{damage}", HitColor),
+            HitOutcome.Invulnerable => ("DODGED", InvulnerableColor),
+            _ => ("GOD MODE", Colors.White),
+        };
+        _flashLeft = FlashFrames;
+    }
+
+    private Label NewLabel(string name, int fontSize)
+    {
+        var label = new Label { Name = name, HorizontalAlignment = HorizontalAlignment.Center, MouseFilter = Control.MouseFilterEnum.Ignore };
+        label.AddThemeFontSizeOverride("font_size", fontSize);
+        label.AddThemeColorOverride("font_outline_color", Colors.Black);
+        label.AddThemeConstantOverride("outline_size", 4);
+        AddChild(label);
+        return label;
+    }
+
+    private Rect2 BarRect()
+    {
+        var size = _bar!.Size;
+        return new Rect2((size.X - BarWidth) / 2f, size.Y - BarBottomMargin, BarWidth, BarHeight);
+    }
+
+    private void Layout()
+    {
+        if (_bar is null) return;
+        var rect = BarRect();
+        if (_label is not null)
+        {
+            _label.Size = new Vector2(BarWidth * 2, 40);
+            _label.Position = new Vector2(rect.Position.X - BarWidth / 2, rect.End.Y + 4);
+        }
+        if (_flash is not null)
+        {
+            _flash.Size = new Vector2(BarWidth, 30);
+            _flash.Position = new Vector2(rect.Position.X, rect.Position.Y - 36);
+        }
+    }
+
+    private void DrawBar()
+    {
+        var motor = _player?.Motor;
+        if (_bar is null || motor is null) return;
+        var d = motor.Dodge;
+        var rect = BarRect();
+        var dodging = ShownPhase != DodgePhase.None;
+        var alpha = dodging ? 1f : 0.4f;
+        var perTick = rect.Size.X / d.TotalTicks;
+        var x = rect.Position.X;
+        foreach (var (ticks, color) in new[] { (d.StartupTicks, StartupColor), (d.InvulnerableTicks, InvulnerableColor), (d.RecoveryTicks, RecoveryColor) })
+        {
+            _bar.DrawRect(new Rect2(x, rect.Position.Y, ticks * perTick, rect.Size.Y), new Color(color, alpha));
+            x += ticks * perTick;
+        }
+        _bar.DrawRect(rect, new Color(0, 0, 0, alpha), filled: false, width: 1f);
+        if (!dodging) return;
+        var markerX = rect.Position.X + (motor.DodgeTick + 0.5f) * perTick;
+        _bar.DrawLine(new Vector2(markerX, rect.Position.Y - 5), new Vector2(markerX, rect.End.Y + 5), Colors.White, 3f);
+    }
+}

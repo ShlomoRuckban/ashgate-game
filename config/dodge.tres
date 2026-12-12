@@ -1,0 +1,14 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/DodgeData.cs" id="1_dodge"]
+
+[resource]
+script = ExtResource("1_dodge")
+StartupTicks = 3
+InvulnerableTicks = 12
+RecoveryTicks = 9
+Distance = 4.0
+DirectionLenienceTicks = 3
+BufferTicks = 8
+SprintSpeed = 8.4
+SprintAcceleration = 30.0

@@ -1,4 +1,4 @@
-[gd_scene load_steps=17 format=3]
+[gd_scene load_steps=20 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
 [ext_resource type="PackedScene" path="res://scenes/kit/FloorTile.tscn" id="floor"]
@@ -12,6 +12,9 @@
 [ext_resource type="PackedScene" path="res://scenes/kit/Ledge.tscn" id="ledge"]
 [ext_resource type="Script" path="res://scripts/Characters/PlayerController.cs" id="player_controller"]
 [ext_resource type="Script" path="res://scripts/Characters/ThirdPersonCamera.cs" id="player_camera"]
+[ext_resource type="Resource" path="res://config/dodge.tres" id="dodge_frames"]
+[ext_resource type="Script" path="res://scripts/Characters/DodgeOverlay.cs" id="dodge_overlay"]
+[ext_resource type="Script" path="res://scripts/Hits/TestHitbox.cs" id="test_hitbox"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.35
@@ -233,6 +236,7 @@ shape = SubResource("BoxShape3D_rim_ew")
 collision_layer = 2
 collision_mask = 5
 script = ExtResource("player_controller")
+DodgeFrames = ExtResource("dodge_frames")
 
 [node name="Collision" type="CollisionShape3D" parent="Player"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
@@ -249,3 +253,12 @@ script = ExtResource("player_camera")
 [node name="Camera" type="Camera3D" parent="PlayerCamera"]
 current = true
 fov = 65.0
+
+[node name="DodgeHazard" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.5, 0, 2.5)
+script = ExtResource("test_hitbox")
+Size = Vector3(2, 1.8, 2)
+CycleTicks = 120
+
+[node name="DodgeOverlay" type="CanvasLayer" parent="."]
+script = ExtResource("dodge_overlay")

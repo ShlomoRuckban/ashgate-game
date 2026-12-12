@@ -1,4 +1,5 @@
 using System.Numerics;
+using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 
 namespace Ashgate.Combat.Tests.Movement;
@@ -12,25 +13,27 @@ public class CharacterMotorTests
     private const float Dt = 1f / 60f;
     private static readonly Vector2 Forward = new(0, 1);
 
-    private sealed class Sim(MovementTuning? tuning = null)
+    internal sealed class Sim(MovementTuning? tuning = null, DodgeTuning? dodge = null) : IMotorActions
     {
-        public CharacterMotor Motor { get; } = new(tuning ?? new MovementTuning());
+        public CharacterMotor Motor { get; } = new(tuning ?? new MovementTuning(), 0f, dodge);
         public Vector3 Position;
         public float FloorY;
         public bool OnFloor;
         public int JumpPresses;
+        public readonly Queue<InputCommand> DodgePresses = new();
 
-        public MotorEvents Tick(Vector2 move = default, bool jump = false, bool jumpHeld = false, float yaw = 0f)
+        /// <summary>Ground below which the floor ends (a ledge edge at this Z, toward -Z), or null for an endless floor.</summary>
+        public float? FloorEndsAtZ;
+
+        public MotorEvents Tick(Vector2 move = default, bool jump = false, bool jumpHeld = false, float yaw = 0f,
+            bool dodge = false, Direction dodgeDirection = Direction.None, bool dodgeHeld = false)
         {
             if (jump) JumpPresses++;
-            var events = Motor.Step(new MotorInput(move, yaw, jumpHeld || jump), OnFloor, () =>
-            {
-                if (JumpPresses == 0) return false;
-                JumpPresses--;
-                return true;
-            }, Dt);
+            if (dodge) DodgePresses.Enqueue(new InputCommand(0, CommandKind.Dodge, dodgeDirection, 0, yaw));
+            var events = Motor.Step(new MotorInput(move, yaw, jumpHeld || jump, dodgeHeld), OnFloor, this, Dt);
             Position += Motor.Velocity * Dt;
-            if (Position.Y <= FloorY && Motor.Velocity.Y <= 0)
+            var overFloor = FloorEndsAtZ is not { } edge || Position.Z >= edge;
+            if (overFloor && Position.Y <= FloorY && Motor.Velocity.Y <= 0)
             {
                 Position.Y = FloorY;
                 OnFloor = true;
@@ -46,6 +49,15 @@ public class CharacterMotorTests
         public void Settle()
         {
             for (var i = 0; i < 3; i++) Tick();
+        }
+
+        public bool TryTakeDodge(out InputCommand press) => DodgePresses.TryDequeue(out press);
+
+        public bool TryTakeJump()
+        {
+            if (JumpPresses == 0) return false;
+            JumpPresses--;
+            return true;
         }
     }
 

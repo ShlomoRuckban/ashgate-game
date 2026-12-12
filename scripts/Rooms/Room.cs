@@ -384,8 +384,12 @@ public partial class Room : Node3D, IAttackSlotsOwner
     private void PutBack(Tracked t)
     {
         var enemy = t.Node;
-        if (enemy.GetNodeOrNull<EnemyAI>("AI") is { Brain: { } brain } ai && brain.Reset())
-            foreach (var zone in ai.Zones) zone.Cancel();
+        if (enemy.GetNodeOrNull<EnemyAI>("AI") is { Brain: { } brain } ai)
+        {
+            brain.Reset();
+            // A shot already fired keeps its line until it lands; only zones still in their lead end.
+            ai.CancelZonesInLead();
+        }
         enemy.WindupArmor = false;
         var at = ClearSpot(SpawnPointPosition(t.SpawnPointId) ?? enemy.SpawnPoint, enemy);
         if (!enemy.Reposition(at)) return;

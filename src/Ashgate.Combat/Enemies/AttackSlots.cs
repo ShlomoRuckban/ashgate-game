@@ -23,7 +23,8 @@ public sealed class AttackSlots
 
     public const int DefaultSlotsPerPlayer = 2;
 
-    public const int DefaultRangedSlotsPerPlayer = 2;
+    /// <summary>One, so with the melee two at most three enemies wind up or attack one player at once (M4 decision).</summary>
+    public const int DefaultRangedSlotsPerPlayer = 1;
 
     private readonly Dictionary<(ulong Player, SlotClass Class), List<ulong>> _holders = [];
     private readonly Dictionary<(ulong Player, SlotClass Class), List<ulong>> _waiting = [];

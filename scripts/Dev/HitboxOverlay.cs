@@ -140,7 +140,7 @@ public partial class HitboxOverlay : Node
         {
             if (_enabled) Callable.From(() => AddOverlay(shape)).CallDeferred();
         }
-        else if (!_enabled && node is MeshInstance3D overlay && node.Name == OverlayName && node.GetParent() is CollisionShape3D)
+        else if (node is MeshInstance3D overlay && node.Name == OverlayName && node.GetParent() is CollisionShape3D)
         {
             Callable.From(() =>
             {

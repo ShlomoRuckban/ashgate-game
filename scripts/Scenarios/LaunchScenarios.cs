@@ -563,8 +563,9 @@ public sealed class LaunchWakeRelaunchLoopReleasesScenario : Scenario
 
 /// <summary>
 /// A scripted launcher launches the dummy, then a scripted basic hitbox hits it
-/// every 6 ticks while it is airborne (no hit-stop): the pops run out and it
-/// lands downed within the airtime bound, having used every pop.
+/// every 6 ticks while it is airborne (no hit-stop): it lands downed within the
+/// airtime bound. Hits that can't lift it by the minimum pop lift aren't pops,
+/// so with the shipped data it lands having used all but its last pop.
 /// </summary>
 public sealed class JugglePopsDecayLandsScenario : Scenario
 {
@@ -580,6 +581,13 @@ public sealed class JugglePopsDecayLandsScenario : Scenario
     private int _popsAtLanding = -1;
     private int _lastHit = -100;
     private int _airborneHits;
+    private int _popsSeen;
+    private float _lastPeakAfterLastPop = float.NaN;
+    private float _lowestHitAfterLastPop = float.MaxValue;
+    private int _downedFramesChecked;
+    private float _worstOffDowned;
+    private bool _wasDowned;
+    private int _joltLeftAtLanding = -1;
 
     public override string Name => "juggle_pops_decay_lands";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -606,7 +614,14 @@ public sealed class JugglePopsDecayLandsScenario : Scenario
                 {
                     if (hit.Outcome != HitOutcome.Hit) return;
                     if (hit.Kind == AttackKind.Launcher) _launchOwnTick = dummy.State.Tick;
-                    else if (dummy.State.State == TargetState.Airborne) _airborneHits++;
+                    else if (dummy.State.State == TargetState.Airborne)
+                    {
+                        _airborneHits++;
+                        var lastPop = dummy.State.Tuning.PopCount - 1;
+                        if (_popsSeen == lastPop) _lowestHitAfterLastPop = Mathf.Min(_lowestHitAfterLastPop, dummy.State.Height);
+                        else if (dummy.State.PopsUsed == lastPop) _lastPeakAfterLastPop = dummy.State.LastPeak;
+                        _popsSeen = dummy.State.PopsUsed;
+                    }
                 };
             }, "scripted launcher and basic hitboxes on the dummy")
             .At(LaunchAt, _ => _launcher!.Activate(1), "launch the dummy");
@@ -616,12 +631,34 @@ public sealed class JugglePopsDecayLandsScenario : Scenario
                 ctx.Log($"airborne hits {_airborneHits}, pops used at landing {_popsAtLanding}");
                 return _launchOwnTick is not null && _airborneHits > LaunchWatch.Dummy(ctx).State.Tuning.PopCount;
             })
-            .Check(Last, "it landed downed within the airtime bound with every pop used", ctx =>
+            .Check(Last, "it landed downed within the airtime bound after all but the last pop", ctx =>
             {
                 var t = LaunchWatch.Dummy(ctx).State.Tuning;
                 var bound = JuggleMath.AirtimeBoundTicks(t);
                 ctx.Log($"airtime {_landOwnTick - _launchOwnTick} ticks, bound {bound}");
-                return _launchOwnTick is { } up && _landOwnTick is { } down && down - up <= bound && _popsAtLanding == t.PopCount;
+                return _launchOwnTick is { } up && _landOwnTick is { } down && down - up <= bound
+                    && _popsAtLanding == t.PopCount - 1;
+            })
+            .Check(Last, "why the last pop never came: after the third pop the last peak is under 0.5 m, and every later hit "
+                + "was too high for the last pop's peak (the drop lower) to lift it the minimum pop lift", ctx =>
+            {
+                var t = LaunchWatch.Dummy(ctx).State.Tuning;
+                var highestPoppable = _lastPeakAfterLastPop - t.PopPeakDrop - t.MinPopLift;
+                ctx.Log($"last peak after the third pop {_lastPeakAfterLastPop:0.000} m, lowest later hit "
+                    + $"{_lowestHitAfterLastPop:0.000} m, a pop needs a hit at or below {highestPoppable:0.000} m");
+                return _lastPeakAfterLastPop < 0.5f && _lowestHitAfterLastPop < float.MaxValue
+                    && _lowestHitAfterLastPop > highestPoppable;
+            })
+            .At(Last, ctx =>
+            {
+                ctx.Log($"jolt frames left on the last airborne frame {_joltLeftAtLanding}");
+                if (_joltLeftAtLanding <= 1)
+                    ScenarioContext.Fail($"setup: no jolt was running when the dummy landed (frames left {_joltLeftAtLanding}), so the downed pose check proves nothing");
+            }, "a jolt is still running when the dummy lands")
+            .Check(Last, "while downed, from the frame after landing, the meshes show the plain downed pose (no jolt on top)", ctx =>
+            {
+                ctx.Log($"downed frames checked {_downedFramesChecked}, worst off the downed pose {_worstOffDowned:0.000} deg");
+                return _downedFramesChecked > 0 && _worstOffDowned < 0.05f;
             })
             .End(Last);
     }
@@ -630,10 +667,18 @@ public sealed class JugglePopsDecayLandsScenario : Scenario
     {
         var dummy = LaunchWatch.Dummy(ctx);
         var state = dummy.State.State;
+        // The pose is set before the move that lands the dummy, so it shows Downed from the next frame.
+        if (state == TargetState.Downed && _wasDowned)
+        {
+            _downedFramesChecked++;
+            _worstOffDowned = Mathf.Max(_worstOffDowned, DummyPose.OffDownedDegrees(dummy));
+        }
+        _wasDowned = state == TargetState.Downed;
         if (state == TargetState.Airborne)
         {
             // Landing resets the pops, so keep the count from the last airborne frame.
             _popsAtLanding = dummy.State.PopsUsed;
+            _joltLeftAtLanding = dummy.JoltTicksLeft;
             if (ctx.Frame - _lastHit >= HitEvery)
             {
                 _basic!.GlobalPosition = dummy.GlobalPosition;

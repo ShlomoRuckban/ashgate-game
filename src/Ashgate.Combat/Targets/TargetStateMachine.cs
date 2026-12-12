@@ -51,6 +51,21 @@ public sealed record TargetTuning
     /// <summary>Pops per airtime: pop k (0-based) rises <see cref="PopHeight"/> × (1 − k / PopCount); from then on hits don't pop (0 = never).</summary>
     public int PopCount { get; init; } = 4;
 
+    /// <summary>
+    /// How much lower each pop peaks than the launch or pop before it in the same airtime, metres,
+    /// so a juggle steps down instead of returning to the launch peak.
+    /// </summary>
+    public float PopPeakDrop { get; init; } = 0.2f;
+
+    /// <summary>Smallest <see cref="PopPeakDrop"/> sanitizing allows, metres: at 0 the pops hang near the launch peak again.</summary>
+    public const float MinPopPeakDrop = 0.05f;
+
+    /// <summary>
+    /// Least a pop must lift the feet above where they are hit, metres; a hit that would lift
+    /// less isn't a pop (no lift, no pop used), so it doesn't spend a pop on a twitch.
+    /// </summary>
+    public float MinPopLift { get; init; } = 0.15f;
+
     /// <summary>Ticks the target lies on the ground after landing from a launch.</summary>
     public int DownedTicks { get; init; } = 60;
 
@@ -108,6 +123,21 @@ public sealed record TargetTuning
             problems.Add($"{nameof(PopHeight)} {PopHeight} must be 0 or more; using {defaults.PopHeight}");
             result = result with { PopHeight = defaults.PopHeight };
         }
+        if (!float.IsFinite(PopPeakDrop) || PopPeakDrop > MaxLaunchHeight)
+        {
+            problems.Add($"{nameof(PopPeakDrop)} {PopPeakDrop} must be {MinPopPeakDrop} to {MaxLaunchHeight}; using {defaults.PopPeakDrop}");
+            result = result with { PopPeakDrop = defaults.PopPeakDrop };
+        }
+        else if (PopPeakDrop < MinPopPeakDrop)
+        {
+            problems.Add($"{nameof(PopPeakDrop)} {PopPeakDrop} is below {MinPopPeakDrop}, which lets pops hang near the launch peak again; using {MinPopPeakDrop}");
+            result = result with { PopPeakDrop = MinPopPeakDrop };
+        }
+        if (!(MinPopLift >= 0f) || !float.IsFinite(MinPopLift) || MinPopLift > MaxLaunchHeight)
+        {
+            problems.Add($"{nameof(MinPopLift)} {MinPopLift} must be 0 to {MaxLaunchHeight}; using {defaults.MinPopLift}");
+            result = result with { MinPopLift = defaults.MinPopLift };
+        }
         if (!(SlamDriveSpeed > 0f) || !float.IsFinite(SlamDriveSpeed))
         {
             problems.Add($"{nameof(SlamDriveSpeed)} {SlamDriveSpeed} must be above 0; using {defaults.SlamDriveSpeed}");
@@ -151,10 +181,11 @@ public sealed class TargetStateMachine
     private int _planarTicksLeft;
     private float _verticalSpeed;
 
-    // Launch and juggle: the body's height (feet), the floor it last stood on, the airtime's peak and pops used.
+    // Launch and juggle: the body's height (feet), the floor it last stood on, the airtime's peak, the latest launch or pop peak and pops used.
     private float _height;
     private float _floorHeight;
     private float _peakHeight;
+    private float _lastPeak;
     private int _popsUsed;
     private float _tickSeconds = DefaultTickSeconds;
 
@@ -213,6 +244,9 @@ public sealed class TargetStateMachine
     /// <summary>Highest the feet may get in the current airtime: the launch floor plus <see cref="TargetTuning.LaunchHeight"/>.</summary>
     public float PeakHeight => _peakHeight;
 
+    /// <summary>Peak of the latest launch or pop in the current airtime; the next pop peaks at least <see cref="TargetTuning.PopPeakDrop"/> lower.</summary>
+    public float LastPeak => _lastPeak;
+
     /// <summary>Pops used in the current airtime.</summary>
     public int PopsUsed => _popsUsed;
 
@@ -262,21 +296,30 @@ public sealed class TargetStateMachine
         // Off a ledge the last floor is above it: measuring from there would send it past every hitbox.
         var from = OnFloor ? _floorHeight : MathF.Min(_floorHeight, _height);
         _peakHeight = from + Tuning.LaunchHeight;
+        _lastPeak = _peakHeight;
         _verticalSpeed = SpeedForRise(_peakHeight - _height);
     }
 
     /// <summary>
-    /// A basic hit in the air sets (never adds) the upward speed for this
-    /// airtime's next pop, capped so the feet never pass <see cref="PeakHeight"/>;
-    /// a target already rising faster keeps its speed, so a hit never lowers a
-    /// launch. Once the pops are used up, hits leave the fall alone.
+    /// A basic hit in the air pops the target: it sets (never adds) the upward
+    /// speed so the feet peak at that pop's rise above where they are, but at least
+    /// <see cref="TargetTuning.PopPeakDrop"/> below <see cref="LastPeak"/> (so never
+    /// above <see cref="PeakHeight"/>). Only a pop that would take the target higher than
+    /// its current flight is already heading, and by at least <see cref="TargetTuning.MinPopLift"/>
+    /// above where it is, is used; any other hit leaves the motion, the peak and the pops
+    /// alone, so a hit never shortens the airtime. Once the pops are used up, hits leave the fall alone.
     /// </summary>
     private void Pop()
     {
         var rise = Tuning.PopRise(_popsUsed);
         if (rise <= 0f) return;
+        var peak = MathF.Min(_height + rise, _lastPeak - Tuning.PopPeakDrop);
+        // The tolerance lets a pop whose rise equals MinPopLift through despite float rounding.
+        if (peak - _height < Tuning.MinPopLift - 1e-4f) return;
+        if (peak <= _height + RiseForSpeed(_verticalSpeed)) return;
         _popsUsed++;
-        _verticalSpeed = MathF.Max(_verticalSpeed, SpeedForRise(MathF.Min(rise, _peakHeight - _height)));
+        _verticalSpeed = SpeedForRise(peak - _height);
+        _lastPeak = peak;
     }
 
     /// <summary>
@@ -299,6 +342,13 @@ public sealed class TargetStateMachine
     /// </summary>
     private float SpeedForRise(float rise) =>
         rise > 0f ? MathF.Sqrt(2f * Tuning.Gravity * rise) + Tuning.Gravity * _tickSeconds / 2f : 0f;
+
+    /// <summary>How much higher a target moving up at <paramref name="speed"/> still gets: the inverse of <see cref="SpeedForRise"/>.</summary>
+    private float RiseForSpeed(float speed)
+    {
+        var v = speed - Tuning.Gravity * _tickSeconds / 2f;
+        return v > 0f ? v * v / (2f * Tuning.Gravity) : 0f;
+    }
 
     /// <summary>
     /// Applies a resolved hit with its <paramref name="reaction"/>: a landed hit

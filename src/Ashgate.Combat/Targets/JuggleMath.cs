@@ -3,7 +3,7 @@ namespace Ashgate.Combat.Targets;
 /// <summary>
 /// How long a launched target can stay up, from its <see cref="TargetTuning"/>.
 /// After the launch and after each pop the target rises at most that pop's
-/// rise and then falls from at most the launch height, so each of those
+/// rise and then falls from at most that pop's highest peak, so each of those
 /// stretches is bounded; pops run out after <see cref="TargetTuning.PopCount"/>,
 /// so the whole airtime is bounded without a hit counter. Hit-stop (frozen
 /// ticks) is not counted here.
@@ -25,9 +25,19 @@ public static class JuggleMath
     /// <summary>Airtime of a launch from the floor with no further hits, in seconds.</summary>
     public static double LaunchAirtimeSeconds(TargetTuning t) => RiseSeconds(t, t.LaunchHeight) + FallSeconds(t, t.LaunchHeight);
 
-    /// <summary>Longest airtime pop <paramref name="index"/> can leave: its rise, then a fall from the launch height.</summary>
-    public static double PopAirtimeSeconds(TargetTuning t, int index) =>
-        RiseSeconds(t, Math.Min(t.PopRise(index), t.LaunchHeight)) + FallSeconds(t, t.LaunchHeight);
+    /// <summary>
+    /// Highest pop <paramref name="index"/> (0-based) can peak above the launch floor, metres: each
+    /// pop peaks at least <see cref="TargetTuning.PopPeakDrop"/> below the launch or pop before it,
+    /// and a hit that wouldn't lift the target isn't a pop and leaves its motion alone.
+    /// </summary>
+    public static double PopPeakHeight(TargetTuning t, int index) => Math.Max(0, t.LaunchHeight - (index + 1) * (double)t.PopPeakDrop);
+
+    /// <summary>Longest airtime pop <paramref name="index"/> can leave: its rise, then a fall from its highest peak.</summary>
+    public static double PopAirtimeSeconds(TargetTuning t, int index)
+    {
+        var peak = PopPeakHeight(t, index);
+        return peak > 0 ? RiseSeconds(t, Math.Min(t.PopRise(index), peak)) + FallSeconds(t, peak) : 0;
+    }
 
     /// <summary>
     /// Most ticks of the target's own clock from a launch to landing, whatever

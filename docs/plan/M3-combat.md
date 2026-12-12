@@ -359,6 +359,25 @@ Acceptance:
 - Scenario: a swap saves the new side; the saved side is restored on start; a missing or corrupt file, or bad values, mean the left shoulder; the player's own file is untouched.
 - The new action is in the shipped bindings with its default, and a player bindings file from before it existed still gets the default.
 
+## M3.11: Juggle pops step down instead of returning to the launch peak
+
+Depends on: none  
+Gate: SR playtest (juggle feel)
+
+From SR's M3 playtest (#101): after a launch, hitting the dummy in the air makes it seem to float. Measured cause: every pop aimed back at the launch peak, so the dummy hung at the top again and again (in "launch, then L1 L2 L3 from the ground" it reached the launch peak three times and spent 41 frames at or above 90% of it). SR chose fix A: each pop lifts the target lower than the one before. Hit-stop stays as it is. Working assumption 3 holds: pops set and never add speed, never rise above the launch height, and only a new launch restores full height.
+
+- Each pop peaks at its decayed rise above where it is hit, but at least a data drop (`PopPeakDrop`, `TargetTuning` and the dummy's exported property, sanitized) below the peak of the launch or pop before it. A hit pops only when that peak is above where the current flight is already heading and at least `MinPopLift` (data, 0.15 m) above where it is; otherwise it leaves the motion, the peak and the pop count alone, so a hit never shortens the airtime (designer review). `PopPeakDrop` is at least 0.05 m (at 0 the float comes back).
+- **Hit jolt (presentation only):** a basic hit that lands on the airborne dummy without popping it tips the dummy's meshes away from the attacker and lets them settle over a few ticks (strength and length exported on the dummy), so the hit doesn't read as a whiff. It changes no motion, state or outcome.
+- `JuggleMath`'s airtime bound follows the lowered peaks.
+
+Acceptance:
+- Unit tests: each pop peaks at least the drop below the launch or pop before; no single hit and no steady rhythm shortens the airtime below a launch alone's; a hit that wouldn't lift higher, or would lift less than `MinPopLift`, changes nothing; the bound uses the lowered peaks; sanitizing (including the 0.05 m drop minimum).
+- Scenario `juggle_pops_step_down` (timed input: L1 waits until the falling dummy is below 1.3 m): at least two of the hits lift the dummy above its hit height, each lift lower than the one before, nothing within 5 cm of the launch peak after the first lift, airtime at least the launch alone's plus some ticks, and fewer frames near the top than the 41 the same input gives with the old `Pop()`.
+- Scenario `juggle_natural_chain`: launcher, then L1, L2, L3 each on the first tick of its chain window with no wait: the dummy lands within the airtime bound and no sooner than after a launch alone, and every airborne hit that didn't pop jolted it. Each jolt turns the meshes visibly, by about `JoltDegrees` from rest, on its first frame, and they are back at rest `JoltTicks` + 1 frames later while still airborne, for every jolt.
+- Scenario `launch_then_l1_while_rising_not_shorter`: launcher, then L1 on the first tick of its chain window: the dummy is still rising when L1 hits, L1 doesn't zero the dummy's vertical speed and its own-tick airtime is at least a launch alone's.
+- `juggle_pops_decay_lands` (a basic hit every 6 ticks) is tightened: it lands within the bound having used exactly `PopCount − 1` pops (3). It also asserts why: after the third pop the last peak is under 0.5 m, and every later hit is higher than that peak − `PopPeakDrop` − `MinPopLift`, so no later hit can pop. While downed, from the frame after landing, the meshes show the plain downed pose (no jolt on top; the jolt ends when the dummy leaves the air), with a jolt still running on the last airborne frame as setup.
+- `launch_then_spam_lmb_lands` and `launch_juggle_slam` still pass (A1 and A2 still reach the dummy).
+
 ## M3.12: Enlarge the test room
 
 Depends on: none  

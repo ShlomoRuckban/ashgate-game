@@ -17,6 +17,7 @@ DelayTicks = 30
 [resource]
 script = ExtResource("1_room")
 Waves = [SubResource("Resource_wave1")]
+ExitOpensOnClear = false
 GateCloseTicks = 30
 GateOpenTicks = 30
 GateApproachMargin = 0.4

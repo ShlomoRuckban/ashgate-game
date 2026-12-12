@@ -14,7 +14,7 @@ namespace Ashgate.Dungeon;
 /// A dungeon run in the game, driving the engine-free <see cref="DungeonRunFlow"/>: the dungeon's rooms are the
 /// <see cref="Room"/> children of "Rooms", in order (the last one is the final room). The run starts when a living
 /// player overlaps the start trigger ("RunStart"), and every player's combo max is reset then. A boss room
-/// (<see cref="BossRooms"/>) reports "entered" on its seal, and clearing the final room ends the run (its exit gate stays shut). After the end
+/// (<see cref="BossRooms"/>) reports "entered" on its seal, and clearing the final room ends the run. After the end
 /// the player goes back to the test room (<see cref="ReturnScene"/>) after <see cref="ReturnDelayTicks"/>.
 /// </summary>
 public partial class DungeonRun : Node3D
@@ -138,8 +138,6 @@ public partial class DungeonRun : Node3D
                 _flow.RoomSealed(room, e.Tick, _events);
                 break;
             case RoomEventKind.Cleared:
-                // The final room's exit leads to a dead end: it stays shut (the room just started opening it).
-                if (room == _rooms.Count - 1) _rooms[room].ExitGate?.SetAt(closed: true);
                 _flow.RoomCleared(room, e.Tick, _events);
                 break;
             default:

@@ -35,6 +35,12 @@ public sealed record RoomData
     public bool AllWavesDropped { get; init; }
 
     /// <summary>
+    /// Whether clearing the room opens its exit gate. Off for a room whose exit leads nowhere (a dungeon's final room).
+    /// A corridor (no waves) never seals, and its exit is always open.
+    /// </summary>
+    public bool ExitOpensOnClear { get; init; } = true;
+
+    /// <summary>
     /// A copy that only holds spawns whose kind is in <paramref name="knownKinds"/> and whose
     /// spawn point is in <paramref name="spawnPointIds"/> and not used earlier in the same wave,
     /// with one problem line per skipped spawn or fixed value. A wave left with no spawns is
@@ -110,6 +116,6 @@ public sealed record RoomData
         var allDropped = waves.Count == 0 && (source.Count > 0 || AllWavesDropped);
         if (source.Count > 0 && waves.Count == 0) found.Add("no wave is left; the room seals and clears on the same tick");
         problems = found;
-        return new RoomData { Waves = waves, AllWavesDropped = allDropped };
+        return new RoomData { Waves = waves, AllWavesDropped = allDropped, ExitOpensOnClear = ExitOpensOnClear };
     }
 }

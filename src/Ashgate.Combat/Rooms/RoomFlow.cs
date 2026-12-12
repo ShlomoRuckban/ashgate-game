@@ -89,7 +89,7 @@ public sealed class RoomFlow
 
     public bool EntryGateOpen => Phase is RoomPhase.Open or RoomPhase.Cleared;
 
-    public bool ExitGateOpen => Phase == RoomPhase.Cleared || IsCorridor;
+    public bool ExitGateOpen => (Phase == RoomPhase.Cleared && Data.ExitOpensOnClear) || IsCorridor;
 
     /// <summary>
     /// The owner calls this on every world tick for each player overlapping the entry trigger,

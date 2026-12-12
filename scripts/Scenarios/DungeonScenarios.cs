@@ -74,7 +74,7 @@ public sealed class DungeonWalkthroughScenario : Scenario
             _testRoom = ctx.Scene;
             var player = ctx.Get<PlayerController>("Player");
             player.GodMode = true;
-            // 3 m in front of the archway's trigger, facing it (south, +Z).
+            // 3.6 m in front of the archway's middle (2.2 m in front of its front face), facing it (south, +Z).
             var archway = ctx.Get<Node3D>("DungeonArchway").GlobalPosition;
             player.Teleport(archway with { Y = 0, Z = archway.Z - 3.6f }, Mathf.Pi);
             ctx.Get<ThirdPersonCamera>("PlayerCamera").SetLook(Mathf.Pi, Mathf.DegToRad(-15));
@@ -183,8 +183,9 @@ public sealed class DungeonWalkthroughScenario : Scenario
         }
         if (!_roomEvents.Any(e => e.Room == run.Rooms.Count - 1 && e.Kind == RoomEventKind.Cleared)) return;
         _finalExitWatched++;
-        if (_finalExitOpen is null && run.Rooms[^1].ExitGate is { } last && (last.State != GateState.Closed || last.Progress < 1f))
-            _finalExitOpen = $"{last.State} {last.Progress:0.00} on frame {ctx.Frame}";
+        var final = run.Rooms[^1];
+        if (_finalExitOpen is null && final.ExitGate is { } last && (last.State != GateState.Closed || last.Progress < 1f || final.Flow.ExitGateOpen))
+            _finalExitOpen = $"{last.State} {last.Progress:0.00}, flow says open {final.Flow.ExitGateOpen}, on frame {ctx.Frame}";
     }
 }
 #endif
@@ -449,8 +450,96 @@ public sealed class DungeonEntranceCameraClearScenario : Scenario
 }
 
 /// <summary>
-/// Brushing past the dungeon archway doesn't load the dungeon: running east along the south wall (1.2 m off it) into the
-/// archway, with a dodge, and then running past its front with a dodge in front of its opening, the scene is still the test room.
+/// Pins the archway's margin. Walking straight in from 12.6 m (facing south, in the opening's middle), a player who
+/// comes to rest at z 13.9 is still in the test room 30 frames later. Walking on, the dungeon loads after the player
+/// passes 13.9 and no later than 2 frames after they reach z 14.2.
+/// </summary>
+public sealed class ArchwayRecessThresholdScenario : Scenario
+{
+    private const int Last = 240;
+    private const float StayZ = 13.9f;
+    private const float LoadZ = 14.2f;
+
+    /// <summary>
+    /// W is let go this far before <see cref="StayZ"/>: the release reaches gameplay two ticks later and the player then
+    /// slows to a stop, so letting go at 13.9 itself would carry them past it.
+    /// </summary>
+    private const float ReleaseLead = 0.36f;
+
+    private int _releaseFrame = -1;
+    private int _restFrame = -1;
+    private float _restZ = float.NaN;
+    private int _walkOnFrame = -1;
+    private int _reachedLoadZ = -1;
+    private int _loadFrame = -1;
+    private float _zBeforeLoad = float.NaN;
+    private float _lastZ;
+
+    public override string Name => "archway_recess_threshold";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            var player = ctx.Get<PlayerController>("Player");
+            player.GodMode = true;
+            player.Teleport(new Vector3(-7.5f, 0, 12.6f), Mathf.Pi);
+            ctx.Get<ThirdPersonCamera>("PlayerCamera").SetLook(Mathf.Pi, Mathf.DegToRad(-15));
+        }, "in front of the archway, facing it");
+        s.Press(1, InputActions.MoveForward);
+        for (var f = 1; f <= Last; f++) s.At(f, Watch, "walk in");
+        s.Check(Last, "a player at rest at z 13.9 stays in the test room for 30 frames", ctx =>
+            {
+                ctx.Log($"W let go on frame {_releaseFrame}, at rest on frame {_restFrame} at z {_restZ:0.000}; walked on from frame {_walkOnFrame}");
+                return _restFrame > 0 && Mathf.Abs(_restZ - StayZ) < 0.01f && _walkOnFrame >= _restFrame + 30
+                    && (_loadFrame < 0 || _loadFrame > _walkOnFrame);
+            })
+            .Check(Last, "walking on, the dungeon loads past z 13.9 and within 2 frames of reaching z 14.2", ctx =>
+            {
+                ctx.Log($"loaded on frame {_loadFrame}, the player last seen at z {_zBeforeLoad:0.000}; z 14.2 reached on frame {_reachedLoadZ}");
+                return _loadFrame > _walkOnFrame && _zBeforeLoad > StayZ
+                    && (_reachedLoadZ < 0 || _loadFrame - _reachedLoadZ <= 2)
+                    && ctx.Tree.CurrentScene?.SceneFilePath == DungeonRun.DungeonScene;
+            })
+            .End(Last);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        if (_loadFrame >= 0) return;
+        if (ctx.Tree.CurrentScene != ctx.Scene)
+        {
+            _loadFrame = ctx.Frame;
+            _zBeforeLoad = _lastZ;
+            return;
+        }
+        var player = ctx.Get<PlayerController>("Player");
+        var z = player.GlobalPosition.Z;
+        _lastZ = z;
+        if (_releaseFrame < 0 && z >= StayZ - ReleaseLead)
+        {
+            _releaseFrame = ctx.Frame;
+            ctx.SendNextFrame(InputActions.MoveForward, false);
+        }
+        else if (_releaseFrame > 0 && _restFrame < 0 && ctx.Frame > _releaseFrame + 2 && player.Velocity.LengthSquared() < 1e-6f)
+        {
+            _restFrame = ctx.Frame;
+            _restZ = z;
+        }
+        else if (_restFrame > 0 && _walkOnFrame < 0 && ctx.Frame >= _restFrame + 30)
+        {
+            _walkOnFrame = ctx.Frame;
+            ctx.SendNextFrame(InputActions.MoveForward, true);
+        }
+        if (_walkOnFrame > 0 && _reachedLoadZ < 0 && z >= LoadZ) _reachedLoadZ = ctx.Frame;
+    }
+}
+
+/// <summary>
+/// Brushing past the dungeon archway doesn't load the dungeon. First the player runs east along the south wall, 1.2 m off
+/// it (where the first archway's trigger reached), and dodges: the recess's west side wall stops them at x -10.05, before
+/// the opening. Then they run past the archway's front, dodging in front of the opening. The scene stays the test room.
 /// </summary>
 public sealed class ArchwayWallBrushStaysScenario : Scenario
 {
@@ -484,13 +573,13 @@ public sealed class ArchwayWallBrushStaysScenario : Scenario
             {
                 ctx.Get<PlayerController>("Player").GodMode = true;
                 _archway = ctx.Get<Node3D>("DungeonArchway").GlobalPosition;
-                // 1.2 m off the south wall (the band right in front of the archway), 5.5 m west of its middle.
+                // 1.2 m off the south wall, 5.5 m west of the archway's middle.
                 Place(ctx, new Vector3(_archway.X - 5.5f, 0, TestRoomLayout.SouthWallFace - 1.2f));
             }, "along the wall, west of the archway")
             .Press(1, InputActions.MoveForward).Tap(35, InputActions.Dodge).Release(70, InputActions.MoveForward)
             .At(80, ctx => Place(ctx, new Vector3(_archway.X - 5.5f, 0, _archway.Z - 1.9f)), "in front of the archway, west of it")
             .Press(81, InputActions.MoveForward).Tap(112, InputActions.Dodge).Release(190, InputActions.MoveForward)
-            .Check(Last, "the player ran along the wall up to the archway and then past its front", ctx =>
+            .Check(Last, "the player ran along the wall up to the recess's side wall, then past the archway's front", ctx =>
             {
                 ctx.Log($"archway x {_archway.X:0.00}; along the wall up to x {_alongWallMaxX:0.00}, past the front up to x {_pastFrontX:0.00}");
                 return _alongWallMaxX > _archway.X - 2.8f && _pastFrontX > _archway.X + 3f;

@@ -283,7 +283,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
                     break;
                 case RoomEventKind.Cleared:
                     EntryGate?.Open();
-                    ExitGate?.Open();
+                    if (_flow.ExitGateOpen) ExitGate?.Open();
                     break;
             }
             FlowEvent?.Invoke(e);

@@ -6,11 +6,12 @@ namespace Ashgate.Combat.Input;
 /// <summary>
 /// Shared gate for gameplay input and the mouse. Every open UI panel (system menu, dev console,
 /// later revive and results panels) is an owner; the gate is held while at least one owner is
-/// open and releases only when the last one closes, in any order.
+/// open and releases only when the last one closes, in any order. Owners are kept in open order:
+/// the last one opened is the <see cref="Top"/>, the panel that handles keys.
 /// </summary>
 public sealed class InputGate
 {
-    private readonly HashSet<object> _owners = new(ReferenceEqualityComparer.Instance);
+    private readonly List<object> _owners = [];
 
     /// <summary>True while any owner is open: gameplay input is off.</summary>
     public bool IsHeld => _owners.Count > 0;
@@ -20,21 +21,45 @@ public sealed class InputGate
 
     public int OwnerCount => _owners.Count;
 
-    public bool IsOpenBy(object owner) => _owners.Contains(owner ?? throw new ArgumentNullException(nameof(owner)));
+    /// <summary>The most recently opened owner still open, or null when the gate is released.</summary>
+    public object? Top => _owners.Count > 0 ? _owners[^1] : null;
 
-    /// <summary>Adds <paramref name="owner"/>; opening twice counts once. True when this took the gate from released to held.</summary>
+    /// <summary>Open owners, oldest first.</summary>
+    public IReadOnlyList<object> Owners => _owners;
+
+    public bool IsOpenBy(object owner) => IndexOf(owner ?? throw new ArgumentNullException(nameof(owner))) >= 0;
+
+    public bool IsTop(object owner) => ReferenceEquals(Top, owner ?? throw new ArgumentNullException(nameof(owner)));
+
+    /// <summary>
+    /// Adds <paramref name="owner"/> on top; opening an owner that is already open changes nothing (it keeps
+    /// its place). True when this took the gate from released to held.
+    /// </summary>
     public bool Open(object owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
-        var wasHeld = IsHeld;
+        if (IndexOf(owner) >= 0) return false;
         _owners.Add(owner);
-        return !wasHeld;
+        return _owners.Count == 1;
     }
 
-    /// <summary>Removes <paramref name="owner"/>; an owner that isn't open is ignored. True when this released the gate.</summary>
+    /// <summary>
+    /// Removes <paramref name="owner"/> wherever it is; an owner that isn't open is ignored. The next most
+    /// recent owner becomes the top. True when this released the gate.
+    /// </summary>
     public bool Close(object owner)
     {
         ArgumentNullException.ThrowIfNull(owner);
-        return _owners.Remove(owner) && !IsHeld;
+        var index = IndexOf(owner);
+        if (index < 0) return false;
+        _owners.RemoveAt(index);
+        return _owners.Count == 0;
+    }
+
+    private int IndexOf(object owner)
+    {
+        for (var i = 0; i < _owners.Count; i++)
+            if (ReferenceEquals(_owners[i], owner)) return i;
+        return -1;
     }
 }

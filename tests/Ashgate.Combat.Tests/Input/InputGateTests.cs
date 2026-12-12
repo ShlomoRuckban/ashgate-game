@@ -112,6 +112,63 @@ public class InputGateTests
         Assert.True(gate.IsHeld);
     }
 
+    [Theory]
+    [MemberData(nameof(Orders))]
+    public void The_top_is_the_most_recently_opened_owner_still_open(int[] openOrder, int[] closeOrder)
+    {
+        var gate = new InputGate();
+        var owners = new[] { new object(), new object(), new object() };
+        var model = new List<object>();
+
+        Assert.Null(gate.Top);
+        foreach (var i in openOrder)
+        {
+            gate.Open(owners[i]);
+            model.Add(owners[i]);
+            Assert.Same(owners[i], gate.Top);
+            Assert.True(gate.IsTop(owners[i]));
+            Assert.Equal(model, gate.Owners);
+        }
+        foreach (var i in closeOrder)
+        {
+            gate.Close(owners[i]);
+            model.Remove(owners[i]);
+            Assert.Equal(model, gate.Owners);
+            Assert.Same(model.LastOrDefault(), gate.Top);
+            Assert.False(gate.IsTop(owners[i]));
+        }
+    }
+
+    [Fact]
+    public void Reopening_an_open_owner_keeps_its_place_under_newer_ones()
+    {
+        var gate = new InputGate();
+        object console = new(), menu = new();
+        gate.Open(console);
+        gate.Open(menu);
+
+        Assert.False(gate.Open(console));
+        Assert.Same(menu, gate.Top);
+        Assert.Equal([console, menu], gate.Owners);
+    }
+
+    [Fact]
+    public void Closing_the_top_hands_it_to_the_one_opened_before()
+    {
+        var gate = new InputGate();
+        object a = new(), b = new(), c = new();
+        gate.Open(a);
+        gate.Open(b);
+        gate.Open(c);
+
+        gate.Close(b);
+        Assert.Same(c, gate.Top);
+        gate.Close(c);
+        Assert.Same(a, gate.Top);
+        gate.Open(b);
+        Assert.Same(b, gate.Top);
+    }
+
     [Fact]
     public void A_null_owner_is_refused()
     {
@@ -119,6 +176,8 @@ public class InputGateTests
 
         Assert.Throws<ArgumentNullException>(() => gate.Open(null!));
         Assert.Throws<ArgumentNullException>(() => gate.Close(null!));
+        Assert.Throws<ArgumentNullException>(() => gate.IsTop(null!));
+        Assert.Equal(0, gate.OwnerCount);
     }
 
     private sealed class EqualOwner

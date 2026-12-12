@@ -4,9 +4,17 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M3: Combat core** (see `plan/M3-M8-outline.md`). Run with `/run-milestone M3`; task M3.0 runs first and writes `plan/M3-combat.md` with `Depends on:` and `Gate:` lines. M3 now also holds M3.8 (holster + auto-sprint, SR decision 2026-12-12). Handoff notes for M3 are in the M2 entries below (hit-stop vs the tick clock, the click that recaptures the mouse also counting as an attack, Ctrl+click attacks, enemy collision vs the camera mask, god mode is only a flag, hit stand-ins from M2.3 to replace). M3.0 must also plan around the design decisions in the entry below: click chains of about 3 plus long presses for special moves, no juggle limit (launches limited by cooldowns), the combo counter, and the Warrior now using sword and shield while the greybox kit still holds a `Greatsword`.
+- **M3: Combat core**, planned in `plan/M3-combat.md` (M3.0). Continue with `/run-milestone M3`: M3.1 and M3.2a start in parallel; M3.7 needs only M3.1 and M3.8 only M3.2a; after M3.2b, M3.3, M3.4a and M3.5 run in parallel; M3.4b and M3.6 follow M3.4a. Gated PRs merge without waiting for SR during M3 (SR decision, see the M3.0 entry). Working assumptions for the open #52 questions are listed at the top of `plan/M3-combat.md`.
 - `Release M2: Movement` (#68) is merged into `main` and tagged `v0.2.0`.
 - Questions for SR are on #52.
+
+## 2026-12-12: M3.0 Refine the M3 plan
+
+- Wrote `plan/M3-combat.md` from the M3 outline, checked against what M2 built and the M2 handoff notes. M3.2 and M3.4 were too big for one chat and are split: M3.2a (engine-free chains and frame data) / M3.2b (player attacks in the game, sword and shield greybox), M3.4a (launch and juggle) / M3.4b (aerial attack and air slam). The outline's M3 section now points at the new file. Board: issues #9 to #15 retitled and rewritten to match; new issues M3.2b (#70), M3.4b (#71) and M3.8 (#72) in milestone "M3: Combat core", in Todo.
+- Dependencies: M3.1 and M3.2a none; M3.2b on M3.1 + M3.2a; M3.3, M3.4a and M3.5 on M3.2b; M3.4b and M3.6 on M3.4a; M3.7 on M3.1; M3.8 on M3.2a. Gates (SR playtest): M3.2b, M3.3, M3.4b, M3.5. M3.3 and M3.4a both add hit reactions to the dummy, so the second to merge combines them.
+- SR decision, 2026-12-12 (relayed by the M3 orchestrator): during M3 an approved gated PR is squash-merged into `dev` like any other task, with no `sr-playtest` label and no wait; gates don't block dependent tasks. SR playtests everything together on the release PR, and feel fixes become follow-up tasks. Open design questions don't block either: the task picks its recommended option as the working assumption and the question goes to #52 for SR to answer at the end.
+- #52 had no answers yet, so the plan uses these working assumptions (top of `plan/M3-combat.md`): press first with long presses cancelling into specials (no long press built in M3, the specials are M5 skills); only skills launch, with `S+LMB` as M3's stand-in launcher with a cooldown; the recapture click and Ctrl-held clicks don't attack; a new `holster` action, default `H`, not yet in design.md's control table; red/orange markers unlit and patterned.
+- Other choices in the plan (not in design.md, for SR at the end): RMB chain of up to 2; pressing the other button in a chain window switches chains; an attack faces the held direction; a dodge beats a buffered attack; while downed, only down attacks hit; the training dummy refills its HP at 0; attacking or guarding while holstered draws and acts at once. Player HP is not in any M3 task.
 
 ## 2026-12-12: Design decisions: combat, skills, classes, dungeon grades
 

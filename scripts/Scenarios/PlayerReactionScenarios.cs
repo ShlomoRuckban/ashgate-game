@@ -335,6 +335,51 @@ public sealed class PlayerKnockdownGetUpScenario : Scenario
 }
 
 /// <summary>
+/// A hitbox's poise damage is attack data: set, the registered spec and a landed hit's event carry it;
+/// left at its default, the spec has none and the hit takes poise equal to its damage.
+/// </summary>
+public sealed class HitboxPoiseDamageScenario : Scenario
+{
+    private readonly List<HitEvent> _hits = [];
+    private Hitbox? _set;
+    private Hitbox? _unset;
+
+    public override string Name => "hitbox_poise_damage";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            DodgeSetup.Place(ctx, ReactionSetup.OpenSpot);
+            SparringSetup.Quiet(ctx);
+            var dummy = DummySetup.Dummy(ctx).GlobalPosition;
+            // Set before it enters the tree: the hitbox registers its spec in _Ready.
+            _set = new Hitbox
+            {
+                Name = "scenario_poise_set", AttackId = "scenario_poise_set", Damage = 5, PoiseDamage = 3, Position = dummy, StepsItself = true,
+                Team = Team.Players, Size = new Vector3(1f, 1.8f, 1f),
+            };
+            ctx.Scene.AddChild(_set);
+            _unset = HitStopSetup.Strike(ctx, "scenario_poise_unset", dummy, new Vector3(0, 0, 1f));
+            HitPipeline.Instance!.HitResolved += OnHit;
+        }, "two hitboxes of the player's team on the dummy, one with poise damage 3")
+        .Check(1, "the specs: 3 when set, none (the damage) when not", _ =>
+            HitPipeline.Instance!.Attack("scenario_poise_set") is { PoiseDamage: 3, PoiseDamageDealt: 3 }
+            && HitPipeline.Instance.Attack("scenario_poise_unset") is { PoiseDamage: null, PoiseDamageDealt: 5 })
+        .At(10, _ => _set!.Activate(1), "the set one hits")
+        .At(80, _ => _unset!.Activate(1), "the unset one hits")
+        .Check(150, "the events carry 3 and the damage", _ =>
+            _hits.Count == 2 && _hits[0] is { AttackId: "scenario_poise_set", PoiseDamage: 3 } && _hits[1] is { AttackId: "scenario_poise_unset", PoiseDamage: 5 })
+        .At(150, _ => HitPipeline.Instance!.HitResolved -= OnHit, "stop listening")
+        .End(150);
+
+    private void OnHit(HitEvent hit)
+    {
+        if (hit.Outcome == HitOutcome.Hit && hit.AttackId.StartsWith("scenario_poise")) _hits.Add(hit);
+    }
+}
+
+/// <summary>
 /// A pack stand-in: three enemy hitboxes take turns hitting the player every 4 ticks, each with
 /// 10 ticks of hit-stop. In no window of the freeze budget's length is the player frozen for more
 /// than the budget, and the pack does use the budget up (assumption: proves the cap is what holds it).

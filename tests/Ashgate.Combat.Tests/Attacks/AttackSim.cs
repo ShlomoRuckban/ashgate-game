@@ -68,7 +68,7 @@ internal sealed class AttackSim
         if (_launches is not null) _launches.Now = Now;
         if (_downAttacks is not null) _downAttacks.Now = Now;
         var floorDistance = _onFloor ? 0f : OverFloor ? Position.Y : float.PositiveInfinity;
-        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump) || HoldJump, GuardHeld, presses.Contains(CommandKind.Guard), floorDistance, OnEnemy);
+        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump) || HoldJump, GuardHeld, presses.Contains(CommandKind.Guard), floorDistance, OnEnemy || EnemyPush != Vector2.Zero, EnemyPush);
         var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks, _launches, _downAttacks);
         Position += Motor.Velocity * Dt;
         if (PushAfterMove != Vector2.Zero) Motor.SyncVelocity(Motor.Velocity + new Vector3(PushAfterMove.X, 0f, PushAfterMove.Y));
@@ -95,6 +95,9 @@ internal sealed class AttackSim
 
     /// <summary>Reported to the motor as resting on an enemy (never floor) on every tick.</summary>
     public bool OnEnemy;
+
+    /// <summary>Reported to the motor as the push off an enemy it rests on (also sets <see cref="OnEnemy"/> when not zero).</summary>
+    public Vector2 EnemyPush;
 
     /// <summary>Horizontal speed the body adds after each move (like the push off an enemy), handed back with <see cref="CharacterMotor.SyncVelocity"/>.</summary>
     public Vector2 PushAfterMove;

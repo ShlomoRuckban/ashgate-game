@@ -68,9 +68,12 @@ public enum MotorEvents
 /// is pressed but not held), and how far the feet are above the floor below
 /// (<paramref name="FloorDistance"/>, metres; infinity when there is none), which
 /// the air slam's minimum height reads, and whether the body rests on an enemy
-/// (<paramref name="OnEnemy"/>: never floor, but it ends the slam's drop like a landing).
+/// (<paramref name="OnEnemy"/>: never floor, but it ends the slam's drop like a landing), with the
+/// horizontal push off it (<paramref name="EnemyPush"/>, m/s, zero when not on one), the only sideways
+/// speed the slam keeps.
 /// </summary>
-public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld, bool GuardHeld = false, bool GuardPressed = false, float FloorDistance = 0f, bool OnEnemy = false);
+public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld, bool GuardHeld = false, bool GuardPressed = false, float FloorDistance = 0f,
+    bool OnEnemy = false, Vector2 EnemyPush = default);
 
 /// <summary>
 /// Run, turn, jump, land, dodge, basic and aerial attacks, the launcher, the down attack, the air slam, guard and holstering, without an engine. Each physics tick the
@@ -639,11 +642,11 @@ public sealed class CharacterMotor
         var t = Tuning;
         if (Chain.IsSlam && Chain.Phase != AttackPhase.Recovery)
         {
-            // Straight down: a hang in place during startup, then the drop. The start zeroes the horizontal
-            // speed; what the body hands back after that (a push off an enemy) is kept.
+            // Straight down: a hang in place during startup, then the drop. Only the push off an enemy is kept
+            // sideways, so what a steep contact hands back each tick never adds up into a skid.
             _attackDrift = Vector2.Zero;
             var drop = Chain.Phase == AttackPhase.Active ? -Chain.Tuning.SlamFallSpeed : 0f;
-            Velocity = new Vector3(Velocity.X, drop, Velocity.Z);
+            Velocity = new Vector3(input.EnemyPush.X, drop, input.EnemyPush.Y);
             _lastVerticalSpeed = drop;
             return;
         }
@@ -665,6 +668,8 @@ public sealed class CharacterMotor
             ? MoveMath.ToWorld(new Vector2(0, 1), Yaw) * (attack.LungePerTick / delta)
             : Vector2.Zero;
         var horizontal = _attackDrift + lunge;
+        // A slam that landed on an enemy slides off it during the recovery instead of standing there.
+        if (Chain.IsSlam) horizontal += input.EnemyPush;
         var vy = _onFloor ? 0f : air ? AerialFall(Velocity.Y, input.JumpHeld, delta) : Fall(Velocity.Y, input.JumpHeld, delta);
         Velocity = new Vector3(horizontal.X, vy, horizontal.Y);
         _lastVerticalSpeed = vy;

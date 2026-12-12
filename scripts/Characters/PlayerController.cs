@@ -330,9 +330,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         FloorDistance = StandsOnFloor ? 0f : MeasureFloorDistance();
+        var onEnemy = BodyContacts.RestsOn(this, TrainingDummy.EnemiesLayer, out var away);
+        var enemyPush = onEnemy ? new System.Numerics.Vector2(away.X, away.Z) * SlideOffEnemySpeed : System.Numerics.Vector2.Zero;
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance,
-                BodyContacts.RestsOn(this, TrainingDummy.EnemiesLayer, out _)),
+                onEnemy, enemyPush),
             StandsOnFloor,
             actions,
             (float)delta,

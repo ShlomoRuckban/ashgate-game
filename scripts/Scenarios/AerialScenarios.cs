@@ -313,7 +313,8 @@ public sealed class SlamStandingTargetScenario : Scenario
 
 /// <summary>
 /// A slam that comes down on the dummy's head (the dummy is never floor) still ends: its recovery starts
-/// within 20 frames of the slam starting, on top of the dummy, and the player slides off to the floor afterwards.
+/// within 20 frames of the slam starting, on top of the dummy; the player starts sliding off within 6 frames of
+/// the recovery starting (feet 5 cm lower, still during the recovery) and ends on the floor.
 /// The standing case takes the dummy's hurtbox off the hurtbox layer, so the slam misses and the dummy stays put;
 /// the downed case puts the dummy down with a scripted launcher first (its body stays upright), and the slam passes over it.
 /// </summary>
@@ -328,11 +329,17 @@ public abstract class SlamOntoEnemyScenarioBase : Scenario
     private static readonly Vector3 OverDummy = new(0.4f, 2.6f, 0f);
     private const float DummyTop = 2.1f;
 
+    // Pushed off the rounded top, the player slides down the dummy's side: measured 3 frames to drop 5 cm.
+    // Without the push it stands on the top for the whole 18-tick recovery.
+    private const float SlideDrop = 0.05f;
+    private const int SlideFrames = 6;
+
     private readonly LaunchWatch _w = new();
     private readonly AirWatch _air = new();
     private Hitbox? _scripted;
     private int _placedAt = -1;
     private float _landedY = float.NaN;
+    private int _slidAt = -1;
     private bool _backOnFloor;
     private bool _tapped;
 
@@ -366,6 +373,11 @@ public abstract class SlamOntoEnemyScenarioBase : Scenario
                 var started = _air.Slams[0].Frame;
                 return _air.SlamRecoveryAt > started && _air.SlamRecoveryAt - started <= Window && _landedY > DummyTop - 0.3f;
             })
+            .Check(Last, "the player started sliding off the dummy at once, early in the slam's recovery", ctx =>
+            {
+                ctx.Log($"recovery at {_air.SlamRecoveryAt}, feet {SlideDrop} m below the landing height at {_slidAt}, slam ended {_air.SlamEndedAt}");
+                return _slidAt > 0 && _slidAt - _air.SlamRecoveryAt <= SlideFrames && _slidAt < _air.SlamEndedAt;
+            })
             .Check(Last, "no hit landed on the dummy", _ => _w.Hits.All(h => h.Hit.Outcome != HitOutcome.Hit))
             .Check(Last, "after the slam the player slid off the dummy and stands on the floor", _ => _backOnFloor)
             .End(Last);
@@ -388,7 +400,9 @@ public abstract class SlamOntoEnemyScenarioBase : Scenario
             _tapped = true;
             _w.TapLaunch(ctx);
         }
-        if (_air.SlamRecoveryAt == ctx.Frame) _landedY = player.GlobalPosition.Y;
+        var p = player.GlobalPosition;
+        if (_air.SlamRecoveryAt == ctx.Frame) _landedY = p.Y;
+        if (_air.SlamRecoveryAt > 0 && _slidAt < 0 && p.Y <= _landedY - SlideDrop) _slidAt = ctx.Frame;
         if (_air.SlamEndedAt > 0 && player.StandsOnFloor && player.GlobalPosition.Y < 0.1f) _backOnFloor = true;
         if (Downed && _placedAt > 0 && _air.SlamRecoveryAt < 0 && dummy.State.State != TargetState.Downed)
             ScenarioContext.Fail("the dummy got up while the slam was still dropping onto it (the drop never ended on its body)");
@@ -447,5 +461,66 @@ public sealed class HopSlamScenario : Scenario
                 return _sent && _air.AirStarts.Count == 1 && _air.Slams.Count == 1 && _air.Slams[0].Frame > _air.AirStarts[0].Frame;
             })
             .End(Last);
+    }
+}
+
+/// <summary>
+/// A slam that grazes the dummy's shoulder goes straight down: between the slam starting and its recovery
+/// the player travels at most 0.5 m sideways, so sliding down a steep contact doesn't build up a skid.
+/// The dummy's hurtbox is off its layer, so the slam misses and the dummy stays put.
+/// </summary>
+public sealed class SlamSkimsDummyShoulderScenario : Scenario
+{
+    private const int Last = 200;
+    private const float MaxSideways = 0.5f;
+
+    // 0.5 m off the dummy's axis the capsules (radius 0.35 each) meet 46° from vertical, steeper than the
+    // floor angle, so the player slides down the shoulder instead of resting on it. The feet stay below the 4.5 m ceiling.
+    private static readonly Vector3 OverShoulder = new(0.5f, 2.6f, 0f);
+
+    private readonly LaunchWatch _w = new();
+    private readonly AirWatch _air = new();
+    private int _placedAt = -1;
+    private bool _tapped;
+    private Vector3 _atSlam;
+    private float _sideways = float.NaN;
+
+    public override string Name => "slam_skims_dummy_shoulder";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            _w.Setup(ctx, at: new Vector3(2f, 0f, -2f));
+            LaunchWatch.Dummy(ctx).GetNode<Area3D>("Hurtbox").CollisionLayer = 0;
+        }, "player off to the side, the dummy's hurtbox off");
+        LaunchWatch.EveryFrame(s, _w, 1, Last, Drive);
+        s.Check(Last, "the player was put over the dummy's shoulder, slammed and recovered", _ => _placedAt > 0 && _air.Slams.Count == 1 && _air.SlamRecoveryAt > 0)
+            .Check(Last, "at most 0.5 m sideways between the slam starting and its recovery", ctx =>
+            {
+                ctx.Log($"slam {string.Join(",", _air.Slams)}, recovery at {_air.SlamRecoveryAt}, sideways {_sideways:0.000} m");
+                return _sideways <= MaxSideways;
+            })
+            .End(Last);
+    }
+
+    private void Drive(ScenarioContext ctx)
+    {
+        _air.Observe(ctx);
+        var player = LaunchWatch.Player(ctx);
+        if (_placedAt < 0 && ctx.Frame >= 10)
+        {
+            _placedAt = ctx.Frame;
+            player.Teleport(LaunchWatch.Dummy(ctx).GlobalPosition + OverShoulder);
+        }
+        else if (_placedAt > 0 && !_tapped && player.Motor.State == MotorState.Airborne && player.FloorDistance >= player.Motor.Chain.Tuning.SlamMinHeight)
+        {
+            _tapped = true;
+            _w.TapLaunch(ctx);
+        }
+        var p = player.GlobalPosition;
+        if (_air.Slams.Count == 1 && _air.Slams[0].Frame == ctx.Frame) _atSlam = p;
+        if (_air.SlamRecoveryAt == ctx.Frame) _sideways = new Vector2(p.X - _atSlam.X, p.Z - _atSlam.Z).Length();
     }
 }

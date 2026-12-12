@@ -439,19 +439,90 @@ public class AerialTests
     }
 
     [Fact]
-    public void The_drop_keeps_the_push_the_body_hands_back()
+    public void The_drop_builds_no_sideways_speed_from_what_the_body_hands_back()
+    {
+        // Sliding down a steep contact hands back a little sideways speed every tick; the drop must not add it up.
+        var tuning = Tuning();
+        var sim = Sim(tuning);
+        RiseTo(sim, MinHeight);
+        sim.FloorEndsAtZ = 1000f;
+        sim.Tick(Back, 0f, L);
+        sim.IdleUntil(sim.Now + tuning.Slam.StartupTicks + 1);
+        Assert.Equal(AttackPhase.Active, sim.Motor.Chain.Phase);
+        sim.PushAfterMove = new Vector2(1f, 0f);
+        for (var i = 0; i < 10; i++) sim.Tick();
+        Assert.True(sim.Motor.Chain.IsSlam && sim.Motor.Chain.Phase == AttackPhase.Active);
+        Assert.True(sim.Motor.Velocity.X <= 1f + 1e-4f, $"the drop added up the sideways speed (x speed {sim.Motor.Velocity.X})");
+    }
+
+    [Fact]
+    public void The_slam_recovery_on_an_enemy_keeps_the_push_off_it()
     {
         var tuning = Tuning();
         var sim = Sim(tuning);
         RiseTo(sim, MinHeight);
+        sim.FloorEndsAtZ = 1000f;
         sim.Tick(Back, 0f, L);
-        Assert.Equal(0f, new Vector2(sim.Motor.Velocity.X, sim.Motor.Velocity.Z).Length(), 4);
-        sim.PushAfterMove = new Vector2(3f, 0f);
+        sim.IdleUntil(sim.Now + tuning.Slam.StartupTicks + 1);
+        sim.EnemyPush = new Vector2(3f, 0f);
         sim.Tick();
-        sim.PushAfterMove = Vector2.Zero;
-        sim.Tick();
-        Assert.True(sim.Motor.Chain.IsSlam && sim.Motor.Chain.Phase != AttackPhase.Recovery);
-        Assert.True(sim.Motor.Velocity.X >= 3f - 1e-4f, $"the push off an enemy was dropped (x speed {sim.Motor.Velocity.X})");
+        Assert.Equal(AttackPhase.Recovery, sim.Motor.Chain.Phase);
+        for (var i = 0; i < tuning.Slam.RecoveryTicks - 1; i++)
+        {
+            Assert.True(sim.Motor.Chain.IsSlam);
+            Assert.Equal(3f, sim.Motor.Velocity.X, 4);
+            sim.Tick();
+        }
+    }
+
+    [Fact]
+    public void Sanitizing_keeps_the_slam_from_cancelling_into_itself()
+    {
+        var data = new AttackChainTuning().Slam with { CancelledBy = AttackCancels.Dodge | AttackCancels.Slam, CancelWindow = new TickWindow(64, 81) };
+        var tuning = new AttackChainTuning { Slam = data }.Sanitized(out var problems);
+        Assert.Equal(AttackCancels.Dodge, tuning.Slam.CancelledBy);
+        Assert.Contains(problems, line => line.StartsWith("slam:") && line.Contains(nameof(AttackCancels.Slam)));
+    }
+
+    [Fact]
+    public void Hop_slam_loop_stays_under_plain_lmb_share()
+    {
+        // Shipped numbers: the code fallback matches config/warrior_attacks.tres.
+        var tuning = new AttackChainTuning();
+        const int Loops = 20;
+
+        float Damage(AttackSim sim) => sim.Log.Where(r => r.Events.HasFlag(MotorEvents.AttackStarted)).Sum(r =>
+            r.Slam ? tuning.Slam.Damage : r.AirStep is { } a ? tuning.Air[a - 1].Damage : r.Step is { } s ? tuning[s].Damage : 0f);
+
+        void IdleUntilFree(AttackSim sim)
+        {
+            for (var i = 0; i < 300 && !(sim.Motor.State is MotorState.Grounded or MotorState.Landing); i++) sim.Tick();
+            Assert.True(sim.Motor.State is MotorState.Grounded or MotorState.Landing, "should be free on the ground");
+        }
+
+        var lmb = new AttackSim(tuning);
+        var lmbStart = lmb.Now;
+        while (lmb.Starts().Count < Loops * tuning.Left.Count) lmb.Tick(L);
+        IdleUntilFree(lmb);
+        var lmbRate = Damage(lmb) / (lmb.Now - lmbStart);
+
+        var hop = new AttackSim(tuning, launcher: true);
+        var hopStart = hop.Now;
+        for (var loop = 0; loop < Loops; loop++)
+        {
+            IdleUntilFree(hop);
+            hop.Tick(Jump, L);
+            hop.Tick();
+            Assert.Equal(1, hop.Motor.Chain.AirStep);
+            var a1 = hop.Now;
+            hop.IdleUntil(a1 + tuning.Air[0].CancelWindow.Start - 1);
+            Assert.True(hop.Tick(Back, 0f, L).HasFlag(MotorEvents.SlamStarted), $"loop {loop}: S+LMB on A1's first cancel tick should slam");
+        }
+        IdleUntilFree(hop);
+        var hopRate = Damage(hop) / (hop.Now - hopStart);
+
+        Assert.Equal(Loops, hop.Slams().Count);
+        Assert.True(hopRate <= 0.95f * lmbRate, $"hop-slam {hopRate:0.000} damage per tick against plain LMB {lmbRate:0.000} ({hopRate / lmbRate:P0})");
     }
 
     [Fact]

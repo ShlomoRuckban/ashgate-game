@@ -173,6 +173,12 @@ public sealed record AttackChainTuning
         if (Slam is null) found.Add("Slam is missing; using the default slam");
         var slam = (Slam ?? DefaultSlam).Sanitized(out var slamProblems);
         found.AddRange(slamProblems.Select(line => $"slam: {line}"));
+        if (slam.CancelledBy.HasFlag(AttackCancels.Slam))
+        {
+            var cancels = slam.CancelledBy & ~AttackCancels.Slam;
+            found.Add($"slam: {nameof(AttackData.CancelledBy)} must not include {nameof(AttackCancels.Slam)} (the slam would cancel into itself); using {cancels}");
+            slam = slam with { CancelledBy = cancels };
+        }
 
         var defaults = new AttackChainTuning();
         float Range(float value, float min, float max, bool minExclusive, float fallback, string name)

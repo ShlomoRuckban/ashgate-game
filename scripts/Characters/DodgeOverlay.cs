@@ -14,7 +14,7 @@ namespace Ashgate.Characters;
 /// bar for the current (or latest) basic attack: startup grey, active red,
 /// recovery orange, the chain window as a green line above and the cancel
 /// window as a cyan line below, a marker on the attack tick, and the chain
-/// step and phase. Reads the player found in <see cref="PlayerController.Group"/>;
+/// step and phase, and the guard with its counts. Reads the player found in <see cref="PlayerController.Group"/>;
 /// changes nothing.
 /// </summary>
 public partial class DodgeOverlay : CanvasLayer
@@ -30,6 +30,8 @@ public partial class DodgeOverlay : CanvasLayer
     private static readonly Color HitColor = new(1f, 0.3f, 0.25f);
     private static readonly Color ActiveColor = new(0.95f, 0.2f, 0.15f);
     private static readonly Color ChainColor = new(0.35f, 0.95f, 0.35f);
+    private static readonly Color GuardColor = new(0.75f, 0.8f, 0.9f);
+    private static readonly Color PerfectGuardColor = new(1f, 0.9f, 0.3f);
     private const float AttackBarGap = 46f;
 
     private readonly List<GeometryInstance3D> _tinted = [];
@@ -86,7 +88,8 @@ public partial class DodgeOverlay : CanvasLayer
             var phase = ShownPhase == DodgePhase.None ? "" : $"   {ShownPhaseLabel}";
             _label.Text = $"Dodge: startup {d.StartupTicks}, i-frames {d.InvulnerableTicks}, recovery {d.RecoveryTicks}, {d.Distance:0.#} m{phase}\n"
                 + $"Hits taken {_player!.HitsTaken} (damage {_player.DamageTaken}), avoided {_player.HitsAvoided}"
-                + $"   Hits dealt {_player.HitsDealt} (damage {_player.DamageDealt})";
+                + $"   Hits dealt {_player.HitsDealt} (damage {_player.DamageDealt})"
+                + $"   Guard {(motor.IsGuarding ? "UP" : "down")}, guarded {_player.HitsGuarded} (perfect {_player.PerfectGuards})";
         }
         UpdateAttack(motor?.Chain);
         if (_flash is not null)
@@ -189,6 +192,9 @@ public partial class DodgeOverlay : CanvasLayer
         {
             HitOutcome.Hit => ($"HIT  -{damage}", HitColor),
             HitOutcome.Invulnerable => ("DODGED", InvulnerableColor),
+            HitOutcome.Blocked => ("BLOCKED", GuardColor),
+            HitOutcome.PerfectGuard => ("PERFECT GUARD", PerfectGuardColor),
+            HitOutcome.GuardBroken => ($"GUARD BROKEN  -{damage}", RecoveryColor),
             _ => ("GOD MODE", Colors.White),
         };
         _flashLeft = FlashFrames;

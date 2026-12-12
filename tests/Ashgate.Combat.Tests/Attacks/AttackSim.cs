@@ -20,10 +20,10 @@ internal sealed class AttackSim
     private readonly BufferedLaunchActions? _launches;
 
     /// <param name="launcher">Also fires the launcher's sequence (<c>S+L</c>); off by default, so S+LMB is a plain click.</param>
-    public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null, bool launcher = false)
+    public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null, GuardTuning? guard = null, bool launcher = false)
     {
         Chains = chains;
-        Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains);
+        Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains, guard);
         _actions = new BufferedMotorActions(Buffer, Motor.Tuning.JumpBufferTicks, Motor.Dodge.BufferTicks);
         _attacks = new BufferedAttackActions(Buffer, chains.BufferTicks);
         if (launcher) _launches = new BufferedLaunchActions(Buffer, chains.BufferTicks);
@@ -51,6 +51,9 @@ internal sealed class AttackSim
 
     public MotorEvents Tick(params CommandKind[] presses) => Tick(default, 0f, presses);
 
+    /// <summary>Guard (Q) held on the following ticks; a <see cref="CommandKind.Guard"/> press is the press itself.</summary>
+    public bool GuardHeld;
+
     public MotorEvents Tick(Vector2 move, float cameraYaw, params CommandKind[] presses)
     {
         Now++;
@@ -58,7 +61,8 @@ internal sealed class AttackSim
         _actions.Now = Now;
         _attacks.Now = Now;
         if (_launches is not null) _launches.Now = Now;
-        var events = Motor.Step(new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump)), _onFloor, _actions, Dt, _attacks, _launches);
+        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump), GuardHeld, presses.Contains(CommandKind.Guard));
+        var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks, _launches);
         Position += Motor.Velocity * Dt;
         var overFloor = FloorEndsAtZ is not { } edge || Position.Z >= edge;
         if (overFloor && Position.Y <= 0 && Motor.Velocity.Y <= 0)

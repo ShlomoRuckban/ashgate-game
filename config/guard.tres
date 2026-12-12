@@ -1,0 +1,13 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/GuardData.cs" id="1_guard"]
+
+[resource]
+script = ExtResource("1_guard")
+MoveSpeedFactor = 0.35
+ArcDegrees = 120.0
+PushbackDistance = 0.5
+PushbackTicks = 8
+PerfectGuardTicks = 8
+FreshPressTicks = 20
+GuardReleaseTicks = 12

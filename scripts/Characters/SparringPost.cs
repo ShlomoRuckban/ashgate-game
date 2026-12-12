@@ -14,7 +14,8 @@ namespace Ashgate.Characters;
 /// (<see cref="SparringCycle"/>). Orange swings break guards. Its own clock is
 /// its <see cref="TargetStateMachine"/> (one tick per physics tick, paused
 /// while frozen); while <see cref="TargetState.Staggered"/> it doesn't swing
-/// and leans back with its arm dropped. On the enemies' team. A stand-in for
+/// and leans back with its arm dropped. A perfect guard against its swing
+/// staggers it. On the enemies' team. A stand-in for
 /// enemies until M4.
 /// </summary>
 public partial class SparringPost : Node3D
@@ -148,10 +149,26 @@ public partial class SparringPost : Node3D
         UpdateVisuals();
     }
 
+    public override void _EnterTree()
+    {
+        if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
+    }
+
+    public override void _ExitTree()
+    {
+        if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
+    }
+
+    /// <summary>Perfect guards come from the resolver's events, never from what the client saw.</summary>
+    private void OnHitResolved(HitEvent hit)
+    {
+        if (hit.AttackerId == GetInstanceId() && hit.Outcome == HitOutcome.PerfectGuard) Stagger();
+    }
+
     /// <summary>
     /// Staggers the post for its stagger ticks: the swing being warned or
-    /// swung (or else the next one) is skipped. Perfect guard (M3.5b) will call
-    /// this; until then only scenarios do. A stagger while staggered only restarts it.
+    /// swung (or else the next one) is skipped. A resolved perfect guard against
+    /// one of its swings calls this (scenarios may too). A stagger while staggered only restarts it.
     /// </summary>
     public void Stagger()
     {

@@ -83,6 +83,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     [Export] public NodePath WeaponSocketPath { get; set; } = "Character/WeaponSocket";
     [Export] public NodePath ShieldSocketPath { get; set; } = "Character/ShieldSocket";
 
+    /// <summary>Guard data (<c>config/guard.tres</c>). Missing = built-in defaults, with a warning.</summary>
+    [ExportGroup("Guard")]
+    [Export] public GuardData? GuardFrames { get; set; }
+
     /// <summary>Least horizontal speed off an enemy the player landed on: enemies are never floor.</summary>
     [ExportGroup("Enemies")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
@@ -96,8 +100,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private Hitbox? _launcherHitbox;
     private AttackSwing? _swing;
+    private GuardPose? _guardPose;
     private HolsterPose? _holsterPose;
     private long _lastStepTick = long.MinValue;
+    private long _pendingGuardPressTick = -1;
 
     /// <summary>The floor flag the motor got this tick: on the floor, and not resting on an enemy.</summary>
     public bool StandsOnFloor { get; private set; }
@@ -116,12 +122,27 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     public Team Team => Team.Players;
 
+    /// <summary>
+    /// World (physics) tick of the latest fresh guard press, or -1. The world tick,
+    /// not the gameplay tick, because claims are stamped with it (see <see cref="GuardSnapshot"/>).
+    /// </summary>
+    public long FreshGuardPressTick { get; private set; } = -1;
+
+    /// <summary>The state the resolver decides hits by, with the raised guard (null when not guarding).</summary>
+    public TargetSnapshot HitState => new(IsInvulnerable, GodMode, Team,
+        Guard: _motor.IsGuarding ? new GuardSnapshot(FreshGuardPressTick, _motor.Guard.PerfectGuardTicks, _motor.Guard.ArcDegrees) : null);
+
+    /// <summary>Hits stopped by the guard (blocked or perfect guard).</summary>
+    public int HitsGuarded { get; private set; }
+
+    public int PerfectGuards { get; private set; }
+
     /// <summary>Total damage from hits that landed. There is no health yet (M3), so nothing else happens.</summary>
     public int DamageTaken { get; private set; }
 
     public int HitsTaken { get; private set; }
 
-    /// <summary>Hits ignored because of the invulnerable window or god mode.</summary>
+    /// <summary>Hits ignored because of the invulnerable window or god mode, or stopped by the guard.</summary>
     public int HitsAvoided { get; private set; }
 
     /// <summary>World (physics) tick of the latest resolved hit (taken or avoided), or -1.</summary>
@@ -170,6 +191,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var sword = GetNodeOrNull<Node3D>(WeaponSocketPath);
         var shield = GetNodeOrNull<Node3D>(ShieldSocketPath);
         _swing = new AttackSwing(sword, shield);
+        _guardPose = new GuardPose(shield);
         _holsterPose = new HolsterPose(sword, shield);
         if (_input is null) return;
         // The attack buffer is cut to the input buffer's window, which PlayerInput sets up in its own _Ready.
@@ -198,6 +220,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var dodge = (DodgeFrames?.ToTuning() ?? new DodgeTuning()).Sanitized(out var dodgeProblems);
         foreach (var p in problems) GD.PushWarning($"[player] {Name}: {p}");
         foreach (var p in dodgeProblems) GD.PushWarning($"[player] {Name}: dodge {p}");
+        if (GuardFrames is null) GD.PushWarning($"[player] {Name}: no GuardFrames resource; using the default guard data");
+        var guard = (GuardFrames?.ToTuning() ?? new GuardTuning()).Sanitized(out var guardProblems);
+        foreach (var p in guardProblems) GD.PushWarning($"[player] {Name}: guard {p}");
 
         var attackProblems = new List<string>();
         if (Attacks is null) attackProblems.Add("no Attacks resource; using the default chains");
@@ -207,7 +232,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         foreach (var p in attackProblems) GD.PushWarning($"[player] {Name}: attacks: {p}");
         AttackDataProblems = attackProblems;
 
-        _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks);
+        _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks, guard);
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
         _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks);
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
@@ -257,6 +282,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _PhysicsProcess(double delta)
     {
         var input = _input!;
+        var frame = input.Frame;
+        // A Q press made while the clock is paused (hit-stop) is kept for the next step, with the world tick it was made on.
+        if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = (long)Engine.GetPhysicsFrames();
         // One motor step per gameplay tick: none while the clock is paused.
         if (input.Tick == _lastStepTick)
         {
@@ -264,7 +292,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             return;
         }
         _lastStepTick = input.Tick;
-        var frame = input.Frame;
+        var guardPressTick = _pendingGuardPressTick;
+        _pendingGuardPressTick = -1;
         var actions = _actions!;
         var attacks = _attackActions!;
         var launches = _launchActions!;
@@ -279,13 +308,18 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         LastEvents = _motor.Step(
-            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
+            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0),
             StandsOnFloor,
             actions,
             (float)delta,
             attacks,
             launches);
-        if (StandsOnFloor && !FloorAhead((float)delta)) _motor.StopAttackMotion();
+        if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
+        if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
+        // A block's pushback never carries the guard off a ledge.
+        var push = _motor.PushbackVelocity;
+        if (StandsOnFloor && push != System.Numerics.Vector2.Zero && !FloorAhead(new System.Numerics.Vector3(push.X, 0, push.Y), (float)delta))
+            _motor.CancelPushback();
 
         Velocity = ToGodot(_motor.Velocity);
         MoveAndSlide();
@@ -296,15 +330,21 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         UpdateVisual();
     }
 
-    /// <summary>
-    /// While attacking: whether there is floor just past where this tick's
-    /// horizontal motion takes the body, so a lunge or drift stops at a ledge.
-    /// Dodges and runs don't ask (they may leave ledges).
-    /// </summary>
-    private bool FloorAhead(float delta)
+    private static bool GuardPressed(InputFrame frame)
     {
-        if (_motor.State != MotorState.Attacking) return true;
-        var step = new Vector3(_motor.Velocity.X, 0, _motor.Velocity.Z) * delta;
+        foreach (var press in frame.Presses)
+            if (press.Kind == CommandKind.Guard) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Whether there is floor just past where <paramref name="velocity"/> takes the
+    /// body this tick, so an attack's lunge or drift and a block's pushback stop at
+    /// a ledge. Dodges and runs don't ask (they may leave ledges).
+    /// </summary>
+    private bool FloorAhead(System.Numerics.Vector3 velocity, float delta)
+    {
+        var step = new Vector3(velocity.X, 0, velocity.Z) * delta;
         var length = step.Length();
         if (length < 1e-5f) return true;
         var ahead = GlobalPosition + step / length * (length + LedgeProbeMargin);
@@ -357,7 +397,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private void OnHitResolved(HitEvent hit)
     {
         if (hit.AttackerId != GetInstanceId()) return;
-        if (hit.Outcome == HitOutcome.Hit)
+        if (hit.Outcome.Lands())
         {
             HitsDealt++;
             DamageDealt += hit.Damage;
@@ -371,7 +411,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Freezes the player's gameplay clock for a landed hit's hit-stop (dealt or taken; overlaps take the max).</summary>
     private void StartHitStop(HitEvent hit)
     {
-        if (hit.Outcome != HitOutcome.Hit || hit.Reaction.HitStopTicks <= 0 || _input is null) return;
+        if (!hit.Outcome.Lands() || hit.Reaction.HitStopTicks <= 0 || _input is null) return;
         _input.Clock.HitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
     }
 
@@ -380,7 +420,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     public void ApplyHit(HitEvent hit)
     {
-        if (hit.Outcome == HitOutcome.Hit)
+        if (hit.Outcome.Lands())
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
@@ -390,6 +430,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             HitsAvoided++;
         }
+        if (hit.Outcome is HitOutcome.Blocked or HitOutcome.PerfectGuard) HitsGuarded++;
+        if (hit.Outcome == HitOutcome.PerfectGuard) PerfectGuards++;
+        // A perfect guard isn't pushed back: the player stays in reach to punish the staggered attacker.
+        if (hit.Outcome == HitOutcome.Blocked) _motor.Pushback(hit.Away);
         LastHitTick = hit.Tick;
         LastHitOutcome = hit.Outcome;
         HitReceived?.Invoke(hit.Outcome, hit.Damage);
@@ -399,6 +443,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public void Teleport(Vector3 position, float yaw = 0f)
     {
         _motor.Reset(yaw);
+        FreshGuardPressTick = -1;
+        _pendingGuardPressTick = -1;
         _input?.Clock.HitStop.Clear();
         CancelHitboxes();
         Velocity = Vector3.Zero;
@@ -418,6 +464,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.
         _holsterPose?.Apply(_motor.Holstered);
         if (_swing?.Apply(_motor.Chain) == true) _holsterPose?.Reapply();
+        _guardPose?.Apply(_motor.IsGuarding, _motor.Chain.IsAttacking);
         if (_visual is null) return;
         var t = _motor.Tuning.LandingTicks > 0 ? (float)_motor.LandingTicksLeft / _motor.Tuning.LandingTicks : 0f;
         var squash = LandingSquash * t;

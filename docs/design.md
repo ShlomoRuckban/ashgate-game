@@ -17,10 +17,12 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 ## Combat
 
 - Third-person camera behind the character, free mouse-look. Camera-relative WASD movement.
-- **Basic attacks:** left and right mouse button chains. Hit-stop, screen shake, knockback, launches and air juggles.
+- **Basic attacks:** left and right mouse button chains. LMB chains up to about 3 quick attacks. Chains come from repeated clicks, not holding; a long press is kept for special moves (side swing, shield charge). Hit-stop, screen shake, knockback, launches and air juggles.
 - **Jump (Space)** is part of combat: Jump + LMB = aerial attack, LMB on a launched enemy continues the juggle, S + LMB in the air = downward slam.
 - **No juggle limit:** an enemy stays airborne as long as the player keeps landing launches. Balance comes from the cooldowns on launching attacks.
+- **Combo counter:** every hit on any enemy adds to it; it resets after a set time without landing a hit (timeout tunable in data). "Max combo" in the dungeon grade is the highest value it reached.
 - **Dodge (Shift + direction; Shift alone = backstep):** unlimited, with a committed animation and an invulnerability window the player has to time. No stamina.
+- **Shield charge (long press W+Shift):** fires only if the character has learned that skill in the skill tree. Otherwise a long press is a normal forward dodge, like a tap.
 - **Guard (Q):** hold to block frontal attacks, free to hold, slow movement, no attacking while guarding. Some enemy attacks are unblockable/guard-breaking and are telegraphed in **orange** instead of red. Blocking at the last moment is a **perfect guard** that staggers the attacker.
 - **Down Attack (F):** hits enemies lying on the ground.
 - Enemy attacks are telegraphed with red floor zones (orange = can't be guarded).
@@ -28,9 +30,12 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 
 ## Skills
 
-- A skill is an **input sequence** of mouse buttons, directions and air state, e.g. `S+LMB`, `L L R`, `Jump → L → L → S+R`. Directions are camera-relative.
-- Up to **9 equipped skills**. Equipped skills also sit on the **skillbar, keys 1 to 9**. Firing from the sequence or the key is identical: same effect, cost, cooldown and cancel rules, no penalty. A skillbar slot dims only while its skill is on cooldown or MP is short; the HUD does not show cancel windows, players learn that timing by feel.
-- Two equipped skills can't share a sequence. Longer sequences hit harder. Short input buffer (~0.3 s).
+- No limit on how many skills a character has. Only a small **basic set** of simple skills has an **input sequence**; all other skills have none. Directions are camera-relative. Each class's version of a basic-set skill has its own name and effect, shaped by its weapon type:
+  - `S+LMB`: launch attack.
+  - `S+RMB`: defensive skill.
+  - `A/D + long LMB`: side swing.
+- The **skillbar** has 9 slots, **keys 1 to 9**. A slot holds a skill without a sequence, or a shortcut to a skill with one. Firing a skill from its sequence or its key is identical: same effect, cost, cooldown and cancel rules, no penalty. A skillbar slot dims only while its skill is on cooldown or MP is short; the HUD does not show cancel windows, players learn that timing by feel.
+- Short input buffer (~0.3 s).
 - If a skill is on cooldown or MP is short, its input falls back to basic attacks.
 - Skills cost MP and have cooldowns. Skills can cancel out of basic attack chains, and a skill can cancel into another skill during the current skill's cancel window.
 
@@ -73,7 +78,9 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 ## Classes
 
 - Generic archetype names are fine (warrior, ranger, shaman...). Don't recreate another game's exact class lineup or its distinctive names.
-- Slice class: **Warrior**: greatsword, slow, heavy, lots of launches, two advanced branches (names and identities to be decided).
+- Each class has its own base weapon type: **Shaman**: staff. **Warrior**: sword and shield. **Hunter**: bow or dagger.
+- An advanced class can change the weapon style. Examples only: Shaman: melee staff or magic staff. Warrior: greatsword; bulwark shield and sword; or a smaller shield and sword with faster attacks. Hunter: bow mastery with a small dagger, keeping bow and arrow skills.
+- Slice class: **Warrior** (sword and shield), two advanced branches (names and identities to be decided).
 
 ## Social
 
@@ -87,7 +94,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 |---|---|
 | W A S D | Move (camera-relative) |
 | Mouse | Camera; wheel zooms |
-| LMB / RMB (hold to chain) | Basic attack / sub-attack |
+| LMB / RMB (click to chain) | Basic attack / sub-attack |
 | Space | Jump |
 | Shift + direction | Dodge (Shift alone: backstep) |
 | Q | Guard |

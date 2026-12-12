@@ -25,7 +25,7 @@ These are outlines. The first chat of each milestone (task `Mx.0`) turns its out
 
 - M5.1: Skill data format: sequence, cost, cooldown, frame data, effects.
 - M5.2: Sequence matching including directions and air state, fallback to basic attacks on cooldown or low MP.
-- M5.3: Skillbar 1–9, equip rules (no duplicate sequences), HUD.
+- M5.3: Skillbar 1–9 (skills without a sequence, or shortcuts to basic-set skills), HUD.
 - M5.4: Skill tree: unlock, rank, milestone modifier choice. No stat nodes.
 - M5.5: Warrior base skills (placeholder names) and the two advanced branches at level 10.
 - M5.6: Wrath gauge and ultimate.

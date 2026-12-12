@@ -87,7 +87,10 @@ public partial class DungeonRun : Node3D
     /// <summary>Raised on the world tick the run ends (the final room cleared), after the tracker records the clear.</summary>
     public event Action<long>? RunEnded;
 
-    /// <summary>Raised on the tick after every player went out, with the tick the last one did.</summary>
+    /// <summary>
+    /// Raised on the tick after every player went out, with the tick the last one did; also on a final clear the tracker
+    /// refuses because the run had already failed. Every player is immune to hits from either end on.
+    /// </summary>
     public event Action<long>? RunFailed;
 
     /// <summary>Raised on the world tick a boss room first seals with the player inside.</summary>
@@ -165,6 +168,12 @@ public partial class DungeonRun : Node3D
     /// <summary><paramref name="player"/>'s grades for the cleared run, or null unless the run was cleared.</summary>
     public GradeReport? FinalGrade(PlayerController player) => _run?.FinalGrade(player.GetInstanceId(), _grades);
 
+    private void MakePlayersImmune()
+    {
+        foreach (var node in GetTree().GetNodesInGroup(PlayerController.Group))
+            if (node is PlayerController player) player.ImmuneAfterRun = true;
+    }
+
     /// <summary>
     /// Every player's combo max into the run. Read before this tick's hits, so it holds the hits up to the tick before; the
     /// tracker takes a report on the tick after a clear, so the finishing blow's combo still counts.
@@ -225,11 +234,19 @@ public partial class DungeonRun : Node3D
                     break;
                 case RunEventKind.Ended:
                     RecordCombos(e.Tick);
-                    _run?.RecordCleared(e.Tick);
+                    MakePlayersImmune();
+                    // The tracker owns the outcome: a clear it refuses (the run already failed earlier) is a failure.
+                    if (_run is not null && !_run.RecordCleared(e.Tick) && _run.Outcome == RunOutcome.Failed)
+                    {
+                        _returnTick = _run.EndTick + ReturnDelayTicks;
+                        RunFailed?.Invoke(_run.EndTick);
+                        break;
+                    }
                     _returnTick = e.Tick + ReturnDelayTicks;
                     RunEnded?.Invoke(e.Tick);
                     break;
                 case RunEventKind.Failed:
+                    MakePlayersImmune();
                     _returnTick = e.Tick + ReturnDelayTicks;
                     RunFailed?.Invoke(e.Tick);
                     break;

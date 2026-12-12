@@ -10,7 +10,7 @@ namespace Ashgate.UI;
 /// many revives are left, the one on offer included; outside a run they are unlimited). With none left it shows no button:
 /// the player is out. It also opens on any physics frame the player is found dead with it closed. It takes no keys, so it
 /// opens under a menu or console already open. It closes when the player is revived, and also if the player leaves the
-/// tree. The button stays disabled for
+/// tree. While a run end panel (results, run failed) is open it stays open but hidden under it. The button stays disabled for
 /// <see cref="ButtonDelayFrames"/> after the death, so a click mashed through the death can't revive at once.
 /// Placeholder text and look (PROVENANCE.md).
 /// </summary>
@@ -37,6 +37,9 @@ public partial class RevivePanel : GatedPanel
     /// <summary>True when the button is shown and can be pressed.</summary>
     public bool OffersRevive => IsOpen && ReviveButton.Visible && !ReviveButton.Disabled;
 
+    /// <summary>True when the panel is drawn: open and no run end panel over it.</summary>
+    public bool Shown => _root.Visible;
+
     private readonly Control _root = new() { Name = "Root" };
 
     public override void _Ready()
@@ -53,12 +56,17 @@ public partial class RevivePanel : GatedPanel
         // A missed Died event must not leave a dead player without the panel.
         if (!IsOpen && Player is { } p && IsInstanceValid(p) && p.IsInsideTree() && !p.IsLiving) OnDied();
         if (!IsOpen) return;
+        _root.Visible = !RunEndPanel.AnyOpen;
         OpenFrames++;
         ReviveButton.Disabled = OpenFrames < ButtonDelayFrames;
         if (Player is null || !IsInstanceValid(Player) || !Player.IsInsideTree() || Player.IsLiving) Close();
     }
 
-    public override void _Process(double delta) => Follow();
+    public override void _Process(double delta)
+    {
+        Follow();
+        if (IsOpen) _root.Visible = !RunEndPanel.AnyOpen;
+    }
 
     /// <summary>Follows <see cref="PlayerController.Local"/>: a new local player (a scene change) gets the panel's listeners.</summary>
     private void Follow()
@@ -110,7 +118,7 @@ public partial class RevivePanel : GatedPanel
     // It handles no keys, so dying under the menu or the console leaves them the keys and the focus.
     protected override bool TakesKeys => false;
 
-    protected override void ShowPanel(bool shown) => _root.Visible = shown;
+    protected override void ShowPanel(bool shown) => _root.Visible = shown && !RunEndPanel.AnyOpen;
 
     protected override void OnClosed()
     {

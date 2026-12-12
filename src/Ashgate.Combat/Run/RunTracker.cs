@@ -110,12 +110,15 @@ public sealed class RunTracker
 
     /// <summary>
     /// The player's combo max (<c>ComboCounter.Max</c>). Keeps the highest reported; negatives are ignored.
-    /// Ignored for a player who is out. Reports on or before the start tick are ignored, so a max from before the run's combo reset can't leak in.
-    /// After a clear, a report on the tick after the end still counts: the finishing blow's combo may register a tick late.
+    /// Ignored for a player who is out, except one who went out on a clear's own tick (a trade kill): their reports up to
+    /// the tick after still count, so the finisher's combo isn't lost. Reports on or before the start tick are ignored, so a
+    /// max from before the run's combo reset can't leak in. After a clear, a report on the tick after the end still counts:
+    /// the finishing blow's combo may register a tick late.
     /// </summary>
     public bool RecordMaxCombo(ulong playerId, int maxCombo, long worldTick)
     {
-        if (maxCombo < 0 || worldTick <= StartTick || !_stats.TryGetValue(playerId, out var stats) || stats.IsOut) return false;
+        if (maxCombo < 0 || worldTick <= StartTick || !_stats.TryGetValue(playerId, out var stats)) return false;
+        if (stats.IsOut && !(Outcome == RunOutcome.Cleared && stats.OutTick == EndTick && worldTick <= stats.OutTick + 1)) return false;
         var lastTick = Outcome switch
         {
             RunOutcome.Running => long.MaxValue,

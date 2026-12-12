@@ -161,6 +161,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Dev cheat: hits are ignored (<see cref="HitRules"/>). Only the dev console sets it.</summary>
     public bool GodMode { get; set; }
 
+    /// <summary>
+    /// Set when the dungeon run ends (cleared or failed): hits are ignored like god mode, so a zone or shot still in flight
+    /// can't hurt or kill the player behind the results screen. A new scene makes a new player without it.
+    /// </summary>
+    public bool ImmuneAfterRun { get; set; }
+
     /// <summary>In the dodge's, the get-up's or the revive's invulnerable window, as of the latest physics tick.</summary>
     public bool IsInvulnerable => _motor.IsInvulnerable || Life.IsInvulnerable;
 
@@ -201,7 +207,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// The state the resolver decides hits by, with the raised guard (null when not guarding), the posture (attacks pass over a
     /// floored, getting-up or dead player) and the HP left (a hit takes at most that).
     /// </summary>
-    public TargetSnapshot HitState => new(IsInvulnerable, GodMode, Team, _motor.Posture,
+    public TargetSnapshot HitState => new(IsInvulnerable, GodMode || ImmuneAfterRun, Team, _motor.Posture,
         Guard: _motor.IsGuarding ? new GuardSnapshot(FreshGuardPressTick, _motor.Guard.PerfectGuardTicks, _motor.Guard.ArcDegrees) : null,
         HpLeft: Life.Hp);
 

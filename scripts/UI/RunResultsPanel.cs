@@ -37,7 +37,7 @@ public partial class RunResultsPanel : RunEndPanel
         base._Ready();
     }
 
-    protected override void Listen(DungeonRun run) => run.RunEnded += _ => OpenForRunEnd();
+    protected override void Listen(DungeonRun run) => run.RunEnded += OpenForRunEnd;
 
     /// <summary>The value and grade shown for <paramref name="category"/>, as "value | grade".</summary>
     public string RowText(GradeCategory category) =>
@@ -66,21 +66,34 @@ public partial class RunResultsPanel : RunEndPanel
         _ => category.ToString(),
     };
 
-    /// <summary>A category's value as shown: clear time as m:ss, damage taken as a percentage of max HP.</summary>
+    /// <summary>
+    /// A category's value as shown: clear time as m:ss, damage taken as a whole percentage of max HP. Both round toward the
+    /// worse grade (up), so a shown value never reads as a better grade than it got: 18001 ticks show 5:01, not 5:00.
+    /// </summary>
     public static string ValueText(GradeCategory category, GradeInput values) => category switch
     {
         GradeCategory.ClearTime => ClearTimeText(values.ClearTimeTicks),
         GradeCategory.MaxCombo => values.MaxCombo.ToString(CultureInfo.InvariantCulture),
-        GradeCategory.DamageTaken => (values.DamageTaken * 100).ToString("0", CultureInfo.InvariantCulture) + "% of max HP",
+        GradeCategory.DamageTaken => DamagePercent(values.DamageTaken).ToString(CultureInfo.InvariantCulture) + "% of max HP",
         GradeCategory.RevivesUsed => values.RevivesUsed.ToString(CultureInfo.InvariantCulture),
         _ => "",
     };
 
-    /// <summary>World ticks (60 per second) as m:ss, whole seconds rounded down.</summary>
+    /// <summary>World ticks (60 per second) as m:ss, whole seconds rounded up.</summary>
     public static string ClearTimeText(long ticks)
     {
-        var seconds = System.Math.Max(0, ticks) / 60;
+        var seconds = (System.Math.Max(0, ticks) + 59) / 60;
         return $"{seconds / 60}:{seconds % 60:00}";
+    }
+
+    /// <summary>
+    /// Damage taken (fraction of max HP) as a whole percentage, rounded up; within the grade limits' tolerance of a whole
+    /// percentage it counts as that percentage, as the grade does.
+    /// </summary>
+    public static long DamagePercent(double fraction)
+    {
+        if (!double.IsFinite(fraction) || fraction <= 0) return 0;
+        return (long)System.Math.Ceiling(fraction * 100 - GradeLimits.Tolerance * 100);
     }
 
     public static string OverallText(Grade overall) => $"Overall grade: {overall}";

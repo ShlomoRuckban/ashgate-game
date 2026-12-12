@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Ashgate.Dungeon;
 using Godot;
 
@@ -6,16 +7,23 @@ namespace Ashgate.UI;
 /// <summary>
 /// Base of the panels that end a dungeon run (results, run failed): a <see cref="GatedPanel"/> in the dungeon scene, so the
 /// cursor is shown and no gameplay input passes while it is open, with a title, a body the subclass fills and a button that
-/// sends the player back to the test room (<see cref="DungeonRun.ReturnToTestRoom"/>). It takes no keys, like the revive
-/// panel: it opens under a menu or console already open, and Esc still opens and closes the menu over it. The button takes
-/// no keyboard focus and stays disabled for <see cref="ButtonDelayFrames"/>, so clicks mashed through the run's last hit
-/// can't leave at once. It can't be closed by the player; the scene change frees it. Placeholder look (PROVENANCE.md).
+/// sends the player back to the test room (<see cref="DungeonRun.ReturnToTestRoom"/>). It shows <see cref="ShowDelayTicks"/>
+/// after the run event, so the killing blow's feedback and the death fall play first. It takes no keys, like the revive
+/// panel: it opens under a menu or console already open, and Esc still opens and closes the menu over it. While one is open
+/// the revive panel hides under it (<see cref="AnyOpen"/>). The button takes no keyboard focus and stays disabled for
+/// <see cref="ButtonDelayFrames"/> after the panel shows, so clicks mashed through the run's last hit can't leave at once.
+/// It can't be closed by the player; the scene change frees it. Placeholder look (PROVENANCE.md).
 /// </summary>
 public partial class RunEndPanel : GatedPanel
 {
     [Export] public NodePath RunPath { get; set; } = "..";
 
-    /// <summary>Physics frames after opening before the button can be pressed.</summary>
+    private static readonly HashSet<RunEndPanel> OpenPanels = [];
+
+    /// <summary>World ticks from the run event to the panel showing.</summary>
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int ShowDelayTicks { get; set; } = 90;
+
+    /// <summary>Physics frames after the panel shows before the button can be pressed.</summary>
     [Export(PropertyHint.Range, "0,600,1,suffix:frames")] public int ButtonDelayFrames { get; set; } = 60;
 
     public Button ReturnButton { get; } = new() { Name = "Return", Text = "Return to the test room", FocusMode = Control.FocusModeEnum.None };
@@ -30,6 +38,15 @@ public partial class RunEndPanel : GatedPanel
 
     /// <summary>True when the button can be pressed.</summary>
     public bool OffersReturn => IsOpen && !ReturnButton.Disabled;
+
+    /// <summary>The world tick the panel is due to show on (-1 before the run event).</summary>
+    public long ShowAtTick { get; private set; } = -1;
+
+    /// <summary>The world tick the panel showed on (-1 before).</summary>
+    public long ShownOnTick { get; private set; } = -1;
+
+    /// <summary>True while any run end panel is open (the revive panel hides under it).</summary>
+    public static bool AnyOpen => OpenPanels.Count > 0;
 
     /// <summary>The physics frame the button was pressed on (-1 before).</summary>
     public long ReturnedOnTick { get; private set; } = -1;
@@ -50,6 +67,11 @@ public partial class RunEndPanel : GatedPanel
 
     public override void _PhysicsProcess(double delta)
     {
+        if (!IsOpen && ShowAtTick >= 0 && ShownOnTick < 0 && (long)Engine.GetPhysicsFrames() >= ShowAtTick)
+        {
+            ShowForRunEnd();
+            return;
+        }
         if (!IsOpen) return;
         OpenFrames++;
         ReturnButton.Disabled = OpenFrames < ButtonDelayFrames;
@@ -66,14 +88,32 @@ public partial class RunEndPanel : GatedPanel
     {
     }
 
+    /// <summary>Schedules the panel to show <see cref="ShowDelayTicks"/> after <paramref name="tick"/> (the run event's tick).</summary>
+    protected void OpenForRunEnd(long tick)
+    {
+        if (ShowAtTick >= 0) return;
+        ShowAtTick = tick + System.Math.Max(0, ShowDelayTicks);
+        if ((long)Engine.GetPhysicsFrames() >= ShowAtTick) ShowForRunEnd();
+    }
+
     /// <summary>Opens the panel with its button waiting on the delay.</summary>
-    protected void OpenForRunEnd()
+    private void ShowForRunEnd()
     {
         if (IsOpen) return;
+        ShownOnTick = (long)Engine.GetPhysicsFrames();
         OpenFrames = 0;
         ReturnButton.Disabled = ButtonDelayFrames > 0;
         Refresh();
         Open();
+        if (IsOpen) OpenPanels.Add(this);
+    }
+
+    protected override void OnClosed() => OpenPanels.Remove(this);
+
+    public override void _ExitTree()
+    {
+        OpenPanels.Remove(this);
+        base._ExitTree();
     }
 
     private void OnReturnButton()

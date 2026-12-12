@@ -21,5 +21,5 @@ public partial class RunFailedPanel : RunEndPanel
         base._Ready();
     }
 
-    protected override void Listen(DungeonRun run) => run.RunFailed += _ => OpenForRunEnd();
+    protected override void Listen(DungeonRun run) => run.RunFailed += OpenForRunEnd;
 }

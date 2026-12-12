@@ -357,7 +357,7 @@ Gate: none
 - **Room flow:** Open (exit closed) → Sealed (on the entry trigger, by a living player) → waves → Cleared (exit opens). See working assumption 13.
 - **Waves as data:** each wave lists enemy kinds and spawn point ids. The next wave starts on the tick the last enemy of the current one dies (a data delay may follow). A room with no waves is a corridor and never seals.
 - The room reports events: sealed, wave started (with its index), cleared.
-- **Data format** for a room (`config/rooms/*.tres`, or part of the dungeon data), sanitized: unknown enemy kinds and missing spawn points are reported, and that spawn is skipped.
+- **Data format** for a room (engine-free `RoomData`; the Godot resource in `config/rooms/*.tres` or the dungeon data, and its loader, are M4.4b's), sanitized: unknown enemy kinds and missing spawn points are reported, and that spawn is skipped.
 
 Acceptance (unit tests):
 - It seals on the trigger, once, and only for a living player. Waves run in order, each starting only after every enemy of the previous one died. It is cleared after the last wave. A room with no waves never seals.
@@ -373,6 +373,7 @@ Gate: none
   - The gates are placeholder barriers on `world` that block players and enemies, are taller than any jump, and have a short close and open motion. A gate waits to close until no body overlaps it.
   - Spawn points are pushed clear of players.
   - An enemy that is stuck (no progress for a data time) or outside the bounds is put back at its spawn point.
+- **Room data:** M4.4b owns the Godot room resource (`config/rooms/*.tres`), its loader into M4.4a's `RoomData`, and turning sanitize problems into warnings.
 - A greybox test arena with two grunt waves, reachable for scenarios.
 - The camera stays clear of the gates and walls (checked: the arm isn't pulled in to hide the player when standing at a gate).
 

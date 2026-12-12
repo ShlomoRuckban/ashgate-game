@@ -341,6 +341,24 @@ Acceptance:
 - The existing guard scenarios keep their intent with the camera behind the player; `guard_backing_off` starts with the body turned away from the camera, so the guard has to turn to the camera's forward.
 - Scenario `guard_turns_with_camera`: guard up, the mouse turns the camera 90°, the body faces the new camera yaw, and a red swing from the new front is blocked.
 
+## M3.10: Camera shoulder swap
+
+Depends on: none  
+Gate: SR playtest (swap feel and default key)
+
+From SR's M3 playtest (#96): "add a keybind to move from the left side to the right side and backward and let the game remember the position of the camera".
+
+- A rebindable action, `camera_swap_shoulder`, moves the over-the-shoulder camera from the left shoulder to the right one; pressing it again goes back. Default key: the middle mouse button (added to design.md's control table).
+- The camera eases across instead of jumping. Camera collision works on both shoulders, also while moving across.
+- The side is saved to a user settings file when it changes and restored on the next start. A missing, unreadable or bad file means the left shoulder.
+- Scenarios never read or write the player's own settings file.
+- Camera only: no gameplay outcome depends on it.
+
+Acceptance:
+- Scenario: the key moves the camera left, right, left; the camera eases across; with a wall on the right the camera stays in front of it and sees the player.
+- Scenario: a swap saves the new side; the saved side is restored on start; a missing or corrupt file, or bad values, mean the left shoulder; the player's own file is untouched.
+- The new action is in the shipped bindings with its default, and a player bindings file from before it existed still gets the default.
+
 ## M3.11: Juggle pops step down instead of returning to the launch peak
 
 Depends on: none  
@@ -348,10 +366,11 @@ Gate: SR playtest (juggle feel)
 
 From SR's M3 playtest (#101): after a launch, hitting the dummy in the air makes it seem to float. Measured cause: every pop aimed back at the launch peak, so the dummy hung at the top again and again (in "launch, then L1 L2 L3 from the ground" it reached the launch peak three times and spent 41 frames at or above 90% of it). SR chose fix A: each pop lifts the target lower than the one before. Hit-stop stays as it is. Working assumption 3 holds: pops set and never add speed, never rise above the launch height, and only a new launch restores full height.
 
-- Each pop peaks at its decayed rise above where it is hit (or where a faster rise was already heading), but at least a data drop (`PopPeakDrop`, `TargetTuning` and the dummy's exported property, sanitized) below the peak of the launch or pop before it. A pop sets the speed for that peak, so it also slows a target still rising toward a higher one; a target already above the new peak doesn't rise further.
+- Each pop peaks at its decayed rise above where it is hit, but at least a data drop (`PopPeakDrop`, `TargetTuning` and the dummy's exported property, sanitized) below the peak of the launch or pop before it. A hit pops only when that peak is above where the current flight is already heading; otherwise it leaves the motion, the peak and the pop count alone, so a hit never shortens the airtime (designer review).
 - `JuggleMath`'s airtime bound follows the lowered peaks.
 
 Acceptance:
-- Unit tests: each pop peaks lower than the launch or pop before; a lifting pop peaks the drop below the one before (or its rise above the hit); a pop slows a rise toward a higher peak; a pop above the new peak stops a rise and leaves a fall alone; the bound uses the lowered peaks; sanitizing.
-- Scenario `juggle_pops_step_down`: launch, then L1, L2, L3 from the ground: each pop peaks lower than the one before, none within 5 cm of the launch peak, and fewer frames near the top than the 41 measured before.
+- Unit tests: each pop peaks at least the drop below the launch or pop before; no single hit and no steady rhythm shortens the airtime below a launch alone's; a hit that wouldn't lift higher changes nothing; the bound uses the lowered peaks; sanitizing.
+- Scenario `juggle_pops_step_down`: launch, then L1, L2, L3 from the ground: at least two of the hits lift the dummy above its hit height, each lift lower than the one before, nothing within 5 cm of the launch peak after the first lift, airtime at least the launch alone's plus some ticks, and fewer frames near the top than the 41 measured before.
+- Scenario `launch_then_l1_while_rising_not_shorter`: launcher, then L1 on the first tick of its chain window: L1 doesn't zero the dummy's vertical speed and its own-tick airtime is at least a launch alone's.
 - `juggle_pops_decay_lands`, `launch_then_spam_lmb_lands` and `launch_juggle_slam` still pass (A1 and A2 still reach the dummy).

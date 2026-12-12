@@ -152,7 +152,7 @@ public sealed class PlayerCameraScenario : Scenario
         {
             var cam = Cam(ctx).GlobalPosition;
             var player = Player(ctx).GlobalPosition;
-            var side = Mathf.Sign(Rig(ctx).ShoulderOffset);
+            var side = Mathf.Sign(Rig(ctx).ShoulderTarget);
             return cam.Z > player.Z + 3f && (cam.X - player.X) * side > 0.3f && cam.Y > 2f;
         })
         .Check(1, "the dummy's torso is on screen, clear of the player's body, sword and shield", ctx =>

@@ -97,6 +97,7 @@ public partial class PlayerInput : Node
 
     // Actions whose current press came from a click that isn't gameplay input; ignored until released.
     private readonly HashSet<StringName> _dropped = [];
+    private ulong _ignoredClick;
 
     public override void _Ready()
     {
@@ -135,13 +136,22 @@ public partial class PlayerInput : Node
         if (@event is not InputEventMouseButton { Pressed: true } click || !IsClick(click.ButtonIndex)) return;
         var off = !Enabled || TextFieldFocused();
         var recapture = !off && MouseCapture is { CaptureWanted: false };
-        if (off || recapture || Input.IsActionPressed(InputActions.ShowCursor))
+        var ignored = off || recapture || Input.IsActionPressed(InputActions.ShowCursor);
+        _ignoredClick = ignored ? click.GetInstanceId() : 0;
+        if (ignored)
         {
             foreach (var action in GameplayActions)
                 if (@event.IsAction(action)) _dropped.Add(action);
         }
         if (recapture) MouseCapture!.Recapture();
     }
+
+    /// <summary>
+    /// True for the click event <see cref="_Input"/> just ruled not gameplay input (cursor shown,
+    /// input off, or taking the mouse back), so camera actions on the same click can skip it too.
+    /// </summary>
+    public bool IsIgnoredClick(InputEvent @event) =>
+        @event is InputEventMouseButton && _ignoredClick != 0 && @event.GetInstanceId() == _ignoredClick;
 
     /// <summary>Mouse buttons that count as a click. Not the wheel: Windows sends it to an unfocused window under the cursor.</summary>
     private static bool IsClick(MouseButton button) =>

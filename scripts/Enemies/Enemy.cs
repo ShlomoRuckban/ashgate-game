@@ -17,6 +17,7 @@ namespace Ashgate.Enemies;
 /// as the training dummy has them. It spawns in (attacks pass over it; the model rises out of a glowing
 /// ring), and on the tick a hit kills it, it raises <see cref="Died"/> once and leaves every collision
 /// layer. The body still falls to the floor, then fades and is removed after the despawn time.
+/// Its hurtbox lies down and gets up with the model (<see cref="UpdateHurtboxPose"/>).
 /// Enemy bodies collide with each other, and one that lands on another (or on the player) slides off.
 /// </summary>
 public partial class Enemy : CharacterBody3D, IHittable
@@ -79,6 +80,8 @@ public partial class Enemy : CharacterBody3D, IHittable
     private EnemyLife _life = new(new EnemyTuning());
     private readonly HitStop _hitStop = new();
     private Hurtbox? _hurtbox;
+    private Transform3D _hurtboxRest = Transform3D.Identity;
+    private float _hurtboxTilt;
     private Node3D? _model;
     private Node3D? _spawnRing;
     private MeshInstance3D? _hpBar;
@@ -140,6 +143,9 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <summary>The hurtbox hitboxes find it by (null if the scene has none).</summary>
     public Hurtbox? Hurtbox => _hurtbox;
 
+    /// <summary>The hurtbox's tilt from upright, in degrees: <see cref="LyingTiltDegrees"/> while downed or dead, 0 standing.</summary>
+    public float HurtboxTiltDegrees => _hurtboxTilt;
+
     /// <summary>The placeholder spawn effect (shown while spawning in).</summary>
     public Node3D? SpawnEffect => _spawnRing;
 
@@ -184,6 +190,7 @@ public partial class Enemy : CharacterBody3D, IHittable
         foreach (var p in _life.Problems) GD.PushWarning($"[enemy] {Name}: {p}");
         _hurtbox = GetNodeOrNull<Hurtbox>("Hurtbox");
         if (_hurtbox is null) GD.PushError($"[enemy] {Name}: no Hurtbox child; nothing can hit it");
+        else _hurtboxRest = _hurtbox.Transform;
         _model = GetNodeOrNull<Node3D>("Model");
         _spawnRing = GetNodeOrNull<Node3D>("SpawnRing");
         if (_model is not null) CollectMeshes(_model);
@@ -203,6 +210,7 @@ public partial class Enemy : CharacterBody3D, IHittable
         if (State.Tick != tick) StepSpawnGrace(wasSpawning);
         UpdateCollision();
         UpdatePose();
+        UpdateHurtboxPose();
         if (State.Frozen) return;
         var v = State.Velocity;
         Velocity = new Vector3(v.X, v.Y, v.Z);
@@ -211,6 +219,8 @@ public partial class Enemy : CharacterBody3D, IHittable
         MoveAndSlide();
         State.SyncAfterMove(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z),
             IsDead ? IsOnFloor() : BodyContacts.StandsOnFloor(this, NotFloor), GlobalPosition.Y);
+        // Again after the move, so the hurtbox lies down on the tick it lands downed, before hitboxes query.
+        UpdateHurtboxPose();
         if (IsDead) StepDeath();
         if (_removed || GlobalPosition.Y >= KillPlaneY) return;
         if (IsDead)
@@ -297,6 +307,7 @@ public partial class Enemy : CharacterBody3D, IHittable
         _hitStop.Clear();
         State.Frozen = false;
         UpdatePose();
+        UpdateHurtboxPose();
         ResetPhysicsInterpolation();
         return true;
     }
@@ -344,14 +355,40 @@ public partial class Enemy : CharacterBody3D, IHittable
         CancelHitboxes(this);
         if (_hpBar is not null) _hpBar.Visible = false;
         UpdatePose();
+        UpdateHurtboxPose();
         Died?.Invoke(this, worldTick);
     }
 
     /// <summary>
-    /// Placeholder pose on the model only (the body and hurtbox don't move): it rises out of the floor while
+    /// Placeholder pose on the model (the body doesn't move; the hurtbox follows the tilt in <see cref="UpdateHurtboxPose"/>): it rises out of the floor while
     /// spawning in, tips over toward its -Z about the feet while downed or dead and rises back while getting
     /// up, and fades out at the end of the despawn time.
     /// </summary>
+    /// <summary>The pose's tilt: flat while downed or dead (so a body killed while down never snaps upright), rising back while getting up.</summary>
+    private float PoseTilt()
+    {
+        var getUp = State.Tuning.GetUpTicks;
+        return State.State switch
+        {
+            TargetState.Downed or TargetState.Dead => LyingTiltDegrees,
+            TargetState.GettingUp when getUp > 0 => LyingTiltDegrees * State.StateTicksLeft / getUp,
+            _ => 0f,
+        };
+    }
+
+    /// <summary>
+    /// Tips the hurtbox about the feet (the node origin) like the model, without the spawn-in sink, so a downed
+    /// enemy is hit along its lying body. <see cref="Hurtbox.SyncTransforms"/> pushes it before hitboxes query,
+    /// which needs this body's physics priority below <see cref="Hitbox.PhysicsPriority"/>.
+    /// </summary>
+    private void UpdateHurtboxPose()
+    {
+        var tilt = PoseTilt();
+        if (_hurtbox is null || Mathf.IsEqualApprox(tilt, _hurtboxTilt)) return;
+        _hurtboxTilt = tilt;
+        _hurtbox.Transform = new Transform3D(new Basis(Vector3.Right, -Mathf.DegToRad(tilt)), Vector3.Zero) * _hurtboxRest;
+    }
+
     private void UpdatePose()
     {
         var spawning = State.State == TargetState.Spawning;
@@ -359,13 +396,7 @@ public partial class Enemy : CharacterBody3D, IHittable
         if (_model is null) return;
         var spawnTicks = _life.Tuning.SpawnInTicks;
         var sink = spawning && spawnTicks > 0 ? Mathf.Max(SpawnSinkDepth, 0f) * State.StateTicksLeft / spawnTicks : 0f;
-        var getUp = State.Tuning.GetUpTicks;
-        var tilt = State.State switch
-        {
-            TargetState.Downed or TargetState.Dead => LyingTiltDegrees,
-            TargetState.GettingUp when getUp > 0 => LyingTiltDegrees * State.StateTicksLeft / getUp,
-            _ => 0f,
-        };
+        var tilt = PoseTilt();
         if (sink != _shownSink || tilt != _shownTilt)
         {
             _shownSink = sink;

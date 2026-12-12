@@ -4,6 +4,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Targets;
 using Ashgate.Controls;
+using Ashgate.Enemies;
 using Ashgate.Feedback;
 using Ashgate.Hits;
 using Ashgate.Testing;
@@ -280,6 +281,92 @@ public sealed class DummyHurtboxUprightAfterGetUpScenario : Scenario
             {
                 ctx.Log($"player hits: {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Outcome} on {h.Before}"))}");
                 return _w.Hits.Count == 1 && _w.Hits[0] is { Hit.Outcome: HitOutcome.Hit, Before: TargetState.Standing, Hit.Kind: AttackKind.Basic };
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// A basic enemy (no spawn-in, no spawn grace) is put down by a scripted launcher. While downed its hurtbox
+/// lies flat along its model (toward its -Z), and F from 2.7 m past its feet, beyond the head end and out of
+/// reach of where the upright hurtbox stood, hits it once.
+/// </summary>
+public sealed class DownedEnemyHitAtHeadEndScenario : Scenario
+{
+    private const int LaunchAt = 10;
+    private const int Last = 150;
+
+    /// <summary>Feet to player along the lying body: past the head end (1.9 m × sin 80°), with F's box reaching back over it.</summary>
+    private const float PlayerFromFeet = 2.7f;
+
+    private readonly AttackWatch _attacks = new();
+    private readonly List<(HitEvent Hit, TargetState Before)> _hits = [];
+    private Enemy? _enemy;
+    private Hitbox? _launcher;
+    private TargetState _state;
+    private int _sentAt = -1;
+    private float _tiltWhenSent = -1f;
+    private bool _shot;
+
+    public override string Name => "downed_enemy_hit_at_head_end";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _enemy = EnemySetup.Spawn(ctx, EnemySetup.Spot, "LyingEnemy", e =>
+                {
+                    e.SpawnInTicks = 0;
+                    e.SpawnGraceTicks = 0;
+                });
+                var feet = EnemySetup.Spot;
+                var lying = (-_enemy.GlobalBasis.Z with { Y = 0 }).Normalized();
+                var facing = -lying;
+                var at = feet + lying * PlayerFromFeet;
+                EnemySetup.ClearRoom(ctx, at);
+                DodgeSetup.Player(ctx).Teleport(at, Mathf.Atan2(-facing.X, -facing.Z));
+                var player = DodgeSetup.Player(ctx);
+                _enemy.HitReceived += hit =>
+                {
+                    if (hit.AttackerId == player.GetInstanceId()) _hits.Add((hit, _state));
+                };
+                _launcher = LyingHurtbox.Scripted("scenario_launcher", AttackKind.Launcher, feet + Vector3.Up, new Vector3(1.6f, 1.8f, 1.6f));
+                ctx.Scene.AddChild(_launcher);
+            }, "a basic enemy on open floor, the player past its head end facing it, a scripted launcher on it")
+            .Check(1, "setup: the enemy stands with an upright hurtbox and the player faces its feet", ctx =>
+            {
+                var player = DodgeSetup.Player(ctx);
+                var toFeet = (EnemySetup.Spot - player.GlobalPosition) with { Y = 0 };
+                if ((-player.GlobalBasis.Z).Normalized().Dot(toFeet.Normalized()) < 0.99f) ScenarioContext.Fail("setup: the player doesn't face the enemy");
+                return _enemy!.State.State == TargetState.Standing && _enemy.HurtboxTiltDegrees == 0f;
+            })
+            .At(LaunchAt, _ => _launcher!.Activate(1), "launch the enemy with the scripted launcher");
+        AttackWatch.EveryFrame(s, _attacks, LaunchAt + 1, Last, ctx =>
+        {
+            _state = _enemy!.State.State;
+            if (_sentAt < 0 && _state == TargetState.Downed)
+            {
+                _sentAt = ctx.Frame;
+                _tiltWhenSent = Mathf.RadToDeg(_enemy.Hurtbox!.GlobalBasis.Y.Normalized().AngleTo(Vector3.Up));
+                PlayerMovementScenario.Camera(ctx).SetLook(Mathf.DegToRad(130), Mathf.DegToRad(-25));
+                _attacks.Tap(ctx, InputActions.DownAttack);
+            }
+            if (!_shot && _hits.Count > 0)
+            {
+                _shot = true;
+                ctx.Screenshot("enemy_down_attack_head_end");
+            }
+        });
+        s.Check(Last, "the enemy went down, and its hurtbox lay flat", ctx =>
+            {
+                ctx.Log($"sent at {_sentAt}, hurtbox axis tilt {_tiltWhenSent:0.0}");
+                return _sentAt > 0 && Mathf.Abs(_tiltWhenSent - Enemy.LyingTiltDegrees) < 0.5f;
+            })
+            .Check(Last, "F from past the head end hit the downed enemy once", ctx =>
+            {
+                ctx.Log($"player hits: {string.Join(", ", _hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Outcome} on {h.Before}"))}");
+                return _hits.Count == 1 && _hits[0] is { Hit.Outcome: HitOutcome.Hit, Hit.Kind: AttackKind.DownAttack, Before: TargetState.Downed };
             })
             .End(Last);
     }

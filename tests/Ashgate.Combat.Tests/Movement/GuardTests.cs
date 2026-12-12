@@ -71,28 +71,45 @@ public class GuardTests
     }
 
     [Fact]
-    public void Holding_back_while_guarding_walks_backward_with_the_facing_unchanged()
+    public void Holding_back_while_guarding_walks_away_from_the_camera_forward_facing_it()
     {
         var sim = Sim();
-        var yaw = sim.Motor.Yaw;
+        const float camera = 1f;
         PressGuard(sim);
         var start = sim.Position;
-        // S held with the camera facing -Z: the move is toward +Z, behind the guard.
-        for (var i = 0; i < 60; i++) sim.Tick(new Vector2(0, -1), 0f);
-        Assert.Equal(yaw, sim.Motor.Yaw);
-        Assert.True(sim.Position.Z - start.Z > 1f, $"moved {sim.Position.Z - start.Z} m backward");
+        // S held: the move is opposite the camera's forward, so the guard backs off with the shield toward where the camera looks.
+        for (var i = 0; i < 60; i++) sim.Tick(new Vector2(0, -1), camera);
+        Assert.Equal(camera, sim.Motor.Yaw, 5);
+        var forward = MoveMath.ToWorld(new Vector2(0, 1), camera);
+        var moved = Ground(sim.Position - start);
+        Assert.True(Vector2.Dot(moved, forward) < -1f, $"moved {Vector2.Dot(moved, forward)} m along the camera forward");
         Assert.Equal(MotorState.Guarding, sim.Motor.State);
     }
 
     [Fact]
-    public void Strafing_while_guarding_keeps_the_facing()
+    public void Strafing_while_guarding_keeps_facing_the_camera_forward()
     {
         var sim = Sim();
-        var yaw = sim.Motor.Yaw;
+        const float camera = -0.7f;
         PressGuard(sim);
-        for (var i = 0; i < 30; i++) sim.Tick(new Vector2(1, 0), 0f);
-        Assert.Equal(yaw, sim.Motor.Yaw);
-        Assert.True(sim.Position.X > 0.5f);
+        var start = sim.Position;
+        for (var i = 0; i < 30; i++) sim.Tick(new Vector2(1, 0), camera);
+        Assert.Equal(camera, sim.Motor.Yaw, 5);
+        var right = MoveMath.ToWorld(new Vector2(1, 0), camera);
+        Assert.True(Vector2.Dot(Ground(sim.Position - start), right) > 0.5f);
+    }
+
+    [Fact]
+    public void While_guarding_the_facing_follows_the_camera_on_the_same_tick()
+    {
+        var sim = Sim();
+        PressGuard(sim);
+        // A turn larger than the body turn speed allows in one tick (900 deg/s is 15 deg per tick).
+        foreach (var camera in new[] { 0.5f, 2.5f, -2f, MathF.PI })
+        {
+            sim.Tick(Vector2.Zero, camera);
+            Assert.Equal(MoveMath.WrapAngle(camera), sim.Motor.Yaw, 5);
+        }
     }
 
     [Fact]
@@ -429,15 +446,34 @@ public class GuardTests
     }
 
     [Fact]
-    public void Guard_raised_with_nothing_held_keeps_the_facing()
+    public void Guard_raised_with_nothing_held_faces_the_camera_forward_on_its_first_tick()
     {
         var sim = Sim();
-        for (var i = 0; i < 3; i++) sim.Tick(new Vector2(0, -1), 1f);
-        for (var i = 0; i < 10; i++) sim.Tick(Vector2.Zero, 1f);
-        var yaw = sim.Motor.Yaw;
+        // The body faces yaw 0 and the camera looks the other way.
+        for (var i = 0; i < 10; i++) sim.Tick(Vector2.Zero, 3f);
+        Assert.Equal(0f, sim.Motor.Yaw, 5);
         sim.GuardHeld = true;
-        sim.Tick(Vector2.Zero, 1f, CommandKind.Guard);
-        Assert.Equal(yaw, sim.Motor.Yaw);
+        var e = sim.Tick(Vector2.Zero, 3f, CommandKind.Guard);
+        Assert.True(e.HasFlag(MotorEvents.GuardStarted));
+        Assert.Equal(3f, sim.Motor.Yaw, 5);
+    }
+
+    [Fact]
+    public void Block_stun_and_pushback_follow_the_camera_but_push_along_the_block()
+    {
+        var sim = Sim();
+        PressGuard(sim);
+        var start = sim.Position;
+        sim.Motor.Pushback(new Vector2(0, 1));
+        for (var i = 0; i < Guard.PushbackTicks; i++)
+        {
+            var camera = 0.3f * (i + 1);
+            sim.Tick(Vector2.Zero, camera);
+            Assert.True(sim.Motor.BlockStunTicksLeft > 0 || i == Guard.PushbackTicks - 1);
+            Assert.Equal(camera, sim.Motor.Yaw, 5);
+        }
+        Assert.Equal(Guard.PushbackDistance, sim.Position.Z - start.Z, 4);
+        Assert.Equal(start.X, sim.Position.X, 5);
     }
 
     [Fact]

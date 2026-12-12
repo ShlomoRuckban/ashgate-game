@@ -1,0 +1,39 @@
+[gd_scene load_steps=7 format=3]
+
+[ext_resource type="Material" path="res://scenes/kit/materials/wood.tres" id="1"]
+[ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="2"]
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_face"]
+material = ExtResource("1")
+top_radius = 0.3
+bottom_radius = 0.3
+height = 0.04
+radial_segments = 24
+
+[sub_resource type="TorusMesh" id="TorusMesh_rim"]
+material = ExtResource("2")
+inner_radius = 0.28
+outer_radius = 0.32
+rings = 24
+ring_segments = 8
+
+[sub_resource type="SphereMesh" id="SphereMesh_boss"]
+material = ExtResource("2")
+radius = 0.07
+height = 0.14
+radial_segments = 12
+rings = 6
+
+[node name="Shield" type="Node3D"]
+
+[node name="Face" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0)
+mesh = SubResource("CylinderMesh_face")
+
+[node name="Rim" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0, -1, 0, 1, 0, 0, 0, 0)
+mesh = SubResource("TorusMesh_rim")
+
+[node name="Boss" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.03)
+mesh = SubResource("SphereMesh_boss")

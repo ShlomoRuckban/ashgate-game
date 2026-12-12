@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics.CodeAnalysis;
 using Godot;
 
@@ -22,6 +23,13 @@ public sealed class ScenarioContext(SceneTree tree, Node scene)
         if (node is not T typed) throw new ScenarioFailure($"node '{path}' is {node.GetType().Name}, expected {typeof(T).Name}");
         return typed;
     }
+
+    /// <summary>
+    /// Presses (true) or releases (false) an InputMap action from a step, so a
+    /// scenario can react to what it observed. Like a <c>Press</c> step on the
+    /// next frame: gameplay sees it on frame <see cref="Frame"/> + 1.
+    /// </summary>
+    public Action<string, bool> SendNextFrame { get; internal init; } = (_, _) => { };
 
     [DoesNotReturn]
     public static void Fail(string message) => throw new ScenarioFailure(message);

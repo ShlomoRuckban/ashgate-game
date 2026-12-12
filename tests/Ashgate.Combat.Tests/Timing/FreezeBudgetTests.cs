@@ -49,12 +49,30 @@ public class FreezeBudgetTests
         var stop = Stop();
         stop.Start(0, 30);
         Assert.True(stop.Holds(30));
-        Assert.Equal(20, stop.StartReceived(0, 20));
-        Assert.Equal(0, stop.ReceivedFrozenBetween(21, 30));
+        Assert.Equal(20, stop.StartReceived(40, 20));
         // A dealt hit keeps freezing past the used-up budget.
-        stop.Start(40, 10);
-        Assert.True(stop.Holds(50));
-        Assert.Equal(0, stop.StartReceived(40, 10));
+        stop.Start(70, 10);
+        Assert.True(stop.Holds(80));
+        Assert.Equal(0, stop.StartReceived(80, 10));
+        Assert.False(stop.Holds(81));
+    }
+
+    [Fact]
+    public void Received_ticks_a_dealt_freeze_already_covers_do_not_count()
+    {
+        var stop = Stop();
+        stop.Start(0, 10);                             // dealt: 1-10
+        Assert.Equal(20, stop.StartReceived(0, 30));   // 1-10 are dealt, 11-30 use the budget
+        Assert.Equal(0, stop.ReceivedFrozenBetween(1, 10));
+        Assert.Equal(20, stop.ReceivedFrozenBetween(11, 30));
+        Assert.True(stop.Holds(30));
+        Assert.False(stop.Holds(31));
+
+        // A received freeze wholly inside a dealt one uses nothing.
+        var inside = Stop();
+        inside.Start(100, 30);
+        Assert.Equal(0, inside.StartReceived(100, 10));
+        Assert.Equal(20, inside.StartReceived(131, 20));
     }
 
     [Fact]

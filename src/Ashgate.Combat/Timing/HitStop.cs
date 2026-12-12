@@ -14,6 +14,9 @@ public sealed class HitStop
     private readonly List<(long From, long To)> _received = [];
     private FreezeBudget _budget = new();
 
+    // The last world tick frozen by a dealt hit (Start).
+    private long _dealtUntil = long.MinValue;
+
     /// <summary>The last frozen world tick (<see cref="long.MinValue"/> when none was ever started).</summary>
     public long Until { get; private set; } = long.MinValue;
 
@@ -28,6 +31,7 @@ public sealed class HitStop
     public void Start(long hitTick, int ticks)
     {
         if (ticks <= 0) return;
+        _dealtUntil = Math.Max(_dealtUntil, hitTick + ticks);
         Until = Math.Max(Until, hitTick + ticks);
     }
 
@@ -36,7 +40,8 @@ public sealed class HitStop
     /// this adds to the received freeze must leave at most <see cref="FreezeBudget.FrozenTicks"/>
     /// received-frozen ticks in the <see cref="FreezeBudget.WindowTicks"/> ending on it. The freeze
     /// stops at the first tick that would go over. Ticks already frozen by an earlier received hit
-    /// aren't counted twice. Returns the received-frozen ticks it added.
+    /// aren't counted twice, and ticks a dealt freeze already covers aren't counted at all.
+    /// Returns the received-frozen ticks it added.
     /// </summary>
     public int StartReceived(long hitTick, int ticks)
     {
@@ -44,6 +49,8 @@ public sealed class HitStop
         var end = hitTick + ticks;
         var from = hitTick + 1;
         if (_received.Count > 0) from = Math.Max(from, _received[^1].To + 1);
+        // Ticks a dealt freeze covers are frozen anyway, so they don't use the budget.
+        from = Math.Max(from, _dealtUntil + 1);
         var added = 0;
         for (var tick = from; tick <= end; tick++)
         {
@@ -82,6 +89,7 @@ public sealed class HitStop
     public void Clear()
     {
         Until = long.MinValue;
+        _dealtUntil = long.MinValue;
         _received.Clear();
     }
 }

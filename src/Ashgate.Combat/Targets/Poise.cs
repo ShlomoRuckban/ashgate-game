@@ -12,7 +12,7 @@ public enum PoiseState
     /// <summary>Poise reached 0: for <see cref="PoiseTuning.BrokenTicks"/> hits move the target again.</summary>
     Broken,
 
-    /// <summary>After <see cref="Broken"/>: armored again, climbing back to max over <see cref="PoiseTuning.RefillTicks"/>.</summary>
+    /// <summary>After <see cref="Broken"/>: armored again from <see cref="PoiseTuning.RefillFloor"/>, climbing back to max over <see cref="PoiseTuning.RefillTicks"/>.</summary>
     Refilling,
 }
 
@@ -41,8 +41,14 @@ public sealed record PoiseTuning
     /// <summary>Ticks of the target's clock poise stays <see cref="PoiseState.Broken"/>.</summary>
     public int BrokenTicks { get; init; } = 120;
 
-    /// <summary>Ticks of the target's clock <see cref="PoiseState.Refilling"/> takes from 0 to max (0 = full at once).</summary>
+    /// <summary>Ticks of the target's clock <see cref="PoiseState.Refilling"/> takes from its floor to max (0 = full at once).</summary>
     public int RefillTicks { get; init; } = 60;
+
+    /// <summary>
+    /// Share of max poise <see cref="PoiseState.Refilling"/> starts at (0 to 1, rounded to whole poise, halves up), so steady
+    /// light hits can't keep a broken target broken for good.
+    /// </summary>
+    public float RefillFloor { get; init; } = 0.5f;
 
     /// <summary>Highest <see cref="MaxPoise"/> sanitizing allows.</summary>
     public const int MaxMaxPoise = 100_000;
@@ -67,6 +73,11 @@ public sealed record PoiseTuning
             BrokenTicks = Range(BrokenTicks, 1, MaxTicks, defaults.BrokenTicks, nameof(BrokenTicks)),
             RefillTicks = Range(RefillTicks, 0, MaxTicks, defaults.RefillTicks, nameof(RefillTicks)),
         };
+        if (!(RefillFloor >= 0f && RefillFloor <= 1f))
+        {
+            found.Add($"{nameof(RefillFloor)} {RefillFloor} must be 0 to 1; using {defaults.RefillFloor}");
+            result = result with { RefillFloor = defaults.RefillFloor };
+        }
         problems = found;
         return result;
     }
@@ -78,7 +89,8 @@ public sealed record PoiseTuning
 /// <see cref="PoiseState.Armored"/> at max; landed hits lower it, and partial damage refills after
 /// <see cref="PoiseTuning.RecoverDelayTicks"/> without a hit. The hit that takes it to 0 breaks it:
 /// <see cref="PoiseState.Broken"/> for <see cref="PoiseTuning.BrokenTicks"/>, then
-/// <see cref="PoiseState.Refilling"/>, armored with the poise it has climbed back to.
+/// <see cref="PoiseState.Refilling"/>, armored from <see cref="PoiseTuning.RefillFloor"/> with the poise it has climbed back to.
+/// A hit with no poise damage never breaks it.
 /// </summary>
 public sealed class Poise
 {
@@ -109,6 +121,9 @@ public sealed class Poise
 
     private long MaxScaled => Tuning.MaxPoise * Scale;
 
+    // Whole poise Refilling starts at; it climbs by (max - floor) units per step, so it reaches max after exactly RefillTicks.
+    private int FloorPoise => (int)Math.Round(Tuning.MaxPoise * (double)Tuning.RefillFloor, MidpointRounding.AwayFromZero);
+
     /// <summary>Back to full poise (or unarmored).</summary>
     public void Reset()
     {
@@ -126,7 +141,8 @@ public sealed class Poise
     {
         if (!IsArmored) return true;
         _ticksSinceHit = 0;
-        _scaled -= Math.Max(0, poiseDamage) * Scale;
+        if (poiseDamage <= 0) return false;
+        _scaled -= poiseDamage * Scale;
         if (_scaled > 0) return false;
         _scaled = 0;
         State = PoiseState.Broken;
@@ -145,10 +161,11 @@ public sealed class Poise
             case PoiseState.Broken:
                 if (--BrokenTicksLeft > 0) break;
                 State = PoiseState.Refilling;
-                if (Tuning.RefillTicks == 0) Refilled();
+                _scaled = FloorPoise * Scale;
+                if (Tuning.RefillTicks == 0 || FloorPoise >= Tuning.MaxPoise) Refilled();
                 break;
             case PoiseState.Refilling:
-                _scaled += Tuning.MaxPoise;
+                _scaled += Tuning.MaxPoise - FloorPoise;
                 if (_scaled >= MaxScaled) Refilled();
                 break;
         }

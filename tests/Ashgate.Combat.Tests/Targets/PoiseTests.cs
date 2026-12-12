@@ -11,8 +11,8 @@ public class PoiseTests
     private static readonly Vector3 Away = new(0f, 0f, -1f);
     private static readonly HitReaction Push = new(0, 0.5f, 8);
 
-    private static PoiseTuning Heavy(int max = 100, int recover = 30, int broken = 40, int refill = 20) =>
-        new() { MaxPoise = max, RecoverDelayTicks = recover, BrokenTicks = broken, RefillTicks = refill };
+    private static PoiseTuning Heavy(int max = 100, int recover = 30, int broken = 40, int refill = 20, float floor = 0f) =>
+        new() { MaxPoise = max, RecoverDelayTicks = recover, BrokenTicks = broken, RefillTicks = refill, RefillFloor = floor };
 
     /// <summary>A target standing on a flat floor at y = 0; each tick moves a 1-D body.</summary>
     private sealed class Body
@@ -342,11 +342,161 @@ public class PoiseTests
     }
 
     [Fact]
+    public void Refilling_starts_at_the_floor_and_reaches_max_on_the_exact_tick()
+    {
+        var p = new Poise(Heavy(broken: 1, refill: 20, floor: 0.5f));
+        p.TakeHit(100);
+        p.Step();
+        Assert.Equal(PoiseState.Refilling, p.State);
+        Assert.Equal(50f, p.Current);
+        for (var k = 1; k < 20; k++)
+        {
+            p.Step();
+            Assert.Equal(50f + 50f * k / 20, p.Current, 3);
+        }
+        p.Step();
+        Assert.Equal(PoiseState.Armored, p.State);
+        Assert.Equal(100f, p.Current);
+    }
+
+    [Fact]
+    public void The_default_floor_is_half_of_max_poise()
+    {
+        Assert.Equal(0.5f, new PoiseTuning().RefillFloor);
+        var p = new Poise(new PoiseTuning { MaxPoise = 101, BrokenTicks = 1 });
+        p.TakeHit(101);
+        p.Step();
+        Assert.Equal(51f, p.Current);
+    }
+
+    [Fact]
+    public void Steady_light_hits_cannot_keep_a_broken_target_broken_with_the_floor()
+    {
+        // A slow refill: without a floor each hit lands on less than 10 poise and breaks it again.
+        static bool EverAbsorbs(float floor)
+        {
+            var b = Target(Heavy(broken: 40, refill: 150, floor: floor));
+            b.Hit(100);
+            for (var i = 0; i < 40; i++) b.Tick();
+            var absorbed = false;
+            for (var t = 1; t <= 300; t++)
+            {
+                b.Tick();
+                if (t % 12 == 0 && b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Basic, 10) == TargetReaction.Absorbed) absorbed = true;
+            }
+            return absorbed;
+        }
+
+        Assert.True(EverAbsorbs(0.5f));
+        Assert.False(EverAbsorbs(0f));
+    }
+
+    [Fact]
+    public void A_hit_with_no_poise_damage_never_breaks()
+    {
+        var p = new Poise(Heavy(broken: 40, refill: 20, floor: 0f));
+        p.TakeHit(100);
+        for (var i = 0; i < 40; i++) p.Step();
+        Assert.Equal(PoiseState.Refilling, p.State);
+        Assert.Equal(0f, p.Current);
+        Assert.False(p.TakeHit(0));
+        Assert.Equal(PoiseState.Refilling, p.State);
+        Assert.False(p.TakeHit(-5));
+        Assert.Equal(PoiseState.Refilling, p.State);
+    }
+
+    [Fact]
+    public void Take_hit_reports_moved_absorbed_and_ignored()
+    {
+        var b = Target(Heavy());
+        Assert.Equal(TargetReaction.Absorbed, b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Basic, 30));
+        Assert.Equal(TargetReaction.Moved, b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Basic, 70));
+        Assert.Equal(TargetReaction.Ignored, b.M.TakeHit(HitOutcome.Blocked, Away, Push, Dt, AttackKind.Basic, 70));
+        b.M.Die();
+        Assert.Equal(TargetReaction.Ignored, b.M.TakeHit(HitOutcome.Hit, AttackKind.Basic, 70));
+    }
+
+    [Fact]
+    public void An_unflinchable_target_takes_no_flinch_knockback_launch_or_pop_but_still_loses_poise()
+    {
+        var b = Target(Heavy(max: 1000));
+        b.M.Unflinchable = true;
+        Assert.Equal(TargetReaction.Absorbed, b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Basic, 0));
+        Assert.Equal(TargetReaction.Absorbed, b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Launcher, 10));
+        Assert.Equal(TargetState.Standing, b.M.State);
+        Assert.Equal(0, b.M.DriveTicksLeft);
+        Assert.Equal(990f, b.M.Poise.Current);
+
+        var noPoise = Target();
+        noPoise.LaunchAndFall();
+        noPoise.M.Unflinchable = true;
+        var speed = noPoise.M.Velocity.Y;
+        Assert.Equal(TargetReaction.Absorbed, noPoise.M.TakeHit(HitOutcome.Hit, AttackKind.Basic));
+        Assert.Equal(TargetReaction.Absorbed, noPoise.M.TakeHit(HitOutcome.Hit, AttackKind.Slam));
+        Assert.Equal(0, noPoise.M.PopsUsed);
+        Assert.Equal(speed, noPoise.M.Velocity.Y);
+
+        noPoise.M.Unflinchable = false;
+        Assert.Equal(TargetReaction.Moved, noPoise.M.TakeHit(HitOutcome.Hit, AttackKind.Basic));
+        Assert.Equal(1, noPoise.M.PopsUsed);
+    }
+
+    [Fact]
+    public void An_unflinchable_target_with_an_open_gauge_can_be_launched_and_popped_but_not_flinched()
+    {
+        var b = Target(launch: LaunchRule.WhileGaugeBroken);
+        b.M.Unflinchable = true;
+        b.M.GaugeBroken = true;
+        Assert.Equal(TargetReaction.Absorbed, b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Basic, 0));
+        Assert.Equal(TargetState.Standing, b.M.State);
+        Assert.Equal(0, b.M.DriveTicksLeft);
+        b.LaunchAndFall();
+        b.Hit(0);
+        Assert.Equal(1, b.M.PopsUsed);
+    }
+
+    [Fact]
+    public void An_unflinchable_target_with_broken_poise_and_that_rule_can_be_launched()
+    {
+        var b = Target(Heavy(broken: 600), LaunchRule.WhilePoiseBroken);
+        b.Hit(100);
+        for (var i = 0; i < 20; i++) b.Tick();
+        b.M.Unflinchable = true;
+        b.Hit(0);
+        Assert.Equal(TargetState.Standing, b.M.State);
+        b.LaunchAndFall();
+    }
+
+    [Fact]
+    public void An_unflinchable_target_still_reacts_to_its_killing_blow()
+    {
+        var b = Target();
+        b.M.Unflinchable = true;
+        Assert.Equal(TargetReaction.Moved, b.M.TakeKillingHit(HitOutcome.Hit, Away, Push, 1f));
+        Assert.Equal(TargetState.Dead, b.M.State);
+        Assert.Equal(Push.KnockbackTicks, b.M.DriveTicksLeft);
+    }
+
+    [Fact]
+    public void Enemy_apply_hit_reports_the_reaction()
+    {
+        var life = new EnemyLife(new EnemyTuning { MaxHp = 100, SpawnInTicks = 0, Target = new TargetTuning { Poise = Heavy() } });
+        life.State.SyncAfterMove(Vector3.Zero, onFloor: true, height: 0f);
+        var hit = new HitEvent(1, 2, "a", 10, HitOutcome.Hit, 5, Push, true, AttackKind.Basic, Vector2.UnitX, PoiseDamage: 40);
+        Assert.Equal(new EnemyHitResult(false, TargetReaction.Absorbed), life.ApplyHit(hit));
+        Assert.Equal(new EnemyHitResult(false, TargetReaction.Moved), life.ApplyHit(hit with { Tick = 6, PoiseDamage = 60 }));
+        Assert.Equal(new EnemyHitResult(true, TargetReaction.Moved), life.ApplyHit(hit with { Tick = 7, Damage = 80 }));
+        Assert.Equal(new EnemyHitResult(false, TargetReaction.Ignored), life.ApplyHit(hit with { Tick = 8 }));
+    }
+
+    [Fact]
     public void Sanitized_replaces_bad_poise_values()
     {
-        var fixedUp = new PoiseTuning { MaxPoise = -1, RecoverDelayTicks = 0, BrokenTicks = 0, RefillTicks = -3 }.Sanitized(out var problems);
+        var fixedUp = new PoiseTuning { MaxPoise = -1, RecoverDelayTicks = 0, BrokenTicks = 0, RefillTicks = -3, RefillFloor = 1.5f }.Sanitized(out var problems);
         Assert.Equal(new PoiseTuning(), fixedUp);
-        Assert.Equal(4, problems.Count);
+        Assert.Equal(5, problems.Count);
+        Assert.Equal(new PoiseTuning(), new PoiseTuning { RefillFloor = float.NaN }.Sanitized(out problems));
+        Assert.Single(problems);
         Assert.Equal(Heavy(), Heavy().Sanitized(out problems));
         Assert.Empty(problems);
     }

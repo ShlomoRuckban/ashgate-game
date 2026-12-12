@@ -9,6 +9,7 @@ public static class EnemyCatalog
     {
         ["basic"] = "res://scenes/enemies/BasicEnemy.tscn",
         ["grunt"] = "res://scenes/enemies/Grunt.tscn",
+        ["heavy"] = "res://scenes/enemies/Heavy.tscn",
     };
 
     public static readonly IReadOnlySet<string> Kinds = new HashSet<string>(Scenes.Keys);

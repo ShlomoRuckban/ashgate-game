@@ -62,7 +62,8 @@ public sealed record EnemyAttackStart(EnemyAttack Attack, ulong TargetId, BodyPo
 /// hitting (<see cref="TelegraphRun.CancelLead"/>); active ones run out. The owner steps the brain
 /// and cancels before stepping that tick's zones, or a zone whose lead runs out on this tick would still hit.
 /// <see cref="Uninterruptible"/> is true while the windup can't be interrupted: the owner makes the body <see cref="TargetStateMachine.Unflinchable"/> for
-/// this tick's hits, combined with anything else that sets that flag (its spawn grace), not written separately.
+/// this tick's hits, combined with anything else that sets that flag (its spawn grace), not written separately, and
+/// sets <see cref="TargetStateMachine.HoldsPoise"/> from it alone, so the windup can't break its poise either.
 /// </summary>
 public readonly record struct EnemyBrainOutput(Vector2? MoveTarget, float Facing, EnemyAttackStart? Started, bool CancelZones, bool Uninterruptible);
 

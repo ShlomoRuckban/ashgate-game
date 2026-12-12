@@ -276,10 +276,10 @@ public sealed class RoomLoadRestartsScenario : Scenario
 }
 
 /// <summary>
-/// A spawn point with another body standing on it (a body on the enemies layer, 0.6 m across, where wave 1's first grunt
-/// spawns): the grunt appears beside it, its own body clear of the other's, not inside it.
+/// A spawn point with another body standing on it (a body on the enemies layer, 0.6 m in radius, on spawn point A):
+/// the enemy spawned there appears beside it, its own body (whatever its size) clear of the other's, not inside it.
 /// </summary>
-public sealed class RoomSpawnClearOfBodiesScenario : Scenario
+public abstract class RoomSpawnClearOfBodiesBase : Scenario
 {
     private const float BlockerRadius = 0.6f;
     private const int Last = 160;
@@ -287,7 +287,9 @@ public sealed class RoomSpawnClearOfBodiesScenario : Scenario
     private Vector3 _blockerAt;
     private float _gap = float.MinValue;
 
-    public override string Name => "room_spawn_clear_of_bodies";
+    /// <summary>The kind spawned on A.</summary>
+    protected abstract string Kind { get; }
+
     public override string ScenePath => RoomBench.Arena;
 
     public override void Build(ScenarioScript s)
@@ -295,6 +297,7 @@ public sealed class RoomSpawnClearOfBodiesScenario : Scenario
         s.At(0, ctx =>
         {
             var room = RoomBench.Room(ctx);
+            room.Load(RoomBench.OneWave((Kind, "A"), ("grunt", "B")));
             _b.Start(ctx, RoomBench.OnTrigger);
             _blockerAt = room.SpawnPointPosition("A")!.Value;
             var blocker = new StaticBody3D { Name = "Blocker", CollisionLayer = 1u << 4, CollisionMask = 0 };
@@ -310,13 +313,26 @@ public sealed class RoomSpawnClearOfBodiesScenario : Scenario
                 _gap = EnemySetup.FlatDistance(enemy.GlobalPosition, _blockerAt) - BlockerRadius - radius;
             };
         }, "a body on spawn point A; the player on the trigger");
-        s.Check(Last, "the grunt for A spawned with its body clear of the other body", ctx =>
+        s.Check(Last, "the enemy for A spawned with its body clear of the other body", ctx =>
             {
-                ctx.Log($"gap between the grunt's body and the other body {_gap:0.000} m");
+                ctx.Log($"gap between the {Kind}'s body and the other body {_gap:0.000} m");
                 return _gap >= 0f && _gap < 1f;
             })
             .End(Last);
     }
+}
+
+public sealed class RoomSpawnClearOfBodiesScenario : RoomSpawnClearOfBodiesBase
+{
+    public override string Name => "room_spawn_clear_of_bodies";
+    protected override string Kind => "grunt";
+}
+
+/// <summary>The heavy's body is 0.6 m in radius: its spot is kept clear by its own size.</summary>
+public sealed class RoomSpawnHeavyClearOfBodiesScenario : RoomSpawnClearOfBodiesBase
+{
+    public override string Name => "room_spawn_heavy_clear_of_bodies";
+    protected override string Kind => "heavy";
 }
 
 /// <summary>Two gates made from one mesh resource with different sizes: each shows a slab of its own size.</summary>

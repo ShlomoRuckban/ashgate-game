@@ -51,10 +51,12 @@ public sealed class HitResolver
     /// Adds an attack. Registering the same spec again is fine; returns false
     /// (and keeps the existing spec) when the id already has a different one.
     /// The spec's <see cref="AttackSpec.Reaction"/> is kept inside <see cref="HitReaction"/>'s limits,
-    /// whatever the client sent (<see cref="HitReaction.Clamped"/>).
+    /// whatever the client sent (<see cref="HitReaction.Clamped"/>). A spec with an undefined
+    /// <see cref="AttackSpec.Source"/> is refused (returns false), so no guard check guesses its source.
     /// </summary>
     public bool RegisterAttack(AttackSpec spec)
     {
+        if (!Enum.IsDefined(spec.Source)) return false;
         spec = spec with { Reaction = spec.Reaction.Clamped() };
         if (_attacks.TryGetValue(spec.Id, out var existing)) return existing == spec;
         _attacks[spec.Id] = spec;

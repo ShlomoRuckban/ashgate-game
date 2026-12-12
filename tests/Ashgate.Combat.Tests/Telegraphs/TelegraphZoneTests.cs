@@ -45,6 +45,17 @@ public class TelegraphZoneTests
     }
 
     [Fact]
+    public void Leads_and_active_times_are_capped()
+    {
+        var z = Zone(WarningColour.Red, int.MaxValue, int.MaxValue).Sanitized(out var problems);
+        Assert.Equal(TelegraphZone.MaxTicks, z.LeadTicks);
+        Assert.Equal(TelegraphZone.MaxTicks, z.ActiveTicks);
+        Assert.Equal(2, problems.Count);
+        Zone(WarningColour.Orange, TelegraphZone.MaxTicks, TelegraphZone.MaxTicks).Sanitized(out var none);
+        Assert.Empty(none);
+    }
+
+    [Fact]
     public void Orange_zones_break_guards_and_red_ones_dont()
     {
         Assert.True(Zone(WarningColour.Orange, 36).GuardBreak);

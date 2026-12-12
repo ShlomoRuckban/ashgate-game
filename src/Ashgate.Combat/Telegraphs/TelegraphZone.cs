@@ -19,6 +19,9 @@ public sealed record TelegraphZone(ZoneShape Shape, WarningColour Colour, int Le
     /// <summary>The shortest orange warning (0.6 s): an orange zone can't be guarded, so it gets longer to read.</summary>
     public const int MinOrangeLeadTicks = 36;
 
+    /// <summary>The longest lead or active time data may set (a minute at 60 ticks).</summary>
+    public const int MaxTicks = 3600;
+
     public bool WarningOnly { get; init; }
 
     public bool OpenEnded { get; init; }
@@ -47,7 +50,7 @@ public sealed record TelegraphZone(ZoneShape Shape, WarningColour Colour, int Le
     /// <summary>
     /// A copy with bad values fixed, one problem line each: the shape's (<see cref="ZoneShape.Sanitized"/>; a
     /// missing shape becomes an empty circle), an unknown colour (orange, the safer failure: it can't be guarded and
-    /// warns longer), a lead below its colour's minimum (raised to it), and fewer than 1 active tick (1).
+    /// warns longer), a lead below its colour's minimum (raised to it), and a lead or active time outside its range (up to <see cref="MaxTicks"/>; at least 1 active tick).
     /// </summary>
     public TelegraphZone Sanitized(out List<string> problems)
     {
@@ -66,11 +69,17 @@ public sealed record TelegraphZone(ZoneShape Shape, WarningColour Colour, int Le
             problems.Add($"{colour} zone lead {lead} ticks is below the minimum {minLead}; raised to {minLead}");
             lead = minLead;
         }
-        var active = ActiveTicks;
-        if (active < 1)
+        else if (lead > MaxTicks)
         {
-            problems.Add($"{nameof(ActiveTicks)} {active} must be 1 or more; using 1");
-            active = 1;
+            problems.Add($"{colour} zone lead {lead} ticks is above the maximum {MaxTicks}; using {MaxTicks}");
+            lead = MaxTicks;
+        }
+        var active = ActiveTicks;
+        if (active < 1 || active > MaxTicks)
+        {
+            var fixedActive = Math.Clamp(active, 1, MaxTicks);
+            problems.Add($"{nameof(ActiveTicks)} {active} must be 1 to {MaxTicks}; using {fixedActive}");
+            active = fixedActive;
         }
         return this with { Shape = shape, Colour = colour, LeadTicks = lead, ActiveTicks = active };
     }

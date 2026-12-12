@@ -127,6 +127,13 @@ public class GuardSourceTests
     }
 
     [Fact]
+    public void An_attack_with_an_undefined_guard_source_is_refused()
+    {
+        Assert.False(_resolver.RegisterAttack(new AttackSpec("odd", 5, Source: (GuardSource)7)));
+        Assert.Null(_resolver.Attack("odd"));
+    }
+
+    [Fact]
     public void A_projectile_attack_refuses_a_fixed_source()
     {
         Assert.False(_resolver.BeginActivation(Caster, "arrow", 98, Team.Enemies, Arrow, new BodyPose(Vector2.Zero, 0f)));

@@ -1,0 +1,91 @@
+[gd_scene load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://scripts/Enemies/Enemy.cs" id="enemy_script"]
+[ext_resource type="Script" path="res://scripts/Hits/Hurtbox.cs" id="hurtbox"]
+[ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="dark_metal"]
+
+[sub_resource type="StandardMaterial3D" id="Material_hide"]
+albedo_color = Color(0.36, 0.2, 0.18, 1)
+roughness = 0.85
+
+[sub_resource type="StandardMaterial3D" id="Material_eyes"]
+shading_mode = 0
+albedo_color = Color(1, 0.55, 0.15, 1)
+
+[sub_resource type="StandardMaterial3D" id="Material_ring"]
+shading_mode = 0
+albedo_color = Color(0.75, 0.3, 1, 1)
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_body"]
+material = SubResource("Material_hide")
+radius = 0.33
+height = 1.45
+
+[sub_resource type="SphereMesh" id="SphereMesh_head"]
+material = SubResource("Material_hide")
+radius = 0.22
+height = 0.44
+
+[sub_resource type="BoxMesh" id="BoxMesh_eyes"]
+material = SubResource("Material_eyes")
+size = Vector3(0.26, 0.06, 0.06)
+
+[sub_resource type="BoxMesh" id="BoxMesh_arms"]
+material = ExtResource("dark_metal")
+size = Vector3(0.95, 0.12, 0.14)
+
+[sub_resource type="TorusMesh" id="TorusMesh_ring"]
+material = SubResource("Material_ring")
+inner_radius = 0.5
+outer_radius = 0.62
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.35
+height = 1.9
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_hurtbox"]
+height = 1.9
+radius = 0.35
+
+[node name="BasicEnemy" type="CharacterBody3D"]
+collision_layer = 16
+collision_mask = 23
+script = ExtResource("enemy_script")
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
+shape = SubResource("CapsuleShape3D_body")
+
+[node name="Model" type="Node3D" parent="."]
+
+[node name="Body" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.75, 0)
+mesh = SubResource("CapsuleMesh_body")
+
+[node name="Arms" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.15, -0.05)
+mesh = SubResource("BoxMesh_arms")
+
+[node name="Head" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.64, 0)
+mesh = SubResource("SphereMesh_head")
+
+[node name="Eyes" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.68, -0.19)
+mesh = SubResource("BoxMesh_eyes")
+
+[node name="SpawnRing" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.03, 0)
+visible = false
+cast_shadow = 0
+mesh = SubResource("TorusMesh_ring")
+
+[node name="Hurtbox" type="Area3D" parent="."]
+collision_layer = 8
+collision_mask = 0
+monitoring = false
+script = ExtResource("hurtbox")
+
+[node name="Shape" type="CollisionShape3D" parent="Hurtbox"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 0)
+shape = SubResource("CylinderShape3D_hurtbox")

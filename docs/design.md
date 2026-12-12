@@ -97,6 +97,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 |---|---|
 | W A S D | Move (camera-relative) |
 | Mouse | Camera; wheel zooms |
+| Middle mouse button | Swap the camera to the other shoulder (remembered between sessions) |
 | LMB / RMB (click to chain) | Basic attack / sub-attack |
 | Space | Jump |
 | Shift + direction | Dodge (Shift alone: backstep) |

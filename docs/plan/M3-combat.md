@@ -323,3 +323,21 @@ Gate: none
 Acceptance:
 - Unit tests: holster toggle only when free, sprint speed while holstered, an attack press draws and attacks on the same tick, dodge and jump keep the state.
 - Scenario: over the same number of ticks, holstered sprinting covers more distance than running and more than mashing Shift for chained dodges; the PR states the three distances. LMB while holstered draws and attacks.
+
+## M3.10: Camera shoulder swap
+
+Depends on: none  
+Gate: SR playtest (swap feel and default key)
+
+From SR's M3 playtest (#96): "add a keybind to move from the left side to the right side and backward and let the game remember the position of the camera".
+
+- A rebindable action, `camera_swap_shoulder`, moves the over-the-shoulder camera from the left shoulder to the right one; pressing it again goes back. Default key: the middle mouse button (added to design.md's control table).
+- The camera eases across instead of jumping. Camera collision works on both shoulders, also while moving across.
+- The side is saved to a user settings file when it changes and restored on the next start. A missing, unreadable or bad file means the left shoulder.
+- Scenarios never read or write the player's own settings file.
+- Camera only: no gameplay outcome depends on it.
+
+Acceptance:
+- Scenario: the key moves the camera left, right, left; the camera eases across; with a wall on the right the camera stays in front of it and sees the player.
+- Scenario: a swap saves the new side; the saved side is restored on start; a missing or corrupt file, or bad values, mean the left shoulder; the player's own file is untouched.
+- The new action is in the shipped bindings with its default, and a player bindings file from before it existed still gets the default.

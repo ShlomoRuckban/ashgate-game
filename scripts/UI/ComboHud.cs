@@ -13,6 +13,7 @@ public partial class ComboHud : CanvasLayer
 
     private ComboTracker? _tracker;
     private Label? _label;
+    private (int Count, int Max)? _shown;
 
     /// <summary>The text shown on the latest rendered frame.</summary>
     public string ShownText => _label?.Text ?? "";
@@ -39,7 +40,11 @@ public partial class ComboHud : CanvasLayer
 
     public override void _Process(double delta)
     {
-        if (_label is not null && _tracker is not null) _label.Text = Text(_tracker.Count, _tracker.Max);
+        if (_label is null || _tracker is null) return;
+        var now = (_tracker.Count, _tracker.Max);
+        if (_shown == now) return;
+        _shown = now;
+        _label.Text = Text(now.Count, now.Max);
     }
 
     /// <summary>The HUD text (placeholder, see PROVENANCE.md).</summary>

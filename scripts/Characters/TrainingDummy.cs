@@ -54,6 +54,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     public TargetHealth Health { get; private set; } = new(new HealthTuning());
 
     private Label3D? _hpLabel;
+    private int _shownHp = -1;
 
     public bool IsInvulnerable => false;
 
@@ -122,7 +123,9 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
 
     public override void _Process(double delta)
     {
-        if (_hpLabel is not null) _hpLabel.Text = HpText(Health);
+        if (_hpLabel is null || _shownHp == Health.Hp) return;
+        _shownHp = Health.Hp;
+        _hpLabel.Text = HpText(Health);
     }
 
     /// <summary>The text over the dummy (placeholder, see PROVENANCE.md).</summary>

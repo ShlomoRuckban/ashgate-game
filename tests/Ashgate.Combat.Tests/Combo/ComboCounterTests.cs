@@ -133,6 +133,24 @@ public class ComboCounterTests
     }
 
     [Fact]
+    public void A_new_run_clears_the_combo_and_the_max()
+    {
+        var c = Counter(10);
+        for (var i = 0; i < 3; i++) c.Register(Hit(), i);
+        c.ResetRun();
+        Assert.Equal(0, c.Count);
+        Assert.Equal(0, c.Max);
+        Assert.Equal(-1, c.LastHitTick);
+        c.Register(Hit(), 5);
+        Assert.Equal(1, c.Count);
+        Assert.Equal(1, c.Max);
+        c.Advance(14);
+        Assert.Equal(1, c.Count);
+        c.Advance(15);
+        Assert.Equal(0, c.Count);
+    }
+
+    [Fact]
     public void Several_hits_on_one_tick_each_add()
     {
         var c = Counter();

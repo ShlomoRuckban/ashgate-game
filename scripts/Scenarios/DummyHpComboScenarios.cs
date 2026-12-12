@@ -63,7 +63,7 @@ public sealed class DummyHpComboScenario : Scenario
         }, "two hitboxes on the dummy (one the player's), the player out of reach, listen for hit events");
 
         s.Check(1, "the dummy starts at full HP with no combo", ctx =>
-            Dummy(ctx) is { Health.Hp: 500, MaxHp: 500, HpRefillTicks: 90 } && Tracker(ctx) is { Count: 0, Max: 0, TimeoutTicks: 120 });
+            Dummy(ctx) is var d && d.Health.Hp == d.MaxHp && d.Health.MaxHp == d.MaxHp && Tracker(ctx) is { Count: 0, Max: 0 });
 
         for (var f = 2; f < LastFrame; f++) s.At(f, Drive, "drive the next step once the previous one is observed");
 

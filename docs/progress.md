@@ -4,9 +4,16 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M3: Combat core**, planned in `plan/M3-combat.md` (M3.0). Continue with `/run-milestone M3`: M3.1a, M3.1b, M3.2a and M3.2b start in parallel; M3.1c, M3.3b, M3.5a and M3.7 need only M3.1a; after M3.2c, M3.3a and M3.4a (also need M3.1c), M3.5b (also needs M3.5a) and M3.8 run in parallel; M3.4b and M3.6 follow M3.4a. Gated PRs merge without waiting for SR during M3 (SR decision, see the M3.0 entry). Working assumptions for the open #52 questions are listed at the top of `plan/M3-combat.md`. In `dev`: M3.2a (#79), M3.2b (#80), M3.1a (#81), M3.1b (#82), M3.1c (#84), M3.5a (#85) and, with the M3.2c entry, M3.2c, so M3.3a, M3.4a, M3.5b and M3.8 are unblocked. Follow-up M3.1d (#83, "Show a hitbox's last live tick in the overlay", depends on M3.1b): a debug-only hook from `Hitbox` to the overlay. With this entry, M3.7 (dummy HP and combo counter).
+- **M3: Combat core**, planned in `plan/M3-combat.md` (M3.0). Continue with `/run-milestone M3`: M3.1a, M3.1b, M3.2a and M3.2b start in parallel; M3.1c, M3.3b, M3.5a and M3.7 need only M3.1a; after M3.2c, M3.3a and M3.4a (also need M3.1c), M3.5b (also needs M3.5a) and M3.8 run in parallel; M3.4b and M3.6 follow M3.4a. Gated PRs merge without waiting for SR during M3 (SR decision, see the M3.0 entry). Working assumptions for the open #52 questions are listed at the top of `plan/M3-combat.md`. In `dev`: M3.2a (#79), M3.2b (#80), M3.1a (#81), M3.1b (#82), M3.1c (#84), M3.5a (#85), M3.2c (#86), M3.7 (#88) and, with this entry, M3.1d (#83), so M3.3a, M3.4a, M3.5b and M3.8 are unblocked.
 - `Release M2: Movement` (#68) is merged into `main` and tagged `v0.2.0`.
 - Questions for SR are on #52.
+
+## 2026-12-12: M3.1d Show a hitbox's last live tick in the overlay
+
+- Closes the M3.1b gap below. Under `#if DEBUG`, `Hitbox` has a static event `LiveTick(CollisionShape3D)`, raised in `_PhysicsProcess` right after its hurtbox query, so on every tick it queried (every live tick), before the last live tick turns the shape off again. `HitboxOverlay` subscribes in `_EnterTree`, unsubscribes in `_ExitTree`, and sets the shape's "enabled since last draw" flag, so the next draw shows it active. `Hitbox` behaves as before otherwise: its shape is off right after the last live tick. Cost: one delegate call per live hitbox tick in debug builds, no allocation (estimate, unmeasured).
+- Release builds compile the hook out: an `ExportRelease` build of `Ashgate.dll` has no `LiveTick` string, the `Debug` one has it (checked by grepping both dlls).
+- Scenario `hitbox_overlay`: the old single 3-tick check is replaced by a 1-tick and a 3-tick activation of the real `Hitbox`, each counting the frames its overlay is drawn active over the activation plus 4 frames: 1 and 3, then disabled and dim. Red-first: without the hook call, 0 frames for the 1-tick and 2 for the 3-tick activation, each failing its check.
+- The overlay now refers to `Ashgate.Hits.Hitbox` (dev-only code depending on gameplay, not the other way round). Other code that turns a shape on and off within one tick would need the same hook; only `Hitbox` does today.
 
 ## 2026-12-12: M3.7 Training dummy HP and combo counter
 
@@ -22,6 +29,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - For M8: the server owns one counter per player (the dungeon grade's max combo is server data); clients only show it.
 - For M3.3a: the combo timeout counts the player's gameplay tick, so it freezes while the player is hit-stopped. Add the scenario: during the player's hit-stop the combo's ticks left don't change, and the reset comes `TimeoutTicks` player ticks (not physics ticks) after the last hit.
 - For M3.3b: both tasks put UI over the dummy (`HpLabel` sits at 1.9 m, below where damage numbers spawn) and on the HUD (`ComboHud` uses layer 40, top right).
+
 ## 2026-12-12: M3.2c Player attacks in the game
 
 - `PlayerController` drives the M3.2b chain: it passes a `BufferedAttackActions` (the input buffer, `AttackBufferTicks` from the data) to `CharacterMotor.Step` on the player's gameplay tick. The chain data is sanitized with the input buffer's window (`AttackChainTuning.Sanitized(..., Buffer.WindowTicks)`), so an empty chain or zero active ticks falls back instead of throwing. The motor is built once `PlayerInput` is ready (it is today, as the earlier sibling; otherwise the build waits for its `Ready` signal), since the window comes from there.
@@ -41,6 +49,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - Note for later tasks: per-character damage scaling (gear, buffs, Wrath) must stay out of `AttackSpec`. Specs are global per attack id (ADR 0004: one id = one set of data), so scaling belongs in the resolver's input or the hit event, not in a per-player spec. Friendly fire is left to M3.5a (#85), which adds teams to targets and attacks and a resolver check.
 - Teams (after merging M3.5a): every player hitbox has `Team = Players` (its `AttackTeam` is the player's team too), so it hits the dummy (`Enemies`) and the resolver drops same-team claims; `warrior_attack_data` checks both (red when the team isn't set).
 - Checks run here (after merging M3.1b, M3.1c and M3.5a): `dotnet build` (0 warnings), `dotnet test` (374 passed), import clean, smoke run `Ashgate boot OK`, `tools/run-scenarios.sh` 49 of 49.
+
 ## 2026-12-12: M3.5a Sparring attacker
 
 - Engine-free in `src/Ashgate.Combat/Sparring/SparringCycle.cs`: `WarningColour` (Red, Orange), `SparringSwing` (colour, lead, active and recovery ticks; `GuardBreak` = orange), `SparringTuning` (`MinLeadTicks`, `RestTicks`, `Swings`, `Sanitized`) and `SparringCycle` (Rest, Warning, Active, Recovery; `Step()` returns true on the tick the active frames start; `MarkerShown` in Warning and Active; `SkipSwing()`). `MinLeadTicksFloor` = 24 ticks (0.4 s at the 60 Hz physics tick): a data minimum below it is raised to it, and a swing lead below the minimum is raised to the minimum, each with a warning line.

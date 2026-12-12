@@ -57,6 +57,8 @@ public sealed class DummyHpComboScenario : Scenario
             _playerHitbox = Strike(ctx, "PlayerStrike", "scenario_player_strike", _damage);
             _playerHitbox.Attacker = DodgeSetup.Player(ctx);
             _otherHitbox = Strike(ctx, "OtherStrike", "scenario_other_strike", OtherDamage);
+            // No attacker node, so its team comes from the export; Players, or the resolver drops it on the dummy.
+            _otherHitbox.Team = Team.Players;
             _pipeline = HitPipeline.Instance;
             _pipeline!.HitResolved += OnHit;
             _hpBefore = dummy.Health.Hp;

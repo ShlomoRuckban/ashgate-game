@@ -151,6 +151,27 @@ public class ComboCounterTests
     }
 
     [Fact]
+    public void A_hit_on_another_player_does_not_add()
+    {
+        const ulong otherPlayer = 4;
+        var world = new Dictionary<ulong, TargetSnapshot>
+        {
+            [Player] = new(false, false, Team.Players),
+            [otherPlayer] = new(false, false, Team.Players),
+            [Dummy] = new(false, false, Team.Enemies),
+        };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var state) ? state : null);
+        resolver.RegisterAttack(new AttackSpec("strike", 10));
+        resolver.BeginActivation(Player, "strike", 1, Team.Players);
+        resolver.Submit(new HitClaim(Player, otherPlayer, "strike", 1, 5, world[otherPlayer]));
+        resolver.Submit(new HitClaim(Player, Dummy, "strike", 1, 5, world[Dummy]));
+        var c = Counter();
+        foreach (var hit in resolver.Resolve()) c.Register(hit, 5);
+        Assert.Equal(1, c.Count);
+        Assert.Contains(resolver.Problems, p => p.Kind == ClaimProblemKind.SameTeam && p.Claim.TargetId == otherPlayer);
+    }
+
+    [Fact]
     public void Several_hits_on_one_tick_each_add()
     {
         var c = Counter();

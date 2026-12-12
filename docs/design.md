@@ -60,13 +60,13 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 
 - Gear drops with rarity. Gear can be **enhanced** with materials earned only by playing. Success chance falls at higher levels. A failure costs materials or a level but **never destroys the item**.
 - **Mob drops are shared on the ground** for the whole party. Whoever presses **R** first takes it, and that race is part of the fun. Rarity shows as a colored light beam.
-- **End-of-dungeon rewards are separate for each player.**
+- **End-of-dungeon rewards are separate for each player.** Each player opens reward chests; their grade sets how many, not what is inside. Chest loot goes straight into that player's inventory and never drops to the floor, unless the player drops it.
 - Direct player-to-player trading. No auction house for now.
 
 ## Dungeons
 
 - A chain of 3 to 5 rooms. Each room's gates seal until it is cleared. Mid-boss, then a final boss.
-- Results screen: grade **S/A/B/C/D** from clear time, max combo, damage taken and revives used.
+- Results screen: a grade **S/A/B/C/D** for each of clear time, max combo, damage taken and revives used, plus an overall grade. The overall grade scales the end-of-dungeon EXP and sets how many reward chests the player can open (see Gear and loot). During the run, a HUD badge shows the grade the run would get if it ended now, updating as those values change.
 - Difficulty tiers (Normal, Hard, a nightmare tier unlocked later).
 - **3 revives per player per run.**
 - Parties of up to **4**.
@@ -155,6 +155,7 @@ Steam's AI disclosure (rewritten January 2026) covers AI-generated **content pla
 - A persistent shared world beyond the town.
 - Lore, story, setting.
 - HUD cooldown list: a row showing which skills are on cooldown.
+- Survival-style dungeon mode: waves announced by a banner and countdown before they spawn, saying when and from where they come.
 
 ## Working agreement
 

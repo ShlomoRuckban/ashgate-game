@@ -74,6 +74,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Learned:** `EnemyBrain` keeps `TargetId` until its next decision, which comes only after the attack it is in (active and recovery ticks); a dead target is dropped then.
 - Checks run here: `dotnet build Ashgate.sln` (0 warnings, 0 errors), `dotnet test Ashgate.sln` (1507 passed), headless import (no errors), smoke (`Ashgate boot OK`), `tools/run-scenarios.sh` (228 of 228 as expected).
 - Screenshots: the `Screenshot` steps are in the scenarios; the orchestrator renders them (SR is using the PC, so no windowed runs here).
+- **Review agents** (via the orchestrator): test-runner PASS (at e47e90c). plan-reviewer READY; notes: the boss-room refill was built ahead of M4.5b (kept, M4.5b wires the hook), and the player writes into `RunTracker` (working assumption 7). designer round 1: 3 should-fix, all fixed (the menu and console keys on death, "Revives left: 0", the revive invulnerability rule); the soft-lock reopen and the warnings were added too. designer round 2: the held guard ending the window and the recapture while dead, both fixed. Leftover notes: a dead body still collides with enemies and gates (a question for SR, needed before M8); the revive is decided by the client (M8); the blink resets authored mesh transparency; test-room practice now deals real damage.
 
 ## 2026-12-12: M4.4b Rooms in the game
 

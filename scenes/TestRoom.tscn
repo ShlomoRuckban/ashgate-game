@@ -432,7 +432,7 @@ billboard = 1
 text = "Zone practice"
 
 [node name="DungeonArchway" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 14.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.5, 0, 14.6)
 
 [node name="PostWest" type="StaticBody3D" parent="DungeonArchway"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.9, 1.8, 0)

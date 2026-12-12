@@ -69,11 +69,12 @@ public sealed class DungeonWalkthroughScenario : Scenario
             _testRoom = ctx.Scene;
             var player = ctx.Get<PlayerController>("Player");
             player.GodMode = true;
-            // 3 m in front of the archway, facing it (south, +Z).
-            player.Teleport(new Vector3(0, 0, 11), Mathf.Pi);
+            // 3 m in front of the archway's trigger, facing it (south, +Z).
+            var archway = ctx.Get<Node3D>("DungeonArchway").GlobalPosition;
+            player.Teleport(archway with { Y = 0, Z = archway.Z - 3.6f }, Mathf.Pi);
             ctx.Get<ThirdPersonCamera>("PlayerCamera").SetLook(Mathf.Pi, Mathf.DegToRad(-15));
         }, "face the archway");
-        s.Press(1, InputActions.MoveForward);
+        s.Press(1, InputActions.MoveForward).Screenshot(1, "archway");
         for (var f = 1; f <= Last; f++) s.At(f, Watch, "watch");
         s.Release(Last - 5, InputActions.MoveForward);
 
@@ -132,23 +133,27 @@ public sealed class DungeonWalkthroughScenario : Scenario
                 _roomNames = string.Join(",", run.Rooms.Select(r => r.Name));
                 DungeonBench.PlayerIn(run)!.GodMode = true;
                 run.GetNode<ThirdPersonCamera>("PlayerCamera").SetLook(0f, Mathf.DegToRad(-15));
+                ctx.Screenshot("entrance");
             }
-            Record(run);
+            Record(run, ctx);
             if (run.Rooms.Any(r => r.LiveEnemies.Any()))
             {
                 _kills += DevCheats.KillAllEnemies(ctx.Tree);
                 _killCalls++;
-                Record(run);
+                Record(run, ctx);
             }
             if (DungeonBench.PlayerIn(run) is { } player) _maxDrift = Mathf.Max(_maxDrift, Mathf.Abs(player.GlobalPosition.X));
             return;
         }
         if (_run is not null && _backFrame < 0 && scene != _testRoom && scene.SceneFilePath == DungeonBench.TestRoom)
+        {
             _backFrame = ctx.Frame;
+            ctx.Screenshot("back_in_test_room");
+        }
     }
 
     /// <summary>Copies the run's and the rooms' new seal and clear events (the nodes go when the scene changes).</summary>
-    private void Record(DungeonRun run)
+    private void Record(DungeonRun run, ScenarioContext ctx)
     {
         for (var i = _runHistory.Count; i < run.History.Count; i++) _runHistory.Add(run.History[i]);
         for (var r = 0; r < run.Rooms.Count && r < _seen.Length; r++)
@@ -156,7 +161,10 @@ public sealed class DungeonWalkthroughScenario : Scenario
             var history = run.Rooms[r].History;
             for (var i = _seen[r]; i < history.Count; i++)
                 if (history[i].Kind is RoomEventKind.Sealed or RoomEventKind.Cleared)
+                {
                     _roomEvents.Add((r, history[i].Kind, history[i].Tick));
+                    if (history[i].Kind == RoomEventKind.Sealed) ctx.Screenshot($"{run.Rooms[r].Name}_sealed");
+                }
             _seen[r] = history.Count;
         }
     }

@@ -4,10 +4,22 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **Release M3: Combat core** (#96) is open into `main` with the `needs-SR` label. It holds the full M3 playtest checklist: for M3, SR batched every playtest gate (M3.2c, M3.3a, M3.4b, M3.5b) to this release. After SR merges it, tag `main` as `v0.3.0`.
-- 48 M3 working assumptions are posted on #52 (47 from the milestone run plus the earlier M3.1c collision one), each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
-- Follow-ups from SR's M3 playtest: **M3.9** guard faces the camera (#98, merged in #100); **M3.10** camera shoulder swap (#99, merged in #103); **M3.12** bigger test room (#102, merged in #104); **M3.11** juggle pops step down (#101, PR #105 open into `dev`). SR judges their feel with the next playtest.
-- Then **M4**: run `M4.0` first to write `plan/M4-*.md` from `plan/M3-M8-outline.md` (`/run-milestone M4`).
+- **Release M3: Combat core** (#96) is open into `main` with the `needs-SR` label, with the full M3 playtest checklist. After SR merges it, tag `main` as `v0.3.0`. The M3 playtest follow-ups M3.9 to M3.12 are merged into `dev` (#100, #103, #104, #105); SR judges their feel with the next playtest.
+- 48 M3 working assumptions are posted on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
+- **M4: Enemies and rooms** is planned in `plan/M4-enemies-rooms.md` (M4.0, #16). Run it with `/run-milestone M4`. Task graph:
+  - Start together (engine-free): M4.1a enemy rules (#17), M4.2a telegraph zones (#18), M4.4a room and wave rules (#20), M4.6b run stats and grades (#116).
+  - After M4.1a: M4.1b enemy base in the game (#106) and M4.1c player reactions to enemy hits (#107). After M4.2a: M4.2b telegraph zones in the game (#108, gate).
+  - After M4.1b + M4.2b: M4.3a enemy AI and the melee grunt (#19). After M4.3a: M4.3b ranged (#109), M4.3c heavy (#110), M4.5a boss framework (#21), M4.4b rooms in the game (#111, also needs M4.4a), M4.6a player HP, death and revives (#115, also needs M4.1c).
+  - M4.4b → M4.4c the dungeon run (#112). M4.4c + M4.5a → M4.5b mid-boss (#113, gate) → M4.5c final boss (#114, gate). M4.4c + M4.6a + M4.6b → M4.6c grade badge and results screen (#22).
+- Open for SR before or during M4: whether the M3 gate batching (merge approved gated PRs at once, playtest on the release) carries over to M4; and the 15 M4 working assumptions at the top of the plan, to be posted on #52.
+
+## 2026-12-12: M4.0 Refine the M4 plan
+
+- Wrote `plan/M4-enemies-rooms.md` from the M4 outline, checked against what M3 built and the M3 "for M4" notes. The outline's M4 section points at the new file. 17 tasks: M4.1a enemy rules (#17), M4.1b enemy base in the game (#106), M4.1c player reactions to enemy hits (#107, new); M4.2a telegraph zones engine-free (#18), M4.2b in the game (#108); M4.3a enemy AI and the melee grunt (#19), M4.3b ranged (#109), M4.3c heavy (#110); M4.4a room and wave rules (#20), M4.4b rooms in the game (#111), M4.4c the dungeon run (#112); M4.5a boss framework (#21), M4.5b mid-boss (#113), M4.5c final boss (#114); M4.6a player HP, death and revives (#115, new), M4.6b run stats and grades (#116), M4.6c grade badge and results screen (#22). Issues #17 to #22 were retitled and given their task text; all 17 sit in Todo in milestone "M4: Enemies and rooms".
+- Gates (SR playtest): M4.2b telegraph zones, M4.5b mid-boss, M4.5c final boss. They follow the README flow unless SR extends the M3 batching to M4 (open question).
+- Player HP: M3 left it out, but revives (design.md: 3 per player per run) need death, and the "damage taken" grade needs a scale, so M4.6a adds player HP, death and revives. M4.1c adds how the player reacts to enemy hits (hit-stop, knockback, flinch, knockdown), the M3.3a "decide in M4" note.
+- Fifteen working assumptions where design.md is silent (top of the plan): player HP with no healing in M4; a revive panel, 3 revives per run, a fourth death fails the run, free revives outside a run; enemy hits flinch the player, flagged attacks knock down; a freeze budget on received hit-stop; poise (heavy only); launch resistance for heavies and bosses; attacks pass over spawning and dead enemies; enemies always aware, nearest-player targeting, 2 attack slots per player, navmesh paths with an engine-free brain; enemy bodies collide, dodges still stop at them; zone shapes circle/ring/rectangle/cone with a fill and the 0.4 s minimum lead; a guard source per attack (ADR 0004 note); flat rooms with no gaps; super armor and a break gauge for bosses; one 5-room greybox dungeon entered from the test room; grade thresholds per dungeon, damage taken as a fraction of max HP, mean-of-four overall grade, EXP multiplier and chest count shown only (EXP is M5.7, chests M6.6).
+- M3 questions on #52 the plan answers with their recommended option: freeze cap (yes, M4.1a), lying hurtbox when downed (yes, M4.1b), launch resistance (M4.1a), enemy hits on the player (M4.1c), stand on heads and dodge through enemies (unchanged). Knockback at ledges and the 6.8 m jump wait for the first room with a gap.
 
 ## 2026-12-12: M3.11 Juggle pops step down
 

@@ -17,6 +17,8 @@ Refined in M3.0: the tasks, acceptance criteria and dependencies are in [`M3-com
 
 ## M4: Enemies and dungeon rooms
 
+Refined in M4.0: the tasks, acceptance criteria and dependencies are in [`M4-enemies-rooms.md`](M4-enemies-rooms.md), which replaces this outline for M4 (M4.1, M4.3, M4.4, M4.5 and M4.6 are split into `a`/`b`/`c`, M4.2 into `a`/`b`; M4.1c and M4.6a are new: player reactions to enemy hits, and player HP, death and revives). The original outline:
+
 - M4.1: Enemy base: HP, poise and stagger, death, spawn-in.
 - M4.2: Telegraphs: red (dodge or guard) and orange (dodge only) floor zones, shapes as data.
 - M4.3: Three enemy archetypes (melee grunt, ranged, heavy), simple state-machine AI.

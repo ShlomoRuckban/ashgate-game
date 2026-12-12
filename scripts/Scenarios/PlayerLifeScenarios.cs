@@ -718,6 +718,7 @@ public sealed class MenuOpenThenDieScenario : Scenario
         .Check(KillAt + 1, "dead: the revive panel opened under the menu, which keeps the top and its focus", ctx =>
             _b.DiedFrames.Count == 1 && LifeBench.Panel(ctx) is { IsOpen: true, IsTop: false }
             && GateWatch.Menu(ctx) is { IsOpen: true, IsTop: true } m && m.ResumeButton.HasFocus() && GateWatch.Held(ctx, 2))
+        .Screenshot(KillAt + 1, "menu_over_revive_panel_after_death")
         .Tap(12, InputActions.SystemMenu)
         .Check(13, "the menu key closed the menu; the revive panel is still open and holds the gate", ctx =>
             !GateWatch.Menu(ctx).IsOpen && LifeBench.Panel(ctx).IsOpen && GateWatch.Held(ctx, 1))
@@ -815,7 +816,9 @@ public sealed class ReviveInvulnEndsOnAttackScenario : Scenario
             s.At(f, ctx =>
             {
                 var player = LifeBench.Player(ctx);
-                _bodyShownSeen.Add(BodySeeThrough(player));
+                var seeThrough = BodySeeThrough(player);
+                if (seeThrough && !_bodyShownSeen.Contains(true)) ctx.Screenshot("revive_blink");
+                _bodyShownSeen.Add(seeThrough);
                 if (!player.IsInvulnerable || !player.ReviveCueRunning) _cueAllWindow = false;
             }, "watch the cue");
         s.Check(AttackAt - 1, "invulnerable with the cue running, the body blinking", ctx =>

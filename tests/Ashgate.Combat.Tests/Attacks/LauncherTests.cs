@@ -144,6 +144,39 @@ public class LauncherTests
     }
 
     [Fact]
+    public void S_LMB_while_holstered_draws_and_fires_the_launcher_on_the_same_tick()
+    {
+        var sim = Sim();
+        sim.Tick(CommandKind.Holster);
+        for (var i = 0; i < 30; i++) sim.Tick(Back, 0f);
+        Assert.True(sim.Motor.Holstered);
+
+        var events = sim.Tick(Back, 0f, CommandKind.AttackLeft);
+
+        Assert.True(events.HasFlag(MotorEvents.LauncherStarted));
+        Assert.True(sim.Motor.Chain.IsLauncher);
+        Assert.Equal(0, sim.Motor.Chain.Tick);
+        Assert.False(sim.Motor.Holstered);
+    }
+
+    [Fact]
+    public void Holster_and_S_LMB_on_the_same_tick_launch_and_stay_drawn()
+    {
+        // Shorter than the holster buffer, so a waiting H would still be live when it ends.
+        var shortLauncher = AttackSim.Attack("Launcher") with
+        {
+            StartupTicks = 1, ActiveTicks = 1, RecoveryTicks = 1, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None,
+        };
+        var sim = Sim(Tuning(launcher: shortLauncher));
+        Assert.True(shortLauncher.TotalTicks < sim.Motor.Tuning.JumpBufferTicks);
+        var events = sim.Tick(Back, 0f, CommandKind.Holster, CommandKind.AttackLeft);
+        Assert.True(events.HasFlag(MotorEvents.LauncherStarted));
+        sim.IdleUntil(sim.Now + 60);
+        Assert.Equal(MotorState.Grounded, sim.Motor.State);
+        Assert.False(sim.Motor.Holstered);
+    }
+
+    [Fact]
     public void A_dodge_and_S_LMB_on_the_same_tick_dodge_and_the_launcher_does_not_fire_after()
     {
         var sim = Sim();

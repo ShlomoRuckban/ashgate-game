@@ -34,6 +34,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     [ExportGroup("Run")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float RunSpeed { get; set; } = 6f;
+
+    /// <summary>Move speed while holstered; keep it above chained dodges (about 10 m/s with <c>config/dodge.tres</c>).</summary>
+    [Export(PropertyHint.Range, "0.5,30,0.1,suffix:m/s")] public float SprintSpeed { get; set; } = 12f;
     [Export(PropertyHint.Range, "1,200,1,suffix:m/s²")] public float GroundAcceleration { get; set; } = 45f;
     [Export(PropertyHint.Range, "1,200,1,suffix:m/s²")] public float GroundDeceleration { get; set; } = 60f;
     [Export(PropertyHint.Range, "30,3600,10,suffix:°/s")] public float TurnSpeedDegrees { get; set; } = 900f;
@@ -93,6 +96,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private Hitbox? _launcherHitbox;
     private AttackSwing? _swing;
+    private HolsterPose? _holsterPose;
     private long _lastStepTick = long.MinValue;
 
     /// <summary>The floor flag the motor got this tick: on the floor, and not resting on an enemy.</summary>
@@ -163,7 +167,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
         _visual = GetNodeOrNull<Node3D>(VisualPath);
 
-        _swing = new AttackSwing(GetNodeOrNull<Node3D>(WeaponSocketPath), GetNodeOrNull<Node3D>(ShieldSocketPath));
+        var sword = GetNodeOrNull<Node3D>(WeaponSocketPath);
+        var shield = GetNodeOrNull<Node3D>(ShieldSocketPath);
+        _swing = new AttackSwing(sword, shield);
+        _holsterPose = new HolsterPose(sword, shield);
         if (_input is null) return;
         // The attack buffer is cut to the input buffer's window, which PlayerInput sets up in its own _Ready.
         if (_input.IsNodeReady()) BuildMotor();
@@ -264,8 +271,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         actions.Now = input.Tick;
         attacks.Now = input.Tick;
         launches.Now = input.Tick;
-        // A click buffered just before the menu or console opened must not fire behind it or after it closes.
-        if (!input.Active) attacks.DropAttacks();
+        // A click or H buffered just before the menu or console opened must not fire behind it or after it closes.
+        if (!input.Active)
+        {
+            attacks.DropAttacks();
+            actions.DropHolster();
+        }
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
@@ -403,7 +414,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     private void UpdateVisual()
     {
-        _swing?.Apply(_motor.Chain);
+        // Stow first: on the tick an attack press draws, the swing's pose must win.
+        // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.
+        _holsterPose?.Apply(_motor.Holstered);
+        if (_swing?.Apply(_motor.Chain) == true) _holsterPose?.Reapply();
         if (_visual is null) return;
         var t = _motor.Tuning.LandingTicks > 0 ? (float)_motor.LandingTicksLeft / _motor.Tuning.LandingTicks : 0f;
         var squash = LandingSquash * t;
@@ -413,6 +427,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private MovementTuning ReadTuning() => new()
     {
         RunSpeed = RunSpeed,
+        SprintSpeed = SprintSpeed,
         GroundAcceleration = GroundAcceleration,
         GroundDeceleration = GroundDeceleration,
         AirAcceleration = AirAcceleration,

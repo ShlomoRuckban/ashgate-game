@@ -47,7 +47,7 @@ public enum MotorEvents
 public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld);
 
 /// <summary>
-/// Run, turn, jump, land, dodge, basic attacks and the launcher, without an engine. Each physics tick the
+/// Run, turn, jump, land, dodge, basic attacks, the launcher and holstering, without an engine. Each physics tick the
 /// client calls <see cref="Step"/> with the floor contact from its last
 /// physics move, moves the body by <see cref="Velocity"/>, and hands back the
 /// velocity the collision response left with <see cref="SyncVelocity"/>.
@@ -130,11 +130,21 @@ public sealed class CharacterMotor
             || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Launcher)));
 
     /// <summary>
+    /// Weapons stowed: moving is an automatic sprint at <see cref="MovementTuning.SprintSpeed"/>.
+    /// Jumps and dodges keep it; starting an attack draws on the same tick.
+    /// </summary>
+    public bool Holstered { get; private set; }
+
+    /// <summary>On the ground (or landing) and free: a holster press toggles <see cref="Holstered"/>. Never in the air, so it can't change a jump in flight.</summary>
+    public bool CanHolster => State is MotorState.Grounded or MotorState.Landing;
+
+    /// <summary>
     /// Advances one tick. <paramref name="onFloor"/> is the floor contact after
     /// the previous move. <paramref name="actions"/> is asked for a Dodge, then
     /// a Jump, <paramref name="launches"/> for the launcher's sequence, and
-    /// <paramref name="attacks"/> for a click, only when the character is free
-    /// to do each, after the floor contact is applied. Without
+    /// <paramref name="attacks"/> for a click, then <paramref name="actions"/>
+    /// for a Holster unless an attack or jump started, only when the character
+    /// is free to do each, after the floor contact is applied. Without
     /// <paramref name="attacks"/> the character never attacks, and without
     /// <paramref name="launches"/> it never launches.
     /// </summary>
@@ -155,6 +165,7 @@ public sealed class CharacterMotor
             }
             // The dodge wins over a click waiting on the same tick, and the click doesn't fire after it.
             attacks?.DropAttacks();
+            actions.DropHolster();
             StartDodge(input, press);
             events |= MotorEvents.DodgeStarted;
         }
@@ -168,12 +179,13 @@ public sealed class CharacterMotor
         if (State == MotorState.Attacking)
         {
             // Off a ledge the current step finishes, but the chain needs the floor to go on.
-            if (TryLaunch(input, launches))
+            if (TryLaunch(input, actions, launches))
             {
                 events |= MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
             }
             else if (_onFloor && attacks is not null && TryTakeAttack(attacks, out var next, out var nextClick))
             {
+                actions.DropHolster();
                 StartAttack(input, next, nextClick);
                 events |= MotorEvents.AttackStarted;
             }
@@ -184,17 +196,22 @@ public sealed class CharacterMotor
         var t = Tuning;
         var jumped = CanJump && actions.TryTakeJump();
         // A jump wins over the launcher and a click on the same tick, and they stay waiting.
-        if (!jumped && TryLaunch(input, launches))
+        if (!jumped && TryLaunch(input, actions, launches))
         {
             StepAttack(input, delta);
             return events | MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
         }
         if (!jumped && CanAttack && attacks is not null && TryTakeAttack(attacks, out var first, out var firstClick))
         {
+            actions.DropHolster();
             StartAttack(input, first, firstClick);
             StepAttack(input, delta);
             return events | MotorEvents.AttackStarted;
         }
+
+        if (!jumped && CanHolster && actions.TryTakeHolster()) Holstered = !Holstered;
+        // An H pressed in the air (or on the take-off tick) is gone, not kept for the landing.
+        else if (jumped || State == MotorState.Airborne) actions.DropHolster();
 
         var vy = Velocity.Y;
         if (jumped)
@@ -211,7 +228,7 @@ public sealed class CharacterMotor
         var wish = WorldWish(input);
         var hasInput = wish.LengthSquared() > 1e-6f;
         var grounded = State != MotorState.Airborne;
-        var speed = t.RunSpeed * (State == MotorState.Landing ? t.LandingSpeedFactor : 1f);
+        var speed = (Holstered ? t.SprintSpeed : t.RunSpeed) * (State == MotorState.Landing ? t.LandingSpeedFactor : 1f);
         var rate = grounded
             ? hasInput ? t.GroundAcceleration : t.GroundDeceleration
             : hasInput ? t.AirAcceleration : t.AirDeceleration;
@@ -345,10 +362,14 @@ public sealed class CharacterMotor
         Chain.Start(step);
     }
 
-    /// <summary>Starts the launcher when it may start and its sequence fires; it faces like any attack and starts its cooldown.</summary>
-    private bool TryLaunch(MotorInput input, ILaunchActions? launches)
+    /// <summary>
+    /// Starts the launcher when it may start and its sequence fires; it faces and
+    /// draws like any attack, drops a waiting holster press and starts its cooldown.
+    /// </summary>
+    private bool TryLaunch(MotorInput input, IMotorActions actions, ILaunchActions? launches)
     {
         if (launches is null || !CanLaunch || !launches.TryTakeLaunch(out var press)) return false;
+        actions.DropHolster();
         EnterAttack(input, press);
         Chain.StartLauncher();
         LauncherCooldownLeft = Chain.Tuning.LauncherCooldownTicks;
@@ -357,12 +378,16 @@ public sealed class CharacterMotor
 
     private void EnterAttack(MotorInput input, InputCommand click)
     {
-        if (State != MotorState.Attacking) _attackDrift = new Vector2(Velocity.X, Velocity.Z);
+        if (State != MotorState.Attacking) _attackDrift = ClampLength(new Vector2(Velocity.X, Velocity.Z), Tuning.RunSpeed);
         if (Directions.FromMove(input.Move) != Direction.None || click.Direction != Direction.None)
             Yaw = MoveMath.WrapAngle(input.CameraYaw);
         State = MotorState.Attacking;
         LandingTicksLeft = 0;
+        Holstered = false;
     }
+
+    // Every attack started while free carries at most run-speed momentum, so one out of the holstered sprint reaches no further than one out of a run.
+    private static Vector2 ClampLength(Vector2 v, float max) => v.LengthSquared() > max * max ? Vector2.Normalize(v) * max : v;
 
     private MotorEvents AdvanceAttack()
     {

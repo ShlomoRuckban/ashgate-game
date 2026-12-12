@@ -36,9 +36,10 @@ public sealed class Boss
     /// <param name="id">The boss's id (in <paramref name="slots"/>, which a boss never takes).</param>
     /// <param name="tuning">Sanitized here; <see cref="Problems"/> lists what was replaced.</param>
     /// <param name="slots">The room's slots; a boss uses <see cref="SlotClass.None"/>.</param>
-    public Boss(ulong id, BossTuning tuning, AttackSlots slots)
+    /// <param name="rules">The player numbers the avoidability check uses (null: the defaults).</param>
+    public Boss(ulong id, BossTuning tuning, AttackSlots slots, BossAvoidabilityRules? rules = null)
     {
-        Tuning = tuning.Sanitized(out var problems);
+        Tuning = tuning.Sanitized(rules ?? new BossAvoidabilityRules(), out var problems);
         Problems = problems;
         Life = new EnemyLife(Tuning.Body);
         Gauge = new BreakGauge(Tuning.BreakGauge, Tuning.BrokenTicks);

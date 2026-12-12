@@ -66,22 +66,24 @@ internal sealed class HeavyBench
         _listener = null;
     }
 
-    public static Enemy Spawn(ScenarioContext ctx, Vector3 at, string name = "Heavy")
+    /// <summary>Spawns a heavy at <paramref name="at"/>; <paramref name="configure"/> sets its exports before it is ready (a test hook).</summary>
+    public static Enemy Spawn(ScenarioContext ctx, Vector3 at, string name = "Heavy", Action<Enemy>? configure = null)
     {
         if (GD.Load<PackedScene>(HeavyScene)?.Instantiate() is not Enemy heavy) throw new ScenarioFailure($"{HeavyScene} is not an Enemy scene");
         heavy.Name = name;
+        configure?.Invoke(heavy);
         ctx.Scene.AddChild(heavy);
         heavy.Teleport(at);
         return heavy;
     }
 
     /// <summary>A scripted player-team hitbox with knockback, off. Make it a frame or more before <see cref="HitNow"/>.</summary>
-    public static Hitbox ScriptedHitbox(ScenarioContext ctx, string attackId, int damage, AttackKind kind = AttackKind.Basic)
+    public static Hitbox ScriptedHitbox(ScenarioContext ctx, string attackId, int damage, AttackKind kind = AttackKind.Basic, int poiseDamage = -1)
     {
         var hitbox = new Hitbox
         {
             Name = attackId, AttackId = attackId, Damage = damage, Team = Team.Players, Kind = kind, HitStopTicks = 4,
-            KnockbackDistance = 0.6f, KnockbackTicks = 8, Size = new Vector3(0.6f, 1.6f, 0.6f), StepsItself = true,
+            KnockbackDistance = 0.6f, KnockbackTicks = 8, PoiseDamage = poiseDamage, Size = new Vector3(0.6f, 1.6f, 0.6f), StepsItself = true,
         };
         ctx.Scene.AddChild(hitbox);
         return hitbox;
@@ -131,6 +133,9 @@ public sealed class HeavyPoiseScenario : Scenario
     private int _flinchAt = -1;
     private float _pushedBy = -1f;
     private (int Cancelled, int Activated) _countsAfterBreak = (-1, -1);
+    private int _brokenFrames;
+    private int _tellFrames;
+    private readonly List<string> _tellMismatches = [];
     private long _brokenFromTick = -1;
     private long _brokenEndTick = -1;
     private int _airborneAt = -1;
@@ -160,6 +165,11 @@ public sealed class HeavyPoiseScenario : Scenario
             var free = !h.HitStop.Holds((long)Engine.GetPhysicsFrames());
             var windup = brain.Phase == BrainPhase.Windup;
             if (state.State == TargetState.Airborne) _maxRise = Mathf.Max(_maxRise, h.GlobalPosition.Y);
+            var broken = state.Poise.State == PoiseState.Broken;
+            if (broken) _brokenFrames++;
+            if (h.BrokenTellShown) _tellFrames++;
+            var overlaid = h.GetNode<MeshInstance3D>("Model/Torso").MaterialOverlay is not null;
+            if (h.BrokenTellShown != broken || (broken && !overlaid)) _tellMismatches.Add($"{ctx.Frame}: broken {broken}, tell {h.BrokenTellShown}, overlay {overlaid}");
 
             // First windup: two hits while Armored, each watched until the windup ends.
             if (windup && ai.AttacksStarted == 1 && free)
@@ -265,6 +275,11 @@ public sealed class HeavyPoiseScenario : Scenario
                 ctx.Log($"broken from own tick {_brokenFromTick} to {_brokenEndTick}, kind {kindTicks} (default {new PoiseTuning().BrokenTicks})");
                 return _brokenEndTick > 0 && _brokenEndTick - _brokenFromTick == kindTicks && kindTicks != new PoiseTuning().BrokenTicks;
             })
+            .Check(Last, "the broken tell was on exactly on the frames its poise was Broken", ctx =>
+            {
+                ctx.Log($"broken frames {_brokenFrames}, tell frames {_tellFrames}, mismatches [{string.Join("; ", _tellMismatches.Take(5))}]");
+                return _brokenFrames > 0 && _tellFrames == _brokenFrames && _tellMismatches.Count == 0;
+            })
             .At(Last, _ => _b.Stop(), "stop listening")
             .End(Last);
     }
@@ -288,9 +303,10 @@ public abstract class HeavyCloseScenario : Scenario
     /// <summary>How far in front of the player the heavy spawns.</summary>
     protected abstract float HeavyDistance { get; }
 
-    protected ScenarioScript Setup(ScenarioScript s) => s
+    protected ScenarioScript Setup(ScenarioScript s, Action<Enemy>? configure = null) => s
         .At(0, ctx => B.Start(ctx, GruntBench.PlayerSpot), "player in the open, facing -Z")
-        .At(1, ctx => Heavy = HeavyBench.Spawn(ctx, GruntBench.PlayerSpot + new Vector3(0, 0, -HeavyDistance)), $"a heavy {HeavyDistance} m in front of the player");
+        .At(1, ctx => Heavy = HeavyBench.Spawn(ctx, GruntBench.PlayerSpot + new Vector3(0, 0, -HeavyDistance), configure: configure),
+            $"a heavy {HeavyDistance} m in front of the player");
 }
 
 /// <summary>
@@ -528,7 +544,252 @@ public sealed class HeavyBodyScenario : Scenario
     }
 }
 
+/// <summary>
+/// <c>heavy_lmb_mash</c>: the heavy 1.5 m in front, the player taps LMB every 9 ticks for 20 s (its HP raised by the
+/// spawn hook so the mash can't kill it). The mash breaks its poise, and it still reaches an attack's active ticks
+/// after that first break: an uninterruptible windup holds its poise at 1 (working assumption 8).
+/// </summary>
+public sealed class HeavyLmbMashScenario : HeavyCloseScenario
+{
+    private const int MashFrom = 2;
+    private const int MashFrames = 1200;
+    private const int Last = MashFrom + MashFrames;
+    private int _firstBreakAt = -1;
+    private int _activatedAtBreak = -1;
+    private int _activatedAfterBreak;
+    private int _breaks;
+    private bool _wasBroken;
+
+    protected override float HeavyDistance => 1.5f;
+
+    public override string Name => "heavy_lmb_mash";
+
+    public override void Build(ScenarioScript s)
+    {
+        Setup(s, h => GruntBench.WithKind(h, k => k.MaxHp = 100000));
+        B.EveryFrame(s, MashFrom, Last, ctx =>
+        {
+            if ((ctx.Frame - MashFrom) % 9 == 0) B.Keys.Tap(ctx, InputActions.AttackLeft);
+            var h = Heavy!;
+            var ai = GruntBench.AI(h);
+            var broken = h.State.Poise.State == PoiseState.Broken;
+            if (broken && !_wasBroken)
+            {
+                _breaks++;
+                if (_firstBreakAt < 0)
+                {
+                    _firstBreakAt = ctx.Frame;
+                    _activatedAtBreak = ai.AttacksActivated;
+                }
+            }
+            _wasBroken = broken;
+            if (_firstBreakAt > 0) _activatedAfterBreak = ai.AttacksActivated - _activatedAtBreak;
+        });
+        s.Check(Last, "the mash broke its poise, and it still reached an attack's active ticks after that first break", ctx =>
+            {
+                var ai = GruntBench.AI(Heavy!);
+                var landed = B.HeavyHits.Count(h => h.Hit.Outcome == HitOutcome.Hit);
+                ctx.Log($"landed {landed}, breaks {_breaks} (first {_firstBreakAt}), windups {ai.AttacksStarted}, cancelled {ai.WindupsCancelled}, "
+                    + $"activated {ai.AttacksActivated} ({_activatedAfterBreak} after the first break), HP {Heavy!.Health.Hp}");
+                return landed >= 20 && _firstBreakAt > 0 && _activatedAfterBreak >= 1;
+            })
+            .At(Last, _ => B.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// The pillar stands between the heavy and the player: the heavy walks around it along the navigation mesh and reaches
+/// swing range within the time its data gives (spawn-in, plus the way around at its speed, plus a margin), and it never
+/// stands still for more than 30 ticks while chasing on the way.
+/// </summary>
+public sealed class HeavyWalksAroundPillarScenario : Scenario
+{
+    private const int Last = 420;
+    private static readonly Vector3 PlayerAt = new(0, 0, -7.5f);
+    private static readonly Vector3 HeavyAt = new(0, 0, -1.8f);
+
+    /// <summary>Assumption: the way around the 2 m pillar is at most the straight line plus 4 m.</summary>
+    private const float Detour = 4f;
+
+    /// <summary>Assumption: 30 ticks cover turning at the corners.</summary>
+    private const int Margin = 30;
+
+    private const int MaxStillTicks = 30;
+    private readonly HeavyBench _b = new();
+    private Enemy? _heavy;
+    private int _standingAt = -1;
+    private int _reachedAt = -1;
+    private float _widest;
+    private Vector3 _lastPosition;
+    private int _stillRun;
+    private int _longestStill;
+
+    public override string Name => "heavy_walks_around_pillar";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _b.Start(ctx, PlayerAt, Mathf.Pi);
+                PlayerMovementScenario.Camera(ctx).SetLook(Mathf.Pi, Mathf.DegToRad(-50));
+            }, "player north of the pillar, facing it")
+            .At(1, ctx =>
+            {
+                _heavy = HeavyBench.Spawn(ctx, HeavyAt);
+                _lastPosition = _heavy.GlobalPosition;
+            }, "a heavy south of the pillar, the player straight behind it");
+        _b.EveryFrame(s, 2, Last, ctx =>
+        {
+            var h = _heavy!;
+            var brain = GruntBench.Brain(h);
+            _widest = Mathf.Max(_widest, Mathf.Abs(h.GlobalPosition.X));
+            if (_standingAt < 0 && !h.IsSpawning) _standingAt = ctx.Frame;
+            var reach = HeavyBench.Attack(h, HeavyBench.SwingId).Range + 0.05f;
+            if (_reachedAt < 0 && EnemySetup.FlatDistance(h.GlobalPosition, GruntBench.Player(ctx).GlobalPosition) <= reach) _reachedAt = ctx.Frame;
+            var moved = ((h.GlobalPosition - _lastPosition) with { Y = 0f }).Length();
+            _lastPosition = h.GlobalPosition;
+            if (_reachedAt < 0 && brain.Phase == BrainPhase.Chase && moved < 0.25f * GruntBench.AI(h).MoveSpeed / Engine.PhysicsTicksPerSecond)
+            {
+                _stillRun++;
+                _longestStill = Mathf.Max(_longestStill, _stillRun);
+            }
+            else
+            {
+                _stillRun = 0;
+            }
+            if (ctx.Frame == 140) ctx.Screenshot("around_pillar");
+        });
+        s.Check(Last, "the heavy went around the pillar and reached swing range in time, never standing still long while chasing", ctx =>
+            {
+                var h = _heavy!;
+                var straight = EnemySetup.FlatDistance(HeavyAt, PlayerAt);
+                var walk = (straight + Detour - HeavyBench.Attack(h, HeavyBench.SwingId).Range) / GruntBench.AI(h).MoveSpeed;
+                var limit = Mathf.CeilToInt(walk * Engine.PhysicsTicksPerSecond) + Margin;
+                ctx.Log($"standing {_standingAt}, reached {_reachedAt} (limit {limit} ticks after standing), widest |x| {_widest:0.00}, longest still {_longestStill} ticks, at {h.GlobalPosition}");
+                return _standingAt > 0 && _reachedAt > 0 && _reachedAt - _standingAt <= limit && _widest > 1.2f && _longestStill <= MaxStillTicks;
+            })
+            .At(Last, _ => _b.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// The heavy's launch rule (`WhilePoiseBroken`), with scripted player hits. Outside any armor, a launcher whose own hit
+/// breaks its poise launches it on that hit. During its spawn grace (super armor that doesn't hold poise), a breaking
+/// hit is earned and flinches it, and a launcher while its poise is Broken still launches it; a heavy whose rule were
+/// `Always` would take that launcher as a basic hit under the super armor.
+/// </summary>
+public sealed class HeavyLaunchRuleScenario : Scenario
+{
+    private const int Last = 300;
+    private readonly HeavyBench _b = new();
+    private Enemy? _walker;
+    private Enemy? _fresh;
+    private Hitbox? _breakingLauncher, _graceBreaker, _graceLauncher;
+    private int _breakingLaunchAt = -1;
+    private bool _launchedOnThatHit;
+    private bool _brokenOnThatHit;
+    private int _graceBreakAt = -1;
+    private bool _graceFlinched;
+    private int _graceLaunchAt = -1;
+    private bool _graceArmoredAtLaunch;
+    private bool _graceLaunched;
+
+    public override string Name => "heavy_launch_rule";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => _b.Start(ctx, GruntBench.PlayerSpot), "player in the open, facing -Z")
+            .At(1, ctx =>
+            {
+                _walker = HeavyBench.Spawn(ctx, GruntBench.PlayerSpot + new Vector3(0, 0, -5f), "Walker");
+                _fresh = HeavyBench.Spawn(ctx, GruntBench.PlayerSpot + new Vector3(6f, 0, -2f), "Fresh");
+            }, "a heavy 5 m north (it walks in) and one to the east (hit as it stands)")
+            .At(2, ctx =>
+            {
+                _breakingLauncher = HeavyBench.ScriptedHitbox(ctx, "scenario_breaking_launcher", 14, AttackKind.Launcher, poiseDamage: 50);
+                _graceBreaker = HeavyBench.ScriptedHitbox(ctx, "scenario_grace_breaker", 50);
+                _graceLauncher = HeavyBench.ScriptedHitbox(ctx, "scenario_grace_launcher", 14, AttackKind.Launcher);
+            }, "scripted hitboxes");
+        _b.EveryFrame(s, 3, Last, ctx =>
+        {
+            var w = _walker!;
+            var f = _fresh!;
+            var nowTick = (long)Engine.GetPhysicsFrames();
+            // The walker: a launcher that breaks its full poise, early in its first windup (no grace, no tail).
+            if (_breakingLaunchAt < 0 && GruntBench.Brain(w).Phase == BrainPhase.Windup && GruntBench.Brain(w).WindupElapsed == 3 && !w.HitStop.Holds(nowTick))
+            {
+                if (w.State.Unflinchable || w.State.Poise.State != PoiseState.Armored || w.State.Poise.Current < w.State.Poise.Tuning.MaxPoise)
+                    ScenarioContext.Fail($"setup: the walker isn't plainly Armored at full poise (unflinchable {w.State.Unflinchable}, poise {w.State.Poise.State} {w.State.Poise.Current})");
+                _breakingLaunchAt = ctx.Frame;
+                HeavyBench.HitNow(ctx, _breakingLauncher!, w);
+            }
+            if (_breakingLaunchAt > 0 && ctx.Frame == _breakingLaunchAt + 1)
+            {
+                _launchedOnThatHit = w.State.State == TargetState.Airborne;
+                _brokenOnThatHit = w.State.Poise.State == PoiseState.Broken;
+            }
+            // The fresh one: in its spawn grace, a breaking hit, then a launcher while it is Broken and the grace still on.
+            if (_graceBreakAt < 0 && !f.IsSpawning && f.SpawnGraceTicksLeft > 0 && !f.HitStop.Holds(nowTick))
+            {
+                _graceBreakAt = ctx.Frame;
+                HeavyBench.HitNow(ctx, _graceBreaker!, f);
+            }
+            if (_graceBreakAt > 0 && ctx.Frame == _graceBreakAt + 1) _graceFlinched = f.State.State == TargetState.Flinch && f.State.Poise.State == PoiseState.Broken;
+            if (_graceBreakAt > 0 && _graceLaunchAt < 0 && ctx.Frame > _graceBreakAt + 1 && !f.HitStop.Holds(nowTick))
+            {
+                _graceLaunchAt = ctx.Frame;
+                _graceArmoredAtLaunch = f.State.Unflinchable && f.SpawnGraceTicksLeft > 0 && !f.State.HoldsPoise && f.State.Poise.State == PoiseState.Broken;
+                HeavyBench.HitNow(ctx, _graceLauncher!, f);
+            }
+            if (_graceLaunchAt > 0 && ctx.Frame == _graceLaunchAt + 1) _graceLaunched = f.State.State == TargetState.Airborne;
+        });
+        s.Check(Last, "outside any armor, a launcher whose hit broke its poise launched it on that hit", ctx =>
+            {
+                ctx.Log($"breaking launcher {_breakingLaunchAt}: airborne {_launchedOnThatHit}, broken {_brokenOnThatHit}");
+                return _breakingLaunchAt > 0 && _launchedOnThatHit && _brokenOnThatHit;
+            })
+            .Check(Last, "in its spawn grace, the breaking hit flinched it and a launcher while Broken launched it through the super armor", ctx =>
+            {
+                ctx.Log($"grace break {_graceBreakAt} (flinched and broken {_graceFlinched}), launcher {_graceLaunchAt} (super armor, not holding poise, broken: {_graceArmoredAtLaunch}), launched {_graceLaunched}, rule {_fresh!.State.Tuning.Launch}");
+                return _graceBreakAt > 0 && _graceFlinched && _graceLaunchAt > 0 && _graceArmoredAtLaunch && _graceLaunched;
+            })
+            .At(Last, _ => _b.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
 #if DEBUG
+/// <summary>
+/// <c>spawn_enemy heavy</c> facing a wall 1.5 m away puts the heavy in front of the wall by its own body radius (the
+/// probe is sized from the heavy's collision capsule, not the dummy's).
+/// </summary>
+public sealed class SpawnHeavyFacingWallScenario : Scenario
+{
+    private const float NorthWallFace = TestRoomLayout.NorthWallFace;
+    private const float PlayerZ = NorthWallFace + 1.5f;
+
+    public override string Name => "spawn_heavy_facing_wall";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx => DodgeSetup.Place(ctx, new Vector3(0f, 0f, PlayerZ)), "player 1.5 m from the north wall, facing it")
+        .Check(2, "spawn_enemy heavy is pulled in front of the wall, clear of it by the heavy's radius", ctx =>
+        {
+            var console = ctx.Tree.Root.GetNodeOrNull<Dev.DevConsole>("DevTools/DevConsole") ?? throw new ScenarioFailure("no DevTools/DevConsole under the root");
+            var result = console.Submit("spawn_enemy heavy");
+            var heavy = ctx.Scene.GetChildren().OfType<Enemy>().LastOrDefault(e => e.Name.ToString().StartsWith("DevEnemy"));
+            var radius = ((CapsuleShape3D)heavy!.GetNode<CollisionShape3D>("Collision").Shape).Radius;
+            var z = heavy.GlobalPosition.Z;
+            ctx.Log($"'spawn_enemy heavy' -> {result.Message}; z {z:0.000}, wall face {NorthWallFace}, radius {radius}");
+            return result.Ok && result.Message.Contains("pulled in front of a wall") && z >= NorthWallFace + radius - 0.01f;
+        })
+        .End(2);
+}
+
 /// <summary><c>spawn_enemy heavy</c> in the test room (no navigation mesh): the heavy walks straight in and attacks.</summary>
 public sealed class SpawnHeavyConsoleScenario : Scenario
 {

@@ -129,24 +129,23 @@ public static class DevCheats
                 return CommandResult.Error($"Unknown enemy kind '{args[0]}'. Kinds: {string.Join(", ", EnemyScenes.Keys)}.");
             Vector3 position;
             var movedOutOfWall = false;
-            if (args.Count >= 3)
+            Vector3? atPosition = args.Count >= 3 ? ToGodot(args.Vector3(hasKind ? 1 : 0)) : null;
+            var player = Player(tree) as Node3D;
+            if (atPosition is null && player is null) return CommandResult.Error($"{NoPlayer} Give a position: spawn_enemy [kind] <x> <y> <z>.");
+            if (GD.Load<PackedScene>(path)?.Instantiate() is not Enemy enemy)
+                return CommandResult.Error($"Could not load an enemy from {path}.");
+            if (atPosition is { } at)
             {
-                position = ToGodot(args.Vector3(hasKind ? 1 : 0));
-            }
-            else if (Player(tree) is Node3D player)
-            {
-                var forward = -player.GlobalBasis.Z with { Y = 0 };
-                var wanted = player.GlobalPosition + (forward.IsZeroApprox() ? Vector3.Forward : forward.Normalized()) * DummyDistance;
-                position = ClearOfWalls(player, wanted);
-                movedOutOfWall = !position.IsEqualApprox(wanted);
+                position = at;
             }
             else
             {
-                return CommandResult.Error($"{NoPlayer} Give a position: spawn_enemy [kind] <x> <y> <z>.");
+                var forward = -player!.GlobalBasis.Z with { Y = 0 };
+                var wanted = player.GlobalPosition + (forward.IsZeroApprox() ? Vector3.Forward : forward.Normalized()) * DummyDistance;
+                position = ClearOfWalls(player, wanted, ProbeRadius(enemy));
+                movedOutOfWall = !position.IsEqualApprox(wanted);
             }
 
-            if (GD.Load<PackedScene>(path)?.Instantiate() is not Enemy enemy)
-                return CommandResult.Error($"Could not load an enemy from {path}.");
             enemy.Name = "DevEnemy";
             scene.AddChild(enemy, forceReadableName: true);
             enemy.Teleport(position);
@@ -183,13 +182,21 @@ public static class DevCheats
     /// swept from the player at chest height, reaches without touching the
     /// room ("world" and "player_blockers").
     /// </summary>
-    private static Vector3 ClearOfWalls(Node3D player, Vector3 target)
+    /// <summary>The enemy's body radius (its "Collision" capsule) plus the dummy probe's margin; the dummy's probe for any other shape.</summary>
+    public static float ProbeRadius(Enemy enemy) =>
+        enemy.GetNodeOrNull<CollisionShape3D>("Collision")?.Shape is CapsuleShape3D capsule
+            ? Mathf.Max(capsule.Radius + ProbeMargin, DummyProbeRadius)
+            : DummyProbeRadius;
+
+    private const float ProbeMargin = DummyProbeRadius - 0.35f;
+
+    private static Vector3 ClearOfWalls(Node3D player, Vector3 target, float radius = DummyProbeRadius)
     {
         var start = player.GlobalPosition;
         var motion = target - start;
         var query = new PhysicsShapeQueryParameters3D
         {
-            Shape = new SphereShape3D { Radius = DummyProbeRadius },
+            Shape = new SphereShape3D { Radius = radius },
             Transform = new Transform3D(Basis.Identity, start + Vector3.Up * DummyProbeHeight),
             Motion = motion,
             CollisionMask = TrainingDummy.BodyMask & ~TrainingDummy.PlayerLayer,

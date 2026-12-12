@@ -217,6 +217,48 @@ public class HeavyBrainTests
     }
 
     [Fact]
+    public void A_fully_armored_windup_holds_its_poise_at_one_and_reaches_its_active_ticks()
+    {
+        var sim = Heavy(1.5f);
+        var tick = 0L;
+        sim.Step(++tick, Players);
+        StepUntil(sim, ref tick, () => sim.Brain.WindupElapsed == 5);
+        sim.Hit(tick, damage: 1, poiseDamage: MaxPoise);
+        StepUntil(sim, ref tick, () => sim.Brain.Phase == BrainPhase.Interrupted);
+        StepUntil(sim, ref tick, () => sim.Brain.Phase == BrainPhase.Windup, limit: 400);
+        Assert.True(sim.Brain.WindupFullyArmored);
+        Assert.Equal("heavy_slam", sim.Brain.CurrentAttack?.Id);
+
+        StepUntil(sim, ref tick, () => sim.Brain.WindupElapsed == 49);
+        sim.Hit(tick, damage: 1, poiseDamage: (int)MathF.Ceiling(sim.Life.State.Poise.Current) - 5);
+        sim.Step(++tick, Players);
+        Assert.Equal(50, sim.Brain.WindupElapsed);
+        Assert.InRange(sim.Life.State.Poise.Current, 4f, 6f);
+        Assert.Equal(TargetReaction.Absorbed, sim.Hit(tick, damage: 1, poiseDamage: 10).Reaction);
+        Assert.Equal(1f, sim.Life.State.Poise.Current);
+        Assert.NotEqual(PoiseState.Broken, sim.Life.State.Poise.State);
+
+        var activations = sim.ActivationTicks.Count;
+        StepUntil(sim, ref tick, () => sim.Brain.Phase == BrainPhase.Attack, limit: 20);
+        Assert.Equal(activations + 1, sim.ActivationTicks.Count);
+        Assert.Equal(TargetReaction.Moved, sim.Hit(tick, damage: 1, poiseDamage: 10).Reaction);
+        Assert.Equal(PoiseState.Broken, sim.Life.State.Poise.State);
+    }
+
+    [Fact]
+    public void A_launcher_that_breaks_its_poise_launches_it_on_that_hit()
+    {
+        var sim = Heavy(2.5f);
+        var tick = 0L;
+        sim.Step(++tick, Players);
+        StepUntil(sim, ref tick, () => sim.Brain.WindupElapsed == 3);
+        Assert.False(sim.Life.State.Unflinchable);
+        Assert.Equal(TargetReaction.Moved, sim.Hit(tick, damage: 14, kind: AttackKind.Launcher, poiseDamage: MaxPoise).Reaction);
+        Assert.Equal(TargetState.Airborne, sim.Life.State.State);
+        Assert.Equal(PoiseState.Broken, sim.Life.State.Poise.State);
+    }
+
+    [Fact]
     public void Armored_hits_dont_delay_the_windup()
     {
         var plain = Heavy(2.5f);

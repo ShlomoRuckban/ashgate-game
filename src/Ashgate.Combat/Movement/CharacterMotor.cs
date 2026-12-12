@@ -81,6 +81,11 @@ public sealed class CharacterMotor
     private Vector2 _guardMove;
     private Vector2 _pushPerTick;
     private int _pushTicksLeft;
+
+    // Pushback directions reported since the last step, summed so two blocks on one tick don't depend on event order.
+    private Vector2 _pendingPush;
+    private int _blockStunTicks;
+    private int _attackLockTicks;
     private const int ManyTicks = int.MaxValue / 2;
 
     public CharacterMotor(MovementTuning tuning, float yaw = 0f, DodgeTuning? dodge = null, AttackChainTuning? attacks = null, GuardTuning? guard = null)
@@ -106,6 +111,15 @@ public sealed class CharacterMotor
 
     /// <summary>Ticks of pushback left.</summary>
     public int PushbackTicksLeft => _pushTicksLeft;
+
+    /// <summary>Ticks left in which a block holds the guard up (no release, dodge or attack), as of the last <see cref="Step"/>.</summary>
+    public int BlockStunTicksLeft => _blockStunTicks;
+
+    /// <summary>Ticks left before an attack can start after the guard came down (<see cref="GuardTuning.GuardReleaseTicks"/>).</summary>
+    public int GuardReleaseTicksLeft => _attackLockTicks;
+
+    /// <summary>The pushback part of this tick's <see cref="Velocity"/> (X, Z), zero when there is none.</summary>
+    public Vector2 PushbackVelocity { get; private set; }
 
     /// <summary>The current attack, its phase and chain step, as of the last <see cref="Step"/>.</summary>
     public AttackChain Chain { get; }
@@ -146,16 +160,23 @@ public sealed class CharacterMotor
         _ => false,
     };
 
-    /// <summary>On the ground (or landing, or guarding) and not already dodging, or on the ground inside an attack's dodge cancel window.</summary>
-    public bool CanDodge => State is MotorState.Grounded or MotorState.Landing or MotorState.Guarding
+    /// <summary>
+    /// On the ground (or landing) and not already dodging, guarding outside a block's stun,
+    /// or on the ground inside an attack's dodge cancel window.
+    /// </summary>
+    public bool CanDodge => State is MotorState.Grounded or MotorState.Landing
+        || (State == MotorState.Guarding && _blockStunTicks == 0)
         || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Dodge));
 
     /// <summary>On the ground (or landing) and free, or on the ground inside an attack's guard cancel window.</summary>
     public bool CanGuard => State is MotorState.Grounded or MotorState.Landing
         || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Guard));
 
-    /// <summary>On the ground (or landing) and free: a click starts a new chain. Ground only until air attacks exist.</summary>
-    public bool CanAttack => State is MotorState.Grounded or MotorState.Landing;
+    /// <summary>
+    /// On the ground (or landing) and free, and not within <see cref="GuardTuning.GuardReleaseTicks"/>
+    /// of the guard coming down: a click starts a new chain. Ground only until air attacks exist.
+    /// </summary>
+    public bool CanAttack => (State is MotorState.Grounded or MotorState.Landing) && _attackLockTicks == 0;
 
     /// <summary>
     /// Advances one tick. <paramref name="onFloor"/> is the floor contact after
@@ -167,14 +188,19 @@ public sealed class CharacterMotor
     /// </summary>
     public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null)
     {
+        if (_attackLockTicks > 0) _attackLockTicks--;
+        PushbackVelocity = Vector2.Zero;
         var wasGuarding = State == MotorState.Guarding;
         var events = UpdateGround(onFloor);
         events |= AdvanceDodge();
         events |= AdvanceAttack();
         events |= TrackGuardInput(input);
         attacks?.ExpireAttacks();
+        StartPendingPushback();
 
-        if (State == MotorState.Guarding && !input.GuardHeld) State = MotorState.Grounded;
+        // A block's stun holds the guard up even with Q released.
+        if (State == MotorState.Guarding && !input.GuardHeld && _blockStunTicks == 0)
+            State = LandingTicksLeft > 0 ? MotorState.Landing : MotorState.Grounded;
         if (wasGuarding && State != MotorState.Guarding) events |= EndGuard();
 
         if (CanDodge && actions.TryTakeDodge(out var press))
@@ -204,7 +230,7 @@ public sealed class CharacterMotor
                 Chain.Stop();
                 events |= MotorEvents.AttackEnded;
             }
-            StartGuard();
+            StartGuard(input);
             events |= MotorEvents.GuardStarted;
         }
 
@@ -281,16 +307,40 @@ public sealed class CharacterMotor
     }
 
     /// <summary>
-    /// Pushes a raised guard back along <paramref name="away"/> (a ground
-    /// direction, X and Z) by <see cref="GuardTuning.PushbackDistance"/> over
-    /// <see cref="GuardTuning.PushbackTicks"/> steps; replaces a running pushback.
-    /// Does nothing unless guarding; the pushback stops when the guard comes down.
+    /// A block: from the next <see cref="Step"/>, pushes the raised guard back along
+    /// <paramref name="away"/> (a ground direction, X and Z) by
+    /// <see cref="GuardTuning.PushbackDistance"/> over <see cref="GuardTuning.PushbackTicks"/>
+    /// steps, and holds the guard up for those steps (block stun: no release,
+    /// dodge or attack). Calls before the same step add up, clamped to one full
+    /// pushback. Replaces a running pushback. Does nothing unless guarding.
     /// </summary>
     public void Pushback(Vector2 away)
     {
         if (State != MotorState.Guarding || away.LengthSquared() < 1e-8f) return;
-        _pushPerTick = Vector2.Normalize(away) * Guard.PushbackPerTick;
+        _pendingPush += Vector2.Normalize(away);
+    }
+
+    /// <summary>
+    /// Cancels the rest of the pushback and its part of this tick's velocity (for example,
+    /// no floor behind the guard). The block stun keeps running. Call after <see cref="Step"/>, before moving.
+    /// </summary>
+    public void CancelPushback()
+    {
+        if (PushbackVelocity == Vector2.Zero && _pushTicksLeft == 0) return;
+        Velocity -= new Vector3(PushbackVelocity.X, 0f, PushbackVelocity.Y);
+        PushbackVelocity = Vector2.Zero;
+        _pushTicksLeft = 0;
+    }
+
+    private void StartPendingPushback()
+    {
+        var push = _pendingPush;
+        _pendingPush = Vector2.Zero;
+        if (State != MotorState.Guarding || push.LengthSquared() < 1e-8f) return;
+        if (push.LengthSquared() > 1f) push = Vector2.Normalize(push);
+        _pushPerTick = push * Guard.PushbackPerTick;
         _pushTicksLeft = Guard.PushbackTicks;
+        _blockStunTicks = Guard.PushbackTicks;
     }
 
     /// <summary>Takes the velocity left after the physics move (walls and ceilings remove parts of it).</summary>
@@ -308,6 +358,10 @@ public sealed class CharacterMotor
         _attackDrift = Vector2.Zero;
         _guardMove = Vector2.Zero;
         _pushTicksLeft = 0;
+        _pendingPush = Vector2.Zero;
+        _blockStunTicks = 0;
+        _attackLockTicks = 0;
+        PushbackVelocity = Vector2.Zero;
         GuardReleasedTicks = ManyTicks;
         _airTicks = 0;
         _coyote = false;
@@ -443,18 +497,27 @@ public sealed class CharacterMotor
         return fresh ? MotorEvents.FreshGuardPress : MotorEvents.None;
     }
 
-    /// <summary>The guard keeps the current facing; run momentum brakes toward the guard's walking speed.</summary>
-    private void StartGuard()
+    /// <summary>
+    /// Like an attack: with a direction held the guard faces the camera's forward, with none
+    /// it keeps the current facing. Run momentum brakes toward the guard's walking speed.
+    /// A hard landing's slow-down keeps counting and comes back if the guard drops before it ends.
+    /// </summary>
+    private void StartGuard(MotorInput input)
     {
+        if (Directions.FromMove(input.Move) != Direction.None) Yaw = MoveMath.WrapAngle(input.CameraYaw);
         _guardMove = new Vector2(Velocity.X, Velocity.Z);
         _pushTicksLeft = 0;
+        _blockStunTicks = 0;
         State = MotorState.Guarding;
-        LandingTicksLeft = 0;
     }
 
     private MotorEvents EndGuard()
     {
+        // Without the pushback's last tick, so it doesn't carry on as run momentum.
+        Velocity = new Vector3(_guardMove.X, Velocity.Y, _guardMove.Y);
         _pushTicksLeft = 0;
+        _blockStunTicks = 0;
+        _attackLockTicks = Guard.GuardReleaseTicks;
         return MotorEvents.GuardEnded;
     }
 
@@ -471,6 +534,8 @@ public sealed class CharacterMotor
             _pushTicksLeft--;
             push = _pushPerTick / delta;
         }
+        if (_blockStunTicks > 0) _blockStunTicks--;
+        PushbackVelocity = push;
         var horizontal = _guardMove + push;
         Velocity = new Vector3(horizontal.X, 0f, horizontal.Y);
         _lastVerticalSpeed = 0f;
@@ -505,6 +570,8 @@ public sealed class CharacterMotor
                 LandingTicksLeft = 0;
                 State = MotorState.Grounded;
             }
+            // A guard raised during a hard landing keeps the slow-down counting (it comes back if the guard drops).
+            if (State == MotorState.Guarding && LandingTicksLeft > 0) LandingTicksLeft--;
             return MotorEvents.None;
         }
 

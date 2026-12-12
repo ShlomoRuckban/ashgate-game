@@ -104,21 +104,65 @@ public class GuardTests
         Assert.Equal(MotorState.Guarding, sim.Motor.State);
         var e = ReleaseGuard(sim);
         Assert.False(e.HasFlag(MotorEvents.AttackStarted));
-        for (var i = 0; i < 10; i++) Assert.False(sim.Tick().HasFlag(MotorEvents.AttackStarted));
-        // A new click after the release attacks.
+        for (var i = 0; i < Guard.GuardReleaseTicks + 5; i++) Assert.False(sim.Tick().HasFlag(MotorEvents.AttackStarted));
+        // A new click once the guard-release time has passed attacks.
         Assert.True(sim.Tick(CommandKind.AttackLeft).HasFlag(MotorEvents.AttackStarted));
     }
 
     [Fact]
-    public void A_click_on_the_release_tick_attacks()
+    public void After_the_guard_drops_no_attack_starts_for_the_guard_release_ticks()
     {
-        var sim = Sim();
+        var sim = Sim(guard: Guard with { GuardReleaseTicks = 12 });
+        PressGuard(sim);
+        sim.Tick();
+        sim.GuardHeld = false;
+        // Click on the release tick and every tick after it.
+        var e = sim.Tick(CommandKind.AttackLeft);
+        Assert.True(e.HasFlag(MotorEvents.GuardEnded));
+        var release = sim.Now;
+        while (!sim.Tick(CommandKind.AttackLeft).HasFlag(MotorEvents.AttackStarted)) Assert.True(sim.Now < release + 40);
+        Assert.Equal(release + 12, sim.Now);
+    }
+
+    [Fact]
+    public void With_no_guard_release_ticks_a_click_on_the_release_tick_attacks()
+    {
+        var sim = Sim(guard: Guard with { GuardReleaseTicks = 0 });
         PressGuard(sim);
         sim.Tick();
         sim.GuardHeld = false;
         var e = sim.Tick(CommandKind.AttackLeft);
         Assert.True(e.HasFlag(MotorEvents.GuardEnded));
         Assert.True(e.HasFlag(MotorEvents.AttackStarted));
+    }
+
+    [Fact]
+    public void A_dodge_is_allowed_during_the_guard_release_ticks()
+    {
+        var sim = Sim();
+        PressGuard(sim);
+        sim.Tick();
+        ReleaseGuard(sim);
+        Assert.True(sim.Motor.GuardReleaseTicksLeft > 0);
+        Assert.True(sim.Tick(CommandKind.Dodge).HasFlag(MotorEvents.DodgeStarted));
+    }
+
+    [Fact]
+    public void Guard_cancelling_an_attack_is_not_a_cheaper_recovery_than_the_attack()
+    {
+        // Test chain: L1 then L2 at its chain window (tick 7); guard on L2's first cancel tick (7), release a tick later, L1 again.
+        // The guard-release ticks must make that loop no faster than letting L2 recover (free on its tick 19).
+        var sim = Sim();
+        sim.Tick(CommandKind.AttackLeft);
+        while (sim.Motor.Chain.Tick < 7) sim.Tick();
+        sim.Tick(CommandKind.AttackLeft);
+        var l2Start = sim.Now;
+        while (sim.Motor.Chain.Tick < 6) sim.Tick();
+        PressGuard(sim);
+        Assert.True(sim.Motor.IsGuarding);
+        sim.GuardHeld = false;
+        while (!sim.Tick(CommandKind.AttackLeft).HasFlag(MotorEvents.AttackStarted)) Assert.True(sim.Now < l2Start + 60);
+        Assert.True(sim.Now - l2Start >= 19, $"L1 restarted {sim.Now - l2Start} ticks after L2 started");
     }
 
     [Fact]
@@ -274,17 +318,143 @@ public class GuardTests
     }
 
     [Fact]
-    public void A_pushback_does_nothing_unless_guarding_and_stops_when_the_guard_comes_down()
+    public void A_pushback_does_nothing_unless_guarding()
     {
         var sim = Sim();
         sim.Motor.Pushback(new Vector2(0, 1));
+        sim.Tick();
         Assert.Equal(0, sim.Motor.PushbackTicksLeft);
+        Assert.Equal(0, sim.Motor.BlockStunTicksLeft);
+    }
 
+    [Fact]
+    public void A_block_holds_the_guard_up_for_the_pushback_even_with_Q_released()
+    {
+        var sim = Sim();
+        PressGuard(sim);
+        var start = sim.Position;
+        sim.Motor.Pushback(new Vector2(0, 1));
+        // Q released and LMB, Shift clicked on the first pushback tick and every tick after.
+        sim.GuardHeld = false;
+        var firstFree = -1L;
+        for (var i = 0; i < Guard.PushbackTicks + Guard.GuardReleaseTicks + 5; i++)
+        {
+            var e = sim.Tick(CommandKind.AttackLeft);
+            if (i < Guard.PushbackTicks)
+            {
+                Assert.True(sim.Motor.IsGuarding, $"guard dropped on pushback tick {i}");
+                Assert.False(e.HasFlag(MotorEvents.AttackStarted));
+            }
+            if (e.HasFlag(MotorEvents.GuardEnded)) firstFree = i;
+            if (e.HasFlag(MotorEvents.AttackStarted)) break;
+        }
+        Assert.Equal(Guard.PushbackTicks, firstFree);
+        Assert.Equal(Guard.PushbackDistance, sim.Position.Z - start.Z, 3);
+    }
+
+    [Fact]
+    public void No_dodge_during_the_block_stun()
+    {
+        var sim = Sim();
+        PressGuard(sim);
+        sim.Motor.Pushback(new Vector2(0, 1));
+        Assert.False(sim.Tick(CommandKind.Dodge).HasFlag(MotorEvents.DodgeStarted));
+        for (var i = 1; i < Guard.PushbackTicks; i++) Assert.False(sim.Tick().HasFlag(MotorEvents.DodgeStarted));
+        // The dodge pressed on the first stun tick has expired in its buffer (9 ticks) or fires now; a fresh one fires.
+        Assert.True(sim.Tick(CommandKind.Dodge).HasFlag(MotorEvents.DodgeStarted));
+    }
+
+    [Theory]
+    [InlineData(0f, 1f, 0f, 1f, 0f, 1f)] // the same direction twice: one full pushback, not two
+    [InlineData(0f, 1f, 0f, -1f, 0f, 0f)] // opposite directions cancel
+    [InlineData(1f, 0f, 0f, 1f, 0.7071f, 0.7071f)] // perpendicular: clamped to one full pushback between them
+    public void Two_blocks_on_one_tick_add_up_clamped_to_one_pushback(float ax, float az, float bx, float bz, float ex, float ez)
+    {
+        var sim = Sim();
+        PressGuard(sim);
+        var start = sim.Position;
+        sim.Motor.Pushback(new Vector2(ax, az));
+        sim.Motor.Pushback(new Vector2(bx, bz));
+        for (var i = 0; i < Guard.PushbackTicks + 2; i++) sim.Tick();
+        Assert.Equal(ex * Guard.PushbackDistance, sim.Position.X - start.X, 3);
+        Assert.Equal(ez * Guard.PushbackDistance, sim.Position.Z - start.Z, 3);
+    }
+
+    [Fact]
+    public void Two_blocks_in_either_order_push_the_same_way()
+    {
+        Vector3 Run(Vector2 first, Vector2 second)
+        {
+            var sim = Sim();
+            PressGuard(sim);
+            var start = sim.Position;
+            sim.Motor.Pushback(first);
+            sim.Motor.Pushback(second);
+            for (var i = 0; i < Guard.PushbackTicks + 2; i++) sim.Tick();
+            return sim.Position - start;
+        }
+        var a = new Vector2(1, 0.2f);
+        var b = new Vector2(-0.3f, 1);
+        var ab = Run(a, b);
+        var ba = Run(b, a);
+        Assert.Equal(ab.X, ba.X, 5);
+        Assert.Equal(ab.Z, ba.Z, 5);
+    }
+
+    [Fact]
+    public void Cancel_pushback_removes_this_ticks_push_and_the_rest_but_keeps_the_stun()
+    {
+        var sim = Sim();
         PressGuard(sim);
         sim.Motor.Pushback(new Vector2(0, 1));
         sim.Tick();
-        ReleaseGuard(sim);
+        Assert.True(sim.Motor.PushbackVelocity.Y > 0);
+        sim.Motor.CancelPushback();
+        Assert.Equal(0f, sim.Motor.Velocity.Z, 5);
         Assert.Equal(0, sim.Motor.PushbackTicksLeft);
+        Assert.True(sim.Motor.BlockStunTicksLeft > 0);
+    }
+
+    [Fact]
+    public void Guard_raised_with_a_direction_held_faces_the_camera_forward()
+    {
+        var sim = Sim();
+        // S held for 3 ticks with the camera at yaw 1: the body turns toward the camera.
+        for (var i = 0; i < 3; i++) sim.Tick(new Vector2(0, -1), 1f);
+        Assert.NotEqual(1f, sim.Motor.Yaw, 3);
+        sim.GuardHeld = true;
+        sim.Tick(new Vector2(0, -1), 1f, CommandKind.Guard);
+        Assert.True(sim.Motor.IsGuarding);
+        Assert.Equal(1f, sim.Motor.Yaw, 4);
+    }
+
+    [Fact]
+    public void Guard_raised_with_nothing_held_keeps_the_facing()
+    {
+        var sim = Sim();
+        for (var i = 0; i < 3; i++) sim.Tick(new Vector2(0, -1), 1f);
+        for (var i = 0; i < 10; i++) sim.Tick(Vector2.Zero, 1f);
+        var yaw = sim.Motor.Yaw;
+        sim.GuardHeld = true;
+        sim.Tick(Vector2.Zero, 1f, CommandKind.Guard);
+        Assert.Equal(yaw, sim.Motor.Yaw);
+    }
+
+    [Fact]
+    public void A_short_guard_does_not_skip_a_hard_landings_slow_down()
+    {
+        var sim = Sim();
+        // Drop from 4 m: a hard landing.
+        sim.Position = sim.Position with { Y = 4f };
+        while (sim.Motor.State != MotorState.Landing) sim.Tick();
+        var left = sim.Motor.LandingTicksLeft;
+        Assert.True(left > 2);
+        PressGuard(sim);
+        var e = ReleaseGuard(sim);
+        Assert.True(e.HasFlag(MotorEvents.GuardEnded));
+        Assert.Equal(MotorState.Landing, sim.Motor.State);
+        // Two ticks passed (the guard tick and the release tick), each counted once.
+        Assert.Equal(left - 2, sim.Motor.LandingTicksLeft);
     }
 
     [Fact]
@@ -311,9 +481,10 @@ public class GuardTests
             PushbackTicks = 0,
             PerfectGuardTicks = -1,
             FreshPressTicks = -5,
+            GuardReleaseTicks = -1,
         }.Sanitized(out var problems);
         Assert.Equal(new GuardTuning(), bad);
-        Assert.Equal(6, problems.Count);
+        Assert.Equal(7, problems.Count);
         Guard.Sanitized(out var none);
         Assert.Empty(none);
     }

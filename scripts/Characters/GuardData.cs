@@ -18,6 +18,7 @@ public partial class GuardData : Resource
     [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int PushbackTicks { get; set; } = Defaults.PushbackTicks;
     [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int PerfectGuardTicks { get; set; } = Defaults.PerfectGuardTicks;
     [Export(PropertyHint.Range, "0,120,1,suffix:ticks")] public int FreshPressTicks { get; set; } = Defaults.FreshPressTicks;
+    [Export(PropertyHint.Range, "0,120,1,suffix:ticks")] public int GuardReleaseTicks { get; set; } = Defaults.GuardReleaseTicks;
 
     public GuardTuning ToTuning() => new()
     {
@@ -27,5 +28,6 @@ public partial class GuardData : Resource
         PushbackTicks = PushbackTicks,
         PerfectGuardTicks = PerfectGuardTicks,
         FreshPressTicks = FreshPressTicks,
+        GuardReleaseTicks = GuardReleaseTicks,
     };
 }

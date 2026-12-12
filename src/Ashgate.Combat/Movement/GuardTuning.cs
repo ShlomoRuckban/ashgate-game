@@ -27,6 +27,13 @@ public sealed record GuardTuning
     /// </summary>
     public int FreshPressTicks { get; init; } = 20;
 
+    /// <summary>
+    /// After the guard comes down, no attack starts for this many ticks (a dodge still can).
+    /// Guarding out of an attack's cancel window must not be a cheaper recovery than the attack's own:
+    /// at 12, L1 L2 cancelled into guard and repeated deals less per tick than the plain LMB chain.
+    /// </summary>
+    public int GuardReleaseTicks { get; init; } = 12;
+
     /// <summary>Ground distance of the pushback on each of its ticks.</summary>
     public float PushbackPerTick => PushbackTicks > 0 ? PushbackDistance / PushbackTicks : 0f;
 
@@ -58,6 +65,7 @@ public sealed record GuardTuning
             PushbackTicks = Ticks(PushbackTicks, 1, d.PushbackTicks, nameof(PushbackTicks)),
             PerfectGuardTicks = Ticks(PerfectGuardTicks, 0, d.PerfectGuardTicks, nameof(PerfectGuardTicks)),
             FreshPressTicks = Ticks(FreshPressTicks, 0, d.FreshPressTicks, nameof(FreshPressTicks)),
+            GuardReleaseTicks = Ticks(GuardReleaseTicks, 0, d.GuardReleaseTicks, nameof(GuardReleaseTicks)),
         };
         problems = found;
         return result;

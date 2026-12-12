@@ -10,3 +10,4 @@ PushbackDistance = 0.5
 PushbackTicks = 8
 PerfectGuardTicks = 8
 FreshPressTicks = 20
+GuardReleaseTicks = 12

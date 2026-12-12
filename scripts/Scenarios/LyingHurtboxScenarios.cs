@@ -4,6 +4,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Targets;
 using Ashgate.Controls;
+using Ashgate.Feedback;
 using Ashgate.Hits;
 using Ashgate.Testing;
 using Godot;
@@ -35,7 +36,8 @@ internal static class LyingHurtbox
 /// A scripted launcher puts the dummy down. While downed its hurtbox lies flat along the drawn body
 /// (toward the dummy's -Z): F from beyond the head end, 2.9 m from the feet (out of reach of where the
 /// upright hurtbox stood), hits it; a down-attack hitbox over the feet, above the lying body where the
-/// upright hurtbox stood, finds nothing. That box overlapped the standing dummy before the launch.
+/// upright hurtbox stood, finds nothing. That box overlapped the standing dummy before the launch. The hit's
+/// spark sits at the head end (the hurtbox bounds' face toward the player), not inside the body.
 /// </summary>
 public sealed class DownedDummyHurtboxLiesFlatScenario : Scenario
 {
@@ -60,6 +62,11 @@ public sealed class DownedDummyHurtboxLiesFlatScenario : Scenario
     private int _sentAt = -1;
     private float _tiltWhenSent = -1f;
     private bool _shot;
+    private float _sparkFromFace = float.NaN;
+    private int _sparks = -1;
+
+    /// <summary>Most the spark may sit off the hurtbox bounds' face toward the attacker, along the lying body.</summary>
+    private const float SparkFaceTolerance = 0.1f;
 
     public override string Name => "downed_dummy_hurtbox_lies_flat";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -117,6 +124,7 @@ public sealed class DownedDummyHurtboxLiesFlatScenario : Scenario
             {
                 _shot = true;
                 ctx.Screenshot("down_attack_head_end");
+                MeasureSpark(ctx, dummy);
             }
         });
         s.Check(Last, "the box over the feet overlapped the standing dummy (passed over: a down attack on a standing target)", ctx =>
@@ -134,11 +142,81 @@ public sealed class DownedDummyHurtboxLiesFlatScenario : Scenario
                 ctx.Log($"downed probe passed over {_passedByDownedProbe}, hits {string.Join(", ", _allHits)}");
                 return _passedByDownedProbe == 0 && !_allHits.Contains("scenario_above_body");
             })
+            .Check(Last, "the down attack's spark sits at the head end face of the lying hurtbox", ctx =>
+            {
+                ctx.Log($"sparks {_sparks}, spark off the head end face {_sparkFromFace:0.000} m");
+                return _sparks == 1 && Mathf.Abs(_sparkFromFace) <= SparkFaceTolerance;
+            })
             .Check(Last, "F from past the head end hit the downed dummy once", ctx =>
             {
                 var down = _w.DownHits;
                 ctx.Log($"player hits: {string.Join(", ", _w.Launch.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Outcome} on {h.Before}"))}");
                 return _w.Starts.Count == 1 && down.Count == 1 && down[0] is { Hit.Outcome: HitOutcome.Hit, Before: TargetState.Downed };
+            })
+            .End(Last);
+    }
+
+    /// <summary>On the frame after the down hit: how far the spark sits from the hurtbox bounds' far end along the lying body (the face toward the player).</summary>
+    private void MeasureSpark(ScenarioContext ctx, TrainingDummy dummy)
+    {
+        var sparks = ctx.Tree.GetNodesInGroup(HitSpark.Group).OfType<HitSpark>().ToList();
+        _sparks = sparks.Count;
+        if (sparks.Count == 0 || HitFeedback.TargetBounds(dummy.GetInstanceId()) is not { } bounds) return;
+        var lying = LyingHurtbox.LyingDirection(dummy);
+        var face = float.MinValue;
+        for (var i = 0; i < 8; i++) face = Mathf.Max(face, (bounds.GetEndpoint(i) - _feet).Dot(lying));
+        _sparkFromFace = (sparks[^1].GlobalPosition - _feet).Dot(lying) - face;
+    }
+}
+
+/// <summary>
+/// A scripted down-attack box past the feet, live from the launch until after the landing, hits the dummy
+/// on the tick it lands downed: the hurtbox lies flat before hitboxes query on that tick, not one tick later.
+/// </summary>
+public sealed class LyingHurtboxOnLandingTickScenario : Scenario
+{
+    private const int LaunchAt = 10;
+    private const int Last = 120;
+
+    private readonly LaunchWatch _w = new();
+    private readonly List<(string AttackId, long OwnTick)> _hits = [];
+    private Hitbox? _launcher;
+    private Hitbox? _headEnd;
+
+    public override string Name => "lying_hurtbox_on_landing_tick";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _w.Setup(ctx);
+                var dummy = LaunchWatch.Dummy(ctx);
+                var feet = dummy.GlobalPosition;
+                var lying = LyingHurtbox.LyingDirection(dummy);
+                dummy.HitReceived += hit => _hits.Add((hit.AttackId, dummy.State.Tick));
+                _launcher = LyingHurtbox.Scripted("scenario_launcher", AttackKind.Launcher, feet + Vector3.Up, new Vector3(1.6f, 1.8f, 1.6f));
+                // Around the head end of the lying body, at floor level: 1.4 m to 2.0 m from the feet, clear of the upright hurtbox.
+                _headEnd = LyingHurtbox.Scripted("scenario_head_end", AttackKind.DownAttack, feet + lying * 1.7f + Vector3.Up * 0.35f, new Vector3(0.8f, 0.7f, 0.6f));
+                ctx.Scene.AddChild(_launcher);
+                ctx.Scene.AddChild(_headEnd);
+            }, "player 1 m in front of the dummy; a scripted launcher on it and a down-attack box at its head end")
+            .At(LaunchAt, _ =>
+            {
+                _launcher!.Activate(1);
+                // Live through the whole flight: a down attack passes over an airborne target without using the activation up.
+                _headEnd!.Activate(Last - LaunchAt);
+            }, "launch the dummy, and keep the head end box live");
+        LaunchWatch.EveryFrame(s, _w, LaunchAt + 1, Last, _ => { });
+        s.Check(Last, "the dummy landed downed", ctx =>
+            {
+                ctx.Log($"landed on own tick {_w.LandOwnTick}, hits: {string.Join(", ", _hits.Select(h => $"{h.AttackId} on own tick {h.OwnTick}"))}");
+                return _w.LandOwnTick is not null;
+            })
+            .Check(Last, "the head end box hit it once, on the landing tick", _ =>
+            {
+                var head = _hits.Where(h => h.AttackId == "scenario_head_end").ToList();
+                return head.Count == 1 && head[0].OwnTick == _w.LandOwnTick;
             })
             .End(Last);
     }

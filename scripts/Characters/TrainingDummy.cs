@@ -85,6 +85,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     private Hurtbox? _hurtbox;
     private Transform3D _hurtboxRest = Transform3D.Identity;
     private float _hurtboxTilt;
+    private float _poseTilt;
 
     /// <summary>The meshes the placeholder pose turns, each with its transform at rest.</summary>
     public IReadOnlyList<(MeshInstance3D Mesh, Transform3D RestTransform)> PoseMeshes => _meshes;
@@ -219,16 +220,21 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         foreach (var (mesh, rest) in _meshes) mesh.Transform = new Transform3D(turn, Vector3.Zero) * rest;
     }
 
-    /// <summary>The placeholder pose's tilt for the current state: flat while downed, rising back while getting up.</summary>
+    /// <summary>
+    /// The placeholder pose's tilt for the current state: flat while downed, rising back while getting up.
+    /// A dead target keeps the tilt it died with, so a body killed while down doesn't snap upright.
+    /// </summary>
     private float PoseTilt()
     {
         var tuning = _state.Tuning;
-        return _state.State switch
+        _poseTilt = _state.State switch
         {
+            TargetState.Dead => _poseTilt,
             TargetState.Downed => DownedTiltDegrees,
             TargetState.GettingUp when tuning.GetUpTicks > 0 => DownedTiltDegrees * _state.StateTicksLeft / tuning.GetUpTicks,
             _ => 0f,
         };
+        return _poseTilt;
     }
 
     /// <summary>

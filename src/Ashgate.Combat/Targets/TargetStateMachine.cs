@@ -282,30 +282,23 @@ public sealed class TargetStateMachine
     }
 
     /// <summary>
-    /// A basic hit in the air sets (never adds) the upward speed for this
-    /// airtime's next pop. It peaks at that pop's rise above where it is, or where
-    /// a faster rise was already heading, but at least <see cref="TargetTuning.PopPeakDrop"/>
-    /// below <see cref="LastPeak"/> (so never above <see cref="PeakHeight"/>): a target
-    /// rising toward a higher peak is slowed to the new one, and a target already above
-    /// it doesn't rise further. Once the pops are used up, hits leave the fall alone.
+    /// A basic hit in the air pops the target: it sets (never adds) the upward
+    /// speed so the feet peak at that pop's rise above where they are, but at least
+    /// <see cref="TargetTuning.PopPeakDrop"/> below <see cref="LastPeak"/> (so never
+    /// above <see cref="PeakHeight"/>). Only a pop that would take the target higher than
+    /// its current flight is already heading is used; any other hit leaves the motion,
+    /// the peak and the pops alone, so a hit never shortens the airtime.
+    /// Once the pops are used up, hits leave the fall alone.
     /// </summary>
     private void Pop()
     {
         var rise = Tuning.PopRise(_popsUsed);
         if (rise <= 0f) return;
+        var peak = MathF.Min(_height + rise, _lastPeak - Tuning.PopPeakDrop);
+        if (peak <= _height + RiseForSpeed(_verticalSpeed)) return;
         _popsUsed++;
-        var heading = _height + MathF.Max(rise, RiseForSpeed(_verticalSpeed));
-        var peak = MathF.Min(heading, _lastPeak - Tuning.PopPeakDrop);
-        if (peak > _height)
-        {
-            _verticalSpeed = SpeedForRise(peak - _height);
-            _lastPeak = peak;
-        }
-        else
-        {
-            _verticalSpeed = MathF.Min(_verticalSpeed, 0f);
-            _lastPeak = MathF.Min(_lastPeak, _height);
-        }
+        _verticalSpeed = SpeedForRise(peak - _height);
+        _lastPeak = peak;
     }
 
     /// <summary>

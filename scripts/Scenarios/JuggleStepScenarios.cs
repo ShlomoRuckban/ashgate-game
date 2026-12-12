@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using Ashgate.Characters;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Targets;
@@ -10,107 +12,210 @@ using Godot;
 namespace Ashgate.Scenarios;
 
 /// <summary>
-/// Launch, then L1, L2 and L3 from the ground, each clicked on its chain window's
-/// first tick: each pop peaks lower than the one before, none comes back within
-/// 5 cm of the launch peak, and the dummy spends fewer frames near the top than
-/// the 41 measured when every pop aimed back at the launch peak.
+/// Launch, then a number of LMB clicks from the ground, each on its chain window's
+/// first tick (the first one on the launcher's, unless a scenario waits for the dummy).
+/// Records, for every basic hit on the airborne dummy, its height, its vertical speed
+/// right after the hit and whether it popped; a pop's peak is the highest the dummy
+/// got until the next pop or the landing (hit-stop frames hold the hit height, so they don't count).
 /// </summary>
-public sealed class JugglePopsStepDownScenario : Scenario
+public abstract class LaunchThenClicksScenario : Scenario
 {
-    private const int Begin = 20;
-    private const int Last = 220;
-    private const int Clicks = 3;
+    protected const int Begin = 20;
+    protected const int Last = 220;
 
-    /// <summary>Frames at or above 90% of the launch height when every pop returned to the launch peak.</summary>
-    private const int NearTopBefore = 41;
+    /// <summary>A basic hit on the airborne dummy: where it was, its vertical speed right after the hit, and for a pop the highest it got after.</summary>
+    protected sealed class AirHit
+    {
+        public float Height = float.NaN;
+        public float SpeedAfter;
+        public float Peak = float.MinValue;
+        public bool Popped;
 
-    private const float PeakMargin = 0.05f;
+        /// <summary>The frame the hit was first seen on.</summary>
+        public int Frame = int.MaxValue;
 
-    private readonly LaunchWatch _w = new();
-    private readonly List<float> _peaks = [];
+        /// <summary>The hit popped the dummy and it rose above where it was hit (a hit that doesn't pop leaves a running launch alone).</summary>
+        public bool Lifted => Popped && Peak > Height + 0.01f;
+    }
+
+    private int _popsSeen;
+
+    private protected readonly LaunchWatch W = new();
+    protected readonly List<AirHit> AirHits = [];
+    protected int NearTop;
+
+    /// <summary>Highest the dummy got after the first hit that lifted it.</summary>
+    protected float HighestAfterFirstLift = float.MinValue;
+
     private float _floorY;
     private int _clicks;
     private int _lastTap = -100;
-    private int _nearTop;
 
-    public override string Name => "juggle_pops_step_down";
+    protected abstract int Clicks { get; }
+
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
     {
         s.At(0, ctx =>
             {
-                _w.Setup(ctx);
-                _floorY = LaunchWatch.Dummy(ctx).GlobalPosition.Y;
+                W.Setup(ctx);
+                var dummy = LaunchWatch.Dummy(ctx);
+                _floorY = dummy.GlobalPosition.Y;
+                dummy.HitReceived += hit =>
+                {
+                    if (hit.Kind != AttackKind.Basic || hit.Outcome != HitOutcome.Hit || dummy.State.State != TargetState.Airborne) return;
+                    AirHits.Add(new AirHit { SpeedAfter = dummy.State.Velocity.Y, Popped = dummy.State.PopsUsed > _popsSeen });
+                    _popsSeen = dummy.State.PopsUsed;
+                };
             }, "player 1 m in front of the dummy");
-        LaunchWatch.EveryFrame(s, _w, Begin, Last, Drive);
-        s.Check(Last, "one launch, then L1, L2 and L3 each popped the airborne dummy, and it landed downed", ctx =>
+        LaunchWatch.EveryFrame(s, W, Begin, Last, Drive);
+        s.Check(Last, $"one launch, then {Clicks} LMB hits on the airborne dummy, and it landed downed", ctx =>
             {
                 var p = LaunchWatch.Player(ctx);
-                ctx.Log($"hits: {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId}/{h.Hit.Outcome}/{h.Before}@{h.Hit.Tick}"))}");
-                var ids = _w.Hits.Where(h => h.Hit.Outcome == HitOutcome.Hit).Select(h => h.Hit.AttackId);
+                ctx.Log($"hits: {string.Join(", ", W.Hits.Select(h => $"{h.Hit.AttackId}/{h.Hit.Outcome}/{h.Before}@{h.Hit.Tick}"))}");
+                ctx.Log("air hits (height, speed after, pop peak): "
+                    + string.Join("; ", AirHits.Select(h => $"{h.Height:0.000} m, {h.SpeedAfter:0.000} m/s, {(h.Popped ? $"{h.Peak:0.000} m" : "no pop")}")));
+                var ids = W.Hits.Where(h => h.Hit.Outcome == HitOutcome.Hit).Select(h => h.Hit.AttackId);
                 var steps = Enumerable.Range(1, Clicks).Select(i => p.AttackId(new ChainStep(AttackButton.Left, i)));
                 return ids.SequenceEqual(steps.Prepend(p.LauncherAttackId))
-                    && _w.Hits.Skip(1).All(h => h.Before == TargetState.Airborne)
-                    && _w.LandWorldTick is not null && _peaks.Count == Clicks + 1;
-            })
-            .Check(Last, "each pop peaks lower than the one before, and none within 5 cm of the launch peak", ctx =>
-            {
-                var top = LaunchWatch.Dummy(ctx).State.Tuning.LaunchHeight;
-                ctx.Log($"launch peak {top:0.000}, peaks after the launch and each pop {string.Join(", ", _peaks.Select(h => h.ToString("0.000")))}");
-                var pops = _peaks.Skip(1).ToList();
-                return pops.Count == Clicks
-                    && pops.Zip(pops.Skip(1)).All(pair => pair.Second < pair.First)
-                    && pops.All(h => h < top - PeakMargin);
-            })
-            .Check(Last, "fewer frames near the top than when pops returned to the launch peak", ctx =>
-            {
-                ctx.Log($"frames at or above 90% of the launch height: {_nearTop} (before: {NearTopBefore}); "
-                    + $"airtime {_w.LandWorldTick - _w.LaunchWorldTick} world ticks, {_w.LandOwnTick - _w.LaunchOwnTick} own ticks");
-                return _nearTop > 0 && _nearTop < NearTopBefore;
-            })
-            .End(Last);
+                    && W.Hits.Skip(1).All(h => h.Before == TargetState.Airborne)
+                    && AirHits.Count == Clicks && W.LandOwnTick is not null;
+            });
+        BuildChecks(s);
+        s.End(Last);
     }
+
+    protected abstract void BuildChecks(ScenarioScript s);
+
+    /// <summary>Whether L1 may be clicked yet (from the launcher's chain window on by default).</summary>
+    protected virtual bool ReadyForFirstClick(TrainingDummy dummy, float height) => true;
+
+    /// <summary>L1 is clicked on the first ready tick inside the launcher's chain window, not only on its first tick.</summary>
+    protected virtual bool LateFirstClick => false;
+
+    /// <summary>Own ticks of a launch from the floor with no follow-up, from the shipped data (lands within a tick of it).</summary>
+    protected static int LaunchAloneTicks(ScenarioContext ctx) =>
+        (int)Math.Round(JuggleMath.LaunchAirtimeSeconds(LaunchWatch.Dummy(ctx).State.Tuning) * GameTime.BaseTicksPerSecond);
+
+    protected long? OwnAirtime => W.LandOwnTick - W.LaunchOwnTick;
 
     private void Drive(ScenarioContext ctx)
     {
         var dummy = LaunchWatch.Dummy(ctx);
-        if (_w.LaunchWorldTick is not null && _w.LandWorldTick is null && dummy.State.State == TargetState.Airborne)
+        if (W.LaunchWorldTick is not null && W.LandWorldTick is null && dummy.State.State == TargetState.Airborne)
         {
-            var pops = _w.Hits.Count(h => h.Before == TargetState.Airborne && h.Hit.Outcome == HitOutcome.Hit);
             var height = dummy.GlobalPosition.Y - _floorY;
-            if (_peaks.Count == 0) _peaks.Add(float.MinValue);
-            if (pops >= _peaks.Count)
+            if (height >= 0.9f * dummy.State.Tuning.LaunchHeight) NearTop++;
+            // A hit that didn't pop leaves the motion alone, so what follows still belongs to the latest pop.
+            var flight = AirHits.LastOrDefault(h => h.Popped);
+            // A hit not seen yet: the body moved before it landed that tick, so this is the hit height.
+            if (AirHits.Count > 0 && float.IsNaN(AirHits[^1].Height))
             {
-                // The body moved before the hit landed this tick: that height still belongs to the flight before.
-                _peaks[^1] = Mathf.Max(_peaks[^1], height);
-                while (_peaks.Count <= pops) _peaks.Add(float.MinValue);
+                AirHits[^1].Height = height;
+                AirHits[^1].Frame = ctx.Frame;
+                if (flight is not null && flight != AirHits[^1]) flight.Peak = Mathf.Max(flight.Peak, height);
             }
-            else if (!dummy.State.Frozen)
+            else if (flight is not null && !dummy.State.Frozen)
             {
-                // Hit-stop holds the body at the hit height, which is also the flight before's.
-                _peaks[pops] = Mathf.Max(_peaks[pops], height);
+                flight.Peak = Mathf.Max(flight.Peak, height);
             }
-            if (height >= 0.9f * dummy.State.Tuning.LaunchHeight) _nearTop++;
+            if (AirHits.Any(h => h.Lifted && h.Frame < ctx.Frame)) HighestAfterFirstLift = Mathf.Max(HighestAfterFirstLift, height);
         }
 
         if (ctx.Frame == Begin)
         {
-            _w.TapLaunch(ctx);
+            W.TapLaunch(ctx);
             _lastTap = ctx.Frame;
             return;
         }
-        if (_clicks >= Clicks || _w.Launches.Count == 0 || ctx.Frame - _lastTap < 3) return;
+        if (_clicks >= Clicks || W.Launches.Count == 0 || ctx.Frame - _lastTap < 3) return;
+        if (_clicks == 0 && !ReadyForFirstClick(dummy, dummy.GlobalPosition.Y - _floorY)) return;
         var chain = LaunchWatch.Player(ctx).Motor.Chain;
         var tap = chain switch
         {
+            { Attack: { } a } when _clicks == 0 && LateFirstClick => chain.Tick + AttackWatch.InputLatency >= a.ChainWindow.Start && chain.Tick + AttackWatch.InputLatency <= a.ChainWindow.End,
             { Attack: { } a } when chain.Step is not { } step || !chain.Tuning.IsFinisher(step) => chain.Tick == a.ChainWindow.Start + 1 - AttackWatch.InputLatency,
             { IsAttacking: false } => true,
             _ => false,
         };
         if (!tap) return;
-        _w.Attacks.Tap(ctx, InputActions.AttackLeft);
+        W.Attacks.Tap(ctx, InputActions.AttackLeft);
         _lastTap = ctx.Frame;
         _clicks++;
     }
+}
+
+/// <summary>
+/// Launch, then L1 as the dummy falls through 1 m and L2, L3 each on its chain
+/// window's first tick, from the ground: at least two of the hits lift the
+/// dummy, each lift peaks lower than the one before, after the first lift it never
+/// comes within 5 cm of the launch peak, it stays up longer than a launch alone, and
+/// it spends fewer frames near the top than the 41 measured when every pop aimed
+/// back at the launch peak.
+/// </summary>
+public sealed class JugglePopsStepDownScenario : LaunchThenClicksScenario
+{
+    /// <summary>Frames at or above 90% of the launch height when every pop returned to the launch peak.</summary>
+    private const int NearTopBefore = 41;
+
+    /// <summary>Own ticks the juggle must add to a launch alone (assumption: enough to show the lifts kept it up).</summary>
+    private const int LongerThanLaunchBy = 10;
+
+    private const float PeakMargin = 0.05f;
+
+    public override string Name => "juggle_pops_step_down";
+    protected override int Clicks => 3;
+
+    /// <summary>Height the falling dummy passes when L1 is clicked.</summary>
+    private const float FirstClickBelow = 1.3f;
+
+    protected override bool LateFirstClick => true;
+
+    protected override bool ReadyForFirstClick(TrainingDummy dummy, float height) =>
+        dummy.State.State == TargetState.Airborne && dummy.State.Velocity.Y < 0f && height < FirstClickBelow;
+
+    protected override void BuildChecks(ScenarioScript s) => s
+        .Check(Last, "at least two of the three hits lift the dummy above its hit height, each lift lower than the one before", ctx =>
+        {
+            var lifts = AirHits.Where(h => h.Lifted).Select(h => h.Peak).ToList();
+            ctx.Log($"lift peaks {string.Join(", ", lifts.Select(h => h.ToString("0.000")))}");
+            return lifts.Count >= 2 && lifts.Zip(lifts.Skip(1)).All(pair => pair.Second < pair.First);
+        })
+        .Check(Last, "after the first lift it never comes within 5 cm of the launch peak", ctx =>
+        {
+            var top = LaunchWatch.Dummy(ctx).State.Tuning.LaunchHeight;
+            ctx.Log($"launch peak {top:0.000}, highest after the first lift {HighestAfterFirstLift:0.000}");
+            return HighestAfterFirstLift > float.MinValue && HighestAfterFirstLift < top - PeakMargin;
+        })
+        .Check(Last, "it stays up longer than a launch alone", ctx =>
+        {
+            ctx.Log($"airtime {OwnAirtime} own ticks, {W.LandWorldTick - W.LaunchWorldTick} world ticks; launch alone {LaunchAloneTicks(ctx)} own ticks");
+            return OwnAirtime >= LaunchAloneTicks(ctx) + LongerThanLaunchBy;
+        })
+        .Check(Last, "fewer frames near the top than when pops returned to the launch peak", ctx =>
+        {
+            ctx.Log($"frames at or above 90% of the launch height: {NearTop} (before: {NearTopBefore})");
+            return NearTop > 0 && NearTop < NearTopBefore;
+        });
+}
+
+/// <summary>
+/// Launch, then L1 on the first tick of its chain window, while the dummy is still
+/// rising: the hit must not stop the rise, and the dummy stays up at least as long as
+/// after a launch with no follow-up.
+/// </summary>
+public sealed class LaunchThenL1WhileRisingNotShorterScenario : LaunchThenClicksScenario
+{
+    public override string Name => "launch_then_l1_while_rising_not_shorter";
+    protected override int Clicks => 1;
+
+    protected override void BuildChecks(ScenarioScript s) => s
+        .Check(Last, "L1 hit the dummy while it was still rising and didn't zero its vertical speed", ctx =>
+            AirHits.Count == 1 && AirHits[0].SpeedAfter > 0.01f)
+        .Check(Last, "its airtime is at least a launch alone's", ctx =>
+        {
+            ctx.Log($"airtime {OwnAirtime} own ticks; launch alone {LaunchAloneTicks(ctx)} own ticks");
+            return OwnAirtime >= LaunchAloneTicks(ctx);
+        });
 }

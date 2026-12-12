@@ -27,8 +27,8 @@ public static class JuggleMath
 
     /// <summary>
     /// Highest pop <paramref name="index"/> (0-based) can peak above the launch floor, metres: each
-    /// pop that lifts peaks <see cref="TargetTuning.PopPeakDrop"/> below the one before, and a pop
-    /// that doesn't lift adds no airtime, so the k-th lifting pop is bounded like pop k − 1.
+    /// pop peaks at least <see cref="TargetTuning.PopPeakDrop"/> below the launch or pop before it,
+    /// and a hit that wouldn't lift the target isn't a pop and leaves its motion alone.
     /// </summary>
     public static double PopPeakHeight(TargetTuning t, int index) => Math.Max(0, t.LaunchHeight - (index + 1) * (double)t.PopPeakDrop);
 

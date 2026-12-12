@@ -7,9 +7,10 @@ using Ashgate.Combat.Telegraphs;
 namespace Ashgate.Combat.Tests.Enemies;
 
 /// <summary>
-/// One enemy driven the way the game glue is meant to: each world tick its zones step first (the ones started
-/// on an earlier tick), then the brain decides, cancelled zones end, new ones start, the tail sets the body's
-/// super armor, the body walks toward the move target, and its state machine steps.
+/// One enemy driven the way the game glue is meant to: each world tick the brain decides first, cancelled zones end,
+/// then the zones started on an earlier tick step, new ones start, the tail sets the body's super armor, the body walks
+/// toward the move target, and its state machine steps. The brain must come before the zones: an interrupt from the
+/// previous tick's hit has to end a zone before its lead runs out on this tick.
 /// </summary>
 internal sealed class EnemySim
 {
@@ -44,14 +45,14 @@ internal sealed class EnemySim
     public EnemyBrainOutput Step(long worldTick, IReadOnlyList<BrainPlayer> players)
     {
         var input = EnemyBrainInput.From(Life.State, Pose, players);
+        var output = Brain.Step(input);
+        if (output.CancelZones)
+            foreach (var run in Runs) run.CancelLead();
         foreach (var run in Runs)
         {
             run.Step(worldTick, input.Ticked);
             if (run.ActivationDue) ActivationTicks.Add(worldTick);
         }
-        var output = Brain.Step(input);
-        if (output.CancelZones)
-            foreach (var run in Runs) run.CancelLead();
         if (output.Started is { } start)
         {
             AttacksStarted++;

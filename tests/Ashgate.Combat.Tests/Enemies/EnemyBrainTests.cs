@@ -399,6 +399,65 @@ public class EnemyBrainTests
         Assert.Empty(sim.ActivationTicks);
     }
 
+    public enum LastTickInterrupt { PoiseBreakInTail, FlinchWithNoTail, Death, GaugeBroken, LaunchWithGaugeOpen }
+
+    [Theory]
+    [InlineData(LastTickInterrupt.PoiseBreakInTail)]
+    [InlineData(LastTickInterrupt.FlinchWithNoTail)]
+    [InlineData(LastTickInterrupt.Death)]
+    [InlineData(LastTickInterrupt.GaugeBroken)]
+    [InlineData(LastTickInterrupt.LaunchWithGaugeOpen)]
+    public void An_interrupt_on_the_last_windup_tick_cancels_the_zone_before_it_hits(LastTickInterrupt kind)
+    {
+        var body = new EnemyTuning
+        {
+            SpawnInTicks = 0,
+            MaxHp = 10,
+            Target = new TargetTuning
+            {
+                Poise = new PoiseTuning { MaxPoise = kind == LastTickInterrupt.PoiseBreakInTail ? 50 : 0 },
+                Launch = kind == LastTickInterrupt.LaunchWithGaugeOpen ? LaunchRule.WhileGaugeBroken : LaunchRule.Always,
+            },
+        };
+        var tail = kind == LastTickInterrupt.FlinchWithNoTail ? 0 : Tail;
+        var sim = new EnemySim(1, Tuning() with { UninterruptibleTailTicks = tail }, new AttackSlots(), new Vector2(0f, 1f), body);
+        BrainPlayer[] players = [Player(0f, 0f)];
+        var tick = 0L;
+        RunUntil(sim, ref tick, players, BrainPhase.Windup);
+        StepUntil(sim, ref tick, players, () => sim.Brain.WindupElapsed >= Windup);
+        Assert.Equal(Windup, sim.Brain.WindupElapsed);
+        Assert.Equal(kind != LastTickInterrupt.FlinchWithNoTail, sim.Life.State.Unflinchable);
+
+        switch (kind)
+        {
+            case LastTickInterrupt.PoiseBreakInTail:
+                sim.Hit(tick, damage: 1, poiseDamage: 60);
+                Assert.Equal(TargetState.Flinch, sim.Life.State.State);
+                break;
+            case LastTickInterrupt.FlinchWithNoTail:
+                sim.Hit(tick, damage: 1);
+                Assert.Equal(TargetState.Flinch, sim.Life.State.State);
+                break;
+            case LastTickInterrupt.Death:
+                Assert.True(sim.Hit(tick, damage: 10).Killed);
+                break;
+            case LastTickInterrupt.GaugeBroken:
+                sim.Life.State.GaugeBroken = true;
+                break;
+            case LastTickInterrupt.LaunchWithGaugeOpen:
+                sim.Life.State.GaugeBroken = true;
+                sim.Hit(tick, damage: 1, kind: AttackKind.Launcher);
+                Assert.Equal(TargetState.Airborne, sim.Life.State.State);
+                break;
+        }
+
+        Assert.True(sim.Step(++tick, players).CancelZones);
+        Assert.NotEqual(BrainPhase.Attack, sim.Brain.Phase);
+        Assert.All(sim.Runs, r => Assert.Equal(TelegraphPhase.Done, r.Phase));
+        for (var i = 0; i < 20; i++) sim.Step(++tick, players);
+        Assert.Empty(sim.ActivationTicks);
+    }
+
     [Fact]
     public void A_broken_gauge_interrupts_like_broken_poise()
     {
@@ -714,6 +773,55 @@ public class EnemyBrainTests
         public int ChooseAttack(in TacticsContext context) => 1;
 
         public Vector2? MoveTarget(in TacticsContext context) => new Vector2(5f, 5f);
+    }
+
+    [Fact]
+    public void Tactics_cannot_write_the_brains_cooldowns()
+    {
+        var tactics = new CooldownWriter();
+        var brain = new EnemyBrain(1, Tuning(Swing("a", cooldown: 100)), new AttackSlots(), tactics);
+        var input = new EnemyBrainInput(new BodyPose(new Vector2(0f, 8f), 0f), TargetState.Standing, false, true, [Player(0f, 0f)]);
+        brain.Step(input);
+        Assert.True(tactics.Called);
+        Assert.False(tactics.WasArray);
+        Assert.Equal(0, brain.CooldownLeft(0));
+    }
+
+    private sealed class CooldownWriter : IEnemyTactics
+    {
+        public bool Called { get; private set; }
+
+        public bool WasArray { get; private set; }
+
+        public int ChooseAttack(in TacticsContext context) => -1;
+
+        public Vector2? MoveTarget(in TacticsContext context)
+        {
+            Called = true;
+            if (context.CooldownLeft is int[] raw)
+            {
+                WasArray = true;
+                raw[0] = 999;
+            }
+            return null;
+        }
+    }
+
+    [Fact]
+    public void A_target_with_a_non_finite_position_is_dropped_for_a_usable_player()
+    {
+        var brain = new EnemyBrain(1, Tuning() with { Attacks = [] }, new AttackSlots());
+        EnemyBrainInput At(params BrainPlayer[] players) => new(new BodyPose(new Vector2(0f, 0f), 0f), TargetState.Standing, false, true, players);
+        brain.Step(At(Player(0f, 5f, 100), Player(0f, -9f, 200)));
+        Assert.Equal(100UL, brain.TargetId);
+
+        var output = brain.Step(At(Player(float.NaN, 5f, 100), Player(0f, -9f, 200)));
+        Assert.Equal(200UL, brain.TargetId);
+        Assert.True(output.MoveTarget is { } m && float.IsFinite(m.X) && float.IsFinite(m.Y), $"move target {output.MoveTarget}");
+
+        var alone = brain.Step(At(Player(float.NaN, 5f, 200)));
+        Assert.Null(alone.MoveTarget);
+        Assert.Equal(BrainPhase.Idle, brain.Phase);
     }
 
     [Fact]

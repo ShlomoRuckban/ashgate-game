@@ -58,16 +58,17 @@ public sealed record EnemyAttackStart(EnemyAttack Attack, ulong TargetId, BodyPo
 /// <summary>
 /// One tick's decisions. <see cref="MoveTarget"/> is where to walk (null: stand still). <see cref="Facing"/> is the yaw
 /// to face. <see cref="Started"/> is the attack started on this tick. <see cref="CancelZones"/> means the windup was cut
-/// short on this tick: its zones end without hitting (<see cref="TelegraphRun.CancelLead"/>). <see cref="Uninterruptible"/>
-/// is true while the windup can't be interrupted: the owner makes the body <see cref="TargetStateMachine.Unflinchable"/> for
+/// short on this tick: its zones end without hitting (<see cref="TelegraphRun.CancelLead"/>). The owner steps the brain
+/// and cancels before stepping that tick's zones, or a zone whose lead runs out on this tick would still hit.
+/// <see cref="Uninterruptible"/> is true while the windup can't be interrupted: the owner makes the body <see cref="TargetStateMachine.Unflinchable"/> for
 /// this tick's hits, combined with anything else that sets that flag (its spawn grace), not written separately.
 /// </summary>
 public readonly record struct EnemyBrainOutput(Vector2? MoveTarget, float Facing, EnemyAttackStart? Started, bool CancelZones, bool Uninterruptible);
 
 /// <summary>
 /// The decisions one enemy makes, engine-free, so the dungeon server can run the same brain. Step it once per physics
-/// tick (<see cref="Step"/>); its timers advance only on ticks where the enemy's own clock does, so hit-stop pauses
-/// the windup together with its zones' lead. It goes Idle, Chase, Windup, Attack, Recover, then Chase again.
+/// tick, before stepping its zones (<see cref="Step"/>); its timers advance only on ticks where the enemy's own clock
+/// does, so hit-stop pauses the windup together with its zones' lead. It goes Idle, Chase, Windup, Attack, Recover, then Chase again.
 /// Any body state but standing, or broken poise or gauge, interrupts it on the tick it shows, frozen or not: a windup is
 /// cancelled (its zones end without hitting), its slot is given back, and its next windup can't be interrupted at all, so
 /// mashing can never keep it from attacking. Otherwise only the windup's last <see cref="EnemyBrainTuning.UninterruptibleTailTicks"/>
@@ -84,6 +85,7 @@ public sealed class EnemyBrain
     private readonly AttackSlots _slots;
     private readonly IEnemyTactics _tactics;
     private readonly int[] _cooldownLeft;
+    private readonly System.Collections.ObjectModel.ReadOnlyCollection<int> _cooldownView;
     private int _retargetLeft;
     private int _phaseTicks;
     private int _slotHeldTicks;
@@ -103,6 +105,7 @@ public sealed class EnemyBrain
         _slots = slots;
         _tactics = tactics ?? MeleeTactics.Instance;
         _cooldownLeft = new int[Tuning.Attacks.Count];
+        _cooldownView = Array.AsReadOnly(_cooldownLeft);
     }
 
     public ulong Id { get; }
@@ -148,8 +151,8 @@ public sealed class EnemyBrain
 
     /// <summary>
     /// Ends any attack and gives back its slot, for a stuck or out-of-bounds enemy being put back at its spawn point. It
-    /// re-picks its target on its next step. Returns true when an attack's zones were showing or hitting: the owner ends them.
-    /// Does nothing once dead.
+    /// re-checks its target on its next step (switching only past the retarget margin, as usual). Returns true when an
+    /// attack's zones were showing or hitting: the owner ends them. Does nothing once dead.
     /// </summary>
     public bool Reset()
     {
@@ -274,7 +277,7 @@ public sealed class EnemyBrain
 
         var toTarget = target.Position - self;
         var facing = toTarget.LengthSquared() > 1e-8f ? MoveMath.YawOf(toTarget) : input.Self.Yaw;
-        var context = new TacticsContext(input.Self, target, toTarget.Length(), _mayAttack, Tuning, _cooldownLeft);
+        var context = new TacticsContext(input.Self, target, toTarget.Length(), _mayAttack, Tuning, _cooldownView);
         if (_mayAttack && target.LineOfSight)
         {
             var index = _tactics.ChooseAttack(context);
@@ -346,7 +349,7 @@ public sealed class EnemyBrain
     {
         if (id is not { } wanted || input.Players is null) return null;
         foreach (var p in input.Players)
-            if (p.Id == wanted) return p;
+            if (p.Id == wanted) return Usable(p) ? p : null;
         return null;
     }
 

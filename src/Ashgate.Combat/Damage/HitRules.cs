@@ -13,7 +13,7 @@ public enum HitOutcome
     GodMode,
 }
 
-/// <summary>The minimum damage rules the dodge needs; M3 grows these into real combat.</summary>
+/// <summary>The outcome rule the <see cref="HitResolver"/> applies to every claim.</summary>
 public static class HitRules
 {
     /// <summary>Invulnerability wins over god mode, so a dodge is credited as a dodge.</summary>
@@ -22,25 +22,28 @@ public static class HitRules
 }
 
 /// <summary>
-/// One activation of a hitbox (one swing). Each tick it touches a target, the
-/// hitbox asks <see cref="Touch"/>. A target takes at most one hit per
+/// One activation of a hitbox (one swing). The <see cref="HitResolver"/> keeps
+/// one per activation and asks <see cref="Touch"/> for each claim. A target takes at most one hit per
 /// activation; a target that avoided the hit (invulnerable, god mode) can
 /// still be hit later in the same activation once it is vulnerable, as when
 /// a dodge's invulnerable window ends inside the hitbox.
 /// </summary>
 public sealed class HitActivation
 {
-    private readonly Dictionary<ulong, HitOutcome> _seen = [];
+    // Per target, a bit per outcome already reported (1 << (int)HitOutcome).
+    private readonly Dictionary<ulong, int> _seen = [];
 
     /// <summary>
     /// Returns the outcome to apply to <paramref name="targetId"/> this tick, or
-    /// null when nothing new happens: already hit, or avoided again the same way.
+    /// null when nothing new happens: already hit, or this kind of avoid was already reported.
     /// </summary>
     public HitOutcome? Touch(ulong targetId, bool invulnerable, bool godMode)
     {
         var outcome = HitRules.Resolve(invulnerable, godMode);
-        if (_seen.TryGetValue(targetId, out var previous) && (previous == HitOutcome.Hit || previous == outcome)) return null;
-        _seen[targetId] = outcome;
+        _seen.TryGetValue(targetId, out var seen);
+        var bit = 1 << (int)outcome;
+        if ((seen & (1 << (int)HitOutcome.Hit)) != 0 || (seen & bit) != 0) return null;
+        _seen[targetId] = seen | bit;
         return outcome;
     }
 

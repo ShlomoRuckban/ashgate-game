@@ -257,7 +257,7 @@ public sealed class SparringIgnoresDummyScenario : Scenario
             SparringSetup.Face(ctx);
             _post = SparringSetup.Post(ctx);
             DodgeSetup.Place(ctx, new Vector3(-1.5f, 0, 3));
-            ctx.Get<TrainingDummy>("TrainingDummy").GlobalPosition = SparringSetup.InFront;
+            ctx.Get<TrainingDummy>("TrainingDummy").Teleport(SparringSetup.InFront);
             _sameTeamBefore = HitPipeline.Instance!.SameTeamCount;
             HitPipeline.Instance.HitResolved += OnHit;
         }, "post in the open, the dummy in its hit area, the player away")

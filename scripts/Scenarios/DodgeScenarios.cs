@@ -52,7 +52,8 @@ public sealed class DodgeIframesScenario : Scenario
                 _hitbox = new Hitbox { Name = "DodgeTestHitbox", Size = new Vector3(1.6f, 1.8f, 2.5f), Position = new Vector3(0, 0, 0.35f), StepsItself = true, ShowVolume = true };
                 ctx.Scene.AddChild(_hitbox);
                 DodgeSetup.Place(ctx, Start);
-            }, "spawn the hitbox and place the player")
+                DummySetup.MoveAside(ctx);
+            }, "spawn the hitbox, place the player, move the dummy off the dodge path")
             .Check(20, "the player stands in place with the default frame data", ctx =>
                 DodgeSetup.FramesAreDefault(ctx) && DodgeSetup.Player(ctx).Motor.State == MotorState.Grounded);
 

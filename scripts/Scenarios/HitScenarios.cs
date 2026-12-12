@@ -88,7 +88,7 @@ public sealed class HitDummyScenario : Scenario
 
     private HitEvent Expected(ScenarioContext ctx, long tick) =>
         new(_hitbox!.GetInstanceId(), Dummy(ctx).GetInstanceId(), AttackId, Damage, HitOutcome.Hit, tick,
-            new HitReaction(_hitbox.HitStopTicks, _hitbox.KnockbackDistance, _hitbox.KnockbackTicks));
+            new HitReaction(_hitbox.HitStopTicks, _hitbox.KnockbackDistance, _hitbox.KnockbackTicks), StopsAttacker: true);
 
     private static TrainingDummy Dummy(ScenarioContext ctx) => ctx.Get<TrainingDummy>("TrainingDummy");
 }

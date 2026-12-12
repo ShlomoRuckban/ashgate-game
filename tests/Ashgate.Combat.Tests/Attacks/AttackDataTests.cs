@@ -74,9 +74,10 @@ public class AttackDataTests
         Assert.Equal((d.HitStopTicks, d.KnockbackDistance, d.KnockbackTicks), (bad.HitStopTicks, bad.KnockbackDistance, bad.KnockbackTicks));
         Assert.Equal(3, problems.Count);
 
-        var big = new AttackData { HitStopTicks = 90, KnockbackDistance = 12f }.Sanitized(out var bigProblems);
-        Assert.Equal((AttackData.MaxHitStopTicks, AttackData.MaxKnockbackDistance), (big.HitStopTicks, big.KnockbackDistance));
-        Assert.Equal(2, bigProblems.Count);
+        var big = new AttackData { HitStopTicks = 90, KnockbackDistance = 12f, KnockbackTicks = 200 }.Sanitized(out var bigProblems);
+        Assert.Equal((AttackData.MaxHitStopTicks, AttackData.MaxKnockbackDistance, AttackData.MaxKnockbackTicks),
+            (big.HitStopTicks, big.KnockbackDistance, big.KnockbackTicks));
+        Assert.Equal(3, bigProblems.Count);
 
         var good = new AttackData { HitStopTicks = 8, KnockbackDistance = 0.8f, KnockbackTicks = 10 };
         Assert.Equal(new HitReaction(8, 0.8f, 10), good.Sanitized(out var none).Reaction);

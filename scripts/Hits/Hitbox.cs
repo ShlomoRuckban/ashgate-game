@@ -36,7 +36,7 @@ public partial class Hitbox : Area3D
     [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float KnockbackDistance { get; set; }
 
     /// <summary>Ticks of the target's clock the push takes.</summary>
-    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int KnockbackTicks { get; set; } = 8;
+    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int KnockbackTicks { get; set; } = HitReaction.DefaultKnockbackTicks;
 
     [Export] public Vector3 Size { get; set; } = new(1.6f, 1.8f, 1.6f);
 

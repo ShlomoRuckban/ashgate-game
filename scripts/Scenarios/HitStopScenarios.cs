@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Attacks;
@@ -164,53 +165,65 @@ public sealed class HitStopFreezesBothScenario : Scenario
 }
 
 /// <summary>
-/// A hit by the player's own attack lands while the player is in a dodge's invulnerable
-/// window: the dummy freezes for the hit-stop, the dodging player doesn't, so the
-/// invulnerable window still lasts exactly its ticks of world time.
+/// A hit-stop next to a dodge never changes its invulnerable window. A: L1 lands and
+/// Shift is pressed during the freeze; the dodge starts after the freeze and is
+/// invulnerable for exactly its 12 world ticks. B: an enemy hit with hit-stop (a stand-in
+/// for M4 enemy attacks) lands in the dodge's vulnerable startup; the player freezes there
+/// and the invulnerable window that follows is still exactly 12 world ticks in one piece.
 /// </summary>
-public sealed class HitStopSkipsDodgeScenario : Scenario
+public sealed class HitStopKeepsDodgeIframesScenario : Scenario
 {
-    private const int HitStop = 10;
-    private const int DodgeAt = 20;
-    private const int Last = 90;
+    private const int Begin = 20;
+    private const int PhaseB = 120;
+    private const int DodgeB = 140;
+    private const int EnemyHitStop = 10;
+    private const int Last = 200;
+    private static readonly Vector3 OpenSpot = new(2f, 0f, -1f);
 
-    private Hitbox? _strike;
-    private int _invulnerableObservations;
-    private bool _playerHeld;
-    private long _lastPlayerTick = long.MinValue;
-    private bool _dodgeSeen;
-    private int _dummyHeldObservations;
-    private long _dummyTickAtHit = -1;
+    private readonly AttackWatch _w = new();
+    private readonly int[] _invulnerable = new int[2];
+    private readonly int[] _invulnerableRuns = new int[2];
+    private readonly int[] _heldWhileDodging = new int[2];
+    private bool _wasInvulnerable;
+    private long _lastTick = long.MinValue;
+    private bool _dodgeTapped;
+    private bool _enemyFired;
+    private Hitbox? _enemy;
 
-    public override string Name => "hitstop_skips_dodge";
+    public override string Name => "hitstop_keeps_dodge_iframes";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
     {
         s.At(0, ctx =>
             {
-                DodgeSetup.Place(ctx, new Vector3(2f, 0f, -1f));
+                _w.Setup(ctx);
                 SparringSetup.Quiet(ctx);
-                var dummy = DummySetup.Dummy(ctx);
-                // The player's own attack (a stand-in for a projectile still flying while they dodge).
-                _strike = HitStopSetup.Strike(ctx, "scenario_owned_strike", dummy.GlobalPosition, new Vector3(0, 0, 1f), hitStop: HitStop,
-                    attacker: DodgeSetup.Player(ctx));
-            }, "player in the open, a hitbox of the player's on the dummy")
-            .Check(DodgeAt - 1, "standing with the default dodge", ctx =>
-                DodgeSetup.FramesAreDefault(ctx) && DodgeSetup.Player(ctx).Motor.State == MotorState.Grounded)
-            .Tap(DodgeAt, InputActions.Dodge);
-
-        for (var f = DodgeAt; f <= Last; f++)
-            s.At(f, Watch, "watch the dodge and the dummy");
-
-        s.Check(Last, "the hit landed on the dummy during the dodge, and the player's hit-stop was skipped", ctx =>
-                DummySetup.Dummy(ctx).HitsTaken == 1 && DodgeSetup.Player(ctx).HitStopsSkippedWhileDodging == 1)
-            .Check(Last, "the dummy held its tick for the hit-stop", _ => _dummyHeldObservations == HitStop)
-            .Check(Last, "the player's clock never held during the dodge", _ => _dodgeSeen && !_playerHeld)
-            .Check(Last, "the invulnerable window lasted exactly its ticks of world time", ctx =>
+            }, "player in front of the dummy")
+            .Check(Begin - 1, "standing with the default dodge", ctx =>
+                DodgeSetup.FramesAreDefault(ctx) && DodgeSetup.Player(ctx).Motor.State == MotorState.Grounded);
+        AttackWatch.EveryFrame(s, _w, Begin, Last, Watch);
+        s.At(PhaseB, ctx =>
             {
-                ctx.Log($"invulnerable on {_invulnerableObservations} frames");
-                return _invulnerableObservations == DodgeSetup.Player(ctx).Motor.Dodge.InvulnerableTicks;
+                DodgeSetup.Place(ctx, OpenSpot);
+                _enemy = HitStopSetup.Strike(ctx, "scenario_enemy_startup_strike", OpenSpot, new Vector3(0, 0, 1f), hitStop: EnemyHitStop,
+                    team: Team.Enemies);
+            }, "B: player in the open with an enemy hitbox on them")
+            .Tap(DodgeB, InputActions.Dodge)
+            .Check(PhaseB - 1, "A: L1 hit, then the dodge pressed in the freeze cut L1 short", _ =>
+                _w.Hits.Count == 1 && _w.Dodges.Count == 1 && _w.Dodges[0].Attack is { Step: 1 })
+            .Check(PhaseB - 1, "A: the freeze ended before the dodge started", _ => _heldWhileDodging[0] == 0)
+            .Check(PhaseB - 1, "A: invulnerable for exactly its ticks of world time, in one piece", ctx =>
+            {
+                ctx.Log($"A: invulnerable on {_invulnerable[0]} frames in {_invulnerableRuns[0]} run(s)");
+                return _invulnerable[0] == DodgeSetup.Player(ctx).Motor.Dodge.InvulnerableTicks && _invulnerableRuns[0] == 1;
+            })
+            .Check(Last, "B: the enemy hit landed in the dodge's startup and froze the player for its hit-stop", ctx =>
+                _enemyFired && DodgeSetup.Player(ctx).HitsTaken == 1 && _heldWhileDodging[1] == EnemyHitStop)
+            .Check(Last, "B: invulnerable for exactly its ticks of world time, in one piece", ctx =>
+            {
+                ctx.Log($"B: invulnerable on {_invulnerable[1]} frames in {_invulnerableRuns[1]} run(s), held {_heldWhileDodging[1]}");
+                return _invulnerable[1] == DodgeSetup.Player(ctx).Motor.Dodge.InvulnerableTicks && _invulnerableRuns[1] == 1;
             })
             .End(Last);
     }
@@ -218,27 +231,135 @@ public sealed class HitStopSkipsDodgeScenario : Scenario
     private void Watch(ScenarioContext ctx)
     {
         var player = DodgeSetup.Player(ctx);
-        var dummy = DummySetup.Dummy(ctx);
+        var phase = ctx.Frame < PhaseB ? 0 : 1;
+        var invulnerable = player.Motor.IsInvulnerable;
         var tick = AttackWatch.Pi(ctx).Clock.Tick;
-        if (player.Motor.State == MotorState.Dodging)
+        if (invulnerable)
         {
-            _dodgeSeen = true;
-            if (tick == _lastPlayerTick) _playerHeld = true;
+            _invulnerable[phase]++;
+            if (!_wasInvulnerable) _invulnerableRuns[phase]++;
         }
-        _lastPlayerTick = tick;
-        if (player.Motor.IsInvulnerable)
+        _wasInvulnerable = invulnerable;
+        if (player.Motor.State == MotorState.Dodging && tick == _lastTick) _heldWhileDodging[phase]++;
+        _lastTick = tick;
+
+        if (ctx.Frame == Begin) _w.Tap(ctx, InputActions.AttackLeft);
+        if (!_dodgeTapped && _w.Hits.Count == 1)
         {
-            // First invulnerable tick seen: the strike lands on the next tick, still inside the window.
-            if (_invulnerableObservations++ == 0) _strike!.Activate(1);
+            // L1 just landed: this press is made during the freeze, on the held tick.
+            _w.Tap(ctx, InputActions.Dodge);
+            _dodgeTapped = true;
         }
-        if (dummy.HitsTaken == 1)
+        if (phase == 1 && !_enemyFired && ctx.Frame > DodgeB && player.Motor.State == MotorState.Dodging && !invulnerable)
         {
-            if (_dummyTickAtHit < 0) _dummyTickAtHit = dummy.State.Tick;
-            else if (dummy.State.Tick == _dummyTickAtHit) _dummyHeldObservations++;
+            // Seen in the dodge's startup: the strike queries on the next tick, still in startup.
+            _enemy!.Activate(1);
+            _enemyFired = true;
         }
     }
 }
 
+/// <summary>
+/// One swing freezes its attacker once. L3 reaches dummy A on its first active tick and
+/// dummy B (just past the box's far edge) on a later active tick, once the lunge carries
+/// the box onto it. The player's clock holds for L3's hit-stop once (8 ticks, not 16),
+/// while each dummy freezes for its own 8 ticks.
+/// </summary>
+public sealed class HitStopOncePerSwingScenario : Scenario
+{
+    private const int Begin = 20;
+    private const int Last = 200;
+    private const float HurtboxRadius = 0.32f;
+    private static readonly Vector3 PlayerSpot = new(0f, 0f, 3.5f);
+
+    private readonly AttackWatch _w = new();
+    private readonly List<(HitEvent Hit, int Frame)> _hits = [];
+    private TrainingDummy? _b;
+    private int _l3Frame = -1;
+    private long _lastTick = long.MinValue;
+    private int _playerHeld;
+    private bool _placed;
+    private long _bTickAtHit = -1;
+    private int _bHeld;
+
+    public override string Name => "hitstop_once_per_swing";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PlayerSpot);
+                SparringSetup.Quiet(ctx);
+                AttackWatch.Dummy(ctx).Teleport(new Vector3(3f, 0f, -4f));
+                _b = GD.Load<PackedScene>("res://scenes/kit/TrainingDummy.tscn").Instantiate<TrainingDummy>();
+                _b.Name = "DummyB";
+                ctx.Scene.AddChild(_b);
+                _b.Teleport(new Vector3(4f, 0f, 4f));
+                HitPipeline.Instance!.HitResolved += OnHit;
+            }, "player in the open, both dummies parked out of reach")
+            .Check(Begin - 1, "the shipped L3 has a hit-stop and lunges over its active ticks", ctx =>
+                AttackWatch.Player(ctx).Motor.Chain.Tuning.Left[2] is { HitStopTicks: > 0, LungeDistance: > 0f });
+        AttackWatch.EveryFrame(s, _w, Begin, Last, Drive);
+        s.Check(Last, "L3 hit A, then B on a later tick of the same swing", ctx =>
+            {
+                ctx.Log($"hits: {string.Join(", ", _hits.Select(h => $"{h.Hit.AttackId}->{(h.Hit.TargetId == _b!.GetInstanceId() ? "B" : "A")}@{h.Hit.Tick} stops {h.Hit.StopsAttacker}"))}");
+                var l3 = _hits.Where(h => h.Hit.AttackId.EndsWith(".L3")).ToList();
+                return _placed && l3.Count == 2 && l3[0].Hit.TargetId == AttackWatch.Dummy(ctx).GetInstanceId()
+                    && l3[1].Hit.TargetId == _b!.GetInstanceId() && l3[1].Hit.Tick > l3[0].Hit.Tick && _hits.Count == 2;
+            })
+            .Check(Last, "only the swing's first landed hit stops the attacker", _ => _hits[0].Hit.StopsAttacker && !_hits[1].Hit.StopsAttacker)
+            .Check(Last, "the player's clock held for L3's hit-stop once, not once per target", ctx =>
+            {
+                var n = AttackWatch.Player(ctx).Motor.Chain.Tuning.Left[2].HitStopTicks;
+                ctx.Log($"player held on {_playerHeld} frames (L3 hit-stop {n})");
+                return _playerHeld == n;
+            })
+            .Check(Last, "B froze for its own hit-stop", ctx =>
+            {
+                ctx.Log($"B held on {_bHeld} frames");
+                return _bHeld == AttackWatch.Player(ctx).Motor.Chain.Tuning.Left[2].HitStopTicks;
+            })
+            .At(Last, _ => HitPipeline.Instance!.HitResolved -= OnHit, "stop listening")
+            .End(Last);
+    }
+
+    private void OnHit(HitEvent hit) => _hits.Add((hit, -1));
+
+    private void Drive(ScenarioContext ctx)
+    {
+        var player = AttackWatch.Player(ctx);
+        var chain = player.Motor.Chain;
+        var tick = AttackWatch.Pi(ctx).Clock.Tick;
+        if (_l3Frame >= 0 && tick == _lastTick) _playerHeld++;
+        _lastTick = tick;
+        if (_hits.Count >= 2)
+        {
+            if (_bTickAtHit < 0) _bTickAtHit = _b!.State.Tick;
+            else if (_b!.State.Tick == _bTickAtHit) _bHeld++;
+        }
+
+        if (ctx.Frame == Begin)
+        {
+            _w.Tap(ctx, InputActions.AttackLeft);
+            return;
+        }
+        if (chain is not { Step: { } step, Attack: { } attack }) return;
+        if (step.Step < 3 && chain.Tick == attack.ChainWindow.Start + 1 - AttackWatch.InputLatency)
+            _w.Tap(ctx, InputActions.AttackLeft);
+        if (step.Step == 3 && _l3Frame < 0) _l3Frame = ctx.Frame;
+        if (step.Step != 3 || _placed || chain.Tick != attack.StartupTicks - 1) return;
+
+        // Seen after L3's last startup tick: place both dummies against where the box will be on the first active tick.
+        var p = player.GlobalPosition;
+        var z9 = p.Z - attack.LungePerTick;
+        var farEdge = z9 + attack.HitboxOffset.Z - attack.HitboxSize.Z / 2;
+        AttackWatch.Dummy(ctx).Teleport(new Vector3(p.X - 0.6f, 0f, z9 + attack.HitboxOffset.Z));
+        // Half a tick of lunge past the far edge: out of reach on the first active tick, inside it on the next.
+        _b!.Teleport(new Vector3(p.X + 0.6f, 0f, farEdge - HurtboxRadius - attack.LungePerTick / 2));
+        _placed = true;
+    }
+}
 /// <summary>
 /// Knockback stops at walls. Pushed head-on into the north wall, the dummy stops at it.
 /// Pushed into it at 45°, it never goes through and slides along it, keeping the part of

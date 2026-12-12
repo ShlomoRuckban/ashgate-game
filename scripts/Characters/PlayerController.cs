@@ -328,28 +328,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             DamageDealt += hit.Damage;
         }
         LastHitDealt = hit;
-        StartHitStop(hit);
+        // One swing freezes its attacker once, on its first landed hit; later targets only freeze themselves.
+        if (hit.StopsAttacker) StartHitStop(hit);
         HitDealt?.Invoke(hit);
     }
 
-    /// <summary>
-    /// Freezes the player's gameplay clock for a landed hit's hit-stop (dealt or
-    /// taken; overlaps take the max). Not while dodging: a frozen dodge would
-    /// stretch its invulnerable window in world time.
-    /// </summary>
+    /// <summary>Freezes the player's gameplay clock for a landed hit's hit-stop (dealt or taken; overlaps take the max).</summary>
     private void StartHitStop(HitEvent hit)
     {
         if (hit.Outcome != HitOutcome.Hit || hit.Reaction.HitStopTicks <= 0 || _input is null) return;
-        if (_motor.State == MotorState.Dodging)
-        {
-            HitStopsSkippedWhileDodging++;
-            return;
-        }
         _input.Clock.HitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
     }
-
-    /// <summary>Hit-stops not applied because the player was dodging.</summary>
-    public int HitStopsSkippedWhileDodging { get; private set; }
 
     /// <summary>Whether the gameplay clock is frozen by hit-stop on the current physics tick.</summary>
     public bool InHitStop => _input is { } input && input.Clock.HitStop.Holds((long)Engine.GetPhysicsFrames());

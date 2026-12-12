@@ -55,7 +55,7 @@ public class HitResolverTests
     public void Event_carries_attacker_target_attack_damage_outcome_and_tick()
     {
         var e = Assert.Single(Resolve(Claim(7, 200, activation: 3, tick: 42, attack: "stab")));
-        Assert.Equal(new HitEvent(7, 200, "stab", 25, HitOutcome.Hit, 42), e);
+        Assert.Equal(new HitEvent(7, 200, "stab", 25, HitOutcome.Hit, 42, default, StopsAttacker: true), e);
     }
 
     [Theory]
@@ -70,6 +70,40 @@ public class HitResolverTests
         _world[100] = state;
         var e = Assert.Single(Resolve(Claim(1, 100, attack: "bash", seen: state)));
         Assert.Equal(landed ? reaction : default, e.Reaction);
+    }
+
+    [Fact]
+    public void Only_the_first_landed_hit_of_an_activation_stops_the_attacker()
+    {
+        _world[300] = Open;
+        // Two targets on one tick, then a third on a later tick, all in one swing.
+        var first = Resolve(Claim(1, 200, tick: 5), Claim(1, 100, tick: 5));
+        // Resolved in target-id order, so target 100 is the swing's first landed hit.
+        Assert.Equal([true, false], first.OrderBy(e => e.TargetId).Select(e => e.StopsAttacker));
+        Assert.False(Assert.Single(Resolve(Claim(1, 300, tick: 9))).StopsAttacker);
+        // A new swing stops the attacker again.
+        Assert.True(Assert.Single(Resolve(Claim(1, 100, activation: 2, tick: 20))).StopsAttacker);
+    }
+
+    [Fact]
+    public void An_avoided_first_touch_leaves_the_attacker_stop_for_the_first_landed_hit()
+    {
+        _world[100] = Dodging;
+        Assert.False(Assert.Single(Resolve(Claim(1, 100, tick: 5, seen: Dodging))).StopsAttacker);
+        Assert.True(Assert.Single(Resolve(Claim(1, 200, tick: 6))).StopsAttacker);
+    }
+
+    [Fact]
+    public void The_resolver_clamps_a_registered_reaction_to_the_limits()
+    {
+        Assert.True(_resolver.RegisterAttack(new AttackSpec("wild", 10, Reaction: new HitReaction(500, float.PositiveInfinity, 9000))));
+        Assert.Equal(new HitReaction(HitReaction.MaxHitStopTicks, 0f, HitReaction.MaxKnockbackTicks), _resolver.Attack("wild")!.Reaction);
+        Assert.True(_resolver.RegisterAttack(new AttackSpec("far", 10, Reaction: new HitReaction(-4, 50f, 0))));
+        Assert.Equal(new HitReaction(0, HitReaction.MaxKnockbackDistance, 0), _resolver.Attack("far")!.Reaction);
+        var e = Assert.Single(Resolve(Claim(1, 100, attack: "wild")));
+        Assert.Equal(HitReaction.MaxHitStopTicks, e.Reaction.HitStopTicks);
+        // The same unclamped spec registered again (another hitbox with the same data) is still accepted.
+        Assert.True(_resolver.RegisterAttack(new AttackSpec("wild", 10, Reaction: new HitReaction(500, float.PositiveInfinity, 9000))));
     }
 
     [Fact]

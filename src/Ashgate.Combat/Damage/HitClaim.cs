@@ -15,7 +15,28 @@ public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, 
 /// </summary>
 public readonly record struct HitReaction(int HitStopTicks, float KnockbackDistance, int KnockbackTicks)
 {
+    /// <summary>Longest hit-stop allowed (half a second at 60 ticks).</summary>
+    public const int MaxHitStopTicks = 30;
+
+    /// <summary>Farthest knockback allowed, in metres.</summary>
+    public const float MaxKnockbackDistance = 5f;
+
+    /// <summary>Longest knockback allowed, in ticks.</summary>
+    public const int MaxKnockbackTicks = 60;
+
+    /// <summary>Knockback ticks when the data gives none.</summary>
+    public const int DefaultKnockbackTicks = 8;
+
     public bool HasKnockback => KnockbackTicks > 0 && float.IsFinite(KnockbackDistance) && KnockbackDistance > 0f;
+
+    /// <summary>
+    /// A copy inside the limits: hit-stop 0 to <see cref="MaxHitStopTicks"/>, knockback 0 to
+    /// <see cref="MaxKnockbackDistance"/> (not finite = 0), knockback ticks 0 (none) to <see cref="MaxKnockbackTicks"/>.
+    /// </summary>
+    public HitReaction Clamped() => new(
+        Math.Clamp(HitStopTicks, 0, MaxHitStopTicks),
+        float.IsFinite(KnockbackDistance) ? Math.Clamp(KnockbackDistance, 0f, MaxKnockbackDistance) : 0f,
+        Math.Clamp(KnockbackTicks, 0, MaxKnockbackTicks));
 }
 
 /// <summary>Who fights whom. Attacks never hit their own team (no friendly fire).</summary>
@@ -44,7 +65,8 @@ public readonly record struct HitClaim(
 
 /// <summary>
 /// A resolved hit. Presentation reacts only to these. <see cref="Damage"/> is the damage dealt (0 when avoided),
-/// and <see cref="Reaction"/> the hit-stop and knockback it causes (none when avoided).
+/// and <see cref="Reaction"/> the hit-stop and knockback it causes on the target (none when avoided).
+/// <see cref="StopsAttacker"/> is true only on the first landed hit of an activation: one swing freezes its attacker once.
 /// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
@@ -53,7 +75,8 @@ public readonly record struct HitEvent(
     int Damage,
     HitOutcome Outcome,
     long Tick,
-    HitReaction Reaction = default);
+    HitReaction Reaction = default,
+    bool StopsAttacker = false);
 
 public enum ClaimProblemKind
 {

@@ -60,10 +60,13 @@ public sealed record AttackData
     public const float MaxHitboxReach = 5f;
 
     /// <summary>Longest hit-stop sanitizing allows (half a second).</summary>
-    public const int MaxHitStopTicks = 30;
+    public const int MaxHitStopTicks = HitReaction.MaxHitStopTicks;
 
     /// <summary>Farthest knockback sanitizing allows, in metres.</summary>
-    public const float MaxKnockbackDistance = 5f;
+    public const float MaxKnockbackDistance = HitReaction.MaxKnockbackDistance;
+
+    /// <summary>Longest knockback sanitizing allows, in ticks.</summary>
+    public const int MaxKnockbackTicks = HitReaction.MaxKnockbackTicks;
 
     /// <summary>Name for logs and the debug overlay, for example "L1".</summary>
     public string Id { get; init; } = "attack";
@@ -104,7 +107,7 @@ public sealed record AttackData
     public float KnockbackDistance { get; init; }
 
     /// <summary>Ticks of the target's clock the push takes, after the hit-stop.</summary>
-    public int KnockbackTicks { get; init; } = 8;
+    public int KnockbackTicks { get; init; } = HitReaction.DefaultKnockbackTicks;
 
     /// <summary>The hit-stop and knockback this attack's landed hits cause.</summary>
     public HitReaction Reaction => new(HitStopTicks, KnockbackDistance, KnockbackTicks);
@@ -217,6 +220,12 @@ public sealed record AttackData
             found.Add($"{Id} {nameof(KnockbackDistance)} {knockback} must be at most {MaxKnockbackDistance}; using {MaxKnockbackDistance}");
             knockback = MaxKnockbackDistance;
         }
+        var knockbackTicks = Ticks(KnockbackTicks, 1, d.KnockbackTicks, nameof(KnockbackTicks));
+        if (knockbackTicks > MaxKnockbackTicks)
+        {
+            found.Add($"{Id} {nameof(KnockbackTicks)} {knockbackTicks} must be at most {MaxKnockbackTicks}; using {MaxKnockbackTicks}");
+            knockbackTicks = MaxKnockbackTicks;
+        }
 
         var cancels = CancelledBy & AttackCancels.Known;
         if (cancels != CancelledBy) found.Add($"{Id} {nameof(CancelledBy)} {(int)CancelledBy} has unknown flags; using {cancels}");
@@ -238,7 +247,7 @@ public sealed record AttackData
             TurnSpeedFactor = Factor(TurnSpeedFactor, d.TurnSpeedFactor, nameof(TurnSpeedFactor)),
             HitStopTicks = hitStop,
             KnockbackDistance = knockback,
-            KnockbackTicks = Ticks(KnockbackTicks, 1, d.KnockbackTicks, nameof(KnockbackTicks)),
+            KnockbackTicks = knockbackTicks,
         };
         problems = found;
         return result;

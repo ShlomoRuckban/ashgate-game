@@ -49,6 +49,9 @@ public enum TargetPosture
     GettingUp,
     Spawning,
     Dead,
+
+    /// <summary>A knocked-down player: every attack passes over it, the down attack included.</summary>
+    Floored,
 }
 
 /// <summary>

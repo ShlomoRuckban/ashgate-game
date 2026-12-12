@@ -58,8 +58,20 @@ public partial class PlayerInput : Node
     /// <summary>Recent presses, for buffered actions and sequence matching.</summary>
     public InputBuffer Buffer { get; private set; } = new(0);
 
-    /// <summary>The gameplay tick of <see cref="Frame"/>; use it as "now" when reading <see cref="Buffer"/>.</summary>
+    /// <summary>The gameplay tick of <see cref="Frame"/>.</summary>
     public long Tick => Frame.Tick;
+
+    /// <summary>
+    /// The tick presses in <see cref="Buffer"/> are stamped with; use it as "now" when reading it.
+    /// It follows <see cref="Tick"/> but holds on gameplay ticks where <see cref="HoldsPressAge"/>
+    /// was true at the start, so presses don't age while the character can't act on them.
+    /// </summary>
+    public long BufferTick => Clock.Tick - _heldTicks;
+
+    /// <summary>Asked at the start of each gameplay tick: whether presses should not age on it (the character is reacting to a hit).</summary>
+    public Func<bool>? HoldsPressAge { get; set; }
+
+    private long _heldTicks;
 
     /// <summary>
     /// The character's gameplay tick, advanced here at the start of every physics
@@ -121,7 +133,7 @@ public partial class PlayerInput : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        Clock.Advance((long)Engine.GetPhysicsFrames());
+        if (Clock.Advance((long)Engine.GetPhysicsFrames()) && (HoldsPressAge?.Invoke() ?? false)) _heldTicks++;
         Active = ReadsKeys;
         var raw = Active
             ? Sample(CameraYaw)
@@ -129,7 +141,8 @@ public partial class PlayerInput : Node
         // After sampling, so a dropped click pressed and released within one tick is still skipped.
         _dropped.RemoveWhere(action => !Input.IsActionPressed(action));
         Frame = CommandTranslator.Translate(Clock.Tick, raw, DirectionDeadzone);
-        Buffer.AddRange(Frame.Presses);
+        var bufferTick = BufferTick;
+        Buffer.AddRange(_heldTicks == 0 ? Frame.Presses : Frame.Presses.Select(p => p with { Tick = bufferTick }));
     }
 
     /// <summary>

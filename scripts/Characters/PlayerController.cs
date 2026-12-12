@@ -270,8 +270,6 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (Reactions is null) GD.PushWarning($"[player] {Name}: no Reactions resource; using the default hit reactions");
         var reactions = (Reactions?.ToTuning() ?? new ReactionTuning()).Sanitized(out var reactionProblems);
         foreach (var p in reactionProblems) GD.PushWarning($"[player] {Name}: reactions {p}");
-        if (reactions.FlinchTicks > dodge.BufferTicks)
-            GD.PushWarning($"[player] {Name}: reactions FlinchTicks {reactions.FlinchTicks} is longer than the dodge buffer ({dodge.BufferTicks}); a dodge pressed early in a flinch is lost");
         if (ReceivedFreezeBudget is null) GD.PushWarning($"[player] {Name}: no ReceivedFreezeBudget resource; using the default freeze budget");
         var budget = (ReceivedFreezeBudget?.ToBudget() ?? new Ashgate.Combat.Timing.FreezeBudget()).Sanitized(out var budgetProblems);
         foreach (var p in budgetProblems) GD.PushWarning($"[player] {Name}: freeze budget {p}");
@@ -286,6 +284,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         AttackDataProblems = attackProblems;
 
         _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks, guard, reactions);
+        input.HoldsPressAge = () => _motor.IsReacting;
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
         _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks);
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
@@ -360,10 +359,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var attacks = _attackActions!;
         var launches = _launchActions!;
         var downAttacks = _downAttackActions!;
-        actions.Now = input.Tick;
-        attacks.Now = input.Tick;
-        launches.Now = input.Tick;
-        downAttacks.Now = input.Tick;
+        actions.Now = input.BufferTick;
+        attacks.Now = input.BufferTick;
+        launches.Now = input.BufferTick;
+        downAttacks.Now = input.BufferTick;
         // A click, F or H buffered just before the menu or console opened must not fire behind it or after it closes.
         if (!input.Active)
         {

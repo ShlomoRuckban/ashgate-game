@@ -124,14 +124,23 @@ public class HitResolverTests
         Assert.False(Assert.Single(Resolve(Claim(1, 200, activation: 2, attack: "sweep", seen: Dodging))).Reaction.KnocksDown);
     }
 
-    [Theory]
-    [InlineData(TargetPosture.Downed)]
-    [InlineData(TargetPosture.GettingUp)]
-    public void A_player_floored_or_getting_up_is_passed_over_by_enemy_attacks(TargetPosture posture)
+    public static TheoryData<TargetPosture, AttackKind> FlooredOrGettingUpByEveryKind()
     {
+        var data = new TheoryData<TargetPosture, AttackKind>();
+        foreach (var posture in new[] { TargetPosture.Floored, TargetPosture.GettingUp })
+            foreach (var kind in Enum.GetValues<AttackKind>())
+                data.Add(posture, kind);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(FlooredOrGettingUpByEveryKind))]
+    public void A_player_floored_or_getting_up_is_passed_over_by_every_attack_kind(TargetPosture posture, AttackKind kind)
+    {
+        _resolver.RegisterAttack(new AttackSpec("enemy", 10, Kind: kind));
         var player = new TargetSnapshot(false, false, Team.Players, posture);
         _world[100] = player;
-        Assert.Empty(Resolve(Claim(1, 100, seen: player, team: Team.Enemies)));
+        Assert.Empty(Resolve(Claim(1, 100, attack: "enemy", seen: player, team: Team.Enemies)));
         Assert.Equal(ClaimProblemKind.PassedOver, Assert.Single(_resolver.Problems).Kind);
     }
 

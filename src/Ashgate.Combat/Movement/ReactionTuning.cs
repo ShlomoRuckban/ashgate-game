@@ -8,7 +8,7 @@ public sealed record ReactionTuning
 {
     /// <summary>
     /// Ticks a landed hit holds the player in a flinch (no action; presses stay buffered).
-    /// Keep it below the dodge buffer, so a dodge pressed on the flinch's first tick still fires on its first free tick.
+    /// A hit whose knockback runs longer holds the flinch until the push ends.
     /// </summary>
     public int FlinchTicks { get; init; } = 8;
 
@@ -18,7 +18,7 @@ public sealed record ReactionTuning
     /// <summary>Ticks the get-up takes. Attacks pass over the player while getting up.</summary>
     public int GetUpTicks { get; init; } = 20;
 
-    /// <summary>Invulnerable ticks from the get-up's first tick; longer than <see cref="GetUpTicks"/> means the player stands up still invulnerable.</summary>
+    /// <summary>Invulnerable ticks from the get-up's first tick; longer than <see cref="GetUpTicks"/> means the player stands up still invulnerable, until they attack, guard or dodge.</summary>
     public int GetUpInvulnerableTicks { get; init; } = 30;
 
     /// <summary>Knockdown-loop guard: for this many ticks after the get-up ends, a <c>KnocksDown</c> hit only flinches.</summary>

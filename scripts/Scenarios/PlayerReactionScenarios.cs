@@ -292,7 +292,7 @@ public sealed class PlayerKnockdownGetUpScenario : Scenario
             _flooredFrame = ctx.Frame;
             var tilt = Mathf.RadToDeg(player.GetNode<Node3D>("Character").Rotation.X);
             _flooredOk = _log.Hits.Count == 1 && _log.Hits[0].Hit.Outcome == HitOutcome.Hit && motor.State == MotorState.KnockedDown
-                && player.Knockdowns == 1 && player.HitState.Posture == TargetPosture.Downed
+                && player.Knockdowns == 1 && player.HitState.Posture == TargetPosture.Floored
                 && Mathf.IsEqualApprox(tilt, player.KnockdownTiltDegrees, 0.5f);
             return;
         }

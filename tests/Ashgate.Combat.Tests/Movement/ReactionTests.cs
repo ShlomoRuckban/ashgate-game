@@ -60,8 +60,18 @@ public class ReactionTests
     public void The_flinch_length_is_data(int ticks)
     {
         var sim = NewSim(Reactions with { FlinchTicks = ticks });
-        Hit(sim);
+        Hit(sim, new HitReaction(0, 0f, 0));
         Assert.Equal(ticks + 1, TicksUntilFree(sim));
+    }
+
+    [Fact]
+    public void A_knockback_longer_than_the_flinch_holds_the_flinch_and_pushes_its_whole_distance()
+    {
+        var sim = NewSim();
+        var start = sim.Position;
+        Hit(sim, new HitReaction(0, 1.0f, 10));
+        Assert.Equal(10 + 1, TicksUntilFree(sim));
+        Assert.Equal(1.0f, sim.Position.Z - start.Z, 4);
     }
 
     [Fact]
@@ -138,17 +148,51 @@ public class ReactionTests
     }
 
     [Fact]
-    public void A_hit_in_a_dodges_vulnerable_ticks_neither_flinches_nor_stops_the_dodge()
+    public void A_hit_in_a_dodges_startup_cancels_the_dodge_into_a_flinch()
     {
         var sim = NewSim();
         sim.Tick(CommandKind.Dodge);
         Assert.Equal(DodgePhase.Startup, sim.Motor.DodgePhase);
-        Assert.Equal(MotorEvents.None, Hit(sim, Floors));
-        Assert.Equal(MotorState.Dodging, sim.Motor.State);
-        Assert.Equal(0, sim.Motor.KnockbackTicksLeft);
-        var ticks = 1;
-        while (!sim.Tick().HasFlag(MotorEvents.DodgeEnded)) ticks++;
-        Assert.Equal(sim.Motor.Dodge.TotalTicks, ticks);
+        var e = Hit(sim);
+        Assert.True(e.HasFlag(MotorEvents.DodgeEnded));
+        Assert.True(e.HasFlag(MotorEvents.Flinched));
+        Assert.Equal(MotorState.Flinching, sim.Motor.State);
+        Assert.Equal(DodgePhase.None, sim.Motor.DodgePhase);
+        Assert.Equal(-1, sim.Motor.DodgeTick);
+        // The dodge's travel doesn't resume after the flinch.
+        TicksUntilFree(sim);
+        var at = sim.Position;
+        for (var i = 0; i < 10; i++) Assert.False(sim.Tick().HasFlag(MotorEvents.DodgeEnded));
+        Assert.Equal(0f, Vector3.Distance(at, sim.Position), 4);
+    }
+
+    [Fact]
+    public void A_knocks_down_hit_in_a_dodges_recovery_floors_the_player()
+    {
+        var sim = NewSim();
+        sim.Tick(CommandKind.Dodge);
+        while (sim.Motor.DodgePhase != DodgePhase.Recovery) sim.Tick();
+        var e = Hit(sim, Floors);
+        Assert.True(e.HasFlag(MotorEvents.DodgeEnded));
+        Assert.True(e.HasFlag(MotorEvents.KnockedDown));
+        Assert.Equal(MotorState.KnockedDown, sim.Motor.State);
+    }
+
+    [Theory]
+    [InlineData(CommandKind.AttackLeft, MotorEvents.AttackStarted)]
+    [InlineData(CommandKind.Dodge, MotorEvents.DodgeStarted)]
+    [InlineData(CommandKind.Guard, MotorEvents.GuardStarted)]
+    public void Acting_after_the_get_up_ends_its_invulnerability(CommandKind press, MotorEvents started)
+    {
+        var sim = NewSim();
+        Hit(sim, Floors);
+        TicksUntilFree(sim);
+        Assert.True(sim.Motor.IsInvulnerable);
+        sim.Tick();
+        Assert.True(sim.Motor.GetUpInvulnerableTicksLeft > 1);
+        sim.GuardHeld = press == CommandKind.Guard;
+        Assert.True(sim.Tick(Vector2.Zero, 0f, press).HasFlag(started));
+        Assert.Equal(0, sim.Motor.GetUpInvulnerableTicksLeft);
     }
 
     [Fact]
@@ -164,15 +208,7 @@ public class ReactionTests
     }
 
     [Fact]
-    public void The_default_flinch_fits_inside_the_default_dodge_buffer()
-    {
-        // The dodge pressed on the flinch's first tick is FlinchTicks old on the first free tick.
-        Assert.True(new ReactionTuning().FlinchTicks <= new DodgeTuning().BufferTicks,
-            $"flinch {new ReactionTuning().FlinchTicks} ticks, dodge buffer {new DodgeTuning().BufferTicks}");
-    }
-
-    [Fact]
-    public void The_shipped_reactions_are_valid_and_the_flinch_fits_inside_the_shipped_dodge_buffer()
+    public void The_shipped_reactions_are_valid()
     {
         var reactions = Numbers("player_reactions.tres");
         var shipped = new ReactionTuning
@@ -185,7 +221,6 @@ public class ReactionTests
         };
         Assert.Equal(shipped, shipped.Sanitized(out var problems));
         Assert.Empty(problems);
-        Assert.True(shipped.FlinchTicks <= Numbers("dodge.tres")["BufferTicks"]);
     }
 
     /// <summary>The whole-number fields of a config file's main resource.</summary>
@@ -298,7 +333,7 @@ public class ReactionTests
         var e = Hit(sim, Floors);
         Assert.True(e.HasFlag(MotorEvents.KnockedDown));
         Assert.Equal(MotorState.KnockedDown, sim.Motor.State);
-        Assert.Equal(TargetPosture.Downed, sim.Motor.Posture);
+        Assert.Equal(TargetPosture.Floored, sim.Motor.Posture);
 
         for (var i = 0; i < Reactions.KnockdownTicks; i++)
         {

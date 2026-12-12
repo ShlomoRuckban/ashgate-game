@@ -46,7 +46,7 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <summary>
     /// The enemy kind's data. When set, its life numbers win over this scene's exports: <see cref="EnemyKindData.MaxHp"/>
     /// replaces <see cref="MaxHp"/>, its flinch and stagger ticks replace <see cref="FlinchTicks"/> and the default stagger,
-    /// and its max poise and launch rule replace the defaults.
+    /// and its poise numbers and launch rule replace the defaults.
     /// </summary>
     [Export] public EnemyKindData? Kind { get; set; }
 
@@ -199,7 +199,7 @@ public partial class Enemy : CharacterBody3D, IHittable
             {
                 FlinchTicks = kind.FlinchTicks,
                 StaggerTicks = kind.StaggerTicks,
-                Poise = new PoiseTuning { MaxPoise = kind.MaxPoise },
+                Poise = kind.ToPoiseTuning(),
                 Launch = kind.Launch,
             };
         _life = new EnemyLife(new EnemyTuning
@@ -233,7 +233,9 @@ public partial class Enemy : CharacterBody3D, IHittable
         if (State.Tick != tick) StepSpawnGrace(wasSpawning);
         // Hits still deal damage and poise damage, but don't flinch, launch or knock it back (M4.1d's super armor).
         State.Unflinchable = !IsDead && (SpawnGraceTicksLeft > 0 || WindupArmor);
-        UpdateArmorTell();
+        // The windup armor also holds poise at 1; the spawn grace doesn't, so a break during it is still earned.
+        State.HoldsPoise = !IsDead && WindupArmor;
+        UpdateTells();
         UpdateCollision();
         UpdatePose();
         UpdateHurtboxPose();
@@ -365,6 +367,8 @@ public partial class Enemy : CharacterBody3D, IHittable
         // The resolver's direction (ADR 0004); worked out here only when the event carries none.
         var away = hit.Away != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Away.X, 0f, hit.Away.Y) : AwayFrom(hit.AttackerId);
         var killed = _life.ApplyHit(hit, away, 1f / GameTime.BaseTicksPerSecond).Killed;
+        // Now, not on the next body tick, so the broken tell shows from the tick the hit breaks the poise.
+        UpdateTells();
         HitReceived?.Invoke(hit);
         if (killed) OnDied(hit.Tick);
     }
@@ -433,17 +437,36 @@ public partial class Enemy : CharacterBody3D, IHittable
         foreach (var mesh in _meshes) mesh.Transparency = fade;
     }
 
-    /// <summary>Whether the armored-windup tell (a glow over the body) is shown: while <see cref="WindupArmor"/> is on and it is alive.</summary>
+    /// <summary>
+    /// Whether the armored-windup tell (a glow over the body) is shown: while <see cref="WindupArmor"/> is on and it is
+    /// alive, unless the broken tell is shown.
+    /// </summary>
     public bool ArmorTellShown { get; private set; }
 
-    /// <summary>Puts the tell's glow over every mesh of the model, or takes it off.</summary>
-    private void UpdateArmorTell()
+    /// <summary>Whether the broken-poise tell (a cold tint over the body) is shown: exactly while its poise is Broken and it is alive.</summary>
+    public bool BrokenTellShown { get; private set; }
+
+    /// <summary>Puts the broken tell's or the armor tell's glow over every mesh of the model (broken first), or takes it off.</summary>
+    private void UpdateTells()
     {
-        var shown = WindupArmor && !IsDead;
-        if (shown == ArmorTellShown) return;
-        ArmorTellShown = shown;
-        foreach (var mesh in _meshes) mesh.MaterialOverlay = shown ? ArmorTellMaterial : null;
+        var broken = !IsDead && State.Poise.State == PoiseState.Broken;
+        var armor = !broken && WindupArmor && !IsDead;
+        if (broken == BrokenTellShown && armor == ArmorTellShown) return;
+        BrokenTellShown = broken;
+        ArmorTellShown = armor;
+        var overlay = broken ? BrokenTellMaterial : armor ? ArmorTellMaterial : null;
+        foreach (var mesh in _meshes) mesh.MaterialOverlay = overlay;
     }
+
+    // Placeholder: an unlit, additive cold tint over the body while its poise is broken, so the opening reads at a glance.
+    private static readonly StandardMaterial3D BrokenTellMaterial = new()
+    {
+        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+        Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+        BlendMode = BaseMaterial3D.BlendModeEnum.Add,
+        AlbedoColor = new Color(0.35f, 0.6f, 1f, 0.5f),
+        CullMode = BaseMaterial3D.CullModeEnum.Back,
+    };
 
     // Placeholder: an unlit, additive warm glow over the body, so a windup that can't be interrupted reads at a glance.
     private static readonly StandardMaterial3D ArmorTellMaterial = new()

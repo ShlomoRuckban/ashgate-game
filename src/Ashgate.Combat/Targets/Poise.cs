@@ -137,11 +137,17 @@ public sealed class Poise
     /// A landed hit dealing <paramref name="poiseDamage"/>. Returns whether it moves the target
     /// (flinch, knockback, launch): unarmored, broken, or this hit took the poise to 0 and broke it.
     /// </summary>
-    public bool TakeHit(int poiseDamage)
+    /// <param name="keepOne">The hit can't take poise below 1 (it never breaks it): an uninterruptible windup holds its poise.</param>
+    public bool TakeHit(int poiseDamage, bool keepOne = false)
     {
         if (!IsArmored) return true;
         _ticksSinceHit = 0;
         if (poiseDamage <= 0) return false;
+        if (keepOne)
+        {
+            _scaled = Math.Max(_scaled - poiseDamage * Scale, Math.Min(_scaled, Scale));
+            return false;
+        }
         _scaled -= poiseDamage * Scale;
         if (_scaled > 0) return false;
         _scaled = 0;

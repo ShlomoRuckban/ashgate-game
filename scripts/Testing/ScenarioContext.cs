@@ -27,4 +27,12 @@ public sealed class ScenarioContext(SceneTree tree, Node scene)
     public static void Fail(string message) => throw new ScenarioFailure(message);
 
     public void Log(string message) => GD.Print($"[scenario] frame {Frame}: {message}");
+
+    internal System.Action<string>? ScreenshotHandler { get; set; }
+
+    /// <summary>
+    /// Saves a screenshot now, for shots keyed off observed state (screenshot mode only).
+    /// It shows the state after this frame's gameplay tick, so it is named after the next frame.
+    /// </summary>
+    public void Screenshot(string label) => ScreenshotHandler?.Invoke(label);
 }

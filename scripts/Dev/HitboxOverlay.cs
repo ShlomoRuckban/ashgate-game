@@ -32,7 +32,8 @@ public partial class HitboxOverlay : Node
         public Shape3D? DrawnShape { get; set; }
         public bool DrawnStale { get; set; } = true;
         public Color? DrawnColor { get; set; }
-        // Set by any physics tick that saw the shape enabled or a Hitbox reported it live, so a hitbox live for fewer ticks than a draw still shows.
+        // Set when a tick saw the shape enabled or a Hitbox reported it live,
+        // so a hitbox live for fewer ticks than one draw still shows.
         public bool EnabledSinceDraw { get; set; }
     }
 

@@ -38,9 +38,10 @@ public sealed class HitDummyScenario : Scenario
         s.At(0, ctx =>
             {
                 DodgeSetup.Place(ctx, new Vector3(-1.5f, 0, 3));
+                SparringSetup.Quiet(ctx);
                 _hitbox = new Hitbox
                 {
-                    Name = "ScenarioStrike", AttackId = AttackId, Damage = Damage,
+                    Name = "ScenarioStrike", AttackId = AttackId, Damage = Damage, Team = Team.Players,
                     Position = Dummy(ctx).GlobalPosition, StepsItself = true, ShowVolume = true,
                 };
                 ctx.Scene.AddChild(_hitbox);

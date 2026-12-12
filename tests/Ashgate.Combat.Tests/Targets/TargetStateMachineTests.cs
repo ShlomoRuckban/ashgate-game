@@ -98,6 +98,71 @@ public class TargetStateMachineTests
         Assert.Empty(none);
     }
 
+    private static TargetStateMachine Staggerable(int stagger, int flinch = 12) =>
+        new(new TargetTuning { FlinchTicks = flinch, StaggerTicks = stagger });
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(45)]
+    [InlineData(90)]
+    public void A_stagger_lasts_exactly_the_stagger_ticks(int stagger)
+    {
+        var m = Staggerable(stagger);
+        m.Stagger();
+        Assert.Equal((TargetState.Staggered, stagger), (m.State, m.StateTicksLeft));
+        for (var i = 1; i < stagger; i++)
+        {
+            m.Step();
+            Assert.Equal(TargetState.Staggered, m.State);
+        }
+        m.Step();
+        Assert.Equal((TargetState.Standing, 0), (m.State, m.StateTicksLeft));
+    }
+
+    [Fact]
+    public void A_stagger_replaces_a_flinch_and_a_second_stagger_restarts_it()
+    {
+        var m = Staggerable(30, flinch: 10);
+        m.TakeHit(HitOutcome.Hit);
+        m.Stagger();
+        Assert.Equal((TargetState.Staggered, 30), (m.State, m.StateTicksLeft));
+        for (var i = 0; i < 20; i++) m.Step();
+        m.Stagger();
+        Assert.Equal(30, m.StateTicksLeft);
+    }
+
+    [Fact]
+    public void A_hit_does_not_cut_a_stagger_short()
+    {
+        var m = Staggerable(30, flinch: 10);
+        m.Stagger();
+        m.Step();
+        m.TakeHit(HitOutcome.Hit);
+        Assert.Equal((TargetState.Staggered, 29), (m.State, m.StateTicksLeft));
+    }
+
+    [Fact]
+    public void Frozen_pauses_the_stagger()
+    {
+        var m = Staggerable(5);
+        m.Stagger();
+        m.Frozen = true;
+        for (var i = 0; i < 20; i++) m.Step();
+        Assert.Equal((TargetState.Staggered, 5), (m.State, m.StateTicksLeft));
+    }
+
+    [Fact]
+    public void Zero_stagger_ticks_never_staggers_and_a_negative_value_is_replaced()
+    {
+        var m = Staggerable(0);
+        m.Stagger();
+        Assert.Equal(TargetState.Standing, m.State);
+
+        var t = new TargetTuning { StaggerTicks = -4 }.Sanitized(out var problems);
+        Assert.Equal(new TargetTuning().StaggerTicks, t.StaggerTicks);
+        Assert.Single(problems);
+    }
+
     [Fact]
     public void Sanitized_replaces_bad_gravity_and_fall_speed()
     {

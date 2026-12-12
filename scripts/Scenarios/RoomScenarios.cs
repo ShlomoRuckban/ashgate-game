@@ -893,11 +893,12 @@ public sealed class RoomCorridorNeverSealsScenario : Scenario
 }
 
 /// <summary>
-/// The camera stays clear of the gates: walking in until the entry gate closes behind the player (the camera starts out
-/// in the corridor beyond the gate), then standing 1 m in front of the exit gate facing it, and beside a gate facing
-/// along the wall, the camera's arm is never pulled in below the length that hides the player, and once the gate is
-/// down the camera is inside the room. With the player's back to the closed entry gate, the gate pulls the camera in
-/// as a wall does: the arm matches the arm with the player's back to a side wall at the same distance.
+/// The camera stays clear of the gates: walking in until the entry gate closes behind the player, standing 1 m in front
+/// of the exit gate facing it, beside a gate facing along the wall, and with the player's back to the closed entry gate,
+/// the camera's arm is never pulled in below the length that hides the player, and the player is shown. Behind a closed
+/// gate the camera sits in the corridor and sees the player through it (the gate is see-through). The camera never
+/// leaves the walls, lintels and ceilings around the room and its corridors: from the player's head to the camera
+/// nothing but a gate is in the way. Walls still pull it in: with the player's back to a side wall the arm is short.
 /// </summary>
 public sealed class RoomCameraClearOfGateScenario : Scenario
 {
@@ -915,14 +916,18 @@ public sealed class RoomCameraClearOfGateScenario : Scenario
     private readonly RoomBench _b = new();
     private float _shortestArm = float.MaxValue;
     private string _shortestWhere = "";
-    private bool _cameraOutsideAfterClose;
+    private string _blockedAt = "";
     private int _closedAt = -1;
     private float _gateArm = -1f;
+    private bool _shownAtGate;
+    private float _cameraZAtGate;
     private float _wallArm = -1f;
     private bool _gateClosedAtBack;
 
     public override string Name => "room_camera_clear_of_gate";
     public override string ScenePath => RoomBench.Arena;
+
+    private static bool Settling(int frame, int placed) => frame >= placed && frame < placed + 20;
 
     public override void Build(ScenarioScript s)
     {
@@ -943,7 +948,13 @@ public sealed class RoomCameraClearOfGateScenario : Scenario
                 RoomBench.Place(ctx, GateBackSpot, 0f);
             }, "back to the closed entry gate, facing into the room")
             .At(BackToWall, ctx => RoomBench.Place(ctx, WallBackSpot, Mathf.Pi / 2f), "back to the east wall at the same distance")
-            .At(BackToGate + Settle, ctx => _gateArm = PlayerMovementScenario.Camera(ctx).ArmLength, "record the arm at the gate")
+            .At(BackToGate + Settle, ctx =>
+            {
+                var camera = PlayerMovementScenario.Camera(ctx);
+                _gateArm = camera.ArmLength;
+                _shownAtGate = RoomBench.Player(ctx).GetNodeOrNull<Node3D>("Character") is { Visible: true };
+                _cameraZAtGate = RoomBench.Room(ctx).ToLocal(camera.Camera!.GlobalPosition).Z;
+            }, "record the camera at the gate")
             .At(BackToWall + Settle, ctx => _wallArm = PlayerMovementScenario.Camera(ctx).ArmLength, "record the arm at the wall")
             .Screenshot(BackToGate + Settle, "back_to_gate");
         _b.EveryFrame(s, 1, Last, ctx =>
@@ -953,34 +964,55 @@ public sealed class RoomCameraClearOfGateScenario : Scenario
             if (_b.FirstFrame(RoomEventKind.SealStarted) == ctx.Frame - 1) ctx.SendNextFrame(InputActions.MoveForward, false);
             if (_closedAt < 0 && room.EntryGate!.State == GateState.Closed) _closedAt = ctx.Frame;
             var started = _b.FirstFrame(RoomEventKind.SealStarted);
-            // Measured from the seal on (before it the camera is in the corridor and the gate is open), after each placement settles.
-            // From BackToGate on the player's back is against a gate or wall, where the arm is meant to be pulled in.
-            var measuring = started > 0 && ctx.Frame < BackToGate && !(ctx.Frame >= Facing && ctx.Frame < Facing + 20) && !(ctx.Frame >= Beside && ctx.Frame < Beside + 20);
+            // Measured from the seal on, after each placement settles; from BackToWall on a wall is meant to pull it in.
+            var measuring = started > 0 && ctx.Frame < BackToWall
+                            && !Settling(ctx.Frame, Facing) && !Settling(ctx.Frame, Beside) && !Settling(ctx.Frame, BackToGate);
             if (measuring && camera.ArmLength < _shortestArm)
             {
                 _shortestArm = camera.ArmLength;
                 _shortestWhere = $"frame {ctx.Frame} at {RoomBench.PlayerLocal(ctx)}";
             }
-            if (_closedAt > 0 && ctx.Frame > _closedAt + 5 && ctx.Frame < Facing && camera.Camera is { } cam && !room.Contains(cam.GlobalPosition))
-                _cameraOutsideAfterClose = true;
+            // The rig follows a teleported player over a few frames, so the frames after each placement aren't checked.
+            var placing = Settling(ctx.Frame, Facing) || Settling(ctx.Frame, Beside) || Settling(ctx.Frame, BackToGate) || Settling(ctx.Frame, BackToWall);
+            if (!placing && _blockedAt.Length == 0 && camera.Camera is { } cam && NotAGateBetween(ctx, camera, cam.GlobalPosition) is { } blocker)
+                _blockedAt = $"frame {ctx.Frame}: {blocker} between the player's head and the camera at {room.ToLocal(cam.GlobalPosition)}";
             if (_closedAt > 0 && ctx.Frame == _closedAt + 10) ctx.Screenshot("gate_closed_behind");
             if (ctx.Frame == Facing + 30) ctx.Screenshot("facing_exit_gate");
-        }, "watch the camera arm");
-        s.Check(Last, "the arm was never pulled in far enough to hide the player", ctx =>
+        }, "watch the camera");
+        s.Check(Last, "the arm was never pulled in far enough to hide the player, gates included", ctx =>
             {
                 var camera = PlayerMovementScenario.Camera(ctx);
                 ctx.Log($"shortest arm {_shortestArm:0.00} m ({_shortestWhere}); hidden below {camera.HideTargetBelowArm} m");
                 return _shortestArm >= camera.HideTargetBelowArm;
             })
-            .Check(Last, "once the entry gate was down, the camera was inside the room", _ => _closedAt > 0 && !_cameraOutsideAfterClose)
+            .Check(Last, "the camera never left the room's and corridors' walls, lintels and ceilings", ctx =>
+            {
+                if (_blockedAt.Length > 0) ctx.Log(_blockedAt);
+                return _closedAt > 0 && _blockedAt.Length == 0;
+            })
             .Check(Last, "setup: the entry gate was closed when the player backed up to it", _ => _gateClosedAtBack)
-            .Check(Last, "with the player's back to the gate the arm is pulled in as with their back to a wall", ctx =>
+            .Check(Last, "with the player's back to the closed gate the camera sits behind it, the arm long and the player shown", ctx =>
             {
                 var camera = PlayerMovementScenario.Camera(ctx);
-                ctx.Log($"arm with back to gate {_gateArm:0.00} m, to wall {_wallArm:0.00} m (full {camera.Distance:0.00} m)");
-                return _gateArm > 0f && _wallArm > 0f && Mathf.Abs(_gateArm - _wallArm) <= 0.15f && _gateArm < camera.Distance - 0.5f;
+                ctx.Log($"arm with back to gate {_gateArm:0.00} m (hidden below {camera.HideTargetBelowArm} m), player shown {_shownAtGate}, camera at room z {_cameraZAtGate:0.00} (gate at {RoomBench.EntryZ})");
+                return _gateArm >= camera.HideTargetBelowArm && _shownAtGate && _cameraZAtGate > RoomBench.EntryZ;
+            })
+            .Check(Last, "walls still pull the camera in: back to a side wall the arm is short", ctx =>
+            {
+                var camera = PlayerMovementScenario.Camera(ctx);
+                ctx.Log($"arm with back to the wall {_wallArm:0.00} m (full {camera.Distance:0.00} m)");
+                return _wallArm > 0f && _wallArm < camera.Distance - 0.5f;
             })
             .End(Last);
+    }
+
+    /// <summary>The name of a world body other than a gate on the line from the player's head to <paramref name="at"/>, or null.</summary>
+    private static string? NotAGateBetween(ScenarioContext ctx, ThirdPersonCamera camera, Vector3 at)
+    {
+        var head = RoomBench.Player(ctx).GlobalPosition + Vector3.Up * camera.PivotHeight;
+        var query = PhysicsRayQueryParameters3D.Create(head, at, camera.CollisionMask, ThirdPersonCamera.SeeThrough);
+        var hit = camera.GetWorld3D().DirectSpaceState.IntersectRay(query);
+        return hit.Count == 0 ? null : (hit["collider"].AsGodotObject() as Node)?.Name ?? "a body";
     }
 }
 

@@ -6,7 +6,6 @@
 [ext_resource type="NavigationMesh" path="res://scenes/rooms/grunt_room_navmesh.tres" id="navmesh"]
 [ext_resource type="Material" path="res://scenes/kit/materials/floor.tres" id="floor_mat"]
 [ext_resource type="Material" path="res://scenes/kit/materials/wall.tres" id="wall_mat"]
-[ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="dark_metal"]
 [ext_resource type="PackedScene" path="res://scenes/kit/Torch.tscn" id="torch"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_floor"]
@@ -77,8 +76,15 @@ size = Vector3(20.0, 9.4, 20.0)
 [sub_resource type="BoxShape3D" id="BoxShape3D_trigger"]
 size = Vector3(20.0, 4.0, 2.0)
 
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_gate"]
+transparency = 1
+cull_mode = 2
+albedo_color = Color(0.32, 0.36, 0.42, 0.35)
+metallic = 0.6
+roughness = 0.45
+
 [sub_resource type="BoxMesh" id="BoxMesh_gate"]
-material = ExtResource("dark_metal")
+material = SubResource("StandardMaterial3D_gate")
 size = Vector3(3.2, 4.0, 0.3)
 
 [node name="GruntRoom" type="Node3D"]

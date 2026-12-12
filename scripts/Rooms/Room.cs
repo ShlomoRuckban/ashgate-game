@@ -36,6 +36,9 @@ public partial class Room : Node3D, IAttackSlotsOwner
     private readonly Dictionary<int, Tracked> _enemies = [];
     private readonly List<int> _lost = [];
     private readonly List<Tracked> _leaving = [];
+    private readonly List<Tracked> _watched = [];
+    private readonly List<Enemy> _putBack = [];
+    private int _loads;
     private readonly List<System.Numerics.Vector2> _playerSpots = [];
     private readonly List<string> _problems = [];
     private readonly Dictionary<Rid, bool> _mapHasRegions = [];
@@ -150,6 +153,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
             if (t.OnLeaving is not null) t.Node.TreeExiting -= t.OnLeaving;
             if (!t.Node.IsQueuedForDeletion()) t.Node.QueueFree();
         }
+        _loads++;
         _enemies.Clear();
         _lost.Clear();
         _leaving.Clear();
@@ -158,21 +162,32 @@ public partial class Room : Node3D, IAttackSlotsOwner
         Resets = 0;
     }
 
+    /// <summary>Each catalog kind's slot timeout (null: it takes no slots, or its scene has no data), read once per kind.</summary>
+    private static readonly Dictionary<string, int?> SlotTimeoutByKind = [];
+
     /// <summary>The slot timeout of each kind the waves spawn that takes slots, read from its scene's data.</summary>
     public static Dictionary<string, int> SlotTimeouts(RoomData data)
     {
         var timeouts = new Dictionary<string, int>();
         foreach (var kind in data.Waves.SelectMany(w => w.Spawns).Select(s => s.Kind).Distinct())
+            if (SlotTimeoutOf(kind) is { } timeout) timeouts[kind] = timeout;
+        return timeouts;
+    }
+
+    private static int? SlotTimeoutOf(string kind)
+    {
+        if (SlotTimeoutByKind.TryGetValue(kind, out var known)) return known;
+        int? timeout = null;
+        if (EnemyCatalog.Scenes.TryGetValue(kind, out var path) && GD.Load<PackedScene>(path)?.Instantiate() is { } node)
         {
-            if (!EnemyCatalog.Scenes.TryGetValue(kind, out var path) || GD.Load<PackedScene>(path)?.Instantiate() is not Node node) continue;
             if (node is Enemy { Kind: { } kindData })
             {
                 var brain = kindData.ToBrainTuning().Sanitized(out _);
-                if (brain.SlotClass != SlotClass.None) timeouts[kind] = brain.SlotTimeoutTicks;
+                if (brain.SlotClass != SlotClass.None) timeout = brain.SlotTimeoutTicks;
             }
             node.Free();
         }
-        return timeouts;
+        return SlotTimeoutByKind[kind] = timeout;
     }
 
     /// <summary>The names of the children of "SpawnPoints": the ids wave data may name.</summary>
@@ -335,7 +350,10 @@ public partial class Room : Node3D, IAttackSlotsOwner
 
     private void WatchEnemies()
     {
-        foreach (var t in _enemies.Values)
+        _watched.Clear();
+        _watched.AddRange(_enemies.Values);
+        _putBack.Clear();
+        foreach (var t in _watched)
         {
             if (t.Reported || !IsInstanceValid(t.Node) || !t.Node.IsInsideTree()) continue;
             var enemy = t.Node;
@@ -348,8 +366,16 @@ public partial class Room : Node3D, IAttackSlotsOwner
             var p = enemy.GlobalPosition;
             var outside = t.Bounds.Step(Contains(p));
             var stuck = t.Stuck.Step(new System.Numerics.Vector2(p.X, p.Z), WantsToWalk(enemy));
-            if (outside || stuck) PutBack(t);
+            if ((outside || stuck) && PutBack(t)) _putBack.Add(enemy);
         }
+        // Raised after the pass, from copies, so a handler may restart the room (Load) safely.
+        var loads = _loads;
+        foreach (var enemy in _putBack)
+        {
+            if (_loads != loads) break;
+            if (IsInstanceValid(enemy)) EnemyReset?.Invoke(enemy);
+        }
+        _putBack.Clear();
     }
 
     private bool WantsToWalk(Enemy enemy)
@@ -380,8 +406,11 @@ public partial class Room : Node3D, IAttackSlotsOwner
         return _mapHasRegions[map] = iteration > 0 && NavigationServer3D.MapGetRegions(map).Count > 0;
     }
 
-    /// <summary>Puts a living enemy back at its spawn point, pushed clear of players: its attack ends (zones too) and it re-picks its target.</summary>
-    private void PutBack(Tracked t)
+    /// <summary>
+    /// Puts a living enemy back at its spawn point, pushed clear of players: its attack ends (zones too) and it re-picks
+    /// its target. Returns whether it was moved.
+    /// </summary>
+    private bool PutBack(Tracked t)
     {
         var enemy = t.Node;
         if (enemy.GetNodeOrNull<EnemyAI>("AI") is { Brain: { } brain } ai)
@@ -392,11 +421,11 @@ public partial class Room : Node3D, IAttackSlotsOwner
         }
         enemy.WindupArmor = false;
         var at = ClearSpot(SpawnPointPosition(t.SpawnPointId) ?? enemy.SpawnPoint, enemy);
-        if (!enemy.Reposition(at)) return;
+        if (!enemy.Reposition(at)) return false;
         t.Stuck.Clear();
         t.Bounds.Clear();
         Resets++;
-        EnemyReset?.Invoke(enemy);
+        return true;
     }
 
     /// <summary>

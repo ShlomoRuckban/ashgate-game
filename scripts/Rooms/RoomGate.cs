@@ -17,6 +17,8 @@ public enum GateState
 /// (<see cref="BlockerMask"/>) in its doorway (where the closed slab will be, or within <see cref="ApproachMargin"/> of it)
 /// makes it rise again at its opening speed until the doorway is clear, then it comes down again: nobody ends up inside
 /// it, and nobody is pinned under its edge. The room sets its speeds (<see cref="CloseTicks"/>, <see cref="OpenTicks"/>) from its data.
+/// It looks see-through (its material) and the camera sweeps through it (<see cref="Characters.ThirdPersonCamera.AddSeeThrough"/>),
+/// so a camera behind a closed gate still shows the player; it still blocks sight rays and shots, as walls do.
 /// </summary>
 public partial class RoomGate : AnimatableBody3D
 {
@@ -98,6 +100,10 @@ public partial class RoomGate : AnimatableBody3D
         ResetPhysicsInterpolation();
     }
 
+    public override void _EnterTree() => Characters.ThirdPersonCamera.AddSeeThrough(GetRid());
+
+    public override void _ExitTree() => Characters.ThirdPersonCamera.RemoveSeeThrough(GetRid());
+
     /// <summary>Starts closing (nothing if closed or closing).</summary>
     public void Close()
     {
@@ -163,11 +169,13 @@ public partial class RoomGate : AnimatableBody3D
     private bool DoorwayOccupied()
     {
         if (!IsInsideTree()) return false;
-        _query ??= new PhysicsShapeQueryParameters3D { Shape = _queryShape, CollisionMask = BlockerMask, CollideWithAreas = false, CollideWithBodies = true };
+        _query ??= new PhysicsShapeQueryParameters3D
+        {
+            Shape = _queryShape, CollisionMask = BlockerMask, CollideWithAreas = false, CollideWithBodies = true, Exclude = [GetRid()],
+        };
         var parent = GetParentNode3D();
         var local = new Transform3D(Basis, PositionAt(1f) + Basis * new Vector3(0f, Size.Y / 2f, 0f));
         _query.Transform = parent is null ? local : parent.GlobalTransform * local;
-        _query.Exclude = [GetRid()];
         return GetWorld3D().DirectSpaceState.IntersectShape(_query, 1).Count > 0;
     }
 

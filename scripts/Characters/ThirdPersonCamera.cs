@@ -10,7 +10,7 @@ namespace Ashgate.Characters;
 /// (held) shows the cursor and pauses mouse-look. While look isn't blocked it owns
 /// the mouse capture; losing window focus frees the mouse until the player clicks
 /// back in. It pulls in when a wall is
-/// between the player and the camera. Its yaw goes to <see cref="PlayerInput"/>
+/// between the player and the camera (not for see-through bodies such as room gates). Its yaw goes to <see cref="PlayerInput"/>
 /// so movement is camera-relative.
 /// This node reads mouse motion and the zoom/cursor actions directly: they
 /// only move the camera, never the character, so they are not gameplay commands.
@@ -21,6 +21,26 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
 {
     /// <summary>Group the camera rig is in, so tools can find it from any scene.</summary>
     public const string Group = "player_camera";
+
+    private static readonly System.Collections.Generic.HashSet<Rid> SeeThroughBodies = [];
+    private static Godot.Collections.Array<Rid> _seeThrough = [];
+
+    /// <summary>
+    /// Registers a body the camera sweeps through (a see-through gate): it still blocks players and enemies, but never
+    /// pulls the arm in. Call <see cref="RemoveSeeThrough"/> when it leaves the tree.
+    /// </summary>
+    public static void AddSeeThrough(Rid body)
+    {
+        if (SeeThroughBodies.Add(body)) _seeThrough = new Godot.Collections.Array<Rid>(SeeThroughBodies);
+    }
+
+    public static void RemoveSeeThrough(Rid body)
+    {
+        if (SeeThroughBodies.Remove(body)) _seeThrough = new Godot.Collections.Array<Rid>(SeeThroughBodies);
+    }
+
+    /// <summary>The bodies registered with <see cref="AddSeeThrough"/>.</summary>
+    public static Godot.Collections.Array<Rid> SeeThrough => _seeThrough;
 
     [Export] public NodePath TargetPath { get; set; } = "../Player";
     [Export] public NodePath PlayerInputPath { get; set; } = "../PlayerInput";
@@ -327,7 +347,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
         if (_targetVisual is not null) _targetVisual.Visible = _arm >= HideTargetBelowArm;
     }
 
-    /// <summary>Fraction of <paramref name="motion"/> a sphere can travel from <paramref name="from"/> without touching the world.</summary>
+    /// <summary>Fraction of <paramref name="motion"/> a sphere can travel from <paramref name="from"/> without touching the world (see-through bodies aside).</summary>
     private float SweepFraction(PhysicsDirectSpaceState3D space, Vector3 from, Vector3 motion)
     {
         if (motion.LengthSquared() < 1e-8f) return 1f;
@@ -337,6 +357,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
             Transform = new Transform3D(Basis.Identity, from),
             Motion = motion,
             CollisionMask = CollisionMask,
+            Exclude = _seeThrough,
         };
         var result = space.CastMotion(query);
         return result.Length > 0 ? Mathf.Clamp(result[0], 0f, 1f) : 1f;

@@ -276,6 +276,54 @@ public sealed class RoomLoadRestartsScenario : Scenario
 }
 
 /// <summary>
+/// A handler of <see cref="Room.EnemyReset"/> may restart the room: both of wave 1's grunts leave the room on the same
+/// tick, the first reset's handler calls <c>Load</c>, and the room starts over with no error and no second reset raised.
+/// </summary>
+public sealed class RoomLoadFromResetHandlerScenario : Scenario
+{
+    private const int Out = 100;
+    private const int Last = 160;
+    private readonly RoomBench _b = new();
+    private int _resetsSeen;
+    private bool _loadedClean;
+
+    public override string Name => "room_load_from_reset_handler";
+    public override string ScenePath => RoomBench.Arena;
+
+    private static RoomResource Data() => RoomBench.OneWave(("grunt", "A"), ("grunt", "B"));
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                var room = RoomBench.Room(ctx);
+                room.Load(Data());
+                _b.Start(ctx, RoomBench.OnTrigger);
+                room.EnemyReset += _ =>
+                {
+                    if (++_resetsSeen != 1) return;
+                    room.Load(Data());
+                    _loadedClean = !room.SpawnedEnemies.Any() && room.Flow.Phase == RoomPhase.Open;
+                };
+            }, "one wave of two grunts; a reset handler that restarts the room; the player on the trigger")
+            .Check(Out - 1, "setup: sealed, both grunts stand", ctx =>
+                RoomBench.Room(ctx).Flow.Phase == RoomPhase.Sealed && RoomBench.Live(ctx).Count == 2 && RoomBench.Live(ctx).All(e => !e.Enemy.IsSpawning))
+            .At(Out, ctx =>
+            {
+                var live = RoomBench.Live(ctx);
+                live[0].Enemy.Reposition(RoomBench.At(ctx, new Vector3(-1f, 0, 14f)));
+                live[1].Enemy.Reposition(RoomBench.At(ctx, new Vector3(1f, 0, 14f)));
+            }, "send both grunts out of the room on one tick");
+        s.Check(Last, "the first reset restarted the room, and no reset was raised after it", ctx =>
+            {
+                ctx.Log($"resets seen {_resetsSeen}, loaded clean {_loadedClean}, resets now {RoomBench.Room(ctx).Resets}");
+                return _resetsSeen == 1 && _loadedClean;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
 /// A spawn point with another body standing on it (a body on the enemies layer, 0.6 m in radius, on spawn point A):
 /// the enemy spawned there appears beside it, its own body (whatever its size) clear of the other's, not inside it.
 /// </summary>

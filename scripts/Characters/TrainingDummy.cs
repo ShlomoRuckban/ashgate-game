@@ -62,7 +62,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     [Export(PropertyHint.Range, "-1000,0,1,suffix:m")] public float KillPlaneY { get; set; } = -20f;
 
     /// <summary>How far the meshes tip over while downed (placeholder pose).</summary>
-    private const float DownedTiltDegrees = 80f;
+    public const float DownedTiltDegrees = 80f;
 
     /// <summary>
     /// Jolt shown when a basic hit lands on the airborne dummy without popping it, so the hit
@@ -81,6 +81,9 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     private Vector3 _joltAxis = Vector3.Right;
     private Vector3 _spawnPoint;
     private readonly List<(MeshInstance3D Mesh, Transform3D RestTransform)> _meshes = [];
+
+    /// <summary>The meshes the placeholder pose turns, each with its transform at rest.</summary>
+    public IReadOnlyList<(MeshInstance3D Mesh, Transform3D RestTransform)> PoseMeshes => _meshes;
     private float _shownTilt;
     private float _shownJolt;
 
@@ -194,6 +197,8 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
             TargetState.GettingUp when tuning.GetUpTicks > 0 => DownedTiltDegrees * _state.StateTicksLeft / tuning.GetUpTicks,
             _ => 0f,
         };
+        // The jolt is an airborne reaction; it must not stack on the downed tilt.
+        if (_state.State != TargetState.Airborne) JoltTicksLeft = 0;
         var jolt = 0f;
         if (JoltTicksLeft > 0)
         {

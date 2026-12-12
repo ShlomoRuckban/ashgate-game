@@ -27,6 +27,10 @@ public abstract class LaunchThenClicksScenario : Scenario
     protected sealed class AirHit
     {
         public float Height = float.NaN;
+
+        /// <summary>Vertical speed at the start of the hit's tick.</summary>
+        public float SpeedBefore;
+
         public float SpeedAfter;
         public float Peak = float.MinValue;
         public bool Popped;
@@ -44,6 +48,16 @@ public abstract class LaunchThenClicksScenario : Scenario
     private int _popsSeen;
     private int _joltsSeen;
     private bool _shotJolt;
+    private float _lastVy;
+    private int _joltsTracked;
+    private int _joltFrame = -1;
+    private bool _joltPeakPending;
+
+    /// <summary>For each jolt, how far the meshes were turned from rest on the first frame it showed.</summary>
+    protected readonly List<float> JoltPeakDegrees = [];
+
+    /// <summary>How far the meshes were turned from rest JoltTicks + 1 frames after a jolt, when still airborne with no newer jolt.</summary>
+    protected readonly List<float> SettledDegrees = [];
 
     private protected readonly LaunchWatch W = new();
     protected readonly List<AirHit> AirHits = [];
@@ -72,7 +86,7 @@ public abstract class LaunchThenClicksScenario : Scenario
                     if (hit.Kind != AttackKind.Basic || hit.Outcome != HitOutcome.Hit || dummy.State.State != TargetState.Airborne) return;
                     AirHits.Add(new AirHit
                     {
-                        SpeedAfter = dummy.State.Velocity.Y, Popped = dummy.State.PopsUsed > _popsSeen, Jolted = dummy.Jolts > _joltsSeen,
+                        SpeedBefore = _lastVy, SpeedAfter = dummy.State.Velocity.Y, Popped = dummy.State.PopsUsed > _popsSeen, Jolted = dummy.Jolts > _joltsSeen,
                     });
                     _popsSeen = dummy.State.PopsUsed;
                     _joltsSeen = dummy.Jolts;
@@ -115,6 +129,20 @@ public abstract class LaunchThenClicksScenario : Scenario
     private void Drive(ScenarioContext ctx)
     {
         var dummy = LaunchWatch.Dummy(ctx);
+        _lastVy = dummy.State.Velocity.Y;
+        if (dummy.Jolts > _joltsTracked)
+        {
+            _joltsTracked = dummy.Jolts;
+            _joltFrame = ctx.Frame;
+            _joltPeakPending = true;
+        }
+        if (_joltPeakPending && dummy.JoltTicksLeft == dummy.JoltTicks - 1)
+        {
+            JoltPeakDegrees.Add(DummyPose.TurnDegrees(dummy));
+            _joltPeakPending = false;
+        }
+        if (_joltFrame >= 0 && ctx.Frame == _joltFrame + dummy.JoltTicks + 1 && dummy.State.State == TargetState.Airborne)
+            SettledDegrees.Add(DummyPose.TurnDegrees(dummy));
         if (!_shotJolt && dummy.JoltTicksLeft > 0 && dummy.JoltTicksLeft <= dummy.JoltTicks - 2)
         {
             ctx.Screenshot("jolt");
@@ -232,7 +260,11 @@ public sealed class LaunchThenL1WhileRisingNotShorterScenario : LaunchThenClicks
 
     protected override void BuildChecks(ScenarioScript s) => s
         .Check(Last, "L1 hit the dummy while it was still rising and didn't zero its vertical speed", ctx =>
-            AirHits.Count == 1 && AirHits[0].SpeedAfter > 0.01f)
+        {
+            if (AirHits.Count != 1) return false;
+            ctx.Log($"vertical speed before L1 {AirHits[0].SpeedBefore:0.000} m/s, after {AirHits[0].SpeedAfter:0.000} m/s");
+            return AirHits[0].SpeedBefore > 0.01f && AirHits[0].SpeedAfter > 0.01f;
+        })
         .Check(Last, "its airtime is at least a launch alone's", ctx =>
         {
             ctx.Log($"airtime {OwnAirtime} own ticks; launch alone {LaunchAloneTicks(ctx)} own ticks");
@@ -247,6 +279,9 @@ public sealed class LaunchThenL1WhileRisingNotShorterScenario : LaunchThenClicks
 /// </summary>
 public sealed class JuggleNaturalChainScenario : LaunchThenClicksScenario
 {
+    /// <summary>Least turn that counts as a visible jolt (assumption).</summary>
+    private const float VisibleJoltDegrees = 1f;
+
     public override string Name => "juggle_natural_chain";
     protected override int Clicks => 3;
     protected override bool SideView => true;
@@ -269,5 +304,31 @@ public sealed class JuggleNaturalChainScenario : LaunchThenClicksScenario
             ctx.Log($"popped: {string.Join(", ", AirHits.Select((h, i) => $"L{i + 1} {(h.Popped ? "pop" : "no pop")}{(h.Jolted ? " + jolt" : "")}"))}; "
                 + $"jolts {LaunchWatch.Dummy(ctx).Jolts}");
             return AirHits.Count == Clicks && AirHits.All(h => h.Jolted == !h.Popped) && AirHits.Any(h => !h.Popped);
+        })
+        .Check(Last, "each jolt visibly turned the meshes, by about JoltDegrees from rest on its first frame, and they were back at rest JoltTicks + 1 frames later", ctx =>
+        {
+            var dummy = LaunchWatch.Dummy(ctx);
+            ctx.Log($"jolt peaks {string.Join(", ", JoltPeakDegrees.Select(d => d.ToString("0.00")))} deg (JoltDegrees {dummy.JoltDegrees}); "
+                + $"settled {string.Join(", ", SettledDegrees.Select(d => d.ToString("0.000")))} deg");
+            return dummy.Jolts > 0 && JoltPeakDegrees.Count == dummy.Jolts
+                && JoltPeakDegrees.All(d => d > VisibleJoltDegrees && Mathf.Abs(d - dummy.JoltDegrees) < 0.5f)
+                && SettledDegrees.Count > 0 && SettledDegrees.All(d => d < 0.05f);
         });
+}
+
+/// <summary>Reads the training dummy's placeholder pose from its meshes.</summary>
+internal static class DummyPose
+{
+    /// <summary>The largest angle, in degrees, any mesh is turned from its rest transform.</summary>
+    public static float TurnDegrees(TrainingDummy dummy) =>
+        dummy.PoseMeshes.Select(m => AngleDegrees(m.Mesh.Transform.Basis * m.RestTransform.Basis.Inverse())).DefaultIfEmpty(0f).Max();
+
+    /// <summary>The largest angle, in degrees, any mesh is off the plain downed pose (tipped toward -Z, no jolt).</summary>
+    public static float OffDownedDegrees(TrainingDummy dummy)
+    {
+        var downed = new Basis(Vector3.Right, -Mathf.DegToRad(TrainingDummy.DownedTiltDegrees));
+        return dummy.PoseMeshes.Select(m => AngleDegrees(m.Mesh.Transform.Basis * (downed * m.RestTransform.Basis).Inverse())).DefaultIfEmpty(0f).Max();
+    }
+
+    private static float AngleDegrees(Basis turn) => Mathf.RadToDeg(turn.Orthonormalized().GetRotationQuaternion().GetAngle());
 }

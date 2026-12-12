@@ -144,7 +144,7 @@ public sealed class DodgeHazardTimingScenario : Scenario
             .Check(OnTimeFire + 1, "on time: inside the strip, invulnerable, avoided", ctx =>
                 DodgeSetup.Player(ctx) is { HitsAvoided: 1, HitsTaken: 0, LastHitOutcome: HitOutcome.Invulnerable } p
                 && p.LastHitTick == _fireTick && Inside(p))
-            .Screenshot(OnTimeFire + 2, "strip_on_time")
+            .Screenshot(OnTimeFire + 9, "strip_on_time")
             .Check(OnTimeFire + 30, "on time: no damage", ctx => DodgeSetup.Player(ctx).DamageTaken == 0);
 
         // 20 ticks earlier than that: the dodge is over and the player stands in the strip when it fires.
@@ -254,4 +254,29 @@ public sealed class DodgeDirectionsScenario : Scenario
         (DodgeSetup.Player(ctx).GlobalPosition - (_from + offset)).Length() < 0.01f;
 
     private static bool Facing(ScenarioContext ctx) => Mathf.Abs(MoveMath.WrapAngle(DodgeSetup.Player(ctx).Rotation.Y)) < 0.001f;
+}
+
+/// <summary>While the Esc menu is open (it disables <see cref="PlayerInput"/>), Shift does nothing and isn't buffered; once closed it dodges.</summary>
+public sealed class DodgeSystemMenuScenario : Scenario
+{
+    private Vector3 _start;
+
+    public override string Name => "dodge_system_menu";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx => { DodgeSetup.Place(ctx, new Vector3(0, 0, 1)); _start = new Vector3(0, 0, 1); }, "place the player")
+        .Tap(10, InputActions.SystemMenu)
+        .Check(11, "the menu is open", ctx => SystemMenuScenario.Menu(ctx).IsOpen)
+        .Press(15, InputActions.MoveRight)
+        .Tap(15, InputActions.Dodge)
+        .Check(16, "Shift + D with the menu open: no dodge", ctx => DodgeSetup.Player(ctx).Motor.State == MotorState.Grounded)
+        .Release(20, InputActions.MoveRight)
+        .Tap(22, InputActions.SystemMenu)
+        .Check(23, "the menu is closed", ctx => !SystemMenuScenario.Menu(ctx).IsOpen)
+        .Check(30, "nothing was buffered and the player never moved", ctx =>
+            DodgeSetup.Player(ctx) is { Motor.State: MotorState.Grounded } p && (p.GlobalPosition - _start).Length() < 0.001f)
+        .Tap(32, InputActions.Dodge)
+        .Check(33, "with the menu closed Shift dodges", ctx => DodgeSetup.Player(ctx).Motor.State == MotorState.Dodging)
+        .End(40);
 }

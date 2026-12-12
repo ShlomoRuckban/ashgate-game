@@ -164,6 +164,17 @@ public class TargetStateMachineTests
     }
 
     [Fact]
+    public void A_wall_at_an_angle_leaves_the_part_along_it_for_the_rest_of_the_drive()
+    {
+        var m = Grounded();
+        m.Drive(new Vector3(2f, 0f, -2f), 10);
+        m.Step();
+        m.SyncAfterMove(new Vector3(2f, 0f, 0f), onFloor: true);
+        m.Step();
+        Assert.Equal(new Vector3(2f, 0f, 0f), m.Velocity);
+    }
+
+    [Fact]
     public void Frozen_pauses_the_drive_and_gravity()
     {
         var m = Grounded();

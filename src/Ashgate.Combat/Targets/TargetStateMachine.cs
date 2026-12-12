@@ -144,8 +144,9 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// The velocity the body kept after moving (walls and floor take their
-    /// part) and whether it now stands on the floor. A wall that stopped a
-    /// drive stops it for the rest of the drive.
+    /// part) and whether it now stands on the floor. A running drive continues
+    /// at the kept velocity: a head-on wall ends its push, while a wall at an
+    /// angle leaves the part along it, so the target slides along the wall.
     /// </summary>
     public void SyncAfterMove(Vector3 velocity, bool onFloor)
     {

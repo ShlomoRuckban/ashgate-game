@@ -47,9 +47,10 @@ public sealed class DummyBlocksPlayerScenario : Scenario
                 _dummyStart = DummySetup.Dummy(ctx).GlobalPosition;
                 _contactZ = _dummyStart.Z + DummySetup.ContactDistance;
             }, "player 3 m in front of the dummy, facing it")
-            .Check(1, "the dummy stands straight ahead on the enemies layer", ctx =>
+            .Check(1, "the dummy stands straight ahead on the enemies layer, colliding with world, player and blockers", ctx =>
                 Mathf.Abs(_dummyStart.X) < 0.01f && _dummyStart.Z < -2.5f
                 && DummySetup.Dummy(ctx).CollisionLayer == TrainingDummy.EnemiesLayer
+                && DummySetup.Dummy(ctx).CollisionMask == TrainingDummy.BodyMask
                 && (DodgeSetup.Player(ctx).CollisionMask & TrainingDummy.EnemiesLayer) != 0)
             .Press(2, InputActions.MoveForward);
 
@@ -242,6 +243,124 @@ public sealed class DummyMovesByVelocityScenario : Scenario
                 return _wallStopped > WallDrive && _wallStopped < WallDrive + WallTicks && !_leftFloor
                     && p.Z > NorthWallFace + DummyRadius - 0.02f && p.Z < NorthWallFace + DummyRadius + 0.05f
                     && Mathf.Abs(p.X - _wallStart.X) < 0.001f && d.Velocity == Vector3.Zero;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// Enemies are never floor for the player: dropped onto the dummy's head,
+/// the player slides off and lands on the room's floor.
+/// </summary>
+public sealed class PlayerSlidesOffDummyHeadScenario : Scenario
+{
+    private const int Last = 60;
+
+    private bool _touchedDummy;
+    private bool _flooredHigh;
+
+    public override string Name => "player_slides_off_dummy_head";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => DodgeSetup.Player(ctx).Teleport(new Vector3(0f, 2.3f, -3f)), "drop the player onto the dummy's head");
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                var p = DodgeSetup.Player(ctx);
+                _touchedDummy |= BodyContacts.RestsOn(p, TrainingDummy.EnemiesLayer, out _);
+                if (p.GlobalPosition.Y > 1f && (p.StandsOnFloor || p.Motor.State == MotorState.Grounded)) _flooredHigh = true;
+            }, "watch the player");
+        s.Check(Last, "setup: the player came down on the dummy", _ =>
+            {
+                if (!_touchedDummy) ScenarioContext.Fail("setup error: the player never rested on the dummy");
+                return true;
+            })
+            .Check(Last, "the player never stood on the dummy (no floor flag, never grounded, above 1 m)", _ => !_flooredHigh)
+            .Check(Last, "the player is on the room's floor, clear of the dummy", ctx =>
+            {
+                var p = DodgeSetup.Player(ctx);
+                var d = DummySetup.Dummy(ctx);
+                var apart = (p.GlobalPosition - d.GlobalPosition) with { Y = 0 };
+                ctx.Log($"player at {p.GlobalPosition}, dummy at {d.GlobalPosition}");
+                return p.StandsOnFloor && p.Motor.State == MotorState.Grounded && Mathf.Abs(p.GlobalPosition.Y) < 0.01f
+                    && apart.Length() >= DummySetup.ContactDistance - 0.01f;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// Collision is two-way: the dummy driven into a player pinned against the
+/// north wall stops at the player, who stays in the room. Dropped onto the
+/// player's head, the dummy slides off: the player is never floor for it.
+/// </summary>
+public sealed class KnockbackIntoPinnedPlayerScenario : Scenario
+{
+    private const float NorthWallFace = -5f;
+    private const int Drive = 20;
+    private const int DriveTicks = 60;
+    private const int Drop = 100;
+    private const int Last = 170;
+
+    private float _minPlayerZ = float.MaxValue;
+    private float _minApart = float.MaxValue;
+    private int _dummyStopped = -1;
+    private bool _dummyFlooredHigh;
+    private bool _dummyTouchedPlayer;
+
+    public override string Name => "knockback_into_pinned_player";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => DodgeSetup.Place(ctx, new Vector3(0f, 0f, -4.6f)), "player against the north wall, the dummy 1.6 m in front")
+            .Check(Drive - 1, "the player stands pinned at the wall", ctx =>
+                DodgeSetup.Player(ctx) is var p && p.StandsOnFloor && p.GlobalPosition.Z < -4.55f)
+            .At(Drive, ctx => DummySetup.Dummy(ctx).State.Drive(new System.Numerics.Vector3(0f, 0f, -3f), DriveTicks),
+                "drive the dummy into the player at 3 m/s");
+        for (var f = Drive + 1; f < Drop; f++)
+            s.At(f, ctx =>
+            {
+                var p = DodgeSetup.Player(ctx);
+                var d = DummySetup.Dummy(ctx);
+                _minPlayerZ = Mathf.Min(_minPlayerZ, p.GlobalPosition.Z);
+                _minApart = Mathf.Min(_minApart, ((p.GlobalPosition - d.GlobalPosition) with { Y = 0 }).Length());
+                if (_dummyStopped < 0 && d.Velocity == Vector3.Zero) _dummyStopped = ctx.Frame;
+            }, "watch the pinned player");
+        s.Check(Drop - 1, "the dummy stopped at the player before its drive ran out", _ =>
+                _dummyStopped > Drive && _dummyStopped < Drive + DriveTicks)
+            .Check(Drop - 1, "the player stayed inside the room and the centres stayed 0.69 m apart", ctx =>
+            {
+                ctx.Log($"closest player z {_minPlayerZ}, closest centres {_minApart}");
+                return _minPlayerZ > NorthWallFace + 0.35f - 0.02f && _minApart >= 0.69f;
+            })
+            .Screenshot(Drop - 1, "dummy_at_pinned_player");
+
+        // The dummy's bottom 0.5 m above the player's 1.8 m head.
+        s.At(Drop, ctx =>
+        {
+            DodgeSetup.Place(ctx, new Vector3(-1.5f, 0f, 1f));
+            DummySetup.Dummy(ctx).Teleport(new Vector3(-1.5f, 2.3f, 1f));
+        }, "drop the dummy onto the player's head");
+        for (var f = Drop + 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                var d = DummySetup.Dummy(ctx);
+                _dummyTouchedPlayer |= BodyContacts.RestsOn(d, TrainingDummy.PlayerLayer, out _);
+                if (d.GlobalPosition.Y > 1f && d.State.OnFloor) _dummyFlooredHigh = true;
+            }, "watch the dummy");
+        s.Check(Last, "setup: the dummy came down on the player", _ =>
+            {
+                if (!_dummyTouchedPlayer) ScenarioContext.Fail("setup error: the dummy never rested on the player");
+                return true;
+            })
+            .Check(Last, "the player was never floor for the dummy, and it slid off onto the room's floor", ctx =>
+            {
+                var d = DummySetup.Dummy(ctx);
+                ctx.Log($"dummy at {d.GlobalPosition}");
+                return !_dummyFlooredHigh && d.State.OnFloor && Mathf.Abs(d.GlobalPosition.Y) < 0.01f;
             })
             .End(Last);
     }

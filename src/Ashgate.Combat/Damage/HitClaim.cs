@@ -8,12 +8,16 @@ namespace Ashgate.Combat.Damage;
 /// <see cref="Source"/> is where the guard arc and the event's away direction measure from.
 /// <see cref="PoiseDamage"/> is what a landed hit takes off the target's poise (null = its damage).
 /// <see cref="FreezesAttacker"/> false means a landed hit never freezes the attacker (telegraph zones: not the caster's own swing).
+/// <see cref="BreakDamage"/> is what a landed hit takes off a boss's break gauge (null = its damage).
 /// </summary>
 public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default, AttackKind Kind = AttackKind.Basic,
-    GuardSource Source = GuardSource.Caster, int? PoiseDamage = null, bool FreezesAttacker = true)
+    GuardSource Source = GuardSource.Caster, int? PoiseDamage = null, bool FreezesAttacker = true, int? BreakDamage = null)
 {
     /// <summary>The poise a landed hit takes: <see cref="PoiseDamage"/>, or the damage when it is unset; never below 0.</summary>
     public int PoiseDamageDealt => Math.Max(0, PoiseDamage ?? Damage);
+
+    /// <summary>The break gauge a landed hit takes: <see cref="BreakDamage"/>, or the damage when it is unset; never below 0.</summary>
+    public int BreakDamageDealt => Math.Max(0, BreakDamage ?? Damage);
 }
 
 /// <summary>Where a guard has to face to block an attack, and where its knockback pushes from.</summary>
@@ -126,6 +130,8 @@ public readonly record struct HitClaim(
 /// direction (X, Z) from the attacker to the target, unit length, from the resolver's own
 /// positions (zero when it has none); a block pushes the target along it and a knockback drives it.
 /// <see cref="PoiseDamage"/> is what it takes off the target's poise (0 unless it lands).
+/// <see cref="BreakDamage"/> is what a landed hit takes off a boss's break gauge; null when the attack sets none, which
+/// means the hit's damage (<see cref="BreakDamageDealt"/>).
 /// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
@@ -138,7 +144,12 @@ public readonly record struct HitEvent(
     bool StopsAttacker = false,
     AttackKind Kind = AttackKind.Basic,
     System.Numerics.Vector2 Away = default,
-    int PoiseDamage = 0);
+    int PoiseDamage = 0,
+    int? BreakDamage = null)
+{
+    /// <summary>The break gauge this hit takes: 0 unless it lands, else <see cref="BreakDamage"/> or the damage.</summary>
+    public int BreakDamageDealt => !Outcome.Lands() ? 0 : Math.Max(0, BreakDamage ?? Damage);
+}
 
 public enum ClaimProblemKind
 {

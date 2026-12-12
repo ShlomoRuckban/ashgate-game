@@ -109,6 +109,9 @@ public sealed record TargetTuning
     /// <summary>When a launcher launches the target; while it resists, a launcher acts like a basic hit and basic hits don't pop it.</summary>
     public LaunchRule Launch { get; init; } = LaunchRule.Always;
 
+    /// <summary>Whether hits it receives freeze it at first (false for bosses, whose pattern runs on the world tick; see <see cref="TargetStateMachine.ReceivesHitStop"/>).</summary>
+    public bool ReceivesHitStop { get; init; } = true;
+
     /// <summary>Rise of pop <paramref name="index"/> (0-based) in one airtime, metres; 0 once the pops are used up.</summary>
     public float PopRise(int index) =>
         index < 0 || index >= PopCount ? 0f : PopHeight * (1f - (float)index / PopCount);
@@ -231,6 +234,7 @@ public sealed class TargetStateMachine
     public TargetStateMachine(TargetTuning tuning, int spawnTicks = 0)
     {
         Tuning = tuning;
+        ReceivesHitStop = tuning.ReceivesHitStop;
         Poise = new Poise(tuning.Poise ?? new PoiseTuning());
         if (spawnTicks <= 0) return;
         State = TargetState.Spawning;
@@ -293,9 +297,12 @@ public sealed class TargetStateMachine
     /// <summary>
     /// Whether a landed hit's hit-stop freezes this target. Not while downed: the downed and
     /// get-up timers keep running, so down attack hits can't keep a target down longer.
-    /// A dead target does: the killing blow freezes it like any landed hit.
+    /// A dead target does: the killing blow freezes it like any landed hit. Never while <see cref="ReceivesHitStop"/> is false.
     /// </summary>
-    public bool TakesHitStop => State != TargetState.Downed;
+    public bool TakesHitStop => ReceivesHitStop && State != TargetState.Downed;
+
+    /// <summary>Whether hits it receives may freeze it; starts as <see cref="TargetTuning.ReceivesHitStop"/>, and its owner may change it (a boss while broken).</summary>
+    public bool ReceivesHitStop { get; set; }
 
     /// <summary>How the target lies, for the resolver: attacks pass over it while down, getting up, spawning or dead.</summary>
     public TargetPosture Posture => State switch

@@ -11,7 +11,8 @@ Rules:
 
 | Path | What | Source | Author | License | Added |
 |---|---|---|---|---|---|
-| `scenes/kit/*.tscn` | Throwaway placeholder greybox kit: capsule character (with a ground facing arrow, added in M2.2), greatsword, training dummy, floor/wall tiles, ledge (M2.2), pillar, torch, lighting preset. To be replaced with human-made art before shipping (ADR 0002) | Godot built-in primitive meshes, lights and environment (no imported meshes or textures) | Arranged by Claude from engine primitives | MIT (engine) | 2026-12-12 |
+| `scenes/kit/*.tscn` | Throwaway placeholder greybox kit: capsule character (with a ground facing arrow, added in M2.2), greatsword (removed in M3.2c, replaced by the sword and shield below), training dummy, floor/wall tiles, ledge (M2.2), pillar, torch, lighting preset. To be replaced with human-made art before shipping (ADR 0002) | Godot built-in primitive meshes, lights and environment (no imported meshes or textures) | Arranged by Claude from engine primitives | MIT (engine) | 2026-12-12 |
+| `scenes/kit/Sword.tscn`, `scenes/kit/Shield.tscn` | Throwaway placeholder one-handed sword (box blade and guard, cylinder grip, sphere pommel) and round shield (flat cylinder face, torus rim, sphere boss) for the Warrior, replacing the greybox greatsword (M3.2c). Their swing poses are procedural code in `scripts/Characters/AttackSwing.cs`, no animation assets. To be replaced with human-made art before shipping (ADR 0002) | Godot built-in primitive meshes (`BoxMesh`, `CylinderMesh`, `SphereMesh`, `TorusMesh`) with the kit materials | Arranged by Claude from engine primitives | MIT (engine) | 2026-12-12 |
 | `scenes/kit/materials/*.tres` | Throwaway placeholder flat-colour greybox materials. To be replaced with human-made art before shipping (ADR 0002) | Godot `StandardMaterial3D` | Colours set by Claude | MIT (engine) | 2026-12-12 |
 | `scenes/TestRoom.tscn` | Throwaway placeholder greybox test room built from the kit. To be replaced with human-made art before shipping (ADR 0002) | Godot primitives (via the kit) | Arranged by Claude | MIT (engine) | 2026-12-12 |
 | `scripts/Dev/DevConsole.cs`, `scripts/Dev/HitboxOverlay.cs` | Dev console panel, cheat corner tag and hitbox wireframes (debug builds only, compiled out of release exports) | Godot built-in controls with the engine default theme, `StyleBoxFlat` and `StandardMaterial3D` colours set in code | Colours set by Claude | MIT (engine) | 2026-12-12 |
@@ -29,6 +30,6 @@ Rules:
 |---|---|---|---|
 | `project.godot` | Game title "Ashgate" | Claude | Placeholder |
 | `docs/design.md` | Names: Duskblade, Warden of Ash, Wrath | Claude | Placeholder |
-| `scripts/Characters/DodgeOverlay.cs` | Dodge debug overlay text: frame-data line, phase names, hit counts, `HIT`, `DODGED`, `GOD MODE` | Claude | Placeholder |
+| `scripts/Characters/DodgeOverlay.cs` | Dodge debug overlay text: frame-data line, phase names, hit counts, `HIT`, `DODGED`, `GOD MODE`; attack bar text (M3.2c): `Attack L1: startup ...` line, step names `L1`-`R2`, `STARTUP`, `ACTIVE`, `RECOVERY`, `CHAIN`, `CANCEL`, `Hits dealt` | Claude | Placeholder |
 | `scripts/UI/SystemMenu.cs` | System menu text: "Menu", "Resume", "Quit" | Claude | Placeholder |
 | `scripts/Dev/DevConsole.cs`, `scripts/Dev/DevCheats.cs`, `src/Ashgate.Combat/Commands/` | Dev console text: command names, usage, help and result messages, and the `CHEATS: ...` corner tag (debug builds only) | Claude | Placeholder |

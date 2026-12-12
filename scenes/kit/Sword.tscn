@@ -1,43 +1,43 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=7 format=3]
 
 [ext_resource type="Material" path="res://scenes/kit/materials/blade.tres" id="1"]
 [ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="2"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_blade"]
 material = ExtResource("1")
-size = Vector3(0.16, 1.25, 0.04)
+size = Vector3(0.08, 0.78, 0.025)
 
 [sub_resource type="BoxMesh" id="BoxMesh_guard"]
 material = ExtResource("2")
-size = Vector3(0.42, 0.06, 0.08)
+size = Vector3(0.26, 0.045, 0.06)
 
 [sub_resource type="CylinderMesh" id="CylinderMesh_grip"]
 material = ExtResource("2")
-top_radius = 0.025
-bottom_radius = 0.025
-height = 0.32
+top_radius = 0.022
+bottom_radius = 0.022
+height = 0.15
 radial_segments = 12
 
 [sub_resource type="SphereMesh" id="SphereMesh_pommel"]
 material = ExtResource("2")
-radius = 0.045
-height = 0.09
+radius = 0.035
+height = 0.07
 radial_segments = 12
 rings = 6
 
-[node name="Greatsword" type="Node3D"]
+[node name="Sword" type="Node3D"]
 
 [node name="Grip" type="MeshInstance3D" parent="."]
 mesh = SubResource("CylinderMesh_grip")
 
 [node name="Pommel" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.18, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.09, 0)
 mesh = SubResource("SphereMesh_pommel")
 
 [node name="Guard" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.19, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.095, 0)
 mesh = SubResource("BoxMesh_guard")
 
 [node name="Blade" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.845, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.5075, 0)
 mesh = SubResource("BoxMesh_blade")

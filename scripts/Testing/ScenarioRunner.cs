@@ -162,7 +162,20 @@ public partial class ScenarioRunner : Node
                 if (_loadRequested && scene is not null && scene.GetInstanceId() != _bootSceneId
                     && scene.SceneFilePath == _scenario!.ScenePath && scene.IsNodeReady())
                 {
-                    _context = new ScenarioContext(GetTree(), scene);
+                    _context = new ScenarioContext(GetTree(), scene)
+                    {
+                        SendNextFrame = (action, pressed) =>
+                        {
+                            if (!InputMap.HasAction(action)) ScenarioContext.Fail($"no input action '{action}' in the InputMap");
+                            SendAction(action, pressed);
+                            if (pressed) _held.Add(action);
+                            else _held.Remove(action);
+                        },
+                        ScreenshotNextFrame = label =>
+                        {
+                            if (_screenshotDir is not null) Capture(label, _context!.Frame + 1);
+                        },
+                    };
                     _phase = Phase.Running;
                     RunFrame();
                 }

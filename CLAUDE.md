@@ -96,6 +96,7 @@ public sealed class DodgeScenario : Scenario
 - `MouseMotion(frame, new Vector2(dx, dy))` moves the mouse by that many pixels; `_Input`/`_UnhandledInput` handlers have seen it on that frame (from frame 1). During a scenario the runner swallows real mouse motion, so the real mouse can't disturb a windowed run.
 - A `Press` and `Release` on the same frame is a tap shorter than one frame: just pressed and just released are both true, `IsActionPressed` is false. Gameplay must not miss such taps.
 - `Screenshot(frame, label)` saves `<dir>/<name>_<frame>_<label>.png` in screenshot mode, showing the same state a `Check` on that frame sees (from frame 1). It does nothing otherwise. Keep screenshots out of the repo unless a PR needs one.
+- To react to what the game did (key off an observed attack phase instead of a fixed frame), call `ctx.SendNextFrame(action, pressed)` or `ctx.ScreenshotNextFrame(label)` from an `At` step on frame N: they act like a `Press`/`Release` or `Screenshot` step on frame N + 1. A key sent while a step observes gameplay tick T is seen by gameplay on tick T + 2. Held keys are released when the scenario ends.
 - The scenario passes when it reaches `End(frame)` (default: the last step's frame) with no failed step.
 - Names are unique and lower_snake_case; a duplicate makes every run fail.
 - Self-tests that must fail set `ExpectFailure => true`. The script expects exit code 1 and a failed check for them (`selftest_fail` proves failures are reported).

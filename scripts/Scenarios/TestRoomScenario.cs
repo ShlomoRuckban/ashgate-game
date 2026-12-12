@@ -18,8 +18,9 @@ public sealed class TestRoomScenario : Scenario
             var body = ctx.Get<MeshInstance3D>("Player/Character/Body");
             return body.Mesh is CapsuleMesh && body.IsVisibleInTree();
         })
-        .Check(0, "the character holds the greatsword", ctx =>
-            ctx.Get<MeshInstance3D>("Player/Character/WeaponSocket/Greatsword/Blade").Mesh is not null)
+        .Check(0, "the character holds a sword and a shield", ctx =>
+            ctx.Get<MeshInstance3D>("Player/Character/WeaponSocket/Sword/Blade").Mesh is not null
+            && ctx.Get<MeshInstance3D>("Player/Character/ShieldSocket/Shield/Face").Mesh is not null)
         .Check(0, "the training dummy is in the room", ctx =>
             ctx.Get<MeshInstance3D>("TrainingDummy/Torso").IsVisibleInTree())
         .Check(0, "the dark environment is set", ctx =>

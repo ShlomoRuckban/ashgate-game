@@ -32,6 +32,7 @@ Workers can't start subagents, so the review agents are yours to run.
 
 **On APPROVE:**
 - If the task's Gate is `SR playtest`: label the PR `sr-playtest` and send SR one line (PR link and what to try). Treat the task as not merged until SR merges it or removes the label. Keep running the tasks that don't depend on it.
+- Exception: for milestones where the plan file's "How gates work" section says so (M3, M4), merge the approved gated PR like any other task and add its playtest note to the release checklist.
 - Otherwise: `gh pr merge <n> --squash`. The guard hook checks the conditions; if it blocks, fix the cause and never work around the hook. Then check CI on `dev` (`gh run list --branch dev --limit 1`). If `dev` is red, fixing it comes before starting anything new.
 
 **After every merge:** open PRs from other tasks may now be behind `dev` or conflict. Ask their workers to merge `origin/dev` into their branch (no rebase; force-push is denied) and push. A new head commit means `pr-reviewer` has to run again before merging. Then start the tasks this merge made ready.

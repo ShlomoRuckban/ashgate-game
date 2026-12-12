@@ -33,7 +33,7 @@ The chat then:
 7. Opens a PR **into `dev`** whose body contains `Closes #<issue>` and moves the card to **In Review**.
 8. Runs the **pr-reviewer** agent on the PR. It posts its verdict as a PR comment. On REQUEST CHANGES the chat fixes, pushes and runs it again; on WAITING it re-runs once CI finishes. After 3 rounds that still request changes, the chat labels the PR `needs-SR` and stops.
 9. On APPROVE: if the task says `Gate: SR playtest`, the chat labels the PR `sr-playtest` and stops; SR playtests and merges. Otherwise the chat squash-merges it into `dev` itself (CLAUDE.md, "Merging"; a hook enforces the conditions) and checks that `dev` stays green.
-   - M3 exception (SR decision, 2026-12-12): gated M3 PRs are squash-merged after approval like any other task, without the `sr-playtest` label; SR playtests them together on the release PR (`plan/M3-combat.md`, "How gates work in M3").
+   - M3 and M4 exception (SR decision, 2026-12-12): gated M3 and M4 PRs are squash-merged after approval like any other task, without the `sr-playtest` label; SR playtests them together on the release PR (`plan/M3-combat.md`, "How gates work in M3"; `plan/M4-enemies-rooms.md`, "How gates work in M4").
 
 Because `dev` is the default branch, merging closes the issue and the card moves to **Done**. The next task starts from the updated `dev`.
 

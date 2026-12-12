@@ -4,8 +4,27 @@ namespace Ashgate.Combat.Damage;
 /// What an attack does when it lands. The resolver owns these; a claim only
 /// names the attack. <see cref="GuardBreak"/> attacks go through a guard (orange warning).
 /// <see cref="Reaction"/> is the hit-stop and knockback a landed hit causes.
+/// <see cref="Kind"/> says how the target reacts (a launcher launches it).
 /// </summary>
-public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default);
+public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default, AttackKind Kind = AttackKind.Basic);
+
+/// <summary>How a target reacts to an attack that lands.</summary>
+public enum AttackKind
+{
+    /// <summary>Flinches a target on the ground; pops an airborne one a little higher (decaying per airtime).</summary>
+    Basic,
+
+    /// <summary>Launches the target to its full launch height.</summary>
+    Launcher,
+}
+
+/// <summary>How a target lies, as far as hits care. Attacks pass over a target that is down or getting up.</summary>
+public enum TargetPosture
+{
+    Upright,
+    Downed,
+    GettingUp,
+}
 
 /// <summary>
 /// How a landed hit moves the fight: attacker and target freeze for
@@ -50,7 +69,7 @@ public enum Team
 /// The parts of a target's state that decide a hit's outcome. <see cref="Guard"/>
 /// is the raised guard, or null when the target isn't guarding.
 /// </summary>
-public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, GuardSnapshot? Guard = null);
+public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null);
 
 /// <summary>
 /// A client's report that a hitbox touched a target: the attacker, the target,
@@ -71,9 +90,9 @@ public readonly record struct HitClaim(
 /// damage dealt (0 when avoided or guarded), and <see cref="Reaction"/> the hit-stop and
 /// knockback it causes on the target (none unless it lands). <see cref="StopsAttacker"/> is
 /// true only on the first landed hit of an activation: one swing freezes its attacker once.
-/// <see cref="Away"/> is the ground direction (X, Z) from the attacker to the target, unit
-/// length, from the resolver's own positions (zero when it has none); a block pushes the
-/// target along it and a knockback drives it.
+/// <see cref="Kind"/> is the attack's kind from its spec. <see cref="Away"/> is the ground
+/// direction (X, Z) from the attacker to the target, unit length, from the resolver's own
+/// positions (zero when it has none); a block pushes the target along it and a knockback drives it.
 /// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
@@ -84,6 +103,7 @@ public readonly record struct HitEvent(
     long Tick,
     HitReaction Reaction = default,
     bool StopsAttacker = false,
+    AttackKind Kind = AttackKind.Basic,
     System.Numerics.Vector2 Away = default);
 
 public enum ClaimProblemKind
@@ -105,6 +125,9 @@ public enum ClaimProblemKind
 
     /// <summary>The target is on the attacker's team. Dropped; expected (an enemy's swing over another enemy), not an error.</summary>
     SameTeam,
+
+    /// <summary>The target is down or getting up, and the attack passes over it. Dropped without using the target up; expected, not an error.</summary>
+    PassedOver,
 }
 
 /// <summary>Something wrong with a claim, reported so the caller can log it.</summary>

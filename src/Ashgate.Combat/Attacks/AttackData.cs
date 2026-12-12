@@ -26,11 +26,14 @@ public enum AttackCancels
     None = 0,
     Dodge = 1 << 0,
 
+    /// <summary>The launcher (a skill) cuts the attack short.</summary>
+    Launcher = 1 << 1,
+
     /// <summary>Holding Guard (Q) raises the guard (M3.5b).</summary>
-    Guard = 1 << 1,
+    Guard = 1 << 2,
 
     /// <summary>Every flag defined above; sanitizing drops the others.</summary>
-    Known = Dodge | Guard,
+    Known = Dodge | Launcher | Guard,
 }
 
 /// <summary>

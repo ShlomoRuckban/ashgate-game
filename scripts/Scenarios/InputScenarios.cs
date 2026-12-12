@@ -127,27 +127,27 @@ public sealed class InputCommandsScenario : Scenario
             return gap == 18;
         })
 
-        // S + LMB: an attack command carrying the Back direction.
+        // S + RMB: an attack command carrying the Back direction (S+LMB would fire the launcher and end the chain).
         .Press(2, InputActions.MoveBack)
         .Check(3, "holding S moves back", ctx => Pi(ctx).Frame is { Direction: Direction.Back, Presses.Count: 0 } f && f.Move.Y < -0.99f)
-        .Tap(4, InputActions.AttackLeft)
-        .Check(5, "S+LMB is an AttackLeft with Back at tick 4", ctx =>
-            Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft, Direction: Direction.Back } c] && c.Tick == TickOf(4))
-        .Check(5, "LMB is held for chaining", ctx => Pi(ctx).Frame.IsHeld(HeldButtons.AttackLeft))
+        .Tap(4, InputActions.AttackRight)
+        .Check(5, "S+RMB is an AttackRight with Back at tick 4", ctx =>
+            Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackRight, Direction: Direction.Back } c] && c.Tick == TickOf(4))
+        .Check(5, "RMB is held for chaining", ctx => Pi(ctx).Frame.IsHeld(HeldButtons.AttackRight))
         .Release(6, InputActions.MoveBack)
 
-        // Then L and R within the window: the buffer chain completes "S+L L R".
+        // Then L and R within the window: the buffer chain completes "S+R L R".
         .Tap(8, InputActions.AttackLeft)
         .Check(9, "plain LMB has no direction", ctx =>
             Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft, Direction: Direction.None }])
         .Tap(12, InputActions.AttackRight)
-        .Check(13, "the buffer fires S+L L R", ctx =>
+        .Check(13, "the buffer fires S+R L R", ctx =>
         {
             var pi = Pi(ctx);
             var matcher = new SequenceMatcher<string>(
             [
                 KeyValuePair.Create("pair", InputSequence.Parse("L R")),
-                KeyValuePair.Create("triple", InputSequence.Parse("S+L L R")),
+                KeyValuePair.Create("triple", InputSequence.Parse("S+R L R")),
             ]);
             return matcher.TryFire(pi.Buffer, pi.Tick, _ => true, out var id) && id == "triple";
         })

@@ -29,7 +29,7 @@ public class GuardResolverTests
     }
 
     private static TargetSnapshot Guarding(long freshPress, bool godMode = false) =>
-        new(false, godMode, Team.Players, new GuardSnapshot(freshPress, PerfectTicks, Arc));
+        new(false, godMode, Team.Players, Guard: new GuardSnapshot(freshPress, PerfectTicks, Arc));
 
     private static readonly TargetSnapshot Open = new(false, false, Team.Players);
 
@@ -143,7 +143,7 @@ public class GuardResolverTests
     [Fact]
     public void A_zero_tick_window_is_never_perfect()
     {
-        _world[Player] = new TargetSnapshot(false, false, Team.Players, new GuardSnapshot(50, 0, Arc));
+        _world[Player] = new TargetSnapshot(false, false, Team.Players, Guard: new GuardSnapshot(50, 0, Arc));
         Assert.Equal(HitOutcome.Blocked, Touch(Swing(), 50)!.Value.Outcome);
     }
 
@@ -192,7 +192,7 @@ public class GuardResolverTests
     [Fact]
     public void Invulnerability_beats_the_guard()
     {
-        _world[Player] = new TargetSnapshot(true, false, Team.Players, new GuardSnapshot(-1, PerfectTicks, Arc));
+        _world[Player] = new TargetSnapshot(true, false, Team.Players, Guard: new GuardSnapshot(-1, PerfectTicks, Arc));
         Assert.Equal(HitOutcome.Invulnerable, Touch(Swing(), 50)!.Value.Outcome);
     }
 

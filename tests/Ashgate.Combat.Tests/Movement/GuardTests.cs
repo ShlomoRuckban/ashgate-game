@@ -489,6 +489,51 @@ public class GuardTests
         Assert.Empty(none);
     }
 
+    private static AttackSim LauncherSim()
+    {
+        var c = AttackSim.Chain();
+        var all = AttackCancels.Dodge | AttackCancels.Launcher | AttackCancels.Guard;
+        AttackData With(AttackData a) => a with { CancelledBy = all };
+        var chains = c with
+        {
+            Left = c.Left.Select(With).ToArray(),
+            Right = c.Right.Select(With).ToArray(),
+            Launcher = AttackSim.Attack("Launcher"),
+            LauncherCooldownTicks = 60,
+        };
+        return new AttackSim(chains, guard: Guard, launcher: true);
+    }
+
+    [Fact]
+    public void Q_beats_the_launcher_on_the_same_tick_and_its_press_never_fires_later()
+    {
+        var sim = LauncherSim();
+        sim.GuardHeld = true;
+        var e = sim.Tick(new Vector2(0, -1), 0f, CommandKind.Guard, CommandKind.AttackLeft);
+        Assert.True(e.HasFlag(MotorEvents.GuardStarted));
+        Assert.False(e.HasFlag(MotorEvents.AttackStarted));
+        ReleaseGuard(sim);
+        for (var i = 0; i < Guard.GuardReleaseTicks + 20; i++) sim.Tick();
+        Assert.Empty(sim.Launches());
+        Assert.Empty(sim.Starts());
+    }
+
+    [Fact]
+    public void The_launcher_waits_out_the_guard_release_lock()
+    {
+        var sim = LauncherSim();
+        PressGuard(sim);
+        ReleaseGuard(sim);
+        Assert.False(sim.Motor.CanLaunch);
+        // S+LMB on every tick after the release: the launcher starts on the first tick the lock is over, not before.
+        for (var tick = 1; tick <= Guard.GuardReleaseTicks; tick++)
+        {
+            var e = sim.Tick(new Vector2(0, -1), 0f, CommandKind.AttackLeft);
+            Assert.Equal(tick == Guard.GuardReleaseTicks, e.HasFlag(MotorEvents.LauncherStarted));
+            Assert.Equal(tick == Guard.GuardReleaseTicks, e.HasFlag(MotorEvents.AttackStarted));
+        }
+    }
+
     [Fact]
     public void Q_while_holstered_draws_and_guards_on_the_same_tick()
     {

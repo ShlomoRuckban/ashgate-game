@@ -7,8 +7,8 @@ namespace Ashgate.Characters;
 
 /// <summary>
 /// A character's basic chains as a text resource (the Warrior's is
-/// <c>config/warrior_attacks.tres</c>): the LMB chain, the RMB chain and the
-/// attack buffer. Mirrors <see cref="AttackChainTuning"/>, which holds the
+/// <c>config/warrior_attacks.tres</c>): the LMB chain, the RMB chain, the
+/// attack buffer, and the launcher with its cooldown. Mirrors <see cref="AttackChainTuning"/>, which holds the
 /// rules; <see cref="AttackChainTuning.Sanitized"/> fixes bad values.
 /// </summary>
 public partial class AttackChainData : Resource
@@ -22,13 +22,25 @@ public partial class AttackChainData : Resource
     /// <summary>RMB chain, step 1 first; the last one is the finisher.</summary>
     [Export] public AttackFrameData[] Right { get; set; } = [];
 
+    /// <summary>The launcher (<c>S+LMB</c> on the ground), a stand-in for the basic-set launch skill.</summary>
+    [Export] public AttackFrameData? Launcher { get; set; }
+
+    /// <summary>Gameplay ticks from one launcher start until the next may start.</summary>
+    [Export(PropertyHint.Range, "0,1200,1,suffix:ticks")] public int LauncherCooldownTicks { get; set; } = new AttackChainTuning().LauncherCooldownTicks;
+
     /// <summary>The chains as engine-free data. A missing entry becomes a default attack, with a line in <paramref name="problems"/>.</summary>
-    public AttackChainTuning ToTuning(List<string> problems) => new()
+    public AttackChainTuning ToTuning(List<string> problems)
     {
-        BufferTicks = BufferTicks,
-        Left = Chain(Left, "L", problems),
-        Right = Chain(Right, "R", problems),
-    };
+        if (Launcher is null) problems.Add("no Launcher entry; using the default launcher");
+        return new AttackChainTuning
+        {
+            BufferTicks = BufferTicks,
+            Left = Chain(Left, "L", problems),
+            Right = Chain(Right, "R", problems),
+            Launcher = Launcher?.ToData() ?? new AttackChainTuning().Launcher,
+            LauncherCooldownTicks = LauncherCooldownTicks,
+        };
+    }
 
     private static AttackData[] Chain(AttackFrameData?[]? chain, string name, List<string> problems) =>
         (chain ?? []).Select((frame, i) =>

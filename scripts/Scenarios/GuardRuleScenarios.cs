@@ -359,6 +359,53 @@ public sealed class GuardPushbackStopsAtLedgeScenario : Scenario
 }
 
 /// <summary>
+/// In front of the dummy, S held, then Q and LMB on the same tick: the guard
+/// goes up and the launcher doesn't start. After Q is released, S+LMB on the
+/// next tick doesn't launch while the guard-release lock runs; S+LMB later does.
+/// </summary>
+public sealed class GuardBeatsLauncherScenario : Scenario
+{
+    private const int HoldS = 20;
+    private const int Both = HoldS + 3;
+    private const int ReleaseQ = Both + 20;
+    private const int LateClick = ReleaseQ + 60;
+    private const int Last = LateClick + 20;
+
+    private readonly LaunchWatch _w = new();
+    private int _guardDownFrame = -1;
+
+    public override string Name => "guard_beats_launcher";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => _w.Setup(ctx, yaw: Mathf.Pi), "player in front of the dummy, the launcher ready")
+            .Check(HoldS - 1, "standing, launcher ready", ctx =>
+                LaunchWatch.Player(ctx) is { Motor: { State: MotorState.Grounded, LauncherCooldownLeft: 0 } })
+            .Press(HoldS, InputActions.MoveBack)
+            .Press(Both, InputActions.Guard)
+            .Tap(Both, InputActions.AttackLeft)
+            .Check(Both + 1, "Q and S+LMB on one tick: the guard went up, no attack started", ctx =>
+                LaunchWatch.Player(ctx) is { Motor.IsGuarding: true } p && p.LastEvents.HasFlag(MotorEvents.GuardStarted)
+                && !p.LastEvents.HasFlag(MotorEvents.AttackStarted))
+            .Release(ReleaseQ, InputActions.Guard)
+            .Tap(ReleaseQ + 1, InputActions.AttackLeft)
+            .Tap(LateClick, InputActions.AttackLeft);
+        LaunchWatch.EveryFrame(s, _w, Both, Last, ctx =>
+        {
+            if (_guardDownFrame < 0 && ctx.Frame > Both + 1 && !LaunchWatch.Player(ctx).Motor.IsGuarding) _guardDownFrame = ctx.Frame;
+        });
+        s.Check(LateClick, "no launcher or attack from the S+LMB with Q, nor from the one during the release lock", ctx =>
+            {
+                ctx.Log($"guard down on frame {_guardDownFrame}; launches on frames {string.Join(" ", _w.Launches.Select(l => l.Frame))}");
+                return _guardDownFrame > 0 && _w.Launches.Count == 0 && _w.Attacks.Starts.Count == 0;
+            })
+            .Check(Last, "S+LMB after the lock launched", _ => _w.Launches.Count == 1 && _w.Launches[0].Frame == LateClick + 1)
+            .End(Last);
+    }
+}
+
+/// <summary>
 /// Q while holstered draws and raises the guard on the same tick: the shield
 /// comes off the back into the guard pose, the sword goes back to rest. An H
 /// tapped while guarding doesn't holster after Q is released.

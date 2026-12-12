@@ -11,10 +11,17 @@ Rules:
 
 | Path | What | Source | Author | License | Added |
 |---|---|---|---|---|---|
-| `scenes/kit/*.tscn` | Throwaway placeholder greybox kit: capsule character, greatsword, training dummy, floor/wall tiles, pillar, torch, lighting preset. To be replaced with human-made art before shipping (ADR 0002) | Godot built-in primitive meshes, lights and environment (no imported meshes or textures) | Arranged by Claude from engine primitives | MIT (engine) | 2026-12-12 |
+| `scenes/kit/*.tscn` | Throwaway placeholder greybox kit: capsule character (with a ground facing arrow, added in M2.2), greatsword, training dummy, floor/wall tiles, ledge (M2.2), pillar, torch, lighting preset. To be replaced with human-made art before shipping (ADR 0002) | Godot built-in primitive meshes, lights and environment (no imported meshes or textures) | Arranged by Claude from engine primitives | MIT (engine) | 2026-12-12 |
 | `scenes/kit/materials/*.tres` | Throwaway placeholder flat-colour greybox materials. To be replaced with human-made art before shipping (ADR 0002) | Godot `StandardMaterial3D` | Colours set by Claude | MIT (engine) | 2026-12-12 |
 | `scenes/TestRoom.tscn` | Throwaway placeholder greybox test room built from the kit. To be replaced with human-made art before shipping (ADR 0002) | Godot primitives (via the kit) | Arranged by Claude | MIT (engine) | 2026-12-12 |
+| `scripts/Dev/DevConsole.cs`, `scripts/Dev/HitboxOverlay.cs` | Dev console panel, cheat corner tag and hitbox wireframes (debug builds only, compiled out of release exports) | Godot built-in controls with the engine default theme, `StyleBoxFlat` and `StandardMaterial3D` colours set in code | Colours set by Claude | MIT (engine) | 2026-12-12 |
+| `scripts/UI/SystemMenu.cs` | Throwaway placeholder system menu panel (dimmed screen, dark panel, two buttons). To be replaced with human-made UI art before shipping (ADR 0002) | Godot built-in controls with the engine default theme, `StyleBoxFlat` colours set in code | Colours set by Claude | MIT (engine) | 2026-12-12 |
+| `docs/screenshots/m2.6-system-menu.png` | Engine render of the system menu for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
+| `docs/screenshots/m2.4-dev-console.png` | Engine render of the dev console and hitbox overlay for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
+| `scripts/Hits/TestHitbox.cs`, `scripts/Characters/DodgeOverlay.cs` | Throwaway test hitbox box (translucent red, brightening before it fires) and the dodge debug overlay (frame-data bar, cyan invulnerability tint, hit text). To be replaced before shipping (ADR 0002) | Godot `BoxMesh`, `StandardMaterial3D` and engine-default-theme `Label`s, colours set in code | Colours set by Claude | MIT (engine) | 2026-12-12 |
+| `docs/screenshots/m2.3-*.png` | Engine renders of the M2.3 dodge scenarios for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m1.3-test-room.png` | Engine render of the test room for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
+| `docs/screenshots/m2.2-*.png` | Engine renders of the M2.2 movement and camera scenarios for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 
 ## Player-facing text
 
@@ -22,3 +29,6 @@ Rules:
 |---|---|---|---|
 | `project.godot` | Game title "Ashgate" | Claude | Placeholder |
 | `docs/design.md` | Names: Duskblade, Warden of Ash, Wrath | Claude | Placeholder |
+| `scripts/Characters/DodgeOverlay.cs` | Dodge debug overlay text: frame-data line, phase names, hit counts, `HIT`, `DODGED`, `GOD MODE` | Claude | Placeholder |
+| `scripts/UI/SystemMenu.cs` | System menu text: "Menu", "Resume", "Quit" | Claude | Placeholder |
+| `scripts/Dev/DevConsole.cs`, `scripts/Dev/DevCheats.cs`, `src/Ashgate.Combat/Commands/` | Dev console text: command names, usage, help and result messages, and the `CHEATS: ...` corner tag (debug builds only) | Claude | Placeholder |

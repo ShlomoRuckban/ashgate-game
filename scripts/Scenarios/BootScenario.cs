@@ -1,3 +1,4 @@
+using Ashgate.Characters;
 using Ashgate.Testing;
 using Godot;
 
@@ -13,6 +14,10 @@ public sealed class BootScenario : Scenario
 
     public override void Build(ScenarioScript s) => s
         .Check(0, "the boot scene is Main", ctx => ctx.Scene is Main)
+        .Check(0, "Main boots into a playable room: one player and its camera", ctx =>
+            ctx.Tree.GetNodesInGroup(PlayerController.Group).Count == 1
+            && ctx.Tree.GetNodesInGroup(ThirdPersonCamera.Group).Count == 1
+            && ctx.Get<Node>("TestRoom/Player") is PlayerController)
         .At(0, _ => _startFrame = Engine.GetPhysicsFrames(), "record start frame")
         .Screenshot(Frames, "booted")
         .Check(Frames, $"{Frames} physics frames advanced", _ => Engine.GetPhysicsFrames() - _startFrame == Frames)

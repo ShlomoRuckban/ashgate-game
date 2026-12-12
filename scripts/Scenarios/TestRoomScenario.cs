@@ -15,25 +15,25 @@ public sealed class TestRoomScenario : Scenario
     public override void Build(ScenarioScript s) => s
         .Check(0, "the character body is a visible capsule", ctx =>
         {
-            var body = ctx.Get<MeshInstance3D>("Character/Body");
+            var body = ctx.Get<MeshInstance3D>("Player/Character/Body");
             return body.Mesh is CapsuleMesh && body.IsVisibleInTree();
         })
         .Check(0, "the character holds the greatsword", ctx =>
-            ctx.Get<MeshInstance3D>("Character/WeaponSocket/Greatsword/Blade").Mesh is not null)
+            ctx.Get<MeshInstance3D>("Player/Character/WeaponSocket/Greatsword/Blade").Mesh is not null)
         .Check(0, "the training dummy is in the room", ctx =>
             ctx.Get<MeshInstance3D>("TrainingDummy/Torso").IsVisibleInTree())
         .Check(0, "the dark environment is set", ctx =>
             ctx.Get<WorldEnvironment>("Lighting/WorldEnvironment").Environment is { BackgroundMode: Environment.BGMode.Color })
         .Check(0, "a lit torch reaches the character", ctx =>
         {
-            var character = ctx.Get<Node3D>("Character").GlobalPosition;
+            var character = ctx.Get<Node3D>("Player").GlobalPosition;
             return Torches(ctx).Any(l => l.IsVisibleInTree() && l.LightEnergy > 0
                 && l.GlobalPosition.DistanceTo(character) < l.OmniRange);
         })
         .Check(0, "the camera is current and sees the character", ctx =>
         {
-            var camera = ctx.Get<Camera3D>("Camera");
-            return camera.Current && camera.IsPositionInFrustum(ctx.Get<Node3D>("Character/Body").GlobalPosition);
+            var camera = ctx.Get<Camera3D>("PlayerCamera/Camera");
+            return camera.Current && camera.IsPositionInFrustum(ctx.Get<Node3D>("Player/Character/Body").GlobalPosition);
         })
         .Check(1, "the character stands on a floor tile", ctx =>
             Ray(ctx, new Vector3(0, 1, 0), new Vector3(0, -1, 0)) is { } hit && hit.GetParent().Name == "Floor")

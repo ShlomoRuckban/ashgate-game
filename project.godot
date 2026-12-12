@@ -10,11 +10,24 @@ config/features=PackedStringArray("4.8", "C#", "Forward Plus")
 
 [autoload]
 
+InputBindings="*res://scripts/Controls/InputBindings.cs"
 ScenarioRunner="*res://scripts/Testing/ScenarioRunner.cs"
+DevTools="*res://scripts/Dev/DevTools.cs"
+SystemMenu="*res://scripts/UI/SystemMenu.cs"
 
 [dotnet]
 
 project/assembly_name="Ashgate"
+
+[layer_names]
+
+3d_physics/layer_1="world"
+3d_physics/layer_2="player"
+3d_physics/layer_3="player_blockers"
+
+[physics]
+
+common/physics_interpolation=true
 
 [rendering]
 

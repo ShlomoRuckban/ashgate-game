@@ -27,7 +27,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Pinned today's behaviour: S+LMB, then F a few ticks later during L1's startup: the newer F press ends the input chain, so the launcher's sequence doesn't match and the down attack starts on L1's cancel window (`S_LMB_then_F_during_L1_startup_starts_the_down_attack_and_the_launcher_does_not_fire`; without the F press the launcher fires, so the test depends on it).
   - Questions for SR (not changed here): a whiff cue for F on a standing target (today it swings through the legs with no feedback), `DownedTicks` 75 instead of 60 (a reacting player gets 2 hits per downing, a third needs F pre-buffered), and a hurtbox that lies down with the dummy (today it stays upright at the feet).
 - Merge overlaps: M3.4b also changes `CharacterMotor.Step` and `AttackChain`; the down attack mirrors the launcher's pattern, so combining is adding its branch next to it.
-- Checks run here (after merging origin/dev with M3.5b): `dotnet build` (0 warnings), `dotnet test` (655 passed), import clean, smoke run `Ashgate boot OK`, `tools/run-scenarios.sh` 92 of 92.
+- Checks run here (after merging origin/dev with M3.5b and the designer review fixes): `dotnet build` (0 warnings), `dotnet test` (658 passed), import clean, smoke run `Ashgate boot OK`, `tools/run-scenarios.sh` 93 of 93.
 
 ## 2026-12-12: M3.5b Guard
 

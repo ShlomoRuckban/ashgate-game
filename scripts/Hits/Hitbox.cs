@@ -71,6 +71,11 @@ public partial class Hitbox : Area3D
 
     private ulong AttackerId => (Attacker ?? this).GetInstanceId();
 
+#if DEBUG
+    /// <summary>Dev overlay hook: the shape was live this tick, even on the last live tick, which turns it off again before the tick ends.</summary>
+    public static event System.Action<CollisionShape3D>? LiveTick;
+#endif
+
     public override void _Ready()
     {
         ProcessPhysicsPriority = PhysicsPriority;
@@ -170,6 +175,9 @@ public partial class Hitbox : Area3D
         if (!_queryPending) return;
         _queryPending = false;
         Query();
+#if DEBUG
+        LiveTick?.Invoke(_shapeNode!);
+#endif
         if (!_lifetime.IsActive) SetLive(false);
     }
 

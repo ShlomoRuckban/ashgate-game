@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Ashgate.Hits;
 using Godot;
 
 namespace Ashgate.Dev;
@@ -31,7 +32,7 @@ public partial class HitboxOverlay : Node
         public Shape3D? DrawnShape { get; set; }
         public bool DrawnStale { get; set; } = true;
         public Color? DrawnColor { get; set; }
-        // Set by any physics tick that saw the shape enabled, so a hitbox live for fewer ticks than a draw still shows.
+        // Set by any physics tick that saw the shape enabled or a Hitbox reported it live, so a hitbox live for fewer ticks than a draw still shows.
         public bool EnabledSinceDraw { get; set; }
     }
 
@@ -81,6 +82,8 @@ public partial class HitboxOverlay : Node
         ProcessPhysicsPriority = int.MaxValue;
         // Also while off: a copy duplicated while on can enter the tree after the overlay was turned off.
         GetTree().NodeAdded += OnNodeAdded;
+        // A Hitbox turns its shape off within its last live tick, before the sample above can see it.
+        Hitbox.LiveTick += OnHitboxLiveTick;
     }
 
     public override void _PhysicsProcess(double delta)
@@ -97,6 +100,7 @@ public partial class HitboxOverlay : Node
     {
         Enabled = false;
         GetTree().NodeAdded -= OnNodeAdded;
+        Hitbox.LiveTick -= OnHitboxLiveTick;
     }
 
     /// <summary>Notes which shapes are enabled now; the next <see cref="Refresh"/> draws those as active.</summary>
@@ -104,6 +108,11 @@ public partial class HitboxOverlay : Node
     {
         foreach (var (shape, entry) in _entries)
             if (IsInstanceValid(shape) && !shape.Disabled) entry.EnabledSinceDraw = true;
+    }
+
+    private void OnHitboxLiveTick(CollisionShape3D shape)
+    {
+        if (_enabled && _entries.TryGetValue(shape, out var entry)) entry.EnabledSinceDraw = true;
     }
 
     /// <summary>Brings every overlay in line with its shape: enabled or disabled, current resource and size.</summary>

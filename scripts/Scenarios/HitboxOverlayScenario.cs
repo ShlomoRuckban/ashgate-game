@@ -10,7 +10,8 @@ namespace Ashgate.Scenarios;
 /// <summary>
 /// The dev <c>hitboxes</c> overlay tells disabled shapes from enabled ones (an
 /// area's Monitoring flag doesn't count), follows resized and replaced shapes,
-/// and tracks overlays of duplicated nodes. Debug builds only, like the overlay.
+/// tracks overlays of duplicated nodes, and draws each live tick of a real
+/// Hitbox active. Debug builds only, like the overlay.
 /// </summary>
 public sealed class HitboxOverlayScenario : Scenario
 {
@@ -21,8 +22,9 @@ public sealed class HitboxOverlayScenario : Scenario
     private Color _offColor;
     private int _countBeforeCopy;
 
-    public override void Build(ScenarioScript s) => s
-        .At(1, ctx =>
+    public override void Build(ScenarioScript s)
+    {
+        s.At(1, ctx =>
         {
             if (!Console(ctx).Submit("hitboxes on").Ok) ScenarioContext.Fail("'hitboxes on' failed");
             // In a row in front of the camera, so the screenshot shows them side by side.
@@ -136,26 +138,54 @@ public sealed class HitboxOverlayScenario : Scenario
             });
         }, "turn hitboxes on and add an idle Hitbox out of everyone's reach")
         .Check(26, "an idle Hitbox has its shape disabled", ctx => Shape(ctx, "RealHitbox").Disabled)
-        .Check(26, "and is drawn dim", ctx => ColorOf(ctx, "RealHitbox") == _offColor)
-        .At(27, ctx => ctx.Get<Hitbox>("RealHitbox").Activate(RealHitboxTicks), $"activate it for {RealHitboxTicks} ticks")
-        .Check(28, "a live Hitbox is drawn active", ctx => ColorOf(ctx, "RealHitbox") == _onColor)
-        .Check(31, "after its last live tick it is disabled and dim again", ctx =>
-            Shape(ctx, "RealHitbox").Disabled && ColorOf(ctx, "RealHitbox") == _offColor)
+        .Check(26, "and is drawn dim", ctx => ColorOf(ctx, "RealHitbox") == _offColor);
+
+        // Each live tick is drawn active, also the last one, whose shape is off again by the end of the tick.
+        DrawnActiveFrames(s, 27, ticks: 1);
+        DrawnActiveFrames(s, 37, ticks: 3);
 
         // A copy added while on, then hitboxes off in the same frame, keeps no overlay.
-        .At(32, ctx =>
+        s.At(49, ctx =>
         {
             var copy = ctx.Get<Node>("AreaQuiet").Duplicate();
             copy.Name = "AreaCopy4";
             ctx.Scene.AddChild(copy);
             if (!Console(ctx).Submit("hitboxes off").Ok) ScenarioContext.Fail("'hitboxes off' failed");
         }, "add a copy and turn hitboxes off in the same frame")
-        .Check(33, "the copy has no overlay left", ctx => Overlays(Shape(ctx, "AreaCopy4")) == 0)
-        .End(33);
-
-    private const int RealHitboxTicks = 3;
+        .Check(50, "the copy has no overlay left", ctx => Overlays(Shape(ctx, "AreaCopy4")) == 0)
+        .End(50);
+    }
 
     private Node? _detachedCopy;
+    private int _activeFrames;
+
+    /// <summary>
+    /// Activates the real Hitbox for <paramref name="ticks"/> ticks and counts the frames its overlay
+    /// is drawn active: one per live tick (--fixed-fps 60 draws once per tick), the last one included.
+    /// </summary>
+    private void DrawnActiveFrames(ScenarioScript s, int frame, int ticks)
+    {
+        var last = frame + ticks + 4;
+        s.At(frame, ctx =>
+        {
+            if (Console(ctx).Hitboxes.Count == 0) ScenarioContext.Fail("setup: hitboxes are off");
+            if (ColorOf(ctx, "RealHitbox") != _offColor) ScenarioContext.Fail("setup: the idle Hitbox isn't drawn dim");
+            _activeFrames = 0;
+            ctx.Get<Hitbox>("RealHitbox").Activate(ticks);
+        }, $"activate it for {ticks} ticks");
+        for (var f = frame + 1; f <= last; f++)
+            s.At(f, ctx =>
+            {
+                if (ColorOf(ctx, "RealHitbox") == _onColor) _activeFrames++;
+            }, "count the frames drawn active");
+        s.Check(last, $"a {ticks}-tick activation is drawn active for {ticks} frames", ctx =>
+            {
+                ctx.Log($"{ticks}-tick activation drawn active for {_activeFrames} frames");
+                return _activeFrames == ticks;
+            })
+            .Check(last, "after its last live tick it is disabled and dim again", ctx =>
+                Shape(ctx, "RealHitbox").Disabled && ColorOf(ctx, "RealHitbox") == _offColor);
+    }
 
     private static Area3D Area(string name, float x, bool monitoring, bool disabled)
     {

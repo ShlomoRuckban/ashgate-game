@@ -12,10 +12,11 @@ namespace Ashgate.Characters;
 /// <see cref="Hurtbox"/>, driven by the engine-free
 /// <see cref="TargetStateMachine"/>. Once per physics tick it steps the
 /// machine on the dummy's own clock (<see cref="TargetStateMachine.Tick"/>;
-/// hit-stop can pause it) and moves by the machine's velocity. It only
-/// counts hits; HP comes later. A launcher sends it up; it lands downed,
-/// gets up with a short invulnerable window, and attacks pass over it while
-/// it is down or getting up. The player never counts as floor for it,
+/// hit-stop can pause it) and moves by the machine's velocity. Landed hits
+/// lower its <see cref="Health"/>, shown over it; at 0 it refills after a
+/// while on the same clock instead of dying. A launcher sends it up; it lands
+/// downed, gets up with a short invulnerable window, and attacks pass over it
+/// while it is down or getting up. The player never counts as floor for it,
 /// and below <see cref="KillPlaneY"/> it goes back to its spawn point.
 /// </summary>
 public partial class TrainingDummy : CharacterBody3D, IHittable
@@ -58,9 +59,19 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     private readonly List<(MeshInstance3D Mesh, Transform3D RestTransform)> _meshes = [];
     private float _shownTilt;
 
+    [Export(PropertyHint.Range, "1,100000,1")] public int MaxHp { get; set; } = 500;
+
+    /// <summary>Dummy ticks it stays at 0 HP before refilling.</summary>
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int HpRefillTicks { get; set; } = 90;
+
     private TargetStateMachine _state = new(new TargetTuning());
 
     public TargetStateMachine State => _state;
+
+    public TargetHealth Health { get; private set; } = new(new HealthTuning());
+
+    private Label3D? _hpLabel;
+    private int _shownHp = -1;
 
     /// <summary>In the get-up invulnerable window.</summary>
     public bool IsInvulnerable => _state.IsInvulnerable;
@@ -107,13 +118,18 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         }.Sanitized(out var problems);
         foreach (var p in problems) GD.PushWarning($"[dummy] {Name}: {p}");
         _state = new TargetStateMachine(tuning);
+        Health = new TargetHealth(new HealthTuning { MaxHp = MaxHp, RefillTicks = HpRefillTicks }.Sanitized(out var hpProblems));
+        foreach (var p in hpProblems) GD.PushWarning($"[dummy] {Name}: {p}");
+        _hpLabel = GetNodeOrNull<Label3D>("HpLabel");
         foreach (var child in GetChildren())
             if (child is MeshInstance3D mesh) _meshes.Add((mesh, mesh.Transform));
     }
 
     public override void _PhysicsProcess(double delta)
     {
+        var tick = _state.Tick;
         _state.Step((float)delta);
+        if (_state.Tick != tick) Health.Step();
         UpdatePose();
         if (_state.Frozen) return;
         var v = _state.Velocity;
@@ -160,12 +176,23 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         ResetPhysicsInterpolation();
     }
 
+    public override void _Process(double delta)
+    {
+        if (_hpLabel is null || _shownHp == Health.Hp) return;
+        _shownHp = Health.Hp;
+        _hpLabel.Text = HpText(Health);
+    }
+
+    /// <summary>The text over the dummy (placeholder, see PROVENANCE.md).</summary>
+    public static string HpText(TargetHealth health) => $"HP {health.Hp} / {health.MaxHp}";
+
     public void ApplyHit(HitEvent hit)
     {
         if (hit.Outcome == HitOutcome.Hit)
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
+            Health.TakeDamage(hit.Damage);
         }
         LastHit = hit;
         LastHitOwnTick = _state.Tick;

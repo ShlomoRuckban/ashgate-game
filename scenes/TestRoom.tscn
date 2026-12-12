@@ -1,4 +1,4 @@
-[gd_scene load_steps=22 format=3]
+[gd_scene load_steps=24 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
 [ext_resource type="PackedScene" path="res://scenes/kit/FloorTile.tscn" id="floor"]
@@ -16,6 +16,8 @@
 [ext_resource type="Script" path="res://scripts/Characters/DodgeOverlay.cs" id="dodge_overlay"]
 [ext_resource type="Script" path="res://scripts/Hits/PracticeHazard.cs" id="practice_hazard"]
 [ext_resource type="Script" path="res://scripts/Hits/Hurtbox.cs" id="hurtbox"]
+[ext_resource type="Script" path="res://scripts/Hits/ComboTracker.cs" id="combo_tracker"]
+[ext_resource type="Script" path="res://scripts/UI/ComboHud.cs" id="combo_hud"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.35
@@ -277,3 +279,9 @@ CycleTicks = 120
 
 [node name="DodgeOverlay" type="CanvasLayer" parent="."]
 script = ExtResource("dodge_overlay")
+
+[node name="ComboTracker" type="Node" parent="."]
+script = ExtResource("combo_tracker")
+
+[node name="ComboHud" type="CanvasLayer" parent="."]
+script = ExtResource("combo_hud")

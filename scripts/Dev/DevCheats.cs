@@ -1,7 +1,9 @@
 #if DEBUG
+using System.Collections.Generic;
 using System.Globalization;
 using Ashgate.Characters;
 using Ashgate.Combat.Commands;
+using Ashgate.Enemies;
 using Godot;
 
 namespace Ashgate.Dev;
@@ -13,7 +15,15 @@ public static class DevCheats
     public const float MaxTimeScale = 4f;
     public const string DummyScene = "res://scenes/kit/TrainingDummy.tscn";
 
-    /// <summary>How far in front of the player <c>spawn_dummy</c> puts a dummy, in metres.</summary>
+    public const string DefaultEnemyKind = "basic";
+
+    /// <summary>The scene <c>spawn_enemy</c> instantiates for each kind.</summary>
+    public static readonly IReadOnlyDictionary<string, string> EnemyScenes = new Dictionary<string, string>
+    {
+        [DefaultEnemyKind] = "res://scenes/enemies/BasicEnemy.tscn",
+    };
+
+    /// <summary>How far in front of the player <c>spawn_dummy</c> and <c>spawn_enemy</c> put a dummy or enemy, in metres.</summary>
     public const float DummyDistance = 3f;
 
     /// <summary>Radius of the probe that keeps a spawned dummy out of walls: the dummy's 0.35 m plus a margin.</summary>
@@ -104,6 +114,41 @@ public static class DevCheats
             if (dummy is TrainingDummy trainingDummy) trainingDummy.Teleport(position);
             else dummy.GlobalPosition = position;
             return CommandResult.Success($"Spawned a training dummy at {Format(position)}{(movedOutOfWall ? " (pulled in front of a wall)" : "")}.");
+        }));
+
+        registry.Register(new ConsoleCommand("spawn_enemy", "[kind] [x y z]",
+            $"Spawns an enemy ({string.Join(", ", EnemyScenes.Keys)}; default {DefaultEnemyKind}) at a position, or {Format(DummyDistance)} m in front of the player.", args =>
+        {
+            args.ExpectCount(0, 1, 3, 4);
+            if (tree.CurrentScene is not { } scene) return CommandResult.Error("No scene is loaded.");
+            var hasKind = args.Count is 1 or 4;
+            var kind = hasKind ? args[0].ToLowerInvariant() : DefaultEnemyKind;
+            if (!EnemyScenes.TryGetValue(kind, out var path))
+                return CommandResult.Error($"Unknown enemy kind '{args[0]}'. Kinds: {string.Join(", ", EnemyScenes.Keys)}.");
+            Vector3 position;
+            var movedOutOfWall = false;
+            if (args.Count >= 3)
+            {
+                position = ToGodot(args.Vector3(hasKind ? 1 : 0));
+            }
+            else if (Player(tree) is Node3D player)
+            {
+                var forward = -player.GlobalBasis.Z with { Y = 0 };
+                var wanted = player.GlobalPosition + (forward.IsZeroApprox() ? Vector3.Forward : forward.Normalized()) * DummyDistance;
+                position = ClearOfWalls(player, wanted);
+                movedOutOfWall = !position.IsEqualApprox(wanted);
+            }
+            else
+            {
+                return CommandResult.Error($"{NoPlayer} Give a position: spawn_enemy [kind] <x> <y> <z>.");
+            }
+
+            if (GD.Load<PackedScene>(path)?.Instantiate() is not Enemy enemy)
+                return CommandResult.Error($"Could not load an enemy from {path}.");
+            enemy.Name = "DevEnemy";
+            scene.AddChild(enemy, forceReadableName: true);
+            enemy.Teleport(position);
+            return CommandResult.Success($"Spawned a {kind} enemy at {Format(enemy.GlobalPosition)}{(movedOutOfWall ? " (pulled in front of a wall)" : "")}.");
         }));
 
         registry.Register(new ConsoleCommand("hitboxes", "[on|off]", "Shows collision shapes. No argument flips it.", args =>

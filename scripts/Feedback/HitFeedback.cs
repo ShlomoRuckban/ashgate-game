@@ -10,7 +10,7 @@ namespace Ashgate.Feedback;
 /// <summary>
 /// Autoload that turns resolved hit events into presentation: a camera shake
 /// for landed hits the local player caused, a spark at the struck side of the
-/// target's hurtbox and a floating damage number over it. It only reads
+/// target's hurtbox and a floating damage number over it, or a flash at the shield for a guarded hit. It only reads
 /// <see cref="HitPipeline.HitResolved"/> (ADR 0004) and changes no gameplay state.
 /// The shake counts physics ticks, so hit-stop (which pauses gameplay clocks) doesn't stretch it.
 /// </summary>

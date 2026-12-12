@@ -5,6 +5,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Sparring;
 using Ashgate.Combat.Targets;
 using Ashgate.Controls;
+using Ashgate.Feedback;
 using Ashgate.Hits;
 using Ashgate.Testing;
 using Godot;
@@ -37,6 +38,14 @@ internal sealed class PostHitLog
 
     public void Stop() => HitPipeline.Instance!.HitResolved -= OnHit;
 
+    /// <summary>Guard flashes (plain, perfect), hit sparks and damage numbers showing now.</summary>
+    public static (int Block, int Perfect, int Sparks, int Numbers) Feedback(ScenarioContext ctx)
+    {
+        var flashes = ctx.Tree.GetNodesInGroup(GuardSpark.Group).OfType<GuardSpark>().Where(g => !g.IsQueuedForDeletion()).ToList();
+        return (flashes.Count(g => !g.Perfect), flashes.Count(g => g.Perfect),
+            ctx.Tree.GetNodesInGroup(HitSpark.Group).Count, ctx.Tree.GetNodesInGroup(DamageNumber.Group).Count);
+    }
+
     /// <summary>Call at the start of every frame's step, so hits are stamped with the frame that first sees them.</summary>
     public void Seen(ScenarioContext ctx) => _frame = ctx.Frame + 1;
 
@@ -49,7 +58,7 @@ internal sealed class PostHitLog
 /// <summary>
 /// Q held in front of the post: the red swing is blocked (no damage, one
 /// Blocked event) and pushes the player straight away from the post by the
-/// guard data's distance; the post isn't staggered. Still guarding, the orange
+/// guard data's distance; the post isn't staggered, and the shield flashes (no spark or number). Still guarding, the orange
 /// swing goes through (GuardBroken, its full damage). Keyed off the observed
 /// hit events.
 /// </summary>
@@ -65,6 +74,7 @@ public sealed class GuardBlockScenario : Scenario
     private float _sideways = float.NaN;
     private bool _staggeredAfterBlock;
     private bool _placedBack;
+    private (int Block, int Perfect, int Sparks, int Numbers)? _feedbackAtBlock;
 
     // The player's damage taken, hits taken, hits guarded and perfect guards on the frame the orange hit is seen.
     private (int, int, int, int)? _atOrange;
@@ -92,6 +102,11 @@ public sealed class GuardBlockScenario : Scenario
             .Check(LastFrame, $"the block pushed the player away from the post by the data distance (within {Tolerance} m)", ctx =>
                 Mathf.Abs(_pushed - DodgeSetup.Player(ctx).Motor.Guard.PushbackDistance) <= Tolerance && Mathf.Abs(_sideways) <= Tolerance)
             .Check(LastFrame, "a plain block doesn't stagger the post", _ => !_staggeredAfterBlock)
+            .Check(LastFrame, "the block flashed the shield (not the perfect flash), with no hit spark or damage number", ctx =>
+            {
+                ctx.Log($"feedback on the block's frame (block flashes, perfect flashes, sparks, numbers): {_feedbackAtBlock}");
+                return _feedbackAtBlock == (1, 0, 0, 0);
+            })
             .Check(LastFrame, "the orange swing went through the guard with its full damage", ctx =>
                 _log.Hits.Count >= 2 && _log.Hits[1].Hit is { Outcome: HitOutcome.GuardBroken } h
                 && h.Damage == SparringSetup.Post(ctx).OrangeDamage
@@ -109,6 +124,7 @@ public sealed class GuardBlockScenario : Scenario
         {
             _blockFrame = ctx.Frame;
             _atBlock = player.GlobalPosition;
+            _feedbackAtBlock = PostHitLog.Feedback(ctx);
             return;
         }
         if (_blockFrame < 0) return;
@@ -171,7 +187,7 @@ public sealed class GuardFromBehindScenario : Scenario
 /// <summary>
 /// Q pressed fresh 3 post ticks before the red swing's active frames: the
 /// resolver decides a perfect guard (no damage, no pushback), measured from the
-/// swing's first touch, and its event staggers the post.
+/// swing's first touch, its event staggers the post, and the shield shows the bright flash.
 /// </summary>
 public sealed class PerfectGuardScenario : Scenario
 {
@@ -184,6 +200,7 @@ public sealed class PerfectGuardScenario : Scenario
     private float _drift = float.NaN;
     private long _pressTick = -1;
     private (int Damage, int Perfect)? _atSeen;
+    private (int Block, int Perfect, int Sparks, int Numbers)? _feedbackAtSeen;
 
     public override string Name => "perfect_guard";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -205,6 +222,11 @@ public sealed class PerfectGuardScenario : Scenario
                 && _atSeen == (0, 1))
             .Check(LastFrame, "the post was staggered by it", _ => _staggered)
             .Check(LastFrame, "a perfect guard isn't pushed back", _ => _drift < 0.01f)
+            .Check(LastFrame, "the perfect guard flashed the shield with the perfect flash, with no hit spark or damage number", ctx =>
+            {
+                ctx.Log($"feedback on the perfect guard's frame (block flashes, perfect flashes, sparks, numbers): {_feedbackAtSeen}");
+                return _feedbackAtSeen == (0, 1, 0, 0);
+            })
             .At(LastFrame, _ => _log.Stop(), "stop listening")
             .End(LastFrame);
     }
@@ -226,6 +248,7 @@ public sealed class PerfectGuardScenario : Scenario
             _staggered = post.State.State == TargetState.Staggered;
             _pressTick = player.FreshGuardPressTick;
             _atSeen = (player.DamageTaken, player.PerfectGuards);
+            _feedbackAtSeen = PostHitLog.Feedback(ctx);
         }
         if (_seenFrame > 0 && ctx.Frame == _seenFrame + 10) ctx.Screenshot("perfect_guard");
         if (_seenFrame > 0 && ctx.Frame == _seenFrame + 20) _drift = player.GlobalPosition.DistanceTo(_atGuard);

@@ -215,4 +215,85 @@ public class TelegraphZoneTests
         // Without a separate anchor the zone is placed from the caster.
         Assert.Equal(PlacedZone.At(shape, caster), new TelegraphRun(new TelegraphZone(shape, WarningColour.Orange, 36, 4), caster).Zone);
     }
+
+    /// <summary>World ticks (from 1) on which the run asks for a new activation.</summary>
+    private static List<long> ActivationTicks(TelegraphRun run, int ticks)
+    {
+        var due = new List<long>();
+        for (long tick = 1; tick <= ticks; tick++)
+        {
+            run.Step(tick);
+            if (run.ActivationDue) due.Add(tick);
+        }
+        return due;
+    }
+
+    [Fact]
+    public void Without_rehit_ticks_a_zone_opens_one_activation_on_its_first_active_tick()
+    {
+        var run = new TelegraphRun(Zone(WarningColour.Red, 24, 120), Caster);
+        Assert.False(run.ActivationDue); // not during the lead's creating tick
+        Assert.Equal([24L], ActivationTicks(run, 200));
+    }
+
+    [Fact]
+    public void A_zone_that_stays_up_opens_a_new_activation_every_rehit_ticks_while_active()
+    {
+        var run = new TelegraphRun(Zone(WarningColour.Red, 24, 120) with { RehitTicks = 30 }, Caster);
+        // Active on world ticks 24 to 143: activations at 24, 54, 84, 114, none after it ends.
+        Assert.Equal([24L, 54L, 84L, 114L], ActivationTicks(run, 300));
+        Assert.Equal(TelegraphPhase.Done, run.Phase);
+    }
+
+    [Fact]
+    public void An_open_ended_pool_rehits_until_it_ends_and_a_warning_only_zone_never_opens_one()
+    {
+        var pool = new TelegraphRun(Zone(WarningColour.Orange, 36, 1) with { OpenEnded = true, RehitTicks = 50 }, Caster);
+        Assert.Equal([36L, 86L, 136L, 186L], ActivationTicks(pool, 200));
+        pool.End();
+        Assert.False(pool.ActivationDue);
+        Assert.Empty(ActivationTicks(new TelegraphRun(Zone(WarningColour.Red, 24, 60) with { WarningOnly = true, RehitTicks = 10 }, Caster), 100));
+    }
+
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(TelegraphZone.MaxTicks + 1, TelegraphZone.MaxTicks)]
+    public void Rehit_ticks_outside_0_to_the_maximum_are_fixed(int rehit, int expected)
+    {
+        var z = (Zone(WarningColour.Red, 24) with { RehitTicks = rehit }).Sanitized(out var problems);
+        Assert.Equal(expected, z.RehitTicks);
+        Assert.Contains(nameof(TelegraphZone.RehitTicks), Assert.Single(problems));
+    }
+
+    [Fact]
+    public void A_caster_interrupted_during_the_lead_ends_the_zone_but_active_ticks_run_out()
+    {
+        var lead = new TelegraphRun(Zone(WarningColour.Red, 24, 6), Caster);
+        for (var tick = 1; tick <= 10; tick++) lead.Step(tick);
+        Assert.True(lead.CancelLead());
+        Assert.Equal(TelegraphPhase.Done, lead.Phase);
+        Assert.Empty(ActivationTicks(lead, 60));
+
+        var active = new TelegraphRun(Zone(WarningColour.Red, 24, 6), Caster);
+        long t = 0;
+        while (!active.Step(++t)) { }
+        Assert.False(active.CancelLead());
+        var activeTicks = 1;
+        while (true)
+        {
+            active.Step(++t);
+            if (!active.IsActive) break;
+            activeTicks++;
+        }
+        Assert.Equal(6, activeTicks);
+    }
+
+    [Fact]
+    public void A_zones_attack_never_freezes_its_caster()
+    {
+        var spec = Zone(WarningColour.Orange, 36).HitSpec(new AttackSpec("slam", 20, GuardBreak: true), out var problems);
+        Assert.False(spec.FreezesAttacker);
+        Assert.Empty(problems);
+        Assert.True(new AttackSpec("swing", 10).FreezesAttacker);
+    }
 }

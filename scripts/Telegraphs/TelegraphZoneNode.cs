@@ -15,27 +15,44 @@ namespace Ashgate.Telegraphs;
 /// <see cref="Start"/> begins a zone on the lead's first tick and locks it where it is placed (the node is
 /// top level, so it never follows its caster). The owner then calls <see cref="Step"/> once per physics tick,
 /// before <see cref="Hitbox.PhysicsPriority"/>, saying whether its own clock advanced; with
-/// <see cref="StepsItself"/> the zone steps itself as if its caster always ticked. The activation opens on
-/// the first active tick with the caster's locked pose as its guard source, claims are submitted at
-/// <see cref="Hitbox.PhysicsPriority"/> (after bodies moved), and the activation ends when the zone ends,
-/// is cancelled or leaves the tree.
+/// <see cref="StepsItself"/> the zone steps itself as if its caster always ticked. An activation opens on
+/// the first active tick (and again every <see cref="TelegraphZone.RehitTicks"/> while it stays up) with the
+/// caster's locked pose as its guard source, claims are submitted at <see cref="Hitbox.PhysicsPriority"/>
+/// (after bodies moved), and the activation ends when the zone ends, is cancelled or leaves the tree.
+/// A caster that dies or is interrupted calls <see cref="CasterInterrupted"/>; a caster freed during the
+/// lead counts as one.
 /// </summary>
 public partial class TelegraphZoneNode : Node3D
 {
-    /// <summary>Steps once per physics tick by itself (zones with no caster clock).</summary>
+    /// <summary>Steps once per physics tick by itself (zones with no caster clock); <see cref="Step"/> from outside is then ignored.</summary>
     [Export] public bool StepsItself { get; set; }
 
-    /// <summary>Red zones: the edge width in metres (thin).</summary>
-    [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float RedEdge { get; set; } = 0.05f;
+    /// <summary>Red zones: the edge width in metres.</summary>
+    [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float RedEdge { get; set; } = 0.1f;
 
-    /// <summary>Orange zones: the edge width in metres (thick).</summary>
-    [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float OrangeEdge { get; set; } = 0.14f;
+    /// <summary>Orange zones: the edge width in metres (thicker than red's).</summary>
+    [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float OrangeEdge { get; set; } = 0.18f;
 
     /// <summary>Orange zones: the distance between stripes, in metres.</summary>
     [Export(PropertyHint.Range, "0.05,2,0.01,suffix:m")] public float StripePeriod { get; set; } = 0.35f;
 
-    /// <summary>How far above its floor the zone is drawn, so it doesn't flicker into the floor.</summary>
-    public const float Lift = 0.03f;
+    /// <summary>
+    /// The default floor is found by a ray straight down from this far above the anchor's height, so a zone
+    /// placed on a ledge up to this much higher than its caster lands on the ledge.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,10,0.05,suffix:m")] public float FloorProbeUp { get; set; } = 1.5f;
+
+    /// <summary>How far down the floor ray looks; with no floor in reach the anchor's height is the floor.</summary>
+    [Export(PropertyHint.Range, "0.5,100,0.5,suffix:m")] public float FloorProbeDown { get; set; } = 20f;
+
+    /// <summary>The layers the floor ray hits (world).</summary>
+    [Export(PropertyHint.Layers3DPhysics)] public uint FloorMask { get; set; } = 1;
+
+    /// <summary>How far above its floor a red zone is drawn, so it doesn't flicker into the floor.</summary>
+    public const float RedLift = 0.03f;
+
+    /// <summary>Orange draws higher (and later) than red, so where they overlap red never fills orange's stripe gaps.</summary>
+    public const float OrangeLift = 0.04f;
 
     private static readonly Color RedColour = new(1f, 0.08f, 0.04f);
     private static readonly Color OrangeColour = new(1f, 0.32f, 0f);
@@ -47,6 +64,8 @@ public partial class TelegraphZoneNode : Node3D
     private long _openActivation = -1;
     private long _startTick = -1;
     private bool _claimPending;
+    private bool _selfStepping;
+    private bool _warnedOuterStep;
 
     /// <summary>The zone under way (or the last one, once it is done), or null before the first start.</summary>
     public TelegraphRun? Run { get; private set; }
@@ -67,8 +86,14 @@ public partial class TelegraphZoneNode : Node3D
     /// <summary>The fill the material draws now: 0 to 1, 1 from the first active tick.</summary>
     public float DrawnFill => _material?.GetShaderParameter("fill").AsSingle() ?? 0f;
 
+    /// <summary>The material draws the live look (active ticks) now.</summary>
+    public bool DrawnLive => _material?.GetShaderParameter("live").AsSingle() > 0.5f;
+
     /// <summary>The open activation, or -1.</summary>
     public long ActivationId => _openActivation;
+
+    /// <summary>Activations opened since this node was made.</summary>
+    public int ActivationsOpened { get; private set; }
 
     /// <summary>Hit claims submitted since this node was made.</summary>
     public int ClaimsSubmitted { get; private set; }
@@ -88,12 +113,15 @@ public partial class TelegraphZoneNode : Node3D
 
     /// <summary>
     /// Begins a zone on this tick, the first of its lead: <paramref name="data"/> is sanitized, the zone is
-    /// placed from <paramref name="anchor"/> (default: the caster's pose) on a floor at <paramref name="floorY"/>
-    /// (default: the caster's height), and the caster's pose is locked as its guard source. The attack is
-    /// registered through <see cref="TelegraphZone.HitSpec"/>, so the colour alone decides the guard break.
-    /// Cancels a zone still under way. Returns false (and draws nothing) if the attack can't be registered.
+    /// placed from <paramref name="anchor"/> (default: the caster's pose), and the caster's pose is locked as its
+    /// guard source. Its floor is <paramref name="floorY"/>, or else the ground found by a ray straight down at the
+    /// zone's anchor from just above <paramref name="anchorHeight"/> (default: the caster's height). The attack is
+    /// registered through <see cref="TelegraphZone.HitSpec"/>, so the colour alone decides the guard break and the
+    /// caster is never frozen by it. Cancels a zone still under way. Returns false (and draws nothing) if the
+    /// attack can't be registered.
     /// </summary>
-    public bool Start(TelegraphZone data, AttackSpec spec, Node3D caster, Team team, BodyPose? anchor = null, float? floorY = null)
+    public bool Start(TelegraphZone data, AttackSpec spec, Node3D caster, Team team, BodyPose? anchor = null,
+        float? floorY = null, float? anchorHeight = null)
     {
         Cancel();
         _pipeline = HitPipeline.Instance;
@@ -102,8 +130,10 @@ public partial class TelegraphZoneNode : Node3D
             GD.PushError($"[zones] {Name}: no HitPipeline autoload; this zone can't hit");
             return false;
         }
-        var floor = floorY ?? caster.GlobalPosition.Y;
-        var run = new TelegraphRun(data, PoseOf(caster), anchor, floor);
+        var casterPose = PoseOf(caster);
+        var at = (anchor ?? casterPose).Position;
+        var floor = floorY ?? GroundBelow(at, anchorHeight ?? caster.GlobalPosition.Y);
+        var run = new TelegraphRun(data, casterPose, anchor, floor);
         foreach (var p in run.Problems) GD.PushWarning($"[zones] {Name}: {p}");
         var hitSpec = run.Data.HitSpec(spec, out var specProblems);
         foreach (var p in specProblems) GD.PushWarning($"[zones] {Name}: {p}");
@@ -116,7 +146,8 @@ public partial class TelegraphZoneNode : Node3D
         _startTick = (long)Engine.GetPhysicsFrames();
         TopLevel = true;
         var zone = run.Zone;
-        GlobalTransform = new Transform3D(new Basis(Vector3.Up, zone.Yaw), new Vector3(zone.Origin.X, zone.FloorY + Lift, zone.Origin.Y));
+        var lift = run.Data.Colour == WarningColour.Orange ? OrangeLift : RedLift;
+        GlobalTransform = new Transform3D(new Basis(Vector3.Up, zone.Yaw), new Vector3(zone.Origin.X, zone.FloorY + lift, zone.Origin.Y));
         EnsureMesh();
         ApplyShape(run.Data);
         UpdateVisual();
@@ -126,18 +157,32 @@ public partial class TelegraphZoneNode : Node3D
     /// <summary>
     /// One physics tick of the zone. <paramref name="casterTicked"/> is false while the caster's clock is paused
     /// (hit-stop), which holds the lead and the fill; the active ticks count every physics tick.
+    /// Ignored (with one warning) on a node that steps itself.
     /// </summary>
     public void Step(bool casterTicked = true)
     {
+        if (StepsItself && !_selfStepping)
+        {
+            if (!_warnedOuterStep) GD.PushWarning($"[zones] {Name}: Step called on a zone that steps itself; ignored");
+            _warnedOuterStep = true;
+            return;
+        }
         if (Run is not { Phase: not TelegraphPhase.Done } run) return;
         var tick = (long)Engine.GetPhysicsFrames();
         // The creating tick is already the lead's first tick.
         if (tick == _startTick) return;
-        if (run.Step(tick, casterTicked))
+        if (run.Phase == TelegraphPhase.Lead && !GodotObject.IsInstanceIdValid(_attackerId))
         {
-            if (run.Hits) OpenActivation();
-            Activated?.Invoke();
+            CasterInterrupted();
+            return;
         }
+        var activated = run.Step(tick, casterTicked);
+        if (run.ActivationDue)
+        {
+            EndActivation();
+            OpenActivation();
+        }
+        if (activated) Activated?.Invoke();
         IsLive = run.Hits && _openActivation >= 0;
         _claimPending = IsLive;
         if (run.Phase == TelegraphPhase.Done) EndActivation();
@@ -154,9 +199,25 @@ public partial class TelegraphZoneNode : Node3D
         UpdateVisual();
     }
 
+    /// <summary>
+    /// The caster died or was interrupted: a zone still in its lead disappears and never hits; one already
+    /// active runs its active ticks out. Returns true if it ended the zone.
+    /// </summary>
+    public bool CasterInterrupted()
+    {
+        if (Run is null || !Run.CancelLead()) return false;
+        Cancel();
+        return true;
+    }
+
     public override void _PhysicsProcess(double delta)
     {
-        if (StepsItself) Step();
+        if (StepsItself)
+        {
+            _selfStepping = true;
+            Step();
+            _selfStepping = false;
+        }
         if (!_claimPending) return;
         _claimPending = false;
         Claim();
@@ -169,6 +230,8 @@ public partial class TelegraphZoneNode : Node3D
         foreach (var hurtbox in Hurtbox.All)
         {
             if (hurtbox.Target is not { } target || hurtbox.TargetId == _attackerId) continue;
+            // A hurtbox switched off (a dead enemy's) can't be touched, as for hitboxes.
+            if ((hurtbox.CollisionLayer & HitLayers.Hurtboxes) == 0) continue;
             if (!hurtbox.TryFootprint(out var feet, out var feetY, out var radius)) continue;
             if (!run.Zone.Contains(feet, feetY, radius)) continue;
             _pipeline.Submit(new HitClaim(_attackerId, hurtbox.TargetId, AttackId, _openActivation, tick, target.HitState));
@@ -180,7 +243,9 @@ public partial class TelegraphZoneNode : Node3D
     {
         if (_pipeline is null || AttackId is null || Run is null) return;
         var id = _pipeline.NewActivationId();
-        if (_pipeline.BeginActivation(_attackerId, AttackId, id, Team, Run.CasterPose)) _openActivation = id;
+        if (!_pipeline.BeginActivation(_attackerId, AttackId, id, Team, Run.CasterPose)) return;
+        _openActivation = id;
+        ActivationsOpened++;
     }
 
     private void EndActivation()
@@ -188,6 +253,15 @@ public partial class TelegraphZoneNode : Node3D
         if (_openActivation < 0) return;
         (HitPipeline.Instance ?? _pipeline)?.EndActivation(_attackerId, _openActivation);
         _openActivation = -1;
+    }
+
+    private float GroundBelow(System.Numerics.Vector2 at, float height)
+    {
+        if (!IsInsideTree()) return height;
+        var from = new Vector3(at.X, height + FloorProbeUp, at.Y);
+        var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * (FloorProbeUp + FloorProbeDown), FloorMask);
+        var hit = GetWorld3D().DirectSpaceState.IntersectRay(query);
+        return hit.Count > 0 ? hit["position"].AsVector3().Y : height;
     }
 
     private static BodyPose PoseOf(Node3D body)
@@ -219,6 +293,7 @@ public partial class TelegraphZoneNode : Node3D
         var extent = s.Kind == ZoneShapeKind.Rectangle ? Mathf.Max(s.Width / 2f, s.Length) : s.Radius;
         ((PlaneMesh)_mesh!.Mesh).Size = Vector2.One * (2f * Mathf.Max(extent, 0.01f));
         var m = _material!;
+        m.RenderPriority = orange ? 1 : 0;
         m.SetShaderParameter("kind", (int)s.Kind);
         m.SetShaderParameter("radius", s.Radius);
         m.SetShaderParameter("inner_radius", s.InnerRadius);
@@ -235,13 +310,16 @@ public partial class TelegraphZoneNode : Node3D
         if (_mesh is null) return;
         var shown = IsShown;
         _mesh.Visible = shown;
-        if (shown) _material!.SetShaderParameter("fill", Run!.Fill);
+        if (!shown) return;
+        _material!.SetShaderParameter("fill", Run!.Fill);
+        _material.SetShaderParameter("live", Run.IsActive ? 1f : 0f);
     }
 
     // Unlit, with an HDR colour so the environment's glow picks it up. Red: solid fill, thin edge. Orange:
     // diagonal stripes, thick edge, so the two differ by more than colour. The footprint is the same as
     // PlacedZone's (local x = right, y = forward), and the brighter part grows from the origin (a ring:
-    // from its hole) to the far edge as the fill goes from 0 to 1.
+    // from its hole) to the far edge as the fill goes from 0 to 1. Live (active ticks): brighter, denser,
+    // with a doubled edge, so the hit frames don't look like the last warning frame.
     private static readonly Shader ZoneShader = new()
     {
         Code = """
@@ -255,10 +333,11 @@ public partial class TelegraphZoneNode : Node3D
             uniform float rect_length = 1.0;
             uniform float angle_degrees = 90.0;
             uniform vec3 colour : source_color = vec3(1.0, 0.1, 0.05);
-            uniform float edge = 0.05;
+            uniform float edge = 0.1;
             uniform float stripe_period = 0.0;
             uniform float energy = 2.0;
             uniform float fill = 0.0;
+            uniform float live = 0.0;
 
             varying vec2 local;
 
@@ -303,13 +382,13 @@ public partial class TelegraphZoneNode : Node3D
                 if (!inside) {
                     discard;
                 }
-                float border = step(depth, edge);
-                float body = mix(0.12, 0.42, step(reach, fill));
+                float border = step(depth, edge * (1.0 + live));
+                float body = mix(mix(0.2, 0.42, step(reach, fill)), 0.62, live);
                 if (stripe_period > 0.0) {
                     body *= 1.6 * step(0.5, fract((p.x + p.y) / stripe_period));
                 }
-                ALBEDO = colour * energy;
-                ALPHA = clamp(max(border * 0.9, body), 0.0, 1.0);
+                ALBEDO = colour * energy * (1.0 + 0.6 * live);
+                ALPHA = clamp(max(border * mix(0.9, 1.0, live), body), 0.0, 1.0);
             }
             """,
     };

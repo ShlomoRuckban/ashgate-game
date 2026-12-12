@@ -53,13 +53,18 @@ internal sealed class ZoneBench
     }
 
     /// <summary>Starts a zone of <paramref name="shape"/> in <paramref name="colour"/> with its minimum lead, from the caster (or <paramref name="anchor"/>).</summary>
-    public void Fire(ZoneShape shape, WarningColour colour, BodyPose? anchor = null, int lead = 0, TelegraphZoneNode? zone = null)
+    public void Fire(ZoneShape shape, WarningColour colour, BodyPose? anchor = null, int lead = 0, TelegraphZoneNode? zone = null) =>
+        FireZone(new TelegraphZone(shape, colour, Math.Max(lead, TelegraphZone.MinLeadTicks(colour)), 6), anchor, zone);
+
+    /// <summary>Starts <paramref name="data"/> from <paramref name="caster"/> (default: the bench's caster), on the bench's zone node unless given another.</summary>
+    public void FireZone(TelegraphZone data, BodyPose? anchor = null, TelegraphZoneNode? zone = null, Node3D? caster = null)
     {
-        var data = new TelegraphZone(shape, colour, Math.Max(lead, TelegraphZone.MinLeadTicks(colour)), 6);
-        var spec = colour == WarningColour.Orange ? new AttackSpec(OrangeAttack, 20, GuardBreak: true) : new AttackSpec(RedAttack, 10);
-        if (!(zone ?? Zone)!.Start(data, spec, Caster!, Team.Enemies, anchor))
+        if (!(zone ?? Zone)!.Start(data, SpecFor(data.Colour), caster ?? Caster!, Team.Enemies, anchor))
             ScenarioContext.Fail("setup: the zone didn't start");
     }
+
+    public static AttackSpec SpecFor(WarningColour colour) =>
+        colour == WarningColour.Orange ? new AttackSpec(OrangeAttack, 20, GuardBreak: true) : new AttackSpec(RedAttack, 10);
 
     public static BodyPose PoseOf(Node3D body) =>
         new(new System.Numerics.Vector2(body.GlobalPosition.X, body.GlobalPosition.Z), body.GlobalRotation.Y);
@@ -345,8 +350,8 @@ public sealed class PlacedZoneOnPlayerGuardFacingAwayScenario : Scenario
 
 /// <summary>
 /// The fill grows on every drawn lead frame, is what the material draws, stays below the edge during the lead
-/// and reaches it (1) on the first live tick. A zone node freed mid-lead never opens an activation or hits, and
-/// one freed while live closes its activation on that tick.
+/// and reaches it (1) on the first live tick, the first tick drawn with the live look. Orange is drawn above red.
+/// A zone node freed mid-lead never opens an activation or hits, and one freed while live closes its activation on that tick.
 /// </summary>
 public sealed class ZoneFillAndFreeScenario : Scenario
 {
@@ -379,7 +384,8 @@ public sealed class ZoneFillAndFreeScenario : Scenario
             {
                 _openBaseline = HitPipeline.Instance!.OpenActivations;
                 _bench.Fire(OnPlayer, WarningColour.Orange, ZoneBench.PoseOf(DodgeSetup.Player(ctx)));
-            }, "an orange zone on the player");
+            }, "an orange zone on the player")
+            .Check(2, "orange is lifted higher and drawn later than red", _ => DrawnAbove(_bench.Zone!, TelegraphZoneNode.OrangeLift, 1));
         for (var f = 3; f <= 60; f++) s.At(f, WatchFill, "record the fill");
         s.Check(60, "the fill grew every drawn lead frame, matched the material, stayed below 1, and was 1 on the first live tick", ctx =>
             {
@@ -394,6 +400,8 @@ public sealed class ZoneFillAndFreeScenario : Scenario
                 _doomed = ZoneBench.NewZone(ctx);
                 _bench.Fire(OnPlayer, WarningColour.Red, ZoneBench.PoseOf(DodgeSetup.Player(ctx)), zone: _doomed);
             }, "a second zone node on the player")
+            .Check(70, "red sits at its own, lower lift and draws first", _ => DrawnAbove(_doomed!, TelegraphZoneNode.RedLift, 0)
+                && TelegraphZoneNode.OrangeLift > TelegraphZoneNode.RedLift)
             .At(80, ctx =>
             {
                 if (!_doomed!.IsShown || _doomed.IsLive) ScenarioContext.Fail("setup: the zone isn't mid-lead");
@@ -427,6 +435,7 @@ public sealed class ZoneFillAndFreeScenario : Scenario
         var zone = _bench.Zone!;
         if (!float.IsNaN(_fillOnLive) || !zone.IsShown) return;
         if (!Mathf.IsEqualApprox(zone.DrawnFill, zone.Run!.Fill)) ScenarioContext.Fail($"drawn fill {zone.DrawnFill} isn't the run's {zone.Run.Fill}");
+        if (zone.DrawnLive != zone.IsLive) ScenarioContext.Fail($"drawn live look {zone.DrawnLive} on a tick where the zone is live: {zone.IsLive}");
         if (zone.IsLive)
         {
             _fillOnLive = zone.DrawnFill;
@@ -436,6 +445,10 @@ public sealed class ZoneFillAndFreeScenario : Scenario
         if (ZoneBench.Drawn(zone)) _fills.Add(zone.DrawnFill);
         if (_fills.Count == TelegraphZone.MinOrangeLeadTicks / 2) ctx.Screenshot("fill_half");
     }
+
+    private static bool DrawnAbove(TelegraphZoneNode zone, float lift, int renderPriority) =>
+        Mathf.IsEqualApprox(zone.GlobalPosition.Y - zone.Run!.Zone.FloorY, lift, 1e-4f)
+        && zone.GetNode<MeshInstance3D>("Mesh").MaterialOverride.RenderPriority == renderPriority;
 
     private void WatchLiveFree(ScenarioContext ctx)
     {

@@ -67,7 +67,9 @@ public partial class ZonePractice : Node3D
     /// <summary>Raised when a zone starts (its lead's first tick), with its index in <see cref="Sequence"/>.</summary>
     public event Action<int>? ZoneStarted;
 
-    public static string AttackIdFor(WarningColour colour) => colour == WarningColour.Orange ? "zone_practice_orange" : "zone_practice_red";
+    /// <summary>Includes the damage, so two spots tuned differently never register the same id with different specs.</summary>
+    public static string AttackIdFor(WarningColour colour, int damage) =>
+        $"zone_practice_{(colour == WarningColour.Orange ? "orange" : "red")}_{damage}";
 
     public override void _Ready()
     {
@@ -121,8 +123,10 @@ public partial class ZonePractice : Node3D
         }
         var data = _sequence[Index];
         var damage = data.Colour == WarningColour.Orange ? OrangeDamage : RedDamage;
-        if (!_zone.Start(data, new AttackSpec(AttackIdFor(data.Colour), damage, data.GuardBreak), this, Team.Enemies)) return;
+        var started = _zone.Start(data, new AttackSpec(AttackIdFor(data.Colour, damage), damage, data.GuardBreak), this, Team.Enemies);
+        // A failed start (already logged) waits a full rest before trying again rather than logging every tick.
         _restLeft = RestTicks;
+        if (!started) return;
         ZonesStarted++;
         ZoneStarted?.Invoke(Index);
     }

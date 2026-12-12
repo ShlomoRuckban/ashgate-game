@@ -36,12 +36,14 @@ public enum AttackKind
     Slam,
 }
 
-/// <summary>How a target lies, as far as hits care. Attacks pass over a target that is down or getting up, except the down attack, which hits only a downed one.</summary>
+/// <summary>How a target lies, as far as hits care. Attacks pass over a target that is down, getting up, spawning or dead, except the down attack, which hits only a downed one.</summary>
 public enum TargetPosture
 {
     Upright,
     Downed,
     GettingUp,
+    Spawning,
+    Dead,
 }
 
 /// <summary>
@@ -85,9 +87,10 @@ public enum Team
 
 /// <summary>
 /// The parts of a target's state that decide a hit's outcome. <see cref="Guard"/>
-/// is the raised guard, or null when the target isn't guarding.
+/// is the raised guard, or null when the target isn't guarding. <see cref="HpLeft"/> is the
+/// HP of a target that can die, or null for one that never dies (the training dummy).
 /// </summary>
-public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null);
+public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null, int? HpLeft = null);
 
 /// <summary>
 /// A client's report that a hitbox touched a target: the attacker, the target,
@@ -145,7 +148,8 @@ public enum ClaimProblemKind
     SameTeam,
 
     /// <summary>
-    /// The attack can't hit the target's posture: a target down or getting up for most attacks, any target not downed for the down attack.
+    /// The attack can't hit the target's posture: a target down, getting up, spawning or dead for most attacks, any target not downed for the down attack.
+    /// Also a target that an earlier claim in the same <see cref="HitResolver.Resolve"/> already took to 0 HP.
     /// Dropped without using the target up; expected, not an error.
     /// </summary>
     PassedOver,

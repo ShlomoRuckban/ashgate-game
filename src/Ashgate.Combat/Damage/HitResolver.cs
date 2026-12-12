@@ -9,8 +9,10 @@ namespace Ashgate.Combat.Damage;
 /// by the authority's own simulation (<see cref="BeginActivation"/>), never by
 /// a claim, so a claim can't invent a swing. A target on the activation's
 /// team is never hit (<see cref="ClaimProblemKind.SameTeam"/>), and a target
-/// that is down or getting up is passed over (<see cref="ClaimProblemKind.PassedOver"/>);
+/// that is down, getting up, spawning or dead is passed over (<see cref="ClaimProblemKind.PassedOver"/>);
 /// the down attack is the other way round: it passes over every target that isn't downed.
+/// A target with <see cref="TargetSnapshot.HpLeft"/> takes at most that much damage in one
+/// <see cref="Resolve"/>, and once a claim kills it, later claims in the batch pass over it.
 /// Guards (M3.5b) are decided from the target's guard state and the positions and facing
 /// (<c>poseOf</c>) of the target and the attack's guard source (the attacker, or its projectile),
 /// all from the resolver's own view.
@@ -25,6 +27,7 @@ public sealed class HitResolver
     private readonly List<HitClaim> _pending = [];
     private readonly List<HitEvent> _events = [];
     private readonly List<ClaimProblem> _problems = [];
+    private readonly Dictionary<ulong, int> _dealtThisBatch = [];
 
     /// <param name="targetState">The target's current state by id, or null when it no longer exists.</param>
     /// <param name="poseOf">
@@ -92,6 +95,7 @@ public sealed class HitResolver
     {
         _events.Clear();
         _problems.Clear();
+        _dealtThisBatch.Clear();
         _pending.Sort(static (a, b) =>
         {
             var c = a.Tick.CompareTo(b.Tick);
@@ -136,6 +140,13 @@ public sealed class HitResolver
                 _problems.Add(new ClaimProblem(claim, ClaimProblemKind.PassedOver, state));
                 continue;
             }
+            // Events are applied after the batch, so the snapshot's HP doesn't yet count earlier claims in it.
+            var hpLeft = state.HpLeft is { } hp ? hp - _dealtThisBatch.GetValueOrDefault(claim.TargetId) : (int?)null;
+            if (hpLeft <= 0)
+            {
+                _problems.Add(new ClaimProblem(claim, ClaimProblemKind.PassedOver, state));
+                continue;
+            }
 
             var firstTouch = activation.Hits.FirstTouch(claim.TargetId, claim.Tick);
             var targetPose = _poseOf?.Invoke(claim.TargetId);
@@ -151,7 +162,13 @@ public sealed class HitResolver
             if (activation.Hits.Touch(claim.TargetId, resolved) is not { } outcome) continue;
 
             var landed = outcome.Lands();
-            _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, landed ? attack.Damage : 0, outcome, claim.Tick,
+            var damage = landed ? attack.Damage : 0;
+            if (hpLeft is { } left)
+            {
+                damage = Math.Clamp(damage, 0, left);
+                _dealtThisBatch[claim.TargetId] = _dealtThisBatch.GetValueOrDefault(claim.TargetId) + damage;
+            }
+            _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick,
                 landed ? attack.Reaction : default, landed && firstLanded, attack.Kind, away));
         }
         _pending.Clear();
@@ -177,7 +194,7 @@ public sealed class HitResolver
         return (caster.Position, targetPose is { } to ? GuardRules.Away(caster, to.Position) : default);
     }
 
-    /// <summary>Only the down attack hits a downed target, and it hits nothing else; nothing hits a target getting up.</summary>
+    /// <summary>Only the down attack hits a downed target, and it hits nothing else; nothing hits a target getting up, spawning or dead.</summary>
     public static bool CanHit(AttackKind kind, TargetPosture posture) =>
         kind == AttackKind.DownAttack ? posture == TargetPosture.Downed : posture == TargetPosture.Upright;
 

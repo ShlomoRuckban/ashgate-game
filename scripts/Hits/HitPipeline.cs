@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Diagnostics;
 using Godot;
 
 namespace Ashgate.Hits;
@@ -22,8 +23,7 @@ public partial class HitPipeline : Node
     private readonly HitResolver _resolver = new(StateOf);
     private readonly List<(ulong Attacker, long Activation)> _ended = [];
     private long _nextActivationId = 1;
-    private long _lastProblemLogTick = long.MinValue;
-    private int _unloggedProblems;
+    private readonly LogThrottle _problemLog = new(ProblemLogIntervalTicks);
 
     /// <summary>At most one claim-problem line per this many physics ticks; the rest are counted.</summary>
     public const int ProblemLogIntervalTicks = 60;
@@ -99,17 +99,10 @@ public partial class HitPipeline : Node
     private void Report(ClaimProblem p)
     {
         ProblemCount++;
-        var tick = (long)Engine.GetPhysicsFrames();
-        if (tick - _lastProblemLogTick < ProblemLogIntervalTicks)
-        {
-            _unloggedProblems++;
-            return;
-        }
+        if (!_problemLog.ShouldLog((long)Engine.GetPhysicsFrames(), out var skipped)) return;
         // Expected online (latency, stale claims), so logged, not raised as an error.
         var c = p.Claim;
         GD.Print($"[hits] claim {p.Kind}: attack '{c.AttackId}' activation {c.ActivationId} attacker {c.AttackerId} target {c.TargetId} " +
-                 $"tick {c.Tick} seen {c.SeenState} actual {p.ActualState?.ToString() ?? "none"} ({_unloggedProblems} more not logged since the last line)");
-        _lastProblemLogTick = tick;
-        _unloggedProblems = 0;
+                 $"tick {c.Tick} seen {c.SeenState} actual {p.ActualState?.ToString() ?? "none"} ({skipped} more not logged since the last line)");
     }
 }

@@ -1,4 +1,5 @@
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Diagnostics;
 using Godot;
 
 namespace Ashgate.Hits;
@@ -55,6 +56,7 @@ public partial class Hitbox : Area3D
     private bool _queryPending;
     private bool _selfStepping;
     private bool _warnedDoubleStep;
+    private readonly LogThrottle _capLog = new(HitPipeline.ProblemLogIntervalTicks);
 
     private const int QueryCap = 32;
     private const int MaxQueryCap = 256;
@@ -185,7 +187,8 @@ public partial class Hitbox : Area3D
             cap *= 2;
             hits = space.IntersectShape(_query, cap);
         }
-        if (hits.Count >= MaxQueryCap) GD.Print($"[hits] {Name}: {hits.Count} overlaps reached the query cap; some targets may be missed");
+        if (hits.Count >= MaxQueryCap && _capLog.ShouldLog(tick, out var skipped))
+            GD.Print($"[hits] {Name}: {hits.Count} overlaps reached the query cap; some targets may be missed ({skipped} more not logged since the last line)");
         foreach (var hit in hits)
         {
             if (hit["collider"].AsGodotObject() is not Hurtbox { Target: { } target } hurtbox) continue;

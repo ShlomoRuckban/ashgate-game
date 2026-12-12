@@ -50,7 +50,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Review:** to be run by the orchestrator (test-runner, plan-reviewer, designer, then pr-reviewer on the PR).
 - **For M4.4c:** build each room from `Room` (copy `GruntRoom.tscn`'s node names: `EntryGate`, `ExitGate`, `EntryTrigger`, `Bounds/Shape`, `SpawnPoints`, `Enemies`, `Navigation`) with its own `config/rooms/*.tres`; `room_data_clean` covers every scene in `scenes/rooms/`. The room's `FlowEvent` gives seal and clear for the run hooks; `Room.Load` restarts a room. A room's corridor stubs end in walls today: the dungeon joins rooms by putting the next room's entry corridor at the exit.
 - **For M4.6a:** `Room` treats every player as living (`PlayerOnEntryTrigger(playerLiving: true, ...)` and `LivingPlayerInside`); pass the player's living flag in both.
-- Checks run here: `dotnet build Ashgate.sln` (0 warnings), `dotnet test Ashgate.sln` (1374 pass), headless import (no errors), `tools/run-scenarios.sh` (178 of 178), all before merging `origin/dev`; then the build, the unit tests and the room scenarios again after the merge.
+- Checks run here: `dotnet build Ashgate.sln` (0 warnings), `dotnet test Ashgate.sln` (1374 pass), headless import (no errors), `tools/run-scenarios.sh` (178 of 178), all before merging `origin/dev`; after merging it (M4.5d, engine-free only): build 0 warnings, 1400 unit tests pass, the 14 room scenarios and `boot` pass.
 - Screenshots: the `Screenshot` steps are in the scenarios; the orchestrator renders them (SR is using the PC, so no windowed runs here).
 
 ## 2026-12-12: M4.5d Boss avoidability check (engine-free)

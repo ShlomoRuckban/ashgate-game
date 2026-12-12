@@ -111,6 +111,28 @@ public class HitResolverTests
     {
         Assert.True(_resolver.RegisterAttack(new AttackSpec("bash", 10, Reaction: new HitReaction(6, 0.4f, 8))));
         Assert.False(_resolver.RegisterAttack(new AttackSpec("bash", 10, Reaction: new HitReaction(7, 0.4f, 8))));
+        Assert.False(_resolver.RegisterAttack(new AttackSpec("bash", 10, Reaction: new HitReaction(6, 0.4f, 8, KnocksDown: true))));
+    }
+
+    [Fact]
+    public void The_knocks_down_flag_survives_clamping_and_reaches_a_landed_hits_event_only()
+    {
+        Assert.True(_resolver.RegisterAttack(new AttackSpec("sweep", 10, Reaction: new HitReaction(500, 1f, 8, KnocksDown: true))));
+        Assert.True(_resolver.Attack("sweep")!.Reaction.KnocksDown);
+        Assert.True(Assert.Single(Resolve(Claim(1, 100, attack: "sweep"))).Reaction.KnocksDown);
+        _world[200] = Dodging;
+        Assert.False(Assert.Single(Resolve(Claim(1, 200, activation: 2, attack: "sweep", seen: Dodging))).Reaction.KnocksDown);
+    }
+
+    [Theory]
+    [InlineData(TargetPosture.Downed)]
+    [InlineData(TargetPosture.GettingUp)]
+    public void A_player_floored_or_getting_up_is_passed_over_by_enemy_attacks(TargetPosture posture)
+    {
+        var player = new TargetSnapshot(false, false, Team.Players, posture);
+        _world[100] = player;
+        Assert.Empty(Resolve(Claim(1, 100, seen: player, team: Team.Enemies)));
+        Assert.Equal(ClaimProblemKind.PassedOver, Assert.Single(_resolver.Problems).Kind);
     }
 
     [Fact]

@@ -482,7 +482,8 @@ public sealed class KnockbackHitIntoPinnedPlayerScenario : Scenario
 /// </summary>
 public sealed class ComboTimeoutHitStopScenario : Scenario
 {
-    private const int HitStop = 10;
+    // Four hits 20 ticks apart stay under the freeze budget (24 in 60) at 6 ticks each, so every hit freezes in full.
+    private const int HitStop = 6;
     private static readonly int[] OwnHits = [10, 20, 30];
     private static readonly int[] EnemyHits = [40, 60, 80, 100];
     private const int Last = 260;

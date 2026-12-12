@@ -19,6 +19,9 @@ public interface IMotorActions
 
     /// <summary>Uses up every waiting holster press; called when an attack or dodge starts, so none fires after it.</summary>
     void DropHolster() { }
+
+    /// <summary>Uses up every waiting dodge, jump and holster press; called while the character is floored, so none fires after the get-up.</summary>
+    void DropAll() => DropHolster();
 }
 
 /// <summary>
@@ -38,6 +41,8 @@ public sealed class BufferedMotorActions(InputBuffer buffer, int jumpBufferTicks
     public bool TryTakeHolster() => TryTake(CommandKind.Holster, jumpBufferTicks, out _);
 
     public void DropHolster() => buffer.ConsumeAll(c => c.Kind == CommandKind.Holster);
+
+    public void DropAll() => buffer.ConsumeAll(c => c.Kind is CommandKind.Dodge or CommandKind.Jump or CommandKind.Holster);
 
     private bool TryTake(CommandKind kind, int window, out InputCommand press)
     {

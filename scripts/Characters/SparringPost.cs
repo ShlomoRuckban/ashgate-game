@@ -15,8 +15,8 @@ namespace Ashgate.Characters;
 /// its <see cref="TargetStateMachine"/> (one tick per physics tick, paused
 /// while frozen); while <see cref="TargetState.Staggered"/> it doesn't swing
 /// and leans back with its arm dropped. A perfect guard against its swing
-/// staggers it. On the enemies' team. A stand-in for
-/// enemies until M4.
+/// staggers it. A landed swing freezes, flinches and pushes back the player by its
+/// hit reaction data. On the enemies' team. A stand-in for enemies until M4.
 /// </summary>
 public partial class SparringPost : Node3D
 {
@@ -61,7 +61,10 @@ public partial class SparringPost : Node3D
 
     [Export(PropertyHint.Range, "0,1000,1")] public int OrangeDamage { get; set; } = 20;
 
-    /// <summary>The attack id is this plus the damage (<c>sparring_red_10</c>), so posts with other damage get their own id.</summary>
+    /// <summary>
+    /// The attack id is this plus the damage (<c>sparring_red_10</c>), so posts with other damage get their own id.
+    /// A post with the same damage but another hit reaction needs its own prefix: one id is one set of attack data.
+    /// </summary>
     [Export] public string RedAttackPrefix { get; set; } = "sparring_red";
 
     [Export] public string OrangeAttackPrefix { get; set; } = "sparring_orange";
@@ -80,6 +83,21 @@ public partial class SparringPost : Node3D
     /// lands only when the target's centre is inside the marker.
     /// </summary>
     [Export(PropertyHint.Range, "0,2,0.01,suffix:m")] public float TargetRadius { get; set; } = 0.35f;
+
+    /// <summary>World ticks a landed red swing freezes the player (<see cref="HitReaction"/>).</summary>
+    [ExportGroup("Hit reaction")]
+    [Export(PropertyHint.Range, "0,30,1,suffix:ticks")] public int RedHitStopTicks { get; set; } = 8;
+
+    /// <summary>How far a landed red swing pushes the player away from the post.</summary>
+    [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float RedKnockbackDistance { get; set; } = 0.6f;
+
+    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int RedKnockbackTicks { get; set; } = 8;
+
+    [Export(PropertyHint.Range, "0,30,1,suffix:ticks")] public int OrangeHitStopTicks { get; set; } = 10;
+
+    [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float OrangeKnockbackDistance { get; set; } = 1.0f;
+
+    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int OrangeKnockbackTicks { get; set; } = 10;
 
     private static readonly Color RedColour = new(1f, 0.08f, 0.04f);
     private static readonly Color OrangeColour = new(1f, 0.32f, 0f);
@@ -140,8 +158,10 @@ public partial class SparringPost : Node3D
         _state = new TargetStateMachine(targetTuning);
 
         HitboxSize = ShrunkHitSize();
-        _redHitbox = AddHitbox("RedHitbox", $"{RedAttackPrefix}_{RedDamage}", RedDamage, guardBreak: false);
-        _orangeHitbox = AddHitbox("OrangeHitbox", $"{OrangeAttackPrefix}_{OrangeDamage}", OrangeDamage, guardBreak: true);
+        _redHitbox = AddHitbox("RedHitbox", $"{RedAttackPrefix}_{RedDamage}", RedDamage, guardBreak: false,
+            new HitReaction(RedHitStopTicks, RedKnockbackDistance, RedKnockbackTicks));
+        _orangeHitbox = AddHitbox("OrangeHitbox", $"{OrangeAttackPrefix}_{OrangeDamage}", OrangeDamage, guardBreak: true,
+            new HitReaction(OrangeHitStopTicks, OrangeKnockbackDistance, OrangeKnockbackTicks));
         _redMarker = AddMarker("RedMarker", RedColour, edge: 0.05f, stripePeriod: 0f);
         _orangeMarker = AddMarker("OrangeMarker", OrangeColour, edge: 0.14f, stripePeriod: 0.35f);
         _upper = GetNodeOrNull<Node3D>("Upper");
@@ -232,13 +252,14 @@ public partial class SparringPost : Node3D
         return swings;
     }
 
-    private Hitbox AddHitbox(string name, string attackId, int damage, bool guardBreak)
+    private Hitbox AddHitbox(string name, string attackId, int damage, bool guardBreak, HitReaction reaction)
     {
         // Centred on the marker: Offset is the box's bottom centre, so shrinking keeps the centre.
         var hitbox = new Hitbox
         {
             Name = name, AttackId = attackId, Damage = damage, GuardBreak = guardBreak, Team = Team.Enemies,
             Size = HitboxSize, Offset = HitOffset, Attacker = this,
+            HitStopTicks = reaction.HitStopTicks, KnockbackDistance = reaction.KnockbackDistance, KnockbackTicks = reaction.KnockbackTicks,
         };
         AddChild(hitbox);
         return hitbox;

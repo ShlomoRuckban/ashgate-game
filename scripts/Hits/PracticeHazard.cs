@@ -24,6 +24,14 @@ public partial class PracticeHazard : Node3D
 
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int TelegraphTicks { get; set; } = 40;
 
+    /// <summary>World ticks a landed hit freezes the player (<see cref="Hitbox.HitStopTicks"/>).</summary>
+    [Export(PropertyHint.Range, "0,30,1,suffix:ticks")] public int HitStopTicks { get; set; } = 6;
+
+    /// <summary>How far a landed hit pushes the player away from the hazard's centre.</summary>
+    [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float KnockbackDistance { get; set; } = 0.5f;
+
+    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int KnockbackTicks { get; set; } = 8;
+
     private static readonly Color IdleColor = new(0.8f, 0.1f, 0.05f, 0.12f);
     private static readonly Color WarnColor = new(1f, 0.45f, 0.05f, 0.3f);
     private static readonly Color ActiveColor = new(1f, 0.15f, 0.05f, 0.4f);
@@ -39,7 +47,11 @@ public partial class PracticeHazard : Node3D
 
     public override void _Ready()
     {
-        _hitbox = new Hitbox { Name = "Hitbox", AttackId = AttackId, Damage = Damage, Size = Size, Attacker = this };
+        _hitbox = new Hitbox
+        {
+            Name = "Hitbox", AttackId = AttackId, Damage = Damage, Size = Size, Attacker = this,
+            HitStopTicks = HitStopTicks, KnockbackDistance = KnockbackDistance, KnockbackTicks = KnockbackTicks,
+        };
         AddChild(_hitbox);
 
         _material = new StandardMaterial3D

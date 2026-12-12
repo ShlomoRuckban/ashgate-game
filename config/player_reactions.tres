@@ -1,0 +1,11 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/ReactionData.cs" id="1_reactions"]
+
+[resource]
+script = ExtResource("1_reactions")
+FlinchTicks = 8
+KnockdownTicks = 40
+GetUpTicks = 20
+GetUpInvulnerableTicks = 30
+KnockdownGuardTicks = 90

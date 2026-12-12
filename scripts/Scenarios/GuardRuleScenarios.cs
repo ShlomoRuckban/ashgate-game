@@ -354,6 +354,8 @@ public sealed class GuardPushbackStopsAtLedgeScenario : Scenario
         var player = DodgeSetup.Player(ctx);
         if (_blockFrame < 0 && _log.Hits.Count >= 1) _blockFrame = ctx.Frame;
         if (_blockFrame > 0 && ctx.Frame == _blockFrame + 4) ctx.Screenshot("ledge_block");
+        // Only the block is under test: the orange swing after it would knock the player off the ledge (knockback at ledges is undecided).
+        if (_blockFrame > 0 && ctx.Frame == _blockFrame + player.Motor.Guard.PushbackTicks + 4) SparringSetup.Post(ctx).CycleEnabled = false;
         if (!player.StandsOnFloor && _offFloorFrame < 0) _offFloorFrame = ctx.Frame;
         _maxX = Mathf.Max(_maxX, player.GlobalPosition.X);
     }

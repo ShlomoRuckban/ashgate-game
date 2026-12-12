@@ -23,10 +23,10 @@ internal sealed class AttackSim
     /// <param name="launcher">Also fires the launcher's sequence (<c>S+L</c>); off by default, so S+LMB is a plain click.</param>
     /// <param name="downAttack">Also takes F presses for the down attack; off by default.</param>
     public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null, GuardTuning? guard = null, bool launcher = false,
-        bool downAttack = false)
+        bool downAttack = false, ReactionTuning? reactions = null)
     {
         Chains = chains;
-        Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains, guard);
+        Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains, guard, reactions);
         _actions = new BufferedMotorActions(Buffer, Motor.Tuning.JumpBufferTicks, Motor.Dodge.BufferTicks);
         _attacks = new BufferedAttackActions(Buffer, chains.BufferTicks);
         if (launcher) _launches = new BufferedLaunchActions(Buffer, chains.BufferTicks);

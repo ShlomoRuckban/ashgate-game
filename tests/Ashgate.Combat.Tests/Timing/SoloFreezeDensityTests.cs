@@ -44,7 +44,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     public void The_densest_solo_string_on_one_target_stays_under_the_default_budget()
     {
         var shipped = LoadShipped();
-        var budget = new FreezeBudget();
+        var budget = ShippedBudget();
         var best = (Frozen: -1, Script: new List<Act>(), Hits: new List<Hit>());
         var strings = 0;
 
@@ -76,8 +76,26 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             $"densest solo string freezes the target {best.Frozen} ticks in {budget.WindowTicks}, reaching the budget {budget.FrozenTicks}: {described}");
 
         // Fed through the budget, every hit of that string freezes for its full hit-stop.
-        var stop = new HitStop();
+        var stop = new HitStop { Budget = budget };
         foreach (var (tick, hitStop, _) in WorldHits(best.Hits)) Assert.Equal(hitStop, stop.StartReceived(tick, hitStop));
+    }
+
+    /// <summary>The budget the game loads (config/freeze_budget.tres), which must already be valid.</summary>
+    private static FreezeBudget ShippedBudget()
+    {
+        var fields = ReadTres(Path.Combine(RepoRoot(), "config", "freeze_budget.tres"))["resource"];
+        Assert.True(fields.ContainsKey(nameof(FreezeBudget.FrozenTicks)) && fields.ContainsKey(nameof(FreezeBudget.WindowTicks)),
+            "config/freeze_budget.tres should set both numbers");
+        var budget = Fill(new FreezeBudget(), fields);
+        Assert.Equal(budget, budget.Sanitized(out _));
+        return budget;
+    }
+
+    [Fact]
+    public void The_shipped_budget_is_the_default()
+    {
+        // The default stands for the shipped file wherever no data is loaded (enemies built in code, tests).
+        Assert.Equal(new FreezeBudget(), ShippedBudget());
     }
 
     [Fact]

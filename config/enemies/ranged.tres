@@ -51,7 +51,6 @@ RetargetTicks = 30
 RetargetMargin = 1.0
 UninterruptibleTailTicks = 8
 SlotClass = 1
-HoldDistance = 8.0
 SlotSwitchDistance = 6.0
 SlotTimeoutTicks = 180
 MinAttackCycleTicks = 45

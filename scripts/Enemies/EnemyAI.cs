@@ -25,7 +25,8 @@ namespace Ashgate.Enemies;
 /// Leaving the tree ends its attack and gives back its slot; entering under another slots owner (a reparent) joins
 /// that owner's slots. The kind picks its tactics (<see cref="EnemyKindData.CreateTactics"/>). A projectile attack fires
 /// a <see cref="ProjectileNode"/> (a sibling of the enemy, so it outlives it) on its line zone's first active tick; the
-/// line stays up through the flight, so a new attack takes zone nodes that aren't showing.
+/// line, cut at the first wall in its way, stays up through the flight, so a new attack takes zone nodes that aren't
+/// showing, and a reset or reparent ends only zones still in their lead (<see cref="CancelZonesInLead"/>).
 /// </summary>
 public partial class EnemyAI : Node
 {
@@ -45,6 +46,12 @@ public partial class EnemyAI : Node
 
     /// <summary>While walking a path, it faces the next corner instead of the target once they are this far apart.</summary>
     [Export(PropertyHint.Range, "0,180,1,suffix:deg")] public float FaceCornerAngleDegrees { get; set; } = 60f;
+
+    /// <summary>What a shot's drawn line stops at ("world", as the shot's own wall check).</summary>
+    [Export(PropertyHint.Layers3DPhysics)] public uint ShotWallMask { get; set; } = 1;
+
+    /// <summary>A line cut by a wall is never drawn shorter than this.</summary>
+    private const float MinLineLength = 0.05f;
 
     private Enemy? _enemy;
     private EnemyBrain? _brain;
@@ -146,9 +153,18 @@ public partial class EnemyAI : Node
         if (_brain is null) return;
         _brain.Reset();
         _brain.Leave();
-        foreach (var zone in _zones) zone.Cancel();
-        _pendingShot = null;
+        CancelZonesInLead();
         if (_enemy is not null) _enemy.WindupArmor = false;
+    }
+
+    /// <summary>
+    /// Ends every zone still in its lead, so it never hits, and the shot it would fire. Call after resetting the brain
+    /// from outside. A line whose shot is in flight belongs to the shot and stays until the shot ends.
+    /// </summary>
+    public void CancelZonesInLead()
+    {
+        foreach (var zone in _zones) zone.CasterInterrupted();
+        _pendingShot = null;
     }
 
     public override void _PhysicsProcess(double delta)
@@ -201,6 +217,9 @@ public partial class EnemyAI : Node
         return offBy > Mathf.DegToRad(FaceCornerAngleDegrees) && offBy <= Mathf.Pi / 2f ? cornerYaw : output.Facing;
     }
 
+    /// <summary>Whether it saw its target on its latest tick.</summary>
+    public bool SeesTarget => _brain is not null && TargetInSight();
+
     private bool TargetInSight()
     {
         foreach (var p in _players)
@@ -221,11 +240,29 @@ public partial class EnemyAI : Node
             var zone = started.Zones[i];
             var node = FreeZone(ref next);
             node.Start(zone.Zone, spec, enemy, Team.Enemies, anchor: zone.Anchor);
-            if (i == 0 && started.Attack.Projectile is not null && node.Run is { } run)
-                _pendingShot = new PendingShot(started.Attack, started.CasterPose, node, run);
+            if (i == 0 && started.Attack.Projectile is { } shot && node.Run is { } run
+                && TrimLineAtWall(node, run, zone.Zone, shot, spec, zone.Anchor) is { } line)
+                _pendingShot = new PendingShot(started.Attack, started.CasterPose, node, line);
         }
         AttacksStarted++;
         AttackStarted?.Invoke(started);
+    }
+
+    /// <summary>
+    /// Restarts a shot's line cut at the first wall in its way when the windup starts, so it isn't drawn through walls
+    /// (the shot itself still checks walls as it flies). Returns the line's run, or null if the restart failed.
+    /// </summary>
+    private TelegraphRun? TrimLineAtWall(TelegraphZoneNode node, TelegraphRun run, TelegraphZone data, ProjectileSpec shot, AttackSpec spec, BodyPose anchor)
+    {
+        var placed = run.Zone;
+        var forward = new BodyPose(placed.Origin, placed.Yaw).Forward;
+        var from = new Vector3(placed.Origin.X, placed.FloorY + shot.MuzzleHeight, placed.Origin.Y);
+        var to = from + new Vector3(forward.X, 0f, forward.Y) * data.Shape.Length;
+        var hit = _enemy!.GetWorld3D().DirectSpaceState.IntersectRay(PhysicsRayQueryParameters3D.Create(from, to, ShotWallMask));
+        if (hit.Count == 0) return run;
+        var length = Mathf.Max(from.DistanceTo(hit["position"].AsVector3()), MinLineLength);
+        var trimmed = data with { Shape = data.Shape with { Length = length } };
+        return node.Start(trimmed, spec, _enemy, Team.Enemies, anchor: anchor, floorY: placed.FloorY) ? node.Run : null;
     }
 
     /// <summary>The next zone node from <paramref name="next"/> on that isn't showing anything (a shot's line stays up through its flight), or a new one.</summary>

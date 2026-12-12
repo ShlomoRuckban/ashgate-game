@@ -195,10 +195,31 @@ public class ProjectileTests
         Assert.True(data.WarningOnly);
         Assert.Equal(WarningColour.Red, data.Colour);
         Assert.Equal(42, data.LeadTicks);
-        Assert.Equal((Shot with { Range = 16f }).FlightTicks, data.ActiveTicks);
+        Assert.Equal((Shot with { Range = 16f }).FlightTicks + 1, data.ActiveTicks);
         // Sanitizing again finds nothing to report.
         clean.Sanitized(out var again);
         Assert.Empty(again);
+    }
+
+    [Fact]
+    public void The_line_is_shown_on_every_tick_the_shot_flies_including_its_last_step()
+    {
+        var clean = Bolt().Sanitized(out _)!;
+        var caster = new BodyPose(Vector2.Zero, 0f);
+        var run = new TelegraphRun(clean.ZoneData(clean.Zones[0]), caster);
+        var tick = 0L;
+        while (!run.IsActive && tick < 100) run.Step(++tick);
+        Assert.True(run.IsActive);
+        // The shot is fired on the line's first active tick and steps from the next one.
+        var flight = new ProjectileFlight(clean.Projectile!, caster);
+        while (!flight.AtRange)
+        {
+            run.Step(++tick);
+            flight.Step();
+            Assert.True(run.IsActive, $"tick {tick}: the line is gone at {flight.Travelled:0.00} m of {flight.Spec.Range}");
+        }
+        run.Step(++tick);
+        Assert.Equal(TelegraphPhase.Done, run.Phase);
     }
 
     [Fact]

@@ -176,8 +176,11 @@ public abstract class RangedFrontScenario : Scenario
 
     protected virtual Vector3 ArcherSpot => RangedBench.ArcherSpot;
 
+    /// <summary>The player's starting yaw (0 faces -Z, toward the archer).</summary>
+    protected virtual float PlayerYaw => 0f;
+
     protected ScenarioScript Setup(ScenarioScript s, Action<Enemy>? configure = null) => s
-        .At(0, ctx => B.Start(ctx, RangedBench.PlayerSpot), "player in the east column, facing -Z")
+        .At(0, ctx => B.Start(ctx, RangedBench.PlayerSpot, PlayerYaw), "player in the east column")
         .At(1, ctx => Archer = B.Spawn(ctx, ArcherSpot, configure: configure), "an archer in front of the player");
 
     /// <summary>The frame whose step first sees the first shot (the same way <see cref="ShownAt"/> sees the line).</summary>
@@ -307,6 +310,66 @@ public sealed class RangedGuardSideScenario : RangedFrontScenario
             .At(Last, _ => B.Stop(), "stop listening")
             .End(Last);
     }
+}
+
+/// <summary>
+/// A held guard facing away from where the shot came from doesn't block it: the shot lands as one full Hit with the
+/// bolt's damage and ends on the player. Derived scenarios set how far the player is turned from the archer.
+/// </summary>
+public abstract class RangedGuardTurnedScenario : RangedFrontScenario
+{
+    private const int Last = 200;
+    private float _turnedAtHit = -1f;
+
+    /// <summary>How far the player is turned from facing the archer, in degrees.</summary>
+    protected abstract float TurnedDegrees { get; }
+
+    protected override float PlayerYaw => Mathf.DegToRad(TurnedDegrees);
+
+    public override void Build(ScenarioScript s)
+    {
+        Setup(s).Press(2, InputActions.Guard);
+        B.EveryFrame(s, 3, Last, ctx =>
+        {
+            if (B.PlayerHits.Count == 1 && B.PlayerHits[0].Frame == ctx.Frame - 1)
+            {
+                var p = RangedBench.Player(ctx);
+                var toArcher = Archer!.GlobalPosition - p.GlobalPosition;
+                _turnedAtHit = Mathf.RadToDeg(Mathf.Abs(Mathf.AngleDifference(p.GlobalRotation.Y, Mathf.Atan2(-toArcher.X, -toArcher.Z))));
+                ctx.Screenshot("hit_guard_turned");
+            }
+        });
+        s.Check(Last, "the player was still turned away from the archer when the shot landed", ctx =>
+            {
+                ctx.Log($"player {_turnedAtHit:0} deg off the archer at the hit, wanted {TurnedDegrees:0}");
+                return Mathf.Abs(_turnedAtHit - TurnedDegrees) < 5f;
+            })
+            .Check(Last, "the guard didn't block: one full Hit with the bolt's damage, and the shot ended on the player", ctx =>
+            {
+                ctx.Log($"hits: {B.HitsText()}, shots: {B.ShotsText()}");
+                return B.PlayerHits.Count == 1 && B.PlayerHits[0].Hit.Outcome == HitOutcome.Hit
+                    && B.PlayerHits[0].Hit.Damage == RangedBench.Bolt(Archer!).Damage && FirstShot is { End: ProjectileEnd.Target };
+            })
+            .Release(Last, InputActions.Guard)
+            .At(Last, _ => B.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>Guard held with the player's back to the archer.</summary>
+public sealed class RangedGuardFacingAwayScenario : RangedGuardTurnedScenario
+{
+    public override string Name => "ranged_guard_facing_away";
+
+    protected override float TurnedDegrees => 180f;
+}
+
+/// <summary>Guard held with the player turned 90° from the line of fire (outside the guard's 120° arc).</summary>
+public sealed class RangedGuardTurnedAsideScenario : RangedGuardTurnedScenario
+{
+    public override string Name => "ranged_guard_turned_aside";
+
+    protected override float TurnedDegrees => 90f;
 }
 
 /// <summary>A guard pressed 3 ticks before the shot reaches the player is a perfect guard, which staggers the archer.</summary>
@@ -594,6 +657,171 @@ public sealed class RangedFlinchCancelsScenario : RangedFrontScenario
                     && B.Shots.All(shot => shot.FiredFrame > _cancelledAt + RangedBench.Bolt(Archer!).WindupTicks) && B.PlayerHits.All(h => h.Frame > _cancelledAt);
             })
             .At(Last, _ => B.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// On the frame the first shot is first seen, the archer is reset from outside (its brain reset and its zones in lead
+/// ended, as a room putting it back does) and reparented under a new node: the shot's line stays shown on every frame
+/// until the shot ends, and goes with it.
+/// </summary>
+public sealed class RangedResetKeepsLineScenario : RangedFrontScenario
+{
+    private const int Last = 200;
+    private TelegraphZoneNode? _line;
+    private TelegraphRun? _lineRun;
+    private Node3D? _pack;
+    private bool _reset;
+    private int _shownInFlight;
+    private string? _lineGone;
+    private bool _goneAfter;
+
+    public override string Name => "ranged_reset_keeps_line";
+
+    private bool LineShown => _line is not null && ReferenceEquals(_line.Run, _lineRun) && _line.IsShown;
+
+    public override void Build(ScenarioScript s)
+    {
+        Setup(s);
+        B.EveryFrame(s, 2, Last, ctx =>
+        {
+            if (!_reset && FirstShot is not null)
+            {
+                _reset = true;
+                var ai = RangedBench.AI(Archer!);
+                _line = ai.Zones.FirstOrDefault(z => z.Run is { IsActive: true });
+                _lineRun = _line?.Run;
+                RangedBench.Brain(Archer!).Reset();
+                ai.CancelZonesInLead();
+                _pack = new Node3D { Name = "ScenarioPack" };
+                ctx.Scene.AddChild(_pack);
+                Archer!.Reparent(_pack);
+            }
+            if (!_reset || FirstShot is not { } shot) return;
+            if (shot.EndFrame < 0)
+            {
+                if (LineShown) _shownInFlight++;
+                else _lineGone ??= $"frame {ctx.Frame}: the line is gone with the shot in flight";
+                if (ctx.Frame == shot.FiredFrame + 8) ctx.Screenshot("line_after_reset");
+            }
+            else if (ctx.Frame == shot.EndFrame + 1) _goneAfter = !LineShown;
+        });
+        s.Check(Last, "the archer was reset and reparented on the fire tick, with the shot's line active", ctx =>
+                _reset && _lineRun is not null && Archer!.GetParent() == _pack)
+            .Check(Last, "the line stayed shown on every frame of the flight and went away with the shot", ctx =>
+            {
+                ctx.Log($"shown {_shownInFlight} frames in flight, {_lineGone ?? "never gone early"}, gone after {_goneAfter}, shots: {B.ShotsText()}");
+                return _lineGone is null && _shownInFlight >= 5 && _goneAfter && FirstShot is { End: ProjectileEnd.Target or ProjectileEnd.Range };
+            })
+            .At(Last, _ => B.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// A low wall stands just in front of the archer: under its eyes (it sees the player over it) but above its muzzle.
+/// The drawn line stops at the wall's near face, and the shot ends there without touching the player.
+/// </summary>
+public sealed class RangedLineTrimmedScenario : RangedFrontScenario
+{
+    private const int Last = 200;
+    private const float WallZ = -5f;
+    private const float WallThickness = 0.3f;
+    private const float WallHeight = 1.25f;
+    private float _lineLength = -1f;
+
+    public override string Name => "ranged_line_trimmed";
+
+    private static float NearFaceDistance => WallZ - WallThickness / 2f - RangedBench.ArcherSpot.Z;
+
+    public override void Build(ScenarioScript s)
+    {
+        Setup(s).At(1, ctx =>
+        {
+            var wall = new StaticBody3D { Name = "ScenarioLowWall", CollisionLayer = 1, CollisionMask = 0 };
+            var size = new Vector3(3f, WallHeight, WallThickness);
+            wall.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = size }, Position = new Vector3(0, size.Y / 2f, 0) });
+            wall.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = size }, Position = new Vector3(0, size.Y / 2f, 0) });
+            ctx.Scene.AddChild(wall);
+            wall.GlobalPosition = new Vector3(RangedBench.ArcherSpot.X, 0f, WallZ);
+        }, "a low wall just in front of the archer");
+        B.EveryFrame(s, 2, Last, ctx =>
+        {
+            WatchLine();
+            if (_lineLength < 0f && RangedBench.LineInLead(Archer!)?.Run is { } run)
+            {
+                _lineLength = run.Zone.Shape.Length;
+                ctx.Screenshot("line_trimmed");
+            }
+        });
+        s.Check(Last, "the line was drawn only up to the wall's near face", ctx =>
+            {
+                ctx.Log($"line {_lineLength:0.000} m, near face {NearFaceDistance:0.000} m");
+                return _lineLength > 0f && Mathf.Abs(_lineLength - NearFaceDistance) < 0.05f;
+            })
+            .Check(Last, "the shot ended on the wall and never touched the player", ctx =>
+            {
+                ctx.Log($"hits: {B.HitsText()}, shots: {B.ShotsText()}");
+                return FirstShot is { End: ProjectileEnd.Wall } shot && shot.Claims == 0 && B.PlayerHits.Count == 0;
+            })
+            .At(Last, _ => B.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// The player stands just behind the pillar from an archer 9 m away. Out of sight it walks the path toward them only
+/// down to its keep distance and then circles them, so when it first sees them again it is still at least its back-off
+/// distance away (walking straight at them it would come round the pillar right next to them).
+/// </summary>
+public sealed class RangedPillarLureScenario : Scenario
+{
+    private const int Last = 600;
+    private static readonly Vector3 PlayerAt = new(0f, 0f, -1.5f);
+    private static readonly Vector3 ArcherAt = new(0f, 0f, -10.5f);
+    private readonly RangedBench _b = new();
+    private Enemy? _archer;
+    private int _targetFrame = -1;
+    private bool _blindAtFirst;
+    private int _seenFrame = -1;
+    private float _seenDistance = -1f;
+
+    public override string Name => "ranged_pillar_lure";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => _b.Start(ctx, PlayerAt), "player just south of the pillar, facing it")
+            .At(1, ctx => _archer = _b.Spawn(ctx, ArcherAt), "an archer 9 m north of the player, behind the pillar");
+        _b.EveryFrame(s, 2, Last, ctx =>
+        {
+            var ai = RangedBench.AI(_archer!);
+            if (ai.Brain?.TargetId is null) return;
+            if (_targetFrame < 0)
+            {
+                _targetFrame = ctx.Frame;
+                _blindAtFirst = !ai.SeesTarget;
+            }
+            if (_seenFrame < 0 && ai.SeesTarget)
+            {
+                _seenFrame = ctx.Frame;
+                _seenDistance = EnemySetup.FlatDistance(_archer!.GlobalPosition, RangedBench.Player(ctx).GlobalPosition);
+                ctx.Screenshot("sees_round_pillar");
+            }
+        });
+        s.Check(Last, "it started with the pillar hiding the player", ctx =>
+            {
+                ctx.Log($"target from frame {_targetFrame}, blind then {_blindAtFirst}");
+                return _targetFrame > 0 && _blindAtFirst;
+            })
+            .Check(Last, "when it first saw the player again it was at least its back-off distance away", ctx =>
+            {
+                var tuning = ((RangedTactics)RangedBench.AI(_archer!).Tactics!).Tuning;
+                ctx.Log($"first seen on frame {_seenFrame} at {_seenDistance:0.00} m (back off {tuning.BackOffDistance}, keep {tuning.KeepDistance})");
+                return _seenFrame > 0 && _seenDistance >= tuning.BackOffDistance;
+            })
+            .At(Last, _ => _b.Stop(), "stop listening")
             .End(Last);
     }
 }

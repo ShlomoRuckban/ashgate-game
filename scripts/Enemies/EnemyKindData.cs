@@ -49,7 +49,7 @@ public partial class EnemyKindData : Resource
 
     [Export] public SlotClass SlotClass { get; set; } = BrainDefaults.SlotClass;
 
-    /// <summary>How far from its target it waits without an attack slot.</summary>
+    /// <summary>How far from its target it waits without an attack slot. Melee tactics only: a kind with <see cref="Ranged"/> distances ignores it.</summary>
     [Export(PropertyHint.Range, "0,30,0.05,suffix:m")] public float HoldDistance { get; set; } = BrainDefaults.HoldDistance;
 
     [Export(PropertyHint.Range, "0,30,0.05,suffix:m")] public float SlotSwitchDistance { get; set; } = BrainDefaults.SlotSwitchDistance;

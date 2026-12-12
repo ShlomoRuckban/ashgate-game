@@ -52,7 +52,8 @@ public sealed record RangedTuning
 /// the first attack in data order that is off cooldown with the target in its range, at any distance; the brain asks
 /// only with a slot and a clear line. Otherwise it keeps its distance (<see cref="RangedTuning"/>), with or without a
 /// slot: it walks in when the target is too far, backs off when it is too close, and stands in between. With the target
-/// out of sight it walks at the target until it sees them again.
+/// out of sight it walks at them while farther than the keep distance, backs straight out when closer, and at the keep
+/// distance circles them (<see cref="BlindCircleStepRadians"/> ahead) until it sees them again.
 /// </summary>
 public sealed class RangedTactics : IEnemyTactics
 {
@@ -65,6 +66,9 @@ public sealed class RangedTactics : IEnemyTactics
 
     /// <summary>Within this many metres of the keep distance it counts as there (a walking body stops a little short of its goal).</summary>
     public const float ArriveTolerance = 0.25f;
+
+    /// <summary>Out of sight inside the keep distance it walks toward the point this far round the circle (always the same way).</summary>
+    public const float BlindCircleStepRadians = MathF.PI / 4f;
 
     private Mode _mode;
 
@@ -92,19 +96,34 @@ public sealed class RangedTactics : IEnemyTactics
     public Vector2? MoveTarget(in TacticsContext context)
     {
         var target = context.Target.Position;
+        var distance = context.Distance;
+        var fromTarget = context.Self.Position - target;
+        var away = fromTarget.LengthSquared() > 1e-8f ? Vector2.Normalize(fromTarget) : -context.Self.Forward;
         if (!context.Target.LineOfSight)
         {
-            _mode = Mode.Approach;
-            return target;
+            // It walks the path toward them only down to the keep distance, then circles them until it sees them, so it
+            // doesn't come round a pillar right next to them.
+            if (distance > Tuning.KeepDistance + ArriveTolerance)
+            {
+                _mode = Mode.Approach;
+                return target;
+            }
+            if (distance < Tuning.KeepDistance - ArriveTolerance)
+            {
+                _mode = Mode.BackOff;
+                return target + away * Tuning.KeepDistance;
+            }
+            _mode = Mode.Hold;
+            // The point ahead sits keep / cos(step) out, so walking at it holds the keep distance instead of spiralling in.
+            var (sin, cos) = MathF.SinCos(BlindCircleStepRadians);
+            var ahead = new Vector2(away.X * cos - away.Y * sin, away.X * sin + away.Y * cos);
+            return target + ahead * (Tuning.KeepDistance / cos);
         }
-        var distance = context.Distance;
         if (distance < Tuning.BackOffDistance) _mode = Mode.BackOff;
         else if (distance > Tuning.ApproachDistance) _mode = Mode.Approach;
         if ((_mode == Mode.BackOff && distance >= Tuning.KeepDistance - ArriveTolerance)
             || (_mode == Mode.Approach && distance <= Tuning.KeepDistance + ArriveTolerance)) _mode = Mode.Hold;
         if (_mode == Mode.Hold) return null;
-        var fromTarget = context.Self.Position - target;
-        var away = fromTarget.LengthSquared() > 1e-8f ? Vector2.Normalize(fromTarget) : -context.Self.Forward;
         return target + away * Tuning.KeepDistance;
     }
 }

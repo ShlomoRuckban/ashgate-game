@@ -47,7 +47,7 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
 8. **Enemy awareness, targeting and attack slots.**
    - Enemies exist only in a room's waves and know where every player in the room is (no aggro radius or stealth in M4).
    - Each enemy targets the nearest living player and re-checks every data number of ticks.
-   - At most a data number of enemies (default 2) may hold an attack slot on the same player, which covers winding up or swinging. The rest keep their distance.
+   - Attack slots come in two pools per player, each a data number: melee (default 2) and ranged (default 1, decided in M4.3c's review). Holding a slot covers winding up or swinging, so at most 3 enemies (2 melee, 1 ranged) wind up or attack one player at once. The rest keep their distance. Bosses use no slot.
    - An enemy gives its slot back on any interrupt (flinch, stagger, launch, knockdown, broken), on death and on a retarget. Waiting enemies take turns, so every enemy gets to attack.
    - The last part of every windup (data, default 8 ticks) can't be interrupted. Hits still land and deal damage but don't flinch, so mashing can't keep a 0-poise enemy from ever attacking.
    - Enemies path with Godot navigation (a baked navmesh). The decisions (what to do, whom to chase, when to attack) are engine-free, so M8's dungeon server runs the same brain.

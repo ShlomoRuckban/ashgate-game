@@ -109,7 +109,12 @@ public partial class TelegraphZoneNode : Node3D
         UpdateVisual();
     }
 
-    public override void _ExitTree() => Cancel();
+    // A fired shot's line (active and warning-only) belongs to the shot, which ends it; a reparented caster keeps it.
+    public override void _ExitTree()
+    {
+        if (Run is { IsActive: true, Data.WarningOnly: true }) return;
+        Cancel();
+    }
 
     /// <summary>
     /// Begins a zone on this tick, the first of its lead: <paramref name="data"/> is sanitized, the zone is

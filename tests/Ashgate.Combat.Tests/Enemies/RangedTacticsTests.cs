@@ -113,17 +113,38 @@ public class RangedTacticsTests
     }
 
     [Fact]
-    public void Out_of_sight_it_walks_at_the_target()
+    public void Out_of_sight_it_walks_at_the_target_down_to_the_keep_distance_then_circles_them()
     {
-        var sim = Sim(1, new Vector2(0f, 9f), new AttackSlots(), Bolt());
+        var sim = Sim(1, new Vector2(0f, 12f), new AttackSlots(), Bolt());
         BrainPlayer[] players = [Player(Vector2.Zero, sight: false)];
-        for (var tick = 1L; tick <= 60; tick++)
+        var tick = 0L;
+        while (sim.Position.Length() > Distances.KeepDistance + RangedTactics.ArriveTolerance)
         {
-            sim.Step(tick, players);
-            Assert.NotEqual(BrainPhase.Windup, sim.Brain.Phase);
-            Assert.Equal(Vector2.Zero, sim.Last.MoveTarget);
+            sim.Step(++tick, players);
+            if (sim.Position.Length() > Distances.KeepDistance + RangedTactics.ArriveTolerance) Assert.Equal(Vector2.Zero, sim.Last.MoveTarget);
+            Assert.True(tick < 200, "never got to the keep distance");
         }
+        // Inside the keep distance and still blind: it goes round them, neither closer nor farther than the keep distance.
+        var startAngle = MathF.Atan2(sim.Position.Y, sim.Position.X);
+        for (var i = 0; i < 120; i++)
+        {
+            sim.Step(++tick, players);
+            Assert.NotNull(sim.Last.MoveTarget);
+            Assert.Equal(Distances.KeepDistance / MathF.Cos(RangedTactics.BlindCircleStepRadians), sim.Last.MoveTarget!.Value.Length(), 3);
+            Assert.InRange(sim.Position.Length(), Distances.KeepDistance - 0.3f, Distances.KeepDistance + RangedTactics.ArriveTolerance + 0.01f);
+        }
+        var turned = MathF.Abs(MathF.Atan2(sim.Position.Y, sim.Position.X) - startAngle);
+        Assert.True(turned > 0.5f, $"only went {turned:0.00} rad round");
         Assert.Equal(0, sim.AttacksStarted);
+    }
+
+    [Fact]
+    public void A_blind_archer_close_in_moves_out_to_the_keep_distance_while_circling()
+    {
+        var sim = Sim(1, new Vector2(0f, 2f), new AttackSlots(), Bolt());
+        BrainPlayer[] players = [Player(Vector2.Zero, sight: false)];
+        for (var tick = 1L; tick <= 200; tick++) sim.Step(tick, players);
+        Assert.InRange(sim.Position.Length(), Distances.KeepDistance - 0.3f, Distances.KeepDistance + 0.3f);
     }
 
     [Fact]
@@ -168,6 +189,46 @@ public class RangedTacticsTests
         Assert.Equal(1, a.AttacksStarted);
         Assert.True(aDone > 0 && bStart == aDone, $"a done {aDone}, b started {bStart}");
         Assert.Equal(1, b.AttacksStarted);
+    }
+
+    [Fact]
+    public void Two_grunts_and_two_archers_never_have_more_than_three_attacking_one_player()
+    {
+        // Default slots: melee 2, ranged 1.
+        var slots = new AttackSlots();
+        var swing = new EnemyAttack
+        {
+            Id = "swing",
+            Zones = [new EnemyAttackZone(ZoneShape.Rectangle(1.4f, 1.6f))],
+            WindupTicks = 36,
+            ActiveTicks = 4,
+            RecoveryTicks = 24,
+            Range = 1.6f,
+            CooldownTicks = 60,
+        };
+        EnemySim[] grunts =
+        [
+            new(1, new EnemyBrainTuning { Attacks = [swing] }, slots, new Vector2(-0.7f, 1f)),
+            new(2, new EnemyBrainTuning { Attacks = [swing] }, slots, new Vector2(0.7f, 1f)),
+        ];
+        EnemySim[] archers = [Sim(3, new Vector2(-1f, 9f), slots, Bolt()), Sim(4, new Vector2(1f, 9f), slots, Bolt())];
+        BrainPlayer[] players = [Player(Vector2.Zero)];
+        static bool Attacking(EnemySim e) => e.Brain.Phase is BrainPhase.Windup or BrainPhase.Attack;
+        var most = 0;
+        for (var tick = 1L; tick <= 600; tick++)
+        {
+            foreach (var e in grunts.Concat(archers))
+            {
+                // The grunts are held in reach (the sim's walk isn't the point here).
+                if (e.Brain.Id <= 2) e.Position = e.Brain.Id == 1 ? new Vector2(-0.7f, 1f) : new Vector2(0.7f, 1f);
+                e.Step(tick, players);
+            }
+            var now = grunts.Count(Attacking) + archers.Count(Attacking);
+            Assert.True(archers.Count(Attacking) <= 1, $"tick {tick}: two archers attacking");
+            most = Math.Max(most, now);
+        }
+        Assert.Equal(3, most);
+        Assert.All(grunts.Concat(archers), e => Assert.True(e.AttacksStarted >= 1, $"enemy {e.Brain.Id} never attacked"));
     }
 
     [Fact]

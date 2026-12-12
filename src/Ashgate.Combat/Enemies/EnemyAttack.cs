@@ -89,10 +89,11 @@ public sealed record EnemyAttack
 
     /// <summary>
     /// The zone data for <paramref name="zone"/>: its shape, the attack's colour, the windup plus the zone's delay as its lead, and the active ticks.
-    /// A projectile attack's zone only warns and stays up for the projectile's whole flight (the projectile ends it sooner when it stops).
+    /// A projectile attack's zone only warns and stays up for the projectile's whole flight: the firing tick plus its flight
+    /// ticks, so it is still shown on the tick of the last step (the projectile ends it sooner when it stops).
     /// </summary>
     public TelegraphZone ZoneData(EnemyAttackZone zone) => Projectile is { } shot
-        ? new(zone.Shape, Colour, WindupTicks + Math.Max(0, zone.DelayTicks), Math.Clamp(shot.FlightTicks, 1, TelegraphZone.MaxTicks)) { WarningOnly = true }
+        ? new(zone.Shape, Colour, WindupTicks + Math.Max(0, zone.DelayTicks), Math.Clamp(shot.FlightTicks + 1, 1, TelegraphZone.MaxTicks)) { WarningOnly = true }
         : new(zone.Shape, Colour, WindupTicks + Math.Max(0, zone.DelayTicks), ActiveTicks);
 
     /// <summary>

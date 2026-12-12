@@ -35,7 +35,7 @@ public sealed class DevConsoleScenario : Scenario
         .Tap(6, DevConsole.ToggleAction)
         .Check(7, "the toggle key opens the console", ctx => Console(ctx).IsOpen)
         .Check(7, "its text field has keyboard focus", ctx => Console(ctx).InputField.HasFocus())
-        .Check(7, "opening the console disables PlayerInput", ctx => !Pi(ctx).Enabled)
+        .Check(7, "opening the console turns PlayerInput off", ctx => !Pi(ctx).ReadsKeys)
         .Check(7, "the console shows the cursor", _ => DisplayServer.GetName() == "headless" || Input.MouseMode == Input.MouseModeEnum.Visible)
         .At(7, ctx => _yaw = Cam(ctx).Yaw, "record the camera yaw")
         .MouseMotion(8, new Vector2(200, 0))
@@ -155,7 +155,7 @@ public sealed class DevConsoleScenario : Scenario
         // Closing gives the keys back to the character.
         .Tap(22, DevConsole.ToggleAction)
         .Check(23, "the toggle key closes the console", ctx => !Console(ctx).IsOpen && !Console(ctx).InputField.HasFocus())
-        .Check(23, "closing the console enables PlayerInput again", ctx => Pi(ctx).Enabled)
+        .Check(23, "closing the console turns PlayerInput on again", ctx => Pi(ctx).ReadsKeys)
         .MouseMotion(24, new Vector2(200, 0))
         .Check(24, "with the console closed, the mouse turns the camera again", ctx => !Cam(ctx).LookBlocked && Cam(ctx).Yaw != _yaw)
         .Press(24, InputActions.MoveRight)

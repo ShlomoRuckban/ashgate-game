@@ -7,16 +7,15 @@ namespace Ashgate.UI;
 
 /// <summary>
 /// Autoload. Esc (always, plus whatever <see cref="InputActions.SystemMenu"/> is bound to) opens a small menu with
-/// Resume and Quit: it frees the mouse and disables every <see cref="PlayerInput"/>,
-/// which also stops the camera. Esc again or Resume closes it and asks the camera
-/// to capture the mouse again. Ships in release builds.
+/// Resume and Quit. It is a <see cref="GatedPanel"/>: while open the mouse is free and every
+/// <see cref="PlayerInput"/> reads nothing, which also stops the camera. Esc again (while it is the top panel) or
+/// Resume closes it and asks the camera to capture the mouse again, which happens once no other panel holds the
+/// gate. Ships in release builds.
 /// </summary>
-public partial class SystemMenu : CanvasLayer
+public partial class SystemMenu : GatedPanel
 {
     /// <summary>Group the menu is in, so other UI (the dev console) can see whether it is open.</summary>
     public const string Group = "system_menu";
-
-    public bool IsOpen => _root.Visible;
 
     public Button ResumeButton { get; } = new() { Name = "Resume", Text = "Resume" };
 
@@ -39,16 +38,12 @@ public partial class SystemMenu : CanvasLayer
         QuitHandler ??= () => GetTree().Quit();
     }
 
-    public override void _ExitTree()
-    {
-        if (IsOpen) PlayerInput.SetEnabledInTree(GetTree(), true);
-    }
-
     public override void _UnhandledInput(InputEvent @event)
     {
         // Unhandled only: the dev console takes the Esc that closes it, so one press never does both.
         if (!IsToggle(@event) || @event.IsEcho()) return;
         if (GetViewport().GuiGetFocusOwner() is LineEdit or TextEdit) return; // typing (console, later chat)
+        if (IsOpen && !IsTop) return; // a panel over the menu takes the keys
         if (IsOpen) Close();
         else Open();
         GetViewport().SetInputAsHandled();
@@ -62,22 +57,13 @@ public partial class SystemMenu : CanvasLayer
         @event.IsActionPressed(InputActions.SystemMenu)
         || @event is InputEventKey { Pressed: true, PhysicalKeycode: Key.Escape };
 
-    public void Open()
-    {
-        if (IsOpen) return;
-        _root.Visible = true;
-        PlayerInput.SetEnabledInTree(GetTree(), false);
-        Input.MouseMode = Input.MouseModeEnum.Visible;
-        ResumeButton.GrabFocus();
-    }
+    public override void TakeFocus() => ResumeButton.GrabFocus();
 
-    public void Close()
+    protected override void ShowPanel(bool shown) => _root.Visible = shown;
+
+    protected override void OnClosed()
     {
-        if (!IsOpen) return;
-        GetViewport().GuiReleaseFocus();
-        _root.Visible = false;
-        PlayerInput.SetEnabledInTree(GetTree(), true);
-        // The camera applies the capture on its next frame, once look is unblocked.
+        // The camera applies the capture on its next frame, once look is unblocked and no other panel is open.
         foreach (var node in GetTree().GetNodesInGroup(ThirdPersonCamera.Group))
             if (node is ThirdPersonCamera camera) camera.Recapture();
     }

@@ -358,3 +358,21 @@ Acceptance:
 - Scenario: the key moves the camera left, right, left; the camera eases across; with a wall on the right the camera stays in front of it and sees the player.
 - Scenario: a swap saves the new side; the saved side is restored on start; a missing or corrupt file, or bad values, mean the left shoulder; the player's own file is untouched.
 - The new action is in the shipped bindings with its default, and a player bindings file from before it existed still gets the default.
+
+## M3.12: Enlarge the test room
+
+Depends on: none  
+Gate: SR playtest (room size and layout)
+
+From SR's M3 playtest (#102): "enlarge the testing room - not enough room to test the juggle".
+
+- The test room grows from 10 x 10 m to about 30 x 30 m, with walls that read as walls and an invisible ceiling high enough that a launched dummy and a jumping player never reach it.
+- Same greybox kit look (kit meshes and materials, torches, pillars); no new assets. Lighting reaches the whole floor.
+- Fixtures stay recognisable and spaced out: the dummy near the player start with open floor around it, the sparring post with open floor in front of it, the practice strip on a wall, the ledge.
+- Few physics bodies and draw calls for the bigger floor (large colliders, the floor tiles drawn together).
+
+Acceptance:
+- Scenario `test_room` checks the size (each wall 15 m from the middle), floor in the corners, the wall and ceiling heights, nothing solid within 6.5 m of the dummy's spot, and a light within 0.7 x its range of both the player start and the dummy's spot.
+- Scenario `test_room_camera_clear`: standing 1 m from the dummy and facing it at the default zoom, nothing pulls the camera arm in.
+- Every existing scenario passes with its intent kept: scenarios that need a wall, the ledge, the strip or the post use their new places.
+- The PR states the final size, the layout and the node count.

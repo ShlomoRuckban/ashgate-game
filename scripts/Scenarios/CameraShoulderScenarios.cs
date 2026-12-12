@@ -36,17 +36,17 @@ public sealed class CameraShoulderSwapScenario : Scenario
         .Check(140, "it arrives on the left shoulder", ctx => Near(Rig(ctx).ShoulderNow, -Mathf.Abs(Rig(ctx).ShoulderOffset)))
         .Check(140, "the camera is to the player's left", ctx => SideOfPlayer(ctx) < -0.5f)
 
-        // East wall 0.5 m to the right: the right shoulder has about 0.25 m of room.
+        // East wall 0.5 m to the right (north of the practice strip): the right shoulder has about 0.25 m of room.
         .At(150, ctx =>
         {
-            PlayerMovementScenario.Player(ctx).Teleport(new Vector3(4.5f, 0f, -1f));
+            PlayerMovementScenario.Player(ctx).Teleport(new Vector3(TestRoomLayout.EastWallFace - 0.5f, 0f, -8f));
             Rig(ctx).SetLook(0f, Mathf.DegToRad(-15));
         }, "stand next to the east wall, looking north")
         .Check(151, "setup: the left shoulder is free there", ctx => Near(Rig(ctx).ShoulderNow, -Mathf.Abs(Rig(ctx).ShoulderOffset)))
         .Tap(155, InputActions.CameraSwapShoulder)
         .Check(156, "a blocked right side doesn't make the camera jump across", ctx => Rig(ctx).ShoulderNow < 0f)
         .Check(220, "the camera stops short of the wall on the right", ctx =>
-            Rig(ctx).ShoulderNow is > 0f and < 0.5f && Cam(ctx).GlobalPosition.X < 5f - Rig(ctx).CollisionRadius + 0.01f)
+            Rig(ctx).ShoulderNow is > 0f and < 0.5f && Cam(ctx).GlobalPosition.X < TestRoomLayout.EastWallFace - Rig(ctx).CollisionRadius + 0.01f)
         .Check(220, "nothing solid between the camera and the player's head", ctx =>
         {
             var space = ((Node3D)ctx.Scene).GetWorld3D().DirectSpaceState;

@@ -1,9 +1,9 @@
-[gd_scene load_steps=27 format=3]
+[gd_scene load_steps=36 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
-[ext_resource type="PackedScene" path="res://scenes/kit/FloorTile.tscn" id="floor"]
-[ext_resource type="PackedScene" path="res://scenes/kit/FloorTileAlt.tscn" id="floor_alt"]
-[ext_resource type="PackedScene" path="res://scenes/kit/WallTile.tscn" id="wall"]
+[ext_resource type="Material" path="res://scenes/kit/materials/floor.tres" id="floor_mat"]
+[ext_resource type="Material" path="res://scenes/kit/materials/floor_alt.tres" id="floor_alt_mat"]
+[ext_resource type="Material" path="res://scenes/kit/materials/wall.tres" id="wall_mat"]
 [ext_resource type="PackedScene" path="res://scenes/kit/Pillar.tscn" id="pillar"]
 [ext_resource type="PackedScene" path="res://scenes/kit/Torch.tscn" id="torch"]
 [ext_resource type="PackedScene" path="res://scenes/kit/Character.tscn" id="character"]
@@ -30,14 +30,51 @@ height = 1.8
 radius = 0.35
 height = 1.8
 
+[sub_resource type="BoxMesh" id="BoxMesh_tile"]
+material = ExtResource("floor_mat")
+size = Vector3(2, 0.2, 2)
+
+[sub_resource type="BoxMesh" id="BoxMesh_tile_alt"]
+material = ExtResource("floor_alt_mat")
+size = Vector3(2, 0.2, 2)
+
+[sub_resource type="MultiMesh" id="MultiMesh_tiles"]
+transform_format = 1
+instance_count = 113
+mesh = SubResource("BoxMesh_tile")
+buffer = PackedFloat32Array(1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, 14)
+
+[sub_resource type="MultiMesh" id="MultiMesh_tiles_alt"]
+transform_format = 1
+instance_count = 112
+mesh = SubResource("BoxMesh_tile_alt")
+buffer = PackedFloat32Array(1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, -14, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, -12, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, -10, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, -8, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, -6, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, -4, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, -2, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, 0, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, 2, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, 4, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, 6, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, 8, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, 10, 1, 0, 0, -14, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, -10, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, -6, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, -2, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, 2, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, 6, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, 10, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, 14, 0, 1, 0, -0.1, 0, 0, 1, 12, 1, 0, 0, -12, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, -8, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, -4, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, 0, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, 4, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, 8, 0, 1, 0, -0.1, 0, 0, 1, 14, 1, 0, 0, 12, 0, 1, 0, -0.1, 0, 0, 1, 14)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
+size = Vector3(30, 0.2, 30)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wall_ns"]
+material = ExtResource("wall_mat")
+size = Vector3(30, 6, 0.3)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wall_ns"]
+size = Vector3(30, 6, 0.3)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wall_ew"]
+material = ExtResource("wall_mat")
+size = Vector3(0.3, 6, 30)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wall_ew"]
+size = Vector3(0.3, 6, 30)
+
 [sub_resource type="BoxShape3D" id="BoxShape3D_ceiling"]
-size = Vector3(12, 0.2, 12)
+size = Vector3(30.6, 0.2, 30.6)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_rim_ns"]
-size = Vector3(12, 1.5, 0.3)
+size = Vector3(30.6, 4, 0.3)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_rim_ew"]
-size = Vector3(0.3, 1.5, 12)
+size = Vector3(0.3, 4, 30.6)
 
 [node name="TestRoom" type="Node3D"]
 
@@ -56,190 +93,246 @@ script = ExtResource("player_input")
 
 [node name="Torches" type="Node3D" parent="Room"]
 
-[node name="Tile01" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, -4)
+[node name="Lights" type="Node3D" parent="Room"]
 
-[node name="Tile02" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0, -4)
+[node name="Slab" type="StaticBody3D" parent="Room/Floor"]
 
-[node name="Tile03" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -4)
+[node name="Collision" type="CollisionShape3D" parent="Room/Floor/Slab"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 0)
+shape = SubResource("BoxShape3D_floor")
 
-[node name="Tile04" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, -4)
+[node name="Tiles" type="MultiMeshInstance3D" parent="Room/Floor"]
+cast_shadow = 0
+multimesh = SubResource("MultiMesh_tiles")
 
-[node name="Tile05" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, -4)
+[node name="TilesAlt" type="MultiMeshInstance3D" parent="Room/Floor"]
+cast_shadow = 0
+multimesh = SubResource("MultiMesh_tiles_alt")
 
-[node name="Tile06" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, -2)
+[node name="North" type="StaticBody3D" parent="Room/Walls"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -15.15)
 
-[node name="Tile07" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0, -2)
+[node name="Mesh" type="MeshInstance3D" parent="Room/Walls/North"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_wall_ns")
 
-[node name="Tile08" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -2)
+[node name="Collision" type="CollisionShape3D" parent="Room/Walls/North"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+shape = SubResource("BoxShape3D_wall_ns")
 
-[node name="Tile09" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, -2)
+[node name="South" type="StaticBody3D" parent="Room/Walls"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 15.15)
 
-[node name="Tile10" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, -2)
+[node name="Mesh" type="MeshInstance3D" parent="Room/Walls/South"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_wall_ns")
 
-[node name="Tile11" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 0)
+[node name="Collision" type="CollisionShape3D" parent="Room/Walls/South"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+shape = SubResource("BoxShape3D_wall_ns")
 
-[node name="Tile12" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0, 0)
+[node name="West" type="StaticBody3D" parent="Room/Walls"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.15, 0, 0)
 
-[node name="Tile13" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+[node name="Mesh" type="MeshInstance3D" parent="Room/Walls/West"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_wall_ew")
 
-[node name="Tile14" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 0)
+[node name="Collision" type="CollisionShape3D" parent="Room/Walls/West"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+shape = SubResource("BoxShape3D_wall_ew")
 
-[node name="Tile15" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, 0)
+[node name="East" type="StaticBody3D" parent="Room/Walls"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.15, 0, 0)
 
-[node name="Tile16" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 2)
+[node name="Mesh" type="MeshInstance3D" parent="Room/Walls/East"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+cast_shadow = 0
+mesh = SubResource("BoxMesh_wall_ew")
 
-[node name="Tile17" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0, 2)
+[node name="Collision" type="CollisionShape3D" parent="Room/Walls/East"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+shape = SubResource("BoxShape3D_wall_ew")
 
-[node name="Tile18" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2)
+[node name="CornerNorthWest" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.15, 0, -15.15)
 
-[node name="Tile19" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 2)
+[node name="CornerNorthWestTop" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.15, 3.4, -15.15)
 
-[node name="Tile20" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, 2)
+[node name="CornerNorthEast" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.15, 0, -15.15)
 
-[node name="Tile21" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 4)
+[node name="CornerNorthEastTop" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.15, 3.4, -15.15)
 
-[node name="Tile22" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0, 4)
+[node name="CornerSouthWest" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.15, 0, 15.15)
 
-[node name="Tile23" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 4)
+[node name="CornerSouthWestTop" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.15, 3.4, 15.15)
 
-[node name="Tile24" parent="Room/Floor" instance=ExtResource("floor_alt")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, 4)
+[node name="CornerSouthEast" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.15, 0, 15.15)
 
-[node name="Tile25" parent="Room/Floor" instance=ExtResource("floor")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, 4)
+[node name="CornerSouthEastTop" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.15, 3.4, 15.15)
 
-[node name="North1" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, -5.15)
+[node name="ArenaNorthWest" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, -7)
 
-[node name="North2" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 0, -5.15)
+[node name="ArenaNorthEast" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -7)
 
-[node name="North3" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -5.15)
+[node name="ArenaSouthWest" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, 7)
 
-[node name="North4" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 0, -5.15)
+[node name="ArenaSouthEast" parent="Room/Pillars" instance=ExtResource("pillar")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 7)
 
-[node name="North5" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 0, -5.15)
+[node name="North1" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.5, 1.9, -15)
 
-[node name="South1" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -4, 0, 5.15)
+[node name="South1" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -10.5, 1.9, 15)
 
-[node name="South2" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -2, 0, 5.15)
+[node name="West1" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -15, 1.9, -10.5)
 
-[node name="South3" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, 5.15)
+[node name="East1" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 15, 1.9, -10.5)
 
-[node name="South4" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 2, 0, 5.15)
+[node name="North2" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.5, 1.9, -15)
 
-[node name="South5" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 4, 0, 5.15)
+[node name="South2" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -4.5, 1.9, 15)
 
-[node name="West1" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -5.15, 0, -4)
+[node name="West2" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -15, 1.9, -4.5)
 
-[node name="West2" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -5.15, 0, -2)
+[node name="East2" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 15, 1.9, -4.5)
 
-[node name="West3" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -5.15, 0, 0)
+[node name="North3" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.5, 1.9, -15)
 
-[node name="West4" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -5.15, 0, 2)
+[node name="South3" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 4.5, 1.9, 15)
 
-[node name="West5" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -5.15, 0, 4)
+[node name="West3" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -15, 1.9, 4.5)
 
-[node name="East1" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 5.15, 0, -4)
+[node name="East3" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 15, 1.9, 4.5)
 
-[node name="East2" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 5.15, 0, -2)
+[node name="North4" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.5, 1.9, -15)
 
-[node name="East3" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 5.15, 0, 0)
+[node name="South4" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 10.5, 1.9, 15)
 
-[node name="East4" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 5.15, 0, 2)
+[node name="West4" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -15, 1.9, 10.5)
 
-[node name="East5" parent="Room/Walls" instance=ExtResource("wall")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 5.15, 0, 4)
+[node name="East4" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 15, 1.9, 10.5)
 
-[node name="Pillar1" parent="Room/Pillars" instance=ExtResource("pillar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.15, 0, -5.15)
+[node name="Light" parent="Room/Torches/North1" index="2"]
+shadow_enabled = false
 
-[node name="Pillar2" parent="Room/Pillars" instance=ExtResource("pillar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.15, 0, -5.15)
+[node name="Light" parent="Room/Torches/South1" index="2"]
+shadow_enabled = false
 
-[node name="Pillar3" parent="Room/Pillars" instance=ExtResource("pillar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.15, 0, 5.15)
+[node name="Light" parent="Room/Torches/West1" index="2"]
+shadow_enabled = false
 
-[node name="Pillar4" parent="Room/Pillars" instance=ExtResource("pillar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.15, 0, 5.15)
+[node name="Light" parent="Room/Torches/East1" index="2"]
+shadow_enabled = false
 
-[node name="TorchNorthWest" parent="Room/Torches" instance=ExtResource("torch")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 1.9, -5)
+[node name="Light" parent="Room/Torches/North2" index="2"]
+shadow_enabled = false
 
-[node name="TorchNorthEast" parent="Room/Torches" instance=ExtResource("torch")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2, 1.9, -5)
+[node name="Light" parent="Room/Torches/South2" index="2"]
+shadow_enabled = false
 
-[node name="TorchWest" parent="Room/Torches" instance=ExtResource("torch")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -5, 1.9, 1)
+[node name="Light" parent="Room/Torches/West2" index="2"]
+shadow_enabled = false
 
-[node name="TorchEast" parent="Room/Torches" instance=ExtResource("torch")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 5, 1.9, 1)
+[node name="Light" parent="Room/Torches/East2" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/North3" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/South3" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/West3" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/East3" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/North4" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/South4" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/West4" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/East4" index="2"]
+shadow_enabled = false
+
+[node name="ArenaNorthWest" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -6.7, 1.9, -7)
+
+[node name="ArenaNorthEast" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 6.7, 1.9, -7)
+
+[node name="ArenaSouthWest" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -6.7, 1.9, 7)
+
+[node name="ArenaSouthEast" parent="Room/Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 6.7, 1.9, 7)
+
+[node name="ArenaGlow" type="OmniLight3D" parent="Room/Lights"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.5, -1.5)
+light_color = Color(1, 0.7, 0.45, 1)
+light_energy = 1.5
+omni_range = 9.0
+omni_attenuation = 1.2
 
 [node name="Ledge" parent="Room" instance=ExtResource("ledge")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4, 0, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 0, 0)
 
 [node name="Bounds" type="StaticBody3D" parent="Room"]
 collision_layer = 4
 collision_mask = 0
 
 [node name="Ceiling" type="CollisionShape3D" parent="Room/Bounds"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.6, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 10.1, 0)
 shape = SubResource("BoxShape3D_ceiling")
 
 [node name="RimNorth" type="CollisionShape3D" parent="Room/Bounds"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.75, -5.15)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, -15.15)
 shape = SubResource("BoxShape3D_rim_ns")
 
 [node name="RimSouth" type="CollisionShape3D" parent="Room/Bounds"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.75, 5.15)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 15.15)
 shape = SubResource("BoxShape3D_rim_ns")
 
 [node name="RimWest" type="CollisionShape3D" parent="Room/Bounds"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.15, 3.75, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.15, 8, 0)
 shape = SubResource("BoxShape3D_rim_ew")
 
 [node name="RimEast" type="CollisionShape3D" parent="Room/Bounds"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.15, 3.75, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.15, 8, 0)
 shape = SubResource("BoxShape3D_rim_ew")
 
 [node name="Player" type="CharacterBody3D" parent="."]
@@ -277,13 +370,13 @@ current = true
 fov = 65.0
 
 [node name="DodgeHazard" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.75, 0, -0.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 13.75, 0, -0.5)
 script = ExtResource("practice_hazard")
 Size = Vector3(2, 1.8, 8)
 CycleTicks = 120
 
 [node name="SparringPost" parent="." instance=ExtResource("sparring_post")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -3.5, 0, -3.5)
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -10, 0, -10)
 
 [node name="DodgeOverlay" type="CanvasLayer" parent="."]
 script = ExtResource("dodge_overlay")

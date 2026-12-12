@@ -1,8 +1,10 @@
 using System;
+using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Controls;
 using Ashgate.Dev;
+using Ashgate.Hits;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -13,7 +15,7 @@ namespace Ashgate.Characters;
 /// moves with <c>MoveAndSlide</c> and turns to the motor's facing.
 /// Tunables are the exported properties below.
 /// </summary>
-public partial class PlayerController : CharacterBody3D, IDevCheatTarget
+public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHittable
 {
     /// <summary>Group the player is in, so tools (camera, dev console) can find it from any scene.</summary>
     public const string Group = IDevCheatTarget.PlayerGroup;
@@ -48,10 +50,14 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget
     /// <summary>How much the visual squashes at the start of the landing state (0 = none).</summary>
     [Export(PropertyHint.Range, "0,0.5,0.01")] public float LandingSquash { get; set; } = 0.12f;
 
+    /// <summary>Dodge frame data (<c>config/dodge.tres</c>). Missing = built-in defaults, with a warning.</summary>
+    [ExportGroup("Dodge")]
+    [Export] public DodgeData? DodgeFrames { get; set; }
+
     private PlayerInput? _input;
     private Node3D? _visual;
     private CharacterMotor _motor = new(new MovementTuning());
-    private Func<bool>? _consumeJump;
+    private BufferedMotorActions? _actions;
 
     /// <summary>The movement state; read-only for other nodes.</summary>
     public CharacterMotor Motor => _motor;
@@ -59,8 +65,27 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget
     /// <summary>Events of the latest physics tick.</summary>
     public MotorEvents LastEvents { get; private set; }
 
-    /// <summary>Dev cheat: takes no damage once damage exists (M3). Only the dev console sets it.</summary>
+    /// <summary>Dev cheat: hits are ignored (<see cref="HitRules"/>). Only the dev console sets it.</summary>
     public bool GodMode { get; set; }
+
+    /// <summary>In the dodge's invulnerable window, as of the latest physics tick.</summary>
+    public bool IsInvulnerable => _motor.IsInvulnerable;
+
+    /// <summary>Total damage from hits that landed. There is no health yet (M3), so nothing else happens.</summary>
+    public int DamageTaken { get; private set; }
+
+    public int HitsTaken { get; private set; }
+
+    /// <summary>Hits ignored because of the invulnerable window or god mode.</summary>
+    public int HitsAvoided { get; private set; }
+
+    /// <summary>Physics tick of the latest hit outcome (taken or avoided), or -1.</summary>
+    public long LastHitTick { get; private set; } = -1;
+
+    public HitOutcome? LastHitOutcome { get; private set; }
+
+    /// <summary>Raised for every hit outcome, with the damage the hit carried.</summary>
+    public event Action<HitOutcome, int>? HitReceived;
 
     /// <summary>Raised after <see cref="Teleport"/>, so followers (the camera) can snap.</summary>
     public event Action? Teleported;
@@ -77,18 +102,24 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget
         _visual = GetNodeOrNull<Node3D>(VisualPath);
 
         var tuning = ReadTuning().Sanitized(out var problems);
+        if (DodgeFrames is null) GD.PushWarning($"[player] {Name}: no DodgeFrames resource; using the default dodge frame data");
+        var dodge = (DodgeFrames?.ToTuning() ?? new DodgeTuning()).Sanitized(out var dodgeProblems);
         foreach (var p in problems) GD.PushWarning($"[player] {Name}: {p}");
-        _motor = new CharacterMotor(tuning, Rotation.Y);
-        _consumeJump = ConsumeJump;
+        foreach (var p in dodgeProblems) GD.PushWarning($"[player] {Name}: dodge {p}");
+        _motor = new CharacterMotor(tuning, Rotation.Y, dodge);
     }
 
     public override void _PhysicsProcess(double delta)
     {
-        var frame = _input!.Frame;
+        var input = _input!;
+        var frame = input.Frame;
+        // PlayerInput builds its buffer in _Ready, which may run after ours.
+        _actions ??= new BufferedMotorActions(input.Buffer, _motor.Tuning.JumpBufferTicks, _motor.Dodge.BufferTicks);
+        _actions.Now = input.Tick;
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
             IsOnFloor(),
-            _consumeJump!,
+            _actions,
             (float)delta);
 
         Velocity = ToGodot(_motor.Velocity);
@@ -98,13 +129,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget
         UpdateVisual();
     }
 
-    /// <summary>Uses up a Jump press at most <see cref="MovementTuning.JumpBufferTicks"/> old.</summary>
-    private bool ConsumeJump()
+    public void ApplyHit(HitOutcome outcome, int damage, long tick)
     {
-        var input = _input!;
-        var now = input.Tick;
-        var window = _motor.Tuning.JumpBufferTicks;
-        return input.Buffer.TryConsume(now, c => c.Kind == CommandKind.Jump && now - c.Tick <= window, out _);
+        if (outcome == HitOutcome.Hit)
+        {
+            HitsTaken++;
+            DamageTaken += damage;
+        }
+        else
+        {
+            HitsAvoided++;
+        }
+        LastHitTick = tick;
+        LastHitOutcome = outcome;
+        HitReceived?.Invoke(outcome, damage);
     }
 
     /// <summary>Moves the player to <paramref name="position"/> at rest, facing <paramref name="yaw"/> (radians).</summary>

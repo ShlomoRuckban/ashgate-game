@@ -11,6 +11,7 @@ These are outlines. The first chat of each milestone (task `Mx.0`) turns its out
 - M3.5: Guard (Q): frontal block, slow movement, perfect guard stagger, orange guard-break attacks.
 - M3.6: Down Attack (F) on grounded enemies.
 - M3.7: Training dummy with HP and a combo counter.
+- M3.8: Holster the weapon; while holstered, moving is an automatic sprint, faster than the normal run (see design.md, Combat).
 
 ## M4: Enemies and dungeon rooms
 
@@ -30,6 +31,7 @@ These are outlines. The first chat of each milestone (task `Mx.0`) turns its out
 - M5.5: Warrior base skills (placeholder names) and the two advanced branches at level 10.
 - M5.6: Wrath gauge and ultimate.
 - M5.7: XP and levels to 20.
+- M5.8: Per-class movement skill (e.g. a shield charge for shield users, a teleport for the shaman), see design.md, Classes.
 
 ## M6: Loot and progression
 

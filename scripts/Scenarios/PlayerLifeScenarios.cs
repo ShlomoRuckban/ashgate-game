@@ -109,7 +109,10 @@ internal sealed class DeathLoop(LifeBench bench, int deaths)
     private Hitbox? _strike;
     private int _hitFrame = -1;
 
-    /// <summary>Per death: the frame, whether the panel was open on the next frame with its button disabled, and its detail line then.</summary>
+    /// <summary>
+    /// Per death: the frame; whether the panel opened on the next frame and its button was still disabled (a press doing
+    /// nothing) just before the delay ran out; whether it offered a revive after the delay; its detail line.
+    /// </summary>
     public List<(int Frame, bool OpenAndWaiting, bool Offered, string Detail)> Seen { get; } = [];
 
     public bool Done => bench.DiedFrames.Count >= deaths;
@@ -128,8 +131,14 @@ internal sealed class DeathLoop(LifeBench bench, int deaths)
         var died = bench.LastDied;
         if (died >= 0 && bench.RevivedFrames.Count < bench.DiedFrames.Count)
         {
-            if (ctx.Frame == died + 1)
-                Seen.Add((died, panel.IsOpen && panel.ReviveButton.Disabled && !panel.OffersRevive, false, panel.DetailLabel.Text));
+            if (ctx.Frame == died + 1) Seen.Add((died, panel.IsOpen, false, panel.DetailLabel.Text));
+            // The panel's own tick has run delay - 1 times by now: the button must still be disabled, and a press does nothing.
+            if (ctx.Frame == died + panel.ButtonDelayFrames)
+            {
+                var waiting = panel.IsOpen && panel.ReviveButton.Disabled && !panel.OffersRevive;
+                LifeBench.PressRevive(ctx);
+                Seen[^1] = Seen[^1] with { OpenAndWaiting = Seen[^1].OpenAndWaiting && waiting && !player.IsLiving };
+            }
             if (ctx.Frame == died + panel.ButtonDelayFrames + 2)
             {
                 var last = Seen[^1];

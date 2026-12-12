@@ -1,0 +1,25 @@
+# 0004: clients claim hits, an engine-free resolver decides them
+
+Date: 2026-12-12. Status: accepted.
+
+## Decision
+
+- **Hitboxes only detect.** A Godot `Hitbox` (`scripts/Hits/`) finds the `Hurtbox`es inside it and turns each overlap into a **hit claim**: attacker, target, attack id, attack activation (one swing), the world tick of the overlap, and the target's state as the client saw it (invulnerable, god mode; later guard and downed). A claim decides nothing.
+- **An engine-free resolver decides.** `HitResolver` (`src/Ashgate.Combat/Damage/`) decides each claim and returns **hit events**: attacker, target, attack id, damage dealt, outcome, tick. The damage comes from the attack's data the resolver holds (`AttackSpec`), not from the claim. The target's state comes from the resolver's own view of the world; the claim's copy is only compared with it, a mismatch is reported and logged, and the resolver's state wins.
+- **Rules:** invulnerable beats god mode beats hit; a target takes at most one hit per activation; an avoided hit doesn't use the target up, so the same activation can still hit it once it is vulnerable.
+- **Order:** claims are resolved together once per world tick (the physics tick; the server's tick in M8), ordered by world tick, then attacker id, then target id. The result never depends on which hitbox reported first.
+- **Presentation reacts only to resolved hit events**, never to overlaps: counters, flinch, overlay text, and later hit-stop, knockback, sparks and damage numbers.
+- **Where it runs:** in solo the resolver runs locally (the `HitPipeline` autoload). In M8 the dungeon server runs the same code; clients send claims and receive events.
+- **Hit-stop (M3.3a):** when hit-stops overlap on a character, the longest remaining one applies (max), never the sum.
+- **Clocks:** a hitbox's lifetime counts its owner's ticks (it advances only when the owner steps it), so hit-stop freezes a swing's hitbox with its owner.
+
+## Why
+
+design.md: "the server decides hits, damage and loot", and `Ashgate.Combat` is shared by client and servers. If the client decided outcomes, M8 would need a rewrite of every attack. Keeping the decision in an engine-free resolver from the first real hit means the server only has to run the same code. Ordering by world tick and ids makes the result deterministic, which the server and replays need. Taking the max of overlapping hit-stops stops a multi-hit or multi-target swing from freezing a character for the sum of its hits.
+
+## Consequences
+
+- Every attack needs an `AttackSpec` (id and damage) that the resolver knows; a hitbox registers its own on `_Ready` for now. Before M8 the attack data moves to a format the server can load.
+- Ids are Godot instance ids in solo; M8 replaces them with server entity ids. Nothing in the resolver depends on what an id means.
+- A claim whose target is gone, or whose attack is unknown, is dropped and logged.
+- A target takes damage, flinches or reacts to a hit only through hit events, so presentation and gameplay can't drift from the resolver.

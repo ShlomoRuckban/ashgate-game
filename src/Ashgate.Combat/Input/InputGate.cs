@@ -44,6 +44,19 @@ public sealed class InputGate
     }
 
     /// <summary>
+    /// Adds <paramref name="owner"/> under every open owner, for a panel that takes no keys (the revive panel): it holds
+    /// the gate but leaves the top, and the keys, to the panels already open. Opening an owner that is already open
+    /// changes nothing. True when this took the gate from released to held.
+    /// </summary>
+    public bool OpenBelow(object owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        if (IndexOf(owner) >= 0) return false;
+        _owners.Insert(0, owner);
+        return _owners.Count == 1;
+    }
+
+    /// <summary>
     /// Removes <paramref name="owner"/> wherever it is; an owner that isn't open is ignored. The next most
     /// recent owner becomes the top. True when this released the gate.
     /// </summary>

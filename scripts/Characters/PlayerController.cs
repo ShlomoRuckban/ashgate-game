@@ -4,9 +4,11 @@ using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
+using Ashgate.Combat.Players;
 using Ashgate.Controls;
 using Ashgate.Dev;
 using Ashgate.Hits;
+using Ashgate.Run;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -103,6 +105,25 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>How far the visual tips over while floored (placeholder pose).</summary>
     [Export(PropertyHint.Range, "0,90,0.5,suffix:°")] public float KnockdownTiltDegrees { get; set; } = 80f;
 
+    /// <summary>HP and revive data (<c>config/player_life.tres</c>). Missing = built-in defaults, with a warning.</summary>
+    [ExportGroup("Life")]
+    [Export] public PlayerLifeData? LifeData { get; set; }
+
+    /// <summary>How far the visual tips over while dead (placeholder pose).</summary>
+    [Export(PropertyHint.Range, "0,90,0.5,suffix:°")] public float DeadTiltDegrees { get; set; } = 90f;
+
+    /// <summary>Frames the body stays solid, then see-through, while the revive invulnerability runs (placeholder cue).</summary>
+    [Export(PropertyHint.Range, "1,30,1,suffix:frames")] public int ReviveBlinkFrames { get; set; } = 4;
+
+    /// <summary>How see-through the body is on the cue's faded frames (0 solid, 1 invisible).</summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float ReviveBlinkTransparency { get; set; } = 0.7f;
+
+    /// <summary>The revive invulnerability cue is running (set each physics frame).</summary>
+    public bool ReviveCueRunning { get; private set; }
+
+    /// <summary>The body is see-through this frame (one of the cue's faded frames).</summary>
+    public bool BodyFaded { get; private set; }
+
     /// <summary>Least horizontal speed off an enemy the player landed on: enemies are never floor.</summary>
     [ExportGroup("Enemies")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
@@ -140,10 +161,35 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Dev cheat: hits are ignored (<see cref="HitRules"/>). Only the dev console sets it.</summary>
     public bool GodMode { get; set; }
 
-    /// <summary>In the dodge's invulnerable window, as of the latest physics tick.</summary>
-    public bool IsInvulnerable => _motor.IsInvulnerable;
+    /// <summary>In the dodge's, the get-up's or the revive's invulnerable window, as of the latest physics tick.</summary>
+    public bool IsInvulnerable => _motor.IsInvulnerable || Life.IsInvulnerable;
 
     public Team Team => Team.Players;
+
+    /// <summary>HP, death and revives. Replaced when the motor is built (the data is read then).</summary>
+    public PlayerLife Life { get; private set; } = new(0, new PlayerLifeTuning());
+
+    /// <summary>Not dead and not out: enemies target only living players, and only a living player seals a room.</summary>
+    public bool IsLiving => Life.IsLiving;
+
+    /// <summary>Whether <paramref name="node"/> (a node in the player group) counts as a living player; nodes that aren't a <see cref="PlayerController"/> always do.</summary>
+    public static bool IsLivingPlayer(Node node) => node is not PlayerController player || player.IsLiving;
+
+    /// <summary>The "damage taken" event: a landed hit took HP, with the HP lost (overkill not counted).</summary>
+    public event Action<int>? TookDamage;
+
+    /// <summary>Raised on the tick HP reaches 0 (before <see cref="WentOut"/> when it was the last revive).</summary>
+    public event Action? Died;
+
+    /// <summary>Raised when a death used the run's last revive: the player stays out.</summary>
+    public event Action? WentOut;
+
+    public event Action? Revived;
+
+    /// <summary>Deaths since the scene started.</summary>
+    public int Deaths { get; private set; }
+
+    public int Revives { get; private set; }
 
     /// <summary>
     /// World (physics) tick of the latest fresh guard press, or -1. The world tick,
@@ -151,9 +197,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     public long FreshGuardPressTick { get; private set; } = -1;
 
-    /// <summary>The state the resolver decides hits by, with the raised guard (null when not guarding) and the posture (attacks pass over a floored or getting-up player).</summary>
+    /// <summary>
+    /// The state the resolver decides hits by, with the raised guard (null when not guarding), the posture (attacks pass over a
+    /// floored, getting-up or dead player) and the HP left (a hit takes at most that).
+    /// </summary>
     public TargetSnapshot HitState => new(IsInvulnerable, GodMode, Team, _motor.Posture,
-        Guard: _motor.IsGuarding ? new GuardSnapshot(FreshGuardPressTick, _motor.Guard.PerfectGuardTicks, _motor.Guard.ArcDegrees) : null);
+        Guard: _motor.IsGuarding ? new GuardSnapshot(FreshGuardPressTick, _motor.Guard.PerfectGuardTicks, _motor.Guard.ArcDegrees) : null,
+        HpLeft: Life.Hp);
 
     /// <summary>Landed hits that started a flinch.</summary>
     public int Flinches { get; private set; }
@@ -172,7 +222,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     public int PerfectGuards { get; private set; }
 
-    /// <summary>Total damage from hits that landed. There is no health yet (M3), so nothing else happens.</summary>
+    /// <summary>Total damage of the hits that landed (each capped at the HP left by the resolver).</summary>
     public int DamageTaken { get; private set; }
 
     public int HitsTaken { get; private set; }
@@ -223,6 +273,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             _input.BufferCleared += DropPendingGuardPress;
         }
         _visual = GetNodeOrNull<Node3D>(VisualPath);
+        _bodyMeshes.Clear();
+        if (_visual is not null) CollectMeshes(_visual);
 
         var sword = GetNodeOrNull<Node3D>(WeaponSocketPath);
         var shield = GetNodeOrNull<Node3D>(ShieldSocketPath);
@@ -274,6 +326,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var budget = (ReceivedFreezeBudget?.ToBudget() ?? new Ashgate.Combat.Timing.FreezeBudget()).Sanitized(out var budgetProblems);
         foreach (var p in budgetProblems) GD.PushWarning($"[player] {Name}: freeze budget {p}");
         input.Clock.HitStop.Budget = budget;
+        if (LifeData is null) GD.PushWarning($"[player] {Name}: no LifeData resource; using the default HP and revives");
+        UseLife(LifeData?.ToTuning() ?? new PlayerLifeTuning());
 
         var attackProblems = new List<string>();
         if (Attacks is null) attackProblems.Add("no Attacks resource; using the default chains");
@@ -346,6 +400,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var frame = input.Frame;
         // A Q press made while the clock is paused (hit-stop) is kept for the next step, with the world tick it was made on.
         if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = (long)Engine.GetPhysicsFrames();
+        // Every world tick, hit-stop included: a freeze can't stretch the revive window.
+        Life.Step();
+        UpdateReviveCue();
         // One motor step per gameplay tick: none while the clock is paused.
         if (input.Tick == _lastStepTick)
         {
@@ -384,6 +441,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             launches,
             downAttacks);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
+        if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
+            && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
         // A block's pushback never carries the guard off a ledge.
         var push = _motor.PushbackVelocity;
@@ -545,6 +604,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 FreshGuardPressTick = -1;
                 UpdateVisual();
             }
+            var life = Life.TakeDamage(hit.Damage, hit.Tick, RunState.Current);
+            if ((life & LifeEvents.DamageTaken) != 0) TookDamage?.Invoke(Life.LastDamageTaken);
+            if ((life & LifeEvents.Died) != 0) OnDied((life & LifeEvents.Out) != 0);
         }
         else
         {
@@ -559,10 +621,61 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         HitReceived?.Invoke(hit.Outcome, hit.Damage);
     }
 
-    /// <summary>Moves the player to <paramref name="position"/> at rest, facing <paramref name="yaw"/> (radians).</summary>
+    /// <summary>
+    /// HP reached 0 on this tick: the player falls and can't act (the motor's dead state), the swing in progress stops,
+    /// and every buffered press is dropped. Then "died" and, with no revive left, "out".
+    /// </summary>
+    private void OnDied(bool outOfRevives)
+    {
+        _motor.Die();
+        Deaths++;
+        CancelHitboxes();
+        FreshGuardPressTick = -1;
+        _input?.ClearBuffer();
+        UpdateVisual();
+        Died?.Invoke();
+        if (outOfRevives) WentOut?.Invoke();
+    }
+
+    /// <summary>
+    /// Revives a dead player where they lie, with full HP and the revive's invulnerable window, and drops every buffered
+    /// press again. Returns false (nothing changes) unless dead with a revive offered.
+    /// </summary>
+    public bool Revive()
+    {
+        if (!Life.CanRevive) return false;
+        Life.Revive((long)Engine.GetPhysicsFrames(), RunState.Current);
+        _motor.Revive();
+        Revives++;
+        FreshGuardPressTick = -1;
+        _input?.ClearBuffer();
+        UpdateVisual();
+        Revived?.Invoke();
+        return true;
+    }
+
+    /// <summary>Replaces the life data of a living player, who starts again at full HP (scenarios). Ignored while dead or out.</summary>
+    public void UseLifeTuning(PlayerLifeTuning tuning)
+    {
+        if (!Life.IsLiving) return;
+        UseLife(tuning);
+    }
+
+    private void UseLife(PlayerLifeTuning tuning)
+    {
+        var name = Name;
+        Life = new PlayerLife(GetInstanceId(), tuning) { Warn = message => GD.PushWarning($"[player] {name}: {message}") };
+        foreach (var p in Life.Problems) GD.PushWarning($"[player] {Name}: life {p}");
+    }
+
+    /// <summary>The "entered boss room" hook: refills a living player's HP when the life data says so. Returns whether it did.</summary>
+    public bool EnterBossRoom() => Life.RefillForBossRoom();
+
+    /// <summary>Moves the player to <paramref name="position"/> at rest, facing <paramref name="yaw"/> (radians). A dead player stays dead.</summary>
     public void Teleport(Vector3 position, float yaw = 0f)
     {
         _motor.Reset(yaw);
+        if (!Life.IsLiving) _motor.Die();
         FreshGuardPressTick = -1;
         _pendingGuardPressTick = -1;
         _input?.Clock.HitStop.Clear();
@@ -578,6 +691,32 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Dev console teleport: keeps the current facing.</summary>
     public void TeleportTo(Vector3 position) => Teleport(position, _motor.Yaw);
 
+    /// <summary>
+    /// Placeholder cue: the body blinks see-through while the revive invulnerability runs (PROVENANCE.md). Mesh transparency,
+    /// not <c>Visible</c>: the camera owns the body's visibility (it hides it when the arm is short).
+    /// </summary>
+    private void UpdateReviveCue()
+    {
+        ReviveCueRunning = Life.IsInvulnerable;
+        var blink = Math.Max(1, ReviveBlinkFrames);
+        var faded = ReviveCueRunning && (long)Engine.GetPhysicsFrames() / blink % 2 == 1;
+        if (faded == BodyFaded) return;
+        BodyFaded = faded;
+        foreach (var mesh in _bodyMeshes)
+            if (IsInstanceValid(mesh)) mesh.Transparency = faded ? ReviveBlinkTransparency : 0f;
+    }
+
+    private void CollectMeshes(Node node)
+    {
+        foreach (var child in node.GetChildren())
+        {
+            if (child is GeometryInstance3D mesh) _bodyMeshes.Add(mesh);
+            CollectMeshes(child);
+        }
+    }
+
+    private readonly List<GeometryInstance3D> _bodyMeshes = [];
+
     private void UpdateVisual()
     {
         // Stow first: on the tick an attack press draws, the swing's pose must win.
@@ -592,7 +731,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _visual.Rotation = new Vector3(Mathf.DegToRad(ReactionTilt()), 0, 0);
     }
 
-    /// <summary>Placeholder pose, tipping back (+X turns the top toward +Z, the back): a small lean while flinching, lying while floored, rising while getting up.</summary>
+    /// <summary>Placeholder pose, tipping back (+X turns the top toward +Z, the back): a small lean while flinching, lying while floored or dead, rising while getting up.</summary>
     private float ReactionTilt()
     {
         var r = _motor.Reactions;
@@ -600,6 +739,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             MotorState.Flinching => FlinchLeanDegrees,
             MotorState.KnockedDown => KnockdownTiltDegrees,
+            MotorState.Dead => DeadTiltDegrees,
             MotorState.GettingUp when r.GetUpTicks > 0 => KnockdownTiltDegrees * (1f - (float)_motor.ReactionTick / r.GetUpTicks),
             _ => 0f,
         };

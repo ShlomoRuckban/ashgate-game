@@ -23,7 +23,7 @@ public partial class GatedPanel : CanvasLayer
         // Shown before taking the gate, which gives it focus: a hidden control can't take focus.
         IsOpen = true;
         ShowPanel(true);
-        if (UiInputGate.Open(this)) return;
+        if (UiInputGate.Open(this, TakesKeys)) return;
         IsOpen = false;
         ShowPanel(false);
     }
@@ -49,6 +49,12 @@ public partial class GatedPanel : CanvasLayer
         if (IsInsideTree() && GetViewport().GuiGetFocusOwner() is { } focus && IsAncestorOf(focus)) focus.ReleaseFocus();
     }
 
+    /// <summary>
+    /// False for a panel that handles no keys (the revive panel): it opens under the panels already open, so it never
+    /// takes the keys or the focus from them.
+    /// </summary>
+    protected virtual bool TakesKeys => true;
+
     /// <summary>False refuses an <see cref="Open"/> (for example, the console doesn't open over the menu).</summary>
     protected virtual bool CanOpen() => true;
 
@@ -64,7 +70,7 @@ public partial class GatedPanel : CanvasLayer
 
     public override void _EnterTree()
     {
-        if (IsOpen) UiInputGate.Open(this);
+        if (IsOpen) UiInputGate.Open(this, TakesKeys);
     }
 
     public override void _ExitTree() => UiInputGate.Close(this);

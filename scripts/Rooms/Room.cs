@@ -229,8 +229,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
         _lost.Clear();
         if (_trigger is not null)
             foreach (var body in _trigger.GetOverlappingBodies())
-                // Every player is living until player death exists (M4.6a).
-                if (body is PlayerController) _flow.PlayerOnEntryTrigger(playerLiving: true, tick, _events);
+                if (body is PlayerController player) _flow.PlayerOnEntryTrigger(player.IsLiving, tick, _events);
         _flow.Update(tick, _events);
         Handle();
         WatchEnemies();
@@ -245,7 +244,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
     private bool LivingPlayerInside()
     {
         foreach (var player in Players())
-            if (Contains(player.GlobalPosition)) return true;
+            if (PlayerController.IsLivingPlayer(player) && Contains(player.GlobalPosition)) return true;
         return false;
     }
 

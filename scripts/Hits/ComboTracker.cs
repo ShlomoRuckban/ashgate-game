@@ -1,3 +1,4 @@
+using Ashgate.Characters;
 using Ashgate.Combat.Combo;
 using Ashgate.Combat.Damage;
 using Ashgate.Controls;
@@ -41,6 +42,7 @@ public partial class ComboTracker : Node
         AddToGroup(Group);
         _pipeline = HitPipeline.Instance;
         if (_pipeline is not null) _pipeline.HitResolved += OnHit;
+        if (_player is not null) _player.Died += Counter.EndCombo;
     }
 
     // HitPipeline is an autoload: a subscriber that leaves the tree must let go, or it stays referenced.
@@ -48,6 +50,7 @@ public partial class ComboTracker : Node
     {
         if (_pipeline is not null) _pipeline.HitResolved -= OnHit;
         _pipeline = null;
+        if (_player is not null) _player.Died -= Counter.EndCombo;
     }
 
     public override void _Ready()
@@ -61,7 +64,12 @@ public partial class ComboTracker : Node
         if (_pipeline is null) GD.PushError($"[combo] {Name}: no HitPipeline autoload; the combo won't count");
         // Id 0 is no Godot object, so a counter without a player never counts.
         Counter = new ComboCounter(player?.GetInstanceId() ?? 0, tuning);
+        // Dying ends the current combo; the max is kept.
+        _player = player as PlayerController;
+        if (_player is not null) _player.Died += Counter.EndCombo;
     }
+
+    private PlayerController? _player;
 
     public override void _PhysicsProcess(double delta) => Counter.Advance(PlayerTick);
 

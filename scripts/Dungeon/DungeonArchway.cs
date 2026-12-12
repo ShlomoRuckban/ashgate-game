@@ -5,20 +5,14 @@ namespace Ashgate.Dungeon;
 
 /// <summary>
 /// The archway in the test room (the town's stand-in until M8): a player body overlapping its area loads the dungeon
-/// (<see cref="DungeonScene"/>), once.
+/// (<see cref="DungeonScene"/>), once. Its layer and mask (the player layer) are set in the scene.
 /// </summary>
 public partial class DungeonArchway : Area3D
 {
     [Export(PropertyHint.File, "*.tscn")] public string DungeonScene { get; set; } = DungeonRun.DungeonScene;
 
     private bool _leaving;
-
-    public override void _Ready()
-    {
-        CollisionLayer = 0;
-        CollisionMask = 1u << 1; // "player"
-        Monitorable = false;
-    }
+    private bool _reported;
 
     public override void _PhysicsProcess(double delta)
     {
@@ -26,9 +20,11 @@ public partial class DungeonArchway : Area3D
         foreach (var body in GetOverlappingBodies())
         {
             if (body is not PlayerController) continue;
-            _leaving = true;
             var err = GetTree().ChangeSceneToFile(DungeonScene);
-            if (err != Error.Ok) GD.PushError($"[archway] {Name}: could not load {DungeonScene}: {err}");
+            // A failed load leaves the player here; the next tick tries again.
+            _leaving = err == Error.Ok;
+            if (!_leaving && !_reported) GD.PushError($"[archway] {Name}: could not load {DungeonScene}: {err}");
+            _reported |= !_leaving;
             return;
         }
     }

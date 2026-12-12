@@ -18,7 +18,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M4.6d** stacked input gate (#122) is merged (PR #126). Panels derive from `GatedPanel`; M4.6a follows the `ClearBuffer` contract in its entry.
 - **M4.1d** poise, launch resistance and freeze budget (#118) is merged (PR #127), so M4.1c player reactions to enemy hits (#107) is unblocked; it wires `HitStop.StartReceived` into the player.
 - **M4.1b** enemy base in the game (#106) is in review (PR #130). Once it merges (with M4.3a and M4.2b), M4.3b melee grunt (#119) can start.
-- **M4.1c** player reactions to enemy hits (#107) is in review. Once it merges, M4.3a enemy brain (#19) can start (M4.1a and M4.2a are in); M4.6a also needs it. Enemy attack data sets `HitReaction.KnocksDown` to floor the player.
+- **M4.1c** player reactions to enemy hits (#107) is in review (PR #132). Once it merges, M4.3a enemy brain (#19) can start (M4.1a and M4.2a are in); M4.6a also needs it. Enemy attack data sets `HitReaction.KnocksDown` to floor the player.
 
 ## 2026-12-12: M4.1c Player reactions to enemy hits
 

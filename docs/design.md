@@ -19,6 +19,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 - Third-person camera behind the character, free mouse-look. Camera-relative WASD movement.
 - **Basic attacks:** left and right mouse button chains. Hit-stop, screen shake, knockback, launches and air juggles.
 - **Jump (Space)** is part of combat: Jump + LMB = aerial attack, LMB on a launched enemy continues the juggle, S + LMB in the air = downward slam.
+- **No juggle limit:** an enemy stays airborne as long as the player keeps landing launches. Balance comes from the cooldowns on launching attacks.
 - **Dodge (Shift + direction; Shift alone = backstep):** unlimited, with a committed animation and an invulnerability window the player has to time. No stamina.
 - **Guard (Q):** hold to block frontal attacks, free to hold, slow movement, no attacking while guarding. Some enemy attacks are unblockable/guard-breaking and are telegraphed in **orange** instead of red. Blocking at the last moment is a **perfect guard** that staggers the attacker.
 - **Down Attack (F):** hits enemies lying on the ground.
@@ -28,10 +29,10 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 ## Skills
 
 - A skill is an **input sequence** of mouse buttons, directions and air state, e.g. `S+LMB`, `L L R`, `Jump → L → L → S+R`. Directions are camera-relative.
-- Up to **9 equipped skills**. Equipped skills also sit on the **skillbar, keys 1 to 9**. Firing from the sequence or the key is identical: same effect, cost, cooldown and cancel rules, no penalty.
+- Up to **9 equipped skills**. Equipped skills also sit on the **skillbar, keys 1 to 9**. Firing from the sequence or the key is identical: same effect, cost, cooldown and cancel rules, no penalty. A skillbar slot dims only while its skill is on cooldown or MP is short; the HUD does not show cancel windows, players learn that timing by feel.
 - Two equipped skills can't share a sequence. Longer sequences hit harder. Short input buffer (~0.3 s).
 - If a skill is on cooldown or MP is short, its input falls back to basic attacks.
-- Skills cost MP and have cooldowns. Skills can cancel out of basic attack chains.
+- Skills cost MP and have cooldowns. Skills can cancel out of basic attack chains, and a skill can cancel into another skill during the current skill's cancel window.
 
 ### Skill tree
 
@@ -143,6 +144,7 @@ Steam's AI disclosure (rewritten January 2026) covers AI-generated **content pla
 - Guilds or other systems for larger groups.
 - A persistent shared world beyond the town.
 - Lore, story, setting.
+- HUD cooldown list: a row showing which skills are on cooldown.
 
 ## Working agreement
 

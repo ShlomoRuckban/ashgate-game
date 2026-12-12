@@ -118,7 +118,7 @@ M4.2a                  ──► M4.2b
 M4.1a + M4.1c + M4.2a  ──► M4.3a
 M4.3a + M4.1b + M4.2b  ──► M4.3b
 M4.3b                  ──► M4.3c, M4.3d
-M4.1c + M4.3b + M4.6d  ──► M4.6a
+M4.1c + M4.4b + M4.6d  ──► M4.6a
 M4.3a                  ──► M4.5a
 M4.5a                  ──► M4.5d
 M4.3b + M4.4a          ──► M4.4b
@@ -132,7 +132,7 @@ How the graph runs:
 - M4.1a, M4.1d, M4.1e, M4.2a, M4.4a, M4.6b and M4.6d start together. M4.1a, M4.1d, M4.2a, M4.4a and M4.6b are engine-free; M4.1e changes only the training dummy, and M4.6d only the input gate.
 - M4.1b runs once M4.1a is in, M4.1c once M4.1d is in, and M4.2b once M4.2a is in.
 - The engine-free brain (M4.3a) needs the enemy states, the player's knockdown flag and the zone shapes. M4.5a can start as soon as M4.3a is in, and M4.5d once M4.5a is in.
-- The grunt in the game (M4.3b) also needs the enemy node and the zone node. After M4.3b, the ranged (M4.3c) and heavy (M4.3d) enemies, the rooms (M4.4b, once M4.4a is in) and player death (M4.6a, once M4.6d is in) run in parallel.
+- The grunt in the game (M4.3b) also needs the enemy node and the zone node. After M4.3b, the ranged (M4.3c) and heavy (M4.3d) enemies, and the rooms (M4.4b, once M4.4a is in) run in parallel. Player death (M4.6a) follows the rooms, since it checks that a dead player doesn't seal one, and also needs the input gate (M4.6d).
 - The dungeon (M4.4c) needs all three archetypes. The bosses need the dungeon for their rooms, the avoidability check, and player HP (M4.6a) for the HP refill on entering a boss room. The results screen needs the dungeon, player death and the grade rules.
 
 **Known merge overlaps** (the task that merges second merges `origin/dev` and combines):
@@ -180,7 +180,7 @@ The rules that decide whether a hit moves a target, in `Ashgate.Combat`.
 Acceptance (unit tests):
 - Poise: max poise 0, so every hit flinches and knocks back. Armored: a hit below the break neither flinches nor knocks back, and partial damage refills on the exact tick. The breaking hit makes it Broken for exactly its ticks, with flinch, knockback and launch allowed. Refilling climbs back to max over its ticks, and a hit that takes it to 0 breaks it again. A perfect guard staggers an Armored target with full poise.
 - Launch resistance: each rule with a launcher and with an airborne pop.
-- Freeze budget: hits whose hit-stops add up past the budget inside the window freeze for exactly the budget's frozen ticks. Outside the window the budget is full again, and dealt freezes don't use it. The densest string the shipped Warrior data allows one player to land on one target never reaches the default budget, so solo hit feel is unchanged.
+- Freeze budget: hits whose hit-stops add up past the budget inside the window freeze for exactly the budget's frozen ticks. Outside the window the budget is full again, and dealt freezes don't use it. The densest string the shipped Warrior data allows one player to land on one target never reaches the default budget, so solo hit feel is unchanged. This test decides the default: a rough count puts a solo L1-L2-L3-RMB string at about 19 frozen ticks in 60, so 20 may need raising.
 - Sanitizing.
 
 ## M4.1b: Enemy base in the game
@@ -419,6 +419,7 @@ Built on M4.3a's brain and enemy attack data, so bosses and enemies share one at
 - **Phases** at HP thresholds (data). HP stops at each threshold until that phase starts. A phase change happens after the current attack ends and starts the new phase's pattern from its first attack (working assumption 14).
 - **Super armor, hit-stop and the break gauge** (working assumption 14): no flinch or knockback from hits, and no hit-stop taken. Break damage is per attack (default: its damage). A perfect guard staggers the boss for the boss stagger length and lowers the gauge by a data chunk. At 0 the boss is Broken for data ticks: the pattern pauses, and it can be launched and downed. Super armor and the pattern come back once it is Standing. The gauge then refills, and the pattern resumes from its next attack.
 - **Launch rule** "only while broken" (M4.1d).
+
 Acceptance (unit tests):
 - Pattern order and waits; multi-zone attacks. A phase change happens at the threshold after the current attack, never mid-attack. A hit that would cross two thresholds stops HP at the first, and the second phase plays before the third.
 - Break gauge: hits lower it by their break value. A perfect guard staggers for the boss stagger length and lowers the gauge by the chunk. At 0 the boss is broken for exactly its ticks. Super armor and the pattern return only once it is Standing (not while it is airborne, downed or getting up). Then the gauge refills and the pattern resumes from the next attack.
@@ -478,7 +479,7 @@ Acceptance:
 
 ## M4.6a: Player HP, death and revives
 
-Depends on: M4.1c, M4.3b, M4.6d  
+Depends on: M4.1c, M4.4b, M4.6d  
 Gate: none (judged at the release playtest)
 
 - **Player HP** (working assumption 1) in data. Landed hits lower it by their damage; god mode and avoided hits take none. A HUD HP bar (placeholder).

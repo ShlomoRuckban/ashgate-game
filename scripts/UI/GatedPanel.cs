@@ -31,7 +31,7 @@ public partial class GatedPanel : CanvasLayer
     public void Close()
     {
         if (!IsOpen) return;
-        if (IsInsideTree() && GetViewport().GuiGetFocusOwner() is { } focus && IsAncestorOf(focus)) focus.ReleaseFocus();
+        ReleaseOwnFocus();
         IsOpen = false;
         ShowPanel(false);
         UiInputGate.Close(this);
@@ -41,6 +41,12 @@ public partial class GatedPanel : CanvasLayer
     /// <summary>Called by the gate when this panel becomes the top: give the panel's main control keyboard focus.</summary>
     public virtual void TakeFocus()
     {
+    }
+
+    /// <summary>Releases keyboard focus if one of this panel's controls has it (a panel opened over this one).</summary>
+    public void ReleaseOwnFocus()
+    {
+        if (IsInsideTree() && GetViewport().GuiGetFocusOwner() is { } focus && IsAncestorOf(focus)) focus.ReleaseFocus();
     }
 
     /// <summary>False refuses an <see cref="Open"/> (for example, the console doesn't open over the menu).</summary>

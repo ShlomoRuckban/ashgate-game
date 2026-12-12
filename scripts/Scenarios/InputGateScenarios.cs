@@ -120,6 +120,39 @@ public sealed class InputGateStackedOwnersScenario : Scenario
 }
 
 /// <summary>
+/// Only the top panel takes Esc: with a stand-in panel open over the system menu, Esc leaves the menu open.
+/// When the panel closes, the menu is the top again, gets focus back, and Esc closes it. Release builds too.
+/// </summary>
+public sealed class InputGateEscTopOnlyScenario : Scenario
+{
+    private GatedPanel? _panel;
+
+    public override string Name => "input_gate_esc_top_only";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .Tap(3, InputActions.SystemMenu)
+        .Check(4, "Esc opens the menu", ctx => GateWatch.Menu(ctx).IsOpen && GateWatch.Held(ctx, 1))
+        .At(5, ctx =>
+        {
+            _panel = new GatedPanel { Name = "StandInPanel" };
+            ctx.Scene.AddChild(_panel);
+            _panel.Open();
+        }, "a stand-in panel opens over the menu")
+        .Check(5, "the panel is on top and the menu lost focus", ctx =>
+            _panel!.IsTop && GateWatch.Menu(ctx) is { IsOpen: true, IsTop: false } m && !m.ResumeButton.HasFocus() && GateWatch.Held(ctx, 2))
+        .Tap(6, InputActions.SystemMenu)
+        .Check(7, "Esc under the panel leaves the menu open", ctx => GateWatch.Menu(ctx).IsOpen && GateWatch.Held(ctx, 2))
+        .At(8, _ => _panel!.Close(), "the panel closes")
+        .Check(8, "the menu is on top again with focus", ctx =>
+            GateWatch.Menu(ctx) is { IsOpen: true, IsTop: true } m && m.ResumeButton.HasFocus() && GateWatch.Held(ctx, 1))
+        .Tap(10, InputActions.SystemMenu)
+        .Check(11, "Esc closes the menu and the gate is released", ctx => !GateWatch.Menu(ctx).IsOpen && GateWatch.Released(ctx))
+        .At(11, _ => _panel!.QueueFree(), "free the panel")
+        .End(12);
+}
+
+/// <summary>
 /// The gate never writes <see cref="PlayerInput.Enabled"/>: gameplay turns input off, the menu opens and
 /// closes, and input is still off.
 /// </summary>

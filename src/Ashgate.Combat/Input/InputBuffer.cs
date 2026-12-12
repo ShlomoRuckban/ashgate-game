@@ -94,6 +94,30 @@ public sealed class InputBuffer
         TryConsume(now, c => c.Kind == kind, out command);
 
     /// <summary>
+    /// The newest unconsumed command matching <paramref name="match"/> that is at
+    /// most <see cref="WindowTicks"/> old at <paramref name="now"/>, without consuming it.
+    /// </summary>
+    public bool TryPeekNewest(long now, Func<InputCommand, bool> match, out InputCommand command)
+    {
+        for (var i = _entries.Count - 1; i >= 0; i--)
+        {
+            var e = _entries[i];
+            if (e.Consumed || !IsLive(e.Command, now) || !match(e.Command)) continue;
+            command = e.Command;
+            return true;
+        }
+        command = default;
+        return false;
+    }
+
+    /// <summary>Consumes every unconsumed command matching <paramref name="match"/>, whatever its age.</summary>
+    public void ConsumeAll(Func<InputCommand, bool> match)
+    {
+        foreach (var e in _entries)
+            if (!e.Consumed && match(e.Command)) e.Consumed = true;
+    }
+
+    /// <summary>
     /// The current run of presses, oldest first: empty when the newest press is
     /// more than <see cref="WindowTicks"/> old at <paramref name="now"/>;
     /// otherwise it goes back from the newest press while each gap to the next

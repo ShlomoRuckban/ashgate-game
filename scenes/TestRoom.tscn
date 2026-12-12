@@ -241,7 +241,7 @@ shape = SubResource("BoxShape3D_rim_ew")
 
 [node name="Player" type="CharacterBody3D" parent="."]
 collision_layer = 2
-collision_mask = 5
+collision_mask = 21
 script = ExtResource("player_controller")
 DodgeFrames = ExtResource("dodge_frames")
 

@@ -253,7 +253,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
-            Health.TakeDamage(hit.Damage);
+            Health.TakeDamage(hit.Damage, hit.Tick);
         }
         LastHit = hit;
         LastHitOwnTick = _state.Tick;

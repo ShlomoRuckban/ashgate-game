@@ -163,6 +163,20 @@ public class ComboCounterTests
     }
 
     [Fact]
+    public void Ending_the_combo_keeps_the_max()
+    {
+        var c = Counter();
+        for (var i = 0; i < 4; i++) c.Register(Hit(), i);
+        c.EndCombo();
+        Assert.Equal(0, c.Count);
+        Assert.Equal(4, c.Max);
+        Assert.Equal(0, c.TicksLeft(5));
+        c.Register(Hit(), 6);
+        Assert.Equal(1, c.Count);
+        Assert.Equal(4, c.Max);
+    }
+
+    [Fact]
     public void A_hit_on_another_player_does_not_add()
     {
         const ulong otherPlayer = 4;

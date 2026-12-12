@@ -364,8 +364,8 @@ public partial class EnemyAI : Node
         foreach (var player in PlayersThisTick(GetTree()))
         {
             var p = player.GlobalPosition;
-            // Every player is living until player death exists (M4.6a).
-            _players.Add(new BrainPlayer(player.GetInstanceId(), new System.Numerics.Vector2(p.X, p.Z), Living: true, LineOfSight: InSight(eye, p + Vector3.Up * TargetHeight)));
+            _players.Add(new BrainPlayer(player.GetInstanceId(), new System.Numerics.Vector2(p.X, p.Z), Living: PlayerController.IsLivingPlayer(player),
+                LineOfSight: InSight(eye, p + Vector3.Up * TargetHeight)));
         }
         // The brain keeps the first of two equally near players: sort by id so that doesn't depend on group order.
         _players.Sort(static (a, b) => a.Id.CompareTo(b.Id));

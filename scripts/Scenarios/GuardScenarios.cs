@@ -16,11 +16,11 @@ namespace Ashgate.Scenarios;
 internal sealed class PostHitLog
 {
     /// <summary>
-    /// For the screenshots: the camera looks from the player's shield side, so the raised
-    /// shield shows. Nothing is held, so the camera doesn't change what the player does.
+    /// The camera looks along -Z from behind the player in <see cref="SparringSetup.Face"/>, at the post:
+    /// a raised guard faces the camera's forward, so this keeps the shield toward the post.
     /// </summary>
-    public static void ShieldSideCamera(ScenarioContext ctx) =>
-        PlayerMovementScenario.Camera(ctx).SetLook(Mathf.DegToRad(-70), Mathf.DegToRad(-25));
+    public static void GuardCamera(ScenarioContext ctx) =>
+        PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-25));
 
     private SparringPost? _post;
     private PlayerController? _player;
@@ -87,9 +87,9 @@ public sealed class GuardBlockScenario : Scenario
         s.At(0, ctx =>
             {
                 SparringSetup.Face(ctx);
-                PostHitLog.ShieldSideCamera(ctx);
+                PostHitLog.GuardCamera(ctx);
                 _log.Start(ctx);
-            }, "post in the open, the player in front facing it")
+            }, "post in the open, the player in front facing it, the camera behind it")
             .Press(1, InputActions.Guard)
             .Check(2, "the guard is up, facing the post", ctx =>
                 DodgeSetup.Player(ctx) is { Motor.IsGuarding: true } p && Mathf.IsZeroApprox(p.Rotation.Y));
@@ -150,7 +150,7 @@ public sealed class GuardBlockScenario : Scenario
     }
 }
 
-/// <summary>Q held with the back to the post: the red swing lands as a plain hit, and the guard never turned to face it.</summary>
+/// <summary>Q held with the camera looking away from the post: the guard faces away, the red swing lands as a plain hit, and the guard never turned to face it.</summary>
 public sealed class GuardFromBehindScenario : Scenario
 {
     private const int LastFrame = 300;
@@ -165,8 +165,9 @@ public sealed class GuardFromBehindScenario : Scenario
             {
                 SparringSetup.Face(ctx);
                 DodgeSetup.Player(ctx).Teleport(SparringSetup.InFront, Mathf.Pi);
+                PlayerMovementScenario.Camera(ctx).SetLook(Mathf.Pi, Mathf.DegToRad(-25));
                 _log.Start(ctx);
-            }, "the player in the hit area with its back to the post")
+            }, "the player in the hit area with its back to the post, the camera looking the same way")
             .Press(1, InputActions.Guard)
             .Check(2, "the guard is up, facing away from the post", ctx => DodgeSetup.Player(ctx).Motor.IsGuarding);
         for (var f = 2; f <= LastFrame; f++)
@@ -210,9 +211,9 @@ public sealed class PerfectGuardScenario : Scenario
         s.At(0, ctx =>
         {
             SparringSetup.Face(ctx);
-            PostHitLog.ShieldSideCamera(ctx);
+            PostHitLog.GuardCamera(ctx);
             _log.Start(ctx);
-        }, "post in the open, the player in front facing it, Q released");
+        }, "post in the open, the player in front facing it, the camera behind it, Q released");
         for (var f = 1; f <= LastFrame; f++) s.At(f, Watch, "press Q 3 ticks before the red swing, watch the outcome");
         s.Check(LastFrame, "Q was pressed fresh before the swing", ctx => _pressed && DodgeSetup.Player(ctx).FreshGuardPressTick >= 0)
             .Check(LastFrame, "the red swing gave one PerfectGuard event, no damage, inside the window from the first touch", ctx =>
@@ -279,8 +280,9 @@ public sealed class PerfectGuardMashScenario : Scenario
         s.At(0, ctx =>
         {
             SparringSetup.Face(ctx);
+            PostHitLog.GuardCamera(ctx);
             _log.Start(ctx);
-        }, "post in the open, the player in front facing it");
+        }, "post in the open, the player in front facing it, the camera behind it");
         for (var f = 1; f + HeldTicks < LastFrame; f += Period)
         {
             s.Press(f, InputActions.Guard).Release(f + HeldTicks, InputActions.Guard);
@@ -305,9 +307,10 @@ public sealed class PerfectGuardMashScenario : Scenario
 }
 
 /// <summary>
-/// Guard up facing the post, then S held from 10 post ticks before the red
-/// swing: the player walks backward with its facing unchanged every tick, the
-/// shield still faces the swing, and the swing is blocked.
+/// Guard up with the camera looking at the post, then S held from 10 post ticks
+/// before the red swing: the player walks backward, away from where the camera
+/// looks, facing the camera's forward every tick, so the shield still faces the
+/// swing and the swing is blocked.
 /// </summary>
 public sealed class GuardBackingOffScenario : Scenario
 {
@@ -326,12 +329,15 @@ public sealed class GuardBackingOffScenario : Scenario
         s.At(0, ctx =>
             {
                 SparringSetup.Face(ctx);
-                // The camera looks along -Z like the player, so S walks straight away from the post.
+                // The camera looks along -Z at the post, so S walks straight away from it. The body starts turned
+                // 90° right (+X): only the camera's forward can turn the guard to the post.
                 DodgeSetup.Place(ctx, Start);
+                DodgeSetup.Player(ctx).Teleport(Start, -Mathf.Pi / 2);
                 _log.Start(ctx);
-            }, "the player near the front of the hit area facing the post, camera behind it")
+            }, "the player near the front of the hit area turned 90° right of the post, camera behind it looking at the post")
             .Press(1, InputActions.Guard)
-            .Check(2, "guard up", ctx => DodgeSetup.Player(ctx).Motor.IsGuarding);
+            .Check(2, "guard up, turned to the camera's forward (the post)", ctx =>
+                DodgeSetup.Player(ctx) is { Motor.IsGuarding: true } p && Mathf.IsZeroApprox(p.Rotation.Y));
         for (var f = 2; f <= LastFrame; f++) s.At(f, Watch, "hold S late in the red warning, check the facing every tick");
         s.Check(LastFrame, "S was held into the swing", _ => _backFrom > 0)
             .Check(LastFrame, "the player was walking backward when the swing came", _ => _backAtBlock > 0.05f)
@@ -354,12 +360,78 @@ public sealed class GuardBackingOffScenario : Scenario
             _backFrom = ctx.Frame;
             ctx.SendNextFrame(InputActions.MoveBack, true);
         }
-        if (_backFrom > 0 && !Mathf.IsZeroApprox(player.Rotation.Y))
-            ScenarioContext.Fail($"the facing changed while backing off: yaw {player.Rotation.Y}");
+        var camera = PlayerMovementScenario.Camera(ctx).Yaw;
+        if (_backFrom > 0 && !Mathf.IsZeroApprox(Mathf.AngleDifference(player.Rotation.Y, camera)))
+            ScenarioContext.Fail($"the guard stopped facing the camera's forward while backing off: yaw {player.Rotation.Y}, camera {camera}");
         if (_blockFrame < 0 && _log.Hits.Count >= 1)
         {
             _blockFrame = ctx.Frame;
             _backAtBlock = player.GlobalPosition.Z - Start.Z;
         }
+    }
+}
+
+/// <summary>
+/// Guard up with the camera (and the body) looking 90° right of the post, then the
+/// mouse turns the camera 90° left onto the post: from the next tick the guard faces
+/// the camera's new forward, and the red swing from that new front is blocked.
+/// </summary>
+public sealed class GuardTurnsWithCameraScenario : Scenario
+{
+    private const int LastFrame = 400;
+    private const int TurnFrame = 10;
+
+    // 90° at the camera's default 0.12 degrees per pixel; a mouse move left turns left (yaw up).
+    private const float DefaultSensitivity = 0.12f;
+    private const float TurnPixels = -90f / DefaultSensitivity;
+
+    private readonly PostHitLog _log = new();
+    private int _hitsBeforeTurn = -1;
+
+    public override string Name => "guard_turns_with_camera";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                SparringSetup.Face(ctx);
+                DodgeSetup.Player(ctx).Teleport(SparringSetup.InFront, -Mathf.Pi / 2);
+                PlayerMovementScenario.Camera(ctx).SetLook(-Mathf.Pi / 2, Mathf.DegToRad(-25));
+                if (!Mathf.IsEqualApprox(PlayerMovementScenario.Camera(ctx).MouseSensitivity, DefaultSensitivity))
+                    ScenarioContext.Fail($"setup: the camera's mouse sensitivity is {PlayerMovementScenario.Camera(ctx).MouseSensitivity}, not {DefaultSensitivity}");
+                _log.Start(ctx);
+            }, "the player in the post's hit area, body and camera turned 90° right of the post")
+            .Press(1, InputActions.Guard)
+            .Check(TurnFrame - 1, "the guard is up facing 90° right of the post, nothing hit yet", ctx =>
+                DodgeSetup.Player(ctx) is { Motor.IsGuarding: true } p
+                && Mathf.IsZeroApprox(Mathf.AngleDifference(p.Rotation.Y, -Mathf.Pi / 2)) && _log.Hits.Count == 0)
+            .At(TurnFrame, _ => _hitsBeforeTurn = _log.Hits.Count, "count the hits before the turn")
+            .MouseMotion(TurnFrame, new Vector2(TurnPixels, 0))
+            .Check(TurnFrame, "the camera now looks at the post", ctx =>
+                Mathf.Abs(Mathf.AngleDifference(PlayerMovementScenario.Camera(ctx).Yaw, 0f)) < 1e-3f)
+            .Check(TurnFrame + 1, "the guard faces the camera's new forward on the next tick", ctx =>
+                DodgeSetup.Player(ctx) is { Motor.IsGuarding: true } p
+                && Mathf.IsZeroApprox(Mathf.AngleDifference(p.Rotation.Y, PlayerMovementScenario.Camera(ctx).Yaw)));
+        for (var f = TurnFrame + 1; f <= LastFrame; f++) s.At(f, Watch, "watch the facing and the swing");
+        s.Check(LastFrame, "no swing touched the player before the turn", _ => _hitsBeforeTurn == 0)
+            .Check(LastFrame, "the red swing from the new front was blocked, no damage", ctx =>
+            {
+                ctx.Log($"hits on the player (frame, outcome, attack): {string.Join(", ", _log.Hits.Select(x => $"({x.Frame}, {x.Hit.Outcome}, {x.Hit.AttackId})"))}");
+                return _log.Hits.Count >= 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.Blocked, Damage: 0 } h
+                    && h.AttackId == SparringSetup.Post(ctx).RedHitbox!.AttackId;
+            })
+            .At(LastFrame, _ => _log.Stop(), "stop listening")
+            .End(LastFrame);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        _log.Seen(ctx);
+        var player = DodgeSetup.Player(ctx);
+        var camera = PlayerMovementScenario.Camera(ctx).Yaw;
+        if (_log.Hits.Count == 0 && !Mathf.IsZeroApprox(Mathf.AngleDifference(player.Rotation.Y, camera)))
+            ScenarioContext.Fail($"the guard stopped facing the camera's forward: yaw {player.Rotation.Y}, camera {camera}");
+        if (_log.Hits.Count == 1 && _log.Hits[0].Frame == ctx.Frame) ctx.Screenshot("block_after_turn");
     }
 }

@@ -42,12 +42,6 @@ public sealed record DodgeTuning
     /// <summary>Ticks a Dodge press made while the character is busy is kept for when it is free.</summary>
     public int BufferTicks { get; init; } = 8;
 
-    /// <summary>Sprint speed (Dodge held through the recovery). 1.4x the default run speed, a guess for the playtest.</summary>
-    public float SprintSpeed { get; init; } = 8.4f;
-
-    /// <summary>How fast the sprint gets from run speed to <see cref="SprintSpeed"/>.</summary>
-    public float SprintAcceleration { get; init; } = 30f;
-
     public int TotalTicks => StartupTicks + InvulnerableTicks + RecoveryTicks;
 
     /// <summary>The phase on tick <paramref name="tick"/> of a dodge (0 = the tick it started).</summary>
@@ -83,13 +77,6 @@ public sealed record DodgeTuning
             distance = d.Distance;
         }
 
-        float Positive(float value, float fallback, string name)
-        {
-            if (float.IsFinite(value) && value > 0) return value;
-            found.Add($"{name} {value} must be above 0; using {fallback}");
-            return fallback;
-        }
-
         var result = new DodgeTuning
         {
             StartupTicks = Ticks(StartupTicks, 0, d.StartupTicks, nameof(StartupTicks)),
@@ -99,8 +86,6 @@ public sealed record DodgeTuning
             Distance = distance,
             DirectionLenienceTicks = Ticks(DirectionLenienceTicks, 0, d.DirectionLenienceTicks, nameof(DirectionLenienceTicks)),
             BufferTicks = Ticks(BufferTicks, 0, d.BufferTicks, nameof(BufferTicks)),
-            SprintSpeed = Positive(SprintSpeed, d.SprintSpeed, nameof(SprintSpeed)),
-            SprintAcceleration = Positive(SprintAcceleration, d.SprintAcceleration, nameof(SprintAcceleration)),
         };
         problems = found;
         return result;

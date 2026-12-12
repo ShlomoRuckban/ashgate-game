@@ -30,7 +30,7 @@ public partial class TestHitbox : Area3D
 
     private static readonly Color IdleColor = new(0.8f, 0.1f, 0.05f, 0.12f);
     private static readonly Color WarnColor = new(1f, 0.45f, 0.05f, 0.3f);
-    private static readonly Color ActiveColor = new(1f, 0.15f, 0.05f, 0.55f);
+    private static readonly Color ActiveColor = new(1f, 0.15f, 0.05f, 0.4f);
 
     private readonly HitActivation _activation = new();
     private readonly PhysicsShapeQueryParameters3D _query = new() { CollideWithAreas = false, CollideWithBodies = true };

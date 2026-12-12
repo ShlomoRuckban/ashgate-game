@@ -10,5 +10,3 @@ RecoveryTicks = 9
 Distance = 4.0
 DirectionLenienceTicks = 3
 BufferTicks = 8
-SprintSpeed = 8.4
-SprintAcceleration = 30.0

@@ -26,11 +26,11 @@ public class CharacterMotorTests
         public float? FloorEndsAtZ;
 
         public MotorEvents Tick(Vector2 move = default, bool jump = false, bool jumpHeld = false, float yaw = 0f,
-            bool dodge = false, Direction dodgeDirection = Direction.None, bool dodgeHeld = false)
+            bool dodge = false, Direction dodgeDirection = Direction.None)
         {
             if (jump) JumpPresses++;
             if (dodge) DodgePresses.Enqueue(new InputCommand(0, CommandKind.Dodge, dodgeDirection, 0, yaw));
-            var events = Motor.Step(new MotorInput(move, yaw, jumpHeld || jump, dodgeHeld), OnFloor, this, Dt);
+            var events = Motor.Step(new MotorInput(move, yaw, jumpHeld || jump), OnFloor, this, Dt);
             Position += Motor.Velocity * Dt;
             var overFloor = FloorEndsAtZ is not { } edge || Position.Z >= edge;
             if (overFloor && Position.Y <= FloorY && Motor.Velocity.Y <= 0)

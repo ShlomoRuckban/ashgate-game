@@ -20,6 +20,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 - **Basic attacks:** left and right mouse button chains. Hit-stop, screen shake, knockback, launches and air juggles.
 - **Jump (Space)** is part of combat: Jump + LMB = aerial attack, LMB on a launched enemy continues the juggle, S + LMB in the air = downward slam.
 - **Dodge (Shift + direction; Shift alone = backstep):** unlimited, with a committed animation and an invulnerability window the player has to time. No stamina.
+- **Holstering:** characters can holster their weapons. While holstered, moving is an automatic sprint, faster than the normal run speed. (M3)
 - **Guard (Q):** hold to block frontal attacks, free to hold, slow movement, no attacking while guarding. Some enemy attacks are unblockable/guard-breaking and are telegraphed in **orange** instead of red. Blocking at the last moment is a **perfect guard** that staggers the attacker.
 - **Down Attack (F):** hits enemies lying on the ground.
 - Enemy attacks are telegraphed with red floor zones (orange = can't be guarded).
@@ -73,6 +74,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 
 - Generic archetype names are fine (warrior, ranger, shaman...). Don't recreate another game's exact class lineup or its distinctive names.
 - Slice class: **Warrior**: greatsword, slow, heavy, lots of launches, two advanced branches (names and identities to be decided).
+- Each class has its own **movement skill**, for example a shield charge for shield users and a teleport for the shaman. These are skills (milestone 5).
 
 ## Social
 

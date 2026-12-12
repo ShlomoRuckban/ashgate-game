@@ -117,7 +117,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _actions ??= new BufferedMotorActions(input.Buffer, _motor.Tuning.JumpBufferTicks, _motor.Dodge.BufferTicks);
         _actions.Now = input.Tick;
         LastEvents = _motor.Step(
-            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Dodge)),
+            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
             IsOnFloor(),
             _actions,
             (float)delta);

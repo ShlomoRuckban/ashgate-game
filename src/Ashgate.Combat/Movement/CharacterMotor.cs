@@ -13,12 +13,6 @@ public enum MotorState
 
     /// <summary>Committed to a dodge (see <see cref="CharacterMotor.DodgePhase"/>): no run, turn or jump input.</summary>
     Dodging,
-
-    /// <summary>
-    /// Faster run, entered only when a dodge ends with Dodge and a direction both
-    /// held; it lasts while both stay held (a jump keeps it, see <see cref="CharacterMotor"/>).
-    /// </summary>
-    Sprinting,
 }
 
 [Flags]
@@ -35,10 +29,9 @@ public enum MotorEvents
 /// <summary>
 /// One tick of movement intent: camera-relative <paramref name="Move"/>
 /// (X right, Y forward, length at most 1), the camera yaw it is relative to,
-/// whether Jump is held (releasing early makes a shorter jump), and whether
-/// Dodge is held (holding it through a dodge's recovery sprints).
+/// and whether Jump is held (releasing early makes a shorter jump).
 /// </summary>
-public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld, bool DodgeHeld = false);
+public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld);
 
 /// <summary>
 /// Run, turn, jump, land and dodge, without an engine. Each physics tick the
@@ -46,12 +39,9 @@ public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool Jum
 /// physics move, moves the body by <see cref="Velocity"/>, and hands back the
 /// velocity the collision response left with <see cref="SyncVelocity"/>.
 /// Velocity is world space (Y up); <see cref="Yaw"/> is the facing.
-/// Sprint: a jump or a walk off an edge from a sprint keeps sprint speed in
-/// the air, and a soft landing with Dodge and a direction still held sprints on.
 /// </summary>
 public sealed class CharacterMotor
 {
-    private bool _sprintCarry;
     private int _airTicks;
     private bool _coyote;
     private bool _onFloor;
@@ -99,13 +89,13 @@ public sealed class CharacterMotor
     /// </summary>
     public bool CanJump => State switch
     {
-        MotorState.Grounded or MotorState.Landing or MotorState.Sprinting => true,
+        MotorState.Grounded or MotorState.Landing => true,
         MotorState.Airborne => _coyote && _airTicks <= Tuning.CoyoteTicks,
         _ => false,
     };
 
-    /// <summary>On the ground (running, landing or sprinting) and not already dodging.</summary>
-    public bool CanDodge => State is MotorState.Grounded or MotorState.Landing or MotorState.Sprinting;
+    /// <summary>On the ground (or landing) and not already dodging.</summary>
+    public bool CanDodge => State is MotorState.Grounded or MotorState.Landing;
 
     /// <summary>
     /// Advances one tick. <paramref name="onFloor"/> is the floor contact after
@@ -115,10 +105,8 @@ public sealed class CharacterMotor
     /// </summary>
     public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta)
     {
-        var sprintHeld = input.DodgeHeld && WorldWish(input).LengthSquared() > 1e-6f;
-        var events = UpdateGround(onFloor, sprintHeld);
-        events |= AdvanceDodge(sprintHeld);
-        if (State == MotorState.Sprinting && !sprintHeld) State = MotorState.Grounded;
+        var events = UpdateGround(onFloor);
+        events |= AdvanceDodge();
 
         if (CanDodge && actions.TryTakeDodge(out var press))
         {
@@ -140,7 +128,6 @@ public sealed class CharacterMotor
             // Half a gravity step on the launch tick, so the per-tick peak matches JumpHeight.
             vy = MoveMath.JumpSpeed(t.Gravity, t.JumpHeight) - t.Gravity * delta / 2f;
             if (State != MotorState.Airborne) events |= MotorEvents.LeftGround;
-            _sprintCarry = State == MotorState.Sprinting;
             State = MotorState.Airborne;
             LandingTicksLeft = 0;
             _coyote = false;
@@ -150,13 +137,9 @@ public sealed class CharacterMotor
         var wish = WorldWish(input);
         var hasInput = wish.LengthSquared() > 1e-6f;
         var grounded = State != MotorState.Airborne;
-        var sprinting = State == MotorState.Sprinting || (State == MotorState.Airborne && _sprintCarry);
-        var speed = sprinting ? Dodge.SprintSpeed : t.RunSpeed * (State == MotorState.Landing ? t.LandingSpeedFactor : 1f);
-        // A sprint starts from rest after the recovery: up to run speed it accelerates like a run.
-        var aboveRun = new Vector2(Velocity.X, Velocity.Z).Length() >= t.RunSpeed;
-        var groundRate = State == MotorState.Sprinting && aboveRun ? Dodge.SprintAcceleration : t.GroundAcceleration;
+        var speed = t.RunSpeed * (State == MotorState.Landing ? t.LandingSpeedFactor : 1f);
         var rate = grounded
-            ? hasInput ? groundRate : t.GroundDeceleration
+            ? hasInput ? t.GroundAcceleration : t.GroundDeceleration
             : hasInput ? t.AirAcceleration : t.AirDeceleration;
         var horizontal = MoveMath.MoveToward(new Vector2(Velocity.X, Velocity.Z), wish * speed, rate * delta);
 
@@ -180,7 +163,6 @@ public sealed class CharacterMotor
         State = MotorState.Airborne;
         LandingTicksLeft = 0;
         DodgeTick = -1;
-        _sprintCarry = false;
         _airTicks = 0;
         _coyote = false;
         _onFloor = false;
@@ -214,15 +196,14 @@ public sealed class CharacterMotor
         State = MotorState.Dodging;
         LandingTicksLeft = 0;
         DodgeTick = 0;
-        _sprintCarry = false;
     }
 
-    private MotorEvents AdvanceDodge(bool sprintHeld)
+    private MotorEvents AdvanceDodge()
     {
         if (State != MotorState.Dodging) return MotorEvents.None;
         if (++DodgeTick < Dodge.TotalTicks) return MotorEvents.None;
         DodgeTick = -1;
-        State = !_onFloor ? MotorState.Airborne : sprintHeld ? MotorState.Sprinting : MotorState.Grounded;
+        State = _onFloor ? MotorState.Grounded : MotorState.Airborne;
         _coyote = false;
         return MotorEvents.DodgeEnded;
     }
@@ -251,7 +232,7 @@ public sealed class CharacterMotor
         _lastVerticalSpeed = vy;
     }
 
-    private MotorEvents UpdateGround(bool onFloor, bool sprintHeld)
+    private MotorEvents UpdateGround(bool onFloor)
     {
         var wasOnFloor = _onFloor;
         _onFloor = onFloor;
@@ -271,9 +252,8 @@ public sealed class CharacterMotor
             if (State == MotorState.Airborne)
             {
                 var hard = -_lastVerticalSpeed >= Tuning.LandingMinFallSpeed && Tuning.LandingTicks > 0;
-                State = hard ? MotorState.Landing : _sprintCarry && sprintHeld ? MotorState.Sprinting : MotorState.Grounded;
+                State = hard ? MotorState.Landing : MotorState.Grounded;
                 LandingTicksLeft = hard ? Tuning.LandingTicks : 0;
-                _sprintCarry = false;
                 return MotorEvents.Landed;
             }
             if (State == MotorState.Landing && --LandingTicksLeft <= 0)
@@ -286,7 +266,6 @@ public sealed class CharacterMotor
 
         _airTicks++;
         if (State == MotorState.Airborne) return MotorEvents.None;
-        _sprintCarry = State == MotorState.Sprinting;
         State = MotorState.Airborne;
         LandingTicksLeft = 0;
         return MotorEvents.LeftGround;

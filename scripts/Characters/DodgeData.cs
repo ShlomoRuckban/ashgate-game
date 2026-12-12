@@ -19,10 +19,6 @@ public partial class DodgeData : Resource
     [Export(PropertyHint.Range, "0,10,1,suffix:ticks")] public int DirectionLenienceTicks { get; set; } = Defaults.DirectionLenienceTicks;
     [Export(PropertyHint.Range, "0,30,1,suffix:ticks")] public int BufferTicks { get; set; } = Defaults.BufferTicks;
 
-    [ExportGroup("Sprint (Dodge held through the recovery)")]
-    [Export(PropertyHint.Range, "0.5,30,0.1,suffix:m/s")] public float SprintSpeed { get; set; } = Defaults.SprintSpeed;
-    [Export(PropertyHint.Range, "1,200,1,suffix:m/s²")] public float SprintAcceleration { get; set; } = Defaults.SprintAcceleration;
-
     public DodgeTuning ToTuning() => new()
     {
         StartupTicks = StartupTicks,
@@ -31,7 +27,5 @@ public partial class DodgeData : Resource
         Distance = Distance,
         DirectionLenienceTicks = DirectionLenienceTicks,
         BufferTicks = BufferTicks,
-        SprintSpeed = SprintSpeed,
-        SprintAcceleration = SprintAcceleration,
     };
 }

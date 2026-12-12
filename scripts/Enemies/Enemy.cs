@@ -359,11 +359,6 @@ public partial class Enemy : CharacterBody3D, IHittable
         Died?.Invoke(this, worldTick);
     }
 
-    /// <summary>
-    /// Placeholder pose on the model (the body doesn't move; the hurtbox follows the tilt in <see cref="UpdateHurtboxPose"/>): it rises out of the floor while
-    /// spawning in, tips over toward its -Z about the feet while downed or dead and rises back while getting
-    /// up, and fades out at the end of the despawn time.
-    /// </summary>
     /// <summary>The pose's tilt: flat while downed or dead (so a body killed while down never snaps upright), rising back while getting up.</summary>
     private float PoseTilt()
     {
@@ -389,6 +384,11 @@ public partial class Enemy : CharacterBody3D, IHittable
         _hurtbox.Transform = new Transform3D(new Basis(Vector3.Right, -Mathf.DegToRad(tilt)), Vector3.Zero) * _hurtboxRest;
     }
 
+    /// <summary>
+    /// Placeholder pose on the model (the body doesn't move; the hurtbox follows the tilt in <see cref="UpdateHurtboxPose"/>):
+    /// it rises out of the floor while spawning in, tips over toward its -Z about the feet while downed or dead and
+    /// rises back while getting up, and fades out at the end of the despawn time.
+    /// </summary>
     private void UpdatePose()
     {
         var spawning = State.State == TargetState.Spawning;

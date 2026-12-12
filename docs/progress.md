@@ -26,7 +26,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - It takes only the downed tilt, not the airborne hit jolt (presentation only). The tilt comes from the same state switch as the mesh pose (`PoseTilt`).
   - The `Area3D` itself turns (not its shape child), so `Hurtbox.SyncTransforms` pushes it to the physics server before hitboxes query.
   - `UpdateHurtboxPose` runs after the pose and again after the move, so the hurtbox lies flat on the tick the dummy lands downed (scenario below). That is one tick before the meshes, which still update before the move, as before.
-  - A Dead target keeps the tilt it had when it died (from the review, adopted). The dummy never dies, so this isn't exercised here.
+  - A Dead target keeps the tilt it had when it died (from the review, adopted): `_deadTilt` is set once, from the last living tilt, on the first tick it is seen Dead. The dummy never dies, so this isn't exercised here.
   - `HurtboxTiltDegrees` lets scenarios read the tilt. The body capsule stays upright.
 - **Enemy (`scripts/Enemies/Enemy.cs`, merged after M4.1b):** the same hurtbox tilt, from the model's pose (`PoseTilt`), about the feet and without the spawn-in sink. It is updated after the pose, after the move, on death and on `Reposition`.
   - A dead enemy keeps M4.1b's pose: flat, whatever it was doing when it died. A body killed while down never snaps upright. Its hurtbox is off its layer once dead anyway.
@@ -54,12 +54,15 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Don't turn the enemy (yaw) while it is Downed or GettingUp: the hurtbox and the model lie along the body's -Z.
   - The tilt pivots at the node origin, so the feet must stay at the origin in every enemy scene, and so must the hurtbox's and the model's rest transforms.
   - The enemy body's physics priority must stay below `Hitbox.PhysicsPriority` (100). Otherwise the hurtbox pose set after the move isn't current when hitboxes query on the landing tick.
-- **Review round 1 (at a900f8b, via the orchestrator):** test-runner PASS (770 unit tests, 110 of 110 scenarios). plan-reviewer READY. Findings fixed in this round:
-  - the spark inside a lying body;
-  - a Dead target keeps its tilt;
-  - the handoff notes above;
-  - the feet-end reach (recorded as a playtest item);
-  - a scenario for the landing tick.
+- **Review round 1 (at a900f8b, via the orchestrator):** test-runner PASS (770 unit tests, 110 of 110 scenarios). plan-reviewer READY. The designer found 7 items:
+  1. The hit spark sat inside the body when hit along its length. Fixed (`EdgeDistance`), with a scenario check.
+  2. Dead tilt: a body killed while down would snap upright. Fixed: the dummy keeps the tilt it died with, and a dead enemy keeps M4.1b's flat pose.
+  3. Turning while down would swing the lying hurtbox. Recorded as an M4.3b to M4.3d note above; nothing turns an enemy yet.
+  4. The pivot (feet at the node origin) and the physics priority (below `Hitbox.PhysicsPriority`) are assumptions. Recorded as notes above; both hold for the dummy and the basic enemy today.
+  5. The feet-end reach drops by about 0.26 m. Recorded as a playtest item (above), not changed.
+  6. Test gap: the landing-tick claim had no test. Added `lying_hurtbox_on_landing_tick`, proved red.
+  7. Damage number placement: numbers on a downed target now sit over the lying body. Kept as is and noted as a side effect.
+- **pr-reviewer round 1 (at 9d5e715): REQUEST CHANGES** because the designer review wasn't recorded (now above). Nits fixed in the same round: the misplaced doc comments on the enemy's `PoseTilt` and `UpdatePose`, and the dummy's `PoseTilt` no longer writes a stored value.
 - **Merges:** `origin/dev` with M4.2a, M4.4a, M4.6d, M4.1d and then M4.1b. Only `progress.md` conflicted.
 - **Checks (after the M4.1b merge):** `dotnet build` 0 warnings, `dotnet test` 1010 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 131 of 131.
 - Screenshot: `docs/screenshots/m4.1e-down-attack-head-end.png`.

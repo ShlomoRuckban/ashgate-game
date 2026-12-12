@@ -85,7 +85,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     private Hurtbox? _hurtbox;
     private Transform3D _hurtboxRest = Transform3D.Identity;
     private float _hurtboxTilt;
-    private float _poseTilt;
+    private float? _deadTilt;
 
     /// <summary>The meshes the placeholder pose turns, each with its transform at rest.</summary>
     public IReadOnlyList<(MeshInstance3D Mesh, Transform3D RestTransform)> PoseMeshes => _meshes;
@@ -177,6 +177,8 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         var tick = _state.Tick;
         _state.Step((float)delta);
         if (_state.Tick != tick) Health.Step();
+        // Set once, from the last pose it had alive.
+        if (_state.State == TargetState.Dead) _deadTilt ??= _hurtboxTilt;
         UpdatePose();
         UpdateHurtboxPose();
         if (_state.Frozen) return;
@@ -227,14 +229,13 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     private float PoseTilt()
     {
         var tuning = _state.Tuning;
-        _poseTilt = _state.State switch
+        return _state.State switch
         {
-            TargetState.Dead => _poseTilt,
+            TargetState.Dead => _deadTilt ?? 0f,
             TargetState.Downed => DownedTiltDegrees,
             TargetState.GettingUp when tuning.GetUpTicks > 0 => DownedTiltDegrees * _state.StateTicksLeft / tuning.GetUpTicks,
             _ => 0f,
         };
-        return _poseTilt;
     }
 
     /// <summary>

@@ -27,6 +27,8 @@ namespace Ashgate.Enemies;
 /// a <see cref="ProjectileNode"/> (a sibling of the enemy, so it outlives it) on its line zone's first active tick; the
 /// line, cut at the first wall in its way, stays up through the flight, so a new attack takes zone nodes that aren't
 /// showing, and a reset or reparent ends only zones still in their lead (<see cref="CancelZonesInLead"/>).
+/// A boss (<see cref="Enemy.Boss"/>) is stepped with <c>Boss.Step</c> instead, which plays its pattern and sets its
+/// super armor, and a perfect guard against it goes to <c>Boss.PerfectGuarded</c>.
 /// </summary>
 public partial class EnemyAI : Node
 {
@@ -54,6 +56,7 @@ public partial class EnemyAI : Node
     private const float MinLineLength = 0.05f;
 
     private Enemy? _enemy;
+    private Ashgate.Combat.Bosses.Boss? _boss;
     private EnemyBrain? _brain;
     private EnemyBrainTuning? _tuning;
     private IEnemyTactics? _tactics;
@@ -71,6 +74,9 @@ public partial class EnemyAI : Node
     private readonly List<BrainPlayer> _players = [];
 
     public EnemyBrain? Brain => _brain;
+
+    /// <summary>The boss it drives, or null for a plain enemy.</summary>
+    public Ashgate.Combat.Bosses.Boss? Boss => _boss;
 
     public Enemy? Enemy => _enemy;
 
@@ -126,12 +132,21 @@ public partial class EnemyAI : Node
         _moveSpeed = Mathf.Max(kind.MoveSpeed, 0f);
         _turnSpeed = Mathf.DegToRad(Mathf.Max(kind.TurnSpeedDegrees, 0f));
         _stopDistance = Mathf.Max(kind.StopDistance, 0f);
+        _agent = _enemy.GetNodeOrNull<NavigationAgent3D>("NavigationAgent");
+        // A boss's brain is its Boss's, which steps through its pattern (the enemy logs the boss's problems).
+        if (_enemy.Boss is { } boss)
+        {
+            _boss = boss;
+            _brain = boss.Brain;
+            _tuning = boss.Brain.Tuning;
+            _slots = EnemySlots.For(_enemy);
+            return;
+        }
         _tuning = kind.ToBrainTuning();
         _tactics = kind.CreateTactics(out var tacticsProblems);
         foreach (var p in tacticsProblems) GD.PushWarning($"[enemy-ai] {_enemy.Name}: {p}");
         BuildBrain();
         foreach (var p in _brain!.Problems) GD.PushWarning($"[enemy-ai] {_enemy.Name}: {p}");
-        _agent = _enemy.GetNodeOrNull<NavigationAgent3D>("NavigationAgent");
     }
 
     private void BuildBrain()
@@ -144,7 +159,8 @@ public partial class EnemyAI : Node
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
         // A reparent under another slots owner (a room's pack): the brain takes its slots from the new owner.
-        if (_brain is not null && _enemy is not null && !ReferenceEquals(EnemySlots.For(_enemy), _slots)) BuildBrain();
+        // A boss takes no slot, so it keeps its brain.
+        if (_brain is not null && _boss is null && _enemy is not null && !ReferenceEquals(EnemySlots.For(_enemy), _slots)) BuildBrain();
     }
 
     public override void _ExitTree()
@@ -178,7 +194,17 @@ public partial class EnemyAI : Node
         var pose = PoseOf(_enemy);
         GatherPlayers();
         var wasAttacking = _brain.Phase == BrainPhase.Attack;
-        var output = _brain.Step(EnemyBrainInput.From(state, pose, _players) with { Ticked = ticked });
+        EnemyBrainOutput output;
+        if (_boss is { } boss)
+        {
+            // The boss reads its tick from the body's freeze, which the body would only set later this tick.
+            state.Frozen = !ticked;
+            output = boss.Step(pose, _players);
+        }
+        else
+        {
+            output = _brain.Step(EnemyBrainInput.From(state, pose, _players) with { Ticked = ticked });
+        }
         LastOutput = output;
         if (!wasAttacking && _brain.Phase == BrainPhase.Attack) AttacksActivated++;
 
@@ -405,7 +431,9 @@ public partial class EnemyAI : Node
     private void OnHitResolved(HitEvent hit)
     {
         if (_enemy is null || _enemy.IsDead || hit.AttackerId != _enemy.GetInstanceId() || hit.Outcome != HitOutcome.PerfectGuard) return;
-        _enemy.State.Stagger();
+        // A boss staggers for its boss stagger length and its break gauge drops by the perfect-guard chunk.
+        if (_boss is { } boss) boss.PerfectGuarded();
+        else _enemy.State.Stagger();
     }
 
     private static BodyPose PoseOf(Node3D body)

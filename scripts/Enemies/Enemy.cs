@@ -1,10 +1,12 @@
 using System;
 using System.Collections.Generic;
 using Ashgate.Characters;
+using Ashgate.Combat.Bosses;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Targets;
 using Ashgate.Combat.Timing;
 using Ashgate.Hits;
+using Ashgate.UI;
 using Godot;
 
 namespace Ashgate.Enemies;
@@ -19,6 +21,8 @@ namespace Ashgate.Enemies;
 /// layer. The body still falls to the floor, then fades and is removed after the despawn time.
 /// Its hurtbox lies down and gets up with the model (<see cref="UpdateHurtboxPose"/>).
 /// Enemy bodies collide with each other, and one that lands on another (or on the player) slides off.
+/// A <see cref="BossKindData"/> kind makes it a boss: its life is a <see cref="Ashgate.Combat.Bosses.Boss"/>'s (super armor,
+/// break gauge, phase floors), hits go through the boss, and it shows a <see cref="BossBar"/> instead of the HP bar over it.
 /// </summary>
 public partial class Enemy : CharacterBody3D, IHittable
 {
@@ -192,8 +196,37 @@ public partial class Enemy : CharacterBody3D, IHittable
         // Only the room carries it as a moving floor: two overlapping enemies inheriting each other's upward speed fly off.
         PlatformFloorLayers = DeadBodyMask;
         PlatformOnLeave = PlatformOnLeaveEnum.DoNothing;
+        if (Kind is BossKindData) EnsureBoss();
+        else _life = new EnemyLife(ReadTuning());
+        foreach (var p in _life.Problems) GD.PushWarning($"[enemy] {Name}: {p}");
+        _hurtbox = GetNodeOrNull<Hurtbox>("Hurtbox");
+        if (_hurtbox is null) GD.PushError($"[enemy] {Name}: no Hurtbox child; nothing can hit it");
+        else _hurtboxRest = _hurtbox.Transform;
+        _model = GetNodeOrNull<Node3D>("Model");
+        _spawnRing = GetNodeOrNull<Node3D>("SpawnRing");
+        if (_model is not null) CollectMeshes(_model);
+        // A boss shows its HP on the boss bar instead of a bar over its head.
+        if (_boss is null)
+        {
+            _hpBar = BuildHpBar();
+            AddChild(_hpBar);
+        }
+        else
+        {
+            AddChild(new BossBar { Name = "BossBar" });
+        }
+        UpdateCollision();
+        UpdatePose();
+    }
+
+    /// <summary>
+    /// Its life numbers: this scene's exports with its kind's (max HP, flinch and stagger, poise, launch rule). Reads only
+    /// exports, so a scene that isn't in the tree can be asked (rooms check a boss's tuning when they load).
+    /// </summary>
+    public EnemyTuning ReadTuning()
+    {
         var target = new TargetTuning { FlinchTicks = FlinchTicks, Gravity = Gravity, MaxFallSpeed = MaxFallSpeed, LaunchHeight = LaunchHeight };
-        // Bad kind values (below 0) fall back to the defaults with a warning when the tuning is sanitized below.
+        // Bad kind values (below 0) fall back to the defaults with a warning when the tuning is sanitized.
         if (Kind is { } kind)
             target = target with
             {
@@ -202,26 +235,71 @@ public partial class Enemy : CharacterBody3D, IHittable
                 Poise = kind.ToPoiseTuning(),
                 Launch = kind.Launch,
             };
-        _life = new EnemyLife(new EnemyTuning
+        return new EnemyTuning
         {
             MaxHp = Kind?.MaxHp ?? MaxHp,
             SpawnInTicks = SpawnInTicks,
             DespawnTicks = DespawnTicks,
             DeathKnockbackMultiplier = DeathKnockbackMultiplier,
             Target = target,
-        });
-        foreach (var p in _life.Problems) GD.PushWarning($"[enemy] {Name}: {p}");
-        _hurtbox = GetNodeOrNull<Hurtbox>("Hurtbox");
-        if (_hurtbox is null) GD.PushError($"[enemy] {Name}: no Hurtbox child; nothing can hit it");
-        else _hurtboxRest = _hurtbox.Transform;
-        _model = GetNodeOrNull<Node3D>("Model");
-        _spawnRing = GetNodeOrNull<Node3D>("SpawnRing");
-        if (_model is not null) CollectMeshes(_model);
-        _hpBar = BuildHpBar();
-        AddChild(_hpBar);
-        UpdateCollision();
-        UpdatePose();
+        };
     }
+
+    private Boss? _boss;
+
+    /// <summary>
+    /// Its <see cref="Ashgate.Combat.Bosses.Boss"/> when its kind is a <see cref="BossKindData"/> (null otherwise): built
+    /// on first use once it is in the tree (its AI asks first), and its life is the boss's.
+    /// </summary>
+    public Boss? Boss => EnsureBoss();
+
+    public bool IsBoss => Kind is BossKindData;
+
+    private Boss? EnsureBoss()
+    {
+        if (_boss is not null || Kind is not BossKindData kind || !IsInsideTree()) return _boss;
+        var tuning = CheckBoss(kind, ReadTuning(), GetTree());
+        _boss = new Boss(GetInstanceId(), tuning, EnemySlots.For(this));
+        _life = _boss.Life;
+        foreach (var p in _boss.Problems) GD.PushWarning($"[boss] {Name}: {p}");
+        return _boss;
+    }
+
+    /// <summary>
+    /// <paramref name="kind"/>'s boss tuning for <paramref name="body"/>, checked against the first player's numbers in
+    /// <paramref name="tree"/> (the defaults with no player). Kept by the kind, so only the first call per body and
+    /// player data runs the check.
+    /// </summary>
+    public static CheckedBossTuning CheckBoss(BossKindData kind, EnemyTuning body, SceneTree? tree)
+    {
+        var radius = kind.BodyRadius;
+        PlayerController? first = null;
+        if (tree is not null)
+            foreach (var node in tree.GetNodesInGroup(PlayerController.Group))
+                if (node is PlayerController p && (first is null || p.GetInstanceId() < first.GetInstanceId())) first = p;
+        var rules = first?.AvoidabilityRules(radius) ?? new BossAvoidabilityRules { CasterBodyRadius = radius };
+        var result = kind.Checked(body, rules, out var ran);
+        if (ran) GD.Print($"[boss] {kind.ResourcePath}: avoidability check took {kind.LastCheckMilliseconds:0} ms");
+        return result;
+    }
+
+    /// <summary>
+    /// Runs the boss check for the enemy scene at <paramref name="scenePath"/> now, if it is a boss, so the boss spawned
+    /// from it later doesn't (rooms call it when they load).
+    /// </summary>
+    public static void PrepareBoss(string scenePath, SceneTree tree)
+    {
+        if (GD.Load<PackedScene>(scenePath)?.Instantiate() is not { } node) return;
+        if (node is Enemy { Kind: BossKindData kind } enemy)
+        {
+            CheckBoss(kind, enemy.ReadTuning(), tree);
+            // Held, so the loader hands the spawned boss this same instance (and its kept result) instead of a reload.
+            PreparedKinds.Add(kind);
+        }
+        node.Free();
+    }
+
+    private static readonly HashSet<BossKindData> PreparedKinds = [];
 
     public override void _PhysicsProcess(double delta)
     {
@@ -231,10 +309,14 @@ public partial class Enemy : CharacterBody3D, IHittable
         var tick = State.Tick;
         State.Step((float)delta);
         if (State.Tick != tick) StepSpawnGrace(wasSpawning);
-        // Hits still deal damage and poise damage, but don't flinch, launch or knock it back (M4.1d's super armor).
-        State.Unflinchable = !IsDead && (SpawnGraceTicksLeft > 0 || WindupArmor);
-        // The windup armor also holds poise at 1; the spawn grace doesn't, so a break during it is still earned.
-        State.HoldsPoise = !IsDead && WindupArmor;
+        // A boss sets its own super armor each tick (Boss.Step, from its AI).
+        if (_boss is null)
+        {
+            // Hits still deal damage and poise damage, but don't flinch, launch or knock it back (M4.1d's super armor).
+            State.Unflinchable = !IsDead && (SpawnGraceTicksLeft > 0 || WindupArmor);
+            // The windup armor also holds poise at 1; the spawn grace doesn't, so a break during it is still earned.
+            State.HoldsPoise = !IsDead && WindupArmor;
+        }
         UpdateTells();
         UpdateCollision();
         UpdatePose();
@@ -348,25 +430,36 @@ public partial class Enemy : CharacterBody3D, IHittable
     public bool Kill(long worldTick)
     {
         if (IsDead || _removed) return false;
-        ApplyHit(new HitEvent(0, GetInstanceId(), ScriptedKillAttackId, Health.Hp, HitOutcome.Hit, worldTick, new HitReaction(0, 0f, 1)));
+        // A boss's phase floor would stop it; a scripted kill also leaves its break gauge alone.
+        if (_boss is not null) Health.MinHp = 0;
+        ApplyHit(new HitEvent(0, GetInstanceId(), ScriptedKillAttackId, Health.Hp, HitOutcome.Hit, worldTick, new HitReaction(0, 0f, 1), BreakDamage: 0));
         return IsDead;
     }
 
+    /// <summary>
+    /// The HP the latest applied hit took off while a boss's phase floor held (less than its damage when the floor
+    /// stopped it), so the hit pipeline reports that as the hit's damage; null when no floor held.
+    /// </summary>
+    public int? LastHitHpLost { get; private set; }
+
     public void ApplyHit(HitEvent hit)
     {
+        LastHitHpLost = null;
         if (_removed) return;
-        if (hit.Outcome.Lands() && !IsDead)
-        {
-            HitsTaken++;
-            DamageTaken += Math.Min(hit.Damage, Health.Hp);
-        }
+        var hpBefore = Health.Hp;
+        var floorHeld = Health.MinHp > 0;
+        if (hit.Outcome.Lands() && !IsDead) HitsTaken++;
         LastHit = hit;
         LastHitOwnTick = State.Tick;
         // A received hit: its freeze counts against the freeze budget (M4.1d).
         if (hit.Outcome == HitOutcome.Hit && State.TakesHitStop && !IsDead) _hitStop.StartReceived(hit.Tick, hit.Reaction.HitStopTicks);
         // The resolver's direction (ADR 0004); worked out here only when the event carries none.
         var away = hit.Away != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Away.X, 0f, hit.Away.Y) : AwayFrom(hit.AttackerId);
-        var killed = _life.ApplyHit(hit, away, 1f / GameTime.BaseTicksPerSecond).Killed;
+        var tickSeconds = 1f / GameTime.BaseTicksPerSecond;
+        var killed = (_boss is { } boss ? boss.ApplyHit(hit, away, tickSeconds) : _life.ApplyHit(hit, away, tickSeconds)).Killed;
+        var lost = hpBefore - Health.Hp;
+        LastHitHpLost = floorHeld ? lost : null;
+        DamageTaken += lost;
         // Now, not on the next body tick, so the broken tell shows from the tick the hit breaks the poise.
         UpdateTells();
         HitReceived?.Invoke(hit);
@@ -443,13 +536,13 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// </summary>
     public bool ArmorTellShown { get; private set; }
 
-    /// <summary>Whether the broken-poise tell (a cold tint over the body) is shown: exactly while its poise is Broken and it is alive.</summary>
+    /// <summary>Whether the broken-poise tell (a cold tint over the body) is shown: exactly while its poise (a boss: its break gauge) is broken and it is alive.</summary>
     public bool BrokenTellShown { get; private set; }
 
     /// <summary>Puts the broken tell's or the armor tell's glow over every mesh of the model (broken first), or takes it off.</summary>
     private void UpdateTells()
     {
-        var broken = !IsDead && State.Poise.State == PoiseState.Broken;
+        var broken = !IsDead && (_boss is { } boss ? boss.Gauge.IsBroken : State.Poise.State == PoiseState.Broken);
         var armor = !broken && WindupArmor && !IsDead;
         if (broken == BrokenTellShown && armor == ArmorTellShown) return;
         BrokenTellShown = broken;

@@ -767,4 +767,26 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     };
 
     private static Vector3 ToGodot(System.Numerics.Vector3 v) => new(v.X, v.Y, v.Z);
+
+    /// <summary>Hurtbox radius used when the hurtbox shape can't be read (the shipped capsule's).</summary>
+    public const float DefaultHurtboxRadius = 0.35f;
+
+    /// <summary>
+    /// The boss avoidability check's player numbers from this player's data (dodge, run, reactions, attack hit-stops,
+    /// hurtbox radius) and a boss body of <paramref name="bossBodyRadius"/>. Reads only exports and resources, so it
+    /// works before the player is ready.
+    /// </summary>
+    public Ashgate.Combat.Bosses.BossAvoidabilityRules AvoidabilityRules(float bossBodyRadius)
+    {
+        var dodge = (DodgeFrames?.ToTuning() ?? new DodgeTuning()).Sanitized(out _);
+        var reactions = (Reactions?.ToTuning() ?? new ReactionTuning()).Sanitized(out _);
+        var attacks = Attacks?.ToTuning([]) ?? new AttackChainTuning();
+        var radius = GetNodeOrNull<CollisionShape3D>("Hurtbox/Shape")?.Shape switch
+        {
+            CapsuleShape3D capsule => capsule.Radius,
+            CylinderShape3D cylinder => cylinder.Radius,
+            _ => DefaultHurtboxRadius,
+        };
+        return Ashgate.Combat.Bosses.BossAvoidabilityRules.FromPlayer(dodge, ReadTuning().Sanitized(out _), reactions, attacks, radius, bossBodyRadius);
+    }
 }

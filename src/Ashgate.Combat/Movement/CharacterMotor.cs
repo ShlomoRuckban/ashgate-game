@@ -187,6 +187,8 @@ public sealed class CharacterMotor
         }
 
         if (!jumped && CanHolster && actions.TryTakeHolster()) Holstered = !Holstered;
+        // An H pressed in the air (or on the take-off tick) is gone, not kept for the landing.
+        else if (jumped || State == MotorState.Airborne) actions.DropHolster();
 
         var vy = Velocity.Y;
         if (jumped)

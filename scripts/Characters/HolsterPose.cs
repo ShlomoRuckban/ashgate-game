@@ -6,7 +6,8 @@ namespace Ashgate.Characters;
 /// Placeholder stowed pose (no animation assets): while holstered the sword and
 /// shield sockets sit on the character's back. It writes the sockets only when
 /// the holstered state changes, so <see cref="AttackSwing"/> keeps them during
-/// an attack; call it before the swing each tick.
+/// an attack; call it before the swing each tick, and <see cref="Reapply"/> on
+/// the tick the swing hands the sockets back.
 /// </summary>
 public sealed class HolsterPose
 {
@@ -34,7 +35,13 @@ public sealed class HolsterPose
     {
         if (holstered == _stowed) return;
         _stowed = holstered;
-        if (_sword is not null) _sword.Transform = holstered ? SwordStowed : _swordRest;
-        if (_shield is not null) _shield.Transform = holstered ? ShieldStowed : _shieldRest;
+        Reapply();
+    }
+
+    /// <summary>Writes the current pose again, after another pose (the swing ending) moved the sockets.</summary>
+    public void Reapply()
+    {
+        if (_sword is not null) _sword.Transform = _stowed ? SwordStowed : _swordRest;
+        if (_shield is not null) _shield.Transform = _stowed ? ShieldStowed : _shieldRest;
     }
 }

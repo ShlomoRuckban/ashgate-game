@@ -1,4 +1,6 @@
+using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Controls;
 using Ashgate.Testing;
@@ -281,8 +283,66 @@ public sealed class HolsterAfterRecoveryScenario : Scenario
         s.Check(Click + 60, "H was pressed and the attack ended", _ => _pressFrame > 0 && _endedFrame > _pressFrame)
             .Check(Click + 60, "never holstered during the attack", _ => !_holsteredMidAttack)
             .Check(Click + 60, "holstered within 1 tick of the attack ending", _ => _holsteredFrame >= _endedFrame && _holsteredFrame - _endedFrame <= 1)
+            .Check(Click + 60, "the weapons show stowed", ctx =>
+                Player(ctx).Motor.Holstered
+                && ctx.Get<Node3D>("Player/Character/WeaponSocket").Transform.IsEqualApprox(HolsterPose.SwordStowed)
+                && ctx.Get<Node3D>("Player/Character/ShieldSocket").Transform.IsEqualApprox(HolsterPose.ShieldStowed))
             .End(Click + 60);
     }
 
     private static PlayerController Player(ScenarioContext ctx) => PlayerMovementScenario.Player(ctx);
+}
+
+/// <summary>
+/// H pressed 3 ticks before L1 ends, then the menu or console takes input away
+/// on the next tick: the buffered H never fires, not behind the menu, not once it closes.
+/// </summary>
+public sealed class HolsterDroppedWhenInputOffScenario : Scenario
+{
+    private const int Click = 20;
+    private const int OffFrames = 40;
+
+    private int _pressFrame = -1;
+    private bool _pressSeen;
+    private bool _everHolstered;
+
+    public override string Name => "holster_dropped_when_input_off";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => { DummySetup.MoveAside(ctx); DodgeSetup.Place(ctx, new Vector3(0, 0, 1)); }, "move the dummy aside, place the player")
+            .Check(Click - 1, "drawn and standing", ctx => Player(ctx).Motor is { Holstered: false, State: MotorState.Grounded })
+            .Tap(Click, InputActions.AttackLeft);
+        for (var f = Click + 1; f < Click + 90; f++)
+            s.At(f, ctx =>
+            {
+                var m = Player(ctx).Motor;
+                if (_pressFrame < 0 && m.Chain.Attack is { } a && m.Chain.Tick == a.TotalTicks - 5)
+                {
+                    _pressFrame = ctx.Frame + 1;
+                    ctx.SendNextFrame(InputActions.Holster, true);
+                }
+                else if (_pressFrame >= 0 && ctx.Frame == _pressFrame + 1)
+                {
+                    _pressSeen = Pi(ctx).Frame.Presses.Any(c => c.Kind == CommandKind.Holster);
+                    ctx.SendNextFrame(InputActions.Holster, false);
+                    // As the system menu and the dev console do; the next tick reads no input.
+                    PlayerInput.SetEnabledInTree(ctx.Tree, false);
+                }
+                else if (_pressFrame >= 0 && ctx.Frame == _pressFrame + 1 + OffFrames)
+                {
+                    PlayerInput.SetEnabledInTree(ctx.Tree, true);
+                }
+                _everHolstered |= m.Holstered;
+            }, "press H late in L1, then switch input off and back on");
+        s.Check(Click + 90, "H reached gameplay, input went off and came back", ctx => _pressSeen && Pi(ctx).Enabled)
+            .Check(Click + 90, "the attack ended", ctx => Player(ctx).Motor.State == MotorState.Grounded)
+            .Check(Click + 90, "the buffered H was dropped: never holstered", _ => !_everHolstered)
+            .End(Click + 90);
+    }
+
+    private static PlayerController Player(ScenarioContext ctx) => PlayerMovementScenario.Player(ctx);
+
+    private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
 }

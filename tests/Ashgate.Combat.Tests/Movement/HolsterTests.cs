@@ -187,6 +187,26 @@ public class HolsterTests
     }
 
     [Fact]
+    public void A_holster_press_just_before_landing_is_not_kept_for_the_landing()
+    {
+        var sim = NewSim();
+        sim.Tick(CommandKind.Jump);
+        sim.Tick();
+        // Land once to learn how long the jump lasts, then press H 3 ticks before landing on a second jump.
+        var air = 1;
+        while (sim.Motor.State == MotorState.Airborne) { sim.Tick(); air++; }
+        sim.IdleUntil(sim.Now + 10);
+
+        sim.Tick(CommandKind.Jump);
+        for (var i = 1; i < air - 3; i++) sim.Tick();
+        Assert.Equal(MotorState.Airborne, sim.Motor.State);
+        sim.Tick(CommandKind.Holster);
+        while (sim.Motor.State == MotorState.Airborne) sim.Tick();
+        sim.IdleUntil(sim.Now + 3);
+        Assert.False(sim.Motor.Holstered);
+    }
+
+    [Fact]
     public void A_holster_press_on_the_jump_tick_does_nothing()
     {
         var sim = NewSim();

@@ -255,8 +255,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var attacks = _attackActions!;
         actions.Now = input.Tick;
         attacks.Now = input.Tick;
-        // A click buffered just before the menu or console opened must not fire behind it or after it closes.
-        if (!input.Active) attacks.DropAttacks();
+        // A click or H buffered just before the menu or console opened must not fire behind it or after it closes.
+        if (!input.Active)
+        {
+            attacks.DropAttacks();
+            actions.DropHolster();
+        }
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
@@ -369,8 +373,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private void UpdateVisual()
     {
         // Stow first: on the tick an attack press draws, the swing's pose must win.
+        // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.
         _holsterPose?.Apply(_motor.Holstered);
-        _swing?.Apply(_motor.Chain);
+        if (_swing?.Apply(_motor.Chain) == true) _holsterPose?.Reapply();
         if (_visual is null) return;
         var t = _motor.Tuning.LandingTicks > 0 ? (float)_motor.LandingTicksLeft / _motor.Tuning.LandingTicks : 0f;
         var squash = LandingSquash * t;

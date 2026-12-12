@@ -5,6 +5,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Targets;
+using Ashgate.Combat.Telegraphs;
 using Ashgate.Hits;
 using Ashgate.Telegraphs;
 using Godot;
@@ -22,7 +23,9 @@ namespace Ashgate.Enemies;
 /// the path's next corner while the target is out of sight or that corner is far off the target's direction (not
 /// behind it: backing off, it keeps facing the target). A resolved perfect guard against its attack staggers it.
 /// Leaving the tree ends its attack and gives back its slot; entering under another slots owner (a reparent) joins
-/// that owner's slots.
+/// that owner's slots. The kind picks its tactics (<see cref="EnemyKindData.CreateTactics"/>). A projectile attack fires
+/// a <see cref="ProjectileNode"/> (a sibling of the enemy, so it outlives it) on its line zone's first active tick; the
+/// line stays up through the flight, so a new attack takes zone nodes that aren't showing.
 /// </summary>
 public partial class EnemyAI : Node
 {
@@ -46,7 +49,9 @@ public partial class EnemyAI : Node
     private Enemy? _enemy;
     private EnemyBrain? _brain;
     private EnemyBrainTuning? _tuning;
+    private IEnemyTactics? _tactics;
     private AttackSlots? _slots;
+    private PendingShot? _pendingShot;
     private long _navIteration = -1;
     private bool _hasNavigation;
     private PhysicsRayQueryParameters3D? _sightQuery;
@@ -85,6 +90,20 @@ public partial class EnemyAI : Node
     /// <summary>Raised on the tick an attack starts, after its zones were placed.</summary>
     public event Action<EnemyAttackStart>? AttackStarted;
 
+    /// <summary>Its tactics (ranged kinds: <see cref="RangedTactics"/>).</summary>
+    public IEnemyTactics? Tactics => _tactics;
+
+    /// <summary>Shots fired, and the latest one (freed once it ends).</summary>
+    public int ProjectilesFired { get; private set; }
+
+    public ProjectileNode? LastProjectile { get; private set; }
+
+    /// <summary>Raised on the tick a shot is fired (its line zone's first active tick).</summary>
+    public event Action<ProjectileNode>? ProjectileFired;
+
+    // A projectile attack's line zone, waiting for its first active tick to fire the shot.
+    private sealed record PendingShot(EnemyAttack Attack, BodyPose Aim, TelegraphZoneNode Zone, TelegraphRun Run);
+
     public override void _Ready()
     {
         ProcessPhysicsPriority = PhysicsPriority;
@@ -101,6 +120,8 @@ public partial class EnemyAI : Node
         _turnSpeed = Mathf.DegToRad(Mathf.Max(kind.TurnSpeedDegrees, 0f));
         _stopDistance = Mathf.Max(kind.StopDistance, 0f);
         _tuning = kind.ToBrainTuning();
+        _tactics = kind.CreateTactics(out var tacticsProblems);
+        foreach (var p in tacticsProblems) GD.PushWarning($"[enemy-ai] {_enemy.Name}: {p}");
         BuildBrain();
         foreach (var p in _brain!.Problems) GD.PushWarning($"[enemy-ai] {_enemy.Name}: {p}");
         _agent = _enemy.GetNodeOrNull<NavigationAgent3D>("NavigationAgent");
@@ -109,7 +130,7 @@ public partial class EnemyAI : Node
     private void BuildBrain()
     {
         _slots = EnemySlots.For(_enemy!);
-        _brain = new EnemyBrain(_enemy!.GetInstanceId(), _tuning!, _slots);
+        _brain = new EnemyBrain(_enemy!.GetInstanceId(), _tuning!, _slots, _tactics);
     }
 
     public override void _EnterTree()
@@ -126,6 +147,7 @@ public partial class EnemyAI : Node
         _brain.Reset();
         _brain.Leave();
         foreach (var zone in _zones) zone.Cancel();
+        _pendingShot = null;
         if (_enemy is not null) _enemy.WindupArmor = false;
     }
 
@@ -191,20 +213,49 @@ public partial class EnemyAI : Node
         var enemy = _enemy!;
         // The zones are drawn from the locked facing, so the body snaps to it.
         enemy.Rotation = enemy.Rotation with { Y = started.CasterPose.Yaw };
-        while (_zones.Count < started.Zones.Count)
-        {
-            var node = new TelegraphZoneNode { Name = $"Zone{_zones.Count}" };
-            AddChild(node);
-            _zones.Add(node);
-        }
         var spec = started.Attack.HitSpec();
+        _pendingShot = null;
+        var next = 0;
         for (var i = 0; i < started.Zones.Count; i++)
         {
             var zone = started.Zones[i];
-            _zones[i].Start(zone.Zone, spec, enemy, Team.Enemies, anchor: zone.Anchor);
+            var node = FreeZone(ref next);
+            node.Start(zone.Zone, spec, enemy, Team.Enemies, anchor: zone.Anchor);
+            if (i == 0 && started.Attack.Projectile is not null && node.Run is { } run)
+                _pendingShot = new PendingShot(started.Attack, started.CasterPose, node, run);
         }
         AttacksStarted++;
         AttackStarted?.Invoke(started);
+    }
+
+    /// <summary>The next zone node from <paramref name="next"/> on that isn't showing anything (a shot's line stays up through its flight), or a new one.</summary>
+    private TelegraphZoneNode FreeZone(ref int next)
+    {
+        while (next < _zones.Count)
+        {
+            var candidate = _zones[next++];
+            if (!candidate.IsShown) return candidate;
+        }
+        var node = new TelegraphZoneNode { Name = $"Zone{_zones.Count}" };
+        AddChild(node);
+        node.Activated += () => OnZoneActivated(node);
+        _zones.Add(node);
+        next = _zones.Count;
+        return node;
+    }
+
+    /// <summary>A projectile attack fires on its line zone's first active tick, so the shot never comes before the line showed its whole lead.</summary>
+    private void OnZoneActivated(TelegraphZoneNode node)
+    {
+        if (_pendingShot is not { } shot || !ReferenceEquals(shot.Zone, node) || !ReferenceEquals(node.Run, shot.Run)) return;
+        _pendingShot = null;
+        var enemy = _enemy!;
+        var parent = enemy.GetParent() ?? (Node)GetTree().CurrentScene;
+        var projectile = ProjectileNode.Fire(parent, shot.Attack, enemy, Team.Enemies, shot.Aim, shot.Run.Zone.FloorY, node);
+        if (projectile is null) return;
+        ProjectilesFired++;
+        LastProjectile = projectile;
+        ProjectileFired?.Invoke(projectile);
     }
 
     private void Turn(float facing, float delta)

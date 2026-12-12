@@ -22,6 +22,7 @@ public static class DevCheats
     {
         [DefaultEnemyKind] = "res://scenes/enemies/BasicEnemy.tscn",
         ["grunt"] = "res://scenes/enemies/Grunt.tscn",
+        ["ranged"] = "res://scenes/enemies/Ranged.tscn",
     };
 
     /// <summary>How far in front of the player <c>spawn_dummy</c> and <c>spawn_enemy</c> put a dummy or enemy, in metres.</summary>

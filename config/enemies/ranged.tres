@@ -1,0 +1,59 @@
+[gd_resource type="Resource" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/Enemies/EnemyKindData.cs" id="1_kind"]
+[ext_resource type="Script" path="res://scripts/Enemies/EnemyAttackData.cs" id="2_attack"]
+[ext_resource type="Script" path="res://scripts/Enemies/EnemyProjectileData.cs" id="3_projectile"]
+[ext_resource type="Script" path="res://scripts/Enemies/RangedTacticsData.cs" id="4_ranged"]
+
+[sub_resource type="Resource" id="Resource_bolt_shot"]
+script = ExtResource("3_projectile")
+Speed = 16.0
+Range = 16.0
+Radius = 0.3
+Height = 4.0
+MuzzleHeight = 1.2
+
+[sub_resource type="Resource" id="Resource_bolt"]
+script = ExtResource("2_attack")
+Id = "ranged_bolt"
+Zones = []
+WindupTicks = 42
+ActiveTicks = 1
+RecoveryTicks = 30
+CooldownTicks = 120
+Damage = 10
+PoiseDamage = -1
+GuardBreak = false
+Range = 12.0
+HitStopTicks = 4
+KnockbackDistance = 0.4
+KnockbackTicks = 8
+KnocksDown = false
+Projectile = SubResource("Resource_bolt_shot")
+
+[sub_resource type="Resource" id="Resource_distances"]
+script = ExtResource("4_ranged")
+KeepDistance = 8.0
+BackOffDistance = 5.0
+ApproachDistance = 11.0
+
+[resource]
+script = ExtResource("1_kind")
+MaxHp = 60
+MaxPoise = 0
+Launch = 0
+FlinchTicks = 12
+StaggerTicks = 90
+MoveSpeed = 3.0
+TurnSpeedDegrees = 540.0
+StopDistance = 0.15
+RetargetTicks = 30
+RetargetMargin = 1.0
+UninterruptibleTailTicks = 8
+SlotClass = 1
+HoldDistance = 8.0
+SlotSwitchDistance = 6.0
+SlotTimeoutTicks = 180
+MinAttackCycleTicks = 45
+Attacks = [SubResource("Resource_bolt")]
+Ranged = SubResource("Resource_distances")

@@ -50,6 +50,10 @@ public partial class EnemyAttackData : Resource
     /// <summary>A landed hit floors the player instead of flinching them.</summary>
     [Export] public bool KnocksDown { get; set; }
 
+    /// <summary>Set: the attack fires this shot on its first active tick, and its zone is the shot's line (the zones above are ignored).</summary>
+    [ExportGroup("")]
+    [Export] public EnemyProjectileData? Projectile { get; set; }
+
     public EnemyAttack ToAttack() => new()
     {
         Id = Id ?? "",
@@ -63,5 +67,6 @@ public partial class EnemyAttackData : Resource
         GuardBreak = GuardBreak,
         Range = Range,
         Reaction = new HitReaction(HitStopTicks, KnockbackDistance, KnockbackTicks, KnocksDown),
+        Projectile = Projectile?.ToSpec(),
     };
 }

@@ -16,10 +16,10 @@ internal sealed class EnemySim
 {
     public const float WalkPerTick = 4f / 60f;
 
-    public EnemySim(ulong id, EnemyBrainTuning tuning, AttackSlots slots, Vector2 position, EnemyTuning? body = null)
+    public EnemySim(ulong id, EnemyBrainTuning tuning, AttackSlots slots, Vector2 position, EnemyTuning? body = null, IEnemyTactics? tactics = null)
     {
         Life = new EnemyLife(body ?? new EnemyTuning { SpawnInTicks = 0 });
-        Brain = new EnemyBrain(id, tuning, slots);
+        Brain = new EnemyBrain(id, tuning, slots, tactics);
         Position = position;
     }
 

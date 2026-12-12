@@ -29,7 +29,9 @@ public sealed record EnemyAttackZone(ZoneShape Shape, ZoneAnchor Anchor = ZoneAn
 /// <see cref="Range"/> metres. <see cref="GuardBreak"/> picks the zones' colour (orange, which breaks guards, or red).
 /// <see cref="PoiseDamage"/> null means the damage. <see cref="Reaction"/> carries hit-stop, knockback and the
 /// <see cref="HitReaction.KnocksDown"/> flag. Ticks count the enemy's own clock, except the active ticks, which the
-/// zones count on the world tick (<see cref="TelegraphRun"/>). Sanitize with <see cref="Sanitized"/>.
+/// zones count on the world tick (<see cref="TelegraphRun"/>). With a <see cref="Projectile"/> the attack fires it on its first
+/// active tick instead, and its only zone is the projectile's warning-only line (<see cref="ProjectileSpec.LineZone"/>).
+/// Sanitize with <see cref="Sanitized"/>.
 /// </summary>
 public sealed record EnemyAttack
 {
@@ -64,6 +66,9 @@ public sealed record EnemyAttack
 
     public int CooldownTicks { get; init; } = 60;
 
+    /// <summary>The shot it fires, or null for an attack whose zones hit.</summary>
+    public ProjectileSpec? Projectile { get; init; }
+
     /// <summary>The zones' colour: orange breaks guards, red can be blocked.</summary>
     public WarningColour Colour => GuardBreak ? WarningColour.Orange : WarningColour.Red;
 
@@ -82,8 +87,13 @@ public sealed record EnemyAttack
     /// <summary>Ticks from the first zone's first active tick to the last zone's last: the active ticks plus the latest delay.</summary>
     public int ActiveSpanTicks => MaxZoneDelay + ActiveTicks;
 
-    /// <summary>The zone data for <paramref name="zone"/>: its shape, the attack's colour, the windup plus the zone's delay as its lead, and the active ticks.</summary>
-    public TelegraphZone ZoneData(EnemyAttackZone zone) => new(zone.Shape, Colour, WindupTicks + Math.Max(0, zone.DelayTicks), ActiveTicks);
+    /// <summary>
+    /// The zone data for <paramref name="zone"/>: its shape, the attack's colour, the windup plus the zone's delay as its lead, and the active ticks.
+    /// A projectile attack's zone only warns and stays up for the projectile's whole flight (the projectile ends it sooner when it stops).
+    /// </summary>
+    public TelegraphZone ZoneData(EnemyAttackZone zone) => Projectile is { } shot
+        ? new(zone.Shape, Colour, WindupTicks + Math.Max(0, zone.DelayTicks), Math.Clamp(shot.FlightTicks, 1, TelegraphZone.MaxTicks)) { WarningOnly = true }
+        : new(zone.Shape, Colour, WindupTicks + Math.Max(0, zone.DelayTicks), ActiveTicks);
 
     /// <summary>
     /// The attack spec the authority registers for this attack's zones: damage, poise damage, reaction and the
@@ -91,6 +101,9 @@ public sealed record EnemyAttack
     /// </summary>
     public AttackSpec HitSpec() =>
         new(Id, Damage, GuardBreak, Reaction, AttackKind.Basic, GuardSource.Caster, PoiseDamage, FreezesAttacker: false);
+
+    /// <summary>The spec a projectile of this attack registers: <see cref="HitSpec"/> measured from the projectile instead of the caster.</summary>
+    public AttackSpec ProjectileHitSpec() => HitSpec() with { Source = GuardSource.Projectile };
 
     /// <summary>
     /// A copy with bad values fixed, one problem line each, or null when the attack can't be used (no id, or no
@@ -100,6 +113,8 @@ public sealed record EnemyAttack
     /// (<see cref="HitReaction.Clamped"/>), and the range must be above 0 and at most <see cref="MaxRange"/>
     /// (else <see cref="DefaultRange"/>). Zone shapes are sanitized; missing or empty zones and unknown anchors are dropped.
     /// A zone delay is 0 to what the windup leaves of <see cref="TelegraphZone.MaxTicks"/>.
+    /// A projectile attack's spec is sanitized (<see cref="ProjectileSpec.Sanitized"/>), its zones are replaced by the
+    /// projectile's line (data zones are reported and ignored), and its range is at most the projectile's.
     /// </summary>
     public EnemyAttack? Sanitized(out List<string> problems)
     {
@@ -113,7 +128,18 @@ public sealed record EnemyAttack
 
         var zones = new List<EnemyAttackZone>();
         var source = Zones ?? [];
-        if (Zones is null) problems.Add($"{name}: {nameof(Zones)} is missing");
+        var shot = Projectile;
+        if (shot is not null)
+        {
+            shot = shot.Sanitized(out var shotProblems);
+            foreach (var p in shotProblems) problems.Add($"{name}: {p}");
+            var line = new EnemyAttackZone(shot.LineZone);
+            // Sanitizing again finds the line it put there, which isn't a problem.
+            if (source.Count > 0 && !(source.Count == 1 && line.Equals(source[0])))
+                problems.Add($"{name}: fires a projectile, so its {source.Count} data zone(s) are ignored; its zone is the line of fire");
+            source = [line];
+        }
+        else if (Zones is null) problems.Add($"{name}: {nameof(Zones)} is missing");
         for (var i = 0; i < source.Count; i++)
         {
             var zone = source[i];
@@ -198,6 +224,11 @@ public sealed record EnemyAttack
             problems.Add($"{name}: {nameof(Range)} {range} must be above 0 and at most {MaxRange}; using {DefaultRange}");
             range = DefaultRange;
         }
+        if (shot is not null && range > shot.Range)
+        {
+            problems.Add($"{name}: {nameof(Range)} {range} is beyond its projectile's range {shot.Range}; using {shot.Range}");
+            range = shot.Range;
+        }
 
         return this with
         {
@@ -210,6 +241,7 @@ public sealed record EnemyAttack
             PoiseDamage = poise,
             Reaction = reaction,
             Range = range,
+            Projectile = shot,
         };
     }
 }

@@ -15,7 +15,7 @@ namespace Ashgate.Controls;
 /// </summary>
 public partial class PlayerInput : Node
 {
-    /// <summary>Node group every PlayerInput joins, so UI (the dev console) can switch them off.</summary>
+    /// <summary>Node group every PlayerInput joins, so UI (the dev console, the system menu) can switch them off.</summary>
     public const string Group = "player_input";
 
     public const double DefaultBufferSeconds = 0.3;
@@ -96,6 +96,34 @@ public partial class PlayerInput : Node
             : new RawInput(System.Numerics.Vector2.Zero, HeldButtons.None, HeldButtons.None, CameraYaw: CameraYaw);
         Frame = CommandTranslator.Translate((long)Engine.GetPhysicsFrames(), raw, DirectionDeadzone);
         Buffer.AddRange(Frame.Presses);
+    }
+
+    /// <summary>
+    /// Sets <see cref="Enabled"/> on every PlayerInput in the tree, and on any added
+    /// while disabled (a scene loaded with the console or menu open). The console
+    /// and the system menu never stay open together, so one caller owns the gate at a time.
+    /// </summary>
+    public static void SetEnabledInTree(SceneTree tree, bool enabled)
+    {
+        foreach (var node in tree.GetNodesInGroup(Group))
+            if (node is PlayerInput input) input.Enabled = enabled;
+        if (enabled && _disablingNewInputs)
+        {
+            tree.NodeAdded -= DisableNewPlayerInput;
+            _disablingNewInputs = false;
+        }
+        else if (!enabled && !_disablingNewInputs)
+        {
+            tree.NodeAdded += DisableNewPlayerInput;
+            _disablingNewInputs = true;
+        }
+    }
+
+    private static bool _disablingNewInputs;
+
+    private static void DisableNewPlayerInput(Node node)
+    {
+        if (node is PlayerInput input) input.Enabled = false;
     }
 
     private int ValidTicks(double seconds, double fallback, int minTicks, int ticksPerSecond, string property)

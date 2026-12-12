@@ -4,9 +4,22 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M2: Movement** (see `plan/M2-movement.md`). Run with `/run-milestone M2`. M2.5 (#59), M2.1 (#60) and M2.4 (#61) merged; M2.2 in review (#62, SR playtest gate); M2.3 after M2.2.
+- **M2: Movement** (see `plan/M2-movement.md`). Run with `/run-milestone M2`. M2.5 (#59), M2.1 (#60) and M2.4 (#61) merged; M2.2 in review (#62, SR playtest gate); M2.3 after M2.2; M2.6 Esc menu and mouse release (#63, from SR's M2.2 playtest) in review.
 - The `Release M1: Setup` PR (`dev` → `main`) waits for SR's playtest and merge, then the `v0.1.0` tag.
 - M2.2 handoff notes from the M1.3 review are on issue #5 (ceiling blocker, facing cue, ledge tile); questions for SR are on #52.
+
+## 2026-12-12: M2.6 Esc menu and mouse release
+
+- Root cause of the stuck mouse (SR's M2.2 playtest): on focus loss Godot 4.8's Windows display server only calls `ReleaseCapture`, not `ClipCursor(NULL)` (`_process_activate_event` in `platform/windows/display_server_windows.cpp` at `4.8-stable`), and the game stayed in `MOUSE_MODE_CAPTURED`. Alt+Tab to a normal window resets the clip, but the Start menu (Windows key) doesn't, so the cursor stayed locked inside the game window. Measured with a PowerShell probe (user32 `GetClipCursor`, `SetCursorPos`, synthetic Win / Alt+Tab keys) on a release export: before the fix, with the Start menu in front the clip stayed on the game's client rect and `SetCursorPos(5, 5)` landed at the window corner (twice); after the fix the clip is the whole desktop, regaining focus doesn't recapture, and a click into the window does. The camera also re-captured on every application focus-in, which this removes.
+- `ThirdPersonCamera` owns the capture while look isn't blocked: it applies `WantedMouseMode` every frame (captured only with the window focused, capture wanted and Ctrl not held). Application focus out sets the mouse visible and clears `CaptureWanted`; a mouse click into the game (unhandled by UI) or `Recapture()` sets it again. Mouse-look only runs when the wanted mode is captured. At start the game captures once the window has focus (never before, so a game started in the background doesn't lock the cursor).
+- `SystemMenu` autoload (`scripts/UI/`, ships in release, group `system_menu`): Esc (`system_menu` action, read in `_UnhandledInput`) opens a dimmed panel with Resume and Quit, shows the cursor and disables every `PlayerInput` through M2.4's `Enabled` gate, which also blocks the camera. Esc or Resume closes it and calls `Recapture()` on the camera. Quit calls `QuitHandler` (default `GetTree().Quit()`). The game world keeps running while the menu is open (online game; nothing pauses).
+- Shared gate: the console's enable/disable code moved to `PlayerInput.SetEnabledInTree` (also disables a `PlayerInput` added while off). The console and the menu never stack: the console takes the Esc that closes it in `_Input`, so the menu never sees that press, and the console refuses to open while the menu is open. That keeps one owner of the gate at a time instead of adding a counter.
+- Scenarios: `system_menu` (Esc opens, input and camera blocked, Esc closes and recaptures, Resume, Quit with a stand-in handler, focus loss frees the mouse, Ctrl alone doesn't take it back, a click does, focus lost while the menu is open and closing the menu recaptures, Ctrl still works). Headless Godot ignores mouse modes, so the real `Input.MouseMode` is checked only in windowed runs; it passed windowed too. `system_menu_console` (`#if DEBUG`): the real Esc key that closes the console doesn't open the menu, the next Esc does, and the console key does nothing over the menu. Red-first: no focus-out release, no click recapture, Ctrl release recapturing, menu close without `Recapture`, the menu reading Esc in `_Input`, and the console opening over the menu each fail them.
+- Release export: boots (`Ashgate boot OK`), lists `system_menu` (not the console scenarios), and passes `system_menu` headless and windowed. Screenshot: `docs/screenshots/m2.6-system-menu.png`.
+- For M3: the click that takes the mouse back also reads as `attack_left` (`PlayerInput` polls the InputMap). Decide there whether that first click should be swallowed.
+- Only application focus out is handled. A second game window of our own (none today) taking focus would not release the capture.
+- The console still restores its saved mouse mode on close; with a camera in the scene the camera overrides it on its next frame.
+- Agents: test-runner, plan-reviewer and designer are run by the orchestrator on the PR.
 
 ## 2026-12-12: M2.2 Character controller and camera
 

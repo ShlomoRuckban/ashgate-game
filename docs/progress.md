@@ -22,6 +22,12 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M4.1e** lying hurtbox when downed (#120) is merged (PR #129); it also makes the enemy's hurtbox lie down.
 - **M4.1c** player reactions to enemy hits (#107) is merged (PR #132). Enemy attack data sets `HitReaction.KnocksDown` to floor the player.
 
+## 2026-12-12: Orchestrator chats capped at about 10 tasks
+
+- SR decided (2026-12-12) that a milestone runs across orchestrator chats, one after another, each running about 10 tasks. The M4 orchestrator chat ran out of context after about 10.
+- The rule lives in `.claude/skills/run-milestone/SKILL.md` ("Ground rules") and `docs/plan/README.md` ("Task fields"). From M5 on, the `Mx.0` planning task adds a "Chat split" section to the milestone file.
+- M4's split is in `plan/M4-enemies-rooms.md` ("Chat split"). The first chat ended here, with 10 tasks merged and M4.3a in review (PR #133).
+
 ## 2026-12-12: M4.1c Player reactions to enemy hits
 
 - **Engine-free, in `CharacterMotor`:** three new states, `Flinching`, `KnockedDown` and `GettingUp`, and `TakeHit(outcome, away, reaction, tickSeconds)`. Only a hit that lands does anything (`HitOutcomes.Lands`), so a block, a perfect guard, a dodge's invulnerability or god mode cause no flinch, knockback or knockdown. A landed hit cancels an attack, a raised guard, a dodge in its startup or recovery (only its invulnerable ticks protect) or the holstered sprint into a flinch, or with `HitReaction.KnocksDown` into a knockdown. The flinch lasts `ReactionTuning.FlinchTicks` (default 8) or the hit's knockback ticks if longer, so a long push isn't cut. Knockback runs on the motor's steps, so it starts after the hit-stop, along the event's `Away`, by the attack's distance over its ticks. Events: `Flinched`, `KnockedDown`, `GetUpStarted`, `ReactionEnded`.

@@ -132,7 +132,7 @@ public sealed class CameraIgnoresDummyScenario : Scenario
             {
                 var cam = PlayerMovementScenario.Camera(ctx);
                 var from = cam.GlobalPosition + cam.GlobalBasis.X * cam.ShoulderOffset;
-                var to = cam.Camera!.GlobalPosition;
+                var to = from + cam.GlobalBasis.Z * cam.ZoomTarget;
                 var query = PhysicsRayQueryParameters3D.Create(from, to, TrainingDummy.EnemiesLayer);
                 var hit = cam.GetWorld3D().DirectSpaceState.IntersectRay(query);
                 if (hit.Count == 0 || hit["collider"].As<Node>() != DummySetup.Dummy(ctx))

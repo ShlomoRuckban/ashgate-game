@@ -78,18 +78,18 @@ public sealed class CameraShoulderSwapScenario : Scenario
         .Check(247, "control: a plain middle click swaps", ctx => Rig(ctx).Side == ShoulderSide.Left)
 
         // The swap has its own speed: slowed down, the zoom speed doesn't take over after the middle.
-        .Check(250, "setup: settled on the left shoulder", ctx => Near(Rig(ctx).ShoulderNow, -Mathf.Abs(Rig(ctx).ShoulderOffset)))
-        .At(250, ctx => Rig(ctx).ShoulderSwapSharpness = 2f, "slow the swap to 2/s, zoom stays at 10/s")
-        .Tap(251, InputActions.CameraSwapShoulder)
+        .Check(300, "setup: settled on the left shoulder", ctx => Near(Rig(ctx).ShoulderNow, -Mathf.Abs(Rig(ctx).ShoulderOffset)))
+        .At(300, ctx => Rig(ctx).ShoulderSwapSharpness = 2f, "slow the swap to 2/s, zoom stays at 10/s")
+        .Tap(301, InputActions.CameraSwapShoulder)
         // 0.9 - 1.8 * exp(-2 * 30 / 60) = 0.24 m; at the zoom speed, even only after the middle, it would be past 0.6 m.
-        .Check(281, "half a second in, the camera has moved at the swap speed", ctx =>
+        .Check(331, "half a second in, the camera has moved at the swap speed", ctx =>
         {
             ctx.Log($"shoulder {Rig(ctx).ShoulderNow:0.000}");
             return Rig(ctx).ShoulderNow is > 0.1f and < 0.45f;
         })
-        .Check(431, "it still arrives on the right shoulder", ctx => Near(Rig(ctx).ShoulderNow, Mathf.Abs(Rig(ctx).ShoulderOffset)))
-        .Check(432, "the player's own settings file is untouched", _ => ReadOrNull(CameraSettings.UserPath) == _userFileBefore)
-        .End(432);
+        .Check(481, "it still arrives on the right shoulder", ctx => Near(Rig(ctx).ShoulderNow, Mathf.Abs(Rig(ctx).ShoulderOffset)))
+        .Check(482, "the player's own settings file is untouched", _ => ReadOrNull(CameraSettings.UserPath) == _userFileBefore)
+        .End(482);
 
     // Device 0 like the real mouse: the InputMap's mouse bindings only match device 0.
     private static void Middle(bool pressed) =>

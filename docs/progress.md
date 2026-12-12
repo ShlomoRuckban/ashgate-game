@@ -57,7 +57,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Review:** placeholder for round 2 (the orchestrator runs the agents again).
 - **For M4.4b and M4.4c:** spawn `Ranged.tscn` like the grunt. A room's slots owner gives it the ranged cap separately from the melee one (`AttackSlots`). A room that resets an enemy calls `EnemyAI.CancelZonesInLead()` after `brain.Reset()`, so a line whose shot is in flight stays until the shot ends. Shots are siblings of the enemy, so they live under the room (or the scene) and outlive their archer; a room that frees its enemies frees their shots only if they sit under it.
 - **For M4.6a:** an out player must not be targeted (the brain's living flag) and shots must pass over them: the resolver passes over `Floored` and dead postures today, and a shot keeps flying past a passed-over target.
-- Checks run here (after review round 1): `dotnet build` 0 warnings, `dotnet test` 1405 passed, Godot import clean (headless), `tools/run-scenarios.sh` 182 of 182 (headless).
+- Checks run here (after review round 1, with `dev` at M4.3d merged): `dotnet build` 0 warnings, `dotnet test` 1420 passed, Godot import clean (headless), `tools/run-scenarios.sh` 193 of 193 (headless).
 - Screenshots: to be added by the orchestrator (SR is using the PC, so no windowed runs here).
 
 ## 2026-12-12: M4.3d Heavy enemy

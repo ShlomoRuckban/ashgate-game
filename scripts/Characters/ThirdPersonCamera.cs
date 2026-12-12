@@ -94,7 +94,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
     public ShoulderSide Side => _side;
 
     /// <summary>Sideways offset the camera aims for on <see cref="Side"/> (positive = right), before collision.</summary>
-    public float ShoulderTarget => _side == ShoulderSide.Right ? Mathf.Abs(ShoulderOffset) : -Mathf.Abs(ShoulderOffset);
+    public float ShoulderTarget => _side == ShoulderSide.Right ? ShoulderOffset : -ShoulderOffset;
 
     /// <summary>Current sideways offset after easing and collision.</summary>
     public float ShoulderNow => _shoulder;

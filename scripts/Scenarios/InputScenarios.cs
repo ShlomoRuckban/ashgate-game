@@ -68,12 +68,32 @@ public sealed class InputBindingsScenario : Scenario
                 """;
             var parsed = InputBindings.Parse(user, out var problems);
             var merged = InputBindings.Merge(defaults, parsed, problems);
-            return defaultProblems.Count == 0 && problems.Count == 3
+            return defaultProblems.Count == 0 && problems.Count == 4
                 && merged[InputActions.Jump] is [InputEventKey { PhysicalKeycode: Key.J }, InputEventMouseButton { ButtonIndex: MouseButton.Middle }]
+                && merged[InputActions.CameraSwapShoulder].Length == 0
                 && merged[InputActions.Dodge] is [InputEventKey { PhysicalKeycode: Key.Shift }]
                 && merged[InputActions.Guard] is [InputEventKey { PhysicalKeycode: Key.Q }]
                 && merged[InputActions.Help].Length == 0
                 && !merged.ContainsKey("no_such_action");
+        })
+        .Check(1, "a default input the player file puts on another action leaves the action that only had it by default", ctx =>
+        {
+            var defaults = InputBindings.LoadDefaults(out _);
+            var problems = new List<string>();
+            var mouse = InputBindings.Merge(defaults, InputBindings.Parse("""{"bindings": {"jump": ["MouseMiddle"]}}""", out _), problems);
+            var key = InputBindings.Merge(defaults, InputBindings.Parse("""{"bindings": {"guard": ["F"]}}""", out _), problems);
+            var both = InputBindings.Merge(defaults, InputBindings.Parse("""{"bindings": {"guard": ["F"], "down_attack": ["F", "B"]}}""", out _), problems);
+            var swap = InputBindings.Merge(defaults, InputBindings.Parse("""{"bindings": {"camera_swap_shoulder": ["MouseMiddle"], "jump": ["MouseMiddle"]}}""", out _), problems);
+            foreach (var p in problems) GD.Print($"[scenario] merge problem: {p}");
+            return problems.Count == 2
+                && mouse[InputActions.Jump] is [InputEventMouseButton { ButtonIndex: MouseButton.Middle }]
+                && mouse[InputActions.CameraSwapShoulder].Length == 0
+                && mouse[InputActions.AttackLeft] is [InputEventMouseButton { ButtonIndex: MouseButton.Left }]
+                && key[InputActions.Guard] is [InputEventKey { PhysicalKeycode: Key.F }]
+                && key[InputActions.DownAttack].Length == 0
+                && both[InputActions.DownAttack] is [InputEventKey { PhysicalKeycode: Key.F }, InputEventKey { PhysicalKeycode: Key.B }]
+                && swap[InputActions.CameraSwapShoulder] is [InputEventMouseButton { ButtonIndex: MouseButton.Middle }]
+                && swap[InputActions.Jump] is [InputEventMouseButton { ButtonIndex: MouseButton.Middle }];
         })
         .Check(1, "the system menu can't be bound to a mouse button (default kept), but can be a key", ctx =>
         {

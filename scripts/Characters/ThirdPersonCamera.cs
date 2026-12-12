@@ -34,10 +34,11 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
     [Export(PropertyHint.Range, "0,3,0.05,suffix:m")] public float PivotHeight { get; set; } = 2.1f;
     /// <summary>
     /// Sideways distance from the pivot to the shoulder, so the player doesn't hide what's ahead.
-    /// Only its size is used; <see cref="Side"/> picks the side. Left by default: the placeholder
-    /// greatsword stands upright on the right.
+    /// <see cref="Side"/> picks the side (left by default: the placeholder sword stands upright on the right).
     /// </summary>
-    [Export(PropertyHint.Range, "-2,2,0.05,suffix:m")] public float ShoulderOffset { get; set; } = -0.9f;
+    [Export(PropertyHint.Range, "0,2,0.05,suffix:m")] public float ShoulderOffset { get; set; } = 0.9f;
+    /// <summary>How fast the camera moves across to the other shoulder (1/s).</summary>
+    [Export(PropertyHint.Range, "0.5,60,0.5")] public float ShoulderSwapSharpness { get; set; } = 10f;
     [Export(PropertyHint.Range, "-89,89,1,suffix:°")] public float StartPitchDegrees { get; set; } = -15f;
     [Export(PropertyHint.Range, "-89,0,1,suffix:°")] public float MinPitchDegrees { get; set; } = -65f;
     [Export(PropertyHint.Range, "0,89,1,suffix:°")] public float MaxPitchDegrees { get; set; } = 35f;
@@ -53,7 +54,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m")] public float MinDistance { get; set; } = 2f;
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m")] public float MaxDistance { get; set; } = 8f;
     [Export(PropertyHint.Range, "0.1,5,0.1,suffix:m")] public float ZoomStep { get; set; } = 0.5f;
-    /// <summary>How fast the arm eases to a new zoom or back out after a wall, and the camera to the other shoulder (1/s).</summary>
+    /// <summary>How fast the arm eases to a new zoom or back out after a wall (1/s).</summary>
     [Export(PropertyHint.Range, "0.5,60,0.5")] public float ZoomSharpness { get; set; } = 10f;
 
     /// <summary>Arm length below which the player's visual is hidden (0 = never).</summary>
@@ -78,6 +79,10 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
     private bool _captureWanted = true;
     private ShoulderSide _side = CameraSettings.DefaultSide;
     private string? _settingsPath;
+    private bool _swapping;
+
+    // The last side chosen this run, so a failed save doesn't undo it on the next scene load.
+    private static (string Path, ShoulderSide Side)? RememberedSide;
 
     /// <summary>Yaw in radians (0 looks toward -Z, positive turns left).</summary>
     public float Yaw => _yaw;
@@ -209,7 +214,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
         {
             _zoomTarget = Mathf.Clamp(_zoomTarget + ZoomStep, MinDistance, MaxDistance);
         }
-        else if (@event.IsActionPressed(InputActions.CameraSwapShoulder))
+        else if (@event.IsActionPressed(InputActions.CameraSwapShoulder) && _input?.IsIgnoredClick(@event) != true)
         {
             SwapShoulder();
         }
@@ -219,19 +224,32 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
     public void SwapShoulder()
     {
         _side = _side == ShoulderSide.Left ? ShoulderSide.Right : ShoulderSide.Left;
-        if (_settingsPath is not null) CameraSettings.Save(_settingsPath, _side);
+        _swapping = true;
+        if (_settingsPath is null) return;
+        RememberedSide = (_settingsPath, _side);
+        CameraSettings.Save(_settingsPath, _side);
     }
 
     /// <summary>
-    /// Reads the saved side from <paramref name="path"/> (missing or bad: the default side) and
-    /// saves later swaps there; null keeps the default and saves nothing. Takes effect on the next <see cref="Snap"/>
-    /// or eases over.
+    /// Takes the side last chosen this run for <paramref name="path"/>, else reads it from the file
+    /// (missing or bad: the default side), and saves later swaps there; null keeps the default and
+    /// saves nothing. Takes effect on the next <see cref="Snap"/> or eases over.
     /// </summary>
     public void LoadSettings(string? path)
     {
         _settingsPath = path;
-        _side = path is null ? CameraSettings.DefaultSide : CameraSettings.Load(path);
+        _swapping = false;
+        if (path is null) _side = CameraSettings.DefaultSide;
+        else if (RememberedSide is { } remembered && remembered.Path == path) _side = remembered.Side;
+        else
+        {
+            _side = CameraSettings.Load(path);
+            RememberedSide = (path, _side);
+        }
     }
+
+    /// <summary>Forgets the side chosen this run, as a new start of the game would.</summary>
+    internal static void ForgetRememberedSide() => RememberedSide = null;
 
     public override void _Process(double delta)
     {
@@ -258,6 +276,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
     {
         _arm = _zoomTarget;
         _shoulder = ShoulderTarget;
+        _swapping = false;
         Place(0f, snap: true);
     }
 
@@ -275,16 +294,24 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
         var wanted = ShoulderTarget;
         var shoulderFree = SweepFraction(space, pivot, basis.X * wanted) * wanted;
         var ease = snap ? 1f : 1f - Mathf.Exp(-ZoomSharpness * delta);
-        if (!snap && _shoulder * shoulderFree < 0f)
+        var swapEase = snap ? 1f : 1f - Mathf.Exp(-ShoulderSwapSharpness * delta);
+        if (!snap && _shoulder * wanted < 0f)
         {
-            // Crossing to the other shoulder: ease across, and stay clear of walls on the side being left.
-            var next = Mathf.Lerp(_shoulder, shoulderFree, ease);
+            // Still on the shoulder being left (the new side may have no room at all): ease across,
+            // and stay clear of walls on the old side.
+            var next = Mathf.Lerp(_shoulder, shoulderFree, swapEase);
             if (next * _shoulder > 0f) next *= SweepFraction(space, pivot, basis.X * next);
             _shoulder = next;
         }
+        else if (Mathf.Abs(shoulderFree) < Mathf.Abs(_shoulder))
+        {
+            _shoulder = shoulderFree;
+            _swapping = false;
+        }
         else
         {
-            _shoulder = Mathf.Abs(shoulderFree) < Mathf.Abs(_shoulder) ? shoulderFree : Mathf.Lerp(_shoulder, shoulderFree, ease);
+            _shoulder = Mathf.Lerp(_shoulder, shoulderFree, _swapping ? swapEase : ease);
+            if (Mathf.Abs(_shoulder - shoulderFree) < 0.01f) _swapping = false;
         }
         // The arm is swept from where the camera really is, which differs from the free shoulder mid-swap.
         var shoulderPoint = pivot + basis.X * _shoulder;

@@ -31,8 +31,10 @@ public partial class InputBindings : Node
         if (!OS.GetCmdlineUserArgs().Contains("--scenario") && FileAccess.FileExists(UserPath))
         {
             var user = Parse(FileAccess.GetFileAsString(UserPath), out var userProblems);
-            bindings = Merge(defaults, user, userProblems);
             foreach (var p in userProblems) GD.PushWarning($"[input] {UserPath}: {p} (default kept)");
+            var mergeProblems = new List<string>();
+            bindings = Merge(defaults, user, mergeProblems);
+            foreach (var p in mergeProblems) GD.PushWarning($"[input] {UserPath}: {p}");
         }
         Apply(bindings);
     }
@@ -99,22 +101,54 @@ public partial class InputBindings : Node
     /// <summary>
     /// Defaults with the player's bindings laid over them, per action. Player
     /// entries for actions the game doesn't have, and mouse buttons for the
-    /// system menu, are reported and ignored.
+    /// system menu, are reported and ignored. A default input the player put on
+    /// another action is taken off the action that only had it by default, so one
+    /// press doesn't fire both.
     /// </summary>
     public static Dictionary<string, InputEvent[]> Merge(
         IReadOnlyDictionary<string, InputEvent[]> defaults, IReadOnlyDictionary<string, InputEvent[]> user, List<string> problems)
     {
         var merged = new Dictionary<string, InputEvent[]>(defaults);
+        var rebound = new List<string>();
         foreach (var (action, events) in user)
         {
-            if (!defaults.ContainsKey(action)) problems.Add($"unknown action '{action}'");
+            if (!defaults.ContainsKey(action)) problems.Add($"unknown action '{action}' (ignored)");
             // Every click (or scroll) would toggle the menu.
             else if (action == InputActions.SystemMenu && events.Any(e => e is InputEventMouseButton))
-                problems.Add($"'{action}' can't be a mouse button");
-            else merged[action] = events;
+                problems.Add($"'{action}' can't be a mouse button (default kept)");
+            else
+            {
+                merged[action] = events;
+                rebound.Add(action);
+            }
+        }
+        foreach (var action in defaults.Keys.Where(a => !rebound.Contains(a)))
+        {
+            var kept = new List<InputEvent>();
+            foreach (var e in merged[action])
+            {
+                var owner = rebound.FirstOrDefault(other => merged[other].Any(u => SameInput(u, e)));
+                if (owner is null) kept.Add(e);
+                else problems.Add($"'{action}' loses its default {Describe(e)}, which this file binds to '{owner}'");
+            }
+            if (kept.Count != merged[action].Length) merged[action] = [.. kept];
         }
         return merged;
     }
+
+    private static bool SameInput(InputEvent a, InputEvent b) => (a, b) switch
+    {
+        (InputEventKey x, InputEventKey y) => x.PhysicalKeycode == y.PhysicalKeycode,
+        (InputEventMouseButton x, InputEventMouseButton y) => x.ButtonIndex == y.ButtonIndex,
+        _ => false,
+    };
+
+    private static string Describe(InputEvent e) => e switch
+    {
+        InputEventKey k => OS.GetKeycodeString(k.PhysicalKeycode),
+        InputEventMouseButton m => $"mouse button {m.ButtonIndex}",
+        _ => e.AsText(),
+    };
 
     /// <summary>Creates or replaces each action's events in the InputMap.</summary>
     public static void Apply(IReadOnlyDictionary<string, InputEvent[]> bindings)

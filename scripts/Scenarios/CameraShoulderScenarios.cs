@@ -54,8 +54,46 @@ public sealed class CameraShoulderSwapScenario : Scenario
             return space.IntersectRay(PhysicsRayQueryParameters3D.Create(Cam(ctx).GlobalPosition, head, 1)).Count == 0;
         })
         .Screenshot(220, "right_against_wall")
-        .Check(221, "the player's own settings file is untouched", _ => ReadOrNull(CameraSettings.UserPath) == _userFileBefore)
-        .End(221);
+
+        // Clicks that aren't gameplay input don't swap either: the one taking the mouse back, and one with the cursor shown.
+        .At(230, ctx =>
+        {
+            PlayerMovementScenario.Player(ctx).Teleport(Vector3.Zero);
+            Rig(ctx).SetLook(0f, Mathf.DegToRad(-15));
+        }, "back to the middle")
+        .Check(231, "setup: on the right shoulder", ctx => Rig(ctx).Side == ShoulderSide.Right)
+        .At(232, ctx => ctx.Tree.Root.PropagateNotification((int)Node.NotificationApplicationFocusOut), "the window loses focus")
+        .Check(233, "setup: the camera gave the mouse up", ctx => !Rig(ctx).CaptureWanted)
+        .At(234, _ => Middle(true), "middle click into the window")
+        .At(235, _ => Middle(false), "release it")
+        .Check(236, "the click took the mouse back", ctx => Rig(ctx).CaptureWanted)
+        .Check(236, "the click that took the mouse back didn't swap", ctx => Rig(ctx).Side == ShoulderSide.Right)
+        .Press(238, InputActions.ShowCursor)
+        .At(240, _ => Middle(true), "middle click with Ctrl held")
+        .At(241, _ => Middle(false), "release it")
+        .Check(242, "a middle click with the cursor shown doesn't swap", ctx => Rig(ctx).Side == ShoulderSide.Right)
+        .Release(243, InputActions.ShowCursor)
+        .At(245, _ => Middle(true), "plain middle click")
+        .At(246, _ => Middle(false), "release it")
+        .Check(247, "control: a plain middle click swaps", ctx => Rig(ctx).Side == ShoulderSide.Left)
+
+        // The swap has its own speed: slowed down, the zoom speed doesn't take over after the middle.
+        .Check(250, "setup: settled on the left shoulder", ctx => Near(Rig(ctx).ShoulderNow, -Mathf.Abs(Rig(ctx).ShoulderOffset)))
+        .At(250, ctx => Rig(ctx).ShoulderSwapSharpness = 2f, "slow the swap to 2/s, zoom stays at 10/s")
+        .Tap(251, InputActions.CameraSwapShoulder)
+        // 0.9 - 1.8 * exp(-2 * 30 / 60) = 0.24 m; at the zoom speed, even only after the middle, it would be past 0.6 m.
+        .Check(281, "half a second in, the camera has moved at the swap speed", ctx =>
+        {
+            ctx.Log($"shoulder {Rig(ctx).ShoulderNow:0.000}");
+            return Rig(ctx).ShoulderNow is > 0.1f and < 0.45f;
+        })
+        .Check(431, "it still arrives on the right shoulder", ctx => Near(Rig(ctx).ShoulderNow, Mathf.Abs(Rig(ctx).ShoulderOffset)))
+        .Check(432, "the player's own settings file is untouched", _ => ReadOrNull(CameraSettings.UserPath) == _userFileBefore)
+        .End(432);
+
+    // Device 0 like the real mouse: the InputMap's mouse bindings only match device 0.
+    private static void Middle(bool pressed) =>
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Middle, Pressed = pressed, Position = new Vector2(8, 8), GlobalPosition = new Vector2(8, 8) });
 
     internal static ThirdPersonCamera Rig(ScenarioContext ctx) => PlayerMovementScenario.Camera(ctx);
     private static Camera3D Cam(ScenarioContext ctx) => ctx.Get<Camera3D>("PlayerCamera/Camera");
@@ -90,7 +128,7 @@ public sealed class CameraShoulderSavedScenario : Scenario
         }, "start without a test file, and delete it whenever the scene goes")
 
         // No file yet: the left shoulder.
-        .At(1, ctx => Restart(ctx, TestPath), "start with the test file missing")
+        .At(1, ctx => NewRun(ctx, TestPath), "start with the test file missing")
         .Check(1, "a missing file means the left shoulder", ctx => Rig(ctx).Side == ShoulderSide.Left)
         .Check(1, "the start saves nothing", _ => !FileAccess.FileExists(TestPath))
 
@@ -100,9 +138,9 @@ public sealed class CameraShoulderSavedScenario : Scenario
             CameraSettings.Parse(CameraShoulderSwapScenario.ReadOrNull(TestPath), out var problem) == ShoulderSide.Right && problem is null)
 
         // Next start: restored and placed there at once.
-        .At(5, ctx => Restart(ctx, null), "a start that saves nothing goes back to the default")
+        .At(5, ctx => NewRun(ctx, null), "a start that saves nothing goes back to the default")
         .Check(5, "setup: back on the left", ctx => Rig(ctx).Side == ShoulderSide.Left && Rig(ctx).ShoulderNow < 0f)
-        .At(6, ctx => Restart(ctx, TestPath), "start again with the saved file")
+        .At(6, ctx => NewRun(ctx, TestPath), "start the game again with the saved file")
         .Check(6, "the saved right shoulder is restored on start", ctx =>
             Rig(ctx).Side == ShoulderSide.Right && Mathf.IsEqualApprox(Rig(ctx).ShoulderNow, Mathf.Abs(Rig(ctx).ShoulderOffset)))
         .Tap(8, InputActions.CameraSwapShoulder)
@@ -113,13 +151,13 @@ public sealed class CameraShoulderSavedScenario : Scenario
         .At(10, ctx =>
         {
             Write("{ not json");
-            Restart(ctx, TestPath);
+            NewRun(ctx, TestPath);
         }, "start with a corrupt file")
         .Check(10, "a corrupt file means the left shoulder", ctx => Rig(ctx).Side == ShoulderSide.Left)
         .At(11, ctx =>
         {
             Write("""{"version": 1, "shoulder": "up"}""");
-            Restart(ctx, TestPath);
+            NewRun(ctx, TestPath);
         }, "start with an unknown side")
         .Check(11, "an unknown side means the left shoulder", ctx => Rig(ctx).Side == ShoulderSide.Left)
         .Tap(12, InputActions.CameraSwapShoulder)
@@ -139,15 +177,25 @@ public sealed class CameraShoulderSavedScenario : Scenario
             && Loads(CameraSettings.Format(ShoulderSide.Left), ShoulderSide.Left))
         .Check(14, "a file that can't be written is a warning and the swap still happens", ctx =>
         {
-            Rig(ctx).LoadSettings("user://no_such_folder/camera_settings.json");
-            var before = Rig(ctx).Side;
+            NewRun(ctx, UnwritablePath);
             Rig(ctx).SwapShoulder();
-            return Rig(ctx).Side != before;
+            return Rig(ctx).Side == ShoulderSide.Right;
+        })
+        .Check(14, "after a failed save the next scene of the same run keeps the chosen side", ctx =>
+        {
+            SceneLoad(ctx, UnwritablePath);
+            return Rig(ctx).Side == ShoulderSide.Right && Rig(ctx).ShoulderNow > 0f;
+        })
+        .Check(14, "a new run without the file is back on the left", ctx =>
+        {
+            NewRun(ctx, UnwritablePath);
+            return Rig(ctx).Side == ShoulderSide.Left;
         })
 
         .At(15, ctx =>
         {
-            Restart(ctx, null);
+            NewRun(ctx, null);
+            ThirdPersonCamera.ForgetRememberedSide();
             Delete();
         }, "clean up")
         .Check(15, "the test file is gone", _ => !FileAccess.FileExists(TestPath))
@@ -157,8 +205,17 @@ public sealed class CameraShoulderSavedScenario : Scenario
 
     private static ThirdPersonCamera Rig(ScenarioContext ctx) => CameraShoulderSwapScenario.Rig(ctx);
 
-    /// <summary>What the camera does on start: read the settings, then jump into place.</summary>
-    private static void Restart(ScenarioContext ctx, string? path)
+    private const string UnwritablePath = "user://no_such_folder/camera_settings.json";
+
+    /// <summary>What the camera does on start (read the settings, then jump into place) in a new run of the game.</summary>
+    private static void NewRun(ScenarioContext ctx, string? path)
+    {
+        ThirdPersonCamera.ForgetRememberedSide();
+        SceneLoad(ctx, path);
+    }
+
+    /// <summary>The same, for a camera in a later scene of the same run.</summary>
+    private static void SceneLoad(ScenarioContext ctx, string? path)
     {
         Rig(ctx).LoadSettings(path);
         Rig(ctx).Snap();

@@ -38,6 +38,7 @@ public sealed class HitDummyScenario : Scenario
         s.At(0, ctx =>
             {
                 DodgeSetup.Place(ctx, new Vector3(-1.5f, 0, 3));
+                SparringSetup.Quiet(ctx);
                 _hitbox = new Hitbox
                 {
                     Name = "ScenarioStrike", AttackId = AttackId, Damage = Damage,

@@ -26,6 +26,9 @@ public partial class Hitbox : Area3D
 
     [Export(PropertyHint.Range, "0,1000,1")] public int Damage { get; set; } = 10;
 
+    /// <summary>The attack goes through a guard (<see cref="AttackSpec.GuardBreak"/>).</summary>
+    [Export] public bool GuardBreak { get; set; }
+
     [Export] public Vector3 Size { get; set; } = new(1.6f, 1.8f, 1.6f);
 
     /// <summary>Where the bottom centre of the box sits, relative to this node.</summary>
@@ -111,7 +114,7 @@ public partial class Hitbox : Area3D
             SetPhysicsProcess(false);
             return;
         }
-        if (!_pipeline.RegisterAttack(new AttackSpec(AttackId, Damage)))
+        if (!_pipeline.RegisterAttack(new AttackSpec(AttackId, Damage, GuardBreak)))
         {
             // The pipeline already logged the error; a hitbox with the wrong data must not hit at all.
             _pipeline = null;

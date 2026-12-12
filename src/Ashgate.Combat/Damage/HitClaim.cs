@@ -1,7 +1,10 @@
 namespace Ashgate.Combat.Damage;
 
-/// <summary>What an attack does when it lands. The resolver owns these; a claim only names the attack.</summary>
-public sealed record AttackSpec(string Id, int Damage);
+/// <summary>
+/// What an attack does when it lands. The resolver owns these; a claim only
+/// names the attack. <see cref="GuardBreak"/> attacks go through a guard (orange warning).
+/// </summary>
+public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false);
 
 /// <summary>The parts of a target's state that decide a hit's outcome.</summary>
 public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode);

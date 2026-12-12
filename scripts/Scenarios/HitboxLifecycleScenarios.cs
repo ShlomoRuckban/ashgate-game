@@ -53,6 +53,7 @@ public sealed class HitboxReenterTreeScenario : Scenario
         .At(0, ctx =>
         {
             DodgeSetup.Place(ctx, new Vector3(-1.5f, 0, 3));
+            SparringSetup.Quiet(ctx);
             _hitbox = new Hitbox { Name = "ReenterHitbox", Position = Dummy(ctx).GlobalPosition, StepsItself = true };
             ctx.Scene.AddChild(_hitbox);
         }, "spawn a hitbox on the dummy")
@@ -87,6 +88,7 @@ public sealed class HitboxOwnerStopsSteppingScenario : Scenario
         s.At(0, ctx =>
             {
                 DodgeSetup.Place(ctx, new Vector3(-1.5f, 0, 3));
+                SparringSetup.Quiet(ctx);
                 _hitbox = new Hitbox { Name = "OwnedHitbox", Position = ctx.Get<TrainingDummy>("TrainingDummy").GlobalPosition };
                 ctx.Scene.AddChild(_hitbox);
             }, "spawn an owner-stepped hitbox on the dummy")

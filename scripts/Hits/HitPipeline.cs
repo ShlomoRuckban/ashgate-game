@@ -62,6 +62,9 @@ public partial class HitPipeline : Node
         return false;
     }
 
+    /// <summary>The registered data of attack <paramref name="id"/>, or null.</summary>
+    public AttackSpec? Attack(string id) => _resolver.Attack(id);
+
     /// <summary>Opens an activation in the resolver (the local simulation is the authority in solo).</summary>
     public bool BeginActivation(ulong attackerId, string attackId, long activationId)
     {

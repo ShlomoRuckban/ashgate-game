@@ -8,7 +8,7 @@ namespace Ashgate.Characters;
 /// <summary>
 /// A character's basic chains as a text resource (the Warrior's is
 /// <c>config/warrior_attacks.tres</c>): the LMB chain, the RMB chain, the
-/// attack buffer, and the launcher with its cooldown. Mirrors <see cref="AttackChainTuning"/>, which holds the
+/// attack buffer, the launcher with its cooldown, and the down attack. Mirrors <see cref="AttackChainTuning"/>, which holds the
 /// rules; <see cref="AttackChainTuning.Sanitized"/> fixes bad values.
 /// </summary>
 public partial class AttackChainData : Resource
@@ -28,10 +28,14 @@ public partial class AttackChainData : Resource
     /// <summary>Gameplay ticks from one launcher start until the next may start.</summary>
     [Export(PropertyHint.Range, "0,1200,1,suffix:ticks")] public int LauncherCooldownTicks { get; set; } = new AttackChainTuning().LauncherCooldownTicks;
 
+    /// <summary>The down attack (F on the ground), which hits only downed targets.</summary>
+    [Export] public AttackFrameData? DownAttack { get; set; }
+
     /// <summary>The chains as engine-free data. A missing entry becomes a default attack, with a line in <paramref name="problems"/>.</summary>
     public AttackChainTuning ToTuning(List<string> problems)
     {
         if (Launcher is null) problems.Add("no Launcher entry; using the default launcher");
+        if (DownAttack is null) problems.Add("no DownAttack entry; using the default down attack");
         return new AttackChainTuning
         {
             BufferTicks = BufferTicks,
@@ -39,6 +43,7 @@ public partial class AttackChainData : Resource
             Right = Chain(Right, "R", problems),
             Launcher = Launcher?.ToData() ?? new AttackChainTuning().Launcher,
             LauncherCooldownTicks = LauncherCooldownTicks,
+            DownAttack = DownAttack?.ToData() ?? new AttackChainTuning().DownAttack,
         };
     }
 

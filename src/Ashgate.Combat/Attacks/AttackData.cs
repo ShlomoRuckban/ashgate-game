@@ -32,8 +32,11 @@ public enum AttackCancels
     /// <summary>Holding Guard (Q) raises the guard (M3.5b).</summary>
     Guard = 1 << 2,
 
+    /// <summary>The down attack (F) cuts the attack short.</summary>
+    DownAttack = 1 << 3,
+
     /// <summary>Every flag defined above; sanitizing drops the others.</summary>
-    Known = Dodge | Launcher | Guard,
+    Known = Dodge | Launcher | Guard | DownAttack,
 }
 
 /// <summary>

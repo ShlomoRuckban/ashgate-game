@@ -97,8 +97,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedMotorActions? _actions;
     private BufferedAttackActions? _attackActions;
     private BufferedLaunchActions? _launchActions;
+    private BufferedDownAttackActions? _downAttackActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private Hitbox? _launcherHitbox;
+    private Hitbox? _downAttackHitbox;
     private AttackSwing? _swing;
     private GuardPose? _guardPose;
     private HolsterPose? _holsterPose;
@@ -236,15 +238,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
         _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks);
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
+        _downAttackActions = new BufferedDownAttackActions(input.Buffer, attacks.BufferTicks);
         BuildHitboxes(attacks);
     }
 
-    /// <summary>One hitbox per chain step and one for the launcher; each <see cref="AttackSpec"/> comes from the attack data.</summary>
+    /// <summary>One hitbox per chain step, one for the launcher and one for the down attack; each <see cref="AttackSpec"/> comes from the attack data.</summary>
     private void BuildHitboxes(AttackChainTuning attacks)
     {
         foreach (var box in _hitboxes.Values) box.QueueFree();
         _hitboxes.Clear();
         _launcherHitbox?.QueueFree();
+        _downAttackHitbox?.QueueFree();
         foreach (var button in new[] { AttackButton.Left, AttackButton.Right })
         {
             var chain = attacks.ChainOf(button);
@@ -255,6 +259,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             }
         }
         _launcherHitbox = AddHitbox("HitboxLauncher", LauncherAttackId, attacks.Launcher, AttackKind.Launcher);
+        _downAttackHitbox = AddHitbox("HitboxDownAttack", DownAttackId, attacks.DownAttack, AttackKind.DownAttack);
     }
 
     private Hitbox AddHitbox(string name, string attackId, AttackData data, AttackKind kind)
@@ -297,13 +302,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var actions = _actions!;
         var attacks = _attackActions!;
         var launches = _launchActions!;
+        var downAttacks = _downAttackActions!;
         actions.Now = input.Tick;
         attacks.Now = input.Tick;
         launches.Now = input.Tick;
-        // A click or H buffered just before the menu or console opened must not fire behind it or after it closes.
+        downAttacks.Now = input.Tick;
+        // A click, F or H buffered just before the menu or console opened must not fire behind it or after it closes.
         if (!input.Active)
         {
             attacks.DropAttacks();
+            downAttacks.DropDownAttacks();
             actions.DropHolster();
         }
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
@@ -313,7 +321,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             actions,
             (float)delta,
             attacks,
-            launches);
+            launches,
+            downAttacks);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
         // A block's pushback never carries the guard off a ledge.
@@ -364,6 +373,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>The launcher's hitbox (null before the motor is built).</summary>
     public Hitbox? LauncherHitbox => _launcherHitbox;
 
+    /// <summary>The attack id the resolver knows the down attack by (<c>warrior.down_attack</c>).</summary>
+    public string DownAttackId => $"{AttackIdPrefix}.down_attack";
+
     public static string StepName(ChainStep step) => $"{(step.Button == AttackButton.Left ? "L" : "R")}{step.Step}";
 
     /// <summary>
@@ -376,6 +388,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var chain = _motor.Chain;
         foreach (var (step, box) in _hitboxes) StepHitbox(box, chain.Step == step);
         if (_launcherHitbox is { } launcher) StepHitbox(launcher, chain.IsLauncher);
+        if (_downAttackHitbox is { } down) StepHitbox(down, chain.IsDownAttack);
     }
 
     private void StepHitbox(Hitbox box, bool current)
@@ -392,6 +405,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         foreach (var box in _hitboxes.Values) box.Cancel();
         _launcherHitbox?.Cancel();
+        _downAttackHitbox?.Cancel();
     }
 
     private void OnHitResolved(HitEvent hit)

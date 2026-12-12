@@ -2,7 +2,10 @@ using Ashgate.Combat.Damage;
 
 namespace Ashgate.Combat.Tests.Damage;
 
-/// <summary>The resolver passes over targets that are down or getting up, and stamps each event with the attack's kind.</summary>
+/// <summary>
+/// The resolver passes over targets that are down or getting up, except that the down attack hits only downed
+/// targets, and stamps each event with the attack's kind.
+/// </summary>
 public class DownedFilterTests
 {
     private readonly Dictionary<ulong, TargetSnapshot> _world = [];
@@ -13,6 +16,7 @@ public class DownedFilterTests
         _resolver = new HitResolver(id => _world.TryGetValue(id, out var s) ? s : null);
         _resolver.RegisterAttack(new AttackSpec("slash", 10));
         _resolver.RegisterAttack(new AttackSpec("launcher", 14, Kind: AttackKind.Launcher));
+        _resolver.RegisterAttack(new AttackSpec("down", 12, Kind: AttackKind.DownAttack));
         _world[100] = Snapshot(TargetPosture.Upright);
     }
 
@@ -36,6 +40,45 @@ public class DownedFilterTests
         Assert.Empty(Swing(attack, 1));
         var problem = Assert.Single(_resolver.Problems);
         Assert.Equal(ClaimProblemKind.PassedOver, problem.Kind);
+    }
+
+    [Fact]
+    public void The_down_attack_hits_a_downed_target()
+    {
+        _world[100] = Snapshot(TargetPosture.Downed);
+        var e = Assert.Single(Swing("down", 1));
+        Assert.Equal(HitOutcome.Hit, e.Outcome);
+        Assert.Equal(12, e.Damage);
+        Assert.Equal(AttackKind.DownAttack, e.Kind);
+        Assert.Empty(_resolver.Problems);
+    }
+
+    [Theory]
+    [InlineData(TargetPosture.Upright)]
+    [InlineData(TargetPosture.GettingUp)]
+    public void The_down_attack_passes_over_a_target_upright_or_getting_up(TargetPosture posture)
+    {
+        _world[100] = Snapshot(posture);
+        Assert.Empty(Swing("down", 1));
+        var problem = Assert.Single(_resolver.Problems);
+        Assert.Equal(ClaimProblemKind.PassedOver, problem.Kind);
+    }
+
+    [Fact]
+    public void The_down_attack_passes_over_a_target_getting_up_while_invulnerable()
+    {
+        _world[100] = new TargetSnapshot(true, false, Team.Enemies, TargetPosture.GettingUp);
+        Assert.Empty(Swing("down", 1));
+        Assert.Equal(ClaimProblemKind.PassedOver, Assert.Single(_resolver.Problems).Kind);
+    }
+
+    [Fact]
+    public void The_down_attack_passing_over_a_standing_target_does_not_use_it_up()
+    {
+        Assert.Empty(Swing("down", 1, tick: 5));
+        _world[100] = Snapshot(TargetPosture.Downed);
+        _resolver.Submit(new HitClaim(1, 100, "down", 1, 6, _world[100]));
+        Assert.Equal(HitOutcome.Hit, Assert.Single(_resolver.Resolve()).Outcome);
     }
 
     [Fact]

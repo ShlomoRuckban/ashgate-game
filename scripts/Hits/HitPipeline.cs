@@ -34,7 +34,7 @@ public partial class HitPipeline : Node
     /// <summary>Claims dropped because the target was on the attacker's team, since start.</summary>
     public int SameTeamCount { get; private set; }
 
-    /// <summary>Claims dropped because the target was down or getting up (attacks pass over it), since start.</summary>
+    /// <summary>Claims dropped because the attack can't hit the target's posture (<see cref="ClaimProblemKind.PassedOver"/>), since start.</summary>
     public int PassedOverCount { get; private set; }
 
     /// <summary>Every resolved hit, after the target has applied it.</summary>

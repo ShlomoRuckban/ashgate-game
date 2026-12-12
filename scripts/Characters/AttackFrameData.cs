@@ -28,7 +28,7 @@ public partial class AttackFrameData : Resource
     [Export(PropertyHint.Range, "-1,240,1,suffix:tick")] public int CancelWindowEnd { get; set; } = Defaults.CancelWindow.End;
 
     /// <summary>What may cut the attack short inside the cancel window (<see cref="AttackCancels"/>).</summary>
-    [Export(PropertyHint.Flags, "Dodge,Launcher,Guard")] public int CancelledBy { get; set; } = (int)Defaults.CancelledBy;
+    [Export(PropertyHint.Flags, "Dodge,Launcher,Guard,DownAttack")] public int CancelledBy { get; set; } = (int)Defaults.CancelledBy;
 
     [ExportGroup("Hit")]
     [Export(PropertyHint.Range, "0,1000,1")] public int Damage { get; set; } = Defaults.Damage;

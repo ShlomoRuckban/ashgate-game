@@ -41,6 +41,8 @@ Rules:
 | `docs/screenshots/m2.3-*.png` | Engine renders of the M2.3 dodge scenarios for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m1.3-test-room.png` | Engine render of the test room for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m3.12-*.png` | Engine renders of the enlarged test room from the player start and at the top of a launch, for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
+| `scenes/enemies/BasicEnemy.tscn`, `scripts/Enemies/Enemy.cs` | Throwaway placeholder basic test enemy (capsule body, sphere head, box arms, glowing box eyes), its spawn-in effect (a glowing floor ring, the model rising out of the floor), its death pose and fade, and the HP bar over it (a camera-facing quad drawn by a shader written in code). To be replaced before shipping (ADR 0002) | Godot `CapsuleMesh`, `SphereMesh`, `BoxMesh`, `TorusMesh`, `QuadMesh`, `StandardMaterial3D` and a `ShaderMaterial` written in code, colours set by Claude | Arranged by Claude from engine primitives | MIT (engine) | 2026-12-12 |
+| `docs/screenshots/m4.1b-spawning.png`, `m4.1b-hp-bar.png`, `m4.1b-dead.png`, `m4.1b-fading.png`, `m4.1b-on-head.png` | Engine renders of the enemy base scenarios (spawning in, the HP bar after a hit, the killing hit, the dead body fading out, a launched enemy landing on another's head) for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m2.2-*.png` | Engine renders of the M2.2 movement and camera scenarios for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 
 ## Player-facing text
@@ -51,6 +53,7 @@ Rules:
 | `docs/design.md` | Names: Duskblade, Warden of Ash, Wrath | Claude | Placeholder |
 | `scripts/Characters/DodgeOverlay.cs` | Dodge debug overlay text: frame-data line, phase names, hit counts, `HIT`, `DODGED`, `GOD MODE`, `BLOCKED`, `PERFECT GUARD`, `GUARD BROKEN`, the `Guard UP/down, guarded N (perfect N)` line (M3.5b); attack bar text (M3.2c): `Attack L1: startup ...` line, step names `L1`-`R2`, `Launcher`, `DownAttack` (M3.6), `A1`-`A2` and `Slam` (M3.4b), `STARTUP`, `ACTIVE`, `RECOVERY`, `CHAIN`, `CANCEL`, `Hits dealt` | Claude | Placeholder |
 | `scripts/UI/ComboHud.cs`, `scripts/Characters/TrainingDummy.cs` | Combo HUD text `Combo N` / `Max combo N` and the dummy's `HP N / M` | Claude | Placeholder |
+| `scenes/enemies/BasicEnemy.tscn`, `scripts/Dev/DevCheats.cs` | Enemy name and kind `basic` (node name `BasicEnemy`, the `spawn_enemy` kind) | Claude | Placeholder |
 | `scripts/UI/SystemMenu.cs` | System menu text: "Menu", "Resume", "Quit" | Claude | Placeholder |
 | `scripts/Dev/DevConsole.cs`, `scripts/Dev/DevCheats.cs`, `src/Ashgate.Combat/Commands/` | Dev console text: command names, usage, help and result messages, and the `CHEATS: ...` corner tag (debug builds only) | Claude | Placeholder |
 | `scripts/Feedback/DamageNumber.cs` | Damage number style: the damage dealt as plain digits, no unit or prefix | Claude | Placeholder |

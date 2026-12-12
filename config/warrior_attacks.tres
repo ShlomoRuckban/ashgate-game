@@ -202,5 +202,5 @@ Air = [SubResource("Resource_a1"), SubResource("Resource_a2")]
 AirAttackGravityFactor = 0.25
 AirAttackMaxFallSpeed = 1.5
 Slam = SubResource("Resource_slam")
-SlamMinHeight = 0.9
+SlamMinHeight = 0.5
 SlamFallSpeed = 18.0

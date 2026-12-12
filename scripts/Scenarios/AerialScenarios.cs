@@ -6,6 +6,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Targets;
 using Ashgate.Controls;
+using Ashgate.Hits;
 using Ashgate.Testing;
 using Godot;
 
@@ -305,6 +306,145 @@ public sealed class SlamStandingTargetScenario : Scenario
                 var recovery = LaunchWatch.Player(ctx).Motor.Chain.Tuning.Slam.RecoveryTicks;
                 ctx.Log($"slam recovery from {_air.SlamRecoveryAt} to {_air.SlamEndedAt}, data {recovery}");
                 return _air.Slams.Count == 1 && _air.SlamRecoveryAt > 0 && _air.SlamEndedAt - _air.SlamRecoveryAt == recovery;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// A slam that comes down on the dummy's head (the dummy is never floor) still ends: its recovery starts
+/// within 20 frames of the slam starting, on top of the dummy, and the player slides off to the floor afterwards.
+/// The standing case takes the dummy's hurtbox off the hurtbox layer, so the slam misses and the dummy stays put;
+/// the downed case puts the dummy down with a scripted launcher first (its body stays upright), and the slam passes over it.
+/// </summary>
+public abstract class SlamOntoEnemyScenarioBase : Scenario
+{
+    private const int Last = 240;
+    private const int Window = 20;
+
+    // The room's ceiling is 4.5 m up, so the 1.8 m player fits over the 2.1 m dummy only with the feet below 2.7 m.
+    // Put 0.4 m off its axis, the straight-down height probe misses the dummy (radius 0.35) and finds the floor,
+    // while the bodies (radius 0.35 each) still meet on the dummy's rounded top at a floor-steep angle (35°).
+    private static readonly Vector3 OverDummy = new(0.4f, 2.6f, 0f);
+    private const float DummyTop = 2.1f;
+
+    private readonly LaunchWatch _w = new();
+    private readonly AirWatch _air = new();
+    private Hitbox? _scripted;
+    private int _placedAt = -1;
+    private float _landedY = float.NaN;
+    private bool _backOnFloor;
+    private bool _tapped;
+
+    protected abstract bool Downed { get; }
+
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            _w.Setup(ctx, at: new Vector3(2f, 0f, -2f));
+            if (!Downed)
+            {
+                LaunchWatch.Dummy(ctx).GetNode<Area3D>("Hurtbox").CollisionLayer = 0;
+                return;
+            }
+            _scripted = new Hitbox
+            {
+                Name = "ScenarioLauncher", AttackId = "scenario_launcher", Damage = 1, Kind = AttackKind.Launcher,
+                Team = Team.Players, Position = LaunchWatch.Dummy(ctx).GlobalPosition, StepsItself = true,
+            };
+            ctx.Scene.AddChild(_scripted);
+        }, Downed ? "player off to the side, a scripted launcher hitbox on the dummy" : "player off to the side, the dummy's hurtbox off");
+        if (Downed) s.At(10, _ => _scripted!.Activate(1), "launch the dummy with the scripted hitbox");
+        LaunchWatch.EveryFrame(s, _w, 1, Last, Drive);
+        s.Check(Last, "the player was put over the dummy and slammed", _ => _placedAt > 0 && _air.Slams.Count == 1)
+            .Check(Last, "the slam's recovery started on top of the dummy within 20 frames of the slam starting", ctx =>
+            {
+                ctx.Log($"placed {_placedAt}, slam {string.Join(",", _air.Slams)}, recovery at {_air.SlamRecoveryAt}, ended {_air.SlamEndedAt}, feet at {_landedY:0.000}");
+                var started = _air.Slams[0].Frame;
+                return _air.SlamRecoveryAt > started && _air.SlamRecoveryAt - started <= Window && _landedY > DummyTop - 0.3f;
+            })
+            .Check(Last, "no hit landed on the dummy", _ => _w.Hits.All(h => h.Hit.Outcome != HitOutcome.Hit))
+            .Check(Last, "after the slam the player slid off the dummy and stands on the floor", _ => _backOnFloor)
+            .End(Last);
+    }
+
+    private void Drive(ScenarioContext ctx)
+    {
+        _air.Observe(ctx);
+        var player = LaunchWatch.Player(ctx);
+        var dummy = LaunchWatch.Dummy(ctx);
+        var ready = Downed ? dummy.State.State == TargetState.Downed : ctx.Frame >= 10;
+        if (_placedAt < 0 && ready)
+        {
+            _placedAt = ctx.Frame;
+            player.Teleport(dummy.GlobalPosition + OverDummy);
+        }
+        else if (_placedAt > 0 && !_tapped && player.Motor.State == MotorState.Airborne
+            && player.FloorDistance >= player.Motor.Chain.Tuning.SlamMinHeight + 0.3f)
+        {
+            _tapped = true;
+            _w.TapLaunch(ctx);
+        }
+        if (_air.SlamRecoveryAt == ctx.Frame) _landedY = player.GlobalPosition.Y;
+        if (_air.SlamEndedAt > 0 && player.StandsOnFloor && player.GlobalPosition.Y < 0.1f) _backOnFloor = true;
+        if (Downed && _placedAt > 0 && _air.SlamRecoveryAt < 0 && dummy.State.State != TargetState.Downed)
+            ScenarioContext.Fail("the dummy got up while the slam was still dropping onto it (the drop never ended on its body)");
+    }
+}
+
+public sealed class SlamOntoEnemyLandsScenario : SlamOntoEnemyScenarioBase
+{
+    public override string Name => "slam_onto_enemy_lands";
+    protected override bool Downed => false;
+}
+
+public sealed class SlamOntoDownedEnemyLandsScenario : SlamOntoEnemyScenarioBase
+{
+    public override string Name => "slam_onto_downed_enemy_lands";
+    protected override bool Downed => true;
+}
+
+/// <summary>A tapped Jump+LMB (a short hop) can still slam: S+LMB in A1's chain window starts the slam.</summary>
+public sealed class HopSlamScenario : Scenario
+{
+    private const int TapAt = 20;
+    private const int Last = 100;
+
+    private readonly AirWatch _air = new();
+    private readonly AttackWatch _attacks = new();
+    private bool _sent;
+    private float _peak;
+
+    public override string Name => "hop_slam";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => new LaunchWatch().Setup(ctx, yaw: Mathf.Pi), "player in the open, facing away from the dummy")
+            .Check(TapAt - 1, "the player stands on the floor", ctx => AttackWatch.Player(ctx).Motor.State == MotorState.Grounded)
+            .Tap(TapAt, InputActions.Jump)
+            .Tap(TapAt, InputActions.AttackLeft);
+        for (var f = TapAt; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _attacks.Observe(ctx);
+                _air.Observe(ctx);
+                var player = AttackWatch.Player(ctx);
+                _peak = Mathf.Max(_peak, player.GlobalPosition.Y);
+                var chain = player.Motor.Chain;
+                if (_sent || chain is not { AirStep: 1, InChainWindow: true }) return;
+                _sent = true;
+                ctx.SendNextFrame(InputActions.MoveBack, true);
+                _attacks.Tap(ctx, InputActions.AttackLeft);
+            }, "tap S+LMB in A1's chain window");
+        s.At(Last - 10, ctx => ctx.SendNextFrame(InputActions.MoveBack, false), "let go of S");
+        s.Check(Last, "a short hop, A1, then the slam from A1's chain window", ctx =>
+            {
+                ctx.Log($"peak {_peak:0.000} m, air starts {string.Join(",", _air.AirStarts)}, slams {string.Join(",", _air.Slams)}");
+                return _sent && _air.AirStarts.Count == 1 && _air.Slams.Count == 1 && _air.Slams[0].Frame > _air.AirStarts[0].Frame;
             })
             .End(Last);
     }

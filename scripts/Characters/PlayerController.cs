@@ -323,7 +323,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         FloorDistance = StandsOnFloor ? 0f : MeasureFloorDistance();
         LastEvents = _motor.Step(
-            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance),
+            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance,
+                BodyContacts.RestsOn(this, TrainingDummy.EnemiesLayer, out _)),
             StandsOnFloor,
             actions,
             (float)delta,
@@ -367,13 +368,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
     }
 
-    /// <summary>Height of the feet above the floor straight below (<see cref="LedgeProbeMask"/>), infinity when none is within <see cref="FloorProbeRange"/>.</summary>
+    /// <summary>
+    /// Height of the feet above the floor (<see cref="LedgeProbeMask"/>) or an enemy straight below, infinity when
+    /// neither is within <see cref="FloorProbeRange"/>. Enemies count, so a slam can't start from on top of one.
+    /// </summary>
     private float MeasureFloorDistance()
     {
-        var from = GlobalPosition;
-        var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * FloorProbeRange, LedgeProbeMask);
+        // From a little above the feet, so a body resting on a surface still finds it.
+        var from = GlobalPosition + Vector3.Up * 0.05f;
+        var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * FloorProbeRange, LedgeProbeMask | TrainingDummy.EnemiesLayer);
         var hit = GetWorld3D().DirectSpaceState.IntersectRay(query);
-        return hit.Count > 0 ? from.Y - hit["position"].AsVector3().Y : float.PositiveInfinity;
+        return hit.Count > 0 ? MathF.Max(0f, GlobalPosition.Y - hit["position"].AsVector3().Y) : float.PositiveInfinity;
     }
 
     /// <summary>The attack id the resolver knows aerial step <paramref name="step"/> (1-based) by, for example <c>warrior.A1</c>.</summary>

@@ -71,12 +71,12 @@ public sealed record AttackChainTuning
 
     /// <summary>
     /// The air slam (<c>S+LMB</c> in the air): startup hangs in place, the active ticks drop at
-    /// <see cref="SlamFallSpeed"/> until the landing (at most that long), and recovery starts on the landing tick.
+    /// <see cref="SlamFallSpeed"/> until the landing or an enemy underfoot, at most that many ticks; recovery starts on the landing tick, or in the air once the active ticks run out.
     /// </summary>
     public AttackData Slam { get; init; } = DefaultSlam;
 
     /// <summary>Least height of the feet above the floor below for <c>S+LMB</c> in the air to slam, metres.</summary>
-    public float SlamMinHeight { get; init; } = 0.9f;
+    public float SlamMinHeight { get; init; } = 0.5f;
 
     /// <summary>Downward speed of the slam's drop, m/s.</summary>
     public float SlamFallSpeed { get; init; } = 18f;

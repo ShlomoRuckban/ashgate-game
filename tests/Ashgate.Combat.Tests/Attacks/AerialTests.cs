@@ -379,7 +379,7 @@ public class AerialTests
     }
 
     [Fact]
-    public void A_drop_longer_than_the_active_ticks_keeps_dropping_until_the_landing()
+    public void A_drop_longer_than_the_active_ticks_recovers_in_the_air_and_ends()
     {
         var tuning = Tuning(slam: new AttackData
         {
@@ -389,13 +389,69 @@ public class AerialTests
         var sim = Sim(tuning);
         RiseTo(sim, MinHeight);
         sim.Tick(Back, 0f, L);
-        sim.IdleUntil(sim.Now + 3);
+        var start = sim.Now;
+        sim.IdleUntil(start + 3);
         Assert.True(sim.Position.Y > 0f, "still in the air past the active ticks");
-        Assert.Equal(AttackPhase.Active, sim.Motor.Chain.Phase);
-        Assert.Equal(-tuning.SlamFallSpeed, sim.Motor.Velocity.Y, 4);
-        while (sim.Position.Y > 0f) sim.Tick();
-        sim.Tick();
         Assert.Equal(AttackPhase.Recovery, sim.Motor.Chain.Phase);
+        sim.IdleUntil(start + tuning.Slam.TotalTicks);
+        Assert.False(sim.Motor.Chain.IsAttacking);
+    }
+
+    [Fact]
+    public void Resting_on_an_enemy_ends_the_drop_like_a_landing()
+    {
+        // Floor far below (none at all), the body held up by an enemy: the drop must not wait for a floor.
+        var tuning = Tuning();
+        var sim = Sim(tuning);
+        RiseTo(sim, MinHeight);
+        sim.FloorEndsAtZ = 1000f;
+        sim.Tick(Back, 0f, L);
+        Assert.True(sim.Motor.Chain.IsSlam);
+        sim.IdleUntil(sim.Now + tuning.Slam.StartupTicks + 1);
+        Assert.Equal(AttackPhase.Active, sim.Motor.Chain.Phase);
+        sim.OnEnemy = true;
+        sim.Tick();
+        var landedAt = sim.Now;
+        Assert.Equal(AttackPhase.Recovery, sim.Motor.Chain.Phase);
+        while (sim.Motor.Chain.IsAttacking && sim.Now < landedAt + 100) sim.Tick();
+        Assert.Equal(landedAt + tuning.Slam.RecoveryTicks, sim.Now);
+    }
+
+    [Fact]
+    public void The_drop_keeps_the_push_the_body_hands_back()
+    {
+        var tuning = Tuning();
+        var sim = Sim(tuning);
+        RiseTo(sim, MinHeight);
+        sim.Tick(Back, 0f, L);
+        Assert.Equal(0f, new Vector2(sim.Motor.Velocity.X, sim.Motor.Velocity.Z).Length(), 4);
+        sim.PushAfterMove = new Vector2(3f, 0f);
+        sim.Tick();
+        sim.PushAfterMove = Vector2.Zero;
+        sim.Tick();
+        Assert.True(sim.Motor.Chain.IsSlam && sim.Motor.Chain.Phase != AttackPhase.Recovery);
+        Assert.True(sim.Motor.Velocity.X >= 3f - 1e-4f, $"the push off an enemy was dropped (x speed {sim.Motor.Velocity.X})");
+    }
+
+    [Fact]
+    public void Holding_a_direction_during_an_aerial_attack_never_brakes_harder_than_letting_go()
+    {
+        float Distance(bool holdForward)
+        {
+            var sim = Sim();
+            var forward = new Vector2(0, 1);
+            for (var i = 0; i < 30; i++) sim.Tick(forward, 0f);
+            sim.Tick(forward, 0f, Jump);
+            sim.Tick(forward, 0f, L);
+            Assert.True(sim.Motor.Chain.IsAerial);
+            var from = sim.Position;
+            for (var i = 0; i < 15; i++) sim.Tick(holdForward ? forward : default, 0f);
+            var d = sim.Position - from;
+            return new Vector2(d.X, d.Z).Length();
+        }
+        var held = Distance(true);
+        var released = Distance(false);
+        Assert.True(held >= released - 1e-4f, $"W held went {held:0.000} m, released {released:0.000} m");
     }
 
     [Fact]

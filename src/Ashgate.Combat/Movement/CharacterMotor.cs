@@ -64,9 +64,10 @@ public enum MotorEvents
 /// is held, whether Guard was pressed this tick (a tap shorter than a tick
 /// is pressed but not held), and how far the feet are above the floor below
 /// (<paramref name="FloorDistance"/>, metres; infinity when there is none), which
-/// the air slam's minimum height reads.
+/// the air slam's minimum height reads, and whether the body rests on an enemy
+/// (<paramref name="OnEnemy"/>: never floor, but it ends the slam's drop like a landing).
 /// </summary>
-public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld, bool GuardHeld = false, bool GuardPressed = false, float FloorDistance = 0f);
+public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld, bool GuardHeld = false, bool GuardPressed = false, float FloorDistance = 0f, bool OnEnemy = false);
 
 /// <summary>
 /// Run, turn, jump, land, dodge, basic and aerial attacks, the launcher, the air slam, guard and holstering, without an engine. Each physics tick the
@@ -247,7 +248,7 @@ public sealed class CharacterMotor
         var wasGuarding = State == MotorState.Guarding;
         var events = UpdateGround(onFloor);
         events |= AdvanceDodge();
-        events |= AdvanceAttack();
+        events |= AdvanceAttack(input.OnEnemy);
         events |= TrackGuardInput(input);
         attacks?.ExpireAttacks();
         StartPendingPushback();
@@ -563,6 +564,7 @@ public sealed class CharacterMotor
         actions.DropHolster();
         EnterAttack(input, press);
         Chain.StartSlam();
+        Velocity = Vector3.Zero;
         return true;
     }
 
@@ -581,14 +583,15 @@ public sealed class CharacterMotor
 
     /// <summary>
     /// Moves the attack on a tick. A floor contact ends an aerial attack on that tick (the
-    /// character is free to act on it) and takes the slam from its drop into its recovery.
+    /// character is free to act on it) and takes the slam from its drop into its recovery;
+    /// so does resting on an enemy, so a slam onto an enemy's head ends too.
     /// </summary>
-    private MotorEvents AdvanceAttack()
+    private MotorEvents AdvanceAttack(bool onEnemy)
     {
         if (State != MotorState.Attacking) return MotorEvents.None;
         var ended = _onFloor && Chain.IsAerial;
         if (ended) Chain.Stop();
-        else if (_onFloor && Chain.IsSlam && Chain.Phase != AttackPhase.Recovery) ended = Chain.LandSlam();
+        else if ((_onFloor || onEnemy) && Chain.IsSlam && Chain.Phase != AttackPhase.Recovery) ended = Chain.LandSlam();
         else ended = Chain.Advance();
         if (!ended) return MotorEvents.None;
         State = _onFloor ? MotorState.Grounded : MotorState.Airborne;
@@ -602,10 +605,11 @@ public sealed class CharacterMotor
         var t = Tuning;
         if (Chain.IsSlam && Chain.Phase != AttackPhase.Recovery)
         {
-            // Straight down: a hang in place during startup, then the drop.
+            // Straight down: a hang in place during startup, then the drop. The start zeroes the horizontal
+            // speed; what the body hands back after that (a push off an enemy) is kept.
             _attackDrift = Vector2.Zero;
             var drop = Chain.Phase == AttackPhase.Active ? -Chain.Tuning.SlamFallSpeed : 0f;
-            Velocity = new Vector3(0f, drop, 0f);
+            Velocity = new Vector3(Velocity.X, drop, Velocity.Z);
             _lastVerticalSpeed = drop;
             return;
         }
@@ -617,10 +621,12 @@ public sealed class CharacterMotor
 
         // In the air the carried momentum brakes like any air movement, so an aerial attack doesn't stop a running jump dead.
         var air = Chain.IsAerial && !_onFloor;
+        var target = wish * (t.RunSpeed * attack.MoveSpeedFactor);
+        // In the air, a held direction the attack doesn't follow (target speed 0) must not brake harder than letting go.
         var rate = air
-            ? hasInput ? t.AirAcceleration : t.AirDeceleration
+            ? target.LengthSquared() > 1e-6f ? t.AirAcceleration : t.AirDeceleration
             : hasInput ? t.GroundAcceleration : t.GroundDeceleration;
-        _attackDrift = MoveMath.MoveToward(_attackDrift, wish * (t.RunSpeed * attack.MoveSpeedFactor), rate * delta);
+        _attackDrift = MoveMath.MoveToward(_attackDrift, target, rate * delta);
         var lunge = Chain.Phase is AttackPhase.Startup or AttackPhase.Active
             ? MoveMath.ToWorld(new Vector2(0, 1), Yaw) * (attack.LungePerTick / delta)
             : Vector2.Zero;

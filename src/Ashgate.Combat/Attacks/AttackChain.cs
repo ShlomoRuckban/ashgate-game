@@ -118,12 +118,11 @@ public sealed class AttackChain(AttackChainTuning tuning)
 
     /// <summary>
     /// Moves to the next tick; returns true when the attack just ran out (the character is free on this tick).
-    /// The slam's drop holds on its last tick until <see cref="LandSlam"/>.
+    /// A slam whose drop outlasts its active ticks goes into its recovery in the air.
     /// </summary>
     public bool Advance()
     {
         if (Attack is not { } a) return false;
-        if (IsSlam && Tick == a.StartupTicks + a.ActiveTicks - 1) return false;
         if (++Tick < a.TotalTicks) return false;
         Stop();
         return true;

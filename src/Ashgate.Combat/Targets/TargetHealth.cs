@@ -53,10 +53,11 @@ public sealed record HealthTuning
 /// </summary>
 public sealed class TargetHealth
 {
+    /// <param name="tuning">Should be sanitized; a max HP below 1 is raised to 1 here, so a target that dies can always be killed.</param>
     public TargetHealth(HealthTuning tuning)
     {
-        Tuning = tuning;
-        Hp = tuning.MaxHp;
+        Tuning = tuning.MaxHp >= 1 ? tuning : tuning with { MaxHp = 1 };
+        Hp = Tuning.MaxHp;
     }
 
     public HealthTuning Tuning { get; }
@@ -79,7 +80,7 @@ public sealed class TargetHealth
     /// <paramref name="worldTick"/> is the hit's world tick, recorded as <see cref="DiedAtTick"/>
     /// when this damage kills it.
     /// </summary>
-    public int TakeDamage(int damage, long worldTick = 0)
+    public int TakeDamage(int damage, long worldTick)
     {
         if (damage <= 0 || Hp == 0) return 0;
         var lost = Math.Min(damage, Hp);

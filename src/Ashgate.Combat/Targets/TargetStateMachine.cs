@@ -195,6 +195,9 @@ public sealed class TargetStateMachine
     private int _popsUsed;
     private float _tickSeconds = DefaultTickSeconds;
 
+    // Scales launch and pop rises; only a killing blow sets it (TakeKillingHit).
+    private float _riseScale = 1f;
+
     /// <param name="spawnTicks">Ticks of the target's clock it spends <see cref="TargetState.Spawning"/> before standing; 0 or less starts it standing.</param>
     public TargetStateMachine(TargetTuning tuning, int spawnTicks = 0)
     {
@@ -237,6 +240,7 @@ public sealed class TargetStateMachine
     /// <summary>
     /// Whether a landed hit's hit-stop freezes this target. Not while downed: the downed and
     /// get-up timers keep running, so down attack hits can't keep a target down longer.
+    /// A dead target does: the killing blow freezes it like any landed hit.
     /// </summary>
     public bool TakesHitStop => State != TargetState.Downed;
 
@@ -307,7 +311,7 @@ public sealed class TargetStateMachine
         _popsUsed = 0;
         // Off a ledge the last floor is above it: measuring from there would send it past every hitbox.
         var from = OnFloor ? _floorHeight : MathF.Min(_floorHeight, _height);
-        _peakHeight = from + Tuning.LaunchHeight;
+        _peakHeight = from + Tuning.LaunchHeight * _riseScale;
         _lastPeak = _peakHeight;
         _verticalSpeed = SpeedForRise(_peakHeight - _height);
     }
@@ -323,7 +327,7 @@ public sealed class TargetStateMachine
     /// </summary>
     private void Pop()
     {
-        var rise = Tuning.PopRise(_popsUsed);
+        var rise = Tuning.PopRise(_popsUsed) * _riseScale;
         if (rise <= 0f) return;
         var peak = MathF.Min(_height + rise, _lastPeak - Tuning.PopPeakDrop);
         // The tolerance lets a pop whose rise equals MinPopLift through despite float rounding.
@@ -396,17 +400,30 @@ public sealed class TargetStateMachine
     }
 
     /// <summary>
-    /// Makes the target <see cref="TargetState.Dead"/> for good: its horizontal drive
-    /// stops, its timers clear, and from now on hits, launches and staggers do nothing.
-    /// Gravity still applies, so a target killed in the air falls to the floor (it
-    /// doesn't land downed). Call it when its health dies (<see cref="TargetHealth.IsDead"/>).
+    /// Applies the hit that killed the target, then makes it <see cref="Die"/>: the hit reacts as
+    /// <see cref="TakeHit(HitOutcome, Vector3, HitReaction, float, AttackKind)"/>, with its knockback
+    /// distance and any launch or pop rise scaled by <paramref name="multiplier"/> (0 = drops in place).
+    /// So the body still slides or flies from the killing blow, then lies still.
+    /// </summary>
+    public void TakeKillingHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float multiplier, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic)
+    {
+        _riseScale = float.IsFinite(multiplier) && multiplier >= 0f ? multiplier : 1f;
+        var scaled = (reaction with { KnockbackDistance = reaction.KnockbackDistance * _riseScale }).Clamped();
+        TakeHit(outcome, away, scaled, tickSeconds, kind);
+        _riseScale = 1f;
+        Die();
+    }
+
+    /// <summary>
+    /// Makes the target <see cref="TargetState.Dead"/> for good: its timers clear, and from
+    /// now on hits, launches, staggers and drives do nothing. A drive and a rise already
+    /// running finish, and gravity still applies, so the body slides or falls to the floor
+    /// (it doesn't land downed), then lies still. Prefer <see cref="Targets.EnemyLife"/>, which calls it.
     /// </summary>
     public void Die()
     {
         State = TargetState.Dead;
         StateTicksLeft = 0;
-        _planar = Vector2.Zero;
-        _planarTicksLeft = 0;
         _popsUsed = 0;
         InvulnerableTicksLeft = 0;
         RelaunchGuardTicksLeft = 0;
@@ -415,10 +432,12 @@ public sealed class TargetStateMachine
     /// <summary>
     /// Moves the target horizontally at <paramref name="velocity"/> (m/s, its Y
     /// ignored) for the next <paramref name="ticks"/> unfrozen steps, then stops
-    /// it. Replaces any drive already running; 0 ticks stops at once.
+    /// it. Replaces any drive already running; 0 ticks stops at once. Ignored while
+    /// spawning or dead: a spawning enemy doesn't move, and a dead body only finishes its last drive.
     /// </summary>
     public void Drive(Vector3 velocity, int ticks)
     {
+        if (State is TargetState.Spawning or TargetState.Dead) return;
         var planar = new Vector2(velocity.X, velocity.Z);
         if (ticks <= 0 || !float.IsFinite(planar.X) || !float.IsFinite(planar.Y))
         {
@@ -430,7 +449,10 @@ public sealed class TargetStateMachine
         _planarTicksLeft = ticks;
     }
 
-    /// <summary>Stops all motion and makes the target airborne until its next floor contact (teleports).</summary>
+    /// <summary>
+    /// Stops all motion and makes the target airborne until its next floor contact (teleports).
+    /// It changes no state but Airborne: a spawning or dead target stays so, with its timers.
+    /// </summary>
     public void Stop()
     {
         _planar = Vector2.Zero;

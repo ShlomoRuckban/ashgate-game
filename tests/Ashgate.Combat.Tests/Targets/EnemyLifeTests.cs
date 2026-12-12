@@ -135,14 +135,46 @@ public class EnemyLifeTests
     }
 
     [Fact]
-    public void Death_stops_a_knockback_drive()
+    public void Death_lets_a_running_drive_finish_and_ignores_new_drives()
     {
         var sm = Standing();
         sm.TakeHit(HitOutcome.Hit, Vector3.UnitX, new HitReaction(4, 2f, 10));
-        Assert.True(sm.DriveTicksLeft > 0);
+        var left = sm.DriveTicksLeft;
         sm.Die();
+        Assert.Equal(left, sm.DriveTicksLeft);
+        sm.Drive(new Vector3(0f, 0f, 5f), 30);
+        Assert.Equal(left, sm.DriveTicksLeft);
+        Assert.Equal(0f, sm.Velocity.Z);
+        for (var i = 0; i < left; i++) sm.Step();
+        Assert.Equal(0, sm.DriveTicksLeft);
+        sm.Step();
+        Assert.Equal(Vector3.Zero, sm.Velocity);
+    }
+
+    [Fact]
+    public void A_spawning_target_ignores_drives()
+    {
+        var sm = new TargetStateMachine(new TargetTuning(), 10);
+        sm.Drive(Vector3.UnitX * 5f, 10);
         Assert.Equal(0, sm.DriveTicksLeft);
         Assert.Equal(0f, sm.Velocity.X);
+    }
+
+    [Fact]
+    public void Stop_keeps_a_spawning_or_dead_target_so()
+    {
+        var spawning = new TargetStateMachine(new TargetTuning(), 10);
+        spawning.Step();
+        spawning.Stop();
+        Assert.Equal(TargetState.Spawning, spawning.State);
+        Assert.Equal(9, spawning.StateTicksLeft);
+
+        var dead = Standing();
+        dead.Launch();
+        dead.Die();
+        dead.Stop();
+        Assert.Equal(TargetState.Dead, dead.State);
+        Assert.Equal(Vector3.Zero, dead.Velocity);
     }
 
     [Fact]
@@ -286,7 +318,7 @@ public class EnemyLifeTests
         var sm = t.CreateStateMachine();
         Assert.Equal(TargetState.Spawning, sm.State);
         Assert.Equal(7, sm.StateTicksLeft);
-        Assert.Same(t.Target, sm.Tuning);
+        Assert.Equal(t.Target.Sanitized(out _), sm.Tuning);
     }
 
     [Fact]
@@ -320,5 +352,231 @@ public class EnemyLifeTests
         var t = new HealthTuning { AtZero = (HealthAtZero)7 }.Sanitized(out var problems);
         Assert.Equal(HealthAtZero.Refill, t.AtZero);
         Assert.Single(problems);
+    }
+
+    [Fact]
+    public void Enemy_timers_and_the_death_multiplier_are_capped()
+    {
+        var t = new EnemyTuning { SpawnInTicks = 601, DespawnTicks = 9999, DeathKnockbackMultiplier = float.NaN }.Sanitized(out var problems);
+        Assert.Equal(EnemyTuning.MaxTimerTicks, t.SpawnInTicks);
+        Assert.Equal(EnemyTuning.MaxTimerTicks, t.DespawnTicks);
+        Assert.Equal(1f, t.DeathKnockbackMultiplier);
+        Assert.Equal(3, problems.Count);
+        Assert.Equal(1f, new EnemyTuning { DeathKnockbackMultiplier = 3.5f }.Sanitized(out _).DeathKnockbackMultiplier);
+        Assert.Equal(0f, new EnemyTuning { DeathKnockbackMultiplier = 0f }.Sanitized(out _).DeathKnockbackMultiplier);
+    }
+
+    [Fact]
+    public void The_factories_sanitize_so_an_enemy_can_always_be_killed()
+    {
+        var bad = new EnemyTuning { MaxHp = 0, SpawnInTicks = 5000 };
+        Assert.Equal(new EnemyTuning().MaxHp, bad.Health.MaxHp);
+        Assert.Equal(EnemyTuning.MaxTimerTicks, bad.CreateStateMachine().StateTicksLeft);
+        var life = new EnemyLife(bad);
+        Assert.Equal(2, life.Problems.Count);
+        Assert.Equal(new EnemyTuning().MaxHp, life.Health.MaxHp);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-10)]
+    public void A_health_built_from_unsanitized_tuning_still_dies(int max)
+    {
+        var h = new TargetHealth(new HealthTuning { MaxHp = max, AtZero = HealthAtZero.Die });
+        Assert.Equal(1, h.MaxHp);
+        h.TakeDamage(1, worldTick: 3);
+        Assert.Equal(3, h.DiedAtTick);
+    }
+
+    // Same-tick claims: the resolver counts lethal damage within one batch.
+
+    private static HitResolver HpWorld(Dictionary<ulong, TargetSnapshot> world)
+    {
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null);
+        resolver.RegisterAttack(new AttackSpec("ten", 10));
+        resolver.RegisterAttack(new AttackSpec("big", 25));
+        return resolver;
+    }
+
+    [Fact]
+    public void Two_lethal_claims_on_the_same_tick_give_one_hit_and_one_pass_over()
+    {
+        var world = new Dictionary<ulong, TargetSnapshot> { [Enemy] = new(false, false, Team.Enemies, HpLeft: 10) };
+        var resolver = HpWorld(world);
+        resolver.BeginActivation(1, "ten", 1, Team.Players);
+        resolver.BeginActivation(2, "ten", 1, Team.Players);
+        resolver.Submit(new HitClaim(2, Enemy, "ten", 1, 7, world[Enemy]));
+        resolver.Submit(new HitClaim(1, Enemy, "ten", 1, 7, world[Enemy]));
+        var e = Assert.Single(resolver.Resolve());
+        Assert.Equal(1ul, e.AttackerId);
+        Assert.Equal(HitOutcome.Hit, e.Outcome);
+        Assert.Equal(10, e.Damage);
+        var p = Assert.Single(resolver.Problems);
+        Assert.Equal(ClaimProblemKind.PassedOver, p.Kind);
+        Assert.Equal(2ul, p.Claim.AttackerId);
+    }
+
+    [Fact]
+    public void Non_lethal_claims_in_one_batch_all_land_until_the_hp_runs_out()
+    {
+        var world = new Dictionary<ulong, TargetSnapshot> { [Enemy] = new(false, false, Team.Enemies, HpLeft: 25) };
+        var resolver = HpWorld(world);
+        for (ulong a = 1; a <= 4; a++)
+        {
+            resolver.BeginActivation(a, "ten", 1, Team.Players);
+            resolver.Submit(new HitClaim(a, Enemy, "ten", 1, 7, world[Enemy]));
+        }
+        var events = resolver.Resolve();
+        Assert.Equal([10, 10, 5], events.Select(e => e.Damage));
+        Assert.Equal(ClaimProblemKind.PassedOver, Assert.Single(resolver.Problems).Kind);
+    }
+
+    [Fact]
+    public void Damage_is_capped_at_the_hp_left()
+    {
+        var world = new Dictionary<ulong, TargetSnapshot> { [Enemy] = new(false, false, Team.Enemies, HpLeft: 10) };
+        var resolver = HpWorld(world);
+        resolver.BeginActivation(1, "big", 1, Team.Players);
+        resolver.Submit(new HitClaim(1, Enemy, "big", 1, 7, world[Enemy]));
+        Assert.Equal(10, Assert.Single(resolver.Resolve()).Damage);
+    }
+
+    [Fact]
+    public void Lethal_damage_counts_only_within_one_batch()
+    {
+        var world = new Dictionary<ulong, TargetSnapshot> { [Enemy] = new(false, false, Team.Enemies, HpLeft: 10) };
+        var resolver = HpWorld(world);
+        resolver.BeginActivation(1, "ten", 1, Team.Players);
+        resolver.Submit(new HitClaim(1, Enemy, "ten", 1, 7, world[Enemy]));
+        Assert.Single(resolver.Resolve());
+        // The snapshot is unchanged here, so the next batch starts from the same HP.
+        resolver.BeginActivation(1, "ten", 2, Team.Players);
+        resolver.Submit(new HitClaim(1, Enemy, "ten", 2, 8, world[Enemy]));
+        Assert.Single(resolver.Resolve());
+    }
+
+    [Fact]
+    public void A_target_without_hp_is_hit_by_every_claim_for_full_damage()
+    {
+        var world = new Dictionary<ulong, TargetSnapshot> { [Enemy] = new(false, false, Team.Enemies) };
+        var resolver = HpWorld(world);
+        for (ulong a = 1; a <= 3; a++)
+        {
+            resolver.BeginActivation(a, "big", 1, Team.Players);
+            resolver.Submit(new HitClaim(a, Enemy, "big", 1, 7, world[Enemy]));
+        }
+        Assert.Equal([25, 25, 25], resolver.Resolve().Select(e => e.Damage));
+        Assert.Empty(resolver.Problems);
+    }
+
+    // EnemyLife: one owner applies the damage, then the reaction, and the death.
+
+    private static EnemyLife Life(int hp = 10, float multiplier = 1f)
+    {
+        var life = new EnemyLife(new EnemyTuning { MaxHp = hp, SpawnInTicks = 0, DeathKnockbackMultiplier = multiplier });
+        life.State.SyncAfterMove(Vector3.Zero, onFloor: true, height: 0f);
+        return life;
+    }
+
+    private static HitEvent Hit(int damage, long tick = 5, AttackKind kind = AttackKind.Basic) =>
+        new(1, Enemy, "a", damage, HitOutcome.Hit, tick, new HitReaction(4, 2f, 10), true, kind, Vector2.UnitX);
+
+    [Fact]
+    public void A_lethal_event_leaves_the_enemy_dead_and_reports_the_death_once()
+    {
+        var life = Life();
+        Assert.False(life.ApplyHit(Hit(4)));
+        Assert.Equal(TargetPosture.Upright, life.State.Posture);
+        Assert.True(life.ApplyHit(Hit(6, tick: 9)));
+        Assert.Equal(TargetPosture.Dead, life.State.Posture);
+        Assert.Equal(9, life.Health.DiedAtTick);
+        Assert.False(life.ApplyHit(Hit(6, tick: 10)));
+        Assert.Equal(9, life.Health.DiedAtTick);
+        Assert.Equal(0, life.HitState(Team.Enemies).HpLeft);
+    }
+
+    [Fact]
+    public void A_guarded_event_deals_no_damage_and_does_not_kill()
+    {
+        var life = Life();
+        Assert.False(life.ApplyHit(Hit(99) with { Outcome = HitOutcome.Blocked }));
+        Assert.Equal(10, life.Health.Hp);
+    }
+
+    [Theory]
+    [InlineData(1f)]
+    [InlineData(2f)]
+    public void A_ground_kill_slides_by_the_knockback_scaled_by_the_multiplier_then_lies_still(float multiplier)
+    {
+        var plain = Life(hp: 100);
+        plain.ApplyHit(Hit(10));
+        var life = Life(multiplier: multiplier);
+        Assert.True(life.ApplyHit(Hit(10)));
+        Assert.Equal(TargetState.Dead, life.State.State);
+        Assert.Equal(plain.State.DriveTicksLeft, life.State.DriveTicksLeft);
+        Assert.Equal(plain.State.Velocity.X * multiplier, life.State.Velocity.X, 4);
+        for (var i = 0; i <= 10; i++) life.State.Step();
+        Assert.Equal(Vector3.Zero, life.State.Velocity);
+        Assert.Equal(TargetState.Dead, life.State.State);
+    }
+
+    [Fact]
+    public void A_zero_multiplier_drops_the_body_in_place()
+    {
+        var life = Life(multiplier: 0f);
+        Assert.True(life.ApplyHit(Hit(10, kind: AttackKind.Launcher)));
+        Assert.Equal(TargetState.Dead, life.State.State);
+        Assert.Equal(Vector3.Zero, life.State.Velocity);
+    }
+
+    [Fact]
+    public void A_killing_launcher_still_launches_the_body_which_lands_dead()
+    {
+        var plain = Life(hp: 100);
+        plain.ApplyHit(Hit(10, kind: AttackKind.Launcher));
+        var life = Life();
+        Assert.True(life.ApplyHit(Hit(10, kind: AttackKind.Launcher)));
+        Assert.Equal(TargetState.Dead, life.State.State);
+        Assert.Equal(plain.State.Velocity.Y, life.State.Velocity.Y, 4);
+        Assert.True(life.State.Velocity.Y > 0f);
+        Assert.True(Fly(life.State));
+        Assert.Equal(TargetState.Dead, life.State.State);
+    }
+
+    [Fact]
+    public void An_air_kill_still_pops_the_body_which_lands_dead()
+    {
+        var life = Life(hp: 100);
+        life.ApplyHit(Hit(10, kind: AttackKind.Launcher));
+        // Fall well below the next pop's peak cap (launch peak minus the drop), then kill it with a basic hit.
+        var height = 0f;
+        do
+        {
+            life.State.Step();
+            height += life.State.Velocity.Y * TargetStateMachine.DefaultTickSeconds;
+            life.State.SyncAfterMove(life.State.Velocity, onFloor: false, height);
+        }
+        while (life.State.Velocity.Y > 0f || height > 0.6f);
+        Assert.Equal(TargetState.Airborne, life.State.State);
+        Assert.True(life.ApplyHit(Hit(90)));
+        Assert.Equal(TargetState.Dead, life.State.State);
+        Assert.True(life.State.Velocity.Y > 0f);
+        Assert.True(Fly(life.State, height));
+        Assert.Equal(TargetState.Dead, life.State.State);
+    }
+
+    /// <summary>Steps a body through the air until it is back on the floor at height 0; false if it never lands.</summary>
+    private static bool Fly(TargetStateMachine sm, float height = 0f)
+    {
+        for (var i = 0; i < 600; i++)
+        {
+            sm.Step();
+            height += sm.Velocity.Y * TargetStateMachine.DefaultTickSeconds;
+            var landed = height <= 0f && sm.Velocity.Y <= 0f;
+            if (landed) height = 0f;
+            sm.SyncAfterMove(landed ? sm.Velocity with { Y = 0f } : sm.Velocity, landed, height);
+            if (landed && i > 0) return true;
+        }
+        return false;
     }
 }

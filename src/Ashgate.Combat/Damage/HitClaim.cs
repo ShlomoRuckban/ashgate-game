@@ -31,8 +31,14 @@ public readonly record struct HitEvent(
 
 public enum ClaimProblemKind
 {
-    /// <summary>The claim names an attack the resolver doesn't know. Dropped.</summary>
-    UnknownAttack,
+    /// <summary>The claim names an activation the authority never opened, or one already ended. Dropped.</summary>
+    UnknownActivation,
+
+    /// <summary>The claim's attack id differs from the attack its activation was opened with. Dropped.</summary>
+    AttackMismatch,
+
+    /// <summary>The attacker claims to hit itself. Dropped.</summary>
+    SelfHit,
 
     /// <summary>The target no longer exists in the resolver's simulation. Dropped.</summary>
     UnknownTarget,

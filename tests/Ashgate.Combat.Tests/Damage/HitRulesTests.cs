@@ -33,6 +33,16 @@ public class HitRulesTests
     }
 
     [Fact]
+    public void Each_kind_of_avoid_is_reported_once_even_when_they_alternate()
+    {
+        var a = new HitActivation();
+        Assert.Equal(HitOutcome.Invulnerable, a.Touch(1, true, false));
+        Assert.Equal(HitOutcome.GodMode, a.Touch(1, false, true));
+        Assert.Null(a.Touch(1, true, false));
+        Assert.Null(a.Touch(1, false, true));
+    }
+
+    [Fact]
     public void Reset_starts_a_new_activation()
     {
         var a = new HitActivation();

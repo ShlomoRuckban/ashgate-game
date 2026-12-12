@@ -1,4 +1,4 @@
-[gd_scene load_steps=21 format=3]
+[gd_scene load_steps=22 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
 [ext_resource type="PackedScene" path="res://scenes/kit/FloorTile.tscn" id="floor"]
@@ -18,6 +18,10 @@
 [ext_resource type="Script" path="res://scripts/Hits/Hurtbox.cs" id="hurtbox"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.35
+height = 1.8
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player_hurtbox"]
 radius = 0.35
 height = 1.8
 
@@ -253,7 +257,7 @@ script = ExtResource("hurtbox")
 
 [node name="Shape" type="CollisionShape3D" parent="Player/Hurtbox"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
-shape = SubResource("CapsuleShape3D_player")
+shape = SubResource("CapsuleShape3D_player_hurtbox")
 
 [node name="TrainingDummy" parent="." instance=ExtResource("dummy")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -3)

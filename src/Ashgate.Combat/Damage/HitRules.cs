@@ -30,17 +30,20 @@ public static class HitRules
 /// </summary>
 public sealed class HitActivation
 {
-    private readonly Dictionary<ulong, HitOutcome> _seen = [];
+    // Per target, a bit per outcome already reported (1 << (int)HitOutcome).
+    private readonly Dictionary<ulong, int> _seen = [];
 
     /// <summary>
     /// Returns the outcome to apply to <paramref name="targetId"/> this tick, or
-    /// null when nothing new happens: already hit, or avoided again the same way.
+    /// null when nothing new happens: already hit, or this kind of avoid was already reported.
     /// </summary>
     public HitOutcome? Touch(ulong targetId, bool invulnerable, bool godMode)
     {
         var outcome = HitRules.Resolve(invulnerable, godMode);
-        if (_seen.TryGetValue(targetId, out var previous) && (previous == HitOutcome.Hit || previous == outcome)) return null;
-        _seen[targetId] = outcome;
+        _seen.TryGetValue(targetId, out var seen);
+        var bit = 1 << (int)outcome;
+        if ((seen & (1 << (int)HitOutcome.Hit)) != 0 || (seen & bit) != 0) return null;
+        _seen[targetId] = seen | bit;
         return outcome;
     }
 

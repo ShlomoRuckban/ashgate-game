@@ -5,14 +5,16 @@ namespace Ashgate.Combat.Damage;
 /// and decided together by <see cref="Resolve"/>, ordered by world tick, then
 /// attacker id, then target id, so the result doesn't depend on which hitbox
 /// happened to report first. The target's state comes from the resolver's own
-/// view (<c>targetState</c>), never from the claim. In solo this runs on the
-/// client; in M8 the dungeon server runs the same code.
+/// view (<c>targetState</c>), never from the claim. Activations are opened
+/// by the authority's own simulation (<see cref="BeginActivation"/>), never by
+/// a claim, so a claim can't invent a swing. In solo this runs on the client;
+/// in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
 {
     private readonly Func<ulong, TargetSnapshot?> _targetState;
     private readonly Dictionary<string, AttackSpec> _attacks = new(StringComparer.Ordinal);
-    private readonly Dictionary<(ulong Attacker, long Activation), HitActivation> _activations = [];
+    private readonly Dictionary<(ulong Attacker, long Activation), (string AttackId, HitActivation Hits)> _activations = [];
     private readonly List<HitClaim> _pending = [];
     private readonly List<HitEvent> _events = [];
     private readonly List<ClaimProblem> _problems = [];
@@ -45,6 +47,18 @@ public sealed class HitResolver
 
     public AttackSpec? Attack(string id) => _attacks.GetValueOrDefault(id);
 
+    /// <summary>
+    /// Opens an activation (one swing) of <paramref name="attackId"/> by
+    /// <paramref name="attackerId"/>. Only the authority's own simulation calls
+    /// this. Returns false (and opens nothing) for an unknown attack or an
+    /// activation that is already open.
+    /// </summary>
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId)
+    {
+        if (!_attacks.ContainsKey(attackId)) return false;
+        return _activations.TryAdd((attackerId, activationId), (attackId, new HitActivation()));
+    }
+
     public void Submit(in HitClaim claim) => _pending.Add(claim);
 
     /// <summary>
@@ -66,11 +80,22 @@ public sealed class HitResolver
 
         foreach (var claim in _pending)
         {
-            if (!_attacks.TryGetValue(claim.AttackId, out var attack))
+            if (claim.AttackerId == claim.TargetId)
             {
-                _problems.Add(new ClaimProblem(claim, ClaimProblemKind.UnknownAttack, null));
+                _problems.Add(new ClaimProblem(claim, ClaimProblemKind.SelfHit, null));
                 continue;
             }
+            if (!_activations.TryGetValue((claim.AttackerId, claim.ActivationId), out var activation))
+            {
+                _problems.Add(new ClaimProblem(claim, ClaimProblemKind.UnknownActivation, null));
+                continue;
+            }
+            if (!string.Equals(activation.AttackId, claim.AttackId, StringComparison.Ordinal))
+            {
+                _problems.Add(new ClaimProblem(claim, ClaimProblemKind.AttackMismatch, null));
+                continue;
+            }
+            var attack = _attacks[activation.AttackId];
             if (_targetState(claim.TargetId) is not { } state)
             {
                 _problems.Add(new ClaimProblem(claim, ClaimProblemKind.UnknownTarget, null));
@@ -78,13 +103,7 @@ public sealed class HitResolver
             }
             if (state != claim.SeenState) _problems.Add(new ClaimProblem(claim, ClaimProblemKind.StateMismatch, state));
 
-            var key = (claim.AttackerId, claim.ActivationId);
-            if (!_activations.TryGetValue(key, out var activation))
-            {
-                activation = new HitActivation();
-                _activations[key] = activation;
-            }
-            if (activation.Touch(claim.TargetId, state.Invulnerable, state.GodMode) is not { } outcome) continue;
+            if (activation.Hits.Touch(claim.TargetId, state.Invulnerable, state.GodMode) is not { } outcome) continue;
 
             var damage = outcome == HitOutcome.Hit ? attack.Damage : 0;
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick));
@@ -94,9 +113,9 @@ public sealed class HitResolver
     }
 
     /// <summary>
-    /// Forgets an activation once its hitbox is off, so the tracking doesn't
+    /// Closes an activation once its hitbox is off, so the tracking doesn't
     /// grow over a long session. Call it after the activation's last claims
-    /// were resolved; a later claim for it would start a fresh activation.
+    /// were resolved; later claims for it are dropped (<see cref="ClaimProblemKind.UnknownActivation"/>).
     /// </summary>
     public void EndActivation(ulong attackerId, long activationId) => _activations.Remove((attackerId, activationId));
 }

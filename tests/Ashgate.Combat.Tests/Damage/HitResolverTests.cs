@@ -20,7 +20,15 @@ public class HitResolverTests
         _world[200] = Open;
     }
 
-    private static HitClaim Claim(ulong attacker, ulong target, long activation = 1, long tick = 5, string attack = "slash", TargetSnapshot? seen = null) =>
+    /// <summary>A claim for an activation the authority opened (opening it if needed).</summary>
+    private HitClaim Claim(ulong attacker, ulong target, long activation = 1, long tick = 5, string attack = "slash", TargetSnapshot? seen = null)
+    {
+        _resolver.BeginActivation(attacker, attack, activation);
+        return Raw(attacker, target, activation, tick, attack, seen);
+    }
+
+    /// <summary>A claim the authority did nothing for.</summary>
+    private static HitClaim Raw(ulong attacker, ulong target, long activation = 1, long tick = 5, string attack = "slash", TargetSnapshot? seen = null) =>
         new(attacker, target, attack, activation, tick, seen ?? Open);
 
     private List<HitEvent> Resolve(params HitClaim[] claims)
@@ -143,12 +151,55 @@ public class HitResolverTests
     }
 
     [Fact]
-    public void Unknown_attacks_and_targets_are_dropped_and_reported()
+    public void Gone_targets_are_dropped_and_reported()
     {
-        Assert.Empty(Resolve(Claim(1, 100, attack: "nope"), Claim(1, 999)));
-        Assert.Equal(
-            [ClaimProblemKind.UnknownAttack, ClaimProblemKind.UnknownTarget],
-            _resolver.Problems.Select(p => p.Kind).ToArray());
+        Assert.Empty(Resolve(Claim(1, 999)));
+        Assert.Equal(ClaimProblemKind.UnknownTarget, Assert.Single(_resolver.Problems).Kind);
+    }
+
+    [Fact]
+    public void An_activation_cannot_be_opened_for_an_unknown_attack_or_twice()
+    {
+        Assert.False(_resolver.BeginActivation(1, "nope", 1));
+        Assert.True(_resolver.BeginActivation(1, "slash", 1));
+        Assert.False(_resolver.BeginActivation(1, "stab", 1));
+        Assert.Equal(1, _resolver.OpenActivations);
+    }
+
+    [Fact]
+    public void A_claim_for_an_activation_the_authority_never_opened_is_dropped()
+    {
+        Assert.Empty(Resolve(Raw(1, 100, activation: 1), Raw(1, 100, activation: 2), Raw(1, 100, activation: 3)));
+        Assert.All(_resolver.Problems, p => Assert.Equal(ClaimProblemKind.UnknownActivation, p.Kind));
+        Assert.Equal(3, _resolver.Problems.Count);
+        Assert.Equal(0, _resolver.OpenActivations);
+    }
+
+    [Fact]
+    public void A_late_claim_after_the_activation_ended_does_not_hit_again_or_reopen_it()
+    {
+        var claim = Claim(1, 100, tick: 5);
+        Assert.Single(Resolve(claim));
+        _resolver.EndActivation(1, 1);
+        Assert.Empty(Resolve(claim with { Tick = 6 }));
+        Assert.Equal(ClaimProblemKind.UnknownActivation, Assert.Single(_resolver.Problems).Kind);
+        Assert.Equal(0, _resolver.OpenActivations);
+    }
+
+    [Fact]
+    public void A_claim_naming_another_attack_than_its_activation_is_dropped()
+    {
+        _resolver.BeginActivation(1, "slash", 1);
+        Assert.Empty(Resolve(Raw(1, 100, attack: "stab")));
+        Assert.Equal(ClaimProblemKind.AttackMismatch, Assert.Single(_resolver.Problems).Kind);
+    }
+
+    [Fact]
+    public void An_attacker_cannot_hit_itself()
+    {
+        _world[1] = Open;
+        Assert.Empty(Resolve(Claim(1, 1)));
+        Assert.Equal(ClaimProblemKind.SelfHit, Assert.Single(_resolver.Problems).Kind);
     }
 
     [Fact]

@@ -53,6 +53,11 @@ public partial class Hitbox : Area3D
     private long _openActivation = -1;
     private ulong _openAttacker;
     private bool _queryPending;
+    private bool _selfStepping;
+    private bool _warnedDoubleStep;
+
+    private const int QueryCap = 32;
+    private const int MaxQueryCap = 256;
 
     /// <summary>Has live ticks left.</summary>
     public bool IsActive => _lifetime.IsActive;
@@ -104,28 +109,43 @@ public partial class Hitbox : Area3D
             SetPhysicsProcess(false);
             return;
         }
-        _pipeline.RegisterAttack(new AttackSpec(AttackId, Damage));
+        if (!_pipeline.RegisterAttack(new AttackSpec(AttackId, Damage)))
+        {
+            // The pipeline already logged the error; a hitbox with the wrong data must not hit at all.
+            _pipeline = null;
+            SetPhysicsProcess(false);
+        }
     }
 
-    public override void _ExitTree() => EndOpenActivation();
+    // A hitbox taken out of the tree mid-swing comes back off, with its activation closed.
+    public override void _ExitTree() => Cancel();
 
     /// <summary>Starts a new activation, live for the next <paramref name="ticks"/> steps of its owner.</summary>
     public void Activate(int ticks)
     {
         if (_pipeline is null) return;
         EndOpenActivation();
-        _openActivation = _pipeline.NewActivationId();
-        _openAttacker = AttackerId;
-        _lifetime.Activate(ticks, _openActivation);
+        var id = _pipeline.NewActivationId();
+        var attacker = AttackerId;
+        if (!_pipeline.BeginActivation(attacker, AttackId, id)) return;
+        _openActivation = id;
+        _openAttacker = attacker;
+        _lifetime.Activate(ticks, id);
     }
 
     /// <summary>One tick of the owner's clock. Call before this hitbox's physics priority.</summary>
     public void Step()
     {
+        if (StepsItself && !_selfStepping && !_warnedDoubleStep)
+        {
+            _warnedDoubleStep = true;
+            GD.PushWarning($"[hits] {Name}: stepped by an owner although StepsItself is on; it advances twice per tick");
+        }
         var live = _lifetime.Step();
         _queryPending = live;
         SetLive(live);
-        if (!live) EndOpenActivation();
+        // Ended now, not on the next step, so an owner that stops stepping once IsActive is false doesn't leak it.
+        if (!_lifetime.IsActive) EndOpenActivation();
     }
 
     /// <summary>Switches it off now.</summary>
@@ -139,18 +159,34 @@ public partial class Hitbox : Area3D
 
     public override void _PhysicsProcess(double delta)
     {
-        if (StepsItself) Step();
+        if (StepsItself)
+        {
+            _selfStepping = true;
+            Step();
+            _selfStepping = false;
+        }
         if (!_queryPending) return;
         _queryPending = false;
         Query();
+        if (!_lifetime.IsActive) SetLive(false);
     }
 
     private void Query()
     {
+        Hurtbox.SyncTransforms();
         _query.Transform = _shapeNode!.GlobalTransform;
         var tick = (long)Engine.GetPhysicsFrames();
         var attacker = _openAttacker;
-        foreach (var hit in GetWorld3D().DirectSpaceState.IntersectShape(_query, 32))
+        var space = GetWorld3D().DirectSpaceState;
+        var cap = QueryCap;
+        var hits = space.IntersectShape(_query, cap);
+        while (hits.Count >= cap && cap < MaxQueryCap)
+        {
+            cap *= 2;
+            hits = space.IntersectShape(_query, cap);
+        }
+        if (hits.Count >= MaxQueryCap) GD.Print($"[hits] {Name}: {hits.Count} overlaps reached the query cap; some targets may be missed");
+        foreach (var hit in hits)
         {
             if (hit["collider"].AsGodotObject() is not Hurtbox { Target: { } target } hurtbox) continue;
             if (hurtbox.TargetId == attacker) continue;

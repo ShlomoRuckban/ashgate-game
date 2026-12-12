@@ -22,6 +22,14 @@ public partial class HitPipeline : Node
     private readonly HitResolver _resolver = new(StateOf);
     private readonly List<(ulong Attacker, long Activation)> _ended = [];
     private long _nextActivationId = 1;
+    private long _lastProblemLogTick = long.MinValue;
+    private int _unloggedProblems;
+
+    /// <summary>At most one claim-problem line per this many physics ticks; the rest are counted.</summary>
+    public const int ProblemLogIntervalTicks = 60;
+
+    /// <summary>Claim problems since start (logged or not).</summary>
+    public int ProblemCount { get; private set; }
 
     /// <summary>Every resolved hit, after the target has applied it.</summary>
     public event Action<HitEvent>? HitResolved;
@@ -43,11 +51,23 @@ public partial class HitPipeline : Node
     /// <summary>A world-unique id for a new hitbox activation.</summary>
     public long NewActivationId() => _nextActivationId++;
 
-    /// <summary>Adds an attack's data; an id already used with different data is a setup error.</summary>
-    public void RegisterAttack(AttackSpec spec)
+    /// <summary>
+    /// Adds an attack's data. An id already used with different data is a
+    /// setup error in every build: it is logged as an error and returns false.
+    /// </summary>
+    public bool RegisterAttack(AttackSpec spec)
     {
-        if (!_resolver.RegisterAttack(spec))
-            GD.PushError($"[hits] attack '{spec.Id}' is already registered as {_resolver.Attack(spec.Id)}; ignoring {spec}");
+        if (_resolver.RegisterAttack(spec)) return true;
+        GD.PushError($"[hits] attack '{spec.Id}' is already registered as {_resolver.Attack(spec.Id)}; refusing {spec}");
+        return false;
+    }
+
+    /// <summary>Opens an activation in the resolver (the local simulation is the authority in solo).</summary>
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId)
+    {
+        if (_resolver.BeginActivation(attackerId, attackId, activationId)) return true;
+        GD.PushError($"[hits] can't open activation {activationId} of attack '{attackId}' for attacker {attackerId}");
+        return false;
     }
 
     public void Submit(in HitClaim claim) => _resolver.Submit(claim);
@@ -60,7 +80,7 @@ public partial class HitPipeline : Node
         if (_resolver.PendingCount > 0)
         {
             var events = _resolver.Resolve();
-            foreach (var p in _resolver.Problems) Log(p);
+            foreach (var p in _resolver.Problems) Report(p);
             foreach (var hit in events)
             {
                 if (Target(hit.TargetId) is { } target) target.ApplyHit(hit);
@@ -76,11 +96,20 @@ public partial class HitPipeline : Node
 
     private static TargetSnapshot? StateOf(ulong id) => Target(id)?.HitState;
 
-    private static void Log(ClaimProblem p)
+    private void Report(ClaimProblem p)
     {
-        // A mismatch is expected online (latency), so it is logged, not raised as an error.
+        ProblemCount++;
+        var tick = (long)Engine.GetPhysicsFrames();
+        if (tick - _lastProblemLogTick < ProblemLogIntervalTicks)
+        {
+            _unloggedProblems++;
+            return;
+        }
+        // Expected online (latency, stale claims), so logged, not raised as an error.
         var c = p.Claim;
         GD.Print($"[hits] claim {p.Kind}: attack '{c.AttackId}' activation {c.ActivationId} attacker {c.AttackerId} target {c.TargetId} " +
-                 $"tick {c.Tick} seen {c.SeenState} actual {p.ActualState?.ToString() ?? "none"}");
+                 $"tick {c.Tick} seen {c.SeenState} actual {p.ActualState?.ToString() ?? "none"} ({_unloggedProblems} more not logged since the last line)");
+        _lastProblemLogTick = tick;
+        _unloggedProblems = 0;
     }
 }

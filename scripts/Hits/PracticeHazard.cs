@@ -14,6 +14,9 @@ public partial class PracticeHazard : Node3D
     [Export] public Vector3 Size { get; set; } = new(1.6f, 1.8f, 1.6f);
     [Export(PropertyHint.Range, "0,1000,1")] public int Damage { get; set; } = 10;
 
+    /// <summary>One id = one set of attack data: a hazard with a different <see cref="Damage"/> needs its own id.</summary>
+    [Export] public string AttackId { get; set; } = "practice_hazard";
+
     /// <summary>0 = never fires on its own.</summary>
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int CycleTicks { get; set; }
 
@@ -36,7 +39,7 @@ public partial class PracticeHazard : Node3D
 
     public override void _Ready()
     {
-        _hitbox = new Hitbox { Name = "Hitbox", AttackId = "practice_hazard", Damage = Damage, Size = Size, Attacker = this };
+        _hitbox = new Hitbox { Name = "Hitbox", AttackId = AttackId, Damage = Damage, Size = Size, Attacker = this };
         AddChild(_hitbox);
 
         _material = new StandardMaterial3D

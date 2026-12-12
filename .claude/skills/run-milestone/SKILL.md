@@ -11,7 +11,7 @@ You are the **orchestrator** for one milestone (the argument, for example `M2`).
 
 ## 0. Prepare
 
-1. Read `CLAUDE.md`, `docs/plan/README.md`, `docs/progress.md` and the milestone's plan file. If the milestone only has an outline (M3 to M8 in `docs/plan/M3-M8-outline.md`), the first task is `Mx.0`: run it alone first, since it writes the milestone file with `Depends on:` and `Gate:` lines.
+1. Read `CLAUDE.md`, `docs/plan/README.md`, `docs/progress.md` and the milestone's plan file. If the milestone only has an outline (M3 to M8 in `docs/plan/M3-M8-outline.md`), the first task is `Mx.0`: run it alone first, since it writes the milestone file with `Depends on:` and `Gate:` lines and its "Chat split" section.
 2. `git fetch origin`. Find each task's issue (`gh issue list --milestone "<milestone title>" --state all`) and its state: merged (issue closed), PR open, or not started (Todo). Pick up PRs that are already open instead of restarting their task.
 3. Build the dependency graph from the `Depends on:` lines. A task is **ready** when every dependency is merged into `dev`.
 
@@ -52,4 +52,9 @@ When every task is merged (gated ones by SR):
 - Never merge into `main`, never push to `main` or `dev`, never force-push, never bypass the merge hook.
 - Stop for SR only at the points in CLAUDE.md, "When to stop and ask SR". Everything else you decide, and record the decision in the PR body or `docs/progress.md`.
 - At the end of each round, send SR at most one short status line (merged, in review, blocked on SR). No other chatter.
-- If this chat's context gets long, finish the current merges, write the state into `docs/progress.md` ("Next up" lists in-flight PRs and their state), and tell SR to start a new chat with `/run-milestone <Mx>`. Step 0 picks the work up from there.
+- **One chat runs about 10 tasks at most** (one chat ran out of context after about 10 in M4). If the plan file has a "Chat split" section, work out which part you are from what is already merged, and do only that part's tasks. With no such section, choose a stopping point after about 10 merged tasks where nothing still in progress depends on unmerged work, and don't start tasks past it.
+- **At your stopping point** (or earlier if context gets long):
+  - Let in-flight workers push, then stop them.
+  - Make sure `dev` CI is green.
+  - Write the state into `docs/progress.md` in a small `docs/` PR, reviewed and merged like a task: "Next up" lists the open PRs and their state, and the next chat's tasks.
+  - Tell SR to start a new chat with `/run-milestone <Mx>`. Step 0 picks the work up from there.

@@ -1,6 +1,6 @@
 # M3 to M8: outline
 
-These are outlines. The first chat of each milestone (task `Mx.0`) turns its outline into its own file (`M3-combat.md` and so on) with task-level acceptance criteria, checked against what earlier milestones actually built. The `Mx.0` chat also gives every task its `Depends on:` and `Gate:` lines (see `README.md`, "Task fields"). Expected gates: M3.2 to M3.5 (combat feel), M4.2 and M4.5 (telegraphs and boss patterns), M5.6 (Wrath), M6.2 (pickup race). Anything else only if a human really has to judge it.
+These are outlines. The first chat of each milestone (task `Mx.0`) turns its outline into its own file (`M3-combat.md` and so on) with task-level acceptance criteria, checked against what earlier milestones actually built. The `Mx.0` chat also gives every task its `Depends on:` and `Gate:` lines, and adds a "Chat split" section when there are more than about 10 tasks (see `README.md`, "Task fields"). Expected gates: M3.2 to M3.5 (combat feel), M4.2 and M4.5 (telegraphs and boss patterns), M5.6 (Wrath), M6.2 (pickup race). Anything else only if a human really has to judge it.
 
 ## M3: Combat core
 

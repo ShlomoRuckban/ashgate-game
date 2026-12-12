@@ -43,7 +43,7 @@ Every task in a milestone file has two lines under its heading:
 - `Depends on:` the task ids that must be merged first (or `none`). The orchestrator runs tasks with no open dependencies in parallel.
 - `Gate:` `SR playtest` when the result is mostly about feel or looks and only a human can judge it (movement, dodge, combat feel, telegraphs, boss patterns), otherwise `none`. Keep gates rare: every gate is a stop for SR.
 
-The `Mx.0` chat that turns an outline into a milestone file fills in both lines for each task.
+The `Mx.0` chat that turns an outline into a milestone file fills in both lines for each task. If the milestone has more than about 10 tasks, it also adds a "Chat split" section saying which tasks each orchestrator chat runs (about 10 each, in order). Each split falls where no task of a later chat is needed by an earlier chat. One orchestrator chat runs out of context after about 10 tasks (M4).
 
 ## Releases
 

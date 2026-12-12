@@ -14,7 +14,7 @@ namespace Ashgate.Scenarios;
 /// hitbox as attacker, the attack's damage and the activation's world tick,
 /// and the dummy flinches for its flinch ticks, counted on its own clock. A
 /// second activation gives a second event. The resolver forgets both
-/// activations once the hitbox is off.
+/// activations once the hitbox is off, and the shape is disabled while off.
 /// </summary>
 public sealed class HitDummyScenario : Scenario
 {
@@ -46,6 +46,7 @@ public sealed class HitDummyScenario : Scenario
                 ctx.Scene.AddChild(_hitbox);
                 HitPipeline.Instance!.HitResolved += OnHit;
             }, "spawn a hitbox on the dummy, move the player away, listen for hit events")
+            .Check(10, "the idle hitbox's shape is disabled", _ => Shape().Disabled && !_hitbox!.IsLive)
             .Check(10, "nothing hit yet, the dummy stands", ctx =>
                 _events.Count == 0 && Dummy(ctx) is { HitsTaken: 0, State.State: TargetState.Standing, FlinchTicks: 12 })
             .At(First, _ => { _firstTick = (long)Engine.GetPhysicsFrames(); _hitbox!.Activate(ActiveTicks); }, "first activation")
@@ -53,9 +54,10 @@ public sealed class HitDummyScenario : Scenario
                 _events.Count == 1 && _events[0] == Expected(ctx, _firstTick))
             .Check(First + 1, "the dummy took it and flinches", ctx =>
                 Dummy(ctx) is { HitsTaken: 1, DamageTaken: Damage, State.State: TargetState.Flinch })
+            .Check(First + 1, "the live hitbox's shape is enabled", _ => !Shape().Disabled && _hitbox!.IsLive)
             .Screenshot(First + 2, "dummy_hit")
             .Check(First + ActiveTicks + 2, "the hitbox stayed on the dummy for all its live ticks and hit once", _ =>
-                _events.Count == 1 && !_hitbox!.IsActive);
+                _events.Count == 1 && !_hitbox!.IsActive && Shape().Disabled);
 
         for (var f = First + 1; f < Second; f++)
             s.At(f, ctx =>
@@ -80,6 +82,8 @@ public sealed class HitDummyScenario : Scenario
     }
 
     private void OnHit(HitEvent hit) => _events.Add(hit);
+
+    private CollisionShape3D Shape() => _hitbox!.GetNode<CollisionShape3D>("Shape");
 
     private HitEvent Expected(ScenarioContext ctx, long tick) =>
         new(_hitbox!.GetInstanceId(), Dummy(ctx).GetInstanceId(), AttackId, Damage, HitOutcome.Hit, tick);

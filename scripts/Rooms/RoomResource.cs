@@ -20,6 +20,9 @@ public partial class RoomResource : Resource
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int GateCloseTicks { get; set; } = Defaults.GateCloseTicks;
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int GateOpenTicks { get; set; } = Defaults.GateOpenTicks;
 
+    /// <summary>How far beyond its slab a body stops a closing gate (it rises until the doorway is clear).</summary>
+    [Export(PropertyHint.Range, "0,2,0.01,suffix:m")] public float GateApproachMargin { get; set; } = Defaults.GateApproachMargin;
+
     [ExportGroup("Enemies put back")]
     [Export(PropertyHint.Range, "1,3600,1,suffix:ticks")] public int StuckTicks { get; set; } = Defaults.StuckTicks;
     [Export(PropertyHint.Range, "0.01,10,0.01,suffix:m")] public float StuckDistance { get; set; } = Defaults.StuckDistance;
@@ -27,6 +30,10 @@ public partial class RoomResource : Resource
 
     /// <summary>How far a spawning (or put back) enemy is kept from every player.</summary>
     [Export(PropertyHint.Range, "0,10,0.05,suffix:m")] public float SpawnClearance { get; set; } = Defaults.SpawnClearance;
+
+    /// <summary>The spacing of the rings of spots tried around a spawn point that must be pushed, and the farthest ring.</summary>
+    [Export(PropertyHint.Range, "0.05,2,0.05,suffix:m")] public float SpawnRingStep { get; set; } = Defaults.SpawnRingStep;
+    [Export(PropertyHint.Range, "0.05,10,0.05,suffix:m")] public float SpawnMaxPush { get; set; } = Defaults.SpawnMaxPush;
 
     public RoomData ToRoomData() => new()
     {
@@ -43,9 +50,12 @@ public partial class RoomResource : Resource
     {
         GateCloseTicks = GateCloseTicks,
         GateOpenTicks = GateOpenTicks,
+        GateApproachMargin = GateApproachMargin,
         StuckTicks = StuckTicks,
         StuckDistance = StuckDistance,
         OutOfBoundsTicks = OutOfBoundsTicks,
         SpawnClearance = SpawnClearance,
+        SpawnRingStep = SpawnRingStep,
+        SpawnMaxPush = SpawnMaxPush,
     };
 }

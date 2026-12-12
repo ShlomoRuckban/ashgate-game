@@ -29,12 +29,6 @@ public partial class RoomGate : AnimatableBody3D
     /// <summary>The slab's size: the doorway's width and height, and thinner than the wall it sits in.</summary>
     [Export] public Vector3 Size { get; set; } = new(3.2f, 4f, 0.3f);
 
-    /// <summary>
-    /// The doorway a closing gate keeps clear reaches this far beyond the slab on both sides: farther than a dodge moves
-    /// in one tick (0.33 m). Measured: a body dodging under a descending edge clipped 7 cm into the slab within one tick.
-    /// </summary>
-    public const float ApproachMargin = 0.4f;
-
     /// <summary>The doorway query is this much narrower and lower than the slab, so the door frame's neighbours don't count.</summary>
     private const float QueryInset = 0.02f;
 
@@ -43,6 +37,18 @@ public partial class RoomGate : AnimatableBody3D
     private PhysicsShapeQueryParameters3D? _query;
     private BoxShape3D? _queryShape;
     private bool _ready;
+    private float _approachMargin = new Ashgate.Combat.Rooms.RoomTuning().GateApproachMargin;
+
+    /// <summary>How far beyond the slab, on both sides, the doorway a closing gate keeps clear reaches (the room sets it from its data).</summary>
+    public float ApproachMargin
+    {
+        get => _approachMargin;
+        set
+        {
+            _approachMargin = Mathf.Max(value, 0f);
+            if (_queryShape is not null) _queryShape.Size = QuerySize();
+        }
+    }
 
     public int CloseTicks { get; set; } = 30;
 
@@ -69,7 +75,7 @@ public partial class RoomGate : AnimatableBody3D
         CollisionLayer = 1;
         CollisionMask = 0;
         _closedPosition = Position;
-        _queryShape = new BoxShape3D { Size = new Vector3(Size.X - 2f * QueryInset, Size.Y - 2f * QueryInset, Size.Z + 2f * ApproachMargin) };
+        _queryShape = new BoxShape3D { Size = QuerySize() };
         var shape = GetNodeOrNull<CollisionShape3D>("Collision");
         if (shape is null)
         {
@@ -79,9 +85,12 @@ public partial class RoomGate : AnimatableBody3D
         shape.Shape = new BoxShape3D { Size = Size };
         shape.Position = new Vector3(0f, Size.Y / 2f, 0f);
         var mesh = GetNodeOrNull<MeshInstance3D>("Mesh");
-        if (mesh is not null && mesh.Mesh is BoxMesh box)
+        if (mesh is not null && mesh.Mesh is BoxMesh shared)
         {
+            // Its own copy: gates instanced from one scene share the mesh resource, and may differ in size.
+            var box = (BoxMesh)shared.Duplicate();
             box.Size = Size;
+            mesh.Mesh = box;
             mesh.Position = shape.Position;
         }
         _ready = true;
@@ -147,6 +156,8 @@ public partial class RoomGate : AnimatableBody3D
     private Vector3 PositionAt(float progress) => _closedPosition + Vector3.Up * (Size.Y * (1f - progress));
 
     private void Place() => Position = PositionAt(_progress);
+
+    private Vector3 QuerySize() => new(Size.X - 2f * QueryInset, Size.Y - 2f * QueryInset, Size.Z + 2f * _approachMargin);
 
     /// <summary>Whether a player or enemy body is in the doorway: where the closed slab will be, or within <see cref="ApproachMargin"/> of it.</summary>
     private bool DoorwayOccupied()

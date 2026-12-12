@@ -896,29 +896,56 @@ public sealed class RoomCorridorNeverSealsScenario : Scenario
 /// The camera stays clear of the gates: walking in until the entry gate closes behind the player (the camera starts out
 /// in the corridor beyond the gate), then standing 1 m in front of the exit gate facing it, and beside a gate facing
 /// along the wall, the camera's arm is never pulled in below the length that hides the player, and once the gate is
-/// down the camera is inside the room.
+/// down the camera is inside the room. With the player's back to the closed entry gate, the gate pulls the camera in
+/// as a wall does: the arm matches the arm with the player's back to a side wall at the same distance.
 /// </summary>
 public sealed class RoomCameraClearOfGateScenario : Scenario
 {
-    private const int Facing = 200;
-    private const int Beside = 260;
-    private const int Last = 320;
+    private const int Facing = 150;
+    private const int Beside = 200;
+    private const int BackToGate = 250;
+    private const int BackToWall = 300;
+    private const int Settle = 30;
+    private const int Last = 340;
+
+    /// <summary>Room-local: 0.85 m in front of the entry gate's inner face (z 10.05), and as far from the east wall's (x 10).</summary>
+    private static readonly Vector3 GateBackSpot = new(0, 0, 9.2f);
+    private static readonly Vector3 WallBackSpot = new(9.15f, 0, 0);
+
     private readonly RoomBench _b = new();
     private float _shortestArm = float.MaxValue;
     private string _shortestWhere = "";
     private bool _cameraOutsideAfterClose;
     private int _closedAt = -1;
+    private float _gateArm = -1f;
+    private float _wallArm = -1f;
+    private bool _gateClosedAtBack;
 
     public override string Name => "room_camera_clear_of_gate";
     public override string ScenePath => RoomBench.Arena;
 
     public override void Build(ScenarioScript s)
     {
-        s.At(0, ctx => _b.Start(ctx, RoomBench.InCorridor), "the player in the entry corridor")
+        s.At(0, ctx =>
+            {
+                // The first wave waits long enough that no grunt pushes the player around while the camera is measured.
+                var room = RoomBench.Room(ctx);
+                room.Load(RoomBench.DataWith(room.Data, d => d.Waves[0].DelayTicks = RoomData.MaxDelayTicks));
+                _b.Start(ctx, RoomBench.InCorridor);
+            }, "the first wave held back; the player in the entry corridor")
             .Press(1, InputActions.MoveForward);
         s.Check(Facing - 1, "setup: the player stopped just past the trigger, so the gate closed behind them", ctx => RoomBench.PlayerLocal(ctx).Z > 4f)
             .At(Facing, ctx => RoomBench.Place(ctx, new Vector3(0, 0, -9f), 0f), "1 m in front of the exit gate, facing it")
-            .At(Beside, ctx => RoomBench.Place(ctx, new Vector3(2.2f, 0, -9.4f), Mathf.Pi / 2f), "beside the exit gate, facing along the wall");
+            .At(Beside, ctx => RoomBench.Place(ctx, new Vector3(2.2f, 0, -9.4f), Mathf.Pi / 2f), "beside the exit gate, facing along the wall")
+            .At(BackToGate, ctx =>
+            {
+                _gateClosedAtBack = RoomBench.Room(ctx).EntryGate!.State == GateState.Closed;
+                RoomBench.Place(ctx, GateBackSpot, 0f);
+            }, "back to the closed entry gate, facing into the room")
+            .At(BackToWall, ctx => RoomBench.Place(ctx, WallBackSpot, Mathf.Pi / 2f), "back to the east wall at the same distance")
+            .At(BackToGate + Settle, ctx => _gateArm = PlayerMovementScenario.Camera(ctx).ArmLength, "record the arm at the gate")
+            .At(BackToWall + Settle, ctx => _wallArm = PlayerMovementScenario.Camera(ctx).ArmLength, "record the arm at the wall")
+            .Screenshot(BackToGate + Settle, "back_to_gate");
         _b.EveryFrame(s, 1, Last, ctx =>
         {
             var room = RoomBench.Room(ctx);
@@ -927,7 +954,8 @@ public sealed class RoomCameraClearOfGateScenario : Scenario
             if (_closedAt < 0 && room.EntryGate!.State == GateState.Closed) _closedAt = ctx.Frame;
             var started = _b.FirstFrame(RoomEventKind.SealStarted);
             // Measured from the seal on (before it the camera is in the corridor and the gate is open), after each placement settles.
-            var measuring = started > 0 && !(ctx.Frame >= Facing && ctx.Frame < Facing + 20) && !(ctx.Frame >= Beside && ctx.Frame < Beside + 20);
+            // From BackToGate on the player's back is against a gate or wall, where the arm is meant to be pulled in.
+            var measuring = started > 0 && ctx.Frame < BackToGate && !(ctx.Frame >= Facing && ctx.Frame < Facing + 20) && !(ctx.Frame >= Beside && ctx.Frame < Beside + 20);
             if (measuring && camera.ArmLength < _shortestArm)
             {
                 _shortestArm = camera.ArmLength;
@@ -945,6 +973,13 @@ public sealed class RoomCameraClearOfGateScenario : Scenario
                 return _shortestArm >= camera.HideTargetBelowArm;
             })
             .Check(Last, "once the entry gate was down, the camera was inside the room", _ => _closedAt > 0 && !_cameraOutsideAfterClose)
+            .Check(Last, "setup: the entry gate was closed when the player backed up to it", _ => _gateClosedAtBack)
+            .Check(Last, "with the player's back to the gate the arm is pulled in as with their back to a wall", ctx =>
+            {
+                var camera = PlayerMovementScenario.Camera(ctx);
+                ctx.Log($"arm with back to gate {_gateArm:0.00} m, to wall {_wallArm:0.00} m (full {camera.Distance:0.00} m)");
+                return _gateArm > 0f && _wallArm > 0f && Mathf.Abs(_gateArm - _wallArm) <= 0.15f && _gateArm < camera.Distance - 0.5f;
+            })
             .End(Last);
     }
 }
@@ -1044,9 +1079,10 @@ public sealed class RoomDataCleanScenario : Scenario
                 else
                 {
                     _used.Add(room.Data.ResourcePath);
-                    room.Data.ToRoomData().Sanitized(EnemyCatalog.Kinds, room.SpawnPointIds(), out var dataProblems);
-                    room.Data.ToTuning().Sanitized(out var tuningProblems);
-                    _problems.AddRange(dataProblems.Concat(tuningProblems).Select(p => $"{path}: {p}"));
+                    var data = room.Data.ToRoomData().Sanitized(EnemyCatalog.Kinds, room.SpawnPointIds(), out var dataProblems);
+                    var tuning = room.Data.ToTuning().Sanitized(out var tuningProblems);
+                    var slotProblems = tuning.SlotTimeoutProblems(Room.SlotTimeouts(data));
+                    _problems.AddRange(dataProblems.Concat(tuningProblems).Concat(slotProblems).Select(p => $"{path}: {p}"));
                 }
                 room.Free();
             }

@@ -27,11 +27,13 @@ public sealed class StuckWatch
     public int Count => _count;
 
     /// <summary>
-    /// Whether the stuck check applies on this tick: standing, chasing with a slot (not waiting for one, and not in a
-    /// windup, attack or recovery, which stand still on purpose), with a move target farther than <paramref name="distance"/>.
+    /// Whether the stuck check applies on this tick: standing, chasing (not in a windup, attack or recovery, which stand
+    /// still on purpose), with a move target farther than <paramref name="distance"/>. An enemy waiting for a slot counts
+    /// too, walking to its hold point: a wedged enemy whose slot ran out must still be caught. The caller passes a move
+    /// target it can reach (a hold point beyond a wall snapped onto the walkable floor).
     /// </summary>
-    public static bool WantsToWalk(TargetState state, BrainPhase phase, bool waitingForSlot, Vector2? moveTarget, Vector2 position, float distance) =>
-        state == TargetState.Standing && phase == BrainPhase.Chase && !waitingForSlot
+    public static bool WantsToWalk(TargetState state, BrainPhase phase, Vector2? moveTarget, Vector2 position, float distance) =>
+        state == TargetState.Standing && phase == BrainPhase.Chase
         && moveTarget is { } target && Vector2.Distance(target, position) > distance;
 
     /// <summary>One tick. Returns true on the tick it counts as stuck; the count then starts again.</summary>

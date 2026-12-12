@@ -22,9 +22,12 @@ public partial class Room : Node3D, IAttackSlotsOwner
 {
     [Export] public RoomResource? Data { get; set; }
 
-    /// <summary>A spot is refused for a spawn if a body of this height and radius there would touch the room ("world").</summary>
-    private const float SpawnProbeRadius = 0.4f;
-    private const float SpawnProbeHeight = 1.7f;
+    /// <summary>The spot probe's size for an enemy with no "Collision" capsule.</summary>
+    private const float FallbackProbeRadius = 0.4f;
+    private const float FallbackProbeHeight = 1.7f;
+
+    /// <summary>"world", "player", "enemies" and "spawning_enemies": a spawn or put-back spot touches none of them.</summary>
+    private const uint SpotBlockers = 1u | (1u << 1) | (1u << 4) | (1u << 5);
 
     private RoomFlow _flow = new(new RoomData());
     private RoomTuning _tuning = new();
@@ -32,26 +35,30 @@ public partial class Room : Node3D, IAttackSlotsOwner
     private readonly List<RoomEvent> _history = [];
     private readonly Dictionary<int, Tracked> _enemies = [];
     private readonly List<int> _lost = [];
+    private readonly List<Tracked> _leaving = [];
     private readonly List<System.Numerics.Vector2> _playerSpots = [];
     private readonly List<string> _problems = [];
+    private readonly Dictionary<Rid, bool> _mapHasRegions = [];
+    private readonly Dictionary<Rid, long> _mapIteration = [];
     private Area3D? _trigger;
     private Area3D? _bounds;
     private Node3D? _spawnPoints;
     private Node3D? _enemyParent;
-    private PhysicsShapeQueryParameters3D? _spawnProbe;
     private bool _handling;
 
-    private sealed class Tracked(int id, string spawnPointId, Enemy node, StuckWatch watch)
+    private sealed class Tracked(int id, string spawnPointId, Enemy node, RoomTuning tuning)
     {
         public int Id { get; } = id;
         public string SpawnPointId { get; } = spawnPointId;
         public Enemy Node { get; } = node;
-        public StuckWatch Watch { get; } = watch;
-        public int OutOfBoundsTicks { get; set; }
+        public StuckWatch Stuck { get; } = new(tuning);
+        public OutOfBoundsWatch Bounds { get; } = new(tuning);
         public bool Reported { get; set; }
+        public Action<Enemy, long>? OnDied { get; set; }
+        public Action? OnLeaving { get; set; }
     }
 
-    public AttackSlots Slots { get; } = new();
+    public AttackSlots Slots { get; private set; } = new();
 
     public RoomFlow Flow => _flow;
 
@@ -67,7 +74,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
     /// <summary>Problems found sanitizing the data (each also pushed as a warning).</summary>
     public IReadOnlyList<string> Problems => _problems;
 
-    /// <summary>Times a living enemy was put back at its spawn point (stuck or out of bounds).</summary>
+    /// <summary>Times a living enemy was put back at its spawn point (stuck or out of bounds) since the data was loaded.</summary>
     public int Resets { get; private set; }
 
     /// <summary>Raised after a living enemy was put back at its spawn point.</summary>
@@ -78,7 +85,8 @@ public partial class Room : Node3D, IAttackSlotsOwner
 
     /// <summary>The room's enemy nodes still alive (not dead, still in the tree), with their room ids.</summary>
     public IEnumerable<(int Id, Enemy Enemy)> LiveEnemies =>
-        _enemies.Values.Where(t => !t.Reported && IsInstanceValid(t.Node) && t.Node.IsInsideTree() && !t.Node.IsDead).Select(t => (t.Id, t.Node));
+        _enemies.Values.Where(t => !t.Reported && IsInstanceValid(t.Node) && t.Node.IsInsideTree() && !t.Node.IsQueuedForDeletion() && !t.Node.IsDead)
+            .Select(t => (t.Id, t.Node));
 
     /// <summary>Every enemy the room spawned that is still a valid node, dead or alive, with its id.</summary>
     public IEnumerable<(int Id, Enemy Enemy)> SpawnedEnemies =>
@@ -104,11 +112,13 @@ public partial class Room : Node3D, IAttackSlotsOwner
     }
 
     /// <summary>
-    /// Loads <paramref name="data"/> (null: a corridor) and starts the room over: the flow is Open, the gates are set to
-    /// its state at once, and nothing is spawned. Call it before anyone enters (the room never despawns enemies).
+    /// Loads <paramref name="data"/> (null: a corridor) and starts the room over: the enemies it spawned are removed
+    /// (without counting as deaths), its slots, resets and pending events are dropped, the flow is Open, and the gates
+    /// are set to its state at once.
     /// </summary>
     public void Load(RoomResource? data)
     {
+        ForgetEnemies();
         Data = data;
         _problems.Clear();
         _tuning = (data?.ToTuning() ?? new RoomTuning()).Sanitized(out var tuningProblems);
@@ -116,6 +126,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
         var roomData = (data?.ToRoomData() ?? new RoomData()).Sanitized(EnemyCatalog.Kinds, spawnIds, out var dataProblems);
         _problems.AddRange(tuningProblems);
         _problems.AddRange(dataProblems);
+        _problems.AddRange(_tuning.SlotTimeoutProblems(SlotTimeouts(roomData)));
         foreach (var p in _problems) GD.PushWarning($"[room] {Name}: {p}");
         _flow = new RoomFlow(roomData);
         _history.Clear();
@@ -123,9 +134,45 @@ public partial class Room : Node3D, IAttackSlotsOwner
         {
             gate.CloseTicks = _tuning.GateCloseTicks;
             gate.OpenTicks = _tuning.GateOpenTicks;
+            gate.ApproachMargin = _tuning.GateApproachMargin;
         }
         EntryGate?.SetAt(closed: !_flow.EntryGateOpen);
         ExitGate?.SetAt(closed: !_flow.ExitGateOpen);
+    }
+
+    /// <summary>Unhooks and removes every enemy the room spawned and drops everything kept about them.</summary>
+    private void ForgetEnemies()
+    {
+        foreach (var t in _enemies.Values)
+        {
+            if (!IsInstanceValid(t.Node)) continue;
+            if (t.OnDied is not null) t.Node.Died -= t.OnDied;
+            if (t.OnLeaving is not null) t.Node.TreeExiting -= t.OnLeaving;
+            if (!t.Node.IsQueuedForDeletion()) t.Node.QueueFree();
+        }
+        _enemies.Clear();
+        _lost.Clear();
+        _leaving.Clear();
+        _events.Clear();
+        Slots = new AttackSlots();
+        Resets = 0;
+    }
+
+    /// <summary>The slot timeout of each kind the waves spawn that takes slots, read from its scene's data.</summary>
+    public static Dictionary<string, int> SlotTimeouts(RoomData data)
+    {
+        var timeouts = new Dictionary<string, int>();
+        foreach (var kind in data.Waves.SelectMany(w => w.Spawns).Select(s => s.Kind).Distinct())
+        {
+            if (!EnemyCatalog.Scenes.TryGetValue(kind, out var path) || GD.Load<PackedScene>(path)?.Instantiate() is not Node node) continue;
+            if (node is Enemy { Kind: { } kindData })
+            {
+                var brain = kindData.ToBrainTuning().Sanitized(out _);
+                if (brain.SlotClass != SlotClass.None) timeouts[kind] = brain.SlotTimeoutTicks;
+            }
+            node.Free();
+        }
+        return timeouts;
     }
 
     /// <summary>The names of the children of "SpawnPoints": the ids wave data may name.</summary>
@@ -162,6 +209,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
     public override void _PhysicsProcess(double delta)
     {
         var tick = (long)Engine.GetPhysicsFrames();
+        ReportLeft();
         foreach (var id in _lost) _flow.EnemyDied(id, tick, _events);
         _lost.Clear();
         if (_trigger is not null)
@@ -238,15 +286,17 @@ public partial class Room : Node3D, IAttackSlotsOwner
             return;
         }
         var marker = _spawnPoints!.GetNode<Node3D>(spawn.SpawnPointId);
-        var at = ClearSpot(marker.GlobalPosition);
+        var at = ClearSpot(marker.GlobalPosition, enemy);
         enemy.Name = $"{spawn.Kind}_{spawn.EnemyId}";
         // Placed before it is ready, so its own spawn point is the pushed spot.
         var yaw = marker.GlobalRotation.Y;
         enemy.Transform = _enemyParent!.GlobalTransform.AffineInverse() * new Transform3D(new Basis(Vector3.Up, yaw), at);
-        var tracked = new Tracked(spawn.EnemyId, spawn.SpawnPointId, enemy, new StuckWatch(_tuning));
+        var tracked = new Tracked(spawn.EnemyId, spawn.SpawnPointId, enemy, _tuning);
         _enemies[spawn.EnemyId] = tracked;
-        enemy.Died += (_, worldTick) => OnEnemyDied(tracked, worldTick);
-        enemy.TreeExiting += () => OnEnemyLeaving(tracked);
+        tracked.OnDied = (_, worldTick) => OnEnemyDied(tracked, worldTick);
+        tracked.OnLeaving = () => OnEnemyLeaving(tracked);
+        enemy.Died += tracked.OnDied;
+        enemy.TreeExiting += tracked.OnLeaving;
         _enemyParent.AddChild(enemy);
         // Moves it aside if it lands on another enemy's centre (two coincident bodies climb each other).
         enemy.Teleport(at);
@@ -261,12 +311,26 @@ public partial class Room : Node3D, IAttackSlotsOwner
         if (IsInsideTree()) Handle();
     }
 
-    /// <summary>A living enemy freed without dying (a scene change, a stray free) counts as dead on the room's next tick, so the room can't stall.</summary>
+    /// <summary>
+    /// A living enemy leaving the tree: freed without dying (a scene change, a stray free) it counts as dead on the room's
+    /// next tick, so the room can't stall. One moved to another parent is back in the tree by then and is kept.
+    /// </summary>
     private void OnEnemyLeaving(Tracked tracked)
     {
-        if (tracked.Reported || tracked.Node.IsDead) return;
-        tracked.Reported = true;
-        _lost.Add(tracked.Id);
+        if (tracked.Reported || tracked.Node.IsDead || _leaving.Contains(tracked)) return;
+        _leaving.Add(tracked);
+    }
+
+    private void ReportLeft()
+    {
+        foreach (var t in _leaving)
+        {
+            if (t.Reported) continue;
+            if (IsInstanceValid(t.Node) && t.Node.IsInsideTree() && !t.Node.IsQueuedForDeletion()) continue;
+            t.Reported = true;
+            _lost.Add(t.Id);
+        }
+        _leaving.Clear();
     }
 
     private void WatchEnemies()
@@ -277,14 +341,14 @@ public partial class Room : Node3D, IAttackSlotsOwner
             var enemy = t.Node;
             if (enemy.IsDead || enemy.IsSpawning)
             {
-                t.Watch.Clear();
-                t.OutOfBoundsTicks = 0;
+                t.Stuck.Clear();
+                t.Bounds.Clear();
                 continue;
             }
             var p = enemy.GlobalPosition;
-            t.OutOfBoundsTicks = Contains(p) ? 0 : t.OutOfBoundsTicks + 1;
-            var stuck = t.Watch.Step(new System.Numerics.Vector2(p.X, p.Z), WantsToWalk(enemy));
-            if (t.OutOfBoundsTicks >= _tuning.OutOfBoundsTicks || stuck) PutBack(t);
+            var outside = t.Bounds.Step(Contains(p));
+            var stuck = t.Stuck.Step(new System.Numerics.Vector2(p.X, p.Z), WantsToWalk(enemy));
+            if (outside || stuck) PutBack(t);
         }
     }
 
@@ -293,8 +357,27 @@ public partial class Room : Node3D, IAttackSlotsOwner
         if (enemy.GetNodeOrNull<EnemyAI>("AI") is not { Brain: { } brain } ai) return false;
         var p = enemy.GlobalPosition;
         var move = ai.LastOutput.MoveTarget;
+        // A hold point may lie beyond a wall: the enemy can only get as near as the walkable floor.
+        if (brain.WaitingForSlot && move is { } hold) move = Walkable(enemy, new Vector3(hold.X, p.Y, hold.Y));
         return !enemy.State.Frozen
-            && StuckWatch.WantsToWalk(enemy.State.State, brain.Phase, brain.WaitingForSlot, move, new System.Numerics.Vector2(p.X, p.Z), _tuning.StuckDistance);
+            && StuckWatch.WantsToWalk(enemy.State.State, brain.Phase, move, new System.Numerics.Vector2(p.X, p.Z), _tuning.StuckDistance);
+    }
+
+    /// <summary><paramref name="point"/> snapped onto the enemy's navigation map, flat; unchanged when the map has no regions.</summary>
+    private System.Numerics.Vector2 Walkable(Enemy enemy, Vector3 point)
+    {
+        var map = enemy.GetNodeOrNull<NavigationAgent3D>("NavigationAgent")?.GetNavigationMap() ?? GetWorld3D().NavigationMap;
+        if (!map.IsValid || !MapHasRegions(map)) return new System.Numerics.Vector2(point.X, point.Z);
+        var snapped = NavigationServer3D.MapGetClosestPoint(map, point);
+        return new System.Numerics.Vector2(snapped.X, snapped.Z);
+    }
+
+    private bool MapHasRegions(Rid map)
+    {
+        var iteration = (long)NavigationServer3D.MapGetIterationId(map);
+        if (_mapIteration.TryGetValue(map, out var seen) && seen == iteration) return _mapHasRegions[map];
+        _mapIteration[map] = iteration;
+        return _mapHasRegions[map] = iteration > 0 && NavigationServer3D.MapGetRegions(map).Count > 0;
     }
 
     /// <summary>Puts a living enemy back at its spawn point, pushed clear of players: its attack ends (zones too) and it re-picks its target.</summary>
@@ -304,38 +387,53 @@ public partial class Room : Node3D, IAttackSlotsOwner
         if (enemy.GetNodeOrNull<EnemyAI>("AI") is { Brain: { } brain } ai && brain.Reset())
             foreach (var zone in ai.Zones) zone.Cancel();
         enemy.WindupArmor = false;
-        var at = ClearSpot(SpawnPointPosition(t.SpawnPointId) ?? enemy.SpawnPoint);
+        var at = ClearSpot(SpawnPointPosition(t.SpawnPointId) ?? enemy.SpawnPoint, enemy);
         if (!enemy.Reposition(at)) return;
-        t.Watch.Clear();
-        t.OutOfBoundsTicks = 0;
+        t.Stuck.Clear();
+        t.Bounds.Clear();
         Resets++;
         EnemyReset?.Invoke(enemy);
     }
 
-    /// <summary><paramref name="point"/>, pushed clear of every player onto a spot inside the bounds where an enemy body touches no wall.</summary>
-    private Vector3 ClearSpot(Vector3 point)
+    /// <summary>
+    /// <paramref name="point"/>, pushed clear of every player onto a spot inside the bounds where <paramref name="enemy"/>'s
+    /// body touches no wall, player or other enemy.
+    /// </summary>
+    private Vector3 ClearSpot(Vector3 point, Enemy enemy)
     {
         _playerSpots.Clear();
         foreach (var player in Players()) _playerSpots.Add(new System.Numerics.Vector2(player.GlobalPosition.X, player.GlobalPosition.Z));
         var y = point.Y;
+        var probe = ProbeFor(enemy);
         var found = SpawnClearance.TryPlace(new System.Numerics.Vector2(point.X, point.Z), _playerSpots, _tuning.SpawnClearance,
-            s => SpotFree(new Vector3(s.X, y, s.Y)), out var placed);
+            s => SpotFree(new Vector3(s.X, y, s.Y), probe.Query, probe.Offset), out var placed, _tuning.SpawnRingStep, _tuning.SpawnMaxPush);
         if (!found) GD.PushWarning($"[room] {Name}: no clear spot near {point}; spawning on the point");
         return new Vector3(placed.X, y, placed.Y);
     }
 
-    private bool SpotFree(Vector3 at)
+    /// <summary>A query for <paramref name="enemy"/>'s own body shape ("Collision"), and that shape's place relative to the enemy's origin.</summary>
+    private static (PhysicsShapeQueryParameters3D Query, Transform3D Offset) ProbeFor(Enemy enemy)
+    {
+        var collision = enemy.GetNodeOrNull<CollisionShape3D>("Collision");
+        var shape = collision?.Shape ?? new CapsuleShape3D { Radius = FallbackProbeRadius, Height = FallbackProbeHeight };
+        var offset = collision?.Transform ?? new Transform3D(Basis.Identity, Vector3.Up * (FallbackProbeHeight / 2f));
+        var query = new PhysicsShapeQueryParameters3D
+        {
+            Shape = shape,
+            CollisionMask = SpotBlockers,
+            CollideWithAreas = false,
+            CollideWithBodies = true,
+            Exclude = [enemy.GetRid()],
+        };
+        return (query, offset);
+    }
+
+    private bool SpotFree(Vector3 at, PhysicsShapeQueryParameters3D query, Transform3D offset)
     {
         if (!Contains(at + Vector3.Up * 0.5f)) return false;
-        _spawnProbe ??= new PhysicsShapeQueryParameters3D
-        {
-            Shape = new CapsuleShape3D { Radius = SpawnProbeRadius, Height = SpawnProbeHeight },
-            CollisionMask = 1,
-            CollideWithAreas = false,
-        };
         // Lifted a little so the floor under it doesn't count.
-        _spawnProbe.Transform = new Transform3D(Basis.Identity, at + Vector3.Up * (SpawnProbeHeight / 2f + 0.05f));
-        return GetWorld3D().DirectSpaceState.IntersectShape(_spawnProbe, 1).Count == 0;
+        query.Transform = new Transform3D(Basis.Identity, at + Vector3.Up * 0.05f) * offset;
+        return GetWorld3D().DirectSpaceState.IntersectShape(query, 1).Count == 0;
     }
 
     private IEnumerable<Node3D> Players()

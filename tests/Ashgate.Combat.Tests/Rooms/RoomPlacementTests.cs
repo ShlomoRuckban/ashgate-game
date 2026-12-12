@@ -52,6 +52,37 @@ public class RoomTuningTests
         Assert.Single(p4);
         Assert.Equal(0f, (defaults with { SpawnClearance = 0f }).Sanitized(out var p5).SpawnClearance);
         Assert.Empty(p5);
+        Assert.Equal(defaults, (defaults with { GateApproachMargin = -0.1f }).Sanitized(out var p6));
+        Assert.Single(p6);
+        Assert.Equal(defaults, (defaults with { GateApproachMargin = RoomTuning.MaxApproachMargin + 0.1f }).Sanitized(out var p7));
+        Assert.Single(p7);
+        Assert.Equal(defaults, (defaults with { SpawnRingStep = 0f }).Sanitized(out var p8));
+        Assert.Single(p8);
+        Assert.Equal(defaults, (defaults with { SpawnRingStep = float.NaN }).Sanitized(out var p9));
+        Assert.Single(p9);
+        Assert.Equal(defaults, (defaults with { SpawnMaxPush = RoomTuning.MaxDistance + 1f }).Sanitized(out var p10));
+        Assert.Single(p10);
+    }
+
+    [Fact]
+    public void A_max_push_under_one_ring_falls_back()
+    {
+        var sanitized = new RoomTuning { SpawnRingStep = 1f, SpawnMaxPush = 0.5f }.Sanitized(out var problems);
+        Assert.Equal(1f, sanitized.SpawnRingStep);
+        Assert.Equal(new RoomTuning().SpawnMaxPush, sanitized.SpawnMaxPush);
+        Assert.Single(problems);
+        Assert.Contains(nameof(RoomTuning.SpawnMaxPush), problems[0]);
+    }
+
+    [Fact]
+    public void A_stuck_time_longer_than_a_kinds_slot_timeout_is_reported()
+    {
+        var tuning = new RoomTuning { StuckTicks = 181 };
+        var problems = tuning.SlotTimeoutProblems(new Dictionary<string, int> { ["grunt"] = 180, ["heavy"] = 240 });
+        Assert.Single(problems);
+        Assert.Contains("grunt", problems[0]);
+        // Equal is fine: the stuck check fires on the tick before the slot runs out.
+        Assert.Empty((tuning with { StuckTicks = 180 }).SlotTimeoutProblems(new Dictionary<string, int> { ["grunt"] = 180 }));
     }
 }
 
@@ -115,9 +146,21 @@ public class StuckWatchTests
         var target = new Vector2(5f, 0f);
         foreach (var phase in new[] { BrainPhase.Windup, BrainPhase.Attack, BrainPhase.Recover, BrainPhase.Idle, BrainPhase.Interrupted })
             for (var t = 0; t < 100; t++)
-                Assert.False(watch.Step(Vector2.Zero, StuckWatch.WantsToWalk(TargetState.Standing, phase, false, target, Vector2.Zero, 0.5f)), $"{phase}");
+                Assert.False(watch.Step(Vector2.Zero, StuckWatch.WantsToWalk(TargetState.Standing, phase, target, Vector2.Zero, 0.5f)), $"{phase}");
+        // Waiting for a slot at its hold point: the move target is where it stands.
         for (var t = 0; t < 100; t++)
-            Assert.False(watch.Step(Vector2.Zero, StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, waitingForSlot: true, target, Vector2.Zero, 0.5f)), "waiting for a slot");
+            Assert.False(watch.Step(Vector2.Zero, StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, new Vector2(0.3f, 0f), Vector2.Zero, 0.5f)), "at its hold point");
+    }
+
+    [Fact]
+    public void A_wedged_enemy_whose_slot_runs_out_is_still_caught_walking_to_its_hold_point()
+    {
+        // It walks at the player with a slot, then waits for one with its hold point far off: one count all along.
+        var watch = new StuckWatch(Tuning);
+        var stuck = false;
+        for (var t = 0; t < 5; t++) stuck |= watch.Step(Vector2.Zero, StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, new Vector2(5f, 0f), Vector2.Zero, 0.5f));
+        for (var t = 0; t < 5; t++) stuck |= watch.Step(Vector2.Zero, StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, new Vector2(3f, 1f), Vector2.Zero, 0.5f));
+        Assert.True(stuck);
     }
 
     [Theory]
@@ -130,19 +173,53 @@ public class StuckWatchTests
     public void Only_a_chase_wants_to_walk(BrainPhase phase)
     {
         var target = new Vector2(5f, 0f);
-        Assert.True(StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, false, target, Vector2.Zero, 0.5f));
-        Assert.False(StuckWatch.WantsToWalk(TargetState.Standing, phase, false, target, Vector2.Zero, 0.5f));
+        Assert.True(StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, target, Vector2.Zero, 0.5f));
+        Assert.False(StuckWatch.WantsToWalk(TargetState.Standing, phase, target, Vector2.Zero, 0.5f));
     }
 
     [Fact]
-    public void Waiting_for_a_slot_a_body_reaction_no_target_or_a_near_target_does_not_want_to_walk()
+    public void A_body_reaction_no_target_or_a_near_target_does_not_want_to_walk()
     {
         var far = new Vector2(5f, 0f);
-        Assert.False(StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, true, far, Vector2.Zero, 0.5f));
         foreach (var state in new[] { TargetState.Flinch, TargetState.Staggered, TargetState.Airborne, TargetState.Downed, TargetState.GettingUp, TargetState.Spawning, TargetState.Dead })
-            Assert.False(StuckWatch.WantsToWalk(state, BrainPhase.Chase, false, far, Vector2.Zero, 0.5f), $"{state}");
-        Assert.False(StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, false, null, Vector2.Zero, 0.5f));
-        Assert.False(StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, false, new Vector2(0.4f, 0f), Vector2.Zero, 0.5f));
+            Assert.False(StuckWatch.WantsToWalk(state, BrainPhase.Chase, far, Vector2.Zero, 0.5f), $"{state}");
+        Assert.False(StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, null, Vector2.Zero, 0.5f));
+        Assert.False(StuckWatch.WantsToWalk(TargetState.Standing, BrainPhase.Chase, new Vector2(0.4f, 0f), Vector2.Zero, 0.5f));
+    }
+}
+
+public class OutOfBoundsWatchTests
+{
+    private static readonly RoomTuning Tuning = new() { OutOfBoundsTicks = 5 };
+
+    [Fact]
+    public void It_counts_as_out_on_the_out_of_bounds_ticks_tick_in_a_row_outside()
+    {
+        var watch = new OutOfBoundsWatch(Tuning);
+        for (var t = 1; t < 5; t++) Assert.False(watch.Step(inside: false), $"tick {t}");
+        Assert.True(watch.Step(inside: false));
+        Assert.Equal(0, watch.Count);
+    }
+
+    [Fact]
+    public void A_tick_inside_starts_the_count_again()
+    {
+        var watch = new OutOfBoundsWatch(Tuning);
+        for (var t = 0; t < 4; t++) watch.Step(false);
+        Assert.False(watch.Step(true));
+        Assert.Equal(0, watch.Count);
+        for (var t = 0; t < 4; t++) Assert.False(watch.Step(false));
+        Assert.True(watch.Step(false));
+    }
+
+    [Fact]
+    public void Clear_starts_the_count_again()
+    {
+        var watch = new OutOfBoundsWatch(Tuning);
+        for (var t = 0; t < 4; t++) watch.Step(false);
+        watch.Clear();
+        Assert.False(watch.Step(false));
+        Assert.Equal(1, watch.Count);
     }
 }
 
@@ -224,5 +301,31 @@ public class SpawnClearanceTests
     {
         Assert.True(SpawnClearance.TryPlace(Vector2.Zero, [Vector2.Zero], float.NaN, Anywhere, out var placed));
         Assert.Equal(Vector2.Zero, placed);
+    }
+
+    [Fact]
+    public void The_ring_step_sets_where_the_push_lands()
+    {
+        // Clearance 1 from a player on the point: the nearest ring at or past 1 m.
+        Assert.True(SpawnClearance.TryPlace(Vector2.Zero, [Vector2.Zero], 1f, Anywhere, out var placed, ringStep: 0.3f, maxPush: 5f));
+        Assert.Equal(1.2f, placed.Length(), 3);
+    }
+
+    [Fact]
+    public void The_max_push_limits_how_far_it_goes()
+    {
+        Assert.False(SpawnClearance.TryPlace(Vector2.Zero, [Vector2.Zero], 3f, Anywhere, out var placed, ringStep: 0.5f, maxPush: 2f));
+        Assert.Equal(Vector2.Zero, placed);
+        Assert.True(SpawnClearance.TryPlace(Vector2.Zero, [Vector2.Zero], 3f, Anywhere, out placed, ringStep: 0.5f, maxPush: 3f));
+        Assert.Equal(3f, placed.Length(), 3);
+    }
+
+    [Fact]
+    public void A_bad_ring_step_uses_the_default()
+    {
+        Assert.True(SpawnClearance.TryPlace(Vector2.Zero, [Vector2.Zero], 1f, Anywhere, out var placed, ringStep: float.NaN));
+        Assert.Equal(1f, placed.Length(), 3);
+        Assert.True(SpawnClearance.TryPlace(Vector2.Zero, [Vector2.Zero], 1f, Anywhere, out placed, ringStep: 0f));
+        Assert.Equal(1f, placed.Length(), 3);
     }
 }

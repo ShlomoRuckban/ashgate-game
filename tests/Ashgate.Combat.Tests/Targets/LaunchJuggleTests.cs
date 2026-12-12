@@ -1,0 +1,339 @@
+using System.Numerics;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Targets;
+
+namespace Ashgate.Combat.Tests.Targets;
+
+/// <summary>Launch, pops, landing downed, getting up, and the airtime bound.</summary>
+public class LaunchJuggleTests
+{
+    private const float Dt = TargetStateMachine.DefaultTickSeconds;
+
+    /// <summary>A target on a flat floor at y = 0 (or <paramref name="floor"/>): the machine moves a 1-D body each tick.</summary>
+    private sealed class Body
+    {
+        private readonly float _floor;
+
+        public Body(TargetTuning? tuning = null, float floor = 0f)
+        {
+            _floor = floor;
+            Y = floor;
+            M = new TargetStateMachine(tuning ?? new TargetTuning());
+            for (var i = 0; i < 3; i++) Tick();
+        }
+
+        public TargetStateMachine M { get; }
+        public float Y;
+        public float MaxY;
+        public int Ticks;
+
+        public void Tick()
+        {
+            M.Step(Dt);
+            var v = M.Velocity;
+            Y += v.Y * Dt;
+            var onFloor = Y <= _floor && v.Y <= 0f;
+            if (onFloor) Y = _floor;
+            MaxY = MathF.Max(MaxY, Y);
+            Ticks++;
+            M.SyncAfterMove(onFloor ? v with { Y = 0f } : v, onFloor, Y);
+        }
+
+        /// <summary>Ticks until it lands downed (or <paramref name="limit"/>), with <paramref name="hitEvery"/> basic hits.</summary>
+        public int AirtimeTicks(int? hitEvery = null, int limit = 2000)
+        {
+            var start = Ticks;
+            while (M.State == TargetState.Airborne && Ticks - start < limit)
+            {
+                Tick();
+                if (hitEvery is { } n && (Ticks - start) % n == 0) M.TakeHit(HitOutcome.Hit);
+            }
+            return Ticks - start;
+        }
+    }
+
+    [Fact]
+    public void A_launch_peaks_at_the_launch_height_and_lands_downed()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+        b.AirtimeTicks();
+        Assert.Equal(TargetState.Downed, b.M.State);
+        Assert.InRange(b.MaxY, b.M.Tuning.LaunchHeight - 0.01f, b.M.Tuning.LaunchHeight + 1e-4f);
+    }
+
+    [Fact]
+    public void The_launch_height_counts_from_the_floor_the_target_stood_on()
+    {
+        var b = new Body(floor: 2f);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.AirtimeTicks();
+        Assert.InRange(b.MaxY, 2f + b.M.Tuning.LaunchHeight - 0.01f, 2f + b.M.Tuning.LaunchHeight + 1e-4f);
+    }
+
+    [Fact]
+    public void A_floor_contact_while_still_rising_keeps_the_upward_speed_and_the_launch()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.M.Step(Dt);
+        var rising = b.M.Velocity;
+        Assert.True(rising.Y > 0f);
+        b.M.SyncAfterMove(rising, onFloor: true, 0.05f);
+        Assert.Equal(rising.Y, b.M.Velocity.Y);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+        b.M.Step(Dt);
+        Assert.True(b.M.Velocity.Y > 0f);
+    }
+
+    [Fact]
+    public void Basic_attacks_never_launch_a_standing_target()
+    {
+        var b = new Body();
+        for (var i = 0; i < 10; i++)
+        {
+            b.M.TakeHit(HitOutcome.Hit);
+            b.Tick();
+            Assert.NotEqual(TargetState.Airborne, b.M.State);
+            Assert.Equal(0f, b.Y);
+        }
+        Assert.Equal(TargetState.Flinch, b.M.State);
+    }
+
+    [Fact]
+    public void An_avoided_launch_does_nothing()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Invulnerable, AttackKind.Launcher);
+        Assert.Equal(TargetState.Standing, b.M.State);
+    }
+
+    [Fact]
+    public void A_pop_sets_the_upward_speed_and_never_adds_to_it()
+    {
+        var tuning = new TargetTuning { LaunchHeight = 3f, PopHeight = 0.6f, PopCount = 4 };
+        var b = new Body(tuning);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.Tick();
+        var rising = b.M.Velocity.Y;
+        b.M.TakeHit(HitOutcome.Hit);
+        var popSpeed = MathF.Sqrt(2f * tuning.Gravity * 0.6f) + tuning.Gravity * Dt / 2f;
+        Assert.Equal(popSpeed, b.M.Velocity.Y, 3);
+        Assert.True(b.M.Velocity.Y < rising);
+    }
+
+    [Fact]
+    public void Each_pop_in_one_airtime_rises_less_and_they_run_out()
+    {
+        var t = new TargetTuning { PopHeight = 0.6f, PopCount = 4 };
+        Assert.Equal([0.6f, 0.45f, 0.3f, 0.15f, 0f, 0f], Enumerable.Range(0, 6).Select(i => MathF.Round(t.PopRise(i), 4)));
+        var b = new Body(t with { LaunchHeight = 5f });
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        for (var i = 0; i < 4; i++) b.M.TakeHit(HitOutcome.Hit);
+        Assert.Equal(4, b.M.PopsUsed);
+        b.Tick();
+        var falling = b.M.Velocity.Y;
+        b.M.TakeHit(HitOutcome.Hit);
+        Assert.Equal(falling, b.M.Velocity.Y);
+    }
+
+    [Fact]
+    public void Pops_never_take_the_target_above_its_launch_height()
+    {
+        foreach (var every in new[] { 1, 2, 3, 5, 8, 13, 20 })
+        {
+            var b = new Body();
+            b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+            b.AirtimeTicks(every);
+            Assert.True(b.MaxY <= b.M.Tuning.LaunchHeight + 1e-4f, $"every {every}: peak {b.MaxY}");
+        }
+    }
+
+    [Fact]
+    public void A_new_launch_in_the_air_restores_the_pops_and_the_full_height()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        for (var i = 0; i < 10; i++) b.Tick();
+        b.M.TakeHit(HitOutcome.Hit);
+        b.M.TakeHit(HitOutcome.Hit);
+        Assert.Equal(2, b.M.PopsUsed);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        Assert.Equal(0, b.M.PopsUsed);
+        Assert.Equal(b.M.Tuning.LaunchHeight, b.M.PeakHeight, 4);
+    }
+
+    [Fact]
+    public void Landing_resets_the_pops_for_the_next_launch()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.Tick();
+        b.M.TakeHit(HitOutcome.Hit);
+        b.AirtimeTicks();
+        Assert.Equal(0, b.M.PopsUsed);
+    }
+
+    [Fact]
+    public void The_airtime_bound_is_the_launch_airtime_plus_each_pops_airtime()
+    {
+        var t = new TargetTuning();
+        var launch = JuggleMath.LaunchAirtimeSeconds(t);
+        Assert.Equal(2 * Math.Sqrt(2 * t.LaunchHeight / t.Gravity), launch, 6);
+        var pops = Enumerable.Range(0, t.PopCount).Sum(i => JuggleMath.PopAirtimeSeconds(t, i));
+        var seconds = launch + pops;
+        var ticks = JuggleMath.AirtimeBoundTicks(t);
+        Assert.InRange(ticks, seconds / Dt, seconds / Dt + 2 * (t.PopCount + 1));
+        Assert.InRange(JuggleMath.AirtimeBoundTicks(t with { PopCount = 0 }), launch / Dt, launch / Dt + 2);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(7)]
+    [InlineData(9)]
+    [InlineData(12)]
+    [InlineData(15)]
+    [InlineData(20)]
+    [InlineData(30)]
+    public void Hitting_on_a_steady_beat_never_keeps_it_up_past_the_bound(int every)
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        var air = b.AirtimeTicks(every);
+        Assert.Equal(TargetState.Downed, b.M.State);
+        Assert.True(air <= JuggleMath.AirtimeBoundTicks(b.M.Tuning), $"every {every}: {air} ticks, bound {JuggleMath.AirtimeBoundTicks(b.M.Tuning)}");
+    }
+
+    [Fact]
+    public void A_launch_with_no_hits_lands_within_a_tick_of_its_own_airtime()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        var air = b.AirtimeTicks();
+        Assert.InRange(air, JuggleMath.LaunchAirtimeSeconds(b.M.Tuning) / Dt - 1, JuggleMath.LaunchAirtimeSeconds(b.M.Tuning) / Dt + 1);
+    }
+
+    [Fact]
+    public void Downed_lasts_its_ticks_then_getting_up_then_standing()
+    {
+        var t = new TargetTuning { DownedTicks = 30, GetUpTicks = 10, GetUpInvulnerableTicks = 15 };
+        var b = new Body(t);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.AirtimeTicks();
+        Assert.Equal(TargetState.Downed, b.M.State);
+        Assert.Equal(TargetPosture.Downed, b.M.Posture);
+        for (var i = 1; i < 30; i++)
+        {
+            b.Tick();
+            Assert.Equal(TargetState.Downed, b.M.State);
+            Assert.False(b.M.IsInvulnerable);
+        }
+        b.Tick();
+        Assert.Equal(TargetState.GettingUp, b.M.State);
+        Assert.Equal(TargetPosture.GettingUp, b.M.Posture);
+        Assert.True(b.M.IsInvulnerable);
+        for (var i = 1; i < 10; i++) b.Tick();
+        Assert.Equal(TargetState.GettingUp, b.M.State);
+        b.Tick();
+        Assert.Equal(TargetState.Standing, b.M.State);
+        Assert.Equal(TargetPosture.Upright, b.M.Posture);
+        // Invulnerable for 15 ticks from the first get-up tick: 5 more standing.
+        for (var i = 0; i < 4; i++)
+        {
+            Assert.True(b.M.IsInvulnerable);
+            b.Tick();
+        }
+        Assert.True(b.M.IsInvulnerable);
+        b.Tick();
+        Assert.False(b.M.IsInvulnerable);
+    }
+
+    [Fact]
+    public void Hits_do_nothing_to_a_target_down_or_getting_up()
+    {
+        var b = new Body(new TargetTuning { DownedTicks = 5, GetUpTicks = 5 });
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.AirtimeTicks();
+        b.M.TakeHit(HitOutcome.Hit);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        Assert.Equal(TargetState.Downed, b.M.State);
+        for (var i = 0; i < 5; i++) b.Tick();
+        Assert.Equal(TargetState.GettingUp, b.M.State);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.M.Stagger();
+        Assert.Equal(TargetState.GettingUp, b.M.State);
+    }
+
+    [Fact]
+    public void Zero_downed_and_get_up_ticks_stand_up_on_landing()
+    {
+        var b = new Body(new TargetTuning { DownedTicks = 0, GetUpTicks = 0, GetUpInvulnerableTicks = 0 });
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.AirtimeTicks();
+        Assert.Equal(TargetState.Standing, b.M.State);
+        Assert.False(b.M.IsInvulnerable);
+    }
+
+    [Fact]
+    public void Frozen_pauses_the_downed_timer_and_the_invulnerability()
+    {
+        var b = new Body(new TargetTuning { DownedTicks = 3, GetUpTicks = 2, GetUpInvulnerableTicks = 4 });
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.AirtimeTicks();
+        b.M.Frozen = true;
+        for (var i = 0; i < 10; i++) b.M.Step();
+        Assert.Equal(TargetState.Downed, b.M.State);
+        Assert.Equal(3, b.M.StateTicksLeft);
+    }
+
+    [Fact]
+    public void Teleporting_a_launched_target_stops_the_launch()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.Tick();
+        b.M.Stop();
+        Assert.Equal(TargetState.Standing, b.M.State);
+        Assert.Equal(Vector3.Zero, b.M.Velocity);
+    }
+
+    [Fact]
+    public void Without_a_reported_height_it_tracks_the_height_from_its_speed()
+    {
+        var m = new TargetStateMachine(new TargetTuning());
+        m.SyncAfterMove(Vector3.Zero, true);
+        m.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        var y = 0f;
+        var peak = 0f;
+        for (var i = 0; i < 200 && m.State == TargetState.Airborne; i++)
+        {
+            m.Step(Dt);
+            var v = m.Velocity;
+            y += v.Y * Dt;
+            var onFloor = y <= 0f && v.Y <= 0f;
+            if (onFloor) y = 0f;
+            peak = MathF.Max(peak, y);
+            m.SyncAfterMove(onFloor ? v with { Y = 0f } : v, onFloor);
+            // On the landing tick the floor clamps the body, which the machine can't see without a reported height.
+            if (!onFloor) Assert.Equal(y, m.Height, 3);
+        }
+        Assert.Equal(TargetState.Downed, m.State);
+        Assert.InRange(peak, m.Tuning.LaunchHeight - 0.01f, m.Tuning.LaunchHeight + 1e-4f);
+    }
+
+    [Fact]
+    public void Sanitizing_fixes_bad_launch_and_downed_values()
+    {
+        var bad = new TargetTuning
+        {
+            LaunchHeight = 0f, PopHeight = float.NaN, PopCount = -1, DownedTicks = -2, GetUpTicks = -3, GetUpInvulnerableTicks = -4,
+        }.Sanitized(out var problems);
+        Assert.Equal(new TargetTuning() with { }, bad);
+        Assert.Equal(6, problems.Count);
+        new TargetTuning { LaunchHeight = TargetTuning.MaxLaunchHeight + 1 }.Sanitized(out var tooHigh);
+        Assert.Single(tooHigh);
+    }
+}

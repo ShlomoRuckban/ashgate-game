@@ -6,8 +6,15 @@ namespace Ashgate.Combat.Damage;
 /// </summary>
 public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false);
 
+/// <summary>Who fights whom. Attacks never hit their own team (no friendly fire).</summary>
+public enum Team
+{
+    Players,
+    Enemies,
+}
+
 /// <summary>The parts of a target's state that decide a hit's outcome.</summary>
-public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode);
+public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team);
 
 /// <summary>
 /// A client's report that a hitbox touched a target: the attacker, the target,
@@ -48,6 +55,9 @@ public enum ClaimProblemKind
 
     /// <summary>The claim's copy of the target's state differs from the resolver's. Resolved with the resolver's state.</summary>
     StateMismatch,
+
+    /// <summary>The target is on the attacker's team. Dropped; expected (an enemy's swing over another enemy), not an error.</summary>
+    SameTeam,
 }
 
 /// <summary>Something wrong with a claim, reported so the caller can log it.</summary>

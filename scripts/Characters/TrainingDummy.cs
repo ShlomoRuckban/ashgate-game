@@ -24,6 +24,8 @@ public partial class TrainingDummy : Node3D, IHittable
 
     public bool GodMode => false;
 
+    public Team Team => Team.Enemies;
+
     public int HitsTaken { get; private set; }
 
     public int DamageTaken { get; private set; }

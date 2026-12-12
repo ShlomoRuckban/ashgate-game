@@ -73,6 +73,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>In the dodge's invulnerable window, as of the latest physics tick.</summary>
     public bool IsInvulnerable => _motor.IsInvulnerable;
 
+    public Team Team => Team.Players;
+
     /// <summary>Total damage from hits that landed. There is no health yet (M3), so nothing else happens.</summary>
     public int DamageTaken { get; private set; }
 

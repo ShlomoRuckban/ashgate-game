@@ -19,7 +19,7 @@ radial_segments = 12
 
 [sub_resource type="BoxMesh" id="BoxMesh_arm"]
 material = ExtResource("2")
-size = Vector3(0.12, 0.12, 1.2)
+size = Vector3(0.12, 0.12, 1.35)
 
 [sub_resource type="BoxMesh" id="BoxMesh_front"]
 material = ExtResource("2")
@@ -36,22 +36,26 @@ script = ExtResource("post_script")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.07, 0)
 mesh = SubResource("CylinderMesh_base")
 
-[node name="Column" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+[node name="Upper" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.14, 0)
+
+[node name="Column" type="MeshInstance3D" parent="Upper"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.76, 0)
 mesh = SubResource("CylinderMesh_column")
 
-[node name="Front" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.55, -0.2)
+[node name="Front" type="MeshInstance3D" parent="Upper"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.41, -0.2)
 mesh = SubResource("BoxMesh_front")
 
-[node name="Arm" type="Node3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.25, 0)
+[node name="Arm" type="Node3D" parent="Upper"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.11, 0)
 
-[node name="Mesh" type="MeshInstance3D" parent="Arm"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.6)
+[node name="Mesh" type="MeshInstance3D" parent="Upper/Arm"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.675)
 mesh = SubResource("BoxMesh_arm")
 
 [node name="Body" type="StaticBody3D" parent="."]
+collision_layer = 4
 collision_mask = 0
 
 [node name="Collision" type="CollisionShape3D" parent="Body"]

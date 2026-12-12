@@ -1,4 +1,5 @@
 using Ashgate.Characters;
+using Ashgate.Combat.Damage;
 using Ashgate.Hits;
 using Ashgate.Testing;
 using Godot;
@@ -54,7 +55,7 @@ public sealed class HitboxReenterTreeScenario : Scenario
         {
             DodgeSetup.Place(ctx, new Vector3(-1.5f, 0, 3));
             SparringSetup.Quiet(ctx);
-            _hitbox = new Hitbox { Name = "ReenterHitbox", Position = Dummy(ctx).GlobalPosition, StepsItself = true };
+            _hitbox = new Hitbox { Name = "ReenterHitbox", Team = Team.Players, Position = Dummy(ctx).GlobalPosition, StepsItself = true };
             ctx.Scene.AddChild(_hitbox);
         }, "spawn a hitbox on the dummy")
         .At(Start, _ => _hitbox!.Activate(20), "swing: live for 20 ticks")
@@ -89,7 +90,7 @@ public sealed class HitboxOwnerStopsSteppingScenario : Scenario
             {
                 DodgeSetup.Place(ctx, new Vector3(-1.5f, 0, 3));
                 SparringSetup.Quiet(ctx);
-                _hitbox = new Hitbox { Name = "OwnedHitbox", Position = ctx.Get<TrainingDummy>("TrainingDummy").GlobalPosition };
+                _hitbox = new Hitbox { Name = "OwnedHitbox", Team = Team.Players, Position = ctx.Get<TrainingDummy>("TrainingDummy").GlobalPosition };
                 ctx.Scene.AddChild(_hitbox);
             }, "spawn an owner-stepped hitbox on the dummy")
             .At(Start, _ => _hitbox!.Activate(Live), "swing: live for 3 owner ticks");

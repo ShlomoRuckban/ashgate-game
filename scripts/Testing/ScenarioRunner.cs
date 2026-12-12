@@ -163,6 +163,8 @@ public partial class ScenarioRunner : Node
                     && scene.SceneFilePath == _scenario!.ScenePath && scene.IsNodeReady())
                 {
                     _context = new ScenarioContext(GetTree(), scene);
+                    var ctx = _context;
+                    ctx.ScreenshotHandler = label => { if (_screenshotDir is not null) Capture(label, ctx.Frame + 1); };
                     _phase = Phase.Running;
                     RunFrame();
                 }

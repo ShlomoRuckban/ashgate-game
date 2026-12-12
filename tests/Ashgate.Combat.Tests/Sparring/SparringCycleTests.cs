@@ -114,6 +114,29 @@ public class SparringCycleTests
     }
 
     [Theory]
+    [InlineData(SparringPhase.Rest, 0)]
+    [InlineData(SparringPhase.Warning, 0)]
+    [InlineData(SparringPhase.Active, 0)]
+    [InlineData(SparringPhase.Recovery, 1)]
+    public void Restarting_rests_fully_before_the_unfinished_swing_and_gives_it_its_full_lead(SparringPhase phase, int expectedIndex)
+    {
+        var c = new SparringCycle(Tuning());
+        if (phase == SparringPhase.Rest) for (var i = 0; i < 4; i++) c.Step();
+        else while (c.Phase != phase) c.Step();
+        if (phase == SparringPhase.Warning) for (var i = 0; i < 20; i++) c.Step();
+
+        c.Restart();
+
+        Assert.Equal((SparringPhase.Rest, 10, expectedIndex), (c.Phase, c.PhaseTicksLeft, c.SwingIndex));
+        var steps = 0;
+        while (!c.MarkerShown) { c.Step(); steps++; }
+        Assert.Equal(10, steps);
+        var lead = 0;
+        while (!c.Step()) lead++;
+        Assert.Equal(c.Swing.LeadTicks, lead + 1);
+    }
+
+    [Theory]
     [InlineData(SparringPhase.Rest)]
     [InlineData(SparringPhase.Warning)]
     [InlineData(SparringPhase.Active)]

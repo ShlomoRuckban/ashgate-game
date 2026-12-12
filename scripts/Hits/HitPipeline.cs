@@ -31,6 +31,9 @@ public partial class HitPipeline : Node
     /// <summary>Claim problems since start (logged or not).</summary>
     public int ProblemCount { get; private set; }
 
+    /// <summary>Claims dropped because the target was on the attacker's team, since start.</summary>
+    public int SameTeamCount { get; private set; }
+
     /// <summary>Every resolved hit, after the target has applied it.</summary>
     public event Action<HitEvent>? HitResolved;
 
@@ -66,9 +69,9 @@ public partial class HitPipeline : Node
     public AttackSpec? Attack(string id) => _resolver.Attack(id);
 
     /// <summary>Opens an activation in the resolver (the local simulation is the authority in solo).</summary>
-    public bool BeginActivation(ulong attackerId, string attackId, long activationId)
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team)
     {
-        if (_resolver.BeginActivation(attackerId, attackId, activationId)) return true;
+        if (_resolver.BeginActivation(attackerId, attackId, activationId, team)) return true;
         GD.PushError($"[hits] can't open activation {activationId} of attack '{attackId}' for attacker {attackerId}");
         return false;
     }
@@ -102,6 +105,12 @@ public partial class HitPipeline : Node
     private void Report(ClaimProblem p)
     {
         ProblemCount++;
+        // A swing over a teammate is routine, not a bad claim: counted, not logged.
+        if (p.Kind == ClaimProblemKind.SameTeam)
+        {
+            SameTeamCount++;
+            return;
+        }
         if (!_problemLog.ShouldLog((long)Engine.GetPhysicsFrames(), out var skipped)) return;
         // Expected online (latency, stale claims), so logged, not raised as an error.
         var c = p.Claim;

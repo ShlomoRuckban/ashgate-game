@@ -14,8 +14,11 @@ public interface IHittable
     /// <summary>The dev console's god mode.</summary>
     bool GodMode { get; }
 
+    /// <summary>Attacks of the same team never hit it.</summary>
+    Team Team { get; }
+
     /// <summary>The state the resolver decides hits by.</summary>
-    TargetSnapshot HitState => new(IsInvulnerable, GodMode);
+    TargetSnapshot HitState => new(IsInvulnerable, GodMode, Team);
 
     /// <summary>Applies a resolved hit (taken or avoided).</summary>
     void ApplyHit(HitEvent hit);

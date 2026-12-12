@@ -43,8 +43,14 @@ public partial class Hitbox : Area3D
     /// <summary>Draws the box, dim while off and bright while live (test hitboxes).</summary>
     [Export] public bool ShowVolume { get; set; }
 
+    /// <summary>The attack's team when <see cref="Attacker"/> isn't an <see cref="IHittable"/> (hazards, scripted hitboxes).</summary>
+    [Export] public Team Team { get; set; } = Team.Enemies;
+
     /// <summary>Whose attack this is; claims carry its id. Defaults to the hitbox itself.</summary>
     public Node? Attacker { get; set; }
+
+    /// <summary>The team its activations fight for: the attacker's own team, else <see cref="Team"/>.</summary>
+    public Team AttackTeam => Attacker is IHittable owner ? owner.Team : Team;
 
     private static readonly Color IdleColor = new(0.8f, 0.1f, 0.05f, 0.12f);
     private static readonly Color LiveColor = new(1f, 0.15f, 0.05f, 0.4f);
@@ -132,7 +138,7 @@ public partial class Hitbox : Area3D
         EndOpenActivation();
         var id = _pipeline.NewActivationId();
         var attacker = AttackerId;
-        if (!_pipeline.BeginActivation(attacker, AttackId, id)) return;
+        if (!_pipeline.BeginActivation(attacker, AttackId, id, AttackTeam)) return;
         _openActivation = id;
         _openAttacker = attacker;
         _lifetime.Activate(ticks, id);

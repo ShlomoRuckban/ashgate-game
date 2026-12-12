@@ -167,6 +167,17 @@ public sealed class SparringCycle
         Enter(SparringPhase.Rest, Tuning.RestTicks);
     }
 
+    /// <summary>
+    /// Starts over with a full rest before the swing that hasn't finished
+    /// (warned or swung ones are swung again, with their full lead). Called when
+    /// the cycle is switched off or on, so a marker never comes back mid-warning.
+    /// </summary>
+    public void Restart()
+    {
+        if (Phase == SparringPhase.Recovery) SwingIndex = (SwingIndex + 1) % Tuning.Swings.Count;
+        Enter(SparringPhase.Rest, Tuning.RestTicks);
+    }
+
     private void Enter(SparringPhase phase, int ticks)
     {
         Phase = phase;

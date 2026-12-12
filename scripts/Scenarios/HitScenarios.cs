@@ -41,7 +41,7 @@ public sealed class HitDummyScenario : Scenario
                 SparringSetup.Quiet(ctx);
                 _hitbox = new Hitbox
                 {
-                    Name = "ScenarioStrike", AttackId = AttackId, Damage = Damage,
+                    Name = "ScenarioStrike", AttackId = AttackId, Damage = Damage, Team = Team.Players,
                     Position = Dummy(ctx).GlobalPosition, StepsItself = true, ShowVolume = true,
                 };
                 ctx.Scene.AddChild(_hitbox);

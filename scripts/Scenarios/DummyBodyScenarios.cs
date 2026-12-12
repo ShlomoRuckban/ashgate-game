@@ -166,9 +166,10 @@ public sealed class DummyMovesByVelocityScenario : Scenario
     private const int WallDrive = 110;
     private const float WallSpeed = 3f;
     private const int WallTicks = 60;
-    private const float NorthWallFace = -5f;
+    private const float NorthWallFace = TestRoomLayout.NorthWallFace;
     private const float DummyRadius = 0.35f;
     private const int Last = 190;
+    private static readonly Vector3 DummyStart = new(0f, 0f, NorthWallFace + 2f);
 
     private Vector3 _rest;
     private bool _driftedAtRest;
@@ -183,7 +184,11 @@ public sealed class DummyMovesByVelocityScenario : Scenario
 
     public override void Build(ScenarioScript s)
     {
-        s.At(0, ctx => DodgeSetup.Place(ctx, new Vector3(2f, 0f, 3f)), "move the player out of the way")
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, new Vector3(2f, 0f, 3f));
+                DummySetup.Dummy(ctx).Teleport(DummyStart);
+            }, "move the player out of the way, the dummy 2 m from the north wall")
             .Check(Settled, "the dummy stands on the floor at rest", ctx =>
                 DummySetup.Dummy(ctx) is var d && d.IsOnFloor() && d.State.OnFloor
                 && Mathf.Abs(d.GlobalPosition.Y) < 0.01f && d.Velocity == Vector3.Zero)
@@ -298,7 +303,7 @@ public sealed class PlayerSlidesOffDummyHeadScenario : Scenario
 /// </summary>
 public sealed class KnockbackIntoPinnedPlayerScenario : Scenario
 {
-    private const float NorthWallFace = -5f;
+    private const float NorthWallFace = TestRoomLayout.NorthWallFace;
     private const int Drive = 20;
     private const int DriveTicks = 60;
     private const int Drop = 100;
@@ -315,9 +320,13 @@ public sealed class KnockbackIntoPinnedPlayerScenario : Scenario
 
     public override void Build(ScenarioScript s)
     {
-        s.At(0, ctx => DodgeSetup.Place(ctx, new Vector3(0f, 0f, -4.6f)), "player against the north wall, the dummy 1.6 m in front")
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, new Vector3(0f, 0f, NorthWallFace + 0.4f));
+                DummySetup.Dummy(ctx).Teleport(new Vector3(0f, 0f, NorthWallFace + 2f));
+            }, "player against the north wall, the dummy 1.6 m in front")
             .Check(Drive - 1, "the player stands pinned at the wall", ctx =>
-                DodgeSetup.Player(ctx) is var p && p.StandsOnFloor && p.GlobalPosition.Z < -4.55f)
+                DodgeSetup.Player(ctx) is var p && p.StandsOnFloor && p.GlobalPosition.Z < NorthWallFace + 0.45f)
             .At(Drive, ctx => DummySetup.Dummy(ctx).State.Drive(new System.Numerics.Vector3(0f, 0f, -3f), DriveTicks),
                 "drive the dummy into the player at 3 m/s");
         for (var f = Drive + 1; f < Drop; f++)

@@ -15,7 +15,8 @@ namespace Ashgate.Scenarios;
 /// </summary>
 public sealed class SpawnDummyFacingWallScenario : Scenario
 {
-    private const float NorthWallFace = -5f;
+    private const float NorthWallFace = TestRoomLayout.NorthWallFace;
+    private const float PlayerZ = NorthWallFace + 1.5f;
     private const float DummyRadius = 0.35f;
     private const int Spawn = 2;
     private const int Outside = 42;
@@ -30,7 +31,7 @@ public sealed class SpawnDummyFacingWallScenario : Scenario
 
     public override void Build(ScenarioScript s)
     {
-        s.At(0, ctx => DodgeSetup.Place(ctx, new Vector3(0f, 0f, -3.5f)), "player 1.5 m from the north wall, facing it")
+        s.At(0, ctx => DodgeSetup.Place(ctx, new Vector3(0f, 0f, PlayerZ)), "player 1.5 m from the north wall, facing it")
             .Check(Spawn, "spawn_dummy is pulled in front of the wall (3 m ahead would be behind it)", ctx =>
             {
                 var result = Console(ctx).Submit("spawn_dummy");
@@ -38,16 +39,16 @@ public sealed class SpawnDummyFacingWallScenario : Scenario
                 _inFront = Newest(ctx);
                 var z = _inFront?.GlobalPosition.Z ?? float.NaN;
                 return result.Ok && result.Message.Contains("pulled in front of a wall")
-                    && z > NorthWallFace + DummyRadius - 0.01f && z < -3.5f - DummySetup.ContactDistance + 0.01f;
+                    && z > NorthWallFace + DummyRadius - 0.01f && z < PlayerZ - DummySetup.ContactDistance + 0.01f;
             })
             .Check(Outside - 1, "it stands on the room's floor in front of the wall", _ =>
                 _inFront is { } d && d.IsOnFloor() && Mathf.Abs(d.GlobalPosition.Y) < 0.01f
                 && d.GlobalPosition.Z > NorthWallFace + DummyRadius - 0.01f && d.Respawns == 0)
             .Check(Outside, "spawn_dummy behind the wall, where there is no floor", ctx =>
             {
-                var ok = Console(ctx).Submit("spawn_dummy 0 0 -8").Ok;
+                var ok = Console(ctx).Submit("spawn_dummy 0 0 -18").Ok;
                 _outside = Newest(ctx);
-                return ok && _outside != _inFront && _outside!.SpawnPoint.IsEqualApprox(new Vector3(0, 0, -8));
+                return ok && _outside != _inFront && _outside!.SpawnPoint.IsEqualApprox(new Vector3(0, 0, -18));
             });
 
         for (var f = Outside + 1; f <= Last; f++)

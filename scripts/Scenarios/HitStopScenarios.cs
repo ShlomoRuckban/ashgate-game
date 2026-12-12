@@ -16,7 +16,7 @@ namespace Ashgate.Scenarios;
 internal static class HitStopSetup
 {
     /// <summary>The north wall's inner face; a dummy against it stands at this plus its radius.</summary>
-    public const float NorthWallFace = -5f;
+    public const float NorthWallFace = TestRoomLayout.NorthWallFace;
 
     public const float DummyRadius = 0.35f;
 
@@ -372,7 +372,7 @@ public sealed class KnockbackWallsScenario : Scenario
     private const int HeadOn = 10;
     private const int Angled = 60;
     private const int Last = 110;
-    private static readonly Vector3 NearWall = new(0f, 0f, -4.2f);
+    private static readonly Vector3 NearWall = new(0f, 0f, HitStopSetup.NorthWallFace + 0.8f);
 
     private Hitbox? _headOn;
     private Hitbox? _angled;
@@ -433,7 +433,7 @@ public sealed class KnockbackHitIntoPinnedPlayerScenario : Scenario
     private const int HitAt = 10;
     private const int Last = 50;
     private static readonly Vector3 Pinned = new(0f, 0f, HitStopSetup.NorthWallFace + 0.35f);
-    private static readonly Vector3 DummyStart = new(0f, 0f, -3.6f);
+    private static readonly Vector3 DummyStart = new(0f, 0f, HitStopSetup.NorthWallFace + 1.4f);
 
     private Hitbox? _push;
     private float _minGap = float.MaxValue;

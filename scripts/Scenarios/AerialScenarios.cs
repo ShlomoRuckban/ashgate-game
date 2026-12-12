@@ -323,8 +323,7 @@ public abstract class SlamOntoEnemyScenarioBase : Scenario
     private const int Last = 240;
     private const int Window = 20;
 
-    // The room's ceiling is 4.5 m up, so the 1.8 m player fits over the 2.1 m dummy only with the feet below 2.7 m.
-    // Put 0.4 m off its axis, the straight-down height probe misses the dummy (radius 0.35) and finds the floor,
+    // The feet start 0.5 m above the 2.1 m dummy's top. Put 0.4 m off its axis, the straight-down height probe misses the dummy (radius 0.35) and finds the floor,
     // while the bodies (radius 0.35 each) still meet on the dummy's rounded top at a floor-steep angle (35°).
     private static readonly Vector3 OverDummy = new(0.4f, 2.6f, 0f);
     private const float DummyTop = 2.1f;
@@ -475,7 +474,7 @@ public sealed class SlamSkimsDummyShoulderScenario : Scenario
     private const float MaxSideways = 0.5f;
 
     // 0.5 m off the dummy's axis the capsules (radius 0.35 each) meet 46° from vertical, steeper than the
-    // floor angle, so the player slides down the shoulder instead of resting on it. The feet stay below the 4.5 m ceiling.
+    // floor angle, so the player slides down the shoulder instead of resting on it.
     private static readonly Vector3 OverShoulder = new(0.5f, 2.6f, 0f);
 
     private readonly LaunchWatch _w = new();

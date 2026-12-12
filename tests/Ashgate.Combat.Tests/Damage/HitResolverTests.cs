@@ -1,0 +1,182 @@
+using Ashgate.Combat.Damage;
+
+namespace Ashgate.Combat.Tests.Damage;
+
+public class HitResolverTests
+{
+    private static readonly TargetSnapshot Open = new(false, false);
+    private static readonly TargetSnapshot Dodging = new(true, false);
+    private static readonly TargetSnapshot God = new(false, true);
+
+    private readonly Dictionary<ulong, TargetSnapshot> _world = [];
+    private readonly HitResolver _resolver;
+
+    public HitResolverTests()
+    {
+        _resolver = new HitResolver(id => _world.TryGetValue(id, out var s) ? s : null);
+        _resolver.RegisterAttack(new AttackSpec("slash", 10));
+        _resolver.RegisterAttack(new AttackSpec("stab", 25));
+        _world[100] = Open;
+        _world[200] = Open;
+    }
+
+    private static HitClaim Claim(ulong attacker, ulong target, long activation = 1, long tick = 5, string attack = "slash", TargetSnapshot? seen = null) =>
+        new(attacker, target, attack, activation, tick, seen ?? Open);
+
+    private List<HitEvent> Resolve(params HitClaim[] claims)
+    {
+        foreach (var c in claims) _resolver.Submit(c);
+        return [.. _resolver.Resolve()];
+    }
+
+    [Theory]
+    [InlineData(false, false, HitOutcome.Hit, 10)]
+    [InlineData(true, false, HitOutcome.Invulnerable, 0)]
+    [InlineData(false, true, HitOutcome.GodMode, 0)]
+    [InlineData(true, true, HitOutcome.Invulnerable, 0)]
+    public void Outcome_and_damage_follow_the_hit_rules(bool invulnerable, bool godMode, HitOutcome outcome, int damage)
+    {
+        var state = new TargetSnapshot(invulnerable, godMode);
+        _world[100] = state;
+        var e = Assert.Single(Resolve(Claim(1, 100, seen: state)));
+        Assert.Equal(outcome, e.Outcome);
+        Assert.Equal(damage, e.Damage);
+    }
+
+    [Fact]
+    public void Event_carries_attacker_target_attack_damage_outcome_and_tick()
+    {
+        var e = Assert.Single(Resolve(Claim(7, 200, activation: 3, tick: 42, attack: "stab")));
+        Assert.Equal(new HitEvent(7, 200, "stab", 25, HitOutcome.Hit, 42), e);
+    }
+
+    [Fact]
+    public void A_target_is_hit_once_per_activation()
+    {
+        Assert.Single(Resolve(Claim(1, 100, tick: 5)));
+        Assert.Empty(Resolve(Claim(1, 100, tick: 6)));
+        Assert.Empty(Resolve(Claim(1, 100, tick: 7), Claim(1, 100, tick: 7)));
+        Assert.Single(Resolve(Claim(1, 200, tick: 7)));
+    }
+
+    [Fact]
+    public void Two_claims_on_one_tick_for_the_same_activation_and_target_give_one_event() =>
+        Assert.Single(Resolve(Claim(1, 100), Claim(1, 100)));
+
+    [Fact]
+    public void A_new_activation_can_hit_the_same_target_again()
+    {
+        Assert.Single(Resolve(Claim(1, 100, activation: 1)));
+        Assert.Single(Resolve(Claim(1, 100, activation: 2, tick: 6)));
+    }
+
+    [Fact]
+    public void Activations_of_different_attackers_are_separate()
+    {
+        var events = Resolve(Claim(1, 100, activation: 1), Claim(2, 100, activation: 1));
+        Assert.Equal(2, events.Count);
+    }
+
+    [Fact]
+    public void An_avoided_hit_is_reported_once_and_the_same_activation_hits_once_the_target_is_vulnerable()
+    {
+        _world[100] = Dodging;
+        Assert.Equal(HitOutcome.Invulnerable, Assert.Single(Resolve(Claim(1, 100, tick: 5, seen: Dodging))).Outcome);
+        Assert.Empty(Resolve(Claim(1, 100, tick: 6, seen: Dodging)));
+        _world[100] = Open;
+        var hit = Assert.Single(Resolve(Claim(1, 100, tick: 7)));
+        Assert.Equal((HitOutcome.Hit, 10, 7L), (hit.Outcome, hit.Damage, hit.Tick));
+        Assert.Empty(Resolve(Claim(1, 100, tick: 8)));
+    }
+
+    [Fact]
+    public void The_resolvers_own_state_wins_over_a_mismatching_claim_and_the_mismatch_is_reported()
+    {
+        _world[100] = Dodging;
+        var claim = Claim(1, 100, seen: Open);
+        var e = Assert.Single(Resolve(claim));
+        Assert.Equal(HitOutcome.Invulnerable, e.Outcome);
+        Assert.Equal(0, e.Damage);
+        Assert.Equal(new ClaimProblem(claim, ClaimProblemKind.StateMismatch, Dodging), Assert.Single(_resolver.Problems));
+    }
+
+    [Fact]
+    public void A_claim_that_the_target_is_invulnerable_does_not_save_it()
+    {
+        var e = Assert.Single(Resolve(Claim(1, 100, seen: God)));
+        Assert.Equal(HitOutcome.Hit, e.Outcome);
+        Assert.Equal(ClaimProblemKind.StateMismatch, Assert.Single(_resolver.Problems).Kind);
+    }
+
+    [Fact]
+    public void A_matching_claim_reports_no_problem()
+    {
+        Resolve(Claim(1, 100));
+        Assert.Empty(_resolver.Problems);
+    }
+
+    [Fact]
+    public void Claims_on_one_world_tick_are_ordered_by_attacker_then_target()
+    {
+        var events = Resolve(
+            Claim(9, 200, tick: 5),
+            Claim(3, 200, tick: 5),
+            Claim(9, 100, tick: 5),
+            Claim(3, 100, tick: 5));
+        Assert.Equal(
+            [(3UL, 100UL), (3UL, 200UL), (9UL, 100UL), (9UL, 200UL)],
+            events.Select(e => (e.AttackerId, e.TargetId)).ToArray());
+    }
+
+    [Fact]
+    public void Earlier_world_ticks_come_first()
+    {
+        var events = Resolve(Claim(1, 100, tick: 6), Claim(9, 200, tick: 5));
+        Assert.Equal([5L, 6L], events.Select(e => e.Tick).ToArray());
+    }
+
+    [Fact]
+    public void Order_decides_which_of_two_activations_hits_first()
+    {
+        var events = Resolve(Claim(2, 100, activation: 1, attack: "stab"), Claim(1, 100, activation: 1, attack: "slash"));
+        Assert.Equal(["slash", "stab"], events.Select(e => e.AttackId).ToArray());
+    }
+
+    [Fact]
+    public void Unknown_attacks_and_targets_are_dropped_and_reported()
+    {
+        Assert.Empty(Resolve(Claim(1, 100, attack: "nope"), Claim(1, 999)));
+        Assert.Equal(
+            [ClaimProblemKind.UnknownAttack, ClaimProblemKind.UnknownTarget],
+            _resolver.Problems.Select(p => p.Kind).ToArray());
+    }
+
+    [Fact]
+    public void Resolve_consumes_the_pending_claims()
+    {
+        _resolver.Submit(Claim(1, 100));
+        Assert.Equal(1, _resolver.PendingCount);
+        _resolver.Resolve();
+        Assert.Equal(0, _resolver.PendingCount);
+        Assert.Empty(_resolver.Resolve());
+    }
+
+    [Fact]
+    public void Ending_an_activation_forgets_it()
+    {
+        Resolve(Claim(1, 100, activation: 1), Claim(1, 100, activation: 2));
+        Assert.Equal(2, _resolver.OpenActivations);
+        _resolver.EndActivation(1, 1);
+        Assert.Equal(1, _resolver.OpenActivations);
+        _resolver.EndActivation(1, 2);
+        Assert.Equal(0, _resolver.OpenActivations);
+    }
+
+    [Fact]
+    public void Registering_an_attack_id_twice_keeps_the_first_spec_unless_identical()
+    {
+        Assert.True(_resolver.RegisterAttack(new AttackSpec("slash", 10)));
+        Assert.False(_resolver.RegisterAttack(new AttackSpec("slash", 99)));
+        Assert.Equal(10, _resolver.Attack("slash")!.Damage);
+    }
+}

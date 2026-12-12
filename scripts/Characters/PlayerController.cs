@@ -79,12 +79,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Hits ignored because of the invulnerable window or god mode.</summary>
     public int HitsAvoided { get; private set; }
 
-    /// <summary>Physics tick of the latest hit outcome (taken or avoided), or -1.</summary>
+    /// <summary>World (physics) tick of the latest resolved hit (taken or avoided), or -1.</summary>
     public long LastHitTick { get; private set; } = -1;
 
     public HitOutcome? LastHitOutcome { get; private set; }
 
-    /// <summary>Raised for every hit outcome, with the damage the hit carried.</summary>
+    /// <summary>Raised for every resolved hit, with the damage dealt (0 when avoided).</summary>
     public event Action<HitOutcome, int>? HitReceived;
 
     /// <summary>Raised after <see cref="Teleport"/>, so followers (the camera) can snap.</summary>
@@ -129,20 +129,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         UpdateVisual();
     }
 
-    public void ApplyHit(HitOutcome outcome, int damage, long tick)
+    public void ApplyHit(HitEvent hit)
     {
-        if (outcome == HitOutcome.Hit)
+        if (hit.Outcome == HitOutcome.Hit)
         {
             HitsTaken++;
-            DamageTaken += damage;
+            DamageTaken += hit.Damage;
         }
         else
         {
             HitsAvoided++;
         }
-        LastHitTick = tick;
-        LastHitOutcome = outcome;
-        HitReceived?.Invoke(outcome, damage);
+        LastHitTick = hit.Tick;
+        LastHitOutcome = hit.Outcome;
+        HitReceived?.Invoke(hit.Outcome, hit.Damage);
     }
 
     /// <summary>Moves the player to <paramref name="position"/> at rest, facing <paramref name="yaw"/> (radians).</summary>

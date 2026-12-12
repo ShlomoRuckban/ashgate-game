@@ -13,7 +13,7 @@ public enum HitOutcome
     GodMode,
 }
 
-/// <summary>The minimum damage rules the dodge needs; M3 grows these into real combat.</summary>
+/// <summary>The outcome rule the <see cref="HitResolver"/> applies to every claim.</summary>
 public static class HitRules
 {
     /// <summary>Invulnerability wins over god mode, so a dodge is credited as a dodge.</summary>
@@ -22,8 +22,8 @@ public static class HitRules
 }
 
 /// <summary>
-/// One activation of a hitbox (one swing). Each tick it touches a target, the
-/// hitbox asks <see cref="Touch"/>. A target takes at most one hit per
+/// One activation of a hitbox (one swing). The <see cref="HitResolver"/> keeps
+/// one per activation and asks <see cref="Touch"/> for each claim. A target takes at most one hit per
 /// activation; a target that avoided the hit (invulnerable, god mode) can
 /// still be hit later in the same activation once it is vulnerable, as when
 /// a dodge's invulnerable window ends inside the hitbox.

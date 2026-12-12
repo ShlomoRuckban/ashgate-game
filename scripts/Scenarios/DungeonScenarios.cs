@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
@@ -9,6 +10,7 @@ using Ashgate.Controls;
 using Ashgate.Dev;
 #endif
 using Ashgate.Dungeon;
+using Ashgate.Enemies;
 using Ashgate.Hits;
 using Ashgate.Rooms;
 using Ashgate.Testing;
@@ -58,6 +60,9 @@ public sealed class DungeonWalkthroughScenario : Scenario
     private readonly int[] _seen = new int[5];
     private string _roomNames = "";
     private float _maxDrift;
+    private int _finalExitWatched;
+    private string? _finalExitOpen;
+    private readonly List<string> _exitsNotOpen = [];
 
     public override string Name => "dungeon_walkthrough";
     public override string ScenePath => DungeonBench.TestRoom;
@@ -114,6 +119,12 @@ public sealed class DungeonWalkthroughScenario : Scenario
                 // 5 + 7 + 1 + 7 + 1 enemies in the shipped room data.
                 return _kills == 21;
             })
+            .Check(Last, "each earlier room's exit gate was open when the next room sealed; the final room's stayed shut from its clear to the return", ctx =>
+            {
+                ctx.Log($"final exit watched on {_finalExitWatched} frames after the clear{(_finalExitOpen is null ? "" : $", {_finalExitOpen}")}"
+                    + (_exitsNotOpen.Count > 0 ? $"; not open: {string.Join(", ", _exitsNotOpen)}" : ""));
+                return _finalExitWatched > 100 && _finalExitOpen is null && _exitsNotOpen.Count == 0;
+            })
             .Check(Last, "back in the test room after the run", ctx =>
                 _backFrame > _dungeonFrame && ctx.Tree.CurrentScene is { } scene && scene != _testRoom
                 && scene.SceneFilePath == DungeonBench.TestRoom && DungeonBench.PlayerIn(scene) is not null)
@@ -163,10 +174,17 @@ public sealed class DungeonWalkthroughScenario : Scenario
                 if (history[i].Kind is RoomEventKind.Sealed or RoomEventKind.Cleared)
                 {
                     _roomEvents.Add((r, history[i].Kind, history[i].Tick));
-                    if (history[i].Kind == RoomEventKind.Sealed) ctx.Screenshot($"{run.Rooms[r].Name}_sealed");
+                    if (history[i].Kind != RoomEventKind.Sealed) continue;
+                    ctx.Screenshot($"{run.Rooms[r].Name}_sealed");
+                    if (r > 0 && run.Rooms[r - 1].ExitGate is { } exit && exit.State != GateState.Open)
+                        _exitsNotOpen.Add($"{run.Rooms[r - 1].Name} {exit.State}");
                 }
             _seen[r] = history.Count;
         }
+        if (!_roomEvents.Any(e => e.Room == run.Rooms.Count - 1 && e.Kind == RoomEventKind.Cleared)) return;
+        _finalExitWatched++;
+        if (_finalExitOpen is null && run.Rooms[^1].ExitGate is { } last && (last.State != GateState.Closed || last.Progress < 1f))
+            _finalExitOpen = $"{last.State} {last.Progress:0.00} on frame {ctx.Frame}";
     }
 }
 #endif
@@ -270,6 +288,211 @@ public sealed class DungeonRunResetsComboScenario : Scenario
                 var run = DungeonBench.Run(ctx);
                 return _startFrame > 2 && _maxBeforeStart == 3 && _maxAtStart == 0
                     && run.History.Count(e => e.Kind == RunEventKind.Started) == 1;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// The player stack in the dungeon is wired: the player walks into the first room, and once wave 1 is in, a real left
+/// click (the player turned to face the nearest grunt in reach) lands on a grunt, lowering its HP and raising the combo.
+/// Then, with god mode off for one swing, a grunt's swing lands on the player's hurtbox.
+/// </summary>
+public sealed class DungeonFirstRoomRealHitScenario : Scenario
+{
+    private const int Last = 1500;
+    private const float Reach = 1.8f;
+    private const int TapEvery = 30;
+
+    private readonly List<(int Frame, string Action)> _releases = [];
+    private Action<HitEvent>? _listener;
+    private ulong _playerId;
+    private ulong _hurtboxTargetId;
+    private int _waveFrame = -1;
+    private int _tapFrame = -1000;
+    private int _taps;
+    private Enemy? _target;
+    private int _hpBefore = -1;
+    private int _comboBefore = -1;
+    private HitEvent? _onEnemy;
+    private int _onEnemyFrame = -1;
+    private int _hpAfter = -1;
+    private int _comboAfter = -1;
+    private int _godOffFrame = -1;
+    private HitEvent? _onPlayer;
+    private int _onPlayerFrame = -1;
+
+    public override string Name => "dungeon_first_room_real_hit";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    private static PlayerController Player(ScenarioContext ctx) => ctx.Get<PlayerController>("Player");
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            var player = Player(ctx);
+            player.GodMode = true;
+            _playerId = player.GetInstanceId();
+            _hurtboxTargetId = player.GetNode<Hurtbox>("Hurtbox").TargetId;
+            _listener = hit =>
+            {
+                if (_onEnemy is null && hit.AttackerId == _playerId && hit.Outcome == HitOutcome.Hit
+                    && GodotObject.IsInstanceIdValid(hit.TargetId) && GodotObject.InstanceFromId(hit.TargetId) is Enemy)
+                {
+                    _onEnemy = hit;
+                    _onEnemyFrame = ctx.Frame;
+                }
+                if (_onPlayer is null && _godOffFrame >= 0 && hit.TargetId == _hurtboxTargetId && hit.AttackId == GruntBench.SwingId
+                    && hit.Outcome == HitOutcome.Hit)
+                {
+                    _onPlayer = hit;
+                    _onPlayerFrame = ctx.Frame;
+                }
+            };
+            HitPipeline.Instance!.HitResolved += _listener;
+        }, "god mode on, listen to resolved hits");
+        s.Press(1, InputActions.MoveForward);
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "fight");
+        s.At(Last, _ =>
+            {
+                if (_listener is not null && HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= _listener;
+            }, "stop listening")
+            .Check(Last, "wave 1 came in after walking into the first room", ctx =>
+            {
+                ctx.Log($"wave 1 on frame {_waveFrame}; {_taps} left clicks, the first landed hit on frame {_onEnemyFrame}");
+                return _waveFrame > 0;
+            })
+            .Check(Last, "a real left click landed on a grunt: its HP dropped and the combo went up", ctx =>
+            {
+                ctx.Log($"hit {_onEnemy?.AttackId} for {_onEnemy?.Damage}: grunt HP {_hpBefore} -> {_hpAfter}, combo {_comboBefore} -> {_comboAfter}");
+                return _onEnemy is { } hit && _target is not null && hit.TargetId == _target.GetInstanceId()
+                    && _hpAfter >= 0 && _hpAfter < _hpBefore && _comboAfter > _comboBefore;
+            })
+            .Check(Last, "with god mode off, a grunt's swing landed on the player's hurtbox", ctx =>
+            {
+                ctx.Log($"god mode off on frame {_godOffFrame}, swing landed on frame {_onPlayerFrame} ({_onPlayer?.Damage} damage), god mode back {Player(ctx).GodMode}");
+                return _onPlayer is not null && _onPlayerFrame > _godOffFrame && Player(ctx).GodMode;
+            })
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        RoomBench.SendReleases(ctx, _releases);
+        var run = DungeonBench.Run(ctx);
+        var room = run.Rooms[0];
+        var player = Player(ctx);
+        var combo = ctx.Get<ComboTracker>("ComboTracker");
+        if (_waveFrame < 0)
+        {
+            if (!room.LiveEnemies.Any()) return;
+            _waveFrame = ctx.Frame;
+            ctx.SendNextFrame(InputActions.MoveForward, false);
+        }
+        if (_onEnemy is null)
+        {
+            if (ctx.Frame - _tapFrame < TapEvery) return;
+            var p = player.GlobalPosition;
+            var nearest = room.LiveEnemies.Select(e => e.Enemy).Where(e => !e.IsSpawning)
+                .OrderBy(e => DungeonBench.Flat(e.GlobalPosition, p)).FirstOrDefault();
+            if (nearest is null || DungeonBench.Flat(nearest.GlobalPosition, p) > Reach) return;
+            var to = nearest.GlobalPosition - p;
+            player.Teleport(p, Mathf.Atan2(-to.X, -to.Z));
+            _target = nearest;
+            _hpBefore = nearest.Health.Hp;
+            _comboBefore = combo.Count;
+            _tapFrame = ctx.Frame;
+            _taps++;
+            RoomBench.TapNext(ctx, InputActions.AttackLeft, _releases);
+            return;
+        }
+        if (_godOffFrame < 0)
+        {
+            // The frame after the hit resolved: read what it did, then let the next grunt swing land.
+            _hpAfter = _target?.Health.Hp ?? -1;
+            _comboAfter = combo.Count;
+            player.GodMode = false;
+            _godOffFrame = ctx.Frame;
+            return;
+        }
+        if (_onPlayer is not null) player.GodMode = true;
+    }
+}
+
+/// <summary>The entrance hall leaves room behind the player: the camera's arm is at its full length from the first frames.</summary>
+public sealed class DungeonEntranceCameraClearScenario : Scenario
+{
+    private float _shortest = float.MaxValue;
+    private float _target;
+
+    public override string Name => "dungeon_entrance_camera_clear";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        for (var f = 1; f <= 30; f++)
+            s.At(f, ctx =>
+            {
+                var rig = ctx.Get<ThirdPersonCamera>("PlayerCamera");
+                _shortest = Mathf.Min(_shortest, rig.ArmLength);
+                _target = rig.ZoomTarget;
+            }, "watch the arm");
+        s.Check(30, "the arm never pulled in", ctx =>
+            {
+                ctx.Log($"shortest arm {_shortest:0.00} m, zoom target {_target:0.00} m");
+                return _target > 0f && _shortest >= _target - 0.05f;
+            })
+            .End(30);
+    }
+}
+
+/// <summary>
+/// Brushing past the dungeon archway doesn't load the dungeon: running east along the south wall (1.2 m off it) into the
+/// archway, with a dodge, and then running past its front with a dodge in front of its opening, the scene is still the test room.
+/// </summary>
+public sealed class ArchwayWallBrushStaysScenario : Scenario
+{
+    private const int Last = 200;
+
+    private Vector3 _archway;
+    private float _alongWallMaxX = float.MinValue;
+    private float _pastFrontX = float.MinValue;
+
+    public override string Name => "archway_wall_brush_stays";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    private static void Place(ScenarioContext ctx, Vector3 at)
+    {
+        // Facing east (+X), the camera behind.
+        ctx.Get<PlayerController>("Player").Teleport(at, -Mathf.Pi / 2);
+        ctx.Get<ThirdPersonCamera>("PlayerCamera").SetLook(-Mathf.Pi / 2, Mathf.DegToRad(-15));
+    }
+
+    public override void Build(ScenarioScript s)
+    {
+        for (var f = 0; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                if (ctx.Tree.CurrentScene != ctx.Scene) ScenarioContext.Fail($"frame {ctx.Frame}: the scene changed to {ctx.Tree.CurrentScene?.SceneFilePath}");
+                var x = ctx.Get<PlayerController>("Player").GlobalPosition.X;
+                if (ctx.Frame is >= 2 and <= 75) _alongWallMaxX = Mathf.Max(_alongWallMaxX, x);
+                else if (ctx.Frame > 81) _pastFrontX = Mathf.Max(_pastFrontX, x);
+            }, "still the test room");
+        s.At(0, ctx =>
+            {
+                ctx.Get<PlayerController>("Player").GodMode = true;
+                _archway = ctx.Get<Node3D>("DungeonArchway").GlobalPosition;
+                // 1.2 m off the south wall (the band right in front of the archway), 5.5 m west of its middle.
+                Place(ctx, new Vector3(_archway.X - 5.5f, 0, TestRoomLayout.SouthWallFace - 1.2f));
+            }, "along the wall, west of the archway")
+            .Press(1, InputActions.MoveForward).Tap(35, InputActions.Dodge).Release(70, InputActions.MoveForward)
+            .At(80, ctx => Place(ctx, new Vector3(_archway.X - 5.5f, 0, _archway.Z - 1.9f)), "in front of the archway, west of it")
+            .Press(81, InputActions.MoveForward).Tap(112, InputActions.Dodge).Release(190, InputActions.MoveForward)
+            .Check(Last, "the player ran along the wall up to the archway and then past its front", ctx =>
+            {
+                ctx.Log($"archway x {_archway.X:0.00}; along the wall up to x {_alongWallMaxX:0.00}, past the front up to x {_pastFrontX:0.00}");
+                return _alongWallMaxX > _archway.X - 2.8f && _pastFrontX > _archway.X + 3f;
             })
             .End(Last);
     }

@@ -33,17 +33,17 @@ height = 1.8
 
 [sub_resource type="BoxMesh" id="BoxMesh_hall_floor"]
 material = ExtResource("floor_mat")
-size = Vector3(3.4, 0.2, 6)
+size = Vector3(3.4, 0.2, 9)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_hall_floor"]
-size = Vector3(3.4, 0.2, 6)
+size = Vector3(3.4, 0.2, 9)
 
 [sub_resource type="BoxMesh" id="BoxMesh_hall_wall"]
 material = ExtResource("wall_mat")
-size = Vector3(0.4, 4.5, 6)
+size = Vector3(0.4, 4.5, 9)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_hall_wall"]
-size = Vector3(0.4, 4.5, 6)
+size = Vector3(0.4, 4.5, 9)
 
 [sub_resource type="BoxMesh" id="BoxMesh_cap"]
 material = ExtResource("wall_mat")
@@ -53,7 +53,7 @@ size = Vector3(3.8, 4.5, 0.4)
 size = Vector3(3.8, 4.5, 0.4)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_hall_ceiling"]
-size = Vector3(3.8, 0.4, 6.4)
+size = Vector3(3.8, 0.4, 9.4)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_start"]
 size = Vector3(3.4, 4, 1)
@@ -86,7 +86,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -159.2)
 [node name="Entrance" type="Node3D" parent="."]
 
 [node name="Floor" type="StaticBody3D" parent="Entrance"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 21.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 22.9)
 
 [node name="Mesh" type="MeshInstance3D" parent="Entrance/Floor"]
 mesh = SubResource("BoxMesh_hall_floor")
@@ -95,7 +95,7 @@ mesh = SubResource("BoxMesh_hall_floor")
 shape = SubResource("BoxShape3D_hall_floor")
 
 [node name="WallWest" type="StaticBody3D" parent="Entrance"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.7, 2.25, 21.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.7, 2.25, 22.9)
 
 [node name="Mesh" type="MeshInstance3D" parent="Entrance/WallWest"]
 mesh = SubResource("BoxMesh_hall_wall")
@@ -104,7 +104,7 @@ mesh = SubResource("BoxMesh_hall_wall")
 shape = SubResource("BoxShape3D_hall_wall")
 
 [node name="WallEast" type="StaticBody3D" parent="Entrance"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7, 2.25, 21.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7, 2.25, 22.9)
 
 [node name="Mesh" type="MeshInstance3D" parent="Entrance/WallEast"]
 mesh = SubResource("BoxMesh_hall_wall")
@@ -113,7 +113,7 @@ mesh = SubResource("BoxMesh_hall_wall")
 shape = SubResource("BoxShape3D_hall_wall")
 
 [node name="Cap" type="StaticBody3D" parent="Entrance"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.25, 24.6)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.25, 27.6)
 
 [node name="Mesh" type="MeshInstance3D" parent="Entrance/Cap"]
 mesh = SubResource("BoxMesh_cap")
@@ -122,13 +122,13 @@ mesh = SubResource("BoxMesh_cap")
 shape = SubResource("BoxShape3D_cap")
 
 [node name="Ceiling" type="StaticBody3D" parent="Entrance"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.7, 21.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.7, 22.9)
 
 [node name="Collision" type="CollisionShape3D" parent="Entrance/Ceiling"]
 shape = SubResource("BoxShape3D_hall_ceiling")
 
 [node name="Glow" type="OmniLight3D" parent="Entrance"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.6, 21.4)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.6, 22.9)
 light_color = Color(1, 0.7, 0.45, 1)
 light_energy = 0.8
 omni_range = 6.0

@@ -200,6 +200,9 @@ public sealed class CharacterMotor
     /// <summary>The aerial chain already ran in this airtime; it resets on the next floor contact.</summary>
     public bool AirChainSpent { get; private set; }
 
+    /// <summary>The slam already ran in this airtime; it resets on the next floor contact (an enemy is no floor).</summary>
+    public bool SlamSpent { get; private set; }
+
     /// <summary>
     /// Free in the air with this airtime's aerial chain unused, and not within <see cref="GuardTuning.GuardReleaseTicks"/>
     /// of the guard coming down (also when it came down because the floor was lost): an LMB click starts it.
@@ -218,10 +221,10 @@ public sealed class CharacterMotor
             || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Launcher)));
 
     /// <summary>
-    /// The feet are at least <see cref="AttackChainTuning.SlamMinHeight"/> above the floor below, and the
+    /// The slam hasn't run in this airtime, the feet are at least <see cref="AttackChainTuning.SlamMinHeight"/> above the floor below, and the
     /// character is free in the air (outside the guard-release lock) or in the air inside an attack's slam cancel window.
     /// </summary>
-    public bool CanSlam(float floorDistance) => !_onFloor
+    public bool CanSlam(float floorDistance) => !_onFloor && !SlamSpent
         && floorDistance >= Chain.Tuning.SlamMinHeight
         && ((State == MotorState.Airborne && _attackLockTicks == 0) || (State == MotorState.Attacking && Chain.CanCancel(AttackCancels.Slam)));
 
@@ -472,6 +475,7 @@ public sealed class CharacterMotor
         _onFloor = false;
         _floorTicks = -1;
         AirChainSpent = false;
+        SlamSpent = false;
         _lastVerticalSpeed = 0f;
     }
 
@@ -591,6 +595,7 @@ public sealed class CharacterMotor
         actions.DropHolster();
         EnterAttack(input, press);
         Chain.StartSlam();
+        SlamSpent = true;
         Velocity = Vector3.Zero;
         return true;
     }
@@ -742,7 +747,11 @@ public sealed class CharacterMotor
         var wasOnFloor = _onFloor;
         _onFloor = onFloor;
         _floorTicks = onFloor ? Math.Min(_floorTicks + 1, MaxFloorTicks) : -1;
-        if (onFloor) AirChainSpent = false;
+        if (onFloor)
+        {
+            AirChainSpent = false;
+            SlamSpent = false;
+        }
         if (State is MotorState.Dodging or MotorState.Attacking)
         {
             // Dodging or attacking off a ledge falls but stays committed; the state settles when it ends.

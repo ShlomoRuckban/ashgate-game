@@ -476,6 +476,42 @@ public class AerialTests
     }
 
     [Fact]
+    public void The_slam_runs_once_per_airtime_and_an_enemy_is_no_floor_for_it()
+    {
+        var tuning = Tuning();
+        var sim = Sim(tuning);
+        RiseTo(sim, MinHeight);
+        sim.FloorEndsAtZ = 1000f;
+        sim.Tick(Back, 0f, L);
+        sim.IdleUntil(sim.Now + tuning.Slam.StartupTicks + 1);
+        // Lands on an enemy's top, recovers there, then slides off into the air again.
+        sim.EnemyPush = new Vector2(3f, 0f);
+        while (sim.Motor.Chain.IsAttacking) sim.Tick();
+        sim.EnemyPush = Vector2.Zero;
+        sim.Tick();
+        Assert.Equal(MotorState.Airborne, sim.Motor.State);
+        Assert.True(sim.Motor.SlamSpent);
+        sim.Tick(Back, 0f, L);
+        Assert.Single(sim.Slams());
+
+        sim.FloorEndsAtZ = null;
+        IdleUntilLanded(sim);
+        Assert.False(sim.Motor.SlamSpent);
+        RiseTo(sim, MinHeight);
+        sim.Tick(Back, 0f, L);
+        Assert.Equal(2, sim.Slams().Count);
+    }
+
+    [Fact]
+    public void Sanitizing_holds_the_aerial_fall_cap_to_the_editor_range()
+    {
+        var tuning = new AttackChainTuning { AirAttackMaxFallSpeed = 45f }.Sanitized(out var problems);
+        Assert.Equal(new AttackChainTuning().AirAttackMaxFallSpeed, tuning.AirAttackMaxFallSpeed);
+        Assert.Contains(problems, line => line.StartsWith(nameof(AttackChainTuning.AirAttackMaxFallSpeed)) && line.Contains($"{AttackChainTuning.MaxAirAttackMaxFallSpeed}"));
+        Assert.Equal(30f, new AttackChainTuning { AirAttackMaxFallSpeed = 30f }.Sanitized(out _).AirAttackMaxFallSpeed);
+    }
+
+    [Fact]
     public void Sanitizing_keeps_the_slam_from_cancelling_into_itself()
     {
         var data = new AttackChainTuning().Slam with { CancelledBy = AttackCancels.Dodge | AttackCancels.Slam, CancelWindow = new TickWindow(64, 81) };

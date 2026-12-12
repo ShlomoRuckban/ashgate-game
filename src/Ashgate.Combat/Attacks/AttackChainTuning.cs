@@ -90,6 +90,9 @@ public sealed record AttackChainTuning
     /// <summary>Fastest <see cref="SlamFallSpeed"/> sanitizing allows, m/s.</summary>
     public const float MaxSlamFallSpeed = 60f;
 
+    /// <summary>Highest <see cref="AirAttackMaxFallSpeed"/> sanitizing allows, m/s (the editor's range).</summary>
+    public const float MaxAirAttackMaxFallSpeed = 30f;
+
     public IReadOnlyList<AttackData> ChainOf(AttackButton button) => button == AttackButton.Left ? Left : Right;
 
     public AttackData this[ChainStep step] => ChainOf(step.Button)[step.Step - 1];
@@ -198,7 +201,7 @@ public sealed record AttackChainTuning
             DownAttack = downAttack,
             Air = Chain(Air, DefaultAir, "A"),
             AirAttackGravityFactor = Range(AirAttackGravityFactor, 0f, 1f, false, defaults.AirAttackGravityFactor, nameof(AirAttackGravityFactor)),
-            AirAttackMaxFallSpeed = Range(AirAttackMaxFallSpeed, 0f, MaxSlamFallSpeed, true, defaults.AirAttackMaxFallSpeed, nameof(AirAttackMaxFallSpeed)),
+            AirAttackMaxFallSpeed = Range(AirAttackMaxFallSpeed, 0f, MaxAirAttackMaxFallSpeed, true, defaults.AirAttackMaxFallSpeed, nameof(AirAttackMaxFallSpeed)),
             Slam = slam,
             SlamMinHeight = Range(SlamMinHeight, 0f, MaxSlamMinHeight, false, defaults.SlamMinHeight, nameof(SlamMinHeight)),
             SlamFallSpeed = Range(SlamFallSpeed, 0f, MaxSlamFallSpeed, true, defaults.SlamFallSpeed, nameof(SlamFallSpeed)),

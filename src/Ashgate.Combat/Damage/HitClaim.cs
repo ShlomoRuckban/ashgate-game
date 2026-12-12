@@ -24,12 +24,14 @@ public enum AttackKind
     Slam,
 }
 
-/// <summary>How a target lies, as far as hits care. Attacks pass over a target that is down or getting up, except the down attack, which hits only a downed one.</summary>
+/// <summary>How a target lies, as far as hits care. Attacks pass over a target that is down, getting up, spawning or dead, except the down attack, which hits only a downed one.</summary>
 public enum TargetPosture
 {
     Upright,
     Downed,
     GettingUp,
+    Spawning,
+    Dead,
 }
 
 /// <summary>
@@ -133,7 +135,7 @@ public enum ClaimProblemKind
     SameTeam,
 
     /// <summary>
-    /// The attack can't hit the target's posture: a target down or getting up for most attacks, any target not downed for the down attack.
+    /// The attack can't hit the target's posture: a target down, getting up, spawning or dead for most attacks, any target not downed for the down attack.
     /// Dropped without using the target up; expected, not an error.
     /// </summary>
     PassedOver,

@@ -149,7 +149,7 @@ public sealed class HitResolver
         return _events;
     }
 
-    /// <summary>Only the down attack hits a downed target, and it hits nothing else; nothing hits a target getting up.</summary>
+    /// <summary>Only the down attack hits a downed target, and it hits nothing else; nothing hits a target getting up, spawning or dead.</summary>
     public static bool CanHit(AttackKind kind, TargetPosture posture) =>
         kind == AttackKind.DownAttack ? posture == TargetPosture.Downed : posture == TargetPosture.Upright;
 

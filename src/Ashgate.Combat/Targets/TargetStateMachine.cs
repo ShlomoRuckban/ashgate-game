@@ -22,6 +22,12 @@ public enum TargetState
 
     /// <summary>Getting up for <see cref="TargetTuning.GetUpTicks"/>. Attacks pass over it; invulnerable from its first tick (<see cref="TargetTuning.GetUpInvulnerableTicks"/>).</summary>
     GettingUp,
+
+    /// <summary>Spawning in for the spawn ticks given at construction, then <see cref="Standing"/>. Attacks pass over it.</summary>
+    Spawning,
+
+    /// <summary>Dead (<see cref="TargetStateMachine.Die"/>). Final: hits are ignored and attacks pass over it; it still falls.</summary>
+    Dead,
 }
 
 /// <summary>Tunable numbers for a <see cref="TargetStateMachine"/>. <see cref="Sanitized"/> replaces bad values.</summary>
@@ -189,9 +195,13 @@ public sealed class TargetStateMachine
     private int _popsUsed;
     private float _tickSeconds = DefaultTickSeconds;
 
-    public TargetStateMachine(TargetTuning tuning)
+    /// <param name="spawnTicks">Ticks of the target's clock it spends <see cref="TargetState.Spawning"/> before standing; 0 or less starts it standing.</param>
+    public TargetStateMachine(TargetTuning tuning, int spawnTicks = 0)
     {
         Tuning = tuning;
+        if (spawnTicks <= 0) return;
+        State = TargetState.Spawning;
+        StateTicksLeft = spawnTicks;
     }
 
     public TargetTuning Tuning { get; }
@@ -230,11 +240,13 @@ public sealed class TargetStateMachine
     /// </summary>
     public bool TakesHitStop => State != TargetState.Downed;
 
-    /// <summary>How the target lies, for the resolver: attacks pass over it while down or getting up.</summary>
+    /// <summary>How the target lies, for the resolver: attacks pass over it while down, getting up, spawning or dead.</summary>
     public TargetPosture Posture => State switch
     {
         TargetState.Downed => TargetPosture.Downed,
         TargetState.GettingUp => TargetPosture.GettingUp,
+        TargetState.Spawning => TargetPosture.Spawning,
+        TargetState.Dead => TargetPosture.Dead,
         _ => TargetPosture.Upright,
     };
 
@@ -256,12 +268,12 @@ public sealed class TargetStateMachine
     /// the relaunch guard after getting up, when it flinches like a basic hit; a slam
     /// drives an airborne target down and is a basic hit on the ground. An avoided
     /// hit changes nothing, a basic hit doesn't cut a stagger short, and a
-    /// target down or getting up ignores hits: the resolver passes over it, and
+    /// target down, getting up, spawning or dead ignores hits: the resolver passes over it, and
     /// the down attack's hit (whose damage the health takes) neither relaunches it nor extends its downed time.
     /// </summary>
     public void TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic)
     {
-        if (outcome != HitOutcome.Hit || State is TargetState.Downed or TargetState.GettingUp) return;
+        if (outcome != HitOutcome.Hit || State is TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return;
         if (kind == AttackKind.Launcher && RelaunchGuardTicksLeft == 0)
         {
             Launch();
@@ -283,11 +295,11 @@ public sealed class TargetStateMachine
     /// above the floor it last stood on (or above where it is now, if it fell
     /// below that floor), and gives it a fresh set of pops. Also from the air:
     /// only a new launch restores the full height. It goes straight up: a
-    /// knockback still running from an earlier hit stops.
+    /// knockback still running from an earlier hit stops. Not while down, getting up, spawning or dead.
     /// </summary>
     public void Launch()
     {
-        if (State is TargetState.Downed or TargetState.GettingUp) return;
+        if (State is TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return;
         _planar = Vector2.Zero;
         _planarTicksLeft = 0;
         State = TargetState.Airborne;
@@ -366,7 +378,7 @@ public sealed class TargetStateMachine
         if (outcome != HitOutcome.Hit) return;
         var wasStaggered = State == TargetState.Staggered;
         TakeHit(outcome, kind);
-        if (wasStaggered || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp) return;
+        if (wasStaggered || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return;
         if (!reaction.HasKnockback || !(tickSeconds > 0f) || !float.IsFinite(tickSeconds)) return;
         var planar = new Vector2(away.X, away.Z);
         if (!float.IsFinite(planar.X) || !float.IsFinite(planar.Y) || planar.LengthSquared() < 1e-8f) return;
@@ -375,12 +387,29 @@ public sealed class TargetStateMachine
         Drive(new Vector3(direction.X, 0f, direction.Y) * speed, reaction.KnockbackTicks);
     }
 
-    /// <summary>(Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch. Not while launched, down or getting up.</summary>
+    /// <summary>(Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch. Not while launched, down, getting up, spawning or dead.</summary>
     public void Stagger()
     {
-        if (Tuning.StaggerTicks <= 0 || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp) return;
+        if (Tuning.StaggerTicks <= 0 || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return;
         State = TargetState.Staggered;
         StateTicksLeft = Tuning.StaggerTicks;
+    }
+
+    /// <summary>
+    /// Makes the target <see cref="TargetState.Dead"/> for good: its horizontal drive
+    /// stops, its timers clear, and from now on hits, launches and staggers do nothing.
+    /// Gravity still applies, so a target killed in the air falls to the floor (it
+    /// doesn't land downed). Call it when its health dies (<see cref="TargetHealth.IsDead"/>).
+    /// </summary>
+    public void Die()
+    {
+        State = TargetState.Dead;
+        StateTicksLeft = 0;
+        _planar = Vector2.Zero;
+        _planarTicksLeft = 0;
+        _popsUsed = 0;
+        InvulnerableTicksLeft = 0;
+        RelaunchGuardTicksLeft = 0;
     }
 
     /// <summary>
@@ -414,7 +443,7 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// One tick of the target's clock. A flinch or stagger ends after its
-    /// ticks, lying down ends in getting up, and getting up in standing; a
+    /// ticks, lying down ends in getting up, getting up and spawning in standing; a
     /// drive runs for its ticks; gravity pulls while off the floor.
     /// </summary>
     public void Step(float delta = DefaultTickSeconds)
@@ -425,7 +454,7 @@ public sealed class TargetStateMachine
         StepMotion(delta);
         if (InvulnerableTicksLeft > 0) InvulnerableTicksLeft--;
         else if (RelaunchGuardTicksLeft > 0 && Posture == TargetPosture.Upright) RelaunchGuardTicksLeft--;
-        if (State is TargetState.Standing or TargetState.Airborne) return;
+        if (State is TargetState.Standing or TargetState.Airborne or TargetState.Dead) return;
         if (--StateTicksLeft > 0) return;
         if (State == TargetState.Downed)
         {

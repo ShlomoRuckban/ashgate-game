@@ -203,6 +203,18 @@ public sealed class CharacterMotor
         return events;
     }
 
+    /// <summary>
+    /// Cancels this tick's horizontal attack motion (lunge and drift) and the
+    /// carried drift, for example because there is no floor ahead. Call after
+    /// <see cref="Step"/> and before moving; does nothing unless attacking.
+    /// </summary>
+    public void StopAttackMotion()
+    {
+        if (State != MotorState.Attacking) return;
+        _attackDrift = Vector2.Zero;
+        Velocity = new Vector3(0f, Velocity.Y, 0f);
+    }
+
     /// <summary>Takes the velocity left after the physics move (walls and ceilings remove parts of it).</summary>
     public void SyncVelocity(Vector3 velocity) => Velocity = velocity;
 

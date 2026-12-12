@@ -23,8 +23,8 @@ internal sealed class AttackWatch
     /// <summary>Ticks from observing a state to the tick that sees a key tapped then.</summary>
     public const int InputLatency = 2;
 
-    /// <summary>The player starts 2 m in front of the dummy (which stands at z = -3), facing it.</summary>
-    public static readonly Vector3 Start = new(0, 0, -1f);
+    /// <summary>The player starts 1.5 m in front of the dummy (which stands at z = -3), facing it: within L1's reach once it lunges.</summary>
+    public static readonly Vector3 Start = new(0, 0, -1.5f);
 
     /// <summary>An attack that started: on which frame, which step, and the tick of the attack it replaced (-1 when the player was free).</summary>
     public readonly record struct Started(int Frame, ChainStep Step, ChainStep? Previous, int PreviousTick);

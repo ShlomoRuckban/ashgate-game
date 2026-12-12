@@ -5,10 +5,14 @@ namespace Ashgate.Characters;
 
 /// <summary>
 /// Placeholder swing motion (no animation assets): moves the sword and shield
-/// sockets through a pose per chain step. Startup eases into a wind-up pose,
-/// the active ticks sweep to the strike pose, and recovery eases back to rest,
-/// so each step, its startup and its recovery read on their own. Set on the
-/// player's gameplay tick, so a paused clock (hit-stop) freezes the pose.
+/// sockets through a pose per chain step. The first part of startup eases into
+/// a wind-up pose and the rest sweeps to the strike pose, which it reaches on
+/// the first active tick (the tick a hit lands, and the one hit-stop freezes).
+/// The active ticks follow through past it and recovery eases back to rest.
+/// Set on the player's gameplay tick, so a paused clock freezes the pose.
+/// It owns the sockets only during an attack: it puts them back to rest on the
+/// tick the attack ends and doesn't write them otherwise, so another pose
+/// (guard, stowed) can hold them while the player isn't attacking.
 /// </summary>
 public sealed class AttackSwing
 {
@@ -59,6 +63,7 @@ public sealed class AttackSwing
     private readonly Node3D? _shield;
     private readonly Pose _swordRest;
     private readonly Pose _shieldRest;
+    private bool _attacking;
 
     public AttackSwing(Node3D? sword, Node3D? shield)
     {
@@ -73,10 +78,13 @@ public sealed class AttackSwing
     {
         if (chain is not { Step: { } step, Attack: { } attack })
         {
+            if (!_attacking) return;
+            _attacking = false;
             Set(_sword, _swordRest);
             Set(_shield, _shieldRest);
             return;
         }
+        _attacking = true;
         var swings = step.Button == AttackButton.Left ? LeftSwings : RightSwings;
         var swing = swings[(step.Step - 1) % swings.Length];
         Set(_sword, PoseAt(attack, chain.Tick, _swordRest, swing.SwordWindup, swing.SwordStrike));
@@ -87,13 +95,22 @@ public sealed class AttackSwing
     {
         var windup = windupPose ?? rest;
         var strike = strikePose ?? windup;
+        var follow = Pose.Lerp(windup, strike, 1f + FollowThrough);
         var activeEnd = a.StartupTicks + a.ActiveTicks;
-        // Each phase ends exactly on its pose: wind-up on the last startup tick, strike on the last active tick.
-        if (tick < a.StartupTicks) return Pose.Lerp(rest, windup, EaseOut((tick + 1f) / a.StartupTicks));
-        if (tick < activeEnd) return Pose.Lerp(windup, strike, (tick - a.StartupTicks + 1f) / a.ActiveTicks);
+        // Wind-up over the first part of startup, then the sweep, landing on the strike pose on the first active tick.
+        var windupTicks = (int)(a.StartupTicks * WindupShare);
+        if (tick < windupTicks) return Pose.Lerp(rest, windup, EaseOut((tick + 1f) / windupTicks));
+        if (tick <= a.StartupTicks) return Pose.Lerp(windup, strike, (tick - windupTicks + 1f) / (a.StartupTicks - windupTicks + 1f));
+        if (tick < activeEnd) return Pose.Lerp(strike, follow, (tick - a.StartupTicks) / (float)a.ActiveTicks);
         var t = a.RecoveryTicks > 0 ? (tick - activeEnd + 1f) / a.RecoveryTicks : 1f;
-        return Pose.Lerp(strike, rest, EaseInOut(t));
+        return Pose.Lerp(follow, rest, EaseInOut(t));
     }
+
+    /// <summary>Share of startup spent winding up; the rest is the sweep into the strike.</summary>
+    private const float WindupShare = 0.5f;
+
+    /// <summary>How far past the strike pose the active ticks carry the swing, as a share of the sweep.</summary>
+    private const float FollowThrough = 0.2f;
 
     private static float EaseOut(float t) => 1f - (1f - t) * (1f - t);
 

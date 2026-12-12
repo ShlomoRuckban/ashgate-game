@@ -67,6 +67,15 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Prefix of the attack ids the resolver knows this character's attacks by (<c>warrior.L1</c>).</summary>
     [Export] public string AttackIdPrefix { get; set; } = "warrior";
 
+    /// <summary>How far past this tick's attack motion the ledge probe looks for floor.</summary>
+    [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float LedgeProbeMargin { get; set; } = 0.1f;
+
+    /// <summary>How far above and below the feet the ledge probe looks for floor.</summary>
+    [Export(PropertyHint.Range, "0.05,2,0.05,suffix:m")] public float LedgeProbeDepth { get; set; } = 0.3f;
+
+    /// <summary>Layers that count as floor for the ledge probe (<c>world</c>).</summary>
+    [Export(PropertyHint.Layers3DPhysics)] public uint LedgeProbeMask { get; set; } = 1;
+
     [Export] public NodePath WeaponSocketPath { get; set; } = "Character/WeaponSocket";
     [Export] public NodePath ShieldSocketPath { get; set; } = "Character/ShieldSocket";
 
@@ -226,6 +235,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var attacks = _attackActions!;
         actions.Now = input.Tick;
         attacks.Now = input.Tick;
+        // A click buffered just before the menu or console opened must not fire behind it or after it closes.
+        if (!input.Active) attacks.DropAttacks();
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
@@ -233,6 +244,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             actions,
             (float)delta,
             attacks);
+        if (StandsOnFloor && !FloorAhead((float)delta)) _motor.StopAttackMotion();
 
         Velocity = ToGodot(_motor.Velocity);
         MoveAndSlide();
@@ -241,6 +253,22 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         Rotation = new Vector3(0, _motor.Yaw, 0);
         StepHitboxes();
         UpdateVisual();
+    }
+
+    /// <summary>
+    /// While attacking: whether there is floor just past where this tick's
+    /// horizontal motion takes the body, so a lunge or drift stops at a ledge.
+    /// Dodges and runs don't ask (they may leave ledges).
+    /// </summary>
+    private bool FloorAhead(float delta)
+    {
+        if (_motor.State != MotorState.Attacking) return true;
+        var step = new Vector3(_motor.Velocity.X, 0, _motor.Velocity.Z) * delta;
+        var length = step.Length();
+        if (length < 1e-5f) return true;
+        var ahead = GlobalPosition + step / length * (length + LedgeProbeMargin);
+        var query = PhysicsRayQueryParameters3D.Create(ahead + Vector3.Up * LedgeProbeDepth, ahead + Vector3.Down * LedgeProbeDepth, LedgeProbeMask);
+        return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
     }
 
     /// <summary>The attack id the resolver knows <paramref name="step"/> by, for example <c>warrior.L1</c>.</summary>

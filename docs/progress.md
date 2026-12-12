@@ -5,16 +5,15 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 ## Next up
 
 - **Release M3: Combat core** (#96) is open into `main` with the `needs-SR` label. It holds the full M3 playtest checklist: for M3, SR batched every playtest gate (M3.2c, M3.3a, M3.4b, M3.5b) to this release. After SR merges it, tag `main` as `v0.3.0`.
-- 47 M3 working assumptions are posted on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
+- 48 M3 working assumptions are posted on #52 (47 from the milestone run plus the earlier M3.1c collision one), each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
 - Then **M4**: run `M4.0` first to write `plan/M4-*.md` from `plan/M3-M8-outline.md` (`/run-milestone M4`).
-- `Release M2: Movement` (#68) is merged into `main` and tagged `v0.2.0`.
 
 ## 2026-12-12: M3 Combat core complete
 
 - All 17 M3 tasks are in `dev`: M3.0 (#73), M3.1a (#81), M3.1b (#82), M3.1c (#84), M3.1d (#89), M3.2a (#79), M3.2b (#80), M3.2c (#86), M3.3a (#90), M3.3b (#87), M3.4a (#93), M3.4b (#95), M3.5a (#85), M3.5b (#92), M3.6 (#94), M3.7 (#88), M3.8 (#91). CI on `dev` is green after the last merge (#95): 706 unit tests, 101 of 101 scenarios.
 - The milestone ran from one chat (`/run-milestone M3`). Every PR went through test-runner, plan-reviewer, designer and pr-reviewer. Designer findings fixed before merge included a guard-cancel loop beating the full chain (fixed by the guard-release lock), a launch-wake-relaunch lock (fixed by the relaunch guard), a slam getting stuck on an enemy's head, hit-stop extending the downed time in co-op, and a sprint draw-attack sliding twice as far.
 - Following SR's M3 decision, gated PRs merged after approval without `sr-playtest`. SR playtests everything on the release PR, #96.
-- Follow-up notes for later milestones are in the task entries below. M4 notes: a target freeze cap, knockback at ledges, a guard source per attack, a lying hurtbox when downed, launch resistance for bosses, and gaps designed against the 6.8 m sprint jump (all on #52). M8 notes: the server measures the slam height and stamps the fresh guard press, decides the knockback direction, and keeps its own attack table; one world-clock provider (ADR 0004).
+- Follow-up notes for later milestones are in the task entries below. M4 notes: a target freeze cap, knockback at ledges, a lying hurtbox when downed, launch resistance for bosses, and gaps designed against the 6.8 m sprint jump (on #52), plus a guard source per attack (ADR 0004). M8 notes: the server measures the slam height, stamps the fresh guard press, decides the knockback direction and keeps its own attack table (ADR 0004); one world-clock provider (on #52).
 
 ## 2026-12-12: M3.4b Aerial attack and air slam
 

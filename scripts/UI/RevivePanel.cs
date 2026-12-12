@@ -114,6 +114,8 @@ public partial class RevivePanel : GatedPanel
 
     protected override void OnClosed()
     {
+        // A close while the player is still dead (it reopens) must not capture the mouse for a frame.
+        if (Player is { } p && IsInstanceValid(p) && !p.IsLiving) return;
         // The camera takes the mouse back on its next frame, once no other panel is open.
         foreach (var node in GetTree().GetNodesInGroup(ThirdPersonCamera.Group))
             if (node is ThirdPersonCamera camera) camera.Recapture();

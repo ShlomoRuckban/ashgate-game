@@ -868,7 +868,66 @@ public sealed class ReviveInvulnEndsOnAttackScenario : Scenario
     }
 }
 
-/// <summary>A revive panel closed while the player is still dead (a missed event, or anything else) opens again on the next physics frame.</summary>
+/// <summary>
+/// A guard key held through the death and the revive doesn't raise the guard when input comes back, so it doesn't end the
+/// revive window; a fresh press does. Closing the Esc menu with Q held doesn't raise the guard either, until Q is pressed again.
+/// </summary>
+public sealed class ReviveHeldGuardKeepsInvulnScenario : Scenario
+{
+    private const int KillAt = 8;
+    private const int ReviveAt = 50;
+    private readonly LifeBench _b = new();
+    private Hitbox? _kill;
+
+    public override string Name => "revive_held_guard_keeps_invuln";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
+            _b.Listen(ctx);
+            _kill = LifeBench.Strike(ctx, "scenario_guard_kill", 100_000);
+        }, "player in the clear, a killing hit ready")
+        .Press(3, InputActions.Guard)
+        .Check(6, "Q held raises the guard", ctx => LifeBench.Player(ctx).Motor.IsGuarding)
+        .At(KillAt, ctx =>
+        {
+            // From just behind, outside the guard's frontal arc (the hitbox is the attacker).
+            var player = LifeBench.Player(ctx);
+            _kill!.GlobalPosition = player.GlobalPosition + player.GlobalBasis.Z * 0.35f;
+            _kill.Activate(1);
+        }, "kill the guarding player from behind")
+        .Check(KillAt + 1, "dead", ctx => !LifeBench.Player(ctx).IsLiving && _b.DiedFrames.Count == 1)
+        .At(ReviveAt, LifeBench.PressRevive, "press Revive with Q still held")
+        .Check(ReviveAt + 2, "revived with Q held: invulnerable, the cue running, no guard", ctx =>
+            LifeBench.Player(ctx) is { IsLiving: true, IsInvulnerable: true, ReviveCueRunning: true } p && !p.Motor.IsGuarding && Input.IsActionPressed(InputActions.Guard))
+        .Release(ReviveAt + 5, InputActions.Guard)
+        .Check(ReviveAt + 7, "still invulnerable after letting go", ctx => LifeBench.Player(ctx) is { IsInvulnerable: true, ReviveCueRunning: true })
+        .Press(ReviveAt + 10, InputActions.Guard)
+        .Check(ReviveAt + 11, "a fresh Q raises the guard and ends the window", ctx =>
+            LifeBench.Player(ctx) is { IsInvulnerable: false, ReviveCueRunning: false } p && p.Motor.IsGuarding)
+        .Release(ReviveAt + 12, InputActions.Guard)
+
+        .Press(80, InputActions.Guard)
+        .Check(82, "guarding again", ctx => LifeBench.Player(ctx).Motor.IsGuarding)
+        .Tap(84, InputActions.SystemMenu)
+        .Check(85, "the menu is open", ctx => GateWatch.Menu(ctx).IsOpen)
+        .Tap(90, InputActions.SystemMenu)
+        .Check(91, "the menu is closed", ctx => !GateWatch.Menu(ctx).IsOpen)
+        .Check(93, "Q still held after the menu raises no guard", ctx => !LifeBench.Player(ctx).Motor.IsGuarding && Input.IsActionPressed(InputActions.Guard))
+        .Check(100, "still no guard", ctx => !LifeBench.Player(ctx).Motor.IsGuarding)
+        .Release(102, InputActions.Guard)
+        .Press(105, InputActions.Guard)
+        .Check(106, "a fresh Q raises it", ctx => LifeBench.Player(ctx).Motor.IsGuarding)
+        .Release(107, InputActions.Guard)
+        .End(108);
+}
+
+/// <summary>
+/// A revive panel closed while the player is still dead (a missed event, or anything else) opens again on the next physics
+/// frame, and that close doesn't ask the camera to take the mouse back; the close on revive does.
+/// </summary>
 public sealed class RevivePanelReopensWhileDeadScenario : Scenario
 {
     private readonly LifeBench _b = new();
@@ -886,12 +945,15 @@ public sealed class RevivePanelReopensWhileDeadScenario : Scenario
         }, "player in the clear, a killing hit ready")
         .At(5, ctx => LifeBench.HitNow(_kill!, LifeBench.Player(ctx)), "kill")
         .Check(6, "dead with the panel open", ctx => !LifeBench.Player(ctx).IsLiving && LifeBench.Panel(ctx).IsOpen)
+        .At(9, ctx => GateWatch.Cam(ctx).ReleaseForFocusLoss(), "the window loses focus while dead")
         .At(10, ctx => LifeBench.Panel(ctx).Close(), "close the panel while dead")
-        .Check(10, "the panel is closed", ctx => !LifeBench.Panel(ctx).IsOpen)
+        .Check(10, "the panel is closed and didn't ask the camera to take the mouse back", ctx =>
+            !LifeBench.Panel(ctx).IsOpen && !GateWatch.Cam(ctx).CaptureWanted)
         .Check(12, "the panel opened again, its button waiting on the delay", ctx =>
             LifeBench.Panel(ctx) is { IsOpen: true } panel && panel.ReviveButton.Disabled && UiInputGate.IsHeld)
         .Check(50, "and it offers the revive after the delay", ctx => LifeBench.Panel(ctx).OffersRevive)
         .At(50, LifeBench.PressRevive, "press Revive")
-        .Check(52, "revived, the panel closed", ctx => LifeBench.Player(ctx).IsLiving && !LifeBench.Panel(ctx).IsOpen)
+        .Check(52, "revived, the panel closed and the camera wants the mouse again", ctx =>
+            LifeBench.Player(ctx).IsLiving && !LifeBench.Panel(ctx).IsOpen && GateWatch.Cam(ctx).CaptureWanted)
         .End(53);
 }

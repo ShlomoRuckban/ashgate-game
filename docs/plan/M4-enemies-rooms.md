@@ -4,9 +4,9 @@ Goal: the Warrior clears a short greybox dungeon: rooms whose gates seal until t
 
 Refined in task M4.0 against what M3 built (`docs/progress.md`, M3 entries, their "For M4" notes and the M4 questions on #52). Tasks too big for one chat are split: the outline's M4.1 into M4.1a/b/c (M4.1c is new: how the player reacts to enemy hits), M4.2 into M4.2a/b, M4.3 into M4.3a/b/c, M4.4 into M4.4a/b/c, M4.5 into M4.5a/b/c, M4.6 into M4.6a/b/c (M4.6a adds player HP and death, which M3 left out and revives need).
 
-## Gates in M4
+## How gates work in M4 (SR decision, 2026-12-12)
 
-The `Gate: SR playtest` lines mark the tasks whose feel or looks SR has to judge: M4.2b (telegraph zones), M4.5b and M4.5c (boss patterns). They follow `plan/README.md` step 9 (the `sr-playtest` label, SR merges) unless SR extends the M3 batching (approved gated PRs merge at once, SR playtests on the release PR) to M4. That is an open question for SR. Every other task is judged at the release playtest.
+The M3 rule carries over. The `Gate: SR playtest` lines still mark the tasks whose feel or looks SR has to judge: M4.2b (telegraph zones), M4.5b and M4.5c (boss patterns). During M4 an approved gated PR is squash-merged into `dev` like any other task: no `sr-playtest` label, no waiting for SR, and gates don't block the tasks that depend on them. SR playtests everything together at the end, on the release PR; feel fixes become follow-up tasks. Open design questions don't block either: the task picks the option it recommends, records it as the working assumption (in `progress.md` and the PR), and the question goes to the pinned Decisions for SR issue (#52) for SR to answer at the end.
 
 ## Working assumptions (SR has not answered yet)
 

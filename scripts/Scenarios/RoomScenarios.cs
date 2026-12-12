@@ -628,6 +628,40 @@ public sealed class RoomKillDuringSpawnInScenario : Scenario
 }
 
 /// <summary>
+/// A living enemy freed without dying (as a scene change or a stray free does) counts as dead, so the room can't stall:
+/// one wave 1 grunt is freed alive and the other killed, and wave 2 still starts.
+/// </summary>
+public sealed class RoomEnemyFreedAliveScenario : Scenario
+{
+    private const int Free = 130;
+    private const int Last = 200;
+    private readonly RoomBench _b = new();
+
+    public override string Name => "room_enemy_freed_alive";
+    public override string ScenePath => RoomBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => _b.Start(ctx, RoomBench.OnTrigger), "the player on the trigger")
+            .Check(Free - 1, "setup: sealed, wave 1's two grunts stand", ctx =>
+                RoomBench.Room(ctx).Flow.Phase == RoomPhase.Sealed && RoomBench.Live(ctx).Count == 2 && RoomBench.Live(ctx).All(e => !e.Enemy.IsSpawning))
+            .At(Free, ctx =>
+            {
+                var live = RoomBench.Live(ctx);
+                live[0].Enemy.QueueFree();
+                live[1].Enemy.Kill(RoomBench.Tick);
+            }, "free one grunt alive, kill the other");
+        _b.EveryFrame(s, Free, Last, _ => { }, "record");
+        s.Check(Last, "wave 2 started", ctx =>
+            {
+                ctx.Log($"events {_b.EventsText()}");
+                return _b.FirstFrame(RoomEventKind.WaveStarted, 1) > Free && RoomBench.Room(ctx).Flow.WaveIndex == 1;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
 /// A living grunt teleported out of the sealed room (into the entry corridor, past the closed gate) is back at its spawn
 /// point within the room's out-of-bounds time: the same node with the same room id, and the room still counts every
 /// living enemy (its live ids match its live enemy nodes).

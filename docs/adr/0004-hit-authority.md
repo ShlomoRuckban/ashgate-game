@@ -12,7 +12,7 @@ Date: 2026-12-12. Status: accepted.
 - **Order:** claims are resolved together once per world tick (the physics tick; the server's tick in M8), ordered by world tick, then attacker id, then target id. The result never depends on which hitbox reported first.
 - **Presentation reacts only to resolved hit events**, never to overlaps: counters, flinch, overlay text, and later hit-stop, knockback, sparks and damage numbers.
 - **Where it runs:** in solo the resolver runs locally (the `HitPipeline` autoload). In M8 the dungeon server runs the same code; clients send claims and receive events.
-- **Hit-stop (M3.3a):** when hit-stops overlap on a character, the longest remaining one applies (max), never the sum.
+- **Hit-stop (M3.3a):** when hit-stops overlap on a character, the longest remaining one applies (max), never the sum. Hit-stop and knockback are attack data (`AttackSpec.Reaction`); the resolver copies them into a landed hit's event (an avoided hit carries none), so the authority decides them like damage. Hit-stop is counted on the world tick ("frozen through world tick X"); knockback pushes the target away from the attacker's position after the hit-stop.
 - **Clocks:** a hitbox's lifetime counts its owner's ticks (it advances only when the owner steps it), so hit-stop freezes a swing's hitbox with its owner.
 
 ## Why

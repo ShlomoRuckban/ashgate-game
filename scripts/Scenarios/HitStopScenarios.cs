@@ -77,6 +77,8 @@ public sealed class HitStopFreezesBothScenario : Scenario
                 _w.Setup(ctx);
                 SparringSetup.Quiet(ctx);
                 FeedbackRig.Feedback().ShakeEnabled = true;
+                // Side view, so the screenshot shows the sword in the dummy; the camera doesn't change an attack with no direction held.
+                PlayerMovementScenario.Camera(ctx).SetLook(Mathf.DegToRad(120), Mathf.DegToRad(-15));
             }, "player in front of the dummy, shake on")
             .Check(Begin - 1, "the shipped L1 has a hit-stop and a knockback", ctx =>
                 AttackWatch.Player(ctx).Motor.Chain.Tuning.Left[0] is { HitStopTicks: > 0, KnockbackDistance: > 0f, KnockbackTicks: > 0 });
@@ -264,7 +266,7 @@ public sealed class KnockbackWallsScenario : Scenario
         var contactZ = HitStopSetup.NorthWallFace + HitStopSetup.DummyRadius;
         s.At(0, ctx =>
             {
-                DodgeSetup.Place(ctx, new Vector3(3f, 0f, 3f));
+                DodgeSetup.Place(ctx, new Vector3(-2f, 0f, 3f));
                 SparringSetup.Quiet(ctx);
                 DummySetup.Dummy(ctx).Teleport(NearWall);
                 _headOn = HitStopSetup.Strike(ctx, "scenario_push_head_on", NearWall, new Vector3(0, 0, 1f), knockback: Distance, knockbackTicks: Ticks);

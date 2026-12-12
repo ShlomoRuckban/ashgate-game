@@ -59,6 +59,7 @@ internal sealed class EnemySim
             foreach (var zone in start.Zones) Runs.Add(new TelegraphRun(zone.Zone, start.CasterPose, zone.Anchor));
         }
         Life.State.Unflinchable = output.Uninterruptible;
+        Life.State.HoldsPoise = output.Uninterruptible;
         Yaw = output.Facing;
         if (input.Ticked && output.MoveTarget is { } target)
         {

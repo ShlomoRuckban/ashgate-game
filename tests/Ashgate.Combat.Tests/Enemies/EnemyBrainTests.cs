@@ -376,7 +376,7 @@ public class EnemyBrainTests
     }
 
     [Fact]
-    public void A_poise_break_in_the_tail_cancels_the_attack_and_the_body_flinches()
+    public void Hits_in_the_tail_hold_poise_at_one_so_the_attack_lands_and_the_next_hit_after_it_goes_live_breaks_it()
     {
         var heavy = new EnemyTuning { SpawnInTicks = 0, Target = new TargetTuning { Poise = new PoiseTuning { MaxPoise = 50 } } };
         var sim = new EnemySim(1, Tuning(), new AttackSlots(), new Vector2(0f, 1f), heavy);
@@ -385,24 +385,27 @@ public class EnemyBrainTests
         RunUntil(sim, ref tick, players, BrainPhase.Windup);
         StepUntil(sim, ref tick, players, () => sim.Brain.InUninterruptibleTail);
         Assert.True(sim.Life.State.Unflinchable);
+        Assert.True(sim.Life.State.HoldsPoise);
 
         Assert.Equal(TargetReaction.Absorbed, sim.Hit(tick, poiseDamage: 30).Reaction);
+        Assert.Equal(TargetReaction.Absorbed, sim.Hit(tick, poiseDamage: 30).Reaction);
         Assert.Equal(TargetState.Standing, sim.Life.State.State);
-        Assert.Equal(TargetReaction.Moved, sim.Hit(tick, poiseDamage: 30).Reaction);
+        Assert.Equal(PoiseState.Armored, sim.Life.State.Poise.State);
+        Assert.Equal(1f, sim.Life.State.Poise.Current);
+
+        RunUntil(sim, ref tick, players, BrainPhase.Attack);
+        Assert.False(sim.Last.CancelZones);
+        Assert.Single(sim.ActivationTicks);
+        Assert.False(sim.Life.State.HoldsPoise);
+        Assert.Equal(TargetReaction.Moved, sim.Hit(tick, poiseDamage: 1).Reaction);
         Assert.Equal(TargetState.Flinch, sim.Life.State.State);
         Assert.Equal(PoiseState.Broken, sim.Life.State.Poise.State);
-
-        Assert.True(sim.Step(++tick, players).CancelZones);
-        Assert.Equal(BrainPhase.Interrupted, sim.Brain.Phase);
-        Assert.All(sim.Runs, r => Assert.Equal(TelegraphPhase.Done, r.Phase));
-        for (var i = 0; i < 60; i++) sim.Step(++tick, players);
-        Assert.Empty(sim.ActivationTicks);
     }
 
-    public enum LastTickInterrupt { PoiseBreakInTail, FlinchWithNoTail, Death, GaugeBroken, LaunchWithGaugeOpen }
+    public enum LastTickInterrupt { PoiseBreakWithNoTail, FlinchWithNoTail, Death, GaugeBroken, LaunchWithGaugeOpen }
 
     [Theory]
-    [InlineData(LastTickInterrupt.PoiseBreakInTail)]
+    [InlineData(LastTickInterrupt.PoiseBreakWithNoTail)]
     [InlineData(LastTickInterrupt.FlinchWithNoTail)]
     [InlineData(LastTickInterrupt.Death)]
     [InlineData(LastTickInterrupt.GaugeBroken)]
@@ -415,22 +418,22 @@ public class EnemyBrainTests
             MaxHp = 10,
             Target = new TargetTuning
             {
-                Poise = new PoiseTuning { MaxPoise = kind == LastTickInterrupt.PoiseBreakInTail ? 50 : 0 },
+                Poise = new PoiseTuning { MaxPoise = kind == LastTickInterrupt.PoiseBreakWithNoTail ? 50 : 0 },
                 Launch = kind == LastTickInterrupt.LaunchWithGaugeOpen ? LaunchRule.WhileGaugeBroken : LaunchRule.Always,
             },
         };
-        var tail = kind == LastTickInterrupt.FlinchWithNoTail ? 0 : Tail;
+        var tail = kind is LastTickInterrupt.FlinchWithNoTail or LastTickInterrupt.PoiseBreakWithNoTail ? 0 : Tail;
         var sim = new EnemySim(1, Tuning() with { UninterruptibleTailTicks = tail }, new AttackSlots(), new Vector2(0f, 1f), body);
         BrainPlayer[] players = [Player(0f, 0f)];
         var tick = 0L;
         RunUntil(sim, ref tick, players, BrainPhase.Windup);
         StepUntil(sim, ref tick, players, () => sim.Brain.WindupElapsed >= Windup);
         Assert.Equal(Windup, sim.Brain.WindupElapsed);
-        Assert.Equal(kind != LastTickInterrupt.FlinchWithNoTail, sim.Life.State.Unflinchable);
+        Assert.Equal(tail > 0, sim.Life.State.Unflinchable);
 
         switch (kind)
         {
-            case LastTickInterrupt.PoiseBreakInTail:
+            case LastTickInterrupt.PoiseBreakWithNoTail:
                 sim.Hit(tick, damage: 1, poiseDamage: 60);
                 Assert.Equal(TargetState.Flinch, sim.Life.State.State);
                 break;

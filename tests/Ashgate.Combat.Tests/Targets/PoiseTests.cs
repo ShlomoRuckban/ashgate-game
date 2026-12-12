@@ -485,6 +485,26 @@ public class PoiseTests
     }
 
     [Fact]
+    public void While_it_holds_poise_hits_stop_at_one_and_the_next_hit_without_it_breaks()
+    {
+        var b = Target(Heavy(max: 100, broken: 600));
+        b.M.Unflinchable = true;
+        b.M.HoldsPoise = true;
+        Assert.Equal(TargetReaction.Absorbed, b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Basic, 60));
+        Assert.Equal(TargetReaction.Absorbed, b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Basic, 60));
+        Assert.Equal(TargetReaction.Absorbed, b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Launcher, 60));
+        Assert.Equal(1f, b.M.Poise.Current);
+        Assert.Equal(PoiseState.Armored, b.M.Poise.State);
+        Assert.Equal(TargetState.Standing, b.M.State);
+
+        b.M.Unflinchable = false;
+        b.M.HoldsPoise = false;
+        Assert.Equal(TargetReaction.Moved, b.M.TakeHit(HitOutcome.Hit, Away, Push, Dt, AttackKind.Basic, 1));
+        Assert.Equal(PoiseState.Broken, b.M.Poise.State);
+        Assert.Equal(TargetState.Flinch, b.M.State);
+    }
+
+    [Fact]
     public void An_unflinchable_target_still_reacts_to_its_killing_blow()
     {
         var b = Target();

@@ -14,12 +14,22 @@ namespace Ashgate.Enemies;
 public partial class EnemyKindData : Resource
 {
     private static readonly EnemyBrainTuning BrainDefaults = new();
+    private static readonly PoiseTuning PoiseDefaults = new();
 
     [ExportGroup("Life")]
     [Export(PropertyHint.Range, "1,100000,1")] public int MaxHp { get; set; } = new EnemyTuning().MaxHp;
 
     /// <summary>0: never armored, so every landed hit flinches it.</summary>
     [Export(PropertyHint.Range, "0,10000,1")] public int MaxPoise { get; set; }
+
+    /// <summary>Own ticks without a landed hit after which partial poise damage refills to max.</summary>
+    [Export(PropertyHint.Range, "1,3600,1,suffix:ticks")] public int PoiseRecoverDelayTicks { get; set; } = PoiseDefaults.RecoverDelayTicks;
+
+    /// <summary>Own ticks its poise stays Broken (hits flinch it and launchers launch it).</summary>
+    [Export(PropertyHint.Range, "1,3600,1,suffix:ticks")] public int PoiseBrokenTicks { get; set; } = PoiseDefaults.BrokenTicks;
+
+    /// <summary>Own ticks its poise takes to climb back to max after Broken.</summary>
+    [Export(PropertyHint.Range, "0,3600,1,suffix:ticks")] public int PoiseRefillTicks { get; set; } = PoiseDefaults.RefillTicks;
 
     /// <summary>When a launcher launches it.</summary>
     [Export] public LaunchRule Launch { get; set; } = LaunchRule.Always;
@@ -74,6 +84,15 @@ public partial class EnemyKindData : Resource
         problems = tactics.Problems;
         return tactics;
     }
+
+    /// <summary>The poise numbers as engine-free data (sanitized with the enemy's tuning).</summary>
+    public PoiseTuning ToPoiseTuning() => new()
+    {
+        MaxPoise = MaxPoise,
+        RecoverDelayTicks = PoiseRecoverDelayTicks,
+        BrokenTicks = PoiseBrokenTicks,
+        RefillTicks = PoiseRefillTicks,
+    };
 
     /// <summary>The brain numbers as engine-free data (the brain sanitizes them).</summary>
     public EnemyBrainTuning ToBrainTuning() => new()

@@ -254,9 +254,16 @@ public sealed class TargetStateMachine
     /// cause no flinch, knockback, launch or pop. Only a launch rule that is gated and open right now
     /// (<see cref="LaunchRule.WhileGaugeBroken"/> with the gauge broken, <see cref="LaunchRule.WhilePoiseBroken"/> with poise
     /// <see cref="PoiseState.Broken"/>) still lets a launcher launch it and a hit pop or slam it in the air. Poise still takes damage,
-    /// and the hit that breaks the poise is earned: it reacts as if the target weren't unflinchable (later hits while broken don't).
+    /// and the hit that breaks the poise is earned: it reacts as if the target weren't unflinchable (later hits while broken don't),
+    /// unless <see cref="HoldsPoise"/> keeps the poise from breaking.
     /// </summary>
     public bool Unflinchable { get; set; }
+
+    /// <summary>
+    /// Set by the owner while a windup can't be interrupted: hits still take poise, but never below 1, so the break
+    /// comes on the first hit after the attack goes live and a mashed armored enemy still attacks (working assumption 8).
+    /// </summary>
+    public bool HoldsPoise { get; set; }
 
     /// <summary>Whether a launcher would launch the target now, by its <see cref="TargetTuning.Launch"/> rule.</summary>
     public bool Launchable => Tuning.Launch switch
@@ -344,7 +351,7 @@ public sealed class TargetStateMachine
         if (outcome != HitOutcome.Hit || State is TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead)
             return TargetReaction.Ignored;
         var wasBroken = Poise.State == PoiseState.Broken;
-        if (!_killingBlow && !Poise.TakeHit(poiseDamage)) return TargetReaction.Absorbed;
+        if (!_killingBlow && !Poise.TakeHit(poiseDamage, HoldsPoise)) return TargetReaction.Absorbed;
         var breaksPoise = !wasBroken && Poise.State == PoiseState.Broken;
         var launchable = Launchable;
         var superArmor = Unflinchable && !_killingBlow && !breaksPoise;

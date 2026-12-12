@@ -531,6 +531,7 @@ public sealed class GruntArmoredWindupTellScenario : GruntCloseScenario
                 }
                 _armoredFrames++;
                 if (g.ArmorTellShown) _armoredShown++;
+                if (brain.WindupElapsed == 18) ctx.Screenshot("armored_tell");
             }
             // The second windup is armored throughout; the third is fresh again: off before its tail, on in it.
             if (inWindup && ai.AttacksStarted == 3)

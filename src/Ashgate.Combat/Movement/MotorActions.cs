@@ -19,7 +19,7 @@ public interface IMotorActions
 /// Takes motor presses from an <see cref="InputBuffer"/>: a Dodge at most
 /// <see cref="DodgeTuning.BufferTicks"/> old, a Jump at most
 /// <see cref="MovementTuning.JumpBufferTicks"/> old. Set <see cref="Now"/>
-/// to the current tick before each <see cref="CharacterMotor.Step"/>.
+/// to the character's current gameplay tick before each <see cref="CharacterMotor.Step"/>.
 /// </summary>
 public sealed class BufferedMotorActions(InputBuffer buffer, int jumpBufferTicks, int dodgeBufferTicks) : IMotorActions
 {

@@ -10,9 +10,10 @@ using Godot;
 namespace Ashgate.Characters;
 
 /// <summary>
-/// The player's body. Each physics tick it reads the <see cref="PlayerInput"/>
-/// frame (never raw keys), runs the engine-free <see cref="CharacterMotor"/>,
-/// moves with <c>MoveAndSlide</c> and turns to the motor's facing.
+/// The player's body. Each gameplay tick (<see cref="PlayerInput.Clock"/>) it reads
+/// the <see cref="PlayerInput"/> frame (never raw keys), runs the engine-free
+/// <see cref="CharacterMotor"/>, moves with <c>MoveAndSlide</c> and turns to the
+/// motor's facing. While the clock is paused the body stays where it is.
 /// Tunables are the exported properties below.
 /// </summary>
 public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHittable
@@ -58,11 +59,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private Node3D? _visual;
     private CharacterMotor _motor = new(new MovementTuning());
     private BufferedMotorActions? _actions;
+    private long _lastStepTick = long.MinValue;
 
     /// <summary>The movement state; read-only for other nodes.</summary>
     public CharacterMotor Motor => _motor;
 
-    /// <summary>Events of the latest physics tick.</summary>
+    /// <summary>Events of the latest physics tick (none while the gameplay clock is paused).</summary>
     public MotorEvents LastEvents { get; private set; }
 
     /// <summary>Dev cheat: hits are ignored (<see cref="HitRules"/>). Only the dev console sets it.</summary>
@@ -112,6 +114,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _PhysicsProcess(double delta)
     {
         var input = _input!;
+        // One motor step per gameplay tick: none while the clock is paused.
+        if (input.Tick == _lastStepTick)
+        {
+            LastEvents = MotorEvents.None;
+            return;
+        }
+        _lastStepTick = input.Tick;
         var frame = input.Frame;
         // PlayerInput builds its buffer in _Ready, which may run after ours.
         _actions ??= new BufferedMotorActions(input.Buffer, _motor.Tuning.JumpBufferTicks, _motor.Dodge.BufferTicks);

@@ -110,6 +110,13 @@ public sealed class InputBuffer
         return false;
     }
 
+    /// <summary>Consumes every unconsumed command matching <paramref name="match"/>, whatever its age.</summary>
+    public void ConsumeAll(Func<InputCommand, bool> match)
+    {
+        foreach (var e in _entries)
+            if (!e.Consumed && match(e.Command)) e.Consumed = true;
+    }
+
     /// <summary>
     /// The current run of presses, oldest first: empty when the newest press is
     /// more than <see cref="WindowTicks"/> old at <paramref name="now"/>;

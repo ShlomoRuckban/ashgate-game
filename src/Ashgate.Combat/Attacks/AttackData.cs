@@ -24,6 +24,9 @@ public enum AttackCancels
 {
     None = 0,
     Dodge = 1 << 0,
+
+    /// <summary>Every flag defined above; sanitizing drops the others.</summary>
+    Known = Dodge,
 }
 
 /// <summary>
@@ -49,6 +52,12 @@ public readonly record struct TickWindow(int Start, int End)
 /// </summary>
 public sealed record AttackData
 {
+    /// <summary>Longest lunge sanitizing allows, in metres.</summary>
+    public const float MaxLungeDistance = 5f;
+
+    /// <summary>Farthest a hitbox centre may sit from the body on any axis, in metres.</summary>
+    public const float MaxHitboxReach = 5f;
+
     /// <summary>Name for logs and the debug overlay, for example "L1".</summary>
     public string Id { get; init; } = "attack";
 
@@ -101,7 +110,11 @@ public sealed record AttackData
     /// <summary>Lunge distance covered on each startup and active tick.</summary>
     public float LungePerTick => LungeDistance / (StartupTicks + ActiveTicks);
 
-    /// <summary>A copy where every invalid value is back at its default (windows are clipped to the attack), with one line per fix.</summary>
+    /// <summary>
+    /// A copy where every invalid value is back at its default, with one line per fix.
+    /// Windows are clipped to open no earlier than the end of the active ticks and close
+    /// by the last tick; the lunge and hitbox offset are capped.
+    /// </summary>
     public AttackData Sanitized(out List<string> problems)
     {
         var d = new AttackData();
@@ -133,13 +146,17 @@ public sealed record AttackData
         var active = Ticks(ActiveTicks, 1, d.ActiveTicks, nameof(ActiveTicks));
         var recovery = Ticks(RecoveryTicks, 0, d.RecoveryTicks, nameof(RecoveryTicks));
         var last = startup + active + recovery - 1;
+        var firstOpen = startup + active;
 
         TickWindow Window(TickWindow w, string name)
         {
             if (w.IsEmpty) return TickWindow.None;
-            var clipped = new TickWindow(Math.Max(w.Start, 0), Math.Min(w.End, last));
-            if (clipped != w) found.Add($"{Id} {name} {w.Start}-{w.End} must lie within ticks 0-{last}; using {clipped.Start}-{clipped.End}");
-            return clipped.IsEmpty ? TickWindow.None : clipped;
+            var clipped = new TickWindow(Math.Max(w.Start, firstOpen), Math.Min(w.End, last));
+            if (clipped == w) return w;
+            var result = clipped.IsEmpty ? TickWindow.None : clipped;
+            var shown = result.IsEmpty ? "none" : $"{result.Start}-{result.End}";
+            found.Add($"{Id} {name} {w.Start}-{w.End} must lie within ticks {firstOpen}-{last} (after the active ticks); using {shown}");
+            return result;
         }
 
         var size = HitboxSize;
@@ -155,6 +172,22 @@ public sealed record AttackData
             found.Add($"{Id} {nameof(HitboxOffset)} {offset} must be finite; using {d.HitboxOffset}");
             offset = d.HitboxOffset;
         }
+        else
+        {
+            var capped = Vector3.Clamp(offset, new Vector3(-MaxHitboxReach), new Vector3(MaxHitboxReach));
+            if (capped != offset) found.Add($"{Id} {nameof(HitboxOffset)} {offset} must be within {MaxHitboxReach} on every axis; using {capped}");
+            offset = capped;
+        }
+
+        var lunge = NonNegative(LungeDistance, d.LungeDistance, nameof(LungeDistance));
+        if (lunge > MaxLungeDistance)
+        {
+            found.Add($"{Id} {nameof(LungeDistance)} {lunge} must be at most {MaxLungeDistance}; using {MaxLungeDistance}");
+            lunge = MaxLungeDistance;
+        }
+
+        var cancels = CancelledBy & AttackCancels.Known;
+        if (cancels != CancelledBy) found.Add($"{Id} {nameof(CancelledBy)} {(int)CancelledBy} has unknown flags; using {cancels}");
 
         var result = new AttackData
         {
@@ -164,11 +197,11 @@ public sealed record AttackData
             RecoveryTicks = recovery,
             ChainWindow = Window(ChainWindow, nameof(ChainWindow)),
             CancelWindow = Window(CancelWindow, nameof(CancelWindow)),
-            CancelledBy = CancelledBy,
+            CancelledBy = cancels,
             Damage = Ticks(Damage, 0, d.Damage, nameof(Damage)),
             HitboxOffset = offset,
             HitboxSize = size,
-            LungeDistance = NonNegative(LungeDistance, d.LungeDistance, nameof(LungeDistance)),
+            LungeDistance = lunge,
             MoveSpeedFactor = Factor(MoveSpeedFactor, d.MoveSpeedFactor, nameof(MoveSpeedFactor)),
             TurnSpeedFactor = Factor(TurnSpeedFactor, d.TurnSpeedFactor, nameof(TurnSpeedFactor)),
         };

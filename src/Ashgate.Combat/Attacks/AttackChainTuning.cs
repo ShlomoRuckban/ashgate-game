@@ -68,8 +68,13 @@ public sealed record AttackChainTuning
         return count < 2 ? null : new ChainStep(click, Math.Min(next, count));
     }
 
-    /// <summary>A copy where every invalid value is back at its default, with one line per fix.</summary>
-    public AttackChainTuning Sanitized(out List<string> problems)
+    /// <summary>
+    /// A copy where every invalid value is back at its default, with one line per fix.
+    /// <paramref name="inputWindowTicks"/> is the input buffer's own window
+    /// (<see cref="InputBuffer.WindowTicks"/>): a click is gone from it after that
+    /// long, so a longer <see cref="BufferTicks"/> is cut down to it.
+    /// </summary>
+    public AttackChainTuning Sanitized(out List<string> problems, int? inputWindowTicks = null)
     {
         var found = new List<string>();
         var buffer = BufferTicks;
@@ -77,6 +82,11 @@ public sealed record AttackChainTuning
         {
             found.Add($"{nameof(BufferTicks)} {buffer} must be 0 or more; using {new AttackChainTuning().BufferTicks}");
             buffer = new AttackChainTuning().BufferTicks;
+        }
+        if (inputWindowTicks is { } window && buffer > window)
+        {
+            found.Add($"{nameof(BufferTicks)} {buffer} is longer than the input buffer window {window}; using {window}");
+            buffer = window;
         }
 
         IReadOnlyList<AttackData> Chain(IReadOnlyList<AttackData>? chain, IReadOnlyList<AttackData> fallback, string name)
@@ -106,23 +116,24 @@ public sealed record AttackChainTuning
     }
 
     // Placeholder numbers until M3.2c ships the Warrior's data file; also the fallback for missing data.
+    // Finishers can't be dodge-cancelled early in their recovery, and mixing buttons stays below the plain LMB chain.
     private static readonly AttackData[] DefaultLeft =
     [
         new() { Id = "L1", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 10, LungeDistance = 0.5f },
         new() { Id = "L2", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 12, LungeDistance = 0.5f },
         new()
         {
-            Id = "L3", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 21, ChainWindow = TickWindow.None, CancelWindow = new(13, 33), Damage = 18,
+            Id = "L3", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 21, ChainWindow = TickWindow.None, CancelWindow = new(22, 33), Damage = 18,
             LungeDistance = 1f, HitboxSize = new Vector3(2.2f, 1.2f, 1.6f),
         },
     ];
 
     private static readonly AttackData[] DefaultRight =
     [
-        new() { Id = "R1", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 17, ChainWindow = new(13, 29), CancelWindow = new(13, 29), Damage = 13, LungeDistance = 0.6f },
+        new() { Id = "R1", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 17, ChainWindow = new(13, 29), CancelWindow = new(13, 29), Damage = 10, LungeDistance = 0.6f },
         new()
         {
-            Id = "R2", StartupTicks = 10, ActiveTicks = 5, RecoveryTicks = 23, ChainWindow = TickWindow.None, CancelWindow = new(15, 37), Damage = 17,
+            Id = "R2", StartupTicks = 10, ActiveTicks = 5, RecoveryTicks = 23, ChainWindow = TickWindow.None, CancelWindow = new(26, 37), Damage = 17,
             LungeDistance = 0.8f, HitboxSize = new Vector3(2f, 1.4f, 1.8f),
         },
     ];

@@ -105,13 +105,100 @@ public class AttackDataTests
         var a = AttackSim.Attack("L1", chain: new TickWindow(-2, 30), cancel: new TickWindow(25, 30));
         var fixedData = a.Sanitized(out var problems);
 
-        Assert.Equal(new TickWindow(0, 18), fixedData.ChainWindow);
+        Assert.Equal(new TickWindow(7, 18), fixedData.ChainWindow);
         Assert.True(fixedData.CancelWindow.IsEmpty);
         Assert.Equal(2, problems.Count);
 
         var empty = AttackSim.Attack("L3", chain: new TickWindow(5, 2)).Sanitized(out var none);
         Assert.Equal(TickWindow.None, empty.ChainWindow);
         Assert.Empty(none);
+    }
+
+    [Fact]
+    public void Sanitized_opens_windows_no_earlier_than_the_end_of_the_active_ticks()
+    {
+        var a = AttackSim.Attack("L1", chain: new TickWindow(2, 18), cancel: new TickWindow(0, 5));
+        var fixedData = a.Sanitized(out var problems);
+
+        Assert.Equal(new TickWindow(7, 18), fixedData.ChainWindow);
+        Assert.True(fixedData.CancelWindow.IsEmpty);
+        Assert.Equal(2, problems.Count);
+        Assert.Contains(problems, p => p.Contains("using none", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Sanitized_drops_unknown_cancel_flags_and_caps_lunge_and_hitbox_offset()
+    {
+        var a = AttackSim.Attack("L1") with
+        {
+            CancelledBy = AttackCancels.Dodge | (AttackCancels)(1 << 9),
+            LungeDistance = 40f,
+            HitboxOffset = new Vector3(0f, 1f, -30f),
+        };
+        var fixedData = a.Sanitized(out var problems);
+
+        Assert.Equal(AttackCancels.Dodge, fixedData.CancelledBy);
+        Assert.Equal(AttackData.MaxLungeDistance, fixedData.LungeDistance);
+        Assert.Equal(new Vector3(0f, 1f, -AttackData.MaxHitboxReach), fixedData.HitboxOffset);
+        Assert.Equal(3, problems.Count);
+    }
+
+    [Fact]
+    public void Chain_tuning_sanitizing_cuts_the_buffer_to_the_input_window()
+    {
+        var tuning = new AttackChainTuning { BufferTicks = 25 };
+        Assert.Equal(18, tuning.Sanitized(out var problems, inputWindowTicks: 18).BufferTicks);
+        Assert.Single(problems);
+        Assert.Equal(25, tuning.Sanitized(out var none).BufferTicks);
+        Assert.Empty(none);
+    }
+
+    [Fact]
+    public void Default_finishers_cannot_be_cancelled_early_in_their_recovery()
+    {
+        var t = new AttackChainTuning();
+        foreach (var finisher in new[] { t.Left[^1], t.Right[^1] })
+        {
+            var recoveryStart = finisher.StartupTicks + finisher.ActiveTicks;
+            Assert.True(finisher.CancelWindow.Start >= recoveryStart + finisher.RecoveryTicks / 3,
+                $"{finisher.Id} cancel window opens on tick {finisher.CancelWindow.Start}, recovery starts on {recoveryStart}");
+        }
+    }
+
+    [Fact]
+    public void Default_data_mixing_buttons_deals_clearly_less_per_tick_than_the_plain_LMB_chain()
+    {
+        // Perfect timing: each step is cut at its chain window's first tick, the last runs to its end.
+        var t = new AttackChainTuning();
+        double Rate(IReadOnlyList<ChainStep> path)
+        {
+            var ticks = 0;
+            var damage = 0;
+            for (var i = 0; i < path.Count; i++)
+            {
+                var a = t[path[i]];
+                ticks += i < path.Count - 1 ? a.ChainWindow.Start : a.TotalTicks;
+                damage += a.Damage;
+            }
+            return (double)damage / ticks;
+        }
+
+        IEnumerable<List<ChainStep>> Paths(List<ChainStep> path)
+        {
+            yield return path;
+            foreach (var b in new[] { AttackButton.Left, AttackButton.Right })
+                if (t.Next(path[^1], b) is { } next)
+                    foreach (var p in Paths([.. path, next])) yield return p;
+        }
+
+        var plain = Rate([new(AttackButton.Left, 1), new(AttackButton.Left, 2), new(AttackButton.Left, 3)]);
+        var others = new[] { AttackButton.Left, AttackButton.Right }
+            .SelectMany(b => Paths([new ChainStep(b, 1)]))
+            .Where(p => p.Count < 3 || p.Any(s => s.Button == AttackButton.Right))
+            .ToList();
+        Assert.NotEmpty(others);
+        Assert.All(others, p => Assert.True(Rate(p) <= plain * 0.95,
+            $"{string.Join(">", p.Select(s => $"{s.Button}{s.Step}"))} deals {Rate(p):F3}/tick vs plain LMB {plain:F3}"));
     }
 
     [Fact]

@@ -36,6 +36,9 @@ internal sealed class AttackSim
 
     public Vector3 Position;
 
+    /// <summary>The floor ends at this Z (it exists for Z at or above it), or null for an endless floor.</summary>
+    public float? FloorEndsAtZ;
+
     public long Now { get; private set; } = 100;
 
     public List<Record> Log { get; } = [];
@@ -52,7 +55,8 @@ internal sealed class AttackSim
         _attacks.Now = Now;
         var events = Motor.Step(new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump)), _onFloor, _actions, Dt, _attacks);
         Position += Motor.Velocity * Dt;
-        if (Position.Y <= 0 && Motor.Velocity.Y <= 0)
+        var overFloor = FloorEndsAtZ is not { } edge || Position.Z >= edge;
+        if (overFloor && Position.Y <= 0 && Motor.Velocity.Y <= 0)
         {
             Position.Y = 0;
             _onFloor = true;

@@ -12,8 +12,11 @@ public interface IAttackActions
     /// <summary>The newest LMB or RMB click still waiting, without using it up.</summary>
     bool TryPeekAttack(out InputCommand press);
 
-    /// <summary>Uses up every waiting LMB and RMB click.</summary>
+    /// <summary>Uses up every LMB and RMB click not used yet, whatever its age.</summary>
     void DropAttacks();
+
+    /// <summary>Uses up the clicks that waited longer than the attack buffer, so nothing reads them later. Called once per tick.</summary>
+    void ExpireAttacks();
 }
 
 /// <summary>
@@ -31,10 +34,12 @@ public sealed class BufferedAttackActions(InputBuffer buffer, int bufferTicks) :
         return buffer.TryPeekNewest(now, c => IsWaiting(c, now), out press);
     }
 
-    public void DropAttacks()
+    public void DropAttacks() => buffer.ConsumeAll(AttackButtons.IsAttackClick);
+
+    public void ExpireAttacks()
     {
         var now = Now;
-        while (buffer.TryConsume(now, c => IsWaiting(c, now), out _)) { }
+        buffer.ConsumeAll(c => AttackButtons.IsAttackClick(c) && now - c.Tick > bufferTicks);
     }
 
     private bool IsWaiting(InputCommand c, long now) => AttackButtons.IsAttackClick(c) && now - c.Tick <= bufferTicks;

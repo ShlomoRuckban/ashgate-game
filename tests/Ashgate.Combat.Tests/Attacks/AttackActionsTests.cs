@@ -38,6 +38,34 @@ public class AttackActionsTests
     }
 
     [Fact]
+    public void Expired_click_is_consumed()
+    {
+        var buffer = new InputBuffer(60);
+        buffer.Add(Cmd(100, CommandKind.AttackLeft));
+        buffer.Add(Cmd(105, CommandKind.AttackRight));
+        buffer.Add(Cmd(105, CommandKind.Dodge));
+        var actions = new BufferedAttackActions(buffer, 9) { Now = 110 };
+
+        actions.ExpireAttacks();
+
+        Assert.False(buffer.TryConsume(110, CommandKind.AttackLeft, out _));
+        Assert.True(buffer.TryPeekNewest(110, c => c.Kind == CommandKind.AttackRight, out _));
+        Assert.True(buffer.TryConsume(110, CommandKind.Dodge, out _));
+    }
+
+    [Fact]
+    public void DropAttacks_also_uses_up_clicks_older_than_the_attack_buffer()
+    {
+        var buffer = new InputBuffer(60);
+        buffer.Add(Cmd(100, CommandKind.AttackLeft));
+        var actions = new BufferedAttackActions(buffer, 9) { Now = 115 };
+
+        actions.DropAttacks();
+
+        Assert.False(buffer.TryConsume(115, CommandKind.AttackLeft, out _));
+    }
+
+    [Fact]
     public void DropAttacks_uses_up_every_waiting_click_and_nothing_else()
     {
         var buffer = new InputBuffer(60);

@@ -331,17 +331,17 @@ public class AttackChainTests
     }
 
     [Fact]
-    public void A_buffered_click_pressed_with_a_direction_faces_the_camera_forward_of_its_press()
+    public void A_buffered_click_pressed_with_a_direction_faces_the_current_camera_forward()
     {
         var sim = new AttackSim(AttackSim.Chain());
         var t0 = Start(sim);
         Assert.Equal(0f, sim.Motor.Yaw, 5);
         sim.IdleUntil(t0 + 1);
         sim.Tick(new Vector2(0, -1), 0.5f, L); // tick 2: S held, then released before the window
-        sim.IdleUntil(t0 + 7);
+        while (sim.Now < t0 + 7) sim.Tick(Vector2.Zero, 0.8f); // the camera keeps turning
 
         Assert.Equal((t0 + 7, Left(2)), sim.Starts()[^1]);
-        Assert.Equal(0.5f, sim.Motor.Yaw, 5);
+        Assert.Equal(0.8f, sim.Motor.Yaw, 5);
     }
 
     [Fact]
@@ -383,6 +383,37 @@ public class AttackChainTests
         Start(sim);
         for (var i = 0; i < 15; i++) sim.Tick(new Vector2(1, 0), 0f);
         Assert.Equal(sim.Motor.Tuning.RunSpeed * 0.5f, sim.Motor.Velocity.X, 3);
+    }
+
+    [Fact]
+    public void Chain_does_not_advance_airborne()
+    {
+        var data = AttackSim.Attack("L1") with { LungeDistance = 2f };
+        var sim = new AttackSim(new AttackChainTuning { BufferTicks = 9, Left = [data, data with { Id = "L2" }], Right = [data with { Id = "R1" }] });
+        sim.FloorEndsAtZ = sim.Position.Z - 0.5f;
+        var t0 = Start(sim);
+        sim.IdleUntil(t0 + 6);
+        Assert.True(sim.Position.Y < 0, "the lunge carried the body off the ledge");
+
+        PressAt(sim, t0 + 8, L);
+        sim.IdleUntil(t0 + 19);
+
+        Assert.Single(sim.Starts());
+        Assert.Equal(MotorState.Attacking, sim.At(t0 + 18).State);
+        Assert.Equal(MotorState.Airborne, sim.At(t0 + 19).State);
+        Assert.True(sim.At(t0 + 19).Events.HasFlag(MotorEvents.AttackEnded));
+    }
+
+    [Fact]
+    public void Clicks_that_outlive_the_attack_buffer_are_used_up()
+    {
+        var sim = new AttackSim(AttackSim.Chain(chain: new TickWindow(12, 18)));
+        var t0 = Start(sim);
+        PressAt(sim, t0 + 2, L);
+        sim.IdleUntil(t0 + 11);
+        Assert.True(sim.Buffer.TryPeekNewest(sim.Now, AttackButtons.IsAttackClick, out _));
+        sim.Tick(); // tick 12: the click is 10 ticks old
+        Assert.False(sim.Buffer.TryPeekNewest(sim.Now, AttackButtons.IsAttackClick, out _));
     }
 
     [Fact]

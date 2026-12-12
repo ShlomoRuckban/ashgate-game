@@ -130,6 +130,7 @@ public sealed class CharacterMotor
         var events = UpdateGround(onFloor);
         events |= AdvanceDodge();
         events |= AdvanceAttack();
+        attacks?.ExpireAttacks();
 
         if (CanDodge && actions.TryTakeDodge(out var press))
         {
@@ -152,7 +153,8 @@ public sealed class CharacterMotor
 
         if (State == MotorState.Attacking)
         {
-            if (attacks is not null && TryTakeAttack(attacks, out var next, out var nextClick))
+            // Off a ledge the current step finishes, but the chain needs the floor to go on.
+            if (_onFloor && attacks is not null && TryTakeAttack(attacks, out var next, out var nextClick))
             {
                 StartAttack(input, next, nextClick);
                 events |= MotorEvents.AttackStarted;
@@ -300,13 +302,13 @@ public sealed class CharacterMotor
 
     /// <summary>
     /// With a direction held (now, or when the click was pressed) the attack
-    /// faces the camera's forward; with none it keeps the current facing.
+    /// faces the camera's forward as of now; with none it keeps the current facing.
     /// </summary>
     private void StartAttack(MotorInput input, ChainStep step, InputCommand click)
     {
         if (State != MotorState.Attacking) _attackDrift = new Vector2(Velocity.X, Velocity.Z);
-        if (Directions.FromMove(input.Move) != Direction.None) Yaw = MoveMath.WrapAngle(input.CameraYaw);
-        else if (click.Direction != Direction.None) Yaw = MoveMath.WrapAngle(click.CameraYaw);
+        if (Directions.FromMove(input.Move) != Direction.None || click.Direction != Direction.None)
+            Yaw = MoveMath.WrapAngle(input.CameraYaw);
         State = MotorState.Attacking;
         LandingTicksLeft = 0;
         Chain.Start(step);

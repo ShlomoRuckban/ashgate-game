@@ -245,18 +245,33 @@ public class InputBufferTests
     }
 
     [Fact]
-    public void EndChain_consumes_everything_and_starts_a_new_chain()
+    public void EndChain_consumes_only_the_matched_presses_and_starts_a_new_chain()
     {
         var buffer = new InputBuffer(Window);
+        buffer.Add(Cmd(99, CommandKind.Dodge));
         buffer.Add(Cmd(100));
         buffer.Add(Cmd(104, CommandKind.Jump));
-        buffer.EndChain();
+        buffer.EndChain(2);
         buffer.Add(Cmd(104, CommandKind.AttackRight));
 
         Assert.False(buffer.TryConsume(105, CommandKind.AttackLeft, out _));
         Assert.False(buffer.TryConsume(105, CommandKind.Jump, out _));
         Assert.Equal([CommandKind.AttackRight], buffer.Chain(105).Select(c => c.Kind));
         Assert.True(buffer.TryConsume(105, CommandKind.AttackRight, out _));
+        Assert.True(buffer.TryConsume(105, CommandKind.Dodge, out _));
+    }
+
+    [Fact]
+    public void NewestIsConsumed_follows_the_newest_press()
+    {
+        var buffer = new InputBuffer(Window);
+        Assert.False(buffer.NewestIsConsumed);
+        buffer.Add(Cmd(100));
+        Assert.False(buffer.NewestIsConsumed);
+        Assert.True(buffer.TryConsume(100, CommandKind.AttackLeft, out _));
+        Assert.True(buffer.NewestIsConsumed);
+        buffer.Add(Cmd(101, CommandKind.AttackRight));
+        Assert.False(buffer.NewestIsConsumed);
     }
     [Fact]
     public void Last_step_age_uses_the_press_window_not_the_gap()
@@ -276,7 +291,7 @@ public class InputBufferTests
         var buffer = new InputBuffer(Window, capacity: 2);
         buffer.Add(Cmd(100));
         buffer.Add(Cmd(101));
-        buffer.EndChain();
+        buffer.EndChain(2);
         buffer.Add(Cmd(102, CommandKind.AttackRight));
 
         Assert.Equal(2, buffer.Count);

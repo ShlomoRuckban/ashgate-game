@@ -21,8 +21,8 @@ public interface IAttackActions
 
 /// <summary>
 /// Takes attack clicks from an <see cref="InputBuffer"/>: a click waits at most
-/// <see cref="AttackChainTuning.BufferTicks"/>. Set <see cref="Now"/> to the
-/// current tick before each <see cref="Movement.CharacterMotor.Step"/>.
+/// <see cref="AttackChainTuning.BufferTicks"/>. Set <see cref="Now"/> to the character's
+/// current gameplay tick before each <see cref="Movement.CharacterMotor.Step"/>.
 /// </summary>
 public sealed class BufferedAttackActions(InputBuffer buffer, int bufferTicks) : IAttackActions
 {

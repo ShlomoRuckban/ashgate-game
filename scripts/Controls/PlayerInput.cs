@@ -109,12 +109,14 @@ public partial class PlayerInput : Node
         (InputActions.Holster, HeldButtons.Holster),
     ];
 
+    private static readonly StringName GuardAction = InputActions.Guard;
+
     private static readonly StringName[] SkillActions =
         Enumerable.Range(1, CommandTranslator.SkillSlots).Select(s => (StringName)InputActions.Skill(s)).ToArray();
 
     private static readonly StringName[] GameplayActions = Buttons.Select(b => b.Action).Concat(SkillActions).ToArray();
 
-    // Actions whose current press came from a click that isn't gameplay input; ignored until released.
+    // Actions whose current press isn't gameplay input (a click that isn't, or a guard held through a gate); ignored until released.
     private readonly HashSet<StringName> _dropped = [];
     private ulong _ignoredClick;
 
@@ -134,7 +136,10 @@ public partial class PlayerInput : Node
     public override void _PhysicsProcess(double delta)
     {
         if (Clock.Advance((long)Engine.GetPhysicsFrames()) && (HoldsPressAge?.Invoke() ?? false)) _heldTicks++;
-        Active = ReadsKeys;
+        var active = ReadsKeys;
+        // A guard key held through a gate (a panel, death) must not raise the guard when input comes back: only a fresh press does.
+        if (active && !Active && Input.IsActionPressed(GuardAction) && !Input.IsActionJustPressed(GuardAction)) _dropped.Add(GuardAction);
+        Active = active;
         var raw = Active
             ? Sample(CameraYaw)
             : new RawInput(System.Numerics.Vector2.Zero, HeldButtons.None, HeldButtons.None, CameraYaw: CameraYaw);

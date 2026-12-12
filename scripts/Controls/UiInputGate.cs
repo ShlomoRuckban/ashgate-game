@@ -40,9 +40,10 @@ public static class UiInputGate
     /// <summary>
     /// Holds the gate for <paramref name="owner"/>, on top of the owners already open, and gives it keyboard
     /// focus (the panel below lets go of it). Opening twice counts once and keeps its place. A node outside the tree is refused (it would
-    /// never close from <c>_ExitTree</c>): reported, nothing changes, returns false.
+    /// never close from <c>_ExitTree</c>): reported, nothing changes, returns false. With <paramref name="takesKeys"/>
+    /// false the owner goes under the open owners instead (<see cref="InputGate.OpenBelow"/>): the top and its focus stay.
     /// </summary>
-    public static bool Open(Node owner)
+    public static bool Open(Node owner, bool takesKeys = true)
     {
         if (!GodotObject.IsInstanceValid(owner) || !owner.IsInsideTree())
         {
@@ -50,6 +51,11 @@ public static class UiInputGate
             return false;
         }
         if (Gate.IsOpenBy(owner)) return true;
+        if (!takesKeys)
+        {
+            if (Gate.OpenBelow(owner)) Input.MouseMode = Input.MouseModeEnum.Visible;
+            return true;
+        }
         if (Gate.Top is GatedPanel below && GodotObject.IsInstanceValid(below)) below.ReleaseOwnFocus();
         if (Gate.Open(owner)) Input.MouseMode = Input.MouseModeEnum.Visible;
         FocusTop();

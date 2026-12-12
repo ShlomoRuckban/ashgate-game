@@ -30,6 +30,9 @@ public enum MotorState
 
     /// <summary>Getting up after a knockdown (<see cref="ReactionTuning.GetUpTicks"/>): attacks pass over; presses stay buffered.</summary>
     GettingUp,
+
+    /// <summary>Dead (<see cref="CharacterMotor.Die"/>) until <see cref="CharacterMotor.Revive"/>: no input, presses are dropped, attacks pass over.</summary>
+    Dead,
 }
 
 [Flags]
@@ -164,11 +167,12 @@ public sealed class CharacterMotor
     /// <summary>Ticks of knockback left (the push runs only while reacting).</summary>
     public int KnockbackTicksLeft => _knockbackTicksLeft;
 
-    /// <summary>How the body lies, as far as hits care: every attack, the down attack included, passes over a floored or getting-up player.</summary>
+    /// <summary>How the body lies, as far as hits care: every attack, the down attack included, passes over a floored, getting-up or dead player.</summary>
     public TargetPosture Posture => State switch
     {
         MotorState.KnockedDown => TargetPosture.Floored,
         MotorState.GettingUp => TargetPosture.GettingUp,
+        MotorState.Dead => TargetPosture.Dead,
         _ => TargetPosture.Upright,
     };
 
@@ -337,6 +341,13 @@ public sealed class CharacterMotor
         events |= TrackGuardInput(input);
         attacks?.ExpireAttacks();
         StartPendingPushback();
+
+        if (State == MotorState.Dead)
+        {
+            DropPresses(actions, attacks, downAttacks);
+            StepReaction(input, delta);
+            return events;
+        }
 
         if (IsReacting)
         {
@@ -527,7 +538,7 @@ public sealed class CharacterMotor
     /// </summary>
     public MotorEvents TakeHit(HitOutcome outcome, Vector2 away, HitReaction reaction, float tickSeconds)
     {
-        if (!outcome.Lands() || State is MotorState.KnockedDown or MotorState.GettingUp) return MotorEvents.None;
+        if (!outcome.Lands() || State is MotorState.KnockedDown or MotorState.GettingUp or MotorState.Dead) return MotorEvents.None;
         var events = MotorEvents.None;
         // Only the dodge's invulnerable ticks protect: a hit landing in its startup or recovery cancels it.
         if (State == MotorState.Dodging)
@@ -574,6 +585,51 @@ public sealed class CharacterMotor
             events |= knocksDown ? MotorEvents.KnockedDown : MotorEvents.Flinched;
         }
         return events;
+    }
+
+    /// <summary>
+    /// The character died: an attack, dodge, guard or reaction in progress ends, and it is <see cref="MotorState.Dead"/>
+    /// until <see cref="Revive"/>. A running knockback (the killing blow's) carries on; then it stops on the floor, or falls.
+    /// Returns what ended; nothing when already dead.
+    /// </summary>
+    public MotorEvents Die()
+    {
+        if (State == MotorState.Dead) return MotorEvents.None;
+        var events = State switch
+        {
+            MotorState.Dodging => MotorEvents.DodgeEnded,
+            MotorState.Attacking => MotorEvents.AttackEnded,
+            MotorState.Guarding => MotorEvents.GuardEnded,
+            _ => MotorEvents.None,
+        };
+        DodgeTick = -1;
+        Chain.Stop();
+        _pushTicksLeft = 0;
+        _blockStunTicks = 0;
+        _pendingPush = Vector2.Zero;
+        PushbackVelocity = Vector2.Zero;
+        _attackLockTicks = 0;
+        LandingTicksLeft = 0;
+        _attackDrift = Vector2.Zero;
+        _guardMove = Vector2.Zero;
+        _reactionTick = -1;
+        GetUpInvulnerableTicksLeft = 0;
+        KnockdownGuardTicksLeft = 0;
+        if (_knockbackTicksLeft == 0) Velocity = new Vector3(0f, Velocity.Y, 0f);
+        State = MotorState.Dead;
+        return events;
+    }
+
+    /// <summary>Back on its feet where it lies, free to act on the next <see cref="Step"/>. Returns false unless dead.</summary>
+    public bool Revive()
+    {
+        if (State != MotorState.Dead) return false;
+        State = _onFloor ? MotorState.Grounded : MotorState.Airborne;
+        _knockbackVelocity = Vector2.Zero;
+        _knockbackTicksLeft = 0;
+        _coyote = false;
+        Velocity = new Vector3(0f, Velocity.Y, 0f);
+        return true;
     }
 
     /// <summary>Counts the reaction's ticks: a flinch ends after its ticks, a knockdown turns into the get-up, and the get-up ends free with the loop guard running.</summary>
@@ -961,9 +1017,9 @@ public sealed class CharacterMotor
             AirChainSpent = false;
             SlamSpent = false;
         }
-        if (State is MotorState.Dodging or MotorState.Attacking || IsReacting)
+        if (State is MotorState.Dodging or MotorState.Attacking or MotorState.Dead || IsReacting)
         {
-            // Dodging, attacking or reacting to a hit off a ledge falls but stays committed; the state settles when it ends.
+            // Dodging, attacking, dead or reacting to a hit off a ledge falls but stays committed; the state settles when it ends.
             if (onFloor) _airTicks = 0;
             else _airTicks++;
             if (onFloor == wasOnFloor) return MotorEvents.None;

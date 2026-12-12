@@ -4,6 +4,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Movement;
+using Ashgate.Combat.Players;
 using Ashgate.Combat.Sparring;
 using Ashgate.Controls;
 using Ashgate.Hits;
@@ -404,16 +405,20 @@ public sealed class PlayerFreezeBudgetPackScenario : Scenario
         {
             DodgeSetup.Place(ctx, ReactionSetup.OpenSpot);
             SparringSetup.Quiet(ctx);
+            // The pack's 70 hits would kill the shipped HP; this measures freezes, so the player gets the most HP allowed.
+            var player = DodgeSetup.Player(ctx);
+            player.UseLifeTuning(player.Life.Tuning with { MaxHp = PlayerLifeTuning.MaxMaxHp });
             Vector3[] from = [new(0, 0, -1f), new(1f, 0, 0), new(-1f, 0, 0)];
             for (var i = 0; i < from.Length; i++)
                 _pack.Add(ReactionSetup.EnemyStrike(ctx, $"scenario_pack_strike_{i}", ReactionSetup.OpenSpot, from[i], HitStop));
-        }, "player in the open, three enemy hitboxes with hit-stop on them");
+        }, "player in the open with the most HP allowed, three enemy hitboxes with hit-stop on them");
         for (var f = Begin; f <= LastFrame - 10; f += Every)
         {
             var index = (f - Begin) / Every % 3;
             s.At(f, _ => _pack[index].Activate(1), $"pack hitbox {index} strikes");
         }
         for (var f = Begin; f <= LastFrame; f++) s.At(f, ctx => _frozen.Add(DodgeSetup.Player(ctx).InHitStop), "note whether the player is frozen");
+        s.Check(LastFrame, "the player is still alive", ctx => DodgeSetup.Player(ctx).IsLiving);
         s.Check(LastFrame, "the pack's hits landed", ctx => DodgeSetup.Player(ctx).HitsTaken >= 50)
             .Check(LastFrame, "never frozen more than the budget in any window, and the budget was used up", ctx =>
             {

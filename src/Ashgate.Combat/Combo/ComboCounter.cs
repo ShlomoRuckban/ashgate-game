@@ -63,6 +63,9 @@ public sealed class ComboCounter(ulong ownerId, ComboTuning tuning)
         if (Count > 0 && ownerTick - LastHitTick >= Tuning.TimeoutTicks) Count = 0;
     }
 
+    /// <summary>Ends the current combo now (the owner died); <see cref="Max"/> is kept.</summary>
+    public void EndCombo() => Count = 0;
+
     /// <summary>Starts a new run (a new dungeon): the combo and <see cref="Max"/> go back to 0.</summary>
     public void ResetRun()
     {

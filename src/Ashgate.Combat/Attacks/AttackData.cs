@@ -29,8 +29,11 @@ public enum AttackCancels
     /// <summary>The launcher (a skill) cuts the attack short.</summary>
     Launcher = 1 << 1,
 
+    /// <summary>The air slam cuts an aerial attack short.</summary>
+    Slam = 1 << 2,
+
     /// <summary>Every flag defined above; sanitizing drops the others.</summary>
-    Known = Dodge | Launcher,
+    Known = Dodge | Launcher | Slam,
 }
 
 /// <summary>

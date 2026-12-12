@@ -13,6 +13,7 @@ public class DownedFilterTests
         _resolver = new HitResolver(id => _world.TryGetValue(id, out var s) ? s : null);
         _resolver.RegisterAttack(new AttackSpec("slash", 10));
         _resolver.RegisterAttack(new AttackSpec("launcher", 14, Kind: AttackKind.Launcher));
+        _resolver.RegisterAttack(new AttackSpec("slam", 16, Kind: AttackKind.Slam));
         _world[100] = Snapshot(TargetPosture.Upright);
     }
 
@@ -30,6 +31,8 @@ public class DownedFilterTests
     [InlineData("slash", TargetPosture.GettingUp)]
     [InlineData("launcher", TargetPosture.Downed)]
     [InlineData("launcher", TargetPosture.GettingUp)]
+    [InlineData("slam", TargetPosture.Downed)]
+    [InlineData("slam", TargetPosture.GettingUp)]
     public void Basic_attacks_and_the_launcher_pass_over_a_target_down_or_getting_up(string attack, TargetPosture posture)
     {
         _world[100] = Snapshot(posture);
@@ -54,5 +57,6 @@ public class DownedFilterTests
     {
         Assert.Equal(AttackKind.Basic, Assert.Single(Swing("slash", 1)).Kind);
         Assert.Equal(AttackKind.Launcher, Assert.Single(Swing("launcher", 2)).Kind);
+        Assert.Equal(AttackKind.Slam, Assert.Single(Swing("slam", 3)).Kind);
     }
 }

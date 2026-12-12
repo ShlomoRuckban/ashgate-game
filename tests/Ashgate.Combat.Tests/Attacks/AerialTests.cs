@@ -1,0 +1,432 @@
+using System.Numerics;
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
+
+namespace Ashgate.Combat.Tests.Attacks;
+
+/// <summary>Aerial attacks (LMB in the air) and the air slam (S+LMB in the air) in the motor.</summary>
+public class AerialTests
+{
+    private const CommandKind L = CommandKind.AttackLeft;
+    private const CommandKind R = CommandKind.AttackRight;
+    private const CommandKind Jump = CommandKind.Jump;
+    private static readonly Vector2 Back = new(0, -1);
+    private const float MinHeight = 0.9f;
+
+    private static AttackData Air(string id, TickWindow chain) => AttackSim.Attack(id, chain, new TickWindow(7, 18)) with { CancelledBy = AttackCancels.Slam };
+
+    private static AttackChainTuning Tuning(int airCount = 2, AttackData? slam = null) => AttackSim.Chain() with
+    {
+        Launcher = AttackSim.Attack("Launcher"),
+        LauncherCooldownTicks = 60,
+        Air = Enumerable.Range(1, airCount).Select(i => Air($"A{i}", i < airCount ? new TickWindow(7, 18) : TickWindow.None)).ToArray(),
+        AirAttackGravityFactor = 0.25f,
+        AirAttackMaxFallSpeed = 1.5f,
+        Slam = slam ?? new AttackData
+        {
+            Id = "Slam", StartupTicks = 3, ActiveTicks = 30, RecoveryTicks = 10,
+            ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, CancelledBy = AttackCancels.None, LungeDistance = 0f,
+        },
+        SlamMinHeight = MinHeight,
+        SlamFallSpeed = 18f,
+    };
+
+    private static AttackSim Sim(AttackChainTuning? tuning = null) => new(tuning ?? Tuning(), launcher: true) { HoldJump = true };
+
+    /// <summary>Ticks after a held jump until the feet are at least <paramref name="height"/> up (still rising).</summary>
+    private static void RiseTo(AttackSim sim, float height)
+    {
+        sim.Tick(Jump);
+        while (sim.Position.Y < height && sim.Motor.Velocity.Y > 0f) sim.Tick();
+        Assert.True(sim.Position.Y >= height, $"the jump should reach {height} m");
+    }
+
+    private static void IdleUntilLanded(AttackSim sim, int limit = 600)
+    {
+        for (var i = 0; i < limit && !(sim.Motor.State is MotorState.Grounded or MotorState.Landing); i++) sim.Tick();
+        Assert.True(sim.Motor.State is MotorState.Grounded or MotorState.Landing, "should have landed");
+    }
+
+    [Fact]
+    public void Jump_and_LMB_on_the_same_tick_jump_then_attack_in_the_air_on_the_next_tick()
+    {
+        var sim = Sim();
+        var events = sim.Tick(Jump, L);
+        Assert.True(events.HasFlag(MotorEvents.Jumped));
+        Assert.False(events.HasFlag(MotorEvents.AttackStarted));
+        var next = sim.Tick();
+        Assert.True(next.HasFlag(MotorEvents.AttackStarted));
+        Assert.Equal(1, sim.Motor.Chain.AirStep);
+        Assert.True(sim.Motor.Velocity.Y > 0f, "the aerial attack starts while rising");
+        Assert.Empty(sim.Starts());
+    }
+
+    [Fact]
+    public void A_click_in_the_air_chain_window_starts_the_next_aerial_step()
+    {
+        var sim = Sim();
+        sim.Tick(Jump);
+        sim.Tick(L);
+        var a1 = sim.Now;
+        sim.IdleUntil(a1 + 6);
+        sim.Tick(L);
+        Assert.Equal([(a1, 1), (a1 + 7, 2)], sim.AirStarts());
+    }
+
+    [Fact]
+    public void Clicking_through_the_whole_airtime_gives_at_most_the_air_chain_and_lands()
+    {
+        var tuning = Tuning(airCount: 2);
+        var sim = Sim(tuning);
+        sim.Tick(Jump);
+        var landed = ClickUntilLanded(sim);
+        Assert.True(landed > 0, "the player should land");
+        Assert.Equal([1, 2], sim.AirStarts().Select(s => s.Step));
+    }
+
+    /// <summary>Clicks LMB every tick until the first floor contact after take-off; returns the airtime in ticks (0 if it never lands).</summary>
+    private static int ClickUntilLanded(AttackSim sim, int limit = 600)
+    {
+        var start = sim.Now;
+        for (var i = 0; i < limit; i++)
+        {
+            var events = sim.Tick(L);
+            if (events.HasFlag(MotorEvents.Landed)) return (int)(sim.Now - start);
+        }
+        return 0;
+    }
+
+    [Fact]
+    public void After_the_air_chain_ends_a_click_in_the_same_airtime_starts_nothing()
+    {
+        var sim = Sim(Tuning(airCount: 1));
+        sim.Tick(Jump);
+        sim.Tick(L);
+        while (sim.Motor.Chain.IsAerial) sim.Tick();
+        Assert.Equal(MotorState.Airborne, sim.Motor.State);
+        Assert.True(sim.Motor.AirChainSpent);
+        sim.Tick(L);
+        Assert.Single(sim.AirStarts());
+        Assert.False(sim.Motor.Chain.IsAttacking);
+    }
+
+    [Fact]
+    public void Landing_resets_the_air_chain_for_the_next_jump()
+    {
+        var sim = Sim(Tuning(airCount: 1));
+        sim.Tick(Jump);
+        sim.Tick(L);
+        IdleUntilLanded(sim);
+        Assert.False(sim.Motor.AirChainSpent);
+        sim.IdleUntil(sim.Now + 10);
+        sim.Tick(Jump);
+        sim.Tick(L);
+        Assert.Equal(2, sim.AirStarts().Count);
+    }
+
+    [Fact]
+    public void Landing_ends_an_aerial_attack_on_the_landing_tick()
+    {
+        var tuning = Tuning(airCount: 1);
+        tuning = tuning with { Air = [tuning.Air[0] with { RecoveryTicks = 200 }] };
+        var sim = Sim(tuning);
+        sim.Tick(Jump);
+        sim.Tick(L);
+        Assert.True(sim.Motor.Chain.IsAerial);
+        while (sim.Position.Y > 0f) sim.Tick();
+        Assert.True(sim.Motor.Chain.IsAerial, "the attack outlasts the airtime");
+        var landing = sim.Tick();
+        Assert.True(landing.HasFlag(MotorEvents.AttackEnded));
+        Assert.False(sim.Motor.Chain.IsAttacking);
+        Assert.Equal(MotorState.Grounded, sim.Motor.State);
+    }
+
+    [Fact]
+    public void A_click_on_the_landing_tick_is_a_ground_attack()
+    {
+        var sim = Sim();
+        sim.Tick(Jump);
+        while (sim.Position.Y > 0f || sim.Motor.Velocity.Y > 0f) sim.Tick();
+        sim.Tick(L);
+        Assert.Empty(sim.AirStarts());
+        Assert.Equal(new ChainStep(AttackButton.Left, 1), sim.Motor.Chain.Step);
+    }
+
+    [Fact]
+    public void The_fall_slows_during_an_aerial_attack_but_the_rise_is_unchanged()
+    {
+        var plain = Sim();
+        plain.Tick(Jump);
+        IdleUntilLanded(plain);
+        var plainPeak = plain.Log.Max(r => r.Height);
+        var plainAirtime = plain.Log.Count;
+
+        var tuning = Tuning();
+        var sim = Sim(tuning);
+        sim.Tick(Jump);
+        sim.Tick(L);
+        var fallSpeeds = new List<float>();
+        while (sim.Motor.Chain.IsAerial)
+        {
+            sim.Tick();
+            if (sim.Motor.Chain.IsAerial && sim.Motor.Velocity.Y < 0f) fallSpeeds.Add(-sim.Motor.Velocity.Y);
+        }
+        IdleUntilLanded(sim);
+        Assert.InRange(sim.Log.Max(r => r.Height), plainPeak - 1e-4f, plainPeak + 1e-4f);
+        Assert.NotEmpty(fallSpeeds);
+        Assert.All(fallSpeeds, v => Assert.True(v <= tuning.AirAttackMaxFallSpeed + 1e-4f, $"fell at {v} m/s during the aerial attack"));
+        Assert.True(sim.Log.Count > plainAirtime, "the slowed fall keeps the player up longer");
+    }
+
+    [Fact]
+    public void An_aerial_attack_caps_a_fast_fall_at_once()
+    {
+        var tuning = Tuning();
+        var sim = Sim(tuning);
+        sim.Tick(Jump);
+        while (sim.Motor.Velocity.Y > -4f) sim.Tick();
+        sim.Tick(L);
+        Assert.True(sim.Motor.Chain.IsAerial);
+        Assert.Equal(-tuning.AirAttackMaxFallSpeed, sim.Motor.Velocity.Y, 4);
+    }
+
+    [Fact]
+    public void The_airtime_with_aerial_attacks_stays_within_the_plain_airtime_plus_the_air_chain()
+    {
+        var plain = Sim();
+        plain.Tick(Jump);
+        IdleUntilLanded(plain);
+        var tuning = Tuning();
+        var bound = plain.Log.Count + tuning.Air.Sum(a => a.TotalTicks);
+
+        var sim = Sim(tuning);
+        sim.Tick(Jump);
+        Assert.InRange(ClickUntilLanded(sim), 1, bound);
+    }
+
+    [Fact]
+    public void RMB_in_the_air_starts_nothing()
+    {
+        var sim = Sim();
+        sim.Tick(Jump);
+        sim.Tick(R);
+        Assert.False(sim.Motor.Chain.IsAttacking);
+        Assert.Empty(sim.AirStarts());
+    }
+
+    [Fact]
+    public void LMB_in_the_air_while_holstered_draws_and_attacks_on_the_same_tick()
+    {
+        var sim = Sim();
+        sim.Tick(CommandKind.Holster);
+        Assert.True(sim.Motor.Holstered);
+        sim.Tick(Jump);
+        Assert.True(sim.Motor.Holstered, "the holster keeps through the jump");
+        sim.Tick(L);
+        Assert.True(sim.Motor.Chain.IsAerial);
+        Assert.False(sim.Motor.Holstered);
+    }
+
+    [Fact]
+    public void S_LMB_above_the_minimum_height_slams_hangs_then_drops_and_recovers_after_landing()
+    {
+        var tuning = Tuning();
+        var sim = Sim(tuning);
+        RiseTo(sim, MinHeight);
+        var events = sim.Tick(Back, 0f, L);
+        Assert.True(events.HasFlag(MotorEvents.SlamStarted));
+        Assert.True(events.HasFlag(MotorEvents.AttackStarted));
+        Assert.True(sim.Motor.Chain.IsSlam);
+        Assert.Equal(Vector3.Zero, sim.Motor.Velocity);
+        var start = sim.Now;
+        sim.IdleUntil(start + tuning.Slam.StartupTicks);
+        Assert.Equal(-tuning.SlamFallSpeed, sim.Motor.Velocity.Y, 4);
+        Assert.Equal(0f, new Vector2(sim.Motor.Velocity.X, sim.Motor.Velocity.Z).Length(), 4);
+
+        while (sim.Position.Y > 0f) sim.Tick();
+        var landing = sim.Tick();
+        Assert.True(sim.Motor.Chain.IsSlam);
+        Assert.Equal(AttackPhase.Recovery, sim.Motor.Chain.Phase);
+        Assert.Equal(tuning.Slam.StartupTicks + tuning.Slam.ActiveTicks, sim.Motor.Chain.Tick);
+        Assert.False(landing.HasFlag(MotorEvents.AttackEnded));
+        var landedAt = sim.Now;
+        while (sim.Motor.Chain.IsAttacking) sim.Tick();
+        Assert.Equal(landedAt + tuning.Slam.RecoveryTicks, sim.Now);
+        Assert.Equal(MotorState.Grounded, sim.Motor.State);
+    }
+
+    [Fact]
+    public void The_slam_recovery_takes_no_jump_dodge_or_click()
+    {
+        var sim = Sim();
+        RiseTo(sim, MinHeight);
+        sim.Tick(Back, 0f, L);
+        while (sim.Position.Y > 0f) sim.Tick();
+        sim.Tick();
+        sim.Tick(Jump);
+        sim.Tick(CommandKind.Dodge);
+        sim.Tick(L);
+        Assert.True(sim.Motor.Chain.IsSlam);
+        Assert.Equal(MotorState.Attacking, sim.Motor.State);
+    }
+
+    [Fact]
+    public void S_LMB_below_the_minimum_height_is_an_aerial_attack_not_a_slam()
+    {
+        var sim = Sim();
+        sim.Tick(Jump);
+        sim.Tick();
+        Assert.True(sim.Position.Y < MinHeight);
+        sim.Tick(Back, 0f, L);
+        Assert.Empty(sim.Slams());
+        Assert.Equal(1, sim.Motor.Chain.AirStep);
+    }
+
+    [Fact]
+    public void A_slam_needs_the_minimum_height_exactly()
+    {
+        var tuning = Tuning();
+        var motorHigh = Sim(tuning);
+        RiseTo(motorHigh, MinHeight);
+        Assert.True(motorHigh.Motor.CanSlam(MinHeight));
+        Assert.False(motorHigh.Motor.CanSlam(MinHeight - 0.01f));
+        Assert.False(motorHigh.Motor.CanSlam(float.NaN));
+        Assert.True(motorHigh.Motor.CanSlam(float.PositiveInfinity));
+    }
+
+    [Fact]
+    public void S_LMB_on_the_ground_is_still_the_launcher()
+    {
+        var sim = Sim();
+        var events = sim.Tick(Back, 0f, L);
+        Assert.True(events.HasFlag(MotorEvents.LauncherStarted));
+        Assert.Empty(sim.Slams());
+    }
+
+    [Fact]
+    public void S_LMB_pressed_in_the_air_never_fires_the_launcher_on_landing()
+    {
+        // The aerial chain is spent and the player is below the slam height, so the press waits into the landing.
+        var sim = Sim(Tuning(airCount: 1));
+        sim.Tick(Jump);
+        sim.Tick(L);
+        while (sim.Motor.Chain.IsAerial) sim.Tick();
+        while (sim.Position.Y + sim.Motor.Velocity.Y * AttackSim.Dt * 3 > 0f) sim.Tick();
+        Assert.True(sim.Position.Y > 0f && sim.Position.Y < MinHeight);
+        sim.Tick(Back, 0f, L);
+        IdleUntilLanded(sim);
+        sim.IdleUntil(sim.Now + 3);
+        Assert.Empty(sim.Launches());
+        Assert.Empty(sim.Slams());
+        Assert.Equal(0, sim.Motor.LauncherCooldownLeft);
+    }
+
+    [Fact]
+    public void S_LMB_on_the_landing_tick_fires_the_launcher()
+    {
+        var sim = Sim(Tuning(airCount: 1));
+        sim.Tick(Jump);
+        while (sim.Position.Y > 0f || sim.Motor.Velocity.Y > 0f) sim.Tick();
+        var events = sim.Tick(Back, 0f, L);
+        Assert.True(events.HasFlag(MotorEvents.Landed));
+        Assert.True(events.HasFlag(MotorEvents.LauncherStarted));
+    }
+
+    [Fact]
+    public void The_slam_cancels_an_aerial_attack_inside_its_cancel_window_only()
+    {
+        var sim = Sim();
+        RiseTo(sim, MinHeight);
+        sim.Tick(L);
+        var a1 = sim.Now;
+        Assert.True(sim.Motor.Chain.IsAerial);
+        sim.Tick(Back, 0f, L);
+        Assert.Empty(sim.Slams());
+        sim.IdleUntil(a1 + 7);
+        Assert.Equal([a1 + 7], sim.Slams());
+        Assert.Single(sim.AirStarts());
+    }
+
+    [Fact]
+    public void The_slam_faces_the_cameras_forward()
+    {
+        var sim = Sim();
+        const float camera = 1.2f;
+        RiseTo(sim, MinHeight);
+        sim.Tick(Back, camera, L);
+        Assert.True(sim.Motor.Chain.IsSlam);
+        Assert.Equal(MoveMath.WrapAngle(camera), sim.Motor.Yaw, 4);
+    }
+
+    [Fact]
+    public void A_drop_longer_than_the_active_ticks_keeps_dropping_until_the_landing()
+    {
+        var tuning = Tuning(slam: new AttackData
+        {
+            Id = "Slam", StartupTicks = 2, ActiveTicks = 1, RecoveryTicks = 5,
+            ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, CancelledBy = AttackCancels.None, LungeDistance = 0f,
+        });
+        var sim = Sim(tuning);
+        RiseTo(sim, MinHeight);
+        sim.Tick(Back, 0f, L);
+        sim.IdleUntil(sim.Now + 3);
+        Assert.True(sim.Position.Y > 0f, "still in the air past the active ticks");
+        Assert.Equal(AttackPhase.Active, sim.Motor.Chain.Phase);
+        Assert.Equal(-tuning.SlamFallSpeed, sim.Motor.Velocity.Y, 4);
+        while (sim.Position.Y > 0f) sim.Tick();
+        sim.Tick();
+        Assert.Equal(AttackPhase.Recovery, sim.Motor.Chain.Phase);
+    }
+
+    [Fact]
+    public void S_LMB_while_holstered_in_the_air_draws_and_slams_on_the_same_tick()
+    {
+        var sim = Sim();
+        sim.Tick(CommandKind.Holster);
+        RiseTo(sim, MinHeight);
+        Assert.True(sim.Motor.Holstered);
+        sim.Tick(Back, 0f, L);
+        Assert.True(sim.Motor.Chain.IsSlam);
+        Assert.False(sim.Motor.Holstered);
+    }
+
+    [Fact]
+    public void Without_launch_actions_S_LMB_in_the_air_is_an_aerial_attack()
+    {
+        var sim = new AttackSim(Tuning()) { HoldJump = true };
+        RiseTo(sim, MinHeight);
+        sim.Tick(Back, 0f, L);
+        Assert.Empty(sim.Slams());
+        Assert.True(sim.Motor.Chain.IsAerial);
+    }
+
+    [Fact]
+    public void Sanitizing_fixes_bad_air_and_slam_values()
+    {
+        var bad = new AttackChainTuning
+        {
+            Air = [],
+            Slam = null!,
+            SlamMinHeight = -1f,
+            SlamFallSpeed = 0f,
+            AirAttackGravityFactor = 2f,
+            AirAttackMaxFallSpeed = float.NaN,
+        }.Sanitized(out var problems);
+        var d = new AttackChainTuning();
+        Assert.Equal(d.Air.Count, bad.Air.Count);
+        Assert.Equal(d.Slam.Id, bad.Slam.Id);
+        Assert.Equal(d.SlamMinHeight, bad.SlamMinHeight);
+        Assert.Equal(d.SlamFallSpeed, bad.SlamFallSpeed);
+        Assert.Equal(d.AirAttackGravityFactor, bad.AirAttackGravityFactor);
+        Assert.Equal(d.AirAttackMaxFallSpeed, bad.AirAttackMaxFallSpeed);
+        Assert.Equal(6, problems.Count);
+    }
+
+    [Fact]
+    public void Shipped_default_slam_and_air_chain_are_valid()
+    {
+        new AttackChainTuning().Sanitized(out var problems);
+        Assert.Empty(problems);
+    }
+}

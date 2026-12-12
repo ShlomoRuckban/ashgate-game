@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=9 format=3]
+[gd_resource type="Resource" load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
 [ext_resource type="Script" path="res://scripts/Characters/AttackChainData.cs" id="2_chain"]
@@ -128,6 +128,69 @@ TurnSpeedFactor = 0.0
 HitStopTicks = 6
 KnockbackDistance = 0.0
 
+[sub_resource type="Resource" id="Resource_a1"]
+script = ExtResource("1_frame")
+Id = "A1"
+StartupTicks = 5
+ActiveTicks = 3
+RecoveryTicks = 12
+ChainWindowStart = 8
+ChainWindowEnd = 19
+CancelWindowStart = 8
+CancelWindowEnd = 19
+CancelledBy = 4
+Damage = 9
+HitboxOffset = Vector3(0, 0.9, -0.8)
+HitboxSize = Vector3(1.6, 1.6, 1.1)
+LungeDistance = 0.1
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 4
+KnockbackDistance = 0.25
+KnockbackTicks = 6
+
+[sub_resource type="Resource" id="Resource_a2"]
+script = ExtResource("1_frame")
+Id = "A2"
+StartupTicks = 6
+ActiveTicks = 3
+RecoveryTicks = 16
+ChainWindowStart = 0
+ChainWindowEnd = -1
+CancelWindowStart = 9
+CancelWindowEnd = 24
+CancelledBy = 4
+Damage = 11
+HitboxOffset = Vector3(0, 0.9, -0.8)
+HitboxSize = Vector3(1.6, 1.6, 1.1)
+LungeDistance = 0.1
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 5
+KnockbackDistance = 0.4
+KnockbackTicks = 8
+
+[sub_resource type="Resource" id="Resource_slam"]
+script = ExtResource("1_frame")
+Id = "Slam"
+StartupTicks = 4
+ActiveTicks = 60
+RecoveryTicks = 18
+ChainWindowStart = 0
+ChainWindowEnd = -1
+CancelWindowStart = 0
+CancelWindowEnd = -1
+CancelledBy = 0
+Damage = 16
+HitboxOffset = Vector3(0, 0.4, -0.35)
+HitboxSize = Vector3(1.6, 1.6, 1.5)
+LungeDistance = 0.0
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 6
+KnockbackDistance = 0.5
+KnockbackTicks = 8
+
 [resource]
 script = ExtResource("2_chain")
 BufferTicks = 9
@@ -135,3 +198,9 @@ Left = [SubResource("Resource_l1"), SubResource("Resource_l2"), SubResource("Res
 Right = [SubResource("Resource_r1"), SubResource("Resource_r2")]
 Launcher = SubResource("Resource_launcher")
 LauncherCooldownTicks = 120
+Air = [SubResource("Resource_a1"), SubResource("Resource_a2")]
+AirAttackGravityFactor = 0.25
+AirAttackMaxFallSpeed = 1.5
+Slam = SubResource("Resource_slam")
+SlamMinHeight = 0.9
+SlamFallSpeed = 18.0

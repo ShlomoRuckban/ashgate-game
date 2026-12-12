@@ -66,6 +66,9 @@ public sealed record TargetTuning
     /// </summary>
     public int RelaunchGuardTicks { get; init; } = 45;
 
+    /// <summary>Downward speed an air slam drives an airborne target at, m/s (at most <see cref="MaxFallSpeed"/>).</summary>
+    public float SlamDriveSpeed { get; init; } = 18f;
+
     /// <summary>Rise of pop <paramref name="index"/> (0-based) in one airtime, metres; 0 once the pops are used up.</summary>
     public float PopRise(int index) =>
         index < 0 || index >= PopCount ? 0f : PopHeight * (1f - (float)index / PopCount);
@@ -104,6 +107,11 @@ public sealed record TargetTuning
         {
             problems.Add($"{nameof(PopHeight)} {PopHeight} must be 0 or more; using {defaults.PopHeight}");
             result = result with { PopHeight = defaults.PopHeight };
+        }
+        if (!(SlamDriveSpeed > 0f) || !float.IsFinite(SlamDriveSpeed))
+        {
+            problems.Add($"{nameof(SlamDriveSpeed)} {SlamDriveSpeed} must be above 0; using {defaults.SlamDriveSpeed}");
+            result = result with { SlamDriveSpeed = defaults.SlamDriveSpeed };
         }
         var found = problems;
         int Ticks(int value, int fallback, string name)
@@ -205,7 +213,8 @@ public sealed class TargetStateMachine
     /// <summary>
     /// Applies a resolved hit. A landed basic hit (re)starts the flinch on the
     /// ground and pops an airborne target; a launcher launches it, except during
-    /// the relaunch guard after getting up, when it flinches like a basic hit. An avoided
+    /// the relaunch guard after getting up, when it flinches like a basic hit; a slam
+    /// drives an airborne target down and is a basic hit on the ground. An avoided
     /// hit changes nothing, a basic hit doesn't cut a stagger short, and a
     /// target down or getting up ignores hits (the resolver passes over it).
     /// </summary>
@@ -219,7 +228,8 @@ public sealed class TargetStateMachine
         }
         if (State == TargetState.Airborne)
         {
-            Pop();
+            if (kind == AttackKind.Slam) SlamDown();
+            else Pop();
             return;
         }
         if (Tuning.FlinchTicks <= 0 || State == TargetState.Staggered) return;
@@ -260,6 +270,19 @@ public sealed class TargetStateMachine
         if (rise <= 0f) return;
         _popsUsed++;
         _verticalSpeed = MathF.Max(_verticalSpeed, SpeedForRise(MathF.Min(rise, _peakHeight - _height)));
+    }
+
+    /// <summary>
+    /// Drives an airborne target straight down at <see cref="TargetTuning.SlamDriveSpeed"/>
+    /// (or faster if it already falls faster); it lands downed. Its pops are used up, so
+    /// later basic hits in this airtime don't hold it up.
+    /// </summary>
+    private void SlamDown()
+    {
+        _planar = Vector2.Zero;
+        _planarTicksLeft = 0;
+        _popsUsed = Math.Max(_popsUsed, Tuning.PopCount);
+        _verticalSpeed = MathF.Min(_verticalSpeed, -MathF.Min(Tuning.SlamDriveSpeed, Tuning.MaxFallSpeed));
     }
 
     /// <summary>

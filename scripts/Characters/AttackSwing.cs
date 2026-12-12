@@ -5,7 +5,7 @@ namespace Ashgate.Characters;
 
 /// <summary>
 /// Placeholder swing motion (no animation assets): moves the sword and shield
-/// sockets through a pose per chain step (and an uppercut for the launcher). The first part of startup eases into
+/// sockets through a pose per chain step (aerial steps included, an uppercut for the launcher, a downward strike for the slam). The first part of startup eases into
 /// a wind-up pose and the rest sweeps to the strike pose, which it reaches on
 /// the first active tick (the tick a hit lands, and the one hit-stop freezes).
 /// The active ticks follow through past it and recovery eases back to rest.
@@ -62,7 +62,14 @@ public sealed class AttackSwing
         new Pose(new Vector3(0.2f, 1.6f, -0.4f), new Vector3(-30, 0, 0)),
         null, null);
 
+    // The air slam: raised high behind, then driven straight down under the body.
+    private static readonly Swing Slam = new(
+        new Pose(new Vector3(0.2f, 1.7f, 0.2f), new Vector3(40, 0, 0)),
+        new Pose(new Vector3(0.1f, 0.5f, -0.45f), new Vector3(-170, 0, 0)),
+        null, null);
+
     private static readonly Swing[] LeftSwings = [SlashRightToLeft, SlashLeftToRight, Overhead];
+    private static readonly Swing[] AirSwings = [SlashRightToLeft, SlashLeftToRight];
     private static readonly Swing[] RightSwings = [ShieldBash, Thrust];
 
     private readonly Node3D? _sword;
@@ -103,6 +110,8 @@ public sealed class AttackSwing
     private static Swing? SwingOf(AttackChain chain)
     {
         if (chain.IsLauncher) return Uppercut;
+        if (chain.IsSlam) return Slam;
+        if (chain.AirStep is { } air) return AirSwings[(air - 1) % AirSwings.Length];
         if (chain.Step is not { } step) return null;
         var swings = step.Button == AttackButton.Left ? LeftSwings : RightSwings;
         return swings[(step.Step - 1) % swings.Length];

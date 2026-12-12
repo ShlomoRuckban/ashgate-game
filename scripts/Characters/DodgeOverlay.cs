@@ -140,9 +140,11 @@ public partial class DodgeOverlay : CanvasLayer
 
     private void UpdateAttack(AttackChain? chain)
     {
-        if (chain is { Attack: { } attack } && (chain.IsLauncher || chain.Step is not null))
+        if (chain is { Attack: { } attack })
         {
-            var name = chain.Step is { } step ? PlayerController.StepName(step) : "Launcher";
+            var name = chain.Step is { } step ? PlayerController.StepName(step)
+                : chain.AirStep is { } air ? $"A{air}"
+                : chain.IsSlam ? "Slam" : "Launcher";
             _lastAttack = (name, attack);
             ShownAttackLabel = AttackLabel(name, attack, chain.Tick);
         }

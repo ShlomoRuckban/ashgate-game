@@ -80,6 +80,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Layers that count as floor for the ledge probe (<c>world</c>).</summary>
     [Export(PropertyHint.Layers3DPhysics)] public uint LedgeProbeMask { get; set; } = 1;
 
+    /// <summary>How far below the feet the air slam's height probe looks for floor (on <see cref="LedgeProbeMask"/>); beyond it counts as high enough.</summary>
+    [Export(PropertyHint.Range, "1,200,1,suffix:m")] public float FloorProbeRange { get; set; } = 50f;
+
     [Export] public NodePath WeaponSocketPath { get; set; } = "Character/WeaponSocket";
     [Export] public NodePath ShieldSocketPath { get; set; } = "Character/ShieldSocket";
 
@@ -95,12 +98,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedLaunchActions? _launchActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private Hitbox? _launcherHitbox;
+    private readonly List<Hitbox> _airHitboxes = [];
+    private Hitbox? _slamHitbox;
     private AttackSwing? _swing;
     private HolsterPose? _holsterPose;
     private long _lastStepTick = long.MinValue;
 
     /// <summary>The floor flag the motor got this tick: on the floor, and not resting on an enemy.</summary>
     public bool StandsOnFloor { get; private set; }
+
+    /// <summary>The feet's height above the floor below that the motor got this tick (0 on the floor).</summary>
+    public float FloorDistance { get; private set; }
 
     /// <summary>The movement state; read-only for other nodes.</summary>
     public CharacterMotor Motor => _motor;
@@ -214,12 +222,18 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         BuildHitboxes(attacks);
     }
 
-    /// <summary>One hitbox per chain step and one for the launcher; each <see cref="AttackSpec"/> comes from the attack data.</summary>
+    /// <summary>One hitbox per chain step (ground and aerial), one for the launcher and one for the slam; each <see cref="AttackSpec"/> comes from the attack data.</summary>
     private void BuildHitboxes(AttackChainTuning attacks)
     {
         foreach (var box in _hitboxes.Values) box.QueueFree();
         _hitboxes.Clear();
         _launcherHitbox?.QueueFree();
+        foreach (var box in _airHitboxes) box.QueueFree();
+        _airHitboxes.Clear();
+        _slamHitbox?.QueueFree();
+        for (var i = 0; i < attacks.Air.Count; i++)
+            _airHitboxes.Add(AddHitbox($"HitboxA{i + 1}", AirAttackId(i + 1), attacks.Air[i], AttackKind.Basic));
+        _slamHitbox = AddHitbox("HitboxSlam", SlamAttackId, attacks.Slam, AttackKind.Slam);
         foreach (var button in new[] { AttackButton.Left, AttackButton.Right })
         {
             var chain = attacks.ChainOf(button);
@@ -278,8 +292,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             actions.DropHolster();
         }
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
+        FloorDistance = StandsOnFloor ? 0f : MeasureFloorDistance();
         LastEvents = _motor.Step(
-            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
+            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), FloorDistance),
             StandsOnFloor,
             actions,
             (float)delta,
@@ -312,6 +327,27 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
     }
 
+    /// <summary>Height of the feet above the floor straight below (<see cref="LedgeProbeMask"/>), infinity when none is within <see cref="FloorProbeRange"/>.</summary>
+    private float MeasureFloorDistance()
+    {
+        var from = GlobalPosition;
+        var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * FloorProbeRange, LedgeProbeMask);
+        var hit = GetWorld3D().DirectSpaceState.IntersectRay(query);
+        return hit.Count > 0 ? from.Y - hit["position"].AsVector3().Y : float.PositiveInfinity;
+    }
+
+    /// <summary>The attack id the resolver knows aerial step <paramref name="step"/> (1-based) by, for example <c>warrior.A1</c>.</summary>
+    public string AirAttackId(int step) => $"{AttackIdPrefix}.A{step}";
+
+    /// <summary>The hitbox of aerial step <paramref name="step"/> (1-based), or null when there is no such step.</summary>
+    public Hitbox? AirHitboxOf(int step) => step >= 1 && step <= _airHitboxes.Count ? _airHitboxes[step - 1] : null;
+
+    /// <summary>The attack id the resolver knows the air slam by (<c>warrior.slam</c>).</summary>
+    public string SlamAttackId => $"{AttackIdPrefix}.slam";
+
+    /// <summary>The air slam's hitbox (null before the motor is built).</summary>
+    public Hitbox? SlamHitbox => _slamHitbox;
+
     /// <summary>The attack id the resolver knows <paramref name="step"/> by, for example <c>warrior.L1</c>.</summary>
     public string AttackId(ChainStep step) => $"{AttackIdPrefix}.{StepName(step)}";
 
@@ -336,6 +372,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var chain = _motor.Chain;
         foreach (var (step, box) in _hitboxes) StepHitbox(box, chain.Step == step);
         if (_launcherHitbox is { } launcher) StepHitbox(launcher, chain.IsLauncher);
+        for (var i = 0; i < _airHitboxes.Count; i++) StepHitbox(_airHitboxes[i], chain.AirStep == i + 1);
+        if (_slamHitbox is { } slam) StepHitbox(slam, chain.IsSlam);
     }
 
     private void StepHitbox(Hitbox box, bool current)
@@ -352,6 +390,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         foreach (var box in _hitboxes.Values) box.Cancel();
         _launcherHitbox?.Cancel();
+        foreach (var box in _airHitboxes) box.Cancel();
+        _slamHitbox?.Cancel();
     }
 
     private void OnHitResolved(HitEvent hit)

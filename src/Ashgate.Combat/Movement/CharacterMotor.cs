@@ -18,7 +18,7 @@ public enum MotorState
     /// <summary>In an attack (see <see cref="CharacterMotor.Chain"/>): no jump; run and turn input per the attack's data.</summary>
     Attacking,
 
-    /// <summary>Guard held (Q) on the ground: slow movement, facing locked, no jump or attack. A dodge cancels it.</summary>
+    /// <summary>Guard held (Q) on the ground: slow movement, facing the camera's forward, no jump or attack. A dodge cancels it.</summary>
     Guarding,
 }
 
@@ -306,7 +306,7 @@ public sealed class CharacterMotor
                 Chain.Stop();
                 events |= MotorEvents.AttackEnded;
             }
-            StartGuard(input);
+            StartGuard();
             events |= MotorEvents.GuardStarted;
         }
 
@@ -697,14 +697,13 @@ public sealed class CharacterMotor
     }
 
     /// <summary>
-    /// Like an attack: with a direction held the guard faces the camera's forward, with none
-    /// it keeps the current facing. Run momentum brakes toward the guard's walking speed.
+    /// The guard faces the camera's forward from its first tick (<see cref="StepGuard"/>), whether or not a
+    /// direction is held. Run momentum brakes toward the guard's walking speed.
     /// A hard landing's slow-down keeps counting and comes back if the guard drops before it ends.
     /// Like an attack, it draws the weapons on the same tick when holstered.
     /// </summary>
-    private void StartGuard(MotorInput input)
+    private void StartGuard()
     {
-        if (Directions.FromMove(input.Move) != Direction.None) Yaw = MoveMath.WrapAngle(input.CameraYaw);
         _guardMove = new Vector2(Velocity.X, Velocity.Z);
         _pushTicksLeft = 0;
         _blockStunTicks = 0;
@@ -722,9 +721,13 @@ public sealed class CharacterMotor
         return MotorEvents.GuardEnded;
     }
 
-    /// <summary>Slow movement in any direction with the facing locked (strafing), plus the pushback.</summary>
+    /// <summary>
+    /// Faces the camera's forward on every tick, at once (also in block stun and pushback), so the frontal arc
+    /// follows the mouse; slow camera-relative movement in any direction (strafing, backing off), plus the pushback.
+    /// </summary>
     private void StepGuard(MotorInput input, float delta)
     {
+        Yaw = MoveMath.WrapAngle(input.CameraYaw);
         var t = Tuning;
         var wish = WorldWish(input);
         var rate = wish.LengthSquared() > 1e-6f ? t.GroundAcceleration : t.GroundDeceleration;

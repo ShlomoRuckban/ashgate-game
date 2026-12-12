@@ -25,6 +25,7 @@ public static class DevCheats
         ["ranged"] = "res://scenes/enemies/Ranged.tscn",
         ["heavy"] = "res://scenes/enemies/Heavy.tscn",
         ["midboss"] = "res://scenes/enemies/MidBoss.tscn",
+        ["boss"] = "res://scenes/enemies/Boss.tscn",
     };
 
     /// <summary>How far in front of the player <c>spawn_dummy</c> and <c>spawn_enemy</c> put a dummy or enemy, in metres.</summary>

@@ -299,8 +299,8 @@ public sealed record BossTuning
                 failing.Add(attack.Id);
                 continue;
             }
+            if (BossAvoidability.Passes(attack, rules)) continue;
             var result = BossAvoidability.Check(attack, rules);
-            if (result.Passes) continue;
             found.Add(BossAvoidability.Describe(attack, result, rules));
             failing.Add(attack.Id);
         }

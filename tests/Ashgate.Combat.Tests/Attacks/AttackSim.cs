@@ -51,7 +51,8 @@ internal sealed class AttackSim
 
     public List<Record> Log { get; } = [];
 
-    public readonly record struct Record(long Tick, MotorEvents Events, MotorState State, ChainStep? Step, int AttackTick, AttackPhase Phase, bool Launcher = false);
+    public readonly record struct Record(long Tick, MotorEvents Events, MotorState State, ChainStep? Step, int AttackTick, AttackPhase Phase, bool Launcher = false,
+        int? AirStep = null, bool Slam = false, float Height = 0f);
 
     public MotorEvents Tick(params CommandKind[] presses) => Tick(default, 0f, presses);
 
@@ -66,10 +67,12 @@ internal sealed class AttackSim
         _attacks.Now = Now;
         if (_launches is not null) _launches.Now = Now;
         if (_downAttacks is not null) _downAttacks.Now = Now;
-        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump), GuardHeld, presses.Contains(CommandKind.Guard));
+        var floorDistance = _onFloor ? 0f : OverFloor ? Position.Y : float.PositiveInfinity;
+        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump) || HoldJump, GuardHeld, presses.Contains(CommandKind.Guard), floorDistance, OnEnemy || EnemyPush != Vector2.Zero, EnemyPush);
         var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks, _launches, _downAttacks);
         Position += Motor.Velocity * Dt;
-        var overFloor = FloorEndsAtZ is not { } edge || Position.Z >= edge;
+        if (PushAfterMove != Vector2.Zero) Motor.SyncVelocity(Motor.Velocity + new Vector3(PushAfterMove.X, 0f, PushAfterMove.Y));
+        var overFloor = OverFloor;
         if (overFloor && Position.Y <= 0 && Motor.Velocity.Y <= 0)
         {
             Position.Y = 0;
@@ -81,9 +84,30 @@ internal sealed class AttackSim
             _onFloor = false;
         }
         var chain = Motor.Chain;
-        Log.Add(new Record(Now, events, Motor.State, chain.Step, chain.Tick, chain.Phase, chain.IsLauncher));
+        Log.Add(new Record(Now, events, Motor.State, chain.Step, chain.Tick, chain.Phase, chain.IsLauncher, chain.AirStep, chain.IsSlam, Position.Y));
         return events;
     }
+
+    private bool OverFloor => FloorEndsAtZ is not { } edge || Position.Z >= edge;
+
+    /// <summary>Jump stays held on every tick (a full-height jump), not only on the press.</summary>
+    public bool HoldJump;
+
+    /// <summary>Reported to the motor as resting on an enemy (never floor) on every tick.</summary>
+    public bool OnEnemy;
+
+    /// <summary>Reported to the motor as the push off an enemy it rests on (also sets <see cref="OnEnemy"/> when not zero).</summary>
+    public Vector2 EnemyPush;
+
+    /// <summary>Horizontal speed the body adds after each move (like the push off an enemy), handed back with <see cref="CharacterMotor.SyncVelocity"/>.</summary>
+    public Vector2 PushAfterMove;
+
+    /// <summary>The ticks on which an aerial attack started, with its step.</summary>
+    public List<(long Tick, int Step)> AirStarts() =>
+        Log.Where(r => r.Events.HasFlag(MotorEvents.AttackStarted) && r.AirStep is not null).Select(r => (r.Tick, r.AirStep!.Value)).ToList();
+
+    /// <summary>The ticks on which the slam started.</summary>
+    public List<long> Slams() => Log.Where(r => r.Events.HasFlag(MotorEvents.SlamStarted)).Select(r => r.Tick).ToList();
 
     /// <summary>Ticks with no input until <see cref="Now"/> is <paramref name="tick"/>.</summary>
     public void IdleUntil(long tick)

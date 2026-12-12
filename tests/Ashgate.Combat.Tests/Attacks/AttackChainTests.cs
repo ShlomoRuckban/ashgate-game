@@ -417,13 +417,13 @@ public class AttackChainTests
     }
 
     [Fact]
-    public void Clicks_in_the_air_start_no_attack()
+    public void Clicks_in_the_air_start_no_ground_step()
     {
         var sim = new AttackSim(AttackSim.Chain());
         sim.Tick(Jump);
         sim.Tick(L);
-        Assert.Equal(MotorState.Airborne, sim.Motor.State);
         Assert.Empty(sim.Starts());
+        Assert.Equal(1, sim.Motor.Chain.AirStep);
     }
 
     [Fact]

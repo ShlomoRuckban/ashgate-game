@@ -57,6 +57,42 @@ public sealed record AttackChainTuning
     /// <summary>The down attack (F on the ground): a short low strike that hits only downed targets.</summary>
     public AttackData DownAttack { get; init; } = DefaultDownAttack;
 
+    /// <summary>
+    /// The aerial chain (LMB in the air), step 1 first. It runs once per airtime: after it ends,
+    /// the next aerial attack needs a landing first, so an airtime holds at most this many.
+    /// </summary>
+    public IReadOnlyList<AttackData> Air { get; init; } = DefaultAir;
+
+    /// <summary>
+    /// Share of gravity while falling during an aerial attack (rising keeps full gravity, so a
+    /// jump never goes higher).
+    /// </summary>
+    public float AirAttackGravityFactor { get; init; } = 0.25f;
+
+    /// <summary>Fastest fall during an aerial attack, m/s.</summary>
+    public float AirAttackMaxFallSpeed { get; init; } = 1.5f;
+
+    /// <summary>
+    /// The air slam (<c>S+LMB</c> in the air): startup hangs in place, the active ticks drop at
+    /// <see cref="SlamFallSpeed"/> until the landing or an enemy underfoot, at most that many ticks; recovery starts on the landing tick, or in the air once the active ticks run out.
+    /// </summary>
+    public AttackData Slam { get; init; } = DefaultSlam;
+
+    /// <summary>Least height of the feet above the floor below for <c>S+LMB</c> in the air to slam, metres.</summary>
+    public float SlamMinHeight { get; init; } = 0.5f;
+
+    /// <summary>Downward speed of the slam's drop, m/s.</summary>
+    public float SlamFallSpeed { get; init; } = 18f;
+
+    /// <summary>Highest <see cref="SlamMinHeight"/> sanitizing allows, metres.</summary>
+    public const float MaxSlamMinHeight = 5f;
+
+    /// <summary>Fastest <see cref="SlamFallSpeed"/> sanitizing allows, m/s.</summary>
+    public const float MaxSlamFallSpeed = 60f;
+
+    /// <summary>Highest <see cref="AirAttackMaxFallSpeed"/> sanitizing allows, m/s (the editor's range).</summary>
+    public const float MaxAirAttackMaxFallSpeed = 30f;
+
     public IReadOnlyList<AttackData> ChainOf(AttackButton button) => button == AttackButton.Left ? Left : Right;
 
     public AttackData this[ChainStep step] => ChainOf(step.Button)[step.Step - 1];
@@ -137,6 +173,24 @@ public sealed record AttackChainTuning
             downAttack = downAttack with { CancelledBy = cancels };
         }
 
+        if (Slam is null) found.Add("Slam is missing; using the default slam");
+        var slam = (Slam ?? DefaultSlam).Sanitized(out var slamProblems);
+        found.AddRange(slamProblems.Select(line => $"slam: {line}"));
+        if (slam.CancelledBy.HasFlag(AttackCancels.Slam))
+        {
+            var cancels = slam.CancelledBy & ~AttackCancels.Slam;
+            found.Add($"slam: {nameof(AttackData.CancelledBy)} must not include {nameof(AttackCancels.Slam)} (the slam would cancel into itself); using {cancels}");
+            slam = slam with { CancelledBy = cancels };
+        }
+
+        var defaults = new AttackChainTuning();
+        float Range(float value, float min, float max, bool minExclusive, float fallback, string name)
+        {
+            if (float.IsFinite(value) && (minExclusive ? value > min : value >= min) && value <= max) return value;
+            found.Add($"{name} {value} must be {(minExclusive ? "above" : "at least")} {min} and at most {max}; using {fallback}");
+            return fallback;
+        }
+
         var tuning = new AttackChainTuning
         {
             BufferTicks = buffer,
@@ -145,6 +199,12 @@ public sealed record AttackChainTuning
             Launcher = launcher,
             LauncherCooldownTicks = cooldown,
             DownAttack = downAttack,
+            Air = Chain(Air, DefaultAir, "A"),
+            AirAttackGravityFactor = Range(AirAttackGravityFactor, 0f, 1f, false, defaults.AirAttackGravityFactor, nameof(AirAttackGravityFactor)),
+            AirAttackMaxFallSpeed = Range(AirAttackMaxFallSpeed, 0f, MaxAirAttackMaxFallSpeed, true, defaults.AirAttackMaxFallSpeed, nameof(AirAttackMaxFallSpeed)),
+            Slam = slam,
+            SlamMinHeight = Range(SlamMinHeight, 0f, MaxSlamMinHeight, false, defaults.SlamMinHeight, nameof(SlamMinHeight)),
+            SlamFallSpeed = Range(SlamFallSpeed, 0f, MaxSlamFallSpeed, true, defaults.SlamFallSpeed, nameof(SlamFallSpeed)),
         };
         problems = found;
         return tuning;
@@ -203,5 +263,28 @@ public sealed record AttackChainTuning
         CancelledBy = AttackCancels.Dodge, CancelWindow = new(9, 22), Damage = 12,
         HitboxOffset = new Vector3(0f, 0.35f, -0.85f), HitboxSize = new Vector3(1.6f, 0.7f, 1.1f), LungeDistance = 0.2f,
         HitStopTicks = 5,
+    };
+
+    private static readonly AttackData[] DefaultAir =
+    [
+        new()
+        {
+            Id = "A1", StartupTicks = 5, ActiveTicks = 3, RecoveryTicks = 12, ChainWindow = new(8, 19), CancelledBy = AttackCancels.Slam, CancelWindow = new(8, 19), Damage = 9,
+            HitboxOffset = new Vector3(0f, 0.9f, -0.8f), HitboxSize = new Vector3(1.6f, 1.6f, 1.1f), LungeDistance = 0.1f, HitStopTicks = 4, KnockbackDistance = 0.25f, KnockbackTicks = 6,
+        },
+        new()
+        {
+            Id = "A2", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 16, ChainWindow = TickWindow.None, CancelledBy = AttackCancels.Slam, CancelWindow = new(9, 24), Damage = 11,
+            HitboxOffset = new Vector3(0f, 0.9f, -0.8f), HitboxSize = new Vector3(1.6f, 1.6f, 1.1f), LungeDistance = 0.1f, HitStopTicks = 5, KnockbackDistance = 0.4f, KnockbackTicks = 8,
+        },
+    ];
+
+    // The hitbox reaches below the feet, so it meets what is under the drop; nothing cancels its landing recovery.
+    private static readonly AttackData DefaultSlam = new()
+    {
+        Id = "Slam", StartupTicks = 4, ActiveTicks = 60, RecoveryTicks = 18, ChainWindow = TickWindow.None,
+        CancelledBy = AttackCancels.None, CancelWindow = TickWindow.None, Damage = 16,
+        HitboxOffset = new Vector3(0f, 0.4f, -0.35f), HitboxSize = new Vector3(1.6f, 1.6f, 1.5f), LungeDistance = 0f,
+        HitStopTicks = 6, KnockbackDistance = 0.5f, KnockbackTicks = 8,
     };
 }

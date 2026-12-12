@@ -35,8 +35,11 @@ public enum AttackCancels
     /// <summary>The down attack (F) cuts the attack short.</summary>
     DownAttack = 1 << 3,
 
+    /// <summary>The air slam cuts an aerial attack short.</summary>
+    Slam = 1 << 4,
+
     /// <summary>Every flag defined above; sanitizing drops the others.</summary>
-    Known = Dodge | Launcher | Guard | DownAttack,
+    Known = Dodge | Launcher | Guard | DownAttack | Slam,
 }
 
 /// <summary>

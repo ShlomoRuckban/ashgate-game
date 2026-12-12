@@ -19,6 +19,9 @@ public enum AttackKind
 
     /// <summary>Hits only a target lying downed; it doesn't relaunch it or extend its downed time.</summary>
     DownAttack,
+
+    /// <summary>The air slam: drives an airborne target down (it lands downed); a target on the ground reacts as to a basic hit.</summary>
+    Slam,
 }
 
 /// <summary>How a target lies, as far as hits care. Attacks pass over a target that is down or getting up, except the down attack, which hits only a downed one.</summary>

@@ -72,15 +72,15 @@ public sealed class BufferedDownAttackActions(InputBuffer buffer, int bufferTick
     public void DropDownAttacks() => buffer.ConsumeAll(c => c.Kind == CommandKind.DownAttack);
 }
 
-/// <summary>Where <see cref="Movement.CharacterMotor"/> gets the launcher's input sequence from.</summary>
+/// <summary>Where <see cref="Movement.CharacterMotor"/> gets the <c>S+LMB</c> sequence from (the launcher on the ground, the slam in the air).</summary>
 public interface ILaunchActions
 {
     /// <summary>
-    /// Fires the launcher's sequence if its last press is waiting, and returns that press.
-    /// Firing uses up the presses it matched and every older attack click; a buffered
-    /// dodge or jump stays. The motor asks only when the launcher may start now.
+    /// Fires the sequence if its last press is waiting and at most <paramref name="maxAge"/> ticks old,
+    /// and returns that press. Firing uses up the presses it matched and every older attack click; a buffered
+    /// dodge or jump stays. The motor asks only when the launcher or the slam may start now.
     /// </summary>
-    bool TryTakeLaunch(out InputCommand press);
+    bool TryTakeLaunch(int maxAge, out InputCommand press);
 }
 
 /// <summary>
@@ -101,11 +101,11 @@ public sealed class BufferedLaunchActions(InputBuffer buffer, int bufferTicks) :
 
     public long Now { get; set; }
 
-    public bool TryTakeLaunch(out InputCommand press)
+    public bool TryTakeLaunch(int maxAge, out InputCommand press)
     {
         press = default;
         var chain = buffer.Chain(Now);
-        if (chain.Count == 0 || Now - chain[^1].Tick > bufferTicks) return false;
+        if (chain.Count == 0 || Now - chain[^1].Tick > Math.Min(bufferTicks, maxAge)) return false;
         var last = chain[^1];
         if (!Matcher.TryFire(buffer, Now, static _ => true, out _)) return false;
         press = last;

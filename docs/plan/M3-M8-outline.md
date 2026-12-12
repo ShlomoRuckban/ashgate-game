@@ -28,6 +28,8 @@ Refined in M4.0: the tasks, acceptance criteria and dependencies are in [`M4-ene
 
 ## M5: Skills
 
+Refined in M5.0: the tasks, acceptance criteria and dependencies are in [`M5-skills.md`](M5-skills.md), which replaces this outline for M5 (M5.1 is split into `a`/`b`/`c`, M5.2 into `a` to `d`, M5.3 to M5.7 into `a`/`b`, each with an engine-free part first; M5.1b MP and cooldowns and M5.1c the launch height and pull-in hit effects are new). The original outline:
+
 - M5.1: Skill data format: sequence, cost, cooldown, frame data, effects.
 - M5.2: Sequence matching including directions and air state, fallback to basic attacks on cooldown or low MP.
 - M5.3: Skillbar 1–9 (skills without a sequence, or shortcuts to basic-set skills), HUD.

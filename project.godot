@@ -14,6 +14,7 @@ InputBindings="*res://scripts/Controls/InputBindings.cs"
 ScenarioRunner="*res://scripts/Testing/ScenarioRunner.cs"
 DevTools="*res://scripts/Dev/DevTools.cs"
 SystemMenu="*res://scripts/UI/SystemMenu.cs"
+HitPipeline="*res://scripts/Hits/HitPipeline.cs"
 
 [dotnet]
 
@@ -24,6 +25,7 @@ project/assembly_name="Ashgate"
 3d_physics/layer_1="world"
 3d_physics/layer_2="player"
 3d_physics/layer_3="player_blockers"
+3d_physics/layer_4="hurtboxes"
 
 [physics]
 

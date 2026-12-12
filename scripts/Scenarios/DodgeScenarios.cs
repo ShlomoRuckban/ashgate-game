@@ -37,7 +37,7 @@ public sealed class DodgeIframesScenario : Scenario
     private const int LateHit = 160;
     private static readonly Vector3 Start = new(0, 0, 1);
 
-    private TestHitbox? _hitbox;
+    private Hitbox? _hitbox;
     private long _activationTick;
     private int _avoidedBefore;
 
@@ -49,7 +49,7 @@ public sealed class DodgeIframesScenario : Scenario
         // The box spans z = -0.9 to 1.6, so the player (z = 1, radius 0.35) starts inside it and leaves it during the dodge.
         s.At(0, ctx =>
             {
-                _hitbox = new TestHitbox { Name = "DodgeTestHitbox", Size = new Vector3(1.6f, 1.8f, 2.5f), Position = new Vector3(0, 0, 0.35f) };
+                _hitbox = new Hitbox { Name = "DodgeTestHitbox", Size = new Vector3(1.6f, 1.8f, 2.5f), Position = new Vector3(0, 0, 0.35f), StepsItself = true, ShowVolume = true };
                 ctx.Scene.AddChild(_hitbox);
                 DodgeSetup.Place(ctx, Start);
             }, "spawn the hitbox and place the player")
@@ -160,7 +160,7 @@ public sealed class DodgeHazardTimingScenario : Scenario
             .End(EarlyFire + 10);
     }
 
-    private static TestHitbox Hazard(ScenarioContext ctx) => ctx.Get<TestHitbox>("DodgeHazard");
+    private static PracticeHazard Hazard(ScenarioContext ctx) => ctx.Get<PracticeHazard>("DodgeHazard");
 
     /// <summary>The capsule (radius 0.35) is fully within the strip (x 2.75 to 4.75, z -4.5 to 3.5).</summary>
     private static bool Inside(PlayerController p) =>
@@ -175,7 +175,7 @@ public sealed class DodgeHazardTimingScenario : Scenario
 /// <summary>God mode and invulnerability go through the same rule: in god mode a hit standing still does nothing; off, it lands.</summary>
 public sealed class DodgeGodModeScenario : Scenario
 {
-    private TestHitbox? _hitbox;
+    private Hitbox? _hitbox;
 
     public override string Name => "dodge_god_mode";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -183,7 +183,7 @@ public sealed class DodgeGodModeScenario : Scenario
     public override void Build(ScenarioScript s) => s
         .At(0, ctx =>
         {
-            _hitbox = new TestHitbox { Name = "DodgeTestHitbox", Position = new Vector3(0, 0, 1) };
+            _hitbox = new Hitbox { Name = "DodgeTestHitbox", Position = new Vector3(0, 0, 1), StepsItself = true, ShowVolume = true };
             ctx.Scene.AddChild(_hitbox);
             DodgeSetup.Place(ctx, new Vector3(0, 0, 1));
         }, "spawn the hitbox on the player")

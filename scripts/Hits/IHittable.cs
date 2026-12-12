@@ -2,7 +2,10 @@ using Ashgate.Combat.Damage;
 
 namespace Ashgate.Hits;
 
-/// <summary>A physics body that hitboxes can hit. The outcome comes from <see cref="HitRules"/>.</summary>
+/// <summary>
+/// Something hitboxes can hit, through a <see cref="Hurtbox"/>. Its state feeds
+/// the <see cref="HitResolver"/>; it only changes through resolved hits (<see cref="ApplyHit"/>).
+/// </summary>
 public interface IHittable
 {
     /// <summary>In a dodge's invulnerable window right now.</summary>
@@ -11,6 +14,9 @@ public interface IHittable
     /// <summary>The dev console's god mode.</summary>
     bool GodMode { get; }
 
-    /// <summary>Applies an outcome a hitbox resolved on physics tick <paramref name="tick"/>.</summary>
-    void ApplyHit(HitOutcome outcome, int damage, long tick);
+    /// <summary>The state the resolver decides hits by.</summary>
+    TargetSnapshot HitState => new(IsInvulnerable, GodMode);
+
+    /// <summary>Applies a resolved hit (taken or avoided).</summary>
+    void ApplyHit(HitEvent hit);
 }

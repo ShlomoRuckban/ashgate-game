@@ -1,4 +1,4 @@
-[gd_scene load_steps=20 format=3]
+[gd_scene load_steps=22 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
 [ext_resource type="PackedScene" path="res://scenes/kit/FloorTile.tscn" id="floor"]
@@ -14,9 +14,14 @@
 [ext_resource type="Script" path="res://scripts/Characters/ThirdPersonCamera.cs" id="player_camera"]
 [ext_resource type="Resource" path="res://config/dodge.tres" id="dodge_frames"]
 [ext_resource type="Script" path="res://scripts/Characters/DodgeOverlay.cs" id="dodge_overlay"]
-[ext_resource type="Script" path="res://scripts/Hits/TestHitbox.cs" id="test_hitbox"]
+[ext_resource type="Script" path="res://scripts/Hits/PracticeHazard.cs" id="practice_hazard"]
+[ext_resource type="Script" path="res://scripts/Hits/Hurtbox.cs" id="hurtbox"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.35
+height = 1.8
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player_hurtbox"]
 radius = 0.35
 height = 1.8
 
@@ -244,6 +249,16 @@ shape = SubResource("CapsuleShape3D_player")
 
 [node name="Character" parent="Player" instance=ExtResource("character")]
 
+[node name="Hurtbox" type="Area3D" parent="Player"]
+collision_layer = 8
+collision_mask = 0
+monitoring = false
+script = ExtResource("hurtbox")
+
+[node name="Shape" type="CollisionShape3D" parent="Player/Hurtbox"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_player_hurtbox")
+
 [node name="TrainingDummy" parent="." instance=ExtResource("dummy")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -3)
 
@@ -254,9 +269,9 @@ script = ExtResource("player_camera")
 current = true
 fov = 65.0
 
-[node name="DodgeHazard" type="Area3D" parent="."]
+[node name="DodgeHazard" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.75, 0, -0.5)
-script = ExtResource("test_hitbox")
+script = ExtResource("practice_hazard")
 Size = Vector3(2, 1.8, 8)
 CycleTicks = 120
 

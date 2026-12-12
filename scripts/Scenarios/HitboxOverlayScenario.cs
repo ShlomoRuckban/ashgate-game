@@ -82,7 +82,50 @@ public sealed class HitboxOverlayScenario : Scenario
         .Check(16, "the second copy is drawn", ctx => Overlays(Shape(ctx, "AreaCopy2")) == 1)
         .Check(17, "hitboxes off", ctx => Console(ctx).Submit("hitboxes off").Ok && Console(ctx).Hitboxes.Count == 0)
         .Check(18, "no overlay nodes are left, also on the copy", ctx => Shapes(ctx).All(sh => Overlays(sh) == 0))
-        .End(18);
+
+        // A hitbox live for less than one draw still shows as active (called directly: --fixed-fps 60 draws every tick).
+        .Check(19, "hitboxes on again", ctx => Console(ctx).Submit("hitboxes on").Ok)
+        .At(20, ctx =>
+        {
+            var shape = Shape(ctx, "AreaOff");
+            var overlay = Console(ctx).Hitboxes;
+            overlay.Refresh();
+            if (ColorOf(ctx, "AreaOff") != _offColor) ScenarioContext.Fail("setup: the disabled shape isn't drawn as disabled");
+            shape.Disabled = false;
+            overlay.SampleShapes();
+            shape.Disabled = true;
+            overlay.Refresh();
+            if (ColorOf(ctx, "AreaOff") != _onColor) ScenarioContext.Fail("a shape enabled for one tick between draws was not drawn as active");
+            overlay.Refresh();
+            if (ColorOf(ctx, "AreaOff") != _offColor) ScenarioContext.Fail("the next draw without an enabled tick still shows it active");
+        }, "enable a shape for one sampled tick between two draws")
+
+        // A shape outside the tree isn't counted.
+        .Check(21, "a detached shape isn't counted", ctx =>
+        {
+            var count = Console(ctx).Hitboxes.Count;
+            var body = ctx.Get<Node>("BodyOn");
+            ctx.Scene.RemoveChild(body);
+            var detached = Console(ctx).Hitboxes.Count;
+            ctx.Scene.AddChild(body);
+            ctx.Log($"count {count}, with one body detached {detached}");
+            return detached == count - 1;
+        })
+
+        // A copy made while on that enters the tree after the overlay is off loses its copied overlay.
+        .At(22, ctx =>
+        {
+            _detachedCopy = ctx.Get<Node>("AreaQuiet").Duplicate();
+            _detachedCopy.Name = "AreaCopy3";
+            if (Overlays(_detachedCopy.GetChildren().OfType<CollisionShape3D>().Single()) != 1)
+                ScenarioContext.Fail("setup: the copy didn't bring the original's overlay");
+            if (!Console(ctx).Submit("hitboxes off").Ok) ScenarioContext.Fail("'hitboxes off' failed");
+        }, "duplicate an area without adding it, then turn hitboxes off")
+        .At(23, ctx => ctx.Scene.AddChild(_detachedCopy), "add the copy")
+        .Check(24, "the late copy has no overlay left", ctx => Overlays(Shape(ctx, "AreaCopy3")) == 0)
+        .End(24);
+
+    private Node? _detachedCopy;
 
     private static Area3D Area(string name, float x, bool monitoring, bool disabled)
     {

@@ -30,6 +30,9 @@ public partial class HitboxOverlay : Node
         public MeshInstance3D Overlay { get; } = overlay;
         public Shape3D? DrawnShape { get; set; }
         public bool DrawnStale { get; set; } = true;
+        public Color? DrawnColor { get; set; }
+        // Set by any physics tick that saw the shape enabled, so a hitbox live for fewer ticks than a draw still shows.
+        public bool EnabledSinceDraw { get; set; }
     }
 
     private readonly Dictionary<CollisionShape3D, Entry> _entries = [];
@@ -40,13 +43,13 @@ public partial class HitboxOverlay : Node
     // Set when a shape stopped being drawn, so cached outlines and Changed handlers are dropped only then, not every frame.
     private bool _unusedMeshes;
 
-    /// <summary>Number of shapes currently drawn.</summary>
+    /// <summary>Number of shapes in the scene tree currently drawn.</summary>
     public int Count
     {
         get
         {
             Prune();
-            return _entries.Count;
+            return _entries.Keys.Count(s => s.IsInsideTree());
         }
     }
 
@@ -57,22 +60,32 @@ public partial class HitboxOverlay : Node
         {
             if (value == _enabled) return;
             _enabled = value;
-            var tree = GetTree();
             if (value)
             {
-                tree.NodeAdded += OnNodeAdded;
                 var shapes = new List<CollisionShape3D>();
-                Collect(tree.Root, shapes);
+                Collect(GetTree().Root, shapes);
                 foreach (var shape in shapes) AddOverlay(shape);
             }
             else
             {
-                tree.NodeAdded -= OnNodeAdded;
                 foreach (var entry in _entries.Values) Discard(entry.Overlay);
                 _entries.Clear();
                 ForgetMeshes(_ => true);
             }
         }
+    }
+
+    public override void _EnterTree()
+    {
+        // After every gameplay node, so a sample sees the state each tick ends with.
+        ProcessPhysicsPriority = int.MaxValue;
+        // Also while off: a copy duplicated while on can enter the tree after the overlay was turned off.
+        GetTree().NodeAdded += OnNodeAdded;
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        if (_enabled) SampleShapes();
     }
 
     public override void _Process(double delta)
@@ -83,6 +96,14 @@ public partial class HitboxOverlay : Node
     public override void _ExitTree()
     {
         Enabled = false;
+        GetTree().NodeAdded -= OnNodeAdded;
+    }
+
+    /// <summary>Notes which shapes are enabled now; the next <see cref="Refresh"/> draws those as active.</summary>
+    public void SampleShapes()
+    {
+        foreach (var (shape, entry) in _entries)
+            if (IsInstanceValid(shape) && !shape.Disabled) entry.EnabledSinceDraw = true;
     }
 
     /// <summary>Brings every overlay in line with its shape: enabled or disabled, current resource and size.</summary>
@@ -105,13 +126,27 @@ public partial class HitboxOverlay : Node
             entry.DrawnShape = shape.Shape;
             entry.DrawnStale = false;
         }
-        entry.Overlay.MaterialOverride = MaterialFor(shape);
+        var color = ColorFor(shape, active: !shape.Disabled || entry.EnabledSinceDraw);
+        entry.EnabledSinceDraw = false;
+        if (entry.DrawnColor == color) return;
+        entry.Overlay.MaterialOverride = MaterialOf(color);
+        entry.DrawnColor = color;
     }
 
     private void OnNodeAdded(Node node)
     {
-        // The parent may still be adding children; attach on the next idle step.
-        if (node is CollisionShape3D shape) Callable.From(() => AddOverlay(shape)).CallDeferred();
+        // The parent may still be adding children, so both act on the next idle step.
+        if (node is CollisionShape3D shape)
+        {
+            if (_enabled) Callable.From(() => AddOverlay(shape)).CallDeferred();
+        }
+        else if (!_enabled && node is MeshInstance3D overlay && node.Name == OverlayName && node.GetParent() is CollisionShape3D)
+        {
+            Callable.From(() =>
+            {
+                if (!_enabled) Discard(overlay);
+            }).CallDeferred();
+        }
     }
 
     private static void Collect(Node node, List<CollisionShape3D> shapes)
@@ -199,12 +234,16 @@ public partial class HitboxOverlay : Node
         }
     }
 
-    private StandardMaterial3D MaterialFor(CollisionShape3D shape)
+    private static Color ColorFor(CollisionShape3D shape, bool active)
     {
         var area = shape.GetParent() is Area3D;
-        var color = shape.Disabled
-            ? area ? DisabledAreaColor : DisabledBodyColor
-            : area ? AreaColor : BodyColor;
+        return active
+            ? area ? AreaColor : BodyColor
+            : area ? DisabledAreaColor : DisabledBodyColor;
+    }
+
+    private StandardMaterial3D MaterialOf(Color color)
+    {
         if (!_materials.TryGetValue(color, out var material))
         {
             material = new StandardMaterial3D

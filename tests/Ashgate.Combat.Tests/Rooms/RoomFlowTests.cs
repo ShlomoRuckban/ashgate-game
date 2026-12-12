@@ -369,4 +369,10 @@ public class RoomFlowTests
         Assert.Throws<ArgumentException>(() => new RoomFlow(new RoomData { Waves = [new WaveData { Spawns = null! }] }));
         Assert.Throws<ArgumentException>(() => new RoomFlow(new RoomData { Waves = [new WaveData { Spawns = [null!] }] }));
     }
+
+    [Fact]
+    public void Data_marked_as_all_waves_dropped_that_still_has_waves_is_rejected()
+    {
+        Assert.Throws<ArgumentException>(() => new RoomFlow(new RoomData { AllWavesDropped = true, Waves = [Wave(0, "a")] }));
+    }
 }

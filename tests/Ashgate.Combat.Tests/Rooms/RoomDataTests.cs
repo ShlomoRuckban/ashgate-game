@@ -141,6 +141,15 @@ public class RoomDataTests
     }
 
     [Fact]
+    public void Missing_kind_or_spawn_point_sets_are_rejected()
+    {
+        var data = new RoomData { Waves = [Wave(0, S("grunt", "a"))] };
+
+        Assert.Throws<ArgumentNullException>(() => data.Sanitized(null!, Points, out _));
+        Assert.Throws<ArgumentNullException>(() => data.Sanitized(Kinds, null!, out _));
+    }
+
+    [Fact]
     public void The_longest_delay_is_five_seconds()
     {
         Assert.Equal(300, RoomData.MaxDelayTicks);

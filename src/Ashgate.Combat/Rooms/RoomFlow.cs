@@ -55,11 +55,14 @@ public sealed class RoomFlow
     private int _nextEnemyId = 1;
     private long _nextWaveTick = -1;
 
-    /// <exception cref="ArgumentException">A wave, a wave's spawn list or a spawn is null.</exception>
+    /// <exception cref="ArgumentException">
+    /// A wave, a wave's spawn list or a spawn is null, or data marked <see cref="RoomData.AllWavesDropped"/> still has waves.
+    /// </exception>
     public RoomFlow(RoomData data)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (data.Waves is null) throw new ArgumentException("room data has no wave list", nameof(data));
+        if (data.AllWavesDropped && data.Waves.Count > 0) throw new ArgumentException("room data marked as all waves dropped still has waves", nameof(data));
         for (var w = 0; w < data.Waves.Count; w++)
         {
             if (data.Waves[w]?.Spawns is not { } spawns) throw new ArgumentException($"wave {w} or its spawn list is null", nameof(data));

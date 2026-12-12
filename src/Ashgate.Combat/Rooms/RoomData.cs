@@ -42,6 +42,8 @@ public sealed record RoomData
     /// </summary>
     public RoomData Sanitized(IReadOnlySet<string> knownKinds, IReadOnlySet<string> spawnPointIds, out List<string> problems)
     {
+        ArgumentNullException.ThrowIfNull(knownKinds);
+        ArgumentNullException.ThrowIfNull(spawnPointIds);
         var found = new List<string>();
         var source = Waves;
         if (source is null)

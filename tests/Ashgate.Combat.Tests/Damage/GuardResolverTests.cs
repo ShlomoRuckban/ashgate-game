@@ -205,9 +205,18 @@ public class GuardResolverTests
     }
 
     [Fact]
-    public void Without_positions_the_guard_cannot_face_the_attacker_so_the_hit_lands()
+    public void Without_the_attackers_position_the_hit_counts_as_from_the_front()
     {
         _poses.Remove(Attacker);
+        var e = Touch(Swing(), 50);
+        Assert.Equal(HitOutcome.Blocked, e!.Value.Outcome);
+        Assert.Equal(Vector2.Zero, e.Value.Away);
+    }
+
+    [Fact]
+    public void Without_the_targets_position_the_guard_cannot_face_the_attacker_so_the_hit_lands()
+    {
+        _poses.Remove(Player);
         var e = Touch(Swing(), 50);
         Assert.Equal(HitOutcome.Hit, e!.Value.Outcome);
         Assert.Equal(Vector2.Zero, e.Value.Away);

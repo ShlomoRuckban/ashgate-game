@@ -12,7 +12,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - After M4.1a + M4.1c + M4.2a: M4.3a enemy brain, engine-free (#19). After M4.3a: M4.5a boss framework (#21), then M4.5d boss avoidability check (#121). After M4.3a + M4.1b + M4.2b: M4.3b melee grunt in the game (#119).
   - After M4.3b: M4.3c ranged (#109), M4.3d heavy (#110), M4.4b rooms in the game (#111, also needs M4.4a). After M4.4b + M4.1c + M4.6d: M4.6a player HP, death and revives (#115).
   - M4.4b + M4.3c + M4.3d → M4.4c the dungeon run (#112). M4.4c + M4.5d + M4.6a → M4.5b mid-boss (#113, gate) → M4.5c final boss (#114, gate). M4.4c + M4.6a + M4.6b → M4.6c grade badge and results screen (#22).
-- **M4.2a telegraph zones** (#18) is merged (PR #124). **M4.2b telegraph zones in the game** (#108, gate: SR playtest at the release) is in review; once it merges, M4.3b (melee grunt) needs only M4.3a and M4.1b.
+- **M4.2a telegraph zones** (#18) is merged (PR #124). **M4.2b telegraph zones in the game** (#108, gate: SR playtest at the release) is in review in PR #131; once it merges, M4.3b (melee grunt) needs only M4.3a and M4.1b.
 - Gates in M4 work as in M3 (SR decision, 2026-12-12): approved gated PRs (M4.2b, M4.5b, M4.5c) merge at once without `sr-playtest`, and SR playtests on the release PR. The 16 M4 working assumptions at the top of the plan are to be posted on #52.
 - **M4.1a** enemy life and death (#17) is merged (PR #123), so M4.1b enemy base in the game (#106) is unblocked.
 

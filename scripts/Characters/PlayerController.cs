@@ -376,9 +376,6 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>The attack id the resolver knows the down attack by (<c>warrior.down_attack</c>).</summary>
     public string DownAttackId => $"{AttackIdPrefix}.down_attack";
 
-    /// <summary>The down attack's hitbox (null before the motor is built).</summary>
-    public Hitbox? DownAttackHitbox => _downAttackHitbox;
-
     public static string StepName(ChainStep step) => $"{(step.Button == AttackButton.Left ? "L" : "R")}{step.Step}";
 
     /// <summary>

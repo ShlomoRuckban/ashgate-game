@@ -331,7 +331,7 @@ public sealed class DownAttackDroppedWhenInputOffScenario : Scenario
 /// dummy and F is pressed on every free tick while it lies down; it gets up exactly its downed
 /// ticks of world time after landing. B: once it is up and relaunchable, a scripted launcher puts
 /// it down again and four scripted down attacks (four attackers, hit-stop 5) land 7 world ticks
-/// apart; it still gets up within its downed ticks plus 5 world ticks.
+/// apart; it still gets up exactly its downed ticks of world time after landing.
 /// </summary>
 public sealed class DownAttackHitStopDoesNotExtendDownedScenario : Scenario
 {
@@ -383,11 +383,11 @@ public sealed class DownAttackHitStopDoesNotExtendDownedScenario : Scenario
                 _relaunchAt > 0 && _scriptedHits.Count == Strikes
                 && _scriptedHits.All(h => h is { Outcome: HitOutcome.Hit, Kind: AttackKind.DownAttack })
                 && _scriptedHits.Select(h => h.AttackerId).Distinct().Count() == Strikes)
-            .Check(Last, "B: it started getting up within its downed ticks plus 5 world ticks of landing", ctx =>
+            .Check(Last, "B: it got up exactly its downed ticks of world time after landing", ctx =>
             {
                 var downed = DownAttackWatch.Dummy(ctx).State.Tuning.DownedTicks;
                 ctx.Log($"B: landed world tick {_landed[1]}, got up {_gotUp[1]}: {_gotUp[1] - _landed[1]} world ticks, downed ticks {downed}");
-                return _landed[1] > 0 && _gotUp[1] > 0 && _gotUp[1] - _landed[1] <= downed + 5;
+                return _landed[1] > 0 && _gotUp[1] > 0 && _gotUp[1] - _landed[1] == downed;
             })
             .End(Last);
     }

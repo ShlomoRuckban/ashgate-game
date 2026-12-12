@@ -4,8 +4,8 @@ using Godot;
 namespace Ashgate.Dungeon;
 
 /// <summary>
-/// The archway in the test room (the town's stand-in until M8): a player body overlapping its area loads the dungeon
-/// (<see cref="DungeonScene"/>), once. Its layer and mask (the player layer) are set in the scene.
+/// The archway in the test room (the town's stand-in until M8): a living player overlapping its area loads the dungeon
+/// (<see cref="DungeonScene"/>), once; a dead one doesn't. Its layer and mask (the player layer) are set in the scene.
 /// </summary>
 public partial class DungeonArchway : Area3D
 {
@@ -19,7 +19,7 @@ public partial class DungeonArchway : Area3D
         if (_leaving) return;
         foreach (var body in GetOverlappingBodies())
         {
-            if (body is not PlayerController) continue;
+            if (body is not PlayerController { IsLiving: true }) continue;
             var err = GetTree().ChangeSceneToFile(DungeonScene);
             // A failed load leaves the player here; the next tick tries again.
             _leaving = err == Error.Ok;

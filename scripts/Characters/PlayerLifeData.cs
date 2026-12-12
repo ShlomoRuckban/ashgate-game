@@ -5,7 +5,7 @@ namespace Ashgate.Characters;
 
 /// <summary>
 /// The player's HP and revive numbers, as a text resource (<c>config/player_life.tres</c>), editable in the inspector.
-/// Ticks are the player's gameplay ticks (60 per second). Mirrors <see cref="PlayerLifeTuning"/>, which holds the rules
+/// Ticks are world ticks (60 per second; hit-stop doesn't pause them). Mirrors <see cref="PlayerLifeTuning"/>, which holds the rules
 /// and the validation.
 /// </summary>
 public partial class PlayerLifeData : Resource

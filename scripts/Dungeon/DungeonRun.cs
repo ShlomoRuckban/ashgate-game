@@ -6,6 +6,7 @@ using Ashgate.Combat.Rooms;
 using Ashgate.Combat.Run;
 using Ashgate.Hits;
 using Ashgate.Rooms;
+using Ashgate.Run;
 using Godot;
 
 namespace Ashgate.Dungeon;
@@ -13,9 +14,11 @@ namespace Ashgate.Dungeon;
 /// <summary>
 /// A dungeon run in the game, driving the engine-free <see cref="DungeonRunFlow"/>: the dungeon's rooms are the
 /// <see cref="Room"/> children of "Rooms", in order (the last one is the final room). The run starts when a living
-/// player overlaps the start trigger ("RunStart"), and every player's combo max is reset then. A boss room
-/// (<see cref="BossRooms"/>) reports "entered" on its seal, and clearing the final room ends the run. After the end
-/// the player goes back to the test room (<see cref="ReturnScene"/>) after <see cref="ReturnDelayTicks"/>.
+/// player overlaps the start trigger ("RunStart"): every player's combo max is reset and a new <see cref="RunState"/>
+/// run starts (revives counted per run). A boss room (<see cref="BossRooms"/>) reports "entered" on its seal and
+/// refills every player (<see cref="PlayerController.EnterBossRoom"/>), and clearing the final room ends the run.
+/// After the end the player goes back to the test room (<see cref="ReturnScene"/>) after <see cref="ReturnDelayTicks"/>;
+/// leaving the dungeon in any way leaves the run.
 /// </summary>
 public partial class DungeonRun : Node3D
 {
@@ -47,6 +50,7 @@ public partial class DungeonRun : Node3D
     private Area3D? _start;
     private long _returnTick = -1;
     private bool _returning;
+    private RunTracker? _run;
 
     /// <summary>The dungeon run in the current scene, if any.</summary>
     public static DungeonRun? Current { get; private set; }
@@ -61,7 +65,10 @@ public partial class DungeonRun : Node3D
     /// <summary>Problems found reading the dungeon (each also pushed as a warning).</summary>
     public IReadOnlyList<string> Problems => _problems;
 
-    /// <summary>Raised on the world tick the run starts, after the combo reset.</summary>
+    /// <summary>The <see cref="RunState"/> run this dungeon started, or null before the start.</summary>
+    public RunTracker? Run => _run;
+
+    /// <summary>Raised on the world tick the run starts, after the combo reset and <see cref="RunState.Start(SceneTree, long)"/>.</summary>
     public event Action<long>? RunStarted;
 
     /// <summary>Raised on the world tick the run ends (the final room cleared).</summary>
@@ -75,6 +82,7 @@ public partial class DungeonRun : Node3D
     public override void _ExitTree()
     {
         if (Current == this) Current = null;
+        if (_run is not null && RunState.Current == _run) RunState.Leave();
         foreach (var (room, handler) in _hooks)
             if (IsInstanceValid(room)) room.FlowEvent -= handler;
         _hooks.Clear();
@@ -115,8 +123,7 @@ public partial class DungeonRun : Node3D
         var tick = (long)Engine.GetPhysicsFrames();
         if (_start is not null && !_flow.Started)
             foreach (var body in _start.GetOverlappingBodies())
-                // Every player is living until player death exists (M4.6a).
-                if (body is PlayerController) _flow.PlayerPassedStart(playerLiving: true, tick, _events);
+                if (body is PlayerController player) _flow.PlayerPassedStart(player.IsLiving, tick, _events);
         Handle();
         if (_returnTick >= 0 && tick >= _returnTick && ReturnWhenEnded) ReturnToTestRoom();
     }
@@ -160,9 +167,12 @@ public partial class DungeonRun : Node3D
                 case RunEventKind.Started:
                     foreach (var node in GetTree().GetNodesInGroup(ComboTracker.Group))
                         if (node is ComboTracker combo) combo.Counter.ResetRun();
+                    _run = RunState.Start(GetTree(), e.Tick);
                     RunStarted?.Invoke(e.Tick);
                     break;
                 case RunEventKind.EnteredBossRoom:
+                    foreach (var node in GetTree().GetNodesInGroup(PlayerController.Group))
+                        if (node is PlayerController player) player.EnterBossRoom();
                     EnteredBossRoom?.Invoke(_rooms[e.RoomIndex], e.Tick);
                     break;
                 case RunEventKind.Ended:

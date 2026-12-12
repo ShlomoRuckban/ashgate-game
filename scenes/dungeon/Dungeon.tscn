@@ -1,4 +1,4 @@
-[gd_scene load_steps=33 format=3]
+[gd_scene load_steps=34 format=3]
 
 [ext_resource type="Script" path="res://scripts/Dungeon/DungeonRun.cs" id="dungeon_run"]
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
@@ -11,6 +11,7 @@
 [ext_resource type="Resource" path="res://config/guard.tres" id="guard_frames"]
 [ext_resource type="Resource" path="res://config/player_reactions.tres" id="player_reactions"]
 [ext_resource type="Resource" path="res://config/freeze_budget.tres" id="freeze_budget"]
+[ext_resource type="Resource" path="res://config/player_life.tres" id="player_life"]
 [ext_resource type="Script" path="res://scripts/Characters/DodgeOverlay.cs" id="dodge_overlay"]
 [ext_resource type="Script" path="res://scripts/Hits/Hurtbox.cs" id="hurtbox"]
 [ext_resource type="Script" path="res://scripts/Hits/ComboTracker.cs" id="combo_tracker"]
@@ -162,6 +163,7 @@ Attacks = ExtResource("attack_frames")
 GuardFrames = ExtResource("guard_frames")
 Reactions = ExtResource("player_reactions")
 ReceivedFreezeBudget = ExtResource("freeze_budget")
+LifeData = ExtResource("player_life")
 
 [node name="Collision" type="CollisionShape3D" parent="Player"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)

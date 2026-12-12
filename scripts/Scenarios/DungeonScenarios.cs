@@ -13,6 +13,7 @@ using Ashgate.Dungeon;
 using Ashgate.Enemies;
 using Ashgate.Hits;
 using Ashgate.Rooms;
+using Ashgate.Run;
 using Ashgate.Testing;
 using Godot;
 
@@ -297,7 +298,7 @@ public sealed class DungeonRunResetsComboScenario : Scenario
 /// <summary>
 /// The player stack in the dungeon is wired: the player walks into the first room, and once wave 1 is in, a real left
 /// click (the player turned to face the nearest grunt in reach) lands on a grunt, lowering its HP and raising the combo.
-/// Then, with god mode off for one swing, a grunt's swing lands on the player's hurtbox.
+/// Then, with god mode off for one swing, a grunt's swing lands on the player's hurtbox and the player's HP drops by its damage.
 /// </summary>
 public sealed class DungeonFirstRoomRealHitScenario : Scenario
 {
@@ -322,6 +323,8 @@ public sealed class DungeonFirstRoomRealHitScenario : Scenario
     private int _godOffFrame = -1;
     private HitEvent? _onPlayer;
     private int _onPlayerFrame = -1;
+    private int _playerHpBefore = -1;
+    private int _playerHpAfter = -1;
 
     public override string Name => "dungeon_first_room_real_hit";
     public override string ScenePath => DungeonRun.DungeonScene;
@@ -376,6 +379,12 @@ public sealed class DungeonFirstRoomRealHitScenario : Scenario
                 ctx.Log($"god mode off on frame {_godOffFrame}, swing landed on frame {_onPlayerFrame} ({_onPlayer?.Damage} damage), god mode back {Player(ctx).GodMode}");
                 return _hurtboxTargetId == _playerId && _onPlayer is not null && _onPlayerFrame > _godOffFrame && Player(ctx).GodMode;
             })
+            .Check(Last, "the swing took its damage off the player's HP", ctx =>
+            {
+                ctx.Log($"player HP {_playerHpBefore} -> {_playerHpAfter} of {Player(ctx).Life.MaxHp}, swing {_onPlayer?.Damage} damage");
+                return _onPlayer is { } hit && _playerHpBefore == Player(ctx).Life.MaxHp && _playerHpAfter >= 0
+                    && _playerHpBefore - _playerHpAfter == hit.Damage && hit.Damage > 0;
+            })
             .End(Last);
     }
 
@@ -414,11 +423,255 @@ public sealed class DungeonFirstRoomRealHitScenario : Scenario
             // The frame after the hit resolved: read what it did, then let the next grunt swing land.
             _hpAfter = _target?.Health.Hp ?? -1;
             _comboAfter = combo.Count;
+            _playerHpBefore = player.Life.Hp;
             player.GodMode = false;
             _godOffFrame = ctx.Frame;
             return;
         }
-        if (_onPlayer is not null) player.GodMode = true;
+        if (_onPlayer is null || player.GodMode) return;
+        // The frame after the swing resolved.
+        _playerHpAfter = player.Life.Hp;
+        player.GodMode = true;
+    }
+}
+
+/// <summary>
+/// The dungeon runs on the player-life run: before the start trigger there is no run and the HP bar shows the dungeon
+/// player's HP; at the start <see cref="RunState.Current"/> is the dungeon's run, tracking the player with full revives.
+/// A scripted hit takes 30 HP, then sealing the mid-boss room refills it. Leaving the dungeon leaves the run.
+/// </summary>
+public sealed class DungeonRunStateScenario : Scenario
+{
+    private const int Last = 700;
+    private const int StrikeDamage = 30;
+
+    private Node? _dungeon;
+    private Hitbox? _strike;
+    private ulong _playerId;
+    private int _startFrame = -1;
+    private string? _atStart;
+    private bool _trackedAtStart;
+    private int _maxHp = -1;
+    private int _hpAfterHit = -1;
+    private int _bossFrame = -1;
+    private int _bossRoom = -1;
+    private int _hpAtBoss = -1;
+    private int _returnFrame = -1;
+    private int _backFrame = -1;
+    private bool _runLeft;
+
+    public override string Name => "dungeon_run_state";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            _dungeon = ctx.Scene;
+            var run = DungeonBench.Run(ctx);
+            var player = DungeonBench.PlayerIn(run)!;
+            player.GodMode = true;
+            _playerId = player.GetInstanceId();
+            _strike = LifeBench.Strike(ctx, "scenario_dungeon_strike", StrikeDamage);
+            run.RunStarted += _ =>
+            {
+                _startFrame = ctx.Frame;
+                var tracker = RunState.Current;
+                var stats = tracker?.StatsOf(_playerId);
+                _atStart = $"run {(tracker is null ? "none" : tracker == run.Run ? "the dungeon's" : "another")}, players {tracker?.Players.Count}, "
+                    + $"revives left {stats?.RevivesLeft} of {tracker?.RevivesPerRun}";
+                _trackedAtStart = tracker is not null && tracker == run.Run && tracker.Players.Count == 1 && stats is not null
+                    && stats.RevivesLeft == tracker.RevivesPerRun && tracker.RevivesPerRun == player.Life.Tuning.RevivesPerRun;
+            };
+            run.EnteredBossRoom += (room, _) =>
+            {
+                if (_bossFrame >= 0) return;
+                _bossFrame = ctx.Frame;
+                _bossRoom = run.Rooms.ToList().IndexOf(room);
+                _hpAtBoss = player.Life.Hp;
+            };
+        }, "god mode on, watch the run");
+        s.Check(2, "no run before the start trigger; the HP bar shows the dungeon player's HP from their life data", ctx =>
+        {
+            var player = DungeonBench.PlayerIn(DungeonBench.Run(ctx))!;
+            ctx.Log($"HP bar {LifeBench.Hud(ctx).Shown}, player {player.Life.Hp} / {player.Life.MaxHp}, life data {(player.LifeData is null ? "missing" : "set")}");
+            return RunState.Current is null && player.LifeData is not null && LifeBench.Hud(ctx).Shown == (player.Life.Hp, player.Life.MaxHp);
+        });
+        s.Press(2, InputActions.MoveForward);
+        for (var f = 2; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "the run started on the dungeon's run state, tracking the player with full revives", ctx =>
+            {
+                ctx.Log($"started on frame {_startFrame}: {_atStart}");
+                return _startFrame > 2 && _trackedAtStart;
+            })
+            .Check(Last, "the scripted hit took its damage", ctx =>
+            {
+                ctx.Log($"HP after the hit {_hpAfterHit} of {_maxHp}");
+                return _maxHp > StrikeDamage && _hpAfterHit == _maxHp - StrikeDamage;
+            })
+            .Check(Last, "sealing the mid-boss room refilled the player's HP", ctx =>
+            {
+                ctx.Log($"boss room {_bossRoom} entered on frame {_bossFrame}, HP {_hpAtBoss}");
+                return _bossRoom == DungeonBench.BossRooms[0] && _hpAtBoss == _maxHp;
+            })
+            .Check(Last, "leaving the dungeon left the run", ctx =>
+            {
+                ctx.Log($"return called on frame {_returnFrame}, test room on frame {_backFrame}");
+                return _backFrame > _returnFrame && _returnFrame > 0 && _runLeft;
+            })
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        var scene = ctx.Tree.CurrentScene;
+        if (scene is null || !scene.IsNodeReady()) return;
+        if (scene != _dungeon)
+        {
+            if (_backFrame >= 0 || scene.SceneFilePath != DungeonBench.TestRoom) return;
+            _backFrame = ctx.Frame;
+            _runLeft = RunState.Current is null;
+            return;
+        }
+        if (_startFrame < 0) return;
+        var run = (DungeonRun)scene;
+        var player = DungeonBench.PlayerIn(run)!;
+        _maxHp = player.Life.MaxHp;
+        if (ctx.Frame == _startFrame + 1) ctx.SendNextFrame(InputActions.MoveForward, false);
+        if (ctx.Frame == _startFrame + 5)
+        {
+            player.GodMode = false;
+            LifeBench.HitNow(_strike!, player);
+        }
+        if (ctx.Frame == _startFrame + 6)
+        {
+            _hpAfterHit = player.Life.Hp;
+            player.GodMode = true;
+            // Straight onto the mid-boss room's entry trigger, facing into the room (-Z).
+            var trigger = run.Rooms[DungeonBench.BossRooms[0]].GetNode<Node3D>("EntryTrigger").GlobalPosition;
+            player.Teleport(trigger with { Y = 0 }, 0f);
+        }
+        if (_bossFrame >= 0 && _returnFrame < 0 && ctx.Frame >= _bossFrame + 5)
+        {
+            _returnFrame = ctx.Frame;
+            run.ReturnToTestRoom();
+        }
+    }
+}
+
+/// <summary>
+/// A dead player doesn't start the run: killed in the entrance hall and put on the start trigger, the run stays
+/// unstarted while they lie there; revived where they lie, the run starts within a few frames, tracking them.
+/// </summary>
+public sealed class DungeonDeadPlayerNoStartScenario : Scenario
+{
+    private const int KillAt = 5;
+    private const int PlaceAt = 10;
+    private const int ReviveAt = 100;
+    private const int Last = 130;
+
+    private Hitbox? _kill;
+    private bool _deadOnTrigger;
+    private bool _startedWhileDead;
+    private int _startFrame = -1;
+    private bool _tracked;
+
+    public override string Name => "dungeon_dead_player_no_start";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    private static PlayerController Player(ScenarioContext ctx) => ctx.Get<PlayerController>("Player");
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            Player(ctx).GodMode = false;
+            _kill = LifeBench.Strike(ctx, "scenario_dungeon_kill", 100_000);
+        }, "god mode off, a killing hit ready");
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                var run = DungeonBench.Run(ctx);
+                var player = Player(ctx);
+                var start = ctx.Get<Area3D>("RunStart");
+                if (ctx.Frame == KillAt) LifeBench.HitNow(_kill!, player);
+                if (ctx.Frame == PlaceAt) player.Teleport(start.GlobalPosition with { Y = 0 }, 0f);
+                if (ctx.Frame == PlaceAt + 5)
+                    _deadOnTrigger = !player.IsLiving && LifeBench.Panel(ctx).IsOpen && start.OverlapsBody(player);
+                if (ctx.Frame > PlaceAt && ctx.Frame <= ReviveAt) _startedWhileDead |= run.Flow.Started;
+                if (ctx.Frame == ReviveAt) player.Revive();
+                if (ctx.Frame > ReviveAt && run.Flow.Started && _startFrame < 0)
+                {
+                    _startFrame = ctx.Frame;
+                    _tracked = RunState.Current is { } tracker && tracker == run.Run && tracker.StatsOf(player.GetInstanceId()) is not null;
+                }
+            }, "watch");
+        s.Check(Last, "the dead player lay on the start trigger with the revive panel open", _ => _deadOnTrigger)
+            .Check(Last, "the run didn't start while they were dead", _ => !_startedWhileDead)
+            .Check(Last, "revived there, the run started within 5 frames and tracks them", ctx =>
+            {
+                ctx.Log($"revived on frame {ReviveAt}, run started on frame {_startFrame}, tracked {_tracked}");
+                return _startFrame > ReviveAt && _startFrame <= ReviveAt + 5 && _tracked;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// A dead player doesn't set off the archway: killed in the test room and put in the archway's trigger, the test room
+/// stays loaded while they lie there; revived where they lie, the dungeon loads within a few frames.
+/// </summary>
+public sealed class ArchwayDeadPlayerStaysScenario : Scenario
+{
+    private const int KillAt = 5;
+    private const int PlaceAt = 10;
+    private const int ReviveAt = 100;
+    private const int Last = 130;
+
+    private Node? _testRoom;
+    private PlayerController? _player;
+    private Area3D? _trigger;
+    private Hitbox? _kill;
+    private bool _deadInTrigger;
+    private bool _leftWhileDead;
+    private int _dungeonFrame = -1;
+
+    public override string Name => "archway_dead_player_stays";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            _testRoom = ctx.Scene;
+            _player = ctx.Get<PlayerController>("Player");
+            _trigger = ctx.Get<Area3D>("DungeonArchway/Trigger");
+            _player.GodMode = false;
+            _kill = LifeBench.Strike(ctx, "scenario_archway_kill", 100_000);
+        }, "god mode off, a killing hit ready");
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                var scene = ctx.Tree.CurrentScene;
+                if (scene != _testRoom)
+                {
+                    if (_dungeonFrame < 0 && scene is DungeonRun) _dungeonFrame = ctx.Frame;
+                    if (ctx.Frame <= ReviveAt) _leftWhileDead = true;
+                    return;
+                }
+                if (ctx.Frame == KillAt) LifeBench.HitNow(_kill!, _player!);
+                if (ctx.Frame == PlaceAt) _player!.Teleport(_trigger!.GlobalPosition with { Y = 0 }, Mathf.Pi);
+                if (ctx.Frame == PlaceAt + 5) _deadInTrigger = !_player!.IsLiving && _trigger!.OverlapsBody(_player);
+                if (ctx.Frame == ReviveAt) _player!.Revive();
+            }, "watch");
+        s.Check(Last, "the dead player lay in the archway's trigger", _ => _deadInTrigger)
+            .Check(Last, "the test room stayed loaded while they were dead", _ => !_leftWhileDead)
+            .Check(Last, "revived there, the dungeon loaded within 5 frames", ctx =>
+            {
+                ctx.Log($"revived on frame {ReviveAt}, dungeon on frame {_dungeonFrame}");
+                return _dungeonFrame > ReviveAt && _dungeonFrame <= ReviveAt + 5;
+            })
+            .End(Last);
     }
 }
 

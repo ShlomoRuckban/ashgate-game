@@ -7,9 +7,10 @@ namespace Ashgate.Combat.Damage;
 /// <see cref="Kind"/> says how the target reacts (a launcher launches it).
 /// <see cref="Source"/> is where the guard arc and the event's away direction measure from.
 /// <see cref="PoiseDamage"/> is what a landed hit takes off the target's poise (null = its damage).
+/// <see cref="FreezesAttacker"/> false means a landed hit never freezes the attacker (telegraph zones: not the caster's own swing).
 /// </summary>
 public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default, AttackKind Kind = AttackKind.Basic,
-    GuardSource Source = GuardSource.Caster, int? PoiseDamage = null)
+    GuardSource Source = GuardSource.Caster, int? PoiseDamage = null, bool FreezesAttacker = true)
 {
     /// <summary>The poise a landed hit takes: <see cref="PoiseDamage"/>, or the damage when it is unset; never below 0.</summary>
     public int PoiseDamageDealt => Math.Max(0, PoiseDamage ?? Damage);

@@ -48,6 +48,22 @@ public class GuardSourceTests
     private bool PlayerInside(PlacedZone zone) => zone.Contains(_poses[Player].Position, 0f, BodyRadius);
 
     [Fact]
+    public void A_landed_zone_hit_carries_its_reaction_but_never_stops_the_caster()
+    {
+        var zoneSpec = new TelegraphZone(ZoneShape.Circle(2f), WarningColour.Red, 24, 6)
+            .HitSpec(new AttackSpec("frozen_zone", 10, Reaction: new HitReaction(6, 0.5f, 8)), out _);
+        Assert.True(_resolver.RegisterAttack(zoneSpec));
+        _player = new TargetSnapshot(false, false, Team.Players);
+        var hit = Hit("frozen_zone")!.Value;
+        Assert.Equal(HitOutcome.Hit, hit.Outcome);
+        Assert.Equal(6, hit.Reaction.HitStopTicks);
+        Assert.False(hit.StopsAttacker);
+        // A melee swing's first landed hit still stops its attacker.
+        _resolver.RegisterAttack(new AttackSpec("swing", 10, Reaction: new HitReaction(6, 0.5f, 8)));
+        Assert.True(Hit("swing")!.Value.StopsAttacker);
+    }
+
+    [Fact]
     public void A_zone_on_the_players_own_spot_is_blocked_facing_the_caster_and_lands_facing_away()
     {
         // The caster chose the player's spot as the anchor.

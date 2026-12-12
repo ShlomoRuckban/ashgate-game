@@ -71,10 +71,14 @@ public partial class HitPipeline : Node
     /// <summary>The registered data of attack <paramref name="id"/>, or null.</summary>
     public AttackSpec? Attack(string id) => _resolver.Attack(id);
 
-    /// <summary>Opens an activation in the resolver (the local simulation is the authority in solo).</summary>
-    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team)
+    /// <summary>
+    /// Opens an activation in the resolver (the local simulation is the authority in solo).
+    /// <paramref name="fixedSource"/> is the pose its guard arc and push measure from instead of the
+    /// attacker's live pose: a telegraph zone passes its caster's pose locked when the warning started.
+    /// </summary>
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, BodyPose? fixedSource = null)
     {
-        if (_resolver.BeginActivation(attackerId, attackId, activationId, team)) return true;
+        if (_resolver.BeginActivation(attackerId, attackId, activationId, team, fixedSource: fixedSource)) return true;
         GD.PushError($"[hits] can't open activation {activationId} of attack '{attackId}' for attacker {attackerId}");
         return false;
     }

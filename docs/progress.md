@@ -4,7 +4,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M3: Combat core**, planned in `plan/M3-combat.md` (M3.0). Continue with `/run-milestone M3`: M3.1a, M3.1b, M3.2a and M3.2b start in parallel; M3.1c, M3.3b, M3.5a and M3.7 need only M3.1a; after M3.2c, M3.3a and M3.4a (also need M3.1c), M3.5b (also needs M3.5a) and M3.8 run in parallel; M3.4b and M3.6 follow M3.4a. Gated PRs merge without waiting for SR during M3 (SR decision, see the M3.0 entry). Working assumptions for the open #52 questions are listed at the top of `plan/M3-combat.md`. In `dev`: M3.2a (#79), M3.2b (#80), M3.1a (#81), M3.1b (#82), M3.1c (#84), M3.5a (#85), M3.2c (#86), M3.7 (#88) and, with this entry, M3.1d (#83), so M3.3a, M3.4a, M3.5b and M3.8 are unblocked. M3.3b (#75) is in too. With this entry, M3.3a (#90, hit-stop and knockback).
+- **M3: Combat core**, planned in `plan/M3-combat.md` (M3.0). Continue with `/run-milestone M3`: M3.1a, M3.1b, M3.2a and M3.2b start in parallel; M3.1c, M3.3b, M3.5a and M3.7 need only M3.1a; after M3.2c, M3.3a and M3.4a (also need M3.1c), and M3.5b (also needs M3.5a) run in parallel; M3.4b and M3.6 follow M3.4a. Gated PRs merge without waiting for SR during M3 (SR decision, see the M3.0 entry). Working assumptions for the open #52 questions are listed at the top of `plan/M3-combat.md`. In `dev`: M3.2a (#79), M3.2b (#80), M3.1a (#81), M3.1b (#82), M3.1c (#84), M3.5a (#85), M3.2c (#86), M3.7 (#88) and, with this entry, M3.1d (#83), so M3.3a, M3.4a, M3.5b and M3.8 are unblocked. M3.3b (#75) is in too, and M3.3a (#90, hit-stop and knockback). With this entry, M3.8 (#91, holster and auto-sprint).
 - `Release M2: Movement` (#68) is merged into `main` and tagged `v0.2.0`.
 - Questions for SR are on #52.
 

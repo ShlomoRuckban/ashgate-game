@@ -344,7 +344,7 @@ public sealed class CharacterMotor
         Chain.Start(step);
     }
 
-    // An attack out of the holstered sprint carries no more momentum than one out of a run.
+    // Every attack started while free carries at most run-speed momentum, so one out of the holstered sprint reaches no further than one out of a run.
     private static Vector2 ClampLength(Vector2 v, float max) => v.LengthSquared() > max * max ? Vector2.Normalize(v) * max : v;
 
     private MotorEvents AdvanceAttack()

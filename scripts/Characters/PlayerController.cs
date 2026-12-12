@@ -55,11 +55,18 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     [ExportGroup("Dodge")]
     [Export] public DodgeData? DodgeFrames { get; set; }
 
+    /// <summary>Least horizontal speed off an enemy the player landed on: enemies are never floor.</summary>
+    [ExportGroup("Enemies")]
+    [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
+
     private PlayerInput? _input;
     private Node3D? _visual;
     private CharacterMotor _motor = new(new MovementTuning());
     private BufferedMotorActions? _actions;
     private long _lastStepTick = long.MinValue;
+
+    /// <summary>The floor flag the motor got this tick: on the floor, and not resting on an enemy.</summary>
+    public bool StandsOnFloor { get; private set; }
 
     /// <summary>The movement state; read-only for other nodes.</summary>
     public CharacterMotor Motor => _motor;
@@ -125,14 +132,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         // PlayerInput builds its buffer in _Ready, which may run after ours.
         _actions ??= new BufferedMotorActions(input.Buffer, _motor.Tuning.JumpBufferTicks, _motor.Dodge.BufferTicks);
         _actions.Now = input.Tick;
+        StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
-            IsOnFloor(),
+            StandsOnFloor,
             _actions,
             (float)delta);
 
         Velocity = ToGodot(_motor.Velocity);
         MoveAndSlide();
+        BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
         Rotation = new Vector3(0, _motor.Yaw, 0);
         UpdateVisual();

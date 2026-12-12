@@ -27,6 +27,7 @@ project/assembly_name="Ashgate"
 3d_physics/layer_2="player"
 3d_physics/layer_3="player_blockers"
 3d_physics/layer_4="hurtboxes"
+3d_physics/layer_5="enemies"
 
 [physics]
 

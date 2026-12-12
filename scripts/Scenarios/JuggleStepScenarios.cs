@@ -52,6 +52,13 @@ public abstract class LaunchThenClicksScenario : Scenario
     private int _joltsTracked;
     private int _joltFrame = -1;
     private bool _joltPeakPending;
+    private bool _joltSettlePending;
+
+    /// <summary>Jolts replaced by a newer one before their settle frame, so they have no settled sample.</summary>
+    protected int JoltsRestartedBeforeSettling;
+
+    /// <summary>Jolts whose settle frame came after the dummy left the air, so they have no settled sample.</summary>
+    protected int JoltsLandedBeforeSettling;
 
     /// <summary>For each jolt, how far the meshes were turned from rest on the first frame it showed.</summary>
     protected readonly List<float> JoltPeakDegrees = [];
@@ -132,17 +139,24 @@ public abstract class LaunchThenClicksScenario : Scenario
         _lastVy = dummy.State.Velocity.Y;
         if (dummy.Jolts > _joltsTracked)
         {
+            if (_joltSettlePending) JoltsRestartedBeforeSettling++;
+            JoltsRestartedBeforeSettling += dummy.Jolts - _joltsTracked - 1;
             _joltsTracked = dummy.Jolts;
             _joltFrame = ctx.Frame;
             _joltPeakPending = true;
+            _joltSettlePending = true;
         }
         if (_joltPeakPending && dummy.JoltTicksLeft == dummy.JoltTicks - 1)
         {
             JoltPeakDegrees.Add(DummyPose.TurnDegrees(dummy));
             _joltPeakPending = false;
         }
-        if (_joltFrame >= 0 && ctx.Frame == _joltFrame + dummy.JoltTicks + 1 && dummy.State.State == TargetState.Airborne)
-            SettledDegrees.Add(DummyPose.TurnDegrees(dummy));
+        if (_joltSettlePending && ctx.Frame == _joltFrame + dummy.JoltTicks + 1)
+        {
+            if (dummy.State.State == TargetState.Airborne) SettledDegrees.Add(DummyPose.TurnDegrees(dummy));
+            else JoltsLandedBeforeSettling++;
+            _joltSettlePending = false;
+        }
         if (!_shotJolt && dummy.JoltTicksLeft > 0 && dummy.JoltTicksLeft <= dummy.JoltTicks - 2)
         {
             ctx.Screenshot("jolt");
@@ -309,10 +323,11 @@ public sealed class JuggleNaturalChainScenario : LaunchThenClicksScenario
         {
             var dummy = LaunchWatch.Dummy(ctx);
             ctx.Log($"jolt peaks {string.Join(", ", JoltPeakDegrees.Select(d => d.ToString("0.00")))} deg (JoltDegrees {dummy.JoltDegrees}); "
-                + $"settled {string.Join(", ", SettledDegrees.Select(d => d.ToString("0.000")))} deg");
+                + $"settled {string.Join(", ", SettledDegrees.Select(d => d.ToString("0.000")))} deg; "
+                + $"restarted before settling {JoltsRestartedBeforeSettling}, landed before settling {JoltsLandedBeforeSettling}");
             return dummy.Jolts > 0 && JoltPeakDegrees.Count == dummy.Jolts
                 && JoltPeakDegrees.All(d => d > VisibleJoltDegrees && Mathf.Abs(d - dummy.JoltDegrees) < 0.5f)
-                && SettledDegrees.Count > 0 && SettledDegrees.All(d => d < 0.05f);
+                && SettledDegrees.Count == dummy.Jolts && SettledDegrees.All(d => d < 0.05f);
         });
 }
 

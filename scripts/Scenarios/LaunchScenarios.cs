@@ -587,6 +587,7 @@ public sealed class JugglePopsDecayLandsScenario : Scenario
     private int _downedFramesChecked;
     private float _worstOffDowned;
     private bool _wasDowned;
+    private int _joltLeftAtLanding = -1;
 
     public override string Name => "juggle_pops_decay_lands";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -648,6 +649,12 @@ public sealed class JugglePopsDecayLandsScenario : Scenario
                 return _lastPeakAfterLastPop < 0.5f && _lowestHitAfterLastPop < float.MaxValue
                     && _lowestHitAfterLastPop > highestPoppable;
             })
+            .At(Last, ctx =>
+            {
+                ctx.Log($"jolt frames left on the last airborne frame {_joltLeftAtLanding}");
+                if (_joltLeftAtLanding <= 1)
+                    ScenarioContext.Fail($"setup: no jolt was running when the dummy landed (frames left {_joltLeftAtLanding}), so the downed pose check proves nothing");
+            }, "a jolt is still running when the dummy lands")
             .Check(Last, "while downed, from the frame after landing, the meshes show the plain downed pose (no jolt on top)", ctx =>
             {
                 ctx.Log($"downed frames checked {_downedFramesChecked}, worst off the downed pose {_worstOffDowned:0.000} deg");
@@ -671,6 +678,7 @@ public sealed class JugglePopsDecayLandsScenario : Scenario
         {
             // Landing resets the pops, so keep the count from the last airborne frame.
             _popsAtLanding = dummy.State.PopsUsed;
+            _joltLeftAtLanding = dummy.JoltTicksLeft;
             if (ctx.Frame - _lastHit >= HitEvery)
             {
                 _basic!.GlobalPosition = dummy.GlobalPosition;

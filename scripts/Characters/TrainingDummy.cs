@@ -232,6 +232,8 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         _state.Stop();
         _hitStop.Clear();
         _state.Frozen = false;
+        JoltTicksLeft = 0;
+        UpdatePose();
         ResetPhysicsInterpolation();
     }
 

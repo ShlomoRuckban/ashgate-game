@@ -86,8 +86,14 @@ public sealed class HitDummyScenario : Scenario
 
     private CollisionShape3D Shape() => _hitbox!.GetNode<CollisionShape3D>("Shape");
 
-    private HitEvent Expected(ScenarioContext ctx, long tick) =>
-        new(_hitbox!.GetInstanceId(), Dummy(ctx).GetInstanceId(), AttackId, Damage, HitOutcome.Hit, tick);
+    private HitEvent Expected(ScenarioContext ctx, long tick)
+    {
+        var from = _hitbox!.GlobalPosition;
+        var to = Dummy(ctx).GlobalPosition;
+        // Away from the attacker (the hitbox itself), from the positions the resolver looks up.
+        var away = GuardRules.Away(new BodyPose(new System.Numerics.Vector2(from.X, from.Z), _hitbox.GlobalRotation.Y), new System.Numerics.Vector2(to.X, to.Z));
+        return new(_hitbox.GetInstanceId(), Dummy(ctx).GetInstanceId(), AttackId, Damage, HitOutcome.Hit, tick, away);
+    }
 
     private static TrainingDummy Dummy(ScenarioContext ctx) => ctx.Get<TrainingDummy>("TrainingDummy");
 }

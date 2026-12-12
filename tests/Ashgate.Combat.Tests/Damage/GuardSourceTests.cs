@@ -157,6 +157,45 @@ public class GuardSourceTests
     }
 
     [Fact]
+    public void The_hp_cap_and_the_locked_caster_pose_hold_in_one_batch()
+    {
+        const ulong other = 101;
+        var lockedCaster = _poses[Caster];
+        // Player 1 has 15 HP and guards facing the locked caster; player 2 stands to its right and does the same.
+        var world = new Dictionary<ulong, TargetSnapshot>
+        {
+            [Player] = Guarding() with { HpLeft = 15 },
+            [other] = Guarding() with { HpLeft = 30 },
+        };
+        var poses = new Dictionary<ulong, BodyPose>
+        {
+            [Player] = new(Vector2.Zero, 0f),
+            [other] = new(new Vector2(2f, 0f), MathF.Atan2(2f, 3f)),
+            // The caster has since moved behind both players: judged from here, player 2's guard would miss it.
+            [Caster] = new(new Vector2(0f, 3f), 0f),
+        };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null, id => poses.TryGetValue(id, out var p) ? p : null);
+        resolver.RegisterAttack(new AttackSpec("orange_zone", 20, GuardBreak: true));
+        resolver.RegisterAttack(new AttackSpec("red_zone", 10));
+        Assert.True(resolver.BeginActivation(Caster, "orange_zone", 1, Team.Enemies, fixedSource: lockedCaster));
+        Assert.True(resolver.BeginActivation(Caster, "red_zone", 2, Team.Enemies, fixedSource: lockedCaster));
+        resolver.Submit(new HitClaim(Caster, other, "red_zone", 2, 50, world[other]));
+        resolver.Submit(new HitClaim(Caster, Player, "red_zone", 2, 50, world[Player]));
+        resolver.Submit(new HitClaim(Caster, Player, "orange_zone", 1, 50, world[Player]));
+
+        var events = resolver.Resolve();
+        Assert.Equal(2, events.Count);
+        // The orange zone breaks player 1's guard and is capped at its 15 HP; the red zone then passes over it.
+        Assert.Equal((Player, HitOutcome.GuardBroken, 15), (events[0].TargetId, events[0].Outcome, events[0].Damage));
+        Assert.Contains(resolver.Problems, p => p.Kind == ClaimProblemKind.PassedOver && p.Claim.TargetId == Player);
+        // Player 2's guard is judged from the locked pose, so it blocks, and the push points from there.
+        Assert.Equal((other, HitOutcome.Blocked, 0), (events[1].TargetId, events[1].Outcome, events[1].Damage));
+        var expectedAway = Vector2.Normalize(new Vector2(2f, 3f));
+        Assert.Equal(expectedAway.X, events[1].Away.X, 4);
+        Assert.Equal(expectedAway.Y, events[1].Away.Y, 4);
+    }
+
+    [Fact]
     public void A_missing_projectile_position_blocks()
     {
         GuardFacing(caster: false);

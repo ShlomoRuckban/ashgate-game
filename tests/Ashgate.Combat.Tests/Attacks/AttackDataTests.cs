@@ -1,5 +1,6 @@
 using System.Numerics;
 using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 
 namespace Ashgate.Combat.Tests.Attacks;
@@ -63,6 +64,24 @@ public class AttackDataTests
         Assert.Equal(chains.BufferTicks, clean.BufferTicks);
         Assert.Equal(chains.Left, clean.Left);
         Assert.Equal(chains.Right, clean.Right);
+    }
+
+    [Fact]
+    public void Sanitized_fixes_hit_stop_and_knockback()
+    {
+        var d = new AttackData();
+        var bad = new AttackData { Id = "X", HitStopTicks = -2, KnockbackDistance = float.NaN, KnockbackTicks = 0 }.Sanitized(out var problems);
+        Assert.Equal((d.HitStopTicks, d.KnockbackDistance, d.KnockbackTicks), (bad.HitStopTicks, bad.KnockbackDistance, bad.KnockbackTicks));
+        Assert.Equal(3, problems.Count);
+
+        var big = new AttackData { HitStopTicks = 90, KnockbackDistance = 12f, KnockbackTicks = 200 }.Sanitized(out var bigProblems);
+        Assert.Equal((AttackData.MaxHitStopTicks, AttackData.MaxKnockbackDistance, AttackData.MaxKnockbackTicks),
+            (big.HitStopTicks, big.KnockbackDistance, big.KnockbackTicks));
+        Assert.Equal(3, bigProblems.Count);
+
+        var good = new AttackData { HitStopTicks = 8, KnockbackDistance = 0.8f, KnockbackTicks = 10 };
+        Assert.Equal(new HitReaction(8, 0.8f, 10), good.Sanitized(out var none).Reaction);
+        Assert.Empty(none);
     }
 
     [Fact]

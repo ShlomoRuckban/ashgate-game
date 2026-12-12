@@ -18,7 +18,8 @@ namespace Ashgate.Characters;
 /// motor's facing. While the clock is paused the body stays where it is.
 /// Basic attacks come from the same motor step: during an attack's active
 /// ticks its <see cref="Hitbox"/> is live, stepped on the gameplay tick, and
-/// hits go through the <see cref="HitPipeline"/>.
+/// hits go through the <see cref="HitPipeline"/>. A landed hit's hit-stop,
+/// dealt or taken, holds the gameplay clock (motor, hitboxes and swing pose freeze).
 /// Tunables are the exported properties below.
 /// </summary>
 public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHittable
@@ -251,6 +252,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                     Offset = ToGodot(data.HitboxOffset) - new Vector3(0, size.Y / 2, 0),
                     Attacker = this,
                     Team = Team,
+                    HitStopTicks = data.HitStopTicks,
+                    KnockbackDistance = data.KnockbackDistance,
+                    KnockbackTicks = data.KnockbackTicks,
                 };
                 AddChild(box);
                 _hitboxes[step] = box;
@@ -364,8 +368,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             DamageDealt += hit.Damage;
         }
         LastHitDealt = hit;
+        // One swing freezes its attacker once, on its first landed hit; later targets only freeze themselves.
+        if (hit.StopsAttacker) StartHitStop(hit);
         HitDealt?.Invoke(hit);
     }
+
+    /// <summary>Freezes the player's gameplay clock for a landed hit's hit-stop (dealt or taken; overlaps take the max).</summary>
+    private void StartHitStop(HitEvent hit)
+    {
+        if (!hit.Outcome.Lands() || hit.Reaction.HitStopTicks <= 0 || _input is null) return;
+        _input.Clock.HitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
+    }
+
+    /// <summary>Whether the gameplay clock is frozen by hit-stop on the current physics tick.</summary>
+    public bool InHitStop => _input is { } input && input.Clock.HitStop.Holds((long)Engine.GetPhysicsFrames());
 
     public void ApplyHit(HitEvent hit)
     {
@@ -373,6 +389,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
+            StartHitStop(hit);
         }
         else
         {
@@ -393,6 +410,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _motor.Reset(yaw);
         FreshGuardPressTick = -1;
         _pendingGuardPressTick = -1;
+        _input?.Clock.HitStop.Clear();
         CancelHitboxes();
         Velocity = Vector3.Zero;
         GlobalPosition = position;

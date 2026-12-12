@@ -46,9 +46,12 @@ public sealed class HitResolver
     /// <summary>
     /// Adds an attack. Registering the same spec again is fine; returns false
     /// (and keeps the existing spec) when the id already has a different one.
+    /// The spec's <see cref="AttackSpec.Reaction"/> is kept inside <see cref="HitReaction"/>'s limits,
+    /// whatever the client sent (<see cref="HitReaction.Clamped"/>).
     /// </summary>
     public bool RegisterAttack(AttackSpec spec)
     {
+        spec = spec with { Reaction = spec.Reaction.Clamped() };
         if (_attacks.TryGetValue(spec.Id, out var existing)) return existing == spec;
         _attacks[spec.Id] = spec;
         return true;
@@ -125,11 +128,14 @@ public sealed class HitResolver
                 && GuardRules.InFront(tp, ap.Position, g.ArcDegrees);
             var perfect = guard is { } pg && GuardRules.IsPerfect(pg, firstTouch);
             var resolved = HitRules.Resolve(state.Invulnerable, state.GodMode, guard is not null, facesAttacker, perfect, attack.GuardBreak);
+            // One swing freezes its attacker once: only its first landed hit stops the attacker.
+            var firstLanded = !activation.Hits.AnyLanded;
             if (activation.Hits.Touch(claim.TargetId, resolved) is not { } outcome) continue;
 
-            var damage = outcome.Lands() ? attack.Damage : 0;
+            var landed = outcome.Lands();
             var away = attackerPose is { } from && targetPose is { } to ? GuardRules.Away(from, to.Position) : default;
-            _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick, away));
+            _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, landed ? attack.Damage : 0, outcome, claim.Tick,
+                landed ? attack.Reaction : default, landed && firstLanded, away));
         }
         _pending.Clear();
         return _events;

@@ -3,8 +3,41 @@ namespace Ashgate.Combat.Damage;
 /// <summary>
 /// What an attack does when it lands. The resolver owns these; a claim only
 /// names the attack. <see cref="GuardBreak"/> attacks go through a guard (orange warning).
+/// <see cref="Reaction"/> is the hit-stop and knockback a landed hit causes.
 /// </summary>
-public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false);
+public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default);
+
+/// <summary>
+/// How a landed hit moves the fight: attacker and target freeze for
+/// <see cref="HitStopTicks"/> world ticks, then the target is pushed
+/// <see cref="KnockbackDistance"/> metres away from the attacker over
+/// <see cref="KnockbackTicks"/> ticks of its own clock. Zero or less means none.
+/// </summary>
+public readonly record struct HitReaction(int HitStopTicks, float KnockbackDistance, int KnockbackTicks)
+{
+    /// <summary>Longest hit-stop allowed (half a second at 60 ticks).</summary>
+    public const int MaxHitStopTicks = 30;
+
+    /// <summary>Farthest knockback allowed, in metres.</summary>
+    public const float MaxKnockbackDistance = 5f;
+
+    /// <summary>Longest knockback allowed, in ticks.</summary>
+    public const int MaxKnockbackTicks = 60;
+
+    /// <summary>Knockback ticks when the data gives none.</summary>
+    public const int DefaultKnockbackTicks = 8;
+
+    public bool HasKnockback => KnockbackTicks > 0 && float.IsFinite(KnockbackDistance) && KnockbackDistance > 0f;
+
+    /// <summary>
+    /// A copy inside the limits: hit-stop 0 to <see cref="MaxHitStopTicks"/>, knockback 0 to
+    /// <see cref="MaxKnockbackDistance"/> (not finite = 0), knockback ticks 0 (none) to <see cref="MaxKnockbackTicks"/>.
+    /// </summary>
+    public HitReaction Clamped() => new(
+        Math.Clamp(HitStopTicks, 0, MaxHitStopTicks),
+        float.IsFinite(KnockbackDistance) ? Math.Clamp(KnockbackDistance, 0f, MaxKnockbackDistance) : 0f,
+        Math.Clamp(KnockbackTicks, 0, MaxKnockbackTicks));
+}
 
 /// <summary>Who fights whom. Attacks never hit their own team (no friendly fire).</summary>
 public enum Team
@@ -35,9 +68,12 @@ public readonly record struct HitClaim(
 
 /// <summary>
 /// A resolved hit. Presentation reacts only to these. <see cref="Damage"/> is the
-/// damage dealt (0 when avoided or blocked). <see cref="Away"/> is the ground
-/// direction (X, Z) from the attacker to the target, unit length, from the
-/// resolver's own positions (zero when it has none); a block pushes the target along it.
+/// damage dealt (0 when avoided or guarded), and <see cref="Reaction"/> the hit-stop and
+/// knockback it causes on the target (none unless it lands). <see cref="StopsAttacker"/> is
+/// true only on the first landed hit of an activation: one swing freezes its attacker once.
+/// <see cref="Away"/> is the ground direction (X, Z) from the attacker to the target, unit
+/// length, from the resolver's own positions (zero when it has none); a block pushes the
+/// target along it and a knockback drives it.
 /// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
@@ -46,6 +82,8 @@ public readonly record struct HitEvent(
     int Damage,
     HitOutcome Outcome,
     long Tick,
+    HitReaction Reaction = default,
+    bool StopsAttacker = false,
     System.Numerics.Vector2 Away = default);
 
 public enum ClaimProblemKind

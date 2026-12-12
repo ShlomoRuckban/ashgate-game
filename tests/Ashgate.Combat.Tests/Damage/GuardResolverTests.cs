@@ -233,6 +233,45 @@ public class GuardResolverTests
         Assert.Equal(HitOutcome.Hit, e.Outcome);
         Assert.Contains(_resolver.Problems, p => p.Kind == ClaimProblemKind.StateMismatch);
     }
+
+    [Fact]
+    public void Guarded_hits_carry_no_hit_stop_or_knockback_and_a_guard_break_carries_the_attacks()
+    {
+        var reaction = new HitReaction(6, 0.5f, 8);
+        _resolver.RegisterAttack(new AttackSpec("heavy", 10, Reaction: reaction));
+        _resolver.RegisterAttack(new AttackSpec("heavy_break", 20, GuardBreak: true, Reaction: reaction));
+
+        var blocked = Touch(Swing("heavy"), 50, "heavy")!.Value;
+        Assert.Equal(HitOutcome.Blocked, blocked.Outcome);
+        Assert.Equal(default, blocked.Reaction);
+        Assert.False(blocked.StopsAttacker);
+
+        _world[Player] = Guarding(55);
+        var perfect = Touch(Swing("heavy"), 57, "heavy")!.Value;
+        Assert.Equal(HitOutcome.PerfectGuard, perfect.Outcome);
+        Assert.Equal(default, perfect.Reaction);
+        Assert.False(perfect.StopsAttacker);
+
+        var broken = Touch(Swing("heavy_break"), 90, "heavy_break")!.Value;
+        Assert.Equal(HitOutcome.GuardBroken, broken.Outcome);
+        Assert.Equal(reaction, broken.Reaction);
+        Assert.True(broken.StopsAttacker);
+    }
+
+    [Fact]
+    public void A_guard_break_is_the_swings_one_attacker_stop()
+    {
+        const ulong other = 200;
+        _world[other] = Open;
+        _poses[other] = new BodyPose(new Vector2(0.3f, 0), 0f);
+        _resolver.RegisterAttack(new AttackSpec("heavy_break", 20, GuardBreak: true, Reaction: new HitReaction(6, 0.5f, 8)));
+        var swing = Swing("heavy_break");
+        Assert.True(Touch(swing, 50, "heavy_break")!.Value.StopsAttacker);
+        _resolver.Submit(new HitClaim(Attacker, other, "heavy_break", swing, 51, Open));
+        var second = Assert.Single(_resolver.Resolve());
+        Assert.Equal(HitOutcome.Hit, second.Outcome);
+        Assert.False(second.StopsAttacker);
+    }
 }
 
 public class GuardRulesTests

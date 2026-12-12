@@ -14,11 +14,17 @@ public sealed class GameplayClock(long start = 0)
     /// <summary>While true, <see cref="Advance"/> leaves <see cref="Tick"/> where it is.</summary>
     public bool Paused { get; set; }
 
-    /// <summary>Moves to the next gameplay tick unless paused; returns whether it moved.</summary>
+    /// <summary>Hit-stop of this character, counted on the shared world tick.</summary>
+    public HitStop HitStop { get; } = new();
+
+    /// <summary>Moves to the next gameplay tick unless paused; returns whether it moved. Ignores <see cref="HitStop"/>.</summary>
     public bool Advance()
     {
         if (Paused) return false;
         Tick++;
         return true;
     }
+
+    /// <summary>Moves to the next gameplay tick unless paused or in hit-stop on world tick <paramref name="worldTick"/>.</summary>
+    public bool Advance(long worldTick) => !HitStop.Holds(worldTick) && Advance();
 }

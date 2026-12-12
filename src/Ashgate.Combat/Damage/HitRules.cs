@@ -77,6 +77,8 @@ public sealed class HitActivation
     private const int UsedUpMask =
         1 << (int)HitOutcome.Hit | 1 << (int)HitOutcome.GuardBroken | 1 << (int)HitOutcome.Blocked | 1 << (int)HitOutcome.PerfectGuard;
 
+    private const int LandedMask = 1 << (int)HitOutcome.Hit | 1 << (int)HitOutcome.GuardBroken;
+
     /// <summary>
     /// Returns the outcome to apply to <paramref name="targetId"/> this tick, or
     /// null when nothing new happens: already hit, or this kind of avoid was already reported.
@@ -107,6 +109,9 @@ public sealed class HitActivation
         _firstTouch[targetId] = tick;
         return tick;
     }
+
+    /// <summary>Whether any target already took a landed hit (a hit or a guard break) from this activation.</summary>
+    public bool AnyLanded => _seen.Values.Any(seen => (seen & LandedMask) != 0);
 
     /// <summary>Starts a new activation: every target can be hit again.</summary>
     public void Reset()

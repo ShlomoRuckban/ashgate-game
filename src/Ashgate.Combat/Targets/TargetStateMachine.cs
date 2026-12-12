@@ -30,6 +30,19 @@ public enum TargetState
     Dead,
 }
 
+/// <summary>What a landed hit did to a target, for the brain and effects.</summary>
+public enum TargetReaction
+{
+    /// <summary>Nothing: not a landed hit, or the target is down, getting up, spawning or dead.</summary>
+    Ignored,
+
+    /// <summary>It landed, but poise or super armor kept the target from moving (no flinch, knockback, launch or pop).</summary>
+    Absorbed,
+
+    /// <summary>It landed and the target reacted as its state allows (flinch, knockback, launch, pop or slam).</summary>
+    Moved,
+}
+
 /// <summary>Tunable numbers for a <see cref="TargetStateMachine"/>. <see cref="Sanitized"/> replaces bad values.</summary>
 public sealed record TargetTuning
 {
@@ -90,6 +103,12 @@ public sealed record TargetTuning
     /// <summary>Downward speed an air slam drives an airborne target at, m/s (at most <see cref="MaxFallSpeed"/>).</summary>
     public float SlamDriveSpeed { get; init; } = 18f;
 
+    /// <summary>The target's poise (default: max poise 0, never armored).</summary>
+    public PoiseTuning Poise { get; init; } = new();
+
+    /// <summary>When a launcher launches the target; while it resists, a launcher acts like a basic hit and basic hits don't pop it.</summary>
+    public LaunchRule Launch { get; init; } = LaunchRule.Always;
+
     /// <summary>Rise of pop <paramref name="index"/> (0-based) in one airtime, metres; 0 once the pops are used up.</summary>
     public float PopRise(int index) =>
         index < 0 || index >= PopCount ? 0f : PopHeight * (1f - (float)index / PopCount);
@@ -149,6 +168,13 @@ public sealed record TargetTuning
             problems.Add($"{nameof(SlamDriveSpeed)} {SlamDriveSpeed} must be above 0; using {defaults.SlamDriveSpeed}");
             result = result with { SlamDriveSpeed = defaults.SlamDriveSpeed };
         }
+        result = result with { Poise = (Poise ?? defaults.Poise).Sanitized(out var poiseProblems) };
+        problems.AddRange(poiseProblems.Select(p => $"{nameof(Poise)}: {p}"));
+        if (!Enum.IsDefined(Launch))
+        {
+            problems.Add($"{nameof(Launch)} {Launch} is not a launch rule; using {defaults.Launch}");
+            result = result with { Launch = defaults.Launch };
+        }
         var found = problems;
         int Ticks(int value, int fallback, string name)
         {
@@ -198,16 +224,42 @@ public sealed class TargetStateMachine
     // Scales launch and pop rises; only a killing blow sets it (TakeKillingHit).
     private float _riseScale = 1f;
 
+    // Set only during a killing blow: armor and super armor no longer matter once the target dies.
+    private bool _killingBlow;
+
     /// <param name="spawnTicks">Ticks of the target's clock it spends <see cref="TargetState.Spawning"/> before standing; 0 or less starts it standing.</param>
     public TargetStateMachine(TargetTuning tuning, int spawnTicks = 0)
     {
         Tuning = tuning;
+        Poise = new Poise(tuning.Poise ?? new PoiseTuning());
         if (spawnTicks <= 0) return;
         State = TargetState.Spawning;
         StateTicksLeft = spawnTicks;
     }
 
     public TargetTuning Tuning { get; }
+
+    /// <summary>The target's poise; stepped with the target's clock.</summary>
+    public Poise Poise { get; }
+
+    /// <summary>Whether the target's break gauge is broken, for <see cref="LaunchRule.WhileGaugeBroken"/> (set by its owner).</summary>
+    public bool GaugeBroken { get; set; }
+
+    /// <summary>
+    /// Super armor, set by the owner (a windup's uninterruptible tail, a boss): landed hits still deal damage but
+    /// cause no flinch, knockback, launch or pop. Only a launch rule that is gated and open right now
+    /// (<see cref="LaunchRule.WhileGaugeBroken"/> with the gauge broken, <see cref="LaunchRule.WhilePoiseBroken"/> with poise
+    /// <see cref="PoiseState.Broken"/>) still lets a launcher launch it and a hit pop or slam it in the air. Poise still takes damage.
+    /// </summary>
+    public bool Unflinchable { get; set; }
+
+    /// <summary>Whether a launcher would launch the target now, by its <see cref="TargetTuning.Launch"/> rule.</summary>
+    public bool Launchable => Tuning.Launch switch
+    {
+        LaunchRule.WhilePoiseBroken => !Poise.IsArmored,
+        LaunchRule.WhileGaugeBroken => GaugeBroken,
+        _ => true,
+    };
 
     public TargetState State { get; private set; } = TargetState.Standing;
 
@@ -274,25 +326,44 @@ public sealed class TargetStateMachine
     /// hit changes nothing, a basic hit doesn't cut a stagger short, and a
     /// target down, getting up, spawning or dead ignores hits: the resolver passes over it, and
     /// the down attack's hit (whose damage the health takes) neither relaunches it nor extends its downed time.
+    /// The hit takes <paramref name="poiseDamage"/> off the <see cref="Poise"/>: while armored it doesn't move
+    /// the target at all. A target that isn't <see cref="Launchable"/> takes a launcher as a basic hit, and
+    /// basic hits don't pop it. An <see cref="Unflinchable"/> target reacts only as described there.
+    /// Returns <see cref="TargetReaction.Absorbed"/> when poise or super armor kept the target from moving.
     /// </summary>
-    public void TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic)
+    public TargetReaction TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic, int poiseDamage = 0)
     {
-        if (outcome != HitOutcome.Hit || State is TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return;
-        if (kind == AttackKind.Launcher && RelaunchGuardTicksLeft == 0)
+        if (outcome != HitOutcome.Hit || State is TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead)
+            return TargetReaction.Ignored;
+        if (!_killingBlow && !Poise.TakeHit(poiseDamage)) return TargetReaction.Absorbed;
+        var launchable = Launchable;
+        var superArmor = Unflinchable && !_killingBlow;
+        if (superArmor && !LaunchRuleOpen) return TargetReaction.Absorbed;
+        if (kind == AttackKind.Launcher && launchable && RelaunchGuardTicksLeft == 0)
         {
             Launch();
-            return;
+            return TargetReaction.Moved;
         }
         if (State == TargetState.Airborne)
         {
             if (kind == AttackKind.Slam) SlamDown();
-            else Pop();
-            return;
+            else if (launchable) Pop();
+            return TargetReaction.Moved;
         }
-        if (Tuning.FlinchTicks <= 0 || State == TargetState.Staggered) return;
+        if (superArmor) return TargetReaction.Absorbed;
+        if (Tuning.FlinchTicks <= 0 || State == TargetState.Staggered) return TargetReaction.Moved;
         State = TargetState.Flinch;
         StateTicksLeft = Tuning.FlinchTicks;
+        return TargetReaction.Moved;
     }
+
+    // A launch rule gated on something other than "always", and open now: what still moves an unflinchable target.
+    private bool LaunchRuleOpen => Tuning.Launch switch
+    {
+        LaunchRule.WhileGaugeBroken => GaugeBroken,
+        LaunchRule.WhilePoiseBroken => Poise.State == PoiseState.Broken,
+        _ => false,
+    };
 
     /// <summary>
     /// Sends the target up so its feet peak <see cref="TargetTuning.LaunchHeight"/>
@@ -368,27 +439,31 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// Applies a resolved hit with its <paramref name="reaction"/>: a landed hit
-    /// reacts as <see cref="TakeHit(HitOutcome, AttackKind)"/> and, if the target is
+    /// reacts as <see cref="TakeHit(HitOutcome, AttackKind, int)"/> and, if the target is
     /// still on its feet, is knocked back along
     /// <paramref name="away"/> (horizontal part; the attacker-to-target direction),
     /// covering the knockback distance in its ticks of
     /// <paramref name="tickSeconds"/> each, as a <see cref="Drive"/> that replaces a running one.
     /// A staggered target keeps its stagger and isn't knocked back. A launched or
     /// popped target isn't either: the launch is its reaction, straight up, so it
-    /// stays in reach of the juggle.
+    /// stays in reach of the juggle. An armored (<see cref="Poise"/>) or <see cref="Unflinchable"/> target isn't either.
+    /// Returns what the hit did, as the other overload.
     /// </summary>
-    public void TakeHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic)
+    public TargetReaction TakeHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic,
+        int poiseDamage = 0)
     {
-        if (outcome != HitOutcome.Hit) return;
+        if (outcome != HitOutcome.Hit) return TargetReaction.Ignored;
         var wasStaggered = State == TargetState.Staggered;
-        TakeHit(outcome, kind);
-        if (wasStaggered || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return;
-        if (!reaction.HasKnockback || !(tickSeconds > 0f) || !float.IsFinite(tickSeconds)) return;
+        var result = TakeHit(outcome, kind, poiseDamage);
+        if (result != TargetReaction.Moved) return result;
+        if (wasStaggered || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return result;
+        if (!reaction.HasKnockback || !(tickSeconds > 0f) || !float.IsFinite(tickSeconds)) return result;
         var planar = new Vector2(away.X, away.Z);
-        if (!float.IsFinite(planar.X) || !float.IsFinite(planar.Y) || planar.LengthSquared() < 1e-8f) return;
+        if (!float.IsFinite(planar.X) || !float.IsFinite(planar.Y) || planar.LengthSquared() < 1e-8f) return result;
         var direction = Vector2.Normalize(planar);
         var speed = reaction.KnockbackDistance / (reaction.KnockbackTicks * tickSeconds);
         Drive(new Vector3(direction.X, 0f, direction.Y) * speed, reaction.KnockbackTicks);
+        return result;
     }
 
     /// <summary>(Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch. Not while launched, down, getting up, spawning or dead.</summary>
@@ -401,17 +476,21 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// Applies the hit that killed the target, then makes it <see cref="Die"/>: the hit reacts as
-    /// <see cref="TakeHit(HitOutcome, Vector3, HitReaction, float, AttackKind)"/>, with its knockback
+    /// <see cref="TakeHit(HitOutcome, Vector3, HitReaction, float, AttackKind, int)"/>, with its knockback
     /// distance and any launch or pop rise scaled by <paramref name="multiplier"/> (0 = drops in place).
-    /// So the body still slides or flies from the killing blow, then lies still.
+    /// So the body still slides or flies from the killing blow, then lies still. Neither poise nor
+    /// <see cref="Unflinchable"/> stops it: an armored target reacts to its killing blow too, though the launch rule still applies.
     /// </summary>
-    public void TakeKillingHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float multiplier, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic)
+    public TargetReaction TakeKillingHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float multiplier, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic)
     {
         _riseScale = float.IsFinite(multiplier) && multiplier >= 0f ? multiplier : 1f;
         var scaled = (reaction with { KnockbackDistance = reaction.KnockbackDistance * _riseScale }).Clamped();
-        TakeHit(outcome, away, scaled, tickSeconds, kind);
+        _killingBlow = true;
+        var result = TakeHit(outcome, away, scaled, tickSeconds, kind);
+        _killingBlow = false;
         _riseScale = 1f;
         Die();
+        return result;
     }
 
     /// <summary>
@@ -474,6 +553,7 @@ public sealed class TargetStateMachine
         Tick++;
         if (delta > 0f && float.IsFinite(delta)) _tickSeconds = delta;
         StepMotion(delta);
+        if (State is not (TargetState.Spawning or TargetState.Dead)) Poise.Step();
         if (InvulnerableTicksLeft > 0) InvulnerableTicksLeft--;
         else if (RelaunchGuardTicksLeft > 0 && Posture == TargetPosture.Upright) RelaunchGuardTicksLeft--;
         if (State is TargetState.Standing or TargetState.Airborne or TargetState.Dead) return;

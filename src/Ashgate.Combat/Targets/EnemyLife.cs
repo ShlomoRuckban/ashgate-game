@@ -43,22 +43,20 @@ public sealed class EnemyLife
     /// <summary>
     /// Applies a resolved hit on this enemy. <paramref name="away"/> is the knockback direction
     /// (the event's <see cref="HitEvent.Away"/> in X and Z, unless the caller works it out).
-    /// Returns true only for the hit that killed it.
+    /// Returns whether this hit killed it (true only once) and what the hit did to its body.
     /// </summary>
-    public bool ApplyHit(in HitEvent hit, Vector3 away, float tickSeconds = TargetStateMachine.DefaultTickSeconds)
+    public EnemyHitResult ApplyHit(in HitEvent hit, Vector3 away, float tickSeconds = TargetStateMachine.DefaultTickSeconds)
     {
-        if (IsDead) return false;
+        if (IsDead) return new EnemyHitResult(false, TargetReaction.Ignored);
         if (hit.Outcome.Lands()) Health.TakeDamage(hit.Damage, hit.Tick);
-        if (!IsDead)
-        {
-            State.TakeHit(hit.Outcome, away, hit.Reaction, tickSeconds, hit.Kind);
-            return false;
-        }
-        State.TakeKillingHit(hit.Outcome, away, hit.Reaction, Tuning.DeathKnockbackMultiplier, tickSeconds, hit.Kind);
-        return true;
+        if (!IsDead) return new EnemyHitResult(false, State.TakeHit(hit.Outcome, away, hit.Reaction, tickSeconds, hit.Kind, hit.PoiseDamage));
+        return new EnemyHitResult(true, State.TakeKillingHit(hit.Outcome, away, hit.Reaction, Tuning.DeathKnockbackMultiplier, tickSeconds, hit.Kind));
     }
 
     /// <summary>Applies a resolved hit, knocking back along the event's own <see cref="HitEvent.Away"/>.</summary>
-    public bool ApplyHit(in HitEvent hit, float tickSeconds = TargetStateMachine.DefaultTickSeconds) =>
+    public EnemyHitResult ApplyHit(in HitEvent hit, float tickSeconds = TargetStateMachine.DefaultTickSeconds) =>
         ApplyHit(hit, new Vector3(hit.Away.X, 0f, hit.Away.Y), tickSeconds);
 }
+
+/// <summary>What <see cref="EnemyLife.ApplyHit(in HitEvent, Vector3, float)"/> did: whether the hit killed the enemy, and how its body reacted.</summary>
+public readonly record struct EnemyHitResult(bool Killed, TargetReaction Reaction);

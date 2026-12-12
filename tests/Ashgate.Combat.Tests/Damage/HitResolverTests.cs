@@ -55,7 +55,7 @@ public class HitResolverTests
     public void Event_carries_attacker_target_attack_damage_outcome_and_tick()
     {
         var e = Assert.Single(Resolve(Claim(7, 200, activation: 3, tick: 42, attack: "stab")));
-        Assert.Equal(new HitEvent(7, 200, "stab", 25, HitOutcome.Hit, 42, default, StopsAttacker: true), e);
+        Assert.Equal(new HitEvent(7, 200, "stab", 25, HitOutcome.Hit, 42, default, StopsAttacker: true, PoiseDamage: 25), e);
     }
 
     [Theory]
@@ -313,5 +313,24 @@ public class HitResolverTests
         Assert.True(_resolver.RegisterAttack(new AttackSpec("slash", 10)));
         Assert.False(_resolver.RegisterAttack(new AttackSpec("slash", 99)));
         Assert.Equal(10, _resolver.Attack("slash")!.Damage);
+    }
+
+    [Fact]
+    public void A_landed_hit_carries_its_poise_damage_which_defaults_to_its_damage()
+    {
+        _resolver.RegisterAttack(new AttackSpec("shove", 4, PoiseDamage: 30));
+        _resolver.RegisterAttack(new AttackSpec("tickle", 4, PoiseDamage: -5));
+        Assert.Equal(10, Assert.Single(Resolve(Claim(1, 100, activation: 1))).PoiseDamage);
+        Assert.Equal(30, Assert.Single(Resolve(Claim(1, 100, activation: 2, attack: "shove"))).PoiseDamage);
+        Assert.Equal(0, Assert.Single(Resolve(Claim(1, 100, activation: 3, attack: "tickle"))).PoiseDamage);
+    }
+
+    [Fact]
+    public void An_avoided_hit_carries_no_poise_damage()
+    {
+        _world[100] = Dodging;
+        var e = Assert.Single(Resolve(Claim(1, 100, seen: Dodging)));
+        Assert.Equal(HitOutcome.Invulnerable, e.Outcome);
+        Assert.Equal(0, e.PoiseDamage);
     }
 }

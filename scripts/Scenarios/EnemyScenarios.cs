@@ -688,7 +688,7 @@ public sealed class SpawnCampLaunchScenario : Scenario
             {
                 ctx.Log($"stood {_stoodFrame}, grace ended {_graceEndFrame}, hits in grace {_hitsInGrace}, launched {_launchedFrame}, problem {_problem ?? "none"}");
                 return _problem is null && _graceEndFrame - _stoodFrame == 20 && _hitsInGrace >= 20
-                    && _enemy!.Health.Hp < _enemy.MaxHp && _launchedFrame > _graceEndFrame && _launchedFrame <= _graceEndFrame + 2;
+                    && _enemy!.Health.Hp < _enemy.MaxHp && _launchedFrame >= _graceEndFrame && _launchedFrame <= _graceEndFrame + 1;
             })
             .End(Last);
     }

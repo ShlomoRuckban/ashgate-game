@@ -229,6 +229,8 @@ public partial class Enemy : CharacterBody3D, IHittable
         if (wasSpawning && !IsSpawning && !IsDead) SpawnGraceTicksLeft = Math.Max(SpawnGraceTicks, 0);
         else if (SpawnGraceTicksLeft > 0) SpawnGraceTicksLeft--;
         if (IsDead) SpawnGraceTicksLeft = 0;
+        // Hits still deal damage and poise damage, but don't flinch, launch or knock it back (M4.1d's super armor).
+        State.Unflinchable = SpawnGraceTicksLeft > 0;
     }
 
     /// <summary>Spawning in: players pass through it. Standing: solid. Dead: only lands on the room.</summary>
@@ -323,10 +325,11 @@ public partial class Enemy : CharacterBody3D, IHittable
         }
         LastHit = hit;
         LastHitOwnTick = State.Tick;
-        if (hit.Outcome == HitOutcome.Hit && State.TakesHitStop && !IsDead) _hitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
+        // A received hit: its freeze counts against the freeze budget (M4.1d).
+        if (hit.Outcome == HitOutcome.Hit && State.TakesHitStop && !IsDead) _hitStop.StartReceived(hit.Tick, hit.Reaction.HitStopTicks);
         // The resolver's direction (ADR 0004); worked out here only when the event carries none.
         var away = hit.Away != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Away.X, 0f, hit.Away.Y) : AwayFrom(hit.AttackerId);
-        var killed = _life.ApplyHit(hit, away, 1f / GameTime.BaseTicksPerSecond);
+        var killed = _life.ApplyHit(hit, away, 1f / GameTime.BaseTicksPerSecond).Killed;
         HitReceived?.Invoke(hit);
         if (killed) OnDied(hit.Tick);
     }

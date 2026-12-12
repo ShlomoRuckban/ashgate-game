@@ -28,7 +28,7 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
    - Attacks flagged `KnocksDown` floor the player instead. The player then gets up with an invulnerable window like the dummy's, and while getting up, attacks pass over the player (no event), as they do for enemies.
    - A player who just got up can't be knocked down again for a data time (knockdown-loop guard).
    - A blocked or perfect-guarded hit causes no flinch.
-4. **Freeze budget** (#52, M3.3a question, "yes"): a character is frozen by received hits for at most a data number of world ticks within a data window (default 20 frozen ticks in any 60), so a pack can't keep the player frozen, nor a party an enemy. Freezes from hits a character deals don't count against it.
+4. **Freeze budget** (#52, M3.3a question, "yes"): a character is frozen by received hits for at most a data number of world ticks within a data window (default 24 frozen ticks in any 60, set by M4.1d's test: the densest solo string reaches 23), so a pack can't keep the player frozen, nor a party an enemy. Freezes from hits a character deals don't count against it.
 5. **Poise.** Max poise is data. With max poise 0 (grunt, ranged) the enemy is never armored, and every landed hit flinches it and knocks it back. With max poise above 0 (heavy) it has three poise states:
    - **Armored:** hits lower its current poise but don't flinch or knock it back. Partial poise damage refills after a data number of ticks without a hit.
    - **Broken:** reached when current poise hits 0, for a data number of ticks. The enemy flinches, is knocked back and can be launched.
@@ -180,7 +180,7 @@ The rules that decide whether a hit moves a target, in `Ashgate.Combat`.
 Acceptance (unit tests):
 - Poise: max poise 0, so every hit flinches and knocks back. Armored: a hit below the break neither flinches nor knocks back, and partial damage refills on the exact tick. The breaking hit makes it Broken for exactly its ticks, with flinch, knockback and launch allowed. Refilling climbs back to max over its ticks, and a hit that takes it to 0 breaks it again. A perfect guard staggers an Armored target with full poise.
 - Launch resistance: each rule with a launcher and with an airborne pop.
-- Freeze budget: hits whose hit-stops add up past the budget inside the window freeze for exactly the budget's frozen ticks. Outside the window the budget is full again, and dealt freezes don't use it. The densest string the shipped Warrior data allows one player to land on one target never reaches the default budget, so solo hit feel is unchanged. This test decides the default: a rough count puts a solo L1-L2-L3-RMB string at about 19 frozen ticks in 60, so 20 may need raising.
+- Freeze budget: hits whose hit-stops add up past the budget inside the window freeze for exactly the budget's frozen ticks. Outside the window the budget is full again, and dealt freezes don't use it. The densest string the shipped Warrior data allows one player to land on one target never reaches the default budget, so solo hit feel is unchanged. This test decides the default: a rough count put a solo L1-L2-L3-RMB string at about 19 frozen ticks in 60. The test found L1-L2-launcher-R1-L2-L3 at 23, so the default became 24.
 - Sanitizing.
 
 ## M4.1b: Enemy base in the game

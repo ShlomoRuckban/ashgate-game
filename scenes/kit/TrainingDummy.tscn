@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Material" path="res://scenes/kit/materials/wood.tres" id="1"]
 [ext_resource type="Material" path="res://scenes/kit/materials/straw.tres" id="2"]
@@ -37,8 +37,18 @@ height = 0.38
 height = 2.1
 radius = 0.32
 
-[node name="TrainingDummy" type="Node3D"]
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.35
+height = 2.1
+
+[node name="TrainingDummy" type="CharacterBody3D"]
+collision_layer = 16
+collision_mask = 5
 script = ExtResource("dummy_script")
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
+shape = SubResource("CapsuleShape3D_body")
 
 [node name="Base" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.06, 0)

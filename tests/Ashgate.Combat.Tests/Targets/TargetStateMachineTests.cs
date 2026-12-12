@@ -1,3 +1,4 @@
+using System.Numerics;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Targets;
 
@@ -95,5 +96,112 @@ public class TargetStateMachineTests
         Assert.Single(problems);
         new TargetTuning { FlinchTicks = 0 }.Sanitized(out var none);
         Assert.Empty(none);
+    }
+
+    [Fact]
+    public void Sanitized_replaces_bad_gravity_and_fall_speed()
+    {
+        var t = new TargetTuning { Gravity = 0f, MaxFallSpeed = float.NaN }.Sanitized(out var problems);
+        Assert.Equal((new TargetTuning().Gravity, new TargetTuning().MaxFallSpeed), (t.Gravity, t.MaxFallSpeed));
+        Assert.Equal(2, problems.Count);
+    }
+
+    [Fact]
+    public void A_drive_moves_at_its_velocity_for_exactly_its_ticks_then_stops()
+    {
+        var m = Grounded();
+        m.Drive(new Vector3(3f, 5f, -1f), 4);
+        for (var i = 0; i < 4; i++)
+        {
+            m.Step();
+            Assert.Equal(new Vector3(3f, 0f, -1f), m.Velocity);
+            m.SyncAfterMove(m.Velocity, onFloor: true);
+        }
+        m.Step();
+        Assert.Equal(Vector3.Zero, m.Velocity);
+    }
+
+    [Fact]
+    public void With_no_drive_a_target_on_the_floor_stays_still()
+    {
+        var m = Grounded();
+        for (var i = 0; i < 30; i++)
+        {
+            m.Step();
+            Assert.Equal(Vector3.Zero, m.Velocity);
+            m.SyncAfterMove(m.Velocity, onFloor: true);
+        }
+    }
+
+    [Fact]
+    public void Off_the_floor_gravity_pulls_each_tick_up_to_the_max_fall_speed()
+    {
+        var m = new TargetStateMachine(new TargetTuning { Gravity = 10f, MaxFallSpeed = 2.5f });
+        Assert.False(m.OnFloor);
+        m.Step(0.1f);
+        Assert.Equal(-1f, m.Velocity.Y, 4);
+        m.SyncAfterMove(m.Velocity, onFloor: false);
+        m.Step(0.1f);
+        Assert.Equal(-2f, m.Velocity.Y, 4);
+        m.SyncAfterMove(m.Velocity, onFloor: false);
+        m.Step(0.1f);
+        Assert.Equal(-2.5f, m.Velocity.Y, 4);
+        m.SyncAfterMove(m.Velocity, onFloor: true);
+        m.Step(0.1f);
+        Assert.Equal(0f, m.Velocity.Y);
+    }
+
+    [Fact]
+    public void A_wall_that_stops_the_body_stops_the_rest_of_the_drive()
+    {
+        var m = Grounded();
+        m.Drive(new Vector3(0f, 0f, -3f), 10);
+        m.Step();
+        m.SyncAfterMove(Vector3.Zero, onFloor: true);
+        m.Step();
+        Assert.Equal(Vector3.Zero, m.Velocity);
+        Assert.Equal(8, m.DriveTicksLeft);
+    }
+
+    [Fact]
+    public void Frozen_pauses_the_drive_and_gravity()
+    {
+        var m = Grounded();
+        m.Drive(new Vector3(2f, 0f, 0f), 3);
+        m.Step();
+        m.SyncAfterMove(m.Velocity with { Y = 1f }, onFloor: false);
+        var before = m.Velocity;
+        m.Frozen = true;
+        for (var i = 0; i < 20; i++) m.Step();
+        Assert.Equal((before, 2), (m.Velocity, m.DriveTicksLeft));
+    }
+
+    [Fact]
+    public void Drive_with_zero_ticks_or_a_bad_velocity_stops()
+    {
+        var m = Grounded();
+        m.Drive(new Vector3(2f, 0f, 0f), 5);
+        m.Drive(new Vector3(float.NaN, 0f, 0f), 5);
+        m.Step();
+        Assert.Equal(Vector3.Zero, m.Velocity);
+        m.Drive(new Vector3(2f, 0f, 0f), 0);
+        m.Step();
+        Assert.Equal(Vector3.Zero, m.Velocity);
+    }
+
+    [Fact]
+    public void Stop_ends_the_drive_and_leaves_the_target_airborne()
+    {
+        var m = Grounded();
+        m.Drive(new Vector3(2f, 0f, 0f), 5);
+        m.Stop();
+        Assert.Equal((Vector3.Zero, 0, false), (m.Velocity, m.DriveTicksLeft, m.OnFloor));
+    }
+
+    private static TargetStateMachine Grounded()
+    {
+        var m = Machine();
+        m.SyncAfterMove(Vector3.Zero, onFloor: true);
+        return m;
     }
 }

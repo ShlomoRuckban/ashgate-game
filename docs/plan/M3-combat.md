@@ -50,7 +50,7 @@ M3.2c + M3.1c  ──► M3.3a, M3.4a
 M3.2c          ──► M3.8
 M3.2c + M3.5a  ──► M3.5b
 M3.4a          ──► M3.4b, M3.6
-M3.1b          ──► (nothing depends on it)
+M3.1b          ──► M3.1d
 ```
 
 M3.1a, M3.1b, M3.2a and M3.2b start together; M3.1c, M3.3b, M3.5a and M3.7 start once M3.1a is in. M3.3a and M3.4a need both M3.2c and M3.1c. After M3.2c (and M3.1c), M3.3a, M3.4a, M3.8 and M3.5b (once M3.5a is in too) run in parallel.
@@ -115,6 +115,17 @@ Acceptance:
 - Scenario: with the dummy between the camera and the player, the camera arm length doesn't change.
 - Scenario: a velocity set through the target-state machine moves the dummy by the expected distance and it stops at a wall; with none it stays on the floor.
 - The `dev_console` and `dodge_*` scenarios still pass.
+
+## M3.1d: Show a hitbox's last live tick in the overlay
+
+Depends on: M3.1b  
+Gate: none
+
+Follow-up found while merging M3.1b with M3.1a (#83). A real `Hitbox` turns its shape on, runs its hurtbox query and turns the shape off again within one physics tick on its last live tick, so the overlay's end-of-tick sample never shows that tick, and a 1-tick activation is never drawn active although it hits. Under `#if DEBUG`, `Hitbox` tells the overlay "this shape was live this tick" through a small hook. The shape still turns off right after the last live tick, and the overlay keeps its "live since last draw" rule.
+
+Acceptance:
+- A 1-tick and a 3-tick activation of a real `Hitbox` are each drawn active for as many frames as they have live ticks, under `--fixed-fps 60`.
+- Release builds compile the hook out.
 
 ## M3.2a: Gameplay clock and input buffer fixes
 

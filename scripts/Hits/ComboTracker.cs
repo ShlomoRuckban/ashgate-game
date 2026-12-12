@@ -1,0 +1,65 @@
+using Ashgate.Combat.Combo;
+using Ashgate.Combat.Damage;
+using Ashgate.Controls;
+using Godot;
+
+namespace Ashgate.Hits;
+
+/// <summary>
+/// The player's combo: feeds every resolved hit event from the
+/// <see cref="HitPipeline"/> into an engine-free <see cref="ComboCounter"/>
+/// owned by the player, timed on the player's gameplay tick
+/// (<see cref="PlayerInput.Clock"/>), so hit-stop pauses the timeout.
+/// <see cref="Max"/> is the run's max combo.
+/// </summary>
+public partial class ComboTracker : Node
+{
+    [Export] public NodePath PlayerPath { get; set; } = "../Player";
+
+    [Export] public NodePath PlayerInputPath { get; set; } = "../PlayerInput";
+
+    /// <summary>Player ticks without a landed hit before the combo resets.</summary>
+    [Export(PropertyHint.Range, "1,1200,1,suffix:ticks")] public int TimeoutTicks { get; set; } = 120;
+
+    private PlayerInput? _input;
+    private HitPipeline? _pipeline;
+
+    public ComboCounter Counter { get; private set; } = new(0, new ComboTuning());
+
+    public int Count => Counter.Count;
+
+    public int Max => Counter.Max;
+
+    /// <summary>The player's gameplay tick the combo is timed on (0 without a <see cref="PlayerInput"/>).</summary>
+    public long PlayerTick => _input?.Clock.Tick ?? 0;
+
+    public override void _EnterTree()
+    {
+        _pipeline = HitPipeline.Instance;
+        if (_pipeline is not null) _pipeline.HitResolved += OnHit;
+    }
+
+    // HitPipeline is an autoload: a subscriber that leaves the tree must let go, or it stays referenced.
+    public override void _ExitTree()
+    {
+        if (_pipeline is not null) _pipeline.HitResolved -= OnHit;
+        _pipeline = null;
+    }
+
+    public override void _Ready()
+    {
+        var tuning = new ComboTuning { TimeoutTicks = TimeoutTicks }.Sanitized(out var problems);
+        foreach (var p in problems) GD.PushWarning($"[combo] {Name}: {p}");
+        _input = GetNodeOrNull<PlayerInput>(PlayerInputPath);
+        var player = GetNodeOrNull(PlayerPath);
+        if (_input is null || player is null)
+            GD.PushError($"[combo] {Name}: no player at '{PlayerPath}' or no PlayerInput at '{PlayerInputPath}'; the combo won't count");
+        if (_pipeline is null) GD.PushError($"[combo] {Name}: no HitPipeline autoload; the combo won't count");
+        // Id 0 is no Godot object, so a counter without a player never counts.
+        Counter = new ComboCounter(player?.GetInstanceId() ?? 0, tuning);
+    }
+
+    public override void _PhysicsProcess(double delta) => Counter.Advance(PlayerTick);
+
+    private void OnHit(HitEvent hit) => Counter.Register(hit, PlayerTick);
+}

@@ -70,4 +70,14 @@ public static class Directions
         if (MathF.Abs(move.Y) >= MathF.Abs(move.X)) return move.Y > 0 ? Direction.Forward : Direction.Back;
         return move.X > 0 ? Direction.Right : Direction.Left;
     }
+
+    /// <summary>Unit camera-relative vector (X right, Y forward) for a direction; zero for <see cref="Direction.None"/>.</summary>
+    public static Vector2 ToVector(Direction direction) => direction switch
+    {
+        Direction.Forward => new Vector2(0, 1),
+        Direction.Back => new Vector2(0, -1),
+        Direction.Left => new Vector2(-1, 0),
+        Direction.Right => new Vector2(1, 0),
+        _ => Vector2.Zero,
+    };
 }

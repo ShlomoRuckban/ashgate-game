@@ -376,7 +376,7 @@ public sealed class PlayerDeathClearsBufferScenario : Scenario
 
 /// <summary>
 /// In a run (started by the scenario hook, standing in for the dungeon's "run started"), each of the first three deaths
-/// offers a revive with the count left (2, 1, 0); the fourth raises "out" once, offers no revive button, and fails the solo run.
+/// offers a revive with the count left, the one on offer included (3, 2, 1); the fourth raises "out" once, offers no revive button, and fails the solo run.
 /// </summary>
 public sealed class PlayerRunFourthDeathOutScenario : Scenario
 {
@@ -410,12 +410,12 @@ public sealed class PlayerRunFourthDeathOutScenario : Scenario
             }
         });
         s.Check(Last, "four deaths happened", _ => _loop.Done && _b.DiedFrames.Count == 4)
-            .Check(Last, "the first three deaths offered a revive with 2, 1 and 0 left", ctx =>
+            .Check(Last, "the first three deaths offered a revive counting the one on offer: 3, 2 and 1 left", ctx =>
             {
                 ctx.Log(string.Join("; ", _loop.Seen));
                 var first = _loop.Seen.Take(3).ToList();
                 return first.Count == 3 && first.All(x => x.OpenAndWaiting && x.Offered)
-                    && first.Select(x => x.Detail).SequenceEqual(new[] { RevivePanel.DetailText(true, 2), RevivePanel.DetailText(true, 1), RevivePanel.DetailText(true, 0) })
+                    && first.Select(x => x.Detail).SequenceEqual(new[] { "Revives left: 3", "Revives left: 2", "Revives left: 1" })
                     && _b.RevivedFrames.Count == 3;
             })
             .Check(Last, "the fourth death raised out once and offered no revive", ctx =>
@@ -689,4 +689,206 @@ public sealed class PlayerHpHudComboScenario : Scenario
         .End(Last);
 
     private static ComboTracker Tracker(ScenarioContext ctx) => ctx.Get<ComboTracker>("ComboTracker");
+}
+
+/// <summary>
+/// Dying with the Esc menu open: the revive panel opens under the menu, which keeps the keys and its focus. The menu key
+/// then closes the menu, and the revive panel is still open with the cursor shown and no gameplay input.
+/// </summary>
+public sealed class MenuOpenThenDieScenario : Scenario
+{
+    private const int KillAt = 8;
+    private const int ReviveAt = 50;
+    private readonly LifeBench _b = new();
+    private Hitbox? _kill;
+
+    public override string Name => "menu_open_then_die";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
+            _b.Listen(ctx);
+            _kill = LifeBench.Strike(ctx, "scenario_menu_first_kill", 100_000);
+        }, "player in the clear, a killing hit ready")
+        .Tap(5, InputActions.SystemMenu)
+        .Check(6, "the menu is open on top with focus", ctx => GateWatch.Menu(ctx) is { IsOpen: true, IsTop: true } m && m.ResumeButton.HasFocus())
+        .At(KillAt, ctx => LifeBench.HitNow(_kill!, LifeBench.Player(ctx)), "kill the player under the menu")
+        .Check(KillAt + 1, "dead: the revive panel opened under the menu, which keeps the top and its focus", ctx =>
+            _b.DiedFrames.Count == 1 && LifeBench.Panel(ctx) is { IsOpen: true, IsTop: false }
+            && GateWatch.Menu(ctx) is { IsOpen: true, IsTop: true } m && m.ResumeButton.HasFocus() && GateWatch.Held(ctx, 2))
+        .Tap(12, InputActions.SystemMenu)
+        .Check(13, "the menu key closed the menu; the revive panel is still open and holds the gate", ctx =>
+            !GateWatch.Menu(ctx).IsOpen && LifeBench.Panel(ctx).IsOpen && GateWatch.Held(ctx, 1))
+        .Tap(15, InputActions.AttackLeft)
+        .Tap(17, InputActions.Dodge)
+        .Press(19, InputActions.MoveRight)
+        .Check(20, "still dead and no gameplay input passes", ctx => !LifeBench.Player(ctx).IsLiving && GateWatch.NoGameplayInput(ctx))
+        .Release(21, InputActions.MoveRight)
+        .Check(ReviveAt, "the revive panel offers a revive", ctx => LifeBench.Panel(ctx).OffersRevive)
+        .At(ReviveAt, LifeBench.PressRevive, "press Revive")
+        .Check(ReviveAt + 2, "revived: the gate is released", ctx => LifeBench.Player(ctx).IsLiving && GateWatch.Released(ctx))
+        .End(ReviveAt + 3);
+}
+
+#if DEBUG
+/// <summary>
+/// Dying with the dev console open: the revive panel opens under the console, which keeps the keys and its field's focus.
+/// Esc then closes the console, and the menu doesn't open. Debug builds only, like the console.
+/// </summary>
+public sealed class ConsoleOpenThenDieScenario : Scenario
+{
+    private const int KillAt = 6;
+    private readonly LifeBench _b = new();
+    private Hitbox? _kill;
+
+    public override string Name => "console_open_then_die";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
+            _b.Listen(ctx);
+            _kill = LifeBench.Strike(ctx, "scenario_console_kill", 100_000);
+        }, "player in the clear, a killing hit ready")
+        .Tap(3, Dev.DevConsole.ToggleAction)
+        .Check(4, "the console is open with focus", ctx => Console(ctx) is { IsOpen: true, IsTop: true } c && c.InputField.HasFocus())
+        .At(KillAt, ctx => LifeBench.HitNow(_kill!, LifeBench.Player(ctx)), "kill the player under the console")
+        .Check(KillAt + 1, "dead: the revive panel opened under the console, which keeps the top and its focus", ctx =>
+            _b.DiedFrames.Count == 1 && LifeBench.Panel(ctx) is { IsOpen: true, IsTop: false }
+            && Console(ctx) is { IsOpen: true, IsTop: true } c && c.InputField.HasFocus() && GateWatch.Held(ctx, 2))
+        .At(9, _ => SystemMenuScenario.Escape(true), "press the real Esc key")
+        .At(10, _ => SystemMenuScenario.Escape(false), "release Esc")
+        .Check(11, "Esc closed the console and didn't open the menu; the revive panel is still open", ctx =>
+            !Console(ctx).IsOpen && !GateWatch.Menu(ctx).IsOpen && LifeBench.Panel(ctx).IsOpen && GateWatch.Held(ctx, 1))
+        .Check(14, "the menu still isn't open", ctx => !GateWatch.Menu(ctx).IsOpen && LifeBench.Panel(ctx).IsOpen)
+        .At(45, LifeBench.PressRevive, "press Revive")
+        .Check(47, "revived: the gate is released", ctx => LifeBench.Player(ctx).IsLiving && GateWatch.Released(ctx))
+        .End(48);
+
+    private static Dev.DevConsole Console(ScenarioContext ctx) => ctx.Tree.Root.GetNode<Dev.DevConsole>("DevTools/DevConsole");
+}
+#endif
+
+/// <summary>
+/// The revive invulnerability: the body blinks while it runs, and an attack ends it at once (a hit right after lands).
+/// It counts world ticks: a 40-tick freeze started on the revive doesn't stretch it past the window.
+/// </summary>
+public sealed class ReviveInvulnEndsOnAttackScenario : Scenario
+{
+    private const int FirstKill = 5;
+    private const int FirstRevive = 45;
+    private const int AttackAt = 60;
+    private const int SecondKill = 100;
+    private const int SecondRevive = 150;
+    private const int Freeze = 40;
+    private const int Last = 300;
+    private readonly LifeBench _b = new();
+    private Hitbox? _kill;
+    private Hitbox? _small;
+    private readonly HashSet<bool> _bodyShownSeen = [];
+    private bool _cueAllWindow = true;
+    private int _invulnerableFrames;
+    private bool _gap;
+    private bool _frozeInWindow;
+
+    public override string Name => "revive_invuln_ends_on_attack";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
+                _b.Listen(ctx);
+                _kill = LifeBench.Strike(ctx, "scenario_invuln_kill", 100_000);
+                _small = LifeBench.Strike(ctx, "scenario_invuln_small", 30);
+            }, "player in the clear, scripted hits ready")
+            .At(FirstKill, ctx => LifeBench.HitNow(_kill!, LifeBench.Player(ctx)), "kill")
+            .At(FirstRevive, ctx =>
+            {
+                if (!LifeBench.Player(ctx).Revive()) ScenarioContext.Fail("the revive was refused");
+            }, "revive");
+        for (var f = FirstRevive + 1; f < AttackAt; f++)
+            s.At(f, ctx =>
+            {
+                var player = LifeBench.Player(ctx);
+                _bodyShownSeen.Add(BodySeeThrough(player));
+                if (!player.IsInvulnerable || !player.ReviveCueRunning) _cueAllWindow = false;
+            }, "watch the cue");
+        s.Check(AttackAt - 1, "invulnerable with the cue running, the body blinking", ctx =>
+            {
+                ctx.Log($"cue all window {_cueAllWindow}, body see-through values seen {string.Join(",", _bodyShownSeen)}");
+                return _cueAllWindow && _bodyShownSeen.Count == 2;
+            })
+            .Tap(AttackAt, InputActions.AttackLeft)
+            .Check(AttackAt + 1, "the attack started and ended the invulnerability and its cue", ctx =>
+                LifeBench.Player(ctx) is var p && p.Motor.Chain.IsAttacking && !p.IsInvulnerable && !p.Life.IsInvulnerable
+                && !p.ReviveCueRunning && !BodySeeThrough(p))
+            .At(AttackAt + 2, ctx => LifeBench.HitNow(_small!, LifeBench.Player(ctx)), "a 30-damage hit inside the old window")
+            .Check(AttackAt + 3, "the hit landed", ctx => LifeBench.Player(ctx).Life is var life && life.Hp == life.MaxHp - 30)
+
+            .At(SecondKill, ctx => LifeBench.HitNow(_kill!, LifeBench.Player(ctx)), "kill again")
+            .At(SecondRevive, ctx =>
+            {
+                var player = LifeBench.Player(ctx);
+                if (!player.Revive()) ScenarioContext.Fail("the second revive was refused");
+                LifeBench.Pi(ctx).Clock.HitStop.Start(LifeBench.Tick, Freeze);
+            }, "revive and freeze the player's clock");
+        for (var f = SecondRevive + 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                var player = LifeBench.Player(ctx);
+                var since = ctx.Frame - SecondRevive;
+                if (ctx.Frame == SecondRevive + Freeze / 2) _frozeInWindow = player.InHitStop;
+                if (!player.IsInvulnerable) return;
+                _invulnerableFrames++;
+                if (_invulnerableFrames != since) _gap = true;
+            }, "count invulnerable frames");
+        s.Check(Last, "the window lasted exactly its world ticks through the freeze", ctx =>
+            {
+                var window = LifeBench.Player(ctx).Life.Tuning.ReviveInvulnerableTicks;
+                ctx.Log($"invulnerable frames {_invulnerableFrames} (window {window}), gap {_gap}, frozen mid-window {_frozeInWindow}");
+                return _frozeInWindow && _invulnerableFrames == window && !_gap;
+            })
+            .End(Last);
+    }
+
+    /// <summary>Any mesh of the player's body is drawn see-through.</summary>
+    private static bool BodySeeThrough(PlayerController player)
+    {
+        var meshes = player.GetNode("Character").FindChildren("*", nameof(GeometryInstance3D), true, false);
+        if (meshes.Count == 0) throw new ScenarioFailure("the player's body has no meshes");
+        return meshes.OfType<GeometryInstance3D>().Any(m => m.Transparency > 0f);
+    }
+}
+
+/// <summary>A revive panel closed while the player is still dead (a missed event, or anything else) opens again on the next physics frame.</summary>
+public sealed class RevivePanelReopensWhileDeadScenario : Scenario
+{
+    private readonly LifeBench _b = new();
+    private Hitbox? _kill;
+
+    public override string Name => "revive_panel_reopens_while_dead";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
+            _b.Listen(ctx);
+            _kill = LifeBench.Strike(ctx, "scenario_reopen_kill", 100_000);
+        }, "player in the clear, a killing hit ready")
+        .At(5, ctx => LifeBench.HitNow(_kill!, LifeBench.Player(ctx)), "kill")
+        .Check(6, "dead with the panel open", ctx => !LifeBench.Player(ctx).IsLiving && LifeBench.Panel(ctx).IsOpen)
+        .At(10, ctx => LifeBench.Panel(ctx).Close(), "close the panel while dead")
+        .Check(10, "the panel is closed", ctx => !LifeBench.Panel(ctx).IsOpen)
+        .Check(12, "the panel opened again, its button waiting on the delay", ctx =>
+            LifeBench.Panel(ctx) is { IsOpen: true } panel && panel.ReviveButton.Disabled && UiInputGate.IsHeld)
+        .Check(50, "and it offers the revive after the delay", ctx => LifeBench.Panel(ctx).OffersRevive)
+        .At(50, LifeBench.PressRevive, "press Revive")
+        .Check(52, "revived, the panel closed", ctx => LifeBench.Player(ctx).IsLiving && !LifeBench.Panel(ctx).IsOpen)
+        .End(53);
 }

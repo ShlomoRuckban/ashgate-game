@@ -33,9 +33,10 @@ public enum LifeEvents
 }
 
 /// <summary>
-/// A player's HP, death and revives, without an engine (working assumptions 1 and 2). Damage lowers HP to no less than 0,
+/// A player's HP, death and revives, without an engine (working assumption 1). Damage lowers HP to no less than 0,
 /// and the player dies on the world tick of the damage that took it there. A dead player can be revived in place with full
-/// HP and an invulnerable window (<see cref="PlayerLifeTuning.ReviveInvulnerableTicks"/>, counted by <see cref="Step"/>).
+/// HP and an invulnerable window (<see cref="PlayerLifeTuning.ReviveInvulnerableTicks"/> world ticks, counted by <see cref="Step"/>,
+/// ended early by an attack, guard or dodge).
 /// Inside a run the revives are counted by the run's <see cref="RunTracker"/>, the one owner of run counts: a death with no
 /// revive left there makes the player <see cref="LifeState.Out"/>. Outside a run (no tracker, a run that is over, or a run
 /// the player isn't in) revives are unlimited.
@@ -104,7 +105,8 @@ public sealed class PlayerLife
         ReviveInvulnerableTicksLeft = 0;
         _reviveStepPending = false;
         var stats = InRun(run);
-        if (stats is not null) run!.RecordDied(PlayerId, worldTick);
+        if (stats is not null && !run!.RecordDied(PlayerId, worldTick))
+            Warn?.Invoke($"the run refused player {PlayerId}'s death on tick {worldTick}");
         if (stats is { IsOut: true })
         {
             State = LifeState.Out;
@@ -127,8 +129,21 @@ public sealed class PlayerLife
     }
 
     /// <summary>
-    /// One gameplay tick, before the tick's hits: counts the revive invulnerability down. The first step after a revive
-    /// doesn't count, so the hits of exactly <see cref="PlayerLifeTuning.ReviveInvulnerableTicks"/> ticks find the player invulnerable.
+    /// The player started an attack, a guard or a dodge: the revive invulnerability ends there, like the get-up's.
+    /// Returns whether a window was running.
+    /// </summary>
+    public bool EndInvulnerabilityOnAction()
+    {
+        var running = ReviveInvulnerableTicksLeft > 0;
+        ReviveInvulnerableTicksLeft = 0;
+        _reviveStepPending = false;
+        return running;
+    }
+
+    /// <summary>
+    /// One world tick, before the tick's hits: counts the revive invulnerability down. Called on every world tick, hit-stop
+    /// included, so freezes can't stretch the window. The first step after a revive doesn't count, so the hits of exactly
+    /// <see cref="PlayerLifeTuning.ReviveInvulnerableTicks"/> ticks find the player invulnerable.
     /// </summary>
     public void Step()
     {
@@ -151,6 +166,14 @@ public sealed class PlayerLife
     }
 
     /// <summary>This player's stats in a run that is still running, or null (no run, a run that is over, or not in it).</summary>
-    private PlayerRunStats? InRun(RunTracker? run) =>
-        run is { Outcome: RunOutcome.Running } r ? r.StatsOf(PlayerId) : null;
+    private PlayerRunStats? InRun(RunTracker? run)
+    {
+        if (run is not { Outcome: RunOutcome.Running }) return null;
+        var stats = run.StatsOf(PlayerId);
+        if (stats is null) Warn?.Invoke($"a running run doesn't know player {PlayerId}; revives count as unlimited");
+        return stats;
+    }
+
+    /// <summary>Where unexpected run states are reported (the player logs them as warnings); null drops them.</summary>
+    public Action<string>? Warn { get; set; }
 }

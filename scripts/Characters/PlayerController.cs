@@ -112,6 +112,18 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>How far the visual tips over while dead (placeholder pose).</summary>
     [Export(PropertyHint.Range, "0,90,0.5,suffix:°")] public float DeadTiltDegrees { get; set; } = 90f;
 
+    /// <summary>Frames the body stays solid, then see-through, while the revive invulnerability runs (placeholder cue).</summary>
+    [Export(PropertyHint.Range, "1,30,1,suffix:frames")] public int ReviveBlinkFrames { get; set; } = 4;
+
+    /// <summary>How see-through the body is on the cue's faded frames (0 solid, 1 invisible).</summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float ReviveBlinkTransparency { get; set; } = 0.7f;
+
+    /// <summary>The revive invulnerability cue is running (set each physics frame).</summary>
+    public bool ReviveCueRunning { get; private set; }
+
+    /// <summary>The body is see-through this frame (one of the cue's faded frames).</summary>
+    public bool BodyFaded { get; private set; }
+
     /// <summary>Least horizontal speed off an enemy the player landed on: enemies are never floor.</summary>
     [ExportGroup("Enemies")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
@@ -261,6 +273,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             _input.BufferCleared += DropPendingGuardPress;
         }
         _visual = GetNodeOrNull<Node3D>(VisualPath);
+        _bodyMeshes.Clear();
+        if (_visual is not null) CollectMeshes(_visual);
 
         var sword = GetNodeOrNull<Node3D>(WeaponSocketPath);
         var shield = GetNodeOrNull<Node3D>(ShieldSocketPath);
@@ -313,8 +327,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         foreach (var p in budgetProblems) GD.PushWarning($"[player] {Name}: freeze budget {p}");
         input.Clock.HitStop.Budget = budget;
         if (LifeData is null) GD.PushWarning($"[player] {Name}: no LifeData resource; using the default HP and revives");
-        Life = new PlayerLife(GetInstanceId(), LifeData?.ToTuning() ?? new PlayerLifeTuning());
-        foreach (var p in Life.Problems) GD.PushWarning($"[player] {Name}: life {p}");
+        UseLife(LifeData?.ToTuning() ?? new PlayerLifeTuning());
 
         var attackProblems = new List<string>();
         if (Attacks is null) attackProblems.Add("no Attacks resource; using the default chains");
@@ -387,6 +400,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var frame = input.Frame;
         // A Q press made while the clock is paused (hit-stop) is kept for the next step, with the world tick it was made on.
         if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = (long)Engine.GetPhysicsFrames();
+        // Every world tick, hit-stop included: a freeze can't stretch the revive window.
+        Life.Step();
+        UpdateReviveCue();
         // One motor step per gameplay tick: none while the clock is paused.
         if (input.Tick == _lastStepTick)
         {
@@ -394,7 +410,6 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             return;
         }
         _lastStepTick = input.Tick;
-        Life.Step();
         var guardPressTick = _pendingGuardPressTick;
         _pendingGuardPressTick = -1;
         var actions = _actions!;
@@ -426,6 +441,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             launches,
             downAttacks);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
+        if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
+            && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
         // A block's pushback never carries the guard off a ledge.
         var push = _motor.PushbackVelocity;
@@ -641,7 +658,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public void UseLifeTuning(PlayerLifeTuning tuning)
     {
         if (!Life.IsLiving) return;
-        Life = new PlayerLife(GetInstanceId(), tuning);
+        UseLife(tuning);
+    }
+
+    private void UseLife(PlayerLifeTuning tuning)
+    {
+        var name = Name;
+        Life = new PlayerLife(GetInstanceId(), tuning) { Warn = message => GD.PushWarning($"[player] {name}: {message}") };
         foreach (var p in Life.Problems) GD.PushWarning($"[player] {Name}: life {p}");
     }
 
@@ -667,6 +690,32 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>Dev console teleport: keeps the current facing.</summary>
     public void TeleportTo(Vector3 position) => Teleport(position, _motor.Yaw);
+
+    /// <summary>
+    /// Placeholder cue: the body blinks see-through while the revive invulnerability runs (PROVENANCE.md). Mesh transparency,
+    /// not <c>Visible</c>: the camera owns the body's visibility (it hides it when the arm is short).
+    /// </summary>
+    private void UpdateReviveCue()
+    {
+        ReviveCueRunning = Life.IsInvulnerable;
+        var blink = Math.Max(1, ReviveBlinkFrames);
+        var faded = ReviveCueRunning && (long)Engine.GetPhysicsFrames() / blink % 2 == 1;
+        if (faded == BodyFaded) return;
+        BodyFaded = faded;
+        foreach (var mesh in _bodyMeshes)
+            if (IsInstanceValid(mesh)) mesh.Transparency = faded ? ReviveBlinkTransparency : 0f;
+    }
+
+    private void CollectMeshes(Node node)
+    {
+        foreach (var child in node.GetChildren())
+        {
+            if (child is GeometryInstance3D mesh) _bodyMeshes.Add(mesh);
+            CollectMeshes(child);
+        }
+    }
+
+    private readonly List<GeometryInstance3D> _bodyMeshes = [];
 
     private void UpdateVisual()
     {

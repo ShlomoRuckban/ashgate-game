@@ -170,6 +170,35 @@ public class InputGateTests
     }
 
     [Fact]
+    public void An_owner_opened_below_holds_the_gate_without_taking_the_top()
+    {
+        var gate = new InputGate();
+        object menu = new(), revive = new();
+        gate.Open(menu);
+
+        Assert.False(gate.OpenBelow(revive));
+        Assert.Same(menu, gate.Top);
+        Assert.Equal([revive, menu], gate.Owners);
+        gate.Close(menu);
+        Assert.True(gate.IsHeld);
+        Assert.Same(revive, gate.Top);
+    }
+
+    [Fact]
+    public void Opening_below_an_empty_gate_takes_it_and_reopening_keeps_its_place()
+    {
+        var gate = new InputGate();
+        object revive = new(), menu = new();
+
+        Assert.True(gate.OpenBelow(revive));
+        Assert.Same(revive, gate.Top);
+        gate.Open(menu);
+        Assert.False(gate.OpenBelow(menu));
+        Assert.Equal([revive, menu], gate.Owners);
+        Assert.Throws<ArgumentNullException>(() => gate.OpenBelow(null!));
+    }
+
+    [Fact]
     public void A_null_owner_is_refused()
     {
         var gate = new InputGate();

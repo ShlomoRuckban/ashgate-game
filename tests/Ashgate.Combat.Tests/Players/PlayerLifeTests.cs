@@ -133,6 +133,67 @@ public class PlayerLifeTests
     }
 
     [Fact]
+    public void Acting_ends_the_revive_window()
+    {
+        var life = Life();
+        Kill(life, 200, null);
+        life.Revive(201, null);
+        life.Step();
+        life.Step();
+        Assert.True(life.IsInvulnerable);
+
+        Assert.True(life.EndInvulnerabilityOnAction());
+        Assert.False(life.IsInvulnerable);
+        Assert.Equal(0, life.ReviveInvulnerableTicksLeft);
+        life.Step();
+        Assert.False(life.IsInvulnerable);
+        Assert.False(life.EndInvulnerabilityOnAction());
+    }
+
+    [Fact]
+    public void Acting_on_the_revive_tick_ends_the_window_before_it_counts()
+    {
+        var life = Life();
+        Kill(life, 200, null);
+        life.Revive(201, null);
+        life.EndInvulnerabilityOnAction();
+        life.Step();
+        Assert.False(life.IsInvulnerable);
+    }
+
+    [Fact]
+    public void A_death_the_run_refuses_is_reported()
+    {
+        var life = Life();
+        var warnings = new List<string>();
+        life.Warn = warnings.Add;
+        var run = Run();
+        // The run already counts this player dead (a duplicate event), so it refuses the death.
+        Assert.True(run.RecordDied(P1, 150));
+        Kill(life, 200, run);
+        Assert.Single(warnings);
+        Assert.Contains("refused", warnings[0]);
+    }
+
+    [Fact]
+    public void A_running_run_that_does_not_know_the_player_is_reported()
+    {
+        var life = Life(id: P2);
+        var warnings = new List<string>();
+        life.Warn = warnings.Add;
+        Kill(life, 200, Run());
+        Assert.NotEmpty(warnings);
+        Assert.All(warnings, w => Assert.Contains("doesn't know", w));
+
+        warnings.Clear();
+        var known = Life();
+        known.Warn = warnings.Add;
+        Kill(known, 200, Run());
+        known.RevivesLeft(Run());
+        Assert.Empty(warnings);
+    }
+
+    [Fact]
     public void A_revive_is_refused_for_a_living_player()
     {
         var life = Life();

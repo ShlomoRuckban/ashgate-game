@@ -7,8 +7,10 @@ namespace Ashgate.UI;
 /// <summary>
 /// Autoload. Opens on the tick the local player dies: a <see cref="GatedPanel"/>, so the cursor is shown and no gameplay
 /// input passes while it is open. With a revive offered its button revives the player in place (inside a run it says how
-/// many revives are left; outside a run they are unlimited). With none left it shows no button: the player is out. It
-/// closes when the player is revived, and also if the player leaves the tree. The button stays disabled for
+/// many revives are left, the one on offer included; outside a run they are unlimited). With none left it shows no button:
+/// the player is out. It also opens on any physics frame the player is found dead with it closed. It takes no keys, so it
+/// opens under a menu or console already open. It closes when the player is revived, and also if the player leaves the
+/// tree. The button stays disabled for
 /// <see cref="ButtonDelayFrames"/> after the death, so a click mashed through the death can't revive at once.
 /// Placeholder text and look (PROVENANCE.md).
 /// </summary>
@@ -48,6 +50,8 @@ public partial class RevivePanel : GatedPanel
     public override void _PhysicsProcess(double delta)
     {
         Follow();
+        // A missed Died event must not leave a dead player without the panel.
+        if (!IsOpen && Player is { } p && IsInstanceValid(p) && p.IsInsideTree() && !p.IsLiving) OnDied();
         if (!IsOpen) return;
         OpenFrames++;
         ReviveButton.Disabled = OpenFrames < ButtonDelayFrames;
@@ -90,15 +94,21 @@ public partial class RevivePanel : GatedPanel
         DetailLabel.Text = DetailText(canRevive, Player.Life.RevivesLeft(RunState.Current));
     }
 
-    /// <summary>The line under the title (placeholder, see PROVENANCE.md).</summary>
+    /// <summary>
+    /// The line under the title (placeholder, see PROVENANCE.md). <paramref name="revivesLeft"/> is the run's count, which
+    /// already took the revive on offer at the death, so the text adds it back: the third death of a 3-revive run says 1.
+    /// </summary>
     public static string DetailText(bool canRevive, int? revivesLeft) =>
-        !canRevive ? "No revives left" : revivesLeft is { } left ? $"Revives left: {left}" : "Revives: unlimited";
+        !canRevive ? "No revives left" : revivesLeft is { } left ? $"Revives left: {left + 1}" : "Revives: unlimited";
 
     private void OnReviveButton()
     {
         if (ReviveButton.Disabled) return;
         Player?.Revive();
     }
+
+    // It handles no keys, so dying under the menu or the console leaves them the keys and the focus.
+    protected override bool TakesKeys => false;
 
     protected override void ShowPanel(bool shown) => _root.Visible = shown;
 

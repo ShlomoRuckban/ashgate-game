@@ -10,14 +10,15 @@ namespace Ashgate.Combat.Bosses;
 /// <see cref="EnemyBrain"/> whose tactics step through the current phase's pattern instead of choosing.
 /// <list type="bullet">
 /// <item>Super armor: while the gauge isn't broken, landed hits deal damage but never flinch it or knock it back,
-/// launchers don't launch it, and it takes no hit-stop (<see cref="TargetTuning.ReceivesHitStop"/>), so its own
+/// launchers don't launch it, and it takes no hit-stop (<see cref="TargetStateMachine.ReceivesHitStop"/>), so its own
 /// tick stays the world tick.</item>
 /// <item>Each landed hit lowers the gauge by its break value (<see cref="HitEvent.BreakDamageDealt"/>). A perfect
 /// guard (<see cref="PerfectGuarded"/>) staggers it for <see cref="BossTuning.StaggerTicks"/> and lowers the gauge by
 /// <see cref="BossTuning.PerfectGuardBreak"/>. When the gauge empties it is broken for <see cref="BossTuning.BrokenTicks"/>:
-/// it staggers, its pattern stops (a windup is cancelled), and hits flinch, launch and juggle it. Once that time is over,
-/// hits no longer flinch it, but the gauge stays broken (so it can still be launched and popped) until its body is
-/// standing again; then the gauge refills and the pattern resumes from its next attack.</item>
+/// it staggers, its pattern stops (a windup is cancelled), it takes hit-stop, and hits flinch, launch and juggle it.
+/// Once that time is over, hits are absorbed (no flinch, no launch, no pop), so it lands, gets up and stands within one
+/// airtime plus its downed and get-up time; the gauge stays broken until it stands, then refills and the pattern
+/// resumes from its next attack.</item>
 /// <item>Phases: HP can't drop below the next phase's threshold (<see cref="TargetHealth.MinHp"/>). Once HP is there
 /// and the current phase has started an attack, the next phase starts when the current attack is over (never mid-attack),
 /// from its first step, with no wait.</item>
@@ -86,8 +87,10 @@ public sealed class Boss
         var body = Life.State;
         var ticked = !body.Frozen;
         if (ticked) Gauge.Step(body.State);
-        body.GaugeBroken = Gauge.IsBroken;
-        var output = Brain.Step(EnemyBrainInput.From(body, self, players));
+        // Launches and pops only during the broken time: past it no hit starts a fresh airtime, so the break stays bounded.
+        body.GaugeBroken = Gauge.BrokenTimeRunning;
+        body.ReceivesHitStop = Gauge.IsBroken;
+        var output = Brain.Step(EnemyBrainInput.From(body, self, players) with { GaugeBroken = Gauge.IsBroken });
         if (output.Started is not null && _chosen is { } step)
         {
             _attacksInPhase++;
@@ -99,6 +102,7 @@ public sealed class Boss
             WaitLeft--;
         }
         _chosen = null;
+        // Past the broken time hits stop flinching it even before it stands: otherwise steady hits would flinch-lock it forever.
         body.Unflinchable = !Gauge.BrokenTimeRunning || output.Uninterruptible;
         return output;
     }
@@ -130,6 +134,7 @@ public sealed class Boss
     {
         var body = Life.State;
         body.GaugeBroken = true;
+        body.ReceivesHitStop = true;
         body.Unflinchable = false;
         body.Stagger();
     }

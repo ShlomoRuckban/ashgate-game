@@ -163,6 +163,53 @@ public class BossTuningTests
     }
 
     [Fact]
+    public void A_duplicate_attack_id_is_dropped_with_a_problem_line()
+    {
+        var source = Tuning(Phase(1f, "a")) with
+        {
+            Brain = new EnemyBrainTuning { Attacks = [Attack("a"), Attack("a") with { Range = 9f }, Attack("b")] },
+        };
+        var t = source.Sanitized(out var problems);
+        Assert.Equal(["a", "b"], t.Brain.Attacks.Select(a => a.Id));
+        Assert.Equal(3f, t.Brain.Attacks[0].Range);
+        Assert.Single(problems, p => p.Contains("attack a appears twice"));
+    }
+
+    [Fact]
+    public void The_cycle_floor_is_off_so_waits_space_the_attacks()
+    {
+        // A short attack the grunt floor (45) would slow: windup 24, active 4, recovery 0, cooldown 0.
+        var quick = Attack("a") with { RecoveryTicks = 0, CooldownTicks = 0 };
+        var t = (Tuning(Phase(1f, "a")) with { Brain = new EnemyBrainTuning { Attacks = [quick] } }).Sanitized(out var problems);
+        Assert.Equal(0, t.Brain.MinAttackCycleTicks);
+        Assert.Equal(0, t.Brain.Attacks[0].CooldownTicks);
+        Assert.Empty(problems);
+
+        (Tuning(Phase(1f, "a")) with { Brain = new EnemyBrainTuning { MinAttackCycleTicks = 90, Attacks = [quick] } }).Sanitized(out var set);
+        Assert.Single(set, p => p.Contains(nameof(EnemyBrainTuning.MinAttackCycleTicks)));
+    }
+
+    [Fact]
+    public void The_broken_time_is_raised_to_the_stagger()
+    {
+        var t = (Tuning(Phase(1f, "a")) with { BrokenTicks = 20, StaggerTicks = 30 }).Sanitized(out var problems);
+        Assert.Equal(30, t.BrokenTicks);
+        Assert.Single(problems, p => p.Contains(nameof(BossTuning.BrokenTicks)));
+        (Tuning(Phase(1f, "a")) with { BrokenTicks = 30, StaggerTicks = 30 }).Sanitized(out var equal);
+        Assert.Empty(equal);
+    }
+
+    [Fact]
+    public void A_perfect_guard_chunk_that_empties_the_gauge_is_reported()
+    {
+        var t = (Tuning(Phase(1f, "a")) with { BreakGauge = 40, PerfectGuardBreak = 40 }).Sanitized(out var problems);
+        Assert.Equal(40, t.PerfectGuardBreak);
+        Assert.Single(problems, p => p.Contains(nameof(BossTuning.PerfectGuardBreak)));
+        (Tuning(Phase(1f, "a")) with { BreakGauge = 40, PerfectGuardBreak = 39 }).Sanitized(out var below);
+        Assert.Empty(below);
+    }
+
+    [Fact]
     public void Missing_body_and_brain_use_the_defaults()
     {
         var t = (Tuning() with { Body = null!, Brain = null! }).Sanitized(out var problems);

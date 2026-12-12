@@ -247,7 +247,7 @@ public class BossTests
         var sim = Sim(Phase(1f, ("a", 0), ("b", 0), ("c", 0)));
         sim.StepUntil(() => sim.Starts.Count == 1);
         sim.Run(10);
-        sim.Hit(10, breakDamage: 500);
+        sim.Hit(10, breakDamage: 500, hitStop: 0);
         Assert.True(sim.Boss.Gauge.IsBroken);
         Assert.Equal(0, sim.Boss.Gauge.Current);
         Assert.Equal(TargetState.Staggered, sim.Body.State);
@@ -262,7 +262,7 @@ public class BossTests
             if (i == 40)
             {
                 Assert.Equal(TargetState.Standing, sim.Body.State);
-                Assert.Equal(TargetReaction.Moved, sim.Hit(10).Reaction);
+                Assert.Equal(TargetReaction.Moved, sim.Hit(10, hitStop: 0).Reaction);
                 Assert.Equal(TargetState.Flinch, sim.Body.State);
                 Assert.True(sim.Body.DriveTicksLeft > 0);
             }
@@ -277,16 +277,19 @@ public class BossTests
     }
 
     [Fact]
-    public void Super_armor_and_the_pattern_return_only_once_it_stands_again()
+    public void Boss_air_relaunch_after_break_time_never_happens_and_the_pattern_returns_once_it_stands()
     {
-        var sim = new BossSim(Tuning([Phase(1f, ("a", 0), ("b", 0))], brokenTicks: 20));
+        var sim = new BossSim(Tuning([Phase(1f, ("a", 0), ("b", 0))], brokenTicks: 20, stagger: 15));
+        Assert.Empty(sim.Boss.Problems);
         sim.StepUntil(() => sim.Starts.Count == 1);
         sim.Run(10);
-        Assert.Equal(TargetReaction.Moved, sim.Hit(10, AttackKind.Launcher, breakDamage: 500).Reaction);
+        Assert.Equal(TargetReaction.Moved, sim.Hit(10, AttackKind.Launcher, breakDamage: 500, hitStop: 0).Reaction);
         Assert.Equal(TargetState.Airborne, sim.Body.State);
+        var breakTick = sim.Tick;
 
         var seen = new HashSet<TargetState>();
-        var popped = false;
+        var lateAirHits = 0;
+        long? landed = null;
         var previous = sim.Body.State;
         while (sim.Boss.Gauge.IsBroken)
         {
@@ -296,15 +299,22 @@ public class BossTests
             if (!sim.Boss.Gauge.IsBroken) break;
             seen.Add(sim.Body.State);
             Assert.Null(sim.Last.Started);
-            // Past the broken time, still in the air and falling: the gauge is still broken, so a hit still pops it.
-            if (!popped && sim.Boss.Gauge.BrokenTicksLeft == 0 && sim.Body.State == TargetState.Airborne && sim.Body.Velocity.Y < 0f && sim.Height < 0.8f)
+            if (landed is null && sim.Body.State != TargetState.Airborne) landed = sim.Tick;
+            // Past the broken time a launcher in the air never starts a fresh airtime.
+            if (sim.Boss.Gauge.BrokenTicksLeft == 0 && sim.Body.State == TargetState.Airborne)
             {
-                Assert.Equal(TargetReaction.Moved, sim.Hit(5).Reaction);
-                Assert.True(sim.Body.Velocity.Y > 0f);
-                popped = true;
+                var (pops, peak) = (sim.Body.PopsUsed, sim.Body.PeakHeight);
+                sim.Hit(5, AttackKind.Launcher, hitStop: 0);
+                Assert.Equal(TargetState.Airborne, sim.Body.State);
+                Assert.True(sim.Body.PopsUsed >= pops && sim.Body.PeakHeight <= peak, $"relaunched on tick {sim.Tick}");
+                lateAirHits++;
             }
         }
-        Assert.True(popped);
+        Assert.True(lateAirHits > 0);
+        // Bounded: one airtime (launched at the break), then the downed and get-up times.
+        var target = sim.Boss.Tuning.Body.Target;
+        Assert.InRange(landed!.Value - breakTick, 1, 60);
+        Assert.True(sim.Tick - landed.Value <= target.DownedTicks + target.GetUpTicks + 2, $"refilled {sim.Tick - landed.Value} ticks after landing");
         Assert.Contains(TargetState.Airborne, seen);
         Assert.Contains(TargetState.Downed, seen);
         Assert.Contains(TargetState.GettingUp, seen);
@@ -323,19 +333,74 @@ public class BossTests
     {
         var sim = new BossSim(Tuning([Phase(1f, ("a", 0))], brokenTicks: 40));
         sim.StepUntil(() => sim.Starts.Count == 1);
-        sim.Hit(10, breakDamage: 500);
+        sim.Hit(10, breakDamage: 500, hitStop: 0);
         sim.Run(36);
         Assert.Equal(TargetState.Standing, sim.Body.State);
-        Assert.Equal(TargetReaction.Moved, sim.Hit(5).Reaction);
+        Assert.Equal(TargetReaction.Moved, sim.Hit(5, hitStop: 0).Reaction);
         Assert.Equal(TargetState.Flinch, sim.Body.State);
         sim.Run(5);
         Assert.Equal(0, sim.Boss.Gauge.BrokenTicksLeft);
         Assert.True(sim.Boss.Gauge.IsBroken);
         Assert.Equal(TargetState.Flinch, sim.Body.State);
         var left = sim.Body.StateTicksLeft;
-        Assert.Equal(TargetReaction.Absorbed, sim.Hit(5).Reaction);
+        Assert.Equal(TargetReaction.Absorbed, sim.Hit(5, hitStop: 0).Reaction);
         Assert.Equal(left, sim.Body.StateTicksLeft);
+        Assert.Equal(TargetReaction.Absorbed, sim.Hit(5, AttackKind.Launcher, hitStop: 0).Reaction);
+        Assert.Equal(TargetState.Flinch, sim.Body.State);
+        // Standing again with the gauge still broken; a hit's freeze delays the refill, and the pattern stays stopped.
+        sim.StepUntil(() => sim.Body.State == TargetState.Standing, 100);
+        Assert.True(sim.Boss.Gauge.IsBroken);
+        sim.Hit(5, hitStop: 6);
+        sim.Step();
+        Assert.True(sim.Body.Frozen);
+        Assert.True(sim.Boss.Gauge.IsBroken);
+        Assert.Equal(BrainPhase.Interrupted, sim.Boss.Brain.Phase);
         sim.StepUntil(() => !sim.Boss.Gauge.IsBroken, 100);
+    }
+
+    [Fact]
+    public void Steady_hits_past_the_broken_time_cant_flinch_lock_or_relaunch_it()
+    {
+        // Super armor coming back only on standing would let a hit every 6 ticks restart its 12-tick flinch forever.
+        const int brokenTicks = 40;
+        var sim = new BossSim(Tuning([Phase(1f, ("a", 0))], brokenTicks: brokenTicks));
+        sim.StepUntil(() => sim.Starts.Count == 1);
+        sim.Hit(10, breakDamage: 500, hitStop: 0);
+        var breakTick = sim.Tick;
+        var flinch = sim.Boss.Tuning.Body.Target.FlinchTicks;
+        while (sim.Boss.Gauge.IsBroken && sim.Tick < breakTick + 600)
+        {
+            sim.Step();
+            var since = sim.Tick - breakTick;
+            if (since % 6 == 0) sim.Hit(5, hitStop: 0);
+            // Launchers only once the broken time is over (during it a launch is allowed).
+            if (since % 6 == 3 && sim.Boss.Gauge.BrokenTicksLeft == 0) sim.Hit(5, AttackKind.Launcher, hitStop: 0);
+            Assert.NotEqual(TargetState.Airborne, sim.Body.State);
+        }
+        Assert.False(sim.Boss.Gauge.IsBroken);
+        Assert.True(sim.Tick - breakTick <= brokenTicks + flinch + 2, $"refilled {sim.Tick - breakTick} ticks after the break");
+    }
+
+    [Fact]
+    public void It_takes_hit_stop_only_while_broken()
+    {
+        var sim = new BossSim(Tuning([Phase(1f, ("a", 0), ("b", 0))], brokenTicks: 60));
+        sim.StepUntil(() => sim.Starts.Count == 1);
+        sim.Hit(10, hitStop: 6);
+        Assert.False(sim.Body.TakesHitStop);
+        Assert.Equal(long.MinValue, sim.HitStop.Until);
+        sim.Hit(10, breakDamage: 500, hitStop: 6);
+        Assert.True(sim.Body.TakesHitStop);
+        Assert.Equal(sim.Tick + 6, sim.HitStop.Until);
+        var bodyTick = sim.Body.Tick;
+        sim.Run(6);
+        Assert.Equal(bodyTick, sim.Body.Tick);
+        Assert.Equal(60, sim.Boss.Gauge.BrokenTicksLeft);
+        sim.StepUntil(() => !sim.Boss.Gauge.IsBroken, 200);
+        Assert.False(sim.Body.TakesHitStop);
+        var until = sim.HitStop.Until;
+        sim.Hit(10, hitStop: 6);
+        Assert.Equal(until, sim.HitStop.Until);
     }
 
     [Fact]

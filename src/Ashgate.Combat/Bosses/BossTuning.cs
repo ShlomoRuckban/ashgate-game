@@ -59,7 +59,9 @@ public sealed record BossTuning
     /// <summary>
     /// A copy with bad values fixed, one problem line each. The body and brain are sanitized; the body's poise, launch
     /// rule, hit-stop and stagger and the brain's slot class are forced to a boss's (reported only when the data set
-    /// something else than the plain default). The gauge is 1 to <see cref="MaxBreakGauge"/>,
+    /// something else than the plain default), and so is its <see cref="EnemyBrainTuning.MinAttackCycleTicks"/> (0: the
+    /// waits space the attacks). An attack whose id an earlier one has is dropped (the brain's sanitizing). The broken time
+    /// is raised to at least the stagger, and a chunk that empties the whole gauge is reported. The gauge is 1 to <see cref="MaxBreakGauge"/>,
     /// the broken time 1 to <see cref="MaxTicks"/>, the stagger 1 to one below an enemy's default, the perfect-guard
     /// chunk 0 to the gauge. Pattern steps naming an unknown attack are dropped, waits clamped to 0 to <see cref="MaxTicks"/>;
     /// a phase with no step left is dropped, and so is a phase whose threshold isn't above 0, below 1 and below the
@@ -73,8 +75,13 @@ public sealed record BossTuning
         var body = (Body ?? defaults.Body).Sanitized(out var bodyProblems);
         if (Body is null) found.Add($"{nameof(Body)} is missing; using the defaults");
         found.AddRange(bodyProblems.Select(p => $"{nameof(Body)}.{p}"));
-        var brain = (Brain ?? defaults.Brain).Sanitized(out var brainProblems);
+        var brainSource = Brain ?? defaults.Brain;
         if (Brain is null) found.Add($"{nameof(Brain)} is missing; using the defaults");
+        // The pattern's waits space a boss's attacks, so the grunt cycle floor must not raise its cooldowns.
+        var cycleDefault = new EnemyBrainTuning().MinAttackCycleTicks;
+        if (brainSource.MinAttackCycleTicks != 0 && brainSource.MinAttackCycleTicks != cycleDefault)
+            found.Add($"{nameof(Brain)}.{nameof(EnemyBrainTuning.MinAttackCycleTicks)} {brainSource.MinAttackCycleTicks} is ignored; a boss's waits space its attacks (using 0)");
+        var brain = (brainSource with { MinAttackCycleTicks = 0 }).Sanitized(out var brainProblems);
         found.AddRange(brainProblems.Select(p => $"{nameof(Brain)}: {p}"));
 
         int Range(int value, int min, int max, int fallback, string name)
@@ -87,7 +94,14 @@ public sealed record BossTuning
         var broken = Range(BrokenTicks, 1, MaxTicks, defaults.BrokenTicks, nameof(BrokenTicks));
         var enemyStagger = new TargetTuning().StaggerTicks;
         var stagger = Range(StaggerTicks, 1, enemyStagger - 1, defaults.StaggerTicks, nameof(StaggerTicks));
+        if (broken < stagger)
+        {
+            found.Add($"{nameof(BrokenTicks)} {broken} is shorter than {nameof(StaggerTicks)} {stagger}, which the break starts with; raised to {stagger}");
+            broken = stagger;
+        }
         var chunk = Range(PerfectGuardBreak, 0, gauge, Math.Min(defaults.PerfectGuardBreak, gauge), nameof(PerfectGuardBreak));
+        if (chunk >= gauge)
+            found.Add($"{nameof(PerfectGuardBreak)} {chunk} empties the whole {nameof(BreakGauge)} {gauge}: one perfect guard breaks the boss");
 
         // Forced whatever the data says; only a value set on purpose against the rule (not the target default) is reported.
         var target = body.Target;

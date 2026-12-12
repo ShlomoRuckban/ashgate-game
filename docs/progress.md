@@ -36,7 +36,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Grades (`GradeTuning`, `GradeRules`):**
   - Per-dungeon limits for each category as `GradeLimits(S, A, B, C)`. A limit is inclusive (within 1e-9, since damage taken is a sum of fractions: 50 hits of 1/100 of the bar add up to 0.5000000000000002 and still grade S at a 0.5 limit). Anything worse than C is D, so D needs no limit of its own. Lower is better for clear time (ticks), damage taken (fraction) and revives used; higher is better for max combo.
   - Overall = the mean of the four scores (S 4 to D 0), rounded to the nearest grade with a half rounding down (`(sum + 1) / 4`).
-  - A D in any category caps the overall grade at `AnyDCap` (data, default B; designer review, orchestrator decision), so an idle or hands-off player can't get A.
+  - A D in any category caps the overall grade at `AnyDCap` (data, default B; designer review, orchestrator decision), so an idle or hands-off player can't get A. `GradeRules` treats a cap that isn't a grade as B even with unsanitized data.
   - Each overall grade has a `GradeReward` (EXP multiplier, chest count), defaults S 1.5x / 4, A 1.25x / 3, B 1.0x / 2, C 0.9x / 1, D 0.75x / 1.
   - `RunTracker.LiveGrade(player, now)` grades the stats with the clear time so far (the HUD badge) and is null once the run is over. `FinalGrade` gives the report for a cleared run (null while running or after a failure).
 - **Placeholder limits (first guesses, for the playtest):** clear time S 5 min, A 7, B 10, C 15 (18000 / 25200 / 36000 / 54000 ticks); max combo S 60, A 40, B 25, C 10; damage taken S 0.5, A 1.0, B 2.0, C 3.0 bars; revives S 0, A 1, B 2, C 3. With 3 revives per run, a cleared run can't grade D on revives with these limits.
@@ -66,9 +66,10 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Add a scenario that kills the last enemy with the 60th hit and expects max combo S on the results screen: the finishing blow's combo may register on the tick after the clear, which the tracker accepts.
 - **Review on #128:**
   - test-runner: PASS (828 unit tests, 108/108 scenarios).
+  - pr-reviewer: APPROVE. Its optional notes: the cap guard in `GradeRules` is added (proved red: without it, 3 cases fail). Not done: dropping stats recorded after a late clear's tick when it replaces a failure, since the tracker keeps totals, not a per-event history, so it would need one. The case needs every player out and then a clear stamped earlier arriving late, and only stats between the two ticks would count extra.
   - plan-reviewer: READY, with two notes (record the out player's grade in a cleared co-op run; no milestone ids in a code comment), both fixed.
   - designer: 9 findings, all fixed as above (deaths use revives, floating-point tolerance, the D cap, combo reports at the start and after a clear, out-of-order outs, overkill note, live grade null after the end, reward order and bounds).
-- Checks run here after the review fixes and merging `origin/dev` (M4.1a, M4.1b, M4.1d, M4.2a, M4.4a, M4.6d): `dotnet build` 0 warnings, `dotnet test` 1147 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 116 of 116.
+- Checks run here after the review fixes and merging `origin/dev` (M4.1a, M4.1b, M4.1d, M4.2a, M4.4a, M4.6d): `dotnet build` 0 warnings, `dotnet test` 1150 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 127 of 127.
 
 ## 2026-12-12: M4.1b Enemy base in the game
 

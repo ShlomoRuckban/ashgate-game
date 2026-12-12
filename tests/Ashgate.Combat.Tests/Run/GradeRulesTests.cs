@@ -114,6 +114,16 @@ public class GradeRulesTests
     public void A_d_in_any_category_caps_the_overall_grade(Grade a, Grade b, Grade c, Grade d, Grade cap, Grade expected) =>
         Assert.Equal(expected, GradeRules.Overall(a, b, c, d, cap));
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(5)]
+    [InlineData(99)]
+    public void A_cap_that_is_not_a_grade_acts_as_b_even_without_sanitizing(int cap)
+    {
+        Assert.Equal(Grade.B, GradeRules.Overall(Grade.S, Grade.S, Grade.S, Grade.D, (Grade)cap));
+        Assert.Equal(Grade.S, GradeRules.Overall(Grade.S, Grade.S, Grade.S, Grade.S, (Grade)cap));
+    }
+
     [Fact]
     public void The_default_cap_for_a_d_is_b()
     {

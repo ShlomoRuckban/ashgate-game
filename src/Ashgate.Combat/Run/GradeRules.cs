@@ -33,7 +33,7 @@ public static class GradeRules
     /// <summary>
     /// The mean of the four category scores (S = 4 to D = 0), rounded to the
     /// nearest grade; a mean exactly halfway between two grades rounds down.
-    /// A D in any category caps it at <paramref name="anyDCap"/>, so a player who
+    /// A D in any category caps it at <paramref name="anyDCap"/> (B when that isn't a grade), so a player who
     /// sits out one category (idle, or never attacking) can't reach the top grades.
     /// </summary>
     public static Grade Overall(Grade clearTime, Grade maxCombo, Grade damageTaken, Grade revivesUsed, Grade anyDCap)
@@ -42,7 +42,8 @@ public static class GradeRules
         // sum / 4 rounded half down: a remainder of 3 (x.75) goes up, 1 and 2 (x.25, x.5) go down.
         var overall = (Grade)((sum + 1) / 4);
         var anyD = clearTime == Grade.D || maxCombo == Grade.D || damageTaken == Grade.D || revivesUsed == Grade.D;
-        return anyD && overall > anyDCap ? anyDCap : overall;
+        var cap = Enum.IsDefined(anyDCap) ? anyDCap : Grade.B;
+        return anyD && overall > cap ? cap : overall;
     }
 
     public static GradeReport Report(GradeTuning tuning, GradeInput values)

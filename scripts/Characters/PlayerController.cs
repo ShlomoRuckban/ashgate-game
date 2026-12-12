@@ -170,6 +170,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _EnterTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
+        // On first entry _Ready sets it (the input is found there); this restores it when the player re-enters the tree.
+        if (_input is not null) Local = this;
     }
 
     public override void _ExitTree()

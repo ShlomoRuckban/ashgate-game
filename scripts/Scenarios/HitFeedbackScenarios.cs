@@ -176,7 +176,16 @@ public sealed class HitFeedbackShakeOffScenario : Scenario
                 _rig.Events.Count == 1 && _rig.Events[0].Hit is { Outcome: HitOutcome.Hit, AttackId: "feedback_player_strike" })
             .Check(EndFrame, "the shake never ran", _ => !FeedbackRig.Feedback().Shake.Active)
             .At(EndFrame, _ => _rig.Stop(), "stop listening")
-            .End(EndFrame);
+            .At(EndFrame + 1, ctx =>
+            {
+                var player = PlayerMovementScenario.Player(ctx);
+                var parent = player.GetParent();
+                parent.RemoveChild(player);
+                if (PlayerController.Local is not null) ScenarioContext.Fail("Local still set after the player left the tree");
+                parent.AddChild(player);
+                if (PlayerController.Local != player) ScenarioContext.Fail("Local not restored when the player re-entered the tree");
+            }, "the local player leaves and re-enters the tree")
+            .End(EndFrame + 1);
     }
 }
 
@@ -195,8 +204,8 @@ public sealed class HitFeedbackSparksNumbersScenario : Scenario
     private const int AvoidedHit = 140;
     private const int EndFrame = 220;
 
-    /// <summary>Height of the dummy's HP label over its feet (M3.7), plus half a line of its text.</summary>
-    private const float ClearOfHpLabel = 2.4f + 0.2f;
+    /// <summary>Half a line of the HP label's text plus half a line of the number's, so the two don't overlap.</summary>
+    private const float LabelClearance = 0.3f;
 
     private readonly FeedbackRig _rig = new();
     private readonly HashSet<long> _checked = [];
@@ -271,8 +280,9 @@ public sealed class HitFeedbackSparksNumbersScenario : Scenario
             _dummyNumbers.Add(number);
             if (number.Damage != hit.Damage || number.Text != hit.Damage.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 ScenarioContext.Fail($"number shows '{number.Text}' ({number.Damage}), the event dealt {hit.Damage}");
-            if (Flat(number.Start - dummy) > 0.5f || number.Start.Y - dummy.Y < ClearOfHpLabel)
-                ScenarioContext.Fail($"number started at {number.Start}, not over the dummy at {dummy} clear of its HP label");
+            var hpLabel = dummyNode.GetNodeOrNull<Label3D>("HpLabel") ?? throw new ScenarioFailure("the dummy has no HpLabel (setup)");
+            if (Flat(number.Start - dummy) > 0.5f || number.Start.Y < hpLabel.GlobalPosition.Y + LabelClearance)
+                ScenarioContext.Fail($"number started at {number.Start}, not over the dummy at {dummy} clear of its HP label at {hpLabel.GlobalPosition.Y}");
             var sparkPos = _rig.NewestSpark!.GlobalPosition;
             if (Flat(sparkPos - dummy) > 0.6f || sparkPos.Y is < 0.5f or > 2.1f)
                 ScenarioContext.Fail($"spark at {sparkPos} is not on the dummy at {dummy}");

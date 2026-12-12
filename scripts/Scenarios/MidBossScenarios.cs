@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Rooms;
@@ -258,9 +259,10 @@ public sealed class MidBossDataCheckedScenario : Scenario
 /// <summary>
 /// The pattern and the phase change, with a god-mode player standing on the trigger. Phase 1 plays cleave, thrust, slam
 /// in order and loops. During the second thrust's windup a scripted hit takes HP past the phase 2 threshold: HP stops at
-/// the threshold, the thrust still lands its active ticks, and phase 2 starts after its recovery with the ring, then
-/// cleave and slam. A pipeline hit while HP is held at the threshold is reported with 0 damage (the HP it took) though it
-/// still lowers the break gauge. Every zone shows for exactly its windup, at least its colour's minimum lead.
+/// the threshold, the thrust still lands its active ticks, and phase 2 starts after its recovery with the slam, then
+/// ring and cleave. A pipeline hit while HP is held at the threshold is reported with 0 damage (the HP it took) and
+/// leaves the break gauge alone. Every zone shows for exactly its windup, at least its colour's minimum lead.
+/// Screenshots: the first cleave's zone and phase 2's ring halfway through their windups.
 /// </summary>
 public sealed class MidBossPatternPhasesScenario : Scenario
 {
@@ -287,6 +289,10 @@ public sealed class MidBossPatternPhasesScenario : Scenario
         }, "god-mode player onto the mid-boss room's trigger");
         _b.EveryFrame(s, 2, Last, ctx =>
         {
+            // ctx.Screenshot takes its picture on the next frame.
+            if (_b.Starts.Count == 1 && ctx.Frame == _b.Starts[0].Frame + _b.Starts[0].Attack.WindupTicks / 2 - 1) ctx.Screenshot("phase1_cleave_zone");
+            if (_b.Starts.Count == 7 && _b.Starts[6].Id == MidBossBench.Ring && ctx.Frame == _b.Starts[6].Frame + _b.Starts[6].Attack.WindupTicks / 2 - 1)
+                ctx.Screenshot("phase2_ring_zone");
             if (_struckAt < 0 && _b.Starts.Count == 5 && ctx.Frame == _b.Starts[4].Frame + 5)
             {
                 var core = _b.Core;
@@ -322,22 +328,22 @@ public sealed class MidBossPatternPhasesScenario : Scenario
                 ctx.Log($"struck on frame {_struckAt}, HP {_hpAfterStrike} (threshold {_thresholdHp}); thrust {thrust}, next {next}, "
                     + $"its windup + active + recovery {a.WindupTicks + a.ActiveTicks + a.RecoveryTicks}");
                 return _struckAt > thrust.Frame && _struckAt < thrust.Frame + a.WindupTicks && _hpAfterStrike == _thresholdHp
-                    && thrust.ActiveFrame > _struckAt && next is { Id: MidBossBench.Ring, Phase: 1 }
+                    && thrust.ActiveFrame > _struckAt && next is { Id: MidBossBench.Slam, Phase: 1 }
                     && next.Frame >= thrust.Frame + a.WindupTicks + a.ActiveTicks + a.RecoveryTicks;
             })
-            .Check(Last, "phase 2 plays ring, cleave, slam in order", ctx =>
+            .Check(Last, "phase 2 plays slam, ring, cleave in order", ctx =>
             {
-                string[] want = [MidBossBench.Ring, MidBossBench.Cleave, MidBossBench.Slam];
+                string[] want = [MidBossBench.Slam, MidBossBench.Ring, MidBossBench.Cleave];
                 var phase2 = _b.Starts.Skip(5).Take(3).ToList();
                 return phase2.Count == 3 && phase2.Select(st => st.Id).SequenceEqual(want) && phase2.All(st => st.Phase == 1);
             })
-            .Check(Last, "a hit while HP is held at the threshold is reported with the 0 HP it took, and still lowers the gauge", ctx =>
+            .Check(Last, "a hit while HP is held at the threshold is reported with the 0 HP it took, and leaves the gauge alone", ctx =>
             {
                 var floor = _b.BossHits.Where(h => h.Hit.AttackId == "scenario_floor_hit").ToList();
                 ctx.Log($"floor hit on frame {_floorHitAt}: before {_beforeFloorHit}, after {_afterFloorHit}, events {_b.HitsText(floor)}");
                 return floor.Count == 1 && floor[0].Hit.Outcome == HitOutcome.Hit && floor[0].Hit.Damage == 0
                     && _afterFloorHit.Hp == _beforeFloorHit.Hp && _afterFloorHit.Hp == _thresholdHp
-                    && _afterFloorHit.DamageTaken == _beforeFloorHit.DamageTaken && _afterFloorHit.Gauge == _beforeFloorHit.Gauge - FloorHitDamage;
+                    && _afterFloorHit.DamageTaken == _beforeFloorHit.DamageTaken && _afterFloorHit.Gauge == _beforeFloorHit.Gauge;
             })
             .Check(Last, "every zone showed for exactly its windup, at least its colour's minimum lead", ctx =>
             {
@@ -356,7 +362,7 @@ public sealed class MidBossPatternPhasesScenario : Scenario
 /// damage but never flinch, stagger or launch it. A heavy hit early in a windup empties the rest: the windup is cancelled
 /// (its zone never hits), it staggers for the boss stagger length, starts no attack while broken, and a launcher during
 /// the broken time launches it. It lands, gets up, and only once it stands is the gauge full again; its next attack
-/// comes after that.
+/// comes after that. Screenshot: the broken tell, 60 frames into the break.
 /// </summary>
 public sealed class MidBossBreakScenario : Scenario
 {
@@ -426,6 +432,7 @@ public sealed class MidBossBreakScenario : Scenario
                 _startsAtBreak = _b.Starts.Count;
             }
             if (_breakFrame < 0) return;
+            if (ctx.Frame == _breakFrame + 60) ctx.Screenshot("broken_tell");
             if (_staggerCounting && state == TargetState.Staggered) _staggerFrames++;
             else if (ctx.Frame > _breakFrame) _staggerCounting = false;
             // Late in the broken time, so it is still in the air or down when that time runs out.
@@ -540,7 +547,7 @@ public sealed class MidBossPerfectGuardScenario : Scenario
 /// <summary>
 /// The mid-boss room in a run: the player walks past the start trigger, takes a scripted hit, and is put on the mid-boss
 /// room's trigger. Its seal refills the player's HP. The boss spawns and the boss bar shows its name, HP and gauge, and
-/// follows a hit; when the boss dies the bar hides, the room clears and its exit gate opens.
+/// follows a hit; when the boss dies the bar hides, the room clears and its exit gate opens. Screenshot: the bar after the hit.
 /// </summary>
 public sealed class MidBossRoomBarScenario : Scenario
 {
@@ -615,7 +622,11 @@ public sealed class MidBossRoomBarScenario : Scenario
                 _b.Strike(BossStrike, BossStrikeBreak);
                 _hitAt = ctx.Frame;
             }
-            if (ctx.Frame == _hitAt + 3) _barAfterHit = Show(Bar(boss));
+            if (ctx.Frame == _hitAt + 3)
+            {
+                _barAfterHit = Show(Bar(boss));
+                ctx.Screenshot("boss_bar");
+            }
             if (ctx.Frame == _hitAt + 10)
             {
                 _killAt = ctx.Frame;
@@ -649,6 +660,102 @@ public sealed class MidBossRoomBarScenario : Scenario
             {
                 ctx.Log($"killed {_killAt}, bar shown after {_shownAfterKill}, cleared {_clearedFrame}, exit {_exitAtEnd}");
                 return _killAt > 0 && !_shownAfterKill && _clearedFrame >= _killAt && _exitAtEnd == GateState.Open;
+            })
+            .At(Last, _ => _b.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// A player hugging the boss who is committed to a full light chain still gets out of the cleave: L3 starts on the frame
+/// the cleave's zone appears, and a dodge pressed for L3's first dodge-cancel tick takes no cleave hit. A first chain in
+/// the recovery after the first cleave measures how long L1-L2-L3 takes on the boss (hit-stop included); the second
+/// chain is timed from that to the second cleave, whose start follows from the slam's start and the pattern.
+/// </summary>
+public sealed class MidBossL3CommitCleaveScenario : Scenario
+{
+    private const int Last = 700;
+    private const float HugGap = 0.2f;
+    private readonly MidBossBench _b = new();
+    private bool _placed;
+    private int _probeTap = -1;
+    private int _chainTaken = -1;
+    private int _realTap = -1;
+    private int _predictedCleave = -1;
+    private int _l3Start = -1;
+    private int _dodgeSent = -1;
+    private readonly HashSet<int> _chainedFrom = [];
+
+    public override string Name => "midboss_l3_commit_cleave";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    private List<AttackWatch.Started> Lights(int from) => _b.Keys.Starts.Where(st => st.Frame >= from && st.Step.Button == AttackButton.Left).ToList();
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(1, ctx => _b.Start(ctx, godMode: true), "god-mode player onto the mid-boss room's trigger");
+        _b.EveryFrame(s, 2, Last, ctx =>
+        {
+            var player = MidBossBench.Player(ctx);
+            var chain = player.Motor.Chain;
+            if (_b.Boss is not { } boss || _b.StandFrame < 0) return;
+            var bossRadius = ((BossKindData)boss.Kind!).BodyRadius;
+            if (!_placed)
+            {
+                // Right in front of the boss's body, facing it (yaw 0 faces -z).
+                _placed = true;
+                player.Teleport(boss.GlobalPosition with { Y = 0 } + new Vector3(0, 0, bossRadius + PlayerController.DefaultHurtboxRadius + HugGap), 0f);
+                PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-22));
+            }
+            // Chain on: each light attack's next click goes in on its first observed chain-window frame.
+            if (chain.Step is { Button: AttackButton.Left } step && step.Step < 3 && chain.InChainWindow && _chainedFrom.Add(_b.Keys.Starts.Count))
+                _b.Keys.Tap(ctx, InputActions.AttackLeft);
+            // The probe chain, in the first cleave's recovery.
+            if (_probeTap < 0 && _b.Starts.Count == 1 && _b.Starts[0].ActiveFrame > 0 && ctx.Frame == _b.Starts[0].ActiveFrame + 6)
+            {
+                _probeTap = ctx.Frame;
+                _b.Keys.Tap(ctx, InputActions.AttackLeft);
+            }
+            if (_probeTap > 0 && _chainTaken < 0 && Lights(_probeTap).FirstOrDefault(st => st.Step.Step == 3) is { Frame: > 0 } probeL3)
+                _chainTaken = probeL3.Frame - _probeTap;
+            // The second cleave starts the slam's cycle plus its wait after the slam starts.
+            if (_predictedCleave < 0 && _b.Starts.Count == 3 && _b.Starts[2].Id == MidBossBench.Slam)
+            {
+                var slam = _b.Starts[2];
+                var wait = _b.Core.Tuning.Phases[0].Pattern[2].WaitTicks;
+                _predictedCleave = slam.Frame + slam.Attack.WindupTicks + slam.Attack.ActiveTicks + slam.Attack.RecoveryTicks + wait;
+            }
+            if (_realTap < 0 && _chainTaken > 0 && _predictedCleave > 0 && ctx.Frame == _predictedCleave - _chainTaken)
+            {
+                _realTap = ctx.Frame;
+                player.GodMode = false;
+                _b.Keys.Tap(ctx, InputActions.AttackLeft);
+            }
+            if (_realTap > 0 && _l3Start < 0 && Lights(_realTap).FirstOrDefault(st => st.Step.Step == 3) is { Frame: > 0 } l3) _l3Start = l3.Frame;
+            // The dodge reaches gameplay InputLatency chain ticks after it is sent: on L3's first dodge-cancel tick.
+            if (_l3Start > 0 && _dodgeSent < 0 && chain.Step is { Button: AttackButton.Left, Step: 3 } && chain.Attack is { } l3Data
+                && chain.Tick == l3Data.CancelWindow.Start - AttackWatch.InputLatency)
+            {
+                _dodgeSent = ctx.Frame;
+                _b.Keys.Tap(ctx, InputActions.Dodge);
+            }
+        });
+        s.Check(Last, "setup: L3 started on the frame the second cleave's zone appeared, and the dodge went in on L3's first cancel tick", ctx =>
+            {
+                var cleave = _b.Starts.Count > 3 ? _b.Starts[3] : null;
+                var dodge = _b.Keys.Dodges.FirstOrDefault(d => d.Frame > _realTap);
+                ctx.Log($"starts: {_b.StartsText()}; chain took {_chainTaken} frames, predicted cleave {_predictedCleave}, real tap {_realTap}, "
+                    + $"L3 {_l3Start}, dodge sent {_dodgeSent}, started {dodge}");
+                var cancelStart = MidBossBench.Player(ctx).Motor.Chain.Tuning.Left[2].CancelWindow.Start;
+                return cleave is { Id: MidBossBench.Cleave } && cleave.Frame == _predictedCleave && _l3Start == cleave.Frame
+                    && dodge.Attack is { Button: AttackButton.Left, Step: 3 } && dodge.AttackTick == cancelStart - 1;
+            })
+            .Check(Last, "the cleave went active and landed no hit on the player", ctx =>
+            {
+                var cleave = _b.Starts[3];
+                var hits = _b.PlayerHits.Where(h => h.Frame >= cleave.Frame && h.Hit.AttackId == MidBossBench.Cleave).ToList();
+                ctx.Log($"cleave {cleave}, its hits on the player: {_b.HitsText(hits)}");
+                return cleave.ActiveFrame > 0 && hits.All(h => !h.Hit.Outcome.Lands());
             })
             .At(Last, _ => _b.Stop(), "stop listening")
             .End(Last);

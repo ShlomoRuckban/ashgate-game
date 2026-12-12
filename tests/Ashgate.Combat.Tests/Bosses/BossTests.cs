@@ -164,6 +164,24 @@ public class BossTests
     }
 
     [Fact]
+    public void Hits_on_a_boss_held_at_its_phase_floor_leave_the_gauge_alone()
+    {
+        var sim = Sim(Phase(1f, ("a", 0)), Phase(0.5f, ("b", 0)));
+        sim.StepUntil(() => sim.Starts.Count == 1);
+        sim.Hit(500, breakDamage: 30);
+        Assert.Equal(500, sim.Boss.Life.Health.Hp);
+        Assert.Equal(170, sim.Boss.Gauge.Current);
+        sim.Hit(100, breakDamage: 30);
+        Assert.Equal(500, sim.Boss.Life.Health.Hp);
+        Assert.Equal(170, sim.Boss.Gauge.Current);
+        // Once the phase has started the floor is gone and hits break again.
+        sim.StepUntil(() => sim.Starts.Count == 2);
+        sim.Hit(100, breakDamage: 30);
+        Assert.Equal(400, sim.Boss.Life.Health.Hp);
+        Assert.Equal(140, sim.Boss.Gauge.Current);
+    }
+
+    [Fact]
     public void A_hit_across_two_thresholds_stops_at_the_first_and_the_second_phase_plays_before_the_third()
     {
         var sim = Sim(Phase(1f, ("a", 0)), Phase(0.6f, ("b", 0)), Phase(0.3f, ("c", 0)));

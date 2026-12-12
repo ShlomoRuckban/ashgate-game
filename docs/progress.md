@@ -28,7 +28,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M4.3d** heavy enemy (#110) is merged (PR #138). With M4.4b and M4.3c it unblocks M4.4c the dungeon run (#112); `spawn_enemy heavy` and `scenes/enemies/Heavy.tscn` are ready for its rooms.
 - **M4.3c** ranged enemy (#109) is merged (PR #139). M4.4c the dungeon run (#112) also needs M4.4b; it can place `ranged` enemies in its waves as its entry says.
 - **M4.4b** rooms in the game (#111) is merged (PR #140). M4.6a (#115) builds on `Room` as its entry says.
-- **M4.4c** the dungeon run (#112) is in review. With M4.6a it unblocks M4.5b (mid-boss, #113); with M4.6a and M4.6b, M4.6c (#22). Each builds on `DungeonRun` as its entry says.
+- **M4.4c** the dungeon run (#112) is in review (PR #141). With M4.6a it unblocks M4.5b (mid-boss, #113); with M4.6a and M4.6b, M4.6c (#22). Each builds on `DungeonRun` as its entry says.
 
 ## 2026-12-12: M4.4c The dungeon run
 

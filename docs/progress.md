@@ -24,7 +24,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M4.3a** enemy brain, engine-free (#19) is merged (PR #133). M4.3b melee grunt (#119) drives `EnemyBrain` as its entry says.
 - **M4.5a** boss framework, engine-free (#21) is merged (PR #135), so M4.5d boss avoidability check (#121) can start, building on `BossTuning.Sanitized` as the M4.5a entry says.
 - **M4.3b** melee grunt in the game (#119) is merged (PR #136), so M4.3c ranged (#109), M4.3d heavy (#110) and M4.4b rooms in the game (#111) can start; each builds on `EnemyAI` and `EnemyKindData` as its entry says.
-- **M4.3c** ranged enemy (#109) is in review (PR pending). M4.4c the dungeon run (#112) also needs M4.3d and M4.4b; it can place `ranged` enemies in its waves as its entry says.
+- **M4.3c** ranged enemy (#109) is in review (PR #139). M4.4c the dungeon run (#112) also needs M4.3d and M4.4b; it can place `ranged` enemies in its waves as its entry says.
 
 ## 2026-12-12: M4.3c Ranged enemy
 

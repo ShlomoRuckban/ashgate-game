@@ -98,7 +98,8 @@ public partial class InputBindings : Node
 
     /// <summary>
     /// Defaults with the player's bindings laid over them, per action. Player
-    /// entries for actions the game doesn't have are reported and ignored.
+    /// entries for actions the game doesn't have, and mouse buttons for the
+    /// system menu, are reported and ignored.
     /// </summary>
     public static Dictionary<string, InputEvent[]> Merge(
         IReadOnlyDictionary<string, InputEvent[]> defaults, IReadOnlyDictionary<string, InputEvent[]> user, List<string> problems)
@@ -106,8 +107,11 @@ public partial class InputBindings : Node
         var merged = new Dictionary<string, InputEvent[]>(defaults);
         foreach (var (action, events) in user)
         {
-            if (defaults.ContainsKey(action)) merged[action] = events;
-            else problems.Add($"unknown action '{action}'");
+            if (!defaults.ContainsKey(action)) problems.Add($"unknown action '{action}'");
+            // Every click (or scroll) would toggle the menu.
+            else if (action == InputActions.SystemMenu && events.Any(e => e is InputEventMouseButton))
+                problems.Add($"'{action}' can't be a mouse button");
+            else merged[action] = events;
         }
         return merged;
     }

@@ -141,7 +141,8 @@ public partial class ThirdPersonCamera : Node3D
         _zoomTarget = Mathf.Clamp(Distance, MinDistance, MaxDistance);
         _probe.Radius = CollisionRadius;
         PublishYaw();
-        ApplyMouseMode();
+        // A scene loaded under the open menu or console leaves the cursor to them.
+        if (!LookBlocked) ApplyMouseMode();
         Snap();
     }
 
@@ -170,9 +171,10 @@ public partial class ThirdPersonCamera : Node3D
     public override void _UnhandledInput(InputEvent @event)
     {
         if (LookBlocked) return;
-        if (@event is InputEventMouseButton { Pressed: true } && !_captureWanted)
+        if (@event is InputEventMouseButton { Pressed: true } button && IsClick(button.ButtonIndex) && !_captureWanted)
         {
-            // Clicking into the game takes the mouse back after a focus loss.
+            // Clicking into the game takes the mouse back after a focus loss. Not the wheel:
+            // Windows sends it to an unfocused window under the cursor.
             _captureWanted = true;
         }
         else if (@event is InputEventMouseMotion motion && WantedMouseMode == Input.MouseModeEnum.Captured)
@@ -264,6 +266,9 @@ public partial class ThirdPersonCamera : Node3D
     {
         if (_input is not null) _input.CameraYaw = _yaw;
     }
+
+    private static bool IsClick(MouseButton button) =>
+        button is MouseButton.Left or MouseButton.Right or MouseButton.Middle or MouseButton.Xbutton1 or MouseButton.Xbutton2;
 
     private void ApplyMouseMode()
     {

@@ -75,12 +75,16 @@ public sealed class SystemMenuScenario : Scenario
         .Check(26, "Ctrl still shows the cursor", ctx => Cam(ctx).CursorShown)
         .Check(28, "releasing Ctrl doesn't take the mouse back", ctx =>
             !Cam(ctx).CursorShown && Cam(ctx).WantedMouseMode == Input.MouseModeEnum.Visible && Applied(ctx))
-        .At(30, _ => Click(true), "click into the window")
-        .At(31, _ => Click(false), "release the click")
-        .Check(32, "the click takes the mouse back", ctx =>
+        .At(28, _ => Mouse(MouseButton.WheelUp, true), "scroll the wheel over the window")
+        .At(29, _ => Mouse(MouseButton.WheelUp, false), "wheel event ends")
+        .Check(30, "the wheel doesn't take the mouse back", ctx =>
+            !Cam(ctx).CaptureWanted && Cam(ctx).WantedMouseMode == Input.MouseModeEnum.Visible && Applied(ctx))
+        .At(31, _ => Mouse(MouseButton.Left, true), "click into the window")
+        .At(32, _ => Mouse(MouseButton.Left, false), "release the click")
+        .Check(33, "the click takes the mouse back", ctx =>
             Cam(ctx).CaptureWanted && Cam(ctx).WantedMouseMode == Input.MouseModeEnum.Captured && Applied(ctx))
-        .MouseMotion(33, new Vector2(10, 0))
-        .Check(33, "mouse-look is back after the click", ctx => Cam(ctx).Yaw != _yaw)
+        .MouseMotion(34, new Vector2(10, 0))
+        .Check(34, "mouse-look is back after the click", ctx => Cam(ctx).Yaw != _yaw)
 
         // Focus lost while the menu is open: closing the menu takes the mouse back.
         .Tap(35, InputActions.SystemMenu)
@@ -95,10 +99,36 @@ public sealed class SystemMenuScenario : Scenario
         .Check(45, "Ctrl shows the cursor", ctx => Cam(ctx).CursorShown && Cam(ctx).WantedMouseMode == Input.MouseModeEnum.Visible && Applied(ctx))
         .Release(46, InputActions.ShowCursor)
         .Check(47, "releasing Ctrl captures again", ctx => !Cam(ctx).CursorShown && Cam(ctx).WantedMouseMode == Input.MouseModeEnum.Captured && Applied(ctx))
-        .End(50);
 
-    private static void Click(bool pressed) =>
-        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = pressed, Device = ScenarioRunner.ScriptedDevice });
+        // Physical Esc works even when a player's bindings leave system_menu unbound.
+        .At(49, _ => InputMap.ActionEraseEvents(InputActions.SystemMenu), "unbind system_menu")
+        .At(50, _ => Escape(true), "press the real Esc key")
+        .At(51, _ => Escape(false), "release Esc")
+        .Check(52, "Esc opens the menu with system_menu unbound", ctx => Menu(ctx).IsOpen)
+        .At(53, _ => Escape(true), "press Esc again")
+        .At(54, _ => Escape(false), "release Esc")
+        .Check(55, "and closes it", ctx => !Menu(ctx).IsOpen && Pi(ctx).Enabled)
+        .At(56, ctx => InputBindings.Apply(InputBindings.LoadDefaults(out _)), "restore the default bindings")
+
+        // While a text field has focus (console, later chat) the menu key is typing, not the menu.
+        .At(58, ctx =>
+        {
+            _field = new LineEdit { Name = "TestField" };
+            ctx.Scene.AddChild(_field);
+            _field.GrabFocus();
+        }, "focus a text field")
+        .Tap(59, InputActions.SystemMenu)
+        .Check(60, "the menu doesn't open while a text field has focus", ctx => !Menu(ctx).IsOpen)
+        .At(61, _ => _field!.QueueFree(), "remove the text field")
+        .End(63);
+
+    private LineEdit? _field;
+
+    private static void Mouse(MouseButton button, bool pressed) =>
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = button, Pressed = pressed, Device = ScenarioRunner.ScriptedDevice });
+
+    internal static void Escape(bool pressed) =>
+        Input.ParseInputEvent(new InputEventKey { Keycode = Key.Escape, PhysicalKeycode = Key.Escape, Pressed = pressed });
 
     private static bool Headless => DisplayServer.GetName() == "headless";
 
@@ -111,6 +141,37 @@ public sealed class SystemMenuScenario : Scenario
     internal static SystemMenu Menu(ScenarioContext ctx) => (SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group);
     private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
     private static ThirdPersonCamera Cam(ScenarioContext ctx) => ctx.Get<ThirdPersonCamera>("PlayerCamera");
+}
+
+/// <summary>
+/// A scene loaded while the menu is open doesn't capture the mouse under it; closing the menu does.
+/// The real mouse mode is only visible in a windowed run.
+/// </summary>
+public sealed class SystemMenuSceneChangeScenario : Scenario
+{
+    private Node? _oldCamera;
+
+    public override string Name => "system_menu_scene_change";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .Tap(2, InputActions.SystemMenu)
+        .Check(3, "the menu is open", ctx => SystemMenuScenario.Menu(ctx).IsOpen)
+        .At(4, ctx =>
+        {
+            _oldCamera = Cam(ctx);
+            if (ctx.Tree.ChangeSceneToFile("res://scenes/TestRoom.tscn") != Error.Ok) ScenarioContext.Fail("scene change failed");
+        }, "load the test room again under the menu")
+        .Check(7, "a new camera is in, blocked, and the mouse stays free", ctx =>
+            Cam(ctx) is { } cam && cam != _oldCamera && cam.LookBlocked
+            && (DisplayServer.GetName() == "headless" || Input.MouseMode == Input.MouseModeEnum.Visible))
+        .At(8, ctx => SystemMenuScenario.Menu(ctx).Close(), "close the menu")
+        .Check(10, "closing the menu captures the mouse", ctx =>
+            !Cam(ctx)!.LookBlocked && Cam(ctx)!.WantedMouseMode == Input.MouseModeEnum.Captured
+            && (DisplayServer.GetName() == "headless" || Input.MouseMode == Input.MouseModeEnum.Captured))
+        .End(11);
+
+    private static ThirdPersonCamera? Cam(ScenarioContext ctx) => ctx.Tree.GetFirstNodeInGroup(ThirdPersonCamera.Group) as ThirdPersonCamera;
 }
 
 #if DEBUG
@@ -141,8 +202,7 @@ public sealed class SystemMenuConsoleScenario : Scenario
         .Check(16, "Esc closes the menu and gives input back", ctx => !SystemMenuScenario.Menu(ctx).IsOpen && Pi(ctx).Enabled)
         .End(18);
 
-    private static void Escape(bool pressed) =>
-        Input.ParseInputEvent(new InputEventKey { Keycode = Key.Escape, PhysicalKeycode = Key.Escape, Pressed = pressed });
+    private static void Escape(bool pressed) => SystemMenuScenario.Escape(pressed);
 
     private static Dev.DevConsole Console(ScenarioContext ctx) => ctx.Tree.Root.GetNode<Dev.DevConsole>("DevTools/DevConsole");
     private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");

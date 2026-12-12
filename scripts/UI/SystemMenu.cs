@@ -6,7 +6,7 @@ using Godot;
 namespace Ashgate.UI;
 
 /// <summary>
-/// Autoload. Esc (<see cref="InputActions.SystemMenu"/>) opens a small menu with
+/// Autoload. Esc (always, plus whatever <see cref="InputActions.SystemMenu"/> is bound to) opens a small menu with
 /// Resume and Quit: it frees the mouse and disables every <see cref="PlayerInput"/>,
 /// which also stops the camera. Esc again or Resume closes it and asks the camera
 /// to capture the mouse again. Ships in release builds.
@@ -47,11 +47,20 @@ public partial class SystemMenu : CanvasLayer
     public override void _UnhandledInput(InputEvent @event)
     {
         // Unhandled only: the dev console takes the Esc that closes it, so one press never does both.
-        if (!@event.IsActionPressed(InputActions.SystemMenu) || @event.IsEcho()) return;
+        if (!IsToggle(@event) || @event.IsEcho()) return;
+        if (GetViewport().GuiGetFocusOwner() is LineEdit or TextEdit) return; // typing (console, later chat)
         if (IsOpen) Close();
         else Open();
         GetViewport().SetInputAsHandled();
     }
+
+    /// <summary>
+    /// The menu action, or the physical Esc key whatever the player's bindings say,
+    /// so a rebind can never leave the game without a way out.
+    /// </summary>
+    public static bool IsToggle(InputEvent @event) =>
+        @event.IsActionPressed(InputActions.SystemMenu)
+        || @event is InputEventKey { Pressed: true, PhysicalKeycode: Key.Escape };
 
     public void Open()
     {

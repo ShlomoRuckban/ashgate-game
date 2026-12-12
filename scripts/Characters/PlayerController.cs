@@ -139,6 +139,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Raised for every resolved hit, with the damage dealt (0 when avoided).</summary>
     public event Action<HitOutcome, int>? HitReceived;
 
+    /// <summary>The locally controlled player (the one a <see cref="PlayerInput"/> drives), or null.</summary>
+    public static PlayerController? Local { get; private set; }
+
     /// <summary>Raised after <see cref="Teleport"/>, so followers (the camera) can snap.</summary>
     public event Action? Teleported;
 
@@ -150,6 +153,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             GD.PushError($"[player] {Name}: no PlayerInput at '{PlayerInputPath}'; the player can't move");
             SetPhysicsProcess(false);
+        }
+        else
+        {
+            Local = this;
         }
         _visual = GetNodeOrNull<Node3D>(VisualPath);
 
@@ -163,11 +170,14 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _EnterTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
+        // On first entry _Ready sets it (the input is found there); this restores it when the player re-enters the tree.
+        if (_input is not null) Local = this;
     }
 
     public override void _ExitTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
+        if (Local == this) Local = null;
     }
 
     private void BuildMotor()

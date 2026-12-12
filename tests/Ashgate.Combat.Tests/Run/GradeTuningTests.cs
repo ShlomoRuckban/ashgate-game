@@ -98,14 +98,16 @@ public class GradeTuningTests
         Assert.Equal(new GradeTuning().RewardA, clean.RewardA);
     }
 
+    // On S, the best grade, so the order check can't be what catches them.
     [Theory]
-    [InlineData(10.5, 2, 1.0, 2)]
-    [InlineData(1.0, 21, 1.0, 2)]
+    [InlineData(10.5, 4, 1.5, 4)]
+    [InlineData(1.5, 21, 1.5, 4)]
     public void Rewards_above_the_upper_bound_fall_back(double multiplier, int chests, double expectedMultiplier, int expectedChests)
     {
-        var clean = new GradeTuning { RewardB = new GradeReward(multiplier, chests) }.Sanitized(out var problems);
-        Assert.Single(problems);
-        Assert.Equal(new GradeReward(expectedMultiplier, expectedChests), clean.RewardB);
+        var clean = new GradeTuning { RewardS = new GradeReward(multiplier, chests) }.Sanitized(out var problems);
+        var line = Assert.Single(problems);
+        Assert.StartsWith(nameof(GradeTuning.RewardS), line);
+        Assert.Equal(new GradeReward(expectedMultiplier, expectedChests), clean.RewardS);
     }
 
     [Fact]

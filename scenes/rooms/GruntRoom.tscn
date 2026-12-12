@@ -1,0 +1,371 @@
+[gd_scene load_steps=30 format=3]
+
+[ext_resource type="Script" path="res://scripts/Rooms/Room.cs" id="room_script"]
+[ext_resource type="Script" path="res://scripts/Rooms/RoomGate.cs" id="gate_script"]
+[ext_resource type="Resource" path="res://config/rooms/grunt_room.tres" id="room_data"]
+[ext_resource type="NavigationMesh" path="res://scenes/rooms/grunt_room_navmesh.tres" id="navmesh"]
+[ext_resource type="Material" path="res://scenes/kit/materials/floor.tres" id="floor_mat"]
+[ext_resource type="Material" path="res://scenes/kit/materials/wall.tres" id="wall_mat"]
+[ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="dark_metal"]
+[ext_resource type="PackedScene" path="res://scenes/kit/Torch.tscn" id="torch"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_floor"]
+material = ExtResource("floor_mat")
+size = Vector3(20.8, 0.2, 20.8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
+size = Vector3(20.8, 0.2, 20.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_corr_floor"]
+material = ExtResource("floor_mat")
+size = Vector3(3.4, 0.2, 8.0)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_corr_floor"]
+size = Vector3(3.4, 0.2, 8.0)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wall_side"]
+material = ExtResource("wall_mat")
+size = Vector3(8.9, 9.0, 0.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wall_side"]
+size = Vector3(8.9, 9.0, 0.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_lintel"]
+material = ExtResource("wall_mat")
+size = Vector3(3.0, 5.0, 0.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_lintel"]
+size = Vector3(3.0, 5.0, 0.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_wall_ew"]
+material = ExtResource("wall_mat")
+size = Vector3(0.4, 9.0, 20.8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_wall_ew"]
+size = Vector3(0.4, 9.0, 20.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_corr_wall"]
+material = ExtResource("wall_mat")
+size = Vector3(0.4, 4.5, 8.0)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_corr_wall"]
+size = Vector3(0.4, 4.5, 8.0)
+
+[sub_resource type="BoxMesh" id="BoxMesh_corr_end"]
+material = ExtResource("wall_mat")
+size = Vector3(3.8, 4.5, 0.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_corr_end"]
+size = Vector3(3.8, 4.5, 0.4)
+
+[sub_resource type="BoxMesh" id="BoxMesh_pillar"]
+material = ExtResource("wall_mat")
+size = Vector3(1.5, 4.0, 1.5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_pillar"]
+size = Vector3(1.5, 4.0, 1.5)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_ceiling"]
+size = Vector3(20.8, 0.4, 20.8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_corr_ceiling"]
+size = Vector3(3.8, 0.4, 8.4)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_bounds"]
+size = Vector3(20.0, 9.4, 20.0)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_trigger"]
+size = Vector3(20.0, 4.0, 2.0)
+
+[sub_resource type="BoxMesh" id="BoxMesh_gate"]
+material = ExtResource("dark_metal")
+size = Vector3(3.2, 4.0, 0.3)
+
+[node name="GruntRoom" type="Node3D"]
+script = ExtResource("room_script")
+Data = ExtResource("room_data")
+
+[node name="Navigation" type="NavigationRegion3D" parent="."]
+navigation_mesh = ExtResource("navmesh")
+
+[node name="Floor" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/Floor"]
+mesh = SubResource("BoxMesh_floor")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/Floor"]
+shape = SubResource("BoxShape3D_floor")
+
+[node name="WallSouthWest" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.95, 4.5, 10.2)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallSouthWest"]
+mesh = SubResource("BoxMesh_wall_side")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallSouthWest"]
+shape = SubResource("BoxShape3D_wall_side")
+
+[node name="WallSouthEast" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.95, 4.5, 10.2)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallSouthEast"]
+mesh = SubResource("BoxMesh_wall_side")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallSouthEast"]
+shape = SubResource("BoxShape3D_wall_side")
+
+[node name="LintelSouth" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6.5, 10.2)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/LintelSouth"]
+mesh = SubResource("BoxMesh_lintel")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/LintelSouth"]
+shape = SubResource("BoxShape3D_lintel")
+
+[node name="WallNorthWest" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.95, 4.5, -10.2)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallNorthWest"]
+mesh = SubResource("BoxMesh_wall_side")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallNorthWest"]
+shape = SubResource("BoxShape3D_wall_side")
+
+[node name="WallNorthEast" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.95, 4.5, -10.2)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallNorthEast"]
+mesh = SubResource("BoxMesh_wall_side")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallNorthEast"]
+shape = SubResource("BoxShape3D_wall_side")
+
+[node name="LintelNorth" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6.5, -10.2)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/LintelNorth"]
+mesh = SubResource("BoxMesh_lintel")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/LintelNorth"]
+shape = SubResource("BoxShape3D_lintel")
+
+[node name="WallWest" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.2, 4.5, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallWest"]
+mesh = SubResource("BoxMesh_wall_ew")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallWest"]
+shape = SubResource("BoxShape3D_wall_ew")
+
+[node name="WallEast" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 10.2, 4.5, 0)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/WallEast"]
+mesh = SubResource("BoxMesh_wall_ew")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/WallEast"]
+shape = SubResource("BoxShape3D_wall_ew")
+
+[node name="PillarWest" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 2, 1)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/PillarWest"]
+mesh = SubResource("BoxMesh_pillar")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/PillarWest"]
+shape = SubResource("BoxShape3D_pillar")
+
+[node name="PillarEast" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 2, 1)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/PillarEast"]
+mesh = SubResource("BoxMesh_pillar")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/PillarEast"]
+shape = SubResource("BoxShape3D_pillar")
+
+[node name="CorridorSouthFloor" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 14.4)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/CorridorSouthFloor"]
+mesh = SubResource("BoxMesh_corr_floor")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/CorridorSouthFloor"]
+shape = SubResource("BoxShape3D_corr_floor")
+
+[node name="CorridorSouthWallWest" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.7, 2.25, 14.4)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/CorridorSouthWallWest"]
+mesh = SubResource("BoxMesh_corr_wall")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/CorridorSouthWallWest"]
+shape = SubResource("BoxShape3D_corr_wall")
+
+[node name="CorridorSouthWallEast" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7, 2.25, 14.4)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/CorridorSouthWallEast"]
+mesh = SubResource("BoxMesh_corr_wall")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/CorridorSouthWallEast"]
+shape = SubResource("BoxShape3D_corr_wall")
+
+[node name="CorridorSouthEnd" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.25, 18.599999999999998)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/CorridorSouthEnd"]
+mesh = SubResource("BoxMesh_corr_end")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/CorridorSouthEnd"]
+shape = SubResource("BoxShape3D_corr_end")
+
+[node name="CorridorNorthFloor" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, -14.4)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/CorridorNorthFloor"]
+mesh = SubResource("BoxMesh_corr_floor")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/CorridorNorthFloor"]
+shape = SubResource("BoxShape3D_corr_floor")
+
+[node name="CorridorNorthWallWest" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.7, 2.25, -14.4)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/CorridorNorthWallWest"]
+mesh = SubResource("BoxMesh_corr_wall")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/CorridorNorthWallWest"]
+shape = SubResource("BoxShape3D_corr_wall")
+
+[node name="CorridorNorthWallEast" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7, 2.25, -14.4)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/CorridorNorthWallEast"]
+mesh = SubResource("BoxMesh_corr_wall")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/CorridorNorthWallEast"]
+shape = SubResource("BoxShape3D_corr_wall")
+
+[node name="CorridorNorthEnd" type="StaticBody3D" parent="Navigation"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.25, -18.599999999999998)
+
+[node name="Mesh" type="MeshInstance3D" parent="Navigation/CorridorNorthEnd"]
+mesh = SubResource("BoxMesh_corr_end")
+
+[node name="Collision" type="CollisionShape3D" parent="Navigation/CorridorNorthEnd"]
+shape = SubResource("BoxShape3D_corr_end")
+
+[node name="Ceilings" type="Node3D" parent="."]
+
+[node name="Room" type="StaticBody3D" parent="Ceilings"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 9.2, 0)
+
+[node name="Collision" type="CollisionShape3D" parent="Ceilings/Room"]
+shape = SubResource("BoxShape3D_ceiling")
+
+[node name="CorridorSouth" type="StaticBody3D" parent="Ceilings"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.7, 14.4)
+
+[node name="Collision" type="CollisionShape3D" parent="Ceilings/CorridorSouth"]
+shape = SubResource("BoxShape3D_corr_ceiling")
+
+[node name="CorridorNorth" type="StaticBody3D" parent="Ceilings"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.7, -14.4)
+
+[node name="Collision" type="CollisionShape3D" parent="Ceilings/CorridorNorth"]
+shape = SubResource("BoxShape3D_corr_ceiling")
+
+[node name="EntryGate" type="AnimatableBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 10.2)
+sync_to_physics = false
+script = ExtResource("gate_script")
+
+[node name="Mesh" type="MeshInstance3D" parent="EntryGate"]
+mesh = SubResource("BoxMesh_gate")
+
+[node name="Collision" type="CollisionShape3D" parent="EntryGate"]
+
+[node name="ExitGate" type="AnimatableBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -10.2)
+sync_to_physics = false
+script = ExtResource("gate_script")
+
+[node name="Mesh" type="MeshInstance3D" parent="ExitGate"]
+mesh = SubResource("BoxMesh_gate")
+
+[node name="Collision" type="CollisionShape3D" parent="ExitGate"]
+
+[node name="EntryTrigger" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, 5.5)
+collision_layer = 0
+collision_mask = 2
+monitorable = false
+
+[node name="Shape" type="CollisionShape3D" parent="EntryTrigger"]
+shape = SubResource("BoxShape3D_trigger")
+
+[node name="Bounds" type="Area3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.5, 0)
+collision_layer = 0
+collision_mask = 0
+monitoring = false
+monitorable = false
+
+[node name="Shape" type="CollisionShape3D" parent="Bounds"]
+shape = SubResource("BoxShape3D_bounds")
+
+[node name="SpawnPoints" type="Node3D" parent="."]
+
+[node name="A" type="Marker3D" parent="SpawnPoints"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -4, 0, -4)
+
+[node name="B" type="Marker3D" parent="SpawnPoints"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 4, 0, -4)
+
+[node name="C" type="Marker3D" parent="SpawnPoints"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, -6, 0, -7)
+
+[node name="D" type="Marker3D" parent="SpawnPoints"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, -6)
+
+[node name="E" type="Marker3D" parent="SpawnPoints"]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 6, 0, -7)
+
+[node name="Enemies" type="Node3D" parent="."]
+
+[node name="Torches" type="Node3D" parent="."]
+
+[node name="West" parent="Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -10, 1.9, 0)
+
+[node name="East" parent="Torches" instance=ExtResource("torch")]
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 10, 1.9, 0)
+
+[node name="North" parent="Torches" instance=ExtResource("torch")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 1.9, -10)
+
+[node name="South" parent="Torches" instance=ExtResource("torch")]
+transform = Transform3D(-1, 0, 0, 0, 1, 0, 0, 0, -1, 5, 1.9, 10)
+
+[node name="Light" parent="Torches/West" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Torches/East" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Torches/North" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Torches/South" index="2"]
+shadow_enabled = false
+
+[node name="RoomGlow" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 6, 0)
+light_color = Color(1, 0.7, 0.45, 1)
+light_energy = 1.6
+omni_range = 16.0
+omni_attenuation = 1.0

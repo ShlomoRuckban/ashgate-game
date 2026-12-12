@@ -1,0 +1,352 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Combat.Enemies;
+using Ashgate.Combat.Rooms;
+using Ashgate.Combat.Targets;
+using Ashgate.Enemies;
+using Godot;
+
+namespace Ashgate.Rooms;
+
+/// <summary>
+/// A combat room in the game, driving the engine-free <see cref="RoomFlow"/> from its <see cref="Data"/>.
+/// Every physics tick: each player on the entry trigger ("EntryTrigger") calls the seal; the entry gate closes, and
+/// once it has closed the room seals if a player is inside its bounds ("Bounds"), else it reopens. Waves spawn their
+/// enemies, with spawn-in, at the room's spawn points ("SpawnPoints", one child per id), pushed clear of players, under
+/// "Enemies"; their deaths advance the waves, and the last one opens both gates. A living enemy that is stuck or outside
+/// the bounds is put back at its spawn point (same node, same id). The room's enemies share its attack slots.
+/// </summary>
+public partial class Room : Node3D, IAttackSlotsOwner
+{
+    [Export] public RoomResource? Data { get; set; }
+
+    /// <summary>A spot is refused for a spawn if a body of this height and radius there would touch the room ("world").</summary>
+    private const float SpawnProbeRadius = 0.4f;
+    private const float SpawnProbeHeight = 1.7f;
+
+    private RoomFlow _flow = new(new RoomData());
+    private RoomTuning _tuning = new();
+    private readonly List<RoomEvent> _events = [];
+    private readonly List<RoomEvent> _history = [];
+    private readonly Dictionary<int, Tracked> _enemies = [];
+    private readonly List<int> _lost = [];
+    private readonly List<System.Numerics.Vector2> _playerSpots = [];
+    private readonly List<string> _problems = [];
+    private Area3D? _trigger;
+    private Area3D? _bounds;
+    private Node3D? _spawnPoints;
+    private Node3D? _enemyParent;
+    private PhysicsShapeQueryParameters3D? _spawnProbe;
+    private bool _handling;
+
+    private sealed class Tracked(int id, string spawnPointId, Enemy node, StuckWatch watch)
+    {
+        public int Id { get; } = id;
+        public string SpawnPointId { get; } = spawnPointId;
+        public Enemy Node { get; } = node;
+        public StuckWatch Watch { get; } = watch;
+        public int OutOfBoundsTicks { get; set; }
+        public bool Reported { get; set; }
+    }
+
+    public AttackSlots Slots { get; } = new();
+
+    public RoomFlow Flow => _flow;
+
+    public RoomTuning Tuning => _tuning;
+
+    public RoomGate? EntryGate { get; private set; }
+
+    public RoomGate? ExitGate { get; private set; }
+
+    /// <summary>Every event the flow raised since the data was loaded, in order.</summary>
+    public IReadOnlyList<RoomEvent> History => _history;
+
+    /// <summary>Problems found sanitizing the data (each also pushed as a warning).</summary>
+    public IReadOnlyList<string> Problems => _problems;
+
+    /// <summary>Times a living enemy was put back at its spawn point (stuck or out of bounds).</summary>
+    public int Resets { get; private set; }
+
+    /// <summary>Raised after a living enemy was put back at its spawn point.</summary>
+    public event Action<Enemy>? EnemyReset;
+
+    /// <summary>Raised for every flow event, after the room acted on it.</summary>
+    public event Action<RoomEvent>? FlowEvent;
+
+    /// <summary>The room's enemy nodes still alive (not dead, still in the tree), with their room ids.</summary>
+    public IEnumerable<(int Id, Enemy Enemy)> LiveEnemies =>
+        _enemies.Values.Where(t => !t.Reported && IsInstanceValid(t.Node) && t.Node.IsInsideTree() && !t.Node.IsDead).Select(t => (t.Id, t.Node));
+
+    /// <summary>Every enemy the room spawned that is still a valid node, dead or alive, with its id.</summary>
+    public IEnumerable<(int Id, Enemy Enemy)> SpawnedEnemies =>
+        _enemies.Values.Where(t => IsInstanceValid(t.Node)).Select(t => (t.Id, t.Node));
+
+    public override void _Ready()
+    {
+        EntryGate = GetNodeOrNull<RoomGate>("EntryGate");
+        ExitGate = GetNodeOrNull<RoomGate>("ExitGate");
+        _trigger = GetNodeOrNull<Area3D>("EntryTrigger");
+        _bounds = GetNodeOrNull<Area3D>("Bounds");
+        _spawnPoints = GetNodeOrNull<Node3D>("SpawnPoints");
+        _enemyParent = GetNodeOrNull<Node3D>("Enemies");
+        if (_enemyParent is null)
+        {
+            _enemyParent = new Node3D { Name = "Enemies" };
+            AddChild(_enemyParent);
+        }
+        if (EntryGate is null || ExitGate is null || _trigger is null || _bounds is null)
+            GD.PushError($"[room] {Name}: needs EntryGate, ExitGate, EntryTrigger and Bounds children");
+        if (EntryGate is not null) EntryGate.Closed += OnEntryGateClosed;
+        Load(Data);
+    }
+
+    /// <summary>
+    /// Loads <paramref name="data"/> (null: a corridor) and starts the room over: the flow is Open, the gates are set to
+    /// its state at once, and nothing is spawned. Call it before anyone enters (the room never despawns enemies).
+    /// </summary>
+    public void Load(RoomResource? data)
+    {
+        Data = data;
+        _problems.Clear();
+        _tuning = (data?.ToTuning() ?? new RoomTuning()).Sanitized(out var tuningProblems);
+        var spawnIds = SpawnPointIds();
+        var roomData = (data?.ToRoomData() ?? new RoomData()).Sanitized(EnemyCatalog.Kinds, spawnIds, out var dataProblems);
+        _problems.AddRange(tuningProblems);
+        _problems.AddRange(dataProblems);
+        foreach (var p in _problems) GD.PushWarning($"[room] {Name}: {p}");
+        _flow = new RoomFlow(roomData);
+        _history.Clear();
+        foreach (var gate in Gates())
+        {
+            gate.CloseTicks = _tuning.GateCloseTicks;
+            gate.OpenTicks = _tuning.GateOpenTicks;
+        }
+        EntryGate?.SetAt(closed: !_flow.EntryGateOpen);
+        ExitGate?.SetAt(closed: !_flow.ExitGateOpen);
+    }
+
+    /// <summary>The names of the children of "SpawnPoints": the ids wave data may name.</summary>
+    public HashSet<string> SpawnPointIds()
+    {
+        var ids = new HashSet<string>();
+        var parent = _spawnPoints ?? GetNodeOrNull<Node3D>("SpawnPoints");
+        if (parent is null) return ids;
+        foreach (var child in parent.GetChildren())
+            if (child is Node3D) ids.Add(child.Name);
+        return ids;
+    }
+
+    /// <summary>The spawn point's authored spot (before any push clear of players).</summary>
+    public Vector3? SpawnPointPosition(string id) => _spawnPoints?.GetNodeOrNull<Node3D>(id)?.GlobalPosition;
+
+    /// <summary>Whether <paramref name="position"/> lies inside the room's bounds box.</summary>
+    public bool Contains(Vector3 position)
+    {
+        if (_bounds?.GetNodeOrNull<CollisionShape3D>("Shape") is not { Shape: BoxShape3D box } shape) return false;
+        var local = shape.GlobalTransform.AffineInverse() * position;
+        var half = box.Size / 2f;
+        return Mathf.Abs(local.X) <= half.X && Mathf.Abs(local.Y) <= half.Y && Mathf.Abs(local.Z) <= half.Z;
+    }
+
+    /// <summary>The room id of <paramref name="enemy"/>, or -1 if the room didn't spawn it.</summary>
+    public int IdOf(Enemy enemy)
+    {
+        foreach (var t in _enemies.Values)
+            if (t.Node == enemy) return t.Id;
+        return -1;
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        var tick = (long)Engine.GetPhysicsFrames();
+        foreach (var id in _lost) _flow.EnemyDied(id, tick, _events);
+        _lost.Clear();
+        if (_trigger is not null)
+            foreach (var body in _trigger.GetOverlappingBodies())
+                // Every player is living until player death exists (M4.6a).
+                if (body is PlayerController) _flow.PlayerOnEntryTrigger(playerLiving: true, tick, _events);
+        _flow.Update(tick, _events);
+        Handle();
+        WatchEnemies();
+    }
+
+    private void OnEntryGateClosed(RoomGate gate)
+    {
+        _flow.EntryGateClosed(LivingPlayerInside(), (long)Engine.GetPhysicsFrames(), _events);
+        Handle();
+    }
+
+    private bool LivingPlayerInside()
+    {
+        foreach (var player in Players())
+            if (Contains(player.GlobalPosition)) return true;
+        return false;
+    }
+
+    /// <summary>Acts on the flow's new events, in order. Events raised while acting (a death during a spawn) are handled in the same pass.</summary>
+    private void Handle()
+    {
+        if (_handling) return;
+        _handling = true;
+        try
+        {
+            HandlePending();
+        }
+        finally
+        {
+            _handling = false;
+        }
+    }
+
+    private void HandlePending()
+    {
+        for (var i = 0; i < _events.Count; i++)
+        {
+            var e = _events[i];
+            _history.Add(e);
+            switch (e.Kind)
+            {
+                case RoomEventKind.SealStarted:
+                    EntryGate?.Close();
+                    break;
+                case RoomEventKind.SealCancelled:
+                    EntryGate?.Open();
+                    break;
+                case RoomEventKind.WaveStarted:
+                    foreach (var spawn in e.Spawns) Spawn(spawn);
+                    break;
+                case RoomEventKind.Cleared:
+                    EntryGate?.Open();
+                    ExitGate?.Open();
+                    break;
+            }
+            FlowEvent?.Invoke(e);
+        }
+        _events.Clear();
+    }
+
+    private void Spawn(RoomSpawn spawn)
+    {
+        if (!EnemyCatalog.Scenes.TryGetValue(spawn.Kind, out var path) || GD.Load<PackedScene>(path)?.Instantiate() is not Enemy enemy)
+        {
+            // Sanitizing keeps unknown kinds out, so this is a broken scene: count the enemy dead so the room goes on.
+            GD.PushError($"[room] {Name}: kind '{spawn.Kind}' has no enemy scene; enemy {spawn.EnemyId} counted dead");
+            _lost.Add(spawn.EnemyId);
+            return;
+        }
+        var marker = _spawnPoints!.GetNode<Node3D>(spawn.SpawnPointId);
+        var at = ClearSpot(marker.GlobalPosition);
+        enemy.Name = $"{spawn.Kind}_{spawn.EnemyId}";
+        // Placed before it is ready, so its own spawn point is the pushed spot.
+        var yaw = marker.GlobalRotation.Y;
+        enemy.Transform = _enemyParent!.GlobalTransform.AffineInverse() * new Transform3D(new Basis(Vector3.Up, yaw), at);
+        var tracked = new Tracked(spawn.EnemyId, spawn.SpawnPointId, enemy, new StuckWatch(_tuning));
+        _enemies[spawn.EnemyId] = tracked;
+        enemy.Died += (_, worldTick) => OnEnemyDied(tracked, worldTick);
+        enemy.TreeExiting += () => OnEnemyLeaving(tracked);
+        _enemyParent.AddChild(enemy);
+        // Moves it aside if it lands on another enemy's centre (two coincident bodies climb each other).
+        enemy.Teleport(at);
+    }
+
+    private void OnEnemyDied(Tracked tracked, long worldTick)
+    {
+        if (tracked.Reported) return;
+        tracked.Reported = true;
+        _flow.EnemyDied(tracked.Id, worldTick, _events);
+        // Deaths come from the hit pipeline, after this room's tick; the next wave (and its spawns) start now.
+        if (IsInsideTree()) Handle();
+    }
+
+    /// <summary>A living enemy freed without dying (a scene change, a stray free) counts as dead on the room's next tick, so the room can't stall.</summary>
+    private void OnEnemyLeaving(Tracked tracked)
+    {
+        if (tracked.Reported || tracked.Node.IsDead) return;
+        tracked.Reported = true;
+        _lost.Add(tracked.Id);
+    }
+
+    private void WatchEnemies()
+    {
+        foreach (var t in _enemies.Values)
+        {
+            if (t.Reported || !IsInstanceValid(t.Node) || !t.Node.IsInsideTree()) continue;
+            var enemy = t.Node;
+            if (enemy.IsDead || enemy.IsSpawning)
+            {
+                t.Watch.Clear();
+                t.OutOfBoundsTicks = 0;
+                continue;
+            }
+            var p = enemy.GlobalPosition;
+            t.OutOfBoundsTicks = Contains(p) ? 0 : t.OutOfBoundsTicks + 1;
+            var stuck = t.Watch.Step(new System.Numerics.Vector2(p.X, p.Z), WantsToWalk(enemy));
+            if (t.OutOfBoundsTicks >= _tuning.OutOfBoundsTicks || stuck) PutBack(t);
+        }
+    }
+
+    private bool WantsToWalk(Enemy enemy)
+    {
+        if (enemy.GetNodeOrNull<EnemyAI>("AI") is not { Brain: { } brain } ai) return false;
+        var p = enemy.GlobalPosition;
+        var move = ai.LastOutput.MoveTarget;
+        return !enemy.State.Frozen
+            && StuckWatch.WantsToWalk(enemy.State.State, brain.Phase, brain.WaitingForSlot, move, new System.Numerics.Vector2(p.X, p.Z), _tuning.StuckDistance);
+    }
+
+    /// <summary>Puts a living enemy back at its spawn point, pushed clear of players: its attack ends (zones too) and it re-picks its target.</summary>
+    private void PutBack(Tracked t)
+    {
+        var enemy = t.Node;
+        if (enemy.GetNodeOrNull<EnemyAI>("AI") is { Brain: { } brain } ai && brain.Reset())
+            foreach (var zone in ai.Zones) zone.Cancel();
+        enemy.WindupArmor = false;
+        var at = ClearSpot(SpawnPointPosition(t.SpawnPointId) ?? enemy.SpawnPoint);
+        if (!enemy.Reposition(at)) return;
+        t.Watch.Clear();
+        t.OutOfBoundsTicks = 0;
+        Resets++;
+        EnemyReset?.Invoke(enemy);
+    }
+
+    /// <summary><paramref name="point"/>, pushed clear of every player onto a spot inside the bounds where an enemy body touches no wall.</summary>
+    private Vector3 ClearSpot(Vector3 point)
+    {
+        _playerSpots.Clear();
+        foreach (var player in Players()) _playerSpots.Add(new System.Numerics.Vector2(player.GlobalPosition.X, player.GlobalPosition.Z));
+        var y = point.Y;
+        var found = SpawnClearance.TryPlace(new System.Numerics.Vector2(point.X, point.Z), _playerSpots, _tuning.SpawnClearance,
+            s => SpotFree(new Vector3(s.X, y, s.Y)), out var placed);
+        if (!found) GD.PushWarning($"[room] {Name}: no clear spot near {point}; spawning on the point");
+        return new Vector3(placed.X, y, placed.Y);
+    }
+
+    private bool SpotFree(Vector3 at)
+    {
+        if (!Contains(at + Vector3.Up * 0.5f)) return false;
+        _spawnProbe ??= new PhysicsShapeQueryParameters3D
+        {
+            Shape = new CapsuleShape3D { Radius = SpawnProbeRadius, Height = SpawnProbeHeight },
+            CollisionMask = 1,
+            CollideWithAreas = false,
+        };
+        // Lifted a little so the floor under it doesn't count.
+        _spawnProbe.Transform = new Transform3D(Basis.Identity, at + Vector3.Up * (SpawnProbeHeight / 2f + 0.05f));
+        return GetWorld3D().DirectSpaceState.IntersectShape(_spawnProbe, 1).Count == 0;
+    }
+
+    private IEnumerable<Node3D> Players()
+    {
+        foreach (var node in GetTree().GetNodesInGroup(PlayerController.Group))
+            if (node is Node3D player && player.IsInsideTree()) yield return player;
+    }
+
+    private IEnumerable<RoomGate> Gates()
+    {
+        if (EntryGate is not null) yield return EntryGate;
+        if (ExitGate is not null) yield return ExitGate;
+    }
+}

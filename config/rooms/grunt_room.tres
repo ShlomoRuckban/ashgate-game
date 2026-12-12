@@ -1,0 +1,50 @@
+[gd_resource type="Resource" load_steps=11 format=3]
+
+[ext_resource type="Script" path="res://scripts/Rooms/RoomResource.cs" id="1_room"]
+[ext_resource type="Script" path="res://scripts/Rooms/RoomWaveResource.cs" id="2_wave"]
+[ext_resource type="Script" path="res://scripts/Rooms/RoomSpawnResource.cs" id="3_spawn"]
+
+[sub_resource type="Resource" id="Resource_w1_a"]
+script = ExtResource("3_spawn")
+Kind = "grunt"
+SpawnPoint = "A"
+
+[sub_resource type="Resource" id="Resource_w1_b"]
+script = ExtResource("3_spawn")
+Kind = "grunt"
+SpawnPoint = "B"
+
+[sub_resource type="Resource" id="Resource_w2_c"]
+script = ExtResource("3_spawn")
+Kind = "grunt"
+SpawnPoint = "C"
+
+[sub_resource type="Resource" id="Resource_w2_d"]
+script = ExtResource("3_spawn")
+Kind = "grunt"
+SpawnPoint = "D"
+
+[sub_resource type="Resource" id="Resource_w2_e"]
+script = ExtResource("3_spawn")
+Kind = "grunt"
+SpawnPoint = "E"
+
+[sub_resource type="Resource" id="Resource_wave1"]
+script = ExtResource("2_wave")
+Spawns = [SubResource("Resource_w1_a"), SubResource("Resource_w1_b")]
+DelayTicks = 30
+
+[sub_resource type="Resource" id="Resource_wave2"]
+script = ExtResource("2_wave")
+Spawns = [SubResource("Resource_w2_c"), SubResource("Resource_w2_d"), SubResource("Resource_w2_e")]
+DelayTicks = 30
+
+[resource]
+script = ExtResource("1_room")
+Waves = [SubResource("Resource_wave1"), SubResource("Resource_wave2")]
+GateCloseTicks = 30
+GateOpenTicks = 30
+StuckTicks = 180
+StuckDistance = 0.5
+OutOfBoundsTicks = 15
+SpawnClearance = 1.5

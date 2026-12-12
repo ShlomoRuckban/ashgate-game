@@ -189,8 +189,8 @@ public partial class EnemyAI : Node
     private void StartAttack(EnemyAttackStart started)
     {
         var enemy = _enemy!;
-        // The zones are drawn from the locked facing, so the body snaps to it.
-        enemy.Rotation = enemy.Rotation with { Y = started.CasterPose.Yaw };
+        // The zones are drawn from the locked facing, so the body snaps to it (global: the room it stands in may be turned).
+        enemy.GlobalRotation = enemy.GlobalRotation with { Y = started.CasterPose.Yaw };
         while (_zones.Count < started.Zones.Count)
         {
             var node = new TelegraphZoneNode { Name = $"Zone{_zones.Count}" };
@@ -212,10 +212,11 @@ public partial class EnemyAI : Node
         var phase = _brain!.Phase;
         if (phase is BrainPhase.Windup or BrainPhase.Attack or BrainPhase.Recover) return;
         var enemy = _enemy!;
-        var yaw = enemy.Rotation.Y;
+        // The brain's facing is a world yaw, like the pose it is given.
+        var yaw = enemy.GlobalRotation.Y;
         var diff = Mathf.AngleDifference(yaw, facing);
         var step = _turnSpeed * delta;
-        enemy.Rotation = enemy.Rotation with { Y = Mathf.Abs(diff) <= step ? facing : yaw + Mathf.Sign(diff) * step };
+        enemy.GlobalRotation = enemy.GlobalRotation with { Y = Mathf.Abs(diff) <= step ? facing : yaw + Mathf.Sign(diff) * step };
     }
 
     /// <summary>A one-tick drive toward the move target, unless a knockback is still pushing the body. Returns the walk direction (null: not walking).</summary>

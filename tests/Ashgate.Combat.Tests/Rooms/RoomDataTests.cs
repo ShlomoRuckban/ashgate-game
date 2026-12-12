@@ -80,24 +80,43 @@ public class RoomDataTests
 
         var room = new RoomFlow(clean);
         var events = new List<RoomEvent>();
-        room.EntryTriggerCrossed(playerLiving: true, 0, events);
+        room.PlayerOnEntryTrigger(playerLiving: true, 0, events);
+        room.EntryGateClosed(livingPlayerInside: true, 0, events);
         foreach (var id in room.AliveEnemies.ToList()) room.EnemyDied(id, 5, events);
         foreach (var id in room.AliveEnemies.ToList()) room.EnemyDied(id, 9, events);
         Assert.Equal(RoomPhase.Cleared, room.Phase);
-        Assert.Equal([RoomEventKind.Sealed, RoomEventKind.WaveStarted, RoomEventKind.WaveStarted, RoomEventKind.Cleared],
+        Assert.Equal(
+            [RoomEventKind.SealStarted, RoomEventKind.Sealed, RoomEventKind.WaveStarted, RoomEventKind.WaveStarted, RoomEventKind.Cleared],
             events.Select(e => e.Kind));
     }
 
     [Fact]
-    public void A_room_whose_waves_are_all_dropped_becomes_a_corridor_with_a_problem_line()
+    public void A_duplicate_spawn_point_in_one_wave_is_reported_and_skipped()
+    {
+        var data = new RoomData { Waves = [Wave(0, S("grunt", "a"), S("heavy", "a"), S("grunt", "b")), Wave(0, S("grunt", "a"))] };
+
+        var clean = data.Sanitized(Kinds, Points, out var problems);
+
+        Assert.Equal([S("grunt", "a"), S("grunt", "b")], clean.Waves[0].Spawns);
+        Assert.Equal([S("grunt", "a")], clean.Waves[1].Spawns);
+        Assert.Contains("spawn point 'a' is already used", Assert.Single(problems));
+    }
+
+    [Fact]
+    public void A_room_whose_waves_are_all_dropped_is_marked_so_it_seals_and_clears_with_a_problem_line()
     {
         var data = new RoomData { Waves = [Wave(0, S("dragon", "a"))] };
 
         var clean = data.Sanitized(Kinds, Points, out var problems);
 
         Assert.Empty(clean.Waves);
-        Assert.Contains(problems, p => p.Contains("corridor"));
-        Assert.True(new RoomFlow(clean).IsCorridor);
+        Assert.True(clean.AllWavesDropped);
+        Assert.Contains(problems, p => p.Contains("seals and clears"));
+        Assert.False(new RoomFlow(clean).IsCorridor);
+
+        var again = clean.Sanitized(Kinds, Points, out var againProblems);
+        Assert.True(again.AllWavesDropped);
+        Assert.Empty(againProblems);
     }
 
     [Fact]
@@ -106,6 +125,7 @@ public class RoomDataTests
         var clean = new RoomData { Waves = null! }.Sanitized(Kinds, Points, out var problems);
 
         Assert.Empty(clean.Waves);
+        Assert.False(clean.AllWavesDropped);
         Assert.Single(problems);
     }
 
@@ -115,15 +135,24 @@ public class RoomDataTests
         var clean = new RoomData().Sanitized(Kinds, Points, out var problems);
 
         Assert.Empty(clean.Waves);
+        Assert.False(clean.AllWavesDropped);
+        Assert.True(new RoomFlow(clean).IsCorridor);
         Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void The_longest_delay_is_five_seconds()
+    {
+        Assert.Equal(300, RoomData.MaxDelayTicks);
     }
 
     [Theory]
     [InlineData(-1, 0, true)]
     [InlineData(0, 0, false)]
     [InlineData(RoomData.MaxDelayTicks, RoomData.MaxDelayTicks, false)]
-    [InlineData(RoomData.MaxDelayTicks + 1, 0, true)]
-    public void A_delay_out_of_range_falls_back_to_zero(int delay, int expected, bool reported)
+    [InlineData(RoomData.MaxDelayTicks + 1, RoomData.MaxDelayTicks, true)]
+    [InlineData(int.MaxValue, RoomData.MaxDelayTicks, true)]
+    public void A_delay_out_of_range_is_clamped(int delay, int expected, bool reported)
     {
         var clean = new RoomData { Waves = [Wave(delay, S("grunt", "a"))] }.Sanitized(Kinds, Points, out var problems);
 

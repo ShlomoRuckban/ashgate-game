@@ -9,10 +9,18 @@ public class RoomFlowTests
 
     private static RoomFlow Room(params WaveData[] waves) => new(new RoomData { Waves = waves });
 
+    private static void Seal(RoomFlow room, long tick, List<RoomEvent> events)
+    {
+        Assert.True(room.PlayerOnEntryTrigger(playerLiving: true, tick, events));
+        room.EntryGateClosed(livingPlayerInside: true, tick, events);
+        Assert.Equal(RoomPhase.Sealed, room.Phase);
+    }
+
     private static RoomFlow Sealed(List<RoomEvent> events, params WaveData[] waves)
     {
         var room = Room(waves);
-        Assert.True(room.EntryTriggerCrossed(playerLiving: true, 0, events));
+        Seal(room, 0, events);
+        events.RemoveAll(e => e.Kind == RoomEventKind.SealStarted);
         return room;
     }
 
@@ -32,21 +40,74 @@ public class RoomFlowTests
     }
 
     [Fact]
-    public void A_living_player_on_the_trigger_seals_it_and_starts_the_first_wave()
+    public void A_living_player_on_the_trigger_starts_the_seal_without_a_wave()
+    {
+        var room = Room(Wave(0, "a"));
+        var events = new List<RoomEvent>();
+
+        Assert.True(room.PlayerOnEntryTrigger(playerLiving: true, 5, events));
+
+        Assert.Equal(RoomPhase.Sealing, room.Phase);
+        Assert.False(room.EntryGateOpen);
+        Assert.False(room.ExitGateOpen);
+        Assert.Equal(RoomEventKind.SealStarted, Assert.Single(events).Kind);
+        Assert.Empty(room.AliveEnemies);
+    }
+
+    [Fact]
+    public void The_gate_closing_with_a_living_player_inside_seals_it_and_starts_the_first_wave()
     {
         var room = Room(Wave(0, "a", "b"));
         var events = new List<RoomEvent>();
+        room.PlayerOnEntryTrigger(playerLiving: true, 5, events);
+        events.Clear();
 
-        Assert.True(room.EntryTriggerCrossed(playerLiving: true, 5, events));
+        room.EntryGateClosed(livingPlayerInside: true, 20, events);
 
         Assert.Equal(RoomPhase.Sealed, room.Phase);
         Assert.False(room.EntryGateOpen);
-        Assert.False(room.ExitGateOpen);
         Assert.Equal([RoomEventKind.Sealed, RoomEventKind.WaveStarted], events.Select(e => e.Kind));
-        Assert.All(events, e => Assert.Equal(5, e.Tick));
+        Assert.All(events, e => Assert.Equal(20, e.Tick));
         Assert.Equal(0, events[1].WaveIndex);
         Assert.Equal(["a", "b"], events[1].Spawns.Select(s => s.SpawnPointId));
         Assert.Equal(2, room.AliveEnemies.Count);
+    }
+
+    [Fact]
+    public void The_gate_closing_with_nobody_living_inside_reopens_the_room_and_it_can_seal_again()
+    {
+        var room = Room(Wave(0, "a"));
+        var events = new List<RoomEvent>();
+        room.PlayerOnEntryTrigger(playerLiving: true, 5, events);
+        events.Clear();
+
+        room.EntryGateClosed(livingPlayerInside: false, 20, events);
+
+        Assert.Equal(RoomPhase.Open, room.Phase);
+        Assert.True(room.EntryGateOpen);
+        Assert.Equal(RoomEventKind.SealCancelled, Assert.Single(events).Kind);
+        Assert.DoesNotContain(events, e => e.Kind == RoomEventKind.WaveStarted);
+        Assert.Empty(room.AliveEnemies);
+
+        events.Clear();
+        Seal(room, 40, events);
+        Assert.Equal([RoomEventKind.SealStarted, RoomEventKind.Sealed, RoomEventKind.WaveStarted], events.Select(e => e.Kind));
+    }
+
+    [Fact]
+    public void A_gate_closed_report_outside_of_sealing_is_ignored()
+    {
+        var room = Room(Wave(0, "a"));
+        var events = new List<RoomEvent>();
+
+        room.EntryGateClosed(livingPlayerInside: true, 1, events);
+        Assert.Equal(RoomPhase.Open, room.Phase);
+
+        Seal(room, 2, events);
+        events.Clear();
+        room.EntryGateClosed(livingPlayerInside: false, 3, events);
+        Assert.Equal(RoomPhase.Sealed, room.Phase);
+        Assert.Empty(events);
     }
 
     [Fact]
@@ -55,12 +116,13 @@ public class RoomFlowTests
         var room = Room(Wave(0, "a"));
         var events = new List<RoomEvent>();
 
-        Assert.False(room.EntryTriggerCrossed(playerLiving: false, 5, events));
+        Assert.False(room.PlayerOnEntryTrigger(playerLiving: false, 5, events));
 
         Assert.Equal(RoomPhase.Open, room.Phase);
         Assert.Empty(events);
-        Assert.True(room.EntryTriggerCrossed(playerLiving: true, 9, events));
-        Assert.Equal(9, events[0].Tick);
+        // Reported every tick while on the trigger, so a player revived there seals it.
+        Assert.True(room.PlayerOnEntryTrigger(playerLiving: true, 6, events));
+        Assert.Equal(6, events[0].Tick);
     }
 
     [Fact]
@@ -70,16 +132,27 @@ public class RoomFlowTests
         var room = Sealed(events, Wave(0, "a"), Wave(0, "b"));
         events.Clear();
 
-        Assert.False(room.EntryTriggerCrossed(playerLiving: true, 3, events));
+        Assert.False(room.PlayerOnEntryTrigger(playerLiving: true, 3, events));
         KillAll(room, 4, events);
         events.Clear();
-        Assert.False(room.EntryTriggerCrossed(playerLiving: true, 5, events));
+        Assert.False(room.PlayerOnEntryTrigger(playerLiving: true, 5, events));
         KillAll(room, 6, events);
         events.Clear();
-        Assert.False(room.EntryTriggerCrossed(playerLiving: true, 7, events));
+        Assert.False(room.PlayerOnEntryTrigger(playerLiving: true, 7, events));
 
         Assert.Empty(events);
         Assert.Equal(RoomPhase.Cleared, room.Phase);
+    }
+
+    [Fact]
+    public void Standing_on_the_trigger_while_the_gate_closes_starts_the_seal_once()
+    {
+        var room = Room(Wave(0, "a"));
+        var events = new List<RoomEvent>();
+
+        for (var t = 0L; t < 10; t++) room.PlayerOnEntryTrigger(playerLiving: true, t, events);
+
+        Assert.Equal(RoomEventKind.SealStarted, Assert.Single(events).Kind);
     }
 
     [Fact]
@@ -135,14 +208,32 @@ public class RoomFlowTests
         var room = Room();
         var events = new List<RoomEvent>();
 
-        Assert.False(room.EntryTriggerCrossed(playerLiving: true, 1, events));
-        room.Update(2, events);
+        Assert.False(room.PlayerOnEntryTrigger(playerLiving: true, 1, events));
+        room.EntryGateClosed(livingPlayerInside: true, 2, events);
+        room.Update(3, events);
 
         Assert.True(room.IsCorridor);
         Assert.Equal(RoomPhase.Open, room.Phase);
         Assert.True(room.EntryGateOpen);
         Assert.True(room.ExitGateOpen);
         Assert.Empty(events);
+    }
+
+    [Fact]
+    public void A_room_whose_waves_were_all_dropped_seals_and_clears_on_the_same_tick()
+    {
+        var room = new RoomFlow(new RoomData { AllWavesDropped = true });
+        var events = new List<RoomEvent>();
+
+        Assert.False(room.IsCorridor);
+        Assert.False(room.ExitGateOpen);
+        Assert.False(room.PlayerOnEntryTrigger(playerLiving: false, 4, events));
+        Assert.True(room.PlayerOnEntryTrigger(playerLiving: true, 5, events));
+
+        Assert.Equal([RoomEventKind.Sealed, RoomEventKind.Cleared], events.Select(e => e.Kind));
+        Assert.All(events, e => Assert.Equal(5, e.Tick));
+        Assert.Equal(RoomPhase.Cleared, room.Phase);
+        Assert.True(room.ExitGateOpen);
     }
 
     [Fact]
@@ -199,9 +290,16 @@ public class RoomFlowTests
     {
         var events = new List<RoomEvent>();
         var room = Room(Wave(30, "a"), Wave(20, "b"));
-        room.EntryTriggerCrossed(playerLiving: true, 100, events);
+        room.PlayerOnEntryTrigger(playerLiving: true, 90, events);
+        room.Update(95, events);
+        Assert.DoesNotContain(events, e => e.Kind == RoomEventKind.WaveStarted);
+        events.Clear();
+
+        room.EntryGateClosed(livingPlayerInside: true, 100, events);
         Assert.Equal([RoomEventKind.Sealed], events.Select(e => e.Kind));
         Assert.True(room.WaveDue);
+        Assert.Equal(RoomPhase.Sealed, room.Phase);
+        Assert.Empty(room.AliveEnemies);
 
         room.Update(129, events);
         Assert.Single(events);
@@ -211,6 +309,9 @@ public class RoomFlowTests
 
         events.Clear();
         KillAll(room, 200, events);
+        // No enemy alive during the delay, but the room is not clear.
+        Assert.Empty(room.AliveEnemies);
+        Assert.Equal(RoomPhase.Sealed, room.Phase);
         room.Update(219, events);
         Assert.Empty(events);
         room.Update(220, events);
@@ -257,5 +358,15 @@ public class RoomFlowTests
         Assert.Equal([1, 2], events.Select(e => e.WaveIndex));
         Assert.Equal(2, room.WaveIndex);
         Assert.Single(room.AliveEnemies);
+    }
+
+    [Fact]
+    public void Null_waves_or_spawns_are_rejected_when_the_room_is_built()
+    {
+        Assert.Throws<ArgumentNullException>(() => new RoomFlow(null!));
+        Assert.Throws<ArgumentException>(() => new RoomFlow(new RoomData { Waves = null! }));
+        Assert.Throws<ArgumentException>(() => new RoomFlow(new RoomData { Waves = [null!] }));
+        Assert.Throws<ArgumentException>(() => new RoomFlow(new RoomData { Waves = [new WaveData { Spawns = null! }] }));
+        Assert.Throws<ArgumentException>(() => new RoomFlow(new RoomData { Waves = [new WaveData { Spawns = [null!] }] }));
     }
 }

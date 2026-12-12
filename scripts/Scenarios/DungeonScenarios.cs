@@ -334,7 +334,8 @@ public sealed class DungeonFirstRoomRealHitScenario : Scenario
             var player = Player(ctx);
             player.GodMode = true;
             _playerId = player.GetInstanceId();
-            _hurtboxTargetId = player.GetNode<Hurtbox>("Hurtbox").TargetId;
+            // 0 (no target) if the player has no working hurtbox: then no hit can match.
+            _hurtboxTargetId = player.GetNodeOrNull<Hurtbox>("Hurtbox")?.TargetId ?? 0;
             _listener = hit =>
             {
                 if (_onEnemy is null && hit.AttackerId == _playerId && hit.Outcome == HitOutcome.Hit
@@ -372,7 +373,7 @@ public sealed class DungeonFirstRoomRealHitScenario : Scenario
             .Check(Last, "with god mode off, a grunt's swing landed on the player's hurtbox", ctx =>
             {
                 ctx.Log($"god mode off on frame {_godOffFrame}, swing landed on frame {_onPlayerFrame} ({_onPlayer?.Damage} damage), god mode back {Player(ctx).GodMode}");
-                return _onPlayer is not null && _onPlayerFrame > _godOffFrame && Player(ctx).GodMode;
+                return _hurtboxTargetId == _playerId && _onPlayer is not null && _onPlayerFrame > _godOffFrame && Player(ctx).GodMode;
             })
             .End(Last);
     }

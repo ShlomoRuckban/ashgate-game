@@ -80,6 +80,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 
 - Generic archetype names are fine (warrior, ranger, shaman...). Don't recreate another game's exact class lineup or its distinctive names.
 - Each class has its own base weapon type: **Shaman**: staff. **Warrior**: sword and shield. **Hunter**: bow or dagger.
+- "Hunter" is a working name, to be replaced (for example by Ranger) before any release, so the lineup doesn't match the reference game's (SR decision, 2026-12-12).
 - An advanced class can change the weapon style. Examples only: Shaman: melee staff or magic staff. Warrior: greatsword; bulwark shield and sword; or a smaller shield and sword with faster attacks. Hunter: bow mastery with a small dagger, keeping bow and arrow skills.
 - Slice class: **Warrior** (sword and shield), two advanced branches (names and identities to be decided).
 - Each class has its own **movement skill**, for example a shield charge for shield users and a teleport for the shaman. These are skills (milestone 5).

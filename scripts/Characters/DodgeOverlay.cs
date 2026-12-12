@@ -38,7 +38,7 @@ public partial class DodgeOverlay : CanvasLayer
     private Label? _label;
     private Label? _flash;
     private Label? _attackLabel;
-    private (ChainStep Step, AttackData Data)? _lastAttack;
+    private (string Name, AttackData Data)? _lastAttack;
     private StandardMaterial3D? _tint;
     private int _flashLeft;
 
@@ -121,7 +121,7 @@ public partial class DodgeOverlay : CanvasLayer
     public string ShownAttackLabel { get; private set; } = "";
 
     /// <summary>The step, the phase with the tick within it (1-based), and the open windows on tick <paramref name="tick"/> of <paramref name="a"/>.</summary>
-    public static string AttackLabel(ChainStep step, AttackData a, int tick)
+    public static string AttackLabel(string name, AttackData a, int tick)
     {
         var recoveryStart = a.StartupTicks + a.ActiveTicks;
         var phase = a.PhaseAt(tick) switch
@@ -132,7 +132,7 @@ public partial class DodgeOverlay : CanvasLayer
             _ => "",
         };
         if (phase == "") return "";
-        var label = $"{PlayerController.StepName(step)}  {phase}";
+        var label = $"{name}  {phase}";
         if (a.ChainWindow.Contains(tick)) label += "  CHAIN";
         if (a.CancelWindow.Contains(tick)) label += "  CANCEL";
         return label;
@@ -140,10 +140,11 @@ public partial class DodgeOverlay : CanvasLayer
 
     private void UpdateAttack(AttackChain? chain)
     {
-        if (chain is { Step: { } step, Attack: { } attack })
+        if (chain is { Attack: { } attack } && (chain.IsLauncher || chain.Step is not null))
         {
-            _lastAttack = (step, attack);
-            ShownAttackLabel = AttackLabel(step, attack, chain.Tick);
+            var name = chain.Step is { } step ? PlayerController.StepName(step) : "Launcher";
+            _lastAttack = (name, attack);
+            ShownAttackLabel = AttackLabel(name, attack, chain.Tick);
         }
         else
         {
@@ -157,7 +158,7 @@ public partial class DodgeOverlay : CanvasLayer
         }
         var a = last.Data;
         var windows = $"chain {Window(a.ChainWindow)}, cancel {Window(a.CancelWindow)}";
-        _attackLabel.Text = $"Attack {PlayerController.StepName(last.Step)}: startup {a.StartupTicks}, active {a.ActiveTicks}, recovery {a.RecoveryTicks}, {windows}, damage {a.Damage}"
+        _attackLabel.Text = $"Attack {last.Name}: startup {a.StartupTicks}, active {a.ActiveTicks}, recovery {a.RecoveryTicks}, {windows}, damage {a.Damage}"
             + (ShownAttackLabel == "" ? "" : $"   {ShownAttackLabel}");
     }
 

@@ -34,6 +34,9 @@ public enum MotorEvents
 
     /// <summary>The attack state ended: the last attack ran out or a dodge cancelled it.</summary>
     AttackEnded = 1 << 6,
+
+    /// <summary>The launcher started (always with <see cref="AttackStarted"/>).</summary>
+    LauncherStarted = 1 << 7,
 }
 
 /// <summary>
@@ -118,15 +121,26 @@ public sealed class CharacterMotor
     /// <summary>On the ground (or landing) and free: a click starts a new chain. Ground only until air attacks exist.</summary>
     public bool CanAttack => State is MotorState.Grounded or MotorState.Landing;
 
+    /// <summary>Gameplay ticks until the launcher may start again (0 = ready), as of the last <see cref="Step"/>.</summary>
+    public int LauncherCooldownLeft { get; private set; }
+
+    /// <summary>The launcher is off cooldown, and the character is free on the ground or on the ground inside an attack's launcher cancel window.</summary>
+    public bool CanLaunch => LauncherCooldownLeft == 0
+        && (State is MotorState.Grounded or MotorState.Landing
+            || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Launcher)));
+
     /// <summary>
     /// Advances one tick. <paramref name="onFloor"/> is the floor contact after
     /// the previous move. <paramref name="actions"/> is asked for a Dodge, then
-    /// a Jump, and <paramref name="attacks"/> for a click, only when the character
-    /// is free to do each, after the floor contact is applied. Without
-    /// <paramref name="attacks"/> the character never attacks.
+    /// a Jump, <paramref name="launches"/> for the launcher's sequence, and
+    /// <paramref name="attacks"/> for a click, only when the character is free
+    /// to do each, after the floor contact is applied. Without
+    /// <paramref name="attacks"/> the character never attacks, and without
+    /// <paramref name="launches"/> it never launches.
     /// </summary>
-    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null)
+    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null, ILaunchActions? launches = null)
     {
+        if (LauncherCooldownLeft > 0) LauncherCooldownLeft--;
         var events = UpdateGround(onFloor);
         events |= AdvanceDodge();
         events |= AdvanceAttack();
@@ -154,7 +168,11 @@ public sealed class CharacterMotor
         if (State == MotorState.Attacking)
         {
             // Off a ledge the current step finishes, but the chain needs the floor to go on.
-            if (_onFloor && attacks is not null && TryTakeAttack(attacks, out var next, out var nextClick))
+            if (TryLaunch(input, launches))
+            {
+                events |= MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
+            }
+            else if (_onFloor && attacks is not null && TryTakeAttack(attacks, out var next, out var nextClick))
             {
                 StartAttack(input, next, nextClick);
                 events |= MotorEvents.AttackStarted;
@@ -165,7 +183,12 @@ public sealed class CharacterMotor
 
         var t = Tuning;
         var jumped = CanJump && actions.TryTakeJump();
-        // A jump wins over a click on the same tick, and the click stays waiting.
+        // A jump wins over the launcher and a click on the same tick, and they stay waiting.
+        if (!jumped && TryLaunch(input, launches))
+        {
+            StepAttack(input, delta);
+            return events | MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
+        }
         if (!jumped && CanAttack && attacks is not null && TryTakeAttack(attacks, out var first, out var firstClick))
         {
             StartAttack(input, first, firstClick);
@@ -318,12 +341,27 @@ public sealed class CharacterMotor
     /// </summary>
     private void StartAttack(MotorInput input, ChainStep step, InputCommand click)
     {
+        EnterAttack(input, click);
+        Chain.Start(step);
+    }
+
+    /// <summary>Starts the launcher when it may start and its sequence fires; it faces like any attack and starts its cooldown.</summary>
+    private bool TryLaunch(MotorInput input, ILaunchActions? launches)
+    {
+        if (launches is null || !CanLaunch || !launches.TryTakeLaunch(out var press)) return false;
+        EnterAttack(input, press);
+        Chain.StartLauncher();
+        LauncherCooldownLeft = Chain.Tuning.LauncherCooldownTicks;
+        return true;
+    }
+
+    private void EnterAttack(MotorInput input, InputCommand click)
+    {
         if (State != MotorState.Attacking) _attackDrift = new Vector2(Velocity.X, Velocity.Z);
         if (Directions.FromMove(input.Move) != Direction.None || click.Direction != Direction.None)
             Yaw = MoveMath.WrapAngle(input.CameraYaw);
         State = MotorState.Attacking;
         LandingTicksLeft = 0;
-        Chain.Start(step);
     }
 
     private MotorEvents AdvanceAttack()

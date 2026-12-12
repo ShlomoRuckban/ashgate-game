@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=8 format=3]
+[gd_resource type="Resource" load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
 [ext_resource type="Script" path="res://scripts/Characters/AttackChainData.cs" id="2_chain"]
@@ -13,7 +13,7 @@ ChainWindowStart = 9
 ChainWindowEnd = 23
 CancelWindowStart = 9
 CancelWindowEnd = 23
-CancelledBy = 1
+CancelledBy = 3
 Damage = 10
 HitboxOffset = Vector3(0, 1, -0.825)
 HitboxSize = Vector3(1.6, 1.2, 1.05)
@@ -31,7 +31,7 @@ ChainWindowStart = 9
 ChainWindowEnd = 23
 CancelWindowStart = 9
 CancelWindowEnd = 23
-CancelledBy = 1
+CancelledBy = 3
 Damage = 12
 HitboxOffset = Vector3(0, 1, -0.825)
 HitboxSize = Vector3(1.6, 1.2, 1.05)
@@ -49,7 +49,7 @@ ChainWindowStart = 0
 ChainWindowEnd = -1
 CancelWindowStart = 22
 CancelWindowEnd = 33
-CancelledBy = 1
+CancelledBy = 3
 Damage = 18
 HitboxOffset = Vector3(0, 1, -0.85)
 HitboxSize = Vector3(2.2, 1.2, 1.1)
@@ -67,7 +67,7 @@ ChainWindowStart = 13
 ChainWindowEnd = 29
 CancelWindowStart = 13
 CancelWindowEnd = 29
-CancelledBy = 1
+CancelledBy = 3
 Damage = 10
 HitboxOffset = Vector3(0, 1, -0.7)
 HitboxSize = Vector3(1.4, 1.2, 0.8)
@@ -85,11 +85,29 @@ ChainWindowStart = 0
 ChainWindowEnd = -1
 CancelWindowStart = 26
 CancelWindowEnd = 37
-CancelledBy = 1
+CancelledBy = 3
 Damage = 17
 HitboxOffset = Vector3(0, 1, -0.95)
 HitboxSize = Vector3(2, 1.4, 1.5)
 LungeDistance = 0.5
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+
+[sub_resource type="Resource" id="Resource_launcher"]
+script = ExtResource("1_frame")
+Id = "Launcher"
+StartupTicks = 8
+ActiveTicks = 4
+RecoveryTicks = 22
+ChainWindowStart = 14
+ChainWindowEnd = 33
+CancelWindowStart = 14
+CancelWindowEnd = 33
+CancelledBy = 1
+Damage = 14
+HitboxOffset = Vector3(0, 1.1, -0.825)
+HitboxSize = Vector3(1.6, 1.4, 1.05)
+LungeDistance = 0.2
 MoveSpeedFactor = 0.0
 TurnSpeedFactor = 0.0
 
@@ -98,3 +116,5 @@ script = ExtResource("2_chain")
 BufferTicks = 9
 Left = [SubResource("Resource_l1"), SubResource("Resource_l2"), SubResource("Resource_l3")]
 Right = [SubResource("Resource_r1"), SubResource("Resource_r2")]
+Launcher = SubResource("Resource_launcher")
+LauncherCooldownTicks = 120

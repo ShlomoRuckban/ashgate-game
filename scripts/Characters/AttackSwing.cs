@@ -56,6 +56,12 @@ public sealed class AttackSwing
         new Pose(new Vector3(-0.45f, 1.0f, -0.05f), new Vector3(0, 35, 0)),
         null);
 
+    // The launcher: from low behind, the blade pointing down, up to high in front.
+    private static readonly Swing Uppercut = new(
+        new Pose(new Vector3(0.4f, 0.7f, 0.15f), new Vector3(160, 0, 0)),
+        new Pose(new Vector3(0.2f, 1.6f, -0.4f), new Vector3(-30, 0, 0)),
+        null, null);
+
     private static readonly Swing[] LeftSwings = [SlashRightToLeft, SlashLeftToRight, Overhead];
     private static readonly Swing[] RightSwings = [ShieldBash, Thrust];
 
@@ -76,7 +82,8 @@ public sealed class AttackSwing
     /// <summary>Poses both sockets for <paramref name="chain"/>'s current attack and tick (rest when not attacking).</summary>
     public void Apply(AttackChain chain)
     {
-        if (chain is not { Step: { } step, Attack: { } attack })
+        var swing = SwingOf(chain);
+        if (swing is null || chain.Attack is not { } attack)
         {
             if (!_attacking) return;
             _attacking = false;
@@ -85,10 +92,16 @@ public sealed class AttackSwing
             return;
         }
         _attacking = true;
-        var swings = step.Button == AttackButton.Left ? LeftSwings : RightSwings;
-        var swing = swings[(step.Step - 1) % swings.Length];
         Set(_sword, PoseAt(attack, chain.Tick, _swordRest, swing.SwordWindup, swing.SwordStrike));
         Set(_shield, PoseAt(attack, chain.Tick, _shieldRest, swing.ShieldWindup, swing.ShieldStrike));
+    }
+
+    private static Swing? SwingOf(AttackChain chain)
+    {
+        if (chain.IsLauncher) return Uppercut;
+        if (chain.Step is not { } step) return null;
+        var swings = step.Button == AttackButton.Left ? LeftSwings : RightSwings;
+        return swings[(step.Step - 1) % swings.Length];
     }
 
     private static Pose PoseAt(AttackData a, int tick, Pose rest, Pose? windupPose, Pose? strikePose)

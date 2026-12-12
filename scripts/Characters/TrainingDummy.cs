@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Targets;
 using Ashgate.Hits;
@@ -12,7 +13,9 @@ namespace Ashgate.Characters;
 /// <see cref="TargetStateMachine"/>. Once per physics tick it steps the
 /// machine on the dummy's own clock (<see cref="TargetStateMachine.Tick"/>;
 /// hit-stop can pause it) and moves by the machine's velocity. It only
-/// counts hits; HP comes later. The player never counts as floor for it,
+/// counts hits; HP comes later. A launcher sends it up; it lands downed,
+/// gets up with a short invulnerable window, and attacks pass over it while
+/// it is down or getting up. The player never counts as floor for it,
 /// and below <see cref="KillPlaneY"/> it goes back to its spawn point.
 /// </summary>
 public partial class TrainingDummy : CharacterBody3D, IHittable
@@ -33,23 +36,41 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     [Export(PropertyHint.Range, "1,100,0.5,suffix:m/s²")] public float Gravity { get; set; } = 28f;
     [Export(PropertyHint.Range, "1,100,1,suffix:m/s")] public float MaxFallSpeed { get; set; } = 30f;
 
+    /// <summary>Launch and juggle (<see cref="TargetTuning"/>). The launch stays within reach of a standing LMB (<c>LaunchReach</c>).</summary>
+    [ExportGroup("Launch and juggle")]
+    [Export(PropertyHint.Range, "0.1,5,0.05,suffix:m")] public float LaunchHeight { get; set; } = new TargetTuning().LaunchHeight;
+    [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float PopHeight { get; set; } = new TargetTuning().PopHeight;
+    [Export(PropertyHint.Range, "0,20,1")] public int PopCount { get; set; } = new TargetTuning().PopCount;
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int DownedTicks { get; set; } = new TargetTuning().DownedTicks;
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int GetUpTicks { get; set; } = new TargetTuning().GetUpTicks;
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int GetUpInvulnerableTicks { get; set; } = new TargetTuning().GetUpInvulnerableTicks;
+
     /// <summary>Least horizontal speed off the player if the dummy lands on them.</summary>
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffPlayerSpeed { get; set; } = 3f;
 
     /// <summary>Below this height the dummy is put back at its spawn point (it fell out of the room).</summary>
     [Export(PropertyHint.Range, "-1000,0,1,suffix:m")] public float KillPlaneY { get; set; } = -20f;
 
+    /// <summary>How far the meshes tip over while downed (placeholder pose).</summary>
+    private const float DownedTiltDegrees = 80f;
+
     private Vector3 _spawnPoint;
+    private readonly List<(MeshInstance3D Mesh, Transform3D RestTransform)> _meshes = [];
+    private float _shownTilt;
 
     private TargetStateMachine _state = new(new TargetTuning());
 
     public TargetStateMachine State => _state;
 
-    public bool IsInvulnerable => false;
+    /// <summary>In the get-up invulnerable window.</summary>
+    public bool IsInvulnerable => _state.IsInvulnerable;
 
     public bool GodMode => false;
 
     public Team Team => Team.Enemies;
+
+    /// <summary>The resolver's view, with the posture: attacks pass over the dummy while it is down or getting up.</summary>
+    public TargetSnapshot HitState => new(IsInvulnerable, GodMode, Team, _state.Posture);
 
     public int HitsTaken { get; private set; }
 
@@ -72,21 +93,34 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     public override void _Ready()
     {
         _spawnPoint = GlobalPosition;
-        var tuning = new TargetTuning { FlinchTicks = FlinchTicks, Gravity = Gravity, MaxFallSpeed = MaxFallSpeed }
-            .Sanitized(out var problems);
+        var tuning = new TargetTuning
+        {
+            FlinchTicks = FlinchTicks,
+            Gravity = Gravity,
+            MaxFallSpeed = MaxFallSpeed,
+            LaunchHeight = LaunchHeight,
+            PopHeight = PopHeight,
+            PopCount = PopCount,
+            DownedTicks = DownedTicks,
+            GetUpTicks = GetUpTicks,
+            GetUpInvulnerableTicks = GetUpInvulnerableTicks,
+        }.Sanitized(out var problems);
         foreach (var p in problems) GD.PushWarning($"[dummy] {Name}: {p}");
         _state = new TargetStateMachine(tuning);
+        foreach (var child in GetChildren())
+            if (child is MeshInstance3D mesh) _meshes.Add((mesh, mesh.Transform));
     }
 
     public override void _PhysicsProcess(double delta)
     {
         _state.Step((float)delta);
+        UpdatePose();
         if (_state.Frozen) return;
         var v = _state.Velocity;
         Velocity = new Vector3(v.X, v.Y, v.Z);
         MoveAndSlide();
         _state.SyncAfterMove(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z),
-            BodyContacts.StandsOnFloor(this, PlayerLayer));
+            BodyContacts.StandsOnFloor(this, PlayerLayer), GlobalPosition.Y);
         // Through the machine, so the push survives to the next tick; it replaces a running drive.
         if (BodyContacts.RestsOn(this, PlayerLayer, out var away))
             _state.Drive(new System.Numerics.Vector3(away.X, 0f, away.Z) * SlideOffPlayerSpeed, 1);
@@ -95,6 +129,25 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
             Respawns++;
             Teleport(_spawnPoint);
         }
+    }
+
+    /// <summary>
+    /// Placeholder pose: the meshes tip over backward about the feet while
+    /// downed and rise back while getting up. The body and hurtbox don't turn.
+    /// </summary>
+    private void UpdatePose()
+    {
+        var tuning = _state.Tuning;
+        var tilt = _state.State switch
+        {
+            TargetState.Downed => DownedTiltDegrees,
+            TargetState.GettingUp when tuning.GetUpTicks > 0 => DownedTiltDegrees * _state.StateTicksLeft / tuning.GetUpTicks,
+            _ => 0f,
+        };
+        if (Mathf.IsEqualApprox(tilt, _shownTilt)) return;
+        _shownTilt = tilt;
+        var turn = new Transform3D(new Basis(Vector3.Right, Mathf.DegToRad(tilt)), Vector3.Zero);
+        foreach (var (mesh, rest) in _meshes) mesh.Transform = turn * rest;
     }
 
     /// <summary>Puts the dummy at <paramref name="position"/> at rest (it falls if that is in the air) and makes it the spawn point.</summary>
@@ -116,7 +169,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         }
         LastHit = hit;
         LastHitOwnTick = _state.Tick;
-        _state.TakeHit(hit.Outcome);
+        _state.TakeHit(hit.Outcome, hit.Kind);
         HitReceived?.Invoke(hit);
     }
 }

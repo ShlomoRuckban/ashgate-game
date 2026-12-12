@@ -88,7 +88,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private CharacterMotor _motor = new(new MovementTuning());
     private BufferedMotorActions? _actions;
     private BufferedAttackActions? _attackActions;
+    private BufferedLaunchActions? _launchActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
+    private Hitbox? _launcherHitbox;
     private AttackSwing? _swing;
     private long _lastStepTick = long.MinValue;
 
@@ -190,37 +192,45 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks);
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
         _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks);
+        _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
         BuildHitboxes(attacks);
     }
 
-    /// <summary>One hitbox per chain step; its <see cref="AttackSpec"/> damage comes from the attack data.</summary>
+    /// <summary>One hitbox per chain step and one for the launcher; each <see cref="AttackSpec"/> comes from the attack data.</summary>
     private void BuildHitboxes(AttackChainTuning attacks)
     {
         foreach (var box in _hitboxes.Values) box.QueueFree();
         _hitboxes.Clear();
+        _launcherHitbox?.QueueFree();
         foreach (var button in new[] { AttackButton.Left, AttackButton.Right })
         {
             var chain = attacks.ChainOf(button);
             for (var i = 0; i < chain.Count; i++)
             {
                 var step = new ChainStep(button, i + 1);
-                var data = chain[i];
-                var size = ToGodot(data.HitboxSize);
-                var box = new Hitbox
-                {
-                    Name = $"Hitbox{StepName(step)}",
-                    AttackId = AttackId(step),
-                    Damage = data.Damage,
-                    Size = size,
-                    // Hitbox.Offset is the box's bottom centre; the data gives its centre.
-                    Offset = ToGodot(data.HitboxOffset) - new Vector3(0, size.Y / 2, 0),
-                    Attacker = this,
-                    Team = Team,
-                };
-                AddChild(box);
-                _hitboxes[step] = box;
+                _hitboxes[step] = AddHitbox($"Hitbox{StepName(step)}", AttackId(step), chain[i], AttackKind.Basic);
             }
         }
+        _launcherHitbox = AddHitbox("HitboxLauncher", LauncherAttackId, attacks.Launcher, AttackKind.Launcher);
+    }
+
+    private Hitbox AddHitbox(string name, string attackId, AttackData data, AttackKind kind)
+    {
+        var size = ToGodot(data.HitboxSize);
+        var box = new Hitbox
+        {
+            Name = name,
+            AttackId = attackId,
+            Damage = data.Damage,
+            Kind = kind,
+            Size = size,
+            // Hitbox.Offset is the box's bottom centre; the data gives its centre.
+            Offset = ToGodot(data.HitboxOffset) - new Vector3(0, size.Y / 2, 0),
+            Attacker = this,
+            Team = Team,
+        };
+        AddChild(box);
+        return box;
     }
 
     public override void _PhysicsProcess(double delta)
@@ -236,8 +246,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var frame = input.Frame;
         var actions = _actions!;
         var attacks = _attackActions!;
+        var launches = _launchActions!;
         actions.Now = input.Tick;
         attacks.Now = input.Tick;
+        launches.Now = input.Tick;
         // A click buffered just before the menu or console opened must not fire behind it or after it closes.
         if (!input.Active) attacks.DropAttacks();
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
@@ -246,7 +258,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             StandsOnFloor,
             actions,
             (float)delta,
-            attacks);
+            attacks,
+            launches);
         if (StandsOnFloor && !FloorAhead((float)delta)) _motor.StopAttackMotion();
 
         Velocity = ToGodot(_motor.Velocity);
@@ -280,6 +293,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>The hitbox of <paramref name="step"/>, or null when the chain has no such step.</summary>
     public Hitbox? HitboxOf(ChainStep step) => _hitboxes.GetValueOrDefault(step);
 
+    /// <summary>The attack id the resolver knows the launcher by (<c>warrior.launcher</c>).</summary>
+    public string LauncherAttackId => $"{AttackIdPrefix}.launcher";
+
+    /// <summary>The launcher's hitbox (null before the motor is built).</summary>
+    public Hitbox? LauncherHitbox => _launcherHitbox;
+
     public static string StepName(ChainStep step) => $"{(step.Button == AttackButton.Left ? "L" : "R")}{step.Step}";
 
     /// <summary>
@@ -290,19 +309,24 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private void StepHitboxes()
     {
         var chain = _motor.Chain;
-        foreach (var (step, box) in _hitboxes)
-        {
-            var live = chain.Step == step && chain.Phase == AttackPhase.Active;
-            if (live && chain.Tick == chain.Attack!.StartupTicks) box.Activate(chain.Attack.ActiveTicks);
-            if (!box.IsActive) continue;
-            if (live) box.Step();
-            else box.Cancel();
-        }
+        foreach (var (step, box) in _hitboxes) StepHitbox(box, chain.Step == step);
+        if (_launcherHitbox is { } launcher) StepHitbox(launcher, chain.IsLauncher);
+    }
+
+    private void StepHitbox(Hitbox box, bool current)
+    {
+        var chain = _motor.Chain;
+        var live = current && chain.Phase == AttackPhase.Active;
+        if (live && chain.Tick == chain.Attack!.StartupTicks) box.Activate(chain.Attack.ActiveTicks);
+        if (!box.IsActive) return;
+        if (live) box.Step();
+        else box.Cancel();
     }
 
     private void CancelHitboxes()
     {
         foreach (var box in _hitboxes.Values) box.Cancel();
+        _launcherHitbox?.Cancel();
     }
 
     private void OnHitResolved(HitEvent hit)

@@ -11,11 +11,14 @@ public sealed class AttackChain(AttackChainTuning tuning)
 
     public bool IsAttacking => Tick >= 0;
 
-    /// <summary>The current chain step, or null when not attacking.</summary>
+    /// <summary>The current chain step, or null when not attacking or in the launcher.</summary>
     public ChainStep? Step { get; private set; }
 
+    /// <summary>In the launcher (<see cref="AttackChainTuning.Launcher"/>), which is no chain step.</summary>
+    public bool IsLauncher { get; private set; }
+
     /// <summary>The current attack's frame data, or null when not attacking.</summary>
-    public AttackData? Attack => Step is { } s ? Tuning[s] : null;
+    public AttackData? Attack => IsLauncher ? Tuning.Launcher : Step is { } s ? Tuning[s] : null;
 
     /// <summary>Tick of the current attack (0 = the tick it started), or -1 when not attacking.</summary>
     public int Tick { get; private set; } = -1;
@@ -26,9 +29,13 @@ public sealed class AttackChain(AttackChainTuning tuning)
 
     public bool CanCancel(AttackCancels cancel) => Attack?.CanCancel(Tick, cancel) ?? false;
 
-    /// <summary>The step a click of <paramref name="click"/> would start now: the next chain step inside the chain window, step 1 when free, else null.</summary>
+    /// <summary>
+    /// The step a click of <paramref name="click"/> would start now: the next chain step inside the chain window,
+    /// step 1 inside the launcher's chain window or when free, else null.
+    /// </summary>
     public ChainStep? NextFor(AttackButton click)
     {
+        if (IsLauncher) return InChainWindow ? new ChainStep(click, 1) : null;
         if (Step is not { } current) return new ChainStep(click, 1);
         return InChainWindow ? Tuning.Next(current, click) : null;
     }
@@ -39,14 +46,23 @@ public sealed class AttackChain(AttackChainTuning tuning)
         ArgumentOutOfRangeException.ThrowIfLessThan(step.Step, 1, nameof(step));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(step.Step, chain.Count, nameof(step));
         Step = step;
+        IsLauncher = false;
+        Tick = 0;
+    }
+
+    /// <summary>Starts the launcher on tick 0; it ends any chain.</summary>
+    public void StartLauncher()
+    {
+        Step = null;
+        IsLauncher = true;
         Tick = 0;
     }
 
     /// <summary>Moves to the next tick; returns true when the attack just ran out (the character is free on this tick).</summary>
     public bool Advance()
     {
-        if (Step is not { } s) return false;
-        if (++Tick < Tuning[s].TotalTicks) return false;
+        if (Attack is not { } a) return false;
+        if (++Tick < a.TotalTicks) return false;
         Stop();
         return true;
     }
@@ -54,6 +70,7 @@ public sealed class AttackChain(AttackChainTuning tuning)
     public void Stop()
     {
         Step = null;
+        IsLauncher = false;
         Tick = -1;
     }
 }

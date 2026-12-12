@@ -13,6 +13,15 @@ public enum TargetState
 
     /// <summary>Knocked off balance for <see cref="TargetTuning.StaggerTicks"/>; an attacker doesn't swing.</summary>
     Staggered,
+
+    /// <summary>Launched: in the air until it lands, then <see cref="Downed"/>. Basic hits pop it (decaying per airtime).</summary>
+    Airborne,
+
+    /// <summary>Lying on the ground after a launch, for <see cref="TargetTuning.DownedTicks"/>. Attacks pass over it.</summary>
+    Downed,
+
+    /// <summary>Getting up for <see cref="TargetTuning.GetUpTicks"/>. Attacks pass over it; invulnerable from its first tick (<see cref="TargetTuning.GetUpInvulnerableTicks"/>).</summary>
+    GettingUp,
 }
 
 /// <summary>Tunable numbers for a <see cref="TargetStateMachine"/>. <see cref="Sanitized"/> replaces bad values.</summary>
@@ -29,6 +38,31 @@ public sealed record TargetTuning
 
     /// <summary>Fastest fall, m/s.</summary>
     public float MaxFallSpeed { get; init; } = 30f;
+
+    /// <summary>Highest <see cref="LaunchHeight"/> sanitizing allows, metres.</summary>
+    public const float MaxLaunchHeight = 5f;
+
+    /// <summary>How high a launch lifts the target's feet above the floor it stood on, metres. Pops never take it higher.</summary>
+    public float LaunchHeight { get; init; } = 1.4f;
+
+    /// <summary>Rise of the first basic hit's pop on an airborne target, metres. Each later pop in the same airtime rises less.</summary>
+    public float PopHeight { get; init; } = 0.6f;
+
+    /// <summary>Pops per airtime: pop k (0-based) rises <see cref="PopHeight"/> × (1 − k / PopCount); from then on hits don't pop (0 = never).</summary>
+    public int PopCount { get; init; } = 4;
+
+    /// <summary>Ticks the target lies on the ground after landing from a launch.</summary>
+    public int DownedTicks { get; init; } = 60;
+
+    /// <summary>Ticks getting up takes, after <see cref="DownedTicks"/>.</summary>
+    public int GetUpTicks { get; init; } = 20;
+
+    /// <summary>Invulnerable ticks from the first tick of getting up; longer than <see cref="GetUpTicks"/> means it stands up still invulnerable.</summary>
+    public int GetUpInvulnerableTicks { get; init; } = 30;
+
+    /// <summary>Rise of pop <paramref name="index"/> (0-based) in one airtime, metres; 0 once the pops are used up.</summary>
+    public float PopRise(int index) =>
+        index < 0 || index >= PopCount ? 0f : PopHeight * (1f - (float)index / PopCount);
 
     public TargetTuning Sanitized(out List<string> problems)
     {
@@ -55,7 +89,30 @@ public sealed record TargetTuning
             problems.Add($"{nameof(MaxFallSpeed)} {MaxFallSpeed} must be above 0; using {defaults.MaxFallSpeed}");
             result = result with { MaxFallSpeed = defaults.MaxFallSpeed };
         }
-        return result;
+        if (!(LaunchHeight > 0f) || !float.IsFinite(LaunchHeight) || LaunchHeight > MaxLaunchHeight)
+        {
+            problems.Add($"{nameof(LaunchHeight)} {LaunchHeight} must be above 0 and at most {MaxLaunchHeight}; using {defaults.LaunchHeight}");
+            result = result with { LaunchHeight = defaults.LaunchHeight };
+        }
+        if (!(PopHeight >= 0f) || !float.IsFinite(PopHeight))
+        {
+            problems.Add($"{nameof(PopHeight)} {PopHeight} must be 0 or more; using {defaults.PopHeight}");
+            result = result with { PopHeight = defaults.PopHeight };
+        }
+        var found = problems;
+        int Ticks(int value, int fallback, string name)
+        {
+            if (value >= 0) return value;
+            found.Add($"{name} {value} must be 0 or more; using {fallback}");
+            return fallback;
+        }
+        return result with
+        {
+            PopCount = Ticks(PopCount, defaults.PopCount, nameof(PopCount)),
+            DownedTicks = Ticks(DownedTicks, defaults.DownedTicks, nameof(DownedTicks)),
+            GetUpTicks = Ticks(GetUpTicks, defaults.GetUpTicks, nameof(GetUpTicks)),
+            GetUpInvulnerableTicks = Ticks(GetUpInvulnerableTicks, defaults.GetUpInvulnerableTicks, nameof(GetUpInvulnerableTicks)),
+        };
     }
 }
 
@@ -66,6 +123,9 @@ public sealed record TargetTuning
 /// It also owns the target's <see cref="Velocity"/> (world space, Y up): the
 /// body moves by it each tick and reports what the collision response left
 /// with <see cref="SyncAfterMove"/>. Gravity applies while off the floor.
+/// A launcher sends it <see cref="TargetState.Airborne"/>; it lands
+/// <see cref="TargetState.Downed"/>, then gets up (<see cref="TargetState.GettingUp"/>)
+/// with a short invulnerable window. <see cref="JuggleMath"/> bounds the airtime.
 /// </summary>
 public sealed class TargetStateMachine
 {
@@ -75,6 +135,13 @@ public sealed class TargetStateMachine
     private Vector2 _planar;
     private int _planarTicksLeft;
     private float _verticalSpeed;
+
+    // Launch and juggle: the body's height (feet), the floor it last stood on, the airtime's peak and pops used.
+    private float _height;
+    private float _floorHeight;
+    private float _peakHeight;
+    private int _popsUsed;
+    private float _tickSeconds = DefaultTickSeconds;
 
     public TargetStateMachine(TargetTuning tuning)
     {
@@ -102,21 +169,93 @@ public sealed class TargetStateMachine
     /// <summary>Ticks of the target's own clock the current horizontal drive still lasts.</summary>
     public int DriveTicksLeft => _planarTicksLeft;
 
-    /// <summary>
-    /// Applies a resolved hit. A landed hit (re)starts the flinch; an avoided
-    /// one changes nothing, and a hit doesn't cut a stagger short.
-    /// </summary>
-    public void TakeHit(HitOutcome outcome)
+    /// <summary>Steps left of the get-up invulnerability.</summary>
+    public int InvulnerableTicksLeft { get; private set; }
+
+    /// <summary>In the get-up invulnerable window.</summary>
+    public bool IsInvulnerable => InvulnerableTicksLeft > 0;
+
+    /// <summary>How the target lies, for the resolver: attacks pass over it while down or getting up.</summary>
+    public TargetPosture Posture => State switch
     {
-        if (outcome != HitOutcome.Hit || Tuning.FlinchTicks <= 0 || State == TargetState.Staggered) return;
+        TargetState.Downed => TargetPosture.Downed,
+        TargetState.GettingUp => TargetPosture.GettingUp,
+        _ => TargetPosture.Upright,
+    };
+
+    /// <summary>The body's height (feet) as of the last <see cref="SyncAfterMove"/>, metres.</summary>
+    public float Height => _height;
+
+    /// <summary>Highest the feet may get in the current airtime: the launch floor plus <see cref="TargetTuning.LaunchHeight"/>.</summary>
+    public float PeakHeight => _peakHeight;
+
+    /// <summary>Pops used in the current airtime.</summary>
+    public int PopsUsed => _popsUsed;
+
+    /// <summary>
+    /// Applies a resolved hit. A landed basic hit (re)starts the flinch on the
+    /// ground and pops an airborne target; a launcher launches it. An avoided
+    /// hit changes nothing, a basic hit doesn't cut a stagger short, and a
+    /// target down or getting up ignores hits (the resolver passes over it).
+    /// </summary>
+    public void TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic)
+    {
+        if (outcome != HitOutcome.Hit || State is TargetState.Downed or TargetState.GettingUp) return;
+        if (kind == AttackKind.Launcher)
+        {
+            Launch();
+            return;
+        }
+        if (State == TargetState.Airborne)
+        {
+            Pop();
+            return;
+        }
+        if (Tuning.FlinchTicks <= 0 || State == TargetState.Staggered) return;
         State = TargetState.Flinch;
         StateTicksLeft = Tuning.FlinchTicks;
     }
 
-    /// <summary>(Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch.</summary>
+    /// <summary>
+    /// Sends the target up so its feet peak <see cref="TargetTuning.LaunchHeight"/>
+    /// above the floor it last stood on, and gives it a fresh set of pops. Also
+    /// from the air: only a new launch restores the full height.
+    /// </summary>
+    public void Launch()
+    {
+        if (State is TargetState.Downed or TargetState.GettingUp) return;
+        State = TargetState.Airborne;
+        StateTicksLeft = 0;
+        _popsUsed = 0;
+        _peakHeight = _floorHeight + Tuning.LaunchHeight;
+        _verticalSpeed = SpeedForRise(_peakHeight - _height);
+    }
+
+    /// <summary>
+    /// A basic hit in the air sets (never adds) the upward speed for this
+    /// airtime's next pop, capped so the feet never pass <see cref="PeakHeight"/>.
+    /// Once the pops are used up, hits leave the fall alone.
+    /// </summary>
+    private void Pop()
+    {
+        var rise = Tuning.PopRise(_popsUsed);
+        if (rise <= 0f) return;
+        _popsUsed++;
+        _verticalSpeed = SpeedForRise(MathF.Min(rise, _peakHeight - _height));
+    }
+
+    /// <summary>
+    /// Upward speed whose per-tick path peaks exactly <paramref name="rise"/> higher.
+    /// Gravity is applied before each move, so half a gravity step is added: the
+    /// tick positions then lie on the continuous arc and never pass its top.
+    /// </summary>
+    private float SpeedForRise(float rise) =>
+        rise > 0f ? MathF.Sqrt(2f * Tuning.Gravity * rise) + Tuning.Gravity * _tickSeconds / 2f : 0f;
+
+    /// <summary>(Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch. Not while launched, down or getting up.</summary>
     public void Stagger()
     {
-        if (Tuning.StaggerTicks <= 0) return;
+        if (Tuning.StaggerTicks <= 0 || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp) return;
         State = TargetState.Staggered;
         StateTicksLeft = Tuning.StaggerTicks;
     }
@@ -146,21 +285,50 @@ public sealed class TargetStateMachine
         _planarTicksLeft = 0;
         _verticalSpeed = 0f;
         OnFloor = false;
+        // A teleported target isn't mid-launch: it falls without landing downed.
+        if (State == TargetState.Airborne) State = TargetState.Standing;
     }
 
     /// <summary>
     /// One tick of the target's clock. A flinch or stagger ends after its
-    /// ticks; a drive runs for its ticks; gravity pulls while off the floor.
+    /// ticks, lying down ends in getting up, and getting up in standing; a
+    /// drive runs for its ticks; gravity pulls while off the floor.
     /// </summary>
     public void Step(float delta = DefaultTickSeconds)
     {
         if (Frozen) return;
         Tick++;
+        if (delta > 0f && float.IsFinite(delta)) _tickSeconds = delta;
         StepMotion(delta);
-        if (State == TargetState.Standing) return;
+        if (InvulnerableTicksLeft > 0) InvulnerableTicksLeft--;
+        if (State is TargetState.Standing or TargetState.Airborne) return;
         if (--StateTicksLeft > 0) return;
+        if (State == TargetState.Downed)
+        {
+            GetUp();
+            return;
+        }
         State = TargetState.Standing;
         StateTicksLeft = 0;
+    }
+
+    private void LandDowned()
+    {
+        _popsUsed = 0;
+        if (Tuning.DownedTicks <= 0)
+        {
+            GetUp();
+            return;
+        }
+        State = TargetState.Downed;
+        StateTicksLeft = Tuning.DownedTicks;
+    }
+
+    private void GetUp()
+    {
+        InvulnerableTicksLeft = Tuning.GetUpInvulnerableTicks;
+        State = Tuning.GetUpTicks > 0 ? TargetState.GettingUp : TargetState.Standing;
+        StateTicksLeft = Tuning.GetUpTicks;
     }
 
     /// <summary>
@@ -168,12 +336,19 @@ public sealed class TargetStateMachine
     /// part) and whether it now stands on the floor. A running drive continues
     /// at the kept velocity: a head-on wall ends its push, while a wall at an
     /// angle leaves the part along it, so the target slides along the wall.
+    /// <paramref name="height"/> is the body's height (feet) after the move; without it
+    /// the height is tracked from the kept vertical speed. A launched target that
+    /// reaches the floor moving down lands downed.
     /// </summary>
-    public void SyncAfterMove(Vector3 velocity, bool onFloor)
+    public void SyncAfterMove(Vector3 velocity, bool onFloor, float? height = null)
     {
         OnFloor = onFloor;
         if (_planarTicksLeft > 0) _planar = new Vector2(velocity.X, velocity.Z);
         _verticalSpeed = onFloor && velocity.Y <= 0f ? 0f : velocity.Y;
+        _height = height is { } h && float.IsFinite(h) ? h : _height + velocity.Y * _tickSeconds;
+        if (!onFloor) return;
+        _floorHeight = _height;
+        if (State == TargetState.Airborne && velocity.Y <= 0f) LandDowned();
     }
 
     private void StepMotion(float delta)

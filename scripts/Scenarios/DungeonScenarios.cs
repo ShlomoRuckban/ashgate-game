@@ -15,6 +15,7 @@ using Ashgate.Hits;
 using Ashgate.Rooms;
 using Ashgate.Run;
 using Ashgate.Testing;
+using Ashgate.UI;
 using Godot;
 
 namespace Ashgate.Scenarios;
@@ -44,7 +45,7 @@ internal static class DungeonBench
 /// through all five rooms with god mode, the dev "kill all enemies" hook killing each wave as it appears. Each room seals
 /// once and is cleared once, in order, each before the next seals. The run starts once (at the start trigger, before the
 /// first room seals) and ends once, on the final room's clear; the boss rooms each report "entered" once, on their seal.
-/// Then the player is back in the test room.
+/// The results screen opens on the end, and its button sends the player back to the test room.
 /// </summary>
 public sealed class DungeonWalkthroughScenario : Scenario
 {
@@ -64,6 +65,8 @@ public sealed class DungeonWalkthroughScenario : Scenario
     private int _finalExitWatched;
     private string? _finalExitOpen;
     private readonly List<string> _exitsNotOpen = [];
+    private int _resultsOpenFrame = -1;
+    private int _returnPressFrame = -1;
 
     public override string Name => "dungeon_walkthrough";
     public override string ScenePath => DungeonBench.TestRoom;
@@ -126,9 +129,14 @@ public sealed class DungeonWalkthroughScenario : Scenario
                     + (_exitsNotOpen.Count > 0 ? $"; not open: {string.Join(", ", _exitsNotOpen)}" : ""));
                 return _finalExitWatched > 100 && _finalExitOpen is null && _exitsNotOpen.Count == 0;
             })
-            .Check(Last, "back in the test room after the run", ctx =>
-                _backFrame > _dungeonFrame && ctx.Tree.CurrentScene is { } scene && scene != _testRoom
-                && scene.SceneFilePath == DungeonBench.TestRoom && DungeonBench.PlayerIn(scene) is not null)
+            .Check(Last, "the results screen opened after the end, and its button sent the player back to the test room", ctx =>
+            {
+                ctx.Log($"results open on frame {_resultsOpenFrame}, button pressed on frame {_returnPressFrame}");
+                var end = _runHistory.LastOrDefault(e => e.Kind == RunEventKind.Ended);
+                return _resultsOpenFrame > _dungeonFrame && _returnPressFrame > _resultsOpenFrame && _backFrame > _returnPressFrame
+                    && ctx.Tree.CurrentScene is { } scene && scene != _testRoom
+                    && scene.SceneFilePath == DungeonBench.TestRoom && DungeonBench.PlayerIn(scene) is not null && end.Tick > 0;
+            })
             .End(Last);
     }
 
@@ -155,6 +163,18 @@ public sealed class DungeonWalkthroughScenario : Scenario
                 Record(run, ctx);
             }
             if (DungeonBench.PlayerIn(run) is { } player) _maxDrift = Mathf.Max(_maxDrift, Mathf.Abs(player.GlobalPosition.X));
+            var results = run.GetNode<RunResultsPanel>("RunResultsPanel");
+            if (results.IsOpen && _resultsOpenFrame < 0)
+            {
+                _resultsOpenFrame = ctx.Frame;
+                ctx.Screenshot("results");
+            }
+            // Pressed 2 s in, so the final room's exit gate is watched shut for a while after the clear.
+            if (results.OffersReturn && results.OpenFrames >= 120 && _returnPressFrame < 0)
+            {
+                _returnPressFrame = ctx.Frame;
+                results.ReturnButton.EmitSignal(BaseButton.SignalName.Pressed);
+            }
             return;
         }
         if (_run is not null && _backFrame < 0 && scene != _testRoom && scene.SceneFilePath == DungeonBench.TestRoom)

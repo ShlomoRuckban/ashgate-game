@@ -1,4 +1,4 @@
-[gd_scene load_steps=34 format=3]
+[gd_scene load_steps=38 format=3]
 
 [ext_resource type="Script" path="res://scripts/Dungeon/DungeonRun.cs" id="dungeon_run"]
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
@@ -23,6 +23,10 @@
 [ext_resource type="PackedScene" path="res://scenes/rooms/Dungeon3MidBoss.tscn" id="room_3"]
 [ext_resource type="PackedScene" path="res://scenes/rooms/Dungeon4Heavy.tscn" id="room_4"]
 [ext_resource type="PackedScene" path="res://scenes/rooms/Dungeon5FinalBoss.tscn" id="room_5"]
+[ext_resource type="Resource" path="res://config/dungeon_grades.tres" id="grades"]
+[ext_resource type="Script" path="res://scripts/UI/GradeBadge.cs" id="grade_badge"]
+[ext_resource type="Script" path="res://scripts/UI/RunResultsPanel.cs" id="results_panel"]
+[ext_resource type="Script" path="res://scripts/UI/RunFailedPanel.cs" id="failed_panel"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.35
@@ -62,6 +66,8 @@ size = Vector3(3.4, 4, 1)
 [node name="Dungeon" type="Node3D"]
 script = ExtResource("dungeon_run")
 BossRooms = [NodePath("Rooms/MidBoss"), NodePath("Rooms/FinalBoss")]
+ReturnWhenEnded = false
+GradeData = ExtResource("grades")
 
 [node name="PlayerInput" type="Node" parent="."]
 script = ExtResource("player_input")
@@ -196,3 +202,12 @@ script = ExtResource("combo_tracker")
 
 [node name="ComboHud" type="CanvasLayer" parent="."]
 script = ExtResource("combo_hud")
+
+[node name="GradeBadge" type="CanvasLayer" parent="."]
+script = ExtResource("grade_badge")
+
+[node name="RunResultsPanel" type="CanvasLayer" parent="."]
+script = ExtResource("results_panel")
+
+[node name="RunFailedPanel" type="CanvasLayer" parent="."]
+script = ExtResource("failed_panel")

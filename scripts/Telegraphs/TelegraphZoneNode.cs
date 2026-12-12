@@ -270,7 +270,7 @@ public partial class TelegraphZoneNode : Node3D
     {
         if (!IsInsideTree()) return height;
         var from = new Vector3(at.X, height + FloorProbeUp, at.Y);
-        var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * (FloorProbeUp + FloorProbeDown), FloorMask);
+        using var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * (FloorProbeUp + FloorProbeDown), FloorMask);
         var hit = GetWorld3D().DirectSpaceState.IntersectRay(query);
         return hit.Count > 0 ? hit["position"].AsVector3().Y : height;
     }

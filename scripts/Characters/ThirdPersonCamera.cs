@@ -351,7 +351,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
     private float SweepFraction(PhysicsDirectSpaceState3D space, Vector3 from, Vector3 motion)
     {
         if (motion.LengthSquared() < 1e-8f) return 1f;
-        var query = new PhysicsShapeQueryParameters3D
+        using var query = new PhysicsShapeQueryParameters3D // freed here, see BodyContacts.Probe
         {
             Shape = _probe,
             Transform = new Transform3D(Basis.Identity, from),

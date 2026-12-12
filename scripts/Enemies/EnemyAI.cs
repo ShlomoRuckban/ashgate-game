@@ -284,7 +284,8 @@ public partial class EnemyAI : Node
         var forward = new BodyPose(placed.Origin, placed.Yaw).Forward;
         var from = new Vector3(placed.Origin.X, placed.FloorY + shot.MuzzleHeight, placed.Origin.Y);
         var to = from + new Vector3(forward.X, 0f, forward.Y) * data.Shape.Length;
-        var hit = _enemy!.GetWorld3D().DirectSpaceState.IntersectRay(PhysicsRayQueryParameters3D.Create(from, to, ShotWallMask));
+        using var query = PhysicsRayQueryParameters3D.Create(from, to, ShotWallMask);
+        var hit = _enemy!.GetWorld3D().DirectSpaceState.IntersectRay(query);
         if (hit.Count == 0) return run;
         var length = Mathf.Max(from.DistanceTo(hit["position"].AsVector3()), MinLineLength);
         var trimmed = data with { Shape = data.Shape with { Length = length } };

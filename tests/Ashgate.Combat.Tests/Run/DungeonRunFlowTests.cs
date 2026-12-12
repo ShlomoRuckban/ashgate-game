@@ -202,6 +202,62 @@ public class DungeonRunFlowTests
     }
 
     [Fact]
+    public void A_failure_ends_the_run_once_as_failed()
+    {
+        var events = new List<RunEvent>();
+        var run = Started(events);
+        events.Clear();
+        run.RunFailed(300, events);
+        run.RunFailed(301, events);
+        Assert.Equal([new RunEvent(RunEventKind.Failed, 300)], events);
+        Assert.True(run.Ended);
+        Assert.True(run.Failed);
+        Assert.False(run.Running);
+        Assert.Equal(300, run.EndTick);
+    }
+
+    [Fact]
+    public void A_failure_is_final_so_a_later_final_clear_does_not_end_it_again()
+    {
+        var events = new List<RunEvent>();
+        var run = Started(events);
+        run.RoomSealed(4, 200, events);
+        events.Clear();
+        run.RunFailed(300, events);
+        run.RoomSealed(2, 310, events);
+        run.RoomCleared(4, 320, events);
+        Assert.Equal([new RunEvent(RunEventKind.Failed, 300)], events);
+        Assert.False(run.IsCleared(4));
+        Assert.Equal(300, run.EndTick);
+    }
+
+    [Fact]
+    public void A_failure_before_the_start_or_after_the_clear_is_ignored()
+    {
+        var events = new List<RunEvent>();
+        var run = Greybox();
+        run.RunFailed(5, events);
+        Assert.Empty(events);
+        Assert.False(run.Ended);
+        run.PlayerPassedStart(true, 10, events);
+        run.RoomCleared(4, 100, events);
+        run.RunFailed(100, events);
+        Assert.Equal([new RunEvent(RunEventKind.Started, 10), new RunEvent(RunEventKind.Ended, 100, 4)], events);
+        Assert.False(run.Failed);
+        Assert.Equal(100, run.EndTick);
+    }
+
+    [Fact]
+    public void A_cleared_run_is_not_failed()
+    {
+        var events = new List<RunEvent>();
+        var run = Started(events);
+        run.RoomCleared(4, 100, events);
+        Assert.True(run.Ended);
+        Assert.False(run.Failed);
+    }
+
+    [Fact]
     public void The_flow_uses_sanitized_data()
     {
         var run = new DungeonRunFlow(new DungeonRunData { RoomCount = 2, BossRooms = [7, 1] });

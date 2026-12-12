@@ -16,9 +16,11 @@ namespace Ashgate.Dungeon;
 /// <see cref="Room"/> children of "Rooms", in order (the last one is the final room). The run starts when a living
 /// player overlaps the start trigger ("RunStart"): every player's combo max is reset and a new <see cref="RunState"/>
 /// run starts (revives counted per run). A boss room (<see cref="BossRooms"/>) reports "entered" on its seal and
-/// refills every player (<see cref="PlayerController.EnterBossRoom"/>), and clearing the final room ends the run.
-/// After the end the player goes back to the test room (<see cref="ReturnScene"/>) after <see cref="ReturnDelayTicks"/>;
-/// leaving the dungeon in any way leaves the run.
+/// refills every player (<see cref="PlayerController.EnterBossRoom"/>), and clearing the final room ends the run. While
+/// the run goes, every player's combo max goes into the run's tracker each tick. The run fails, for good, on the tick after
+/// the tracker says every player is out, so a final clear on the last out's own tick still counts as a clear. The
+/// results and run failed panels' buttons call <see cref="ReturnToTestRoom"/>; with <see cref="ReturnWhenEnded"/> on, the
+/// player goes back on their own after <see cref="ReturnDelayTicks"/>. Leaving the dungeon in any way leaves the run.
 /// </summary>
 public partial class DungeonRun : Node3D
 {
@@ -41,6 +43,9 @@ public partial class DungeonRun : Node3D
 
     [Export(PropertyHint.File, "*.tscn")] public string ReturnScene { get; set; } = "res://scenes/TestRoom.tscn";
 
+    /// <summary>The dungeon's grade limits and rewards; the <see cref="GradeTuning"/> defaults without it.</summary>
+    [Export] public GradeData? GradeData { get; set; }
+
     private readonly List<Room> _rooms = [];
     private readonly List<RunEvent> _events = [];
     private readonly List<RunEvent> _history = [];
@@ -51,6 +56,8 @@ public partial class DungeonRun : Node3D
     private long _returnTick = -1;
     private bool _returning;
     private RunTracker? _run;
+    private GradeTuning _grades = new();
+    private readonly List<string> _gradeProblems = [];
 
     /// <summary>The dungeon run in the current scene, if any.</summary>
     public static DungeonRun? Current { get; private set; }
@@ -68,11 +75,23 @@ public partial class DungeonRun : Node3D
     /// <summary>The <see cref="RunState"/> run this dungeon started, or null before the start.</summary>
     public RunTracker? Run => _run;
 
+    /// <summary>The dungeon's grade rules (from <see cref="GradeData"/>, sanitized).</summary>
+    public GradeTuning Grades => _grades;
+
+    /// <summary>Problems found sanitizing <see cref="GradeData"/> (each also pushed as a warning).</summary>
+    public IReadOnlyList<string> GradeProblems => _gradeProblems;
+
     /// <summary>Raised on the world tick the run starts, after the combo reset and <see cref="RunState.Start(SceneTree, long)"/>.</summary>
     public event Action<long>? RunStarted;
 
-    /// <summary>Raised on the world tick the run ends (the final room cleared).</summary>
+    /// <summary>Raised on the world tick the run ends (the final room cleared), after the tracker records the clear.</summary>
     public event Action<long>? RunEnded;
+
+    /// <summary>
+    /// Raised on the tick after every player went out, with the tick the last one did; also on a final clear the tracker
+    /// refuses because the run had already failed. Every player is immune to hits from either end on.
+    /// </summary>
+    public event Action<long>? RunFailed;
 
     /// <summary>Raised on the world tick a boss room first seals with the player inside.</summary>
     public event Action<Room, long>? EnteredBossRoom;
@@ -108,6 +127,8 @@ public partial class DungeonRun : Node3D
         _start = GetNodeOrNull<Area3D>(StartTriggerPath);
         if (_start is null) _problems.Add($"no start trigger at '{StartTriggerPath}'; the run can't start");
         foreach (var p in _problems) GD.PushWarning($"[dungeon] {Name}: {p}");
+        UseGrades(GradeData?.ToTuning() ?? new GradeTuning());
+        if (GradeData is null) GD.PushWarning($"[dungeon] {Name}: no grade data; using the default grade limits");
 
         for (var i = 0; i < _rooms.Count; i++)
         {
@@ -124,8 +145,44 @@ public partial class DungeonRun : Node3D
         if (_start is not null && !_flow.Started)
             foreach (var body in _start.GetOverlappingBodies())
                 if (body is PlayerController player) _flow.PlayerPassedStart(player.IsLiving, tick, _events);
+        RecordCombos(tick);
+        // Judged only once the last out's tick is over: a final clear on that tick wins the tie, whatever ran first.
+        if (_run is { Outcome: RunOutcome.Failed } && _flow.Running && tick > _run.EndTick) _flow.RunFailed(_run.EndTick, _events);
         Handle();
         if (_returnTick >= 0 && tick >= _returnTick && ReturnWhenEnded) ReturnToTestRoom();
+    }
+
+    /// <summary>Swaps the grade rules (sanitized; problems are reported as warnings). Scenarios use it for small limits.</summary>
+    public void UseGrades(GradeTuning tuning)
+    {
+        _grades = tuning.Sanitized(out var problems);
+        _gradeProblems.Clear();
+        _gradeProblems.AddRange(problems);
+        foreach (var p in problems) GD.PushWarning($"[dungeon] {Name}: grades: {p}");
+    }
+
+    /// <summary>The grade <paramref name="player"/> would get if the run ended now (the HUD badge), or null outside a running run.</summary>
+    public GradeReport? LiveGrade(PlayerController player) =>
+        _run?.LiveGrade(player.GetInstanceId(), (long)Engine.GetPhysicsFrames(), _grades);
+
+    /// <summary><paramref name="player"/>'s grades for the cleared run, or null unless the run was cleared.</summary>
+    public GradeReport? FinalGrade(PlayerController player) => _run?.FinalGrade(player.GetInstanceId(), _grades);
+
+    private void MakePlayersImmune()
+    {
+        foreach (var node in GetTree().GetNodesInGroup(PlayerController.Group))
+            if (node is PlayerController player) player.ImmuneAfterRun = true;
+    }
+
+    /// <summary>
+    /// Every player's combo max into the run. Read before this tick's hits, so it holds the hits up to the tick before; the
+    /// tracker takes a report on the tick after a clear, so the finishing blow's combo still counts.
+    /// </summary>
+    private void RecordCombos(long tick)
+    {
+        if (_run is null) return;
+        foreach (var node in GetTree().GetNodesInGroup(ComboTracker.Group))
+            if (node is ComboTracker combo) _run.RecordMaxCombo(combo.Counter.OwnerId, combo.Max, tick);
     }
 
     /// <summary>Leaves the dungeon for <see cref="ReturnScene"/> (once).</summary>
@@ -176,8 +233,22 @@ public partial class DungeonRun : Node3D
                     EnteredBossRoom?.Invoke(_rooms[e.RoomIndex], e.Tick);
                     break;
                 case RunEventKind.Ended:
+                    RecordCombos(e.Tick);
+                    MakePlayersImmune();
+                    // The tracker owns the outcome: a clear it refuses (the run already failed earlier) is a failure.
+                    if (_run is not null && !_run.RecordCleared(e.Tick) && _run.Outcome == RunOutcome.Failed)
+                    {
+                        _returnTick = _run.EndTick + ReturnDelayTicks;
+                        RunFailed?.Invoke(_run.EndTick);
+                        break;
+                    }
                     _returnTick = e.Tick + ReturnDelayTicks;
                     RunEnded?.Invoke(e.Tick);
+                    break;
+                case RunEventKind.Failed:
+                    MakePlayersImmune();
+                    _returnTick = e.Tick + ReturnDelayTicks;
+                    RunFailed?.Invoke(e.Tick);
                     break;
             }
         }

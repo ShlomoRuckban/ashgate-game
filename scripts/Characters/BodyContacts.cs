@@ -53,7 +53,8 @@ public static class BodyContacts
         onLayer = false;
         onOther = false;
         away = Vector3.Zero;
-        var hit = new KinematicCollision3D();
+        // Freed here, not by the GC: thousands of these waiting for finalizers at exit crash the .NET runtime on shutdown.
+        using var hit = new KinematicCollision3D();
         if (!body.TestMove(body.GlobalTransform, -body.UpDirection * ProbeDepth, hit, body.SafeMargin, true, ProbeContacts)) return;
         var minDot = Mathf.Cos(body.FloorMaxAngle);
         for (var i = 0; i < hit.GetCollisionCount(); i++)

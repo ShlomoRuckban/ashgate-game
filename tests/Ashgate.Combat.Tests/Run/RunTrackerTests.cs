@@ -140,6 +140,41 @@ public class RunTrackerTests
     }
 
     [Fact]
+    public void A_trade_kill_keeps_the_finishers_combo_reported_up_to_the_tick_after()
+    {
+        var run = Solo(0);
+        run.RecordMaxCombo(P1, 59, Start + 100);
+        // The player goes out on the clear's tick, the out first: the clear still wins.
+        Assert.True(run.RecordDied(P1, Start + 200));
+        Assert.True(run.RecordCleared(Start + 200));
+        Assert.True(run.RecordMaxCombo(P1, 60, Start + 201));
+        Assert.False(run.RecordMaxCombo(P1, 61, Start + 202));
+        Assert.Equal(60, run.StatsOf(P1)!.MaxCombo);
+        Assert.Equal(Grade.S, run.FinalGrade(P1, Tuning)!.MaxCombo);
+    }
+
+    [Fact]
+    public void A_trade_kill_in_the_other_order_also_keeps_the_finishers_combo()
+    {
+        var run = Solo(0);
+        Assert.True(run.RecordCleared(Start + 200));
+        Assert.True(run.RecordDied(P1, Start + 200));
+        Assert.True(run.RecordMaxCombo(P1, 60, Start + 201));
+    }
+
+    [Fact]
+    public void A_player_out_before_the_clears_tick_stays_frozen_in_a_cleared_run()
+    {
+        var run = Duo(0);
+        run.RecordMaxCombo(P1, 10, Start + 50);
+        Assert.True(run.RecordDied(P1, Start + 100));
+        Assert.True(run.RecordCleared(Start + 200));
+        Assert.False(run.RecordMaxCombo(P1, 20, Start + 200));
+        Assert.False(run.RecordMaxCombo(P1, 20, Start + 201));
+        Assert.Equal(10, run.StatsOf(P1)!.MaxCombo);
+    }
+
+    [Fact]
     public void After_a_failure_combo_reports_past_the_end_are_ignored()
     {
         var run = Solo(0);

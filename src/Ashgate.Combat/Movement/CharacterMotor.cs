@@ -37,6 +37,9 @@ public enum MotorEvents
 
     /// <summary>The launcher started (always with <see cref="AttackStarted"/>).</summary>
     LauncherStarted = 1 << 7,
+
+    /// <summary>The down attack started (always with <see cref="AttackStarted"/>).</summary>
+    DownAttackStarted = 1 << 8,
 }
 
 /// <summary>
@@ -47,7 +50,7 @@ public enum MotorEvents
 public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld);
 
 /// <summary>
-/// Run, turn, jump, land, dodge, basic attacks, the launcher and holstering, without an engine. Each physics tick the
+/// Run, turn, jump, land, dodge, basic attacks, the launcher, the down attack and holstering, without an engine. Each physics tick the
 /// client calls <see cref="Step"/> with the floor contact from its last
 /// physics move, moves the body by <see cref="Velocity"/>, and hands back the
 /// velocity the collision response left with <see cref="SyncVelocity"/>.
@@ -129,6 +132,10 @@ public sealed class CharacterMotor
         && (State is MotorState.Grounded or MotorState.Landing
             || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Launcher)));
 
+    /// <summary>Free on the ground, or on the ground inside an attack's down attack cancel window.</summary>
+    public bool CanDownAttack => State is MotorState.Grounded or MotorState.Landing
+        || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.DownAttack));
+
     /// <summary>
     /// Weapons stowed: moving is an automatic sprint at <see cref="MovementTuning.SprintSpeed"/>.
     /// Jumps and dodges keep it; starting an attack draws on the same tick.
@@ -141,14 +148,17 @@ public sealed class CharacterMotor
     /// <summary>
     /// Advances one tick. <paramref name="onFloor"/> is the floor contact after
     /// the previous move. <paramref name="actions"/> is asked for a Dodge, then
-    /// a Jump, <paramref name="launches"/> for the launcher's sequence, and
+    /// a Jump, <paramref name="launches"/> for the launcher's sequence,
+    /// <paramref name="downAttacks"/> for an F press, and
     /// <paramref name="attacks"/> for a click, then <paramref name="actions"/>
     /// for a Holster unless an attack or jump started, only when the character
     /// is free to do each, after the floor contact is applied. Without
-    /// <paramref name="attacks"/> the character never attacks, and without
-    /// <paramref name="launches"/> it never launches.
+    /// <paramref name="attacks"/> the character never attacks, without
+    /// <paramref name="launches"/> it never launches, and without
+    /// <paramref name="downAttacks"/> it never down-attacks.
     /// </summary>
-    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null, ILaunchActions? launches = null)
+    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null, ILaunchActions? launches = null,
+        IDownAttackActions? downAttacks = null)
     {
         if (LauncherCooldownLeft > 0) LauncherCooldownLeft--;
         var events = UpdateGround(onFloor);
@@ -183,6 +193,10 @@ public sealed class CharacterMotor
             {
                 events |= MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
             }
+            else if (TryDownAttack(input, actions, downAttacks))
+            {
+                events |= MotorEvents.AttackStarted | MotorEvents.DownAttackStarted;
+            }
             else if (_onFloor && attacks is not null && TryTakeAttack(attacks, out var next, out var nextClick))
             {
                 actions.DropHolster();
@@ -195,11 +209,16 @@ public sealed class CharacterMotor
 
         var t = Tuning;
         var jumped = CanJump && actions.TryTakeJump();
-        // A jump wins over the launcher and a click on the same tick, and they stay waiting.
+        // A jump wins over the launcher, an F press and a click on the same tick, and they stay waiting.
         if (!jumped && TryLaunch(input, actions, launches))
         {
             StepAttack(input, delta);
             return events | MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
+        }
+        if (!jumped && TryDownAttack(input, actions, downAttacks))
+        {
+            StepAttack(input, delta);
+            return events | MotorEvents.AttackStarted | MotorEvents.DownAttackStarted;
         }
         if (!jumped && CanAttack && attacks is not null && TryTakeAttack(attacks, out var first, out var firstClick))
         {
@@ -373,6 +392,16 @@ public sealed class CharacterMotor
         EnterAttack(input, press);
         Chain.StartLauncher();
         LauncherCooldownLeft = Chain.Tuning.LauncherCooldownTicks;
+        return true;
+    }
+
+    /// <summary>Starts the down attack when it may start and an F press is waiting; it faces, draws and drops a waiting holster press like any attack.</summary>
+    private bool TryDownAttack(MotorInput input, IMotorActions actions, IDownAttackActions? downAttacks)
+    {
+        if (downAttacks is null || !CanDownAttack || !downAttacks.TryTakeDownAttack(out var press)) return false;
+        actions.DropHolster();
+        EnterAttack(input, press);
+        Chain.StartDownAttack();
         return true;
     }
 

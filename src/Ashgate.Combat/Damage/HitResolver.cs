@@ -9,7 +9,8 @@ namespace Ashgate.Combat.Damage;
 /// by the authority's own simulation (<see cref="BeginActivation"/>), never by
 /// a claim, so a claim can't invent a swing. A target on the activation's
 /// team is never hit (<see cref="ClaimProblemKind.SameTeam"/>), and a target
-/// that is down or getting up is passed over (<see cref="ClaimProblemKind.PassedOver"/>).
+/// that is down or getting up is passed over (<see cref="ClaimProblemKind.PassedOver"/>);
+/// the down attack is the other way round: it passes over every target that isn't downed.
 /// In solo this runs on the client; in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
@@ -112,8 +113,8 @@ public sealed class HitResolver
                 continue;
             }
             if (state != claim.SeenState) _problems.Add(new ClaimProblem(claim, ClaimProblemKind.StateMismatch, state));
-            // Nothing hits a target lying down or getting up yet (the down attack will); it isn't used up, so it can be hit once up.
-            if (state.Posture != TargetPosture.Upright)
+            // A passed-over target isn't used up, so the same swing can still hit it once its posture allows.
+            if (!CanHit(attack.Kind, state.Posture))
             {
                 _problems.Add(new ClaimProblem(claim, ClaimProblemKind.PassedOver, state));
                 continue;
@@ -130,6 +131,10 @@ public sealed class HitResolver
         _pending.Clear();
         return _events;
     }
+
+    /// <summary>Only the down attack hits a downed target, and it hits nothing else; nothing hits a target getting up.</summary>
+    public static bool CanHit(AttackKind kind, TargetPosture posture) =>
+        kind == AttackKind.DownAttack ? posture == TargetPosture.Downed : posture == TargetPosture.Upright;
 
     /// <summary>
     /// Closes an activation once its hitbox is off, so the tracking doesn't

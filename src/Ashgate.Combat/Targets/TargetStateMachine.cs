@@ -17,7 +17,7 @@ public enum TargetState
     /// <summary>Launched: in the air until it lands, then <see cref="Downed"/>. Basic hits pop it (decaying per airtime).</summary>
     Airborne,
 
-    /// <summary>Lying on the ground after a launch, for <see cref="TargetTuning.DownedTicks"/>. Attacks pass over it.</summary>
+    /// <summary>Lying on the ground after a launch, for <see cref="TargetTuning.DownedTicks"/>. Only the down attack hits it.</summary>
     Downed,
 
     /// <summary>Getting up for <see cref="TargetTuning.GetUpTicks"/>. Attacks pass over it; invulnerable from its first tick (<see cref="TargetTuning.GetUpInvulnerableTicks"/>).</summary>
@@ -207,7 +207,8 @@ public sealed class TargetStateMachine
     /// ground and pops an airborne target; a launcher launches it, except during
     /// the relaunch guard after getting up, when it flinches like a basic hit. An avoided
     /// hit changes nothing, a basic hit doesn't cut a stagger short, and a
-    /// target down or getting up ignores hits (the resolver passes over it).
+    /// target down or getting up ignores hits: the resolver passes over it, and
+    /// the down attack's hit (whose damage the health takes) neither relaunches it nor extends its downed time.
     /// </summary>
     public void TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic)
     {

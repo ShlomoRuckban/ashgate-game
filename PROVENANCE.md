@@ -41,7 +41,7 @@ Rules:
 |---|---|---|---|
 | `project.godot` | Game title "Ashgate" | Claude | Placeholder |
 | `docs/design.md` | Names: Duskblade, Warden of Ash, Wrath | Claude | Placeholder |
-| `scripts/Characters/DodgeOverlay.cs` | Dodge debug overlay text: frame-data line, phase names, hit counts, `HIT`, `DODGED`, `GOD MODE`; attack bar text (M3.2c): `Attack L1: startup ...` line, step names `L1`-`R2`, `STARTUP`, `ACTIVE`, `RECOVERY`, `CHAIN`, `CANCEL`, `Hits dealt` | Claude | Placeholder |
+| `scripts/Characters/DodgeOverlay.cs` | Dodge debug overlay text: frame-data line, phase names, hit counts, `HIT`, `DODGED`, `GOD MODE`; attack bar text (M3.2c): `Attack L1: startup ...` line, step names `L1`-`R2`, `Launcher`, `DownAttack` (M3.6), `STARTUP`, `ACTIVE`, `RECOVERY`, `CHAIN`, `CANCEL`, `Hits dealt` | Claude | Placeholder |
 | `scripts/UI/ComboHud.cs`, `scripts/Characters/TrainingDummy.cs` | Combo HUD text `Combo N` / `Max combo N` and the dummy's `HP N / M` | Claude | Placeholder |
 | `scripts/UI/SystemMenu.cs` | System menu text: "Menu", "Resume", "Quit" | Claude | Placeholder |
 | `scripts/Dev/DevConsole.cs`, `scripts/Dev/DevCheats.cs`, `src/Ashgate.Combat/Commands/` | Dev console text: command names, usage, help and result messages, and the `CHEATS: ...` corner tag (debug builds only) | Claude | Placeholder |

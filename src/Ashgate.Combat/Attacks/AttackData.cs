@@ -29,8 +29,11 @@ public enum AttackCancels
     /// <summary>The launcher (a skill) cuts the attack short.</summary>
     Launcher = 1 << 1,
 
+    /// <summary>The down attack (F) cuts the attack short.</summary>
+    DownAttack = 1 << 2,
+
     /// <summary>Every flag defined above; sanitizing drops the others.</summary>
-    Known = Dodge | Launcher,
+    Known = Dodge | Launcher | DownAttack,
 }
 
 /// <summary>

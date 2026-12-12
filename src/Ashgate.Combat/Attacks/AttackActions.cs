@@ -45,6 +45,31 @@ public sealed class BufferedAttackActions(InputBuffer buffer, int bufferTicks) :
     private bool IsWaiting(InputCommand c, long now) => AttackButtons.IsAttackClick(c) && now - c.Tick <= bufferTicks;
 }
 
+/// <summary>Where <see cref="Movement.CharacterMotor"/> gets down attack (F) presses from.</summary>
+public interface IDownAttackActions
+{
+    /// <summary>Uses up a waiting F press. The motor asks only when the down attack may start now.</summary>
+    bool TryTakeDownAttack(out InputCommand press);
+}
+
+/// <summary>
+/// Takes F presses from an <see cref="InputBuffer"/>: a press waits at most <c>bufferTicks</c>, like a click.
+/// Set <see cref="Now"/> to the character's current gameplay tick before each motor step.
+/// </summary>
+public sealed class BufferedDownAttackActions(InputBuffer buffer, int bufferTicks) : IDownAttackActions
+{
+    public long Now { get; set; }
+
+    public bool TryTakeDownAttack(out InputCommand press)
+    {
+        var now = Now;
+        return buffer.TryConsume(now, c => c.Kind == CommandKind.DownAttack && now - c.Tick <= bufferTicks, out press);
+    }
+
+    /// <summary>Uses up every F press not used yet, whatever its age.</summary>
+    public void DropDownAttacks() => buffer.ConsumeAll(c => c.Kind == CommandKind.DownAttack);
+}
+
 /// <summary>Where <see cref="Movement.CharacterMotor"/> gets the launcher's input sequence from.</summary>
 public interface ILaunchActions
 {

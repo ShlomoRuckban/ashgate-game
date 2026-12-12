@@ -283,7 +283,7 @@ Acceptance:
 - Unit tests: frontal arc edges, perfect guard window edges measured from the first touch, the fresh-press rule, guard-break, a blocked swing not hitting later in the same activation, no attack while guarding, guard from a cancel window.
 - Scenario: guarding the red swing from the front takes no damage and pushes the player back by the data distance (within a tolerance); from behind it lands; a fresh guard press just before the hit staggers the post; an orange swing goes through the guard.
 - Scenario `perfect_guard_mash`: mashing Q through the swing never gives a perfect guard.
-- Scenario: holding Q and S walks backward with the facing unchanged.
+- Scenario: holding Q and S walks backward with the facing unchanged (replaced by M3.9: the guard faces the camera's forward).
 - Screenshots of a block.
 
 ## M3.6: Down attack

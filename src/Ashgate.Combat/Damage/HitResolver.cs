@@ -11,8 +11,9 @@ namespace Ashgate.Combat.Damage;
 /// team is never hit (<see cref="ClaimProblemKind.SameTeam"/>), and a target
 /// that is down or getting up is passed over (<see cref="ClaimProblemKind.PassedOver"/>);
 /// the down attack is the other way round: it passes over every target that isn't downed.
-/// Guards (M3.5b) are decided from the target's guard state and the attacker's and
-/// target's positions and facing (<c>poseOf</c>), all from the resolver's own view.
+/// Guards (M3.5b) are decided from the target's guard state and the positions and facing
+/// (<c>poseOf</c>) of the target and the attack's guard source (the attacker, or its projectile),
+/// all from the resolver's own view.
 /// In solo this runs on the client; in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
@@ -20,7 +21,7 @@ public sealed class HitResolver
     private readonly Func<ulong, TargetSnapshot?> _targetState;
     private readonly Func<ulong, BodyPose?>? _poseOf;
     private readonly Dictionary<string, AttackSpec> _attacks = new(StringComparer.Ordinal);
-    private readonly Dictionary<(ulong Attacker, long Activation), (string AttackId, Team Team, HitActivation Hits)> _activations = [];
+    private readonly Dictionary<(ulong Attacker, long Activation), (string AttackId, Team Team, HitActivation Hits, ulong? SourceId)> _activations = [];
     private readonly List<HitClaim> _pending = [];
     private readonly List<HitEvent> _events = [];
     private readonly List<ClaimProblem> _problems = [];
@@ -28,7 +29,8 @@ public sealed class HitResolver
     /// <param name="targetState">The target's current state by id, or null when it no longer exists.</param>
     /// <param name="poseOf">
     /// Where a body (attacker or target) stands and faces, by id, or null when unknown.
-    /// Without a pose for both, a guard can't face the attacker, so the hit lands, and <see cref="HitEvent.Away"/> is zero.
+    /// A guard measures from the attack's <see cref="GuardSource"/>: without the source's pose the hit counts as
+    /// from the front (blocked), and <see cref="HitEvent.Away"/> is zero; without the target's pose the hit lands.
     /// </param>
     public HitResolver(Func<ulong, TargetSnapshot?> targetState, Func<ulong, BodyPose?>? poseOf = null)
     {
@@ -66,11 +68,14 @@ public sealed class HitResolver
     /// <paramref name="attackerId"/>, fighting for <paramref name="team"/>. Only
     /// the authority's own simulation calls this. Returns false (and opens
     /// nothing) for an unknown attack or an activation that is already open.
+    /// A <see cref="GuardSource.Projectile"/> attack needs <paramref name="sourceId"/>, the projectile whose
+    /// pose its guard checks measure from; without it nothing opens.
     /// </summary>
-    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team)
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, ulong? sourceId = null)
     {
-        if (!_attacks.ContainsKey(attackId)) return false;
-        return _activations.TryAdd((attackerId, activationId), (attackId, team, new HitActivation()));
+        if (!_attacks.TryGetValue(attackId, out var spec)) return false;
+        if (spec.Source == GuardSource.Projectile && sourceId is null) return false;
+        return _activations.TryAdd((attackerId, activationId), (attackId, team, new HitActivation(), sourceId));
     }
 
     public void Submit(in HitClaim claim) => _pending.Add(claim);
@@ -129,11 +134,13 @@ public sealed class HitResolver
             }
 
             var firstTouch = activation.Hits.FirstTouch(claim.TargetId, claim.Tick);
-            var attackerPose = _poseOf?.Invoke(claim.AttackerId);
+            var sourceId = attack.Source == GuardSource.Projectile ? activation.SourceId : claim.AttackerId;
+            var sourcePose = sourceId is { } sid ? _poseOf?.Invoke(sid) : null;
             var targetPose = _poseOf?.Invoke(claim.TargetId);
             var guard = state.Guard;
-            var facesAttacker = guard is { } g && attackerPose is { } ap && targetPose is { } tp
-                && GuardRules.InFront(tp, ap.Position, g.ArcDegrees);
+            // A missing source position counts as from the front.
+            var facesAttacker = guard is { } g && targetPose is { } tp
+                && (sourcePose is not { } sp || GuardRules.InFront(tp, sp.Position, g.ArcDegrees));
             var perfect = guard is { } pg && GuardRules.IsPerfect(pg, firstTouch);
             var resolved = HitRules.Resolve(state.Invulnerable, state.GodMode, guard is not null, facesAttacker, perfect, attack.GuardBreak);
             // One swing freezes its attacker once: only its first landed hit stops the attacker.
@@ -141,7 +148,7 @@ public sealed class HitResolver
             if (activation.Hits.Touch(claim.TargetId, resolved) is not { } outcome) continue;
 
             var landed = outcome.Lands();
-            var away = attackerPose is { } from && targetPose is { } to ? GuardRules.Away(from, to.Position) : default;
+            var away = sourcePose is { } from && targetPose is { } to ? GuardRules.Away(from, to.Position) : default;
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, landed ? attack.Damage : 0, outcome, claim.Tick,
                 landed ? attack.Reaction : default, landed && firstLanded, attack.Kind, away));
         }

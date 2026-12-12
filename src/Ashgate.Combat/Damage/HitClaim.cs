@@ -5,8 +5,20 @@ namespace Ashgate.Combat.Damage;
 /// names the attack. <see cref="GuardBreak"/> attacks go through a guard (orange warning).
 /// <see cref="Reaction"/> is the hit-stop and knockback a landed hit causes.
 /// <see cref="Kind"/> says how the target reacts (a launcher launches it).
+/// <see cref="Source"/> is where the guard arc and the event's away direction measure from.
 /// </summary>
-public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default, AttackKind Kind = AttackKind.Basic);
+public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default, AttackKind Kind = AttackKind.Basic,
+    GuardSource Source = GuardSource.Caster);
+
+/// <summary>Where a guard has to face to block an attack, and where its knockback pushes from.</summary>
+public enum GuardSource
+{
+    /// <summary>The attacker: melee swings and every telegraph zone, also zones placed on or around the target.</summary>
+    Caster,
+
+    /// <summary>The projectile the activation was opened with.</summary>
+    Projectile,
+}
 
 /// <summary>How a target reacts to an attack that lands.</summary>
 public enum AttackKind

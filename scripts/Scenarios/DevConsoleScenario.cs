@@ -128,6 +128,8 @@ public sealed class DevConsoleScenario : Scenario
             return yaw < -0.1f && Ok(ctx, "spawn_dummy")
                 && Dummies(ctx).Count(d => d.GlobalPosition.IsEqualApprox(want)) == 1;
         })
+        .Check(16, "spawn_dummy spawns the dummy body on the enemies layer", ctx =>
+            Dummies(ctx) is { Count: 3 } d && d.All(n => n is TrainingDummy { CollisionLayer: TrainingDummy.EnemiesLayer }))
 
         // Hitboxes: every collision shape in the room gets an overlay, also ones added later.
         .Check(17, "hitboxes on draws every collision shape", ctx =>
@@ -159,7 +161,9 @@ public sealed class DevConsoleScenario : Scenario
         .Press(24, InputActions.MoveRight)
         .Check(25, "with the console closed again, D moves right", ctx => Pi(ctx) is { Active: true, Frame.Move.X: > 0.99f })
         .Release(26, InputActions.MoveRight)
-        .End(27);
+        .Check(45, "every spawned dummy stands on the floor; the one spawned 0.5 m up has fallen", ctx =>
+            Dummies(ctx).All(n => n is TrainingDummy t && t.IsOnFloor() && Mathf.Abs(t.GlobalPosition.Y) < 0.01f))
+        .End(45);
 
     private static DevConsole Console(ScenarioContext ctx) =>
         ctx.Tree.Root.GetNodeOrNull<DevConsole>("DevTools/DevConsole") ?? throw new ScenarioFailure("no DevTools/DevConsole under the root");

@@ -1,5 +1,6 @@
 #if DEBUG
 using System.Globalization;
+using Ashgate.Characters;
 using Ashgate.Combat.Commands;
 using Godot;
 
@@ -14,6 +15,11 @@ public static class DevCheats
 
     /// <summary>How far in front of the player <c>spawn_dummy</c> puts a dummy, in metres.</summary>
     public const float DummyDistance = 3f;
+
+    /// <summary>Radius of the probe that keeps a spawned dummy out of walls: the dummy's 0.35 m plus a margin.</summary>
+    public const float DummyProbeRadius = 0.4f;
+
+    private const float DummyProbeHeight = 1f;
 
     private const string NoPlayer = "No player in this scene.";
 
@@ -74,6 +80,7 @@ public static class DevCheats
             args.ExpectCount(0, 3);
             if (tree.CurrentScene is not { } scene) return CommandResult.Error("No scene is loaded.");
             Vector3 position;
+            var movedOutOfWall = false;
             if (args.Count == 3)
             {
                 position = ToGodot(args.Vector3(0));
@@ -81,7 +88,9 @@ public static class DevCheats
             else if (Player(tree) is Node3D player)
             {
                 var forward = -player.GlobalBasis.Z with { Y = 0 };
-                position = player.GlobalPosition + (forward.IsZeroApprox() ? Vector3.Forward : forward.Normalized()) * DummyDistance;
+                var wanted = player.GlobalPosition + (forward.IsZeroApprox() ? Vector3.Forward : forward.Normalized()) * DummyDistance;
+                position = ClearOfWalls(player, wanted);
+                movedOutOfWall = !position.IsEqualApprox(wanted);
             }
             else
             {
@@ -92,8 +101,9 @@ public static class DevCheats
                 return CommandResult.Error($"Could not load {DummyScene}.");
             dummy.Name = "DevDummy";
             scene.AddChild(dummy, forceReadableName: true);
-            dummy.GlobalPosition = position;
-            return CommandResult.Success($"Spawned a training dummy at {Format(position)}.");
+            if (dummy is TrainingDummy trainingDummy) trainingDummy.Teleport(position);
+            else dummy.GlobalPosition = position;
+            return CommandResult.Success($"Spawned a training dummy at {Format(position)}{(movedOutOfWall ? " (pulled in front of a wall)" : "")}.");
         }));
 
         registry.Register(new ConsoleCommand("hitboxes", "[on|off]", "Shows collision shapes. No argument flips it.", args =>
@@ -119,6 +129,27 @@ public static class DevCheats
         Engine.PhysicsTicksPerSecond = ticks;
         Engine.TimeScale = (double)ticks / baseRate;
         return (float)Engine.TimeScale;
+    }
+
+    /// <summary>
+    /// The farthest point toward <paramref name="target"/> a dummy-sized sphere,
+    /// swept from the player at chest height, reaches without touching the
+    /// room ("world" and "player_blockers").
+    /// </summary>
+    private static Vector3 ClearOfWalls(Node3D player, Vector3 target)
+    {
+        var start = player.GlobalPosition;
+        var motion = target - start;
+        var query = new PhysicsShapeQueryParameters3D
+        {
+            Shape = new SphereShape3D { Radius = DummyProbeRadius },
+            Transform = new Transform3D(Basis.Identity, start + Vector3.Up * DummyProbeHeight),
+            Motion = motion,
+            CollisionMask = TrainingDummy.BodyMask & ~TrainingDummy.PlayerLayer,
+        };
+        var result = player.GetWorld3D().DirectSpaceState.CastMotion(query);
+        var safe = result.Length > 0 ? Mathf.Clamp(result[0], 0f, 1f) : 1f;
+        return start + motion * safe;
     }
 
     private static Node? Player(SceneTree tree) => tree.GetFirstNodeInGroup(IDevCheatTarget.PlayerGroup);

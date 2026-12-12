@@ -23,6 +23,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 - **Combo counter:** every hit on any enemy adds to it; it resets after a set time without landing a hit (timeout tunable in data). "Max combo" in the dungeon grade is the highest value it reached.
 - **Dodge (Shift + direction; Shift alone = backstep):** unlimited, with a committed animation and an invulnerability window the player has to time. No stamina.
 - **Shield charge (long press W+Shift):** fires only if the character has learned that skill in the skill tree. Otherwise a long press is a normal forward dodge, like a tap.
+- **Holstering:** characters can holster their weapons. While holstered, moving is an automatic sprint, faster than the normal run speed. (M3)
 - **Guard (Q):** hold to block frontal attacks, free to hold, slow movement, no attacking while guarding. Some enemy attacks are unblockable/guard-breaking and are telegraphed in **orange** instead of red. Blocking at the last moment is a **perfect guard** that staggers the attacker.
 - **Down Attack (F):** hits enemies lying on the ground.
 - Enemy attacks are telegraphed with red floor zones (orange = can't be guarded).
@@ -81,6 +82,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 - Each class has its own base weapon type: **Shaman**: staff. **Warrior**: sword and shield. **Hunter**: bow or dagger.
 - An advanced class can change the weapon style. Examples only: Shaman: melee staff or magic staff. Warrior: greatsword; bulwark shield and sword; or a smaller shield and sword with faster attacks. Hunter: bow mastery with a small dagger, keeping bow and arrow skills.
 - Slice class: **Warrior** (sword and shield), two advanced branches (names and identities to be decided).
+- Each class has its own **movement skill**, for example a shield charge for shield users and a teleport for the shaman. These are skills (milestone 5).
 
 ## Social
 

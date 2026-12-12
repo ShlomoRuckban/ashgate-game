@@ -1,5 +1,6 @@
 using System.Numerics;
 using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 
 namespace Ashgate.Combat.Movement;
@@ -20,6 +21,15 @@ public enum MotorState
 
     /// <summary>Guard held (Q) on the ground: slow movement, facing the camera's forward, no jump or attack. A dodge cancels it.</summary>
     Guarding,
+
+    /// <summary>A landed hit's flinch (<see cref="ReactionTuning.FlinchTicks"/>, or the hit's knockback ticks if longer): no action, presses stay buffered, the knockback moves the body.</summary>
+    Flinching,
+
+    /// <summary>Floored by a <c>KnocksDown</c> hit (<see cref="ReactionTuning.KnockdownTicks"/>): no input; presses made now are dropped.</summary>
+    KnockedDown,
+
+    /// <summary>Getting up after a knockdown (<see cref="ReactionTuning.GetUpTicks"/>): attacks pass over; presses stay buffered.</summary>
+    GettingUp,
 }
 
 [Flags]
@@ -58,6 +68,18 @@ public enum MotorEvents
 
     /// <summary>The air slam started (always with <see cref="AttackStarted"/>).</summary>
     SlamStarted = 1 << 12,
+
+    /// <summary>A landed hit started a flinch (from <see cref="CharacterMotor.TakeHit"/>).</summary>
+    Flinched = 1 << 13,
+
+    /// <summary>A landed <c>KnocksDown</c> hit floored the character (from <see cref="CharacterMotor.TakeHit"/>).</summary>
+    KnockedDown = 1 << 14,
+
+    /// <summary>The get-up started (the floored ticks ran out).</summary>
+    GetUpStarted = 1 << 15,
+
+    /// <summary>A flinch or a get-up ended: the character is free again on this tick.</summary>
+    ReactionEnded = 1 << 16,
 }
 
 /// <summary>
@@ -76,7 +98,8 @@ public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool Jum
     bool OnEnemy = false, Vector2 EnemyPush = default);
 
 /// <summary>
-/// Run, turn, jump, land, dodge, basic and aerial attacks, the launcher, the down attack, the air slam, guard and holstering, without an engine. Each physics tick the
+/// Run, turn, jump, land, dodge, basic and aerial attacks, the launcher, the down attack, the air slam, guard, holstering
+/// and reactions to landed hits (flinch, knockback, knockdown and get-up), without an engine. Each physics tick the
 /// client calls <see cref="Step"/> with the floor contact from its last
 /// physics move, moves the body by <see cref="Velocity"/>, and hands back the
 /// velocity the collision response left with <see cref="SyncVelocity"/>.
@@ -107,14 +130,47 @@ public sealed class CharacterMotor
     private int _attackLockTicks;
     private const int ManyTicks = int.MaxValue / 2;
 
-    public CharacterMotor(MovementTuning tuning, float yaw = 0f, DodgeTuning? dodge = null, AttackChainTuning? attacks = null, GuardTuning? guard = null)
+    // Steps into the current flinch, knockdown or get-up (-1 between the hit and the first step after it).
+    private int _reactionTick = -1;
+    private Vector2 _knockbackVelocity;
+    private int _knockbackTicksLeft;
+    private int _flinchTicks;
+
+    public CharacterMotor(MovementTuning tuning, float yaw = 0f, DodgeTuning? dodge = null, AttackChainTuning? attacks = null, GuardTuning? guard = null,
+        ReactionTuning? reactions = null)
     {
         Tuning = tuning;
         Dodge = dodge ?? new DodgeTuning();
         Guard = guard ?? new GuardTuning();
+        Reactions = reactions ?? new ReactionTuning();
         Chain = new AttackChain(attacks ?? new AttackChainTuning());
         Yaw = MoveMath.WrapAngle(yaw);
     }
+
+    public ReactionTuning Reactions { get; }
+
+    /// <summary>Flinching, floored or getting up, as of the last <see cref="Step"/> or <see cref="TakeHit"/>.</summary>
+    public bool IsReacting => State is MotorState.Flinching or MotorState.KnockedDown or MotorState.GettingUp;
+
+    /// <summary>Ticks left of the get-up's invulnerable window; starting an attack, guard or dodge ends it.</summary>
+    public int GetUpInvulnerableTicksLeft { get; private set; }
+
+    /// <summary>Ticks left of the knockdown-loop guard: while above 0, a <c>KnocksDown</c> hit only flinches.</summary>
+    public int KnockdownGuardTicksLeft { get; private set; }
+
+    /// <summary>Steps into the current flinch, knockdown or get-up (0 on its first step; -1 before it, or when not reacting).</summary>
+    public int ReactionTick => _reactionTick;
+
+    /// <summary>Ticks of knockback left (the push runs only while reacting).</summary>
+    public int KnockbackTicksLeft => _knockbackTicksLeft;
+
+    /// <summary>How the body lies, as far as hits care: every attack, the down attack included, passes over a floored or getting-up player.</summary>
+    public TargetPosture Posture => State switch
+    {
+        MotorState.KnockedDown => TargetPosture.Floored,
+        MotorState.GettingUp => TargetPosture.GettingUp,
+        _ => TargetPosture.Upright,
+    };
 
     public MovementTuning Tuning { get; }
 
@@ -159,8 +215,8 @@ public sealed class CharacterMotor
 
     public DodgePhase DodgePhase => State == MotorState.Dodging ? Dodge.PhaseAt(DodgeTick) : DodgePhase.None;
 
-    /// <summary>In the dodge's invulnerable window, as of the last <see cref="Step"/>.</summary>
-    public bool IsInvulnerable => DodgePhase == DodgePhase.Invulnerable;
+    /// <summary>In the dodge's or the get-up's invulnerable window, as of the last <see cref="Step"/>.</summary>
+    public bool IsInvulnerable => DodgePhase == DodgePhase.Invulnerable || GetUpInvulnerableTicksLeft > 0;
 
     /// <summary>World ground direction (X, Z) of the current or last dodge, unit length.</summary>
     public Vector2 DodgeDirection { get; private set; }
@@ -261,16 +317,34 @@ public sealed class CharacterMotor
     public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null, ILaunchActions? launches = null,
         IDownAttackActions? downAttacks = null)
     {
+        var events = StepOnce(input, onFloor, actions, delta, attacks, launches, downAttacks);
+        // The get-up's invulnerability is for standing up, not for acting under.
+        if ((events & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0) GetUpInvulnerableTicksLeft = 0;
+        return events;
+    }
+
+    private MotorEvents StepOnce(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks, ILaunchActions? launches,
+        IDownAttackActions? downAttacks)
+    {
         if (_attackLockTicks > 0) _attackLockTicks--;
         if (LauncherCooldownLeft > 0) LauncherCooldownLeft--;
         PushbackVelocity = Vector2.Zero;
         var wasGuarding = State == MotorState.Guarding;
         var events = UpdateGround(onFloor);
+        events |= AdvanceReaction();
         events |= AdvanceDodge();
         events |= AdvanceAttack(input.OnEnemy);
         events |= TrackGuardInput(input);
         attacks?.ExpireAttacks();
         StartPendingPushback();
+
+        if (IsReacting)
+        {
+            // Floored, nothing the player presses counts; flinching or getting up, presses wait in the buffer.
+            if (State == MotorState.KnockedDown) DropPresses(actions, attacks, downAttacks);
+            StepReaction(input, delta);
+            return events;
+        }
 
         // A block's stun holds the guard up even with Q released.
         if (State == MotorState.Guarding && !input.GuardHeld && _blockStunTicks == 0)
@@ -439,6 +513,133 @@ public sealed class CharacterMotor
         _pushTicksLeft = 0;
     }
 
+    /// <summary>
+    /// A resolved hit on this character. Only a hit that lands (<see cref="HitOutcomes.Lands"/>) does anything: a block,
+    /// a perfect guard or an avoided hit causes no flinch, knockback or knockdown. A landed hit cancels an attack, a raised guard,
+    /// a dodge (in its startup or recovery: its invulnerable ticks avoid hits)
+    /// or a holstered sprint (the weapons stay stowed; the sprint picks up again after) into a flinch, or with
+    /// <see cref="HitReaction.KnocksDown"/> into a knockdown, unless the knockdown-loop guard is running, which makes it a flinch.
+    /// From the next <see cref="Step"/> the body is pushed along <paramref name="away"/> (ground X, Z) by the reaction's
+    /// knockback over its ticks, which run on this motor's steps, so after any hit-stop; the flinch lasts at least that long.
+    /// A hit on a floored or getting-up character changes nothing. A hit during a flinch replaces the push but doesn't restart the
+    /// flinch, so hits in a row can't keep the player flinching (a <c>KnocksDown</c> one still floors them).
+    /// Returns what ended and what started.
+    /// </summary>
+    public MotorEvents TakeHit(HitOutcome outcome, Vector2 away, HitReaction reaction, float tickSeconds)
+    {
+        if (!outcome.Lands() || State is MotorState.KnockedDown or MotorState.GettingUp) return MotorEvents.None;
+        var events = MotorEvents.None;
+        // Only the dodge's invulnerable ticks protect: a hit landing in its startup or recovery cancels it.
+        if (State == MotorState.Dodging)
+        {
+            DodgeTick = -1;
+            events |= MotorEvents.DodgeEnded;
+        }
+        else if (State == MotorState.Attacking)
+        {
+            Chain.Stop();
+            events |= MotorEvents.AttackEnded;
+        }
+        else if (State == MotorState.Guarding)
+        {
+            _pushTicksLeft = 0;
+            _blockStunTicks = 0;
+            _pendingPush = Vector2.Zero;
+            PushbackVelocity = Vector2.Zero;
+            events |= MotorEvents.GuardEnded;
+        }
+        // The flinch replaces the guard's release lock: the player is free to act once it ends.
+        _attackLockTicks = 0;
+        LandingTicksLeft = 0;
+        _attackDrift = Vector2.Zero;
+        _guardMove = Vector2.Zero;
+        Velocity = new Vector3(0f, Velocity.Y, 0f);
+
+        _knockbackVelocity = Vector2.Zero;
+        _knockbackTicksLeft = 0;
+        var r = reaction.Clamped();
+        if (r.HasKnockback && away.LengthSquared() > 1e-8f && tickSeconds > 0f && float.IsFinite(tickSeconds))
+        {
+            _knockbackVelocity = Vector2.Normalize(away) * (r.KnockbackDistance / (r.KnockbackTicks * tickSeconds));
+            _knockbackTicksLeft = r.KnockbackTicks;
+        }
+
+        var knocksDown = reaction.KnocksDown && KnockdownGuardTicksLeft == 0;
+        if (knocksDown || State != MotorState.Flinching)
+        {
+            State = knocksDown ? MotorState.KnockedDown : MotorState.Flinching;
+            _reactionTick = -1;
+            // A push longer than the flinch isn't cut short by it.
+            _flinchTicks = Math.Max(Reactions.FlinchTicks, _knockbackTicksLeft);
+            events |= knocksDown ? MotorEvents.KnockedDown : MotorEvents.Flinched;
+        }
+        return events;
+    }
+
+    /// <summary>Counts the reaction's ticks: a flinch ends after its ticks, a knockdown turns into the get-up, and the get-up ends free with the loop guard running.</summary>
+    private MotorEvents AdvanceReaction()
+    {
+        if (GetUpInvulnerableTicksLeft > 0) GetUpInvulnerableTicksLeft--;
+        if (KnockdownGuardTicksLeft > 0) KnockdownGuardTicksLeft--;
+        if (!IsReacting) return MotorEvents.None;
+        _reactionTick++;
+        var r = Reactions;
+        if (State == MotorState.Flinching)
+            return _reactionTick >= _flinchTicks ? EndReaction() : MotorEvents.None;
+        if (State == MotorState.KnockedDown)
+        {
+            if (_reactionTick < r.KnockdownTicks) return MotorEvents.None;
+            _reactionTick = 0;
+            State = MotorState.GettingUp;
+            GetUpInvulnerableTicksLeft = r.GetUpInvulnerableTicks;
+            var events = MotorEvents.GetUpStarted;
+            if (r.GetUpTicks > 0) return events;
+            KnockdownGuardTicksLeft = r.KnockdownGuardTicks;
+            return events | EndReaction();
+        }
+        if (_reactionTick < r.GetUpTicks) return MotorEvents.None;
+        KnockdownGuardTicksLeft = r.KnockdownGuardTicks;
+        return EndReaction();
+    }
+
+    private MotorEvents EndReaction()
+    {
+        State = _onFloor ? MotorState.Grounded : MotorState.Airborne;
+        _reactionTick = -1;
+        _knockbackTicksLeft = 0;
+        // The push ends with the reaction: on the floor it doesn't carry on as run momentum.
+        if (_onFloor) Velocity = new Vector3(0f, Velocity.Y, 0f);
+        _coyote = false;
+        return MotorEvents.ReactionEnded;
+    }
+
+    /// <summary>The knockback while it lasts, then a stop on the floor (air braking off it); no run, turn or jump input.</summary>
+    private void StepReaction(MotorInput input, float delta)
+    {
+        Vector2 horizontal;
+        if (_knockbackTicksLeft > 0)
+        {
+            _knockbackTicksLeft--;
+            horizontal = _knockbackVelocity;
+        }
+        else
+        {
+            var current = new Vector2(Velocity.X, Velocity.Z);
+            horizontal = _onFloor ? Vector2.Zero : MoveMath.MoveToward(current, Vector2.Zero, Tuning.AirDeceleration * delta);
+        }
+        var vy = _onFloor ? 0f : Fall(Velocity.Y, input.JumpHeld, delta);
+        Velocity = new Vector3(horizontal.X, vy, horizontal.Y);
+        _lastVerticalSpeed = vy;
+    }
+
+    /// <summary>Uses up every waiting press, so nothing made while floored fires after the get-up.</summary>
+    private static void DropPresses(IMotorActions actions, IAttackActions? attacks, IDownAttackActions? downAttacks)
+    {
+        actions.DropAll();
+        attacks?.DropAttacks();
+        downAttacks?.DropDownAttacks();
+    }
+
     private void StartPendingPushback()
     {
         var push = _pendingPush;
@@ -477,6 +678,11 @@ public sealed class CharacterMotor
         AirChainSpent = false;
         SlamSpent = false;
         _lastVerticalSpeed = 0f;
+        _reactionTick = -1;
+        _knockbackVelocity = Vector2.Zero;
+        _knockbackTicksLeft = 0;
+        GetUpInvulnerableTicksLeft = 0;
+        KnockdownGuardTicksLeft = 0;
     }
 
     private static Vector2 WorldWish(MotorInput input)
@@ -755,9 +961,9 @@ public sealed class CharacterMotor
             AirChainSpent = false;
             SlamSpent = false;
         }
-        if (State is MotorState.Dodging or MotorState.Attacking)
+        if (State is MotorState.Dodging or MotorState.Attacking || IsReacting)
         {
-            // Dodging or attacking off a ledge falls but stays committed; the state settles when it ends.
+            // Dodging, attacking or reacting to a hit off a ledge falls but stays committed; the state settles when it ends.
             if (onFloor) _airTicks = 0;
             else _airTicks++;
             if (onFloor == wasOnFloor) return MotorEvents.None;

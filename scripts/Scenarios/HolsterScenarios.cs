@@ -351,9 +351,9 @@ public sealed class HolsterDroppedWhenInputOffScenario : Scenario
 
 /// <summary>
 /// Hit-stop while holstered: sprinting with W, an enemy hit freezes the player in place,
-/// and after the freeze the player is still holstered and back at the sprint speed.
-/// A second hit, with H tapped during its freeze: the press survives the freeze
-/// and draws on the first tick after it.
+/// then flinches them, and after that the player is still holstered and back at the sprint speed.
+/// A second hit, with H tapped during its freeze: the press doesn't age through the freeze
+/// or the flinch and draws on the first free tick after them, not before.
 /// </summary>
 public sealed class HolsterThroughHitStopScenario : Scenario
 {
@@ -369,8 +369,10 @@ public sealed class HolsterThroughHitStopScenario : Scenario
     private bool _movedWhileFrozen;
     private bool _holsteredAfterFirst;
     private float _speedAfterFirst;
-    private bool _drawnOnSecondUnfreeze;
-    private bool _drawnDuringSecondFreeze;
+    private bool _flinchedAfterFirst;
+    private int _holsterTapFrame = -1;
+    private bool _drawnOnFreeTick;
+    private bool _drawnBeforeFreeTick;
 
     public override string Name => "holster_through_hit_stop";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -388,10 +390,10 @@ public sealed class HolsterThroughHitStopScenario : Scenario
         s.Check(Last, "both hits froze the player for the hit-stop", _ =>
                 _freeFrame[0] - _hitFrame[0] == HitStop && _freeFrame[1] - _hitFrame[1] == HitStop)
             .Check(Last, "the player didn't move while frozen", _ => !_movedWhileFrozen)
-            .Check(Last, "after the first freeze: still holstered and back at the sprint speed", ctx =>
-                _holsteredAfterFirst && Mathf.Abs(_speedAfterFirst - Player(ctx).SprintSpeed) < 0.01f)
-            .Check(Last, "H tapped during the second freeze drew on the first tick after it, not before", _ =>
-                _drawnOnSecondUnfreeze && !_drawnDuringSecondFreeze)
+            .Check(Last, "after the first freeze: flinched, then still holstered and back at the sprint speed", ctx =>
+                _flinchedAfterFirst && _holsteredAfterFirst && Mathf.Abs(_speedAfterFirst - Player(ctx).SprintSpeed) < 0.01f)
+            .Check(Last, "H tapped during the second freeze drew on the first free tick after the flinch, not before", _ =>
+                _holsterTapFrame > 0 && _drawnOnFreeTick && !_drawnBeforeFreeTick)
             .Release(Last, InputActions.MoveForward)
             .End(Last);
     }
@@ -413,23 +415,27 @@ public sealed class HolsterThroughHitStopScenario : Scenario
             if (!player.InHitStop) return;
             _hitFrame[i] = ctx.Frame;
             _frozenAt = player.GlobalPosition;
-            if (i == 1) ctx.SendNextFrame(InputActions.Holster, true);
+            if (i == 1)
+            {
+                _holsterTapFrame = ctx.Frame;
+                ctx.SendNextFrame(InputActions.Holster, true);
+            }
             return;
         }
+        if (i == 1 && ctx.Frame == _holsterTapFrame + 2) ctx.SendNextFrame(InputActions.Holster, false);
+        if (i == 1 && (player.InHitStop || player.Motor.State == MotorState.Flinching)) _drawnBeforeFreeTick |= !player.Motor.Holstered;
         if (_freeFrame[i] < 0)
         {
-            if (i == 1 && ctx.Frame == _hitFrame[i] + 2) ctx.SendNextFrame(InputActions.Holster, false);
             if (player.InHitStop)
             {
                 _movedWhileFrozen |= !player.GlobalPosition.IsEqualApprox(_frozenAt);
-                if (i == 1) _drawnDuringSecondFreeze |= !player.Motor.Holstered;
                 return;
             }
             _freeFrame[i] = ctx.Frame;
+            if (i == 0) _flinchedAfterFirst = player.Motor.State == MotorState.Flinching;
             return;
         }
-        // Seen after the first tick the clock moved again.
-        if (i == 1 && ctx.Frame == _freeFrame[i] + 1) _drawnOnSecondUnfreeze = !player.Motor.Holstered;
+        if (i == 1 && player.LastEvents.HasFlag(MotorEvents.ReactionEnded)) _drawnOnFreeTick = !player.Motor.Holstered;
         if (i == 0 && ctx.Frame == _freeFrame[i] + 30)
         {
             _holsteredAfterFirst = player.Motor.Holstered;

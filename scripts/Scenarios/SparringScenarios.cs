@@ -33,6 +33,20 @@ internal static class SparringSetup
         PlayerMovementScenario.Camera(ctx).SetLook(Mathf.DegToRad(70), Mathf.DegToRad(-30));
     }
 
+    /// <summary>
+    /// Puts the player back in the middle of the hit area once a swing's knockback pushed them out: only while the
+    /// post rests between swings and the player is free, and without resetting the motor (a held guard stays up).
+    /// </summary>
+    public static void StepBackInFront(ScenarioContext ctx)
+    {
+        var player = DodgeSetup.Player(ctx);
+        if (Post(ctx).Cycle.Phase != SparringPhase.Rest || player.Motor.IsReacting || player.InHitStop) return;
+        if (Flat(player.GlobalPosition).DistanceTo(Flat(InFront)) < 0.02f) return;
+        player.GlobalPosition = new Vector3(InFront.X, player.GlobalPosition.Y, InFront.Z);
+    }
+
+    private static Vector3 Flat(Vector3 v) => new(v.X, 0, v.Z);
+
     /// <summary>The centre of the post's zone on the floor.</summary>
     public static Vector3 ZoneCentre(SparringPost post) =>
         post.ToGlobal(new Vector3(0, 0, -(post.ZoneNearEdge + post.ZoneLength / 2)));
@@ -164,6 +178,7 @@ public sealed class SparringPostSwingsScenario : Scenario
     private void Watch(ScenarioContext ctx)
     {
         _lead!.Watch(ctx, _swings.LastOrDefault());
+        SparringSetup.StepBackInFront(ctx);
         // One screenshot per colour, two thirds into its first warning.
         var cycle = _post!.Cycle;
         if (cycle.Phase == SparringPhase.Warning && cycle.PhaseTicksLeft == cycle.Swing.LeadTicks / 3 && _shot.Add(cycle.Swing.Colour))

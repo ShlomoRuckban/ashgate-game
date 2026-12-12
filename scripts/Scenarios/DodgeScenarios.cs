@@ -28,7 +28,7 @@ internal static class DodgeSetup
 /// A forward dodge through a test hitbox that switches on while the player
 /// stands in it. Started on time (the invulnerable window covers the
 /// activation) it takes no damage; the same dodge started two ticks late is
-/// still in startup when the hitbox switches on and takes the hit.
+/// still in startup when the hitbox switches on, takes the hit and is cancelled into a flinch.
 /// </summary>
 public sealed class DodgeIframesScenario : Scenario
 {
@@ -84,13 +84,15 @@ public sealed class DodgeIframesScenario : Scenario
         // Late: the same dodge two ticks later is in startup when the hitbox switches on.
         s.At(100, ctx => { DodgeSetup.Place(ctx, Start); _avoidedBefore = DodgeSetup.Player(ctx).HitsAvoided; }, "back to the start");
         Dodge(s, LateHit - 1, "late");
-        s.Check(LateHit + 1, "late: hit on the activation tick, during startup", ctx =>
-                DodgeSetup.Player(ctx) is { HitsTaken: 1, DamageTaken: 10, LastHitOutcome: HitOutcome.Hit } p
-                && p.LastHitTick == _activationTick && p.Motor.DodgePhase == DodgePhase.Startup)
+        s.Check(LateHit, "late: still in startup as the hitbox switches on", ctx =>
+                DodgeSetup.Player(ctx).Motor.DodgePhase == DodgePhase.Startup)
+            .Check(LateHit + 1, "late: hit on the activation tick, the dodge cancelled into a flinch", ctx =>
+                DodgeSetup.Player(ctx) is { HitsTaken: 1, DamageTaken: 10, LastHitOutcome: HitOutcome.Hit, Flinches: 1 } p
+                && p.LastHitTick == _activationTick && p.Motor is { State: MotorState.Flinching, DodgePhase: DodgePhase.None })
             .Screenshot(LateHit + 1, "late_hit")
-            .Check(LateHit + 30, "late: hit exactly once, nothing avoided, the dodge still completed", ctx =>
+            .Check(LateHit + 30, "late: hit exactly once, nothing avoided, the dodge didn't carry on", ctx =>
                 DodgeSetup.Player(ctx) is var p && p.HitsTaken == 1 && p.DamageTaken == 10 && p.HitsAvoided == _avoidedBefore
-                && Mathf.Abs(p.GlobalPosition.Z - (Start.Z - 4f)) < 0.01f)
+                && Mathf.Abs(p.GlobalPosition.Z - Start.Z) < 0.01f && p.Motor.State == MotorState.Grounded)
             .End(LateHit + 30);
     }
 

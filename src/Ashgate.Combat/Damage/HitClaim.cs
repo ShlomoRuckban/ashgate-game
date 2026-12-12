@@ -50,6 +50,9 @@ public enum TargetPosture
     GettingUp,
     Spawning,
     Dead,
+
+    /// <summary>A knocked-down player: every attack passes over it, the down attack included.</summary>
+    Floored,
 }
 
 /// <summary>
@@ -57,8 +60,9 @@ public enum TargetPosture
 /// <see cref="HitStopTicks"/> world ticks, then the target is pushed
 /// <see cref="KnockbackDistance"/> metres away from the attacker over
 /// <see cref="KnockbackTicks"/> ticks of its own clock. Zero or less means none.
+/// <see cref="KnocksDown"/> floors a player it lands on instead of flinching them.
 /// </summary>
-public readonly record struct HitReaction(int HitStopTicks, float KnockbackDistance, int KnockbackTicks)
+public readonly record struct HitReaction(int HitStopTicks, float KnockbackDistance, int KnockbackTicks, bool KnocksDown = false)
 {
     /// <summary>Longest hit-stop allowed (half a second at 60 ticks).</summary>
     public const int MaxHitStopTicks = 30;
@@ -81,7 +85,8 @@ public readonly record struct HitReaction(int HitStopTicks, float KnockbackDista
     public HitReaction Clamped() => new(
         Math.Clamp(HitStopTicks, 0, MaxHitStopTicks),
         float.IsFinite(KnockbackDistance) ? Math.Clamp(KnockbackDistance, 0f, MaxKnockbackDistance) : 0f,
-        Math.Clamp(KnockbackTicks, 0, MaxKnockbackTicks));
+        Math.Clamp(KnockbackTicks, 0, MaxKnockbackTicks),
+        KnocksDown);
 }
 
 /// <summary>Who fights whom. Attacks never hit their own team (no friendly fire).</summary>

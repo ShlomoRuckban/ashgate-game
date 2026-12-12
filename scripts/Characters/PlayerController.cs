@@ -90,6 +90,19 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     [ExportGroup("Guard")]
     [Export] public GuardData? GuardFrames { get; set; }
 
+    /// <summary>Flinch, knockdown and get-up data (<c>config/player_reactions.tres</c>). Missing = built-in defaults, with a warning.</summary>
+    [ExportGroup("Hit reactions")]
+    [Export] public ReactionData? Reactions { get; set; }
+
+    /// <summary>The cap on freezes from hits the player takes (<c>config/freeze_budget.tres</c>). Missing = built-in defaults, with a warning.</summary>
+    [Export] public FreezeBudgetData? ReceivedFreezeBudget { get; set; }
+
+    /// <summary>How far the visual tips back during a flinch (placeholder pose).</summary>
+    [Export(PropertyHint.Range, "0,45,0.5,suffix:°")] public float FlinchLeanDegrees { get; set; } = 12f;
+
+    /// <summary>How far the visual tips over while floored (placeholder pose).</summary>
+    [Export(PropertyHint.Range, "0,90,0.5,suffix:°")] public float KnockdownTiltDegrees { get; set; } = 80f;
+
     /// <summary>Least horizontal speed off an enemy the player landed on: enemies are never floor.</summary>
     [ExportGroup("Enemies")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
@@ -138,9 +151,21 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     public long FreshGuardPressTick { get; private set; } = -1;
 
-    /// <summary>The state the resolver decides hits by, with the raised guard (null when not guarding).</summary>
-    public TargetSnapshot HitState => new(IsInvulnerable, GodMode, Team,
+    /// <summary>The state the resolver decides hits by, with the raised guard (null when not guarding) and the posture (attacks pass over a floored or getting-up player).</summary>
+    public TargetSnapshot HitState => new(IsInvulnerable, GodMode, Team, _motor.Posture,
         Guard: _motor.IsGuarding ? new GuardSnapshot(FreshGuardPressTick, _motor.Guard.PerfectGuardTicks, _motor.Guard.ArcDegrees) : null);
+
+    /// <summary>Landed hits that started a flinch.</summary>
+    public int Flinches { get; private set; }
+
+    /// <summary>Landed hits that floored the player.</summary>
+    public int Knockdowns { get; private set; }
+
+    /// <summary>World (physics) tick of the latest hit that started a flinch or a knockdown, or -1.</summary>
+    public long LastReactionTick { get; private set; } = -1;
+
+    /// <summary>Received-hit freeze ticks the latest landed hit added (after the freeze budget).</summary>
+    public int LastReceivedFreezeTicks { get; private set; }
 
     /// <summary>Hits stopped by the guard (blocked or perfect guard).</summary>
     public int HitsGuarded { get; private set; }
@@ -242,6 +267,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (GuardFrames is null) GD.PushWarning($"[player] {Name}: no GuardFrames resource; using the default guard data");
         var guard = (GuardFrames?.ToTuning() ?? new GuardTuning()).Sanitized(out var guardProblems);
         foreach (var p in guardProblems) GD.PushWarning($"[player] {Name}: guard {p}");
+        if (Reactions is null) GD.PushWarning($"[player] {Name}: no Reactions resource; using the default hit reactions");
+        var reactions = (Reactions?.ToTuning() ?? new ReactionTuning()).Sanitized(out var reactionProblems);
+        foreach (var p in reactionProblems) GD.PushWarning($"[player] {Name}: reactions {p}");
+        if (ReceivedFreezeBudget is null) GD.PushWarning($"[player] {Name}: no ReceivedFreezeBudget resource; using the default freeze budget");
+        var budget = (ReceivedFreezeBudget?.ToBudget() ?? new Ashgate.Combat.Timing.FreezeBudget()).Sanitized(out var budgetProblems);
+        foreach (var p in budgetProblems) GD.PushWarning($"[player] {Name}: freeze budget {p}");
+        input.Clock.HitStop.Budget = budget;
 
         var attackProblems = new List<string>();
         if (Attacks is null) attackProblems.Add("no Attacks resource; using the default chains");
@@ -251,7 +283,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         foreach (var p in attackProblems) GD.PushWarning($"[player] {Name}: attacks: {p}");
         AttackDataProblems = attackProblems;
 
-        _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks, guard);
+        _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks, guard, reactions);
+        input.HoldsPressAge = () => _motor.IsReacting;
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
         _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks);
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
@@ -326,10 +359,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var attacks = _attackActions!;
         var launches = _launchActions!;
         var downAttacks = _downAttackActions!;
-        actions.Now = input.Tick;
-        attacks.Now = input.Tick;
-        launches.Now = input.Tick;
-        downAttacks.Now = input.Tick;
+        actions.Now = input.BufferTick;
+        attacks.Now = input.BufferTick;
+        launches.Now = input.BufferTick;
+        downAttacks.Now = input.BufferTick;
         // A click, F or H buffered just before the menu or console opened must not fire behind it or after it closes.
         if (!input.Active)
         {
@@ -488,13 +521,30 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Whether the gameplay clock is frozen by hit-stop on the current physics tick.</summary>
     public bool InHitStop => _input is { } input && input.Clock.HitStop.Holds((long)Engine.GetPhysicsFrames());
 
+    /// <summary>
+    /// A resolved hit on the player. A landed one freezes the clock for its hit-stop under the freeze budget, then
+    /// flinches or floors the player and pushes them along the event's <see cref="HitEvent.Away"/> (the motor decides).
+    /// </summary>
     public void ApplyHit(HitEvent hit)
     {
         if (hit.Outcome.Lands())
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
-            StartHitStop(hit);
+            LastReceivedFreezeTicks = hit.Reaction.HitStopTicks > 0 && _input is not null
+                ? _input.Clock.HitStop.StartReceived(hit.Tick, hit.Reaction.HitStopTicks)
+                : 0;
+            var reaction = _motor.TakeHit(hit.Outcome, hit.Away, hit.Reaction, 1f / GameTime.BaseTicksPerSecond);
+            if ((reaction & (MotorEvents.Flinched | MotorEvents.KnockedDown)) != 0)
+            {
+                if ((reaction & MotorEvents.Flinched) != 0) Flinches++;
+                else Knockdowns++;
+                LastReactionTick = hit.Tick;
+                // The cancelled swing stops hitting at once, and an earlier guard press can't make the next guard perfect.
+                CancelHitboxes();
+                FreshGuardPressTick = -1;
+                UpdateVisual();
+            }
         }
         else
         {
@@ -539,6 +589,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var t = _motor.Tuning.LandingTicks > 0 ? (float)_motor.LandingTicksLeft / _motor.Tuning.LandingTicks : 0f;
         var squash = LandingSquash * t;
         _visual.Scale = new Vector3(1 + squash * 0.5f, 1 - squash, 1 + squash * 0.5f);
+        _visual.Rotation = new Vector3(Mathf.DegToRad(ReactionTilt()), 0, 0);
+    }
+
+    /// <summary>Placeholder pose, tipping back (+X turns the top toward +Z, the back): a small lean while flinching, lying while floored, rising while getting up.</summary>
+    private float ReactionTilt()
+    {
+        var r = _motor.Reactions;
+        return _motor.State switch
+        {
+            MotorState.Flinching => FlinchLeanDegrees,
+            MotorState.KnockedDown => KnockdownTiltDegrees,
+            MotorState.GettingUp when r.GetUpTicks > 0 => KnockdownTiltDegrees * (1f - (float)_motor.ReactionTick / r.GetUpTicks),
+            _ => 0f,
+        };
     }
 
     private MovementTuning ReadTuning() => new()

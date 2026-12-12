@@ -17,7 +17,8 @@ namespace Ashgate.Characters;
 /// its <see cref="TargetStateMachine"/> (one tick per physics tick, paused
 /// while frozen); while <see cref="TargetState.Staggered"/> it doesn't swing
 /// and leans back with its arm dropped. A perfect guard against its swing
-/// staggers it. On the enemies' team. A stand-in for enemies.
+/// staggers it. A landed swing freezes, flinches and pushes back the player by its
+/// hit reaction data. On the enemies' team. A stand-in for enemies.
 /// </summary>
 public partial class SparringPost : Node3D
 {
@@ -62,7 +63,10 @@ public partial class SparringPost : Node3D
 
     [Export(PropertyHint.Range, "0,1000,1")] public int OrangeDamage { get; set; } = 20;
 
-    /// <summary>The attack id is this plus the damage (<c>sparring_red_10</c>), so posts with other damage get their own id.</summary>
+    /// <summary>
+    /// The attack id is this plus the damage (<c>sparring_red_10</c>), so posts with other damage get their own id.
+    /// A post with the same damage but another hit reaction needs its own prefix: one id is one set of attack data.
+    /// </summary>
     [Export] public string RedAttackPrefix { get; set; } = "sparring_red";
 
     [Export] public string OrangeAttackPrefix { get; set; } = "sparring_orange";
@@ -80,6 +84,21 @@ public partial class SparringPost : Node3D
 
     /// <summary>How high above the floor the zone reaches (<see cref="ZoneShape.Height"/>).</summary>
     [Export(PropertyHint.Range, "2,20,0.1,suffix:m")] public float ZoneHeight { get; set; } = ZoneShape.DefaultHeight;
+
+    /// <summary>World ticks a landed red swing freezes the player (<see cref="HitReaction"/>).</summary>
+    [ExportGroup("Hit reaction")]
+    [Export(PropertyHint.Range, "0,30,1,suffix:ticks")] public int RedHitStopTicks { get; set; } = 8;
+
+    /// <summary>How far a landed red swing pushes the player away from the post.</summary>
+    [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float RedKnockbackDistance { get; set; } = 0.6f;
+
+    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int RedKnockbackTicks { get; set; } = 8;
+
+    [Export(PropertyHint.Range, "0,30,1,suffix:ticks")] public int OrangeHitStopTicks { get; set; } = 10;
+
+    [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float OrangeKnockbackDistance { get; set; } = 1.0f;
+
+    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int OrangeKnockbackTicks { get; set; } = 10;
 
     private const float ArmSwingDegrees = 70f;
     private const float StaggerLeanDegrees = 14f;
@@ -214,7 +233,10 @@ public partial class SparringPost : Node3D
     {
         var data = new TelegraphZone(ZoneShape, swing.Colour, swing.LeadTicks, swing.ActiveTicks);
         var damage = swing.Colour == WarningColour.Orange ? OrangeDamage : RedDamage;
-        var spec = new AttackSpec(AttackIdFor(swing.Colour), damage, swing.GuardBreak);
+        var reaction = swing.Colour == WarningColour.Orange
+            ? new HitReaction(OrangeHitStopTicks, OrangeKnockbackDistance, OrangeKnockbackTicks)
+            : new HitReaction(RedHitStopTicks, RedKnockbackDistance, RedKnockbackTicks);
+        var spec = new AttackSpec(AttackIdFor(swing.Colour), damage, swing.GuardBreak, reaction);
         _zone?.Start(data, spec, this, Team.Enemies);
     }
 

@@ -168,8 +168,8 @@ public sealed class HitStopFreezesBothScenario : Scenario
 /// A hit-stop next to a dodge never changes its invulnerable window. A: L1 lands and
 /// Shift is pressed during the freeze; the dodge starts after the freeze and is
 /// invulnerable for exactly its 12 world ticks. B: an enemy hit with hit-stop (a stand-in
-/// for M4 enemy attacks) lands in the dodge's vulnerable startup; the player freezes there
-/// and the invulnerable window that follows is still exactly 12 world ticks in one piece.
+/// for M4 enemy attacks) lands in the dodge's vulnerable startup; the player freezes for
+/// its hit-stop and the dodge is cancelled into a flinch, so no invulnerable tick follows.
 /// </summary>
 public sealed class HitStopKeepsDodgeIframesScenario : Scenario
 {
@@ -184,6 +184,7 @@ public sealed class HitStopKeepsDodgeIframesScenario : Scenario
     private readonly int[] _invulnerable = new int[2];
     private readonly int[] _invulnerableRuns = new int[2];
     private readonly int[] _heldWhileDodging = new int[2];
+    private int _heldB;
     private bool _wasInvulnerable;
     private long _lastTick = long.MinValue;
     private bool _dodgeTapped;
@@ -218,12 +219,12 @@ public sealed class HitStopKeepsDodgeIframesScenario : Scenario
                 ctx.Log($"A: invulnerable on {_invulnerable[0]} frames in {_invulnerableRuns[0]} run(s)");
                 return _invulnerable[0] == DodgeSetup.Player(ctx).Motor.Dodge.InvulnerableTicks && _invulnerableRuns[0] == 1;
             })
-            .Check(Last, "B: the enemy hit landed in the dodge's startup and froze the player for its hit-stop", ctx =>
-                _enemyFired && DodgeSetup.Player(ctx).HitsTaken == 1 && _heldWhileDodging[1] == EnemyHitStop)
-            .Check(Last, "B: invulnerable for exactly its ticks of world time, in one piece", ctx =>
+            .Check(Last, "B: the enemy hit landed in the dodge's startup, froze the player for its hit-stop and cancelled the dodge into a flinch", ctx =>
+                _enemyFired && DodgeSetup.Player(ctx) is { HitsTaken: 1, Flinches: 1 } && _heldB == EnemyHitStop)
+            .Check(Last, "B: the cancelled dodge's invulnerable window never came", ctx =>
             {
-                ctx.Log($"B: invulnerable on {_invulnerable[1]} frames in {_invulnerableRuns[1]} run(s), held {_heldWhileDodging[1]}");
-                return _invulnerable[1] == DodgeSetup.Player(ctx).Motor.Dodge.InvulnerableTicks && _invulnerableRuns[1] == 1;
+                ctx.Log($"B: invulnerable on {_invulnerable[1]} frames, held {_heldB}");
+                return _invulnerable[1] == 0;
             })
             .End(Last);
     }
@@ -241,6 +242,7 @@ public sealed class HitStopKeepsDodgeIframesScenario : Scenario
         }
         _wasInvulnerable = invulnerable;
         if (player.Motor.State == MotorState.Dodging && tick == _lastTick) _heldWhileDodging[phase]++;
+        if (phase == 1 && tick == _lastTick) _heldB++;
         _lastTick = tick;
 
         if (ctx.Frame == Begin) _w.Tap(ctx, InputActions.AttackLeft);
@@ -482,7 +484,8 @@ public sealed class KnockbackHitIntoPinnedPlayerScenario : Scenario
 /// </summary>
 public sealed class ComboTimeoutHitStopScenario : Scenario
 {
-    private const int HitStop = 10;
+    // Four hits 20 ticks apart stay under the freeze budget (24 in 60) at 6 ticks each, so every hit freezes in full.
+    private const int HitStop = 6;
     private static readonly int[] OwnHits = [10, 20, 30];
     private static readonly int[] EnemyHits = [40, 60, 80, 100];
     private const int Last = 260;

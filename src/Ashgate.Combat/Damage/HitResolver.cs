@@ -194,7 +194,7 @@ public sealed class HitResolver
         return (caster.Position, targetPose is { } to ? GuardRules.Away(caster, to.Position) : default);
     }
 
-    /// <summary>Only the down attack hits a downed target, and it hits nothing else; nothing hits a target getting up, spawning or dead.</summary>
+    /// <summary>Only the down attack hits a downed target, and it hits nothing else; nothing hits a target floored, getting up, spawning or dead.</summary>
     public static bool CanHit(AttackKind kind, TargetPosture posture) =>
         kind == AttackKind.DownAttack ? posture == TargetPosture.Downed : posture == TargetPosture.Upright;
 

@@ -33,6 +33,7 @@ public sealed class InputBindingsScenario : Scenario
         .Check(0, "Space, Shift, Q, F, R", _ =>
             IsKey(InputActions.Jump, Key.Space) && IsKey(InputActions.Dodge, Key.Shift) && IsKey(InputActions.Guard, Key.Q)
             && IsKey(InputActions.DownAttack, Key.F) && IsKey(InputActions.PickUp, Key.R))
+        .Check(0, "H holsters", _ => IsKey(InputActions.Holster, Key.H))
         .Check(0, "skillbar 1 to 9", _ => Enumerable.Range(1, 9).All(i => IsKey(InputActions.Skill(i), Key.Key0 + i)))
         .Check(0, "quick slots 0 Z X C T G V", _ =>
             new[] { Key.Key0, Key.Z, Key.X, Key.C, Key.T, Key.G, Key.V }

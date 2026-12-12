@@ -22,6 +22,9 @@ public static class InputActions
     public const string Guard = "guard";
     public const string DownAttack = "down_attack";
     public const string PickUp = "pick_up";
+
+    /// <summary>Not in design.md's control table yet: added for holstering, pending SR's approval of the key.</summary>
+    public const string Holster = "holster";
     public const string Inventory = "inventory";
     public const string Character = "character";
     public const string Skills = "skills";
@@ -48,7 +51,7 @@ public static class InputActions
     public static IReadOnlyList<string> All { get; } =
     [
         MoveForward, MoveBack, MoveLeft, MoveRight, CameraZoomIn, CameraZoomOut,
-        AttackLeft, AttackRight, Jump, Dodge, Guard, DownAttack, PickUp,
+        AttackLeft, AttackRight, Jump, Dodge, Guard, DownAttack, PickUp, Holster,
         .. Enumerable.Range(1, SkillSlots).Select(Skill),
         .. Enumerable.Range(1, QuickSlots).Select(QuickSlot),
         Inventory, Character, Skills, Quests, WorldMap, Guild,

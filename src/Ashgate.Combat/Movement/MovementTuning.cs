@@ -8,6 +8,9 @@ namespace Ashgate.Combat.Movement;
 public sealed record MovementTuning
 {
     public float RunSpeed { get; init; } = 6f;
+
+    /// <summary>Move speed while holstered. Above chained dodges (4 m per 24 ticks, 10 m/s), so holstering is the fastest way to travel.</summary>
+    public float SprintSpeed { get; init; } = 12f;
     public float GroundAcceleration { get; init; } = 45f;
     public float GroundDeceleration { get; init; } = 60f;
     public float AirAcceleration { get; init; } = 20f;
@@ -73,6 +76,7 @@ public sealed record MovementTuning
         var result = new MovementTuning
         {
             RunSpeed = Positive(RunSpeed, d.RunSpeed, nameof(RunSpeed)),
+            SprintSpeed = Positive(SprintSpeed, d.SprintSpeed, nameof(SprintSpeed)),
             GroundAcceleration = Positive(GroundAcceleration, d.GroundAcceleration, nameof(GroundAcceleration)),
             GroundDeceleration = Positive(GroundDeceleration, d.GroundDeceleration, nameof(GroundDeceleration)),
             AirAcceleration = NonNegative(AirAcceleration, d.AirAcceleration, nameof(AirAcceleration)),

@@ -4,9 +4,17 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M2: Movement** (see `plan/M2-movement.md`). Run with `/run-milestone M2`. M2.5 (#59), M2.1 (#60), M2.4 (#61), M2.2 (#62) and M2.6 (#64) merged; M2.3 in review (#65, SR playtest gate); then the `Release M2: Movement` PR.
-- The `Release M1: Setup` PR (#58) is merged.
+- **M3: Combat core** (see `plan/M3-M8-outline.md`). Run with `/run-milestone M3`; task M3.0 runs first and writes `plan/M3-combat.md` with `Depends on:` and `Gate:` lines. M3 now also holds M3.8 (holster + auto-sprint, SR decision 2026-12-12). Handoff notes for M3 are in the M2 entries below (hit-stop vs the tick clock, the click that recaptures the mouse also counting as an attack, Ctrl+click attacks, enemy collision vs the camera mask, god mode is only a flag, hit stand-ins from M2.3 to replace).
+- The `Release M2: Movement` PR (`dev` → `main`) waits for SR's playtest and merge, then the `v0.2.0` tag.
 - Questions for SR are on #52.
+
+## 2026-12-12: M2 Movement complete
+
+- All six M2 tasks are in `dev`: M2.5 Windows build (#59), M2.1 input layer (#60), M2.4 dev console (#61), M2.2 character controller and camera (#62, SR playtest), M2.6 Esc menu and mouse release (#64, added after SR's M2.2 playtest, issue #63), M2.3 dodge (#65, SR playtest). CI runs build, 197 unit tests and every scenario on `ubuntu-latest`.
+- Run by one orchestrator chat with parallel workers in worktrees. Every PR passed test-runner, plan-reviewer, designer and pr-reviewer; only #59 needed a second pr-reviewer round.
+- SR decisions during M2 (2026-12-12): no sprint on Shift; each class gets its own movement skill (M5.8); holstering weapons gives an automatic sprint (M3.8).
+- Process notes for the next orchestrator: the review agents and the merge hook only load when the chat starts inside `ashgate-game/`. This chat started in the parent folder, so the agents ran as general-purpose agents following `.claude/agents/*.md` and `guard-merge.py` was run by hand before each merge (it blocked an unapproved PR when tested). Start `/run-milestone` from `ashgate-game/` next time.
+- Pending after the release: port the hardened merge hook and extra denies from `ashgate-backend` (PR #14) into this repo, in a chore PR.
 
 ## 2026-12-12: M2.3 Dodge with invulnerability frames
 

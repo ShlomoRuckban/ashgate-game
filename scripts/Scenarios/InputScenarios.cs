@@ -30,6 +30,15 @@ public sealed class InputBindingsScenario : Scenario
             IsMouse(InputActions.AttackLeft, MouseButton.Left) && IsMouse(InputActions.AttackRight, MouseButton.Right))
         .Check(0, "wheel zooms", _ =>
             IsMouse(InputActions.CameraZoomIn, MouseButton.WheelUp) && IsMouse(InputActions.CameraZoomOut, MouseButton.WheelDown))
+        .Check(0, "the middle mouse button swaps the camera shoulder", _ => IsMouse(InputActions.CameraSwapShoulder, MouseButton.Middle))
+        .Check(0, "a player file from before the shoulder swap existed still gets its default", _ =>
+        {
+            var defaults = InputBindings.LoadDefaults(out var defaultProblems);
+            var user = InputBindings.Parse("""{"version": 1, "bindings": {"jump": ["J"]}}""", out var problems);
+            var merged = InputBindings.Merge(defaults, user, problems);
+            return defaultProblems.Count == 0 && problems.Count == 0 && merged.TryGetValue(InputActions.CameraSwapShoulder, out var events)
+                && events is [InputEventMouseButton { ButtonIndex: MouseButton.Middle }];
+        })
         .Check(0, "Space, Shift, Q, F, R", _ =>
             IsKey(InputActions.Jump, Key.Space) && IsKey(InputActions.Dodge, Key.Shift) && IsKey(InputActions.Guard, Key.Q)
             && IsKey(InputActions.DownAttack, Key.F) && IsKey(InputActions.PickUp, Key.R))

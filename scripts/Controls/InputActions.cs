@@ -15,6 +15,7 @@ public static class InputActions
     public const string MoveRight = "move_right";
     public const string CameraZoomIn = "camera_zoom_in";
     public const string CameraZoomOut = "camera_zoom_out";
+    public const string CameraSwapShoulder = "camera_swap_shoulder";
     public const string AttackLeft = "attack_left";
     public const string AttackRight = "attack_right";
     public const string Jump = "jump";
@@ -50,7 +51,7 @@ public static class InputActions
     /// <summary>Every action the bindings file must define.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
-        MoveForward, MoveBack, MoveLeft, MoveRight, CameraZoomIn, CameraZoomOut,
+        MoveForward, MoveBack, MoveLeft, MoveRight, CameraZoomIn, CameraZoomOut, CameraSwapShoulder,
         AttackLeft, AttackRight, Jump, Dodge, Guard, DownAttack, PickUp, Holster,
         .. Enumerable.Range(1, SkillSlots).Select(Skill),
         .. Enumerable.Range(1, QuickSlots).Select(QuickSlot),

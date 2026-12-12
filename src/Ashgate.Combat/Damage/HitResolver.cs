@@ -7,14 +7,15 @@ namespace Ashgate.Combat.Damage;
 /// happened to report first. The target's state comes from the resolver's own
 /// view (<c>targetState</c>), never from the claim. Activations are opened
 /// by the authority's own simulation (<see cref="BeginActivation"/>), never by
-/// a claim, so a claim can't invent a swing. In solo this runs on the client;
+/// a claim, so a claim can't invent a swing. A target on the activation's
+/// team is never hit (<see cref="ClaimProblemKind.SameTeam"/>). In solo this runs on the client;
 /// in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
 {
     private readonly Func<ulong, TargetSnapshot?> _targetState;
     private readonly Dictionary<string, AttackSpec> _attacks = new(StringComparer.Ordinal);
-    private readonly Dictionary<(ulong Attacker, long Activation), (string AttackId, HitActivation Hits)> _activations = [];
+    private readonly Dictionary<(ulong Attacker, long Activation), (string AttackId, Team Team, HitActivation Hits)> _activations = [];
     private readonly List<HitClaim> _pending = [];
     private readonly List<HitEvent> _events = [];
     private readonly List<ClaimProblem> _problems = [];
@@ -49,14 +50,14 @@ public sealed class HitResolver
 
     /// <summary>
     /// Opens an activation (one swing) of <paramref name="attackId"/> by
-    /// <paramref name="attackerId"/>. Only the authority's own simulation calls
-    /// this. Returns false (and opens nothing) for an unknown attack or an
-    /// activation that is already open.
+    /// <paramref name="attackerId"/>, fighting for <paramref name="team"/>. Only
+    /// the authority's own simulation calls this. Returns false (and opens
+    /// nothing) for an unknown attack or an activation that is already open.
     /// </summary>
-    public bool BeginActivation(ulong attackerId, string attackId, long activationId)
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team)
     {
         if (!_attacks.ContainsKey(attackId)) return false;
-        return _activations.TryAdd((attackerId, activationId), (attackId, new HitActivation()));
+        return _activations.TryAdd((attackerId, activationId), (attackId, team, new HitActivation()));
     }
 
     public void Submit(in HitClaim claim) => _pending.Add(claim);
@@ -99,6 +100,11 @@ public sealed class HitResolver
             if (_targetState(claim.TargetId) is not { } state)
             {
                 _problems.Add(new ClaimProblem(claim, ClaimProblemKind.UnknownTarget, null));
+                continue;
+            }
+            if (state.Team == activation.Team)
+            {
+                _problems.Add(new ClaimProblem(claim, ClaimProblemKind.SameTeam, state));
                 continue;
             }
             if (state != claim.SeenState) _problems.Add(new ClaimProblem(claim, ClaimProblemKind.StateMismatch, state));

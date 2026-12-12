@@ -4,9 +4,9 @@ namespace Ashgate.Combat.Tests.Damage;
 
 public class HitResolverTests
 {
-    private static readonly TargetSnapshot Open = new(false, false);
-    private static readonly TargetSnapshot Dodging = new(true, false);
-    private static readonly TargetSnapshot God = new(false, true);
+    private static readonly TargetSnapshot Open = new(false, false, Team.Enemies);
+    private static readonly TargetSnapshot Dodging = new(true, false, Team.Enemies);
+    private static readonly TargetSnapshot God = new(false, true, Team.Enemies);
 
     private readonly Dictionary<ulong, TargetSnapshot> _world = [];
     private readonly HitResolver _resolver;
@@ -21,9 +21,9 @@ public class HitResolverTests
     }
 
     /// <summary>A claim for an activation the authority opened (opening it if needed).</summary>
-    private HitClaim Claim(ulong attacker, ulong target, long activation = 1, long tick = 5, string attack = "slash", TargetSnapshot? seen = null)
+    private HitClaim Claim(ulong attacker, ulong target, long activation = 1, long tick = 5, string attack = "slash", TargetSnapshot? seen = null, Team team = Team.Players)
     {
-        _resolver.BeginActivation(attacker, attack, activation);
+        _resolver.BeginActivation(attacker, attack, activation, team);
         return Raw(attacker, target, activation, tick, attack, seen);
     }
 
@@ -44,7 +44,7 @@ public class HitResolverTests
     [InlineData(true, true, HitOutcome.Invulnerable, 0)]
     public void Outcome_and_damage_follow_the_hit_rules(bool invulnerable, bool godMode, HitOutcome outcome, int damage)
     {
-        var state = new TargetSnapshot(invulnerable, godMode);
+        var state = new TargetSnapshot(invulnerable, godMode, Team.Enemies);
         _world[100] = state;
         var e = Assert.Single(Resolve(Claim(1, 100, seen: state)));
         Assert.Equal(outcome, e.Outcome);
@@ -160,9 +160,9 @@ public class HitResolverTests
     [Fact]
     public void An_activation_cannot_be_opened_for_an_unknown_attack_or_twice()
     {
-        Assert.False(_resolver.BeginActivation(1, "nope", 1));
-        Assert.True(_resolver.BeginActivation(1, "slash", 1));
-        Assert.False(_resolver.BeginActivation(1, "stab", 1));
+        Assert.False(_resolver.BeginActivation(1, "nope", 1, Team.Players));
+        Assert.True(_resolver.BeginActivation(1, "slash", 1, Team.Players));
+        Assert.False(_resolver.BeginActivation(1, "stab", 1, Team.Players));
         Assert.Equal(1, _resolver.OpenActivations);
     }
 
@@ -189,7 +189,7 @@ public class HitResolverTests
     [Fact]
     public void A_claim_naming_another_attack_than_its_activation_is_dropped()
     {
-        _resolver.BeginActivation(1, "slash", 1);
+        _resolver.BeginActivation(1, "slash", 1, Team.Players);
         Assert.Empty(Resolve(Raw(1, 100, attack: "stab")));
         Assert.Equal(ClaimProblemKind.AttackMismatch, Assert.Single(_resolver.Problems).Kind);
     }
@@ -200,6 +200,35 @@ public class HitResolverTests
         _world[1] = Open;
         Assert.Empty(Resolve(Claim(1, 1)));
         Assert.Equal(ClaimProblemKind.SelfHit, Assert.Single(_resolver.Problems).Kind);
+    }
+
+    [Theory]
+    [InlineData(Team.Enemies, Team.Enemies)]
+    [InlineData(Team.Players, Team.Players)]
+    public void A_claim_on_the_attackers_own_team_is_dropped_and_reported(Team attacker, Team target)
+    {
+        _world[100] = Open with { Team = target };
+        Assert.Empty(Resolve(Claim(1, 100, team: attacker, seen: _world[100])));
+        var p = Assert.Single(_resolver.Problems);
+        Assert.Equal((ClaimProblemKind.SameTeam, _world[100]), (p.Kind, p.ActualState));
+    }
+
+    [Theory]
+    [InlineData(Team.Enemies, Team.Players)]
+    [InlineData(Team.Players, Team.Enemies)]
+    public void A_claim_on_the_other_team_hits(Team attacker, Team target)
+    {
+        _world[100] = Open with { Team = target };
+        Assert.Equal(HitOutcome.Hit, Assert.Single(Resolve(Claim(1, 100, team: attacker, seen: _world[100]))).Outcome);
+        Assert.Empty(_resolver.Problems);
+    }
+
+    [Fact]
+    public void The_team_comes_from_the_resolvers_view_not_the_claim()
+    {
+        _world[100] = Open with { Team = Team.Enemies };
+        Assert.Empty(Resolve(Claim(1, 100, team: Team.Enemies, seen: Open with { Team = Team.Players })));
+        Assert.Equal(ClaimProblemKind.SameTeam, Assert.Single(_resolver.Problems).Kind);
     }
 
     [Fact]

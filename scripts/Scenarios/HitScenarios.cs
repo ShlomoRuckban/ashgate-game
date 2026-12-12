@@ -87,7 +87,8 @@ public sealed class HitDummyScenario : Scenario
     private CollisionShape3D Shape() => _hitbox!.GetNode<CollisionShape3D>("Shape");
 
     private HitEvent Expected(ScenarioContext ctx, long tick) =>
-        new(_hitbox!.GetInstanceId(), Dummy(ctx).GetInstanceId(), AttackId, Damage, HitOutcome.Hit, tick);
+        new(_hitbox!.GetInstanceId(), Dummy(ctx).GetInstanceId(), AttackId, Damage, HitOutcome.Hit, tick,
+            new HitReaction(_hitbox.HitStopTicks, _hitbox.KnockbackDistance, _hitbox.KnockbackTicks), StopsAttacker: true);
 
     private static TrainingDummy Dummy(ScenarioContext ctx) => ctx.Get<TrainingDummy>("TrainingDummy");
 }

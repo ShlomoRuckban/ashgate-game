@@ -193,6 +193,65 @@ public class LaunchJuggleTests
         Assert.Equal(TargetState.Airborne, b.M.State);
     }
 
+    private static readonly HitReaction Push = new(4, 0.8f, 10);
+    private static readonly Vector3 East = new(1f, 0f, 0f);
+
+    [Fact]
+    public void A_launcher_with_knockback_sends_the_target_straight_up()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, East, Push, Dt, AttackKind.Launcher);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+        Assert.Equal(0, b.M.DriveTicksLeft);
+        b.Tick();
+        Assert.Equal(0f, b.M.Velocity.X);
+        Assert.True(b.M.Velocity.Y > 0f);
+    }
+
+    [Fact]
+    public void A_basic_hit_on_an_airborne_target_pops_it_without_knockback()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        while (b.M.Velocity.Y > 0f) b.Tick();
+        b.M.TakeHit(HitOutcome.Hit, East, Push, Dt);
+        Assert.Equal(1, b.M.PopsUsed);
+        Assert.Equal(0, b.M.DriveTicksLeft);
+        Assert.Equal(0f, b.M.Velocity.X);
+    }
+
+    [Fact]
+    public void A_launch_stops_a_knockback_still_running()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, East, Push, Dt);
+        b.Tick();
+        Assert.True(b.M.DriveTicksLeft > 0);
+        b.M.TakeHit(HitOutcome.Hit, East, Push, Dt, AttackKind.Launcher);
+        Assert.Equal(0, b.M.DriveTicksLeft);
+        Assert.Equal(0f, b.M.Velocity.X);
+    }
+
+    [Fact]
+    public void A_basic_hit_on_the_ground_still_knocks_back()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, East, Push, Dt);
+        Assert.Equal(TargetState.Flinch, b.M.State);
+        Assert.Equal(10, b.M.DriveTicksLeft);
+        Assert.True(b.M.Velocity.X > 0f);
+    }
+
+    [Fact]
+    public void A_launcher_launches_a_staggered_target_without_knockback()
+    {
+        var b = new Body();
+        b.M.Stagger();
+        b.M.TakeHit(HitOutcome.Hit, East, Push, Dt, AttackKind.Launcher);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+        Assert.Equal(0, b.M.DriveTicksLeft);
+    }
+
     [Fact]
     public void A_target_that_never_got_up_has_no_relaunch_guard()
     {

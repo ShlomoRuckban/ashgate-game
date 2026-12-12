@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Targets;
+using Ashgate.Combat.Timing;
 using Ashgate.Hits;
 using Godot;
 
@@ -12,11 +13,12 @@ namespace Ashgate.Characters;
 /// <see cref="Hurtbox"/>, driven by the engine-free
 /// <see cref="TargetStateMachine"/>. Once per physics tick it steps the
 /// machine on the dummy's own clock (<see cref="TargetStateMachine.Tick"/>;
-/// hit-stop can pause it) and moves by the machine's velocity. Landed hits
-/// lower its <see cref="Health"/>, shown over it; at 0 it refills after a
-/// while on the same clock instead of dying. A launcher sends it up; it lands
-/// downed, gets up with a short invulnerable window, and attacks pass over it
-/// while it is down or getting up. The player never counts as floor for it,
+/// a landed hit's hit-stop pauses it) and moves by the machine's velocity. A
+/// landed hit flinches it and knocks it back away from the attacker once the
+/// hit-stop ends. Landed hits lower its <see cref="Health"/>, shown over it; at
+/// 0 it refills after a while on the same clock instead of dying. A launcher
+/// sends it up (no knockback); it lands downed, gets up with a short invulnerable
+/// window, and attacks pass over it while it is down or getting up. The player never counts as floor for it,
 /// and below <see cref="KillPlaneY"/> it goes back to its spawn point.
 /// </summary>
 public partial class TrainingDummy : CharacterBody3D, IHittable
@@ -66,8 +68,12 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int HpRefillTicks { get; set; } = 90;
 
     private TargetStateMachine _state = new(new TargetTuning());
+    private readonly HitStop _hitStop = new();
 
     public TargetStateMachine State => _state;
+
+    /// <summary>The dummy's hit-stop, on the physics tick; it sets <see cref="TargetStateMachine.Frozen"/> each tick.</summary>
+    public HitStop HitStop => _hitStop;
 
     public TargetHealth Health { get; private set; } = new(new HealthTuning());
 
@@ -129,6 +135,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
 
     public override void _PhysicsProcess(double delta)
     {
+        _state.Frozen = _hitStop.Holds((long)Engine.GetPhysicsFrames());
         var tick = _state.Tick;
         _state.Step((float)delta);
         if (_state.Tick != tick) Health.Step();
@@ -175,6 +182,8 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         GlobalPosition = position;
         Velocity = Vector3.Zero;
         _state.Stop();
+        _hitStop.Clear();
+        _state.Frozen = false;
         ResetPhysicsInterpolation();
     }
 
@@ -198,7 +207,21 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         }
         LastHit = hit;
         LastHitOwnTick = _state.Tick;
-        _state.TakeHit(hit.Outcome, hit.Kind);
+        if (hit.Outcome == HitOutcome.Hit) _hitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
+        _state.TakeHit(hit.Outcome, AwayFrom(hit.AttackerId), hit.Reaction, 1f / GameTime.BaseTicksPerSecond, hit.Kind);
         HitReceived?.Invoke(hit);
+    }
+
+    /// <summary>
+    /// The horizontal direction from the attacker to the dummy (knockback pushes
+    /// along it); the attacker's facing when they stand on the same spot, zero when the attacker is gone.
+    /// </summary>
+    private System.Numerics.Vector3 AwayFrom(ulong attackerId)
+    {
+        if (!IsInstanceIdValid(attackerId) || InstanceFromId(attackerId) is not Node3D attacker) return default;
+        var away = GlobalPosition - attacker.GlobalPosition;
+        away.Y = 0;
+        if (away.LengthSquared() < 1e-6f) away = -attacker.GlobalBasis.Z with { Y = 0 };
+        return new System.Numerics.Vector3(away.X, 0f, away.Z);
     }
 }

@@ -231,11 +231,14 @@ public sealed class TargetStateMachine
     /// Sends the target up so its feet peak <see cref="TargetTuning.LaunchHeight"/>
     /// above the floor it last stood on (or above where it is now, if it fell
     /// below that floor), and gives it a fresh set of pops. Also from the air:
-    /// only a new launch restores the full height.
+    /// only a new launch restores the full height. It goes straight up: a
+    /// knockback still running from an earlier hit stops.
     /// </summary>
     public void Launch()
     {
         if (State is TargetState.Downed or TargetState.GettingUp) return;
+        _planar = Vector2.Zero;
+        _planarTicksLeft = 0;
         State = TargetState.Airborne;
         StateTicksLeft = 0;
         _popsUsed = 0;
@@ -266,6 +269,31 @@ public sealed class TargetStateMachine
     /// </summary>
     private float SpeedForRise(float rise) =>
         rise > 0f ? MathF.Sqrt(2f * Tuning.Gravity * rise) + Tuning.Gravity * _tickSeconds / 2f : 0f;
+
+    /// <summary>
+    /// Applies a resolved hit with its <paramref name="reaction"/>: a landed hit
+    /// reacts as <see cref="TakeHit(HitOutcome, AttackKind)"/> and, if the target is
+    /// still on its feet, is knocked back along
+    /// <paramref name="away"/> (horizontal part; the attacker-to-target direction),
+    /// covering the knockback distance in its ticks of
+    /// <paramref name="tickSeconds"/> each, as a <see cref="Drive"/> that replaces a running one.
+    /// A staggered target keeps its stagger and isn't knocked back. A launched or
+    /// popped target isn't either: the launch is its reaction, straight up, so it
+    /// stays in reach of the juggle.
+    /// </summary>
+    public void TakeHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic)
+    {
+        if (outcome != HitOutcome.Hit) return;
+        var wasStaggered = State == TargetState.Staggered;
+        TakeHit(outcome, kind);
+        if (wasStaggered || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp) return;
+        if (!reaction.HasKnockback || !(tickSeconds > 0f) || !float.IsFinite(tickSeconds)) return;
+        var planar = new Vector2(away.X, away.Z);
+        if (!float.IsFinite(planar.X) || !float.IsFinite(planar.Y) || planar.LengthSquared() < 1e-8f) return;
+        var direction = Vector2.Normalize(planar);
+        var speed = reaction.KnockbackDistance / (reaction.KnockbackTicks * tickSeconds);
+        Drive(new Vector3(direction.X, 0f, direction.Y) * speed, reaction.KnockbackTicks);
+    }
 
     /// <summary>(Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch. Not while launched, down or getting up.</summary>
     public void Stagger()

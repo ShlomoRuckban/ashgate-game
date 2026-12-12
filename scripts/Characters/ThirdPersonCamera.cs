@@ -5,7 +5,9 @@ namespace Ashgate.Characters;
 
 /// <summary>
 /// Over-the-shoulder camera rig (left shoulder by default, see <see cref="ShoulderOffset"/>). Mouse motion turns it, the wheel zooms, Ctrl
-/// (held) shows the cursor and pauses mouse-look. It pulls in when a wall is
+/// (held) shows the cursor and pauses mouse-look. While look isn't blocked it owns
+/// the mouse capture; losing window focus frees the mouse until the player clicks
+/// back in. It pulls in when a wall is
 /// between the player and the camera. Its yaw goes to <see cref="PlayerInput"/>
 /// so movement is camera-relative.
 /// This node reads mouse motion and the zoom/cursor actions directly: they
@@ -70,6 +72,7 @@ public partial class ThirdPersonCamera : Node3D
     private float _arm;
     private float _shoulder;
     private bool _cursorShown;
+    private bool _captureWanted = true;
 
     /// <summary>Yaw in radians (0 looks toward -Z, positive turns left).</summary>
     public float Yaw => _yaw;
@@ -86,10 +89,25 @@ public partial class ThirdPersonCamera : Node3D
     /// <summary>True while Ctrl is held: cursor visible, no mouse-look.</summary>
     public bool CursorShown => _cursorShown;
 
+    /// <summary>
+    /// False after the window lost focus, until the player clicks into the game
+    /// or <see cref="Recapture"/> is called (closing the system menu).
+    /// </summary>
+    public bool CaptureWanted => _captureWanted;
+
+    /// <summary>
+    /// The mouse mode this camera applies while look isn't blocked: captured only
+    /// with the window focused, capture wanted and Ctrl not held.
+    /// </summary>
+    public Input.MouseModeEnum WantedMouseMode =>
+        _captureWanted && !_cursorShown && DisplayServer.WindowIsFocused()
+            ? Input.MouseModeEnum.Captured
+            : Input.MouseModeEnum.Visible;
+
     public Camera3D? Camera => _camera;
 
     /// <summary>
-    /// True while gameplay input is off (the dev console is open) or a text field
+    /// True while gameplay input is off (the dev console or system menu is open) or a text field
     /// has focus: the camera then ignores the mouse and wheel and leaves the
     /// cursor mode to whoever owns it.
     /// </summary>
@@ -123,7 +141,8 @@ public partial class ThirdPersonCamera : Node3D
         _zoomTarget = Mathf.Clamp(Distance, MinDistance, MaxDistance);
         _probe.Radius = CollisionRadius;
         PublishYaw();
-        ApplyCursor();
+        // A scene loaded under the open menu or console leaves the cursor to them.
+        if (!LookBlocked) ApplyMouseMode();
         Snap();
     }
 
@@ -134,14 +153,31 @@ public partial class ThirdPersonCamera : Node3D
 
     public override void _Notification(int what)
     {
-        // Windows drops the mouse capture when the window loses focus; take it back.
-        if (what == NotificationApplicationFocusIn && IsInsideTree() && !LookBlocked) ApplyCursor();
+        // On focus loss Godot only calls ReleaseCapture and leaves the cursor clipped to the
+        // window (the Start menu doesn't reset the clip), so leave Captured mode ourselves.
+        if (what == NotificationApplicationFocusOut) ReleaseForFocusLoss();
     }
+
+    /// <summary>Frees the mouse and waits for a click or <see cref="Recapture"/> before taking it again.</summary>
+    public void ReleaseForFocusLoss()
+    {
+        _captureWanted = false;
+        if (Input.MouseMode == Input.MouseModeEnum.Captured) Input.MouseMode = Input.MouseModeEnum.Visible;
+    }
+
+    /// <summary>Takes the mouse again once look is unblocked (the system menu calls this when it closes).</summary>
+    public void Recapture() => _captureWanted = true;
 
     public override void _UnhandledInput(InputEvent @event)
     {
         if (LookBlocked) return;
-        if (@event is InputEventMouseMotion motion && !_cursorShown)
+        if (@event is InputEventMouseButton { Pressed: true } button && IsClick(button.ButtonIndex) && !_captureWanted)
+        {
+            // Clicking into the game takes the mouse back after a focus loss. Not the wheel:
+            // Windows sends it to an unfocused window under the cursor.
+            _captureWanted = true;
+        }
+        else if (@event is InputEventMouseMotion motion && WantedMouseMode == Input.MouseModeEnum.Captured)
         {
             var delta = motion.ScreenRelative;
             var degrees = MouseSensitivity;
@@ -161,11 +197,11 @@ public partial class ThirdPersonCamera : Node3D
 
     public override void _Process(double delta)
     {
-        var show = Input.IsActionPressed(InputActions.ShowCursor);
-        if (show != _cursorShown && !LookBlocked)
+        // While look is blocked, the console or the menu owns the cursor.
+        if (!LookBlocked)
         {
-            _cursorShown = show;
-            ApplyCursor();
+            _cursorShown = Input.IsActionPressed(InputActions.ShowCursor);
+            ApplyMouseMode();
         }
         Place((float)delta, snap: false);
     }
@@ -231,6 +267,12 @@ public partial class ThirdPersonCamera : Node3D
         if (_input is not null) _input.CameraYaw = _yaw;
     }
 
-    private void ApplyCursor() =>
-        Input.MouseMode = _cursorShown ? Input.MouseModeEnum.Visible : Input.MouseModeEnum.Captured;
+    private static bool IsClick(MouseButton button) =>
+        button is MouseButton.Left or MouseButton.Right or MouseButton.Middle or MouseButton.Xbutton1 or MouseButton.Xbutton2;
+
+    private void ApplyMouseMode()
+    {
+        var mode = WantedMouseMode;
+        if (Input.MouseMode != mode) Input.MouseMode = mode;
+    }
 }

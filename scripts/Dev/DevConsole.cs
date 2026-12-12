@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using Ashgate.Combat.Commands;
 using Ashgate.Controls;
+using Ashgate.UI;
 using Godot;
 
 namespace Ashgate.Dev;
@@ -81,7 +82,8 @@ public partial class DevConsole : CanvasLayer
 
     public void Open()
     {
-        if (IsOpen) return;
+        // The menu owns input and the cursor while it is open; the two never stack.
+        if (IsOpen || SystemMenu.IsOpenIn(GetTree())) return;
         _panel.Visible = true;
         SetPlayerInputEnabled(false);
         _mouseModeBeforeOpen = Input.MouseMode;
@@ -98,20 +100,7 @@ public partial class DevConsole : CanvasLayer
         Input.MouseMode = _mouseModeBeforeOpen;
     }
 
-    private void SetPlayerInputEnabled(bool enabled)
-    {
-        var tree = GetTree();
-        foreach (var node in tree.GetNodesInGroup(PlayerInput.Group))
-            if (node is PlayerInput input) input.Enabled = enabled;
-        // A scene loaded while the console is open brings a new PlayerInput.
-        if (enabled) tree.NodeAdded -= DisableNewPlayerInput;
-        else tree.NodeAdded += DisableNewPlayerInput;
-    }
-
-    private static void DisableNewPlayerInput(Node node)
-    {
-        if (node is PlayerInput input) input.Enabled = false;
-    }
+    private void SetPlayerInputEnabled(bool enabled) => PlayerInput.SetEnabledInTree(GetTree(), enabled);
 
     /// <summary>Runs one line as if typed and submitted, and prints it with its result.</summary>
     public CommandResult Submit(string line)

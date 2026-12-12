@@ -62,6 +62,18 @@ public sealed class InputBindingsScenario : Scenario
                 && merged[InputActions.Help].Length == 0
                 && !merged.ContainsKey("no_such_action");
         })
+        .Check(1, "the system menu can't be bound to a mouse button (default kept), but can be a key", ctx =>
+        {
+            var defaults = InputBindings.LoadDefaults(out _);
+            var problems = new List<string>();
+            var mouse = InputBindings.Merge(defaults, InputBindings.Parse("""{"bindings": {"system_menu": ["MouseLeft"]}}""", out _), problems);
+            var wheel = InputBindings.Merge(defaults, InputBindings.Parse("""{"bindings": {"system_menu": ["F10", "WheelUp"]}}""", out _), problems);
+            var key = InputBindings.Merge(defaults, InputBindings.Parse("""{"bindings": {"system_menu": ["F10"]}}""", out _), problems);
+            return problems.Count == 2
+                && mouse[InputActions.SystemMenu] is [InputEventKey { PhysicalKeycode: Key.Escape }]
+                && wheel[InputActions.SystemMenu] is [InputEventKey { PhysicalKeycode: Key.Escape }]
+                && key[InputActions.SystemMenu] is [InputEventKey { PhysicalKeycode: Key.F10 }];
+        })
         .Check(1, "a broken file loads nothing and says why", _ =>
             Rejects("{ not json") && Rejects("[1, 2]") && Rejects("""{"version": 2, "bindings": {"jump": ["J"]}}""")
             && Rejects("""{"bindings": "jump"}"""))

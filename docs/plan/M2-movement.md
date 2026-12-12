@@ -61,3 +61,17 @@ Goal: SR and friends can play a milestone without opening the Godot editor.
 Acceptance:
 - A manual run of the workflow produces a zip that starts on Windows and shows the current game (checked by SR once, or by a chat running the exported `.exe` with `--headless --quit-after` locally).
 - Export templates come from the official Godot download and are cached between runs.
+
+## M2.6: Esc menu and mouse release
+
+Depends on: M2.2  
+Gate: none
+
+From SR's M2.2 playtest (Windows build): the game captured the mouse and there was no way out. Esc did nothing and even the Windows key didn't release it, so the game had to be killed. Holding Ctrl shows the cursor, but nobody finds that.
+
+- Esc opens a minimal system menu (design.md control table: "Esc | System menu"): it releases the mouse, pauses player input and camera, and offers Resume and Quit. Esc again (or Resume) closes it and re-captures the mouse.
+- Find out why the Windows key / Alt+Tab didn't free the mouse and fix it: losing window focus must release the capture, and the game must not grab it back until the player clicks into the window or closes the menu.
+- Works alongside the dev console (which also uses Esc to close) and Ctrl-to-show-cursor.
+- Menu text is placeholder (PROVENANCE.md).
+
+Acceptance: a scenario opens and closes the menu and checks mouse mode, input gating and Resume; a manual check on the Windows build that Esc, Alt+Tab and the Windows key all give the mouse back.

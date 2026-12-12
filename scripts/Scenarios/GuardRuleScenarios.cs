@@ -311,8 +311,8 @@ public sealed class GuardPressDuringPauseScenario : Scenario
 public sealed class GuardPushbackStopsAtLedgeScenario : Scenario
 {
     private const int LastFrame = 300;
-    private const float LedgeTop = 0.75f;
-    private const float LedgeEdgeX = -3f;
+    private const float LedgeTop = TestRoomLayout.LedgeTop;
+    private const float LedgeEdgeX = TestRoomLayout.LedgeEdgeX;
     private static readonly Vector3 Start = new(LedgeEdgeX - 0.3f, LedgeTop + 0.05f, 0);
     private readonly PostHitLog _log = new();
     private int _blockFrame = -1;

@@ -9,13 +9,13 @@ using Godot;
 namespace Ashgate.Scenarios;
 
 /// <summary>
-/// Walks a 2.5 m square with WASD across the floor tile seams (facing follows
-/// each leg, the feet never leave the floor), then turns the camera a quarter
-/// left, runs at the ledge with W and jumps onto it.
+/// Walks a 2.5 m square with WASD on the room's floor (facing follows
+/// each leg, the feet never leave the floor), then moves 3 m from the ledge,
+/// turns the camera a quarter left, runs at the ledge with W and jumps onto it.
 /// </summary>
 public sealed class PlayerMovementScenario : Scenario
 {
-    private const float LedgeTop = 0.75f;
+    private const float LedgeTop = TestRoomLayout.LedgeTop;
 
     private Vector3 _start;
     private int _airTicksOnFlat;
@@ -55,10 +55,11 @@ public sealed class PlayerMovementScenario : Scenario
             .Check(128, "stopped after the left leg", ctx => Offset(ctx) is var o && Mathf.Abs(o.X) < 0.01f && o.Z < -2.5f && Stopped(ctx))
             .Check(160, "facing turned back (+Z)", ctx => Facing(ctx, Mathf.Pi))
             .Check(170, "back at the start", ctx => Offset(ctx).Length() < 0.01f && Stopped(ctx))
-            .Check(170, "the feet never left the floor across the tile seams", _ => _airTicksOnFlat == 0 && _maxFlatDrift < 0.01f);
+            .Check(170, "the feet never left the floor", _ => _airTicksOnFlat == 0 && _maxFlatDrift < 0.01f);
 
-        // Turn the camera a quarter left: W now runs toward -X, where the ledge is.
-        s.At(175, ctx => Camera(ctx).SetLook(Mathf.Pi / 2, Mathf.DegToRad(-15)), "look toward the ledge")
+        // 3 m east of the ledge's edge, then turn the camera a quarter left: W now runs toward -X, where the ledge is.
+        s.At(172, ctx => Player(ctx).Teleport(new Vector3(TestRoomLayout.LedgeEdgeX + 3f, 0, 0)), "move 3 m from the ledge")
+            .At(175, ctx => Camera(ctx).SetLook(Mathf.Pi / 2, Mathf.DegToRad(-15)), "look toward the ledge")
             .Press(180, InputActions.MoveForward)
             .Check(190, "W runs where the camera looks (-X)", ctx => Player(ctx).Velocity is var v && v.X < -5.9f && Mathf.Abs(v.Z) < 0.01f)
             .Tap(192, InputActions.Jump, holdFrames: 20)
@@ -75,7 +76,7 @@ public sealed class PlayerMovementScenario : Scenario
             }, "track the jump");
         s.Check(260, "standing on the ledge", ctx =>
                 Player(ctx) is var p && p.IsOnFloor() && p.Motor.State == MotorState.Grounded
-                && Mathf.Abs(p.GlobalPosition.Y - LedgeTop) < 0.02f && p.GlobalPosition.X < -3.2f && Mathf.Abs(p.GlobalPosition.Z) < 0.05f)
+                && Mathf.Abs(p.GlobalPosition.Y - LedgeTop) < 0.02f && p.GlobalPosition.X < TestRoomLayout.LedgeEdgeX - 0.2f && Mathf.Abs(p.GlobalPosition.Z) < 0.05f)
             .Check(260, "the jump peaked near the jump height and landed without the landing slowdown", ctx =>
                 Mathf.Abs(_peakY - Player(ctx).JumpHeight) < 0.1f && !_sawLanding)
             .Screenshot(260, "on_ledge")
@@ -219,11 +220,11 @@ public sealed class PlayerCameraScenario : Scenario
         // A wall right behind: the camera pulls in and still sees the player.
         .At(50, ctx =>
         {
-            Player(ctx).Teleport(new Vector3(0, 0, 4.2f));
+            Player(ctx).Teleport(new Vector3(0, 0, TestRoomLayout.SouthWallFace - 0.8f));
             Rig(ctx).SetLook(0, Mathf.DegToRad(-15));
         }, "back the player up to the south wall")
         .Check(52, "the camera pulled in front of the wall", ctx =>
-            Cam(ctx).GlobalPosition.Z < 4.8f && Rig(ctx).ArmLength < Rig(ctx).ZoomTarget - 1f)
+            Cam(ctx).GlobalPosition.Z < TestRoomLayout.SouthWallFace - 0.2f && Rig(ctx).ArmLength < Rig(ctx).ZoomTarget - 1f)
         .Check(52, "nothing solid between the camera and the player's head", ctx =>
             !Hits(ctx, Cam(ctx).GlobalPosition, Player(ctx).GlobalPosition + Vector3.Up * 1.6f, 1))
         .Check(52, "with the arm that short, the player's visual is hidden so it doesn't fill the screen", ctx =>

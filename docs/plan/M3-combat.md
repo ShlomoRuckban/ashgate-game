@@ -374,3 +374,21 @@ Acceptance:
 - Scenario `juggle_pops_step_down`: launch, then L1, L2, L3 from the ground: at least two of the hits lift the dummy above its hit height, each lift lower than the one before, nothing within 5 cm of the launch peak after the first lift, airtime at least the launch alone's plus some ticks, and fewer frames near the top than the 41 measured before.
 - Scenario `launch_then_l1_while_rising_not_shorter`: launcher, then L1 on the first tick of its chain window: L1 doesn't zero the dummy's vertical speed and its own-tick airtime is at least a launch alone's.
 - `juggle_pops_decay_lands`, `launch_then_spam_lmb_lands` and `launch_juggle_slam` still pass (A1 and A2 still reach the dummy).
+
+## M3.12: Enlarge the test room
+
+Depends on: none  
+Gate: SR playtest (room size and layout)
+
+From SR's M3 playtest (#102): "enlarge the testing room - not enough room to test the juggle".
+
+- The test room grows from 10 x 10 m to about 30 x 30 m, with walls that read as walls and an invisible ceiling high enough that a launched dummy and a jumping player never reach it.
+- Same greybox kit look (kit meshes and materials, torches, pillars); no new assets. Lighting reaches the whole floor.
+- Fixtures stay recognisable and spaced out: the dummy near the player start with open floor around it, the sparring post with open floor in front of it, the practice strip on a wall, the ledge.
+- Few physics bodies and draw calls for the bigger floor (large colliders, the floor tiles drawn together).
+
+Acceptance:
+- Scenario `test_room` checks the size (each wall 15 m from the middle), floor in the corners, the wall and ceiling heights, nothing solid within 6.5 m of the dummy's spot, and a light within 0.7 x its range of both the player start and the dummy's spot.
+- Scenario `test_room_camera_clear`: standing 1 m from the dummy and facing it at the default zoom, nothing pulls the camera arm in.
+- Every existing scenario passes with its intent kept: scenarios that need a wall, the ledge, the strip or the post use their new places.
+- The PR states the final size, the layout and the node count.

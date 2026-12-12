@@ -102,8 +102,8 @@ public sealed class SparringPostSwingsScenario : Scenario
 
     public override void Build(ScenarioScript s)
     {
-        s.Check(0, "in the test room the post stands in the north-west corner, facing east into the room", ctx =>
-                SparringSetup.Post(ctx) is var p && p.GlobalPosition.IsEqualApprox(new Vector3(-3.5f, 0, -3.5f))
+        s.Check(0, "in the test room the post stands in the north-west part, facing east into the room", ctx =>
+                SparringSetup.Post(ctx) is var p && p.GlobalPosition.IsEqualApprox(TestRoomLayout.PostHome)
                 && (-p.GlobalBasis.Z).IsEqualApprox(Vector3.Right))
             .At(0, ctx =>
             {

@@ -112,8 +112,8 @@ public sealed class AttackLungeStopsAtLedgeScenario : Scenario
 {
     private const int Begin = 30;
     private const int Last = 260;
-    private const float LedgeTop = 0.75f;
-    private const float LedgeEdgeX = -3f;
+    private const float LedgeTop = TestRoomLayout.LedgeTop;
+    private const float LedgeEdgeX = TestRoomLayout.LedgeEdgeX;
 
     private readonly AttackWatch _w = new();
     private int _offFloorFrame = -1;
@@ -126,7 +126,7 @@ public sealed class AttackLungeStopsAtLedgeScenario : Scenario
 
     public override void Build(ScenarioScript s)
     {
-        // Facing +X (yaw -90 degrees): the ledge spans x -5 to -3, so the edge is 0.4 m ahead.
+        // Facing +X (yaw -90 degrees): the ledge spans x -15 to -13, so the edge is 0.4 m ahead.
         s.At(0, ctx =>
             {
                 _w.Setup(ctx);

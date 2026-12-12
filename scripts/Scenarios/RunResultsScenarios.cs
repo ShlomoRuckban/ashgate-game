@@ -169,7 +169,8 @@ public sealed class RunGradeBadgeResultsScenario : Scenario
             _b.Listen(ctx);
             var run = DungeonBench.Run(ctx);
             run.UseGrades(Limits);
-            if (run.GradeProblems.Count > 0) ScenarioContext.Fail($"the scenario's grade limits were changed: {string.Join("; ", run.GradeProblems)}");
+            // These tick-exact limits draw the whole-seconds warning on purpose; only a replaced value is a setup failure.
+            if (!run.Grades.Equals(Limits)) ScenarioContext.Fail($"the scenario's grade limits were changed: {string.Join("; ", run.GradeProblems)}");
             ResultsBench.Player(run).GodMode = true;
             _strike = LifeBench.Strike(ctx, "scenario_results_strike", StrikeDamage);
         }, "god mode on, scenario grade limits");

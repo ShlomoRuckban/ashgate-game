@@ -28,7 +28,7 @@ public class GradeTuningTests
     {
         var t = new GradeTuning
         {
-            ClearTimeTicks = new GradeLimits(10, 20, 30, 40),
+            ClearTimeTicks = new GradeLimits(600, 1200, 1800, 2400),
             MaxCombo = new GradeLimits(4, 3, 2, 0),
             DamageTaken = new GradeLimits(0, 0.1, 0.2, 0.3),
             RevivesUsed = new GradeLimits(0, 1, 2, 3),
@@ -60,7 +60,8 @@ public class GradeTuningTests
     public void Bad_limits_are_reported_and_the_category_falls_back_to_its_defaults(GradeCategory category, GradeLimits bad)
     {
         var defaults = new GradeTuning();
-        var other = new GradeLimits(1, 2, 3, 4);
+        // Whole seconds and whole percents, so no category draws a display warning.
+        var other = new GradeLimits(60, 120, 180, 240);
         var otherCategory = category == GradeCategory.ClearTime ? GradeCategory.RevivesUsed : GradeCategory.ClearTime;
         var t = With(With(defaults, otherCategory, other), category, bad);
 
@@ -171,6 +172,36 @@ public class GradeTuningTests
         var clean = t.Sanitized(out var problems);
         Assert.Single(problems);
         Assert.Equal(new GradeTuning().RewardS, clean.RewardS);
+    }
+
+    [Fact]
+    public void A_damage_limit_that_is_not_a_whole_percent_is_kept_with_a_warning()
+    {
+        var t = new GradeTuning { DamageTaken = new GradeLimits(0.125, 1.0, 2.0, 3.0) };
+        var clean = t.Sanitized(out var problems);
+        var line = Assert.Single(problems);
+        Assert.StartsWith(nameof(GradeTuning.DamageTaken), line);
+        Assert.Contains("whole percent", line);
+        Assert.Equal(t, clean);
+    }
+
+    [Fact]
+    public void A_clear_time_limit_that_is_not_whole_seconds_is_kept_with_a_warning()
+    {
+        var t = new GradeTuning { ClearTimeTicks = new GradeLimits(18_000, 25_200, 36_030, 54_000) };
+        var clean = t.Sanitized(out var problems);
+        var line = Assert.Single(problems);
+        Assert.StartsWith(nameof(GradeTuning.ClearTimeTicks), line);
+        Assert.Contains("whole second", line);
+        Assert.Equal(t, clean);
+    }
+
+    [Fact]
+    public void Damage_limits_that_are_whole_percents_after_float_error_get_no_warning()
+    {
+        var t = new GradeTuning { DamageTaken = new GradeLimits(0.07, 0.11, 0.29, 0.57) };
+        Assert.Same(t, t.Sanitized(out var problems));
+        Assert.Empty(problems);
     }
 
     private static string Name(GradeCategory c) => c switch

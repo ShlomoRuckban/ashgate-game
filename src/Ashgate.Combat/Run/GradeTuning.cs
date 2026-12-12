@@ -118,6 +118,7 @@ public sealed record GradeTuning
     /// A copy where unusable values are back at their defaults, with one line per fix.
     /// A category whose limits are out of order, negative or not finite falls back as a whole,
     /// and so do all five rewards when a better grade would give less than a worse one.
+    /// Limits off the results screen's rounding steps are kept and only warned about.
     /// </summary>
     public GradeTuning Sanitized(out List<string> problems)
     {
@@ -190,8 +191,25 @@ public sealed record GradeTuning
             result = result with { AnyDCap = d.AnyDCap };
         }
 
+        var fixes = found.Count;
+        // The results screen rounds clear time up to a second and damage up to a percent; that only
+        // never reads as a better grade when the limits sit on those steps. Kept, with a warning.
+        if (OffStep(result.ClearTimeTicks, TicksPerSecond))
+            found.Add($"{nameof(ClearTimeTicks)} {Show(result.ClearTimeTicks)}: limits should be whole seconds ({TicksPerSecond} ticks), or the shown time can disagree with the grade");
+        if (OffStep(result.DamageTaken, 0.01))
+            found.Add($"{nameof(DamageTaken)} {Show(result.DamageTaken)}: limits should be whole percents (0.01), or the shown percent can disagree with the grade");
+
         problems = found;
-        return found.Count == 0 ? this : result;
+        return fixes == 0 ? this : result;
+    }
+
+    /// <summary>World ticks per second, the step clear-time limits should sit on.</summary>
+    public const int TicksPerSecond = 60;
+
+    private static bool OffStep(GradeLimits l, double step)
+    {
+        static bool Off(double value, double step) => Math.Abs(value / step - Math.Round(value / step)) > 1e-6;
+        return Off(l.S, step) || Off(l.A, step) || Off(l.B, step) || Off(l.C, step);
     }
 
     private static string Show(GradeLimits l) => $"(S {l.S}, A {l.A}, B {l.B}, C {l.C})";

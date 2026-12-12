@@ -1,4 +1,4 @@
-[gd_scene load_steps=36 format=3]
+[gd_scene load_steps=39 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
 [ext_resource type="Material" path="res://scenes/kit/materials/floor.tres" id="floor_mat"]
@@ -21,6 +21,8 @@
 [ext_resource type="Script" path="res://scripts/UI/ComboHud.cs" id="combo_hud"]
 [ext_resource type="PackedScene" path="res://scenes/kit/SparringPost.tscn" id="sparring_post"]
 [ext_resource type="Resource" path="res://config/guard.tres" id="guard_frames"]
+[ext_resource type="Script" path="res://scripts/Telegraphs/ZonePractice.cs" id="zone_practice"]
+[ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="dark_metal_mat"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.35
@@ -75,6 +77,13 @@ size = Vector3(30.6, 4, 0.3)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_rim_ew"]
 size = Vector3(0.3, 4, 30.6)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_zone_caster"]
+material = ExtResource("dark_metal_mat")
+top_radius = 0.08
+bottom_radius = 0.2
+height = 1.2
+radial_segments = 12
 
 [node name="TestRoom" type="Node3D"]
 
@@ -377,6 +386,20 @@ CycleTicks = 120
 
 [node name="SparringPost" parent="." instance=ExtResource("sparring_post")]
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -10, 0, -10)
+
+[node name="ZonePractice" type="Node3D" parent="."]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 10.5, 0, 10.5)
+script = ExtResource("zone_practice")
+
+[node name="Caster" type="MeshInstance3D" parent="ZonePractice"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+mesh = SubResource("CylinderMesh_zone_caster")
+
+[node name="Label" type="Label3D" parent="ZonePractice"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+pixel_size = 0.004
+billboard = 1
+text = "Zone practice"
 
 [node name="DodgeOverlay" type="CanvasLayer" parent="."]
 script = ExtResource("dodge_overlay")

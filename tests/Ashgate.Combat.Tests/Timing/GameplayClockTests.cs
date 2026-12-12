@@ -69,8 +69,12 @@ public class GameplayClockTests
         AdvanceBy(clock, 20);
         clock.Paused = false;
 
-        AdvanceBy(clock, 6);
+        // Live for exactly the 6-tick jump window counted from the resume, not one tick more.
+        AdvanceBy(clock, 7);
         actions.Now = clock.Tick;
+        Assert.Equal(107, clock.Tick);
+        Assert.False(actions.TryTakeJump());
+        actions.Now = clock.Tick - 1;
         Assert.True(actions.TryTakeJump());
     }
 }

@@ -15,7 +15,7 @@ namespace Ashgate.Characters;
 /// The rig sits at the pivot (player head height) with yaw and pitch; the
 /// <see cref="Camera3D"/> child is placed at the shoulder offset and arm length.
 /// </summary>
-public partial class ThirdPersonCamera : Node3D
+public partial class ThirdPersonCamera : Node3D, IMouseCapture
 {
     /// <summary>Group the camera rig is in, so tools can find it from any scene.</summary>
     public const string Group = "player_camera";
@@ -120,6 +120,7 @@ public partial class ThirdPersonCamera : Node3D
         PhysicsInterpolationMode = PhysicsInterpolationModeEnum.Off; // moved every rendered frame
         _target = GetNodeOrNull<Node3D>(TargetPath);
         _input = GetNodeOrNull<PlayerInput>(PlayerInputPath);
+        if (_input is not null) _input.MouseCapture = this;
         _camera = GetNodeOrNull<Camera3D>(CameraPath);
         _targetVisual = GetNodeOrNull<Node3D>(TargetVisualPath);
         if (_target is null || _camera is null)
@@ -149,6 +150,7 @@ public partial class ThirdPersonCamera : Node3D
     public override void _ExitTree()
     {
         if (_target is PlayerController player) player.Teleported -= Snap;
+        if (_input?.MouseCapture == this) _input.MouseCapture = null;
     }
 
     public override void _Notification(int what)
@@ -165,20 +167,14 @@ public partial class ThirdPersonCamera : Node3D
         if (Input.MouseMode == Input.MouseModeEnum.Captured) Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
-    /// <summary>Takes the mouse again once look is unblocked (the system menu calls this when it closes).</summary>
+    /// <summary>Takes the mouse again once look is unblocked (the system menu calls this when it closes, PlayerInput on a click into the game).</summary>
     public void Recapture() => _captureWanted = true;
 
     public override void _UnhandledInput(InputEvent @event)
     {
         if (LookBlocked) return;
-        if (@event is InputEventMouseButton { Pressed: true } button && IsClick(button.ButtonIndex) && !_captureWanted)
-        {
-            // Clicking into the game takes the mouse back after a focus loss. Not the wheel:
-            // Windows sends it to an unfocused window under the cursor.
-            _captureWanted = true;
-            _input?.DropPress(@event);
-        }
-        else if (@event is InputEventMouseMotion motion && WantedMouseMode == Input.MouseModeEnum.Captured)
+        // The click that takes the mouse back after a focus loss is handled by PlayerInput (MouseCapture).
+        if (@event is InputEventMouseMotion motion && WantedMouseMode == Input.MouseModeEnum.Captured)
         {
             var delta = motion.ScreenRelative;
             var degrees = MouseSensitivity;
@@ -267,9 +263,6 @@ public partial class ThirdPersonCamera : Node3D
     {
         if (_input is not null) _input.CameraYaw = _yaw;
     }
-
-    private static bool IsClick(MouseButton button) =>
-        button is MouseButton.Left or MouseButton.Right or MouseButton.Middle or MouseButton.Xbutton1 or MouseButton.Xbutton2;
 
     private void ApplyMouseMode()
     {

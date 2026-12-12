@@ -116,14 +116,17 @@ public sealed class InputBuffer
 
     /// <summary>
     /// Call when a sequence fires: its <paramref name="matchedPresses"/> newest presses
-    /// are consumed and the next <see cref="Chain"/> starts with the next press, so
-    /// neither the sequence nor its last press can fire again. Other buffered presses
-    /// (a dodge or jump pressed before the sequence) stay consumable.
+    /// and every older attack click are consumed, and the next <see cref="Chain"/> starts
+    /// with the next press, so neither the sequence nor a click before it can fire again.
+    /// Other buffered presses (a dodge, jump or guard pressed before the sequence) stay consumable.
     /// </summary>
     public void EndChain(int matchedPresses)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(matchedPresses);
-        for (var i = Math.Max(0, _entries.Count - matchedPresses); i < _entries.Count; i++) _entries[i].Consumed = true;
+        var firstMatched = Math.Max(0, _entries.Count - matchedPresses);
+        for (var i = 0; i < _entries.Count; i++)
+            if (i >= firstMatched || _entries[i].Command.Kind is CommandKind.AttackLeft or CommandKind.AttackRight)
+                _entries[i].Consumed = true;
         _chainStart = _entries.Count;
     }
 

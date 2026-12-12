@@ -161,8 +161,9 @@ public sealed class SequenceMatcher<TId> where TId : notnull
     /// Fires the best match in the buffer's chain at <paramref name="now"/> that
     /// <paramref name="canFire"/> allows (it says no for a skill on cooldown or
     /// short of MP), then ends the chain (<see cref="InputBuffer.EndChain"/>), consuming
-    /// only the presses the sequence matched, so they can't fire again or also count
-    /// as buffered basic attacks; a buffered dodge or jump survives.
+    /// the presses the sequence matched and every older attack click, so none of them
+    /// can fire again or also count as a buffered basic attack; a buffered dodge, jump
+    /// or guard survives.
     /// The chain's last press must be unconsumed: a press that already fell back to
     /// a basic attack can't fire a sequence later.
     /// If nothing can fire, the buffer is left untouched and the presses fall back

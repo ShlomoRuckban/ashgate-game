@@ -5,6 +5,7 @@ using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Controls;
 using Ashgate.Testing;
+using Ashgate.UI;
 using Godot;
 
 namespace Ashgate.Scenarios;
@@ -239,6 +240,7 @@ public sealed class GameplayClockPauseScenario : Scenario
 public sealed class IgnoredClicksScenario : Scenario
 {
     private int _bufferedBefore;
+    private int _blockerClicks;
 
     public override string Name => "ignored_clicks";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -289,8 +291,31 @@ public sealed class IgnoredClicksScenario : Scenario
         // Control: the next click attacks again.
         s.At(88, _ => Mouse(MouseButton.Left, true), "LMB down")
             .At(89, _ => Mouse(MouseButton.Left, false), "LMB up")
-            .Check(90, "the click after the recapture is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
-            .End(90);
+            .Check(90, "the click after the recapture is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }]);
+
+        // A full-screen control that stops mouse events doesn't let the recapture click through as an attack.
+        s.At(92, ctx =>
+            {
+                var layer = new CanvasLayer { Name = "StopLayer" };
+                var blocker = new Control { Name = "Blocker", MouseFilter = Control.MouseFilterEnum.Stop };
+                layer.AddChild(blocker);
+                ctx.Scene.AddChild(layer);
+                blocker.Size = new Vector2(100000, 100000);
+                blocker.GuiInput += e => { if (e is InputEventMouseButton { Pressed: true }) _blockerClicks++; };
+            }, "cover the screen with a Stop control")
+            .At(93, ctx =>
+            {
+                ctx.Tree.Root.PropagateNotification((int)Node.NotificationApplicationFocusOut);
+                _bufferedBefore = Pi(ctx).Buffer.Count;
+            }, "the window loses focus again")
+            .Check(94, "the camera gave the mouse up", ctx => !Cam(ctx).CaptureWanted)
+            .At(95, _ => Mouse(MouseButton.Left, true), "click on the control")
+            .At(96, _ => Mouse(MouseButton.Left, false), "release the click")
+            .Check(97, "the control got the click", _ => _blockerClicks == 1)
+            .Check(97, "the click over the control took the mouse back", ctx => Cam(ctx).CaptureWanted);
+        NoClickPresses(s, 96, 116, "after the recapture click over a Stop control");
+        s.Check(116, "that click left nothing in the buffer", ctx => Pi(ctx).Buffer.Count == _bufferedBefore)
+            .End(116);
     }
 
     /// <summary>No attack press in the frame gameplay read on each frame from <paramref name="from"/> to <paramref name="to"/>.</summary>
@@ -303,9 +328,126 @@ public sealed class IgnoredClicksScenario : Scenario
 
     // Device 0 like the real mouse: the InputMap's mouse bindings only match device 0.
     private static void Mouse(MouseButton button, bool pressed) =>
-        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = button, Pressed = pressed });
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = button, Pressed = pressed, Position = new Vector2(8, 8), GlobalPosition = new Vector2(8, 8) });
 
     private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
 
     private static ThirdPersonCamera Cam(ScenarioContext ctx) => ctx.Get<ThirdPersonCamera>("PlayerCamera");
+}
+
+/// <summary>
+/// Click drops go by "this press came from a mouse button", for every gameplay
+/// action: a keyboard-bound attack still works with Ctrl held, guard rebound to
+/// RMB is dropped under Ctrl, and a side button bound to a skill slot leaves no
+/// skill press when its click takes the mouse back.
+/// </summary>
+public sealed class MouseClickDropsScenario : Scenario
+{
+    public override string Name => "mouse_click_drops";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(2, _ =>
+        {
+            InputMap.ActionAddEvent(InputActions.AttackLeft, new InputEventKey { PhysicalKeycode = Key.K });
+            InputMap.ActionAddEvent(InputActions.Guard, new InputEventMouseButton { ButtonIndex = MouseButton.Right });
+            InputMap.ActionAddEvent(InputActions.Skill(3), new InputEventMouseButton { ButtonIndex = MouseButton.Xbutton1 });
+        }, "bind K to attack_left, RMB also to guard, mouse button 4 to skill 3");
+
+        // Ctrl + a keyboard-bound attack is still an attack.
+        s.Press(5, InputActions.ShowCursor)
+            .At(6, _ => KeyEvent(Key.K, true), "K down with Ctrl held")
+            .At(7, _ => KeyEvent(Key.K, false), "K up")
+            .Check(8, "Ctrl + K is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
+
+            // Ctrl + RMB, bound to attack_right and guard: neither.
+            .At(9, _ => Mouse(MouseButton.Right, true), "RMB down with Ctrl held")
+            .At(10, _ => Mouse(MouseButton.Right, false), "RMB up")
+            .Release(12, InputActions.ShowCursor);
+        for (var f = 10; f <= 16; f++)
+            s.Check(f, "no attack or guard press from Ctrl + RMB", ctx => Pi(ctx).Frame.Presses.Count == 0);
+
+        // Focus loss, then mouse button 4 (skill 3) takes the mouse back: no skill press.
+        s.At(18, ctx => ctx.Tree.Root.PropagateNotification((int)Node.NotificationApplicationFocusOut), "the window loses focus")
+            .Check(19, "the camera gave the mouse up", ctx => !Cam(ctx).CaptureWanted)
+            .At(20, _ => Mouse(MouseButton.Xbutton1, true), "mouse button 4 down")
+            .At(21, _ => Mouse(MouseButton.Xbutton1, false), "mouse button 4 up")
+            .Check(22, "mouse button 4 took the mouse back", ctx => Cam(ctx).CaptureWanted);
+        for (var f = 21; f <= 27; f++)
+            s.Check(f, "no skill press from the recapture click", ctx => Pi(ctx).Frame.Presses.Count == 0);
+
+        // Control: the next mouse button 4 click is a skill press.
+        s.At(29, _ => Mouse(MouseButton.Xbutton1, true), "mouse button 4 down")
+            .At(30, _ => Mouse(MouseButton.Xbutton1, false), "mouse button 4 up")
+            .Check(31, "mouse button 4 is skill slot 3", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.Skill, Slot: 3 }])
+            .At(32, ctx => InputBindings.Apply(InputBindings.LoadDefaults(out _)), "restore the default bindings")
+            .End(32);
+    }
+
+    // Device 0 like the real mouse and keyboard: the InputMap's bindings only match device 0.
+    private static void Mouse(MouseButton button, bool pressed) =>
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = button, Pressed = pressed });
+
+    private static void KeyEvent(Key key, bool pressed) =>
+        Input.ParseInputEvent(new InputEventKey { PhysicalKeycode = key, Keycode = key, Pressed = pressed });
+
+    private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
+
+    private static ThirdPersonCamera Cam(ScenarioContext ctx) => ctx.Get<ThirdPersonCamera>("PlayerCamera");
+}
+
+/// <summary>
+/// A click dropped under Ctrl, released while the system menu is open, doesn't
+/// leave a stale drop that eats the next real click after the menu closes.
+/// Frames are the ones gameplay sees each change on (mouse events are sent a frame earlier).
+/// </summary>
+public sealed class DroppedClickClearedWhileMenuOpenScenario : Scenario
+{
+    public override string Name => "dropped_click_cleared_while_menu_open";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .Press(5, InputActions.ShowCursor)
+        .At(5, _ => Mouse(MouseButton.Left, true), "LMB down (seen on frame 6)")
+        .Tap(8, InputActions.SystemMenu)
+        .Check(9, "the menu is open and input is off", ctx => SystemMenu.IsOpenIn(ctx.Tree) && !Pi(ctx).Enabled)
+        .At(9, _ => Mouse(MouseButton.Left, false), "LMB up (seen on frame 10)")
+        .Release(11, InputActions.ShowCursor)
+        .Tap(14, InputActions.SystemMenu)
+        .Check(15, "the menu is closed and input is back", ctx => !SystemMenu.IsOpenIn(ctx.Tree) && Pi(ctx).Enabled)
+        .Check(15, "no press reached gameplay so far", ctx => Pi(ctx).Buffer.Count == 0)
+        .At(19, _ => Mouse(MouseButton.Left, true), "LMB down (seen on frame 20)")
+        .At(20, _ => Mouse(MouseButton.Left, false), "LMB up")
+        .Check(21, "the click after the menu is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
+
+        // Again, but the next click arrives on the very tick the menu closes (queued right after
+        // the close), so the drop must already be cleared while the menu was open.
+        .Press(23, InputActions.ShowCursor)
+        .At(23, _ => Mouse(MouseButton.Left, true), "LMB down (seen on frame 24)")
+        .Tap(26, InputActions.SystemMenu)
+        .Check(27, "the menu is open again", ctx => SystemMenu.IsOpenIn(ctx.Tree) && !Pi(ctx).Enabled)
+        .At(27, _ => Mouse(MouseButton.Left, false), "LMB up (seen on frame 28)")
+        .Release(29, InputActions.ShowCursor)
+        .At(31, _ =>
+        {
+            MenuAction(true);
+            Mouse(MouseButton.Left, true);
+        }, "close the menu and click right after it (both seen on frame 32)")
+        .At(32, _ =>
+        {
+            MenuAction(false);
+            Mouse(MouseButton.Left, false);
+        }, "release both")
+        .Check(33, "the menu closed on that tick", ctx => !SystemMenu.IsOpenIn(ctx.Tree) && Pi(ctx).Enabled)
+        .Check(33, "the click on the closing tick is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
+        .End(33);
+
+    private static void Mouse(MouseButton button, bool pressed) =>
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = button, Pressed = pressed });
+
+    private static void MenuAction(bool pressed) =>
+        Input.ParseInputEvent(new InputEventAction { Action = InputActions.SystemMenu, Pressed = pressed, Strength = pressed ? 1f : 0f });
+
+    private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
 }

@@ -319,4 +319,22 @@ public class InputSequenceTests
         Assert.False(buffer.TryConsume(5, CommandKind.Jump, out _));
         Assert.True(buffer.TryConsume(5, CommandKind.Dodge, out _));
     }
+
+    [Fact]
+    public void sequence_drops_older_clicks()
+    {
+        var buffer = new InputBuffer(18);
+        var m = Matcher(("rising", "S+L"));
+        buffer.Add(R(tick: 0));
+        buffer.Add(new InputCommand(0, CommandKind.Guard, Direction.None));
+        buffer.Add(L(tick: 1));
+        buffer.Add(Dodge(tick: 1));
+        buffer.Add(L(Direction.Back, tick: 2));
+
+        Assert.True(m.TryFire(buffer, 2, Any, out _));
+        Assert.False(buffer.TryConsume(3, CommandKind.AttackLeft, out _));
+        Assert.False(buffer.TryConsume(3, CommandKind.AttackRight, out _));
+        Assert.True(buffer.TryConsume(3, CommandKind.Dodge, out _));
+        Assert.True(buffer.TryConsume(3, CommandKind.Guard, out _));
+    }
 }

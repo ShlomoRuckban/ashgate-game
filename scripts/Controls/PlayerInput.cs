@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Timing;
@@ -66,6 +67,12 @@ public partial class PlayerInput : Node
     /// </summary>
     public float CameraYaw { get; set; }
 
+    /// <summary>
+    /// The mouse capture this input's clicks can take back (the camera sets itself here).
+    /// A click while capture isn't wanted recaptures and is not gameplay input.
+    /// </summary>
+    public IMouseCapture? MouseCapture { get; set; }
+
     private static readonly StringName MoveLeft = InputActions.MoveLeft;
     private static readonly StringName MoveRight = InputActions.MoveRight;
     private static readonly StringName MoveBack = InputActions.MoveBack;
@@ -81,13 +88,13 @@ public partial class PlayerInput : Node
         (InputActions.DownAttack, HeldButtons.DownAttack),
     ];
 
-    private const HeldButtons Clicks = HeldButtons.AttackLeft | HeldButtons.AttackRight;
-
-    // Buttons whose current press is not gameplay input, ignored until released.
-    private HeldButtons _dropped;
-
     private static readonly StringName[] SkillActions =
         Enumerable.Range(1, CommandTranslator.SkillSlots).Select(s => (StringName)InputActions.Skill(s)).ToArray();
+
+    private static readonly StringName[] GameplayActions = Buttons.Select(b => b.Action).Concat(SkillActions).ToArray();
+
+    // Actions whose current press came from a click that isn't gameplay input; ignored until released.
+    private readonly HashSet<StringName> _dropped = [];
 
     public override void _Ready()
     {
@@ -109,19 +116,34 @@ public partial class PlayerInput : Node
         var raw = Active
             ? Sample(CameraYaw)
             : new RawInput(System.Numerics.Vector2.Zero, HeldButtons.None, HeldButtons.None, CameraYaw: CameraYaw);
+        // After sampling, so a dropped click pressed and released within one tick is still skipped.
+        _dropped.RemoveWhere(action => !Input.IsActionPressed(action));
         Frame = CommandTranslator.Translate(Clock.Tick, raw, DirectionDeadzone);
         Buffer.AddRange(Frame.Presses);
     }
 
     /// <summary>
-    /// The click in <paramref name="event"/> took the mouse back (the camera calls this),
-    /// so every button it is bound to reads as not pressed until it is released.
+    /// Decides about every mouse click here, before the GUI can take the event: a click
+    /// with the cursor shown (Ctrl held), while input is off, or one that takes the mouse
+    /// back after a focus loss is not gameplay input, so every gameplay action it is bound
+    /// to reads as not pressed until released. Keyboard presses are never dropped.
     /// </summary>
-    public void DropPress(InputEvent @event)
+    public override void _Input(InputEvent @event)
     {
-        foreach (var (action, button) in Buttons)
-            if (@event.IsAction(action)) _dropped |= button;
+        if (@event is not InputEventMouseButton { Pressed: true } click || !IsClick(click.ButtonIndex)) return;
+        var off = !Enabled || TextFieldFocused();
+        var recapture = !off && MouseCapture is { CaptureWanted: false };
+        if (off || recapture || Input.IsActionPressed(InputActions.ShowCursor))
+        {
+            foreach (var action in GameplayActions)
+                if (@event.IsAction(action)) _dropped.Add(action);
+        }
+        if (recapture) MouseCapture!.Recapture();
     }
+
+    /// <summary>Mouse buttons that count as a click. Not the wheel: Windows sends it to an unfocused window under the cursor.</summary>
+    private static bool IsClick(MouseButton button) =>
+        button is MouseButton.Left or MouseButton.Right or MouseButton.Middle or MouseButton.Xbutton1 or MouseButton.Xbutton2;
 
     /// <summary>
     /// Sets <see cref="Enabled"/> on every PlayerInput in the tree, and on any added
@@ -163,26 +185,18 @@ public partial class PlayerInput : Node
     private RawInput Sample(float cameraYaw)
     {
         var move = Input.GetVector(MoveLeft, MoveRight, MoveBack, MoveForward);
-        // With Ctrl held the cursor is shown, so a click is for the UI, not an attack.
-        var cursorShown = Input.IsActionPressed(InputActions.ShowCursor);
         var justPressed = HeldButtons.None;
         var held = HeldButtons.None;
         foreach (var (action, button) in Buttons)
         {
-            var pressed = Input.IsActionPressed(action);
-            if (Input.IsActionJustPressed(action) && cursorShown && (Clicks & button) != 0) _dropped |= button;
-            if ((_dropped & button) != 0)
-            {
-                if (!pressed) _dropped &= ~button;
-                continue;
-            }
+            if (_dropped.Contains(action)) continue;
             // A press and release inside one tick reads as just pressed but not held; it still counts.
             if (Input.IsActionJustPressed(action)) justPressed |= button;
-            if (pressed) held |= button;
+            if (Input.IsActionPressed(action)) held |= button;
         }
         var skills = 0;
         for (var slot = 1; slot <= SkillActions.Length; slot++)
-            if (Input.IsActionJustPressed(SkillActions[slot - 1])) skills |= RawInput.SkillBit(slot);
+            if (!_dropped.Contains(SkillActions[slot - 1]) && Input.IsActionJustPressed(SkillActions[slot - 1])) skills |= RawInput.SkillBit(slot);
         return new RawInput(new System.Numerics.Vector2(move.X, move.Y), justPressed, held, skills, cameraYaw);
     }
 }

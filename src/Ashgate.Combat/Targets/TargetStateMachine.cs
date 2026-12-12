@@ -57,6 +57,15 @@ public sealed record TargetTuning
     /// </summary>
     public float PopPeakDrop { get; init; } = 0.2f;
 
+    /// <summary>Smallest <see cref="PopPeakDrop"/> sanitizing allows, metres: at 0 the pops hang near the launch peak again.</summary>
+    public const float MinPopPeakDrop = 0.05f;
+
+    /// <summary>
+    /// Least a pop must lift the feet above where they are hit, metres; a hit that would lift
+    /// less isn't a pop (no lift, no pop used), so it doesn't spend a pop on a twitch.
+    /// </summary>
+    public float MinPopLift { get; init; } = 0.15f;
+
     /// <summary>Ticks the target lies on the ground after landing from a launch.</summary>
     public int DownedTicks { get; init; } = 60;
 
@@ -114,10 +123,20 @@ public sealed record TargetTuning
             problems.Add($"{nameof(PopHeight)} {PopHeight} must be 0 or more; using {defaults.PopHeight}");
             result = result with { PopHeight = defaults.PopHeight };
         }
-        if (!(PopPeakDrop >= 0f) || !float.IsFinite(PopPeakDrop) || PopPeakDrop > MaxLaunchHeight)
+        if (!float.IsFinite(PopPeakDrop) || PopPeakDrop > MaxLaunchHeight)
         {
-            problems.Add($"{nameof(PopPeakDrop)} {PopPeakDrop} must be 0 to {MaxLaunchHeight}; using {defaults.PopPeakDrop}");
+            problems.Add($"{nameof(PopPeakDrop)} {PopPeakDrop} must be {MinPopPeakDrop} to {MaxLaunchHeight}; using {defaults.PopPeakDrop}");
             result = result with { PopPeakDrop = defaults.PopPeakDrop };
+        }
+        else if (PopPeakDrop < MinPopPeakDrop)
+        {
+            problems.Add($"{nameof(PopPeakDrop)} {PopPeakDrop} is below {MinPopPeakDrop}, which lets pops hang near the launch peak again; using {MinPopPeakDrop}");
+            result = result with { PopPeakDrop = MinPopPeakDrop };
+        }
+        if (!(MinPopLift >= 0f) || !float.IsFinite(MinPopLift) || MinPopLift > MaxLaunchHeight)
+        {
+            problems.Add($"{nameof(MinPopLift)} {MinPopLift} must be 0 to {MaxLaunchHeight}; using {defaults.MinPopLift}");
+            result = result with { MinPopLift = defaults.MinPopLift };
         }
         if (!(SlamDriveSpeed > 0f) || !float.IsFinite(SlamDriveSpeed))
         {
@@ -286,15 +305,17 @@ public sealed class TargetStateMachine
     /// speed so the feet peak at that pop's rise above where they are, but at least
     /// <see cref="TargetTuning.PopPeakDrop"/> below <see cref="LastPeak"/> (so never
     /// above <see cref="PeakHeight"/>). Only a pop that would take the target higher than
-    /// its current flight is already heading is used; any other hit leaves the motion,
-    /// the peak and the pops alone, so a hit never shortens the airtime.
-    /// Once the pops are used up, hits leave the fall alone.
+    /// its current flight is already heading, and by at least <see cref="TargetTuning.MinPopLift"/>
+    /// above where it is, is used; any other hit leaves the motion, the peak and the pops
+    /// alone, so a hit never shortens the airtime. Once the pops are used up, hits leave the fall alone.
     /// </summary>
     private void Pop()
     {
         var rise = Tuning.PopRise(_popsUsed);
         if (rise <= 0f) return;
         var peak = MathF.Min(_height + rise, _lastPeak - Tuning.PopPeakDrop);
+        // The tolerance lets a pop whose rise equals MinPopLift through despite float rounding.
+        if (peak - _height < Tuning.MinPopLift - 1e-4f) return;
         if (peak <= _height + RiseForSpeed(_verticalSpeed)) return;
         _popsUsed++;
         _verticalSpeed = SpeedForRise(peak - _height);

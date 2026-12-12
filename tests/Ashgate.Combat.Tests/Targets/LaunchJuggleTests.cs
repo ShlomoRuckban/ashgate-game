@@ -244,7 +244,7 @@ public class LaunchJuggleTests
         var lastPeak = b.M.PeakHeight;
         for (var i = 0; i < t.PopCount; i++)
         {
-            FallBelow(b, lastPeak - t.PopPeakDrop - 0.05f);
+            FallBelow(b, lastPeak - t.PopPeakDrop - t.MinPopLift - 0.05f);
             var height = b.M.Height;
             b.M.TakeHit(HitOutcome.Hit);
             Assert.Equal(i + 1, b.M.PopsUsed);
@@ -385,7 +385,7 @@ public class LaunchJuggleTests
         b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
         for (var i = 0; i < 4; i++)
         {
-            FallBelow(b, b.M.LastPeak - t.PopPeakDrop - 0.05f);
+            FallBelow(b, b.M.LastPeak - t.PopPeakDrop - t.MinPopLift - 0.05f);
             b.M.TakeHit(HitOutcome.Hit);
         }
         Assert.Equal(4, b.M.PopsUsed);
@@ -414,7 +414,7 @@ public class LaunchJuggleTests
         b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
         for (var i = 0; i < 2; i++)
         {
-            FallBelow(b, b.M.LastPeak - b.M.Tuning.PopPeakDrop - 0.05f);
+            FallBelow(b, b.M.LastPeak - b.M.Tuning.PopPeakDrop - b.M.Tuning.MinPopLift - 0.05f);
             b.M.TakeHit(HitOutcome.Hit);
         }
         Assert.Equal(2, b.M.PopsUsed);
@@ -458,7 +458,7 @@ public class LaunchJuggleTests
             var expected = JuggleMath.RiseSeconds(t, Math.Min(t.PopRise(i), peak)) + JuggleMath.FallSeconds(t, peak);
             Assert.Equal(expected, JuggleMath.PopAirtimeSeconds(t, i), 6);
         }
-        Assert.True(JuggleMath.AirtimeBoundTicks(t) < JuggleMath.AirtimeBoundTicks(t with { PopPeakDrop = 0f }));
+        Assert.True(JuggleMath.AirtimeBoundTicks(t) < JuggleMath.AirtimeBoundTicks(t with { PopPeakDrop = TargetTuning.MinPopPeakDrop }));
         var noLift = t with { PopPeakDrop = t.LaunchHeight };
         Assert.All(Enumerable.Range(0, t.PopCount), i => Assert.Equal(0, JuggleMath.PopAirtimeSeconds(noLift, i)));
     }
@@ -641,7 +641,7 @@ public class LaunchJuggleTests
         var bad = new TargetTuning
         {
             LaunchHeight = 0f, PopHeight = float.NaN, PopCount = -1, DownedTicks = -2, GetUpTicks = -3, GetUpInvulnerableTicks = -4,
-            RelaunchGuardTicks = -5, PopPeakDrop = -0.1f,
+            RelaunchGuardTicks = -5, MinPopLift = -0.1f,
         }.Sanitized(out var problems);
         Assert.Equal(new TargetTuning() with { }, bad);
         Assert.Equal(8, problems.Count);
@@ -652,7 +652,40 @@ public class LaunchJuggleTests
             Assert.Equal(new TargetTuning().PopPeakDrop, new TargetTuning { PopPeakDrop = drop }.Sanitized(out var dropProblems).PopPeakDrop);
             Assert.Single(dropProblems);
         }
-        Assert.Equal(0f, new TargetTuning { PopPeakDrop = 0f }.Sanitized(out var zero).PopPeakDrop);
-        Assert.Empty(zero);
+        foreach (var lift in new[] { float.NaN, float.NegativeInfinity, TargetTuning.MaxLaunchHeight + 0.1f })
+        {
+            Assert.Equal(new TargetTuning().MinPopLift, new TargetTuning { MinPopLift = lift }.Sanitized(out var liftProblems).MinPopLift);
+            Assert.Single(liftProblems);
+        }
+        Assert.Equal(0f, new TargetTuning { MinPopLift = 0f }.Sanitized(out var noLift).MinPopLift);
+        Assert.Empty(noLift);
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(-0.3f)]
+    [InlineData(0.049f)]
+    public void Sanitizing_raises_a_pop_peak_drop_below_the_minimum_to_it(float drop)
+    {
+        var sane = new TargetTuning { PopPeakDrop = drop }.Sanitized(out var problems);
+        Assert.Equal(TargetTuning.MinPopPeakDrop, sane.PopPeakDrop);
+        Assert.Single(problems);
+        Assert.Equal(TargetTuning.MinPopPeakDrop, new TargetTuning { PopPeakDrop = TargetTuning.MinPopPeakDrop }.Sanitized(out var atMin).PopPeakDrop);
+        Assert.Empty(atMin);
+    }
+
+    [Fact]
+    public void A_hit_that_would_lift_less_than_the_minimum_is_not_a_pop()
+    {
+        var t = new TargetTuning();
+        var b = new Body(t);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        FallBelow(b, b.M.LastPeak - t.PopPeakDrop - 0.01f);
+        var falling = b.M.Velocity.Y;
+        var lastPeak = b.M.LastPeak;
+        b.M.TakeHit(HitOutcome.Hit);
+        Assert.Equal(0, b.M.PopsUsed);
+        Assert.Equal(falling, b.M.Velocity.Y);
+        Assert.Equal(lastPeak, b.M.LastPeak);
     }
 }

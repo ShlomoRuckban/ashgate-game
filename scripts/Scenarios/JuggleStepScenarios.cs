@@ -31,6 +31,9 @@ public abstract class LaunchThenClicksScenario : Scenario
         public float Peak = float.MinValue;
         public bool Popped;
 
+        /// <summary>The dummy started a hit jolt for this hit.</summary>
+        public bool Jolted;
+
         /// <summary>The frame the hit was first seen on.</summary>
         public int Frame = int.MaxValue;
 
@@ -39,6 +42,8 @@ public abstract class LaunchThenClicksScenario : Scenario
     }
 
     private int _popsSeen;
+    private int _joltsSeen;
+    private bool _shotJolt;
 
     private protected readonly LaunchWatch W = new();
     protected readonly List<AirHit> AirHits = [];
@@ -65,8 +70,12 @@ public abstract class LaunchThenClicksScenario : Scenario
                 dummy.HitReceived += hit =>
                 {
                     if (hit.Kind != AttackKind.Basic || hit.Outcome != HitOutcome.Hit || dummy.State.State != TargetState.Airborne) return;
-                    AirHits.Add(new AirHit { SpeedAfter = dummy.State.Velocity.Y, Popped = dummy.State.PopsUsed > _popsSeen });
+                    AirHits.Add(new AirHit
+                    {
+                        SpeedAfter = dummy.State.Velocity.Y, Popped = dummy.State.PopsUsed > _popsSeen, Jolted = dummy.Jolts > _joltsSeen,
+                    });
                     _popsSeen = dummy.State.PopsUsed;
+                    _joltsSeen = dummy.Jolts;
                 };
             }, "player 1 m in front of the dummy");
         LaunchWatch.EveryFrame(s, W, Begin, Last, Drive);
@@ -75,7 +84,7 @@ public abstract class LaunchThenClicksScenario : Scenario
                 var p = LaunchWatch.Player(ctx);
                 ctx.Log($"hits: {string.Join(", ", W.Hits.Select(h => $"{h.Hit.AttackId}/{h.Hit.Outcome}/{h.Before}@{h.Hit.Tick}"))}");
                 ctx.Log("air hits (height, speed after, pop peak): "
-                    + string.Join("; ", AirHits.Select(h => $"{h.Height:0.000} m, {h.SpeedAfter:0.000} m/s, {(h.Popped ? $"{h.Peak:0.000} m" : "no pop")}")));
+                    + string.Join("; ", AirHits.Select(h => $"{h.Height:0.000} m, {h.SpeedAfter:0.000} m/s, {(h.Popped ? $"{h.Peak:0.000} m" : "no pop")}{(h.Jolted ? ", jolt" : "")}")));
                 var ids = W.Hits.Where(h => h.Hit.Outcome == HitOutcome.Hit).Select(h => h.Hit.AttackId);
                 var steps = Enumerable.Range(1, Clicks).Select(i => p.AttackId(new ChainStep(AttackButton.Left, i)));
                 return ids.SequenceEqual(steps.Prepend(p.LauncherAttackId))
@@ -91,6 +100,9 @@ public abstract class LaunchThenClicksScenario : Scenario
     /// <summary>Whether L1 may be clicked yet (from the launcher's chain window on by default).</summary>
     protected virtual bool ReadyForFirstClick(TrainingDummy dummy, float height) => true;
 
+    /// <summary>Turns the camera to a side view after the launcher starts (screenshots); clicks carry no direction, so the attacks keep their facing.</summary>
+    protected virtual bool SideView => false;
+
     /// <summary>L1 is clicked on the first ready tick inside the launcher's chain window, not only on its first tick.</summary>
     protected virtual bool LateFirstClick => false;
 
@@ -103,6 +115,11 @@ public abstract class LaunchThenClicksScenario : Scenario
     private void Drive(ScenarioContext ctx)
     {
         var dummy = LaunchWatch.Dummy(ctx);
+        if (!_shotJolt && dummy.JoltTicksLeft > 0 && dummy.JoltTicksLeft <= dummy.JoltTicks - 2)
+        {
+            ctx.Screenshot("jolt");
+            _shotJolt = true;
+        }
         if (W.LaunchWorldTick is not null && W.LandWorldTick is null && dummy.State.State == TargetState.Airborne)
         {
             var height = dummy.GlobalPosition.Y - _floorY;
@@ -129,6 +146,9 @@ public abstract class LaunchThenClicksScenario : Scenario
             _lastTap = ctx.Frame;
             return;
         }
+        // A side view for the screenshots, once the launcher has faced the camera's forward.
+        if (SideView && ctx.Frame == Begin + AttackWatch.InputLatency + 1)
+            PlayerMovementScenario.Camera(ctx).SetLook(Mathf.DegToRad(100), Mathf.DegToRad(-10));
         if (_clicks >= Clicks || W.Launches.Count == 0 || ctx.Frame - _lastTap < 3) return;
         if (_clicks == 0 && !ReadyForFirstClick(dummy, dummy.GlobalPosition.Y - _floorY)) return;
         var chain = LaunchWatch.Player(ctx).Motor.Chain;
@@ -217,5 +237,37 @@ public sealed class LaunchThenL1WhileRisingNotShorterScenario : LaunchThenClicks
         {
             ctx.Log($"airtime {OwnAirtime} own ticks; launch alone {LaunchAloneTicks(ctx)} own ticks");
             return OwnAirtime >= LaunchAloneTicks(ctx);
+        });
+}
+
+/// <summary>
+/// Launch, then L1, L2 and L3 each on the first tick of its chain window (L1 on the
+/// launcher's), with no wait for height: the dummy lands within the airtime bound and
+/// no sooner than after a launch alone, and every hit on it that didn't pop jolted it.
+/// </summary>
+public sealed class JuggleNaturalChainScenario : LaunchThenClicksScenario
+{
+    public override string Name => "juggle_natural_chain";
+    protected override int Clicks => 3;
+    protected override bool SideView => true;
+
+    protected override void BuildChecks(ScenarioScript s) => s
+        .Check(Last, "it landed within the airtime bound: own ticks, and world ticks with the hits' hit-stop added", ctx =>
+        {
+            var bound = JuggleMath.AirtimeBoundTicks(LaunchWatch.Dummy(ctx).State.Tuning);
+            var world = W.LandWorldTick - W.LaunchWorldTick;
+            ctx.Log($"airtime {OwnAirtime} own, {world} world ticks; bound {bound}, hit-stop {W.HitStopInAirtime}");
+            return OwnAirtime <= bound && world <= bound + W.HitStopInAirtime;
+        })
+        .Check(Last, "no hit shortened the airtime below a launch alone's", ctx =>
+        {
+            ctx.Log($"airtime {OwnAirtime} own ticks; launch alone {LaunchAloneTicks(ctx)}");
+            return OwnAirtime >= LaunchAloneTicks(ctx);
+        })
+        .Check(Last, "every hit that didn't pop jolted the dummy, and no pop did", ctx =>
+        {
+            ctx.Log($"popped: {string.Join(", ", AirHits.Select((h, i) => $"L{i + 1} {(h.Popped ? "pop" : "no pop")}{(h.Jolted ? " + jolt" : "")}"))}; "
+                + $"jolts {LaunchWatch.Dummy(ctx).Jolts}");
+            return AirHits.Count == Clicks && AirHits.All(h => h.Jolted == !h.Popped) && AirHits.Any(h => !h.Popped);
         });
 }

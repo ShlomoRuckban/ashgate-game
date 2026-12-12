@@ -375,4 +375,50 @@ public class RoomFlowTests
     {
         Assert.Throws<ArgumentException>(() => new RoomFlow(new RoomData { AllWavesDropped = true, Waves = [Wave(0, "a")] }));
     }
+
+    [Fact]
+    public void Clearing_opens_the_exit_by_default()
+    {
+        var events = new List<RoomEvent>();
+        var room = Sealed(events, Wave(0, "a"));
+        Assert.True(room.Data.ExitOpensOnClear);
+        KillAll(room, 5, events);
+        Assert.Equal(RoomPhase.Cleared, room.Phase);
+        Assert.True(room.EntryGateOpen);
+        Assert.True(room.ExitGateOpen);
+    }
+
+    [Fact]
+    public void A_room_whose_exit_does_not_open_on_clear_keeps_it_closed_and_opens_its_entry()
+    {
+        var events = new List<RoomEvent>();
+        var room = new RoomFlow(new RoomData { Waves = [Wave(0, "a")], ExitOpensOnClear = false });
+        Assert.False(room.ExitGateOpen);
+        Seal(room, 0, events);
+        Assert.False(room.ExitGateOpen);
+        KillAll(room, 5, events);
+        Assert.Equal(RoomPhase.Cleared, room.Phase);
+        Assert.Contains(events, e => e.Kind == RoomEventKind.Cleared);
+        Assert.True(room.EntryGateOpen);
+        Assert.False(room.ExitGateOpen);
+    }
+
+    [Fact]
+    public void A_corridor_keeps_its_exit_open_even_when_marked_not_to_open_on_clear()
+    {
+        var room = new RoomFlow(new RoomData { ExitOpensOnClear = false });
+        Assert.True(room.IsCorridor);
+        Assert.True(room.ExitGateOpen);
+    }
+
+    [Fact]
+    public void A_room_with_every_wave_dropped_and_no_exit_on_clear_stays_shut_after_its_instant_clear()
+    {
+        var events = new List<RoomEvent>();
+        var room = new RoomFlow(new RoomData { AllWavesDropped = true, ExitOpensOnClear = false });
+        room.PlayerOnEntryTrigger(playerLiving: true, 0, events);
+        room.EntryGateClosed(livingPlayerInside: true, 0, events);
+        Assert.Equal(RoomPhase.Cleared, room.Phase);
+        Assert.False(room.ExitGateOpen);
+    }
 }

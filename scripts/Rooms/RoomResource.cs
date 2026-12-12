@@ -14,6 +14,9 @@ public partial class RoomResource : Resource
     /// <summary>Run in order; each starts once every enemy of the one before is dead.</summary>
     [Export] public RoomWaveResource[] Waves { get; set; } = [];
 
+    /// <summary>Whether clearing the room opens its exit gate (off when the exit leads nowhere, as in a dungeon's final room).</summary>
+    [Export] public bool ExitOpensOnClear { get; set; } = true;
+
     private static readonly RoomTuning Defaults = new();
 
     [ExportGroup("Gates")]
@@ -37,6 +40,7 @@ public partial class RoomResource : Resource
 
     public RoomData ToRoomData() => new()
     {
+        ExitOpensOnClear = ExitOpensOnClear,
         Waves = (Waves ?? []).Select(w => w is null
             ? null!
             : new WaveData

@@ -1,14 +1,14 @@
 namespace Ashgate.Combat.Players;
 
 /// <summary>
-/// The player's HP and revive numbers, in the player's gameplay ticks (60 per second).
+/// The player's HP and revive numbers, in world ticks (60 per second; hit-stop doesn't pause them).
 /// The client loads it from a data file; <see cref="Sanitized"/> replaces bad values.
 /// </summary>
 public sealed record PlayerLifeTuning
 {
     public int MaxHp { get; init; } = 200;
 
-    /// <summary>Invulnerable ticks from a revive. Acting doesn't end them.</summary>
+    /// <summary>Invulnerable ticks from a revive. Starting an attack, guard or dodge ends them early.</summary>
     public int ReviveInvulnerableTicks { get; init; } = 90;
 
     /// <summary>Revives each player has in a dungeon run (design.md: 3). Outside a run revives are unlimited.</summary>

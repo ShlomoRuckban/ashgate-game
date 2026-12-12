@@ -11,6 +11,18 @@ public class RoomDataTests
 
     private static WaveData Wave(int delay, params WaveSpawn[] spawns) => new() { DelayTicks = delay, Spawns = spawns };
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Sanitizing_keeps_whether_the_exit_opens_on_clear(bool opens)
+    {
+        var data = new RoomData { Waves = [Wave(0, S("grunt", "a"))], ExitOpensOnClear = opens };
+        Assert.Equal(opens, data.Sanitized(Kinds, Points, out _).ExitOpensOnClear);
+        var dropped = new RoomData { Waves = [Wave(0, S("dragon", "a"))], ExitOpensOnClear = opens }.Sanitized(Kinds, Points, out _);
+        Assert.True(dropped.AllWavesDropped);
+        Assert.Equal(opens, dropped.ExitOpensOnClear);
+    }
+
     [Fact]
     public void Valid_data_is_kept_with_no_problems()
     {

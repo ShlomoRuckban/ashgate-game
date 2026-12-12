@@ -1,0 +1,185 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Combat.Rooms;
+using Ashgate.Combat.Run;
+using Ashgate.Hits;
+using Ashgate.Rooms;
+using Ashgate.Run;
+using Godot;
+
+namespace Ashgate.Dungeon;
+
+/// <summary>
+/// A dungeon run in the game, driving the engine-free <see cref="DungeonRunFlow"/>: the dungeon's rooms are the
+/// <see cref="Room"/> children of "Rooms", in order (the last one is the final room). The run starts when a living
+/// player overlaps the start trigger ("RunStart"): every player's combo max is reset and a new <see cref="RunState"/>
+/// run starts (revives counted per run). A boss room (<see cref="BossRooms"/>) reports "entered" on its seal and
+/// refills every player (<see cref="PlayerController.EnterBossRoom"/>), and clearing the final room ends the run.
+/// After the end the player goes back to the test room (<see cref="ReturnScene"/>) after <see cref="ReturnDelayTicks"/>;
+/// leaving the dungeon in any way leaves the run.
+/// </summary>
+public partial class DungeonRun : Node3D
+{
+    public const string DungeonScene = "res://scenes/dungeon/Dungeon.tscn";
+
+    /// <summary>The rooms' parent; its <see cref="Room"/> children, in order, are the run's rooms.</summary>
+    [Export] public NodePath RoomsPath { get; set; } = "Rooms";
+
+    /// <summary>The rooms (under <see cref="RoomsPath"/>) that hold a boss.</summary>
+    [Export] public NodePath[] BossRooms { get; set; } = [];
+
+    /// <summary>The area a living player crosses to start the run.</summary>
+    [Export] public NodePath StartTriggerPath { get; set; } = "RunStart";
+
+    /// <summary>Whether the player is sent back on their own after the run ends (a results screen may take this over).</summary>
+    [Export] public bool ReturnWhenEnded { get; set; } = true;
+
+    /// <summary>World ticks from the run's end to the return.</summary>
+    [Export(PropertyHint.Range, "0,3600,1,suffix:ticks")] public int ReturnDelayTicks { get; set; } = 120;
+
+    [Export(PropertyHint.File, "*.tscn")] public string ReturnScene { get; set; } = "res://scenes/TestRoom.tscn";
+
+    private readonly List<Room> _rooms = [];
+    private readonly List<RunEvent> _events = [];
+    private readonly List<RunEvent> _history = [];
+    private readonly List<string> _problems = [];
+    private readonly List<(Room Room, Action<RoomEvent> Handler)> _hooks = [];
+    private DungeonRunFlow _flow = new(new DungeonRunData());
+    private Area3D? _start;
+    private long _returnTick = -1;
+    private bool _returning;
+    private RunTracker? _run;
+
+    /// <summary>The dungeon run in the current scene, if any.</summary>
+    public static DungeonRun? Current { get; private set; }
+
+    public DungeonRunFlow Flow => _flow;
+
+    public IReadOnlyList<Room> Rooms => _rooms;
+
+    /// <summary>Every run event so far, in order.</summary>
+    public IReadOnlyList<RunEvent> History => _history;
+
+    /// <summary>Problems found reading the dungeon (each also pushed as a warning).</summary>
+    public IReadOnlyList<string> Problems => _problems;
+
+    /// <summary>The <see cref="RunState"/> run this dungeon started, or null before the start.</summary>
+    public RunTracker? Run => _run;
+
+    /// <summary>Raised on the world tick the run starts, after the combo reset and <see cref="RunState.Start(SceneTree, long)"/>.</summary>
+    public event Action<long>? RunStarted;
+
+    /// <summary>Raised on the world tick the run ends (the final room cleared).</summary>
+    public event Action<long>? RunEnded;
+
+    /// <summary>Raised on the world tick a boss room first seals with the player inside.</summary>
+    public event Action<Room, long>? EnteredBossRoom;
+
+    public override void _EnterTree() => Current = this;
+
+    public override void _ExitTree()
+    {
+        if (Current == this) Current = null;
+        if (_run is not null && RunState.Current == _run) RunState.Leave();
+        foreach (var (room, handler) in _hooks)
+            if (IsInstanceValid(room)) room.FlowEvent -= handler;
+        _hooks.Clear();
+    }
+
+    public override void _Ready()
+    {
+        _problems.Clear();
+        if (GetNodeOrNull(RoomsPath) is { } parent)
+            _rooms.AddRange(parent.GetChildren().OfType<Room>());
+        else
+            _problems.Add($"no rooms node at '{RoomsPath}'");
+        var bosses = new List<int>();
+        foreach (var path in BossRooms ?? [])
+        {
+            var index = GetNodeOrNull(path) is Room room ? _rooms.IndexOf(room) : -1;
+            if (index < 0) _problems.Add($"boss room '{path}' is not one of the dungeon's rooms");
+            else bosses.Add(index);
+        }
+        var data = new DungeonRunData { RoomCount = _rooms.Count, BossRooms = bosses }.Sanitized(out var dataProblems);
+        _problems.AddRange(dataProblems);
+        _flow = new DungeonRunFlow(data);
+        _start = GetNodeOrNull<Area3D>(StartTriggerPath);
+        if (_start is null) _problems.Add($"no start trigger at '{StartTriggerPath}'; the run can't start");
+        foreach (var p in _problems) GD.PushWarning($"[dungeon] {Name}: {p}");
+
+        for (var i = 0; i < _rooms.Count; i++)
+        {
+            var index = i;
+            Action<RoomEvent> handler = e => OnRoomEvent(index, e);
+            _rooms[i].FlowEvent += handler;
+            _hooks.Add((_rooms[i], handler));
+        }
+    }
+
+    public override void _PhysicsProcess(double delta)
+    {
+        var tick = (long)Engine.GetPhysicsFrames();
+        if (_start is not null && !_flow.Started)
+            foreach (var body in _start.GetOverlappingBodies())
+                if (body is PlayerController player) _flow.PlayerPassedStart(player.IsLiving, tick, _events);
+        Handle();
+        if (_returnTick >= 0 && tick >= _returnTick && ReturnWhenEnded) ReturnToTestRoom();
+    }
+
+    /// <summary>Leaves the dungeon for <see cref="ReturnScene"/> (once).</summary>
+    public void ReturnToTestRoom()
+    {
+        if (_returning) return;
+        _returning = true;
+        var err = GetTree().ChangeSceneToFile(ReturnScene);
+        if (err != Error.Ok) GD.PushError($"[dungeon] {Name}: could not load {ReturnScene}: {err}");
+    }
+
+    private void OnRoomEvent(int room, RoomEvent e)
+    {
+        switch (e.Kind)
+        {
+            case RoomEventKind.Sealed:
+                _flow.RoomSealed(room, e.Tick, _events);
+                break;
+            case RoomEventKind.Cleared:
+                _flow.RoomCleared(room, e.Tick, _events);
+                break;
+            default:
+                return;
+        }
+        Handle();
+    }
+
+    private void Handle()
+    {
+        if (_events.Count == 0) return;
+        // Copied first: a handler may cause more events.
+        var batch = _events.ToArray();
+        _events.Clear();
+        foreach (var e in batch)
+        {
+            _history.Add(e);
+            switch (e.Kind)
+            {
+                case RunEventKind.Started:
+                    foreach (var node in GetTree().GetNodesInGroup(ComboTracker.Group))
+                        if (node is ComboTracker combo) combo.Counter.ResetRun();
+                    _run = RunState.Start(GetTree(), e.Tick);
+                    RunStarted?.Invoke(e.Tick);
+                    break;
+                case RunEventKind.EnteredBossRoom:
+                    foreach (var node in GetTree().GetNodesInGroup(PlayerController.Group))
+                        if (node is PlayerController player) player.EnterBossRoom();
+                    EnteredBossRoom?.Invoke(_rooms[e.RoomIndex], e.Tick);
+                    break;
+                case RunEventKind.Ended:
+                    _returnTick = e.Tick + ReturnDelayTicks;
+                    RunEnded?.Invoke(e.Tick);
+                    break;
+            }
+        }
+    }
+}

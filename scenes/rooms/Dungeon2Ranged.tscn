@@ -1,0 +1,7 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/dungeon/CombatRoomShell.tscn" id="shell"]
+[ext_resource type="Resource" path="res://config/rooms/dungeon_2_ranged.tres" id="room_data"]
+
+[node name="Dungeon2Ranged" instance=ExtResource("shell")]
+Data = ExtResource("room_data")

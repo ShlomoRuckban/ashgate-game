@@ -102,7 +102,7 @@ public class PlayerLifeTests
         Assert.Equal(100, life.Hp);
         Assert.Equal(30, life.ReviveInvulnerableTicksLeft);
         Assert.True(life.IsInvulnerable);
-        // Each gameplay tick steps the life before its hits are decided.
+        // Each world tick steps the life before its hits are decided.
         for (var i = 0; i < 30; i++)
         {
             life.Step();

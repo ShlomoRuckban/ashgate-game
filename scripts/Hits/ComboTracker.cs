@@ -15,6 +15,9 @@ namespace Ashgate.Hits;
 /// </summary>
 public partial class ComboTracker : Node
 {
+    /// <summary>Group every combo tracker is in, so a dungeon run can reset each player's combo when it starts.</summary>
+    public const string Group = "combo_trackers";
+
     [Export] public NodePath PlayerPath { get; set; } = "../Player";
 
     [Export] public NodePath PlayerInputPath { get; set; } = "../PlayerInput";
@@ -36,6 +39,7 @@ public partial class ComboTracker : Node
 
     public override void _EnterTree()
     {
+        AddToGroup(Group);
         _pipeline = HitPipeline.Instance;
         if (_pipeline is not null) _pipeline.HitResolved += OnHit;
         if (_player is not null) _player.Died += Counter.EndCombo;

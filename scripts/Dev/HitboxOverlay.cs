@@ -1,5 +1,7 @@
 #if DEBUG
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 
 namespace Ashgate.Dev;
@@ -7,30 +9,44 @@ namespace Ashgate.Dev;
 /// <summary>
 /// Draws every 3D collision shape as a wireframe on top of the scene while
 /// <see cref="Enabled"/> is true, including shapes added later (new scenes,
-/// spawned objects). Area shapes (hit and trigger volumes) are orange, bodies
-/// cyan. Its own nodes rather than Godot's "Visible Collision Shapes" debug
-/// setting, so it switches at runtime and scenarios can count what it draws.
+/// spawned or duplicated objects). Area shapes (hit and trigger volumes) are
+/// orange, bodies cyan; a disabled shape (an inactive hitbox) is drawn in a dim
+/// shade of its colour. An area's <c>Monitoring</c> flag doesn't count: hitboxes
+/// use shape queries and keep it off while live. Outlines follow resized or
+/// replaced shapes. Its own nodes rather than Godot's "Visible Collision Shapes"
+/// debug setting, so it switches at runtime and scenarios can count what it draws.
 /// </summary>
 public partial class HitboxOverlay : Node
 {
     public const string OverlayName = "DevHitbox";
 
-    private static readonly Color AreaColor = new(1f, 0.55f, 0.1f);
-    private static readonly Color BodyColor = new(0.2f, 0.85f, 1f);
+    public static readonly Color AreaColor = new(1f, 0.55f, 0.1f);
+    public static readonly Color BodyColor = new(0.2f, 0.85f, 1f);
+    public static readonly Color DisabledAreaColor = new(0.4f, 0.25f, 0.12f);
+    public static readonly Color DisabledBodyColor = new(0.12f, 0.32f, 0.38f);
 
-    private readonly List<MeshInstance3D> _overlays = [];
+    private sealed class Entry(MeshInstance3D overlay)
+    {
+        public MeshInstance3D Overlay { get; } = overlay;
+        public Shape3D? DrawnShape { get; set; }
+        public bool DrawnStale { get; set; } = true;
+    }
+
+    private readonly Dictionary<CollisionShape3D, Entry> _entries = [];
     private readonly Dictionary<Shape3D, Mesh> _meshes = [];
-    private StandardMaterial3D? _areaMaterial;
-    private StandardMaterial3D? _bodyMaterial;
+    private readonly Dictionary<Shape3D, Action> _changeHandlers = [];
+    private readonly Dictionary<Color, StandardMaterial3D> _materials = [];
     private bool _enabled;
+    // Set when a shape stopped being drawn, so cached outlines and Changed handlers are dropped only then, not every frame.
+    private bool _unusedMeshes;
 
     /// <summary>Number of shapes currently drawn.</summary>
     public int Count
     {
         get
         {
-            _overlays.RemoveAll(o => !IsInstanceValid(o));
-            return _overlays.Count;
+            Prune();
+            return _entries.Count;
         }
     }
 
@@ -52,17 +68,44 @@ public partial class HitboxOverlay : Node
             else
             {
                 tree.NodeAdded -= OnNodeAdded;
-                foreach (var overlay in _overlays)
-                    if (IsInstanceValid(overlay)) overlay.QueueFree();
-                _overlays.Clear();
-                _meshes.Clear();
+                foreach (var entry in _entries.Values) Discard(entry.Overlay);
+                _entries.Clear();
+                ForgetMeshes(_ => true);
             }
         }
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_enabled) Refresh();
     }
 
     public override void _ExitTree()
     {
         Enabled = false;
+    }
+
+    /// <summary>Brings every overlay in line with its shape: enabled or disabled, current resource and size.</summary>
+    public void Refresh()
+    {
+        Prune();
+        foreach (var (shape, entry) in _entries) Sync(shape, entry);
+        if (!_unusedMeshes) return;
+        _unusedMeshes = false;
+        var used = _entries.Values.Select(e => e.DrawnShape).OfType<Shape3D>().ToHashSet();
+        ForgetMeshes(s => !used.Contains(s));
+    }
+
+    private void Sync(CollisionShape3D shape, Entry entry)
+    {
+        if (entry.DrawnStale || entry.DrawnShape != shape.Shape)
+        {
+            entry.Overlay.Mesh = shape.Shape is null ? null : Wireframe(shape.Shape);
+            _unusedMeshes |= entry.DrawnShape != shape.Shape;
+            entry.DrawnShape = shape.Shape;
+            entry.DrawnStale = false;
+        }
+        entry.Overlay.MaterialOverride = MaterialFor(shape);
     }
 
     private void OnNodeAdded(Node node)
@@ -79,17 +122,45 @@ public partial class HitboxOverlay : Node
 
     private void AddOverlay(CollisionShape3D shape)
     {
-        if (!_enabled || !IsInstanceValid(shape) || !shape.IsInsideTree() || shape.Shape is null) return;
-        if (shape.HasNode(OverlayName)) return;
-        var overlay = new MeshInstance3D
+        if (!_enabled || !IsInstanceValid(shape) || !shape.IsInsideTree() || _entries.ContainsKey(shape)) return;
+        // A node copied with Duplicate() brings a copy of the original's overlay; take it over so it is tracked.
+        if (shape.GetNodeOrNull<MeshInstance3D>(OverlayName) is not { } overlay)
         {
-            Name = OverlayName,
-            Mesh = Wireframe(shape.Shape),
-            MaterialOverride = shape.GetParent() is Area3D ? AreaMaterial() : BodyMaterial(),
-            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-        };
-        shape.AddChild(overlay);
-        _overlays.Add(overlay);
+            overlay = new MeshInstance3D
+            {
+                Name = OverlayName,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            };
+            shape.AddChild(overlay);
+        }
+        var entry = new Entry(overlay);
+        _entries[shape] = entry;
+        Sync(shape, entry);
+    }
+
+    private void Prune()
+    {
+        List<CollisionShape3D>? gone = null;
+        foreach (var (shape, entry) in _entries)
+        {
+            if (!IsInstanceValid(shape) || !IsInstanceValid(entry.Overlay) || entry.Overlay.GetParent() != shape)
+                (gone ??= []).Add(shape);
+        }
+        if (gone is null) return;
+        _unusedMeshes = true;
+        foreach (var shape in gone)
+        {
+            if (IsInstanceValid(shape)) Discard(_entries[shape].Overlay);
+            _entries.Remove(shape);
+        }
+    }
+
+    /// <summary>Detached at once, so turning the overlay back on in the same frame can't take over a node about to be freed.</summary>
+    private static void Discard(MeshInstance3D overlay)
+    {
+        if (!IsInstanceValid(overlay)) return;
+        overlay.GetParent()?.RemoveChild(overlay);
+        overlay.QueueFree();
     }
 
     /// <summary>The line surfaces of the shape's debug mesh; its filled faces would hide the scene.</summary>
@@ -101,18 +172,50 @@ public partial class HitboxOverlay : Node
         for (var i = 0; i < debug.GetSurfaceCount(); i++)
             if (debug.SurfaceGetPrimitiveType(i) == Mesh.PrimitiveType.Lines)
                 lines.AddSurfaceFromArrays(Mesh.PrimitiveType.Lines, debug.SurfaceGetArrays(i));
+        if (!_changeHandlers.ContainsKey(shape))
+        {
+            // A resized shape keeps its resource but emits Changed: drop its cached outline.
+            Action handler = () => OnShapeChanged(shape);
+            shape.Changed += handler;
+            _changeHandlers[shape] = handler;
+        }
         return _meshes[shape] = lines;
     }
 
-    private StandardMaterial3D AreaMaterial() => _areaMaterial ??= Material(AreaColor);
-
-    private StandardMaterial3D BodyMaterial() => _bodyMaterial ??= Material(BodyColor);
-
-    private static StandardMaterial3D Material(Color color) => new()
+    private void OnShapeChanged(Shape3D shape)
     {
-        AlbedoColor = color,
-        ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-        NoDepthTest = true,
-    };
+        _meshes.Remove(shape);
+        foreach (var entry in _entries.Values)
+            if (entry.DrawnShape == shape) entry.DrawnStale = true;
+    }
+
+    private void ForgetMeshes(Func<Shape3D, bool> which)
+    {
+        foreach (var shape in _changeHandlers.Keys.Where(which).ToList())
+        {
+            if (IsInstanceValid(shape)) shape.Changed -= _changeHandlers[shape];
+            _changeHandlers.Remove(shape);
+            _meshes.Remove(shape);
+        }
+    }
+
+    private StandardMaterial3D MaterialFor(CollisionShape3D shape)
+    {
+        var area = shape.GetParent() is Area3D;
+        var color = shape.Disabled
+            ? area ? DisabledAreaColor : DisabledBodyColor
+            : area ? AreaColor : BodyColor;
+        if (!_materials.TryGetValue(color, out var material))
+        {
+            material = new StandardMaterial3D
+            {
+                AlbedoColor = color,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+                NoDepthTest = true,
+            };
+            _materials[color] = material;
+        }
+        return material;
+    }
 }
 #endif

@@ -13,8 +13,11 @@ public enum Team
     Enemies,
 }
 
-/// <summary>The parts of a target's state that decide a hit's outcome.</summary>
-public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team);
+/// <summary>
+/// The parts of a target's state that decide a hit's outcome. <see cref="Guard"/>
+/// is the raised guard, or null when the target isn't guarding.
+/// </summary>
+public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, GuardSnapshot? Guard = null);
 
 /// <summary>
 /// A client's report that a hitbox touched a target: the attacker, the target,
@@ -30,14 +33,20 @@ public readonly record struct HitClaim(
     long Tick,
     TargetSnapshot SeenState);
 
-/// <summary>A resolved hit. Presentation reacts only to these. <see cref="Damage"/> is the damage dealt (0 when avoided).</summary>
+/// <summary>
+/// A resolved hit. Presentation reacts only to these. <see cref="Damage"/> is the
+/// damage dealt (0 when avoided or blocked). <see cref="Away"/> is the ground
+/// direction (X, Z) from the attacker to the target, unit length, from the
+/// resolver's own positions (zero when it has none); a block pushes the target along it.
+/// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
     ulong TargetId,
     string AttackId,
     int Damage,
     HitOutcome Outcome,
-    long Tick);
+    long Tick,
+    System.Numerics.Vector2 Away = default);
 
 public enum ClaimProblemKind
 {

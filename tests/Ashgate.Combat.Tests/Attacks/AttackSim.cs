@@ -17,10 +17,10 @@ internal sealed class AttackSim
     private readonly BufferedAttackActions _attacks;
     private bool _onFloor;
 
-    public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null)
+    public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null, GuardTuning? guard = null)
     {
         Chains = chains;
-        Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains);
+        Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains, guard);
         _actions = new BufferedMotorActions(Buffer, Motor.Tuning.JumpBufferTicks, Motor.Dodge.BufferTicks);
         _attacks = new BufferedAttackActions(Buffer, chains.BufferTicks);
         for (var i = 0; i < 3; i++) Tick();
@@ -47,13 +47,17 @@ internal sealed class AttackSim
 
     public MotorEvents Tick(params CommandKind[] presses) => Tick(default, 0f, presses);
 
+    /// <summary>Guard (Q) held on the following ticks; a <see cref="CommandKind.Guard"/> press is the press itself.</summary>
+    public bool GuardHeld;
+
     public MotorEvents Tick(Vector2 move, float cameraYaw, params CommandKind[] presses)
     {
         Now++;
         foreach (var p in presses) Buffer.Add(new InputCommand(Now, p, Directions.FromMove(move), 0, cameraYaw));
         _actions.Now = Now;
         _attacks.Now = Now;
-        var events = Motor.Step(new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump)), _onFloor, _actions, Dt, _attacks);
+        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump), GuardHeld, presses.Contains(CommandKind.Guard));
+        var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks);
         Position += Motor.Velocity * Dt;
         var overFloor = FloorEndsAtZ is not { } edge || Position.Z >= edge;
         if (overFloor && Position.Y <= 0 && Motor.Velocity.Y <= 0)

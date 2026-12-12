@@ -96,6 +96,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private AttackSwing? _swing;
     private GuardPose? _guardPose;
     private long _lastStepTick = long.MinValue;
+    private long _pendingGuardPressTick = -1;
 
     /// <summary>The floor flag the motor got this tick: on the floor, and not resting on an enemy.</summary>
     public bool StandsOnFloor { get; private set; }
@@ -260,6 +261,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _PhysicsProcess(double delta)
     {
         var input = _input!;
+        var frame = input.Frame;
+        // A Q press made while the clock is paused (hit-stop) is kept for the next step, with the world tick it was made on.
+        if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = (long)Engine.GetPhysicsFrames();
         // One motor step per gameplay tick: none while the clock is paused.
         if (input.Tick == _lastStepTick)
         {
@@ -267,7 +271,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             return;
         }
         _lastStepTick = input.Tick;
-        var frame = input.Frame;
+        var guardPressTick = _pendingGuardPressTick;
+        _pendingGuardPressTick = -1;
         var actions = _actions!;
         var attacks = _attackActions!;
         actions.Now = input.Tick;
@@ -276,13 +281,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (!input.Active) attacks.DropAttacks();
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         LastEvents = _motor.Step(
-            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), GuardPressed(frame)),
+            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0),
             StandsOnFloor,
             actions,
             (float)delta,
             attacks);
-        if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = (long)Engine.GetPhysicsFrames();
-        if (StandsOnFloor && !FloorAhead((float)delta)) _motor.StopAttackMotion();
+        if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
+        if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
+        // A block's pushback never carries the guard off a ledge.
+        var push = _motor.PushbackVelocity;
+        if (StandsOnFloor && push != System.Numerics.Vector2.Zero && !FloorAhead(new System.Numerics.Vector3(push.X, 0, push.Y), (float)delta))
+            _motor.CancelPushback();
 
         Velocity = ToGodot(_motor.Velocity);
         MoveAndSlide();
@@ -301,14 +310,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     }
 
     /// <summary>
-    /// While attacking: whether there is floor just past where this tick's
-    /// horizontal motion takes the body, so a lunge or drift stops at a ledge.
-    /// Dodges and runs don't ask (they may leave ledges).
+    /// Whether there is floor just past where <paramref name="velocity"/> takes the
+    /// body this tick, so an attack's lunge or drift and a block's pushback stop at
+    /// a ledge. Dodges and runs don't ask (they may leave ledges).
     /// </summary>
-    private bool FloorAhead(float delta)
+    private bool FloorAhead(System.Numerics.Vector3 velocity, float delta)
     {
-        if (_motor.State != MotorState.Attacking) return true;
-        var step = new Vector3(_motor.Velocity.X, 0, _motor.Velocity.Z) * delta;
+        var step = new Vector3(velocity.X, 0, velocity.Z) * delta;
         var length = step.Length();
         if (length < 1e-5f) return true;
         var ahead = GlobalPosition + step / length * (length + LedgeProbeMargin);
@@ -384,6 +392,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         _motor.Reset(yaw);
         FreshGuardPressTick = -1;
+        _pendingGuardPressTick = -1;
         CancelHitboxes();
         Velocity = Vector3.Zero;
         GlobalPosition = position;

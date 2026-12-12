@@ -2,6 +2,8 @@ using Ashgate.Combat.Damage;
 
 namespace Ashgate.Combat.Feedback;
 
+public enum GuardFlash { None, Block, Perfect }
+
 /// <summary>
 /// Which hit events get presentation. Feedback only reads resolved
 /// <see cref="HitEvent"/>s (ADR 0004) and decides no outcome.
@@ -10,6 +12,14 @@ public static class HitFeedbackRules
 {
     /// <summary>A landed hit (a guard break too) gets a spark; an avoided or guarded one gets nothing.</summary>
     public static bool ShowsImpact(in HitEvent hit) => hit.Outcome.Lands();
+
+    /// <summary>A guarded hit gets a flash at the shield instead: brighter for a perfect guard, never a number or shake.</summary>
+    public static GuardFlash GuardFlashFor(in HitEvent hit) => hit.Outcome switch
+    {
+        HitOutcome.Blocked => GuardFlash.Block,
+        HitOutcome.PerfectGuard => GuardFlash.Perfect,
+        _ => GuardFlash.None,
+    };
 
     /// <summary>
     /// A landed hit gets a damage number, except on the local player: player HP

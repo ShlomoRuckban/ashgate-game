@@ -214,6 +214,15 @@ public class HitFeedbackRulesTests
     }
 
     [Fact]
+    public void Only_guarded_hits_flash_the_shield_and_a_perfect_guard_flashes_brighter()
+    {
+        Assert.Equal(GuardFlash.Block, HitFeedbackRules.GuardFlashFor(Event(Other, HitOutcome.Blocked)));
+        Assert.Equal(GuardFlash.Perfect, HitFeedbackRules.GuardFlashFor(Event(Other, HitOutcome.PerfectGuard)));
+        foreach (var other in new[] { HitOutcome.Hit, HitOutcome.GuardBroken, HitOutcome.Invulnerable, HitOutcome.GodMode })
+            Assert.Equal(GuardFlash.None, HitFeedbackRules.GuardFlashFor(Event(Other, other)));
+    }
+
+    [Fact]
     public void Landed_hits_show_a_number_except_on_the_local_player()
     {
         Assert.True(HitFeedbackRules.ShowsNumber(Event(Player, HitOutcome.Hit), Player));

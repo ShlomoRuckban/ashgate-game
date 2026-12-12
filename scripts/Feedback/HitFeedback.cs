@@ -80,6 +80,11 @@ public partial class HitFeedback : Node
     {
         var localPlayer = PlayerController.Local?.GetInstanceId();
         if (ShakeEnabled) Shake.Trigger(HitFeedbackRules.ShakeStrength(hit, localPlayer, Shake.Tuning));
+        if (HitFeedbackRules.GuardFlashFor(hit) is var flash and not GuardFlash.None)
+        {
+            ShowGuardFlash(hit, flash == GuardFlash.Perfect);
+            return;
+        }
         if (!HitFeedbackRules.ShowsImpact(hit)) return;
         if (TargetBounds(hit.TargetId) is not { } bounds) return;
         var parent = GetTree().CurrentScene ?? this;
@@ -110,6 +115,35 @@ public partial class HitFeedback : Node
             Damage = hit.Damage,
             Seconds = NumberSeconds,
             Rise = NumberRise,
+        });
+    }
+
+    /// <summary>A flash on the guarding target's shield face; on the hurtbox's attacker side when it has no shield socket.</summary>
+    private void ShowGuardFlash(in HitEvent hit, bool perfect)
+    {
+        if (TargetBounds(hit.TargetId) is not { } bounds) return;
+        var center = bounds.GetCenter();
+        var outward = Outward(center, hit.AttackerId);
+        Vector3 spot;
+        if (GodotObject.IsInstanceIdValid(hit.TargetId) && GodotObject.InstanceFromId(hit.TargetId) is PlayerController pc && pc.GetNodeOrNull<Node3D>(pc.ShieldSocketPath) is { } shield)
+        {
+            var face = -pc.GlobalBasis.Z;
+            face.Y = 0;
+            outward = face.LengthSquared() > 1e-6f ? face.Normalized() : outward;
+            spot = shield.GlobalPosition + outward * 0.12f;
+        }
+        else
+        {
+            spot = center + outward * (Mathf.Min(bounds.Size.X, bounds.Size.Z) / 2f);
+        }
+        (GetTree().CurrentScene ?? this).AddChild(new GuardSpark
+        {
+            Name = "GuardSpark",
+            TopLevel = true,
+            Position = spot,
+            Direction = outward + Vector3.Up * 0.3f,
+            Perfect = perfect,
+            Seconds = SparkSeconds,
         });
     }
 

@@ -22,4 +22,10 @@ public interface IHittable
 
     /// <summary>Applies a resolved hit (taken or avoided).</summary>
     void ApplyHit(HitEvent hit);
+
+    /// <summary>
+    /// The HP the latest <see cref="ApplyHit"/> took off, when that can be less than the event's damage (a boss's phase
+    /// floor); null: the event's damage is what it lost.
+    /// </summary>
+    int? LastHitHpLost => null;
 }

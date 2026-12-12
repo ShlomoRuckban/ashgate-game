@@ -34,13 +34,19 @@ public sealed class Boss
     private BossPatternStep? _chosen;
 
     /// <param name="id">The boss's id (in <paramref name="slots"/>, which a boss never takes).</param>
-    /// <param name="tuning">Sanitized here; <see cref="Problems"/> lists what was replaced.</param>
+    /// <param name="tuning">Sanitized and checked here; <see cref="Problems"/> lists what was replaced.</param>
     /// <param name="slots">The room's slots; a boss uses <see cref="SlotClass.None"/>.</param>
     /// <param name="rules">The player numbers the avoidability check uses (null: the defaults).</param>
     public Boss(ulong id, BossTuning tuning, AttackSlots slots, BossAvoidabilityRules? rules = null)
+        : this(id, new CheckedBossTuning(tuning, rules), slots)
     {
-        Tuning = tuning.Sanitized(rules ?? new BossAvoidabilityRules(), out var problems);
-        Problems = problems;
+    }
+
+    /// <summary>A boss from tuning that was sanitized and checked once (<see cref="CheckedBossTuning"/>), so the check doesn't run again.</summary>
+    public Boss(ulong id, CheckedBossTuning tuning, AttackSlots slots)
+    {
+        Tuning = tuning.Tuning;
+        Problems = tuning.Problems;
         Life = new EnemyLife(Tuning.Body);
         Gauge = new BreakGauge(Tuning.BreakGauge, Tuning.BrokenTicks);
         Brain = new EnemyBrain(id, Tuning.Brain, slots, new BossTactics(this));

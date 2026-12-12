@@ -95,9 +95,15 @@ public partial class HitPipeline : Node
         {
             var events = _resolver.Resolve();
             foreach (var p in _resolver.Problems) Report(p);
-            foreach (var hit in events)
+            foreach (var resolved in events)
             {
-                if (Target(hit.TargetId) is { } target) target.ApplyHit(hit);
+                var hit = resolved;
+                if (Target(hit.TargetId) is { } target)
+                {
+                    target.ApplyHit(hit);
+                    // Stopped at a boss's phase floor it still lands, but damage numbers and counts get the HP actually lost.
+                    if (hit.Outcome.Lands() && target.LastHitHpLost is { } lost && lost < hit.Damage) hit = hit with { Damage = Math.Max(lost, 0) };
+                }
                 HitResolved?.Invoke(hit);
             }
         }

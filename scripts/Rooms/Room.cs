@@ -141,6 +141,20 @@ public partial class Room : Node3D, IAttackSlotsOwner
         }
         EntryGate?.SetAt(closed: !_flow.EntryGateOpen);
         ExitGate?.SetAt(closed: !_flow.ExitGateOpen);
+        // A boss's avoidability check can take a few hundred ms: run it as the room loads, not when the boss spawns.
+        // Deferred, so the players (whose numbers it uses) are ready.
+        var bosses = roomData.Waves.SelectMany(w => w.Spawns).Select(s => s.Kind).Distinct().Where(BossKinds.Contains).ToList();
+        if (bosses.Count > 0) Callable.From(() => PrepareBosses(bosses)).CallDeferred();
+    }
+
+    /// <summary>Catalog kinds whose scene is a boss, found while reading slot timeouts.</summary>
+    private static readonly HashSet<string> BossKinds = [];
+
+    private void PrepareBosses(List<string> kinds)
+    {
+        if (!IsInsideTree()) return;
+        foreach (var kind in kinds)
+            if (EnemyCatalog.Scenes.TryGetValue(kind, out var path)) Enemy.PrepareBoss(path, GetTree());
     }
 
     /// <summary>Unhooks and removes every enemy the room spawned and drops everything kept about them.</summary>
@@ -182,6 +196,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
         {
             if (node is Enemy { Kind: { } kindData })
             {
+                if (kindData is BossKindData) BossKinds.Add(kind);
                 var brain = kindData.ToBrainTuning().Sanitized(out _);
                 if (brain.SlotClass != SlotClass.None) timeout = brain.SlotTimeoutTicks;
             }

@@ -81,9 +81,9 @@ public class GradeRulesTests
     [InlineData(Grade.S, Grade.A, Grade.A, Grade.B, Grade.A)] // 3.0
     public void Overall_is_the_rounded_mean_with_a_half_rounding_down(Grade a, Grade b, Grade c, Grade d, Grade expected)
     {
-        Assert.Equal(expected, GradeRules.Overall(a, b, c, d));
+        Assert.Equal(expected, GradeRules.Overall(a, b, c, d, Grade.B));
         // The order of the categories doesn't matter.
-        Assert.Equal(expected, GradeRules.Overall(d, c, b, a));
+        Assert.Equal(expected, GradeRules.Overall(d, c, b, a, Grade.B));
     }
 
     [Fact]
@@ -97,8 +97,39 @@ public class GradeRulesTests
             var d = (Grade)Math.Clamp(sum - 12, 0, 4);
             var mean = sum / 4.0;
             var expected = mean - Math.Floor(mean) > 0.5 ? Math.Ceiling(mean) : Math.Floor(mean);
-            Assert.Equal((int)expected, (int)GradeRules.Overall(a, b, c, d));
+            // With the cap at S nothing is capped, so this is the plain rounded mean.
+            Assert.Equal((int)expected, (int)GradeRules.Overall(a, b, c, d, Grade.S));
         }
+    }
+
+    [Theory]
+    [InlineData(Grade.S, Grade.S, Grade.S, Grade.D, Grade.B, Grade.B)] // mean 3.0 (A) capped at B
+    [InlineData(Grade.D, Grade.S, Grade.S, Grade.S, Grade.B, Grade.B)] // idle: clear time D
+    [InlineData(Grade.S, Grade.D, Grade.S, Grade.S, Grade.B, Grade.B)] // hands-off: max combo D
+    [InlineData(Grade.S, Grade.S, Grade.S, Grade.D, Grade.C, Grade.C)] // a stricter cap from data
+    [InlineData(Grade.S, Grade.S, Grade.S, Grade.D, Grade.S, Grade.A)] // cap at S: no cap
+    [InlineData(Grade.S, Grade.S, Grade.D, Grade.D, Grade.C, Grade.C)] // mean 2.0 (B) capped at C
+    [InlineData(Grade.S, Grade.D, Grade.D, Grade.D, Grade.B, Grade.C)] // below the cap: unchanged
+    [InlineData(Grade.S, Grade.S, Grade.S, Grade.C, Grade.B, Grade.A)] // no D: no cap (mean 3.25)
+    public void A_d_in_any_category_caps_the_overall_grade(Grade a, Grade b, Grade c, Grade d, Grade cap, Grade expected) =>
+        Assert.Equal(expected, GradeRules.Overall(a, b, c, d, cap));
+
+    [Fact]
+    public void The_default_cap_for_a_d_is_b()
+    {
+        // S time, S combo, S damage but 4 revives (D): mean 3.0 would be A.
+        var report = GradeRules.Report(Tuning, new GradeInput(900, 60, 0, 4));
+        Assert.Equal(Grade.D, report.RevivesUsed);
+        Assert.Equal(Grade.B, report.Overall);
+        Assert.Equal(Tuning.RewardB, report.Reward);
+    }
+
+    [Fact]
+    public void A_value_a_rounding_error_past_a_limit_still_counts_as_on_it()
+    {
+        Assert.Equal(Grade.S, GradeRules.CategoryGrade(Tuning, GradeCategory.DamageTaken, 0.5000000000000002));
+        Assert.Equal(Grade.A, GradeRules.CategoryGrade(Tuning, GradeCategory.DamageTaken, 0.5 + 1e-6));
+        Assert.Equal(Grade.S, GradeRules.CategoryGrade(Tuning, GradeCategory.MaxCombo, 50 - 1e-12));
     }
 
     [Theory]

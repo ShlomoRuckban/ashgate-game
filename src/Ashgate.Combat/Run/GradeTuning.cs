@@ -34,10 +34,14 @@ public enum GradeCategory
 /// </summary>
 public sealed record GradeLimits(double S, double A, double B, double C)
 {
-    /// <summary>The grade of <paramref name="value"/>; limits are inclusive.</summary>
+    /// <summary>How far past a limit a value may be and still count as on it.</summary>
+    public const double Tolerance = 1e-9;
+
+    /// <summary>The grade of <paramref name="value"/>; limits are inclusive, within <see cref="Tolerance"/>.</summary>
     public Grade GradeOf(double value, bool higherIsBetter)
     {
-        bool AtOrBetter(double limit) => higherIsBetter ? value >= limit : value <= limit;
+        // Damage taken is a sum of fractions, so a run that lands exactly on a limit can be a rounding error past it.
+        bool AtOrBetter(double limit) => higherIsBetter ? value >= limit - Tolerance : value <= limit + Tolerance;
         if (AtOrBetter(S)) return Grade.S;
         if (AtOrBetter(A)) return Grade.A;
         if (AtOrBetter(B)) return Grade.B;
@@ -58,7 +62,7 @@ public sealed record GradeLimits(double S, double A, double B, double C)
     }
 }
 
-/// <summary>What an overall grade gives: an EXP multiplier and a reward chest count (shown only until M5.7 and M6.6).</summary>
+/// <summary>What an overall grade gives: an EXP multiplier and a reward chest count (shown only, until EXP and chests exist).</summary>
 public sealed record GradeReward(double ExpMultiplier, int Chests);
 
 /// <summary>
@@ -83,6 +87,12 @@ public sealed record GradeTuning
     public GradeReward RewardC { get; init; } = new(0.9, 1);
     public GradeReward RewardD { get; init; } = new(0.75, 1);
 
+    /// <summary>The best overall grade a player with a D in any category can get.</summary>
+    public Grade AnyDCap { get; init; } = Grade.B;
+
+    public const double MaxExpMultiplier = 10;
+    public const int MaxChests = 20;
+
     public static bool HigherIsBetter(GradeCategory category) => category == GradeCategory.MaxCombo;
 
     public GradeLimits LimitsFor(GradeCategory category) => category switch
@@ -106,7 +116,8 @@ public sealed record GradeTuning
 
     /// <summary>
     /// A copy where unusable values are back at their defaults, with one line per fix.
-    /// A category whose limits are out of order, negative or not finite falls back as a whole.
+    /// A category whose limits are out of order, negative or not finite falls back as a whole,
+    /// and so do all five rewards when a better grade would give less than a worse one.
     /// </summary>
     public GradeTuning Sanitized(out List<string> problems)
     {
@@ -136,15 +147,15 @@ public sealed record GradeTuning
                 return fallback;
             }
             var multiplier = value.ExpMultiplier;
-            if (!double.IsFinite(multiplier) || multiplier < 0)
+            if (!double.IsFinite(multiplier) || multiplier < 0 || multiplier > MaxExpMultiplier)
             {
-                found.Add($"{name}.{nameof(GradeReward.ExpMultiplier)} {multiplier} must be a finite number, 0 or more; using {fallback.ExpMultiplier}");
+                found.Add($"{name}.{nameof(GradeReward.ExpMultiplier)} {multiplier} must be from 0 to {MaxExpMultiplier}; using {fallback.ExpMultiplier}");
                 multiplier = fallback.ExpMultiplier;
             }
             var chests = value.Chests;
-            if (chests < 0)
+            if (chests < 0 || chests > MaxChests)
             {
-                found.Add($"{name}.{nameof(GradeReward.Chests)} {chests} must be 0 or more; using {fallback.Chests}");
+                found.Add($"{name}.{nameof(GradeReward.Chests)} {chests} must be from 0 to {MaxChests}; using {fallback.Chests}");
                 chests = fallback.Chests;
             }
             return new GradeReward(multiplier, chests);
@@ -161,7 +172,24 @@ public sealed record GradeTuning
             RewardB = Reward(RewardB, Grade.B, nameof(RewardB)),
             RewardC = Reward(RewardC, Grade.C, nameof(RewardC)),
             RewardD = Reward(RewardD, Grade.D, nameof(RewardD)),
+            AnyDCap = AnyDCap,
         };
+
+        GradeReward[] rewards = [result.RewardD, result.RewardC, result.RewardB, result.RewardA, result.RewardS];
+        for (var i = 1; i < rewards.Length; i++)
+        {
+            if (rewards[i].ExpMultiplier >= rewards[i - 1].ExpMultiplier && rewards[i].Chests >= rewards[i - 1].Chests) continue;
+            found.Add($"rewards must not drop from a worse grade to a better one ({(Grade)i} gives less than {(Grade)(i - 1)}); using the default rewards");
+            result = result with { RewardS = d.RewardS, RewardA = d.RewardA, RewardB = d.RewardB, RewardC = d.RewardC, RewardD = d.RewardD };
+            break;
+        }
+
+        if (!Enum.IsDefined(AnyDCap))
+        {
+            found.Add($"{nameof(AnyDCap)} {(int)AnyDCap} is not a grade; using {d.AnyDCap}");
+            result = result with { AnyDCap = d.AnyDCap };
+        }
+
         problems = found;
         return found.Count == 0 ? this : result;
     }

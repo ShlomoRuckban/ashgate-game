@@ -15,7 +15,7 @@ public enum RunOutcome
 }
 
 /// <summary>One player's counts in a run.</summary>
-public sealed class PlayerRunStats(ulong playerId)
+public sealed class PlayerRunStats(ulong playerId, int revivesPerRun)
 {
     public ulong PlayerId { get; } = playerId;
 
@@ -25,35 +25,48 @@ public sealed class PlayerRunStats(ulong playerId)
     /// <summary>Damage taken as a fraction of max HP (1.0 = one full bar).</summary>
     public double DamageTaken { get; internal set; }
 
+    /// <summary>Revives used up: each death with a revive left uses one, whether or not the player comes back.</summary>
     public int RevivesUsed { get; internal set; }
+
+    public int RevivesLeft { get; internal set; } = revivesPerRun;
+
+    /// <summary>Died with a revive left and not revived yet.</summary>
+    public bool IsDead { get; internal set; }
 
     /// <summary>Died with no revive left. An out player stays out for the rest of the run.</summary>
     public bool IsOut { get; internal set; }
 
     /// <summary>The world tick the player went out on (-1 while not out).</summary>
     public long OutTick { get; internal set; } = -1;
+
+    /// <summary>The world tick of the latest accepted death, revive or out (-1 before any).</summary>
+    public long LastLifeTick { get; internal set; } = -1;
 }
 
 /// <summary>
 /// The one owner of a dungeon run's counts: per player max combo, damage taken,
-/// revives used and who is out, plus the clear time and the run's outcome. It is
-/// fed from the run and player events with the world tick they happened on.
-/// The run fails when every player is out and is cleared when the final room is
-/// cleared; a clear on the same world tick as the failure still counts as a clear.
-/// Events for unknown players, before the start or after the run's end tick are ignored.
+/// revives used and left, dead and out, plus the clear time and the run's outcome.
+/// It is fed from the run and player events with the world tick they happened on.
+/// The run fails when every player is out, on the latest of their out ticks, and is
+/// cleared when the final room is cleared; a clear on or before the failure's tick
+/// still counts as a clear. Events for unknown players, before the start or after
+/// the run's end tick are ignored. One player's deaths, revives and outs must come
+/// in tick order; one older than the player's latest is refused.
 /// </summary>
 public sealed class RunTracker
 {
     private readonly Dictionary<ulong, PlayerRunStats> _stats = [];
     private readonly List<PlayerRunStats> _players = [];
 
-    public RunTracker(long startTick, IEnumerable<ulong> playerIds)
+    public RunTracker(long startTick, IEnumerable<ulong> playerIds, int revivesPerRun)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(revivesPerRun);
         StartTick = startTick;
+        RevivesPerRun = revivesPerRun;
         foreach (var id in playerIds)
         {
             if (_stats.ContainsKey(id)) throw new ArgumentException($"player {id} is listed twice", nameof(playerIds));
-            var stats = new PlayerRunStats(id);
+            var stats = new PlayerRunStats(id, revivesPerRun);
             _stats.Add(id, stats);
             _players.Add(stats);
         }
@@ -62,6 +75,8 @@ public sealed class RunTracker
 
     /// <summary>The world tick the run started on.</summary>
     public long StartTick { get; }
+
+    public int RevivesPerRun { get; }
 
     public RunOutcome Outcome { get; private set; } = RunOutcome.Running;
 
@@ -81,48 +96,77 @@ public sealed class RunTracker
 
     /// <summary>
     /// A "damage taken" event: adds <paramref name="amount"/> / <paramref name="maxHp"/>
-    /// (the player's max HP when hit). Ignored unless both are finite and above 0.
+    /// (the player's max HP when hit). Send the HP actually lost, so a killing blow
+    /// counts only the HP that was left. Ignored unless both are finite and above 0,
+    /// and for a player who is out (an out player's stats are frozen).
     /// </summary>
     public bool RecordDamage(ulong playerId, double amount, double maxHp, long worldTick)
     {
         if (!double.IsFinite(amount) || amount <= 0 || !double.IsFinite(maxHp) || maxHp <= 0) return false;
-        if (!Accepts(playerId, worldTick, out var stats)) return false;
+        if (!Accepts(playerId, worldTick, out var stats) || stats.IsOut) return false;
         stats.DamageTaken += amount / maxHp;
         return true;
     }
 
-    /// <summary>The player's combo max (<c>ComboCounter.Max</c>). Keeps the highest reported; negatives are ignored.</summary>
+    /// <summary>
+    /// The player's combo max (<c>ComboCounter.Max</c>). Keeps the highest reported; negatives are ignored.
+    /// Ignored for a player who is out. Reports on or before the start tick are ignored, so a max from before the run's combo reset can't leak in.
+    /// After a clear, a report on the tick after the end still counts: the finishing blow's combo may register a tick late.
+    /// </summary>
     public bool RecordMaxCombo(ulong playerId, int maxCombo, long worldTick)
     {
-        if (maxCombo < 0 || !Accepts(playerId, worldTick, out var stats)) return false;
-        if (maxCombo <= stats.MaxCombo) return false;
+        if (maxCombo < 0 || worldTick <= StartTick || !_stats.TryGetValue(playerId, out var stats) || stats.IsOut) return false;
+        var lastTick = Outcome switch
+        {
+            RunOutcome.Running => long.MaxValue,
+            RunOutcome.Cleared => EndTick + 1,
+            _ => EndTick,
+        };
+        if (worldTick > lastTick || maxCombo <= stats.MaxCombo) return false;
         stats.MaxCombo = maxCombo;
         return true;
     }
 
-    /// <summary>A "revived" event: one revive used. Ignored for a player who is out.</summary>
+    /// <summary>
+    /// A "died" event. With a revive left it uses one up and the player is dead until revived;
+    /// with none left the player is out (see <see cref="RecordOut"/>). Refused for a player already dead or out.
+    /// </summary>
+    public bool RecordDied(ulong playerId, long worldTick)
+    {
+        if (!AcceptsLifeEvent(playerId, worldTick, out var stats) || stats.IsDead) return false;
+        if (stats.RevivesLeft == 0)
+        {
+            GoOut(stats, worldTick);
+            return true;
+        }
+        stats.RevivesUsed++;
+        stats.RevivesLeft--;
+        stats.IsDead = true;
+        stats.LastLifeTick = worldTick;
+        return true;
+    }
+
+    /// <summary>A "revived" event: brings a dead player back. Refused for a player who isn't dead.</summary>
     public bool RecordRevive(ulong playerId, long worldTick)
     {
-        if (!Accepts(playerId, worldTick, out var stats) || stats.IsOut) return false;
-        stats.RevivesUsed++;
+        if (!AcceptsLifeEvent(playerId, worldTick, out var stats) || !stats.IsDead) return false;
+        stats.IsDead = false;
+        stats.LastLifeTick = worldTick;
         return true;
     }
 
-    /// <summary>An "out" event. When every player is out, a running run fails on this tick.</summary>
+    /// <summary>
+    /// An "out" event, refused while the player has a revive left. When every player is
+    /// out, a running run fails on the latest out tick.
+    /// </summary>
     public bool RecordOut(ulong playerId, long worldTick)
     {
-        if (!Accepts(playerId, worldTick, out var stats) || stats.IsOut) return false;
-        stats.IsOut = true;
-        stats.OutTick = worldTick;
-        if (Outcome == RunOutcome.Running && _players.All(p => p.IsOut))
-        {
-            Outcome = RunOutcome.Failed;
-            EndTick = worldTick;
-        }
+        if (!AcceptsLifeEvent(playerId, worldTick, out var stats) || stats.RevivesLeft > 0) return false;
+        GoOut(stats, worldTick);
         return true;
     }
 
-    /// <summary>The final room was cleared. Also turns a failure on the same tick into a clear.</summary>
+    /// <summary>The final room was cleared. A clear on or before a failure's tick replaces the failure.</summary>
     public bool RecordCleared(long worldTick)
     {
         if (worldTick < StartTick || Outcome == RunOutcome.Cleared) return false;
@@ -132,16 +176,38 @@ public sealed class RunTracker
         return true;
     }
 
-    /// <summary>The grade <paramref name="playerId"/> would get if the run ended on <paramref name="worldTick"/> (the HUD badge).</summary>
+    /// <summary>
+    /// The grade <paramref name="playerId"/> would get if the run ended on <paramref name="worldTick"/> (the HUD badge).
+    /// Null once the run is over, or for an unknown player.
+    /// </summary>
     public GradeReport? LiveGrade(ulong playerId, long worldTick, GradeTuning tuning) =>
-        _stats.TryGetValue(playerId, out var stats) ? GradeRules.Report(tuning, InputOf(stats, ClearTimeTicks(worldTick))) : null;
+        Outcome == RunOutcome.Running ? Report(playerId, ClearTimeTicks(worldTick), tuning) : null;
 
-    /// <summary>The player's grade for a cleared run; null while running, after a failure, or for an unknown player.</summary>
+    /// <summary>
+    /// The player's grade for a cleared run, also for a player who was out by then (from their stats when they went out).
+    /// Null while running, after a failure, or for an unknown player.
+    /// </summary>
     public GradeReport? FinalGrade(ulong playerId, GradeTuning tuning) =>
-        Outcome == RunOutcome.Cleared ? LiveGrade(playerId, EndTick, tuning) : null;
+        Outcome == RunOutcome.Cleared ? Report(playerId, EndTick - StartTick, tuning) : null;
 
-    private static GradeInput InputOf(PlayerRunStats s, long clearTimeTicks) =>
-        new(clearTimeTicks, s.MaxCombo, s.DamageTaken, s.RevivesUsed);
+    private GradeReport? Report(ulong playerId, long clearTimeTicks, GradeTuning tuning) =>
+        _stats.TryGetValue(playerId, out var s)
+            ? GradeRules.Report(tuning, new GradeInput(clearTimeTicks, s.MaxCombo, s.DamageTaken, s.RevivesUsed))
+            : null;
+
+    private void GoOut(PlayerRunStats stats, long worldTick)
+    {
+        stats.IsDead = false;
+        stats.IsOut = true;
+        stats.OutTick = worldTick;
+        stats.LastLifeTick = worldTick;
+        if (Outcome != RunOutcome.Running || !_players.All(p => p.IsOut)) return;
+        Outcome = RunOutcome.Failed;
+        EndTick = _players.Max(p => p.OutTick);
+    }
+
+    private bool AcceptsLifeEvent(ulong playerId, long worldTick, [NotNullWhen(true)] out PlayerRunStats? stats) =>
+        Accepts(playerId, worldTick, out stats) && !stats.IsOut && worldTick >= stats.LastLifeTick;
 
     private bool Accepts(ulong playerId, long worldTick, [NotNullWhen(true)] out PlayerRunStats? stats)
     {

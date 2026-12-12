@@ -98,6 +98,70 @@ public class GradeTuningTests
         Assert.Equal(new GradeTuning().RewardA, clean.RewardA);
     }
 
+    [Theory]
+    [InlineData(10.5, 2, 1.0, 2)]
+    [InlineData(1.0, 21, 1.0, 2)]
+    public void Rewards_above_the_upper_bound_fall_back(double multiplier, int chests, double expectedMultiplier, int expectedChests)
+    {
+        var clean = new GradeTuning { RewardB = new GradeReward(multiplier, chests) }.Sanitized(out var problems);
+        Assert.Single(problems);
+        Assert.Equal(new GradeReward(expectedMultiplier, expectedChests), clean.RewardB);
+    }
+
+    [Fact]
+    public void The_upper_bounds_themselves_are_allowed()
+    {
+        var t = new GradeTuning { RewardS = new GradeReward(GradeTuning.MaxExpMultiplier, GradeTuning.MaxChests) };
+        Assert.Same(t, t.Sanitized(out var problems));
+        Assert.Empty(problems);
+    }
+
+    public static TheoryData<GradeTuning> DroppingRewards => new()
+    {
+        // A better grade with a smaller multiplier.
+        new GradeTuning { RewardA = new GradeReward(1.6, 3) },
+        // A better grade with fewer chests.
+        new GradeTuning { RewardC = new GradeReward(0.9, 3) },
+        // D above C.
+        new GradeTuning { RewardD = new GradeReward(0.95, 1) },
+    };
+
+    [Theory]
+    [MemberData(nameof(DroppingRewards))]
+    public void Rewards_that_drop_from_a_worse_grade_to_a_better_one_are_reported_and_all_fall_back(GradeTuning t)
+    {
+        var defaults = new GradeTuning();
+        var clean = t.Sanitized(out var problems);
+        var line = Assert.Single(problems);
+        Assert.Contains("rewards must not drop", line);
+        foreach (var g in Enum.GetValues<Grade>()) Assert.Equal(defaults.RewardFor(g), clean.RewardFor(g));
+    }
+
+    [Fact]
+    public void Equal_rewards_on_neighbouring_grades_are_allowed()
+    {
+        var t = new GradeTuning { RewardC = new GradeReward(0.75, 1) };
+        Assert.Same(t, t.Sanitized(out var problems));
+        Assert.Empty(problems);
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(5)]
+    public void A_d_cap_that_is_not_a_grade_falls_back_to_b(int cap)
+    {
+        var clean = new GradeTuning { AnyDCap = (Grade)cap }.Sanitized(out var problems);
+        Assert.Single(problems);
+        Assert.Equal(Grade.B, clean.AnyDCap);
+    }
+
+    [Fact]
+    public void A_valid_d_cap_is_kept()
+    {
+        var t = new GradeTuning { AnyDCap = Grade.C };
+        Assert.Same(t, t.Sanitized(out _));
+    }
+
     [Fact]
     public void A_missing_reward_falls_back()
     {

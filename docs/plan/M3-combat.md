@@ -340,3 +340,18 @@ Acceptance:
 - Unit tests: the guard faces the camera on its first tick with nothing held; the facing follows the camera on the same tick while guarding (also a turn faster than the body turn speed); S backs away from the camera's forward and strafing keeps facing it; block stun and pushback follow the camera while the pushback keeps its direction.
 - The existing guard scenarios keep their intent with the camera behind the player; `guard_backing_off` starts with the body turned away from the camera, so the guard has to turn to the camera's forward.
 - Scenario `guard_turns_with_camera`: guard up, the mouse turns the camera 90°, the body faces the new camera yaw, and a red swing from the new front is blocked.
+
+## M3.11: Juggle pops step down instead of returning to the launch peak
+
+Depends on: none  
+Gate: SR playtest (juggle feel)
+
+From SR's M3 playtest (#101): after a launch, hitting the dummy in the air makes it seem to float. Measured cause: every pop aimed back at the launch peak, so the dummy hung at the top again and again (in "launch, then L1 L2 L3 from the ground" it reached the launch peak three times and spent 41 frames at or above 90% of it). SR chose fix A: each pop lifts the target lower than the one before. Hit-stop stays as it is. Working assumption 3 holds: pops set and never add speed, never rise above the launch height, and only a new launch restores full height.
+
+- Each pop peaks at its decayed rise above where it is hit (or where a faster rise was already heading), but at least a data drop (`PopPeakDrop`, `TargetTuning` and the dummy's exported property, sanitized) below the peak of the launch or pop before it. A pop sets the speed for that peak, so it also slows a target still rising toward a higher one; a target already above the new peak doesn't rise further.
+- `JuggleMath`'s airtime bound follows the lowered peaks.
+
+Acceptance:
+- Unit tests: each pop peaks lower than the launch or pop before; a lifting pop peaks the drop below the one before (or its rise above the hit); a pop slows a rise toward a higher peak; a pop above the new peak stops a rise and leaves a fall alone; the bound uses the lowered peaks; sanitizing.
+- Scenario `juggle_pops_step_down`: launch, then L1, L2, L3 from the ground: each pop peaks lower than the one before, none within 5 cm of the launch peak, and fewer frames near the top than the 41 measured before.
+- `juggle_pops_decay_lands`, `launch_then_spam_lmb_lands` and `launch_juggle_slam` still pass (A1 and A2 still reach the dummy).

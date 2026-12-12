@@ -283,18 +283,19 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// A basic hit in the air sets (never adds) the upward speed for this
-    /// airtime's next pop, so it peaks at most that pop's rise above where it is and
-    /// at least <see cref="TargetTuning.PopPeakDrop"/> below <see cref="LastPeak"/>
-    /// (never above <see cref="PeakHeight"/>). That also slows a target rising
-    /// toward a higher peak; a target already above the new peak doesn't rise
-    /// further. Once the pops are used up, hits leave the fall alone.
+    /// airtime's next pop. It peaks at that pop's rise above where it is, or where
+    /// a faster rise was already heading, but at least <see cref="TargetTuning.PopPeakDrop"/>
+    /// below <see cref="LastPeak"/> (so never above <see cref="PeakHeight"/>): a target
+    /// rising toward a higher peak is slowed to the new one, and a target already above
+    /// it doesn't rise further. Once the pops are used up, hits leave the fall alone.
     /// </summary>
     private void Pop()
     {
         var rise = Tuning.PopRise(_popsUsed);
         if (rise <= 0f) return;
         _popsUsed++;
-        var peak = MathF.Min(_height + rise, _lastPeak - Tuning.PopPeakDrop);
+        var heading = _height + MathF.Max(rise, RiseForSpeed(_verticalSpeed));
+        var peak = MathF.Min(heading, _lastPeak - Tuning.PopPeakDrop);
         if (peak > _height)
         {
             _verticalSpeed = SpeedForRise(peak - _height);
@@ -327,6 +328,13 @@ public sealed class TargetStateMachine
     /// </summary>
     private float SpeedForRise(float rise) =>
         rise > 0f ? MathF.Sqrt(2f * Tuning.Gravity * rise) + Tuning.Gravity * _tickSeconds / 2f : 0f;
+
+    /// <summary>How much higher a target moving up at <paramref name="speed"/> still gets: the inverse of <see cref="SpeedForRise"/>.</summary>
+    private float RiseForSpeed(float speed)
+    {
+        var v = speed - Tuning.Gravity * _tickSeconds / 2f;
+        return v > 0f ? v * v / (2f * Tuning.Gravity) : 0f;
+    }
 
     /// <summary>
     /// Applies a resolved hit with its <paramref name="reaction"/>: a landed hit

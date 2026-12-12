@@ -70,6 +70,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     [Export] public NodePath WeaponSocketPath { get; set; } = "Character/WeaponSocket";
     [Export] public NodePath ShieldSocketPath { get; set; } = "Character/ShieldSocket";
 
+    /// <summary>Least horizontal speed off an enemy the player landed on: enemies are never floor.</summary>
+    [ExportGroup("Enemies")]
+    [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
+
     private PlayerInput? _input;
     private Node3D? _visual;
     private CharacterMotor _motor = new(new MovementTuning());
@@ -78,6 +82,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private AttackSwing? _swing;
     private long _lastStepTick = long.MinValue;
+
+    /// <summary>The floor flag the motor got this tick: on the floor, and not resting on an enemy.</summary>
+    public bool StandsOnFloor { get; private set; }
 
     /// <summary>The movement state; read-only for other nodes.</summary>
     public CharacterMotor Motor => _motor;
@@ -219,15 +226,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var attacks = _attackActions!;
         actions.Now = input.Tick;
         attacks.Now = input.Tick;
+        StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
-            IsOnFloor(),
+            StandsOnFloor,
             actions,
             (float)delta,
             attacks);
 
         Velocity = ToGodot(_motor.Velocity);
         MoveAndSlide();
+        BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
         Rotation = new Vector3(0, _motor.Yaw, 0);
         StepHitboxes();

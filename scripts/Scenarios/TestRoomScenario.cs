@@ -13,6 +13,7 @@ public sealed class TestRoomScenario : Scenario
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s) => s
+        .At(0, DummySetup.MoveAside, "move the dummy off the wall rays")
         .Check(0, "the character body is a visible capsule", ctx =>
         {
             var body = ctx.Get<MeshInstance3D>("Player/Character/Body");

@@ -28,7 +28,8 @@ public sealed class PlayerMovementScenario : Scenario
 
     public override void Build(ScenarioScript s)
     {
-        s.At(0, ctx => _start = Player(ctx).GlobalPosition, "record the start")
+        s.At(0, DummySetup.MoveAside, "move the dummy off the square")
+            .At(0, ctx => _start = Player(ctx).GlobalPosition, "record the start")
             .Check(8, "the player settles on the floor", ctx =>
                 Player(ctx) is var p && p.IsOnFloor() && p.Motor.State == MotorState.Grounded && Mathf.Abs(p.GlobalPosition.Y) < 0.01f);
 

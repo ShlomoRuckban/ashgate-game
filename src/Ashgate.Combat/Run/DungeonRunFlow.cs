@@ -14,6 +14,9 @@ public enum RunEventKind
 
     /// <summary>The final room was cleared.</summary>
     Ended,
+
+    /// <summary>Every player in the run is out. Final: the run can't be cleared after it.</summary>
+    Failed,
 }
 
 /// <summary>A run event on world tick <see cref="Tick"/>; <see cref="RoomIndex"/> is the room it is about (-1 for the start).</summary>
@@ -49,8 +52,9 @@ public sealed record DungeonRunData
 
 /// <summary>
 /// A dungeon run, engine-free: it starts once, when a living player passes the dungeon's start, and ends once, when the
-/// final room (the last index) is cleared. While it runs, the first seal of each boss room reports that the player
-/// entered it. Room events before the start or after the end are ignored. Events go into the list the caller passes.
+/// final room (the last index) is cleared, or when it fails (<see cref="RunFailed"/>). While it runs, the first seal of each
+/// boss room reports that the player entered it. Room events before the start or after the end are ignored, so a failure
+/// is final. Events go into the list the caller passes.
 /// </summary>
 public sealed class DungeonRunFlow
 {
@@ -71,7 +75,11 @@ public sealed class DungeonRunFlow
 
     public bool Started { get; private set; }
 
+    /// <summary>True once the run is over, cleared or failed.</summary>
     public bool Ended { get; private set; }
+
+    /// <summary>True when the run ended by failing (every player out), not by the final clear.</summary>
+    public bool Failed { get; private set; }
 
     public bool Running => Started && !Ended;
 
@@ -113,5 +121,19 @@ public sealed class DungeonRunFlow
         Ended = true;
         EndTick = tick;
         events.Add(new RunEvent(RunEventKind.Ended, tick, room));
+    }
+
+    /// <summary>
+    /// Every player in the run is out (the run's tracker says so). Ends a running run as failed on <paramref name="tick"/>,
+    /// once. Report it only after the failure's tick is over, so a final clear on that same tick (which wins the tie) has
+    /// already ended the run as cleared.
+    /// </summary>
+    public void RunFailed(long tick, List<RunEvent> events)
+    {
+        if (!Running) return;
+        Ended = true;
+        Failed = true;
+        EndTick = tick;
+        events.Add(new RunEvent(RunEventKind.Failed, tick));
     }
 }

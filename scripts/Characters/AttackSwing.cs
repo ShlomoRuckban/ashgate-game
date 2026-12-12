@@ -73,22 +73,26 @@ public sealed class AttackSwing
         _shieldRest = RestOf(shield);
     }
 
-    /// <summary>Poses both sockets for <paramref name="chain"/>'s current attack and tick (rest when not attacking).</summary>
-    public void Apply(AttackChain chain)
+    /// <summary>
+    /// Poses both sockets for <paramref name="chain"/>'s current attack and tick (rest when not attacking).
+    /// True on the tick the attack ended and the sockets went back to rest, so another pose can take them again.
+    /// </summary>
+    public bool Apply(AttackChain chain)
     {
         if (chain is not { Step: { } step, Attack: { } attack })
         {
-            if (!_attacking) return;
+            if (!_attacking) return false;
             _attacking = false;
             Set(_sword, _swordRest);
             Set(_shield, _shieldRest);
-            return;
+            return true;
         }
         _attacking = true;
         var swings = step.Button == AttackButton.Left ? LeftSwings : RightSwings;
         var swing = swings[(step.Step - 1) % swings.Length];
         Set(_sword, PoseAt(attack, chain.Tick, _swordRest, swing.SwordWindup, swing.SwordStrike));
         Set(_shield, PoseAt(attack, chain.Tick, _shieldRest, swing.ShieldWindup, swing.ShieldStrike));
+        return false;
     }
 
     private static Pose PoseAt(AttackData a, int tick, Pose rest, Pose? windupPose, Pose? strikePose)

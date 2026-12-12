@@ -488,4 +488,36 @@ public class GuardTests
         Guard.Sanitized(out var none);
         Assert.Empty(none);
     }
+
+    [Fact]
+    public void Q_while_holstered_draws_and_guards_on_the_same_tick()
+    {
+        var sim = Sim();
+        sim.Tick(CommandKind.Holster);
+        Assert.True(sim.Motor.Holstered);
+        var e = PressGuard(sim);
+        Assert.True(e.HasFlag(MotorEvents.GuardStarted));
+        Assert.True(sim.Motor.IsGuarding);
+        Assert.False(sim.Motor.Holstered);
+        ReleaseGuard(sim);
+        Assert.False(sim.Motor.Holstered);
+    }
+
+    [Fact]
+    public void An_h_pressed_with_q_or_while_guarding_never_holsters_after_the_release()
+    {
+        var sim = Sim();
+        sim.GuardHeld = true;
+        sim.Tick(default, 0f, CommandKind.Guard, CommandKind.Holster);
+        Assert.True(sim.Motor.IsGuarding);
+        sim.Tick(CommandKind.Holster);
+        // Released inside the holster buffer: only the drop keeps a waiting H from firing now.
+        ReleaseGuard(sim);
+        for (var i = 0; i < 10; i++)
+        {
+            Assert.False(sim.Motor.Holstered);
+            sim.Tick();
+        }
+        Assert.False(sim.Motor.Holstered);
+    }
 }

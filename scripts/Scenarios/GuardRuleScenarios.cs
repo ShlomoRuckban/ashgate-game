@@ -357,3 +357,50 @@ public sealed class GuardPushbackStopsAtLedgeScenario : Scenario
         _maxX = Mathf.Max(_maxX, player.GlobalPosition.X);
     }
 }
+
+/// <summary>
+/// Q while holstered draws and raises the guard on the same tick: the shield
+/// comes off the back into the guard pose, the sword goes back to rest. An H
+/// tapped while guarding doesn't holster after Q is released.
+/// </summary>
+public sealed class HolsterDrawGuardScenario : Scenario
+{
+    private const int Guard = 40;
+    private const int HWhileGuarding = 50;
+    private const int Release = HWhileGuarding + 2;
+    private const int LastFrame = 90;
+
+    private Transform3D _swordRest;
+    private Transform3D _shieldRest;
+
+    public override string Name => "holster_draw_guard";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            DummySetup.MoveAside(ctx);
+            DodgeSetup.Place(ctx, new Vector3(0, 0, 1));
+            _swordRest = Sword(ctx).Transform;
+            _shieldRest = Shield(ctx).Transform;
+        }, "move the dummy aside, place the player, note the rest pose")
+        .Tap(20, InputActions.Holster)
+        .Check(21, "holstered, weapons stowed on the back", ctx =>
+            DodgeSetup.Player(ctx).Motor.Holstered && Shield(ctx).Transform.IsEqualApprox(HolsterPose.ShieldStowed))
+        .Press(Guard, InputActions.Guard)
+        .Check(Guard + 1, "Q drew and raised the guard on the same tick", ctx =>
+            DodgeSetup.Player(ctx) is { Motor: { Holstered: false, IsGuarding: true } } p && p.LastEvents.HasFlag(MotorEvents.GuardStarted))
+        .Check(Guard + 1, "the shield is in the guard pose, the sword at rest", ctx =>
+            Shield(ctx).Transform.IsEqualApprox(GuardPose.RaisedShield) && Sword(ctx).Transform.IsEqualApprox(_swordRest))
+        .Screenshot(Guard + 4, "drawn_guard")
+        .Tap(HWhileGuarding, InputActions.Holster)
+        .Release(Release, InputActions.Guard)
+        .Check(LastFrame, "after the release: still drawn, the H made while guarding didn't holster, weapons at rest", ctx =>
+            DodgeSetup.Player(ctx).Motor is { Holstered: false, IsGuarding: false }
+            && Sword(ctx).Transform.IsEqualApprox(_swordRest) && Shield(ctx).Transform.IsEqualApprox(_shieldRest))
+        .End(LastFrame);
+
+    private static Node3D Sword(ScenarioContext ctx) => ctx.Get<Node3D>("Player/Character/WeaponSocket");
+
+    private static Node3D Shield(ScenarioContext ctx) => ctx.Get<Node3D>("Player/Character/ShieldSocket");
+}

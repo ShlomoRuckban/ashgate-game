@@ -61,16 +61,27 @@ public class CommandTranslatorTests
     public void Same_tick_presses_come_out_in_a_fixed_order()
     {
         var all = HeldButtons.AttackRight | HeldButtons.AttackLeft | HeldButtons.DownAttack
-            | HeldButtons.Guard | HeldButtons.Dodge | HeldButtons.Jump;
+            | HeldButtons.Guard | HeldButtons.Dodge | HeldButtons.Jump | HeldButtons.Holster;
         var raw = new RawInput(Vector2.Zero, all, HeldButtons.None, RawInput.SkillBit(9) | RawInput.SkillBit(1));
 
         var frame = CommandTranslator.Translate(5, raw);
 
         Assert.Equal(
-            [CommandKind.Jump, CommandKind.Dodge, CommandKind.Guard, CommandKind.DownAttack,
+            [CommandKind.Jump, CommandKind.Dodge, CommandKind.Guard, CommandKind.DownAttack, CommandKind.Holster,
              CommandKind.AttackLeft, CommandKind.AttackRight, CommandKind.Skill, CommandKind.Skill],
             frame.Presses.Select(c => c.Kind));
         Assert.Equal([1, 9], frame.Presses.Where(c => c.Kind == CommandKind.Skill).Select(c => c.Slot));
+    }
+
+    [Fact]
+    public void Holster_on_the_same_tick_as_a_sequence_click_does_not_break_the_sequence()
+    {
+        var raw = new RawInput(new Vector2(0, -1), HeldButtons.AttackLeft | HeldButtons.Holster, HeldButtons.None);
+        var buffer = new InputBuffer(18);
+
+        buffer.AddRange(CommandTranslator.Translate(7, raw).Presses);
+
+        Assert.True(InputSequence.Parse("S+L").MatchesEndOf(buffer.Chain(7)));
     }
 
     [Fact]

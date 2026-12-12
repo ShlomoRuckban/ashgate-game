@@ -178,6 +178,15 @@ public class SpawnClearanceTests
     }
 
     [Fact]
+    public void Of_several_spots_on_the_nearest_ring_the_one_straight_away_from_the_player_wins()
+    {
+        // On the 1 m ring most directions are clear of a player 0.2 m off the point; the push must go straight away.
+        Assert.True(SpawnClearance.TryPlace(Vector2.Zero, [new Vector2(-0.2f, 0f)], 1f, Anywhere, out var placed));
+        Assert.Equal(1f, placed.X, 3);
+        Assert.Equal(0f, placed.Y, 3);
+    }
+
+    [Fact]
     public void Every_player_is_kept_clear()
     {
         var point = Vector2.Zero;

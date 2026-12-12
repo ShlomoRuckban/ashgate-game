@@ -196,7 +196,7 @@ public sealed class RoomTwoWavesScenario : Scenario
         _b.EveryFrame(s, 1, Last, ctx =>
         {
             var room = RoomBench.Room(ctx);
-            if (_b.FirstFrame(RoomEventKind.Sealed) == ctx.Frame) ctx.SendNextFrame(InputActions.MoveForward, false);
+            if (_b.FirstFrame(RoomEventKind.Sealed) == ctx.Frame - 1) ctx.SendNextFrame(InputActions.MoveForward, false);
             if (room.Flow.Phase == RoomPhase.Sealed && !room.Contains(RoomBench.Player(ctx).GlobalPosition)) _leftWhileSealed = true;
             if (_b.FirstFrame(RoomEventKind.SealStarted) > 0 && ctx.Frame == _b.FirstFrame(RoomEventKind.SealStarted) + 15) ctx.Screenshot("gate_closing");
             foreach (var wave in new[] { 0, 1 })
@@ -916,13 +916,14 @@ public sealed class RoomCameraClearOfGateScenario : Scenario
     {
         s.At(0, ctx => _b.Start(ctx, RoomBench.InCorridor), "the player in the entry corridor")
             .Press(1, InputActions.MoveForward);
-        s.At(Facing, ctx => RoomBench.Place(ctx, new Vector3(0, 0, -9f), 0f), "1 m in front of the exit gate, facing it")
+        s.Check(Facing - 1, "setup: the player stopped just past the trigger, so the gate closed behind them", ctx => RoomBench.PlayerLocal(ctx).Z > 4f)
+            .At(Facing, ctx => RoomBench.Place(ctx, new Vector3(0, 0, -9f), 0f), "1 m in front of the exit gate, facing it")
             .At(Beside, ctx => RoomBench.Place(ctx, new Vector3(2.2f, 0, -9.4f), Mathf.Pi / 2f), "beside the exit gate, facing along the wall");
         _b.EveryFrame(s, 1, Last, ctx =>
         {
             var room = RoomBench.Room(ctx);
             var camera = PlayerMovementScenario.Camera(ctx);
-            if (_b.FirstFrame(RoomEventKind.SealStarted) == ctx.Frame) ctx.SendNextFrame(InputActions.MoveForward, false);
+            if (_b.FirstFrame(RoomEventKind.SealStarted) == ctx.Frame - 1) ctx.SendNextFrame(InputActions.MoveForward, false);
             if (_closedAt < 0 && room.EntryGate!.State == GateState.Closed) _closedAt = ctx.Frame;
             var started = _b.FirstFrame(RoomEventKind.SealStarted);
             // Measured from the seal on (before it the camera is in the corridor and the gate is open), after each placement settles.

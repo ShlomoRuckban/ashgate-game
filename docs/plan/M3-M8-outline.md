@@ -4,7 +4,7 @@ These are outlines. The first chat of each milestone (task `Mx.0`) turns its out
 
 ## M3: Combat core
 
-Refined in M3.0: the tasks, acceptance criteria and dependencies are in [`M3-combat.md`](M3-combat.md), which replaces this outline for M3 (M3.2 is split into `a`/`b`/`c`, M3.3, M3.4 and M3.5 into `a`/`b`). The original outline:
+Refined in M3.0: the tasks, acceptance criteria and dependencies are in [`M3-combat.md`](M3-combat.md), which replaces this outline for M3 (M3.2 is split into `a`/`b`/`c`; M3.1, M3.3, M3.4 and M3.5 into `a`/`b`). The original outline:
 
 - M3.1: Hit detection: hitboxes and hurtboxes, damage events, the server-authority boundary (who decides a hit).
 - M3.2: LMB and RMB chains with cancel windows and frame data in data files; `Ashgate.Combat` owns chain logic.

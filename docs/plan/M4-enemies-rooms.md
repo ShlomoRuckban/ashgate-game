@@ -16,6 +16,13 @@ Revised again after plan-reviewer round 2: the avoidability check, the input gat
 
 The M3 rule carries over. The `Gate: SR playtest` lines still mark the tasks whose feel or looks SR has to judge: M4.2b (telegraph zones), M4.5b and M4.5c (boss patterns). During M4 an approved gated PR is squash-merged into `dev` like any other task: no `sr-playtest` label, no waiting for SR, and gates don't block the tasks that depend on them. SR playtests everything together at the end, on the release PR; feel fixes become follow-up tasks. Open design questions don't block either: the task picks the option it recommends, records it as the working assumption (in `progress.md` and the PR), and the question goes to the pinned Decisions for SR issue (#52) for SR to answer at the end.
 
+## Chat split (SR decision, 2026-12-12)
+
+M4 runs in three orchestrator chats, one after another, never at the same time:
+1. **First chat (done):** M4.1a to M4.1e, M4.2a, M4.2b, M4.4a, M4.6b and M4.6d.
+2. **Second chat:** M4.3a, M4.3b, M4.3c, M4.3d, M4.4b, M4.5a and M4.5d. It stops when all seven are merged and `dev` CI is green.
+3. **Third chat:** M4.6a, M4.4c, M4.5b, M4.5c and M4.6c, then the release PR and the progress docs PR.
+
 ## Working assumptions (SR has not answered yet)
 
 design.md doesn't decide these. Every task follows them until SR says otherwise. They go to the Decisions for SR issue (#52), phrased so "yes" accepts them. Where an M3 question on #52 is still open, the assumption below takes its recommended answer and names it.

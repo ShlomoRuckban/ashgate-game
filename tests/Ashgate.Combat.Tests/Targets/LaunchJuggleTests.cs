@@ -115,12 +115,91 @@ public class LaunchJuggleTests
         var tuning = new TargetTuning { LaunchHeight = 3f, PopHeight = 0.6f, PopCount = 4 };
         var b = new Body(tuning);
         b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
-        b.Tick();
-        var rising = b.M.Velocity.Y;
+        while (b.M.Velocity.Y > 0f || b.Y > 1.5f) b.Tick();
         b.M.TakeHit(HitOutcome.Hit);
         var popSpeed = MathF.Sqrt(2f * tuning.Gravity * 0.6f) + tuning.Gravity * Dt / 2f;
         Assert.Equal(popSpeed, b.M.Velocity.Y, 3);
-        Assert.True(b.M.Velocity.Y < rising);
+        b.M.TakeHit(HitOutcome.Hit);
+        Assert.Equal(popSpeed, b.M.Velocity.Y, 3);
+    }
+
+    [Fact]
+    public void A_pop_never_slows_a_target_already_rising_faster()
+    {
+        var tuning = new TargetTuning { LaunchHeight = 3f, PopHeight = 0.6f, PopCount = 4 };
+        var b = new Body(tuning);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.Tick();
+        var rising = b.M.Velocity.Y;
+        b.M.TakeHit(HitOutcome.Hit);
+        Assert.Equal(rising, b.M.Velocity.Y);
+        Assert.Equal(1, b.M.PopsUsed);
+    }
+
+    [Fact]
+    public void A_basic_hit_soon_after_a_launch_does_not_lower_the_launch()
+    {
+        var b = new Body();
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.Tick();
+        b.Tick();
+        b.M.TakeHit(HitOutcome.Hit);
+        b.AirtimeTicks();
+        Assert.InRange(b.MaxY, b.M.Tuning.LaunchHeight - 0.01f, b.M.Tuning.LaunchHeight + 1e-4f);
+    }
+
+    [Fact]
+    public void A_launch_off_a_ledge_counts_from_where_the_target_is_now()
+    {
+        var m = new TargetStateMachine(new TargetTuning());
+        m.SyncAfterMove(Vector3.Zero, true, 2f);
+        m.SyncAfterMove(new Vector3(0f, -4f, 0f), false, 0.5f);
+        m.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        Assert.Equal(0.5f + m.Tuning.LaunchHeight, m.PeakHeight, 4);
+    }
+
+    [Fact]
+    public void A_launch_while_above_the_last_floor_still_counts_from_that_floor()
+    {
+        var m = new TargetStateMachine(new TargetTuning());
+        m.SyncAfterMove(Vector3.Zero, true, 2f);
+        m.SyncAfterMove(new Vector3(0f, 3f, 0f), false, 2.3f);
+        m.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        Assert.Equal(2f + m.Tuning.LaunchHeight, m.PeakHeight, 4);
+    }
+
+    [Theory]
+    [InlineData(2, 4)]
+    [InlineData(5, 0)]
+    public void After_getting_up_a_launcher_only_flinches_for_the_guard_ticks(int getUpTicks, int invulnerableTicks)
+    {
+        var b = new Body(new TargetTuning
+        {
+            DownedTicks = 3, GetUpTicks = getUpTicks, GetUpInvulnerableTicks = invulnerableTicks, RelaunchGuardTicks = 5,
+        });
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        b.AirtimeTicks();
+        while (b.M.IsInvulnerable || b.M.Posture != TargetPosture.Upright) b.Tick();
+        // Ticks down, getting up or invulnerable don't use up the guard.
+        Assert.Equal(5, b.M.RelaunchGuardTicksLeft);
+        for (var i = 0; i < 5; i++)
+        {
+            b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+            Assert.Equal(TargetState.Flinch, b.M.State);
+            b.Tick();
+        }
+        Assert.Equal(0, b.M.RelaunchGuardTicksLeft);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+    }
+
+    [Fact]
+    public void A_target_that_never_got_up_has_no_relaunch_guard()
+    {
+        var b = new Body();
+        Assert.Equal(0, b.M.RelaunchGuardTicksLeft);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        Assert.Equal(TargetState.Airborne, b.M.State);
     }
 
     [Fact]
@@ -330,9 +409,10 @@ public class LaunchJuggleTests
         var bad = new TargetTuning
         {
             LaunchHeight = 0f, PopHeight = float.NaN, PopCount = -1, DownedTicks = -2, GetUpTicks = -3, GetUpInvulnerableTicks = -4,
+            RelaunchGuardTicks = -5,
         }.Sanitized(out var problems);
         Assert.Equal(new TargetTuning() with { }, bad);
-        Assert.Equal(6, problems.Count);
+        Assert.Equal(7, problems.Count);
         new TargetTuning { LaunchHeight = TargetTuning.MaxLaunchHeight + 1 }.Sanitized(out var tooHigh);
         Assert.Single(tooHigh);
     }

@@ -60,6 +60,12 @@ public sealed record TargetTuning
     /// <summary>Invulnerable ticks from the first tick of getting up; longer than <see cref="GetUpTicks"/> means it stands up still invulnerable.</summary>
     public int GetUpInvulnerableTicks { get; init; } = 30;
 
+    /// <summary>
+    /// After getting up, ticks of being upright and vulnerable during which a launcher hit
+    /// only flinches the target, so launch, land, get up, relaunch can't lock it.
+    /// </summary>
+    public int RelaunchGuardTicks { get; init; } = 45;
+
     /// <summary>Rise of pop <paramref name="index"/> (0-based) in one airtime, metres; 0 once the pops are used up.</summary>
     public float PopRise(int index) =>
         index < 0 || index >= PopCount ? 0f : PopHeight * (1f - (float)index / PopCount);
@@ -112,6 +118,7 @@ public sealed record TargetTuning
             DownedTicks = Ticks(DownedTicks, defaults.DownedTicks, nameof(DownedTicks)),
             GetUpTicks = Ticks(GetUpTicks, defaults.GetUpTicks, nameof(GetUpTicks)),
             GetUpInvulnerableTicks = Ticks(GetUpInvulnerableTicks, defaults.GetUpInvulnerableTicks, nameof(GetUpInvulnerableTicks)),
+            RelaunchGuardTicks = Ticks(RelaunchGuardTicks, defaults.RelaunchGuardTicks, nameof(RelaunchGuardTicks)),
         };
     }
 }
@@ -175,6 +182,9 @@ public sealed class TargetStateMachine
     /// <summary>In the get-up invulnerable window.</summary>
     public bool IsInvulnerable => InvulnerableTicksLeft > 0;
 
+    /// <summary>Upright, vulnerable ticks left in which a launcher hit only flinches (<see cref="TargetTuning.RelaunchGuardTicks"/>).</summary>
+    public int RelaunchGuardTicksLeft { get; private set; }
+
     /// <summary>How the target lies, for the resolver: attacks pass over it while down or getting up.</summary>
     public TargetPosture Posture => State switch
     {
@@ -194,14 +204,15 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// Applies a resolved hit. A landed basic hit (re)starts the flinch on the
-    /// ground and pops an airborne target; a launcher launches it. An avoided
+    /// ground and pops an airborne target; a launcher launches it, except during
+    /// the relaunch guard after getting up, when it flinches like a basic hit. An avoided
     /// hit changes nothing, a basic hit doesn't cut a stagger short, and a
     /// target down or getting up ignores hits (the resolver passes over it).
     /// </summary>
     public void TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic)
     {
         if (outcome != HitOutcome.Hit || State is TargetState.Downed or TargetState.GettingUp) return;
-        if (kind == AttackKind.Launcher)
+        if (kind == AttackKind.Launcher && RelaunchGuardTicksLeft == 0)
         {
             Launch();
             return;
@@ -218,8 +229,9 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// Sends the target up so its feet peak <see cref="TargetTuning.LaunchHeight"/>
-    /// above the floor it last stood on, and gives it a fresh set of pops. Also
-    /// from the air: only a new launch restores the full height.
+    /// above the floor it last stood on (or above where it is now, if it fell
+    /// below that floor), and gives it a fresh set of pops. Also from the air:
+    /// only a new launch restores the full height.
     /// </summary>
     public void Launch()
     {
@@ -227,21 +239,24 @@ public sealed class TargetStateMachine
         State = TargetState.Airborne;
         StateTicksLeft = 0;
         _popsUsed = 0;
-        _peakHeight = _floorHeight + Tuning.LaunchHeight;
+        // Off a ledge the last floor is above it: measuring from there would send it past every hitbox.
+        var from = OnFloor ? _floorHeight : MathF.Min(_floorHeight, _height);
+        _peakHeight = from + Tuning.LaunchHeight;
         _verticalSpeed = SpeedForRise(_peakHeight - _height);
     }
 
     /// <summary>
     /// A basic hit in the air sets (never adds) the upward speed for this
-    /// airtime's next pop, capped so the feet never pass <see cref="PeakHeight"/>.
-    /// Once the pops are used up, hits leave the fall alone.
+    /// airtime's next pop, capped so the feet never pass <see cref="PeakHeight"/>;
+    /// a target already rising faster keeps its speed, so a hit never lowers a
+    /// launch. Once the pops are used up, hits leave the fall alone.
     /// </summary>
     private void Pop()
     {
         var rise = Tuning.PopRise(_popsUsed);
         if (rise <= 0f) return;
         _popsUsed++;
-        _verticalSpeed = SpeedForRise(MathF.Min(rise, _peakHeight - _height));
+        _verticalSpeed = MathF.Max(_verticalSpeed, SpeedForRise(MathF.Min(rise, _peakHeight - _height)));
     }
 
     /// <summary>
@@ -301,6 +316,7 @@ public sealed class TargetStateMachine
         if (delta > 0f && float.IsFinite(delta)) _tickSeconds = delta;
         StepMotion(delta);
         if (InvulnerableTicksLeft > 0) InvulnerableTicksLeft--;
+        else if (RelaunchGuardTicksLeft > 0 && Posture == TargetPosture.Upright) RelaunchGuardTicksLeft--;
         if (State is TargetState.Standing or TargetState.Airborne) return;
         if (--StateTicksLeft > 0) return;
         if (State == TargetState.Downed)
@@ -327,6 +343,7 @@ public sealed class TargetStateMachine
     private void GetUp()
     {
         InvulnerableTicksLeft = Tuning.GetUpInvulnerableTicks;
+        RelaunchGuardTicksLeft = Tuning.RelaunchGuardTicks;
         State = Tuning.GetUpTicks > 0 ? TargetState.GettingUp : TargetState.Standing;
         StateTicksLeft = Tuning.GetUpTicks;
     }

@@ -45,6 +45,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int DownedTicks { get; set; } = new TargetTuning().DownedTicks;
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int GetUpTicks { get; set; } = new TargetTuning().GetUpTicks;
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int GetUpInvulnerableTicks { get; set; } = new TargetTuning().GetUpInvulnerableTicks;
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int RelaunchGuardTicks { get; set; } = new TargetTuning().RelaunchGuardTicks;
 
     /// <summary>Least horizontal speed off the player if the dummy lands on them.</summary>
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffPlayerSpeed { get; set; } = 3f;
@@ -115,6 +116,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
             DownedTicks = DownedTicks,
             GetUpTicks = GetUpTicks,
             GetUpInvulnerableTicks = GetUpInvulnerableTicks,
+            RelaunchGuardTicks = RelaunchGuardTicks,
         }.Sanitized(out var problems);
         foreach (var p in problems) GD.PushWarning($"[dummy] {Name}: {p}");
         _state = new TargetStateMachine(tuning);

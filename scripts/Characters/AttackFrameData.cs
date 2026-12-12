@@ -39,6 +39,15 @@ public partial class AttackFrameData : Resource
     /// <summary>Hitbox size (full extents).</summary>
     [Export(PropertyHint.None, "suffix:m")] public Vector3 HitboxSize { get; set; } = ToGodot(Defaults.HitboxSize);
 
+    /// <summary>World ticks a landed hit freezes the attacker and the target.</summary>
+    [Export(PropertyHint.Range, "0,30,1,suffix:ticks")] public int HitStopTicks { get; set; } = Defaults.HitStopTicks;
+
+    /// <summary>How far a landed hit pushes the target away from the attacker.</summary>
+    [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float KnockbackDistance { get; set; } = Defaults.KnockbackDistance;
+
+    /// <summary>Ticks of the target's clock the push takes, after the hit-stop.</summary>
+    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int KnockbackTicks { get; set; } = Defaults.KnockbackTicks;
+
     [ExportGroup("Movement")]
     [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float LungeDistance { get; set; } = Defaults.LungeDistance;
     [Export(PropertyHint.Range, "0,1,0.05")] public float MoveSpeedFactor { get; set; } = Defaults.MoveSpeedFactor;
@@ -56,6 +65,9 @@ public partial class AttackFrameData : Resource
         Damage = Damage,
         HitboxOffset = new System.Numerics.Vector3(HitboxOffset.X, HitboxOffset.Y, HitboxOffset.Z),
         HitboxSize = new System.Numerics.Vector3(HitboxSize.X, HitboxSize.Y, HitboxSize.Z),
+        HitStopTicks = HitStopTicks,
+        KnockbackDistance = KnockbackDistance,
+        KnockbackTicks = KnockbackTicks,
         LungeDistance = LungeDistance,
         MoveSpeedFactor = MoveSpeedFactor,
         TurnSpeedFactor = TurnSpeedFactor,

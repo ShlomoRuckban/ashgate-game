@@ -47,6 +47,9 @@ public sealed class HitActivation
         return outcome;
     }
 
+    /// <summary>Whether any target already took a landed hit from this activation.</summary>
+    public bool AnyLanded => _seen.Values.Any(seen => (seen & (1 << (int)HitOutcome.Hit)) != 0);
+
     /// <summary>Starts a new activation: every target can be hit again.</summary>
     public void Reset() => _seen.Clear();
 }

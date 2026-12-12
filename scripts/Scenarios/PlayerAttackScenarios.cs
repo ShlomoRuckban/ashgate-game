@@ -100,6 +100,8 @@ public sealed class AttackChainScenario : Scenario
             _rmbFrame = ctx.Frame + PauseBetweenChains;
             return;
         }
+        // The LMB chain's knockback pushed the dummy back. A tick after the player left, so it can't land inside the player's old spot.
+        if (ctx.Frame == _rmbFrame - PauseBetweenChains + 1) AttackWatch.Dummy(ctx).Teleport(AttackWatch.DummyHome);
         if (ctx.Frame == _rmbFrame) _w.Tap(ctx, InputActions.AttackRight);
     }
 }

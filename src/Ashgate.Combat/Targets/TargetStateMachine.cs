@@ -113,6 +113,26 @@ public sealed class TargetStateMachine
         StateTicksLeft = Tuning.FlinchTicks;
     }
 
+    /// <summary>
+    /// Applies a resolved hit with its <paramref name="reaction"/>: a landed hit
+    /// flinches (as <see cref="TakeHit(HitOutcome)"/>) and is knocked back along
+    /// <paramref name="away"/> (horizontal part; the attacker-to-target direction),
+    /// covering the knockback distance in its ticks of
+    /// <paramref name="tickSeconds"/> each, as a <see cref="Drive"/> that replaces a running one.
+    /// A staggered target keeps its stagger and isn't knocked back.
+    /// </summary>
+    public void TakeHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float tickSeconds = DefaultTickSeconds)
+    {
+        if (outcome != HitOutcome.Hit || State == TargetState.Staggered) return;
+        TakeHit(outcome);
+        if (!reaction.HasKnockback || !(tickSeconds > 0f) || !float.IsFinite(tickSeconds)) return;
+        var planar = new Vector2(away.X, away.Z);
+        if (!float.IsFinite(planar.X) || !float.IsFinite(planar.Y) || planar.LengthSquared() < 1e-8f) return;
+        var direction = Vector2.Normalize(planar);
+        var speed = reaction.KnockbackDistance / (reaction.KnockbackTicks * tickSeconds);
+        Drive(new Vector3(direction.X, 0f, direction.Y) * speed, reaction.KnockbackTicks);
+    }
+
     /// <summary>(Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch.</summary>
     public void Stagger()
     {

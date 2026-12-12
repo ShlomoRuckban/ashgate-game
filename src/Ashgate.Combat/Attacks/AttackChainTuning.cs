@@ -119,22 +119,34 @@ public sealed record AttackChainTuning
     // Finishers can't be dodge-cancelled early in their recovery, and mixing buttons stays below the plain LMB chain.
     private static readonly AttackData[] DefaultLeft =
     [
-        new() { Id = "L1", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 10, LungeDistance = 0.5f },
-        new() { Id = "L2", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 12, LungeDistance = 0.5f },
+        new()
+        {
+            Id = "L1", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 10, LungeDistance = 0.5f,
+            HitStopTicks = 4, KnockbackDistance = 0.25f, KnockbackTicks = 6,
+        },
+        new()
+        {
+            Id = "L2", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 12, LungeDistance = 0.5f,
+            HitStopTicks = 4, KnockbackDistance = 0.25f, KnockbackTicks = 6,
+        },
         new()
         {
             Id = "L3", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 21, ChainWindow = TickWindow.None, CancelWindow = new(22, 33), Damage = 18,
-            LungeDistance = 1f, HitboxSize = new Vector3(2.2f, 1.2f, 1.6f),
+            LungeDistance = 1f, HitboxSize = new Vector3(2.2f, 1.2f, 1.6f), HitStopTicks = 8, KnockbackDistance = 0.8f, KnockbackTicks = 10,
         },
     ];
 
     private static readonly AttackData[] DefaultRight =
     [
-        new() { Id = "R1", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 17, ChainWindow = new(13, 29), CancelWindow = new(13, 29), Damage = 10, LungeDistance = 0.6f },
+        new()
+        {
+            Id = "R1", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 17, ChainWindow = new(13, 29), CancelWindow = new(13, 29), Damage = 10, LungeDistance = 0.6f,
+            HitStopTicks = 6, KnockbackDistance = 0.4f, KnockbackTicks = 8,
+        },
         new()
         {
             Id = "R2", StartupTicks = 10, ActiveTicks = 5, RecoveryTicks = 23, ChainWindow = TickWindow.None, CancelWindow = new(26, 37), Damage = 17,
-            LungeDistance = 0.8f, HitboxSize = new Vector3(2f, 1.4f, 1.8f),
+            LungeDistance = 0.8f, HitboxSize = new Vector3(2f, 1.4f, 1.8f), HitStopTicks = 8, KnockbackDistance = 0.8f, KnockbackTicks = 10,
         },
     ];
 }

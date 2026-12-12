@@ -274,6 +274,93 @@ public class TargetStateMachineTests
         Assert.Equal((Vector3.Zero, 0, false), (m.Velocity, m.DriveTicksLeft, m.OnFloor));
     }
 
+    private const float Dt = TargetStateMachine.DefaultTickSeconds;
+
+    /// <summary>Steps on the floor with no walls, returning the horizontal distance moved.</summary>
+    private static float Travel(TargetStateMachine m, int steps)
+    {
+        var moved = Vector3.Zero;
+        for (var i = 0; i < steps; i++)
+        {
+            m.Step(Dt);
+            if (!m.Frozen) moved += m.Velocity with { Y = 0 } * Dt;
+            m.SyncAfterMove(m.Velocity, onFloor: true);
+        }
+        return moved.Length();
+    }
+
+    [Theory]
+    [InlineData(0.25f, 6)]
+    [InlineData(0.8f, 10)]
+    [InlineData(1.5f, 1)]
+    public void Knockback_covers_its_distance_in_its_ticks_away_from_the_attacker(float distance, int ticks)
+    {
+        var m = Grounded();
+        var away = new Vector3(3f, 0.7f, -4f);
+        m.TakeHit(HitOutcome.Hit, away, new HitReaction(0, distance, ticks), Dt);
+        Assert.Equal(TargetState.Flinch, m.State);
+        var direction = Vector3.Normalize(m.Velocity with { Y = 0 });
+        Assert.Equal(0.6f, direction.X, 4);
+        Assert.Equal(-0.8f, direction.Z, 4);
+        Assert.Equal(distance, Travel(m, ticks), 4);
+        Assert.Equal(0f, Travel(m, 5), 5);
+    }
+
+    [Fact]
+    public void A_frozen_target_starts_its_knockback_after_the_freeze_with_the_full_distance()
+    {
+        var m = Grounded();
+        m.TakeHit(HitOutcome.Hit, new Vector3(0f, 0f, -1f), new HitReaction(4, 0.8f, 10), Dt);
+        m.Frozen = true;
+        Assert.Equal(0f, Travel(m, 4));
+        Assert.Equal(10, m.DriveTicksLeft);
+        m.Frozen = false;
+        Assert.Equal(0.8f, Travel(m, 20), 4);
+    }
+
+    [Theory]
+    [InlineData(HitOutcome.Invulnerable)]
+    [InlineData(HitOutcome.GodMode)]
+    public void An_avoided_hit_is_not_knocked_back(HitOutcome outcome)
+    {
+        var m = Grounded();
+        m.TakeHit(outcome, new Vector3(1f, 0f, 0f), new HitReaction(4, 1f, 8), Dt);
+        Assert.Equal((TargetState.Standing, 0), (m.State, m.DriveTicksLeft));
+    }
+
+    [Fact]
+    public void A_staggered_target_keeps_its_stagger_and_is_not_knocked_back()
+    {
+        var m = Staggerable(30);
+        m.SyncAfterMove(Vector3.Zero, onFloor: true);
+        m.Stagger();
+        m.TakeHit(HitOutcome.Hit, new Vector3(1f, 0f, 0f), new HitReaction(4, 1f, 8), Dt);
+        Assert.Equal((TargetState.Staggered, 30, 0), (m.State, m.StateTicksLeft, m.DriveTicksLeft));
+    }
+
+    [Fact]
+    public void No_direction_or_no_distance_gives_a_flinch_without_knockback()
+    {
+        var m = Grounded();
+        m.TakeHit(HitOutcome.Hit, Vector3.UnitY, new HitReaction(0, 1f, 8), Dt);
+        Assert.Equal((TargetState.Flinch, 0), (m.State, m.DriveTicksLeft));
+        m.TakeHit(HitOutcome.Hit, Vector3.UnitX, new HitReaction(0, 0f, 8), Dt);
+        m.TakeHit(HitOutcome.Hit, Vector3.UnitX, new HitReaction(0, 1f, 0), Dt);
+        Assert.Equal(0, m.DriveTicksLeft);
+    }
+
+    [Fact]
+    public void A_new_knockback_replaces_the_running_one()
+    {
+        var m = Grounded();
+        m.TakeHit(HitOutcome.Hit, Vector3.UnitX, new HitReaction(0, 1f, 10), Dt);
+        Travel(m, 5);
+        m.TakeHit(HitOutcome.Hit, -Vector3.UnitZ, new HitReaction(0, 0.5f, 4), Dt);
+        Assert.Equal(4, m.DriveTicksLeft);
+        Assert.Equal(0f, m.Velocity.X, 5);
+        Assert.Equal(0.5f, Travel(m, 10), 4);
+    }
+
     private static TargetStateMachine Grounded()
     {
         var m = Machine();

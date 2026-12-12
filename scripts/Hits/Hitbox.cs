@@ -29,6 +29,15 @@ public partial class Hitbox : Area3D
     /// <summary>The attack goes through a guard (<see cref="AttackSpec.GuardBreak"/>).</summary>
     [Export] public bool GuardBreak { get; set; }
 
+    /// <summary>World ticks a landed hit freezes the attacker and the target (<see cref="HitReaction"/>; 0 = none).</summary>
+    [Export(PropertyHint.Range, "0,30,1,suffix:ticks")] public int HitStopTicks { get; set; }
+
+    /// <summary>How far a landed hit pushes the target away from the attacker (0 = none).</summary>
+    [Export(PropertyHint.Range, "0,5,0.05,suffix:m")] public float KnockbackDistance { get; set; }
+
+    /// <summary>Ticks of the target's clock the push takes.</summary>
+    [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int KnockbackTicks { get; set; } = HitReaction.DefaultKnockbackTicks;
+
     [Export] public Vector3 Size { get; set; } = new(1.6f, 1.8f, 1.6f);
 
     /// <summary>Where the bottom centre of the box sits, relative to this node.</summary>
@@ -125,7 +134,7 @@ public partial class Hitbox : Area3D
             SetPhysicsProcess(false);
             return;
         }
-        if (!_pipeline.RegisterAttack(new AttackSpec(AttackId, Damage, GuardBreak)))
+        if (!_pipeline.RegisterAttack(new AttackSpec(AttackId, Damage, GuardBreak, new HitReaction(HitStopTicks, KnockbackDistance, KnockbackTicks))))
         {
             // The pipeline already logged the error; a hitbox with the wrong data must not hit at all.
             _pipeline = null;

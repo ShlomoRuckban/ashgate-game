@@ -1,4 +1,5 @@
 using System.Numerics;
+using Ashgate.Combat.Damage;
 
 namespace Ashgate.Combat.Attacks;
 
@@ -58,6 +59,15 @@ public sealed record AttackData
     /// <summary>Farthest a hitbox centre may sit from the body on any axis, in metres.</summary>
     public const float MaxHitboxReach = 5f;
 
+    /// <summary>Longest hit-stop sanitizing allows (half a second).</summary>
+    public const int MaxHitStopTicks = HitReaction.MaxHitStopTicks;
+
+    /// <summary>Farthest knockback sanitizing allows, in metres.</summary>
+    public const float MaxKnockbackDistance = HitReaction.MaxKnockbackDistance;
+
+    /// <summary>Longest knockback sanitizing allows, in ticks.</summary>
+    public const int MaxKnockbackTicks = HitReaction.MaxKnockbackTicks;
+
     /// <summary>Name for logs and the debug overlay, for example "L1".</summary>
     public string Id { get; init; } = "attack";
 
@@ -89,6 +99,18 @@ public sealed record AttackData
 
     /// <summary>Share of the turn speed the move input still gives while attacking (0 = facing locked).</summary>
     public float TurnSpeedFactor { get; init; }
+
+    /// <summary>World ticks a landed hit freezes the attacker and the target (0 = none).</summary>
+    public int HitStopTicks { get; init; }
+
+    /// <summary>How far a landed hit pushes the target away from the attacker, in metres (0 = none).</summary>
+    public float KnockbackDistance { get; init; }
+
+    /// <summary>Ticks of the target's clock the push takes, after the hit-stop.</summary>
+    public int KnockbackTicks { get; init; } = HitReaction.DefaultKnockbackTicks;
+
+    /// <summary>The hit-stop and knockback this attack's landed hits cause.</summary>
+    public HitReaction Reaction => new(HitStopTicks, KnockbackDistance, KnockbackTicks);
 
     public int TotalTicks => StartupTicks + ActiveTicks + RecoveryTicks;
 
@@ -186,6 +208,25 @@ public sealed record AttackData
             lunge = MaxLungeDistance;
         }
 
+        var hitStop = Ticks(HitStopTicks, 0, d.HitStopTicks, nameof(HitStopTicks));
+        if (hitStop > MaxHitStopTicks)
+        {
+            found.Add($"{Id} {nameof(HitStopTicks)} {hitStop} must be at most {MaxHitStopTicks}; using {MaxHitStopTicks}");
+            hitStop = MaxHitStopTicks;
+        }
+        var knockback = NonNegative(KnockbackDistance, d.KnockbackDistance, nameof(KnockbackDistance));
+        if (knockback > MaxKnockbackDistance)
+        {
+            found.Add($"{Id} {nameof(KnockbackDistance)} {knockback} must be at most {MaxKnockbackDistance}; using {MaxKnockbackDistance}");
+            knockback = MaxKnockbackDistance;
+        }
+        var knockbackTicks = Ticks(KnockbackTicks, 1, d.KnockbackTicks, nameof(KnockbackTicks));
+        if (knockbackTicks > MaxKnockbackTicks)
+        {
+            found.Add($"{Id} {nameof(KnockbackTicks)} {knockbackTicks} must be at most {MaxKnockbackTicks}; using {MaxKnockbackTicks}");
+            knockbackTicks = MaxKnockbackTicks;
+        }
+
         var cancels = CancelledBy & AttackCancels.Known;
         if (cancels != CancelledBy) found.Add($"{Id} {nameof(CancelledBy)} {(int)CancelledBy} has unknown flags; using {cancels}");
 
@@ -204,6 +245,9 @@ public sealed record AttackData
             LungeDistance = lunge,
             MoveSpeedFactor = Factor(MoveSpeedFactor, d.MoveSpeedFactor, nameof(MoveSpeedFactor)),
             TurnSpeedFactor = Factor(TurnSpeedFactor, d.TurnSpeedFactor, nameof(TurnSpeedFactor)),
+            HitStopTicks = hitStop,
+            KnockbackDistance = knockback,
+            KnockbackTicks = knockbackTicks,
         };
         problems = found;
         return result;

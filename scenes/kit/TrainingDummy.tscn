@@ -1,7 +1,9 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Material" path="res://scenes/kit/materials/wood.tres" id="1"]
 [ext_resource type="Material" path="res://scenes/kit/materials/straw.tres" id="2"]
+[ext_resource type="Script" path="res://scripts/Characters/TrainingDummy.cs" id="dummy_script"]
+[ext_resource type="Script" path="res://scripts/Hits/Hurtbox.cs" id="hurtbox"]
 
 [sub_resource type="CylinderMesh" id="CylinderMesh_base"]
 material = ExtResource("1")
@@ -31,7 +33,22 @@ material = ExtResource("2")
 radius = 0.19
 height = 0.38
 
-[node name="TrainingDummy" type="Node3D"]
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_hurtbox"]
+height = 2.1
+radius = 0.32
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.35
+height = 2.1
+
+[node name="TrainingDummy" type="CharacterBody3D"]
+collision_layer = 16
+collision_mask = 7
+script = ExtResource("dummy_script")
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
+shape = SubResource("CapsuleShape3D_body")
 
 [node name="Base" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.06, 0)
@@ -52,3 +69,24 @@ mesh = SubResource("BoxMesh_arms")
 [node name="Head" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.9, 0)
 mesh = SubResource("SphereMesh_head")
+
+[node name="Hurtbox" type="Area3D" parent="."]
+collision_layer = 8
+collision_mask = 0
+monitoring = false
+script = ExtResource("hurtbox")
+
+[node name="Shape" type="CollisionShape3D" parent="Hurtbox"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
+shape = SubResource("CylinderShape3D_hurtbox")
+
+[node name="HpLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.9, 0)
+pixel_size = 0.004
+billboard = 1
+no_depth_test = true
+modulate = Color(1, 0.92, 0.85, 1)
+outline_modulate = Color(0, 0, 0, 1)
+text = "HP"
+font_size = 48
+outline_size = 10

@@ -1,0 +1,137 @@
+using System;
+using System.Collections.Generic;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Diagnostics;
+using Godot;
+
+namespace Ashgate.Hits;
+
+/// <summary>
+/// Autoload that runs the engine-free <see cref="HitResolver"/> (ADR 0004).
+/// <see cref="Hitbox"/>es submit claims at physics priority
+/// <see cref="Hitbox.PhysicsPriority"/>; once per physics tick, after them,
+/// this resolves the claims, applies each hit event to its target and raises
+/// <see cref="HitResolved"/>. Presentation reacts only to those events.
+/// </summary>
+public partial class HitPipeline : Node
+{
+    /// <summary>After every hitbox's query in the same physics tick.</summary>
+    public const int PhysicsPriority = 200;
+
+    public static HitPipeline? Instance { get; private set; }
+
+    private readonly HitResolver _resolver = new(StateOf, PoseOf);
+    private readonly List<(ulong Attacker, long Activation)> _ended = [];
+    private long _nextActivationId = 1;
+    private readonly LogThrottle _problemLog = new(ProblemLogIntervalTicks);
+
+    /// <summary>At most one claim-problem line per this many physics ticks; the rest are counted.</summary>
+    public const int ProblemLogIntervalTicks = 60;
+
+    /// <summary>Claim problems since start (logged or not).</summary>
+    public int ProblemCount { get; private set; }
+
+    /// <summary>Claims dropped because the target was on the attacker's team, since start.</summary>
+    public int SameTeamCount { get; private set; }
+
+    /// <summary>Claims dropped because the attack can't hit the target's posture (<see cref="ClaimProblemKind.PassedOver"/>), since start.</summary>
+    public int PassedOverCount { get; private set; }
+
+    /// <summary>Every resolved hit, after the target has applied it.</summary>
+    public event Action<HitEvent>? HitResolved;
+
+    /// <summary>Activations the resolver still tracks; should drop back once hitboxes go off.</summary>
+    public int OpenActivations => _resolver.OpenActivations;
+
+    public override void _EnterTree()
+    {
+        Instance = this;
+        ProcessPhysicsPriority = PhysicsPriority;
+    }
+
+    public override void _ExitTree()
+    {
+        if (Instance == this) Instance = null;
+    }
+
+    /// <summary>A world-unique id for a new hitbox activation.</summary>
+    public long NewActivationId() => _nextActivationId++;
+
+    /// <summary>
+    /// Adds an attack's data. An id already used with different data is a
+    /// setup error in every build: it is logged as an error and returns false.
+    /// </summary>
+    public bool RegisterAttack(AttackSpec spec)
+    {
+        if (_resolver.RegisterAttack(spec)) return true;
+        GD.PushError($"[hits] attack '{spec.Id}' is already registered as {_resolver.Attack(spec.Id)}; refusing {spec}");
+        return false;
+    }
+
+    /// <summary>The registered data of attack <paramref name="id"/>, or null.</summary>
+    public AttackSpec? Attack(string id) => _resolver.Attack(id);
+
+    /// <summary>Opens an activation in the resolver (the local simulation is the authority in solo).</summary>
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team)
+    {
+        if (_resolver.BeginActivation(attackerId, attackId, activationId, team)) return true;
+        GD.PushError($"[hits] can't open activation {activationId} of attack '{attackId}' for attacker {attackerId}");
+        return false;
+    }
+
+    public void Submit(in HitClaim claim) => _resolver.Submit(claim);
+
+    /// <summary>Forgets an activation after this tick's claims are resolved.</summary>
+    public void EndActivation(ulong attackerId, long activationId) => _ended.Add((attackerId, activationId));
+
+    public override void _PhysicsProcess(double delta)
+    {
+        if (_resolver.PendingCount > 0)
+        {
+            var events = _resolver.Resolve();
+            foreach (var p in _resolver.Problems) Report(p);
+            foreach (var hit in events)
+            {
+                if (Target(hit.TargetId) is { } target) target.ApplyHit(hit);
+                HitResolved?.Invoke(hit);
+            }
+        }
+        foreach (var (attacker, activation) in _ended) _resolver.EndActivation(attacker, activation);
+        _ended.Clear();
+    }
+
+    private static IHittable? Target(ulong id) =>
+        GodotObject.IsInstanceIdValid(id) ? GodotObject.InstanceFromId(id) as IHittable : null;
+
+    private static TargetSnapshot? StateOf(ulong id) => Target(id)?.HitState;
+
+    /// <summary>Where an attacker or target stands and faces, from the scene (the local simulation is the authority in solo).</summary>
+    private static BodyPose? PoseOf(ulong id)
+    {
+        if (!GodotObject.IsInstanceIdValid(id) || GodotObject.InstanceFromId(id) is not Node3D { } body || !body.IsInsideTree()) return null;
+        var p = body.GlobalPosition;
+        return new BodyPose(new System.Numerics.Vector2(p.X, p.Z), body.GlobalRotation.Y);
+    }
+
+    private void Report(ClaimProblem p)
+    {
+        ProblemCount++;
+        // A swing over a teammate is routine, not a bad claim: counted, not logged.
+        if (p.Kind == ClaimProblemKind.SameTeam)
+        {
+            SameTeamCount++;
+            return;
+        }
+        // So is a swing over a target lying down.
+        if (p.Kind == ClaimProblemKind.PassedOver)
+        {
+            PassedOverCount++;
+            return;
+        }
+        if (!_problemLog.ShouldLog((long)Engine.GetPhysicsFrames(), out var skipped)) return;
+        // Expected online (latency, stale claims), so logged, not raised as an error.
+        var c = p.Claim;
+        GD.Print($"[hits] claim {p.Kind}: attack '{c.AttackId}' activation {c.ActivationId} attacker {c.AttackerId} target {c.TargetId} " +
+                 $"tick {c.Tick} seen {c.SeenState} actual {p.ActualState?.ToString() ?? "none"} ({skipped} more not logged since the last line)");
+    }
+}

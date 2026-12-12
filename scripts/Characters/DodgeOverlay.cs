@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Movement;
 using Godot;
@@ -9,8 +10,12 @@ namespace Ashgate.Characters;
 /// Debug view of the dodge for tuning: a bar at the bottom of the screen with
 /// the frame data (startup grey, invulnerable cyan, recovery orange) and a
 /// marker on the current dodge tick, a cyan tint on the player while it is
-/// invulnerable, and the latest hit outcome with running counts. Reads the
-/// player found in <see cref="PlayerController.Group"/>; changes nothing.
+/// invulnerable, and the latest hit outcome with running counts. Above it, a
+/// bar for the current (or latest) basic attack: startup grey, active red,
+/// recovery orange, the chain window as a green line above and the cancel
+/// window as a cyan line below, a marker on the attack tick, and the chain
+/// step and phase, and the guard with its counts. Reads the player found in <see cref="PlayerController.Group"/>;
+/// changes nothing.
 /// </summary>
 public partial class DodgeOverlay : CanvasLayer
 {
@@ -23,12 +28,19 @@ public partial class DodgeOverlay : CanvasLayer
     private static readonly Color InvulnerableColor = new(0.3f, 0.9f, 1f);
     private static readonly Color RecoveryColor = new(1f, 0.6f, 0.2f);
     private static readonly Color HitColor = new(1f, 0.3f, 0.25f);
+    private static readonly Color ActiveColor = new(0.95f, 0.2f, 0.15f);
+    private static readonly Color ChainColor = new(0.35f, 0.95f, 0.35f);
+    private static readonly Color GuardColor = new(0.75f, 0.8f, 0.9f);
+    private static readonly Color PerfectGuardColor = new(1f, 0.9f, 0.3f);
+    private const float AttackBarGap = 46f;
 
     private readonly List<GeometryInstance3D> _tinted = [];
     private PlayerController? _player;
     private Control? _bar;
     private Label? _label;
     private Label? _flash;
+    private Label? _attackLabel;
+    private (string Name, AttackData Data)? _lastAttack;
     private StandardMaterial3D? _tint;
     private int _flashLeft;
 
@@ -47,6 +59,7 @@ public partial class DodgeOverlay : CanvasLayer
         AddChild(_bar);
         _label = NewLabel("Label", 12);
         _flash = NewLabel("Flash", 20);
+        _attackLabel = NewLabel("AttackLabel", 12);
         _tint = new StandardMaterial3D
         {
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
@@ -74,8 +87,11 @@ public partial class DodgeOverlay : CanvasLayer
             var d = motor.Dodge;
             var phase = ShownPhase == DodgePhase.None ? "" : $"   {ShownPhaseLabel}";
             _label.Text = $"Dodge: startup {d.StartupTicks}, i-frames {d.InvulnerableTicks}, recovery {d.RecoveryTicks}, {d.Distance:0.#} m{phase}\n"
-                + $"Hits taken {_player!.HitsTaken} (damage {_player.DamageTaken}), avoided {_player.HitsAvoided}";
+                + $"Hits taken {_player!.HitsTaken} (damage {_player.DamageTaken}), avoided {_player.HitsAvoided}"
+                + $"   Hits dealt {_player.HitsDealt} (damage {_player.DamageDealt})"
+                + $"   Guard {(motor.IsGuarding ? "UP" : "down")}, guarded {_player.HitsGuarded} (perfect {_player.PerfectGuards})";
         }
+        UpdateAttack(motor?.Chain);
         if (_flash is not null)
         {
             if (_flashLeft > 0) _flashLeft--;
@@ -104,6 +120,56 @@ public partial class DodgeOverlay : CanvasLayer
     /// <summary>The bar's phase text on the latest rendered frame (empty when not dodging).</summary>
     public string ShownPhaseLabel { get; private set; } = "";
 
+    /// <summary>The attack bar's text on the latest rendered frame: <c>L2  ACTIVE 2/3</c>, plus <c>CHAIN</c> and <c>CANCEL</c> inside those windows; empty when not attacking.</summary>
+    public string ShownAttackLabel { get; private set; } = "";
+
+    /// <summary>The step, the phase with the tick within it (1-based), and the open windows on tick <paramref name="tick"/> of <paramref name="a"/>.</summary>
+    public static string AttackLabel(string name, AttackData a, int tick)
+    {
+        var recoveryStart = a.StartupTicks + a.ActiveTicks;
+        var phase = a.PhaseAt(tick) switch
+        {
+            AttackPhase.Startup => $"STARTUP {tick + 1}/{a.StartupTicks}",
+            AttackPhase.Active => $"ACTIVE {tick - a.StartupTicks + 1}/{a.ActiveTicks}",
+            AttackPhase.Recovery => $"RECOVERY {tick - recoveryStart + 1}/{a.RecoveryTicks}",
+            _ => "",
+        };
+        if (phase == "") return "";
+        var label = $"{name}  {phase}";
+        if (a.ChainWindow.Contains(tick)) label += "  CHAIN";
+        if (a.CancelWindow.Contains(tick)) label += "  CANCEL";
+        return label;
+    }
+
+    private void UpdateAttack(AttackChain? chain)
+    {
+        if (chain is { Attack: { } attack })
+        {
+            var name = chain.Step is { } step ? PlayerController.StepName(step)
+                : chain.AirStep is { } air ? $"A{air}"
+                : chain.IsSlam ? "Slam"
+                : chain.IsDownAttack ? "DownAttack" : "Launcher";
+            _lastAttack = (name, attack);
+            ShownAttackLabel = AttackLabel(name, attack, chain.Tick);
+        }
+        else
+        {
+            ShownAttackLabel = "";
+        }
+        if (_attackLabel is null) return;
+        if (_lastAttack is not { } last)
+        {
+            _attackLabel.Text = "";
+            return;
+        }
+        var a = last.Data;
+        var windows = $"chain {Window(a.ChainWindow)}, cancel {Window(a.CancelWindow)}";
+        _attackLabel.Text = $"Attack {last.Name}: startup {a.StartupTicks}, active {a.ActiveTicks}, recovery {a.RecoveryTicks}, {windows}, damage {a.Damage}"
+            + (ShownAttackLabel == "" ? "" : $"   {ShownAttackLabel}");
+    }
+
+    private static string Window(TickWindow w) => w.IsEmpty ? "none" : $"{w.Start}-{w.End}";
+
     private void FindPlayer()
     {
         _tinted.Clear();
@@ -129,6 +195,9 @@ public partial class DodgeOverlay : CanvasLayer
         {
             HitOutcome.Hit => ($"HIT  -{damage}", HitColor),
             HitOutcome.Invulnerable => ("DODGED", InvulnerableColor),
+            HitOutcome.Blocked => ("BLOCKED", GuardColor),
+            HitOutcome.PerfectGuard => ("PERFECT GUARD", PerfectGuardColor),
+            HitOutcome.GuardBroken => ($"GUARD BROKEN  -{damage}", RecoveryColor),
             _ => ("GOD MODE", Colors.White),
         };
         _flashLeft = FlashFrames;
@@ -162,14 +231,55 @@ public partial class DodgeOverlay : CanvasLayer
         if (_flash is not null)
         {
             _flash.Size = new Vector2(BarWidth, 30);
-            _flash.Position = new Vector2(rect.Position.X, rect.Position.Y - 36);
+            _flash.Position = new Vector2(rect.Position.X, rect.Position.Y - AttackBarGap - 36);
         }
+        if (_attackLabel is not null)
+        {
+            var attack = AttackBarRect();
+            _attackLabel.Size = new Vector2(BarWidth * 2, 20);
+            _attackLabel.Position = new Vector2(attack.Position.X - BarWidth / 2, attack.End.Y + 6);
+        }
+    }
+
+    private Rect2 AttackBarRect()
+    {
+        var rect = BarRect();
+        return rect with { Position = rect.Position - new Vector2(0, AttackBarGap) };
+    }
+
+    private void DrawAttackBar(CharacterMotor motor)
+    {
+        if (_bar is null || _lastAttack is not { } last) return;
+        var a = last.Data;
+        var rect = AttackBarRect();
+        var attacking = ShownAttackLabel != "";
+        var alpha = attacking ? 1f : 0.4f;
+        var perTick = rect.Size.X / a.TotalTicks;
+        var x = rect.Position.X;
+        foreach (var (ticks, color) in new[] { (a.StartupTicks, StartupColor), (a.ActiveTicks, ActiveColor), (a.RecoveryTicks, RecoveryColor) })
+        {
+            _bar.DrawRect(new Rect2(x, rect.Position.Y, ticks * perTick, rect.Size.Y), new Color(color, alpha));
+            x += ticks * perTick;
+        }
+        _bar.DrawRect(rect, new Color(0, 0, 0, alpha), filled: false, width: 1f);
+        DrawWindow(rect, perTick, a.ChainWindow, rect.Position.Y - 4, new Color(ChainColor, alpha));
+        DrawWindow(rect, perTick, a.CancelWindow, rect.End.Y + 3, new Color(InvulnerableColor, alpha));
+        if (!attacking) return;
+        var markerX = rect.Position.X + (motor.Chain.Tick + 0.5f) * perTick;
+        _bar.DrawLine(new Vector2(markerX, rect.Position.Y - 7), new Vector2(markerX, rect.End.Y + 7), Colors.White, 3f);
+    }
+
+    private void DrawWindow(Rect2 rect, float perTick, TickWindow w, float y, Color color)
+    {
+        if (w.IsEmpty) return;
+        _bar!.DrawLine(new Vector2(rect.Position.X + w.Start * perTick, y), new Vector2(rect.Position.X + (w.End + 1) * perTick, y), color, 3f);
     }
 
     private void DrawBar()
     {
         var motor = _player?.Motor;
         if (_bar is null || motor is null) return;
+        DrawAttackBar(motor);
         var d = motor.Dodge;
         var rect = BarRect();
         var dodging = ShownPhase != DodgePhase.None;

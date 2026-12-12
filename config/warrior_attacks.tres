@@ -1,0 +1,227 @@
+[gd_resource type="Resource" load_steps=13 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Characters/AttackChainData.cs" id="2_chain"]
+
+[sub_resource type="Resource" id="Resource_l1"]
+script = ExtResource("1_frame")
+Id = "L1"
+StartupTicks = 6
+ActiveTicks = 3
+RecoveryTicks = 15
+ChainWindowStart = 9
+ChainWindowEnd = 23
+CancelWindowStart = 9
+CancelWindowEnd = 23
+CancelledBy = 15
+Damage = 10
+HitboxOffset = Vector3(0, 1, -0.825)
+HitboxSize = Vector3(1.6, 1.2, 1.05)
+LungeDistance = 0.3
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 4
+KnockbackDistance = 0.25
+KnockbackTicks = 6
+
+[sub_resource type="Resource" id="Resource_l2"]
+script = ExtResource("1_frame")
+Id = "L2"
+StartupTicks = 6
+ActiveTicks = 3
+RecoveryTicks = 15
+ChainWindowStart = 9
+ChainWindowEnd = 23
+CancelWindowStart = 9
+CancelWindowEnd = 23
+CancelledBy = 15
+Damage = 12
+HitboxOffset = Vector3(0, 1, -0.825)
+HitboxSize = Vector3(1.6, 1.2, 1.05)
+LungeDistance = 0.3
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 4
+KnockbackDistance = 0.25
+KnockbackTicks = 6
+
+[sub_resource type="Resource" id="Resource_l3"]
+script = ExtResource("1_frame")
+Id = "L3"
+StartupTicks = 9
+ActiveTicks = 4
+RecoveryTicks = 21
+ChainWindowStart = 0
+ChainWindowEnd = -1
+CancelWindowStart = 22
+CancelWindowEnd = 33
+CancelledBy = 15
+Damage = 18
+HitboxOffset = Vector3(0, 1, -0.85)
+HitboxSize = Vector3(2.2, 1.2, 1.1)
+LungeDistance = 0.6
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 8
+KnockbackDistance = 0.8
+KnockbackTicks = 10
+
+[sub_resource type="Resource" id="Resource_r1"]
+script = ExtResource("1_frame")
+Id = "R1"
+StartupTicks = 9
+ActiveTicks = 4
+RecoveryTicks = 17
+ChainWindowStart = 13
+ChainWindowEnd = 29
+CancelWindowStart = 13
+CancelWindowEnd = 29
+CancelledBy = 15
+Damage = 10
+HitboxOffset = Vector3(0, 1, -0.7)
+HitboxSize = Vector3(1.4, 1.2, 0.8)
+LungeDistance = 0.4
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 6
+KnockbackDistance = 0.4
+KnockbackTicks = 8
+
+[sub_resource type="Resource" id="Resource_r2"]
+script = ExtResource("1_frame")
+Id = "R2"
+StartupTicks = 10
+ActiveTicks = 5
+RecoveryTicks = 23
+ChainWindowStart = 0
+ChainWindowEnd = -1
+CancelWindowStart = 26
+CancelWindowEnd = 37
+CancelledBy = 15
+Damage = 17
+HitboxOffset = Vector3(0, 1, -0.95)
+HitboxSize = Vector3(2, 1.4, 1.5)
+LungeDistance = 0.5
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 8
+KnockbackDistance = 0.8
+KnockbackTicks = 10
+
+[sub_resource type="Resource" id="Resource_launcher"]
+script = ExtResource("1_frame")
+Id = "Launcher"
+StartupTicks = 8
+ActiveTicks = 4
+RecoveryTicks = 22
+ChainWindowStart = 14
+ChainWindowEnd = 33
+CancelWindowStart = 14
+CancelWindowEnd = 33
+CancelledBy = 1
+Damage = 14
+HitboxOffset = Vector3(0, 1.1, -0.825)
+HitboxSize = Vector3(1.6, 1.4, 1.05)
+LungeDistance = 0.2
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 6
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_a1"]
+script = ExtResource("1_frame")
+Id = "A1"
+StartupTicks = 5
+ActiveTicks = 3
+RecoveryTicks = 12
+ChainWindowStart = 8
+ChainWindowEnd = 19
+CancelWindowStart = 8
+CancelWindowEnd = 19
+CancelledBy = 16
+Damage = 9
+HitboxOffset = Vector3(0, 0.9, -0.8)
+HitboxSize = Vector3(1.6, 1.6, 1.1)
+LungeDistance = 0.1
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 4
+KnockbackDistance = 0.25
+KnockbackTicks = 6
+
+[sub_resource type="Resource" id="Resource_a2"]
+script = ExtResource("1_frame")
+Id = "A2"
+StartupTicks = 6
+ActiveTicks = 3
+RecoveryTicks = 16
+ChainWindowStart = 0
+ChainWindowEnd = -1
+CancelWindowStart = 9
+CancelWindowEnd = 24
+CancelledBy = 16
+Damage = 11
+HitboxOffset = Vector3(0, 0.9, -0.8)
+HitboxSize = Vector3(1.6, 1.6, 1.1)
+LungeDistance = 0.1
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 5
+KnockbackDistance = 0.4
+KnockbackTicks = 8
+
+[sub_resource type="Resource" id="Resource_slam"]
+script = ExtResource("1_frame")
+Id = "Slam"
+StartupTicks = 4
+ActiveTicks = 60
+RecoveryTicks = 18
+ChainWindowStart = 0
+ChainWindowEnd = -1
+CancelWindowStart = 0
+CancelWindowEnd = -1
+CancelledBy = 0
+Damage = 16
+HitboxOffset = Vector3(0, 0.4, -0.35)
+HitboxSize = Vector3(1.6, 1.6, 1.5)
+LungeDistance = 0.0
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 6
+KnockbackDistance = 0.5
+KnockbackTicks = 8
+
+[sub_resource type="Resource" id="Resource_down_attack"]
+script = ExtResource("1_frame")
+Id = "DownAttack"
+StartupTicks = 6
+ActiveTicks = 3
+RecoveryTicks = 14
+ChainWindowStart = 0
+ChainWindowEnd = -1
+CancelWindowStart = 9
+CancelWindowEnd = 22
+CancelledBy = 1
+Damage = 12
+HitboxOffset = Vector3(0, 0.35, -0.85)
+HitboxSize = Vector3(1.6, 0.7, 1.1)
+LungeDistance = 0.2
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 5
+KnockbackDistance = 0.0
+
+[resource]
+script = ExtResource("2_chain")
+BufferTicks = 9
+Left = [SubResource("Resource_l1"), SubResource("Resource_l2"), SubResource("Resource_l3")]
+Right = [SubResource("Resource_r1"), SubResource("Resource_r2")]
+Launcher = SubResource("Resource_launcher")
+LauncherCooldownTicks = 120
+DownAttack = SubResource("Resource_down_attack")
+Air = [SubResource("Resource_a1"), SubResource("Resource_a2")]
+AirAttackGravityFactor = 0.25
+AirAttackMaxFallSpeed = 1.5
+Slam = SubResource("Resource_slam")
+SlamMinHeight = 0.5
+SlamFallSpeed = 18.0

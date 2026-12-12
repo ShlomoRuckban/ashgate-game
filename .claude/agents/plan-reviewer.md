@@ -19,7 +19,7 @@ You'll be told the task id (for example `M2.3`). If not, infer it from the branc
    - **Design fidelity:** behavior contradicts design.md (for example dodge using stamina, stat nodes in the skill tree, runes slotted on skills, guard draining a resource).
    - **Scope:** work that belongs to a later task or milestone, or features not in the plan. Building ahead is a finding even if it works.
    - **Architecture:** `src/Ashgate.Combat` referencing Godot; gameplay reading raw input instead of commands; client-only code deciding hits, damage or loot; hard-coded tunables that belong in data.
-   - **Content rule:** new art, models, audio or music without a `PROVENANCE.md` row; anything that looks AI-generated; player-facing text not recorded as a placeholder; anything copied from Continent of the Ninth Seal or another game (names, places, class lineup, UI look, story).
+   - **Content rule:** new art, models, audio or music without a `PROVENANCE.md` row; anything that looks AI-generated; player-facing text not recorded as a placeholder; anything copied from another game (names, places, class lineup, UI look, story); the game Ashgate draws its feel from, its developer or publisher, or anything tying Ashgate to it, named in the diff, commit messages, branch name, PR title or body.
    - **Money rule:** anything that could cost SR money (paid services or packages, hosting, non-Ubuntu CI runners, heavier CI or LFS use than needed, billing settings) without SR's recorded approval is a blocking finding.
    - **Docs:** `docs/progress.md` updated; design.md updated if the agreed design changed (and the change was approved by SR).
 4. Don't re-review code style or hunt general bugs; the designer and test-runner cover behavior.

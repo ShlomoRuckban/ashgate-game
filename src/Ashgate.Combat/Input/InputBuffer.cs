@@ -8,9 +8,9 @@ namespace Ashgate.Combat.Input;
 /// character is free to act, if it is at most <see cref="WindowTicks"/> old.</item>
 /// <item><see cref="Chain"/>: the run of recent presses that sequence matching
 /// reads, where each press follows the one before within <see cref="SequenceGapTicks"/>.
-/// Once a sequence fires, <see cref="EndChain"/> uses those presses up.</item>
+/// Once a sequence fires, <see cref="EndChain"/> uses up the presses it matched.</item>
 /// </list>
-/// Time is physics ticks, never wall-clock time.
+/// Time is the owner's gameplay ticks, never wall-clock time.
 /// </summary>
 public sealed class InputBuffer
 {
@@ -94,6 +94,30 @@ public sealed class InputBuffer
         TryConsume(now, c => c.Kind == kind, out command);
 
     /// <summary>
+    /// The newest unconsumed command matching <paramref name="match"/> that is at
+    /// most <see cref="WindowTicks"/> old at <paramref name="now"/>, without consuming it.
+    /// </summary>
+    public bool TryPeekNewest(long now, Func<InputCommand, bool> match, out InputCommand command)
+    {
+        for (var i = _entries.Count - 1; i >= 0; i--)
+        {
+            var e = _entries[i];
+            if (e.Consumed || !IsLive(e.Command, now) || !match(e.Command)) continue;
+            command = e.Command;
+            return true;
+        }
+        command = default;
+        return false;
+    }
+
+    /// <summary>Consumes every unconsumed command matching <paramref name="match"/>, whatever its age.</summary>
+    public void ConsumeAll(Func<InputCommand, bool> match)
+    {
+        foreach (var e in _entries)
+            if (!e.Consumed && match(e.Command)) e.Consumed = true;
+    }
+
+    /// <summary>
     /// The current run of presses, oldest first: empty when the newest press is
     /// more than <see cref="WindowTicks"/> old at <paramref name="now"/>;
     /// otherwise it goes back from the newest press while each gap to the next
@@ -111,14 +135,22 @@ public sealed class InputBuffer
         return chain;
     }
 
+    /// <summary>True when the newest press, the one a <see cref="Chain"/> ends with, has been consumed.</summary>
+    public bool NewestIsConsumed => _entries.Count > 0 && _entries[^1].Consumed;
+
     /// <summary>
-    /// Call when a sequence fires: every buffered press is consumed and the next
-    /// <see cref="Chain"/> starts with the next press, so neither the sequence nor
-    /// its last press can fire again.
+    /// Call when a sequence fires: its <paramref name="matchedPresses"/> newest presses
+    /// and every older attack click are consumed, and the next <see cref="Chain"/> starts
+    /// with the next press, so neither the sequence nor a click before it can fire again.
+    /// Other buffered presses (a dodge, jump or guard pressed before the sequence) stay consumable.
     /// </summary>
-    public void EndChain()
+    public void EndChain(int matchedPresses)
     {
-        foreach (var e in _entries) e.Consumed = true;
+        ArgumentOutOfRangeException.ThrowIfNegative(matchedPresses);
+        var firstMatched = Math.Max(0, _entries.Count - matchedPresses);
+        for (var i = 0; i < _entries.Count; i++)
+            if (i >= firstMatched || _entries[i].Command.Kind is CommandKind.AttackLeft or CommandKind.AttackRight)
+                _entries[i].Consumed = true;
         _chainStart = _entries.Count;
     }
 

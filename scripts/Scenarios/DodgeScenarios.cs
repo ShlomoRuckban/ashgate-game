@@ -37,7 +37,7 @@ public sealed class DodgeIframesScenario : Scenario
     private const int LateHit = 160;
     private static readonly Vector3 Start = new(0, 0, 1);
 
-    private TestHitbox? _hitbox;
+    private Hitbox? _hitbox;
     private long _activationTick;
     private int _avoidedBefore;
 
@@ -49,10 +49,11 @@ public sealed class DodgeIframesScenario : Scenario
         // The box spans z = -0.9 to 1.6, so the player (z = 1, radius 0.35) starts inside it and leaves it during the dodge.
         s.At(0, ctx =>
             {
-                _hitbox = new TestHitbox { Name = "DodgeTestHitbox", Size = new Vector3(1.6f, 1.8f, 2.5f), Position = new Vector3(0, 0, 0.35f) };
+                _hitbox = new Hitbox { Name = "DodgeTestHitbox", Size = new Vector3(1.6f, 1.8f, 2.5f), Position = new Vector3(0, 0, 0.35f), StepsItself = true, ShowVolume = true };
                 ctx.Scene.AddChild(_hitbox);
                 DodgeSetup.Place(ctx, Start);
-            }, "spawn the hitbox and place the player")
+                DummySetup.MoveAside(ctx);
+            }, "spawn the hitbox, place the player, move the dummy off the dodge path")
             .Check(20, "the player stands in place with the default frame data", ctx =>
                 DodgeSetup.FramesAreDefault(ctx) && DodgeSetup.Player(ctx).Motor.State == MotorState.Grounded);
 
@@ -122,7 +123,7 @@ public sealed class DodgeHazardTimingScenario : Scenario
     private const int Restart = 100;
     private const int OnTimeFire = Restart + Cycle;
     private const int EarlyFire = Restart + 2 * Cycle;
-    private static readonly Vector3 Start = new(3.75f, 0, 4.2f);
+    private static readonly Vector3 Start = new(TestRoomLayout.StripX, 0, 4.2f);
 
     private long _fireTick;
 
@@ -132,8 +133,9 @@ public sealed class DodgeHazardTimingScenario : Scenario
     public override void Build(ScenarioScript s)
     {
         s.At(0, ctx => DodgeSetup.Place(ctx, Start), "place the player just south of the strip")
-            .Check(Restart, "the strip is 2 x 8 m and fires every 2 s", ctx =>
-                Hazard(ctx) is { Size: var size, CycleTicks: Cycle, ActiveTicks: 6 } && size.IsEqualApprox(new Vector3(2, 1.8f, 8)))
+            .Check(Restart, "the strip is 2 x 8 m along the east wall and fires every 2 s", ctx =>
+                Hazard(ctx) is { Size: var size, CycleTicks: Cycle, ActiveTicks: 6 } h && size.IsEqualApprox(new Vector3(2, 1.8f, 8))
+                && h.GlobalPosition.IsEqualApprox(new Vector3(TestRoomLayout.StripX, 0, -0.5f)))
             .At(Restart, ctx => Hazard(ctx).RestartCycle(), "restart the strip's cycle: it fires now and every 120 ticks")
             .Check(Restart + 10, "standing outside the strip: it fired and touched nothing", ctx =>
                 DodgeSetup.Player(ctx) is { HitsTaken: 0, HitsAvoided: 0 });
@@ -160,11 +162,11 @@ public sealed class DodgeHazardTimingScenario : Scenario
             .End(EarlyFire + 10);
     }
 
-    private static TestHitbox Hazard(ScenarioContext ctx) => ctx.Get<TestHitbox>("DodgeHazard");
+    private static PracticeHazard Hazard(ScenarioContext ctx) => ctx.Get<PracticeHazard>("DodgeHazard");
 
-    /// <summary>The capsule (radius 0.35) is fully within the strip (x 2.75 to 4.75, z -4.5 to 3.5).</summary>
+    /// <summary>The capsule (radius 0.35) is fully within the strip (1 m either side of its centre line, z -4.5 to 3.5).</summary>
     private static bool Inside(PlayerController p) =>
-        p.GlobalPosition is { X: > 3.1f and < 4.4f, Z: > -4.15f and < 3.15f };
+        Mathf.Abs(p.GlobalPosition.X - TestRoomLayout.StripX) < 0.65f && p.GlobalPosition.Z is > -4.15f and < 3.15f;
 
     private static void Dodge(ScenarioScript s, int frame) => s
         .Press(frame, InputActions.MoveForward)
@@ -175,7 +177,7 @@ public sealed class DodgeHazardTimingScenario : Scenario
 /// <summary>God mode and invulnerability go through the same rule: in god mode a hit standing still does nothing; off, it lands.</summary>
 public sealed class DodgeGodModeScenario : Scenario
 {
-    private TestHitbox? _hitbox;
+    private Hitbox? _hitbox;
 
     public override string Name => "dodge_god_mode";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -183,7 +185,7 @@ public sealed class DodgeGodModeScenario : Scenario
     public override void Build(ScenarioScript s) => s
         .At(0, ctx =>
         {
-            _hitbox = new TestHitbox { Name = "DodgeTestHitbox", Position = new Vector3(0, 0, 1) };
+            _hitbox = new Hitbox { Name = "DodgeTestHitbox", Position = new Vector3(0, 0, 1), StepsItself = true, ShowVolume = true };
             ctx.Scene.AddChild(_hitbox);
             DodgeSetup.Place(ctx, new Vector3(0, 0, 1));
         }, "spawn the hitbox on the player")

@@ -1,3 +1,4 @@
+using System;
 using System.Diagnostics.CodeAnalysis;
 using Godot;
 
@@ -23,8 +24,23 @@ public sealed class ScenarioContext(SceneTree tree, Node scene)
         return typed;
     }
 
+    /// <summary>
+    /// Presses (true) or releases (false) an InputMap action from a step, so a
+    /// scenario can react to what it observed. Like a <c>Press</c> step on the
+    /// next frame: gameplay sees it on frame <see cref="Frame"/> + 1.
+    /// </summary>
+    public Action<string, bool> SendNextFrame { get; internal init; } = (_, _) => { };
+
     [DoesNotReturn]
     public static void Fail(string message) => throw new ScenarioFailure(message);
 
     public void Log(string message) => GD.Print($"[scenario] frame {Frame}: {message}");
+
+    internal System.Action<string>? ScreenshotHandler { get; set; }
+
+    /// <summary>
+    /// Saves a screenshot now, for shots keyed off observed state (screenshot mode only).
+    /// It shows the state after this frame's gameplay tick, so it is named after the next frame.
+    /// </summary>
+    public void Screenshot(string label) => ScreenshotHandler?.Invoke(label);
 }

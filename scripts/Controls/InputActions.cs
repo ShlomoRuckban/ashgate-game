@@ -15,6 +15,7 @@ public static class InputActions
     public const string MoveRight = "move_right";
     public const string CameraZoomIn = "camera_zoom_in";
     public const string CameraZoomOut = "camera_zoom_out";
+    public const string CameraSwapShoulder = "camera_swap_shoulder";
     public const string AttackLeft = "attack_left";
     public const string AttackRight = "attack_right";
     public const string Jump = "jump";
@@ -22,6 +23,9 @@ public static class InputActions
     public const string Guard = "guard";
     public const string DownAttack = "down_attack";
     public const string PickUp = "pick_up";
+
+    /// <summary>Not in design.md's control table yet: added for holstering, pending SR's approval of the key.</summary>
+    public const string Holster = "holster";
     public const string Inventory = "inventory";
     public const string Character = "character";
     public const string Skills = "skills";
@@ -47,8 +51,8 @@ public static class InputActions
     /// <summary>Every action the bindings file must define.</summary>
     public static IReadOnlyList<string> All { get; } =
     [
-        MoveForward, MoveBack, MoveLeft, MoveRight, CameraZoomIn, CameraZoomOut,
-        AttackLeft, AttackRight, Jump, Dodge, Guard, DownAttack, PickUp,
+        MoveForward, MoveBack, MoveLeft, MoveRight, CameraZoomIn, CameraZoomOut, CameraSwapShoulder,
+        AttackLeft, AttackRight, Jump, Dodge, Guard, DownAttack, PickUp, Holster,
         .. Enumerable.Range(1, SkillSlots).Select(Skill),
         .. Enumerable.Range(1, QuickSlots).Select(QuickSlot),
         Inventory, Character, Skills, Quests, WorldMap, Guild,

@@ -152,13 +152,7 @@ public sealed class SequenceMatcher<TId> where TId : notnull
     /// <summary>The best entry completed by the end of <paramref name="chain"/> among those <paramref name="allowed"/> accepts.</summary>
     public bool TryMatch(IReadOnlyList<InputCommand> chain, Func<TId, bool> allowed, out TId id)
     {
-        var best = -1;
-        for (var i = 0; i < _entries.Length; i++)
-        {
-            var seq = _entries[i].Sequence;
-            if (!seq.MatchesEndOf(chain) || !allowed(_entries[i].Id)) continue;
-            if (best < 0 || IsBetter(seq, _entries[best].Sequence)) best = i;
-        }
+        var best = BestMatch(chain, allowed);
         id = best >= 0 ? _entries[best].Id : default!;
         return best >= 0;
     }
@@ -166,16 +160,36 @@ public sealed class SequenceMatcher<TId> where TId : notnull
     /// <summary>
     /// Fires the best match in the buffer's chain at <paramref name="now"/> that
     /// <paramref name="canFire"/> allows (it says no for a skill on cooldown or
-    /// short of MP), then ends the chain (<see cref="InputBuffer.EndChain"/>) so the
-    /// same presses can't fire again or also count as buffered basic attacks.
+    /// short of MP), then ends the chain (<see cref="InputBuffer.EndChain"/>), consuming
+    /// the presses the sequence matched and every older attack click, so none of them
+    /// can fire again or also count as a buffered basic attack; a buffered dodge, jump
+    /// or guard survives.
+    /// The chain's last press must be unconsumed: a press that already fell back to
+    /// a basic attack can't fire a sequence later.
     /// If nothing can fire, the buffer is left untouched and the presses fall back
     /// to basic attacks (design.md, Skills).
     /// </summary>
     public bool TryFire(InputBuffer buffer, long now, Func<TId, bool> canFire, out TId id)
     {
-        if (!TryMatch(buffer.Chain(now), canFire, out id)) return false;
-        buffer.EndChain();
+        id = default!;
+        if (buffer.NewestIsConsumed) return false;
+        var best = BestMatch(buffer.Chain(now), canFire);
+        if (best < 0) return false;
+        id = _entries[best].Id;
+        buffer.EndChain(_entries[best].Sequence.Steps.Count);
         return true;
+    }
+
+    private int BestMatch(IReadOnlyList<InputCommand> chain, Func<TId, bool> allowed)
+    {
+        var best = -1;
+        for (var i = 0; i < _entries.Length; i++)
+        {
+            var seq = _entries[i].Sequence;
+            if (!seq.MatchesEndOf(chain) || !allowed(_entries[i].Id)) continue;
+            if (best < 0 || IsBetter(seq, _entries[best].Sequence)) best = i;
+        }
+        return best;
     }
 
     private static bool IsBetter(InputSequence a, InputSequence b) =>

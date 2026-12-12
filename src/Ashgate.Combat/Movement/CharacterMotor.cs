@@ -1,4 +1,5 @@
 using System.Numerics;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 
 namespace Ashgate.Combat.Movement;
@@ -13,6 +14,12 @@ public enum MotorState
 
     /// <summary>Committed to a dodge (see <see cref="CharacterMotor.DodgePhase"/>): no run, turn or jump input.</summary>
     Dodging,
+
+    /// <summary>In an attack (see <see cref="CharacterMotor.Chain"/>): no jump; run and turn input per the attack's data.</summary>
+    Attacking,
+
+    /// <summary>Guard held (Q) on the ground: slow movement, facing the camera's forward, no jump or attack. A dodge cancels it.</summary>
+    Guarding,
 }
 
 [Flags]
@@ -24,17 +31,52 @@ public enum MotorEvents
     Landed = 1 << 2,
     DodgeStarted = 1 << 3,
     DodgeEnded = 1 << 4,
+
+    /// <summary>An attack started: the first of a chain or the next chain step.</summary>
+    AttackStarted = 1 << 5,
+
+    /// <summary>The attack state ended: the last attack ran out or a dodge cancelled it.</summary>
+    AttackEnded = 1 << 6,
+
+    /// <summary>The launcher started (always with <see cref="AttackStarted"/>).</summary>
+    LauncherStarted = 1 << 7,
+
+    /// <summary>The guard went up (from free, or out of an attack's cancel window).</summary>
+    GuardStarted = 1 << 8,
+
+    /// <summary>The guard came down: Q released, a dodge, or the floor lost.</summary>
+    GuardEnded = 1 << 9,
+
+    /// <summary>
+    /// Q was pressed this tick after at least <see cref="GuardTuning.FreshPressTicks"/> ticks
+    /// released: the press opens the perfect-guard window (whether or not the guard can go up yet).
+    /// </summary>
+    FreshGuardPress = 1 << 10,
+
+    /// <summary>The down attack started (always with <see cref="AttackStarted"/>).</summary>
+    DownAttackStarted = 1 << 11,
+
+    /// <summary>The air slam started (always with <see cref="AttackStarted"/>).</summary>
+    SlamStarted = 1 << 12,
 }
 
 /// <summary>
 /// One tick of movement intent: camera-relative <paramref name="Move"/>
 /// (X right, Y forward, length at most 1), the camera yaw it is relative to,
-/// and whether Jump is held (releasing early makes a shorter jump).
+/// whether Jump is held (releasing early makes a shorter jump), whether Guard
+/// is held, whether Guard was pressed this tick (a tap shorter than a tick
+/// is pressed but not held), and how far the feet are above the floor below
+/// (<paramref name="FloorDistance"/>, metres; infinity when there is none), which
+/// the air slam's minimum height reads, and whether the body rests on an enemy
+/// (<paramref name="OnEnemy"/>: never floor, but it ends the slam's drop like a landing), with the
+/// horizontal push off it (<paramref name="EnemyPush"/>, m/s, zero when not on one), the only sideways
+/// speed the slam keeps.
 /// </summary>
-public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld);
+public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld, bool GuardHeld = false, bool GuardPressed = false, float FloorDistance = 0f,
+    bool OnEnemy = false, Vector2 EnemyPush = default);
 
 /// <summary>
-/// Run, turn, jump, land and dodge, without an engine. Each physics tick the
+/// Run, turn, jump, land, dodge, basic and aerial attacks, the launcher, the down attack, the air slam, guard and holstering, without an engine. Each physics tick the
 /// client calls <see cref="Step"/> with the floor contact from its last
 /// physics move, moves the body by <see cref="Velocity"/>, and hands back the
 /// velocity the collision response left with <see cref="SyncVelocity"/>.
@@ -47,16 +89,59 @@ public sealed class CharacterMotor
     private bool _onFloor;
     private float _lastVerticalSpeed;
 
-    public CharacterMotor(MovementTuning tuning, float yaw = 0f, DodgeTuning? dodge = null)
+    // Motor steps since the current floor contact began (0 on the landing tick), -1 while off the floor.
+    private int _floorTicks = -1;
+    private const int MaxFloorTicks = 1 << 20;
+
+    // Run momentum carried into an attack, braked toward what its MoveSpeedFactor allows; the lunge adds to it.
+    private Vector2 _attackDrift;
+
+    // The guard's own walking velocity (like _attackDrift), so the pushback doesn't bleed into it.
+    private Vector2 _guardMove;
+    private Vector2 _pushPerTick;
+    private int _pushTicksLeft;
+
+    // Pushback directions reported since the last step, summed so two blocks on one tick don't depend on event order.
+    private Vector2 _pendingPush;
+    private int _blockStunTicks;
+    private int _attackLockTicks;
+    private const int ManyTicks = int.MaxValue / 2;
+
+    public CharacterMotor(MovementTuning tuning, float yaw = 0f, DodgeTuning? dodge = null, AttackChainTuning? attacks = null, GuardTuning? guard = null)
     {
         Tuning = tuning;
         Dodge = dodge ?? new DodgeTuning();
+        Guard = guard ?? new GuardTuning();
+        Chain = new AttackChain(attacks ?? new AttackChainTuning());
         Yaw = MoveMath.WrapAngle(yaw);
     }
 
     public MovementTuning Tuning { get; }
 
     public DodgeTuning Dodge { get; }
+
+    public GuardTuning Guard { get; }
+
+    /// <summary>Guard up, as of the last <see cref="Step"/>.</summary>
+    public bool IsGuarding => State == MotorState.Guarding;
+
+    /// <summary>Ticks in a row with Q released, as of the last <see cref="Step"/> (0 while held; large before any press).</summary>
+    public int GuardReleasedTicks { get; private set; } = ManyTicks;
+
+    /// <summary>Ticks of pushback left.</summary>
+    public int PushbackTicksLeft => _pushTicksLeft;
+
+    /// <summary>Ticks left in which a block holds the guard up (no release, dodge or attack), as of the last <see cref="Step"/>.</summary>
+    public int BlockStunTicksLeft => _blockStunTicks;
+
+    /// <summary>Ticks left before an attack can start after the guard came down (<see cref="GuardTuning.GuardReleaseTicks"/>).</summary>
+    public int GuardReleaseTicksLeft => _attackLockTicks;
+
+    /// <summary>The pushback part of this tick's <see cref="Velocity"/> (X, Z), zero when there is none.</summary>
+    public Vector2 PushbackVelocity { get; private set; }
+
+    /// <summary>The current attack, its phase and chain step, as of the last <see cref="Step"/>.</summary>
+    public AttackChain Chain { get; }
 
     /// <summary>Starts airborne; the first floor contact grounds it without a hard landing.</summary>
     public MotorState State { get; private set; } = MotorState.Airborne;
@@ -94,22 +179,116 @@ public sealed class CharacterMotor
         _ => false,
     };
 
-    /// <summary>On the ground (or landing) and not already dodging.</summary>
-    public bool CanDodge => State is MotorState.Grounded or MotorState.Landing;
+    /// <summary>
+    /// On the ground (or landing) and not already dodging, guarding outside a block's stun,
+    /// or on the ground inside an attack's dodge cancel window.
+    /// </summary>
+    public bool CanDodge => State is MotorState.Grounded or MotorState.Landing
+        || (State == MotorState.Guarding && _blockStunTicks == 0)
+        || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Dodge));
+
+    /// <summary>On the ground (or landing) and free, or on the ground inside an attack's guard cancel window.</summary>
+    public bool CanGuard => State is MotorState.Grounded or MotorState.Landing
+        || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Guard));
+
+    /// <summary>
+    /// On the ground (or landing) and free, and not within <see cref="GuardTuning.GuardReleaseTicks"/>
+    /// of the guard coming down: a click starts a new chain.
+    /// </summary>
+    public bool CanAttack => (State is MotorState.Grounded or MotorState.Landing) && _attackLockTicks == 0;
+
+    /// <summary>The aerial chain already ran in this airtime; it resets on the next floor contact.</summary>
+    public bool AirChainSpent { get; private set; }
+
+    /// <summary>The slam already ran in this airtime; it resets on the next floor contact (an enemy is no floor).</summary>
+    public bool SlamSpent { get; private set; }
+
+    /// <summary>
+    /// Free in the air with this airtime's aerial chain unused, and not within <see cref="GuardTuning.GuardReleaseTicks"/>
+    /// of the guard coming down (also when it came down because the floor was lost): an LMB click starts it.
+    /// </summary>
+    public bool CanAirAttack => State == MotorState.Airborne && !AirChainSpent && _attackLockTicks == 0;
+
+    /// <summary>Gameplay ticks until the launcher may start again (0 = ready), as of the last <see cref="Step"/>.</summary>
+    public int LauncherCooldownLeft { get; private set; }
+
+    /// <summary>
+    /// The launcher is off cooldown, and the character is free on the ground (not within
+    /// <see cref="GuardTuning.GuardReleaseTicks"/> of the guard coming down) or on the ground inside an attack's launcher cancel window.
+    /// </summary>
+    public bool CanLaunch => LauncherCooldownLeft == 0
+        && ((State is MotorState.Grounded or MotorState.Landing && _attackLockTicks == 0)
+            || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Launcher)));
+
+    /// <summary>
+    /// The slam hasn't run in this airtime, the feet are at least <see cref="AttackChainTuning.SlamMinHeight"/> above the floor below, and the
+    /// character is free in the air (outside the guard-release lock) or in the air inside an attack's slam cancel window.
+    /// </summary>
+    public bool CanSlam(float floorDistance) => !_onFloor && !SlamSpent
+        && floorDistance >= Chain.Tuning.SlamMinHeight
+        && ((State == MotorState.Airborne && _attackLockTicks == 0) || (State == MotorState.Attacking && Chain.CanCancel(AttackCancels.Slam)));
+
+    /// <summary>
+    /// Free on the ground (not within <see cref="GuardTuning.GuardReleaseTicks"/> of the guard coming down),
+    /// or on the ground inside an attack's down attack cancel window.
+    /// </summary>
+    public bool CanDownAttack => (State is MotorState.Grounded or MotorState.Landing && _attackLockTicks == 0)
+        || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.DownAttack));
+
+    /// <summary>
+    /// Weapons stowed: moving is an automatic sprint at <see cref="MovementTuning.SprintSpeed"/>.
+    /// Jumps and dodges keep it; starting an attack draws on the same tick.
+    /// </summary>
+    public bool Holstered { get; private set; }
+
+    /// <summary>On the ground (or landing) and free: a holster press toggles <see cref="Holstered"/>. Never in the air, so it can't change a jump in flight.</summary>
+    public bool CanHolster => State is MotorState.Grounded or MotorState.Landing;
 
     /// <summary>
     /// Advances one tick. <paramref name="onFloor"/> is the floor contact after
     /// the previous move. <paramref name="actions"/> is asked for a Dodge, then
-    /// a Jump, only when the character is free to do each, after the floor
-    /// contact is applied.
+    /// a held Guard is applied, then <paramref name="actions"/> is asked for a Jump,
+    /// <paramref name="launches"/> for the <c>S+LMB</c> sequence (the launcher on
+    /// the ground, the slam in the air), <paramref name="downAttacks"/> for an F press
+    /// (ground only), and <paramref name="attacks"/> for a click
+    /// (a ground or an aerial step), then <paramref name="actions"/>
+    /// for a Holster unless an attack or jump started, only when the character
+    /// is free to do each, after the floor contact is applied. Without
+    /// <paramref name="attacks"/> the character never attacks, without
+    /// <paramref name="launches"/> it never launches or slams, and without
+    /// <paramref name="downAttacks"/> it never down-attacks.
     /// </summary>
-    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta)
+    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null, ILaunchActions? launches = null,
+        IDownAttackActions? downAttacks = null)
     {
+        if (_attackLockTicks > 0) _attackLockTicks--;
+        if (LauncherCooldownLeft > 0) LauncherCooldownLeft--;
+        PushbackVelocity = Vector2.Zero;
+        var wasGuarding = State == MotorState.Guarding;
         var events = UpdateGround(onFloor);
         events |= AdvanceDodge();
+        events |= AdvanceAttack(input.OnEnemy);
+        events |= TrackGuardInput(input);
+        attacks?.ExpireAttacks();
+        StartPendingPushback();
+
+        // A block's stun holds the guard up even with Q released.
+        if (State == MotorState.Guarding && !input.GuardHeld && _blockStunTicks == 0)
+            State = LandingTicksLeft > 0 ? MotorState.Landing : MotorState.Grounded;
+        if (wasGuarding && State != MotorState.Guarding) events |= EndGuard();
 
         if (CanDodge && actions.TryTakeDodge(out var press))
         {
+            if (State == MotorState.Attacking)
+            {
+                Chain.Stop();
+                events |= MotorEvents.AttackEnded;
+            }
+            if (State == MotorState.Guarding) events |= EndGuard();
+            // The dodge wins over a click or F waiting on the same tick, and they don't fire after it.
+            attacks?.DropAttacks();
+            downAttacks?.DropDownAttacks();
+            actions.DropHolster();
             StartDodge(input, press);
             events |= MotorEvents.DodgeStarted;
         }
@@ -120,8 +299,78 @@ public sealed class CharacterMotor
             return events;
         }
 
+        if (input.GuardHeld && State != MotorState.Guarding && CanGuard)
+        {
+            if (State == MotorState.Attacking)
+            {
+                Chain.Stop();
+                events |= MotorEvents.AttackEnded;
+            }
+            StartGuard();
+            events |= MotorEvents.GuardStarted;
+        }
+
+        if (State == MotorState.Guarding)
+        {
+            // No attacking or holstering while guarding: a click, F or H made now doesn't fire once Q is released.
+            attacks?.DropAttacks();
+            downAttacks?.DropDownAttacks();
+            actions.DropHolster();
+            StepGuard(input, delta);
+            return events;
+        }
+
+        if (State == MotorState.Attacking)
+        {
+            // Off a ledge a ground step finishes, but the ground chain needs the floor to go on; the aerial chain goes on in the air.
+            if (TryLaunch(input, actions, launches))
+            {
+                events |= MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
+            }
+            else if (TryDownAttack(input, actions, downAttacks))
+            {
+                events |= MotorEvents.AttackStarted | MotorEvents.DownAttackStarted;
+            }
+            else if (TrySlam(input, actions, launches))
+            {
+                events |= MotorEvents.AttackStarted | MotorEvents.SlamStarted;
+            }
+            else if ((_onFloor || Chain.IsAerial) && attacks is not null && TryTakeAttack(attacks, input, actions))
+            {
+                events |= MotorEvents.AttackStarted;
+            }
+            StepAttack(input, delta);
+            return events;
+        }
+
         var t = Tuning;
         var jumped = CanJump && actions.TryTakeJump();
+        // A jump wins over the launcher, an F press, the slam and a click on the same tick, and they stay waiting.
+        if (!jumped && TryLaunch(input, actions, launches))
+        {
+            StepAttack(input, delta);
+            return events | MotorEvents.AttackStarted | MotorEvents.LauncherStarted;
+        }
+        if (!jumped && TryDownAttack(input, actions, downAttacks))
+        {
+            StepAttack(input, delta);
+            return events | MotorEvents.AttackStarted | MotorEvents.DownAttackStarted;
+        }
+        if (!jumped && TrySlam(input, actions, launches))
+        {
+            StepAttack(input, delta);
+            return events | MotorEvents.AttackStarted | MotorEvents.SlamStarted;
+        }
+        if (!jumped && (CanAttack || CanAirAttack) && attacks is not null && TryTakeAttack(attacks, input, actions))
+        {
+            StepAttack(input, delta);
+            return events | MotorEvents.AttackStarted;
+        }
+
+        if (!jumped && CanHolster && actions.TryTakeHolster()) Holstered = !Holstered;
+        // An H pressed in the air (or on the take-off tick) is gone, not kept for the landing.
+        else if (jumped || State == MotorState.Airborne) actions.DropHolster();
+
         var vy = Velocity.Y;
         if (jumped)
         {
@@ -137,7 +386,7 @@ public sealed class CharacterMotor
         var wish = WorldWish(input);
         var hasInput = wish.LengthSquared() > 1e-6f;
         var grounded = State != MotorState.Airborne;
-        var speed = t.RunSpeed * (State == MotorState.Landing ? t.LandingSpeedFactor : 1f);
+        var speed = (Holstered ? t.SprintSpeed : t.RunSpeed) * (State == MotorState.Landing ? t.LandingSpeedFactor : 1f);
         var rate = grounded
             ? hasInput ? t.GroundAcceleration : t.GroundDeceleration
             : hasInput ? t.AirAcceleration : t.AirDeceleration;
@@ -152,6 +401,55 @@ public sealed class CharacterMotor
         return events;
     }
 
+    /// <summary>
+    /// Cancels this tick's horizontal attack motion (lunge and drift) and the
+    /// carried drift, for example because there is no floor ahead. Call after
+    /// <see cref="Step"/> and before moving; does nothing unless attacking.
+    /// </summary>
+    public void StopAttackMotion()
+    {
+        if (State != MotorState.Attacking) return;
+        _attackDrift = Vector2.Zero;
+        Velocity = new Vector3(0f, Velocity.Y, 0f);
+    }
+
+    /// <summary>
+    /// A block: from the next <see cref="Step"/>, pushes the raised guard back along
+    /// <paramref name="away"/> (a ground direction, X and Z) by
+    /// <see cref="GuardTuning.PushbackDistance"/> over <see cref="GuardTuning.PushbackTicks"/>
+    /// steps, and holds the guard up for those steps (block stun: no release,
+    /// dodge or attack). Calls before the same step add up, clamped to one full
+    /// pushback. Replaces a running pushback. Does nothing unless guarding.
+    /// </summary>
+    public void Pushback(Vector2 away)
+    {
+        if (State != MotorState.Guarding || away.LengthSquared() < 1e-8f) return;
+        _pendingPush += Vector2.Normalize(away);
+    }
+
+    /// <summary>
+    /// Cancels the rest of the pushback and its part of this tick's velocity (for example,
+    /// no floor behind the guard). The block stun keeps running. Call after <see cref="Step"/>, before moving.
+    /// </summary>
+    public void CancelPushback()
+    {
+        if (PushbackVelocity == Vector2.Zero && _pushTicksLeft == 0) return;
+        Velocity -= new Vector3(PushbackVelocity.X, 0f, PushbackVelocity.Y);
+        PushbackVelocity = Vector2.Zero;
+        _pushTicksLeft = 0;
+    }
+
+    private void StartPendingPushback()
+    {
+        var push = _pendingPush;
+        _pendingPush = Vector2.Zero;
+        if (State != MotorState.Guarding || push.LengthSquared() < 1e-8f) return;
+        if (push.LengthSquared() > 1f) push = Vector2.Normalize(push);
+        _pushPerTick = push * Guard.PushbackPerTick;
+        _pushTicksLeft = Guard.PushbackTicks;
+        _blockStunTicks = Guard.PushbackTicks;
+    }
+
     /// <summary>Takes the velocity left after the physics move (walls and ceilings remove parts of it).</summary>
     public void SyncVelocity(Vector3 velocity) => Velocity = velocity;
 
@@ -163,9 +461,21 @@ public sealed class CharacterMotor
         State = MotorState.Airborne;
         LandingTicksLeft = 0;
         DodgeTick = -1;
+        Chain.Stop();
+        _attackDrift = Vector2.Zero;
+        _guardMove = Vector2.Zero;
+        _pushTicksLeft = 0;
+        _pendingPush = Vector2.Zero;
+        _blockStunTicks = 0;
+        _attackLockTicks = 0;
+        PushbackVelocity = Vector2.Zero;
+        GuardReleasedTicks = ManyTicks;
         _airTicks = 0;
         _coyote = false;
         _onFloor = false;
+        _floorTicks = -1;
+        AirChainSpent = false;
+        SlamSpent = false;
         _lastVerticalSpeed = 0f;
     }
 
@@ -233,13 +543,221 @@ public sealed class CharacterMotor
         _lastVerticalSpeed = vy;
     }
 
+    /// <summary>
+    /// Starts the step the newest waiting click starts now, if any: a ground step
+    /// on the floor, an aerial step in the air (the motor state on this tick decides).
+    /// Taking it uses up every waiting click and a waiting holster press. A click
+    /// that starts nothing yet keeps waiting. With a direction held (now, or when
+    /// the click was pressed) the attack faces the camera's forward as of now;
+    /// with none it keeps the current facing.
+    /// </summary>
+    private bool TryTakeAttack(IAttackActions attacks, MotorInput input, IMotorActions actions)
+    {
+        if (!attacks.TryPeekAttack(out var click) || AttackButtons.Of(click.Kind) is not { } button) return false;
+        var air = State == MotorState.Airborne || Chain.IsAerial;
+        if (air)
+        {
+            if (Chain.NextAirFor(button) is not { } airStep || (airStep == 1 && AirChainSpent)) return false;
+            attacks.DropAttacks();
+            actions.DropHolster();
+            EnterAttack(input, click);
+            Chain.StartAir(airStep);
+            AirChainSpent = true;
+            return true;
+        }
+        if (Chain.NextFor(button) is not { } step) return false;
+        attacks.DropAttacks();
+        actions.DropHolster();
+        EnterAttack(input, click);
+        Chain.Start(step);
+        return true;
+    }
+
+    /// <summary>
+    /// Starts the launcher when it may start and its sequence fires; it faces and
+    /// draws like any attack, drops a waiting holster press and starts its cooldown.
+    /// A press made before the current floor contact began (in the air) never launches.
+    /// </summary>
+    private bool TryLaunch(MotorInput input, IMotorActions actions, ILaunchActions? launches)
+    {
+        if (launches is null || !CanLaunch || !launches.TryTakeLaunch(_floorTicks, out var press)) return false;
+        actions.DropHolster();
+        EnterAttack(input, press);
+        Chain.StartLauncher();
+        LauncherCooldownLeft = Chain.Tuning.LauncherCooldownTicks;
+        return true;
+    }
+
+    /// <summary>Starts the air slam when it may start (high enough) and the <c>S+LMB</c> sequence fires; it faces and draws like any attack.</summary>
+    private bool TrySlam(MotorInput input, IMotorActions actions, ILaunchActions? launches)
+    {
+        if (launches is null || !CanSlam(input.FloorDistance) || !launches.TryTakeLaunch(int.MaxValue, out var press)) return false;
+        actions.DropHolster();
+        EnterAttack(input, press);
+        Chain.StartSlam();
+        SlamSpent = true;
+        Velocity = Vector3.Zero;
+        return true;
+    }
+
+    /// <summary>Starts the down attack when it may start and an F press is waiting; it faces, draws and drops a waiting holster press like any attack.</summary>
+    private bool TryDownAttack(MotorInput input, IMotorActions actions, IDownAttackActions? downAttacks)
+    {
+        if (downAttacks is null || !CanDownAttack || !downAttacks.TryTakeDownAttack(out var press)) return false;
+        actions.DropHolster();
+        EnterAttack(input, press);
+        Chain.StartDownAttack();
+        return true;
+    }
+
+    private void EnterAttack(MotorInput input, InputCommand click)
+    {
+        if (State != MotorState.Attacking) _attackDrift = ClampLength(new Vector2(Velocity.X, Velocity.Z), Tuning.RunSpeed);
+        if (Directions.FromMove(input.Move) != Direction.None || click.Direction != Direction.None)
+            Yaw = MoveMath.WrapAngle(input.CameraYaw);
+        State = MotorState.Attacking;
+        LandingTicksLeft = 0;
+        Holstered = false;
+    }
+
+    // Every attack started while free carries at most run-speed momentum, so one out of the holstered sprint reaches no further than one out of a run.
+    private static Vector2 ClampLength(Vector2 v, float max) => v.LengthSquared() > max * max ? Vector2.Normalize(v) * max : v;
+
+    /// <summary>
+    /// Moves the attack on a tick. A floor contact ends an aerial attack on that tick (the
+    /// character is free to act on it) and takes the slam from its drop into its recovery;
+    /// so does resting on an enemy, so a slam onto an enemy's head ends too.
+    /// </summary>
+    private MotorEvents AdvanceAttack(bool onEnemy)
+    {
+        if (State != MotorState.Attacking) return MotorEvents.None;
+        var ended = _onFloor && Chain.IsAerial;
+        if (ended) Chain.Stop();
+        else if ((_onFloor || onEnemy) && Chain.IsSlam && Chain.Phase != AttackPhase.Recovery) ended = Chain.LandSlam();
+        else ended = Chain.Advance();
+        if (!ended) return MotorEvents.None;
+        State = _onFloor ? MotorState.Grounded : MotorState.Airborne;
+        _coyote = false;
+        return MotorEvents.AttackEnded;
+    }
+
+    private void StepAttack(MotorInput input, float delta)
+    {
+        var attack = Chain.Attack!;
+        var t = Tuning;
+        if (Chain.IsSlam && Chain.Phase != AttackPhase.Recovery)
+        {
+            // Straight down: a hang in place during startup, then the drop. Only the push off an enemy is kept
+            // sideways, so what a steep contact hands back each tick never adds up into a skid.
+            _attackDrift = Vector2.Zero;
+            var drop = Chain.Phase == AttackPhase.Active ? -Chain.Tuning.SlamFallSpeed : 0f;
+            Velocity = new Vector3(input.EnemyPush.X, drop, input.EnemyPush.Y);
+            _lastVerticalSpeed = drop;
+            return;
+        }
+
+        var wish = WorldWish(input);
+        var hasInput = wish.LengthSquared() > 1e-6f;
+        if (hasInput && attack.TurnSpeedFactor > 0f)
+            Yaw = MoveMath.TurnToward(Yaw, MoveMath.YawOf(wish), t.TurnSpeedDegrees * attack.TurnSpeedFactor * MathF.PI / 180f * delta);
+
+        // In the air the carried momentum brakes like any air movement, so an aerial attack doesn't stop a running jump dead.
+        var air = Chain.IsAerial && !_onFloor;
+        var target = wish * (t.RunSpeed * attack.MoveSpeedFactor);
+        // In the air, a held direction the attack doesn't follow (target speed 0) must not brake harder than letting go.
+        var rate = air
+            ? target.LengthSquared() > 1e-6f ? t.AirAcceleration : t.AirDeceleration
+            : hasInput ? t.GroundAcceleration : t.GroundDeceleration;
+        _attackDrift = MoveMath.MoveToward(_attackDrift, target, rate * delta);
+        var lunge = Chain.Phase is AttackPhase.Startup or AttackPhase.Active
+            ? MoveMath.ToWorld(new Vector2(0, 1), Yaw) * (attack.LungePerTick / delta)
+            : Vector2.Zero;
+        var horizontal = _attackDrift + lunge;
+        // A slam that landed on an enemy slides off it during the recovery instead of standing there.
+        if (Chain.IsSlam) horizontal += input.EnemyPush;
+        var vy = _onFloor ? 0f : air ? AerialFall(Velocity.Y, input.JumpHeld, delta) : Fall(Velocity.Y, input.JumpHeld, delta);
+        Velocity = new Vector3(horizontal.X, vy, horizontal.Y);
+        _lastVerticalSpeed = vy;
+    }
+
+    /// <summary>During an aerial attack: rising as usual, falling with less gravity and at most <see cref="AttackChainTuning.AirAttackMaxFallSpeed"/>.</summary>
+    private float AerialFall(float vy, bool jumpHeld, float delta)
+    {
+        if (vy > 0f) return Fall(vy, jumpHeld, delta);
+        var a = Chain.Tuning;
+        return MathF.Max(vy - Tuning.Gravity * a.AirAttackGravityFactor * delta, -a.AirAttackMaxFallSpeed);
+    }
+
+    /// <summary>Counts the ticks Q stays released and flags a press that comes after enough of them.</summary>
+    private MotorEvents TrackGuardInput(MotorInput input)
+    {
+        var fresh = input.GuardPressed && GuardReleasedTicks >= Guard.FreshPressTicks;
+        GuardReleasedTicks = input.GuardHeld || input.GuardPressed ? 0 : Math.Min(GuardReleasedTicks + 1, ManyTicks);
+        return fresh ? MotorEvents.FreshGuardPress : MotorEvents.None;
+    }
+
+    /// <summary>
+    /// The guard faces the camera's forward from its first tick (<see cref="StepGuard"/>), whether or not a
+    /// direction is held. Run momentum brakes toward the guard's walking speed.
+    /// A hard landing's slow-down keeps counting and comes back if the guard drops before it ends.
+    /// Like an attack, it draws the weapons on the same tick when holstered.
+    /// </summary>
+    private void StartGuard()
+    {
+        _guardMove = new Vector2(Velocity.X, Velocity.Z);
+        _pushTicksLeft = 0;
+        _blockStunTicks = 0;
+        State = MotorState.Guarding;
+        Holstered = false;
+    }
+
+    private MotorEvents EndGuard()
+    {
+        // Without the pushback's last tick, so it doesn't carry on as run momentum.
+        Velocity = new Vector3(_guardMove.X, Velocity.Y, _guardMove.Y);
+        _pushTicksLeft = 0;
+        _blockStunTicks = 0;
+        _attackLockTicks = Guard.GuardReleaseTicks;
+        return MotorEvents.GuardEnded;
+    }
+
+    /// <summary>
+    /// Faces the camera's forward on every tick, at once (also in block stun and pushback), so the frontal arc
+    /// follows the mouse; slow camera-relative movement in any direction (strafing, backing off), plus the pushback.
+    /// </summary>
+    private void StepGuard(MotorInput input, float delta)
+    {
+        Yaw = MoveMath.WrapAngle(input.CameraYaw);
+        var t = Tuning;
+        var wish = WorldWish(input);
+        var rate = wish.LengthSquared() > 1e-6f ? t.GroundAcceleration : t.GroundDeceleration;
+        _guardMove = MoveMath.MoveToward(_guardMove, wish * (t.RunSpeed * Guard.MoveSpeedFactor), rate * delta);
+        var push = Vector2.Zero;
+        if (_pushTicksLeft > 0)
+        {
+            _pushTicksLeft--;
+            push = _pushPerTick / delta;
+        }
+        if (_blockStunTicks > 0) _blockStunTicks--;
+        PushbackVelocity = push;
+        var horizontal = _guardMove + push;
+        Velocity = new Vector3(horizontal.X, 0f, horizontal.Y);
+        _lastVerticalSpeed = 0f;
+    }
+
     private MotorEvents UpdateGround(bool onFloor)
     {
         var wasOnFloor = _onFloor;
         _onFloor = onFloor;
-        if (State == MotorState.Dodging)
+        _floorTicks = onFloor ? Math.Min(_floorTicks + 1, MaxFloorTicks) : -1;
+        if (onFloor)
         {
-            // Dodging off a ledge falls but stays committed; the state settles when the dodge ends.
+            AirChainSpent = false;
+            SlamSpent = false;
+        }
+        if (State is MotorState.Dodging or MotorState.Attacking)
+        {
+            // Dodging or attacking off a ledge falls but stays committed; the state settles when it ends.
             if (onFloor) _airTicks = 0;
             else _airTicks++;
             if (onFloor == wasOnFloor) return MotorEvents.None;
@@ -262,6 +780,8 @@ public sealed class CharacterMotor
                 LandingTicksLeft = 0;
                 State = MotorState.Grounded;
             }
+            // A guard raised during a hard landing keeps the slow-down counting (it comes back if the guard drops).
+            if (State == MotorState.Guarding && LandingTicksLeft > 0) LandingTicksLeft--;
             return MotorEvents.None;
         }
 

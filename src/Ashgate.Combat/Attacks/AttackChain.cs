@@ -1,0 +1,59 @@
+namespace Ashgate.Combat.Attacks;
+
+/// <summary>
+/// The attack a character is in and where its chain is. <see cref="Movement.CharacterMotor"/>
+/// drives it; presentation reads <see cref="Attack"/>, <see cref="Phase"/> and
+/// <see cref="Step"/> after each motor step.
+/// </summary>
+public sealed class AttackChain(AttackChainTuning tuning)
+{
+    public AttackChainTuning Tuning { get; } = tuning;
+
+    public bool IsAttacking => Tick >= 0;
+
+    /// <summary>The current chain step, or null when not attacking.</summary>
+    public ChainStep? Step { get; private set; }
+
+    /// <summary>The current attack's frame data, or null when not attacking.</summary>
+    public AttackData? Attack => Step is { } s ? Tuning[s] : null;
+
+    /// <summary>Tick of the current attack (0 = the tick it started), or -1 when not attacking.</summary>
+    public int Tick { get; private set; } = -1;
+
+    public AttackPhase Phase => Attack?.PhaseAt(Tick) ?? AttackPhase.None;
+
+    public bool InChainWindow => Attack?.InChainWindow(Tick) ?? false;
+
+    public bool CanCancel(AttackCancels cancel) => Attack?.CanCancel(Tick, cancel) ?? false;
+
+    /// <summary>The step a click of <paramref name="click"/> would start now: the next chain step inside the chain window, step 1 when free, else null.</summary>
+    public ChainStep? NextFor(AttackButton click)
+    {
+        if (Step is not { } current) return new ChainStep(click, 1);
+        return InChainWindow ? Tuning.Next(current, click) : null;
+    }
+
+    public void Start(ChainStep step)
+    {
+        var chain = Tuning.ChainOf(step.Button);
+        ArgumentOutOfRangeException.ThrowIfLessThan(step.Step, 1, nameof(step));
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(step.Step, chain.Count, nameof(step));
+        Step = step;
+        Tick = 0;
+    }
+
+    /// <summary>Moves to the next tick; returns true when the attack just ran out (the character is free on this tick).</summary>
+    public bool Advance()
+    {
+        if (Step is not { } s) return false;
+        if (++Tick < Tuning[s].TotalTicks) return false;
+        Stop();
+        return true;
+    }
+
+    public void Stop()
+    {
+        Step = null;
+        Tick = -1;
+    }
+}

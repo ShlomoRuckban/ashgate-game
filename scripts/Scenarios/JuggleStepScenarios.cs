@@ -167,16 +167,16 @@ public abstract class LaunchThenClicksScenario : Scenario
 }
 
 /// <summary>
-/// Launch, then L1 as the dummy falls through 1 m and L2, L3 each on its chain
+/// Launch, then L1 as the dummy falls through 1.3 m and L2, L3 each on its chain
 /// window's first tick, from the ground: at least two of the hits lift the
 /// dummy, each lift peaks lower than the one before, after the first lift it never
 /// comes within 5 cm of the launch peak, it stays up longer than a launch alone, and
-/// it spends fewer frames near the top than the 41 measured when every pop aimed
-/// back at the launch peak.
+/// it spends fewer frames near the top than the 41 this same input gave when every
+/// pop aimed back at the launch peak.
 /// </summary>
 public sealed class JugglePopsStepDownScenario : LaunchThenClicksScenario
 {
-    /// <summary>Frames at or above 90% of the launch height when every pop returned to the launch peak.</summary>
+    /// <summary>Frames at or above 90% of the launch height with this input when every pop returned to the launch peak (measured).</summary>
     private const int NearTopBefore = 41;
 
     /// <summary>Own ticks the juggle must add to a launch alone (assumption: enough to show the lifts kept it up).</summary>

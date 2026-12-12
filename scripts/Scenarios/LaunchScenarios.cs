@@ -565,7 +565,7 @@ public sealed class LaunchWakeRelaunchLoopReleasesScenario : Scenario
 /// A scripted launcher launches the dummy, then a scripted basic hitbox hits it
 /// every 6 ticks while it is airborne (no hit-stop): it lands downed within the
 /// airtime bound. Hits that can't lift it by the minimum pop lift aren't pops,
-/// so it may land before every pop is used.
+/// so with the shipped data it lands having used all but its last pop.
 /// </summary>
 public sealed class JugglePopsDecayLandsScenario : Scenario
 {
@@ -617,13 +617,15 @@ public sealed class JugglePopsDecayLandsScenario : Scenario
                 ctx.Log($"airborne hits {_airborneHits}, pops used at landing {_popsAtLanding}");
                 return _launchOwnTick is not null && _airborneHits > LaunchWatch.Dummy(ctx).State.Tuning.PopCount;
             })
-            .Check(Last, "it landed downed within the airtime bound, having popped but never more than its pops", ctx =>
+            .Check(Last, "it landed downed within the airtime bound after all but the last pop: after the third pop "
+                + "the last peak is under 0.5 m, so the fourth pop's peak (the drop lower) is less than the minimum pop "
+                + "lift above any hit on this beat", ctx =>
             {
                 var t = LaunchWatch.Dummy(ctx).State.Tuning;
                 var bound = JuggleMath.AirtimeBoundTicks(t);
                 ctx.Log($"airtime {_landOwnTick - _launchOwnTick} ticks, bound {bound}");
                 return _launchOwnTick is { } up && _landOwnTick is { } down && down - up <= bound
-                    && _popsAtLanding >= 1 && _popsAtLanding <= t.PopCount;
+                    && _popsAtLanding == t.PopCount - 1;
             })
             .End(Last);
     }

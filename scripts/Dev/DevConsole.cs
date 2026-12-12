@@ -9,11 +9,11 @@ namespace Ashgate.Dev;
 
 /// <summary>
 /// Dev-build cheat console, toggled with the key left of 1 (<see cref="ToggleAction"/>).
-/// Every line goes through <see cref="Registry"/>. While it is open its text
-/// field has focus and every <see cref="PlayerInput"/> is disabled, so typing
-/// doesn't move the character. Compiled out of release exports.
+/// Every line goes through <see cref="Registry"/>. It is a <see cref="GatedPanel"/>: while it is open
+/// every <see cref="PlayerInput"/> reads nothing, so typing doesn't move the character, and its text field
+/// has focus while it is the top panel. Compiled out of release exports.
 /// </summary>
-public partial class DevConsole : CanvasLayer
+public partial class DevConsole : GatedPanel
 {
     /// <summary>InputMap action that opens and closes the console. Added at runtime, so it isn't in the bindings file.</summary>
     public const string ToggleAction = "dev_console";
@@ -23,8 +23,6 @@ public partial class DevConsole : CanvasLayer
     public CommandRegistry Registry { get; } = new();
 
     public HitboxOverlay Hitboxes { get; } = new() { Name = nameof(HitboxOverlay) };
-
-    public bool IsOpen => _panel.Visible;
 
     /// <summary>Corner tag listing the cheats not at their default (empty when none), so nobody playtests in slow motion by accident.</summary>
     public Label CheatTag { get; } = new() { Name = "CheatTag" };
@@ -38,7 +36,6 @@ public partial class DevConsole : CanvasLayer
     private readonly RichTextLabel _log = new() { Name = "Log" };
     private readonly PanelContainer _panel = new() { Name = "Panel" };
     private (double TimeScale, bool God, bool Hitboxes)? _tagState;
-    private Input.MouseModeEnum _mouseModeBeforeOpen = Input.MouseModeEnum.Visible;
 
     public override void _Ready()
     {
@@ -60,13 +57,10 @@ public partial class DevConsole : CanvasLayer
 
     public override void _Process(double delta) => RefreshCheatTag();
 
-    public override void _ExitTree()
-    {
-        if (IsOpen) SetPlayerInputEnabled(true);
-    }
-
     public override void _Input(InputEvent @event)
     {
+        // Open under another panel (the menu opened over it), the console leaves its keys to the top panel.
+        if (IsOpen && !IsTop) return;
         if (@event.IsActionPressed(ToggleAction) && !@event.IsEcho())
         {
             if (IsOpen) Close();
@@ -80,27 +74,12 @@ public partial class DevConsole : CanvasLayer
         }
     }
 
-    public void Open()
-    {
-        // The menu owns input and the cursor while it is open; the two never stack.
-        if (IsOpen || SystemMenu.IsOpenIn(GetTree())) return;
-        _panel.Visible = true;
-        SetPlayerInputEnabled(false);
-        _mouseModeBeforeOpen = Input.MouseMode;
-        Input.MouseMode = Input.MouseModeEnum.Visible;
-        InputField.GrabFocus();
-    }
+    // The console never opens over the menu; the menu (or another panel) may open over the console.
+    protected override bool CanOpen() => !SystemMenu.IsOpenIn(GetTree());
 
-    public void Close()
-    {
-        if (!IsOpen) return;
-        InputField.ReleaseFocus();
-        _panel.Visible = false;
-        SetPlayerInputEnabled(true);
-        Input.MouseMode = _mouseModeBeforeOpen;
-    }
+    public override void TakeFocus() => InputField.GrabFocus();
 
-    private void SetPlayerInputEnabled(bool enabled) => PlayerInput.SetEnabledInTree(GetTree(), enabled);
+    protected override void ShowPanel(bool shown) => _panel.Visible = shown;
 
     /// <summary>Runs one line as if typed and submitted, and prints it with its result.</summary>
     public CommandResult Submit(string line)

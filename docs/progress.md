@@ -6,7 +6,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 - **Release M3: Combat core** (#96) is open into `main` with the `needs-SR` label, with the full M3 playtest checklist. After SR merges it, tag `main` as `v0.3.0`. The M3 playtest follow-ups M3.9 to M3.12 are merged into `dev` (#100, #103, #104, #105); SR judges their feel with the next playtest.
 - 48 M3 working assumptions are posted on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
-- **M4: Enemies and rooms** is planned in `plan/M4-enemies-rooms.md` (M4.0, #16). It runs in three orchestrator chats, one after another (plan file, "Chat split"). The first chat is done (10 tasks merged). Next: a new chat with `/run-milestone M4` runs M4.3a, M4.3b, M4.3c, M4.3d, M4.4b, M4.5a and M4.5d, then stops. M4.3a is merged (PR #133), M4.5a is merged (PR #135), and M4.5d is in review. Task graph:
+- **M4: Enemies and rooms** is planned in `plan/M4-enemies-rooms.md` (M4.0, #16). It runs in three orchestrator chats, one after another (plan file, "Chat split"). The first chat is done (10 tasks merged). Next: a new chat with `/run-milestone M4` runs M4.3a, M4.3b, M4.3c, M4.3d, M4.4b, M4.5a and M4.5d, then stops. M4.3a is merged (PR #133), M4.5a is merged (PR #135), and M4.5d is in review (PR #137). Task graph:
   - Start together: M4.1a enemy life and death (#17), M4.1d poise, launch resistance and freeze budget (#118), M4.1e lying hurtbox when downed (#120), M4.2a telegraph zones (#18), M4.4a room and wave rules (#20), M4.6b run stats and grades (#116), M4.6d stacked input gate (#122).
   - After M4.1a: M4.1b enemy base in the game (#106). After M4.1d: M4.1c player reactions to enemy hits (#107). After M4.2a: M4.2b telegraph zones in the game (#108, gate).
   - After M4.1a + M4.1c + M4.2a: M4.3a enemy brain, engine-free (#19). After M4.3a: M4.5a boss framework (#21), then M4.5d boss avoidability check (#121). After M4.3a + M4.1b + M4.2b: M4.3b melee grunt in the game (#119).
@@ -23,7 +23,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M4.1c** player reactions to enemy hits (#107) is merged (PR #132). M4.6a also needs it. Enemy attack data sets `HitReaction.KnocksDown` to floor the player.
 - **M4.3a** enemy brain, engine-free (#19) is merged (PR #133). M4.3b melee grunt (#119) drives `EnemyBrain` as its entry says.
 - **M4.5a** boss framework, engine-free (#21) is merged (PR #135).
-- **M4.5d** boss avoidability check (#121) is in review (PR to come). M4.5b (mid-boss, #113) builds on it as its entry says; it also needs M4.4c and M4.6a.
+- **M4.5d** boss avoidability check (#121) is in review (PR #137). M4.5b (mid-boss, #113) builds on it as its entry says; it also needs M4.4c and M4.6a.
 
 ## 2026-12-12: M4.5d Boss avoidability check (engine-free)
 

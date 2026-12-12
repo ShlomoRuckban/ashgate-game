@@ -157,4 +157,4 @@ Before opening a PR, run them in this order and fix what they find:
 After opening the PR (and after every push that answers a review):
 4. `pr-reviewer`: reviews the PR on GitHub (diff, body, CI, board card) against the plan flow, the acceptance criteria and the code rules, and posts APPROVE, REQUEST CHANGES or WAITING as a PR comment. On REQUEST CHANGES, fix, push and run it again. Stop after 3 rounds that still request changes and ask SR. On APPROVE, merge under "Merging" (or label `sr-playtest` for gated tasks).
 
-To run a whole milestone from one chat, use the `run-milestone` skill (`/run-milestone M2`).
+To run a milestone, use the `run-milestone` skill (`/run-milestone M2`). One chat runs about 10 tasks; a bigger milestone continues in a new chat with the same command.

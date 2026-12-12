@@ -1,6 +1,6 @@
 ---
 name: run-milestone
-description: Run a whole Ashgate milestone from one chat. Works out which tasks can run in parallel, starts a worker per task in its own git worktree, runs the review agents on each PR, merges approved PRs into dev, and opens the release PR at the end. Stops only at SR's critical points. Use when SR says "run M2", "/run-milestone M3", or "continue the milestone".
+description: Run an Ashgate milestone from one orchestrator chat at a time (about 10 tasks per chat; big milestones continue in a new chat). Works out which tasks can run in parallel, starts a worker per task in its own git worktree, runs the review agents on each PR, merges approved PRs into dev, and opens the release PR at the end. Stops only at SR's critical points. Use when SR says "run M2", "/run-milestone M3", or "continue the milestone".
 ---
 
 # Run a milestone
@@ -11,13 +11,13 @@ You are the **orchestrator** for one milestone (the argument, for example `M2`).
 
 ## 0. Prepare
 
-1. Read `CLAUDE.md`, `docs/plan/README.md`, `docs/progress.md` and the milestone's plan file. If the milestone only has an outline (M3 to M8 in `docs/plan/M3-M8-outline.md`), the first task is `Mx.0`: run it alone first, since it writes the milestone file with `Depends on:` and `Gate:` lines.
+1. Read `CLAUDE.md`, `docs/plan/README.md`, `docs/progress.md` and the milestone's plan file. If the milestone only has an outline (M3 to M8 in `docs/plan/M3-M8-outline.md`), the first task is `Mx.0`: run it alone first, since it writes the milestone file with `Depends on:` and `Gate:` lines and its "Chat split" section.
 2. `git fetch origin`. Find each task's issue (`gh issue list --milestone "<milestone title>" --state all`) and its state: merged (issue closed), PR open, or not started (Todo). Pick up PRs that are already open instead of restarting their task.
 3. Build the dependency graph from the `Depends on:` lines. A task is **ready** when every dependency is merged into `dev`.
 
 ## 1. Loop until every task is merged
 
-**Start ready tasks.** For each ready task with no worker yet, at most 3 at a time, start a worker: an `Agent` with `subagent_type: "general-purpose"`, `isolation: "worktree"`, running in the background. Give it this brief, with the blanks filled in:
+**Start ready tasks.** For each ready task in this chat's part (see "Ground rules") with no worker yet, at most 3 at a time, start a worker: an `Agent` with `subagent_type: "general-purpose"`, `isolation: "worktree"`, running in the background. Give it this brief, with the blanks filled in:
 
 > You are implementing task <ID> (<title>, issue #<n>) in the Ashgate game repo. Read CLAUDE.md, docs/progress.md, the task in docs/plan/<file>, and only the parts of docs/design.md the task touches. Follow docs/plan/README.md steps 2 to 7: move the card to In Progress, create branch `<type>/<id>-<short-name>` from `origin/dev`, implement with tests, run `dotnet build Ashgate.sln`, `dotnet test Ashgate.sln` and the scenarios from CLAUDE.md yourself, update docs/progress.md, push, open a PR into `dev` with `Closes #<n>` and the body CLAUDE.md asks for, and move the card to In Review. If the task's Gate is `SR playtest`, include screenshots and a precise playtest note. Don't merge, and don't run the review agents (the orchestrator does that). If the task needs a design change, money, or a content-rule call, stop and report instead of guessing. Other tasks run in parallel on other branches: touch only what your task needs. Your last lines must be: `PR <url>`, `Branch <name>`, `Worktree <absolute path>`, then any open design questions.
 
@@ -52,4 +52,9 @@ When every task is merged (gated ones by SR):
 - Never merge into `main`, never push to `main` or `dev`, never force-push, never bypass the merge hook.
 - Stop for SR only at the points in CLAUDE.md, "When to stop and ask SR". Everything else you decide, and record the decision in the PR body or `docs/progress.md`.
 - At the end of each round, send SR at most one short status line (merged, in review, blocked on SR). No other chatter.
-- If this chat's context gets long, finish the current merges, write the state into `docs/progress.md` ("Next up" lists in-flight PRs and their state), and tell SR to start a new chat with `/run-milestone <Mx>`. Step 0 picks the work up from there.
+- **One chat runs about 10 tasks at most** (one chat ran out of context after about 10 in M4). If the plan file has a "Chat split" section, work out which part you are from what is already merged, and do only that part's tasks. With no such section, stop starting new tasks once about 10 have been started in this chat, and finish the ones in flight.
+- **At your stopping point** (or earlier if context gets long):
+  - Let in-flight workers push, then stop them.
+  - Make sure `dev` CI is green.
+  - Write the state into `docs/progress.md` in a small `docs/` PR, reviewed and merged like a task: "Next up" lists the open PRs and their state, and the next chat's tasks.
+  - Tell SR to start a new chat with `/run-milestone <Mx>`. Step 0 picks the work up from there.

@@ -212,7 +212,9 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         LastHit = hit;
         LastHitOwnTick = _state.Tick;
         if (hit.Outcome == HitOutcome.Hit) _hitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
-        _state.TakeHit(hit.Outcome, AwayFrom(hit.AttackerId), hit.Reaction, 1f / GameTime.BaseTicksPerSecond, hit.Kind);
+        // The resolver's direction (ADR 0004); worked out here only when the event carries none.
+        var away = hit.Away != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Away.X, 0f, hit.Away.Y) : AwayFrom(hit.AttackerId);
+        _state.TakeHit(hit.Outcome, away, hit.Reaction, 1f / GameTime.BaseTicksPerSecond, hit.Kind);
         HitReceived?.Invoke(hit);
     }
 

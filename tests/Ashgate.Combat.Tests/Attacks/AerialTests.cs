@@ -206,6 +206,25 @@ public class AerialTests
     }
 
     [Fact]
+    public void The_guard_release_lock_holds_aerial_attacks_and_the_slam_too()
+    {
+        var sim = Sim();
+        sim.GuardHeld = true;
+        sim.Tick();
+        sim.Tick();
+        Assert.True(sim.Motor.IsGuarding);
+        sim.GuardHeld = false;
+        sim.Tick(Jump);
+        Assert.True(sim.Motor.GuardReleaseTicksLeft > 0);
+        sim.Tick(L);
+        Assert.False(sim.Motor.Chain.IsAttacking);
+        Assert.False(sim.Motor.CanSlam(float.PositiveInfinity));
+        while (sim.Motor.GuardReleaseTicksLeft > 0) sim.Tick();
+        sim.Tick(L);
+        Assert.True(sim.Motor.Chain.IsAerial);
+    }
+
+    [Fact]
     public void RMB_in_the_air_starts_nothing()
     {
         var sim = Sim();

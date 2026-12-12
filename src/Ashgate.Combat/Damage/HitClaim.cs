@@ -68,8 +68,11 @@ public enum Team
     Enemies,
 }
 
-/// <summary>The parts of a target's state that decide a hit's outcome.</summary>
-public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright);
+/// <summary>
+/// The parts of a target's state that decide a hit's outcome. <see cref="Guard"/>
+/// is the raised guard, or null when the target isn't guarding.
+/// </summary>
+public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null);
 
 /// <summary>
 /// A client's report that a hitbox touched a target: the attacker, the target,
@@ -86,10 +89,13 @@ public readonly record struct HitClaim(
     TargetSnapshot SeenState);
 
 /// <summary>
-/// A resolved hit. Presentation reacts only to these. <see cref="Damage"/> is the damage dealt (0 when avoided),
-/// and <see cref="Reaction"/> the hit-stop and knockback it causes on the target (none when avoided).
-/// <see cref="StopsAttacker"/> is true only on the first landed hit of an activation: one swing freezes its attacker once.
-/// <see cref="Kind"/> is the attack's kind from its spec.
+/// A resolved hit. Presentation reacts only to these. <see cref="Damage"/> is the
+/// damage dealt (0 when avoided or guarded), and <see cref="Reaction"/> the hit-stop and
+/// knockback it causes on the target (none unless it lands). <see cref="StopsAttacker"/> is
+/// true only on the first landed hit of an activation: one swing freezes its attacker once.
+/// <see cref="Kind"/> is the attack's kind from its spec. <see cref="Away"/> is the ground
+/// direction (X, Z) from the attacker to the target, unit length, from the resolver's own
+/// positions (zero when it has none); a block pushes the target along it and a knockback drives it.
 /// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
@@ -100,7 +106,8 @@ public readonly record struct HitEvent(
     long Tick,
     HitReaction Reaction = default,
     bool StopsAttacker = false,
-    AttackKind Kind = AttackKind.Basic);
+    AttackKind Kind = AttackKind.Basic,
+    System.Numerics.Vector2 Away = default);
 
 public enum ClaimProblemKind
 {

@@ -29,11 +29,14 @@ public enum AttackCancels
     /// <summary>The launcher (a skill) cuts the attack short.</summary>
     Launcher = 1 << 1,
 
+    /// <summary>Holding Guard (Q) raises the guard (M3.5b).</summary>
+    Guard = 1 << 2,
+
     /// <summary>The air slam cuts an aerial attack short.</summary>
-    Slam = 1 << 2,
+    Slam = 1 << 3,
 
     /// <summary>Every flag defined above; sanitizing drops the others.</summary>
-    Known = Dodge | Launcher | Slam,
+    Known = Dodge | Launcher | Guard | Slam,
 }
 
 /// <summary>
@@ -87,7 +90,7 @@ public sealed record AttackData
     /// <summary>Ticks in which the actions in <see cref="CancelledBy"/> cut the attack short.</summary>
     public TickWindow CancelWindow { get; init; } = new(9, 23);
 
-    public AttackCancels CancelledBy { get; init; } = AttackCancels.Dodge;
+    public AttackCancels CancelledBy { get; init; } = AttackCancels.Dodge | AttackCancels.Guard;
 
     public int Damage { get; init; } = 10;
 

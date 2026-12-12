@@ -11,16 +11,17 @@ You are the **orchestrator** for one milestone (the argument, for example `M2`).
 
 ## Before step 0: wait for the previous milestone
 
-SR may start this chat while another chat is still running the previous milestone (for M5, that is M4). Check that milestone's state first (`gh`, repo `ShlomoRuckban/ashgate-game`). Skip this section for M1 or when SR says not to wait.
+SR may start this chat while another chat is still running the previous milestone (for M5, that is M4). Check that milestone's state first (`gh`, repo `ShlomoRuckban/ashgate-game`; look up its full title with `gh api repos/:owner/:repo/milestones`, for example `M4: Enemies and rooms`). Skip this section for M1 or when SR says not to wait. SR chose this wait and its limits on 2026-12-13.
 
 - **DONE:** these three hold:
   - every issue in the previous milestone is closed;
   - a PR into `main` titled `Release <previous>` exists, open or merged;
-  - no PR into `dev` is open (the previous run's summary docs PR is merged).
+  - no PR into `dev` from the previous run is open: no branch named for one of its tasks, and no `docs/` branch (its summary docs PR is merged).
+- **PLANNED PAUSE:** "Next up" in `docs/progress.md` on `origin/dev` says a further chat of the previous milestone is still to run (a chat split). That chat needs SR to start it, so silence isn't a stall. Keep waiting, don't apply the 3-hour rule, and tell SR in one line that the previous milestone is paused at a chat split.
 - **STUCK:** any one of these holds:
-  - an open PR into `dev`, or an open issue of the previous milestone, has the label `needs-SR`;
-  - there has been no activity for 3 hours, and this chat started waiting at least 3 hours ago. Activity is the newest of: the latest commit on `origin/dev`, the `updatedAt` of any open PR into `dev`, and the `updatedAt` of the previous milestone's open issues;
-  - this chat has been waiting for 10 hours.
+  - every open issue of the previous milestone is parked for SR: the issue or its open PR has the label `needs-SR` or `sr-playtest`. A single labelled PR isn't enough, since the previous run keeps working on its other tasks.
+  - outside a planned pause, there has been no activity for 3 hours, and this chat started waiting at least 3 hours ago. Activity is the newest of: the latest commit on `origin/dev`, the latest push to any branch of the previous milestone's tasks, the `updatedAt` of any open PR into `dev`, and the `updatedAt` of the previous milestone's open issues;
+  - this chat has been waiting for 10 hours (this applies in a planned pause too).
 - **Still running:** anything else. Don't start any work. Invoke the `loop` skill, self-paced, with the prompt `/run-milestone <Mx>`. Note the time of your first check, so the next firings can judge the 3-hour and 10-hour limits. Check again about every 30 minutes, with one `gh` look per check and no other work in between.
 
 On DONE or STUCK, stop the loop, say in one line which case it was and why, and go on to step 0.

@@ -16,7 +16,7 @@ public enum GuardSource
     /// <summary>The attacker: melee swings and every telegraph zone, also zones placed on or around the target.</summary>
     Caster,
 
-    /// <summary>The projectile the activation was opened with.</summary>
+    /// <summary>The projectile the activation was opened with: a guard must face back along its travel, which is also the push direction.</summary>
     Projectile,
 }
 

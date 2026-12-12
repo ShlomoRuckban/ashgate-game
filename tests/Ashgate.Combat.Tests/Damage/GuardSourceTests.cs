@@ -36,10 +36,10 @@ public class GuardSourceTests
     /// <summary>The player guards facing the caster (yaw 0, toward -Z) or away from it (yaw pi).</summary>
     private void GuardFacing(bool caster) => _poses[Player] = _poses[Player] with { Yaw = caster ? 0f : MathF.PI };
 
-    private HitEvent? Hit(string attack, ulong? source = null)
+    private HitEvent? Hit(string attack, ulong? source = null, BodyPose? fixedSource = null)
     {
         _activation++;
-        Assert.True(_resolver.BeginActivation(Caster, attack, _activation, Team.Enemies, source));
+        Assert.True(_resolver.BeginActivation(Caster, attack, _activation, Team.Enemies, source, fixedSource));
         _resolver.Submit(new HitClaim(Caster, Player, attack, _activation, 50, _player));
         var events = _resolver.Resolve();
         return events.Count == 0 ? null : Assert.Single(events);
@@ -114,6 +114,42 @@ public class GuardSourceTests
     }
 
     [Fact]
+    public void A_grazing_shot_from_the_front_is_blocked_by_its_travel_not_its_live_position()
+    {
+        // Live position 77 degrees off the guard's facing (outside a 120 degree arc), but the shot travels along +Z,
+        // so it comes from straight in front.
+        _poses[Arrow] = new BodyPose(new Vector2(0.45f, -0.1f), MathF.PI);
+        GuardFacing(caster: true);
+        var e = Hit("arrow", Arrow)!.Value;
+        Assert.Equal(HitOutcome.Blocked, e.Outcome);
+        Assert.Equal(0f, e.Away.X, 4);
+        Assert.Equal(1f, e.Away.Y, 4);
+    }
+
+    [Fact]
+    public void A_projectile_attack_refuses_a_fixed_source()
+    {
+        Assert.False(_resolver.BeginActivation(Caster, "arrow", 98, Team.Enemies, Arrow, new BodyPose(Vector2.Zero, 0f)));
+    }
+
+    [Fact]
+    public void A_zone_measures_from_where_its_caster_stood_when_the_lead_started()
+    {
+        // The caster winds up in front of the player, then moves behind it before the zone hits.
+        var run = new TelegraphRun(new TelegraphZone(ZoneShape.Circle(2f), WarningColour.Red, 24, 3), _poses[Caster], _poses[Player]);
+        _poses[Caster] = new BodyPose(new Vector2(0, 3f), 0f);
+        GuardFacing(caster: true);
+        var e = Hit("red_zone", fixedSource: run.CasterPose)!.Value;
+        Assert.Equal(HitOutcome.Blocked, e.Outcome);
+        Assert.Equal(1f, e.Away.Y, 4);
+
+        // Gone from the world entirely: the locked pose still decides.
+        _poses.Remove(Caster);
+        GuardFacing(caster: false);
+        Assert.Equal(HitOutcome.Hit, Hit("red_zone", fixedSource: run.CasterPose)!.Value.Outcome);
+    }
+
+    [Fact]
     public void A_missing_projectile_position_blocks()
     {
         GuardFacing(caster: false);
@@ -140,14 +176,14 @@ public class GuardSourceTests
     {
         // The zone node's flow: claims only while the run is active, for the targets it contains.
         _player = _player with { Guard = null };
-        var run = new TelegraphRun(new TelegraphZone(ZoneShape.Circle(1f), WarningColour.Red, 24, 3),_poses[Player]);
+        var run = new TelegraphRun(new TelegraphZone(ZoneShape.Circle(1f), WarningColour.Red, 24, 3), _poses[Caster], _poses[Player]);
         _activation++;
-        Assert.True(_resolver.BeginActivation(Caster, "red_zone", _activation, Team.Enemies));
+        Assert.True(_resolver.BeginActivation(Caster, "red_zone", _activation, Team.Enemies, fixedSource: run.CasterPose));
         var hits = 0;
-        for (var tick = 0; tick < 40; tick++)
+        for (var tick = 1; tick < 40; tick++)
         {
-            run.Step();
-            if (run.IsActive && PlayerInside(run.Zone))
+            run.Step(tick);
+            if (run.Hits && PlayerInside(run.Zone))
                 _resolver.Submit(new HitClaim(Caster, Player, "red_zone", _activation, tick, _player));
             hits += _resolver.Resolve().Count;
         }

@@ -120,10 +120,92 @@ public class ZoneShapeTests
     [Fact]
     public void The_height_is_data()
     {
-        var zone = PlacedZone.At(ZoneShape.Circle(2f) with { Height = 1f }, Anchor);
-        Assert.True(zone.Contains(zone.Origin, 0.99f, Body));
-        Assert.False(zone.Contains(zone.Origin, 1.01f, Body));
+        var zone = PlacedZone.At(ZoneShape.Circle(2f) with { Height = 2.5f }, Anchor);
+        Assert.True(zone.Contains(zone.Origin, 2.49f, Body));
+        Assert.False(zone.Contains(zone.Origin, 2.51f, Body));
         Assert.Equal(4f, ZoneShape.DefaultHeight);
+    }
+
+    [Theory]
+    [InlineData(1f, true)]
+    [InlineData(0.96f, true)]
+    [InlineData(0.94f, false)]
+    [InlineData(4.99f, true)]
+    [InlineData(5.01f, false)]
+    public void The_zone_spans_its_floor_up_to_its_height(float feetY, bool inside)
+    {
+        // A floor at 1 m: feet a little below it still count (contact jitter), feet clearly below don't.
+        var zone = PlacedZone.At(ZoneShape.Circle(2f), Anchor, floorY: 1f);
+        Assert.Equal(1f, zone.FloorY);
+        Assert.Equal(inside, zone.Contains(zone.Origin, feetY, Body));
+    }
+
+    [Fact]
+    public void Shapes_with_no_area_contain_nothing_and_are_reported()
+    {
+        ZoneShape[] empties = [ZoneShape.Circle(0f), ZoneShape.Cone(3f, 0f), ZoneShape.Cone(0f, 90f), ZoneShape.Ring(2f, 2f), ZoneShape.Ring(0f, 0f),
+            ZoneShape.Rectangle(0f, 5f), ZoneShape.Rectangle(2f, 0f)];
+        foreach (var shape in empties)
+        {
+            var s = shape.Sanitized(out var problems);
+            Assert.True(s.IsEmpty, $"{shape.Kind} is empty");
+            Assert.Contains(problems, p => p.Contains("no area"));
+            var zone = PlacedZone.At(s, Anchor);
+            Assert.False(zone.Contains(zone.Origin, 0f, Body), $"{shape.Kind} contains nothing");
+            Assert.False(zone.Contains(Local(zone, 0f, 1f), 0f, Body), $"{shape.Kind} contains nothing");
+            Assert.Equal(float.PositiveInfinity, zone.SignedDistance(zone.Origin, Body));
+        }
+    }
+
+    [Theory]
+    [InlineData(0f, 0f, -2.5f)] // the centre: 2 m to the edge plus the body
+    [InlineData(0f, 1.5f, -1f)]
+    [InlineData(0f, 2f, -0.5f)] // on the edge: the body still overlaps by its radius
+    [InlineData(0f, 3f, 0.5f)] // clear by 0.5 m
+    public void Signed_distance_of_a_circle_counts_the_body(float right, float forward, float expected)
+    {
+        var zone = Place(ZoneShape.Circle(2f));
+        Assert.Equal(expected, zone.SignedDistance(Local(zone, right, forward), Body), 3);
+    }
+
+    [Fact]
+    public void Signed_distance_inside_each_shape_is_the_nearest_edge_plus_the_body()
+    {
+        var ring = Place(ZoneShape.Ring(2f, 4f));
+        Assert.Equal(-1.2f, ring.SignedDistance(Local(ring, 0f, 2.7f), Body), 3); // 0.7 m to the hole's edge
+        Assert.Equal(-0.5f - 0.5f, ring.SignedDistance(Local(ring, 0f, 3.5f), Body), 3); // 0.5 m to the outer edge
+        Assert.Equal(1f, ring.SignedDistance(Local(ring, 0f, 0.5f), Body), 3); // in the hole, 1.5 m from the band
+
+        var rect = Place(ZoneShape.Rectangle(2f, 5f));
+        Assert.Equal(-0.8f, rect.SignedDistance(Local(rect, 0.7f, 2.5f), Body), 3);
+        Assert.Equal(-0.9f, rect.SignedDistance(Local(rect, 0f, 0.4f), Body), 3);
+        Assert.Equal(0.5f, rect.SignedDistance(Local(rect, 0f, 6f), Body), 3);
+
+        var cone = Place(ZoneShape.Cone(3f, 90f));
+        var half = MathF.PI / 4;
+        var edge = new Vector2(MathF.Sin(half), MathF.Cos(half));
+        var inward = new Vector2(-MathF.Cos(half), MathF.Sin(half));
+        var p = edge * 1.5f + inward * 0.3f;
+        Assert.Equal(-0.8f, cone.SignedDistance(Local(cone, p.X, p.Y), Body), 3);
+        Assert.Equal(-0.7f, cone.SignedDistance(Local(cone, 0f, 2.8f), Body), 3); // 0.2 m to the arc
+    }
+
+    [Fact]
+    public void Signed_distance_agrees_with_the_ground_distance()
+    {
+        ZoneShape[] shapes = [ZoneShape.Circle(2f), ZoneShape.Ring(1f, 3f), ZoneShape.Rectangle(2f, 5f), ZoneShape.Cone(3f, 90f), ZoneShape.Cone(3f, 270f)];
+        foreach (var shape in shapes)
+        {
+            var zone = Place(shape);
+            for (var x = -5f; x <= 5f; x += 0.37f)
+            for (var y = -5f; y <= 5f; y += 0.41f)
+            {
+                var point = Local(zone, x, y);
+                var signed = zone.SignedDistance(point, Body);
+                Assert.Equal(zone.GroundDistance(point) <= Body + 1e-4f, signed <= 1e-4f);
+                if (zone.GroundDistance(point) > 0f) Assert.Equal(zone.GroundDistance(point) - Body, signed, 4);
+            }
+        }
     }
 
     [Fact]
@@ -143,7 +225,7 @@ public class ZoneShapeTests
         var s = new ZoneShape(ZoneShapeKind.Rectangle) { Radius = -1f, InnerRadius = float.NaN, Width = -2f, Length = float.PositiveInfinity }
             .Sanitized(out var problems);
         Assert.Equal((0f, 0f, 0f, 0f), (s.Radius, s.InnerRadius, s.Width, s.Length));
-        Assert.Equal(4, problems.Count);
+        Assert.Equal(5, problems.Count); // four sizes, and the rectangle is left with no area
     }
 
     [Theory]
@@ -162,17 +244,28 @@ public class ZoneShapeTests
     {
         var s = ZoneShape.Ring(5f, 3f).Sanitized(out var problems);
         Assert.Equal(3f, s.InnerRadius);
-        Assert.Single(problems);
+        Assert.Equal(2, problems.Count); // lowered, and the ring is left with no band
     }
 
     [Theory]
-    [InlineData(-1f)]
-    [InlineData(float.NaN)]
-    public void A_bad_height_becomes_the_default(float height)
+    [InlineData(float.NaN, ZoneShape.DefaultHeight)]
+    [InlineData(float.PositiveInfinity, ZoneShape.DefaultHeight)]
+    [InlineData(-1f, ZoneShape.MinHeight)]
+    [InlineData(1f, ZoneShape.MinHeight)]
+    [InlineData(1.99f, ZoneShape.MinHeight)]
+    public void A_bad_or_too_low_height_is_fixed(float height, float expected)
     {
         var s = (ZoneShape.Circle(1f) with { Height = height }).Sanitized(out var problems);
-        Assert.Equal(ZoneShape.DefaultHeight, s.Height);
-        Assert.Single(problems);
+        Assert.Equal(expected, s.Height);
+        Assert.Contains(nameof(ZoneShape.Height), Assert.Single(problems));
+    }
+
+    [Fact]
+    public void The_minimum_height_is_above_the_players_jump()
+    {
+        Assert.True(ZoneShape.MinHeight > new Ashgate.Combat.Movement.MovementTuning().JumpHeight);
+        (ZoneShape.Circle(1f) with { Height = 2f }).Sanitized(out var problems);
+        Assert.Empty(problems);
     }
 
     [Fact]

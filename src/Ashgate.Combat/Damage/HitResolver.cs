@@ -21,7 +21,7 @@ public sealed class HitResolver
     private readonly Func<ulong, TargetSnapshot?> _targetState;
     private readonly Func<ulong, BodyPose?>? _poseOf;
     private readonly Dictionary<string, AttackSpec> _attacks = new(StringComparer.Ordinal);
-    private readonly Dictionary<(ulong Attacker, long Activation), (string AttackId, Team Team, HitActivation Hits, ulong? SourceId)> _activations = [];
+    private readonly Dictionary<(ulong Attacker, long Activation), (string AttackId, Team Team, HitActivation Hits, ulong? SourceId, BodyPose? FixedSource)> _activations = [];
     private readonly List<HitClaim> _pending = [];
     private readonly List<HitEvent> _events = [];
     private readonly List<ClaimProblem> _problems = [];
@@ -70,12 +70,14 @@ public sealed class HitResolver
     /// nothing) for an unknown attack or an activation that is already open.
     /// A <see cref="GuardSource.Projectile"/> attack needs <paramref name="sourceId"/>, the projectile whose
     /// pose its guard checks measure from; without it nothing opens.
+    /// <paramref name="fixedSource"/> pins a <see cref="GuardSource.Caster"/> attack's source to a pose (a zone's
+    /// caster where it stood when the lead started), whatever the caster does later; a projectile attack refuses it.
     /// </summary>
-    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, ulong? sourceId = null)
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, ulong? sourceId = null, BodyPose? fixedSource = null)
     {
         if (!_attacks.TryGetValue(attackId, out var spec)) return false;
-        if (spec.Source == GuardSource.Projectile && sourceId is null) return false;
-        return _activations.TryAdd((attackerId, activationId), (attackId, team, new HitActivation(), sourceId));
+        if (spec.Source == GuardSource.Projectile && (sourceId is null || fixedSource is not null)) return false;
+        return _activations.TryAdd((attackerId, activationId), (attackId, team, new HitActivation(), sourceId, fixedSource));
     }
 
     public void Submit(in HitClaim claim) => _pending.Add(claim);
@@ -134,13 +136,12 @@ public sealed class HitResolver
             }
 
             var firstTouch = activation.Hits.FirstTouch(claim.TargetId, claim.Tick);
-            var sourceId = attack.Source == GuardSource.Projectile ? activation.SourceId : claim.AttackerId;
-            var sourcePose = sourceId is { } sid ? _poseOf?.Invoke(sid) : null;
             var targetPose = _poseOf?.Invoke(claim.TargetId);
+            var (from, away) = Source(attack, activation.SourceId, activation.FixedSource, claim.AttackerId, targetPose);
             var guard = state.Guard;
             // A missing source position counts as from the front.
             var facesAttacker = guard is { } g && targetPose is { } tp
-                && (sourcePose is not { } sp || GuardRules.InFront(tp, sp.Position, g.ArcDegrees));
+                && (from is not { } f || GuardRules.InFront(tp, f, g.ArcDegrees));
             var perfect = guard is { } pg && GuardRules.IsPerfect(pg, firstTouch);
             var resolved = HitRules.Resolve(state.Invulnerable, state.GodMode, guard is not null, facesAttacker, perfect, attack.GuardBreak);
             // One swing freezes its attacker once: only its first landed hit stops the attacker.
@@ -148,12 +149,30 @@ public sealed class HitResolver
             if (activation.Hits.Touch(claim.TargetId, resolved) is not { } outcome) continue;
 
             var landed = outcome.Lands();
-            var away = sourcePose is { } from && targetPose is { } to ? GuardRules.Away(from, to.Position) : default;
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, landed ? attack.Damage : 0, outcome, claim.Tick,
                 landed ? attack.Reaction : default, landed && firstLanded, attack.Kind, away));
         }
         _pending.Clear();
         return _events;
+    }
+
+    /// <summary>
+    /// Where the guard arc measures from (null when the source's pose is unknown) and the push direction.
+    /// A caster source is the fixed pose the activation was opened with, else the attacker's current pose.
+    /// A projectile counts as coming from straight back along its travel, so a grazing or fast shot is
+    /// guarded by facing where it came from, and it pushes along its travel.
+    /// </summary>
+    private (System.Numerics.Vector2? From, System.Numerics.Vector2 Away) Source(
+        AttackSpec attack, ulong? sourceId, BodyPose? fixedSource, ulong attackerId, BodyPose? targetPose)
+    {
+        if (attack.Source == GuardSource.Projectile)
+        {
+            if (sourceId is not { } id || _poseOf?.Invoke(id) is not { } projectile) return (null, default);
+            var travel = projectile.Forward;
+            return (targetPose is { } t ? t.Position - travel : null, travel);
+        }
+        if ((fixedSource ?? _poseOf?.Invoke(attackerId)) is not { } caster) return (null, default);
+        return (caster.Position, targetPose is { } to ? GuardRules.Away(caster, to.Position) : default);
     }
 
     /// <summary>Only the down attack hits a downed target, and it hits nothing else; nothing hits a target getting up.</summary>

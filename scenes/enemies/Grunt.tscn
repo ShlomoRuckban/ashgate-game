@@ -1,0 +1,147 @@
+[gd_scene load_steps=19 format=3]
+
+[ext_resource type="Script" path="res://scripts/Enemies/Enemy.cs" id="enemy_script"]
+[ext_resource type="Script" path="res://scripts/Enemies/EnemyAI.cs" id="enemy_ai"]
+[ext_resource type="Script" path="res://scripts/Hits/Hurtbox.cs" id="hurtbox"]
+[ext_resource type="Resource" path="res://config/enemies/grunt.tres" id="grunt_kind"]
+[ext_resource type="Material" path="res://scenes/kit/materials/wood.tres" id="wood"]
+[ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="dark_metal"]
+
+[sub_resource type="StandardMaterial3D" id="Material_hide"]
+albedo_color = Color(0.33, 0.36, 0.22, 1)
+roughness = 0.9
+
+[sub_resource type="StandardMaterial3D" id="Material_eyes"]
+shading_mode = 0
+albedo_color = Color(1, 0.3, 0.1, 1)
+
+[sub_resource type="StandardMaterial3D" id="Material_ring"]
+shading_mode = 0
+albedo_color = Color(0.75, 0.3, 1, 1)
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_torso"]
+material = SubResource("Material_hide")
+radius = 0.36
+height = 1.0
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_leg"]
+material = SubResource("Material_hide")
+radius = 0.12
+height = 0.6
+
+[sub_resource type="CapsuleMesh" id="CapsuleMesh_arm"]
+material = SubResource("Material_hide")
+radius = 0.1
+height = 0.75
+
+[sub_resource type="SphereMesh" id="SphereMesh_head"]
+material = SubResource("Material_hide")
+radius = 0.2
+height = 0.36
+
+[sub_resource type="SphereMesh" id="SphereMesh_eye"]
+material = SubResource("Material_eyes")
+radius = 0.035
+height = 0.07
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_club"]
+material = ExtResource("wood")
+top_radius = 0.1
+bottom_radius = 0.045
+height = 0.8
+radial_segments = 10
+
+[sub_resource type="BoxMesh" id="BoxMesh_belt"]
+material = ExtResource("dark_metal")
+size = Vector3(0.7, 0.1, 0.6)
+
+[sub_resource type="TorusMesh" id="TorusMesh_ring"]
+material = SubResource("Material_ring")
+inner_radius = 0.5
+outer_radius = 0.62
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.35
+height = 1.7
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_hurtbox"]
+height = 1.7
+radius = 0.35
+
+[node name="Grunt" type="CharacterBody3D"]
+collision_layer = 16
+collision_mask = 55
+script = ExtResource("enemy_script")
+Kind = ExtResource("grunt_kind")
+HpBarHeight = 1.95
+
+[node name="Collision" type="CollisionShape3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
+shape = SubResource("CapsuleShape3D_body")
+
+[node name="Model" type="Node3D" parent="."]
+
+[node name="LegLeft" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.17, 0.3, 0.05)
+mesh = SubResource("CapsuleMesh_leg")
+
+[node name="LegRight" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.17, 0.3, 0.05)
+mesh = SubResource("CapsuleMesh_leg")
+
+[node name="Torso" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 0.94, 0.342, 0, -0.342, 0.94, 0, 0.95, -0.05)
+mesh = SubResource("CapsuleMesh_torso")
+
+[node name="Belt" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.62, 0)
+mesh = SubResource("BoxMesh_belt")
+
+[node name="Head" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.47, -0.3)
+mesh = SubResource("SphereMesh_head")
+
+[node name="EyeLeft" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.08, 1.5, -0.47)
+mesh = SubResource("SphereMesh_eye")
+
+[node name="EyeRight" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.08, 1.5, -0.47)
+mesh = SubResource("SphereMesh_eye")
+
+[node name="ArmLeft" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 0.94, 0.342, 0, -0.342, 0.94, -0.45, 0.95, -0.12)
+mesh = SubResource("CapsuleMesh_arm")
+
+[node name="ArmRight" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 0.94, 0.342, 0, -0.342, 0.94, 0.45, 0.95, -0.12)
+mesh = SubResource("CapsuleMesh_arm")
+
+[node name="Club" type="MeshInstance3D" parent="Model"]
+transform = Transform3D(1, 0, 0, 0, 0.5, 0.866, 0, -0.866, 0.5, 0.47, 0.8, -0.6)
+mesh = SubResource("CylinderMesh_club")
+
+[node name="SpawnRing" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.03, 0)
+visible = false
+cast_shadow = 0
+mesh = SubResource("TorusMesh_ring")
+
+[node name="Hurtbox" type="Area3D" parent="."]
+collision_layer = 8
+collision_mask = 0
+monitoring = false
+script = ExtResource("hurtbox")
+
+[node name="Shape" type="CollisionShape3D" parent="Hurtbox"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.85, 0)
+shape = SubResource("CylinderShape3D_hurtbox")
+
+[node name="NavigationAgent" type="NavigationAgent3D" parent="."]
+path_desired_distance = 0.5
+target_desired_distance = 0.5
+radius = 0.35
+height = 1.7
+
+[node name="AI" type="Node" parent="."]
+script = ExtResource("enemy_ai")

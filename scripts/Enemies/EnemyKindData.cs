@@ -1,0 +1,70 @@
+using System.Linq;
+using Ashgate.Combat.Enemies;
+using Ashgate.Combat.Targets;
+using Godot;
+
+namespace Ashgate.Enemies;
+
+/// <summary>
+/// One enemy kind as a text resource (the grunt's is <c>config/enemies/grunt.tres</c>): its life numbers, which
+/// <see cref="Enemy"/> reads, and how it moves, thinks and attacks, which <see cref="EnemyAI"/> reads. The brain
+/// numbers mirror <see cref="EnemyBrainTuning"/>, which holds the rules and sanitizing. Ticks are the enemy's own ticks.
+/// </summary>
+public partial class EnemyKindData : Resource
+{
+    private static readonly EnemyBrainTuning BrainDefaults = new();
+
+    [ExportGroup("Life")]
+    [Export(PropertyHint.Range, "1,100000,1")] public int MaxHp { get; set; } = new EnemyTuning().MaxHp;
+
+    /// <summary>0: never armored, so every landed hit flinches it.</summary>
+    [Export(PropertyHint.Range, "0,10000,1")] public int MaxPoise { get; set; }
+
+    /// <summary>When a launcher launches it.</summary>
+    [Export] public LaunchRule Launch { get; set; } = LaunchRule.Always;
+
+    [ExportGroup("Movement")]
+    [Export(PropertyHint.Range, "0,20,0.1,suffix:m/s")] public float MoveSpeed { get; set; } = 3.5f;
+
+    /// <summary>How fast it turns toward the way it wants to face while it isn't attacking.</summary>
+    [Export(PropertyHint.Range, "0,3600,1,suffix:°/s")] public float TurnSpeedDegrees { get; set; } = 540f;
+
+    /// <summary>Closer than this to where the brain sends it, it stands still.</summary>
+    [Export(PropertyHint.Range, "0,2,0.01,suffix:m")] public float StopDistance { get; set; } = 0.15f;
+
+    [ExportGroup("Brain")]
+    [Export(PropertyHint.Range, "1,3600,1,suffix:ticks")] public int RetargetTicks { get; set; } = BrainDefaults.RetargetTicks;
+
+    [Export(PropertyHint.Range, "0,30,0.05,suffix:m")] public float RetargetMargin { get; set; } = BrainDefaults.RetargetMargin;
+
+    /// <summary>The last ticks of every windup, which hits don't flinch.</summary>
+    [Export(PropertyHint.Range, "0,3600,1,suffix:ticks")] public int UninterruptibleTailTicks { get; set; } = BrainDefaults.UninterruptibleTailTicks;
+
+    [Export] public SlotClass SlotClass { get; set; } = BrainDefaults.SlotClass;
+
+    /// <summary>How far from its target it waits without an attack slot.</summary>
+    [Export(PropertyHint.Range, "0,30,0.05,suffix:m")] public float HoldDistance { get; set; } = BrainDefaults.HoldDistance;
+
+    [Export(PropertyHint.Range, "0,30,0.05,suffix:m")] public float SlotSwitchDistance { get; set; } = BrainDefaults.SlotSwitchDistance;
+
+    [Export(PropertyHint.Range, "1,3600,1,suffix:ticks")] public int SlotTimeoutTicks { get; set; } = BrainDefaults.SlotTimeoutTicks;
+
+    [Export(PropertyHint.Range, "0,3600,1,suffix:ticks")] public int MinAttackCycleTicks { get; set; } = BrainDefaults.MinAttackCycleTicks;
+
+    /// <summary>Tried in this order.</summary>
+    [Export] public EnemyAttackData[] Attacks { get; set; } = [];
+
+    /// <summary>The brain numbers as engine-free data (the brain sanitizes them).</summary>
+    public EnemyBrainTuning ToBrainTuning() => new()
+    {
+        RetargetTicks = RetargetTicks,
+        RetargetMargin = RetargetMargin,
+        UninterruptibleTailTicks = UninterruptibleTailTicks,
+        SlotClass = SlotClass,
+        HoldDistance = HoldDistance,
+        SlotSwitchDistance = SlotSwitchDistance,
+        SlotTimeoutTicks = SlotTimeoutTicks,
+        MinAttackCycleTicks = MinAttackCycleTicks,
+        Attacks = (Attacks ?? []).Select(a => a?.ToAttack()!).ToList(),
+    };
+}

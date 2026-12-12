@@ -43,6 +43,9 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <summary>How far the meshes tip over while downed or dead (placeholder pose).</summary>
     public const float LyingTiltDegrees = 80f;
 
+    /// <summary>The enemy kind's data; when set, its life numbers replace <see cref="MaxHp"/> and the default poise and launch rule.</summary>
+    [Export] public EnemyKindData? Kind { get; set; }
+
     [ExportGroup("Life")]
     [Export(PropertyHint.Range, "1,100000,1")] public int MaxHp { get; set; } = new EnemyTuning().MaxHp;
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int SpawnInTicks { get; set; } = new EnemyTuning().SpawnInTicks;
@@ -172,6 +175,12 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <summary>Own ticks of spawn grace left (<see cref="SpawnGraceTicks"/>).</summary>
     public int SpawnGraceTicksLeft { get; private set; }
 
+    /// <summary>
+    /// Set each physics tick, before this body's, by whatever drives it (<see cref="EnemyAI"/>: a windup that can't be
+    /// interrupted). With the spawn grace it makes this tick's hits not flinch (<see cref="TargetStateMachine.Unflinchable"/>).
+    /// </summary>
+    public bool WindupArmor { get; set; }
+
     public override void _Ready()
     {
         _spawnPoint = GlobalPosition;
@@ -179,9 +188,10 @@ public partial class Enemy : CharacterBody3D, IHittable
         PlatformFloorLayers = DeadBodyMask;
         PlatformOnLeave = PlatformOnLeaveEnum.DoNothing;
         var target = new TargetTuning { FlinchTicks = FlinchTicks, Gravity = Gravity, MaxFallSpeed = MaxFallSpeed, LaunchHeight = LaunchHeight };
+        if (Kind is { } kind) target = target with { Poise = new PoiseTuning { MaxPoise = kind.MaxPoise }, Launch = kind.Launch };
         _life = new EnemyLife(new EnemyTuning
         {
-            MaxHp = MaxHp,
+            MaxHp = Kind?.MaxHp ?? MaxHp,
             SpawnInTicks = SpawnInTicks,
             DespawnTicks = DespawnTicks,
             DeathKnockbackMultiplier = DeathKnockbackMultiplier,
@@ -208,6 +218,8 @@ public partial class Enemy : CharacterBody3D, IHittable
         var tick = State.Tick;
         State.Step((float)delta);
         if (State.Tick != tick) StepSpawnGrace(wasSpawning);
+        // Hits still deal damage and poise damage, but don't flinch, launch or knock it back (M4.1d's super armor).
+        State.Unflinchable = !IsDead && (SpawnGraceTicksLeft > 0 || WindupArmor);
         UpdateCollision();
         UpdatePose();
         UpdateHurtboxPose();
@@ -239,8 +251,6 @@ public partial class Enemy : CharacterBody3D, IHittable
         if (wasSpawning && !IsSpawning && !IsDead) SpawnGraceTicksLeft = Math.Max(SpawnGraceTicks, 0);
         else if (SpawnGraceTicksLeft > 0) SpawnGraceTicksLeft--;
         if (IsDead) SpawnGraceTicksLeft = 0;
-        // Hits still deal damage and poise damage, but don't flinch, launch or knock it back (M4.1d's super armor).
-        State.Unflinchable = SpawnGraceTicksLeft > 0;
     }
 
     /// <summary>Spawning in: players pass through it. Standing: solid. Dead: only lands on the room.</summary>

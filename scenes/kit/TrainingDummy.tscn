@@ -79,3 +79,14 @@ script = ExtResource("hurtbox")
 [node name="Shape" type="CollisionShape3D" parent="Hurtbox"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.05, 0)
 shape = SubResource("CylinderShape3D_hurtbox")
+
+[node name="HpLabel" type="Label3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.9, 0)
+pixel_size = 0.004
+billboard = 1
+no_depth_test = true
+modulate = Color(1, 0.92, 0.85, 1)
+outline_modulate = Color(0, 0, 0, 1)
+text = "HP"
+font_size = 48
+outline_size = 10

@@ -130,6 +130,12 @@ public sealed record AttackChainTuning
         if (DownAttack is null) found.Add("DownAttack is missing; using the default down attack");
         var downAttack = (DownAttack ?? DefaultDownAttack).Sanitized(out var downProblems);
         found.AddRange(downProblems.Select(line => $"down attack: {line}"));
+        if (downAttack.CancelledBy.HasFlag(AttackCancels.DownAttack))
+        {
+            var cancels = downAttack.CancelledBy & ~AttackCancels.DownAttack;
+            found.Add($"down attack: {nameof(AttackData.CancelledBy)} must not include {nameof(AttackCancels.DownAttack)} (F would cancel into F); using {cancels}");
+            downAttack = downAttack with { CancelledBy = cancels };
+        }
 
         var tuning = new AttackChainTuning
         {

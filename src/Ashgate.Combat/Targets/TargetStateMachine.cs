@@ -185,6 +185,12 @@ public sealed class TargetStateMachine
     /// <summary>Upright, vulnerable ticks left in which a launcher hit only flinches (<see cref="TargetTuning.RelaunchGuardTicks"/>).</summary>
     public int RelaunchGuardTicksLeft { get; private set; }
 
+    /// <summary>
+    /// Whether a landed hit's hit-stop freezes this target. Not while downed: the downed and
+    /// get-up timers keep running, so down attack hits can't keep a target down longer.
+    /// </summary>
+    public bool TakesHitStop => State != TargetState.Downed;
+
     /// <summary>How the target lies, for the resolver: attacks pass over it while down or getting up.</summary>
     public TargetPosture Posture => State switch
     {

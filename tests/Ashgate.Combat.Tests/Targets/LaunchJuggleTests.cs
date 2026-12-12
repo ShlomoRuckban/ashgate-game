@@ -427,6 +427,21 @@ public class LaunchJuggleTests
     }
 
     [Fact]
+    public void Only_a_downed_target_takes_no_hit_stop()
+    {
+        var b = new Body(new TargetTuning { DownedTicks = 10, GetUpTicks = 5, GetUpInvulnerableTicks = 0 });
+        Assert.True(b.M.TakesHitStop);
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher);
+        Assert.True(b.M.TakesHitStop);
+        b.AirtimeTicks();
+        Assert.Equal(TargetState.Downed, b.M.State);
+        Assert.False(b.M.TakesHitStop);
+        for (var i = 0; i < 10; i++) b.Tick();
+        Assert.Equal(TargetState.GettingUp, b.M.State);
+        Assert.True(b.M.TakesHitStop);
+    }
+
+    [Fact]
     public void Zero_downed_and_get_up_ticks_stand_up_on_landing()
     {
         var b = new Body(new TargetTuning { DownedTicks = 0, GetUpTicks = 0, GetUpInvulnerableTicks = 0 });

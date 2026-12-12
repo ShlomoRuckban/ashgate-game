@@ -325,3 +325,118 @@ public sealed class DownAttackDroppedWhenInputOffScenario : Scenario
 
     private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
 }
+
+/// <summary>
+/// Hit-stop from down attack hits doesn't keep a target down longer. A: S+LMB launches the
+/// dummy and F is pressed on every free tick while it lies down; it gets up exactly its downed
+/// ticks of world time after landing. B: once it is up and relaunchable, a scripted launcher puts
+/// it down again and four scripted down attacks (four attackers, hit-stop 5) land 7 world ticks
+/// apart; it still gets up within its downed ticks plus 5 world ticks.
+/// </summary>
+public sealed class DownAttackHitStopDoesNotExtendDownedScenario : Scenario
+{
+    private const int Begin = 20;
+    private const int Last = 520;
+    private const int Strikes = 4;
+    private const int StrikeGap = 7;
+    private const int StrikeHitStop = 5;
+
+    private readonly DownAttackWatch _w = new();
+    private readonly long[] _landed = [-1, -1];
+    private readonly long[] _gotUp = [-1, -1];
+    private TargetState _seen = TargetState.Standing;
+    private int _phase;
+    private int _lastTap = -100;
+    private int _relaunchAt = -1;
+    private Hitbox? _launcher;
+    private readonly List<Hitbox> _strikes = [];
+    private readonly List<HitEvent> _scriptedHits = [];
+
+    public override string Name => "down_attack_hitstop_does_not_extend_downed";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _w.Launch.Setup(ctx);
+                var dummy = DownAttackWatch.Dummy(ctx);
+                _launcher = Scripted(ctx, "ScenarioRelaunch", "scenario_relaunch", AttackKind.Launcher, 0);
+                for (var i = 0; i < Strikes; i++)
+                    _strikes.Add(Scripted(ctx, $"ScenarioDownStrike{i}", "scenario_down_strike", AttackKind.DownAttack, StrikeHitStop));
+                var ids = _strikes.Select(h => h.GetInstanceId()).ToHashSet();
+                dummy.HitReceived += hit => { if (ids.Contains(hit.AttackerId)) _scriptedHits.Add(hit); };
+            }, "player 1 m in front of the dummy; a scripted launcher and four scripted down attackers on the dummy");
+        DownAttackWatch.EveryFrame(s, _w, Begin, Last, Drive);
+        s.Check(Last, "A: the player's down attacks landed on the downed dummy with hit-stop", ctx =>
+            {
+                ctx.Log($"A: {_w.DownHits.Count} down attack hits, hit-stop {DownAttackWatch.Player(ctx).Motor.Chain.Tuning.DownAttack.HitStopTicks}");
+                return _w.DownHits.Count >= 2 && _w.DownHits.All(h => h.Hit.Outcome == HitOutcome.Hit && h.Hit.Reaction.HitStopTicks > 0);
+            })
+            .Check(Last, "A: it got up exactly its downed ticks of world time after landing", ctx =>
+            {
+                var downed = DownAttackWatch.Dummy(ctx).State.Tuning.DownedTicks;
+                ctx.Log($"A: landed world tick {_landed[0]}, got up {_gotUp[0]}: {_gotUp[0] - _landed[0]} world ticks, downed ticks {downed}");
+                return _landed[0] > 0 && _gotUp[0] - _landed[0] == downed;
+            })
+            .Check(Last, "B: four scripted down attacks from four attackers landed while it lay down", _ =>
+                _relaunchAt > 0 && _scriptedHits.Count == Strikes
+                && _scriptedHits.All(h => h is { Outcome: HitOutcome.Hit, Kind: AttackKind.DownAttack })
+                && _scriptedHits.Select(h => h.AttackerId).Distinct().Count() == Strikes)
+            .Check(Last, "B: it started getting up within its downed ticks plus 5 world ticks of landing", ctx =>
+            {
+                var downed = DownAttackWatch.Dummy(ctx).State.Tuning.DownedTicks;
+                ctx.Log($"B: landed world tick {_landed[1]}, got up {_gotUp[1]}: {_gotUp[1] - _landed[1]} world ticks, downed ticks {downed}");
+                return _landed[1] > 0 && _gotUp[1] > 0 && _gotUp[1] - _landed[1] <= downed + 5;
+            })
+            .End(Last);
+    }
+
+    private static Hitbox Scripted(ScenarioContext ctx, string name, string attackId, AttackKind kind, int hitStop)
+    {
+        var hitbox = new Hitbox
+        {
+            Name = name, AttackId = attackId, Damage = 1, Kind = kind, HitStopTicks = hitStop,
+            Team = Team.Players, Position = DownAttackWatch.Dummy(ctx).GlobalPosition, StepsItself = true,
+        };
+        ctx.Scene.AddChild(hitbox);
+        return hitbox;
+    }
+
+    private void Drive(ScenarioContext ctx)
+    {
+        var dummy = DownAttackWatch.Dummy(ctx);
+        var state = dummy.State.State;
+        var world = (long)Engine.GetPhysicsFrames();
+        if (state != _seen && _phase < 2)
+        {
+            if (state == TargetState.Downed) _landed[_phase] = world;
+            if (state == TargetState.GettingUp && _landed[_phase] > 0)
+            {
+                _gotUp[_phase] = world;
+                _phase++;
+            }
+        }
+        _seen = state;
+
+        if (ctx.Frame == Begin) _w.Launch.TapLaunch(ctx);
+        // A: F on every free tick while it lies down (a tap every other frame keeps a fresh press waiting).
+        if (_phase == 0 && state == TargetState.Downed && ctx.Frame - _lastTap >= 2)
+        {
+            _lastTap = ctx.Frame;
+            _w.TapDown(ctx);
+        }
+        // B: relaunch once it stands, vulnerable and past the relaunch guard; then four down attacks after it lands.
+        if (_phase == 1 && _relaunchAt < 0 && state == TargetState.Standing && !dummy.IsInvulnerable && dummy.State.RelaunchGuardTicksLeft == 0)
+        {
+            _relaunchAt = ctx.Frame;
+            _launcher!.Activate(1);
+        }
+        if (_phase == 1 && _landed[1] > 0)
+        {
+            var since = world - _landed[1];
+            for (var i = 0; i < Strikes; i++)
+                if (since == 1 + i * StrikeGap) _strikes[i].Activate(1);
+        }
+    }
+}

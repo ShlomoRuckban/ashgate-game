@@ -287,6 +287,31 @@ public class DownAttackTests
     }
 
     [Fact]
+    public void Sanitizing_keeps_the_down_attack_from_cancelling_into_itself()
+    {
+        var data = new AttackChainTuning().DownAttack with { CancelledBy = AttackCancels.Dodge | AttackCancels.DownAttack };
+        var tuning = new AttackChainTuning { DownAttack = data }.Sanitized(out var problems);
+        Assert.Equal(AttackCancels.Dodge, tuning.DownAttack.CancelledBy);
+        Assert.Contains(problems, line => line.StartsWith("down attack:") && line.Contains(nameof(AttackCancels.DownAttack)));
+    }
+
+    [Fact]
+    public void S_LMB_then_F_during_L1_startup_starts_the_down_attack_and_the_launcher_does_not_fire()
+    {
+        var sim = Sim();
+        sim.Tick(CommandKind.AttackLeft);
+        var l1 = sim.Now;
+        sim.Tick(Back, 0f, CommandKind.AttackLeft);
+        sim.Tick();
+        sim.Tick(CommandKind.DownAttack);
+        sim.IdleUntil(l1 + 40);
+        // The newer F press ends the input chain, so the S+LMB sequence no longer matches when L1's cancel window opens.
+        Assert.Equal([l1 + 7], sim.DownAttacks());
+        Assert.Empty(sim.Launches());
+        Assert.Equal(0, sim.Motor.LauncherCooldownLeft);
+    }
+
+    [Fact]
     public void The_default_down_attack_is_low_and_does_not_knock_back()
     {
         var down = new AttackChainTuning().DownAttack;

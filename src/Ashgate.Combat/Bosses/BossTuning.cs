@@ -1,4 +1,5 @@
 using Ashgate.Combat.Enemies;
+using Ashgate.Combat.Telegraphs;
 using Ashgate.Combat.Targets;
 
 namespace Ashgate.Combat.Bosses;
@@ -66,10 +67,24 @@ public sealed record BossTuning
     /// chunk 0 to the gauge. Pattern steps naming an unknown attack are dropped, waits clamped to 0 to <see cref="MaxTicks"/>;
     /// a phase with no step left is dropped, and so is a phase whose threshold isn't above 0, below 1 and below the
     /// threshold of the phase kept before it (in HP). With no phase left the boss never attacks.
+    /// The avoidability check runs with the default player numbers (<see cref="Sanitized(BossAvoidabilityRules, out List{string})"/>).
     /// </summary>
-    public BossTuning Sanitized(out List<string> problems)
+    public BossTuning Sanitized(out List<string> problems) => Sanitized(new BossAvoidabilityRules(), out problems);
+
+    /// <summary>
+    /// <see cref="Sanitized(out List{string})"/>, then the avoidability check (<see cref="BossAvoidability"/>) against
+    /// <paramref name="rules"/>: an attack whose windup is below its colour's minimum lead (instead of raising it, as
+    /// for enemies), or that is neither i-frameable nor escapable, or whose zones hitting on the same tick overlap, is
+    /// reported, and a phase whose pattern uses it is dropped. Then, while two knockdowns can land within the
+    /// knockdown-loop guard, or a step after a knockdown can't be avoided by a player getting up, the phase of the later
+    /// step is dropped (the first phase left starts at full HP).
+    /// </summary>
+    public BossTuning Sanitized(BossAvoidabilityRules rules, out List<string> problems)
     {
         var found = new List<string>();
+        var checkRules = (rules ?? new BossAvoidabilityRules()).Sanitized(out var ruleProblems);
+        if (rules is null) found.Add("the avoidability rules are missing; using the defaults");
+        found.AddRange(ruleProblems.Select(p => $"avoidability rules: {p}"));
         var defaults = new BossTuning();
 
         var body = (Body ?? defaults.Body).Sanitized(out var bodyProblems);
@@ -127,7 +142,10 @@ public sealed record BossTuning
         brain = brain with { SlotClass = SlotClass.None };
 
         var ids = new HashSet<string>(brain.Attacks.Select(a => a.Id));
+        var unavoidable = UnavoidableAttacks(brainSource, brain, checkRules, found);
         var phases = new List<BossPhase>();
+        // The data index of each kept phase, for problem lines.
+        var phaseSource = new List<int>();
         var source = Phases ?? [];
         if (source.Count == 0) found.Add($"{nameof(Phases)} is empty; the boss never attacks");
         var previousHp = body.MaxHp;
@@ -164,10 +182,17 @@ public sealed record BossTuning
                 found.Add($"{name} has an empty pattern; dropped");
                 continue;
             }
+            var failing = steps.Select(s => s.AttackId).Where(unavoidable.Contains).Distinct().ToList();
+            if (failing.Count > 0)
+            {
+                found.Add($"{name} uses {string.Join(", ", failing)}, which fail{(failing.Count == 1 ? "s" : "")} the avoidability check; dropped");
+                continue;
+            }
             if (phases.Count == 0)
             {
                 if (i > 0) found.Add($"{name} is the first phase left; it starts at full HP");
                 phases.Add(phase with { HpThreshold = 1f, Pattern = steps });
+                phaseSource.Add(i);
                 continue;
             }
             var threshold = phase.HpThreshold;
@@ -184,6 +209,41 @@ public sealed record BossTuning
             }
             previousHp = hp;
             phases.Add(phase with { Pattern = steps });
+            phaseSource.Add(i);
+        }
+
+        var attacksById = brain.Attacks.ToDictionary(a => a.Id);
+        while (true)
+        {
+            int drop;
+            if (BossAvoidability.KnockdownLoop(phases, attacksById, checkRules) is { } loop)
+            {
+                var first = $"phase {phaseSource[loop.FirstPhase]}";
+                var second = $"phase {phaseSource[loop.SecondPhase]}";
+                var firstId = phases[loop.FirstPhase].Pattern[loop.FirstStep].AttackId;
+                var secondId = phases[loop.SecondPhase].Pattern[loop.SecondStep].AttackId;
+                found.Add($"{second} step {loop.SecondStep}: knockdown {secondId} can land {loop.GapTicks} ticks after knockdown {firstId} "
+                    + $"({first} step {loop.FirstStep}), inside the knockdown-loop guard ({loop.GuardTicks} ticks); {second} dropped");
+                drop = loop.SecondPhase;
+            }
+            else if (BossAvoidability.KnockdownFollowUp(phases, attacksById, checkRules) is { } next)
+            {
+                var first = $"phase {phaseSource[next.FirstPhase]}";
+                var second = $"phase {phaseSource[next.SecondPhase]}";
+                var firstId = phases[next.FirstPhase].Pattern[next.FirstStep].AttackId;
+                var attack = attacksById[phases[next.SecondPhase].Pattern[next.SecondStep].AttackId];
+                found.Add($"{second} step {next.SecondStep}: after knockdown {firstId} ({first} step {next.FirstStep}) the player can act only "
+                    + $"{next.ReactionTicks} ticks after its zones appear; {BossAvoidability.Describe(attack, next.Result, checkRules, next.ReactionTicks)}; {second} dropped");
+                drop = next.SecondPhase;
+            }
+            else break;
+            phases.RemoveAt(drop);
+            phaseSource.RemoveAt(drop);
+            if (drop == 0 && phases.Count > 0)
+            {
+                found.Add($"phase {phaseSource[0]} is the first phase left; it starts at full HP");
+                phases[0] = phases[0] with { HpThreshold = 1f };
+            }
         }
         if (source.Count > 0 && phases.Count == 0) found.Add("no phase is left; the boss never attacks");
 
@@ -198,5 +258,34 @@ public sealed record BossTuning
             PerfectGuardBreak = chunk,
             Phases = phases,
         };
+    }
+
+    // The ids of the kept attacks that fail the avoidability check, one problem line each. A windup below the colour's
+    // minimum is read from the data before the brain's sanitizing raised it (the first attack that kept each id).
+    private static HashSet<string> UnavoidableAttacks(EnemyBrainTuning source, EnemyBrainTuning brain, BossAvoidabilityRules rules,
+        List<string> found)
+    {
+        var raw = new Dictionary<string, EnemyAttack>();
+        foreach (var attack in source.Attacks ?? [])
+        {
+            if (attack?.Sanitized(out _) is not { } clean) continue;
+            raw.TryAdd(clean.Id, attack);
+        }
+        var failing = new HashSet<string>();
+        foreach (var attack in brain.Attacks)
+        {
+            var minLead = TelegraphZone.MinLeadTicks(attack.Colour);
+            if (raw.TryGetValue(attack.Id, out var data) && data.WindupTicks < minLead)
+            {
+                found.Add($"attack {attack.Id}: a boss's {attack.Colour} lead {data.WindupTicks} is below the minimum {minLead}");
+                failing.Add(attack.Id);
+                continue;
+            }
+            var result = BossAvoidability.Check(attack, rules);
+            if (result.Passes) continue;
+            found.Add(BossAvoidability.Describe(attack, result, rules));
+            failing.Add(attack.Id);
+        }
+        return failing;
     }
 }

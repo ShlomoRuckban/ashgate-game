@@ -26,12 +26,14 @@ internal sealed class FeedbackRig
 
     private void OnHit(HitEvent hit) => Events.Add((hit, (long)Engine.GetPhysicsFrames()));
 
-    public static Hitbox Strike(ScenarioContext ctx, string name, string attackId, int damage, Vector3 at, Node? attacker = null)
+    /// <summary>A scripted hitbox. Without an attacker it fights for <paramref name="team"/>: Players to hit the dummy, Enemies to hit the player.</summary>
+    public static Hitbox Strike(ScenarioContext ctx, string name, string attackId, int damage, Vector3 at, Node? attacker = null,
+        Team team = Team.Players)
     {
         var hitbox = new Hitbox
         {
             Name = name, AttackId = attackId, Damage = damage, Position = at, StepsItself = true, ShowVolume = true,
-            Attacker = attacker,
+            Attacker = attacker, Team = team,
         };
         ctx.Scene.AddChild(hitbox);
         return hitbox;
@@ -101,6 +103,10 @@ public sealed class HitFeedbackShakeScenario : Scenario
             _duration = feedback.Shake.Tuning.DurationTicks;
             _strength = feedback.Shake.Tuning.StrengthFor("feedback_player_strike");
             if (_duration < 1 || _strength <= 0f) ScenarioContext.Fail($"shake data is off: {_duration} ticks, {_strength} m");
+            var t = feedback.Shake.Tuning;
+            if (!(t.StrengthFor("warrior.L3") > t.StrengthFor("warrior.L2") && t.StrengthFor("warrior.L2") > t.StrengthFor("warrior.L1")
+                  && t.StrengthFor("warrior.R2") > t.StrengthFor("warrior.R1") && t.PerAttack.Count == 5))
+                ScenarioContext.Fail("the Warrior attacks' shake entries didn't load from the data, or the finishers aren't the strongest");
             _rig.Listen();
         }, "turn shake on, spawn a player-owned and a foreign hitbox on the dummy");
 
@@ -211,7 +217,7 @@ public sealed class HitFeedbackSparksNumbersScenario : Scenario
             var dummy = FeedbackRig.Dummy(ctx).GlobalPosition;
             _light = FeedbackRig.Strike(ctx, "LightStrike", "feedback_light", 17, dummy);
             _heavy = FeedbackRig.Strike(ctx, "HeavyStrike", "feedback_heavy", 23, dummy);
-            _onPlayer = FeedbackRig.Strike(ctx, "PlayerStrike", "feedback_on_player", 9, FeedbackRig.PlayerSpot);
+            _onPlayer = FeedbackRig.Strike(ctx, "PlayerStrike", "feedback_on_player", 9, FeedbackRig.PlayerSpot, team: Team.Enemies);
             _rig.Listen();
         }, "spawn two hitboxes on the dummy and one on the player")
             .Check(0, "the scene's player is the local player", ctx => PlayerController.Local == PlayerMovementScenario.Player(ctx));

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
@@ -14,6 +16,9 @@ namespace Ashgate.Characters;
 /// the <see cref="PlayerInput"/> frame (never raw keys), runs the engine-free
 /// <see cref="CharacterMotor"/>, moves with <c>MoveAndSlide</c> and turns to the
 /// motor's facing. While the clock is paused the body stays where it is.
+/// Basic attacks come from the same motor step: during an attack's active
+/// ticks its <see cref="Hitbox"/> is live, stepped on the gameplay tick, and
+/// hits go through the <see cref="HitPipeline"/>.
 /// Tunables are the exported properties below.
 /// </summary>
 public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHittable
@@ -55,6 +60,25 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     [ExportGroup("Dodge")]
     [Export] public DodgeData? DodgeFrames { get; set; }
 
+    /// <summary>Basic chain frame data (<c>config/warrior_attacks.tres</c>). Missing = built-in defaults, with a warning.</summary>
+    [ExportGroup("Attacks")]
+    [Export] public AttackChainData? Attacks { get; set; }
+
+    /// <summary>Prefix of the attack ids the resolver knows this character's attacks by (<c>warrior.L1</c>).</summary>
+    [Export] public string AttackIdPrefix { get; set; } = "warrior";
+
+    /// <summary>How far past this tick's attack motion the ledge probe looks for floor.</summary>
+    [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float LedgeProbeMargin { get; set; } = 0.1f;
+
+    /// <summary>How far above and below the feet the ledge probe looks for floor.</summary>
+    [Export(PropertyHint.Range, "0.05,2,0.05,suffix:m")] public float LedgeProbeDepth { get; set; } = 0.3f;
+
+    /// <summary>Layers that count as floor for the ledge probe (<c>world</c>).</summary>
+    [Export(PropertyHint.Layers3DPhysics)] public uint LedgeProbeMask { get; set; } = 1;
+
+    [Export] public NodePath WeaponSocketPath { get; set; } = "Character/WeaponSocket";
+    [Export] public NodePath ShieldSocketPath { get; set; } = "Character/ShieldSocket";
+
     /// <summary>Least horizontal speed off an enemy the player landed on: enemies are never floor.</summary>
     [ExportGroup("Enemies")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
@@ -63,6 +87,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private Node3D? _visual;
     private CharacterMotor _motor = new(new MovementTuning());
     private BufferedMotorActions? _actions;
+    private BufferedAttackActions? _attackActions;
+    private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
+    private AttackSwing? _swing;
     private long _lastStepTick = long.MinValue;
 
     /// <summary>The floor flag the motor got this tick: on the floor, and not resting on an enemy.</summary>
@@ -80,6 +107,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>In the dodge's invulnerable window, as of the latest physics tick.</summary>
     public bool IsInvulnerable => _motor.IsInvulnerable;
 
+    public Team Team => Team.Players;
+
     /// <summary>Total damage from hits that landed. There is no health yet (M3), so nothing else happens.</summary>
     public int DamageTaken { get; private set; }
 
@@ -92,6 +121,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public long LastHitTick { get; private set; } = -1;
 
     public HitOutcome? LastHitOutcome { get; private set; }
+
+    /// <summary>Problems found in the attack data at start (empty when the file was fine).</summary>
+    public IReadOnlyList<string> AttackDataProblems { get; private set; } = [];
+
+    /// <summary>Resolved hits of this player's attacks that landed (outcome Hit).</summary>
+    public int HitsDealt { get; private set; }
+
+    public int DamageDealt { get; private set; }
+
+    /// <summary>The latest resolved hit of this player's attacks (landed or avoided), or null.</summary>
+    public HitEvent? LastHitDealt { get; private set; }
+
+    /// <summary>Raised for every resolved hit of this player's attacks.</summary>
+    public event Action<HitEvent>? HitDealt;
 
     /// <summary>Raised for every resolved hit, with the damage dealt (0 when avoided).</summary>
     public event Action<HitOutcome, int>? HitReceived;
@@ -117,17 +160,75 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
         _visual = GetNodeOrNull<Node3D>(VisualPath);
 
+        _swing = new AttackSwing(GetNodeOrNull<Node3D>(WeaponSocketPath), GetNodeOrNull<Node3D>(ShieldSocketPath));
+        if (_input is null) return;
+        // The attack buffer is cut to the input buffer's window, which PlayerInput sets up in its own _Ready.
+        if (_input.IsNodeReady()) BuildMotor();
+        else _input.Connect(Node.SignalName.Ready, Callable.From(BuildMotor), (uint)ConnectFlags.OneShot);
+    }
+
+    public override void _EnterTree()
+    {
+        if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
+    }
+
+    public override void _ExitTree()
+    {
+        if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
+        if (Local == this) Local = null;
+    }
+
+    private void BuildMotor()
+    {
+        var input = _input!;
         var tuning = ReadTuning().Sanitized(out var problems);
         if (DodgeFrames is null) GD.PushWarning($"[player] {Name}: no DodgeFrames resource; using the default dodge frame data");
         var dodge = (DodgeFrames?.ToTuning() ?? new DodgeTuning()).Sanitized(out var dodgeProblems);
         foreach (var p in problems) GD.PushWarning($"[player] {Name}: {p}");
         foreach (var p in dodgeProblems) GD.PushWarning($"[player] {Name}: dodge {p}");
-        _motor = new CharacterMotor(tuning, Rotation.Y, dodge);
+
+        var attackProblems = new List<string>();
+        if (Attacks is null) attackProblems.Add("no Attacks resource; using the default chains");
+        var raw = Attacks?.ToTuning(attackProblems) ?? new AttackChainTuning();
+        var attacks = raw.Sanitized(out var sanitizeProblems, input.Buffer.WindowTicks);
+        attackProblems.AddRange(sanitizeProblems);
+        foreach (var p in attackProblems) GD.PushWarning($"[player] {Name}: attacks: {p}");
+        AttackDataProblems = attackProblems;
+
+        _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks);
+        _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
+        _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks);
+        BuildHitboxes(attacks);
     }
 
-    public override void _ExitTree()
+    /// <summary>One hitbox per chain step; its <see cref="AttackSpec"/> damage comes from the attack data.</summary>
+    private void BuildHitboxes(AttackChainTuning attacks)
     {
-        if (Local == this) Local = null;
+        foreach (var box in _hitboxes.Values) box.QueueFree();
+        _hitboxes.Clear();
+        foreach (var button in new[] { AttackButton.Left, AttackButton.Right })
+        {
+            var chain = attacks.ChainOf(button);
+            for (var i = 0; i < chain.Count; i++)
+            {
+                var step = new ChainStep(button, i + 1);
+                var data = chain[i];
+                var size = ToGodot(data.HitboxSize);
+                var box = new Hitbox
+                {
+                    Name = $"Hitbox{StepName(step)}",
+                    AttackId = AttackId(step),
+                    Damage = data.Damage,
+                    Size = size,
+                    // Hitbox.Offset is the box's bottom centre; the data gives its centre.
+                    Offset = ToGodot(data.HitboxOffset) - new Vector3(0, size.Y / 2, 0),
+                    Attacker = this,
+                    Team = Team,
+                };
+                AddChild(box);
+                _hitboxes[step] = box;
+            }
+        }
     }
 
     public override void _PhysicsProcess(double delta)
@@ -141,22 +242,87 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
         _lastStepTick = input.Tick;
         var frame = input.Frame;
-        // PlayerInput builds its buffer in _Ready, which may run after ours.
-        _actions ??= new BufferedMotorActions(input.Buffer, _motor.Tuning.JumpBufferTicks, _motor.Dodge.BufferTicks);
-        _actions.Now = input.Tick;
+        var actions = _actions!;
+        var attacks = _attackActions!;
+        actions.Now = input.Tick;
+        attacks.Now = input.Tick;
+        // A click buffered just before the menu or console opened must not fire behind it or after it closes.
+        if (!input.Active) attacks.DropAttacks();
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump)),
             StandsOnFloor,
-            _actions,
-            (float)delta);
+            actions,
+            (float)delta,
+            attacks);
+        if (StandsOnFloor && !FloorAhead((float)delta)) _motor.StopAttackMotion();
 
         Velocity = ToGodot(_motor.Velocity);
         MoveAndSlide();
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
         Rotation = new Vector3(0, _motor.Yaw, 0);
+        StepHitboxes();
         UpdateVisual();
+    }
+
+    /// <summary>
+    /// While attacking: whether there is floor just past where this tick's
+    /// horizontal motion takes the body, so a lunge or drift stops at a ledge.
+    /// Dodges and runs don't ask (they may leave ledges).
+    /// </summary>
+    private bool FloorAhead(float delta)
+    {
+        if (_motor.State != MotorState.Attacking) return true;
+        var step = new Vector3(_motor.Velocity.X, 0, _motor.Velocity.Z) * delta;
+        var length = step.Length();
+        if (length < 1e-5f) return true;
+        var ahead = GlobalPosition + step / length * (length + LedgeProbeMargin);
+        var query = PhysicsRayQueryParameters3D.Create(ahead + Vector3.Up * LedgeProbeDepth, ahead + Vector3.Down * LedgeProbeDepth, LedgeProbeMask);
+        return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
+    }
+
+    /// <summary>The attack id the resolver knows <paramref name="step"/> by, for example <c>warrior.L1</c>.</summary>
+    public string AttackId(ChainStep step) => $"{AttackIdPrefix}.{StepName(step)}";
+
+    /// <summary>The hitbox of <paramref name="step"/>, or null when the chain has no such step.</summary>
+    public Hitbox? HitboxOf(ChainStep step) => _hitboxes.GetValueOrDefault(step);
+
+    public static string StepName(ChainStep step) => $"{(step.Button == AttackButton.Left ? "L" : "R")}{step.Step}";
+
+    /// <summary>
+    /// Live during the current attack's active ticks: switched on on its first
+    /// active tick and stepped once per gameplay tick, so a paused clock keeps
+    /// it live for its remaining ticks. Any other live hitbox is switched off.
+    /// </summary>
+    private void StepHitboxes()
+    {
+        var chain = _motor.Chain;
+        foreach (var (step, box) in _hitboxes)
+        {
+            var live = chain.Step == step && chain.Phase == AttackPhase.Active;
+            if (live && chain.Tick == chain.Attack!.StartupTicks) box.Activate(chain.Attack.ActiveTicks);
+            if (!box.IsActive) continue;
+            if (live) box.Step();
+            else box.Cancel();
+        }
+    }
+
+    private void CancelHitboxes()
+    {
+        foreach (var box in _hitboxes.Values) box.Cancel();
+    }
+
+    private void OnHitResolved(HitEvent hit)
+    {
+        if (hit.AttackerId != GetInstanceId()) return;
+        if (hit.Outcome == HitOutcome.Hit)
+        {
+            HitsDealt++;
+            DamageDealt += hit.Damage;
+        }
+        LastHitDealt = hit;
+        HitDealt?.Invoke(hit);
     }
 
     public void ApplyHit(HitEvent hit)
@@ -179,6 +345,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public void Teleport(Vector3 position, float yaw = 0f)
     {
         _motor.Reset(yaw);
+        CancelHitboxes();
         Velocity = Vector3.Zero;
         GlobalPosition = position;
         Rotation = new Vector3(0, _motor.Yaw, 0);
@@ -192,6 +359,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     private void UpdateVisual()
     {
+        _swing?.Apply(_motor.Chain);
         if (_visual is null) return;
         var t = _motor.Tuning.LandingTicks > 0 ? (float)_motor.LandingTicksLeft / _motor.Tuning.LandingTicks : 0f;
         var squash = LandingSquash * t;

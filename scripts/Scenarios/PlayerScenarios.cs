@@ -155,12 +155,13 @@ public sealed class PlayerCameraScenario : Scenario
             var side = Mathf.Sign(Rig(ctx).ShoulderOffset);
             return cam.Z > player.Z + 3f && (cam.X - player.X) * side > 0.3f && cam.Y > 2f;
         })
-        .Check(1, "the dummy's torso is on screen, clear of the player's body and sword", ctx =>
+        .Check(1, "the dummy's torso is on screen, clear of the player's body, sword and shield", ctx =>
         {
             var cam = Cam(ctx);
             var torso = ctx.Get<Node3D>("TrainingDummy/Torso").GlobalPosition;
             var shapes = ScreenHulls(cam, ctx.Get<Node>("Player/Character/Body"))
-                .Concat(ScreenHulls(cam, ctx.Get<Node>("Player/Character/WeaponSocket/Greatsword"))).ToList();
+                .Concat(ScreenHulls(cam, ctx.Get<Node>("Player/Character/WeaponSocket/Sword")))
+                .Concat(ScreenHulls(cam, ctx.Get<Node>("Player/Character/ShieldSocket/Shield"))).ToList();
             // A 3 x 3 grid over the torso (0.8 m tall, about 0.5 m wide), sideways as the camera sees it.
             var right = cam.GlobalBasis.X;
             foreach (var y in new[] { -0.25f, 0f, 0.25f })

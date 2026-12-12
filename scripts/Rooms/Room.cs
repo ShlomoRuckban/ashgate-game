@@ -141,6 +141,20 @@ public partial class Room : Node3D, IAttackSlotsOwner
         }
         EntryGate?.SetAt(closed: !_flow.EntryGateOpen);
         ExitGate?.SetAt(closed: !_flow.ExitGateOpen);
+        // A boss's avoidability check can take a few hundred ms: run it as the room loads, not when the boss spawns.
+        // Deferred, so the players (whose numbers it uses) are ready.
+        var bosses = roomData.Waves.SelectMany(w => w.Spawns).Select(s => s.Kind).Distinct().Where(IsBossKind).ToList();
+        if (bosses.Count > 0) Callable.From(() => PrepareBosses(bosses)).CallDeferred();
+    }
+
+    /// <summary>Whether the catalog kind's scene is a boss.</summary>
+    private static bool IsBossKind(string kind) => KindInfoOf(kind).IsBoss;
+
+    private void PrepareBosses(List<string> kinds)
+    {
+        if (!IsInsideTree()) return;
+        foreach (var kind in kinds)
+            if (EnemyCatalog.Scenes.TryGetValue(kind, out var path)) Enemy.PrepareBoss(path, GetTree());
     }
 
     /// <summary>Unhooks and removes every enemy the room spawned and drops everything kept about them.</summary>
@@ -162,32 +176,39 @@ public partial class Room : Node3D, IAttackSlotsOwner
         Resets = 0;
     }
 
-    /// <summary>Each catalog kind's slot timeout (null: it takes no slots, or its scene has no data), read once per kind.</summary>
-    private static readonly Dictionary<string, int?> SlotTimeoutByKind = [];
+    /// <summary>
+    /// What a catalog kind's scene says about it, read once per kind: its slot timeout (null: it takes no slots, or its
+    /// scene has no data) and whether it is a boss.
+    /// </summary>
+    private readonly record struct KindInfo(int? SlotTimeout, bool IsBoss);
+
+    private static readonly Dictionary<string, KindInfo> KindInfoByKind = [];
 
     /// <summary>The slot timeout of each kind the waves spawn that takes slots, read from its scene's data.</summary>
     public static Dictionary<string, int> SlotTimeouts(RoomData data)
     {
         var timeouts = new Dictionary<string, int>();
         foreach (var kind in data.Waves.SelectMany(w => w.Spawns).Select(s => s.Kind).Distinct())
-            if (SlotTimeoutOf(kind) is { } timeout) timeouts[kind] = timeout;
+            if (KindInfoOf(kind).SlotTimeout is { } timeout) timeouts[kind] = timeout;
         return timeouts;
     }
 
-    private static int? SlotTimeoutOf(string kind)
+    private static KindInfo KindInfoOf(string kind)
     {
-        if (SlotTimeoutByKind.TryGetValue(kind, out var known)) return known;
+        if (KindInfoByKind.TryGetValue(kind, out var known)) return known;
         int? timeout = null;
+        var isBoss = false;
         if (EnemyCatalog.Scenes.TryGetValue(kind, out var path) && GD.Load<PackedScene>(path)?.Instantiate() is { } node)
         {
             if (node is Enemy { Kind: { } kindData })
             {
+                isBoss = kindData is BossKindData;
                 var brain = kindData.ToBrainTuning().Sanitized(out _);
                 if (brain.SlotClass != SlotClass.None) timeout = brain.SlotTimeoutTicks;
             }
             node.Free();
         }
-        return SlotTimeoutByKind[kind] = timeout;
+        return KindInfoByKind[kind] = new KindInfo(timeout, isBoss);
     }
 
     /// <summary>The names of the children of "SpawnPoints": the ids wave data may name.</summary>

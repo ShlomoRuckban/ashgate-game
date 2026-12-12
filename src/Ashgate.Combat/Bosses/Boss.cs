@@ -12,7 +12,8 @@ namespace Ashgate.Combat.Bosses;
 /// <item>Super armor: while the gauge isn't broken, landed hits deal damage but never flinch it or knock it back,
 /// launchers don't launch it, and it takes no hit-stop (<see cref="TargetStateMachine.ReceivesHitStop"/>), so its own
 /// tick stays the world tick.</item>
-/// <item>Each landed hit lowers the gauge by its break value (<see cref="HitEvent.BreakDamageDealt"/>). A perfect
+/// <item>Each landed hit lowers the gauge by its break value (<see cref="HitEvent.BreakDamageDealt"/>), except while it is
+/// held at a phase floor. A perfect
 /// guard (<see cref="PerfectGuarded"/>) staggers it for <see cref="BossTuning.StaggerTicks"/> and lowers the gauge by
 /// <see cref="BossTuning.PerfectGuardBreak"/>. When the gauge empties it is broken for <see cref="BossTuning.BrokenTicks"/>:
 /// it staggers, its pattern stops (a windup is cancelled), it takes hit-stop, and hits flinch, launch and juggle it.
@@ -34,13 +35,19 @@ public sealed class Boss
     private BossPatternStep? _chosen;
 
     /// <param name="id">The boss's id (in <paramref name="slots"/>, which a boss never takes).</param>
-    /// <param name="tuning">Sanitized here; <see cref="Problems"/> lists what was replaced.</param>
+    /// <param name="tuning">Sanitized and checked here; <see cref="Problems"/> lists what was replaced.</param>
     /// <param name="slots">The room's slots; a boss uses <see cref="SlotClass.None"/>.</param>
     /// <param name="rules">The player numbers the avoidability check uses (null: the defaults).</param>
     public Boss(ulong id, BossTuning tuning, AttackSlots slots, BossAvoidabilityRules? rules = null)
+        : this(id, new CheckedBossTuning(tuning, rules), slots)
     {
-        Tuning = tuning.Sanitized(rules ?? new BossAvoidabilityRules(), out var problems);
-        Problems = problems;
+    }
+
+    /// <summary>A boss from tuning that was sanitized and checked once (<see cref="CheckedBossTuning"/>), so the check doesn't run again.</summary>
+    public Boss(ulong id, CheckedBossTuning tuning, AttackSlots slots)
+    {
+        Tuning = tuning.Tuning;
+        Problems = tuning.Problems;
         Life = new EnemyLife(Tuning.Body);
         Gauge = new BreakGauge(Tuning.BreakGauge, Tuning.BrokenTicks);
         Brain = new EnemyBrain(id, Tuning.Brain, slots, new BossTactics(this));
@@ -115,7 +122,9 @@ public sealed class Boss
     public EnemyHitResult ApplyHit(in HitEvent hit, Vector3 away, float tickSeconds = TargetStateMachine.DefaultTickSeconds)
     {
         if (Life.IsDead) return new EnemyHitResult(false, TargetReaction.Ignored);
-        if (Life.State.Posture == TargetPosture.Upright && Gauge.TakeBreak(hit.BreakDamageDealt)) Break();
+        // Held at a phase floor it loses no HP, so the hit doesn't break either.
+        var heldAtFloor = Life.Health.MinHp > 0 && Life.Health.Hp <= Life.Health.MinHp;
+        if (!heldAtFloor && Life.State.Posture == TargetPosture.Upright && Gauge.TakeBreak(hit.BreakDamageDealt)) Break();
         return Life.ApplyHit(hit, away, tickSeconds);
     }
 

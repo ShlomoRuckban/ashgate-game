@@ -7,9 +7,9 @@ namespace Ashgate.UI;
 
 /// <summary>
 /// Autoload. Esc (always, plus whatever <see cref="InputActions.SystemMenu"/> is bound to) opens a small menu with
-/// Resume and Quit: it frees the mouse and disables every <see cref="PlayerInput"/>,
-/// which also stops the camera. Esc again or Resume closes it and asks the camera
-/// to capture the mouse again. Ships in release builds.
+/// Resume and Quit. It is an owner of <see cref="UiInputGate"/>: while open the mouse is free and every
+/// <see cref="PlayerInput"/> is disabled, which also stops the camera. Esc again or Resume closes it and asks
+/// the camera to capture the mouse again, which happens once no other panel holds the gate. Ships in release builds.
 /// </summary>
 public partial class SystemMenu : CanvasLayer
 {
@@ -41,7 +41,7 @@ public partial class SystemMenu : CanvasLayer
 
     public override void _ExitTree()
     {
-        if (IsOpen) PlayerInput.SetEnabledInTree(GetTree(), true);
+        UiInputGate.Close(this);
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -66,8 +66,7 @@ public partial class SystemMenu : CanvasLayer
     {
         if (IsOpen) return;
         _root.Visible = true;
-        PlayerInput.SetEnabledInTree(GetTree(), false);
-        Input.MouseMode = Input.MouseModeEnum.Visible;
+        UiInputGate.Open(this);
         ResumeButton.GrabFocus();
     }
 
@@ -76,8 +75,8 @@ public partial class SystemMenu : CanvasLayer
         if (!IsOpen) return;
         GetViewport().GuiReleaseFocus();
         _root.Visible = false;
-        PlayerInput.SetEnabledInTree(GetTree(), true);
-        // The camera applies the capture on its next frame, once look is unblocked.
+        UiInputGate.Close(this);
+        // The camera applies the capture on its next frame, once look is unblocked and no other panel is open.
         foreach (var node in GetTree().GetNodesInGroup(ThirdPersonCamera.Group))
             if (node is ThirdPersonCamera camera) camera.Recapture();
     }

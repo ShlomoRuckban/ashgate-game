@@ -134,7 +134,7 @@ public partial class PlayerInput : Node
     public override void _Input(InputEvent @event)
     {
         if (@event is not InputEventMouseButton { Pressed: true } click || !IsClick(click.ButtonIndex)) return;
-        var off = !Enabled || TextFieldFocused();
+        var off = !Enabled || TextFieldFocused() || MouseCapture is { UiWantsCursor: true };
         var recapture = !off && MouseCapture is { CaptureWanted: false };
         var ignored = off || recapture || Input.IsActionPressed(InputActions.ShowCursor);
         _ignoredClick = ignored ? click.GetInstanceId() : 0;
@@ -158,9 +158,15 @@ public partial class PlayerInput : Node
         button is MouseButton.Left or MouseButton.Right or MouseButton.Middle or MouseButton.Xbutton1 or MouseButton.Xbutton2;
 
     /// <summary>
+    /// Drops every buffered press, so nothing pressed before now can fire later
+    /// (for player death and revive).
+    /// </summary>
+    public void ClearBuffer() => Buffer.Clear();
+
+    /// <summary>
     /// Sets <see cref="Enabled"/> on every PlayerInput in the tree, and on any added
-    /// while disabled (a scene loaded with the console or menu open). The console
-    /// and the system menu never stay open together, so one caller owns the gate at a time.
+    /// while disabled (a scene loaded with a UI panel open). UI panels go through
+    /// <see cref="UiInputGate"/>, which calls this only when the first owner opens or the last closes.
     /// </summary>
     public static void SetEnabledInTree(SceneTree tree, bool enabled)
     {

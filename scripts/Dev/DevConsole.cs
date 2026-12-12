@@ -9,8 +9,8 @@ namespace Ashgate.Dev;
 
 /// <summary>
 /// Dev-build cheat console, toggled with the key left of 1 (<see cref="ToggleAction"/>).
-/// Every line goes through <see cref="Registry"/>. While it is open its text
-/// field has focus and every <see cref="PlayerInput"/> is disabled, so typing
+/// Every line goes through <see cref="Registry"/>. It is an owner of <see cref="UiInputGate"/>:
+/// while it is open its text field has focus and every <see cref="PlayerInput"/> is disabled, so typing
 /// doesn't move the character. Compiled out of release exports.
 /// </summary>
 public partial class DevConsole : CanvasLayer
@@ -38,7 +38,6 @@ public partial class DevConsole : CanvasLayer
     private readonly RichTextLabel _log = new() { Name = "Log" };
     private readonly PanelContainer _panel = new() { Name = "Panel" };
     private (double TimeScale, bool God, bool Hitboxes)? _tagState;
-    private Input.MouseModeEnum _mouseModeBeforeOpen = Input.MouseModeEnum.Visible;
 
     public override void _Ready()
     {
@@ -62,7 +61,7 @@ public partial class DevConsole : CanvasLayer
 
     public override void _ExitTree()
     {
-        if (IsOpen) SetPlayerInputEnabled(true);
+        UiInputGate.Close(this);
     }
 
     public override void _Input(InputEvent @event)
@@ -73,7 +72,8 @@ public partial class DevConsole : CanvasLayer
             else Open();
             GetViewport().SetInputAsHandled();
         }
-        else if (IsOpen && @event is InputEventKey { Pressed: true, Keycode: Key.Escape })
+        // With the system menu open over the console, its Esc closes the menu (the top panel) first.
+        else if (IsOpen && @event is InputEventKey { Pressed: true, Keycode: Key.Escape } && !SystemMenu.IsOpenIn(GetTree()))
         {
             Close();
             GetViewport().SetInputAsHandled();
@@ -82,12 +82,10 @@ public partial class DevConsole : CanvasLayer
 
     public void Open()
     {
-        // The menu owns input and the cursor while it is open; the two never stack.
+        // The console never opens over the menu; the menu (or another panel) may open over the console.
         if (IsOpen || SystemMenu.IsOpenIn(GetTree())) return;
         _panel.Visible = true;
-        SetPlayerInputEnabled(false);
-        _mouseModeBeforeOpen = Input.MouseMode;
-        Input.MouseMode = Input.MouseModeEnum.Visible;
+        UiInputGate.Open(this);
         InputField.GrabFocus();
     }
 
@@ -96,11 +94,9 @@ public partial class DevConsole : CanvasLayer
         if (!IsOpen) return;
         InputField.ReleaseFocus();
         _panel.Visible = false;
-        SetPlayerInputEnabled(true);
-        Input.MouseMode = _mouseModeBeforeOpen;
+        // The camera takes the mouse back on its next frame once no other panel holds the gate.
+        UiInputGate.Close(this);
     }
-
-    private void SetPlayerInputEnabled(bool enabled) => PlayerInput.SetEnabledInTree(GetTree(), enabled);
 
     /// <summary>Runs one line as if typed and submitted, and prints it with its result.</summary>
     public CommandResult Submit(string line)

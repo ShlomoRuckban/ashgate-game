@@ -56,6 +56,18 @@ internal sealed class GruntBench
     public static int LeadLeft(Enemy grunt) =>
         Zone(grunt)?.Run is { Phase: TelegraphPhase.Lead } run ? run.Data.LeadTicks - run.LeadElapsed : -1;
 
+    /// <summary>
+    /// Ticks the grunt needs to walk from <paramref name="distance"/> into its swing's reach at its kind's speed, plus
+    /// <paramref name="margin"/> ticks for turning and path corners.
+    /// </summary>
+    public static int WalkInTicks(Enemy grunt, float distance, int margin)
+    {
+        var speed = AI(grunt).MoveSpeed;
+        if (speed <= 0f) throw new ScenarioFailure($"setup: {grunt.Name} has no walk speed");
+        var walk = Mathf.Max(distance - Swing(grunt).Range, 0f) / speed * Engine.PhysicsTicksPerSecond;
+        return Mathf.CeilToInt(walk) + margin;
+    }
+
     /// <summary>Puts the player at <paramref name="at"/> facing <paramref name="yaw"/> with the camera behind them, and starts listening.</summary>
     public void Start(ScenarioContext ctx, Vector3 at, float yaw = 0f)
     {
@@ -291,15 +303,19 @@ public sealed class GruntSwingGuardedScenario : GruntCloseScenario
 /// <summary>A guard pressed 3 ticks before the swing lands is a perfect guard, which staggers the grunt.</summary>
 public sealed class GruntPerfectGuardScenario : GruntCloseScenario
 {
-    private const int Last = 160;
+    private const int Last = 220;
     private int _sentAt = -1;
     private int _staggeredAt = -1;
+    private int _staggerFrames;
+
+    /// <summary>Not the default 90, so the check shows the kind's number is the one used.</summary>
+    private const int KindStaggerTicks = 75;
 
     public override string Name => "grunt_perfect_guard";
 
     public override void Build(ScenarioScript s)
     {
-        Setup(s);
+        Setup(s, g => GruntBench.WithKind(g, k => k.StaggerTicks = KindStaggerTicks));
         B.EveryFrame(s, 2, Last, ctx =>
         {
             if (_sentAt < 0 && GruntBench.LeadLeft(Grunt!) == 5)
@@ -308,12 +324,20 @@ public sealed class GruntPerfectGuardScenario : GruntCloseScenario
                 ctx.SendNextFrame(InputActions.Guard, true);
             }
             if (_staggeredAt < 0 && Grunt!.State.State == TargetState.Staggered) _staggeredAt = ctx.Frame;
+            if (Grunt!.State.State == TargetState.Staggered) _staggerFrames++;
         });
-        s.Check(Last, "the swing was perfect-guarded and the grunt was staggered right after", ctx =>
+        s.Check(Last, "the first swing was perfect-guarded and the grunt was staggered right after", ctx =>
             {
                 ctx.Log($"guard sent {_sentAt}, hits: {B.HitsText()}, staggered {_staggeredAt}");
-                return B.PlayerHits.Count == 1 && B.PlayerHits[0].Hit.Outcome == HitOutcome.PerfectGuard
+                // Later hits are the next swing, after the stagger ended (the guard stays held).
+                return B.PlayerHits.Count >= 1 && B.PlayerHits[0].Hit.Outcome == HitOutcome.PerfectGuard
+                    && B.PlayerHits.Skip(1).All(h => h.Frame > _staggeredAt + _staggerFrames)
                     && _staggeredAt > 0 && _staggeredAt <= B.PlayerHits[0].Frame + 1;
+            })
+            .Check(Last, "the stagger lasted the kind's stagger ticks", ctx =>
+            {
+                ctx.Log($"staggered for {_staggerFrames} frames, kind {KindStaggerTicks}");
+                return _staggerFrames == KindStaggerTicks;
             })
             .Release(Last, InputActions.Guard)
             .At(Last, _ => B.Stop(), "stop listening")
@@ -393,12 +417,17 @@ public sealed class GruntFlinchCancelsScenario : GruntCloseScenario
     private int _flinchAt = -1;
     private int _cancelAt = -1;
     private bool _wasActive;
+    private int _flinchTicks;
+    private bool _flinchOver;
+
+    /// <summary>Not the default 12, so the check shows the kind's number is the one used.</summary>
+    private const int KindFlinchTicks = 20;
 
     public override string Name => "grunt_flinch_cancels";
 
     public override void Build(ScenarioScript s)
     {
-        Setup(s);
+        Setup(s, g => GruntBench.WithKind(g, k => k.FlinchTicks = KindFlinchTicks));
         B.EveryFrame(s, 2, Last, ctx =>
         {
             var g = Grunt!;
@@ -420,6 +449,12 @@ public sealed class GruntFlinchCancelsScenario : GruntCloseScenario
                 _shownAfterCancel = GruntBench.Zone(g) is { IsShown: true };
             }
             _wasActive |= GruntBench.Zone(g)?.Run is { IsActive: true } && _cancelAt < 0;
+            // Flinch ticks that ran (hit-stop holds the flinch clock).
+            if (_flinchAt > 0 && !_flinchOver)
+            {
+                if (g.State.State != TargetState.Flinch) _flinchOver = true;
+                else if (!g.State.Frozen) _flinchTicks++;
+            }
         });
         s.Check(Last, "the L1 flinched the grunt in its windup and the swing was cancelled with no active tick and no hit", ctx =>
             {
@@ -429,8 +464,112 @@ public sealed class GruntFlinchCancelsScenario : GruntCloseScenario
                     && B.PlayerHits.All(h => h.Frame > _cancelAt + GruntBench.Swing(g).WindupTicks)
                     && B.GruntHits.Any(h => h.Hit.Outcome == HitOutcome.Hit);
             })
+            .Check(Last, "the flinch lasted the kind's flinch ticks", ctx =>
+            {
+                ctx.Log($"flinch ran {_flinchTicks} ticks (over {_flinchOver}), kind {KindFlinchTicks}");
+                return _flinchOver && _flinchTicks == KindFlinchTicks;
+            })
             .At(Last, _ => B.Stop(), "stop listening")
             .End(Last);
+    }
+}
+
+/// <summary>
+/// The armored-windup tell: a scripted hit on windup tick 9 flinches the grunt and cancels its swing; its next windup
+/// can't be interrupted, and the tell is on from that windup's first tick to its end. On the first (fresh) windup the
+/// tell was off before the uninterruptible tail and on during it.
+/// </summary>
+public sealed class GruntArmoredWindupTellScenario : GruntCloseScenario
+{
+    private const int Last = 400;
+    private const int FlinchAtWindupTick = 9;
+    private Hitbox? _hit;
+    private int _hitAt = -1;
+    private int _elapsedAtHit = -1;
+    private int _freshFrames;
+    private int _freshShownBeforeTail;
+    private int _freshTailFrames;
+    private int _freshTailShown;
+    private int _armoredFirstElapsed = -1;
+    private bool _armoredShownAtFirst;
+    private int _armoredFrames;
+    private int _armoredShown;
+
+    protected override float GruntDistance => 3f;
+
+    public override string Name => "grunt_armored_windup_tell";
+
+    public override void Build(ScenarioScript s)
+    {
+        Setup(s).At(2, ctx => _hit = GruntBench.ScriptedHitbox(ctx, "scenario_tell_hit", 7), "a scripted hitbox");
+        B.EveryFrame(s, 3, Last, ctx =>
+        {
+            var g = Grunt!;
+            var ai = GruntBench.AI(g);
+            var brain = GruntBench.Brain(g);
+            var tailStart = GruntBench.Swing(g).WindupTicks - brain.Tuning.UninterruptibleTailTicks + 1;
+            var inWindup = brain.Phase == BrainPhase.Windup;
+            if (inWindup && ai.AttacksStarted == 1 && _hitAt < 0)
+            {
+                _freshFrames++;
+                if (g.ArmorTellShown) _freshShownBeforeTail++;
+            }
+            // A hit on this tick resolves after the brain stepped: the elapsed count it will see is one more than now.
+            if (_hitAt < 0 && inWindup && ai.AttacksStarted == 1 && brain.WindupElapsed == FlinchAtWindupTick - 1 && g.SpawnGraceTicksLeft == 0
+                && !g.HitStop.Holds((long)Engine.GetPhysicsFrames()))
+            {
+                _hitAt = ctx.Frame;
+                GruntBench.HitNow(_hit!, g);
+                g.HitReceived += OnHit;
+            }
+            if (inWindup && ai.AttacksStarted == 2)
+            {
+                if (_armoredFirstElapsed < 0)
+                {
+                    _armoredFirstElapsed = brain.WindupElapsed;
+                    _armoredShownAtFirst = g.ArmorTellShown;
+                }
+                _armoredFrames++;
+                if (g.ArmorTellShown) _armoredShown++;
+            }
+            // The second windup is armored throughout; the third is fresh again: off before its tail, on in it.
+            if (inWindup && ai.AttacksStarted == 3)
+            {
+                if (brain.WindupElapsed < tailStart && brain.WindupElapsed >= 1)
+                {
+                    _freshFrames++;
+                    if (g.ArmorTellShown) _freshShownBeforeTail++;
+                }
+                else if (brain.WindupElapsed >= tailStart)
+                {
+                    _freshTailFrames++;
+                    if (g.ArmorTellShown) _freshTailShown++;
+                }
+            }
+        });
+        s.Check(Last, "the hit on windup tick 9 flinched the grunt and cancelled the swing", ctx =>
+            {
+                ctx.Log($"hit sent {_hitAt}, resolved at windup tick {_elapsedAtHit}, cancelled {GruntBench.AI(Grunt!).WindupsCancelled}");
+                return _elapsedAtHit == FlinchAtWindupTick && GruntBench.AI(Grunt!).WindupsCancelled == 1;
+            })
+            .Check(Last, "the armored windup showed the tell from its first tick to its end", ctx =>
+            {
+                ctx.Log($"armored windup first seen at windup tick {_armoredFirstElapsed} (tell {_armoredShownAtFirst}), tell on {_armoredShown}/{_armoredFrames} frames");
+                return _armoredFirstElapsed is >= 0 and <= 1 && _armoredShownAtFirst && _armoredFrames > 0 && _armoredShown == _armoredFrames;
+            })
+            .Check(Last, "fresh windups showed no tell before the tail, and showed it during the tail", ctx =>
+            {
+                ctx.Log($"fresh before tail: tell on {_freshShownBeforeTail}/{_freshFrames} frames; tail: tell on {_freshTailShown}/{_freshTailFrames} frames");
+                return _freshFrames > 0 && _freshShownBeforeTail == 0 && _freshTailFrames > 0 && _freshTailShown == _freshTailFrames;
+            })
+            .At(Last, _ => B.Stop(), "stop listening")
+            .End(Last);
+    }
+
+    private void OnHit(HitEvent hit)
+    {
+        if (hit.AttackId != "scenario_tell_hit" || _elapsedAtHit >= 0) return;
+        _elapsedAtHit = GruntBench.Brain(Grunt!).WindupElapsed;
     }
 }
 
@@ -532,15 +671,27 @@ public sealed class GruntLaunchJuggleScenario : Scenario
 }
 
 /// <summary>
-/// <c>grunt_lmb_mash</c>: LMB mashed on a grunt for 5 s (a tap every 4 frames). Every landed hit flinches it, but its
-/// windup tail and the fully armored windup after a cancelled one mean it still reaches its swing's active ticks.
-/// The grunt gets a lot of HP so the mash can't kill it.
+/// <c>grunt_lmb_mash</c>: LMB mashed on a grunt from its spawn for 5 s (a tap every 4 frames), the grunt 3 m away. It
+/// still starts a windup within the ticks it needs to walk into reach once it stands, and every landed hit flinches it,
+/// but the fully armored windup after a cancelled one still reaches its swing's active ticks. The grunt gets a lot of
+/// HP so the mash can't kill it.
 /// </summary>
 public sealed class GruntLmbMashScenario : GruntCloseScenario
 {
     private const int MashFrom = 2;
     private const int MashFrames = 300;
     private const int Last = MashFrom + MashFrames;
+
+    /// <summary>Assumption: 20 ticks cover turning to the player and starting to walk.</summary>
+    private const int WalkInMargin = 20;
+
+    private int _standingAt = -1;
+    private int _firstWindupAt = -1;
+    private int _firstCancelAt = -1;
+    private int _activatedAtCancel = -1;
+    private int _activatedAfterCancel;
+
+    protected override float GruntDistance => 3f;
 
     public override string Name => "grunt_lmb_mash";
 
@@ -550,14 +701,31 @@ public sealed class GruntLmbMashScenario : GruntCloseScenario
         B.EveryFrame(s, MashFrom, Last, ctx =>
         {
             if ((ctx.Frame - MashFrom) % 4 == 0) B.Keys.Tap(ctx, InputActions.AttackLeft);
+            var g = Grunt!;
+            var ai = GruntBench.AI(g);
+            if (_standingAt < 0 && !g.IsSpawning) _standingAt = ctx.Frame;
+            if (_firstWindupAt < 0 && ai.AttacksStarted > 0) _firstWindupAt = ctx.Frame;
+            if (_firstCancelAt < 0 && ai.WindupsCancelled > 0)
+            {
+                _firstCancelAt = ctx.Frame;
+                _activatedAtCancel = ai.AttacksActivated;
+            }
+            if (_firstCancelAt > 0) _activatedAfterCancel = ai.AttacksActivated - _activatedAtCancel;
         });
-        s.Check(Last, "the mash landed hits and cancelled windups, and the grunt still reached its active ticks", ctx =>
+        s.Check(Last, "the grunt started a windup within the ticks it needs to walk into reach after standing", ctx =>
+            {
+                var limit = GruntBench.WalkInTicks(Grunt!, GruntDistance, WalkInMargin);
+                ctx.Log($"standing {_standingAt}, first windup {_firstWindupAt}, limit {limit} ticks");
+                return _standingAt > 0 && _firstWindupAt > 0 && _firstWindupAt - _standingAt <= limit;
+            })
+            .Check(Last, "the mash landed hits and cancelled a windup, and a later swing still reached its active ticks", ctx =>
             {
                 var ai = GruntBench.AI(Grunt!);
                 var landed = B.GruntHits.Count(h => h.Hit.Outcome == HitOutcome.Hit);
-                ctx.Log($"landed {landed}, windups {ai.AttacksStarted}, cancelled {ai.WindupsCancelled}, activated {ai.AttacksActivated}, player hits: {B.HitsText()}");
-                // Setup: the mash landed hits and cancelled at least one windup; the spec's condition is the activation.
-                return landed >= 5 && ai.WindupsCancelled >= 1 && ai.AttacksActivated >= 1;
+                ctx.Log($"landed {landed}, windups {ai.AttacksStarted}, first cancel {_firstCancelAt}, cancelled {ai.WindupsCancelled}, "
+                    + $"activated {ai.AttacksActivated} ({_activatedAfterCancel} after the first cancel), player hits: {B.HitsText()}");
+                // Setup: the mash landed hits and cancelled at least one windup; the spec's condition is the activation after it.
+                return landed >= 5 && _firstCancelAt > 0 && _activatedAfterCancel >= 1;
             })
             .At(Last, _ => B.Stop(), "stop listening")
             .End(Last);
@@ -611,12 +779,12 @@ public sealed class GruntFourSlotsScenario : Scenario
 /// <summary>
 /// <c>slots_free_on_interrupt</c>: of three grunts on one player, two hold the attack slots and the third waits. One
 /// holder is launched (a scripted launcher): it gives its slot back at once, and the waiting grunt starts its windup
-/// within <see cref="MaxTicksToWindup"/> ticks.
+/// within the ticks it needs to walk from its hold distance into reach (from the grunt's data) plus a margin.
 /// </summary>
 public sealed class SlotsFreeOnInterruptScenario : Scenario
 {
-    /// <summary>Walking in from the 4 m hold distance to the 1.6 m reach takes about 41 ticks at 3.5 m/s (assumption: 90 is enough).</summary>
-    private const int MaxTicksToWindup = 90;
+    /// <summary>Assumption: 20 ticks cover the waiter noticing the free slot, turning and the path's corners.</summary>
+    private const int WalkInMargin = 20;
 
     private const int Last = 500;
     private readonly GruntBench _b = new();
@@ -668,8 +836,10 @@ public sealed class SlotsFreeOnInterruptScenario : Scenario
         });
         s.Check(Last, "a holder was launched, gave its slot back, and the waiting grunt started its windup in time", ctx =>
             {
-                ctx.Log($"launch {_launchAt} on {_launched?.Name}, slot released {_launchedLeftSlot}, waiter {_waiter?.Name} windup {_waiterWindupAt}");
-                return _launchAt > 0 && _launchedLeftSlot && _waiterWindupAt > _launchAt && _waiterWindupAt - _launchAt <= MaxTicksToWindup;
+                if (_waiter is null) return false;
+                var limit = GruntBench.WalkInTicks(_waiter, GruntBench.Brain(_waiter).Tuning.HoldDistance, WalkInMargin);
+                ctx.Log($"launch {_launchAt} on {_launched?.Name}, slot released {_launchedLeftSlot}, waiter {_waiter.Name} windup {_waiterWindupAt}, limit {limit} ticks");
+                return _launchAt > 0 && _launchedLeftSlot && _waiterWindupAt > _launchAt && _waiterWindupAt - _launchAt <= limit;
             })
             .At(Last, _ => _b.Stop(), "stop listening")
             .End(Last);
@@ -678,17 +848,24 @@ public sealed class SlotsFreeOnInterruptScenario : Scenario
 
 /// <summary>
 /// The pillar stands between the grunt and the player: the grunt walks around it along the navigation mesh (it never
-/// walks straight into it) and reaches the player.
+/// walks straight into it), facing where it walks rather than the hidden player, and reaches the player.
 /// </summary>
 public sealed class GruntAroundPillarScenario : Scenario
 {
     private const int Last = 360;
     private static readonly Vector3 PlayerAt = new(0, 0, -7.5f);
-    private static readonly Vector3 GruntAt = new(0, 0, -0.5f);
+    private static readonly Vector3 GruntAt = new(0, 0, -1.8f);
     private readonly GruntBench _b = new();
     private Enemy? _grunt;
     private float _widest;
     private int _reachedAt = -1;
+    private Vector3 _lastPosition;
+    private int _walkFrames;
+    private int _sidewaysFrames;
+    private float _worstOffDegrees;
+
+    /// <summary>Walking with the body turned more than this far from the walk direction counts as walking sideways (assumption).</summary>
+    private const float SidewaysDegrees = 60f;
 
     public override string Name => "grunt_around_pillar";
     public override string ScenePath => GruntBench.Arena;
@@ -706,12 +883,29 @@ public sealed class GruntAroundPillarScenario : Scenario
             var g = _grunt!;
             _widest = Mathf.Max(_widest, Mathf.Abs(g.GlobalPosition.X));
             if (_reachedAt < 0 && EnemySetup.FlatDistance(g.GlobalPosition, GruntBench.Player(ctx).GlobalPosition) <= GruntBench.Swing(g).Range + 0.05f) _reachedAt = ctx.Frame;
+            var moved = (g.GlobalPosition - _lastPosition) with { Y = 0f };
+            _lastPosition = g.GlobalPosition;
+            // The approach only: after its swing it backs off to its hold distance still facing the player, on purpose.
+            if (ctx.Frame > 2 && _reachedAt < 0 && moved.Length() > 0.5f * GruntBench.AI(g).MoveSpeed / Engine.PhysicsTicksPerSecond)
+            {
+                var yaw = g.GlobalRotation.Y;
+                var forward = new Vector3(-Mathf.Sin(yaw), 0f, -Mathf.Cos(yaw));
+                var off = Mathf.RadToDeg(forward.AngleTo(moved));
+                _walkFrames++;
+                _worstOffDegrees = Mathf.Max(_worstOffDegrees, off);
+                if (off > SidewaysDegrees) _sidewaysFrames++;
+            }
             if (ctx.Frame == 110) ctx.Screenshot("around_pillar");
         });
         s.Check(Last, "the grunt went around the pillar and reached the player", ctx =>
             {
                 ctx.Log($"widest |x| {_widest:0.00}, reached on frame {_reachedAt}, grunt at {_grunt!.GlobalPosition}");
                 return _widest > 1.2f && _reachedAt > 0;
+            })
+            .Check(Last, "it never walked sideways or backward on its way around the pillar (it faced where it walked)", ctx =>
+            {
+                ctx.Log($"walking frames {_walkFrames}, sideways {_sidewaysFrames}, worst {_worstOffDegrees:0} deg off the walk direction");
+                return _walkFrames > 30 && _sidewaysFrames == 0;
             })
             .At(Last, _ => _b.Stop(), "stop listening")
             .End(Last);
@@ -814,6 +1008,58 @@ public sealed class GruntTailHitScenario : GruntCloseScenario
     {
         if (hit.AttackId != "scenario_pre_tail_hit" || _elapsedAtSecond >= 0) return;
         _elapsedAtSecond = GruntBench.Brain(Grunt!).WindupElapsed;
+    }
+}
+
+/// <summary>
+/// A grunt taken out of the tree mid-windup (as a room reparenting its enemies does) ends that windup: its zone stops
+/// showing, its armor drops and it gives its attack slot back. Put back, it winds up a fresh swing.
+/// </summary>
+public sealed class GruntLeavesMidWindupScenario : GruntCloseScenario
+{
+    private const int Last = 200;
+    private const int OutTicks = 5;
+    private int _removedAt = -1;
+    private AttackSlots? _slots;
+    private string? _afterRemoval;
+    private bool _cleanAfterRemoval;
+    private int _startsBefore = -1;
+    private int _rewoundAt = -1;
+
+    public override string Name => "grunt_leaves_mid_windup";
+
+    public override void Build(ScenarioScript s)
+    {
+        Setup(s);
+        B.EveryFrame(s, 2, Last, ctx =>
+        {
+            var g = Grunt!;
+            var ai = GruntBench.AI(g);
+            if (_removedAt < 0 && g.IsInsideTree() && ai.Brain!.Phase == BrainPhase.Windup && GruntBench.Zone(g) is { IsShown: true } && ai.Brain.WindupElapsed >= 10)
+            {
+                _removedAt = ctx.Frame;
+                _slots = EnemySlots.For(g);
+                _startsBefore = ai.AttacksStarted;
+                ctx.Scene.RemoveChild(g);
+                var zone = GruntBench.Zone(g)!;
+                _afterRemoval = $"zone shown {zone.IsShown}, armor {g.WindupArmor}, holds slot {_slots.HoldsAny(g.GetInstanceId())}, phase {ai.Brain.Phase}";
+                _cleanAfterRemoval = !zone.IsShown && !g.WindupArmor && !_slots.HoldsAny(g.GetInstanceId()) && ai.Brain.Phase == BrainPhase.Idle;
+            }
+            if (_removedAt > 0 && ctx.Frame == _removedAt + OutTicks) ctx.Scene.AddChild(g);
+            if (_removedAt > 0 && _rewoundAt < 0 && g.IsInsideTree() && ai.AttacksStarted > _startsBefore) _rewoundAt = ctx.Frame;
+        });
+        s.Check(Last, "taken out mid-windup, the grunt ended its zone and armor and gave its slot back", ctx =>
+            {
+                ctx.Log($"removed {_removedAt}: {_afterRemoval}");
+                return _removedAt > 0 && _cleanAfterRemoval;
+            })
+            .Check(Last, "put back, it wound up a new swing", ctx =>
+            {
+                ctx.Log($"back on frame {_removedAt + OutTicks}, new windup {_rewoundAt}");
+                return _rewoundAt > _removedAt + OutTicks;
+            })
+            .At(Last, _ => B.Stop(), "stop listening")
+            .End(Last);
     }
 }
 

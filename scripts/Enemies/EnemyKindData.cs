@@ -23,6 +23,12 @@ public partial class EnemyKindData : Resource
     /// <summary>When a launcher launches it.</summary>
     [Export] public LaunchRule Launch { get; set; } = LaunchRule.Always;
 
+    /// <summary>How long a landed hit flinches it (below 0: the default, with a warning).</summary>
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int FlinchTicks { get; set; } = new TargetTuning().FlinchTicks;
+
+    /// <summary>How long a perfect guard staggers it (below 0: the default, with a warning).</summary>
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int StaggerTicks { get; set; } = new TargetTuning().StaggerTicks;
+
     [ExportGroup("Movement")]
     [Export(PropertyHint.Range, "0,20,0.1,suffix:m/s")] public float MoveSpeed { get; set; } = 3.5f;
 

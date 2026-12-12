@@ -1,8 +1,9 @@
-[gd_scene load_steps=8 format=3]
+[gd_scene load_steps=9 format=3]
 
 [ext_resource type="Material" path="res://scenes/kit/materials/character.tres" id="1"]
 [ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="2"]
-[ext_resource type="PackedScene" path="res://scenes/kit/Greatsword.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/kit/Sword.tscn" id="3"]
+[ext_resource type="PackedScene" path="res://scenes/kit/Shield.tscn" id="5"]
 [ext_resource type="Material" path="res://scenes/kit/materials/facing_marker.tres" id="4"]
 
 [sub_resource type="PrismMesh" id="PrismMesh_facing"]
@@ -36,4 +37,9 @@ mesh = SubResource("PrismMesh_facing")
 [node name="WeaponSocket" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 0.866025, 0.5, 0, -0.5, 0.866025, 0.45, 0.95, -0.1)
 
-[node name="Greatsword" parent="WeaponSocket" instance=ExtResource("3")]
+[node name="Sword" parent="WeaponSocket" instance=ExtResource("3")]
+
+[node name="ShieldSocket" type="Node3D" parent="."]
+transform = Transform3D(0.939693, 0, 0.34202, 0, 1, 0, -0.34202, 0, 0.939693, -0.38, 1, -0.42)
+
+[node name="Shield" parent="ShieldSocket" instance=ExtResource("5")]

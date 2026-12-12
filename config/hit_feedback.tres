@@ -1,0 +1,12 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Feedback/HitFeedbackData.cs" id="1_feedback"]
+
+[resource]
+script = ExtResource("1_feedback")
+ShakeStrength = 0.06
+ShakeTicks = 8
+AttackShake = Dictionary[String, float]({})
+SparkSeconds = 0.3
+NumberSeconds = 0.8
+NumberRise = 0.7

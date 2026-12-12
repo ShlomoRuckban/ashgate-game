@@ -15,6 +15,7 @@ ScenarioRunner="*res://scripts/Testing/ScenarioRunner.cs"
 DevTools="*res://scripts/Dev/DevTools.cs"
 SystemMenu="*res://scripts/UI/SystemMenu.cs"
 HitPipeline="*res://scripts/Hits/HitPipeline.cs"
+HitFeedback="*res://scripts/Feedback/HitFeedback.cs"
 
 [dotnet]
 

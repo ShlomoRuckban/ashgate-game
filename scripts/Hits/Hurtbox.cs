@@ -31,6 +31,14 @@ public partial class Hurtbox : Area3D
     /// <summary>The target's instance id, which hit claims and events use.</summary>
     public ulong TargetId { get; private set; }
 
+    /// <summary>The first hurtbox in the tree whose target has this instance id, or null.</summary>
+    public static Hurtbox? ForTarget(ulong targetId)
+    {
+        foreach (var h in InTree)
+            if (h.TargetId == targetId && h.Target is not null) return h;
+        return null;
+    }
+
     public override void _EnterTree() => InTree.Add(this);
 
     public override void _ExitTree() => InTree.Remove(this);

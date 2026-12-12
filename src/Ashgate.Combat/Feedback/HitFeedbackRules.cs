@@ -1,0 +1,27 @@
+using Ashgate.Combat.Damage;
+
+namespace Ashgate.Combat.Feedback;
+
+/// <summary>
+/// Which hit events get presentation. Feedback only reads resolved
+/// <see cref="HitEvent"/>s (ADR 0004) and decides no outcome.
+/// </summary>
+public static class HitFeedbackRules
+{
+    /// <summary>A landed hit (a guard break too) gets a spark; an avoided or guarded one gets nothing.</summary>
+    public static bool ShowsImpact(in HitEvent hit) => hit.Outcome.Lands();
+
+    /// <summary>
+    /// A landed hit gets a damage number, except on the local player: player HP
+    /// comes later, and its numbers must not look like damage dealt.
+    /// </summary>
+    public static bool ShowsNumber(in HitEvent hit, ulong? localPlayerId) =>
+        ShowsImpact(hit) && localPlayerId != hit.TargetId;
+
+    /// <summary>
+    /// The shake strength for a hit as seen by <paramref name="localPlayerId"/>:
+    /// only landed hits the local player caused shake its camera.
+    /// </summary>
+    public static float ShakeStrength(in HitEvent hit, ulong? localPlayerId, ShakeTuning tuning) =>
+        ShowsImpact(hit) && localPlayerId == hit.AttackerId ? tuning.StrengthFor(hit.AttackId) : 0f;
+}

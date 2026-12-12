@@ -126,13 +126,13 @@ public sealed class CameraIgnoresDummyScenario : Scenario
             .At(Place, ctx =>
             {
                 var cam = PlayerMovementScenario.Camera(ctx);
-                DummySetup.Dummy(ctx).Teleport(new Vector3(cam.ShoulderOffset, 0f, 2f));
+                DummySetup.Dummy(ctx).Teleport(new Vector3(cam.ShoulderTarget, 0f, 2f));
             }, "put the dummy between the player and the camera");
 
         s.Check(Place + 2, "setup: the camera's line of sight runs through the dummy", ctx =>
             {
                 var cam = PlayerMovementScenario.Camera(ctx);
-                var from = cam.GlobalPosition + cam.GlobalBasis.X * cam.ShoulderOffset;
+                var from = cam.GlobalPosition + cam.GlobalBasis.X * cam.ShoulderTarget;
                 var to = from + cam.GlobalBasis.Z * cam.ZoomTarget;
                 var query = PhysicsRayQueryParameters3D.Create(from, to, TrainingDummy.EnemiesLayer);
                 var hit = cam.GetWorld3D().DirectSpaceState.IntersectRay(query);

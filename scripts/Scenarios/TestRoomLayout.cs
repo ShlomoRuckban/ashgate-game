@@ -11,6 +11,9 @@ internal static class TestRoomLayout
     /// <summary>The south wall's inner face.</summary>
     public const float SouthWallFace = 15f;
 
+    /// <summary>The east wall's inner face.</summary>
+    public const float EastWallFace = 15f;
+
     /// <summary>The ledge's top; it stands against the west wall, x -15 to -13, z -1 to 1.</summary>
     public const float LedgeTop = 0.75f;
 

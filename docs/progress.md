@@ -14,6 +14,41 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - M4.4b + M4.3c + M4.3d → M4.4c the dungeon run (#112). M4.4c + M4.5d + M4.6a → M4.5b mid-boss (#113, gate) → M4.5c final boss (#114, gate). M4.4c + M4.6a + M4.6b → M4.6c grade badge and results screen (#22).
 - Gates in M4 work as in M3 (SR decision, 2026-12-12): approved gated PRs (M4.2b, M4.5b, M4.5c) merge at once without `sr-playtest`, and SR playtests on the release PR. The 16 M4 working assumptions at the top of the plan are to be posted on #52.
 - **M4.1a** enemy life and death (#17) is in review (PR #123). Once it merges, M4.1b enemy base in the game (#106) is unblocked.
+- **M4.6d** stacked input gate (#122) is in review (PR #126). Panels derive from `GatedPanel`; M4.6a follows the `ClearBuffer` contract in its entry.
+
+## 2026-12-12: M4.6d Stacked input gate
+
+- **Engine-free gate:** `Ashgate.Combat.Input.InputGate` keeps the open owners in open order, compared by identity. It is held while any owner is open and releases only when the last one closes, in any order. Opening an open owner changes nothing (it keeps its place); closing one that isn't open does nothing. `Top` is the most recently opened owner still open; closing it hands the top to the one opened before. `UiWantsCursor` is true exactly while the gate is held.
+- **Godot glue:** static `Ashgate.Controls.UiInputGate` holds the one gate. It never writes `PlayerInput.Enabled`, which is now gameplay's own switch: `PlayerInput.ReadsKeys` = `Enabled` and no panel open and no text field focused, and both the per-tick sampling and the click filter in `_Input` use it. The first owner shows the cursor; when the last closes, the camera takes the mouse back on its next frame. `PlayerInput.SetEnabledInTree` no longer subscribes to `NodeAdded` (a new `PlayerInput` under an open panel reads the gate itself); only gameplay-style scenarios still call it.
+- **Open outside the tree:** refused before anything changes (the node would never close from `_ExitTree`). The refusal goes to `UiInputGate.ReportRefusal`, which pushes an error by default; scenarios swap it to assert the report, because the runner fails a scenario on any logged error.
+- **Top panel:** only the top panel handles Esc and holds keyboard focus. Opening a panel takes focus from the one below; closing the top gives focus to the new top (`GatedPanel.TakeFocus`). Opening always puts a panel on top, so "a panel opening under another" can't happen today. The dev console's pairwise check is gone: under another panel it ignores both Esc and its own key (the plan-reviewer's note: the key used to close the console under the menu). Unchanged: the console still won't open over the menu. Known gap: the menu opened over the console from code is drawn under it (CanvasLayer 90 vs 100) although it is the top for keys; no player path opens it there today.
+- **`GatedPanel`** (`scripts/UI/GatedPanel.cs`), a `CanvasLayer` base for every panel: it owns `Open`/`Close` and `IsOpen`, lets go of the gate in `_ExitTree` and takes it back in `_EnterTree` while still open. Hooks: `CanOpen`, `ShowPanel`, `TakeFocus`, `OnClosed`. `SystemMenu` and `DevConsole` derive from it, so M4.6a's revive panel and M4.6c's results and run failed panels should too.
+- **`IMouseCapture.UiWantsCursor`:** the camera reads the gate. While it is true, `WantedMouseMode` is Visible even when `CaptureWanted` is true, and `LookBlocked` is true. So the menu's "recapture on close" waits until no other panel is open.
+- **Buffer hook:** `PlayerInput.ClearBuffer()` drops every buffered press and raises `BufferCleared`. `PlayerController` listens and drops its pending guard press (a Q press kept through hit-stop), so a cleared press can't raise a fresh guard later.
+- **For M4.6a (contract):** call `ClearBuffer()` on the death tick and again on revive. The dead state must not read the buffer or `Frame` presses; held buttons (Q, movement) still read as held after revive, as they do after a menu closes. The revive panel derives from `GatedPanel`.
+- **Unit tests** (`InputGateTests`, 80): all 36 open and close orders of three owners, for release (only the last close releases, the cursor state follows) and for the top (always the most recent still open, the owner list in open order); reopening keeps its place; closing the top hands it back; double open, closing a stranger, identity, null owners.
+- **Scenarios** (`scripts/Scenarios/InputGateScenarios.cs`):
+  - `input_gate_console_then_menu` (debug only): the task's case plus Esc routing. Console, then the menu over it: the console key does nothing, Esc closes the menu and focus returns to the console field; the cursor stays shown and keys, a click and mouse motion give no gameplay input until the console closes.
+  - `input_gate_esc_top_only`: a stand-in panel over the menu; Esc leaves the menu open, then the menu gets focus back and Esc closes it.
+  - `input_gate_stacked_owners`: the menu and a stand-in owner in both closing orders.
+  - `input_gate_keeps_gameplay_disable`: `Enabled = false`, open and close the menu, `Enabled` is still false and D gives no move.
+  - `input_gate_open_outside_tree`: a loose node and a loose `GatedPanel` are refused and reported, the owner count stays 0, and the camera still captures.
+  - `input_gate_scene_change_panel`: an open `GatedPanel` across a scene change (released within 5 frames, D moves), on `QueueFree`, and removed and added back (lets go, takes the gate again).
+  - `input_clear_buffer`, `input_clear_buffer_drops_guard_press` (Q pressed during a clock pause, buffer cleared: the guard rises from the held Q with no fresh press).
+  - `system_menu*`, `dodge_system_menu`, `dev_console` and the input scenarios keep their intent. Their checks that read `PlayerInput.Enabled` under a panel now read `ReadsKeys`.
+- **Proved red:**
+  - A gate that writes `Enabled` on release fails `input_gate_keeps_gameplay_disable`.
+  - No in-tree check fails `input_gate_open_outside_tree`.
+  - No release in `GatedPanel._ExitTree` fails `input_gate_scene_change_panel`.
+  - A no-op guard drop fails `input_clear_buffer_drops_guard_press`.
+  - The console without the top rule fails `input_gate_console_then_menu` (its key closed the console under the menu).
+  - No focus handoff fails `input_gate_console_then_menu`.
+  - The menu without the top rule fails `input_gate_esc_top_only`.
+  - `Top` returning the oldest owner fails 38 unit tests.
+  - First round: a gate that gives input back on any close, a camera ignoring `UiWantsCursor`, and the old console Esc branch each fail the gate scenarios.
+- **Review round 1 on #126:** test-runner PASS at 39b7c89, plan-reviewer READY. The designer found 5 problems, all fixed in this round: the gate overwrote gameplay's `Enabled`, an out-of-tree open left the gate stuck, panels had no shared base, keys and focus didn't follow the top panel, and the guard press survived `ClearBuffer`. The top-panel rule is the orchestrator's decision, to be posted on #52. Merged `origin/dev` (M4.1a).
+- Checks run here (after the merge): `dotnet build` 0 warnings, `dotnet test` 850 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 116 of 116.
+- Merge overlap: M4.1b and M4.3b add `spawn_enemy` to the dev console; this PR changes the console's base class, `_Input`, `Open`/`Close` (now from the base) and removes its `_ExitTree`.
 
 ## 2026-12-12: M4.1a Enemy life and death (engine-free)
 
@@ -36,19 +71,6 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Animate only the mesh during spawn-in (for example rising out of the floor ring), since gravity still runs on the body.
   - Merge overlaps with M4.1d and M4.2a: the state guards in `TargetStateMachine`, `TargetPosture`, `TargetSnapshot` (the new `HpLeft`) and the resolver's batch HP check.
 - For M4.3b: a scenario where the player mashes LMB on a spawn point; the enemy must still start a windup within a data number of ticks of standing.
-
-## 2026-12-12: M4.6d Stacked input gate
-
-- **Engine-free gate:** `Ashgate.Combat.Input.InputGate`, a set of open owners compared by identity. It is held while any owner is open and releases only when the last one closes, in any order; opening an owner twice counts once, closing one that isn't open does nothing. `UiWantsCursor` is true exactly while it is held. `Open`/`Close` return true on the held/released transitions.
-- **Godot glue:** static `Ashgate.Controls.UiInputGate` holds the one gate. The first owner to open disables every `PlayerInput` (`PlayerInput.SetEnabledInTree`, which still also disables inputs added later) and shows the cursor; only the last close enables input again. It never sets a captured mouse itself: the camera takes the mouse back on its next frame.
-- **`IMouseCapture.UiWantsCursor`:** the camera reads the gate. While it is true, `WantedMouseMode` is Visible even when `CaptureWanted` is true, and `LookBlocked` is true. So the system menu's "recapture on close" waits until no other panel is open. `PlayerInput._Input` also treats a click as not gameplay input while the UI wants the cursor.
-- **Esc menu and dev console** now open and close through the gate (and close their owner in `_ExitTree`). Unchanged: the console still won't open over the menu, Esc while the console is in front closes the console, and the menu's close asks the camera to recapture. Changes: the console no longer saves and restores the mouse mode itself (the camera applies its wanted mode as soon as the gate is released, the same frame); and when the menu is open over the console (only possible from code today, as later panels will be), Esc goes to the menu, the top panel, instead of closing the console underneath. After that the console's text field has no focus until it is clicked or reopened (decision: left as is; nothing gameplay-side reads keys while the gate is held).
-- **Buffer hook:** `PlayerInput.ClearBuffer()` drops every buffered press. M4.6a calls it on death and revive.
-- **Unit tests** (`InputGateTests`, 42): all 36 open/close orders of three owners (only the last close releases, the cursor state follows), reopening while another is open, double open, closing a stranger, identity comparison, null owners.
-- **Scenarios:** `input_gate_console_then_menu` (debug only; the task's case: console, then the menu over it, Esc closes the menu, then the cursor stays shown, the camera wants Visible though capture is wanted, and keys, a click and mouse motion give no gameplay input until the console closes; then input and mouse-look come back), `input_gate_stacked_owners` (release builds too: the menu and a stand-in panel node in both closing orders), `input_clear_buffer` (two presses in the buffer, empty after the call, input still works). `system_menu*`, `dodge_system_menu`, `dev_console` and the input scenarios pass unchanged.
-- **Proved red:** a gate that gives input back on any close fails both gate scenarios (input enabled with an owner still open); a camera that ignores `UiWantsCursor` fails both; the old console Esc branch fails `input_gate_console_then_menu` (Esc closed the console instead of the menu); `InputGate.Close` reporting a release on every close fails 38 of the 42 unit tests.
-- Checks run here: `dotnet build` 0 warnings, `dotnet test` 767 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 111 of 111.
-- Merge overlap: M4.1b and M4.3b add `spawn_enemy` to the dev console; this PR changes only the console's `_ExitTree`, `_Input`, `Open` and `Close`.
 
 ## 2026-12-12: M4.0 Refine the M4 plan
 

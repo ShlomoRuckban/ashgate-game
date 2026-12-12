@@ -15,6 +15,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M4.2a telegraph zones** (#18) is merged (PR #124), so M4.2b telegraph zones in the game (#108) is unblocked.
 - Gates in M4 work as in M3 (SR decision, 2026-12-12): approved gated PRs (M4.2b, M4.5b, M4.5c) merge at once without `sr-playtest`, and SR playtests on the release PR. The 16 M4 working assumptions at the top of the plan are to be posted on #52.
 - **M4.1a** enemy life and death (#17) is merged (PR #123), so M4.1b enemy base in the game (#106) is unblocked.
+- **M4.4a** room and wave rules (#20) is merged (PR #125). M4.4b rooms in the game (#111) also needs M4.3b.
 - **M4.1d** poise, launch resistance and freeze budget (#118) is in review (PR #127). Once it merges, M4.1c player reactions to enemy hits (#107) is unblocked; it wires `HitStop.StartReceived` into the player.
 
 ## 2026-12-12: M4.1d Poise, launch resistance and the freeze budget
@@ -41,7 +42,32 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - (5) M4.1c: the pack scenario must also assert that a free tick comes (a dodge fires) within a set number of ticks, not only that frozen ticks stay within the budget.
   - (6) The density test checks `new FreezeBudget()`. When M4.1c moves the budget into data, the test must read the shipped file. The search is limited: no two non-attacks in a row, and windows start within the first 40 world ticks.
   - (9) M4.3d: an armored heavy still takes hit-stop, so check its zones stay readable.
-- Checked after the review fixes: `dotnet build` 0 warnings, 893 unit tests pass, Godot import clean, 108/108 scenarios.
+- Checked after the review fixes: `dotnet build` 0 warnings, 893 unit tests pass, Godot import clean, 108/108 scenarios. After merging M4.4a: 930 unit tests pass, import clean, 108/108 scenarios.
+
+## 2026-12-12: M4.4a Room and wave rules (engine-free)
+
+- **New in `Ashgate.Combat.Rooms`:** `RoomData` (waves of `WaveSpawn(Kind, SpawnPointId)` plus a per-wave `DelayTicks`) and `RoomFlow` (Open → Sealing → Sealed → waves → Cleared). Events (`SealStarted`, `SealCancelled`, `Sealed`, `WaveStarted` with its index and spawns, `Cleared`) go into a list the caller passes, each with its world tick.
+- **Sealing in two steps** (designer review: a seal that couldn't be undone locked a player who dodged back out past the closing gate outside, with wave 0 alive):
+  - `PlayerOnEntryTrigger(playerLiving, tick, events)`: the owner calls it on **every world tick for each player overlapping the trigger**, not only on body-entered, so a player revived on the trigger still seals the room. A living player in an Open room with waves moves it to Sealing (`SealStarted`: the entry gate starts closing). No wave yet.
+  - `EntryGateClosed(livingPlayerInside, tick, events)`: the owner calls it when the gate finishes closing. With a living player inside the room, it confirms the seal (`Sealed`) and starts the first wave, after that wave's delay. With none, the room goes back to Open (`SealCancelled`: reopen the gate) and can seal again.
+- **Waves:** each spawn of a starting wave gets an `EnemyId`, unique within the room. The owner reports deaths with `EnemyDied(id, tick, events)` whatever state the enemy is in (spawning in counts); unknown or repeated ids are ignored. The last death of a wave starts the next one on that tick, or after its `DelayTicks` (`Update(tick, events)` starts a wave whose delay ran out). The first wave's delay counts from the seal. The last death of the last wave clears the room on that tick.
+- **Gates:** `EntryGateOpen` is true while Open or Cleared (both gates open on clear; design.md: gates "seal until it is cleared"). `ExitGateOpen` is true once Cleared, and always in a corridor.
+- **Corridor vs dropped waves:** a room authored with no waves is a corridor and never seals. A room whose waves were **all dropped** by sanitizing (`RoomData.AllWavesDropped`) still counts as a combat room: a living player on its trigger seals and clears it on the same tick (`Sealed`, then `Cleared`, with no gate motion), so a run can't get stuck on it. The sanitizer adds a problem line for it.
+- **Sanitizing:** `RoomData.Sanitized(knownKinds, spawnPointIds, out problems)` takes the enemy kinds that exist and the room's spawn point ids as inputs, because the room scene owns its points. It reports and skips unknown or empty kinds, missing spawn points, a spawn point used twice in one wave, and missing entries, and drops a wave left with no spawns. Wave delays are clamped into 0 to 300 ticks (`MaxDelayTicks`), with a problem line. Null kind or spawn point sets throw `ArgumentNullException`. The `RoomFlow` constructor rejects null waves, spawn lists and spawns, and data marked `AllWavesDropped` that still has waves (`ArgumentException`). It also ends an empty wave on the tick it starts, in case it is given unsanitized data.
+- **Working assumptions (coordinator decisions, to go to #52):** the two-step seal, seal-and-clear for a room with every wave dropped, and the 300-tick clamp. Per-wave delays default to 0. A delay of 75 ticks or more ends combos between waves (combo timeout 120, spawn-in 45).
+- **For M4.4b:**
+  - M4.4b owns the Godot room resource (`config/rooms/*.tres`), its loader into `RoomData`, and turning sanitize problems into warnings (the plan's M4.4b task now says so).
+  - Add a CI check (a scenario or test) that every shipped room sanitizes with zero problems. M4.4c applies it to the dungeon's rooms.
+  - Call `PlayerOnEntryTrigger` every tick for each overlapping player, and `EntryGateClosed` when the gate finishes closing.
+  - Put a stuck or out-of-bounds enemy back at its spawn point keeping the same node and id: never free and respawn it. Add a scenario that checks `AliveEnemies.Count` equals the room's live enemy nodes after a reset.
+  - HUD and glue: an empty `AliveEnemies` during a wave delay doesn't mean clear; only `Phase` and the `Cleared` event do.
+  - The living flag stays true until M4.6a.
+- **For M8:** a sealed room with no living player inside softlocks a party (for example when every player inside is out and the rest are outside). Enemy ids are per room, so the server reports deaths by (room, id).
+- **Tests:** `RoomFlowTests` (21) and `RoomDataTests` (16 cases). Proved red (each mutation fails at least the named test):
+  - The first round: without the living check, the out-player test fails; without the Open check, `It_seals_only_once`; starting the next wave on every death fails 4 tests; without ending empty waves, the unsanitized-empty-wave test; counting repeated deaths, the repeated-report test; not dropping empty waves fails 3 sanitizing tests; skipping the kind or spawn point check fails their tests.
+  - The review round: a gate closed with nobody inside that still seals fails the reopen test; starting the wave on the trigger fails 6 tests; treating a room with every wave dropped as a corridor fails 2; no duplicate check, no null-spawn check, resetting delays to 0, or losing the dropped flag on a second sanitize each fail their test.
+- **Review:** test-runner PASS at e5d7833 (751 unit tests, 108/108 scenarios); plan-reviewer READY; the designer's softlock and robustness findings are fixed in the review round above.
+- Checks run here after merging `origin/dev` (M4.1a, then M4.2a) and both review rounds: `dotnet build` 0 warnings, `dotnet test` 884 passed, import clean, `tools/run-scenarios.sh` 108 of 108.
 
 ## 2026-12-12: M4.2a Telegraph zones (engine-free)
 

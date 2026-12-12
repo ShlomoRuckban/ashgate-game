@@ -46,7 +46,7 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <summary>
     /// The enemy kind's data. When set, its life numbers win over this scene's exports: <see cref="EnemyKindData.MaxHp"/>
     /// replaces <see cref="MaxHp"/>, its flinch and stagger ticks replace <see cref="FlinchTicks"/> and the default stagger,
-    /// and its max poise and launch rule replace the defaults.
+    /// and its poise numbers and launch rule replace the defaults.
     /// </summary>
     [Export] public EnemyKindData? Kind { get; set; }
 
@@ -199,7 +199,7 @@ public partial class Enemy : CharacterBody3D, IHittable
             {
                 FlinchTicks = kind.FlinchTicks,
                 StaggerTicks = kind.StaggerTicks,
-                Poise = new PoiseTuning { MaxPoise = kind.MaxPoise },
+                Poise = kind.ToPoiseTuning(),
                 Launch = kind.Launch,
             };
         _life = new EnemyLife(new EnemyTuning

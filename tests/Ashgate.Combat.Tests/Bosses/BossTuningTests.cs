@@ -7,7 +7,8 @@ namespace Ashgate.Combat.Tests.Bosses;
 
 public class BossTuningTests
 {
-    private static EnemyAttack Attack(string id) => new() { Id = id, Zones = [new EnemyAttackZone(ZoneShape.Circle(2f))], Range = 3f };
+    // A windup of 30 lets one dodge cover it after the reaction time and the dealt hit-stop (the avoidability check).
+    private static EnemyAttack Attack(string id) => new() { Id = id, Zones = [new EnemyAttackZone(ZoneShape.Circle(2f))], WindupTicks = 30, Range = 3f };
 
     private static BossPhase Phase(float threshold, params string[] ids) => new()
     {

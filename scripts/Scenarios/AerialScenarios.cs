@@ -1,0 +1,311 @@
+using System.Collections.Generic;
+using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Movement;
+using Ashgate.Combat.Targets;
+using Ashgate.Controls;
+using Ashgate.Testing;
+using Godot;
+
+namespace Ashgate.Scenarios;
+
+/// <summary>Per-frame record of the player's air time for the aerial scenarios: jumps, landings, aerial starts, slams and frozen frames.</summary>
+internal sealed class AirWatch
+{
+    public readonly record struct AirStart(int Frame, int Step, float Height, float VerticalSpeed);
+
+    public List<int> Jumps { get; } = [];
+    public List<int> Landings { get; } = [];
+    public List<AirStart> AirStarts { get; } = [];
+    public List<(int Frame, float Height)> Slams { get; } = [];
+
+    /// <summary>Ground chain steps started.</summary>
+    public int GroundStarts;
+
+    /// <summary>Frames the player's gameplay clock was frozen by hit-stop while off the floor.</summary>
+    public int FrozenInAir;
+
+    /// <summary>Frame the slam's recovery started (the landing tick), and the frame the slam ended.</summary>
+    public int SlamRecoveryAt = -1;
+    public int SlamEndedAt = -1;
+
+    private bool _wasSlamDropping;
+    private bool _wasSlam;
+
+    public void Observe(ScenarioContext ctx)
+    {
+        var player = AttackWatch.Player(ctx);
+        var events = player.LastEvents;
+        var chain = player.Motor.Chain;
+        if (player.InHitStop && !player.StandsOnFloor) FrozenInAir++;
+        if (events.HasFlag(MotorEvents.Jumped)) Jumps.Add(ctx.Frame);
+        if (events.HasFlag(MotorEvents.Landed)) Landings.Add(ctx.Frame);
+        if (events.HasFlag(MotorEvents.SlamStarted)) Slams.Add((ctx.Frame, player.FloorDistance));
+        if (events.HasFlag(MotorEvents.AttackStarted) && chain.Step is not null) GroundStarts++;
+        else if (events.HasFlag(MotorEvents.AttackStarted) && chain.AirStep is { } step)
+            AirStarts.Add(new AirStart(ctx.Frame, step, player.FloorDistance, player.Motor.Velocity.Y));
+        var dropping = chain.IsSlam && chain.Phase != AttackPhase.Recovery;
+        if (_wasSlamDropping && chain.IsSlam && chain.Phase == AttackPhase.Recovery) SlamRecoveryAt = ctx.Frame;
+        if (_wasSlam && !chain.IsSlam) SlamEndedAt = ctx.Frame;
+        _wasSlamDropping = dropping;
+        _wasSlam = chain.IsSlam;
+    }
+}
+
+/// <summary>Jump and LMB tapped on the same tick: the jump starts on that tick and the aerial attack on the next one, while rising.</summary>
+public sealed class JumpLmbSameTickScenario : Scenario
+{
+    private const int TapAt = 20;
+    private const int Last = 80;
+
+    private readonly AirWatch _air = new();
+
+    public override string Name => "jump_lmb_same_tick_aerial";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => new LaunchWatch().Setup(ctx, yaw: Mathf.Pi), "player in the open, facing away from the dummy")
+            .Check(TapAt - 1, "the player stands on the floor", ctx => AttackWatch.Player(ctx).Motor.State == MotorState.Grounded)
+            .Tap(TapAt, InputActions.Jump)
+            .Tap(TapAt, InputActions.AttackLeft);
+        for (var f = TapAt; f <= Last; f++) s.At(f, _air.Observe, "watch the air time");
+        s.Check(Last, "the jump on the tapped tick, the aerial attack on the next tick, rising, and no ground attack", ctx =>
+            {
+                ctx.Log($"jumps {string.Join(",", _air.Jumps)} air starts {string.Join(",", _air.AirStarts)}");
+                return _air.Jumps.Count == 1 && _air.Jumps[0] <= TapAt + 1 && _air.AirStarts.Count >= 1
+                    && _air.AirStarts[0] is { Step: 1 } a && a.Frame == _air.Jumps[0] + 1 && a.VerticalSpeed > 0f
+                    && _air.GroundStarts == 0;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// Jumping in place and clicking LMB every other tick through the whole air time gives at most the data's
+/// aerial chain, and the player lands; after landing a new jump allows a new aerial chain.
+/// </summary>
+public sealed class AirChainOncePerAirtimeScenario : Scenario
+{
+    private const int JumpAt = 20;
+    private const int Last = 200;
+
+    private readonly AirWatch _air = new();
+    private int _secondJumpAt = -1;
+
+    public override string Name => "air_chain_once_per_airtime";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => new LaunchWatch().Setup(ctx, yaw: Mathf.Pi), "player in the open, facing away from the dummy")
+            .Check(JumpAt - 1, "the player stands on the floor", ctx => AttackWatch.Player(ctx).Motor.State == MotorState.Grounded)
+            .Press(JumpAt, InputActions.Jump);
+        for (var f = JumpAt; f <= Last; f++)
+        {
+            var frame = f;
+            s.At(f, ctx =>
+            {
+                _air.Observe(ctx);
+                if (frame == JumpAt + 2) ctx.SendNextFrame(InputActions.Jump, false);
+                var landed = _air.Landings.Count > 0;
+                if (!landed && frame > JumpAt) ctx.SendNextFrame(InputActions.AttackLeft, frame % 2 == 0);
+                if (landed && _secondJumpAt < 0 && frame >= _air.Landings[0] + 10 && !AttackWatch.Player(ctx).Motor.Chain.IsAttacking)
+                {
+                    _secondJumpAt = frame;
+                    ctx.SendNextFrame(InputActions.AttackLeft, false);
+                    ctx.SendNextFrame(InputActions.Jump, true);
+                }
+                if (_secondJumpAt > 0 && frame == _secondJumpAt + 1) ctx.SendNextFrame(InputActions.Jump, false);
+                if (_secondJumpAt > 0 && frame == _secondJumpAt + 6) ctx.SendNextFrame(InputActions.AttackLeft, true);
+                if (_secondJumpAt > 0 && frame == _secondJumpAt + 7) ctx.SendNextFrame(InputActions.AttackLeft, false);
+            }, "jump, click through the air time, land, jump again");
+        }
+        s.Check(Last, "at most the aerial chain in the first air time, which ended in a landing; a new chain after the next jump", ctx =>
+            {
+                var count = AttackWatch.Player(ctx).Motor.Chain.Tuning.Air.Count;
+                ctx.Log($"jumps {string.Join(",", _air.Jumps)} landings {string.Join(",", _air.Landings)} air starts {string.Join(",", _air.AirStarts)}");
+                if (_air.Landings.Count == 0 || _air.Jumps.Count < 2) return false;
+                var first = _air.AirStarts.Where(a => a.Frame < _air.Landings[0]).ToList();
+                var second = _air.AirStarts.Where(a => a.Frame > _air.Jumps[1]).ToList();
+                return first.Count == count && first.Select(a => a.Step).SequenceEqual(Enumerable.Range(1, count))
+                    && second.Count >= 1 && second[0].Step == 1;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// Launch, jump, two aerial hits keep the dummy airborne, then S+LMB in the air slams it down and it lands downed.
+/// The dummy's air time stays within the juggle bound (plus hit-stop in world ticks), and the player's own
+/// hit-stop in the air is at most one freeze per aerial attack and the slam. Screenshots of the juggle.
+/// </summary>
+public sealed class LaunchJuggleSlamScenario : Scenario
+{
+    private const int Begin = 20;
+    private const int Last = 260;
+
+    // Taps take two ticks to reach gameplay; at 1.5 m/s (the slowed fall) that is 0.05 m lower.
+    private const float SlamHeightMargin = 0.1f;
+
+    private readonly LaunchWatch _w = new();
+    private readonly AirWatch _air = new();
+    private int _phase;
+    private int _jumpAt = -1;
+    private bool _shotJuggle;
+    private bool _shotSlam;
+    private bool _shotDown;
+
+    public override string Name => "launch_juggle_slam";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => _w.Setup(ctx), "player 1 m in front of the dummy");
+        LaunchWatch.EveryFrame(s, _w, Begin, Last, Drive);
+        s.Check(Last, "launcher, then A1 and A2 on the airborne dummy, then the slam on it while still airborne", ctx =>
+            {
+                var p = LaunchWatch.Player(ctx);
+                ctx.Log($"hits: {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId}/{h.Hit.Outcome}/{h.Before}@{h.Hit.Tick}"))}");
+                ctx.Log($"air starts {string.Join(",", _air.AirStarts)} slams {string.Join(",", _air.Slams)}");
+                var ids = _w.Hits.Where(h => h.Hit.Outcome == HitOutcome.Hit).Select(h => h.Hit.AttackId).ToList();
+                return ids.SequenceEqual([p.LauncherAttackId, p.AirAttackId(1), p.AirAttackId(2), p.SlamAttackId])
+                    && _w.Hits.Skip(1).All(h => h.Before == TargetState.Airborne)
+                    && _w.Hits[3].Hit.Kind == AttackKind.Slam;
+            })
+            .Check(Last, "the slam drove the dummy down: it landed downed within a few ticks of the slam's hit-stop", ctx =>
+            {
+                var i = _w.Hits.FindLastIndex(h => h.Hit.Kind == AttackKind.Slam);
+                ctx.Log($"slam hit at {(i < 0 ? "-" : _w.Hits[i].Hit.Tick)}, landed at {_w.LandWorldTick}, changes {string.Join(", ", _w.Changes)}");
+                if (i < 0) return false;
+                var hit = _w.Hits[i].Hit;
+                return _w.LandWorldTick is { } land
+                    && land > hit.Tick && land - hit.Tick <= hit.Reaction.HitStopTicks + 12
+                    && _w.Changes.SkipWhile(c => c.State != TargetState.Airborne).Select(c => c.State).Take(2).SequenceEqual([TargetState.Airborne, TargetState.Downed]);
+            })
+            .Check(Last, "the dummy's air time stays within the juggle bound (own ticks) and the bound plus hit-stop (world ticks)", ctx =>
+            {
+                var bound = JuggleMath.AirtimeBoundTicks(LaunchWatch.Dummy(ctx).State.Tuning);
+                if (_w.LaunchOwnTick is not { } up || _w.LandOwnTick is not { } down || _w.LaunchWorldTick is not { } wUp || _w.LandWorldTick is not { } wDown) return false;
+                ctx.Log($"airtime {down - up} own, {wDown - wUp} world ticks; bound {bound}, hit-stop {_w.HitStopInAirtime}");
+                return down - up <= bound && wDown - wUp <= bound + _w.HitStopInAirtime;
+            })
+            .Check(Last, "the player's hit-stop in the air is at most one freeze per aerial attack and the slam", ctx =>
+            {
+                var t = LaunchWatch.Player(ctx).Motor.Chain.Tuning;
+                var bound = t.Air.Sum(a => a.HitStopTicks) + t.Slam.HitStopTicks;
+                ctx.Log($"player frozen in the air {_air.FrozenInAir} frames, bound {bound}");
+                return _air.FrozenInAir > 0 && _air.FrozenInAir <= bound;
+            })
+            .Check(Last, "the slam started at or above its minimum height, and the player landed", ctx =>
+                _air.Slams.Count == 1 && _air.Slams[0].Height >= LaunchWatch.Player(ctx).Motor.Chain.Tuning.SlamMinHeight
+                && _air.SlamRecoveryAt > 0)
+            .End(Last);
+    }
+
+    private void Drive(ScenarioContext ctx)
+    {
+        _air.Observe(ctx);
+        var player = LaunchWatch.Player(ctx);
+        var dummy = LaunchWatch.Dummy(ctx);
+        var chain = player.Motor.Chain;
+        switch (_phase)
+        {
+            case 0 when ctx.Frame == Begin:
+                _w.TapLaunch(ctx);
+                _phase = 1;
+                break;
+            case 1 when ctx.Frame == Begin + AttackWatch.InputLatency:
+                // A side view for the screenshots, once the launcher faced the dummy.
+                PlayerMovementScenario.Camera(ctx).SetLook(Mathf.DegToRad(100), Mathf.DegToRad(-10));
+                break;
+            case 1 when _w.Launches.Count == 1 && !chain.IsAttacking && player.Motor.State == MotorState.Grounded:
+                _jumpAt = ctx.Frame;
+                ctx.SendNextFrame(InputActions.Jump, true);
+                _phase = 2;
+                break;
+            case 2 when player.Motor.State == MotorState.Airborne && !chain.IsAttacking:
+                _w.Attacks.Tap(ctx, InputActions.AttackLeft);
+                _phase = 3;
+                break;
+            case 3 when chain is { AirStep: 1, InChainWindow: true }:
+                _w.Attacks.Tap(ctx, InputActions.AttackLeft);
+                _phase = 4;
+                break;
+            case 4 when chain.AirStep == 2 && chain.CanCancel(AttackCancels.Slam)
+                && player.FloorDistance >= chain.Tuning.SlamMinHeight + SlamHeightMargin:
+                _w.TapLaunch(ctx);
+                ctx.SendNextFrame(InputActions.Jump, false);
+                _phase = 5;
+                break;
+        }
+        if (!_shotJuggle && _w.Hits.Count(h => h.Hit.Outcome == HitOutcome.Hit) == 3)
+        {
+            _shotJuggle = true;
+            ctx.Screenshot("juggle");
+        }
+        if (!_shotSlam && chain.IsSlam && chain.Phase == AttackPhase.Active)
+        {
+            _shotSlam = true;
+            ctx.Screenshot("slam");
+        }
+        if (!_shotDown && _air.Slams.Count == 1 && dummy.State.State == TargetState.Downed && dummy.State.StateTicksLeft < dummy.State.Tuning.DownedTicks - 5)
+        {
+            _shotDown = true;
+            ctx.Screenshot("slammed_down");
+        }
+    }
+}
+
+/// <summary>
+/// A slam on a standing dummy is a normal hit (it flinches, is knocked back and stays upright), and after
+/// landing the player recovers for exactly the slam's recovery ticks.
+/// </summary>
+public sealed class SlamStandingTargetScenario : Scenario
+{
+    private const int JumpAt = 20;
+    private const int Last = 160;
+
+    private readonly LaunchWatch _w = new();
+    private readonly AirWatch _air = new();
+    private bool _sent;
+    private Vector3 _dummyStart;
+
+    public override string Name => "slam_standing_target";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => _w.Setup(ctx), "player 1 m in front of the dummy")
+            .At(JumpAt - 1, ctx => _dummyStart = LaunchWatch.Dummy(ctx).GlobalPosition, "remember where the dummy stands")
+            .Press(JumpAt, InputActions.Jump);
+        LaunchWatch.EveryFrame(s, _w, JumpAt, Last, ctx =>
+        {
+            _air.Observe(ctx);
+            var player = LaunchWatch.Player(ctx);
+            if (_sent || player.Motor.State != MotorState.Airborne) return;
+            if (player.FloorDistance < player.Motor.Chain.Tuning.SlamMinHeight + 0.15f) return;
+            _sent = true;
+            _w.TapLaunch(ctx);
+            ctx.SendNextFrame(InputActions.Jump, false);
+        });
+        s.Check(Last, "one slam hit on the standing dummy: it flinched, was pushed back and never went airborne or down", ctx =>
+            {
+                var dummy = LaunchWatch.Dummy(ctx);
+                ctx.Log($"hits {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId}/{h.Before}"))} changes {string.Join(", ", _w.Changes)}; moved {dummy.GlobalPosition.DistanceTo(_dummyStart):0.000} m");
+                return _w.Hits.Count == 1 && _w.Hits[0] is { Hit: { Kind: AttackKind.Slam, Outcome: HitOutcome.Hit } }
+                    && _w.Changes.Select(c => c.State).Contains(TargetState.Flinch)
+                    && _w.Changes.All(c => c.State is not (TargetState.Airborne or TargetState.Downed))
+                    && dummy.GlobalPosition.DistanceTo(_dummyStart) > 0.2f;
+            })
+            .Check(Last, "after landing the slam recovers for exactly its recovery ticks", ctx =>
+            {
+                var recovery = LaunchWatch.Player(ctx).Motor.Chain.Tuning.Slam.RecoveryTicks;
+                ctx.Log($"slam recovery from {_air.SlamRecoveryAt} to {_air.SlamEndedAt}, data {recovery}");
+                return _air.Slams.Count == 1 && _air.SlamRecoveryAt > 0 && _air.SlamEndedAt - _air.SlamRecoveryAt == recovery;
+            })
+            .End(Last);
+    }
+}

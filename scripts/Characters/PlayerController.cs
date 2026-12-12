@@ -482,7 +482,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var length = step.Length();
         if (length < 1e-5f) return true;
         var ahead = GlobalPosition + step / length * (length + LedgeProbeMargin);
-        var query = PhysicsRayQueryParameters3D.Create(ahead + Vector3.Up * LedgeProbeDepth, ahead + Vector3.Down * LedgeProbeDepth, LedgeProbeMask);
+        using var query = PhysicsRayQueryParameters3D.Create(ahead + Vector3.Up * LedgeProbeDepth, ahead + Vector3.Down * LedgeProbeDepth, LedgeProbeMask);
         return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
     }
 
@@ -494,7 +494,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         // From a little above the feet, so a body resting on a surface still finds it.
         var from = GlobalPosition + Vector3.Up * 0.05f;
-        var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * FloorProbeRange, LedgeProbeMask | TrainingDummy.EnemiesLayer);
+        using var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * FloorProbeRange, LedgeProbeMask | TrainingDummy.EnemiesLayer);
         var hit = GetWorld3D().DirectSpaceState.IntersectRay(query);
         return hit.Count > 0 ? MathF.Max(0f, GlobalPosition.Y - hit["position"].AsVector3().Y) : float.PositiveInfinity;
     }

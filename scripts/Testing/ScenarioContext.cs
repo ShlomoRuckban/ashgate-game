@@ -31,11 +31,16 @@ public sealed class ScenarioContext(SceneTree tree, Node scene)
     /// </summary>
     public Action<string, bool> SendNextFrame { get; internal init; } = (_, _) => { };
 
-    /// <summary>In screenshot mode, saves the state a Check on frame <see cref="Frame"/> + 1 sees, like a <c>Screenshot</c> step there.</summary>
-    public Action<string> ScreenshotNextFrame { get; internal init; } = _ => { };
-
     [DoesNotReturn]
     public static void Fail(string message) => throw new ScenarioFailure(message);
 
     public void Log(string message) => GD.Print($"[scenario] frame {Frame}: {message}");
+
+    internal System.Action<string>? ScreenshotHandler { get; set; }
+
+    /// <summary>
+    /// Saves a screenshot now, for shots keyed off observed state (screenshot mode only).
+    /// It shows the state after this frame's gameplay tick, so it is named after the next frame.
+    /// </summary>
+    public void Screenshot(string label) => ScreenshotHandler?.Invoke(label);
 }

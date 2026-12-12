@@ -86,7 +86,7 @@ public sealed class AttackChainScenario : Scenario
         if (chain is { Step: { } step, Attack: { } attack })
         {
             if (chain.Phase == AttackPhase.Active && chain.Tick == attack.StartupTicks && _shot.Add(step))
-                ctx.ScreenshotNextFrame($"{PlayerController.StepName(step)}_active");
+                ctx.Screenshot($"{PlayerController.StepName(step)}_active");
             var want = step.Button == AttackButton.Left ? _rmbFrame < 0 : _rmbFrame >= 0;
             if (want && !chain.Tuning.IsFinisher(step) && chain.Tick == attack.ChainWindow.Start + 1 - AttackWatch.InputLatency)
                 _w.Tap(ctx, step.Button == AttackButton.Left ? InputActions.AttackLeft : InputActions.AttackRight);
@@ -351,7 +351,7 @@ public sealed class WarriorAttackDataScenario : Scenario
                     ScenarioContext.Fail($"{a.Id} hitbox starts {-a.HitboxOffset.Z - a.HitboxSize.Z / 2:F2} m ahead");
             return true;
         })
-        .Check(1, "each step's hitbox carries its attack id, the data's damage and box, and the player as attacker", ctx =>
+        .Check(1, "each step's hitbox carries its attack id, the data's damage and box, the player as attacker and the Players team", ctx =>
         {
             var p = AttackWatch.Player(ctx);
             var t = p.Motor.Chain.Tuning;
@@ -361,7 +361,7 @@ public sealed class WarriorAttackDataScenario : Scenario
                     var step = new ChainStep(button, i);
                     var data = t[step];
                     if (p.HitboxOf(step) is not { } box || box.AttackId != p.AttackId(step) || box.Damage != data.Damage
-                        || box.Attacker != p || !box.Size.IsEqualApprox(new Godot.Vector3(data.HitboxSize.X, data.HitboxSize.Y, data.HitboxSize.Z))
+                        || box.Attacker != p || box.Team != Team.Players || box.AttackTeam != Team.Players || !box.Size.IsEqualApprox(new Godot.Vector3(data.HitboxSize.X, data.HitboxSize.Y, data.HitboxSize.Z))
                         || !(box.Offset + new Godot.Vector3(0, box.Size.Y / 2, 0)).IsEqualApprox(new Godot.Vector3(data.HitboxOffset.X, data.HitboxOffset.Y, data.HitboxOffset.Z)))
                         ScenarioContext.Fail($"hitbox of {PlayerController.StepName(step)} doesn't match its data");
                 }

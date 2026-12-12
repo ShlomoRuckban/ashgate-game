@@ -10,6 +10,9 @@ public enum TargetState
 
     /// <summary>Reeling from a hit for <see cref="TargetTuning.FlinchTicks"/>.</summary>
     Flinch,
+
+    /// <summary>Knocked off balance for <see cref="TargetTuning.StaggerTicks"/>; an attacker doesn't swing.</summary>
+    Staggered,
 }
 
 /// <summary>Tunable numbers for a <see cref="TargetStateMachine"/>. <see cref="Sanitized"/> replaces bad values.</summary>
@@ -17,6 +20,9 @@ public sealed record TargetTuning
 {
     /// <summary>Ticks a landed hit keeps the target flinching (0 = never flinches).</summary>
     public int FlinchTicks { get; init; } = 12;
+
+    /// <summary>Ticks a stagger lasts (0 = never staggers).</summary>
+    public int StaggerTicks { get; init; } = 90;
 
     /// <summary>Downward acceleration while off the floor, m/s².</summary>
     public float Gravity { get; init; } = 28f;
@@ -33,6 +39,11 @@ public sealed record TargetTuning
         {
             problems.Add($"{nameof(FlinchTicks)} {FlinchTicks} must be 0 or more; using {defaults.FlinchTicks}");
             result = result with { FlinchTicks = defaults.FlinchTicks };
+        }
+        if (StaggerTicks < 0)
+        {
+            problems.Add($"{nameof(StaggerTicks)} {StaggerTicks} must be 0 or more; using {defaults.StaggerTicks}");
+            result = result with { StaggerTicks = defaults.StaggerTicks };
         }
         if (!(Gravity > 0f) || !float.IsFinite(Gravity))
         {
@@ -91,12 +102,23 @@ public sealed class TargetStateMachine
     /// <summary>Ticks of the target's own clock the current horizontal drive still lasts.</summary>
     public int DriveTicksLeft => _planarTicksLeft;
 
-    /// <summary>Applies a resolved hit. A landed hit (re)starts the flinch; an avoided one changes nothing.</summary>
+    /// <summary>
+    /// Applies a resolved hit. A landed hit (re)starts the flinch; an avoided
+    /// one changes nothing, and a hit doesn't cut a stagger short.
+    /// </summary>
     public void TakeHit(HitOutcome outcome)
     {
-        if (outcome != HitOutcome.Hit || Tuning.FlinchTicks <= 0) return;
+        if (outcome != HitOutcome.Hit || Tuning.FlinchTicks <= 0 || State == TargetState.Staggered) return;
         State = TargetState.Flinch;
         StateTicksLeft = Tuning.FlinchTicks;
+    }
+
+    /// <summary>(Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch.</summary>
+    public void Stagger()
+    {
+        if (Tuning.StaggerTicks <= 0) return;
+        State = TargetState.Staggered;
+        StateTicksLeft = Tuning.StaggerTicks;
     }
 
     /// <summary>
@@ -127,9 +149,8 @@ public sealed class TargetStateMachine
     }
 
     /// <summary>
-    /// One tick of the target's clock. The flinch ends after
-    /// <see cref="TargetTuning.FlinchTicks"/> steps; a drive runs for its ticks;
-    /// gravity pulls while off the floor.
+    /// One tick of the target's clock. A flinch or stagger ends after its
+    /// ticks; a drive runs for its ticks; gravity pulls while off the floor.
     /// </summary>
     public void Step(float delta = DefaultTickSeconds)
     {

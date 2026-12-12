@@ -171,11 +171,9 @@ public partial class ScenarioRunner : Node
                             if (pressed) _held.Add(action);
                             else _held.Remove(action);
                         },
-                        ScreenshotNextFrame = label =>
-                        {
-                            if (_screenshotDir is not null) Capture(label, _context!.Frame + 1);
-                        },
                     };
+                    var ctx = _context;
+                    ctx.ScreenshotHandler = label => { if (_screenshotDir is not null) Capture(label, ctx.Frame + 1); };
                     _phase = Phase.Running;
                     RunFrame();
                 }

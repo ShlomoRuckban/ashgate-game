@@ -168,6 +168,60 @@ public class DownAttackTests
     }
 
     [Fact]
+    public void An_F_pressed_with_a_dodge_does_not_fire_after_it()
+    {
+        // Shorter than the attack buffer, so only the drop keeps the press from firing after it.
+        var dodge = new DodgeTuning { StartupTicks = 1, InvulnerableTicks = 1, RecoveryTicks = 1, BufferTicks = 9 };
+        var sim = new AttackSim(Tuning(), dodge, launcher: true, downAttack: true);
+        sim.Tick(CommandKind.Dodge, CommandKind.DownAttack);
+        sim.IdleUntil(sim.Now + 20);
+        Assert.Equal(MotorState.Grounded, sim.Motor.State);
+        Assert.Empty(sim.DownAttacks());
+    }
+
+    [Fact]
+    public void The_down_attack_waits_out_the_guard_release_lock()
+    {
+        var guard = new GuardTuning();
+        var sim = new AttackSim(Tuning(), guard: guard, launcher: true, downAttack: true);
+        sim.GuardHeld = true;
+        sim.Tick(CommandKind.Guard);
+        sim.GuardHeld = false;
+        sim.Tick();
+        Assert.False(sim.Motor.CanDownAttack);
+        for (var tick = 1; tick <= guard.GuardReleaseTicks; tick++)
+            Assert.Equal(tick == guard.GuardReleaseTicks, sim.Tick(CommandKind.DownAttack).HasFlag(MotorEvents.DownAttackStarted));
+    }
+
+    [Fact]
+    public void Q_beats_F_and_an_F_pressed_while_guarding_never_fires_after_the_release()
+    {
+        // No release lock, so only dropping the press while guarding keeps it from firing on the release.
+        var sim = new AttackSim(Tuning(), guard: new GuardTuning { GuardReleaseTicks = 0 }, launcher: true, downAttack: true);
+        sim.GuardHeld = true;
+        var events = sim.Tick(CommandKind.Guard, CommandKind.DownAttack);
+        Assert.True(events.HasFlag(MotorEvents.GuardStarted));
+        Assert.False(events.HasFlag(MotorEvents.DownAttackStarted));
+        sim.Tick(CommandKind.DownAttack);
+        sim.GuardHeld = false;
+        sim.IdleUntil(sim.Now + 20);
+        Assert.Empty(sim.DownAttacks());
+    }
+
+    [Fact]
+    public void Q_does_not_cancel_the_down_attack()
+    {
+        var sim = new AttackSim(Tuning(), guard: new GuardTuning(), launcher: true, downAttack: true);
+        sim.Tick(CommandKind.DownAttack);
+        var down = sim.Now;
+        sim.GuardHeld = true;
+        sim.IdleUntil(down + sim.Chains.DownAttack.TotalTicks - 1);
+        Assert.True(sim.Motor.Chain.IsDownAttack);
+        Assert.DoesNotContain(sim.Log, r => r.Events.HasFlag(MotorEvents.GuardStarted));
+        Assert.True(sim.Tick().HasFlag(MotorEvents.GuardStarted));
+    }
+
+    [Fact]
     public void A_jump_wins_over_F_on_the_same_tick_and_F_does_nothing_in_the_air()
     {
         var sim = Sim();
@@ -237,6 +291,7 @@ public class DownAttackTests
     {
         var down = new AttackChainTuning().DownAttack;
         Assert.Equal(0f, down.KnockbackDistance);
+        Assert.Equal(AttackCancels.Dodge, down.CancelledBy);
         Assert.True(down.HitboxOffset.Y + down.HitboxSize.Y / 2 < new AttackChainTuning().Left[0].HitboxOffset.Y);
         down.Sanitized(out var problems);
         Assert.Empty(problems);

@@ -48,6 +48,18 @@ public class ComboCounterTests
         Assert.Equal(0, c.LastHitTick);
     }
 
+    [Theory]
+    [InlineData(HitOutcome.Blocked)]
+    [InlineData(HitOutcome.PerfectGuard)]
+    public void A_guarded_hit_does_not_add(HitOutcome outcome)
+    {
+        var c = Counter();
+        c.Register(Hit(), 0);
+        Assert.False(c.Register(Hit(outcome: outcome), 1));
+        Assert.Equal(1, c.Count);
+        Assert.Equal(0, c.LastHitTick);
+    }
+
     [Fact]
     public void Hits_by_other_attackers_do_not_add()
     {

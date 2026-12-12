@@ -50,6 +50,9 @@ public interface IDownAttackActions
 {
     /// <summary>Uses up a waiting F press. The motor asks only when the down attack may start now.</summary>
     bool TryTakeDownAttack(out InputCommand press);
+
+    /// <summary>Uses up every F press not used yet; called when a dodge starts and while guarding, so none fires after.</summary>
+    void DropDownAttacks();
 }
 
 /// <summary>
@@ -66,7 +69,6 @@ public sealed class BufferedDownAttackActions(InputBuffer buffer, int bufferTick
         return buffer.TryConsume(now, c => c.Kind == CommandKind.DownAttack && now - c.Tick <= bufferTicks, out press);
     }
 
-    /// <summary>Uses up every F press not used yet, whatever its age.</summary>
     public void DropDownAttacks() => buffer.ConsumeAll(c => c.Kind == CommandKind.DownAttack);
 }
 

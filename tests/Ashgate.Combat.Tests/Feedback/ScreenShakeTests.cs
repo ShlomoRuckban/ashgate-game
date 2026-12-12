@@ -200,6 +200,29 @@ public class HitFeedbackRulesTests
     }
 
     [Fact]
+    public void Guarded_hits_show_no_impact_or_number_and_a_guard_break_shows_both()
+    {
+        foreach (var guarded in new[] { HitOutcome.Blocked, HitOutcome.PerfectGuard })
+        {
+            Assert.False(HitFeedbackRules.ShowsImpact(Event(Other, guarded)));
+            Assert.False(HitFeedbackRules.ShowsNumber(Event(Player, guarded), Player));
+            Assert.Equal(0f, HitFeedbackRules.ShakeStrength(Event(Player, guarded), Player, Tuning));
+        }
+        var broken = Event(Player, HitOutcome.GuardBroken) with { Damage = 20 };
+        Assert.True(HitFeedbackRules.ShowsImpact(broken));
+        Assert.True(HitFeedbackRules.ShowsNumber(broken, null));
+    }
+
+    [Fact]
+    public void Only_guarded_hits_flash_the_shield_and_a_perfect_guard_flashes_brighter()
+    {
+        Assert.Equal(GuardFlash.Block, HitFeedbackRules.GuardFlashFor(Event(Other, HitOutcome.Blocked)));
+        Assert.Equal(GuardFlash.Perfect, HitFeedbackRules.GuardFlashFor(Event(Other, HitOutcome.PerfectGuard)));
+        foreach (var other in new[] { HitOutcome.Hit, HitOutcome.GuardBroken, HitOutcome.Invulnerable, HitOutcome.GodMode })
+            Assert.Equal(GuardFlash.None, HitFeedbackRules.GuardFlashFor(Event(Other, other)));
+    }
+
+    [Fact]
     public void Landed_hits_show_a_number_except_on_the_local_player()
     {
         Assert.True(HitFeedbackRules.ShowsNumber(Event(Player, HitOutcome.Hit), Player));

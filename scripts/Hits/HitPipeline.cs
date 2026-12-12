@@ -20,7 +20,7 @@ public partial class HitPipeline : Node
 
     public static HitPipeline? Instance { get; private set; }
 
-    private readonly HitResolver _resolver = new(StateOf);
+    private readonly HitResolver _resolver = new(StateOf, PoseOf);
     private readonly List<(ulong Attacker, long Activation)> _ended = [];
     private long _nextActivationId = 1;
     private readonly LogThrottle _problemLog = new(ProblemLogIntervalTicks);
@@ -104,6 +104,14 @@ public partial class HitPipeline : Node
         GodotObject.IsInstanceIdValid(id) ? GodotObject.InstanceFromId(id) as IHittable : null;
 
     private static TargetSnapshot? StateOf(ulong id) => Target(id)?.HitState;
+
+    /// <summary>Where an attacker or target stands and faces, from the scene (the local simulation is the authority in solo).</summary>
+    private static BodyPose? PoseOf(ulong id)
+    {
+        if (!GodotObject.IsInstanceIdValid(id) || GodotObject.InstanceFromId(id) is not Node3D { } body || !body.IsInsideTree()) return null;
+        var p = body.GlobalPosition;
+        return new BodyPose(new System.Numerics.Vector2(p.X, p.Z), body.GlobalRotation.Y);
+    }
 
     private void Report(ClaimProblem p)
     {

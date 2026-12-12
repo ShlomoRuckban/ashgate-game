@@ -1,6 +1,7 @@
 #if DEBUG
 using System.Linq;
 using Ashgate.Dev;
+using Ashgate.Hits;
 using Ashgate.Testing;
 using Godot;
 
@@ -123,9 +124,36 @@ public sealed class HitboxOverlayScenario : Scenario
         }, "duplicate an area without adding it, then turn hitboxes off")
         .At(23, ctx => ctx.Scene.AddChild(_detachedCopy), "add the copy")
         .Check(24, "the late copy has no overlay left", ctx => Overlays(Shape(ctx, "AreaCopy3")) == 0)
-        .End(24);
+
+        // The real Hitbox: off, its shape is disabled and drawn dim; live, drawn active.
+        .At(25, ctx =>
+        {
+            if (!Console(ctx).Submit("hitboxes on").Ok) ScenarioContext.Fail("'hitboxes on' failed");
+            ctx.Scene.AddChild(new Hitbox
+            {
+                Name = "RealHitbox", AttackId = "overlay_probe", Damage = 1,
+                Position = new Vector3(0, 10, -3), StepsItself = true,
+            });
+        }, "turn hitboxes on and add an idle Hitbox out of everyone's reach")
+        .Check(26, "an idle Hitbox has its shape disabled", ctx => Shape(ctx, "RealHitbox").Disabled)
+        .Check(26, "and is drawn dim", ctx => ColorOf(ctx, "RealHitbox") == _offColor)
+        .At(27, ctx => ctx.Get<Hitbox>("RealHitbox").Activate(RealHitboxTicks), $"activate it for {RealHitboxTicks} ticks")
+        .At(28, ctx => LogHitbox(ctx), "log").At(29, ctx => LogHitbox(ctx), "log")
+        .At(30, ctx => LogHitbox(ctx), "log").At(31, ctx => LogHitbox(ctx), "log")
+        .Check(28, "a live Hitbox is drawn active", ctx => ColorOf(ctx, "RealHitbox") == _onColor)
+        .Check(31, "after its last live tick it is disabled and dim again", ctx =>
+            Shape(ctx, "RealHitbox").Disabled && ColorOf(ctx, "RealHitbox") == _offColor)
+        .End(31);
+
+    private const int RealHitboxTicks = 3;
 
     private Node? _detachedCopy;
+
+    private static void LogHitbox(ScenarioContext ctx)
+    {
+        var hitbox = ctx.Get<Hitbox>("RealHitbox");
+        ctx.Log($"RealHitbox live {hitbox.IsLive}, shape disabled {Shape(ctx, "RealHitbox").Disabled}, drawn {ColorOf(ctx, "RealHitbox")}");
+    }
 
     private static Area3D Area(string name, float x, bool monitoring, bool disabled)
     {

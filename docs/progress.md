@@ -4,9 +4,17 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M3: Combat core** (see `plan/M3-M8-outline.md`). Run with `/run-milestone M3`; task M3.0 runs first and writes `plan/M3-combat.md` with `Depends on:` and `Gate:` lines. M3 now also holds M3.8 (holster + auto-sprint, SR decision 2026-12-12). Handoff notes for M3 are in the M2 entries below (hit-stop vs the tick clock, the click that recaptures the mouse also counting as an attack, Ctrl+click attacks, enemy collision vs the camera mask, god mode is only a flag, hit stand-ins from M2.3 to replace).
-- The `Release M2: Movement` PR (`dev` → `main`) waits for SR's playtest and merge, then the `v0.2.0` tag.
+- **M3: Combat core** (see `plan/M3-M8-outline.md`). Run with `/run-milestone M3`; task M3.0 runs first and writes `plan/M3-combat.md` with `Depends on:` and `Gate:` lines. M3 now also holds M3.8 (holster + auto-sprint, SR decision 2026-12-12). Handoff notes for M3 are in the M2 entries below (hit-stop vs the tick clock, the click that recaptures the mouse also counting as an attack, Ctrl+click attacks, enemy collision vs the camera mask, god mode is only a flag, hit stand-ins from M2.3 to replace). M3.0 must also plan around the design decisions in the entry below: click chains of about 3 plus long presses for special moves, no juggle limit (launches limited by cooldowns), the combo counter, and the Warrior now using sword and shield while the greybox kit still holds a `Greatsword`.
+- `Release M2: Movement` (#68) is merged into `main` and tagged `v0.2.0`.
 - Questions for SR are on #52.
+
+## 2026-12-12: Design decisions from genre reference comparison
+
+SR's decisions after comparing the design with genre reference footage, recorded in `design.md` and the M5.3 outline line (PR #66). Nothing built.
+- Combat: LMB chains up to about 3 quick attacks from repeated clicks (not holding); a long press is kept for special moves (side swing, shield charge). No juggle limit: balance comes from cooldowns on launching attacks. A combo counter (any hit adds, resets after a tunable timeout; "max combo" feeds the dungeon grade). Shield charge on a long W+Shift press, only once learned; otherwise a long press is a normal forward dodge.
+- Skills: no limit on how many skills a character has; only a small basic set (`S+LMB` launch, `S+RMB` defensive, `A/D + long LMB` side swing) has input sequences, each class with its own version. The skillbar's 9 slots hold sequence-less skills or shortcuts; a slot dims only for cooldown or low MP, and the HUD shows no cancel windows. A skill can cancel into another during its cancel window. Backlog: a HUD cooldown list.
+- Classes: base weapons per class, advanced classes may change the weapon style; the Warrior slice class is now sword and shield (was greatsword). Each class keeps its own movement skill (M5.8).
+- Open for SR (from pr-reviewer on #66): a long-press shield charge vs a dodge that fires on the Shift press (M2.3), and `A/D + long LMB` vs click chains, need a rule (wait for the long-press threshold, or start the dodge/attack and cancel into the special); and whether basic attacks can still launch, given "no juggle limit" relies on launch cooldowns.
 
 ## 2026-12-12: M2 Movement complete
 

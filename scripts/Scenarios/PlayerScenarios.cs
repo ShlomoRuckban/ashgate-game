@@ -9,7 +9,7 @@ using Godot;
 namespace Ashgate.Scenarios;
 
 /// <summary>
-/// Walks a 2.5 m square with WASD across the floor tile seams (facing follows
+/// Walks a 2.5 m square with WASD on the room's floor (facing follows
 /// each leg, the feet never leave the floor), then moves 3 m from the ledge,
 /// turns the camera a quarter left, runs at the ledge with W and jumps onto it.
 /// </summary>
@@ -55,7 +55,7 @@ public sealed class PlayerMovementScenario : Scenario
             .Check(128, "stopped after the left leg", ctx => Offset(ctx) is var o && Mathf.Abs(o.X) < 0.01f && o.Z < -2.5f && Stopped(ctx))
             .Check(160, "facing turned back (+Z)", ctx => Facing(ctx, Mathf.Pi))
             .Check(170, "back at the start", ctx => Offset(ctx).Length() < 0.01f && Stopped(ctx))
-            .Check(170, "the feet never left the floor across the tile seams", _ => _airTicksOnFlat == 0 && _maxFlatDrift < 0.01f);
+            .Check(170, "the feet never left the floor", _ => _airTicksOnFlat == 0 && _maxFlatDrift < 0.01f);
 
         // 3 m east of the ledge's edge, then turn the camera a quarter left: W now runs toward -X, where the ledge is.
         s.At(172, ctx => Player(ctx).Teleport(new Vector3(TestRoomLayout.LedgeEdgeX + 3f, 0, 0)), "move 3 m from the ledge")

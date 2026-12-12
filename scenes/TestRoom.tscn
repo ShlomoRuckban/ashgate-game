@@ -93,6 +93,8 @@ script = ExtResource("player_input")
 
 [node name="Torches" type="Node3D" parent="Room"]
 
+[node name="Lights" type="Node3D" parent="Room"]
+
 [node name="Slab" type="StaticBody3D" parent="Room/Floor"]
 
 [node name="Collision" type="CollisionShape3D" parent="Room/Floor/Slab"]
@@ -100,9 +102,11 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.1, 0)
 shape = SubResource("BoxShape3D_floor")
 
 [node name="Tiles" type="MultiMeshInstance3D" parent="Room/Floor"]
+cast_shadow = 0
 multimesh = SubResource("MultiMesh_tiles")
 
 [node name="TilesAlt" type="MultiMeshInstance3D" parent="Room/Floor"]
+cast_shadow = 0
 multimesh = SubResource("MultiMesh_tiles_alt")
 
 [node name="North" type="StaticBody3D" parent="Room/Walls"]
@@ -110,6 +114,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -15.15)
 
 [node name="Mesh" type="MeshInstance3D" parent="Room/Walls/North"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+cast_shadow = 0
 mesh = SubResource("BoxMesh_wall_ns")
 
 [node name="Collision" type="CollisionShape3D" parent="Room/Walls/North"]
@@ -121,6 +126,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 15.15)
 
 [node name="Mesh" type="MeshInstance3D" parent="Room/Walls/South"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+cast_shadow = 0
 mesh = SubResource("BoxMesh_wall_ns")
 
 [node name="Collision" type="CollisionShape3D" parent="Room/Walls/South"]
@@ -132,6 +138,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -15.15, 0, 0)
 
 [node name="Mesh" type="MeshInstance3D" parent="Room/Walls/West"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+cast_shadow = 0
 mesh = SubResource("BoxMesh_wall_ew")
 
 [node name="Collision" type="CollisionShape3D" parent="Room/Walls/West"]
@@ -143,6 +150,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.15, 0, 0)
 
 [node name="Mesh" type="MeshInstance3D" parent="Room/Walls/East"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3, 0)
+cast_shadow = 0
 mesh = SubResource("BoxMesh_wall_ew")
 
 [node name="Collision" type="CollisionShape3D" parent="Room/Walls/East"]
@@ -174,16 +182,16 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.15, 0, 15.15)
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 15.15, 3.4, 15.15)
 
 [node name="ArenaNorthWest" parent="Room/Pillars" instance=ExtResource("pillar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.5, 0, -5.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, -7)
 
 [node name="ArenaNorthEast" parent="Room/Pillars" instance=ExtResource("pillar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.5, 0, -5.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, -7)
 
 [node name="ArenaSouthWest" parent="Room/Pillars" instance=ExtResource("pillar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5.5, 0, 5.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7, 0, 7)
 
 [node name="ArenaSouthEast" parent="Room/Pillars" instance=ExtResource("pillar")]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5.5, 0, 5.5)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 7, 0, 7)
 
 [node name="North1" parent="Room/Torches" instance=ExtResource("torch")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -10.5, 1.9, -15)
@@ -233,17 +241,72 @@ transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -15, 1.9, 10.5)
 [node name="East4" parent="Room/Torches" instance=ExtResource("torch")]
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 15, 1.9, 10.5)
 
+[node name="Light" parent="Room/Torches/North1" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/South1" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/West1" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/East1" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/North2" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/South2" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/West2" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/East2" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/North3" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/South3" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/West3" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/East3" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/North4" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/South4" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/West4" index="2"]
+shadow_enabled = false
+
+[node name="Light" parent="Room/Torches/East4" index="2"]
+shadow_enabled = false
+
 [node name="ArenaNorthWest" parent="Room/Torches" instance=ExtResource("torch")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -5.2, 1.9, -5.5)
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -6.7, 1.9, -7)
 
 [node name="ArenaNorthEast" parent="Room/Torches" instance=ExtResource("torch")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 5.2, 1.9, -5.5)
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 6.7, 1.9, -7)
 
 [node name="ArenaSouthWest" parent="Room/Torches" instance=ExtResource("torch")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -5.2, 1.9, 5.5)
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -6.7, 1.9, 7)
 
 [node name="ArenaSouthEast" parent="Room/Torches" instance=ExtResource("torch")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 5.2, 1.9, 5.5)
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 6.7, 1.9, 7)
+
+[node name="ArenaGlow" type="OmniLight3D" parent="Room/Lights"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.5, -1.5)
+light_color = Color(1, 0.7, 0.45, 1)
+light_energy = 1.5
+omni_range = 9.0
+omni_attenuation = 1.2
 
 [node name="Ledge" parent="Room" instance=ExtResource("ledge")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 0, 0)

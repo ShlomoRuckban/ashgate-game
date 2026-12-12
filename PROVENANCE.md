@@ -38,7 +38,7 @@ Rules:
 | `docs/screenshots/m3.5a-*.png` | Engine renders of the M3.5a sparring post markers for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m2.3-*.png` | Engine renders of the M2.3 dodge scenarios for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m1.3-test-room.png` | Engine render of the test room for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
-| `docs/screenshots/m3.12-*.png` | Engine renders of the enlarged test room from the player start and during a juggle, for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
+| `docs/screenshots/m3.12-*.png` | Engine renders of the enlarged test room from the player start and at the top of a launch, for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 | `docs/screenshots/m2.2-*.png` | Engine renders of the M2.2 movement and camera scenarios for the PR (docs only, not shipped) | Rendered by the game | n/a | n/a | 2026-12-12 |
 
 ## Player-facing text

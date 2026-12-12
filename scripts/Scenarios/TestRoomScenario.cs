@@ -27,18 +27,18 @@ public sealed class TestRoomScenario : Scenario
             ctx.Get<MeshInstance3D>("TrainingDummy/Torso").IsVisibleInTree())
         .Check(0, "the dark environment is set", ctx =>
             ctx.Get<WorldEnvironment>("Lighting/WorldEnvironment").Environment is { BackgroundMode: Environment.BGMode.Color })
-        .Check(0, "a lit torch reaches the character", ctx =>
+        .Check(0, "a lit light is well within range of the player start and of the dummy's spot (under 0.7 x its range)", ctx =>
         {
-            var character = ctx.Get<Node3D>("Player").GlobalPosition;
-            return Torches(ctx).Any(l => l.IsVisibleInTree() && l.LightEnergy > 0
-                && l.GlobalPosition.DistanceTo(character) < l.OmniRange);
+            var start = ctx.Get<Node3D>("Player").GlobalPosition;
+            return new[] { start, AttackWatch.DummyHome }.All(spot => Lights(ctx).Any(l => l.IsVisibleInTree() && l.LightEnergy > 0
+                && l.GlobalPosition.DistanceTo(spot) < 0.7f * l.OmniRange));
         })
         .Check(0, "the camera is current and sees the character", ctx =>
         {
             var camera = ctx.Get<Camera3D>("PlayerCamera/Camera");
             return camera.Current && camera.IsPositionInFrustum(ctx.Get<Node3D>("Player/Character/Body").GlobalPosition);
         })
-        .Check(1, "the character stands on a floor tile", ctx =>
+        .Check(1, "the character stands on the room's floor collider", ctx =>
             Ray(ctx, new Vector3(0, 1, 0), new Vector3(0, -1, 0)) is { } hit && hit.GetParent().Name == "Floor")
         .Check(1, "walls close the room on all four sides", ctx =>
             new[] { Vector3.Forward, Vector3.Back, Vector3.Left, Vector3.Right }.All(dir =>
@@ -55,12 +55,12 @@ public sealed class TestRoomScenario : Scenario
             && HitPoint(ctx, new Vector3(0, 6.1f, 0), new Vector3(0, 6.1f, -20), WorldLayer) is null
             && HitPoint(ctx, new Vector3(0, 6.1f, 0), new Vector3(0, 6.1f, -20), BlockersLayer) is not null
             && HitPoint(ctx, new Vector3(0, 1, 0), new Vector3(0, 30, 0), BlockersLayer) is { } top && Mathf.Abs(top.Y - 10f) < 0.01f)
-        .Check(1, "open floor around the dummy's spot: nothing solid within 5 m of it, up to the wall tops", ctx =>
+        .Check(1, "open floor around the dummy's spot: nothing solid within 6.5 m of it, up to the wall tops", ctx =>
         {
             var dummy = DummySetup.Dummy(ctx);
             var query = new PhysicsShapeQueryParameters3D
             {
-                Shape = new CylinderShape3D { Radius = 5f, Height = 5.9f },
+                Shape = new CylinderShape3D { Radius = ClearRadius, Height = 5.9f },
                 Transform = new Transform3D(Basis.Identity, AttackWatch.DummyHome + Vector3.Up * 3f),
                 CollisionMask = WorldLayer | BlockersLayer | TrainingDummy.EnemiesLayer,
                 Exclude = [dummy.GetRid()],
@@ -72,8 +72,11 @@ public sealed class TestRoomScenario : Scenario
         .Screenshot(Frames, "test_room")
         .End(Frames);
 
-    private static OmniLight3D[] Torches(ScenarioContext ctx) =>
-        ctx.Get<Node>("Room/Torches").FindChildren("*", nameof(OmniLight3D), true, false).OfType<OmniLight3D>().ToArray();
+    /// <summary>How far around the dummy's spot the floor stays clear (the camera arm must not catch on anything there).</summary>
+    public const float ClearRadius = 6.5f;
+
+    private static OmniLight3D[] Lights(ScenarioContext ctx) =>
+        ctx.Get<Node>("Room").FindChildren("*", nameof(OmniLight3D), true, false).OfType<OmniLight3D>().ToArray();
 
     private const uint WorldLayer = 1;
     private const uint BlockersLayer = 1 << 2;
@@ -92,5 +95,50 @@ public sealed class TestRoomScenario : Scenario
         var space = ((Node3D)ctx.Scene).GetWorld3D().DirectSpaceState;
         var hit = space.IntersectRay(PhysicsRayQueryParameters3D.Create(from, to));
         return hit.Count > 0 ? hit["collider"].As<Node>() : null;
+    }
+}
+
+/// <summary>
+/// Fighting the dummy, the camera arm stays out at the default zoom: standing 1 m
+/// from the dummy on each of 8 sides (north-west first) and looking at it, nothing
+/// in the room pulls the camera in.
+/// </summary>
+public sealed class TestRoomCameraClearScenario : Scenario
+{
+    private const int Settle = 10;
+    private const int Step = 15;
+    private const int Sides = 8;
+
+    public override string Name => "test_room_camera_clear";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        for (var i = 0; i < Sides; i++)
+        {
+            // Side 0 is north-west; the player faces the dummy. Forward is (-sin yaw, 0, -cos yaw).
+            var angle = Mathf.Pi / 4 + i * Mathf.Tau / Sides;
+            var offset = new Vector3(-Mathf.Sin(angle), 0, -Mathf.Cos(angle));
+            var yaw = angle + Mathf.Pi;
+            var start = i * Step;
+            s.At(start, ctx =>
+                {
+                    PlayerMovementScenario.Player(ctx).Teleport(AttackWatch.DummyHome + offset, yaw);
+                    PlayerMovementScenario.Camera(ctx).SetLook(yaw, Mathf.DegToRad(-15));
+                }, $"player 1 m from the dummy at {Mathf.RadToDeg(angle):0} degrees, camera looking at it")
+                .Check(start + 1, "setup: the camera is at the default zoom", ctx =>
+                {
+                    var rig = PlayerMovementScenario.Camera(ctx);
+                    if (Mathf.Abs(rig.ZoomTarget - rig.Distance) > 0.001f) ScenarioContext.Fail($"setup error: zoom target {rig.ZoomTarget}, default {rig.Distance}");
+                    return true;
+                })
+                .Check(start + Settle, "the arm is out at the zoom target: nothing pulled it in", ctx =>
+                {
+                    var rig = PlayerMovementScenario.Camera(ctx);
+                    ctx.Log($"side {Mathf.RadToDeg(angle):0}: arm {rig.ArmLength:0.00} m, zoom target {rig.ZoomTarget:0.00} m");
+                    return rig.ArmLength >= rig.ZoomTarget - 0.1f;
+                });
+        }
+        s.Screenshot(Settle, "camera_clear").End((Sides - 1) * Step + Settle);
     }
 }

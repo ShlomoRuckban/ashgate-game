@@ -354,6 +354,7 @@ From SR's M3 playtest (#102): "enlarge the testing room - not enough room to tes
 - Few physics bodies and draw calls for the bigger floor (large colliders, the floor tiles drawn together).
 
 Acceptance:
-- Scenario `test_room` checks the size (each wall 15 m from the middle), floor in the corners, the wall and ceiling heights, nothing solid within 5 m of the dummy's spot, and a torch lighting the player start.
+- Scenario `test_room` checks the size (each wall 15 m from the middle), floor in the corners, the wall and ceiling heights, nothing solid within 6.5 m of the dummy's spot, and a light within 0.7 x its range of both the player start and the dummy's spot.
+- Scenario `test_room_camera_clear`: standing 1 m from the dummy and facing it at the default zoom, nothing pulls the camera arm in.
 - Every existing scenario passes with its intent kept: scenarios that need a wall, the ledge, the strip or the post use their new places.
 - The PR states the final size, the layout and the node count.

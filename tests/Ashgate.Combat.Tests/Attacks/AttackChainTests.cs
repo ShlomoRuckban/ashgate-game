@@ -197,6 +197,7 @@ public class AttackChainTests
         var sim = new AttackSim(AttackSim.Chain());
         var t0 = Start(sim);
         PressAt(sim, t0 + 9, Dodge, L);
+        Assert.False(sim.HasWaitingClick);
         sim.IdleUntil(t0 + 9 + sim.Motor.Dodge.TotalTicks + 20);
 
         Assert.True(sim.At(t0 + 9).Events.HasFlag(MotorEvents.DodgeStarted));
@@ -327,6 +328,20 @@ public class AttackChainTests
         // The test data locks turning, so holding S doesn't turn the attack around.
         for (var i = 0; i < 10; i++) sim.Tick(back, cameraYaw);
         Assert.Equal(cameraYaw, sim.Motor.Yaw, 5);
+    }
+
+    [Fact]
+    public void A_buffered_click_pressed_with_a_direction_faces_the_camera_forward_of_its_press()
+    {
+        var sim = new AttackSim(AttackSim.Chain());
+        var t0 = Start(sim);
+        Assert.Equal(0f, sim.Motor.Yaw, 5);
+        sim.IdleUntil(t0 + 1);
+        sim.Tick(new Vector2(0, -1), 0.5f, L); // tick 2: S held, then released before the window
+        sim.IdleUntil(t0 + 7);
+
+        Assert.Equal((t0 + 7, Left(2)), sim.Starts()[^1]);
+        Assert.Equal(0.5f, sim.Motor.Yaw, 5);
     }
 
     [Fact]

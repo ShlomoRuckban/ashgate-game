@@ -98,7 +98,7 @@ public sealed class GuardBlockScenario : Scenario
 
         s.Check(LastFrame, "the red swing gave exactly one Blocked event, no damage", ctx =>
                 _log.Hits.Count >= 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.Blocked, Damage: 0 } h
-                && h.AttackId == SparringSetup.Post(ctx).RedHitbox!.AttackId)
+                && h.AttackId == SparringSetup.Post(ctx).RedAttackId)
             .Check(LastFrame, $"the block pushed the player away from the post by the data distance (within {Tolerance} m)", ctx =>
                 Mathf.Abs(_pushed - DodgeSetup.Player(ctx).Motor.Guard.PushbackDistance) <= Tolerance && Mathf.Abs(_sideways) <= Tolerance)
             .Check(LastFrame, "a plain block doesn't stagger the post", _ => !_staggeredAfterBlock)
@@ -421,7 +421,7 @@ public sealed class GuardTurnsWithCameraScenario : Scenario
             {
                 ctx.Log($"hits on the player (frame, outcome, attack): {string.Join(", ", _log.Hits.Select(x => $"({x.Frame}, {x.Hit.Outcome}, {x.Hit.AttackId})"))}");
                 return _log.Hits.Count >= 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.Blocked, Damage: 0 } h
-                    && h.AttackId == SparringSetup.Post(ctx).RedHitbox!.AttackId;
+                    && h.AttackId == SparringSetup.Post(ctx).RedAttackId;
             })
             .At(LastFrame, _ => _log.Stop(), "stop listening")
             .End(LastFrame);

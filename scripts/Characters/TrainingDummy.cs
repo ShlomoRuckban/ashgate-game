@@ -18,7 +18,8 @@ namespace Ashgate.Characters;
 /// hit-stop ends. Landed hits lower its <see cref="Health"/>, shown over it; at
 /// 0 it refills after a while on the same clock instead of dying. A launcher
 /// sends it up (no knockback); it lands downed, gets up with a short invulnerable
-/// window, and attacks other than the down attack pass over it while it is down or getting up. While downed a
+/// window, and attacks other than the down attack pass over it while it is down or getting up. Its hurtbox lies
+/// down and gets up with the drawn body (<see cref="UpdateHurtboxPose"/>). While downed a
 /// hit's hit-stop doesn't freeze it, so down attacks can't keep it down longer. The player never counts as floor for it,
 /// and below <see cref="KillPlaneY"/> it goes back to its spawn point.
 /// </summary>
@@ -81,6 +82,10 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     private Vector3 _joltAxis = Vector3.Right;
     private Vector3 _spawnPoint;
     private readonly List<(MeshInstance3D Mesh, Transform3D RestTransform)> _meshes = [];
+    private Hurtbox? _hurtbox;
+    private Transform3D _hurtboxRest = Transform3D.Identity;
+    private float _hurtboxTilt;
+    private float? _deadTilt;
 
     /// <summary>The meshes the placeholder pose turns, each with its transform at rest.</summary>
     public IReadOnlyList<(MeshInstance3D Mesh, Transform3D RestTransform)> PoseMeshes => _meshes;
@@ -159,7 +164,12 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         _hpLabel = GetNodeOrNull<Label3D>("HpLabel");
         foreach (var child in GetChildren())
             if (child is MeshInstance3D mesh) _meshes.Add((mesh, mesh.Transform));
+        _hurtbox = GetNodeOrNull<Hurtbox>("Hurtbox");
+        if (_hurtbox is not null) _hurtboxRest = _hurtbox.Transform;
     }
+
+    /// <summary>The hurtbox's tilt from upright, in degrees: <see cref="DownedTiltDegrees"/> while downed, 0 once standing.</summary>
+    public float HurtboxTiltDegrees => _hurtboxTilt;
 
     public override void _PhysicsProcess(double delta)
     {
@@ -167,7 +177,10 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         var tick = _state.Tick;
         _state.Step((float)delta);
         if (_state.Tick != tick) Health.Step();
+        // Set once, from the last pose it had alive.
+        if (_state.State == TargetState.Dead) _deadTilt ??= _hurtboxTilt;
         UpdatePose();
+        UpdateHurtboxPose();
         if (_state.Frozen) return;
         var v = _state.Velocity;
         Velocity = new Vector3(v.X, v.Y, v.Z);
@@ -182,21 +195,17 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
             Respawns++;
             Teleport(_spawnPoint);
         }
+        // Again after the move, so the hurtbox lies down on the tick the dummy lands downed, before hitboxes query.
+        UpdateHurtboxPose();
     }
 
     /// <summary>
     /// Placeholder pose: the meshes tip over toward the dummy's -Z about the feet
-    /// while downed and rise back while getting up. The body and hurtbox don't turn.
+    /// while downed and rise back while getting up. The body doesn't turn; the hurtbox follows in <see cref="UpdateHurtboxPose"/>.
     /// </summary>
     private void UpdatePose()
     {
-        var tuning = _state.Tuning;
-        var tilt = _state.State switch
-        {
-            TargetState.Downed => DownedTiltDegrees,
-            TargetState.GettingUp when tuning.GetUpTicks > 0 => DownedTiltDegrees * _state.StateTicksLeft / tuning.GetUpTicks,
-            _ => 0f,
-        };
+        var tilt = PoseTilt();
         // The jolt is an airborne reaction; it must not stack on the downed tilt.
         if (_state.State != TargetState.Airborne) JoltTicksLeft = 0;
         var jolt = 0f;
@@ -211,6 +220,34 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         var turn = new Basis(Vector3.Right, -Mathf.DegToRad(tilt));
         if (jolt > 0f) turn = new Basis(_joltAxis, Mathf.DegToRad(jolt)) * turn;
         foreach (var (mesh, rest) in _meshes) mesh.Transform = new Transform3D(turn, Vector3.Zero) * rest;
+    }
+
+    /// <summary>
+    /// The placeholder pose's tilt for the current state: flat while downed, rising back while getting up.
+    /// A dead target keeps the tilt it died with, so a body killed while down doesn't snap upright.
+    /// </summary>
+    private float PoseTilt()
+    {
+        var tuning = _state.Tuning;
+        return _state.State switch
+        {
+            TargetState.Dead => _deadTilt ?? 0f,
+            TargetState.Downed => DownedTiltDegrees,
+            TargetState.GettingUp when tuning.GetUpTicks > 0 => DownedTiltDegrees * _state.StateTicksLeft / tuning.GetUpTicks,
+            _ => 0f,
+        };
+    }
+
+    /// <summary>
+    /// Tips the hurtbox about the feet like the meshes (without the airborne jolt), so a downed dummy is hit
+    /// along its lying body, not where it stood. <see cref="Hurtbox.SyncTransforms"/> pushes it before hitboxes query.
+    /// </summary>
+    private void UpdateHurtboxPose()
+    {
+        var tilt = PoseTilt();
+        if (_hurtbox is null || Mathf.IsEqualApprox(tilt, _hurtboxTilt)) return;
+        _hurtboxTilt = tilt;
+        _hurtbox.Transform = new Transform3D(new Basis(Vector3.Right, -Mathf.DegToRad(tilt)), Vector3.Zero) * _hurtboxRest;
     }
 
     /// <summary>Starts the jolt after a hit on the airborne dummy that didn't pop it: the top tips along <paramref name="away"/> (attacker to dummy).</summary>
@@ -234,6 +271,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         _state.Frozen = false;
         JoltTicksLeft = 0;
         UpdatePose();
+        UpdateHurtboxPose();
         ResetPhysicsInterpolation();
     }
 

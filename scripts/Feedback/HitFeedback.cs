@@ -90,13 +90,12 @@ public partial class HitFeedback : Node
         var parent = GetTree().CurrentScene ?? this;
         var center = bounds.GetCenter();
         var outward = Outward(center, hit.AttackerId);
-        var halfWidth = Mathf.Min(bounds.Size.X, bounds.Size.Z) / 2f;
 
         parent.AddChild(new HitSpark
         {
             Name = "HitSpark",
             TopLevel = true,
-            Position = center + outward * halfWidth + Vector3.Up * (bounds.Size.Y * 0.15f),
+            Position = center + outward * EdgeDistance(bounds, outward) + Vector3.Up * (bounds.Size.Y * 0.15f),
             Direction = outward + Vector3.Up * 0.35f,
             Seconds = SparkSeconds,
         });
@@ -134,7 +133,7 @@ public partial class HitFeedback : Node
         }
         else
         {
-            spot = center + outward * (Mathf.Min(bounds.Size.X, bounds.Size.Z) / 2f);
+            spot = center + outward * EdgeDistance(bounds, outward);
         }
         (GetTree().CurrentScene ?? this).AddChild(new GuardSpark
         {
@@ -167,7 +166,7 @@ public partial class HitFeedback : Node
     }
 
     /// <summary>World box of the target's hurtbox shapes; falls back to a box over the target node.</summary>
-    private static Aabb? TargetBounds(ulong targetId)
+    public static Aabb? TargetBounds(ulong targetId)
     {
         if (Hurtbox.ForTarget(targetId) is { } hurtbox)
         {
@@ -194,6 +193,20 @@ public partial class HitFeedback : Node
         null => null,
         _ => new Aabb(-Vector3.One * 0.5f, Vector3.One),
     };
+
+    /// <summary>
+    /// From the bounds' centre to the edge of the ellipse inscribed in their footprint, along the horizontal
+    /// <paramref name="outward"/>: the radius for a round upright target, the near end for a long lying one.
+    /// </summary>
+    public static float EdgeDistance(Aabb bounds, Vector3 outward)
+    {
+        var a = Mathf.Max(bounds.Size.X / 2f, 0.01f);
+        var b = Mathf.Max(bounds.Size.Z / 2f, 0.01f);
+        var x = outward.X / a;
+        var z = outward.Z / b;
+        var k = x * x + z * z;
+        return k > 1e-9f ? 1f / Mathf.Sqrt(k) : Mathf.Min(a, b);
+    }
 
     /// <summary>Horizontal direction from the target toward the attacker, or toward the camera when the attacker sits inside it.</summary>
     private Vector3 Outward(Vector3 center, ulong attackerId)

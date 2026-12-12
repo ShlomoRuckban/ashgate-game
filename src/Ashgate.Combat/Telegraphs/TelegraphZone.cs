@@ -26,6 +26,12 @@ public sealed record TelegraphZone(ZoneShape Shape, WarningColour Colour, int Le
 
     public bool OpenEnded { get; init; }
 
+    /// <summary>
+    /// While active, a new activation every this many world ticks, so a target still inside is hit again (a pool
+    /// that stays up). 0: one activation for the whole active time, so each target is hit at most once.
+    /// </summary>
+    public int RehitTicks { get; init; }
+
     /// <summary>Orange zones go through a guard.</summary>
     public bool GuardBreak => Colour == WarningColour.Orange;
 
@@ -35,7 +41,8 @@ public sealed record TelegraphZone(ZoneShape Shape, WarningColour Colour, int Le
     /// <summary>
     /// The attack spec this zone hits with: <paramref name="spec"/> with its guard break taken from the zone's
     /// colour and its guard source set to the caster, so an orange zone always breaks guards and a red one never
-    /// does. Each field it had to change adds a problem line.
+    /// does. Each of those it had to change adds a problem line. It also never freezes the caster
+    /// (<see cref="AttackSpec.FreezesAttacker"/> false, without a problem line): a zone isn't the caster's swing.
     /// </summary>
     public AttackSpec HitSpec(AttackSpec spec, out List<string> problems)
     {
@@ -44,7 +51,7 @@ public sealed record TelegraphZone(ZoneShape Shape, WarningColour Colour, int Le
             problems.Add($"attack {spec.Id} {nameof(AttackSpec.GuardBreak)} {spec.GuardBreak} disagrees with its {Colour} zone; using {GuardBreak}");
         if (spec.Source != GuardSource.Caster)
             problems.Add($"attack {spec.Id} {nameof(AttackSpec.Source)} {spec.Source} on a zone; zones measure from the caster");
-        return spec with { GuardBreak = GuardBreak, Source = GuardSource.Caster };
+        return spec with { GuardBreak = GuardBreak, Source = GuardSource.Caster, FreezesAttacker = false };
     }
 
     /// <summary>
@@ -81,7 +88,14 @@ public sealed record TelegraphZone(ZoneShape Shape, WarningColour Colour, int Le
             problems.Add($"{nameof(ActiveTicks)} {active} must be 1 to {MaxTicks}; using {fixedActive}");
             active = fixedActive;
         }
-        return this with { Shape = shape, Colour = colour, LeadTicks = lead, ActiveTicks = active };
+        var rehit = RehitTicks;
+        if (rehit < 0 || rehit > MaxTicks)
+        {
+            var fixedRehit = Math.Clamp(rehit, 0, MaxTicks);
+            problems.Add($"{nameof(RehitTicks)} {rehit} must be 0 to {MaxTicks}; using {fixedRehit}");
+            rehit = fixedRehit;
+        }
+        return this with { Shape = shape, Colour = colour, LeadTicks = lead, ActiveTicks = active, RehitTicks = rehit };
     }
 }
 
@@ -142,6 +156,12 @@ public sealed class TelegraphRun
     /// <summary>The zone hits on this tick: active and not warning-only.</summary>
     public bool Hits => IsActive && !Data.WarningOnly;
 
+    /// <summary>
+    /// The authority opens a new activation on this tick (ending the one before): set by <see cref="Step"/> on the
+    /// first active tick of a zone that hits, and every <see cref="TelegraphZone.RehitTicks"/> world ticks after it while it stays active.
+    /// </summary>
+    public bool ActivationDue { get; private set; }
+
     /// <summary>How far the fill has grown toward the zone's edge: above 0 on the creating tick, 1 from the first active tick.</summary>
     public float Fill => Phase == TelegraphPhase.Lead ? (float)LeadElapsed / (Data.LeadTicks + 1) : 1f;
 
@@ -151,6 +171,7 @@ public sealed class TelegraphRun
     /// </summary>
     public bool Step(long worldTick, bool casterTicked = true)
     {
+        ActivationDue = false;
         switch (Phase)
         {
             case TelegraphPhase.Lead:
@@ -159,15 +180,33 @@ public sealed class TelegraphRun
                 if (LeadElapsed <= Data.LeadTicks) return false;
                 Phase = TelegraphPhase.Active;
                 _activeSince = worldTick;
+                ActivationDue = Hits;
                 return true;
             case TelegraphPhase.Active:
-                if (!Data.OpenEnded && worldTick - _activeSince >= Data.ActiveTicks) Phase = TelegraphPhase.Done;
+                var since = worldTick - _activeSince;
+                if (!Data.OpenEnded && since >= Data.ActiveTicks) Phase = TelegraphPhase.Done;
+                else ActivationDue = Hits && Data.RehitTicks > 0 && since % Data.RehitTicks == 0;
                 return false;
             default:
                 return false;
         }
     }
 
-    /// <summary>Ends the zone now, in any phase (an open-ended zone's end, a cancelled windup, a freed node).</summary>
-    public void End() => Phase = TelegraphPhase.Done;
+    /// <summary>Ends the zone now, in any phase (an open-ended zone's end, a freed node).</summary>
+    public void End()
+    {
+        Phase = TelegraphPhase.Done;
+        ActivationDue = false;
+    }
+
+    /// <summary>
+    /// The caster died or was interrupted: a zone still in its lead ends (no hit ever comes), and one already
+    /// active runs its active ticks out. Returns true if it ended the zone.
+    /// </summary>
+    public bool CancelLead()
+    {
+        if (Phase != TelegraphPhase.Lead) return false;
+        End();
+        return true;
+    }
 }

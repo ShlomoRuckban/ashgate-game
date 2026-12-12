@@ -92,11 +92,11 @@ public sealed class PlayerFlinchSparringSwingScenario : Scenario
                 SparringSetup.Face(ctx);
                 _post = SparringSetup.Post(ctx);
                 _log.Start(ctx, _post);
-            }, "post in the open, the player in its hit area facing it")
-            .Check(1, "the post's red swing carries hit-stop and knockback", _ =>
-                HitPipeline.Instance!.Attack(_post!.RedHitbox!.AttackId) is { Reaction: { HitStopTicks: > 0, HasKnockback: true, KnocksDown: false } });
+            }, "post in the open, the player in its hit area facing it");
         for (var f = 1; f <= LastFrame; f++) s.At(f, Watch, "click L1 late in the red warning, watch the hit");
-        s.Check(LastFrame, "the player was in L1 when the red swing hit", _ => _tapFrame > 0 && _attackingBeforeHit)
+        s.Check(LastFrame, "the post's red swing carries hit-stop and knockback", _ =>
+                HitPipeline.Instance!.Attack(_post!.RedAttackId) is { Reaction: { HitStopTicks: > 0, HasKnockback: true, KnocksDown: false } })
+            .Check(LastFrame, "the player was in L1 when the red swing hit", _ => _tapFrame > 0 && _attackingBeforeHit)
             .Check(LastFrame, "the hit cancelled the attack into a flinch, its hitbox off", ctx =>
                 _cancelledAtHit && _log.Hits.Count == 1 && _log.Hits[0].Hit.Outcome == HitOutcome.Hit
                 && DodgeSetup.Player(ctx) is { HitsTaken: 1, Flinches: 1, Knockdowns: 0 })

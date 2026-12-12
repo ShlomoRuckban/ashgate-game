@@ -1,0 +1,178 @@
+using System.Numerics;
+
+namespace Ashgate.Combat.Attacks;
+
+/// <summary>Where an attack is, counted in ticks from the tick it started on.</summary>
+public enum AttackPhase
+{
+    /// <summary>Not attacking.</summary>
+    None,
+
+    /// <summary>Winding up; the hitbox is not live yet.</summary>
+    Startup,
+
+    /// <summary>The hitbox is live.</summary>
+    Active,
+
+    /// <summary>Follow-through; the hitbox is off again.</summary>
+    Recovery,
+}
+
+/// <summary>What may cut an attack short inside its <see cref="AttackData.CancelWindow"/>.</summary>
+[Flags]
+public enum AttackCancels
+{
+    None = 0,
+    Dodge = 1 << 0,
+}
+
+/// <summary>
+/// An inclusive range of attack ticks (0 = the tick the attack started).
+/// <see cref="End"/> below <see cref="Start"/> is an empty window.
+/// </summary>
+public readonly record struct TickWindow(int Start, int End)
+{
+    public static TickWindow None => new(0, -1);
+
+    public bool IsEmpty => End < Start;
+
+    public bool Contains(int tick) => tick >= Start && tick <= End;
+}
+
+/// <summary>
+/// Frame data of one basic attack, in physics ticks (60 per second) and
+/// metres. An attack started on tick 0 is in <see cref="AttackPhase.Startup"/>
+/// for <see cref="StartupTicks"/>, then <see cref="AttackPhase.Active"/>, then
+/// <see cref="AttackPhase.Recovery"/>; the tick after the last recovery tick the
+/// character is free again. The client loads it from a data file;
+/// <see cref="Sanitized"/> replaces bad values.
+/// </summary>
+public sealed record AttackData
+{
+    /// <summary>Name for logs and the debug overlay, for example "L1".</summary>
+    public string Id { get; init; } = "attack";
+
+    public int StartupTicks { get; init; } = 6;
+    public int ActiveTicks { get; init; } = 3;
+    public int RecoveryTicks { get; init; } = 15;
+
+    /// <summary>Ticks in which a click starts the next chain step on that tick (an earlier click waits for its first tick).</summary>
+    public TickWindow ChainWindow { get; init; } = new(9, 23);
+
+    /// <summary>Ticks in which the actions in <see cref="CancelledBy"/> cut the attack short.</summary>
+    public TickWindow CancelWindow { get; init; } = new(9, 23);
+
+    public AttackCancels CancelledBy { get; init; } = AttackCancels.Dodge;
+
+    public int Damage { get; init; } = 10;
+
+    /// <summary>Hitbox centre in body space: X right, Y up, -Z forward (the facing).</summary>
+    public Vector3 HitboxOffset { get; init; } = new(0f, 1f, -1.1f);
+
+    /// <summary>Hitbox box size in body space (full extents).</summary>
+    public Vector3 HitboxSize { get; init; } = new(1.6f, 1.2f, 1.4f);
+
+    /// <summary>Forward distance the attack moves the body, spread evenly over the startup and active ticks.</summary>
+    public float LungeDistance { get; init; } = 0.5f;
+
+    /// <summary>Share of the run speed the move input still gives while attacking (0 = rooted, 1 = full).</summary>
+    public float MoveSpeedFactor { get; init; }
+
+    /// <summary>Share of the turn speed the move input still gives while attacking (0 = facing locked).</summary>
+    public float TurnSpeedFactor { get; init; }
+
+    public int TotalTicks => StartupTicks + ActiveTicks + RecoveryTicks;
+
+    /// <summary>The phase on tick <paramref name="tick"/> of the attack (0 = the tick it started).</summary>
+    public AttackPhase PhaseAt(int tick)
+    {
+        if (tick < 0 || tick >= TotalTicks) return AttackPhase.None;
+        if (tick < StartupTicks) return AttackPhase.Startup;
+        return tick < StartupTicks + ActiveTicks ? AttackPhase.Active : AttackPhase.Recovery;
+    }
+
+    public bool InChainWindow(int tick) => PhaseAt(tick) != AttackPhase.None && ChainWindow.Contains(tick);
+
+    /// <summary>True when <paramref name="cancel"/> may cut the attack short on tick <paramref name="tick"/>.</summary>
+    public bool CanCancel(int tick, AttackCancels cancel) =>
+        cancel != AttackCancels.None && (CancelledBy & cancel) == cancel
+        && PhaseAt(tick) != AttackPhase.None && CancelWindow.Contains(tick);
+
+    /// <summary>Lunge distance covered on each startup and active tick.</summary>
+    public float LungePerTick => LungeDistance / (StartupTicks + ActiveTicks);
+
+    /// <summary>A copy where every invalid value is back at its default (windows are clipped to the attack), with one line per fix.</summary>
+    public AttackData Sanitized(out List<string> problems)
+    {
+        var d = new AttackData();
+        var found = new List<string>();
+
+        int Ticks(int value, int min, int fallback, string name)
+        {
+            if (value >= min) return value;
+            found.Add($"{Id} {name} {value} must be {min} or more; using {fallback}");
+            return fallback;
+        }
+
+        float NonNegative(float value, float fallback, string name)
+        {
+            if (float.IsFinite(value) && value >= 0) return value;
+            found.Add($"{Id} {name} {value} must be 0 or more; using {fallback}");
+            return fallback;
+        }
+
+        float Factor(float value, float fallback, string name)
+        {
+            if (float.IsFinite(value) && value >= 0 && value <= 1) return value;
+            found.Add($"{Id} {name} {value} must be from 0 to 1; using {fallback}");
+            return fallback;
+        }
+
+        var startup = Ticks(StartupTicks, 0, d.StartupTicks, nameof(StartupTicks));
+        // The hitbox needs at least one live tick.
+        var active = Ticks(ActiveTicks, 1, d.ActiveTicks, nameof(ActiveTicks));
+        var recovery = Ticks(RecoveryTicks, 0, d.RecoveryTicks, nameof(RecoveryTicks));
+        var last = startup + active + recovery - 1;
+
+        TickWindow Window(TickWindow w, string name)
+        {
+            if (w.IsEmpty) return TickWindow.None;
+            var clipped = new TickWindow(Math.Max(w.Start, 0), Math.Min(w.End, last));
+            if (clipped != w) found.Add($"{Id} {name} {w.Start}-{w.End} must lie within ticks 0-{last}; using {clipped.Start}-{clipped.End}");
+            return clipped.IsEmpty ? TickWindow.None : clipped;
+        }
+
+        var size = HitboxSize;
+        if (!float.IsFinite(size.X) || !float.IsFinite(size.Y) || !float.IsFinite(size.Z) || size.X <= 0 || size.Y <= 0 || size.Z <= 0)
+        {
+            found.Add($"{Id} {nameof(HitboxSize)} {size} must be above 0 on every axis; using {d.HitboxSize}");
+            size = d.HitboxSize;
+        }
+
+        var offset = HitboxOffset;
+        if (!float.IsFinite(offset.X) || !float.IsFinite(offset.Y) || !float.IsFinite(offset.Z))
+        {
+            found.Add($"{Id} {nameof(HitboxOffset)} {offset} must be finite; using {d.HitboxOffset}");
+            offset = d.HitboxOffset;
+        }
+
+        var result = new AttackData
+        {
+            Id = string.IsNullOrWhiteSpace(Id) ? d.Id : Id,
+            StartupTicks = startup,
+            ActiveTicks = active,
+            RecoveryTicks = recovery,
+            ChainWindow = Window(ChainWindow, nameof(ChainWindow)),
+            CancelWindow = Window(CancelWindow, nameof(CancelWindow)),
+            CancelledBy = CancelledBy,
+            Damage = Ticks(Damage, 0, d.Damage, nameof(Damage)),
+            HitboxOffset = offset,
+            HitboxSize = size,
+            LungeDistance = NonNegative(LungeDistance, d.LungeDistance, nameof(LungeDistance)),
+            MoveSpeedFactor = Factor(MoveSpeedFactor, d.MoveSpeedFactor, nameof(MoveSpeedFactor)),
+            TurnSpeedFactor = Factor(TurnSpeedFactor, d.TurnSpeedFactor, nameof(TurnSpeedFactor)),
+        };
+        problems = found;
+        return result;
+    }
+}

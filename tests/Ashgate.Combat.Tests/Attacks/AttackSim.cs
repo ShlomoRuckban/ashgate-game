@@ -1,0 +1,103 @@
+using System.Numerics;
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
+
+namespace Ashgate.Combat.Tests.Attacks;
+
+/// <summary>
+/// A motor fed by a real <see cref="InputBuffer"/> through <see cref="BufferedMotorActions"/>
+/// and <see cref="BufferedAttackActions"/>, on a flat floor at y = 0. Every tick is logged.
+/// </summary>
+internal sealed class AttackSim
+{
+    public const float Dt = 1f / 60f;
+
+    private readonly BufferedMotorActions _actions;
+    private readonly BufferedAttackActions _attacks;
+    private bool _onFloor;
+
+    public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null)
+    {
+        Chains = chains;
+        Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains);
+        _actions = new BufferedMotorActions(Buffer, Motor.Tuning.JumpBufferTicks, Motor.Dodge.BufferTicks);
+        _attacks = new BufferedAttackActions(Buffer, chains.BufferTicks);
+        for (var i = 0; i < 3; i++) Tick();
+        Log.Clear();
+    }
+
+    public AttackChainTuning Chains { get; }
+
+    // Wider than any window under test, so only the per-action windows decide.
+    public InputBuffer Buffer { get; } = new(60);
+
+    public CharacterMotor Motor { get; }
+
+    public Vector3 Position;
+
+    public long Now { get; private set; } = 100;
+
+    public List<Record> Log { get; } = [];
+
+    public readonly record struct Record(long Tick, MotorEvents Events, MotorState State, ChainStep? Step, int AttackTick, AttackPhase Phase);
+
+    public MotorEvents Tick(params CommandKind[] presses) => Tick(default, 0f, presses);
+
+    public MotorEvents Tick(Vector2 move, float cameraYaw, params CommandKind[] presses)
+    {
+        Now++;
+        foreach (var p in presses) Buffer.Add(new InputCommand(Now, p, Directions.FromMove(move), 0, cameraYaw));
+        _actions.Now = Now;
+        _attacks.Now = Now;
+        var events = Motor.Step(new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump)), _onFloor, _actions, Dt, _attacks);
+        Position += Motor.Velocity * Dt;
+        if (Position.Y <= 0 && Motor.Velocity.Y <= 0)
+        {
+            Position.Y = 0;
+            _onFloor = true;
+            Motor.SyncVelocity(Motor.Velocity with { Y = 0 });
+        }
+        else
+        {
+            _onFloor = false;
+        }
+        var chain = Motor.Chain;
+        Log.Add(new Record(Now, events, Motor.State, chain.Step, chain.Tick, chain.Phase));
+        return events;
+    }
+
+    /// <summary>Ticks with no input until <see cref="Now"/> is <paramref name="tick"/>.</summary>
+    public void IdleUntil(long tick)
+    {
+        while (Now < tick) Tick();
+    }
+
+    public Record At(long tick) => Log.Single(r => r.Tick == tick);
+
+    /// <summary>The ticks on which an attack started, with the step it started.</summary>
+    public List<(long Tick, ChainStep Step)> Starts() =>
+        Log.Where(r => r.Events.HasFlag(MotorEvents.AttackStarted)).Select(r => (r.Tick, r.Step!.Value)).ToList();
+
+    /// <summary>Clicks of either button still waiting (not consumed, within the attack buffer).</summary>
+    public bool HasWaitingClick => _attacks.TryPeekAttack(out _);
+
+    /// <summary>A plain test chain: startup ticks 0-3, active 4-6, recovery 7-18, free on 19.</summary>
+    public static AttackData Attack(string id, TickWindow? chain = null, TickWindow? cancel = null) => new()
+    {
+        Id = id,
+        StartupTicks = 4,
+        ActiveTicks = 3,
+        RecoveryTicks = 12,
+        ChainWindow = chain ?? new TickWindow(7, 18),
+        CancelWindow = cancel ?? new TickWindow(7, 18),
+        LungeDistance = 0f,
+    };
+
+    public static AttackChainTuning Chain(int left = 3, int right = 2, TickWindow? chain = null, TickWindow? cancel = null) => new()
+    {
+        BufferTicks = 9,
+        Left = Enumerable.Range(1, left).Select(i => Attack($"L{i}", chain, cancel)).ToArray(),
+        Right = Enumerable.Range(1, right).Select(i => Attack($"R{i}", chain, cancel)).ToArray(),
+    };
+}

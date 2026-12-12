@@ -1,0 +1,129 @@
+using System.Numerics;
+using Ashgate.Combat.Input;
+
+namespace Ashgate.Combat.Attacks;
+
+/// <summary>The two basic attack buttons: LMB (basic attack) and RMB (sub-attack).</summary>
+public enum AttackButton
+{
+    Left,
+    Right,
+}
+
+public static class AttackButtons
+{
+    /// <summary>The button a command presses, or null when it is not a basic attack click.</summary>
+    public static AttackButton? Of(CommandKind kind) => kind switch
+    {
+        CommandKind.AttackLeft => AttackButton.Left,
+        CommandKind.AttackRight => AttackButton.Right,
+        _ => null,
+    };
+
+    public static bool IsAttackClick(InputCommand command) => Of(command.Kind) is not null;
+
+    public static AttackButton Other(this AttackButton button) =>
+        button == AttackButton.Left ? AttackButton.Right : AttackButton.Left;
+}
+
+/// <summary>
+/// One step of a chain: which button's chain and the step number (1 = the first attack).
+/// </summary>
+public readonly record struct ChainStep(AttackButton Button, int Step);
+
+/// <summary>
+/// The basic attack chains of one character: the LMB chain, the RMB chain and
+/// how long a click waits for the chain window. The last attack of a chain is
+/// its finisher. <see cref="Sanitized"/> replaces bad values.
+/// </summary>
+public sealed record AttackChainTuning
+{
+    /// <summary>Ticks a click is kept for the next chain step or for the character to be free.</summary>
+    public int BufferTicks { get; init; } = 9;
+
+    public IReadOnlyList<AttackData> Left { get; init; } = DefaultLeft;
+
+    public IReadOnlyList<AttackData> Right { get; init; } = DefaultRight;
+
+    public IReadOnlyList<AttackData> ChainOf(AttackButton button) => button == AttackButton.Left ? Left : Right;
+
+    public AttackData this[ChainStep step] => ChainOf(step.Button)[step.Step - 1];
+
+    public bool IsFinisher(ChainStep step) => step.Step >= ChainOf(step.Button).Count;
+
+    /// <summary>
+    /// The step a click of <paramref name="click"/> starts during <paramref name="current"/>'s
+    /// chain window, or null when it starts none. The same button goes to the next
+    /// step; the other button goes to the same next step number in its own chain, or
+    /// to that chain's finisher if it is shorter, and never to step 1. After a finisher
+    /// nothing follows.
+    /// </summary>
+    public ChainStep? Next(ChainStep current, AttackButton click)
+    {
+        if (IsFinisher(current)) return null;
+        var next = current.Step + 1;
+        if (click == current.Button) return new ChainStep(click, next);
+        var count = ChainOf(click).Count;
+        // A one-attack chain has nothing but step 1, which a switch never starts.
+        return count < 2 ? null : new ChainStep(click, Math.Min(next, count));
+    }
+
+    /// <summary>A copy where every invalid value is back at its default, with one line per fix.</summary>
+    public AttackChainTuning Sanitized(out List<string> problems)
+    {
+        var found = new List<string>();
+        var buffer = BufferTicks;
+        if (buffer < 0)
+        {
+            found.Add($"{nameof(BufferTicks)} {buffer} must be 0 or more; using {new AttackChainTuning().BufferTicks}");
+            buffer = new AttackChainTuning().BufferTicks;
+        }
+
+        IReadOnlyList<AttackData> Chain(IReadOnlyList<AttackData>? chain, IReadOnlyList<AttackData> fallback, string name)
+        {
+            if (chain is null || chain.Count == 0)
+            {
+                found.Add($"{name} chain is empty; using the default chain");
+                chain = fallback;
+            }
+            var result = new AttackData[chain.Count];
+            for (var i = 0; i < chain.Count; i++)
+            {
+                result[i] = (chain[i] ?? new AttackData { Id = $"{name}{i + 1}" }).Sanitized(out var p);
+                found.AddRange(p.Select(line => $"{name} chain: {line}"));
+            }
+            return result;
+        }
+
+        var tuning = new AttackChainTuning
+        {
+            BufferTicks = buffer,
+            Left = Chain(Left, DefaultLeft, "L"),
+            Right = Chain(Right, DefaultRight, "R"),
+        };
+        problems = found;
+        return tuning;
+    }
+
+    // Placeholder numbers until M3.2c ships the Warrior's data file; also the fallback for missing data.
+    private static readonly AttackData[] DefaultLeft =
+    [
+        new() { Id = "L1", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 10, LungeDistance = 0.5f },
+        new() { Id = "L2", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, ChainWindow = new(9, 23), CancelWindow = new(9, 23), Damage = 12, LungeDistance = 0.5f },
+        new()
+        {
+            Id = "L3", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 21, ChainWindow = TickWindow.None, CancelWindow = new(13, 33), Damage = 18,
+            LungeDistance = 1f, HitboxSize = new Vector3(2.2f, 1.2f, 1.6f),
+        },
+    ];
+
+    private static readonly AttackData[] DefaultRight =
+    [
+        new() { Id = "R1", StartupTicks = 9, ActiveTicks = 4, RecoveryTicks = 17, ChainWindow = new(13, 29), CancelWindow = new(13, 29), Damage = 13, LungeDistance = 0.6f },
+        new()
+        {
+            Id = "R2", StartupTicks = 10, ActiveTicks = 5, RecoveryTicks = 23, ChainWindow = TickWindow.None, CancelWindow = new(15, 37), Damage = 17,
+            LungeDistance = 0.8f, HitboxSize = new Vector3(2f, 1.4f, 1.8f),
+        },
+    ];
+}

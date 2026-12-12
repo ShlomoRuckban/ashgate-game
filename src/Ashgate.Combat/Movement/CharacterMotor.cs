@@ -1,4 +1,5 @@
 using System.Numerics;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 
 namespace Ashgate.Combat.Movement;
@@ -13,6 +14,9 @@ public enum MotorState
 
     /// <summary>Committed to a dodge (see <see cref="CharacterMotor.DodgePhase"/>): no run, turn or jump input.</summary>
     Dodging,
+
+    /// <summary>In a basic attack (see <see cref="CharacterMotor.Chain"/>): no jump; run and turn input per the attack's data.</summary>
+    Attacking,
 }
 
 [Flags]
@@ -24,6 +28,12 @@ public enum MotorEvents
     Landed = 1 << 2,
     DodgeStarted = 1 << 3,
     DodgeEnded = 1 << 4,
+
+    /// <summary>An attack started: the first of a chain or the next chain step.</summary>
+    AttackStarted = 1 << 5,
+
+    /// <summary>The attack state ended: the last attack ran out or a dodge cancelled it.</summary>
+    AttackEnded = 1 << 6,
 }
 
 /// <summary>
@@ -34,7 +44,7 @@ public enum MotorEvents
 public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld);
 
 /// <summary>
-/// Run, turn, jump, land and dodge, without an engine. Each physics tick the
+/// Run, turn, jump, land, dodge and basic attacks, without an engine. Each physics tick the
 /// client calls <see cref="Step"/> with the floor contact from its last
 /// physics move, moves the body by <see cref="Velocity"/>, and hands back the
 /// velocity the collision response left with <see cref="SyncVelocity"/>.
@@ -47,16 +57,23 @@ public sealed class CharacterMotor
     private bool _onFloor;
     private float _lastVerticalSpeed;
 
-    public CharacterMotor(MovementTuning tuning, float yaw = 0f, DodgeTuning? dodge = null)
+    // Run momentum carried into an attack, braked toward what its MoveSpeedFactor allows; the lunge adds to it.
+    private Vector2 _attackDrift;
+
+    public CharacterMotor(MovementTuning tuning, float yaw = 0f, DodgeTuning? dodge = null, AttackChainTuning? attacks = null)
     {
         Tuning = tuning;
         Dodge = dodge ?? new DodgeTuning();
+        Chain = new AttackChain(attacks ?? new AttackChainTuning());
         Yaw = MoveMath.WrapAngle(yaw);
     }
 
     public MovementTuning Tuning { get; }
 
     public DodgeTuning Dodge { get; }
+
+    /// <summary>The current attack, its phase and chain step, as of the last <see cref="Step"/>.</summary>
+    public AttackChain Chain { get; }
 
     /// <summary>Starts airborne; the first floor contact grounds it without a hard landing.</summary>
     public MotorState State { get; private set; } = MotorState.Airborne;
@@ -94,22 +111,35 @@ public sealed class CharacterMotor
         _ => false,
     };
 
-    /// <summary>On the ground (or landing) and not already dodging.</summary>
-    public bool CanDodge => State is MotorState.Grounded or MotorState.Landing;
+    /// <summary>On the ground (or landing) and not already dodging, or on the ground inside an attack's dodge cancel window.</summary>
+    public bool CanDodge => State is MotorState.Grounded or MotorState.Landing
+        || (State == MotorState.Attacking && _onFloor && Chain.CanCancel(AttackCancels.Dodge));
+
+    /// <summary>On the ground (or landing) and free: a click starts a new chain. Ground only until air attacks exist.</summary>
+    public bool CanAttack => State is MotorState.Grounded or MotorState.Landing;
 
     /// <summary>
     /// Advances one tick. <paramref name="onFloor"/> is the floor contact after
     /// the previous move. <paramref name="actions"/> is asked for a Dodge, then
-    /// a Jump, only when the character is free to do each, after the floor
-    /// contact is applied.
+    /// a Jump, and <paramref name="attacks"/> for a click, only when the character
+    /// is free to do each, after the floor contact is applied. Without
+    /// <paramref name="attacks"/> the character never attacks.
     /// </summary>
-    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta)
+    public MotorEvents Step(MotorInput input, bool onFloor, IMotorActions actions, float delta, IAttackActions? attacks = null)
     {
         var events = UpdateGround(onFloor);
         events |= AdvanceDodge();
+        events |= AdvanceAttack();
 
         if (CanDodge && actions.TryTakeDodge(out var press))
         {
+            if (State == MotorState.Attacking)
+            {
+                Chain.Stop();
+                events |= MotorEvents.AttackEnded;
+            }
+            // The dodge wins over a click waiting on the same tick, and the click doesn't fire after it.
+            attacks?.DropAttacks();
             StartDodge(input, press);
             events |= MotorEvents.DodgeStarted;
         }
@@ -120,8 +150,27 @@ public sealed class CharacterMotor
             return events;
         }
 
+        if (State == MotorState.Attacking)
+        {
+            if (attacks is not null && TryTakeAttack(attacks, out var next, out var nextClick))
+            {
+                StartAttack(input, next, nextClick);
+                events |= MotorEvents.AttackStarted;
+            }
+            StepAttack(input, delta);
+            return events;
+        }
+
         var t = Tuning;
         var jumped = CanJump && actions.TryTakeJump();
+        // A jump wins over a click on the same tick, and the click stays waiting.
+        if (!jumped && CanAttack && attacks is not null && TryTakeAttack(attacks, out var first, out var firstClick))
+        {
+            StartAttack(input, first, firstClick);
+            StepAttack(input, delta);
+            return events | MotorEvents.AttackStarted;
+        }
+
         var vy = Velocity.Y;
         if (jumped)
         {
@@ -163,6 +212,8 @@ public sealed class CharacterMotor
         State = MotorState.Airborne;
         LandingTicksLeft = 0;
         DodgeTick = -1;
+        Chain.Stop();
+        _attackDrift = Vector2.Zero;
         _airTicks = 0;
         _coyote = false;
         _onFloor = false;
@@ -233,13 +284,69 @@ public sealed class CharacterMotor
         _lastVerticalSpeed = vy;
     }
 
+    /// <summary>
+    /// The step the newest waiting click starts now, if any; taking it uses up
+    /// every waiting click. A click that starts nothing yet keeps waiting.
+    /// </summary>
+    private bool TryTakeAttack(IAttackActions attacks, out ChainStep step, out InputCommand click)
+    {
+        step = default;
+        if (!attacks.TryPeekAttack(out click) || AttackButtons.Of(click.Kind) is not { } button) return false;
+        if (Chain.NextFor(button) is not { } next) return false;
+        attacks.DropAttacks();
+        step = next;
+        return true;
+    }
+
+    /// <summary>
+    /// With a direction held (now, or when the click was pressed) the attack
+    /// faces the camera's forward; with none it keeps the current facing.
+    /// </summary>
+    private void StartAttack(MotorInput input, ChainStep step, InputCommand click)
+    {
+        if (State != MotorState.Attacking) _attackDrift = new Vector2(Velocity.X, Velocity.Z);
+        if (Directions.FromMove(input.Move) != Direction.None) Yaw = MoveMath.WrapAngle(input.CameraYaw);
+        else if (click.Direction != Direction.None) Yaw = MoveMath.WrapAngle(click.CameraYaw);
+        State = MotorState.Attacking;
+        LandingTicksLeft = 0;
+        Chain.Start(step);
+    }
+
+    private MotorEvents AdvanceAttack()
+    {
+        if (State != MotorState.Attacking || !Chain.Advance()) return MotorEvents.None;
+        State = _onFloor ? MotorState.Grounded : MotorState.Airborne;
+        _coyote = false;
+        return MotorEvents.AttackEnded;
+    }
+
+    private void StepAttack(MotorInput input, float delta)
+    {
+        var attack = Chain.Attack!;
+        var t = Tuning;
+        var wish = WorldWish(input);
+        var hasInput = wish.LengthSquared() > 1e-6f;
+        if (hasInput && attack.TurnSpeedFactor > 0f)
+            Yaw = MoveMath.TurnToward(Yaw, MoveMath.YawOf(wish), t.TurnSpeedDegrees * attack.TurnSpeedFactor * MathF.PI / 180f * delta);
+
+        var rate = hasInput ? t.GroundAcceleration : t.GroundDeceleration;
+        _attackDrift = MoveMath.MoveToward(_attackDrift, wish * (t.RunSpeed * attack.MoveSpeedFactor), rate * delta);
+        var lunge = Chain.Phase is AttackPhase.Startup or AttackPhase.Active
+            ? MoveMath.ToWorld(new Vector2(0, 1), Yaw) * (attack.LungePerTick / delta)
+            : Vector2.Zero;
+        var horizontal = _attackDrift + lunge;
+        var vy = _onFloor ? 0f : Fall(Velocity.Y, input.JumpHeld, delta);
+        Velocity = new Vector3(horizontal.X, vy, horizontal.Y);
+        _lastVerticalSpeed = vy;
+    }
+
     private MotorEvents UpdateGround(bool onFloor)
     {
         var wasOnFloor = _onFloor;
         _onFloor = onFloor;
-        if (State == MotorState.Dodging)
+        if (State is MotorState.Dodging or MotorState.Attacking)
         {
-            // Dodging off a ledge falls but stays committed; the state settles when the dodge ends.
+            // Dodging or attacking off a ledge falls but stays committed; the state settles when it ends.
             if (onFloor) _airTicks = 0;
             else _airTicks++;
             if (onFloor == wasOnFloor) return MotorEvents.None;

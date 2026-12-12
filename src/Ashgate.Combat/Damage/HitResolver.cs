@@ -169,7 +169,7 @@ public sealed class HitResolver
                 _dealtThisBatch[claim.TargetId] = _dealtThisBatch.GetValueOrDefault(claim.TargetId) + damage;
             }
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick,
-                landed ? attack.Reaction : default, landed && firstLanded, attack.Kind, away));
+                landed ? attack.Reaction : default, landed && firstLanded, attack.Kind, away, landed ? attack.PoiseDamageDealt : 0));
         }
         _pending.Clear();
         return _events;

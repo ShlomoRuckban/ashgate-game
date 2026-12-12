@@ -485,12 +485,12 @@ public class EnemyLifeTests
     public void A_lethal_event_leaves_the_enemy_dead_and_reports_the_death_once()
     {
         var life = Life();
-        Assert.False(life.ApplyHit(Hit(4)));
+        Assert.False(life.ApplyHit(Hit(4)).Killed);
         Assert.Equal(TargetPosture.Upright, life.State.Posture);
-        Assert.True(life.ApplyHit(Hit(6, tick: 9)));
+        Assert.True(life.ApplyHit(Hit(6, tick: 9)).Killed);
         Assert.Equal(TargetPosture.Dead, life.State.Posture);
         Assert.Equal(9, life.Health.DiedAtTick);
-        Assert.False(life.ApplyHit(Hit(6, tick: 10)));
+        Assert.False(life.ApplyHit(Hit(6, tick: 10)).Killed);
         Assert.Equal(9, life.Health.DiedAtTick);
         Assert.Equal(0, life.HitState(Team.Enemies).HpLeft);
     }
@@ -499,7 +499,7 @@ public class EnemyLifeTests
     public void A_guarded_event_deals_no_damage_and_does_not_kill()
     {
         var life = Life();
-        Assert.False(life.ApplyHit(Hit(99) with { Outcome = HitOutcome.Blocked }));
+        Assert.False(life.ApplyHit(Hit(99) with { Outcome = HitOutcome.Blocked }).Killed);
         Assert.Equal(10, life.Health.Hp);
     }
 
@@ -511,7 +511,7 @@ public class EnemyLifeTests
         var plain = Life(hp: 100);
         plain.ApplyHit(Hit(10));
         var life = Life(multiplier: multiplier);
-        Assert.True(life.ApplyHit(Hit(10)));
+        Assert.True(life.ApplyHit(Hit(10)).Killed);
         Assert.Equal(TargetState.Dead, life.State.State);
         Assert.Equal(plain.State.DriveTicksLeft, life.State.DriveTicksLeft);
         Assert.Equal(plain.State.Velocity.X * multiplier, life.State.Velocity.X, 4);
@@ -524,7 +524,7 @@ public class EnemyLifeTests
     public void A_zero_multiplier_drops_the_body_in_place()
     {
         var life = Life(multiplier: 0f);
-        Assert.True(life.ApplyHit(Hit(10, kind: AttackKind.Launcher)));
+        Assert.True(life.ApplyHit(Hit(10, kind: AttackKind.Launcher)).Killed);
         Assert.Equal(TargetState.Dead, life.State.State);
         Assert.Equal(Vector3.Zero, life.State.Velocity);
     }
@@ -535,7 +535,7 @@ public class EnemyLifeTests
         var plain = Life(hp: 100);
         plain.ApplyHit(Hit(10, kind: AttackKind.Launcher));
         var life = Life();
-        Assert.True(life.ApplyHit(Hit(10, kind: AttackKind.Launcher)));
+        Assert.True(life.ApplyHit(Hit(10, kind: AttackKind.Launcher)).Killed);
         Assert.Equal(TargetState.Dead, life.State.State);
         Assert.Equal(plain.State.Velocity.Y, life.State.Velocity.Y, 4);
         Assert.True(life.State.Velocity.Y > 0f);
@@ -558,7 +558,7 @@ public class EnemyLifeTests
         }
         while (life.State.Velocity.Y > 0f || height > 0.6f);
         Assert.Equal(TargetState.Airborne, life.State.State);
-        Assert.True(life.ApplyHit(Hit(90)));
+        Assert.True(life.ApplyHit(Hit(90)).Killed);
         Assert.Equal(TargetState.Dead, life.State.State);
         Assert.True(life.State.Velocity.Y > 0f);
         Assert.True(Fly(life.State, height));

@@ -25,6 +25,24 @@ public sealed record BossPhase
 }
 
 /// <summary>
+/// A <see cref="BossTuning"/> sanitized and run through the avoidability check once (which can take a few hundred ms),
+/// with what that replaced. Bosses built from one instance share the result instead of checking again.
+/// </summary>
+public sealed class CheckedBossTuning
+{
+    /// <param name="tuning">Sanitized with <paramref name="rules"/> (null: the default player numbers).</param>
+    public CheckedBossTuning(BossTuning tuning, BossAvoidabilityRules? rules = null)
+    {
+        Tuning = tuning.Sanitized(rules ?? new BossAvoidabilityRules(), out var problems);
+        Problems = problems;
+    }
+
+    public BossTuning Tuning { get; }
+
+    public IReadOnlyList<string> Problems { get; }
+}
+
+/// <summary>
 /// Tunable numbers for a <see cref="Boss"/>: its body (<see cref="Body"/>: HP, spawn-in, target numbers), its attacks
 /// and brain numbers (<see cref="Brain"/>), its break gauge, its stagger and its phases. <see cref="Sanitized"/>
 /// replaces bad values and forces what makes it a boss: no slot, no poise, no hit-stop taken, launchable only while

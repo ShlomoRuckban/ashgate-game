@@ -1,0 +1,177 @@
+[gd_resource type="Resource" load_steps=24 format=3]
+
+[ext_resource type="Script" path="res://scripts/Enemies/BossKindData.cs" id="1_boss"]
+[ext_resource type="Script" path="res://scripts/Enemies/EnemyAttackData.cs" id="2_attack"]
+[ext_resource type="Script" path="res://scripts/Enemies/EnemyZoneData.cs" id="3_zone"]
+[ext_resource type="Script" path="res://scripts/Enemies/BossPhaseData.cs" id="4_phase"]
+[ext_resource type="Script" path="res://scripts/Enemies/BossStepData.cs" id="5_step"]
+
+[sub_resource type="Resource" id="Resource_cleave_zone"]
+script = ExtResource("3_zone")
+Kind = 3
+Radius = 3.6
+AngleDegrees = 120.0
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_cleave"]
+script = ExtResource("2_attack")
+Id = "midboss_cleave"
+Zones = [SubResource("Resource_cleave_zone")]
+WindupTicks = 36
+ActiveTicks = 4
+RecoveryTicks = 30
+CooldownTicks = 0
+Damage = 20
+PoiseDamage = -1
+GuardBreak = false
+Range = 3.0
+HitStopTicks = 8
+KnockbackDistance = 1.0
+KnockbackTicks = 10
+KnocksDown = false
+
+[sub_resource type="Resource" id="Resource_thrust_zone"]
+script = ExtResource("3_zone")
+Kind = 2
+Width = 1.8
+Length = 7.5
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_thrust"]
+script = ExtResource("2_attack")
+Id = "midboss_thrust"
+Zones = [SubResource("Resource_thrust_zone")]
+WindupTicks = 38
+ActiveTicks = 4
+RecoveryTicks = 34
+CooldownTicks = 0
+Damage = 22
+PoiseDamage = -1
+GuardBreak = false
+Range = 6.5
+HitStopTicks = 8
+KnockbackDistance = 1.2
+KnockbackTicks = 10
+KnocksDown = false
+
+[sub_resource type="Resource" id="Resource_slam_zone"]
+script = ExtResource("3_zone")
+Kind = 0
+Radius = 3.2
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_slam"]
+script = ExtResource("2_attack")
+Id = "midboss_slam"
+Zones = [SubResource("Resource_slam_zone")]
+WindupTicks = 42
+ActiveTicks = 4
+RecoveryTicks = 40
+CooldownTicks = 0
+Damage = 28
+PoiseDamage = -1
+GuardBreak = true
+Range = 2.6
+HitStopTicks = 10
+KnockbackDistance = 1.6
+KnockbackTicks = 12
+KnocksDown = false
+
+[sub_resource type="Resource" id="Resource_ring_zone"]
+script = ExtResource("3_zone")
+Kind = 1
+Radius = 6.5
+InnerRadius = 2.2
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_ring"]
+script = ExtResource("2_attack")
+Id = "midboss_ring"
+Zones = [SubResource("Resource_ring_zone")]
+WindupTicks = 50
+ActiveTicks = 4
+RecoveryTicks = 44
+CooldownTicks = 0
+Damage = 26
+PoiseDamage = -1
+GuardBreak = true
+Range = 5.0
+HitStopTicks = 10
+KnockbackDistance = 1.4
+KnockbackTicks = 12
+KnocksDown = false
+
+[sub_resource type="Resource" id="Resource_p1_cleave"]
+script = ExtResource("5_step")
+AttackId = "midboss_cleave"
+WaitTicks = 40
+
+[sub_resource type="Resource" id="Resource_p1_thrust"]
+script = ExtResource("5_step")
+AttackId = "midboss_thrust"
+WaitTicks = 40
+
+[sub_resource type="Resource" id="Resource_p1_slam"]
+script = ExtResource("5_step")
+AttackId = "midboss_slam"
+WaitTicks = 50
+
+[sub_resource type="Resource" id="Resource_phase1"]
+script = ExtResource("4_phase")
+HpThreshold = 1.0
+Steps = [SubResource("Resource_p1_cleave"), SubResource("Resource_p1_thrust"), SubResource("Resource_p1_slam")]
+
+[sub_resource type="Resource" id="Resource_p2_ring"]
+script = ExtResource("5_step")
+AttackId = "midboss_ring"
+WaitTicks = 24
+
+[sub_resource type="Resource" id="Resource_p2_cleave"]
+script = ExtResource("5_step")
+AttackId = "midboss_cleave"
+WaitTicks = 16
+
+[sub_resource type="Resource" id="Resource_p2_slam"]
+script = ExtResource("5_step")
+AttackId = "midboss_slam"
+WaitTicks = 12
+
+[sub_resource type="Resource" id="Resource_p2_thrust"]
+script = ExtResource("5_step")
+AttackId = "midboss_thrust"
+WaitTicks = 20
+
+[sub_resource type="Resource" id="Resource_phase2"]
+script = ExtResource("4_phase")
+HpThreshold = 0.5
+Steps = [SubResource("Resource_p2_slam"), SubResource("Resource_p2_ring"), SubResource("Resource_p2_cleave"), SubResource("Resource_p2_thrust")]
+
+[resource]
+script = ExtResource("1_boss")
+DisplayName = "Cinder Warden"
+BodyRadius = 0.75
+BreakGauge = 240
+BrokenTicks = 240
+PerfectGuardBreak = 40
+Phases = [SubResource("Resource_phase1"), SubResource("Resource_phase2")]
+MaxHp = 1200
+MaxPoise = 0
+Launch = 2
+FlinchTicks = 12
+StaggerTicks = 45
+MoveSpeed = 2.6
+TurnSpeedDegrees = 300.0
+StopDistance = 0.2
+RetargetTicks = 30
+RetargetMargin = 1.0
+UninterruptibleTailTicks = 8
+SlotClass = 2
+HoldDistance = 5.0
+SlotSwitchDistance = 6.0
+SlotTimeoutTicks = 180
+MinAttackCycleTicks = 0
+Attacks = [SubResource("Resource_cleave"), SubResource("Resource_thrust"), SubResource("Resource_slam"), SubResource("Resource_ring")]

@@ -153,6 +153,13 @@ public static class DevCheats
             return CommandResult.Success($"Spawned a {kind} enemy at {Format(enemy.GlobalPosition)}{(movedOutOfWall ? " (pulled in front of a wall)" : "")}.");
         }));
 
+        registry.Register(new ConsoleCommand("kill_all", "", "Kills every living enemy in the scene, room enemies included.", args =>
+        {
+            args.ExpectAtMost(0);
+            var killed = KillAllEnemies(tree);
+            return CommandResult.Success(killed == 1 ? "Killed 1 enemy." : $"Killed {killed} enemies.");
+        }));
+
         registry.Register(new ConsoleCommand("hitboxes", "[on|off]", "Shows collision shapes. No argument flips it.", args =>
         {
             args.ExpectAtMost(1);
@@ -205,6 +212,34 @@ public static class DevCheats
         var result = player.GetWorld3D().DirectSpaceState.CastMotion(query);
         var safe = result.Length > 0 ? Mathf.Clamp(result[0], 0f, 1f) : 1f;
         return start + motion * safe;
+    }
+
+    /// <summary>
+    /// Kills every living enemy under the current scene now (as <see cref="Enemy.Kill"/>: a death like any other, so
+    /// rooms count it), including ones still spawning in. Returns how many died.
+    /// </summary>
+    public static int KillAllEnemies(SceneTree tree)
+    {
+        if (tree.CurrentScene is not { } scene) return 0;
+        var tick = (long)Engine.GetPhysicsFrames();
+        var killed = 0;
+        foreach (var enemy in EnemiesUnder(scene))
+            if (enemy.Kill(tick)) killed++;
+        return killed;
+    }
+
+    private static List<Enemy> EnemiesUnder(Node root)
+    {
+        var found = new List<Enemy>();
+        var stack = new Stack<Node>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            if (node is Enemy enemy && !enemy.IsQueuedForDeletion()) found.Add(enemy);
+            foreach (var child in node.GetChildren()) stack.Push(child);
+        }
+        return found;
     }
 
     private static Node? Player(SceneTree tree) => tree.GetFirstNodeInGroup(IDevCheatTarget.PlayerGroup);

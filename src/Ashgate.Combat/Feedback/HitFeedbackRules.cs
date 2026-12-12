@@ -8,8 +8,15 @@ namespace Ashgate.Combat.Feedback;
 /// </summary>
 public static class HitFeedbackRules
 {
-    /// <summary>A landed hit gets a spark and a damage number; an avoided one gets neither.</summary>
+    /// <summary>A landed hit gets a spark; an avoided one gets nothing.</summary>
     public static bool ShowsImpact(in HitEvent hit) => hit.Outcome == HitOutcome.Hit;
+
+    /// <summary>
+    /// A landed hit gets a damage number, except on the local player: player HP
+    /// comes later, and its numbers must not look like damage dealt.
+    /// </summary>
+    public static bool ShowsNumber(in HitEvent hit, ulong? localPlayerId) =>
+        ShowsImpact(hit) && localPlayerId != hit.TargetId;
 
     /// <summary>
     /// The shake strength for a hit as seen by <paramref name="localPlayerId"/>:

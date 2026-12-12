@@ -17,6 +17,15 @@ public partial class DamageNumber : Label3D
 
     public int Damage { get; set; }
 
+    /// <summary>The struck target's instance id.</summary>
+    public ulong TargetId { get; set; }
+
+    /// <summary>How many numbers on the same target were showing when it appeared.</summary>
+    public int StackIndex { get; set; }
+
+    /// <summary>Where it appeared (world space); it only rises from here.</summary>
+    public Vector3 Start => _start;
+
     public float Seconds { get; set; } = 0.8f;
 
     public float Rise { get; set; } = 0.7f;

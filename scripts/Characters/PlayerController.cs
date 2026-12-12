@@ -96,6 +96,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Raised for every resolved hit, with the damage dealt (0 when avoided).</summary>
     public event Action<HitOutcome, int>? HitReceived;
 
+    /// <summary>The locally controlled player (the one a <see cref="PlayerInput"/> drives), or null.</summary>
+    public static PlayerController? Local { get; private set; }
+
     /// <summary>Raised after <see cref="Teleport"/>, so followers (the camera) can snap.</summary>
     public event Action? Teleported;
 
@@ -108,6 +111,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             GD.PushError($"[player] {Name}: no PlayerInput at '{PlayerInputPath}'; the player can't move");
             SetPhysicsProcess(false);
         }
+        else
+        {
+            Local = this;
+        }
         _visual = GetNodeOrNull<Node3D>(VisualPath);
 
         var tuning = ReadTuning().Sanitized(out var problems);
@@ -116,6 +123,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         foreach (var p in problems) GD.PushWarning($"[player] {Name}: {p}");
         foreach (var p in dodgeProblems) GD.PushWarning($"[player] {Name}: dodge {p}");
         _motor = new CharacterMotor(tuning, Rotation.Y, dodge);
+    }
+
+    public override void _ExitTree()
+    {
+        if (Local == this) Local = null;
     }
 
     public override void _PhysicsProcess(double delta)

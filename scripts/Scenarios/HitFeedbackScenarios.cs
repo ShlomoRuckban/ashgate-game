@@ -175,19 +175,27 @@ public sealed class HitFeedbackShakeOffScenario : Scenario
 }
 
 /// <summary>
-/// Each landed hit shows exactly one spark at the target and one damage
-/// number over it with the event's damage; an avoided hit (god mode) shows
-/// neither. Every effect frees itself afterwards.
+/// Each landed hit on the dummy shows exactly one spark on it and one damage
+/// number over it with the event's damage, clear of the HP label; a second
+/// number while the first still shows starts one step higher. A landed hit on
+/// the local player shows a spark but no number; an avoided hit (god mode)
+/// shows neither. Every effect frees itself afterwards.
 /// </summary>
 public sealed class HitFeedbackSparksNumbersScenario : Scenario
 {
     private const int FirstHit = 20;
-    private const int SecondHit = 60;
-    private const int AvoidedHit = 100;
-    private const int EndFrame = 180;
+    private const int SecondHit = 40;
+    private const int PlayerHit = 100;
+    private const int AvoidedHit = 140;
+    private const int EndFrame = 220;
+
+    /// <summary>Height of the dummy's HP label over its feet (M3.7), plus half a line of its text.</summary>
+    private const float ClearOfHpLabel = 2.4f + 0.2f;
 
     private readonly FeedbackRig _rig = new();
     private readonly HashSet<long> _checked = [];
+    private readonly List<DamageNumber> _dummyNumbers = [];
+    private bool _stackedClear;
     private Hitbox? _light;
     private Hitbox? _heavy;
     private Hitbox? _onPlayer;
@@ -205,17 +213,23 @@ public sealed class HitFeedbackSparksNumbersScenario : Scenario
             _heavy = FeedbackRig.Strike(ctx, "HeavyStrike", "feedback_heavy", 23, dummy);
             _onPlayer = FeedbackRig.Strike(ctx, "PlayerStrike", "feedback_on_player", 9, FeedbackRig.PlayerSpot);
             _rig.Listen();
-        }, "spawn two hitboxes on the dummy and one on the player");
+        }, "spawn two hitboxes on the dummy and one on the player")
+            .Check(0, "the scene's player is the local player", ctx => PlayerController.Local == PlayerMovementScenario.Player(ctx));
 
-        for (var f = 1; f < EndFrame; f++) s.At(f, Watch, "one spark and one number per landed hit");
+        for (var f = 1; f < EndFrame; f++) s.At(f, Watch, "sparks and numbers match the hits so far");
 
         s.At(FirstHit, _ => _light!.Activate(6), "17-damage hit on the dummy")
             .Screenshot(FirstHit + 3, "spark_number")
-            .At(SecondHit, _ => _heavy!.Activate(6), "23-damage hit on the dummy")
+            .At(SecondHit, _ => _heavy!.Activate(6), "23-damage hit on the dummy while the first number shows")
+            .Screenshot(SecondHit + 3, "stacked_numbers")
+            .At(PlayerHit, _ => _onPlayer!.Activate(6), "landed hit on the player")
             .At(AvoidedHit, ctx => { PlayerMovementScenario.Player(ctx).GodMode = true; _onPlayer!.Activate(6); }, "hit on the player in god mode")
-            .Check(EndFrame, "two landed hits and one avoided, each checked the tick after it", _ =>
-                _rig.Events.Count == 3 && _rig.Events[2].Hit.Outcome == HitOutcome.GodMode && _checked.Count == 3)
-            .Check(EndFrame, "two sparks and two numbers in total", _ => _rig.Sparks.Count == 2 && _rig.Numbers.Count == 2)
+            .Check(EndFrame, "three landed hits and one avoided, each checked the tick after it", _ =>
+                _rig.Events.Count == 4 && _rig.Events[2].Hit.Outcome == HitOutcome.Hit && _rig.Events[3].Hit.Outcome == HitOutcome.GodMode
+                && _checked.Count == 4)
+            .Check(EndFrame, "three sparks, and numbers only for the two dummy hits", _ => _rig.Sparks.Count == 3 && _rig.Numbers.Count == 2)
+            .Check(EndFrame, "the second number started a step above where the first one was", _ =>
+                _dummyNumbers.Count == 2 && _dummyNumbers[0].StackIndex == 0 && _dummyNumbers[1].StackIndex == 1 && _stackedClear)
             .Check(EndFrame, "every spark and number freed itself", ctx =>
                 ctx.Tree.GetNodesInGroup(HitSpark.Group).Count == 0 && ctx.Tree.GetNodesInGroup(DamageNumber.Group).Count == 0)
             .At(EndFrame, ctx => { _rig.Stop(); PlayerMovementScenario.Player(ctx).GodMode = false; }, "stop listening, god mode off")
@@ -226,21 +240,33 @@ public sealed class HitFeedbackSparksNumbersScenario : Scenario
     {
         _rig.Collect(ctx);
         var now = (long)Engine.GetPhysicsFrames();
+        var dummyNode = FeedbackRig.Dummy(ctx);
+        var dummyId = dummyNode.GetInstanceId();
         var landed = 0;
+        var numbered = 0;
         foreach (var (hit, tick) in _rig.Events)
         {
             if (hit.Outcome == HitOutcome.Hit) landed++;
+            if (hit.Outcome == HitOutcome.Hit && hit.TargetId == dummyId) numbered++;
             if (now != tick + 1 || !_checked.Add(tick)) continue;
-            if (_rig.Sparks.Count != landed || _rig.Numbers.Count != landed)
-                ScenarioContext.Fail($"after {hit.Outcome} hit '{hit.AttackId}': {_rig.Sparks.Count} spark(s) and {_rig.Numbers.Count} number(s), expected {landed} each");
-            if (hit.Outcome != HitOutcome.Hit) continue;
-            var dummy = FeedbackRig.Dummy(ctx).GlobalPosition;
+            if (_rig.Sparks.Count != landed || _rig.Numbers.Count != numbered)
+                ScenarioContext.Fail($"after {hit.Outcome} hit '{hit.AttackId}': {_rig.Sparks.Count} spark(s) and {_rig.Numbers.Count} number(s), expected {landed} and {numbered}");
+            if (hit.Outcome != HitOutcome.Hit || hit.TargetId != dummyId) continue;
+            var dummy = dummyNode.GlobalPosition;
             var number = _rig.NewestNumber!;
+            if (_dummyNumbers.Count == 1)
+            {
+                // The first number rose one more tick since the second one spawned; allow for that.
+                var gap = number.Start.Y - _dummyNumbers[0].GlobalPosition.Y;
+                var step = FeedbackRig.Feedback().NumberStep;
+                if (gap < step - 0.05f) ScenarioContext.Fail($"second number starts {gap} m above the first, expected about {step}");
+                _stackedClear = true;
+            }
+            _dummyNumbers.Add(number);
             if (number.Damage != hit.Damage || number.Text != hit.Damage.ToString(System.Globalization.CultureInfo.InvariantCulture))
                 ScenarioContext.Fail($"number shows '{number.Text}' ({number.Damage}), the event dealt {hit.Damage}");
-            var numberPos = number.GlobalPosition;
-            if (Flat(numberPos - dummy) > 0.5f || numberPos.Y < 2.1f)
-                ScenarioContext.Fail($"number at {numberPos} is not over the dummy at {dummy}");
+            if (Flat(number.Start - dummy) > 0.5f || number.Start.Y - dummy.Y < ClearOfHpLabel)
+                ScenarioContext.Fail($"number started at {number.Start}, not over the dummy at {dummy} clear of its HP label");
             var sparkPos = _rig.NewestSpark!.GlobalPosition;
             if (Flat(sparkPos - dummy) > 0.6f || sparkPos.Y is < 0.5f or > 2.1f)
                 ScenarioContext.Fail($"spark at {sparkPos} is not on the dummy at {dummy}");

@@ -121,6 +121,45 @@ public class ScreenShakeTests
         Assert.Equal(0.05f, tuning.StrengthFor("scripted"));
     }
 
+    [Theory]
+    [InlineData(0f, 0f)]
+    [InlineData(0.5f, 0.1f)]
+    [InlineData(1f, 0.2f)]
+    public void Scale_multiplies_every_strength(float scale, float expected)
+    {
+        var tuning = new ShakeTuning { Scale = scale, DefaultStrength = 0.2f, PerAttack = new Dictionary<string, float> { ["heavy"] = 0.2f } };
+        Assert.Equal(expected, tuning.StrengthFor("heavy"), 5);
+        Assert.Equal(expected, tuning.StrengthFor("scripted"), 5);
+    }
+
+    [Theory]
+    [InlineData(-0.1f)]
+    [InlineData(1.5f)]
+    [InlineData(float.NaN)]
+    public void Sanitized_replaces_a_bad_scale(float scale)
+    {
+        var fixedTuning = new ShakeTuning { Scale = scale }.Sanitized(out var problems);
+        Assert.Equal(1f, fixedTuning.Scale);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void Direction_turns_smoothly_between_ticks()
+    {
+        var shake = new ScreenShake(new ShakeTuning { DurationTicks = 60 });
+        shake.Trigger(0.2f);
+        shake.Step();
+        var previous = MathF.Atan2(shake.Offset.Y, shake.Offset.X);
+        for (var i = 1; i < 60; i++)
+        {
+            shake.Step();
+            var angle = MathF.Atan2(shake.Offset.Y, shake.Offset.X);
+            var turn = MathF.Abs(MathF.IEEERemainder(angle - previous, 2 * MathF.PI));
+            Assert.InRange(turn, 0.5f, 1.05f);
+            previous = angle;
+        }
+    }
+
     [Fact]
     public void Sanitized_replaces_bad_values()
     {
@@ -149,8 +188,8 @@ public class HitFeedbackRulesTests
     private const ulong Other = 9;
     private static readonly ShakeTuning Tuning = new() { DefaultStrength = 0.05f, PerAttack = new Dictionary<string, float> { ["heavy"] = 0.2f } };
 
-    private static HitEvent Event(ulong attacker, HitOutcome outcome, string attack = "scripted") =>
-        new(attacker, 3, attack, outcome == HitOutcome.Hit ? 10 : 0, outcome, 100);
+    private static HitEvent Event(ulong attacker, HitOutcome outcome, string attack = "scripted", ulong target = 3) =>
+        new(attacker, target, attack, outcome == HitOutcome.Hit ? 10 : 0, outcome, 100);
 
     [Fact]
     public void Landed_hits_show_impact_avoided_ones_do_not()
@@ -158,6 +197,16 @@ public class HitFeedbackRulesTests
         Assert.True(HitFeedbackRules.ShowsImpact(Event(Other, HitOutcome.Hit)));
         Assert.False(HitFeedbackRules.ShowsImpact(Event(Other, HitOutcome.Invulnerable)));
         Assert.False(HitFeedbackRules.ShowsImpact(Event(Other, HitOutcome.GodMode)));
+    }
+
+    [Fact]
+    public void Landed_hits_show_a_number_except_on_the_local_player()
+    {
+        Assert.True(HitFeedbackRules.ShowsNumber(Event(Player, HitOutcome.Hit), Player));
+        Assert.True(HitFeedbackRules.ShowsNumber(Event(Other, HitOutcome.Hit), null));
+        Assert.False(HitFeedbackRules.ShowsNumber(Event(Other, HitOutcome.Hit, target: Player), Player));
+        Assert.False(HitFeedbackRules.ShowsNumber(Event(Player, HitOutcome.Invulnerable), Player));
+        Assert.False(HitFeedbackRules.ShowsNumber(Event(Player, HitOutcome.GodMode), Player));
     }
 
     [Fact]

@@ -22,8 +22,10 @@ public partial class HitFeedback : Node
     public const string DataPath = "res://config/hit_feedback.tres";
 
     private const float FallbackHeight = 1.6f;
-    private const float NumberAboveTop = 0.25f;
-    private static readonly float[] NumberJitter = [0f, 0.22f, -0.22f, 0.11f, -0.11f];
+    private static readonly float[] NumberJitter = [0f, 0.18f, -0.18f, 0.09f, -0.09f];
+
+    /// <summary>A new number starts at most this many steps above the base, then starts again at the bottom.</summary>
+    public const int MaxNumberStack = 4;
 
     public static HitFeedback? Instance { get; private set; }
 
@@ -35,10 +37,11 @@ public partial class HitFeedback : Node
     public float SparkSeconds { get; private set; } = 0.3f;
     public float NumberSeconds { get; private set; } = 0.8f;
     public float NumberRise { get; private set; } = 0.7f;
+    public float NumberHeight { get; private set; } = 0.65f;
+    public float NumberStep { get; private set; } = 0.3f;
 
     private HitPipeline? _pipeline;
     private Camera3D? _shakenCamera;
-    private int _numbersShown;
 
     public override void _EnterTree() => Instance = this;
 
@@ -75,7 +78,8 @@ public partial class HitFeedback : Node
 
     private void OnHitResolved(HitEvent hit)
     {
-        if (ShakeEnabled) Shake.Trigger(HitFeedbackRules.ShakeStrength(hit, LocalPlayerId(), Shake.Tuning));
+        var localPlayer = PlayerController.Local?.GetInstanceId();
+        if (ShakeEnabled) Shake.Trigger(HitFeedbackRules.ShakeStrength(hit, localPlayer, Shake.Tuning));
         if (!HitFeedbackRules.ShowsImpact(hit)) return;
         if (TargetBounds(hit.TargetId) is not { } bounds) return;
         var parent = GetTree().CurrentScene ?? this;
@@ -92,17 +96,40 @@ public partial class HitFeedback : Node
             Seconds = SparkSeconds,
         });
 
-        var jitter = NumberJitter[_numbersShown++ % NumberJitter.Length];
+        if (!HitFeedbackRules.ShowsNumber(hit, localPlayer)) return;
+        var baseY = bounds.End.Y + NumberHeight;
+        var (y, stack) = NextNumberSpot(hit.TargetId, baseY);
         var right = PlayerCamera()?.GlobalBasis.X ?? Vector3.Right;
         parent.AddChild(new DamageNumber
         {
             Name = "DamageNumber",
             TopLevel = true,
-            Position = new Vector3(center.X, bounds.End.Y + NumberAboveTop, center.Z) + right * jitter,
+            Position = new Vector3(center.X, y, center.Z) + right * NumberJitter[stack % NumberJitter.Length],
+            TargetId = hit.TargetId,
+            StackIndex = stack,
             Damage = hit.Damage,
             Seconds = NumberSeconds,
             Rise = NumberRise,
         });
+    }
+
+    /// <summary>
+    /// Starts one step above where the highest number still showing on this target is now, so rapid hits
+    /// don't pile into one blob; past <see cref="MaxNumberStack"/> steps it starts at the bottom again.
+    /// </summary>
+    private (float Y, int Stack) NextNumberSpot(ulong targetId, float baseY)
+    {
+        var highest = float.NegativeInfinity;
+        var showing = 0;
+        foreach (var node in GetTree().GetNodesInGroup(DamageNumber.Group))
+        {
+            if (node is not DamageNumber n || n.TargetId != targetId || n.IsQueuedForDeletion()) continue;
+            showing++;
+            highest = Mathf.Max(highest, n.GlobalPosition.Y);
+        }
+        if (showing == 0) return (baseY, 0);
+        var y = Mathf.Max(baseY, highest + NumberStep);
+        return (y > baseY + MaxNumberStack * NumberStep ? baseY : y, showing);
     }
 
     /// <summary>World box of the target's hurtbox shapes; falls back to a box over the target node.</summary>
@@ -152,8 +179,6 @@ public partial class HitFeedback : Node
         return Vector3.Back;
     }
 
-    private ulong? LocalPlayerId() => GetTree().GetFirstNodeInGroup(PlayerController.Group)?.GetInstanceId();
-
     private Camera3D? PlayerCamera() => (GetTree().GetFirstNodeInGroup(ThirdPersonCamera.Group) as ThirdPersonCamera)?.Camera;
 
     /// <summary>Puts the offset on <paramref name="camera"/>, and clears it from a camera shaken earlier.</summary>
@@ -183,11 +208,16 @@ public partial class HitFeedback : Node
         Shake = new ScreenShake(tuning);
         SparkSeconds = Seconds(data.SparkSeconds, 0.3f, nameof(data.SparkSeconds));
         NumberSeconds = Seconds(data.NumberSeconds, 0.8f, nameof(data.NumberSeconds));
-        NumberRise = float.IsFinite(data.NumberRise) && data.NumberRise >= 0f ? data.NumberRise : Warn(0.7f, nameof(data.NumberRise), data.NumberRise);
+        NumberRise = Metres(data.NumberRise, 0.7f, nameof(data.NumberRise));
+        NumberHeight = Metres(data.NumberHeight, 0.65f, nameof(data.NumberHeight));
+        NumberStep = Metres(data.NumberStep, 0.3f, nameof(data.NumberStep));
     }
 
     private static float Seconds(float value, float fallback, string name) =>
         float.IsFinite(value) && value is > 0f and <= 5f ? value : Warn(fallback, name, value);
+
+    private static float Metres(float value, float fallback, string name) =>
+        float.IsFinite(value) && value is >= 0f and <= 3f ? value : Warn(fallback, name, value);
 
     private static float Warn(float fallback, string name, float value)
     {

@@ -840,6 +840,7 @@ public sealed class RangedKeepsDistanceScenario : Scenario
     private float _firstShotDistance = -1f;
     private float _secondShotDistance = -1f;
     private int _heldFrames;
+    private bool _heldShot;
     private Vector3 _lastPosition;
     private float _closest = float.MaxValue;
 
@@ -866,7 +867,11 @@ public sealed class RangedKeepsDistanceScenario : Scenario
             // Standing still between the shots, once it reached its keep distance.
             if (_b.Shots.Count == 1 && _b.Shots[0].EndFrame >= 0 && a.GlobalPosition.DistanceTo(_lastPosition) < 1e-3f && RangedBench.Brain(a).Phase == BrainPhase.Chase) _heldFrames++;
             _lastPosition = a.GlobalPosition;
-            if (_b.Shots.Count == 2 && ctx.Frame == _b.Shots[1].FiredFrame - 10) ctx.Screenshot("held_line");
+            if (_heldFrames == 60 && !_heldShot)
+            {
+                _heldShot = true;
+                ctx.Screenshot("held_line");
+            }
         });
         s.Check(Last, "it walked in and fired its first shot from within its range", ctx =>
             {

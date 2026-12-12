@@ -484,3 +484,212 @@ public sealed class PlayerPackDodgeOutScenario : Scenario
             .End(LastFrame);
     }
 }
+
+/// <summary>
+/// The post's orange swing lands on a free player (the red one before it is skipped): its knockback
+/// (1.0 m over 10 ticks) is longer than the flinch, so the flinch lasts the knockback's ticks and the
+/// player is pushed the whole distance straight away from the post (within a tolerance).
+/// </summary>
+public sealed class PlayerOrangeSwingFullPushScenario : Scenario
+{
+    private const int LastFrame = 260;
+    private const float Tolerance = 0.05f;
+
+    private readonly ReactionSetup.HitLog _log = new();
+    private SparringPost? _post;
+    private int _hitFrame = -1;
+    private int _freeFrame = -1;
+    private int _endSeenFrame = -1;
+    private Vector3 _atHit;
+    private float _pushed = float.NaN;
+    private float _sideways = float.NaN;
+
+    public override string Name => "player_orange_swing_full_push";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                SparringSetup.Face(ctx);
+                _post = SparringSetup.Post(ctx);
+                _post.Cycle.SkipSwing();
+                _log.Start(ctx, _post);
+            }, "post in the open with its red swing skipped, the player in its hit area");
+        for (var f = 1; f <= LastFrame; f++) s.At(f, Watch, "watch the orange swing land");
+        s.Check(LastFrame, "the orange swing landed once on the free player", _ =>
+                _log.Hits.Count == 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.Hit } h && h.AttackId == _post!.OrangeAttackId)
+            .Check(LastFrame, "the flinch lasted the knockback's ticks, longer than the flinch ticks", ctx =>
+            {
+                ctx.Log($"clock free on frame {_freeFrame}, flinch end seen on frame {_endSeenFrame}");
+                var motor = DodgeSetup.Player(ctx).Motor;
+                return _post!.OrangeKnockbackTicks > motor.Reactions.FlinchTicks && _endSeenFrame - _freeFrame == _post.OrangeKnockbackTicks + 1;
+            })
+            .Check(LastFrame, $"pushed straight away from the post by the whole knockback distance (within {Tolerance} m)", ctx =>
+            {
+                ctx.Log($"pushed {_pushed:0.000} m, sideways {_sideways:0.000} m");
+                return Mathf.Abs(_pushed - _post!.OrangeKnockbackDistance) <= Tolerance && Mathf.Abs(_sideways) <= Tolerance;
+            })
+            .At(LastFrame, _ => _log.Stop(), "stop listening")
+            .End(LastFrame);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        _log.Seen(ctx);
+        var player = DodgeSetup.Player(ctx);
+        if (_hitFrame < 0)
+        {
+            if (_log.Hits.Count == 0) return;
+            _hitFrame = ctx.Frame;
+            _atHit = player.GlobalPosition;
+            return;
+        }
+        if (_freeFrame < 0)
+        {
+            if (player.InHitStop) return;
+            _freeFrame = ctx.Frame;
+        }
+        if (_endSeenFrame < 0 && player.LastEvents.HasFlag(MotorEvents.ReactionEnded)) _endSeenFrame = ctx.Frame;
+        if (ctx.Frame == _freeFrame + _post!.OrangeKnockbackTicks + 6)
+        {
+            // The post faces +Z with the player straight in front of it: away is +Z.
+            var moved = player.GlobalPosition - _atHit;
+            _pushed = moved.Z;
+            _sideways = moved.X;
+            _post.CycleEnabled = false;
+        }
+    }
+}
+
+/// <summary>
+/// Only the dodge's invulnerable ticks protect: a <c>KnocksDown</c> enemy hit landing on the dodge's
+/// tick 16 (recovery) cancels the dodge and floors the player.
+/// </summary>
+public sealed class PlayerKnockdownInDodgeRecoveryScenario : Scenario
+{
+    private const int DodgeFrame = 10;
+    private const int LastFrame = 80;
+    private const int HitDodgeTick = 16;
+    private static readonly Vector3 StrikeFrom = new(0, 0, -1f);
+
+    private readonly ReactionSetup.HitLog _log = new();
+    private Hitbox? _strike;
+    private int _strikeFrame = -1;
+    private bool _flooredAfterHit;
+
+    public override string Name => "player_knockdown_in_dodge_recovery";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, ReactionSetup.OpenSpot);
+                SparringSetup.Quiet(ctx);
+                _strike = ReactionSetup.EnemyStrike(ctx, "scenario_dodge_recovery_knockdown", ReactionSetup.OpenSpot + new Vector3(0, 0, 6f), StrikeFrom,
+                    hitStop: 6, knocksDown: true);
+                _log.Start(ctx, _strike);
+            }, "player in the open, a knocks-down enemy hitbox off to the side")
+            .Check(DodgeFrame - 1, "standing with the default dodge", ctx =>
+                DodgeSetup.FramesAreDefault(ctx) && DodgeSetup.Player(ctx).Motor.State == MotorState.Grounded)
+            .Tap(DodgeFrame, InputActions.Dodge);
+        for (var f = DodgeFrame + 1; f <= LastFrame; f++) s.At(f, Watch, "strike on the dodge's tick 16, watch the knockdown");
+        s.Check(LastFrame, "the knocks-down hit landed on dodge tick 16, in recovery", ctx =>
+                _strikeFrame > 0 && _log.Hits.Count == 1 && _log.Hits[0] is { Frame: var seen, Hit.Outcome: HitOutcome.Hit } && seen == _strikeFrame + 1
+                && DodgeSetup.Player(ctx).Motor.Dodge.PhaseAt(HitDodgeTick) == DodgePhase.Recovery)
+            .Check(LastFrame, "the dodge was cancelled and the player floored", ctx =>
+                _flooredAfterHit && DodgeSetup.Player(ctx) is { Knockdowns: 1, Flinches: 0 })
+            .At(LastFrame, _ => _log.Stop(), "stop listening")
+            .End(LastFrame);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        _log.Seen(ctx);
+        var player = DodgeSetup.Player(ctx);
+        var motor = player.Motor;
+        if (_strikeFrame < 0)
+        {
+            if (motor.State != MotorState.Dodging || motor.DodgeTick != HitDodgeTick - 1) return;
+            // The motor steps to tick 16 before the strike checks for bodies on this frame.
+            _strike!.Position = HitStopSetup.Flat(player.GlobalPosition) + StrikeFrom;
+            _strike.Activate(1);
+            _strikeFrame = ctx.Frame;
+            return;
+        }
+        if (ctx.Frame == _strikeFrame + 1)
+            _flooredAfterHit = _log.Hits.Count == 1 && motor is { State: MotorState.KnockedDown, DodgeTick: -1 };
+    }
+}
+
+/// <summary>
+/// Presses made during a received hit's freeze don't age through the freeze or the flinch: a jump
+/// pressed on the freeze's first frame jumps on the first free tick, and a dodge pressed on a second
+/// hit's first frozen frame dodges on the first free tick.
+/// </summary>
+public sealed class PlayerPressesSurviveReactionScenario : Scenario
+{
+    private const int HitStop = 10;
+    private const int JumpHit = 10;
+    private const int DodgeHit = 150;
+    private const int LastFrame = 220;
+
+    private Hitbox? _strike;
+    private int _jumpFreeFrame = -1;
+    private bool _jumpedOnFreeTick;
+    private int _dodgeFreeFrame = -1;
+    private bool _dodgedOnFreeTick;
+    private bool _actedEarly;
+
+    public override string Name => "player_presses_survive_reaction";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, ReactionSetup.OpenSpot);
+                SparringSetup.Quiet(ctx);
+                _strike = ReactionSetup.EnemyStrike(ctx, "scenario_press_survive", ReactionSetup.OpenSpot, new Vector3(0, 0, -1f), hitStop: HitStop);
+            }, "player in the open with an enemy hitbox on them");
+        Strike(s, JumpHit, InputActions.Jump, "jump");
+        Strike(s, DodgeHit, InputActions.Dodge, "dodge");
+        for (var f = JumpHit + 1; f <= LastFrame; f++) s.At(f, Watch, "watch for the first free ticks");
+        s.Check(LastFrame, "the jump pressed on the first frozen frame fired on the first free tick", ctx =>
+            {
+                ctx.Log($"free after the first hit on frame {_jumpFreeFrame}, after the second on frame {_dodgeFreeFrame}");
+                return _jumpFreeFrame > 0 && _jumpedOnFreeTick;
+            })
+            .Check(LastFrame, "the dodge pressed on the first frozen frame fired on the first free tick", _ => _dodgeFreeFrame > 0 && _dodgedOnFreeTick)
+            .Check(LastFrame, "nothing fired during a freeze or a flinch", _ => !_actedEarly)
+            .End(LastFrame);
+    }
+
+    private void Strike(ScenarioScript s, int frame, string action, string label) => s
+        .Check(frame, $"standing free on the strike's spot ({label})", ctx =>
+            DodgeSetup.Player(ctx) is { Motor.State: MotorState.Grounded, Motor.IsReacting: false } p
+            && HitStopSetup.Flat(p.GlobalPosition).DistanceTo(ReactionSetup.OpenSpot) < 0.05f)
+        .At(frame, _ => _strike!.Activate(1), $"an enemy hit with hit-stop, no knockback ({label})")
+        .Check(frame + 1, $"frozen and flinching on the press frame ({label})", ctx =>
+            DodgeSetup.Player(ctx) is { InHitStop: true, Motor.State: MotorState.Flinching })
+        .Tap(frame + 1, action);
+
+    private void Watch(ScenarioContext ctx)
+    {
+        var player = DodgeSetup.Player(ctx);
+        var events = player.LastEvents;
+        if (player.Motor.IsReacting) _actedEarly |= (events & (MotorEvents.Jumped | MotorEvents.DodgeStarted)) != 0;
+        if (!events.HasFlag(MotorEvents.ReactionEnded)) return;
+        if (ctx.Frame < DodgeHit)
+        {
+            _jumpFreeFrame = ctx.Frame;
+            _jumpedOnFreeTick = events.HasFlag(MotorEvents.Jumped);
+        }
+        else
+        {
+            _dodgeFreeFrame = ctx.Frame;
+            _dodgedOnFreeTick = events.HasFlag(MotorEvents.DodgeStarted);
+        }
+    }
+}

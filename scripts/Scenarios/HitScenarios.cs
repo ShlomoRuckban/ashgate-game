@@ -93,7 +93,8 @@ public sealed class HitDummyScenario : Scenario
         // Away from the attacker (the hitbox itself), from the positions the resolver looks up.
         var away = GuardRules.Away(new BodyPose(new System.Numerics.Vector2(from.X, from.Z), _hitbox.GlobalRotation.Y), new System.Numerics.Vector2(to.X, to.Z));
         return new(_hitbox.GetInstanceId(), Dummy(ctx).GetInstanceId(), AttackId, Damage, HitOutcome.Hit, tick,
-            new HitReaction(_hitbox.HitStopTicks, _hitbox.KnockbackDistance, _hitbox.KnockbackTicks), StopsAttacker: true, Away: away);
+            new HitReaction(_hitbox.HitStopTicks, _hitbox.KnockbackDistance, _hitbox.KnockbackTicks), StopsAttacker: true, Away: away,
+            PoiseDamage: Damage);
     }
 
     private static TrainingDummy Dummy(ScenarioContext ctx) => ctx.Get<TrainingDummy>("TrainingDummy");

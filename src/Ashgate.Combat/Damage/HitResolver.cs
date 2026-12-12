@@ -143,7 +143,7 @@ public sealed class HitResolver
             var landed = outcome.Lands();
             var away = attackerPose is { } from && targetPose is { } to ? GuardRules.Away(from, to.Position) : default;
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, landed ? attack.Damage : 0, outcome, claim.Tick,
-                landed ? attack.Reaction : default, landed && firstLanded, attack.Kind, away));
+                landed ? attack.Reaction : default, landed && firstLanded, attack.Kind, away, landed ? attack.PoiseDamageDealt : 0));
         }
         _pending.Clear();
         return _events;

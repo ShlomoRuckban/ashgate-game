@@ -1,0 +1,314 @@
+using System.Numerics;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Targets;
+
+namespace Ashgate.Combat.Tests.Targets;
+
+/// <summary>Poise and launch resistance: which hits move a target.</summary>
+public class PoiseTests
+{
+    private const float Dt = TargetStateMachine.DefaultTickSeconds;
+    private static readonly Vector3 Away = new(0f, 0f, -1f);
+    private static readonly HitReaction Push = new(0, 0.5f, 8);
+
+    private static PoiseTuning Heavy(int max = 100, int recover = 30, int broken = 40, int refill = 20) =>
+        new() { MaxPoise = max, RecoverDelayTicks = recover, BrokenTicks = broken, RefillTicks = refill };
+
+    /// <summary>A target standing on a flat floor at y = 0; each tick moves a 1-D body.</summary>
+    private sealed class Body
+    {
+        public Body(TargetTuning tuning)
+        {
+            M = new TargetStateMachine(tuning);
+            for (var i = 0; i < 3; i++) Tick();
+        }
+
+        public TargetStateMachine M { get; }
+        public float Y;
+
+        public void Tick()
+        {
+            M.Step(Dt);
+            var v = M.Velocity;
+            Y += v.Y * Dt;
+            var onFloor = Y <= 0f && v.Y <= 0f;
+            if (onFloor) Y = 0f;
+            M.SyncAfterMove(onFloor ? v with { Y = 0f } : v, onFloor, Y);
+        }
+
+        public void Hit(int poise, AttackKind kind = AttackKind.Basic) => M.TakeHit(HitOutcome.Hit, Away, Push, Dt, kind, poise);
+
+        /// <summary>Launches it (it must be launchable), then ticks until it falls low enough for a pop to lift it.</summary>
+        public void LaunchAndFall()
+        {
+            Hit(0, AttackKind.Launcher);
+            Assert.Equal(TargetState.Airborne, M.State);
+            FallLow();
+        }
+
+        /// <summary>Ticks until the airborne target falls low enough for a pop to lift it.</summary>
+        public void FallLow()
+        {
+            for (var i = 0; i < 120 && !(M.Velocity.Y < 0f && Y < 0.8f); i++) Tick();
+            Assert.Equal(TargetState.Airborne, M.State);
+        }
+    }
+
+    private static Body Target(PoiseTuning? poise = null, LaunchRule launch = LaunchRule.Always) =>
+        new(new TargetTuning { Poise = poise ?? new PoiseTuning(), Launch = launch });
+
+    [Fact]
+    public void With_max_poise_zero_every_hit_flinches_and_knocks_back()
+    {
+        var b = Target();
+        Assert.Equal(PoiseState.Unarmored, b.M.Poise.State);
+        Assert.False(b.M.Poise.IsArmored);
+        for (var i = 0; i < 3; i++)
+        {
+            b.Hit(1000);
+            Assert.Equal(TargetState.Flinch, b.M.State);
+            Assert.Equal(Push.KnockbackTicks, b.M.DriveTicksLeft);
+            Assert.Equal(PoiseState.Unarmored, b.M.Poise.State);
+            for (var t = 0; t < 20; t++) b.Tick();
+        }
+    }
+
+    [Fact]
+    public void An_armored_hit_below_the_break_neither_flinches_nor_knocks_back()
+    {
+        var b = Target(Heavy());
+        Assert.Equal(PoiseState.Armored, b.M.Poise.State);
+        b.Hit(30);
+        Assert.Equal(TargetState.Standing, b.M.State);
+        Assert.Equal(0, b.M.DriveTicksLeft);
+        Assert.Equal(Vector3.Zero, b.M.Velocity);
+        Assert.Equal(70f, b.M.Poise.Current);
+        Assert.Equal(PoiseState.Armored, b.M.Poise.State);
+    }
+
+    [Fact]
+    public void Partial_poise_damage_refills_on_the_exact_tick()
+    {
+        var p = new Poise(Heavy(recover: 30));
+        p.TakeHit(30);
+        for (var i = 1; i < 30; i++)
+        {
+            p.Step();
+            Assert.Equal(70f, p.Current);
+        }
+        p.Step();
+        Assert.Equal(100f, p.Current);
+        Assert.Equal(PoiseState.Armored, p.State);
+    }
+
+    [Fact]
+    public void A_hit_restarts_the_refill_delay()
+    {
+        var p = new Poise(Heavy(recover: 30));
+        p.TakeHit(10);
+        for (var i = 0; i < 29; i++) p.Step();
+        p.TakeHit(10);
+        for (var i = 0; i < 29; i++) p.Step();
+        Assert.Equal(80f, p.Current);
+        p.Step();
+        Assert.Equal(100f, p.Current);
+    }
+
+    [Fact]
+    public void The_breaking_hit_breaks_poise_for_exactly_its_ticks_with_flinch_and_knockback()
+    {
+        var b = Target(Heavy(broken: 40));
+        b.Hit(60);
+        b.Hit(40);
+        Assert.Equal(PoiseState.Broken, b.M.Poise.State);
+        Assert.Equal(0f, b.M.Poise.Current);
+        Assert.Equal(TargetState.Flinch, b.M.State);
+        Assert.Equal(Push.KnockbackTicks, b.M.DriveTicksLeft);
+        for (var i = 1; i < 40; i++)
+        {
+            b.Tick();
+            Assert.Equal(PoiseState.Broken, b.M.Poise.State);
+        }
+        b.Tick();
+        Assert.Equal(PoiseState.Refilling, b.M.Poise.State);
+    }
+
+    [Fact]
+    public void Hits_while_broken_flinch_and_knock_back_without_extending_the_break()
+    {
+        var b = Target(Heavy(broken: 40));
+        b.Hit(100);
+        for (var i = 0; i < 30; i++) b.Tick();
+        b.Hit(100);
+        Assert.Equal(TargetState.Flinch, b.M.State);
+        Assert.Equal(Push.KnockbackTicks, b.M.DriveTicksLeft);
+        Assert.Equal(10, b.M.Poise.BrokenTicksLeft);
+    }
+
+    [Fact]
+    public void The_breaking_launcher_launches_a_target_that_launches_only_while_broken()
+    {
+        var b = Target(Heavy(), LaunchRule.WhilePoiseBroken);
+        b.Hit(60, AttackKind.Launcher);
+        Assert.Equal(TargetState.Standing, b.M.State);
+        b.Hit(60, AttackKind.Launcher);
+        Assert.Equal(PoiseState.Broken, b.M.Poise.State);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+    }
+
+    [Fact]
+    public void Refilling_climbs_back_to_max_over_its_ticks_and_is_armored()
+    {
+        var p = new Poise(Heavy(broken: 1, refill: 20));
+        p.TakeHit(100);
+        p.Step();
+        Assert.Equal(PoiseState.Refilling, p.State);
+        Assert.True(p.IsArmored);
+        for (var k = 1; k < 20; k++)
+        {
+            p.Step();
+            Assert.Equal(PoiseState.Refilling, p.State);
+            Assert.Equal(100f * k / 20, p.Current, 3);
+        }
+        p.Step();
+        Assert.Equal(PoiseState.Armored, p.State);
+        Assert.Equal(100f, p.Current);
+    }
+
+    [Fact]
+    public void While_refilling_a_hit_short_of_zero_is_armored_and_one_that_reaches_zero_breaks_it_again()
+    {
+        var b = Target(Heavy(broken: 1, refill: 40));
+        b.Hit(100);
+        for (var i = 0; i < 20; i++) b.Tick();   // flinch over; broken for 1 tick, then 19 refill steps: 47.5
+        Assert.Equal(PoiseState.Refilling, b.M.Poise.State);
+        Assert.Equal(TargetState.Standing, b.M.State);
+        Assert.Equal(47.5f, b.M.Poise.Current, 3);
+
+        b.Hit(20);
+        Assert.Equal(TargetState.Standing, b.M.State);
+        Assert.Equal(0, b.M.DriveTicksLeft);
+        Assert.Equal(27.5f, b.M.Poise.Current, 3);
+
+        b.Hit(28);
+        Assert.Equal(PoiseState.Broken, b.M.Poise.State);
+        Assert.Equal(TargetState.Flinch, b.M.State);
+    }
+
+    [Fact]
+    public void A_perfect_guard_staggers_an_armored_target_with_full_poise()
+    {
+        var b = Target(Heavy());
+        Assert.Equal(100f, b.M.Poise.Current);
+        b.M.Stagger();
+        Assert.Equal(TargetState.Staggered, b.M.State);
+        Assert.Equal(PoiseState.Armored, b.M.Poise.State);
+        Assert.Equal(100f, b.M.Poise.Current);
+    }
+
+    [Fact]
+    public void Hit_stop_pauses_the_poise_timers()
+    {
+        var b = Target(Heavy(recover: 30));
+        b.Hit(30);
+        b.M.Frozen = true;
+        for (var i = 0; i < 100; i++) b.Tick();
+        Assert.Equal(70f, b.M.Poise.Current);
+        b.M.Frozen = false;
+        for (var i = 0; i < 30; i++) b.Tick();
+        Assert.Equal(100f, b.M.Poise.Current);
+    }
+
+    [Fact]
+    public void Launch_always_launches_and_pops()
+    {
+        var b = Target();
+        b.LaunchAndFall();
+        b.Hit(0);
+        Assert.Equal(1, b.M.PopsUsed);
+    }
+
+    [Fact]
+    public void Launch_while_poise_broken_resists_while_armored_and_launches_and_pops_while_broken()
+    {
+        var armored = Target(Heavy(max: 1000), LaunchRule.WhilePoiseBroken);
+        armored.Hit(10, AttackKind.Launcher);
+        Assert.Equal(TargetState.Standing, armored.M.State);
+        Assert.False(armored.M.Launchable);
+
+        var broken = Target(Heavy(broken: 600), LaunchRule.WhilePoiseBroken);
+        broken.Hit(100);
+        for (var i = 0; i < 20; i++) broken.Tick();
+        Assert.True(broken.M.Launchable);
+        broken.LaunchAndFall();
+        broken.Hit(0);
+        Assert.Equal(1, broken.M.PopsUsed);
+    }
+
+    [Fact]
+    public void Launch_while_poise_broken_stops_popping_once_the_poise_is_back_mid_air()
+    {
+        var b = Target(Heavy(broken: 20, refill: 0), LaunchRule.WhilePoiseBroken);
+        b.Hit(100);
+        b.LaunchAndFall();
+        Assert.Equal(PoiseState.Armored, b.M.Poise.State);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+        var speed = b.M.Velocity.Y;
+        b.Hit(0);
+        Assert.Equal(0, b.M.PopsUsed);
+        Assert.Equal(speed, b.M.Velocity.Y);
+    }
+
+    [Fact]
+    public void Launch_while_poise_broken_lets_a_target_without_poise_launch()
+    {
+        var b = Target(launch: LaunchRule.WhilePoiseBroken);
+        Assert.True(b.M.Launchable);
+        b.Hit(0, AttackKind.Launcher);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+    }
+
+    [Fact]
+    public void Launch_while_gauge_broken_takes_a_launcher_as_a_basic_hit_and_never_pops_until_the_gauge_breaks()
+    {
+        var b = Target(launch: LaunchRule.WhileGaugeBroken);
+        b.Hit(0, AttackKind.Launcher);
+        Assert.Equal(TargetState.Flinch, b.M.State);
+        Assert.Equal(Push.KnockbackTicks, b.M.DriveTicksLeft);
+        for (var i = 0; i < 20; i++) b.Tick();
+
+        b.M.GaugeBroken = true;
+        b.LaunchAndFall();
+        b.Hit(0);
+        Assert.Equal(1, b.M.PopsUsed);
+
+        b.M.GaugeBroken = false;
+        b.FallLow();
+        var speed = b.M.Velocity.Y;
+        b.Hit(0);
+        b.Hit(0, AttackKind.Launcher);
+        Assert.Equal(1, b.M.PopsUsed);
+        Assert.Equal(speed, b.M.Velocity.Y);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+    }
+
+    [Fact]
+    public void Sanitized_replaces_bad_poise_values()
+    {
+        var fixedUp = new PoiseTuning { MaxPoise = -1, RecoverDelayTicks = 0, BrokenTicks = 0, RefillTicks = -3 }.Sanitized(out var problems);
+        Assert.Equal(new PoiseTuning(), fixedUp);
+        Assert.Equal(4, problems.Count);
+        Assert.Equal(Heavy(), Heavy().Sanitized(out problems));
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Target_tuning_sanitizes_its_poise_and_launch_rule()
+    {
+        var tuning = new TargetTuning { Poise = new PoiseTuning { MaxPoise = -5 }, Launch = (LaunchRule)99 }.Sanitized(out var problems);
+        Assert.Equal(0, tuning.Poise.MaxPoise);
+        Assert.Equal(LaunchRule.Always, tuning.Launch);
+        Assert.Contains(problems, p => p.StartsWith("Poise: MaxPoise"));
+        Assert.Contains(problems, p => p.StartsWith("Launch"));
+    }
+}

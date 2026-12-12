@@ -72,6 +72,29 @@ public class AttackChainBalanceTests
     }
 
     [Fact]
+    public void Hit_stop_lengthens_each_attack_in_world_ticks()
+    {
+        var t = new AttackChainTuning();
+        var plain = AttackChainBalance.Plain(t, AttackButton.Left);
+        var gameplay = AttackChainBalance.Starts(t, plain, 300);
+        var world = AttackChainBalance.Starts(t, plain, 300, withHitStop: true);
+        Assert.Equal(gameplay[1].Tick + t.Left[0].HitStopTicks, world[1].Tick);
+        Assert.Equal(gameplay[2].Tick + t.Left[0].HitStopTicks + t.Left[1].HitStopTicks, world[2].Tick);
+        Assert.True(AttackChainBalance.DamagePerTick(t, plain, withHitStop: true) < AttackChainBalance.DamagePerTick(t, plain));
+    }
+
+    [Fact]
+    public void A_mixed_path_stronger_only_once_hit_stop_counts_is_reported()
+    {
+        var t = new AttackChainTuning();
+        // A long hit-stop on the LMB finisher slows plain LMB in world time only.
+        var slowL3 = t with { Left = [t.Left[0], t.Left[1], t.Left[2] with { HitStopTicks = 30 }] };
+        var problems = AttackChainBalance.Problems(slowL3, 300);
+        Assert.Contains(problems, p => p.Contains("with hit-stop", StringComparison.Ordinal));
+        Assert.DoesNotContain(problems, p => !p.Contains("with hit-stop", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void A_finisher_cancellable_early_in_its_recovery_is_reported()
     {
         var t = new AttackChainTuning();

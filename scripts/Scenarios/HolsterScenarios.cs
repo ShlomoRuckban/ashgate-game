@@ -1,8 +1,10 @@
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Controls;
+using Ashgate.Hits;
 using Ashgate.Testing;
 using Godot;
 
@@ -345,4 +347,95 @@ public sealed class HolsterDroppedWhenInputOffScenario : Scenario
     private static PlayerController Player(ScenarioContext ctx) => PlayerMovementScenario.Player(ctx);
 
     private static PlayerInput Pi(ScenarioContext ctx) => ctx.Get<PlayerInput>("PlayerInput");
+}
+
+/// <summary>
+/// Hit-stop while holstered: sprinting with W, an enemy hit freezes the player in place,
+/// and after the freeze the player is still holstered and back at the sprint speed.
+/// A second hit, with H tapped during its freeze: the press survives the freeze
+/// and draws on the first tick after it.
+/// </summary>
+public sealed class HolsterThroughHitStopScenario : Scenario
+{
+    private const int HitStop = 10;
+    private const int FirstHit = 60;
+    private const int SecondHit = 140;
+    private const int Last = 200;
+
+    private Hitbox? _enemy;
+    private readonly int[] _hitFrame = [-1, -1];
+    private readonly int[] _freeFrame = [-1, -1];
+    private Vector3 _frozenAt;
+    private bool _movedWhileFrozen;
+    private bool _holsteredAfterFirst;
+    private float _speedAfterFirst;
+    private bool _drawnOnSecondUnfreeze;
+    private bool _drawnDuringSecondFreeze;
+
+    public override string Name => "holster_through_hit_stop";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => { ctx.Scene.AddChild(HolsterSprintDistanceScenario.Track()); DodgeSetup.Place(ctx, HolsterSprintDistanceScenario.TrackStart); },
+                "add a long flat track, place the player on it")
+            .Tap(10, InputActions.Holster)
+            .Check(12, "holstered", ctx => Player(ctx).Motor.Holstered)
+            .Press(20, InputActions.MoveForward);
+        Hit(s, 0, FirstHit);
+        Hit(s, 1, SecondHit);
+        for (var f = FirstHit + 1; f <= Last; f++) s.At(f, Watch, "watch the freezes");
+        s.Check(Last, "both hits froze the player for the hit-stop", _ =>
+                _freeFrame[0] - _hitFrame[0] == HitStop && _freeFrame[1] - _hitFrame[1] == HitStop)
+            .Check(Last, "the player didn't move while frozen", _ => !_movedWhileFrozen)
+            .Check(Last, "after the first freeze: still holstered and back at the sprint speed", ctx =>
+                _holsteredAfterFirst && Mathf.Abs(_speedAfterFirst - Player(ctx).SprintSpeed) < 0.01f)
+            .Check(Last, "H tapped during the second freeze drew on the first tick after it, not before", _ =>
+                _drawnOnSecondUnfreeze && !_drawnDuringSecondFreeze)
+            .Release(Last, InputActions.MoveForward)
+            .End(Last);
+    }
+
+    private void Hit(ScenarioScript s, int index, int frame) => s.At(frame, ctx =>
+    {
+        var p = Player(ctx).GlobalPosition;
+        _enemy?.QueueFree();
+        _enemy = HitStopSetup.Strike(ctx, $"scenario_enemy_strike_{index}", HitStopSetup.Flat(p), new Vector3(0, 0, -1f), hitStop: HitStop, team: Team.Enemies);
+        _enemy.Activate(1);
+    }, $"an enemy hit with hit-stop lands on the sprinting player ({index + 1})");
+
+    private void Watch(ScenarioContext ctx)
+    {
+        var player = Player(ctx);
+        var i = ctx.Frame > SecondHit ? 1 : 0;
+        if (_hitFrame[i] < 0)
+        {
+            if (!player.InHitStop) return;
+            _hitFrame[i] = ctx.Frame;
+            _frozenAt = player.GlobalPosition;
+            if (i == 1) ctx.SendNextFrame(InputActions.Holster, true);
+            return;
+        }
+        if (_freeFrame[i] < 0)
+        {
+            if (i == 1 && ctx.Frame == _hitFrame[i] + 2) ctx.SendNextFrame(InputActions.Holster, false);
+            if (player.InHitStop)
+            {
+                _movedWhileFrozen |= !player.GlobalPosition.IsEqualApprox(_frozenAt);
+                if (i == 1) _drawnDuringSecondFreeze |= !player.Motor.Holstered;
+                return;
+            }
+            _freeFrame[i] = ctx.Frame;
+            return;
+        }
+        // Seen after the first tick the clock moved again.
+        if (i == 1 && ctx.Frame == _freeFrame[i] + 1) _drawnOnSecondUnfreeze = !player.Motor.Holstered;
+        if (i == 0 && ctx.Frame == _freeFrame[i] + 30)
+        {
+            _holsteredAfterFirst = player.Motor.Holstered;
+            _speedAfterFirst = new Vector2(player.Velocity.X, player.Velocity.Z).Length();
+        }
+    }
+
+    private static PlayerController Player(ScenarioContext ctx) => PlayerMovementScenario.Player(ctx);
 }

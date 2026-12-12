@@ -56,8 +56,9 @@ public partial class PlayerInput : Node
 
     /// <summary>
     /// The character's gameplay tick, advanced here at the start of every physics
-    /// tick. Pausing it (hit-stop) stops presses from ageing; presses made while
-    /// it is paused are stamped with the paused tick.
+    /// tick unless paused or in hit-stop (<see cref="GameplayClock.HitStop"/>, on the
+    /// physics tick). While it holds, presses don't age, and presses made then are
+    /// stamped with the held tick.
     /// </summary>
     public GameplayClock Clock { get; } = new();
 
@@ -112,7 +113,7 @@ public partial class PlayerInput : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        Clock.Advance();
+        Clock.Advance((long)Engine.GetPhysicsFrames());
         Active = Enabled && !TextFieldFocused();
         var raw = Active
             ? Sample(CameraYaw)

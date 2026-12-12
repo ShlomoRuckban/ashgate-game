@@ -216,7 +216,8 @@ internal sealed class DodgeBot(MidBossBench bench)
 /// <summary>
 /// The shipped mid-boss loads clean in the game: the room ran its avoidability check while loading (once, with the
 /// player's numbers), the boss spawned later reused that result (the check didn't run again), reported no problem and
-/// kept both phases with the data's patterns.
+/// kept both phases with the data's patterns. The data's body radius (used by the check) matches the scene's body
+/// capsule and hurtbox, so the two can't drift apart.
 /// </summary>
 public sealed class MidBossDataCheckedScenario : Scenario
 {
@@ -250,6 +251,15 @@ public sealed class MidBossDataCheckedScenario : Scenario
                 var data = _kind!.Phases.Select(p => p.ToPhase()).ToList();
                 return core.Problems.Count == 0 && core.Tuning.Phases.Count == 2
                     && data.Zip(core.Tuning.Phases).All(t => t.First.Pattern.SequenceEqual(t.Second.Pattern));
+            })
+            .Check(Last, "the data's body radius matches the scene's body capsule and hurtbox", ctx =>
+            {
+                var boss = _b.Boss!;
+                var body = boss.GetNodeOrNull<CollisionShape3D>("Collision")?.Shape as CapsuleShape3D;
+                var hurt = boss.GetNodeOrNull<CollisionShape3D>("Hurtbox/Shape")?.Shape as CylinderShape3D;
+                ctx.Log($"data {_kind!.BodyRadius}, capsule {body?.Radius}, hurtbox {hurt?.Radius}");
+                return body is not null && hurt is not null
+                    && Mathf.IsEqualApprox(body.Radius, _kind.BodyRadius) && Mathf.IsEqualApprox(hurt.Radius, _kind.BodyRadius);
             })
             .At(Last, _ => _b.Stop(), "stop listening")
             .End(Last);

@@ -437,16 +437,17 @@ public partial class Enemy : CharacterBody3D, IHittable
     }
 
     /// <summary>
-    /// The HP the latest applied hit took off: less than its damage when a boss's phase floor stopped it, 0 when it
-    /// didn't land. The hit pipeline reports this as the hit's damage.
+    /// The HP the latest applied hit took off while a boss's phase floor held (less than its damage when the floor
+    /// stopped it), so the hit pipeline reports that as the hit's damage; null when no floor held.
     /// </summary>
     public int? LastHitHpLost { get; private set; }
 
     public void ApplyHit(HitEvent hit)
     {
-        LastHitHpLost = 0;
+        LastHitHpLost = null;
         if (_removed) return;
         var hpBefore = Health.Hp;
+        var floorHeld = Health.MinHp > 0;
         if (hit.Outcome.Lands() && !IsDead) HitsTaken++;
         LastHit = hit;
         LastHitOwnTick = State.Tick;
@@ -456,8 +457,9 @@ public partial class Enemy : CharacterBody3D, IHittable
         var away = hit.Away != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Away.X, 0f, hit.Away.Y) : AwayFrom(hit.AttackerId);
         var tickSeconds = 1f / GameTime.BaseTicksPerSecond;
         var killed = (_boss is { } boss ? boss.ApplyHit(hit, away, tickSeconds) : _life.ApplyHit(hit, away, tickSeconds)).Killed;
-        LastHitHpLost = hpBefore - Health.Hp;
-        DamageTaken += LastHitHpLost.Value;
+        var lost = hpBefore - Health.Hp;
+        LastHitHpLost = floorHeld ? lost : null;
+        DamageTaken += lost;
         // Now, not on the next body tick, so the broken tell shows from the tick the hit breaks the poise.
         UpdateTells();
         HitReceived?.Invoke(hit);

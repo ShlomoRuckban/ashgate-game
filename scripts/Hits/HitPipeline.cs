@@ -101,7 +101,7 @@ public partial class HitPipeline : Node
                 if (Target(hit.TargetId) is { } target)
                 {
                     target.ApplyHit(hit);
-                    // Stopped at a boss's phase floor it still lands, but damage numbers and counts get the HP actually lost.
+                    // Only while a boss's phase floor holds: the hit still lands, but numbers and counts get the HP it took.
                     if (hit.Outcome.Lands() && target.LastHitHpLost is { } lost && lost < hit.Damage) hit = hit with { Damage = Math.Max(lost, 0) };
                 }
                 HitResolved?.Invoke(hit);

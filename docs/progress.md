@@ -18,6 +18,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M4.6d** stacked input gate (#122) is merged (PR #126). Panels derive from `GatedPanel`; M4.6a follows the `ClearBuffer` contract in its entry.
 - **M4.1d** poise, launch resistance and freeze budget (#118) is merged (PR #127), so M4.1c player reactions to enemy hits (#107) is unblocked; it wires `HitStop.StartReceived` into the player.
 - **M4.1b** enemy base in the game (#106) is merged (PR #130). M4.3b melee grunt (#119) can start once M4.3a and M4.2b are in too.
+- **M4.6b** run stats and grades (#116) is merged (PR #128). M4.6c builds on its `RunTracker` and `GradeTuning` (see its entry).
 - **M4.1e** lying hurtbox when downed (#120) is in review (PR #129). It merged second of M4.1b and M4.1e, so it also makes the enemy's hurtbox lie down.
 
 ## 2026-12-12: M4.1e Lying hurtbox when downed
@@ -63,9 +64,60 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   6. Test gap: the landing-tick claim had no test. Added `lying_hurtbox_on_landing_tick`, proved red.
   7. Damage number placement: numbers on a downed target now sit over the lying body. Kept as is and noted as a side effect.
 - **pr-reviewer round 1 (at 9d5e715): REQUEST CHANGES** because the designer review wasn't recorded (now above). Nits fixed in the same round: the misplaced doc comments on the enemy's `PoseTilt` and `UpdatePose`, and the dummy's `PoseTilt` no longer writes a stored value.
-- **Merges:** `origin/dev` with M4.2a, M4.4a, M4.6d, M4.1d and then M4.1b. Only `progress.md` conflicted.
-- **Checks (after the M4.1b merge):** `dotnet build` 0 warnings, `dotnet test` 1010 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 131 of 131.
+- **Merges:** `origin/dev` with M4.2a, M4.4a, M4.6d, M4.1d, then M4.1b, then M4.6b. Only `progress.md` conflicted.
+- **Checks (after the M4.6b merge):** `dotnet build` 0 warnings, `dotnet test` 1150 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 131 of 131.
 - Screenshot: `docs/screenshots/m4.1e-down-attack-head-end.png`.
+
+## 2026-12-12: M4.6b Run stats and grades (engine-free)
+
+- **Where:** `src/Ashgate.Combat/Run/` (`GradeTuning.cs`, `GradeRules.cs`, `RunTracker.cs`), tests in `tests/Ashgate.Combat.Tests/Run/`. No Godot code, no scene or data file yet.
+- **`RunTracker`** is the one owner of a run's counts, revives included (working assumptions 2, 15 and 16). It is made with the run's start world tick, the list of player ids (co-op ready; empty or duplicate lists throw) and the revives per run (from data; negative throws). Per player (`PlayerRunStats`):
+  - max combo (`RecordMaxCombo` keeps the highest value reported, so feed it `ComboCounter.Max`);
+  - damage taken (`RecordDamage(amount, maxHp)` adds amount / max HP at the time of the hit, so 1.0 = one full bar; a non-finite or non-positive amount or max HP is ignored);
+  - revives used and left, dead, out (`RecordDied`, `RecordRevive`, `RecordOut`, see below).
+
+  Clear time is per run: world ticks from the start (`ClearTimeTicks(now)`), frozen at the end tick once the run is over.
+- **Deaths and revives** (designer review, orchestrator decision): `RecordDied` with a revive left uses one up (`RevivesUsed` + 1, `RevivesLeft` − 1) and the player is dead until `RecordRevive`. With none left the player is out. So a death that is never revived still counts as a revive used, and the fourth death in a 3-revive run is the out. `RecordRevive` only brings a dead player back; it is refused for a player who isn't dead or is out. `RecordOut` is refused while the player has a revive left. Being out is final for the run (assumption 2; party revives come later). One player's deaths, revives and outs must arrive in tick order: one older than the player's latest is refused.
+- **Outcome:** `Running`, `Cleared` (`RecordCleared`) or `Failed`. The run fails when the last player still in goes out; its end tick is the latest out tick of all players, also when the outs arrive out of order. A clear on or before the failure's tick replaces the failure, whichever arrives first, so a clear on the same tick as the last out counts as a clear. A clear on a later tick is ignored. Events for unknown players, before the start tick or after the end tick are ignored (the `Record*` methods return false); events on the end tick still count.
+- **Frozen stats:** an out player's damage and combo reports are ignored. In a cleared co-op run an out player still gets their own grade, from their stats when they went out and the run's clear time (plan-reviewer note).
+- **Combo reports:** a report on or before the start tick is ignored, so a test-room max reported before the run's combo reset can't leak in. After a clear, a report on the tick after the end tick still counts, since the finishing blow's hit may register a tick late. After a failure, nothing past the end tick counts.
+- **Grades (`GradeTuning`, `GradeRules`):**
+  - Per-dungeon limits for each category as `GradeLimits(S, A, B, C)`. A limit is inclusive (within 1e-9, since damage taken is a sum of fractions: 50 hits of 1/100 of the bar add up to 0.5000000000000002 and still grade S at a 0.5 limit). Anything worse than C is D, so D needs no limit of its own. Lower is better for clear time (ticks), damage taken (fraction) and revives used; higher is better for max combo.
+  - Overall = the mean of the four scores (S 4 to D 0), rounded to the nearest grade with a half rounding down (`(sum + 1) / 4`).
+  - A D in any category caps the overall grade at `AnyDCap` (data, default B; designer review, orchestrator decision), so an idle or hands-off player can't get A. `GradeRules` treats a cap that isn't a grade as B even with unsanitized data.
+  - Each overall grade has a `GradeReward` (EXP multiplier, chest count), defaults S 1.5x / 4, A 1.25x / 3, B 1.0x / 2, C 0.9x / 1, D 0.75x / 1.
+  - `RunTracker.LiveGrade(player, now)` grades the stats with the clear time so far (the HUD badge) and is null once the run is over. `FinalGrade` gives the report for a cleared run (null while running or after a failure).
+- **Placeholder limits (first guesses, for the playtest):** clear time S 5 min, A 7, B 10, C 15 (18000 / 25200 / 36000 / 54000 ticks); max combo S 60, A 40, B 25, C 10; damage taken S 0.5, A 1.0, B 2.0, C 3.0 bars; revives S 0, A 1, B 2, C 3. With 3 revives per run, a cleared run can't grade D on revives with these limits.
+- **Sanitizing:**
+  - A category whose limits aren't finite, are negative, are missing or aren't strictly in order (rising from S to C, falling for max combo) is reported and falls back to its default limits as a whole.
+  - A reward's multiplier (non-finite, negative or above 10) and chest count (negative or above 20) fall back per field, and a missing reward falls back.
+  - When a better grade would give a smaller multiplier or fewer chests than a worse one, all five rewards fall back to the defaults (equal neighbours are fine).
+  - An `AnyDCap` that isn't a grade falls back to B.
+  - One problem line per fix.
+- **Tests:** 137 cases in `tests/Ashgate.Combat.Tests/Run/`. They cover:
+  - each category at each edge, and the floating-point edge;
+  - overall rounding (every sum 0 to 16, the half cases) and the D cap;
+  - rewards per grade;
+  - deaths using revives, a death never revived, revives refused when not dead, out refused with revives left, tick order per player;
+  - separate grades for two players, an out player's grade in a cleared run;
+  - one out keeps the run going and both out fail it, out-of-order outs, a late clear before the last out, the same-tick clear in both event orders, a later clear ignored;
+  - combo reports at the start and the tick after a clear;
+  - the live grade getting worse as time passes, matching the final grade on the end tick, and null after the end;
+  - sanitizing.
+- **Proved red** (each check fails when the rule is broken on purpose):
+  - rounding a half up fails 5 tests, and letting a failure win the same-tick tie fails the tie test;
+  - review round: no D cap (7 fail), no tolerance (2), combo at the start tick accepted (1), no combo on the tick after a clear (1), the failure's end tick = the arriving out's tick (1), a death that doesn't use a revive (7), `RecordOut` with revives left (1), a live grade after the end (1), no reward order check (3), no chest bound (1), no multiplier bound (1), damage counted for an out player (1), no tick order per player (1).
+- **For M4.6a:** send `RecordDamage` the HP actually lost, with overkill capped (a 50-damage hit on 20 HP sends 20). Read the revives left from the tracker (`StatsOf(player).RevivesLeft`): it is the single revive counter in a run. Outside a run there is no tracker and revives are unlimited.
+- **For M4.6c:**
+  - Load the per-dungeon `GradeTuning` from a data file (a Godot resource) and log its sanitizing problems.
+  - Make one `RunTracker` on "run started", and feed it M4.6a's "damage taken", "died", "revived" and "out" events and the combo max. Call `RecordCleared` on "run ended". Read `LiveGrade` for the badge and `FinalGrade` for the results screen.
+  - Add a scenario that kills the last enemy with the 60th hit and expects max combo S on the results screen: the finishing blow's combo may register on the tick after the clear, which the tracker accepts.
+- **Review on #128:**
+  - test-runner: PASS (828 unit tests, 108/108 scenarios).
+  - pr-reviewer: APPROVE. Its optional notes: the cap guard in `GradeRules` is added (proved red: without it, 3 cases fail). Not done: dropping stats recorded after a late clear's tick when it replaces a failure, since the tracker keeps totals, not a per-event history, so it would need one. The case needs every player out and then a clear stamped earlier arriving late, and only stats between the two ticks would count extra.
+  - plan-reviewer: READY, with two notes (record the out player's grade in a cleared co-op run; no milestone ids in a code comment), both fixed.
+  - designer: 9 findings, all fixed as above (deaths use revives, floating-point tolerance, the D cap, combo reports at the start and after a clear, out-of-order outs, overkill note, live grade null after the end, reward order and bounds).
+- Checks run here after the review fixes and merging `origin/dev` (M4.1a, M4.1b, M4.1d, M4.2a, M4.4a, M4.6d): `dotnet build` 0 warnings, `dotnet test` 1150 passed, import clean, smoke `Ashgate boot OK`, `tools/run-scenarios.sh` 127 of 127.
 
 ## 2026-12-12: M4.1b Enemy base in the game
 

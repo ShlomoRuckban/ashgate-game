@@ -27,8 +27,9 @@ public static class CommandTranslator
     /// <summary>
     /// Builds the frame for <paramref name="tick"/>. Presses come out in this
     /// order when several land on the same tick: Jump, Dodge, Guard, DownAttack,
-    /// AttackLeft, AttackRight, Holster, then skills by slot. Jump goes first so that
-    /// Jump and an attack on the same tick read as "Jump, then attack".
+    /// Holster, AttackLeft, AttackRight, then skills by slot. Jump goes first so that
+    /// Jump and an attack on the same tick read as "Jump, then attack"; Holster goes
+    /// before the attacks so it can't end up after a sequence's last click.
     /// </summary>
     public static InputFrame Translate(long tick, RawInput raw, float directionDeadzone = Directions.DefaultDeadzone)
     {
@@ -45,9 +46,9 @@ public static class CommandTranslator
         Add(HeldButtons.Dodge, CommandKind.Dodge);
         Add(HeldButtons.Guard, CommandKind.Guard);
         Add(HeldButtons.DownAttack, CommandKind.DownAttack);
+        Add(HeldButtons.Holster, CommandKind.Holster);
         Add(HeldButtons.AttackLeft, CommandKind.AttackLeft);
         Add(HeldButtons.AttackRight, CommandKind.AttackRight);
-        Add(HeldButtons.Holster, CommandKind.Holster);
         for (var slot = 1; slot <= SkillSlots; slot++)
             if (raw.SkillPressed(slot)) (presses ??= []).Add(new InputCommand(tick, CommandKind.Skill, direction, slot, raw.CameraYaw));
 

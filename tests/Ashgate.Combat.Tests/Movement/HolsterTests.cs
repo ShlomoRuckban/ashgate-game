@@ -1,4 +1,5 @@
 using System.Numerics;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Tests.Attacks;
@@ -35,33 +36,61 @@ public class HolsterTests
     }
 
     [Fact]
-    public void A_holster_press_mid_attack_does_nothing_then_or_after()
+    public void A_holster_press_mid_attack_never_holsters_mid_attack()
     {
         var sim = NewSim();
         sim.Tick(CommandKind.AttackLeft);
         sim.Tick(CommandKind.Holster);
-        Assert.Equal(MotorState.Attacking, sim.Motor.State);
+        while (sim.Motor.State == MotorState.Attacking)
+        {
+            Assert.False(sim.Motor.Holstered);
+            sim.Tick();
+        }
+        // Pressed early in the attack: older than the buffer when the attack ends.
         Assert.False(sim.Motor.Holstered);
+    }
 
-        // Pressed on the attack's last tick: still mid-attack, and not kept for the free tick after.
-        while (sim.Motor.Chain.Tick < sim.Chains.Left[0].TotalTicks - 2) sim.Tick();
+    [Fact]
+    public void A_holster_press_late_in_an_attack_holsters_on_the_tick_it_ends()
+    {
+        var sim = NewSim();
+        sim.Tick(CommandKind.AttackLeft);
+        var total = sim.Chains.Left[0].TotalTicks;
+        while (sim.Motor.Chain.Tick < total - 3) sim.Tick();
         sim.Tick(CommandKind.Holster);
-        Assert.Equal(sim.Chains.Left[0].TotalTicks - 1, sim.Motor.Chain.Tick);
-        sim.IdleUntil(sim.Now + 5);
+        while (sim.Motor.State == MotorState.Attacking)
+        {
+            Assert.False(sim.Motor.Holstered);
+            sim.Tick();
+        }
+        Assert.Equal(MotorState.Grounded, sim.Motor.State);
+        Assert.True(sim.Motor.Holstered);
+    }
+
+    [Fact]
+    public void Starting_an_attack_drops_a_waiting_holster_press()
+    {
+        // Shorter than the holster buffer, so only the drop keeps the press from firing after it.
+        var quick = AttackSim.Attack("L1") with { StartupTicks = 1, ActiveTicks = 1, RecoveryTicks = 1, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None };
+        var sim = new AttackSim(new AttackChainTuning { BufferTicks = 9, Left = [quick], Right = [quick with { Id = "R1" }] });
+        sim.Tick(CommandKind.Holster, CommandKind.AttackLeft);
+        Assert.Equal(MotorState.Attacking, sim.Motor.State);
+        sim.IdleUntil(sim.Now + 10);
         Assert.Equal(MotorState.Grounded, sim.Motor.State);
         Assert.False(sim.Motor.Holstered);
     }
 
     [Fact]
-    public void A_holster_press_mid_dodge_does_nothing_then_or_after()
+    public void A_holster_press_mid_dodge_never_holsters_mid_dodge()
     {
         var sim = NewSim();
         sim.Tick(CommandKind.Dodge);
-        Assert.Equal(MotorState.Dodging, sim.Motor.State);
-        for (var i = 1; i < sim.Motor.Dodge.TotalTicks; i++) sim.Tick(CommandKind.Holster);
-        Assert.Equal(MotorState.Dodging, sim.Motor.State);
-        sim.IdleUntil(sim.Now + 5);
-        Assert.Equal(MotorState.Grounded, sim.Motor.State);
+        sim.Tick(CommandKind.Holster);
+        while (sim.Motor.State == MotorState.Dodging)
+        {
+            Assert.False(sim.Motor.Holstered);
+            sim.Tick();
+        }
         Assert.False(sim.Motor.Holstered);
     }
 
@@ -143,7 +172,7 @@ public class HolsterTests
     }
 
     [Fact]
-    public void Holstering_works_in_the_air()
+    public void A_holster_press_in_the_air_does_nothing()
     {
         var sim = NewSim();
         sim.Tick(CommandKind.Jump);
@@ -151,7 +180,36 @@ public class HolsterTests
         Assert.Equal(MotorState.Airborne, sim.Motor.State);
 
         sim.Tick(CommandKind.Holster);
-        Assert.True(sim.Motor.Holstered);
+        Assert.False(sim.Motor.Holstered);
+        while (sim.Motor.State == MotorState.Airborne) sim.Tick();
+        sim.Tick();
+        Assert.False(sim.Motor.Holstered);
+    }
+
+    [Fact]
+    public void A_holster_press_on_the_jump_tick_does_nothing()
+    {
+        var sim = NewSim();
+        var events = sim.Tick(CommandKind.Jump, CommandKind.Holster);
+        Assert.True(events.HasFlag(MotorEvents.Jumped));
+        Assert.False(sim.Motor.Holstered);
+    }
+
+    [Fact]
+    public void An_attack_out_of_the_sprint_carries_no_more_than_one_out_of_a_run()
+    {
+        float AttackDistance(bool holstered)
+        {
+            var sim = NewSim();
+            if (holstered) sim.Tick(CommandKind.Holster);
+            Run(sim, 60);
+            var start = sim.Position;
+            sim.Tick(Forward, 0f, CommandKind.AttackLeft);
+            while (sim.Motor.State == MotorState.Attacking) sim.Tick(Forward, 0f);
+            return (sim.Position - start).Length();
+        }
+
+        Assert.Equal(AttackDistance(false), AttackDistance(true), 3);
     }
 
     [Fact]

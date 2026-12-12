@@ -17,7 +17,7 @@ public sealed class HolsterSprintDistanceScenario : Scenario
     private const int RunStart = 20;
     private const int DodgeStart = 170;
     private const int SprintStart = 320;
-    private static readonly Vector3 TrackStart = new(100, 0, 25);
+    internal static readonly Vector3 TrackStart = new(100, 0, 25);
 
     private readonly float[] _distance = new float[3];
     private Vector3 _start;
@@ -68,7 +68,7 @@ public sealed class HolsterSprintDistanceScenario : Scenario
         .Release(start + Ticks, InputActions.MoveForward);
 
     /// <summary>A 6 x 80 m floor on the world layer, its top at y = 0, running from z = 30 to z = -50.</summary>
-    private static StaticBody3D Track()
+    internal static StaticBody3D Track()
     {
         var size = new Vector3(6, 1, 80);
         var body = new StaticBody3D { Name = "SprintTrack", Position = new Vector3(TrackStart.X, -0.5f, -10f), CollisionLayer = 1 };
@@ -128,4 +128,161 @@ public sealed class HolsterDrawAttackScenario : Scenario
     private static Node3D Sword(ScenarioContext ctx) => ctx.Get<Node3D>("Player/Character/WeaponSocket");
 
     private static Node3D Shield(ScenarioContext ctx) => ctx.Get<Node3D>("Player/Character/ShieldSocket");
+}
+
+/// <summary>
+/// L1 out of a 90-tick run and L1 out of a 90-tick holstered sprint, W held
+/// throughout: on L1's last active tick the holstered one has travelled no
+/// further from where it was clicked (within 0.05 m), so the sprint adds no reach.
+/// </summary>
+public sealed class HolsterDrawAttackNoExtraReachScenario : Scenario
+{
+    private const int RunTicks = 90;
+    private const int DrawnStart = 20;
+    private const int HolsteredStart = 200;
+
+    private readonly float?[] _reach = new float?[2];
+    private Vector3 _clickPosition;
+
+    public override string Name => "holster_draw_attack_no_extra_reach";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => ctx.Scene.AddChild(HolsterSprintDistanceScenario.Track()), "add a long flat track away from the room");
+        Leg(s, 0, DrawnStart, "drawn");
+        s.Tap(HolsteredStart - 10, InputActions.Holster)
+            .Check(HolsteredStart - 8, "H holsters", ctx => Player(ctx).Motor.Holstered);
+        Leg(s, 1, HolsteredStart, "holstered");
+        s.At(HolsteredStart + RunTicks + 40, ctx => ctx.Log($"L1 travel to its last active tick: drawn {_reach[0]:0.000} m, holstered {_reach[1]:0.000} m"), "report")
+            .Check(HolsteredStart + RunTicks + 40, "both legs reached L1's last active tick", _ => _reach[0] is not null && _reach[1] is not null)
+            .Check(HolsteredStart + RunTicks + 40, "out of the sprint L1 travels at most 0.05 m further than out of a run", _ => _reach[1] <= _reach[0] + 0.05f)
+            .End(HolsteredStart + RunTicks + 40);
+    }
+
+    private void Leg(ScenarioScript s, int index, int start, string label)
+    {
+        var click = start + RunTicks;
+        s.At(start - 20, ctx => DodgeSetup.Place(ctx, HolsterSprintDistanceScenario.TrackStart), $"{label}: back to the track start")
+            .Check(start - 1, $"{label}: standing still on the track", ctx => Player(ctx) is { Motor.State: MotorState.Grounded } p && p.Velocity.Length() < 0.01f)
+            .Press(start, InputActions.MoveForward)
+            .At(click, ctx => _clickPosition = Player(ctx).GlobalPosition, $"{label}: note where L1 is clicked")
+            .Tap(click, InputActions.AttackLeft)
+            .Check(click + 1, $"{label}: L1 started on the click, drawn", ctx =>
+                Player(ctx) is { Motor: { State: MotorState.Attacking, Holstered: false } } p && p.LastEvents.HasFlag(MotorEvents.AttackStarted));
+        for (var f = click + 1; f < click + 40; f++)
+            s.At(f, ctx =>
+            {
+                var chain = Player(ctx).Motor.Chain;
+                if (_reach[index] is not null || chain.Attack is not { } a || chain.Tick != a.StartupTicks + a.ActiveTicks - 1) return;
+                var p = Player(ctx).GlobalPosition;
+                _reach[index] = new Vector2(p.X - _clickPosition.X, p.Z - _clickPosition.Z).Length();
+            }, $"{label}: record the travel on L1's last active tick");
+        s.Release(click + 40, InputActions.MoveForward);
+    }
+
+    private static PlayerController Player(ScenarioContext ctx) => PlayerMovementScenario.Player(ctx);
+}
+
+/// <summary>
+/// A running jump, then the same jump with H pressed on its first air tick:
+/// H does nothing in the air, so the second lands as far as the first (within
+/// 0.05 m) and the player is still drawn.
+/// </summary>
+public sealed class HolsterMidairNoopScenario : Scenario
+{
+    private const int RunUp = 40;
+    private const int PlainStart = 20;
+    private const int WithHStart = 160;
+    private const int Last = WithHStart + RunUp + 95;
+
+    private readonly float?[] _distance = new float?[2];
+    private Vector3 _takeoff;
+
+    public override string Name => "holster_midair_noop";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => ctx.Scene.AddChild(HolsterSprintDistanceScenario.Track()), "add a long flat track away from the room");
+        Leg(s, 0, PlainStart, "plain jump");
+        Leg(s, 1, WithHStart, "jump with H in the air");
+        s.Tap(WithHStart + RunUp + 1, InputActions.Holster)
+            .Check(WithHStart + RunUp + 1, "H comes on the first air tick", ctx => Player(ctx).Motor.State == MotorState.Airborne)
+            .At(Last, ctx => ctx.Log($"running jump: plain {_distance[0]:0.000} m, with H in the air {_distance[1]:0.000} m"), "report")
+            .Check(Last, "both jumps landed", _ => _distance[0] is not null && _distance[1] is not null)
+            .Check(Last, "H in the air didn't change the jump's length", _ => Mathf.Abs(_distance[1]!.Value - _distance[0]!.Value) <= 0.05f)
+            .Check(Last, "still drawn", ctx => !Player(ctx).Motor.Holstered)
+            .End(Last);
+    }
+
+    private void Leg(ScenarioScript s, int index, int start, string label)
+    {
+        var jump = start + RunUp;
+        s.At(start - 20, ctx => DodgeSetup.Place(ctx, HolsterSprintDistanceScenario.TrackStart), $"{label}: back to the track start")
+            .Check(start - 1, $"{label}: standing still and drawn", ctx => Player(ctx) is { Motor: { State: MotorState.Grounded, Holstered: false } })
+            .Press(start, InputActions.MoveForward)
+            .At(jump, ctx => _takeoff = Player(ctx).GlobalPosition, $"{label}: note the take-off point")
+            .Tap(jump, InputActions.Jump, holdFrames: 20)
+            .Check(jump + 1, $"{label}: jumped", ctx => Player(ctx).LastEvents.HasFlag(MotorEvents.Jumped));
+        for (var f = jump + 2; f < jump + 90; f++)
+            s.At(f, ctx =>
+            {
+                var p = Player(ctx);
+                if (_distance[index] is not null || !p.LastEvents.HasFlag(MotorEvents.Landed)) return;
+                _distance[index] = new Vector2(p.GlobalPosition.X - _takeoff.X, p.GlobalPosition.Z - _takeoff.Z).Length();
+            }, $"{label}: record the landing");
+        s.Release(jump + 90, InputActions.MoveForward);
+    }
+
+    private static PlayerController Player(ScenarioContext ctx) => PlayerMovementScenario.Player(ctx);
+}
+
+/// <summary>
+/// H pressed 3 ticks before L1 ends is kept, not eaten: the player holsters
+/// within 1 tick of the attack ending, and never during it.
+/// </summary>
+public sealed class HolsterAfterRecoveryScenario : Scenario
+{
+    private const int Click = 20;
+
+    private int _pressFrame = -1;
+    private int _endedFrame = -1;
+    private int _holsteredFrame = -1;
+    private bool _holsteredMidAttack;
+
+    public override string Name => "holster_after_recovery";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => { DummySetup.MoveAside(ctx); DodgeSetup.Place(ctx, new Vector3(0, 0, 1)); }, "move the dummy aside, place the player")
+            .Check(Click - 1, "drawn and standing", ctx => Player(ctx).Motor is { Holstered: false, State: MotorState.Grounded })
+            .Tap(Click, InputActions.AttackLeft)
+            .Check(Click + 1, "L1 started", ctx => Player(ctx).LastEvents.HasFlag(MotorEvents.AttackStarted));
+        for (var f = Click + 1; f < Click + 60; f++)
+            s.At(f, ctx =>
+            {
+                var m = Player(ctx).Motor;
+                // Seen after the previous tick: 5 ticks left means the press lands with 3 ticks to go.
+                if (_pressFrame < 0 && m.Chain.Attack is { } a && m.Chain.Tick == a.TotalTicks - 5)
+                {
+                    _pressFrame = ctx.Frame + 1;
+                    ctx.SendNextFrame(InputActions.Holster, true);
+                }
+                else if (_pressFrame >= 0 && ctx.Frame == _pressFrame + 1)
+                {
+                    ctx.SendNextFrame(InputActions.Holster, false);
+                }
+                if (m.State == MotorState.Attacking && m.Holstered) _holsteredMidAttack = true;
+                if (_endedFrame < 0 && Player(ctx).LastEvents.HasFlag(MotorEvents.AttackEnded)) _endedFrame = ctx.Frame;
+                if (_holsteredFrame < 0 && m.Holstered) _holsteredFrame = ctx.Frame;
+            }, "press H late in L1, watch the end and the holster");
+        s.Check(Click + 60, "H was pressed and the attack ended", _ => _pressFrame > 0 && _endedFrame > _pressFrame)
+            .Check(Click + 60, "never holstered during the attack", _ => !_holsteredMidAttack)
+            .Check(Click + 60, "holstered within 1 tick of the attack ending", _ => _holsteredFrame >= _endedFrame && _holsteredFrame - _endedFrame <= 1)
+            .End(Click + 60);
+    }
+
+    private static PlayerController Player(ScenarioContext ctx) => PlayerMovementScenario.Player(ctx);
 }

@@ -14,14 +14,17 @@ public interface IMotorActions
 
     bool TryTakeJump();
 
-    /// <summary>A holster press made this tick. Asked only when the character is free and didn't attack this tick.</summary>
+    /// <summary>A waiting holster press. Asked only when the character is on the ground, free, and didn't attack this tick.</summary>
     bool TryTakeHolster() => false;
+
+    /// <summary>Uses up every waiting holster press; called when an attack or dodge starts, so none fires after it.</summary>
+    void DropHolster() { }
 }
 
 /// <summary>
 /// Takes motor presses from an <see cref="InputBuffer"/>: a Dodge at most
 /// <see cref="DodgeTuning.BufferTicks"/> old, a Jump at most
-/// <see cref="MovementTuning.JumpBufferTicks"/> old, a Holster only on the tick it was pressed. Set <see cref="Now"/>
+/// <see cref="MovementTuning.JumpBufferTicks"/> old, a Holster as old as a Jump may be. Set <see cref="Now"/>
 /// to the character's current gameplay tick before each <see cref="CharacterMotor.Step"/>.
 /// </summary>
 public sealed class BufferedMotorActions(InputBuffer buffer, int jumpBufferTicks, int dodgeBufferTicks) : IMotorActions
@@ -32,8 +35,9 @@ public sealed class BufferedMotorActions(InputBuffer buffer, int jumpBufferTicks
 
     public bool TryTakeJump() => TryTake(CommandKind.Jump, jumpBufferTicks, out _);
 
-    // Not buffered: a press made mid-attack or mid-dodge must not holster once it ends.
-    public bool TryTakeHolster() => TryTake(CommandKind.Holster, 0, out _);
+    public bool TryTakeHolster() => TryTake(CommandKind.Holster, jumpBufferTicks, out _);
+
+    public void DropHolster() => buffer.ConsumeAll(c => c.Kind == CommandKind.Holster);
 
     private bool TryTake(CommandKind kind, int window, out InputCommand press)
     {

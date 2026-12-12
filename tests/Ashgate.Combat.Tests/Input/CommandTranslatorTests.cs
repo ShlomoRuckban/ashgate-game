@@ -67,10 +67,21 @@ public class CommandTranslatorTests
         var frame = CommandTranslator.Translate(5, raw);
 
         Assert.Equal(
-            [CommandKind.Jump, CommandKind.Dodge, CommandKind.Guard, CommandKind.DownAttack,
-             CommandKind.AttackLeft, CommandKind.AttackRight, CommandKind.Holster, CommandKind.Skill, CommandKind.Skill],
+            [CommandKind.Jump, CommandKind.Dodge, CommandKind.Guard, CommandKind.DownAttack, CommandKind.Holster,
+             CommandKind.AttackLeft, CommandKind.AttackRight, CommandKind.Skill, CommandKind.Skill],
             frame.Presses.Select(c => c.Kind));
         Assert.Equal([1, 9], frame.Presses.Where(c => c.Kind == CommandKind.Skill).Select(c => c.Slot));
+    }
+
+    [Fact]
+    public void Holster_on_the_same_tick_as_a_sequence_click_does_not_break_the_sequence()
+    {
+        var raw = new RawInput(new Vector2(0, -1), HeldButtons.AttackLeft | HeldButtons.Holster, HeldButtons.None);
+        var buffer = new InputBuffer(18);
+
+        buffer.AddRange(CommandTranslator.Translate(7, raw).Presses);
+
+        Assert.True(InputSequence.Parse("S+L").MatchesEndOf(buffer.Chain(7)));
     }
 
     [Fact]

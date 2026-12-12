@@ -293,6 +293,55 @@ public class PoiseTests
     }
 
     [Fact]
+    public void Poise_does_not_change_while_spawning()
+    {
+        var m = new TargetStateMachine(new TargetTuning { Poise = Heavy() }, spawnTicks: 30);
+        Assert.Equal(TargetState.Spawning, m.State);
+        m.TakeHit(HitOutcome.Hit, AttackKind.Basic, 60);
+        Assert.Equal(100f, m.Poise.Current);
+        Assert.Equal(PoiseState.Armored, m.Poise.State);
+    }
+
+    [Fact]
+    public void Poise_is_frozen_once_dead()
+    {
+        var b = Target(Heavy(recover: 30, broken: 40));
+        b.Hit(30);
+        b.M.Die();
+        for (var i = 0; i < 100; i++) b.Tick();
+        Assert.Equal(70f, b.M.Poise.Current);
+        b.Hit(100);
+        Assert.Equal(70f, b.M.Poise.Current);
+        Assert.Equal(PoiseState.Armored, b.M.Poise.State);
+        Assert.Equal(TargetState.Dead, b.M.State);
+    }
+
+    [Fact]
+    public void An_armored_target_still_reacts_to_its_killing_blow()
+    {
+        var b = Target(Heavy());
+        b.M.TakeKillingHit(HitOutcome.Hit, Away, Push, 1f);
+        Assert.Equal(TargetState.Dead, b.M.State);
+        Assert.Equal(Push.KnockbackTicks, b.M.DriveTicksLeft);
+        Assert.Equal(100f, b.M.Poise.Current);
+    }
+
+    [Fact]
+    public void An_enemy_takes_the_events_poise_damage()
+    {
+        var life = new EnemyLife(new EnemyTuning { MaxHp = 1000, SpawnInTicks = 0, Target = new TargetTuning { Poise = Heavy() } });
+        life.State.SyncAfterMove(Vector3.Zero, onFloor: true, height: 0f);
+        var hit = new HitEvent(1, 2, "a", 10, HitOutcome.Hit, 5, Push, true, AttackKind.Basic, Vector2.UnitX, PoiseDamage: 40);
+        life.ApplyHit(hit);
+        Assert.Equal(60f, life.State.Poise.Current);
+        Assert.Equal(TargetState.Standing, life.State.State);
+        Assert.Equal(0, life.State.DriveTicksLeft);
+        life.ApplyHit(hit with { Tick = 6, PoiseDamage = 60 });
+        Assert.Equal(PoiseState.Broken, life.State.Poise.State);
+        Assert.Equal(TargetState.Flinch, life.State.State);
+    }
+
+    [Fact]
     public void Sanitized_replaces_bad_poise_values()
     {
         var fixedUp = new PoiseTuning { MaxPoise = -1, RecoverDelayTicks = 0, BrokenTicks = 0, RefillTicks = -3 }.Sanitized(out var problems);

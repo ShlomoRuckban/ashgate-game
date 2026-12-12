@@ -58,7 +58,8 @@ public sealed record EnemyAttackStart(EnemyAttack Attack, ulong TargetId, BodyPo
 /// <summary>
 /// One tick's decisions. <see cref="MoveTarget"/> is where to walk (null: stand still). <see cref="Facing"/> is the yaw
 /// to face. <see cref="Started"/> is the attack started on this tick. <see cref="CancelZones"/> means the windup was cut
-/// short on this tick: its zones end without hitting (<see cref="TelegraphRun.CancelLead"/>). The owner steps the brain
+/// short on this tick, or the active part of an attack with delayed zones: its zones still in their lead end without
+/// hitting (<see cref="TelegraphRun.CancelLead"/>); active ones run out. The owner steps the brain
 /// and cancels before stepping that tick's zones, or a zone whose lead runs out on this tick would still hit.
 /// <see cref="Uninterruptible"/> is true while the windup can't be interrupted: the owner makes the body <see cref="TargetStateMachine.Unflinchable"/> for
 /// this tick's hits, combined with anything else that sets that flag (its spawn grace), not written separately.
@@ -167,6 +168,8 @@ public sealed class EnemyBrain
     public EnemyBrainOutput Step(in EnemyBrainInput input)
     {
         var wasWindup = Phase == BrainPhase.Windup;
+        // A delayed zone may still be in its lead during the active part, so an interrupt there cancels too.
+        var cancelOnInterrupt = wasWindup || (Phase == BrainPhase.Attack && CurrentAttack!.MaxZoneDelay > 0);
         if (input.State == TargetState.Dead)
         {
             if (Phase != BrainPhase.Dead)
@@ -174,13 +177,13 @@ public sealed class EnemyBrain
                 EndAttack(BrainPhase.Dead);
                 _armorNextWindup = false;
             }
-            return Still(input, wasWindup);
+            return Still(input, cancelOnInterrupt);
         }
         if (Phase == BrainPhase.Dead) return Still(input, false);
         if (input.State == TargetState.Spawning)
         {
             EndAttack(BrainPhase.Idle);
-            return Still(input, wasWindup);
+            return Still(input, cancelOnInterrupt);
         }
         if (input.Ticked)
         {
@@ -195,7 +198,7 @@ public sealed class EnemyBrain
                 if (wasWindup) _armorNextWindup = true;
                 EndAttack(BrainPhase.Interrupted);
             }
-            return Still(input, wasWindup);
+            return Still(input, cancelOnInterrupt);
         }
         if (Phase == BrainPhase.Interrupted) Phase = BrainPhase.Chase;
 
@@ -207,7 +210,7 @@ public sealed class EnemyBrain
                 if (++_phaseTicks > CurrentAttack!.WindupTicks)
                 {
                     Phase = BrainPhase.Attack;
-                    _phaseTicks = CurrentAttack.ActiveTicks;
+                    _phaseTicks = CurrentAttack.ActiveSpanTicks;
                     _cooldownLeft[_currentIndex] = CurrentAttack.CooldownTicks;
                 }
                 return Hold(input);

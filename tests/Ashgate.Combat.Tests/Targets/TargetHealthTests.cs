@@ -82,6 +82,32 @@ public class TargetHealthTests
     }
 
     [Fact]
+    public void Damage_stops_at_the_floor_and_a_lowered_floor_lets_it_go_on()
+    {
+        var h = new TargetHealth(new HealthTuning { MaxHp = 100, AtZero = HealthAtZero.Die });
+        h.MinHp = 40;
+        Assert.Equal(60, h.TakeDamage(90, 3));
+        Assert.Equal(40, h.Hp);
+        Assert.Equal(0, h.TakeDamage(10, 4));
+        Assert.Equal(40, h.Hp);
+        Assert.False(h.IsDead);
+        h.MinHp = 0;
+        Assert.Equal(40, h.TakeDamage(50, 5));
+        Assert.True(h.IsDead);
+        Assert.Equal(5, h.DiedAtTick);
+    }
+
+    [Fact]
+    public void The_floor_is_kept_within_zero_and_max_hp()
+    {
+        var h = Health();
+        h.MinHp = -5;
+        Assert.Equal(0, h.MinHp);
+        h.MinHp = 1000;
+        Assert.Equal(h.MaxHp, h.MinHp);
+    }
+
+    [Fact]
     public void Bad_values_are_replaced()
     {
         var t = new HealthTuning { MaxHp = 0, RefillTicks = -1 }.Sanitized(out var problems);

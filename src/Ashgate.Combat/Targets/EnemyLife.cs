@@ -33,7 +33,11 @@ public sealed class EnemyLife
 
     public bool IsDead => Health.IsDead;
 
-    /// <summary>The HP the resolver may still take (<see cref="TargetSnapshot.HpLeft"/>).</summary>
+    /// <summary>
+    /// Its current HP, which the resolver caps a hit's damage at (<see cref="TargetSnapshot.HpLeft"/>). A floor
+    /// (<see cref="TargetHealth.MinHp"/>, a boss's phase threshold) can stop the HP higher, so a hit's event may then show
+    /// more damage than the HP it took.
+    /// </summary>
     public int HpLeft => Health.Hp;
 
     /// <summary>The enemy's state for the resolver.</summary>

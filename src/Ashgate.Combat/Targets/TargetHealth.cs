@@ -66,6 +66,18 @@ public sealed class TargetHealth
 
     public int MaxHp => Tuning.MaxHp;
 
+    private int _minHp;
+
+    /// <summary>
+    /// The HP damage can't take it below (a boss's next phase threshold); 0 by default. Set to 0 to <see cref="MaxHp"/>;
+    /// raising it doesn't heal: HP already below stays.
+    /// </summary>
+    public int MinHp
+    {
+        get => _minHp;
+        set => _minHp = Math.Clamp(value, 0, MaxHp);
+    }
+
     /// <summary>Steps left until a refill (0 unless <see cref="Hp"/> is 0 in the refill mode).</summary>
     public int RefillTicksLeft { get; private set; }
 
@@ -76,14 +88,14 @@ public sealed class TargetHealth
     public long? DiedAtTick { get; private set; }
 
     /// <summary>
-    /// Lowers HP by <paramref name="damage"/> (never below 0); returns the HP actually lost.
+    /// Lowers HP by <paramref name="damage"/> (never below <see cref="MinHp"/>); returns the HP actually lost.
     /// <paramref name="worldTick"/> is the hit's world tick, recorded as <see cref="DiedAtTick"/>
     /// when this damage kills it.
     /// </summary>
     public int TakeDamage(int damage, long worldTick)
     {
-        if (damage <= 0 || Hp == 0) return 0;
-        var lost = Math.Min(damage, Hp);
+        if (damage <= 0 || Hp <= _minHp) return 0;
+        var lost = Math.Min(damage, Hp - _minHp);
         Hp -= lost;
         if (Hp > 0) return lost;
         if (Tuning.AtZero == HealthAtZero.Die) DiedAtTick = worldTick;

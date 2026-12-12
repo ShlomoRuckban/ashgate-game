@@ -109,6 +109,9 @@ public sealed record TargetTuning
     /// <summary>When a launcher launches the target; while it resists, a launcher acts like a basic hit and basic hits don't pop it.</summary>
     public LaunchRule Launch { get; init; } = LaunchRule.Always;
 
+    /// <summary>Whether hits it receives freeze it (false for bosses, whose pattern runs on the world tick).</summary>
+    public bool ReceivesHitStop { get; init; } = true;
+
     /// <summary>Rise of pop <paramref name="index"/> (0-based) in one airtime, metres; 0 once the pops are used up.</summary>
     public float PopRise(int index) =>
         index < 0 || index >= PopCount ? 0f : PopHeight * (1f - (float)index / PopCount);
@@ -293,9 +296,9 @@ public sealed class TargetStateMachine
     /// <summary>
     /// Whether a landed hit's hit-stop freezes this target. Not while downed: the downed and
     /// get-up timers keep running, so down attack hits can't keep a target down longer.
-    /// A dead target does: the killing blow freezes it like any landed hit.
+    /// A dead target does: the killing blow freezes it like any landed hit. Never when <see cref="TargetTuning.ReceivesHitStop"/> is false.
     /// </summary>
-    public bool TakesHitStop => State != TargetState.Downed;
+    public bool TakesHitStop => Tuning.ReceivesHitStop && State != TargetState.Downed;
 
     /// <summary>How the target lies, for the resolver: attacks pass over it while down, getting up, spawning or dead.</summary>
     public TargetPosture Posture => State switch

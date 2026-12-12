@@ -36,7 +36,7 @@ public sealed record EnemyBrainTuning
     public int SlotTimeoutTicks { get; init; } = 180;
 
     /// <summary>
-    /// The fewest ticks from one start of an attack to its next: windup plus the longer of active plus recovery and the
+    /// The fewest ticks from one start of an attack to its next: windup plus the longer of the active span plus recovery and the
     /// cooldown (which runs from the first active tick). A shorter attack gets a longer cooldown, so two slot holders
     /// can't come close to flinch-locking a player.
     /// </summary>
@@ -101,7 +101,7 @@ public sealed record EnemyBrainTuning
             }
             if (tail >= clean.WindupTicks)
                 found.Add($"attack {clean.Id}: {nameof(UninterruptibleTailTicks)} {tail} covers its whole {clean.WindupTicks}-tick windup, so it can't be interrupted");
-            var cycle = clean.WindupTicks + Math.Max(clean.ActiveTicks + clean.RecoveryTicks, clean.CooldownTicks);
+            var cycle = clean.WindupTicks + Math.Max(clean.ActiveSpanTicks + clean.RecoveryTicks, clean.CooldownTicks);
             if (cycle < minCycle)
             {
                 var cooldown = minCycle - clean.WindupTicks;

@@ -14,12 +14,17 @@ public enum ZoneAnchor
     Target,
 }
 
-/// <summary>One telegraph zone of an enemy attack: its shape and what it is placed from.</summary>
-public sealed record EnemyAttackZone(ZoneShape Shape, ZoneAnchor Anchor = ZoneAnchor.Caster);
+/// <summary>
+/// One telegraph zone of an enemy attack: its shape, what it is placed from, and how many ticks after the attack's
+/// first active tick it hits (<paramref name="DelayTicks"/>, 0 = with the others), for zones that hit in sequence.
+/// Every zone shows from the windup's start, so a delayed zone warns that much longer.
+/// </summary>
+public sealed record EnemyAttackZone(ZoneShape Shape, ZoneAnchor Anchor = ZoneAnchor.Caster, int DelayTicks = 0);
 
 /// <summary>
 /// One enemy attack, as data. The windup shows every zone for <see cref="WindupTicks"/> (the zones' lead), then
-/// they hit for <see cref="ActiveTicks"/>, then the enemy recovers for <see cref="RecoveryTicks"/>. After the
+/// they hit for <see cref="ActiveTicks"/> (a zone with a <see cref="EnemyAttackZone.DelayTicks"/> that much later, so the
+/// attack's active part lasts <see cref="ActiveSpanTicks"/>), then the enemy recovers for <see cref="RecoveryTicks"/>. After the
 /// recovery the attack can't start again for <see cref="CooldownTicks"/>. It starts only on a target within
 /// <see cref="Range"/> metres. <see cref="GuardBreak"/> picks the zones' colour (orange, which breaks guards, or red).
 /// <see cref="PoiseDamage"/> null means the damage. <see cref="Reaction"/> carries hit-stop, knockback and the
@@ -62,8 +67,23 @@ public sealed record EnemyAttack
     /// <summary>The zones' colour: orange breaks guards, red can be blocked.</summary>
     public WarningColour Colour => GuardBreak ? WarningColour.Orange : WarningColour.Red;
 
-    /// <summary>The zone data for <paramref name="zone"/>: its shape, the attack's colour, the windup as its lead and the active ticks.</summary>
-    public TelegraphZone ZoneData(EnemyAttackZone zone) => new(zone.Shape, Colour, WindupTicks, ActiveTicks);
+    /// <summary>The latest zone delay (0 when every zone hits together).</summary>
+    public int MaxZoneDelay
+    {
+        get
+        {
+            var max = 0;
+            foreach (var zone in Zones ?? [])
+                if (zone is not null) max = Math.Max(max, zone.DelayTicks);
+            return max;
+        }
+    }
+
+    /// <summary>Ticks from the first zone's first active tick to the last zone's last: the active ticks plus the latest delay.</summary>
+    public int ActiveSpanTicks => MaxZoneDelay + ActiveTicks;
+
+    /// <summary>The zone data for <paramref name="zone"/>: its shape, the attack's colour, the windup plus the zone's delay as its lead, and the active ticks.</summary>
+    public TelegraphZone ZoneData(EnemyAttackZone zone) => new(zone.Shape, Colour, WindupTicks + Math.Max(0, zone.DelayTicks), ActiveTicks);
 
     /// <summary>
     /// The attack spec the authority registers for this attack's zones: damage, poise damage, reaction and the
@@ -79,6 +99,7 @@ public sealed record EnemyAttack
     /// damage at least 0, a negative poise damage becomes the damage, the reaction is clamped
     /// (<see cref="HitReaction.Clamped"/>), and the range must be above 0 and at most <see cref="MaxRange"/>
     /// (else <see cref="DefaultRange"/>). Zone shapes are sanitized; missing or empty zones and unknown anchors are dropped.
+    /// A zone delay is 0 to what the windup leaves of <see cref="TelegraphZone.MaxTicks"/>.
     /// </summary>
     public EnemyAttack? Sanitized(out List<string> problems)
     {
@@ -132,6 +153,17 @@ public sealed record EnemyAttack
         {
             problems.Add($"{name}: {nameof(WindupTicks)} {windup} is above {TelegraphZone.MaxTicks}; using {TelegraphZone.MaxTicks}");
             windup = TelegraphZone.MaxTicks;
+        }
+
+        // A zone's lead is the windup plus its delay, so the delay may only use what the windup leaves.
+        var maxDelay = TelegraphZone.MaxTicks - windup;
+        for (var i = 0; i < zones.Count; i++)
+        {
+            var delay = zones[i].DelayTicks;
+            if (delay >= 0 && delay <= maxDelay) continue;
+            var fixedDelay = Math.Clamp(delay, 0, maxDelay);
+            problems.Add($"{name}: zone {i} {nameof(EnemyAttackZone.DelayTicks)} {delay} must be 0 to {maxDelay}; using {fixedDelay}");
+            zones[i] = zones[i] with { DelayTicks = fixedDelay };
         }
 
         var found = problems;

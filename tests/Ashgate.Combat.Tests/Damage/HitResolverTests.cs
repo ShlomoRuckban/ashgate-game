@@ -364,4 +364,20 @@ public class HitResolverTests
         Assert.Equal(HitOutcome.Invulnerable, e.Outcome);
         Assert.Equal(0, e.PoiseDamage);
     }
+
+    [Fact]
+    public void A_landed_hit_carries_its_break_damage_which_defaults_to_its_damage()
+    {
+        _resolver.RegisterAttack(new AttackSpec("crack", 4, BreakDamage: 30));
+        _resolver.RegisterAttack(new AttackSpec("brush", 4, BreakDamage: -5));
+        var unset = Assert.Single(Resolve(Claim(1, 100, activation: 1)));
+        Assert.Null(unset.BreakDamage);
+        Assert.Equal(10, unset.BreakDamageDealt);
+        Assert.Equal(30, Assert.Single(Resolve(Claim(1, 100, activation: 2, attack: "crack"))).BreakDamageDealt);
+        Assert.Equal(0, Assert.Single(Resolve(Claim(1, 100, activation: 3, attack: "brush"))).BreakDamageDealt);
+
+        _world[100] = Dodging;
+        var avoided = Assert.Single(Resolve(Claim(1, 100, activation: 4, attack: "crack", seen: Dodging)));
+        Assert.Equal(0, avoided.BreakDamageDealt);
+    }
 }

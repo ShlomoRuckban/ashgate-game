@@ -9,6 +9,29 @@ You are the **orchestrator** for one milestone (the argument, for example `M2`).
 
 `gh` may not be on PATH. If `gh` fails, use `"/c/Program Files/GitHub CLI/gh.exe"`.
 
+## Before step 0: wait for the previous milestone
+
+SR may start this chat while another chat is still running the previous milestone (for M5, that is M4). Check that milestone's state first (`gh`, repo `ShlomoRuckban/ashgate-game`). Skip this section for M1 or when SR says not to wait.
+
+- **DONE:** these three hold:
+  - every issue in the previous milestone is closed;
+  - a PR into `main` titled `Release <previous>` exists, open or merged;
+  - no PR into `dev` is open (the previous run's summary docs PR is merged).
+- **STUCK:** any one of these holds:
+  - an open PR into `dev`, or an open issue of the previous milestone, has the label `needs-SR`;
+  - there has been no activity for 3 hours, and this chat started waiting at least 3 hours ago. Activity is the newest of: the latest commit on `origin/dev`, the `updatedAt` of any open PR into `dev`, and the `updatedAt` of the previous milestone's open issues;
+  - this chat has been waiting for 10 hours.
+- **Still running:** anything else. Don't start any work. Invoke the `loop` skill, self-paced, with the prompt `/run-milestone <Mx>`. Note the time of your first check, so the next firings can judge the 3-hour and 10-hour limits. Check again about every 30 minutes, with one `gh` look per check and no other work in between.
+
+On DONE or STUCK, stop the loop, say in one line which case it was and why, and go on to step 0.
+
+**If it was STUCK,** this run leaves the previous milestone alone:
+- don't touch, merge or review its open PRs or branches;
+- don't edit its entries in `docs/progress.md`;
+- add a line to "Next up" saying it was left unfinished (which PR or issue, and why), so SR sees it.
+
+Both runs edit `docs/progress.md`, so merge `origin/dev` before each push as usual.
+
 ## 0. Prepare
 
 1. Read `CLAUDE.md`, `docs/plan/README.md`, `docs/progress.md` and the milestone's plan file. If the milestone only has an outline (M3 to M8 in `docs/plan/M3-M8-outline.md`), the first task is `Mx.0`: run it alone first, since it writes the milestone file with `Depends on:` and `Gate:` lines and its "Chat split" section.

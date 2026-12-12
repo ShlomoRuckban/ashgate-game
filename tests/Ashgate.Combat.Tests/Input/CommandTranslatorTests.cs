@@ -61,14 +61,14 @@ public class CommandTranslatorTests
     public void Same_tick_presses_come_out_in_a_fixed_order()
     {
         var all = HeldButtons.AttackRight | HeldButtons.AttackLeft | HeldButtons.DownAttack
-            | HeldButtons.Guard | HeldButtons.Dodge | HeldButtons.Jump;
+            | HeldButtons.Guard | HeldButtons.Dodge | HeldButtons.Jump | HeldButtons.Holster;
         var raw = new RawInput(Vector2.Zero, all, HeldButtons.None, RawInput.SkillBit(9) | RawInput.SkillBit(1));
 
         var frame = CommandTranslator.Translate(5, raw);
 
         Assert.Equal(
             [CommandKind.Jump, CommandKind.Dodge, CommandKind.Guard, CommandKind.DownAttack,
-             CommandKind.AttackLeft, CommandKind.AttackRight, CommandKind.Skill, CommandKind.Skill],
+             CommandKind.AttackLeft, CommandKind.AttackRight, CommandKind.Holster, CommandKind.Skill, CommandKind.Skill],
             frame.Presses.Select(c => c.Kind));
         Assert.Equal([1, 9], frame.Presses.Where(c => c.Kind == CommandKind.Skill).Select(c => c.Slot));
     }

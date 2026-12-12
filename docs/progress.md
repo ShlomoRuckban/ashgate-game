@@ -8,6 +8,15 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - `Release M2: Movement` (#68) is merged into `main` and tagged `v0.2.0`.
 - Questions for SR are on #52.
 
+## 2026-12-12: M3.8 Holster and auto-sprint
+
+- Engine-free in `CharacterMotor`: `Holstered` and `CanHolster` (Grounded, Landing or Airborne: free, in the air too). A `Holster` press toggles it only on the tick it was pressed (`BufferedMotorActions.TryTakeHolster`, not buffered), so H mid-attack or mid-dodge does nothing then or after. While holstered the ground and air target speed is `MovementTuning.SprintSpeed` (12 m/s, exported on `PlayerController`, sanitized; the landing slowdown still applies). Starting an attack sets `Holstered = false` on the same tick, so a click while holstered draws and attacks with no delay; jumps, dodges and teleports keep the state. Same-tick H and LMB: the attack wins and H is dropped. `IMotorActions.TryTakeHolster` has a default (false), so other action sources need no change.
+- Input: `CommandKind.Holster` and `HeldButtons.Holster` (appended), translated after AttackRight; action `holster` (default `H`) in `config/input_bindings.json` and `InputActions.All` (working assumption 9; design.md's control table gets the row once SR accepts the key). There is no controls doc or in-game key list to update.
+- Stowed pose: `HolsterPose` (`scripts/Characters/`) puts the sword diagonally and the shield on the character's back, writing the sockets only when `Holstered` changes; `PlayerController` applies it before `AttackSwing`, so on a draw-and-attack tick the swing's pose wins.
+- Distances over 120 ticks from a standstill (scenario `holster_sprint_distance`, flat track): run 11.65 m, chained dodges with Shift mashed every other tick 20.00 m (5 dodges, 10 m/s), holstered sprint 22.50 m.
+- Tests: 13 unit tests in `tests/Ashgate.Combat.Tests/Movement/HolsterTests.cs`; scenarios `holster_sprint_distance` and `holster_draw_attack` (H stows both sockets; LMB draws and starts L1 on the same tick with the swing holding the sword; drawn and at rest after); `input_bindings` checks H. Red-first: no draw in `StartAttack`, a buffered holster press, sprint speed 9 m/s, and stowing after the swing each fail a test or scenario. Screenshots: `docs/screenshots/m3.8-holstered.png`, `m3.8-draw-attack.png`, `m3.8-sprinting.png`.
+- For M3.5b (guard) and M3.6 (down attack): neither was in `dev` when this started, so each adds "press while holstered draws and acts": set `Holstered = false` where the guard or down attack starts, plus a test.
+
 ## 2026-12-12: M3.3b Shake, hit sparks and damage numbers
 
 - Engine-free in `src/Ashgate.Combat/Feedback/`: `ScreenShake` with `ShakeTuning` (`DefaultStrength` 0.06 m, `DurationTicks` 8, `PerAttack` strength by attack id, `Scale` 0 to 1, `Sanitized`, cap 0.5 m) and `HitFeedbackRules` (a landed hit shows a spark, an avoided one nothing; a landed hit shows a number unless its target is the local player; only landed hits whose attacker is the local player shake). 24 unit tests in `tests/Ashgate.Combat.Tests/Feedback/`.

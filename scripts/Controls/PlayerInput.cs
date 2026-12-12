@@ -86,6 +86,7 @@ public partial class PlayerInput : Node
         (InputActions.Dodge, HeldButtons.Dodge),
         (InputActions.Guard, HeldButtons.Guard),
         (InputActions.DownAttack, HeldButtons.DownAttack),
+        (InputActions.Holster, HeldButtons.Holster),
     ];
 
     private static readonly StringName[] SkillActions =

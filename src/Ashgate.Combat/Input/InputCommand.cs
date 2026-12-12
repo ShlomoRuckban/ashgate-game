@@ -12,6 +12,7 @@ public enum CommandKind
     AttackLeft,
     AttackRight,
     Skill,
+    Holster,
 }
 
 /// <summary>Camera-relative direction held when a command was pressed.</summary>
@@ -45,6 +46,7 @@ public enum HeldButtons
     Dodge = 1 << 3,
     Guard = 1 << 4,
     DownAttack = 1 << 5,
+    Holster = 1 << 6,
 }
 
 /// <summary>

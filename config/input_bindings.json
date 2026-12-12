@@ -14,6 +14,7 @@
     "guard": ["Q"],
     "down_attack": ["F"],
     "pick_up": ["R"],
+    "holster": ["H"],
     "skill_1": ["1"],
     "skill_2": ["2"],
     "skill_3": ["3"],

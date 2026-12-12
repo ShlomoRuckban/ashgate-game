@@ -44,7 +44,7 @@ public enum MotorEvents
 public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld);
 
 /// <summary>
-/// Run, turn, jump, land, dodge and basic attacks, without an engine. Each physics tick the
+/// Run, turn, jump, land, dodge, basic attacks and holstering, without an engine. Each physics tick the
 /// client calls <see cref="Step"/> with the floor contact from its last
 /// physics move, moves the body by <see cref="Velocity"/>, and hands back the
 /// velocity the collision response left with <see cref="SyncVelocity"/>.
@@ -119,9 +119,19 @@ public sealed class CharacterMotor
     public bool CanAttack => State is MotorState.Grounded or MotorState.Landing;
 
     /// <summary>
+    /// Weapons stowed: moving is an automatic sprint at <see cref="MovementTuning.SprintSpeed"/>.
+    /// Jumps and dodges keep it; starting an attack draws on the same tick.
+    /// </summary>
+    public bool Holstered { get; private set; }
+
+    /// <summary>Not dodging or attacking (in the air too): a holster press toggles <see cref="Holstered"/>.</summary>
+    public bool CanHolster => State is MotorState.Grounded or MotorState.Landing or MotorState.Airborne;
+
+    /// <summary>
     /// Advances one tick. <paramref name="onFloor"/> is the floor contact after
     /// the previous move. <paramref name="actions"/> is asked for a Dodge, then
-    /// a Jump, and <paramref name="attacks"/> for a click, only when the character
+    /// a Jump, and <paramref name="attacks"/> for a click, then <paramref name="actions"/>
+    /// for a Holster unless an attack started, only when the character
     /// is free to do each, after the floor contact is applied. Without
     /// <paramref name="attacks"/> the character never attacks.
     /// </summary>
@@ -173,6 +183,8 @@ public sealed class CharacterMotor
             return events | MotorEvents.AttackStarted;
         }
 
+        if (CanHolster && actions.TryTakeHolster()) Holstered = !Holstered;
+
         var vy = Velocity.Y;
         if (jumped)
         {
@@ -188,7 +200,7 @@ public sealed class CharacterMotor
         var wish = WorldWish(input);
         var hasInput = wish.LengthSquared() > 1e-6f;
         var grounded = State != MotorState.Airborne;
-        var speed = t.RunSpeed * (State == MotorState.Landing ? t.LandingSpeedFactor : 1f);
+        var speed = (Holstered ? t.SprintSpeed : t.RunSpeed) * (State == MotorState.Landing ? t.LandingSpeedFactor : 1f);
         var rate = grounded
             ? hasInput ? t.GroundAcceleration : t.GroundDeceleration
             : hasInput ? t.AirAcceleration : t.AirDeceleration;
@@ -323,6 +335,7 @@ public sealed class CharacterMotor
             Yaw = MoveMath.WrapAngle(input.CameraYaw);
         State = MotorState.Attacking;
         LandingTicksLeft = 0;
+        Holstered = false;
         Chain.Start(step);
     }
 

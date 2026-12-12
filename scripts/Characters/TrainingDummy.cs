@@ -148,8 +148,8 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     }
 
     /// <summary>
-    /// Placeholder pose: the meshes tip over backward about the feet while
-    /// downed and rise back while getting up. The body and hurtbox don't turn.
+    /// Placeholder pose: the meshes tip over toward the dummy's -Z about the feet
+    /// while downed and rise back while getting up. The body and hurtbox don't turn.
     /// </summary>
     private void UpdatePose()
     {
@@ -162,7 +162,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         };
         if (Mathf.IsEqualApprox(tilt, _shownTilt)) return;
         _shownTilt = tilt;
-        var turn = new Transform3D(new Basis(Vector3.Right, Mathf.DegToRad(tilt)), Vector3.Zero);
+        var turn = new Transform3D(new Basis(Vector3.Right, -Mathf.DegToRad(tilt)), Vector3.Zero);
         foreach (var (mesh, rest) in _meshes) mesh.Transform = turn * rest;
     }
 

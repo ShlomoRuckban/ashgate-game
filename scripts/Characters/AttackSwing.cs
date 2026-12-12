@@ -5,7 +5,7 @@ namespace Ashgate.Characters;
 
 /// <summary>
 /// Placeholder swing motion (no animation assets): moves the sword and shield
-/// sockets through a pose per chain step. The first part of startup eases into
+/// sockets through a pose per chain step (and an uppercut for the launcher). The first part of startup eases into
 /// a wind-up pose and the rest sweeps to the strike pose, which it reaches on
 /// the first active tick (the tick a hit lands, and the one hit-stop freezes).
 /// The active ticks follow through past it and recovery eases back to rest.

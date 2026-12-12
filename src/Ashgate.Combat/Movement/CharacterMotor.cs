@@ -47,7 +47,7 @@ public enum MotorEvents
 public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld);
 
 /// <summary>
-/// Run, turn, jump, land, dodge and basic attacks, without an engine. Each physics tick the
+/// Run, turn, jump, land, dodge, basic attacks and the launcher, without an engine. Each physics tick the
 /// client calls <see cref="Step"/> with the floor contact from its last
 /// physics move, moves the body by <see cref="Velocity"/>, and hands back the
 /// velocity the collision response left with <see cref="SyncVelocity"/>.

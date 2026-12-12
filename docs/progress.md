@@ -4,7 +4,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M2: Movement** (see `plan/M2-movement.md`). Run with `/run-milestone M2`. M2.5 (#59), M2.1 (#60), M2.4 (#61) and M2.2 (#62) merged; M2.3 in review (SR playtest gate, dodge feel); M2.6 (Esc system menu) runs in parallel on its own branch.
+- **M2: Movement** (see `plan/M2-movement.md`). Run with `/run-milestone M2`. M2.5 (#59), M2.1 (#60), M2.4 (#61) and M2.2 (#62) merged; M2.3 in review (#65, SR playtest gate, dodge feel); M2.6 (Esc system menu) runs in parallel on its own branch.
 - The `Release M1: Setup` PR (`dev` → `main`) waits for SR's playtest and merge, then the `v0.1.0` tag.
 - M2.2 handoff notes from the M1.3 review are on issue #5 (ceiling blocker, facing cue, ledge tile); questions for SR are on #52.
 

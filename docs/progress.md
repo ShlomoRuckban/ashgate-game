@@ -22,7 +22,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **M4.1e** lying hurtbox when downed (#120) is merged (PR #129); it also makes the enemy's hurtbox lie down.
 - **M4.1c** player reactions to enemy hits (#107) is merged (PR #132). M4.6a also needs it. Enemy attack data sets `HitReaction.KnocksDown` to floor the player.
 - **M4.3a** enemy brain, engine-free (#19) is merged (PR #133).
-- **M4.3b** melee grunt in the game (#119) is in review (PR #PRNUM). Once it merges, M4.3c ranged (#109), M4.3d heavy (#110) and M4.4b rooms in the game (#111) can start; each builds on `EnemyAI` and `EnemyKindData` as its entry says.
+- **M4.3b** melee grunt in the game (#119) is in review (PR #136). Once it merges, M4.3c ranged (#109), M4.3d heavy (#110) and M4.4b rooms in the game (#111) can start; each builds on `EnemyAI` and `EnemyKindData` as its entry says.
 
 ## 2026-12-12: M4.3b Melee grunt in the game
 

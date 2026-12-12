@@ -58,6 +58,27 @@ public class HitResolverTests
         Assert.Equal(new HitEvent(7, 200, "stab", 25, HitOutcome.Hit, 42), e);
     }
 
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    public void A_landed_hit_carries_the_attacks_hit_stop_and_knockback_and_an_avoided_one_none(bool invulnerable, bool godMode, bool landed)
+    {
+        var reaction = new HitReaction(6, 0.4f, 8);
+        _resolver.RegisterAttack(new AttackSpec("bash", 10, Reaction: reaction));
+        var state = new TargetSnapshot(invulnerable, godMode, Team.Enemies);
+        _world[100] = state;
+        var e = Assert.Single(Resolve(Claim(1, 100, attack: "bash", seen: state)));
+        Assert.Equal(landed ? reaction : default, e.Reaction);
+    }
+
+    [Fact]
+    public void An_attack_registered_again_with_another_reaction_is_refused()
+    {
+        Assert.True(_resolver.RegisterAttack(new AttackSpec("bash", 10, Reaction: new HitReaction(6, 0.4f, 8))));
+        Assert.False(_resolver.RegisterAttack(new AttackSpec("bash", 10, Reaction: new HitReaction(7, 0.4f, 8))));
+    }
+
     [Fact]
     public void A_target_is_hit_once_per_activation()
     {

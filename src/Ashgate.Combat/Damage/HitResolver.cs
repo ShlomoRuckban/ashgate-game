@@ -111,8 +111,9 @@ public sealed class HitResolver
 
             if (activation.Hits.Touch(claim.TargetId, state.Invulnerable, state.GodMode) is not { } outcome) continue;
 
-            var damage = outcome == HitOutcome.Hit ? attack.Damage : 0;
-            _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick));
+            var landed = outcome == HitOutcome.Hit;
+            _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, landed ? attack.Damage : 0, outcome, claim.Tick,
+                landed ? attack.Reaction : default));
         }
         _pending.Clear();
         return _events;

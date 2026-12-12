@@ -18,7 +18,8 @@ namespace Ashgate.Characters;
 /// motor's facing. While the clock is paused the body stays where it is.
 /// Basic attacks come from the same motor step: during an attack's active
 /// ticks its <see cref="Hitbox"/> is live, stepped on the gameplay tick, and
-/// hits go through the <see cref="HitPipeline"/>.
+/// hits go through the <see cref="HitPipeline"/>. A landed hit's hit-stop,
+/// dealt or taken, holds the gameplay clock (motor, hitboxes and swing pose freeze).
 /// Tunables are the exported properties below.
 /// </summary>
 public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHittable
@@ -216,6 +217,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                     Offset = ToGodot(data.HitboxOffset) - new Vector3(0, size.Y / 2, 0),
                     Attacker = this,
                     Team = Team,
+                    HitStopTicks = data.HitStopTicks,
+                    KnockbackDistance = data.KnockbackDistance,
+                    KnockbackTicks = data.KnockbackTicks,
                 };
                 AddChild(box);
                 _hitboxes[step] = box;
@@ -314,8 +318,31 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             DamageDealt += hit.Damage;
         }
         LastHitDealt = hit;
+        StartHitStop(hit);
         HitDealt?.Invoke(hit);
     }
+
+    /// <summary>
+    /// Freezes the player's gameplay clock for a landed hit's hit-stop (dealt or
+    /// taken; overlaps take the max). Not while dodging: a frozen dodge would
+    /// stretch its invulnerable window in world time.
+    /// </summary>
+    private void StartHitStop(HitEvent hit)
+    {
+        if (hit.Outcome != HitOutcome.Hit || hit.Reaction.HitStopTicks <= 0 || _input is null) return;
+        if (_motor.State == MotorState.Dodging)
+        {
+            HitStopsSkippedWhileDodging++;
+            return;
+        }
+        _input.Clock.HitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
+    }
+
+    /// <summary>Hit-stops not applied because the player was dodging.</summary>
+    public int HitStopsSkippedWhileDodging { get; private set; }
+
+    /// <summary>Whether the gameplay clock is frozen by hit-stop on the current physics tick.</summary>
+    public bool InHitStop => _input is { } input && input.Clock.HitStop.Holds((long)Engine.GetPhysicsFrames());
 
     public void ApplyHit(HitEvent hit)
     {
@@ -323,6 +350,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
+            StartHitStop(hit);
         }
         else
         {
@@ -337,6 +365,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public void Teleport(Vector3 position, float yaw = 0f)
     {
         _motor.Reset(yaw);
+        _input?.Clock.HitStop.Clear();
         CancelHitboxes();
         Velocity = Vector3.Zero;
         GlobalPosition = position;

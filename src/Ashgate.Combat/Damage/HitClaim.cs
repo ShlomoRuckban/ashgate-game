@@ -3,8 +3,20 @@ namespace Ashgate.Combat.Damage;
 /// <summary>
 /// What an attack does when it lands. The resolver owns these; a claim only
 /// names the attack. <see cref="GuardBreak"/> attacks go through a guard (orange warning).
+/// <see cref="Reaction"/> is the hit-stop and knockback a landed hit causes.
 /// </summary>
-public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false);
+public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default);
+
+/// <summary>
+/// How a landed hit moves the fight: attacker and target freeze for
+/// <see cref="HitStopTicks"/> world ticks, then the target is pushed
+/// <see cref="KnockbackDistance"/> metres away from the attacker over
+/// <see cref="KnockbackTicks"/> ticks of its own clock. Zero or less means none.
+/// </summary>
+public readonly record struct HitReaction(int HitStopTicks, float KnockbackDistance, int KnockbackTicks)
+{
+    public bool HasKnockback => KnockbackTicks > 0 && float.IsFinite(KnockbackDistance) && KnockbackDistance > 0f;
+}
 
 /// <summary>Who fights whom. Attacks never hit their own team (no friendly fire).</summary>
 public enum Team
@@ -30,14 +42,18 @@ public readonly record struct HitClaim(
     long Tick,
     TargetSnapshot SeenState);
 
-/// <summary>A resolved hit. Presentation reacts only to these. <see cref="Damage"/> is the damage dealt (0 when avoided).</summary>
+/// <summary>
+/// A resolved hit. Presentation reacts only to these. <see cref="Damage"/> is the damage dealt (0 when avoided),
+/// and <see cref="Reaction"/> the hit-stop and knockback it causes (none when avoided).
+/// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
     ulong TargetId,
     string AttackId,
     int Damage,
     HitOutcome Outcome,
-    long Tick);
+    long Tick,
+    HitReaction Reaction = default);
 
 public enum ClaimProblemKind
 {

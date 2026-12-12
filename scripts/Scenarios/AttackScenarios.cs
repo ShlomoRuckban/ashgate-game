@@ -26,6 +26,9 @@ internal sealed class AttackWatch
     /// <summary>The player starts 1.5 m in front of the dummy (which stands at z = -3), facing it: within L1's reach once it lunges.</summary>
     public static readonly Vector3 Start = new(0, 0, -1.5f);
 
+    /// <summary>Where the test room's dummy stands.</summary>
+    public static readonly Vector3 DummyHome = new(0, 0, -3f);
+
     /// <summary>An attack that started: on which frame, which step, and the tick of the attack it replaced (-1 when the player was free).</summary>
     public readonly record struct Started(int Frame, ChainStep Step, ChainStep? Previous, int PreviousTick);
 

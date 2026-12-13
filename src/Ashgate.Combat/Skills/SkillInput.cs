@@ -141,21 +141,18 @@ public sealed class SkillInput
         ArgumentNullException.ThrowIfNull(buffer);
         ArgumentNullException.ThrowIfNull(slotSkill);
         ArgumentNullException.ThrowIfNull(user);
-        var maxAge = Tuning.BufferTicks;
         SkillPress newest = default;
         var seen = false;
-        SkillPress acting = default;
-        var found = buffer.TryPeekNewest(now, c =>
+        // A plain loop, no predicate closure: the motor reads keys on every free tick.
+        foreach (var c in buffer.NewestFirst(now))
         {
-            if (c.Kind != CommandKind.Skill || now - c.Tick > maxAge) return false;
+            if (c.Kind != CommandKind.Skill || now - c.Tick > Tuning.BufferTicks) continue;
             var read = Read(c, slotSkill, user, airborne, wrathFull);
+            if (read.Outcome != SkillPressOutcome.None) return read;
             if (!seen) newest = read;
             seen = true;
-            if (read.Outcome == SkillPressOutcome.None) return false;
-            acting = read;
-            return true;
-        }, out _);
-        return found ? acting : newest;
+        }
+        return newest;
     }
 
     private SkillPress Read(InputCommand press, Func<int, string?> slotSkill, SkillUser user, bool airborne, bool wrathFull)

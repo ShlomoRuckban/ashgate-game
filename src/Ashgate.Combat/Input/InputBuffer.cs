@@ -110,6 +110,44 @@ public sealed class InputBuffer
         return false;
     }
 
+    /// <summary>
+    /// The unconsumed live commands, newest first, for a <c>foreach</c> that allocates nothing (no predicate closure).
+    /// Don't add to the buffer while walking it.
+    /// </summary>
+    public NewestFirstEnumerator NewestFirst(long now) => new(this, now);
+
+    /// <summary>Walks <see cref="NewestFirst"/>; a struct, so a <c>foreach</c> over it allocates nothing.</summary>
+    public struct NewestFirstEnumerator
+    {
+        private readonly InputBuffer _buffer;
+        private readonly long _now;
+        private int _index;
+
+        internal NewestFirstEnumerator(InputBuffer buffer, long now)
+        {
+            _buffer = buffer;
+            _now = now;
+            _index = buffer._entries.Count;
+            Current = default;
+        }
+
+        public InputCommand Current { get; private set; }
+
+        public readonly NewestFirstEnumerator GetEnumerator() => this;
+
+        public bool MoveNext()
+        {
+            while (--_index >= 0)
+            {
+                var e = _buffer._entries[_index];
+                if (e.Consumed || !_buffer.IsLive(e.Command, _now)) continue;
+                Current = e.Command;
+                return true;
+            }
+            return false;
+        }
+    }
+
     /// <summary>Consumes every unconsumed command matching <paramref name="match"/>, whatever its age.</summary>
     public void ConsumeAll(Func<InputCommand, bool> match)
     {

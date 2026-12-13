@@ -909,14 +909,13 @@ public sealed class CharacterMotor
         if (skills.TryFireSequence(airborne, airborne ? int.MaxValue : _floorTicks, _mayEnterSkill, out var sequence))
         {
             skills.UseKeysFor(sequence.SkillId!);
-            started = StartSkill(input, actions, attacks, skills, sequence.Skill!, sequence.Press, airborne);
-            return true;
+            return TryStartSkill(input, actions, attacks, skills, sequence.Skill!, sequence.Press, airborne, out started);
         }
         var key = skills.ReadKey(airborne);
-        if (key.Outcome == SkillPressOutcome.Fire && MayEnterSkill(key.SkillId!))
+        if (key.Outcome == SkillPressOutcome.Fire && MayEnterSkill(key.SkillId!)
+            && TryStartSkill(input, actions, attacks, skills, key.Skill!, key.Press, airborne, out started))
         {
             skills.UseKey(key);
-            started = StartSkill(input, actions, attacks, skills, key.Skill!, key.Press, airborne);
             return true;
         }
         if (key.Outcome == SkillPressOutcome.FallBack)
@@ -928,20 +927,22 @@ public sealed class CharacterMotor
     }
 
     /// <summary>
-    /// Starts <paramref name="skill"/> on its first tick: pays its MP and starts its cooldown (<see cref="SkillUser.TryStart"/>),
-    /// faces and draws like any attack, and uses up every waiting click and a waiting holster press.
+    /// Starts <paramref name="skill"/> on its first tick when <see cref="SkillUser.TryStart"/> pays its MP and starts its
+    /// cooldown (false, and nothing changes, if it refuses), facing and drawing like any attack and using up every waiting
+    /// click and a waiting holster press.
     /// </summary>
-    private MotorEvents StartSkill(MotorInput input, IMotorActions actions, IAttackActions? attacks, BufferedSkillActions skills, ResolvedSkill skill,
-        InputCommand press, bool airborne)
+    private bool TryStartSkill(MotorInput input, IMotorActions actions, IAttackActions? attacks, BufferedSkillActions skills, ResolvedSkill skill,
+        InputCommand press, bool airborne, out MotorEvents started)
     {
-        // CanFire passed on this tick, so the start can't be refused.
-        skills.User.TryStart(skill, airborne, skills.WrathFull, out _);
+        started = MotorEvents.None;
+        if (!skills.User.TryStart(skill, airborne, skills.WrathFull, out _)) return false;
         actions.DropHolster();
         attacks?.DropAttacks();
         EnterAttack(input, press);
         var launcher = skill.Id == skills.LaunchSkillId;
         Chain.StartSkill(skill, launcher);
-        return MotorEvents.AttackStarted | MotorEvents.SkillStarted | (launcher ? MotorEvents.LauncherStarted : MotorEvents.None);
+        started = MotorEvents.AttackStarted | MotorEvents.SkillStarted | (launcher ? MotorEvents.LauncherStarted : MotorEvents.None);
+        return true;
     }
 
     /// <summary>Starts the air slam when it may start (high enough) and the <c>S+LMB</c> sequence fires; it faces and draws like any attack.</summary>

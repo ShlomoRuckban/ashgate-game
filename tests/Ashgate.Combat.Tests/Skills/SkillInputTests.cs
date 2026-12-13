@@ -34,6 +34,23 @@ public class SkillInputTests
         ],
     };
 
+    [Fact]
+    public void Reading_keys_allocates_nothing()
+    {
+        // The motor reads keys on every free tick: an older key that fires behind a newer one on an empty slot, and clicks.
+        var rig = new Rig();
+        Func<int, string?> slots = slot => rig.Slots.GetValueOrDefault(slot);
+        rig.Press(4, CommandKind.AttackLeft);
+        rig.Key(5, 1);
+        rig.Press(6, CommandKind.AttackRight);
+        rig.Key(7, 9);
+        Assert.Equal(SkillPressOutcome.Fire, rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false).Outcome);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 1000; i++) rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
     private sealed class Rig
     {
         public Rig(int maxMp = 100, int bufferWindow = 18, SkillInputTuning? tuning = null, bool learnAll = true)

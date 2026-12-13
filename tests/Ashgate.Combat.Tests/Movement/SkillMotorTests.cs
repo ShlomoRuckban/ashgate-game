@@ -44,7 +44,7 @@ public class SkillMotorTests
     {
         public Rig(IReadOnlyList<SkillData>? skills = null, int maxMp = 100, GuardTuning? guard = null,
             AttackCancels basic = AttackCancels.Dodge | AttackCancels.Skill | AttackCancels.Guard, bool wrathFull = false, DodgeTuning? dodge = null,
-            ReactionTuning? reactions = null)
+            ReactionTuning? reactions = null, Func<bool>? wrath = null)
         {
             WrathFull = wrathFull;
             Data = skills ?? DefaultSkills;
@@ -59,7 +59,7 @@ public class SkillMotorTests
             var chains = c with { Left = c.Left.Select(With).ToArray(), Right = c.Right.Select(With).ToArray() };
             Sim = new AttackSim(chains, dodge, guard: guard, reactions: reactions, skills: buffer => new BufferedSkillActions(buffer,
                 new SkillInput(Data, id => Learned.Contains(id) && Resolved.TryGetValue(id, out var s) ? s : null, new SkillInputTuning()),
-                User, slot => Slots.GetValueOrDefault(slot), wrathFull: () => WrathFull));
+                User, slot => Slots.GetValueOrDefault(slot), wrathFull: wrath ?? (() => WrathFull)));
         }
 
         public IReadOnlyList<SkillData> Data { get; }
@@ -222,6 +222,24 @@ public class SkillMotorTests
         Assert.Equal([(start, armor.Id), (start + 17, LungeId)], r.Sim.SkillStarts());
         Assert.All(armored.Take(10), Assert.True);
         Assert.All(armored.Skip(10), Assert.False);
+    }
+
+    [Fact]
+    public void A_skill_starts_only_when_its_start_pays_and_its_key_waits_otherwise()
+    {
+        // Wrath reads full for the sequence check and the key read on the key's tick, then empty for the start itself.
+        var calls = -1;
+        var r = new Rig(wrath: () => calls < 0 || calls++ < 2);
+        calls = 0;
+        var e = r.Sim.Key(6);
+        Assert.Equal(3, calls);
+        Assert.False(e.HasFlag(MotorEvents.AttackStarted));
+        Assert.NotEqual(MotorState.Attacking, r.Motor.State);
+
+        // The key wasn't used up: with Wrath full again it fires on the next tick.
+        calls = -1;
+        Assert.True(r.Sim.Tick().HasFlag(MotorEvents.SkillStarted));
+        Assert.Equal([(r.Sim.Now, UltId)], r.Sim.SkillStarts());
     }
 
     [Fact]

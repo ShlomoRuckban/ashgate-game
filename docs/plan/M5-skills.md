@@ -428,6 +428,7 @@ Acceptance:
 - Scenario: the side swing fires from a held LMB with A held and hits a dummy on the left; a hold one tick under the threshold with A held is a plain L1. From a key with A held it swings left; with no A or D held the key does nothing.
 - Scenario: skill into skill inside the cancel window; a basic chain into a skill inside L2's cancel window.
 - Screenshots of two skills mid-hit.
+- Before the first air or ground-and-air skill ships: a waiting ready skill key must not be pushed out by a newer cooling-down key's fallback click in the air (hand-off (c) in the M5.3b entry of `progress.md`, with its repro).
 
 ## M5.4b: Skill window
 

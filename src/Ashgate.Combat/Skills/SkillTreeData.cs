@@ -41,7 +41,9 @@ public sealed record SkillTreeData
     /// names no skill (the tree holds skills only, no stat nodes), a skill of another class, a repeated skill, and a
     /// basic-set skill outside the base section (the basic set starts learned). A basic-set entry needs level 1 and
     /// no prerequisite. A prerequisite is dropped when it names itself, no entry of the tree, a branch skill for a
-    /// base skill, the other branch, or closes a loop; its rank is kept within 1 to that skill's max rank.
+    /// base skill, the other branch, or closes a loop; its rank is kept within 1 to that skill's max rank. Also
+    /// dropped: an ultimate in the base section. A branch skill needs at least <see cref="AdvancedLevel"/>. A base
+    /// basic-set skill of the class missing from the entries is added at level 1.
     /// </summary>
     public SkillTreeData Sanitized(IReadOnlyList<SkillData> skills, out List<string> problems)
     {
@@ -97,6 +99,11 @@ public sealed record SkillTreeData
                 found.Add($"{skill.Id} is a basic-set skill in {skill.Section}; dropped (the basic set sits in {SkillSection.Base} and starts learned)");
                 continue;
             }
+            if (skill.Role == SkillRole.Ultimate && skill.Section == SkillSection.Base)
+            {
+                found.Add($"{skill.Id} is an ultimate in {SkillSection.Base}; dropped (Wrath and the ultimates come with the advanced branch)");
+                continue;
+            }
 
             var level = entry.RequiredLevel;
             if (level < 1 || level > LevelTuning.LevelCap)
@@ -110,7 +117,21 @@ public sealed record SkillTreeData
                 found.Add($"{skill.Id} is a basic-set skill, learned from level 1; {nameof(SkillTreeEntry.RequiredLevel)} {level} becomes 1");
                 level = 1;
             }
+            if (skill.Section != SkillSection.Base && level < advancedLevel)
+            {
+                found.Add($"{skill.Id} is a {skill.Section} skill; {nameof(SkillTreeEntry.RequiredLevel)} {level} is below the advanced level, using {advancedLevel}");
+                level = advancedLevel;
+            }
             kept.Add(entry with { SkillId = skill.Id, RequiredLevel = level });
+            keptIds.Add(skill.Id, skill);
+        }
+
+        foreach (var skill in skills)
+        {
+            if (skill is null || !ReferenceEquals(byId[skill.Id], skill) || keptIds.ContainsKey(skill.Id)) continue;
+            if (skill.Role != SkillRole.BasicSet || skill.Section != SkillSection.Base || skill.ClassId != classId) continue;
+            found.Add($"{skill.Id} is a basic-set skill missing from the tree; added at level 1 (the basic set starts learned)");
+            kept.Add(new SkillTreeEntry { SkillId = skill.Id });
             keptIds.Add(skill.Id, skill);
         }
 

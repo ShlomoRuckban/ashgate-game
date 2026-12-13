@@ -73,16 +73,16 @@ public sealed class SkillTree
     /// <summary>Points left to spend; 0 when the level was set below what was already spent.</summary>
     public int AvailablePoints(int pointsEarned) => Math.Max(0, pointsEarned - PointsSpent);
 
-    public LearnedSkill? Find(string skillId) => _learned.GetValueOrDefault(skillId);
+    public LearnedSkill? Find(string skillId) => skillId is null ? null : _learned.GetValueOrDefault(skillId);
 
-    public bool IsLearned(string skillId) => _learned.ContainsKey(skillId);
+    public bool IsLearned(string skillId) => skillId is not null && _learned.ContainsKey(skillId);
 
     /// <summary>True for the base section, and for the chosen branch once it is chosen.</summary>
     public bool IsSectionOpen(SkillSection section) => section == SkillSection.Base || section == Branch;
 
     /// <summary>True when the skill's rank is a milestone with no pick yet: it can't rank up until one is picked.</summary>
     public bool NeedsPick(string skillId) =>
-        _learned.TryGetValue(skillId, out var learned) && MissingPickAt(_skills[skillId], learned) is not null;
+        skillId is not null && _learned.TryGetValue(skillId, out var learned) && MissingPickAt(_skills[skillId], learned) is not null;
 
     /// <summary>
     /// The learned skill resolved at its current rank and picks, for a skill starting now. The same instance until
@@ -90,6 +90,8 @@ public sealed class SkillTree
     /// </summary>
     public bool TryResolve(string skillId, out ResolvedSkill skill)
     {
+        skill = null!;
+        if (skillId is null) return false;
         if (_resolved.TryGetValue(skillId, out skill!)) return true;
         if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], out skill, out _)) return false;
         _resolved[skillId] = skill;
@@ -98,7 +100,7 @@ public sealed class SkillTree
 
     public SkillTreeResult CanUnlock(string skillId, int level, int pointsEarned)
     {
-        if (!_entries.TryGetValue(skillId, out var entry)) return SkillTreeResult.UnknownSkill;
+        if (skillId is null || !_entries.TryGetValue(skillId, out var entry)) return SkillTreeResult.UnknownSkill;
         if (_learned.ContainsKey(skillId)) return SkillTreeResult.AlreadyLearned;
         if (!IsSectionOpen(_skills[skillId].Section)) return SkillTreeResult.BranchLocked;
         if (level < entry.RequiredLevel) return SkillTreeResult.LevelTooLow;
@@ -118,7 +120,7 @@ public sealed class SkillTree
 
     public SkillTreeResult CanRankUp(string skillId, int level, int pointsEarned)
     {
-        if (!_entries.TryGetValue(skillId, out var entry)) return SkillTreeResult.UnknownSkill;
+        if (skillId is null || !_entries.TryGetValue(skillId, out var entry)) return SkillTreeResult.UnknownSkill;
         if (!_learned.TryGetValue(skillId, out var learned)) return SkillTreeResult.NotLearned;
         var skill = _skills[skillId];
         if (learned.Rank >= skill.MaxRank) return SkillTreeResult.MaxRank;
@@ -139,7 +141,7 @@ public sealed class SkillTree
 
     public SkillTreeResult CanPick(string skillId, string modifierId)
     {
-        if (!_entries.ContainsKey(skillId)) return SkillTreeResult.UnknownSkill;
+        if (skillId is null || !_entries.ContainsKey(skillId)) return SkillTreeResult.UnknownSkill;
         if (!_learned.TryGetValue(skillId, out var learned)) return SkillTreeResult.NotLearned;
         if (modifierId is null || _skills[skillId].FindModifier(modifierId) is not { } found) return SkillTreeResult.UnknownModifier;
         if (found.Rank > learned.Rank) return SkillTreeResult.MilestoneNotReached;

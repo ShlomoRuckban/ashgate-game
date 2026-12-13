@@ -8,6 +8,11 @@ public class SkillTreeSanitizeTests
 
     private static SkillTreeData Fix(SkillTreeData data, out List<string> problems) => data.Sanitized(Skills, out problems);
 
+    private static readonly SkillTreeEntry[] BasicSet = [new() { SkillId = "warrior.rise" }, new() { SkillId = "warrior.bulwark" }];
+
+    /// <summary>A tree of <paramref name="entries"/> plus the basic set at the end, so indices stay put.</summary>
+    private static SkillTreeData Only(params SkillTreeEntry[] entries) => new() { Entries = [.. entries, .. BasicSet] };
+
     private static SkillTreeData With(params SkillTreeEntry[] extra) => SkillTreeTests.Data with { Entries = [.. SkillTreeTests.Data.Entries, .. extra] };
 
     [Fact]
@@ -37,15 +42,15 @@ public class SkillTreeSanitizeTests
         var fixedData = Fix(With(null!, new SkillTreeEntry { SkillId = null! }, new SkillTreeEntry()), out var problems);
         Assert.Equal(SkillTreeTests.Data.Entries.Count, fixedData.Entries.Count);
         Assert.Equal(3, problems.Count);
-        Assert.Empty(Fix(SkillTreeTests.Data with { Entries = null! }, out _).Entries);
+        Assert.Equal(BasicSet, Fix(SkillTreeTests.Data with { Entries = null! }, out _).Entries);
     }
 
     [Fact]
     public void A_skill_of_another_class_is_dropped()
     {
         var shamanBolt = SkillSamples.Plain("shaman.bolt", 4, 2, 10, 120, 10, SkillSamples.Hit(4, 5, 8)) with { ClassId = "shaman" };
-        var fixedData = new SkillTreeData { Entries = [new() { SkillId = "shaman.bolt" }] }.Sanitized([.. Skills, shamanBolt], out var problems);
-        Assert.Empty(fixedData.Entries);
+        var fixedData = Only(new SkillTreeEntry { SkillId = "shaman.bolt" }).Sanitized([.. Skills, shamanBolt], out var problems);
+        Assert.Equal(BasicSet, fixedData.Entries);
         Assert.Contains("shaman", Assert.Single(problems));
     }
 
@@ -77,6 +82,7 @@ public class SkillTreeSanitizeTests
             [
                 new() { SkillId = "warrior.rise", RequiredLevel = 4, Prerequisite = new("warrior.stomp") },
                 new() { SkillId = "warrior.stomp" },
+                new() { SkillId = "warrior.bulwark" },
             ],
         };
         var rise = Fix(data, out var problems).Entries[0];
@@ -91,7 +97,7 @@ public class SkillTreeSanitizeTests
     [InlineData(21, 20)]
     public void The_required_level_stays_within_1_to_20(int level, int expected)
     {
-        var data = new SkillTreeData { Entries = [new() { SkillId = "warrior.stomp", RequiredLevel = level }] };
+        var data = Only(new SkillTreeEntry { SkillId = "warrior.stomp", RequiredLevel = level });
         Assert.Equal(expected, Fix(data, out var problems).Entries[0].RequiredLevel);
         Assert.Single(problems);
     }
@@ -101,7 +107,7 @@ public class SkillTreeSanitizeTests
     [InlineData(21)]
     public void A_bad_advanced_level_falls_back_to_10(int level)
     {
-        Assert.Equal(10, Fix(new SkillTreeData { AdvancedLevel = level }, out var problems).AdvancedLevel);
+        Assert.Equal(10, Fix(new SkillTreeData { AdvancedLevel = level, Entries = BasicSet }, out var problems).AdvancedLevel);
         Assert.Single(problems);
     }
 
@@ -110,14 +116,14 @@ public class SkillTreeSanitizeTests
     [InlineData(11)]
     public void Bad_points_per_rank_fall_back_to_1(int points)
     {
-        Assert.Equal(1, Fix(new SkillTreeData { PointsPerRank = points }, out var problems).PointsPerRank);
+        Assert.Equal(1, Fix(new SkillTreeData { PointsPerRank = points, Entries = BasicSet }, out var problems).PointsPerRank);
         Assert.Single(problems);
     }
 
     [Fact]
     public void An_empty_class_id_falls_back()
     {
-        var fixedData = Fix(new SkillTreeData { ClassId = " " }, out var problems);
+        var fixedData = Fix(new SkillTreeData { ClassId = " ", Entries = BasicSet }, out var problems);
         Assert.Equal("warrior", fixedData.ClassId);
         Assert.Single(problems);
     }
@@ -133,8 +139,9 @@ public class SkillTreeSanitizeTests
             Entries =
             [
                 new() { SkillId = "warrior.stomp", Prerequisite = new(prerequisite) },
-                new() { SkillId = "warrior.wall", Prerequisite = new(prerequisite) },
-                new() { SkillId = "warrior.flurry" },
+                new() { SkillId = "warrior.wall", RequiredLevel = 10, Prerequisite = new(prerequisite) },
+                new() { SkillId = "warrior.flurry", RequiredLevel = 10 },
+                .. BasicSet,
             ],
         };
         var fixedData = Fix(data, out var problems);
@@ -150,8 +157,9 @@ public class SkillTreeSanitizeTests
             Entries =
             [
                 new() { SkillId = "warrior.stomp" },
-                new() { SkillId = "warrior.wall", Prerequisite = new("warrior.stomp") },
-                new() { SkillId = "warrior.flurry", Prerequisite = new("warrior.wall") },
+                new() { SkillId = "warrior.wall", RequiredLevel = 10, Prerequisite = new("warrior.stomp") },
+                new() { SkillId = "warrior.flurry", RequiredLevel = 10, Prerequisite = new("warrior.wall") },
+                .. BasicSet,
             ],
         };
         var fixedData = Fix(data, out var problems);
@@ -169,6 +177,7 @@ public class SkillTreeSanitizeTests
             [
                 new() { SkillId = "warrior.stomp", Prerequisite = new("warrior.lunge") },
                 new() { SkillId = "warrior.lunge", Prerequisite = new("warrior.stomp") },
+                .. BasicSet,
             ],
         };
         var fixedData = Fix(data, out var problems);
@@ -188,7 +197,7 @@ public class SkillTreeSanitizeTests
     {
         var data = SkillTreeTests.Data with
         {
-            Entries = [new() { SkillId = "warrior.stomp" }, new() { SkillId = "warrior.lunge", Prerequisite = new("warrior.stomp", rank) }],
+            Entries = [new() { SkillId = "warrior.stomp" }, new() { SkillId = "warrior.lunge", Prerequisite = new("warrior.stomp", rank) }, .. BasicSet],
         };
         Assert.Equal(expected, Fix(data, out var problems).Entries[1].Prerequisite!.Rank);
         Assert.Single(problems);
@@ -202,5 +211,55 @@ public class SkillTreeSanitizeTests
         Assert.Single(tree.Problems);
         Assert.Equal(SkillTreeResult.UnknownSkill, tree.Unlock("warrior.stat.vitality", 20, 19));
         Assert.Equal(SkillTreeResult.UnknownSkill, tree.Unlock("warrior.stomp", 20, 19));
+    }
+
+    [Fact]
+    public void A_basic_set_skill_missing_from_the_tree_is_added_at_level_1_and_reported()
+    {
+        var entries = SkillTreeTests.Data.Entries.Where(e => e.SkillId != "warrior.bulwark");
+        var tree = new SkillTree(SkillTreeTests.Data with { Entries = [.. entries] }, Skills);
+        Assert.Equal(new SkillTreeEntry { SkillId = "warrior.bulwark" }, Assert.Single(tree.Data.Entries, e => e.SkillId == "warrior.bulwark"));
+        Assert.Contains("warrior.bulwark", Assert.Single(tree.Problems));
+        Assert.Equal(new LearnedSkill("warrior.bulwark"), tree.Find("warrior.bulwark"));
+        Fix(tree.Data, out var again);
+        Assert.Empty(again);
+    }
+
+    [Fact]
+    public void A_basic_set_skill_of_another_class_is_not_added()
+    {
+        var shamanWard = SkillSamples.Bulwark.Sanitized(out _) with { Id = "shaman.ward", ClassId = "shaman" };
+        var fixedData = SkillTreeTests.Data.Sanitized([.. Skills, shamanWard], out var problems);
+        Assert.DoesNotContain(fixedData.Entries, e => e.SkillId == "shaman.ward");
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void An_ultimate_in_the_base_section_is_dropped()
+    {
+        var skills = Skills.Select(s => s.Id == "warrior.stomp" ? s with { Role = SkillRole.Ultimate, MpCost = 0, CooldownTicks = 0 } : s).ToArray();
+        var tree = new SkillTree(SkillTreeTests.Data, skills);
+        Assert.DoesNotContain(tree.Data.Entries, e => e.SkillId == "warrior.stomp");
+        Assert.Contains(tree.Problems, p => p.Contains("warrior.stomp") && p.Contains("ultimate"));
+        Assert.Equal(SkillTreeResult.UnknownSkill, tree.Unlock("warrior.stomp", 5, 19));
+    }
+
+    [Fact]
+    public void An_ultimate_in_a_branch_is_kept()
+    {
+        var skills = Skills.Select(s => s.Id == "warrior.wall" ? s with { Role = SkillRole.Ultimate, MpCost = 0, CooldownTicks = 0 } : s).ToArray();
+        var tree = new SkillTree(SkillTreeTests.Data, skills);
+        Assert.Empty(tree.Problems);
+        Assert.Equal(SkillTreeResult.BranchLocked, tree.Unlock("warrior.wall", 10, 19));
+    }
+
+    [Fact]
+    public void A_branch_skill_below_the_advanced_level_is_raised_to_it()
+    {
+        var data = Only(new SkillTreeEntry { SkillId = "warrior.wall", RequiredLevel = 4 }, new SkillTreeEntry { SkillId = "warrior.flurry", RequiredLevel = 12 }) with { AdvancedLevel = 11 };
+        var fixedData = Fix(data, out var problems);
+        Assert.Equal(11, fixedData.Entries[0].RequiredLevel);
+        Assert.Equal(12, fixedData.Entries[1].RequiredLevel);
+        Assert.Contains("warrior.wall", Assert.Single(problems));
     }
 }

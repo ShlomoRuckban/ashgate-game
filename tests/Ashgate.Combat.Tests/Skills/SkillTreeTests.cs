@@ -373,4 +373,18 @@ public class SkillTreeTests
         Assert.Equal(SkillTreeResult.LevelTooLow, tree.CanUnlock("warrior.lunge", 1, 0));
         Assert.Equal(SkillTreeResult.PrerequisiteMissing, tree.CanUnlock("warrior.lunge", 3, 0));
     }
+
+    [Fact]
+    public void A_null_skill_id_is_an_unknown_skill()
+    {
+        var tree = NewTree();
+        Assert.Equal(SkillTreeResult.UnknownSkill, tree.Unlock(null!, 20, Lots));
+        Assert.Equal(SkillTreeResult.UnknownSkill, tree.RankUp(null!, 20, Lots));
+        Assert.Equal(SkillTreeResult.UnknownSkill, tree.Pick(null!, "high"));
+        Assert.False(tree.TryResolve(null!, out _));
+        Assert.Null(tree.Find(null!));
+        Assert.False(tree.IsLearned(null!));
+        Assert.False(tree.NeedsPick(null!));
+        Assert.Equal(0, tree.PointsSpent);
+    }
 }

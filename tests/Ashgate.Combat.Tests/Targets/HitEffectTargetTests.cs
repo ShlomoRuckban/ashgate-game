@@ -1,6 +1,9 @@
 using System.Numerics;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Movement;
 using Ashgate.Combat.Targets;
+using Ashgate.Combat.Tests.Bosses;
 
 namespace Ashgate.Combat.Tests.Targets;
 
@@ -54,8 +57,8 @@ public class HitEffectTargetTests
         /// <summary>Applies a hit the way the game does: the resolver's push and its resolved reaction.</summary>
         public TargetReaction Take(HitReaction reaction, AttackKind kind, float factor = 1f)
         {
-            var (direction, distance) = KnockbackRules.Resolve(reaction, Attacker, Ground);
-            return M.TakeHit(HitOutcome.Hit, new Vector3(direction.X, 0f, direction.Y), reaction with { KnockbackDistance = distance }, Dt, kind,
+            var (direction, distance, ticks) = KnockbackRules.Resolve(reaction, Attacker, Ground);
+            return M.TakeHit(HitOutcome.Hit, new Vector3(direction.X, 0f, direction.Y), reaction with { KnockbackDistance = distance, KnockbackTicks = ticks }, Dt, kind,
                 launchHeightFactor: factor);
         }
     }
@@ -76,8 +79,8 @@ public class HitEffectTargetTests
     [Fact]
     public void A_launch_never_goes_above_the_max_launch_height()
     {
-        var b = new Body(new TargetTuning { LaunchHeight = 2.5f });
-        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher, launchHeightFactor: 3f);
+        var b = new Body(new TargetTuning { LaunchHeight = 3f });
+        b.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher, launchHeightFactor: AttackSpec.MaxLaunchHeightFactor);
         b.AirtimeTicks();
         Assert.InRange(b.MaxY, TargetTuning.MaxLaunchHeight - 0.01f, TargetTuning.MaxLaunchHeight + 1e-4f);
     }
@@ -107,17 +110,17 @@ public class HitEffectTargetTests
         var t = new TargetTuning();
         Assert.Equal(JuggleMath.AirtimeBoundTicks(t), JuggleMath.AirtimeBoundTicks(t, heightFactor: 1f));
         Assert.True(JuggleMath.AirtimeBoundTicks(t, heightFactor: 1.5f) > JuggleMath.AirtimeBoundTicks(t));
-        Assert.True(JuggleMath.AirtimeBoundTicks(t, heightFactor: 2f) > JuggleMath.AirtimeBoundTicks(t, heightFactor: 1.5f));
+        Assert.True(JuggleMath.AirtimeBoundTicks(t, heightFactor: 1.8f) > JuggleMath.AirtimeBoundTicks(t, heightFactor: 1.5f));
         Assert.True(JuggleMath.AirtimeBoundTicks(t, heightFactor: 0.5f) < JuggleMath.AirtimeBoundTicks(t));
     }
 
     [Theory]
     [InlineData(1.5f, 1)]
     [InlineData(1.5f, 7)]
-    [InlineData(2f, 4)]
-    [InlineData(2f, 12)]
-    [InlineData(3f, 9)]
-    [InlineData(3f, 20)]
+    [InlineData(1.8f, 4)]
+    [InlineData(1.8f, 12)]
+    [InlineData(1.25f, 9)]
+    [InlineData(1.25f, 20)]
     public void A_higher_launch_hit_on_a_steady_beat_still_lands_within_its_bound(float factor, int every)
     {
         var b = new Body();
@@ -151,9 +154,10 @@ public class HitEffectTargetTests
     [Fact]
     public void A_pull_and_launch_hit_pulls_on_the_ground_then_rises_from_where_the_pull_ends()
     {
-        const int pullTicks = 10;
+        // 2.8 m of a 5 m / 10 tick pull: 6 ticks at the pull's speed.
+        const int pullTicks = 6;
         var b = new Body(at: new Vector2(0f, -4f));
-        Assert.Equal(TargetReaction.Moved, b.Take(PullIn(pullTicks), AttackKind.Launcher, 1.5f));
+        Assert.Equal(TargetReaction.Moved, b.Take(PullIn(10), AttackKind.Launcher, 1.5f));
         Assert.Equal(TargetState.Flinch, b.M.State);
         Vector2? takeOff = null;
         var groundTicks = 0;
@@ -268,6 +272,153 @@ public class HitEffectTargetTests
         life.ApplyHit(hit, Dt);
         var v = life.State.Velocity;
         Assert.True(v.Z > 0f && MathF.Abs(v.X) < 1e-5f, $"velocity {v} doesn't head for the attacker");
-        Assert.Equal((4f - Stop) / (PullIn().KnockbackTicks * Dt), v.Length(), 3);
+        // 2.8 m over 6 ticks: the pull's ticks shrink with its distance.
+        Assert.Equal((4f - Stop) / (6 * Dt), v.Length(), 3);
+    }
+
+    [Fact]
+    public void A_killing_pull_never_ends_nearer_than_the_stop()
+    {
+        var b = new Body(at: new Vector2(0f, -4f));
+        var (direction, distance, ticks) = KnockbackRules.Resolve(PullIn(), Attacker, b.Ground);
+        b.M.TakeKillingHit(HitOutcome.Hit, new Vector3(direction.X, 0f, direction.Y), PullIn() with { KnockbackDistance = distance, KnockbackTicks = ticks },
+            EnemyTuning.MaxDeathKnockbackMultiplier, Dt);
+        for (var i = 0; i < 60; i++) b.Tick();
+        Assert.Equal(Stop, b.Ground.Length(), 3);
+        Assert.True(b.Ground.Y < 0f, "the body ended behind the attacker");
+    }
+
+    [Fact]
+    public void A_killing_away_knockback_is_still_scaled()
+    {
+        var b = new Body(at: new Vector2(0f, -2f));
+        b.M.TakeKillingHit(HitOutcome.Hit, new Vector3(0f, 0f, -1f), new HitReaction(0, 1f, 8), 2f, Dt);
+        for (var i = 0; i < 30; i++) b.Tick();
+        Assert.Equal(-4f, b.Ground.Y, 3);
+    }
+
+    [Fact]
+    public void A_stagger_during_the_pull_drops_the_launch()
+    {
+        var b = new Body(at: new Vector2(0f, -4f));
+        b.Take(PullIn(), AttackKind.Launcher);
+        b.Tick();
+        b.M.Stagger();
+        for (var i = 0; i < 30; i++)
+        {
+            b.Tick();
+            Assert.Equal(0f, b.Y);
+        }
+    }
+
+    [Fact]
+    public void A_later_hit_during_the_pull_drops_the_launch()
+    {
+        var b = new Body(at: new Vector2(0f, -4f));
+        b.Take(PullIn(), AttackKind.Launcher);
+        b.Tick();
+        b.M.TakeHit(HitOutcome.Hit);
+        for (var i = 0; i < 30; i++)
+        {
+            b.Tick();
+            Assert.Equal(0f, b.Y);
+        }
+    }
+
+    [Fact]
+    public void A_launch_window_that_closes_during_the_pull_drops_the_launch()
+    {
+        var b = new Body(new TargetTuning { Launch = LaunchRule.WhileGaugeBroken }, new Vector2(0f, -4f));
+        b.M.GaugeBroken = true;
+        b.Take(PullIn(), AttackKind.Launcher);
+        Assert.Equal(TargetState.Flinch, b.M.State);
+        b.Tick();
+        b.M.GaugeBroken = false;
+        for (var i = 0; i < 30; i++)
+        {
+            b.Tick();
+            Assert.Equal(0f, b.Y);
+        }
+        Assert.Equal(Stop, b.Ground.Length(), 3);
+    }
+
+    [Fact]
+    public void Super_armor_gained_during_the_pull_drops_the_launch()
+    {
+        var b = new Body(at: new Vector2(0f, -4f));
+        b.Take(PullIn(), AttackKind.Launcher);
+        b.Tick();
+        b.M.Unflinchable = true;
+        for (var i = 0; i < 30; i++)
+        {
+            b.Tick();
+            Assert.Equal(0f, b.Y);
+        }
+    }
+
+    [Fact]
+    public void A_super_armored_target_whose_launch_rule_is_open_launches_at_once_without_a_pull()
+    {
+        var start = new Vector2(0f, -4f);
+        var b = new Body(new TargetTuning { Launch = LaunchRule.WhileGaugeBroken }, start) { M = { GaugeBroken = true, Unflinchable = true } };
+        b.Take(PullIn(), AttackKind.Launcher);
+        Assert.Equal(TargetState.Airborne, b.M.State);
+        b.Tick();
+        Assert.Equal(start, b.Ground);
+    }
+
+    [Theory]
+    [InlineData(0.01f)]
+    [InlineData(-0.01f)]
+    [InlineData(0.05f)]
+    public void Targets_around_the_stop_launch_within_two_ticks_of_each_other(float beyondStop)
+    {
+        int LaunchTick(float z)
+        {
+            var b = new Body(at: new Vector2(0f, -z));
+            b.Take(PullIn(), AttackKind.Launcher);
+            var t = 0;
+            while (b.M.State != TargetState.Airborne && t < 100)
+            {
+                b.Tick();
+                t++;
+            }
+            return t;
+        }
+        var inside = LaunchTick(Stop - 0.01f);
+        Assert.InRange(LaunchTick(Stop + beyondStop) - inside, -2, 2);
+    }
+
+    [Fact]
+    public void A_pull_keeps_its_speed_whatever_its_length()
+    {
+        var reaction = PullIn();
+        var attackSpeed = reaction.KnockbackDistance / reaction.KnockbackTicks;
+        foreach (var gap in new[] { 1.3f, 2f, 3.5f, 6.2f })
+        {
+            var (_, distance, ticks) = KnockbackRules.Resolve(reaction, Attacker, new Vector2(0f, -gap));
+            var speed = distance / ticks;
+            Assert.True(speed <= attackSpeed + 1e-5f, $"gap {gap}: {speed} m/tick is faster than the pull's {attackSpeed}");
+            Assert.True(ticks == 1 || distance / (ticks - 1) > attackSpeed, $"gap {gap}: {ticks} ticks for {distance} m is slower than needed");
+        }
+    }
+
+    [Fact]
+    public void A_killing_launch_with_a_factor_never_goes_above_the_max_launch_height()
+    {
+        var b = new Body(new TargetTuning { LaunchHeight = 2f });
+        b.M.TakeKillingHit(HitOutcome.Hit, Vector3.Zero, default, EnemyTuning.MaxDeathKnockbackMultiplier, Dt, AttackKind.Launcher, AttackSpec.MaxLaunchHeightFactor);
+        for (var i = 0; i < 400; i++) b.Tick();
+        Assert.True(b.MaxY <= TargetTuning.MaxLaunchHeight + 1e-3f, $"peaked at {b.MaxY} m");
+        Assert.True(b.MaxY > TargetTuning.MaxLaunchHeight - 0.05f, $"peaked at {b.MaxY} m");
+    }
+
+    [Fact]
+    public void The_highest_launch_stays_inside_a_jumping_players_air_attack_reach()
+    {
+        // Shipped data: the player's and targets' code defaults (no scene overrides them) and config/warrior_attacks.tres.
+        var peak = JuggleMath.LaunchPeakHeight(new TargetTuning(), AttackSpec.MaxLaunchHeightFactor);
+        var reach = new MovementTuning().JumpHeight + ShippedBossData.WarriorAttacks().Air.Min(LaunchReach.HitboxTop);
+        Assert.True(peak + LaunchReach.MinOverlap <= reach, $"peak {peak} m plus {LaunchReach.MinOverlap} m is past the air reach {reach} m");
     }
 }

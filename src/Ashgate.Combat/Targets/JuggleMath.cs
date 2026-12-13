@@ -26,10 +26,11 @@ public static class JuggleMath
 
     /// <summary>
     /// How high a launch with <paramref name="heightFactor"/> (an attack's <see cref="AttackSpec.LaunchHeightFactor"/>, kept inside its
-    /// limits) peaks above its floor, metres: the launch height times the factor, at most <see cref="TargetTuning.MaxLaunchHeight"/>.
+    /// limits) peaks above its floor, metres: the launch height times the factor and <paramref name="scale"/> (a killing blow's),
+    /// at most <see cref="TargetTuning.MaxLaunchHeight"/>.
     /// </summary>
-    public static float LaunchPeakHeight(TargetTuning t, float heightFactor = 1f) =>
-        MathF.Min(t.LaunchHeight * AttackSpec.ClampLaunchHeightFactor(heightFactor), TargetTuning.MaxLaunchHeight);
+    public static float LaunchPeakHeight(TargetTuning t, float heightFactor = 1f, float scale = 1f) =>
+        MathF.Min(t.LaunchHeight * AttackSpec.ClampLaunchHeightFactor(heightFactor) * scale, TargetTuning.MaxLaunchHeight);
 
     /// <summary>Airtime of a launch from the floor with no further hits, in seconds.</summary>
     public static double LaunchAirtimeSeconds(TargetTuning t, float heightFactor = 1f)

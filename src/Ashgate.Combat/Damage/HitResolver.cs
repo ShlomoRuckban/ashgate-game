@@ -173,12 +173,14 @@ public sealed class HitResolver
             System.Numerics.Vector2? push = null;
             if (landed && reaction.Mode != KnockbackMode.Away)
             {
+                // A projectile's pull reels the target in to whoever shot it, not to the shot itself.
+                var origin = reaction.Mode == KnockbackMode.PullIn && attack.Source == GuardSource.Projectile ? _poseOf?.Invoke(claim.AttackerId) : sourcePose;
                 // Without both poses a pull or knock-aside can't be worked out, so the target isn't moved at all.
-                var (direction, distance) = sourcePose is { } sourceAt && targetPose is { } targetAt
+                var (direction, distance, ticks) = origin is { } sourceAt && targetPose is { } targetAt
                     ? KnockbackRules.Resolve(reaction, sourceAt, targetAt.Position)
-                    : (System.Numerics.Vector2.Zero, 0f);
+                    : (System.Numerics.Vector2.Zero, 0f, 0);
                 push = direction;
-                reaction = reaction with { KnockbackDistance = distance };
+                reaction = reaction with { KnockbackDistance = distance, KnockbackTicks = ticks };
             }
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick,
                 reaction, landed && firstLanded && attack.FreezesAttacker, attack.Kind, away, landed ? attack.PoiseDamageDealt : 0,

@@ -17,8 +17,11 @@ public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, 
     /// <summary>Lowest launch height factor the resolver allows.</summary>
     public const float MinLaunchHeightFactor = 0.5f;
 
-    /// <summary>Highest launch height factor the resolver allows; the target's <see cref="Targets.TargetTuning.MaxLaunchHeight"/> still caps the height.</summary>
-    public const float MaxLaunchHeightFactor = 3f;
+    /// <summary>
+    /// Highest launch height factor the resolver allows; the target's <see cref="Targets.TargetTuning.MaxLaunchHeight"/> still caps the height.
+    /// At the default launch height (1.4 m) it peaks at 2.52 m, inside a jumping player's air-attack reach (a data test checks it).
+    /// </summary>
+    public const float MaxLaunchHeightFactor = 1.8f;
 
     /// <summary>A launch height factor inside the limits; one that isn't finite is 1.</summary>
     public static float ClampLaunchHeightFactor(float factor) =>
@@ -85,6 +88,9 @@ public readonly record struct HitReaction(int HitStopTicks, float KnockbackDista
     /// <summary>Farthest from the attacker a pull-in may stop, in metres.</summary>
     public const float MaxPullStopDistance = 3f;
 
+    /// <summary>Nearest to the attacker a pull-in may stop, in metres: about a player's and an enemy's body radius together.</summary>
+    public const float MinPullStopDistance = 1f;
+
     /// <summary>Longest hit-stop allowed (half a second at 60 ticks).</summary>
     public const int MaxHitStopTicks = 30;
 
@@ -102,15 +108,21 @@ public readonly record struct HitReaction(int HitStopTicks, float KnockbackDista
     /// <summary>
     /// A copy inside the limits: hit-stop 0 to <see cref="MaxHitStopTicks"/>, knockback 0 to
     /// <see cref="MaxKnockbackDistance"/> (not finite = 0), knockback ticks 0 (none) to <see cref="MaxKnockbackTicks"/>,
-    /// an unknown mode is <see cref="KnockbackMode.Away"/>, the pull stop 0 to <see cref="MaxPullStopDistance"/> (not finite = 0).
+    /// an unknown mode is <see cref="KnockbackMode.Away"/>, the pull stop 0 to <see cref="MaxPullStopDistance"/> (not finite = 0),
+    /// and at least <see cref="MinPullStopDistance"/> for a pull-in.
     /// </summary>
-    public HitReaction Clamped() => new(
-        Math.Clamp(HitStopTicks, 0, MaxHitStopTicks),
-        float.IsFinite(KnockbackDistance) ? Math.Clamp(KnockbackDistance, 0f, MaxKnockbackDistance) : 0f,
-        Math.Clamp(KnockbackTicks, 0, MaxKnockbackTicks),
-        KnocksDown,
-        Enum.IsDefined(Mode) ? Mode : KnockbackMode.Away,
-        float.IsFinite(PullStopDistance) ? Math.Clamp(PullStopDistance, 0f, MaxPullStopDistance) : 0f);
+    public HitReaction Clamped()
+    {
+        var mode = Enum.IsDefined(Mode) ? Mode : KnockbackMode.Away;
+        var minStop = mode == KnockbackMode.PullIn ? MinPullStopDistance : 0f;
+        return new(
+            Math.Clamp(HitStopTicks, 0, MaxHitStopTicks),
+            float.IsFinite(KnockbackDistance) ? Math.Clamp(KnockbackDistance, 0f, MaxKnockbackDistance) : 0f,
+            Math.Clamp(KnockbackTicks, 0, MaxKnockbackTicks),
+            KnocksDown,
+            mode,
+            float.IsFinite(PullStopDistance) ? Math.Clamp(PullStopDistance, minStop, MaxPullStopDistance) : minStop);
+    }
 }
 
 /// <summary>Who fights whom. Attacks never hit their own team (no friendly fire).</summary>

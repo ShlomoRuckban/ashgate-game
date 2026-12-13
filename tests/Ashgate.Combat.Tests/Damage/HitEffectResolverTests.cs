@@ -34,7 +34,7 @@ public class HitEffectResolverTests
         return Assert.Single(_resolver.Resolve());
     }
 
-    private static Vector2 End(Vector2 target, (Vector2 Direction, float Distance) push) => target + push.Direction * push.Distance;
+    private static Vector2 End(Vector2 target, (Vector2 Direction, float Distance, int Ticks) push) => target + push.Direction * push.Distance;
 
     [Fact]
     public void A_pull_in_ends_the_target_at_the_stop_distance_in_front_of_the_attacker()
@@ -185,8 +185,46 @@ public class HitEffectResolverTests
         _resolver.RegisterAttack(new AttackSpec("nan", 1, Reaction: Pull with { PullStopDistance = float.NaN }));
         _resolver.RegisterAttack(new AttackSpec("odd", 1, Reaction: Pull with { Mode = (KnockbackMode)99 }));
         Assert.Equal(HitReaction.MaxPullStopDistance, _resolver.Attack("far")!.Reaction.PullStopDistance);
-        Assert.Equal(0f, _resolver.Attack("nan")!.Reaction.PullStopDistance);
+        Assert.Equal(HitReaction.MinPullStopDistance, _resolver.Attack("nan")!.Reaction.PullStopDistance);
         Assert.Equal(KnockbackMode.Away, _resolver.Attack("odd")!.Reaction.Mode);
         Assert.Equal(KnockbackMode.PullIn, _resolver.Attack("far")!.Reaction.Mode);
+    }
+
+    [Fact]
+    public void A_pull_never_stops_nearer_than_the_minimum_stop()
+    {
+        var zero = Pull with { PullStopDistance = 0f };
+        Assert.Equal(HitReaction.MinPullStopDistance, zero.Clamped().PullStopDistance);
+        var target = new Vector2(0f, -4f);
+        var end = End(target, KnockbackRules.Resolve(zero, Facing, target));
+        Assert.Equal(HitReaction.MinPullStopDistance, end.Length(), 4);
+        // Push-away and knock-aside reactions keep a stop of 0, so their events stay as they were.
+        Assert.Equal(0f, new HitReaction(0, 1f, 8).Clamped().PullStopDistance);
+        Assert.Equal(0f, Aside.Clamped().PullStopDistance);
+    }
+
+    [Fact]
+    public void A_pull_too_short_to_matter_moves_nothing()
+    {
+        var push = KnockbackRules.Resolve(Pull, Facing, new Vector2(0f, -(Stop + KnockbackRules.MinPullTravel / 2f)));
+        Assert.Equal(0f, push.Distance);
+        Assert.Equal(0, push.Ticks);
+    }
+
+    [Fact]
+    public void A_projectile_pull_reels_the_target_in_to_the_shooter()
+    {
+        const ulong arrow = 2;
+        _resolver.RegisterAttack(new AttackSpec("hook", 5, Reaction: Pull, Source: GuardSource.Projectile));
+        // The shooter at the origin, the target 4 m east, the hook flying east past the target.
+        _poses[Target] = new BodyPose(new Vector2(4f, 0f), 0f);
+        _poses[arrow] = new BodyPose(new Vector2(4.5f, 0f), -MathF.PI / 2f);
+        _activation++;
+        Assert.True(_resolver.BeginActivation(Attacker, "hook", _activation, Team.Players, arrow));
+        _resolver.Submit(new HitClaim(Attacker, Target, "hook", _activation, 10, _target));
+        var e = Assert.Single(_resolver.Resolve());
+        Assert.Equal(-1f, e.Push.X, 5);
+        Assert.Equal(0f, e.Push.Y, 5);
+        Assert.Equal(4f - Stop, e.Reaction.KnockbackDistance, 4);
     }
 }

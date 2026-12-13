@@ -99,10 +99,10 @@ public enum MotorEvents
 /// the air slam's minimum height reads, and whether the body rests on an enemy
 /// (<paramref name="OnEnemy"/>: never floor, but it ends the slam's drop like a landing), with the
 /// horizontal push off it (<paramref name="EnemyPush"/>, m/s, zero when not on one), the only sideways
-/// speed the slam keeps.
+/// speed the slam keeps. <paramref name="AttackHeld"/> (LMB) and <paramref name="DodgeHeld"/> (Shift) held, for long presses.
 /// </summary>
 public readonly record struct MotorInput(Vector2 Move, float CameraYaw, bool JumpHeld, bool GuardHeld = false, bool GuardPressed = false, float FloorDistance = 0f,
-    bool OnEnemy = false, Vector2 EnemyPush = default);
+    bool OnEnemy = false, Vector2 EnemyPush = default, bool AttackHeld = false, bool DodgeHeld = false);
 
 /// <summary>
 /// Run, turn, jump, land, dodge, basic and aerial attacks, skills (the launcher among them), the down attack, the air slam, guard, holstering
@@ -146,6 +146,24 @@ public sealed class CharacterMotor
     // The skill actions of the last Step, which the launcher's cooldown is read from between steps.
     private BufferedSkillActions? _skills;
     private readonly Func<ResolvedSkill, bool> _mayEnterSkill;
+
+    // A long press in progress: the skill the L1 or dodge that started it may become, and the steps since that action's first tick.
+    private LongPressFrom _longPressFrom;
+    private LongPressCandidate _longPress;
+    private int _longPressAge;
+
+    // The camera-relative direction the current dodge was given (on its press, or within the direction lenience).
+    private Direction _dodgeHeld;
+
+    // The direction held on the press that started the running skill.
+    private Direction _skillPressDirection;
+
+    private enum LongPressFrom
+    {
+        None,
+        Attack,
+        Dodge,
+    }
 
     public CharacterMotor(MovementTuning tuning, float yaw = 0f, DodgeTuning? dodge = null, AttackChainTuning? attacks = null, GuardTuning? guard = null,
         ReactionTuning? reactions = null)
@@ -239,6 +257,12 @@ public sealed class CharacterMotor
     /// (<see cref="TakeHit"/>), unless it would floor the character or is orange.
     /// </summary>
     public bool HasSuperArmor => InSkillWindow(s => s.SuperArmorWindow);
+
+    /// <summary>
+    /// The side (<see cref="Direction.Left"/> or <see cref="Direction.Right"/>) the running skill goes toward when its long-press
+    /// step names A or D (the side swing), from the A or D held on its press; <see cref="Direction.None"/> otherwise.
+    /// </summary>
+    public Direction SkillSide => State == MotorState.Attacking && Chain.Skill is { } skill ? SkillInput.SideOf(skill.Data, _skillPressDirection) : Direction.None;
 
     private bool InSkillWindow(Func<SkillData, TickWindow> window) =>
         State == MotorState.Attacking && Chain.Skill is { } skill && window(skill.Data).Contains(Chain.Tick);
@@ -391,6 +415,7 @@ public sealed class CharacterMotor
         events |= AdvanceDodge();
         events |= AdvanceAttack(input.OnEnemy);
         events |= TrackGuardInput(input);
+        var longPress = TrackLongPress(input, skills, out var candidate);
         attacks?.ExpireAttacks();
         StartPendingPushback();
 
@@ -429,10 +454,18 @@ public sealed class CharacterMotor
             actions.DropHolster();
             StartDodge(input, press);
             events |= MotorEvents.DodgeStarted;
+            if (_onFloor && input.DodgeHeld && skills is not null && skills.TryFindMovementLongPress(press, out var charge))
+                BeginLongPress(LongPressFrom.Dodge, charge);
         }
 
         if (State == MotorState.Dodging)
         {
+            if (longPress == LongPressFrom.Dodge && TryLongPress(longPress, candidate, input, actions, attacks, skills!, out var chargeEvents))
+            {
+                DodgeTick = -1;
+                StepAttack(input, delta);
+                return events | MotorEvents.DodgeEnded | chargeEvents;
+            }
             StepDodge(input, delta);
             return events;
         }
@@ -462,7 +495,11 @@ public sealed class CharacterMotor
         if (State == MotorState.Attacking)
         {
             // Off a ledge a ground step finishes, but the ground chain needs the floor to go on; the aerial chain goes on in the air.
-            if (TrySkill(input, actions, attacks, skills, out var skillEvents))
+            if (longPress == LongPressFrom.Attack && TryLongPress(longPress, candidate, input, actions, attacks, skills!, out var longEvents))
+            {
+                events |= longEvents;
+            }
+            else if (TrySkill(input, actions, attacks, skills, out var skillEvents))
             {
                 events |= skillEvents;
             }
@@ -474,7 +511,7 @@ public sealed class CharacterMotor
             {
                 events |= MotorEvents.AttackStarted | MotorEvents.SlamStarted;
             }
-            else if ((_onFloor || Chain.IsAerial) && attacks is not null && TryTakeAttack(attacks, input, actions))
+            else if ((_onFloor || Chain.IsAerial) && attacks is not null && TryTakeAttack(attacks, input, actions, skills))
             {
                 events |= MotorEvents.AttackStarted;
             }
@@ -500,7 +537,7 @@ public sealed class CharacterMotor
             StepAttack(input, delta);
             return events | MotorEvents.AttackStarted | MotorEvents.SlamStarted;
         }
-        if (!jumped && (CanAttack || CanAirAttack) && attacks is not null && TryTakeAttack(attacks, input, actions))
+        if (!jumped && (CanAttack || CanAirAttack) && attacks is not null && TryTakeAttack(attacks, input, actions, skills))
         {
             StepAttack(input, delta);
             return events | MotorEvents.AttackStarted;
@@ -821,6 +858,7 @@ public sealed class CharacterMotor
     private void StartDodge(MotorInput input, InputCommand press)
     {
         var wish = WorldWish(input);
+        _dodgeHeld = wish.LengthSquared() > 1e-6f ? Directions.FromMove(input.Move) : press.Direction;
         if (wish.LengthSquared() <= 1e-6f) wish = MoveMath.ToWorld(Directions.ToVector(press.Direction), press.CameraYaw);
         DodgeIsBackstep = wish.LengthSquared() <= 1e-6f;
         DodgeDirection = DodgeIsBackstep ? -MoveMath.ToWorld(new Vector2(0, 1), Yaw) : Vector2.Normalize(wish);
@@ -848,6 +886,7 @@ public sealed class CharacterMotor
             {
                 DodgeDirection = Vector2.Normalize(wish);
                 DodgeIsBackstep = false;
+                _dodgeHeld = Directions.FromMove(input.Move);
             }
         }
 
@@ -872,7 +911,7 @@ public sealed class CharacterMotor
     /// the click was pressed) the attack faces the camera's forward as of now;
     /// with none it keeps the current facing.
     /// </summary>
-    private bool TryTakeAttack(IAttackActions attacks, MotorInput input, IMotorActions actions)
+    private bool TryTakeAttack(IAttackActions attacks, MotorInput input, IMotorActions actions, BufferedSkillActions? skills)
     {
         if (!attacks.TryPeekAttack(out var click) || AttackButtons.Of(click.Kind) is not { } button) return false;
         var air = State == MotorState.Airborne || Chain.IsAerial;
@@ -891,6 +930,63 @@ public sealed class CharacterMotor
         actions.DropHolster();
         EnterAttack(input, click);
         Chain.Start(step);
+        // Only an L1 starting a new chain can become a long-press skill (the side swing), never a later step or RMB.
+        if (step == L1 && input.AttackHeld && skills is not null && skills.TryFindLongPress(click, airborne: false, out var candidate))
+            BeginLongPress(LongPressFrom.Attack, candidate);
+        return true;
+    }
+
+    private static readonly ChainStep L1 = new(AttackButton.Left, 1);
+
+    private void BeginLongPress(LongPressFrom from, LongPressCandidate candidate)
+    {
+        _longPressFrom = from;
+        _longPress = candidate;
+        _longPressAge = 0;
+    }
+
+    /// <summary>
+    /// Counts a long press in progress on every step. It ends when the action that started it is no longer running (cut short,
+    /// replaced, a hit, a knockdown) or its button is released. On the step its button has been held for
+    /// <see cref="SkillInputTuning.LongPressTicks"/> of the action's ticks it ends too, and returns where it came from, with
+    /// its <paramref name="candidate"/>, for this step to try; <see cref="LongPressFrom.None"/> on any other step.
+    /// </summary>
+    private LongPressFrom TrackLongPress(MotorInput input, BufferedSkillActions? skills, out LongPressCandidate candidate)
+    {
+        candidate = _longPress;
+        var from = _longPressFrom;
+        if (from == LongPressFrom.None) return LongPressFrom.None;
+        var actionTick = from == LongPressFrom.Attack
+            ? State == MotorState.Attacking && Chain.Step == L1 ? Chain.Tick : -1
+            : State == MotorState.Dodging ? DodgeTick : -1;
+        var held = from == LongPressFrom.Attack ? input.AttackHeld : input.DodgeHeld;
+        _longPressAge++;
+        var going = skills is not null && actionTick == _longPressAge && held;
+        if (going && _longPressAge + 1 < skills!.Input.Tuning.LongPressTicks) return LongPressFrom.None;
+        _longPressFrom = LongPressFrom.None;
+        _longPress = default;
+        return going ? from : LongPressFrom.None;
+    }
+
+    /// <summary>
+    /// At the threshold: with the direction still held (the side held on the click for the side swing; forward, and a forward
+    /// dodge on the ground, for the movement skill) and the skill able to fire, the running L1 or dodge is cut short and the
+    /// skill starts on this tick. Otherwise nothing changes.
+    /// </summary>
+    private bool TryLongPress(LongPressFrom from, LongPressCandidate candidate, MotorInput input, IMotorActions actions, IAttackActions? attacks,
+        BufferedSkillActions skills, out MotorEvents started)
+    {
+        started = MotorEvents.None;
+        var held = Directions.FromMove(input.Move);
+        var directionHeld = from == LongPressFrom.Attack
+            ? held == candidate.Press.Direction
+            : _onFloor && _dodgeHeld == Direction.Forward && held == Direction.Forward;
+        if (!directionHeld) return false;
+        var airborne = !_onFloor;
+        var read = skills.ReadLongPress(candidate, airborne);
+        if (read.Outcome != SkillPressOutcome.Fire || !TryStartSkill(input, actions, attacks, skills, read.Skill!, candidate.Press, airborne, out started)) return false;
+        // The movement skill goes along the dodge it cut short.
+        if (from == LongPressFrom.Dodge) Yaw = MoveMath.YawOf(DodgeDirection);
         return true;
     }
 
@@ -939,6 +1035,7 @@ public sealed class CharacterMotor
         actions.DropHolster();
         attacks?.DropAttacks();
         EnterAttack(input, press);
+        _skillPressDirection = press.Direction;
         var launcher = skill.Id == skills.LaunchSkillId;
         Chain.StartSkill(skill, launcher);
         started = MotorEvents.AttackStarted | MotorEvents.SkillStarted | (launcher ? MotorEvents.LauncherStarted : MotorEvents.None);

@@ -96,7 +96,8 @@ internal sealed class AttackSim
         if (_downAttacks is not null) _downAttacks.Now = Now;
         if (Skills is not null) Skills.Now = Now;
         var floorDistance = _onFloor ? 0f : OverFloor ? Position.Y : float.PositiveInfinity;
-        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump) || HoldJump, GuardHeld, presses.Contains(CommandKind.Guard), floorDistance, OnEnemy || EnemyPush != Vector2.Zero, EnemyPush);
+        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump) || HoldJump, GuardHeld, presses.Contains(CommandKind.Guard), floorDistance, OnEnemy || EnemyPush != Vector2.Zero, EnemyPush,
+            HoldAttack, HoldDodge);
         var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks, _launches, _downAttacks, Skills);
         Position += Motor.Velocity * Dt;
         if (PushAfterMove != Vector2.Zero) Motor.SyncVelocity(Motor.Velocity + new Vector3(PushAfterMove.X, 0f, PushAfterMove.Y));
@@ -121,6 +122,21 @@ internal sealed class AttackSim
 
     /// <summary>Jump stays held on every tick (a full-height jump), not only on the press.</summary>
     public bool HoldJump;
+
+    /// <summary>LMB reads held on every tick while set (a click is pressed but not held unless this is set).</summary>
+    public bool HoldAttack;
+
+    /// <summary>Shift (Dodge) reads held on every tick while set.</summary>
+    public bool HoldDodge;
+
+    /// <summary>
+    /// Hit-stop: <paramref name="ticks"/> world ticks pass with the character's clock paused, so the motor isn't stepped and no
+    /// gameplay tick passes (as the player's controller does). Counted in <see cref="FrozenTicks"/>.
+    /// </summary>
+    public void Freeze(int ticks) => FrozenTicks += ticks;
+
+    /// <summary>World ticks spent in <see cref="Freeze"/>; a gameplay tick plus this is the world tick.</summary>
+    public int FrozenTicks { get; private set; }
 
     /// <summary>Reported to the motor as resting on an enemy (never floor) on every tick.</summary>
     public bool OnEnemy;

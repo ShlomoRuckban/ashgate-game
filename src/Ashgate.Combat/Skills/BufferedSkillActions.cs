@@ -19,8 +19,9 @@ public sealed class BufferedSkillActions
     /// <param name="slotSkill">The skill in a skillbar slot, or null for an empty one (<see cref="Skillbar.SkillAt"/>); without it every slot is empty.</param>
     /// <param name="launchSkillId">The launch skill (<c>S+LMB</c> on the ground): starting it also reports the launcher.</param>
     /// <param name="wrathFull">Whether the Wrath gauge is full (<c>WrathGauge.IsFull</c>); without it never.</param>
+    /// <param name="movementSkillId">The class's movement skill (the Warrior's shield charge), which a long forward dodge on the ground becomes; without it none.</param>
     public BufferedSkillActions(InputBuffer buffer, SkillInput input, SkillUser user, Func<int, string?>? slotSkill = null, string? launchSkillId = null,
-        Func<bool>? wrathFull = null)
+        Func<bool>? wrathFull = null, string? movementSkillId = null)
     {
         ArgumentNullException.ThrowIfNull(buffer);
         ArgumentNullException.ThrowIfNull(input);
@@ -31,6 +32,7 @@ public sealed class BufferedSkillActions
         _slotSkill = slotSkill ?? NoSlots;
         LaunchSkillId = launchSkillId;
         _wrathFull = wrathFull;
+        MovementSkillId = movementSkillId;
     }
 
     public long Now { get; set; }
@@ -40,6 +42,8 @@ public sealed class BufferedSkillActions
     public SkillUser User { get; }
 
     public string? LaunchSkillId { get; }
+
+    public string? MovementSkillId { get; }
 
     public bool WrathFull => _wrathFull?.Invoke() ?? false;
 
@@ -55,6 +59,20 @@ public sealed class BufferedSkillActions
 
     /// <summary><see cref="SkillInput.UseKeysFor"/>: a sequence fired <paramref name="skillId"/>, so its waiting key presses go.</summary>
     public void UseKeysFor(string skillId) => SkillInput.UseKeysFor(_buffer, _slotSkill, skillId);
+
+    /// <summary><see cref="SkillInput.TryFindLongPress(InputBuffer, long, InputCommand, bool, out LongPressCandidate)"/>: the long-press skill the click that just started an action may become.</summary>
+    public bool TryFindLongPress(InputCommand click, bool airborne, out LongPressCandidate candidate) =>
+        Input.TryFindLongPress(_buffer, Now, click, airborne, out candidate);
+
+    /// <summary>The movement skill a dodge started on the ground by <paramref name="press"/> may become, when there is one and it is learned.</summary>
+    public bool TryFindMovementLongPress(InputCommand press, out LongPressCandidate candidate)
+    {
+        candidate = default;
+        return MovementSkillId is { } id && Input.TryLongPressFor(id, press, airborne: false, out candidate);
+    }
+
+    /// <summary><see cref="SkillInput.ReadLongPress"/>: whether <paramref name="candidate"/>'s skill can fire now; changes nothing.</summary>
+    public SkillPress ReadLongPress(LongPressCandidate candidate, bool airborne) => Input.ReadLongPress(candidate, User, airborne, WrathFull);
 
     /// <summary>Uses up every waiting key press, wherever clicks are dropped.</summary>
     public void DropKeys() => SkillInput.DropKeys(_buffer);

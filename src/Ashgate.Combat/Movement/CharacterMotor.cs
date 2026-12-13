@@ -985,6 +985,8 @@ public sealed class CharacterMotor
         var airborne = !_onFloor;
         var read = skills.ReadLongPress(candidate, airborne);
         if (read.Outcome != SkillPressOutcome.Fire || !TryStartSkill(input, actions, attacks, skills, read.Skill!, candidate.Press, airborne, out started)) return false;
+        // As for a fired sequence: the same skill's waiting keys would otherwise meet its new cooldown and fall back to a click.
+        skills.UseKeysFor(candidate.SkillId);
         // The movement skill goes along the dodge it cut short.
         if (from == LongPressFrom.Dodge) Yaw = MoveMath.YawOf(DodgeDirection);
         return true;

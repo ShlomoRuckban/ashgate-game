@@ -46,9 +46,7 @@ public class SkillInputTests
         rig.Key(7, 9);
         Assert.Equal(SkillPressOutcome.Fire, rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false).Outcome);
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.PerRun(() => rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false)));
     }
 
     private sealed class Rig
@@ -558,9 +556,7 @@ public class SkillInputTests
         rig.Buffer.Add(click);
         Assert.False(rig.Input.TryFindLongPress(rig.Buffer, 10, click, false, out _));
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) rig.Input.TryFindLongPress(rig.Buffer, 10, click, false, out _);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.PerRun(() => rig.Input.TryFindLongPress(rig.Buffer, 10, click, false, out _)));
     }
 
     [Fact]
@@ -570,9 +566,7 @@ public class SkillInputTests
         IReadOnlyList<InputCommand> chain = [new InputCommand(10, CommandKind.AttackLeft, Direction.Right)];
         Assert.True(rig.Input.TryFindLongPress(chain, false, out _));
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) rig.Input.TryFindLongPress(chain, false, out _);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.PerRun(() => rig.Input.TryFindLongPress(chain, false, out _)));
     }
 
     [Fact]

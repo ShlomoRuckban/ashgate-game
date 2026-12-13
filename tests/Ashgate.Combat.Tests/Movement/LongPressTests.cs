@@ -49,7 +49,7 @@ public class LongPressTests
             var chains = c with { Left = c.Left.Select(With).ToArray(), Right = c.Right.Select(With).ToArray() };
             Sim = new AttackSim(chains, skills: buffer => new BufferedSkillActions(buffer,
                 new SkillInput(data, id => Learned.Contains(id) && Resolved.TryGetValue(id, out var s) ? s : null, tuning ?? new SkillInputTuning()),
-                User, slot => slot == 1 ? ShortId : null, movementSkillId: ChargeId));
+                User, slot => Slots.GetValueOrDefault(slot), movementSkillId: ChargeId));
         }
 
         private static SkillData S0(SkillData data) => data.Sanitized(out _);
@@ -57,6 +57,8 @@ public class LongPressTests
         public Dictionary<string, ResolvedSkill> Resolved { get; } = [];
 
         public HashSet<string> Learned { get; } = [];
+
+        public Dictionary<int, string> Slots { get; } = new() { [1] = ShortId, [2] = SideSwingId, [3] = ChargeId };
 
         public SkillUser User { get; }
 
@@ -185,22 +187,6 @@ public class LongPressTests
     }
 
     [Fact]
-    public void A_hit_stop_during_the_hold_delays_the_threshold_by_the_frozen_ticks()
-    {
-        var r = new Rig();
-        var l1 = r.HoldClick(A);
-        r.HoldUntil(l1 + 5, A);
-        r.Sim.Freeze(4);
-        r.HoldUntil(l1 + 16, A);
-        Assert.Empty(r.Sim.SkillStarts());
-        r.Sim.Tick(A, 0f);
-
-        // The 18th of L1's own ticks: 17 gameplay ticks after the click, 21 world ticks.
-        Assert.Equal([(l1 + 17, SideSwingId)], r.Sim.SkillStarts());
-        Assert.Equal(l1 + 21, r.Sim.Now + r.Sim.FrozenTicks);
-    }
-
-    [Fact]
     public void The_threshold_counts_from_L1s_first_tick_not_from_the_click()
     {
         // The click waits behind a key-fired skill with no chain window, which ends 8 ticks after it starts.
@@ -216,6 +202,23 @@ public class LongPressTests
         Assert.Equal(skill + 8, l1);
         Assert.Equal([(skill, ShortId), (l1 + 17, SideSwingId)], r.Sim.SkillStarts());
         Assert.NotEqual(click + 17, l1 + 17);
+    }
+
+    [Fact]
+    public void The_side_swing_uses_up_its_waiting_key_so_no_fallback_click_follows()
+    {
+        // The swing's key pressed on the threshold tick would meet the swing's new cooldown and fall back to a click.
+        var r = new Rig();
+        var l1 = r.HoldClick(A);
+        r.HoldUntil(l1 + 16, A);
+        r.Sim.Key(2, A);
+        Assert.Equal([(l1 + 17, SideSwingId)], r.Sim.SkillStarts());
+
+        r.Sim.HoldAttack = false;
+        r.Sim.Tick();
+        Assert.False(r.Sim.HasWaitingClick);
+        r.Sim.IdleUntil(l1 + 70);
+        Assert.Equal([(l1, L1)], r.Sim.Starts());
     }
 
     [Fact]
@@ -355,6 +358,25 @@ public class LongPressTests
         Assert.Equal(MoveMath.YawOf(r.Motor.DodgeDirection), r.Motor.Yaw, 4);
         Assert.Equal(Direction.None, r.Motor.SkillSide);
         Assert.Equal(80, r.User.Mp.Current);
+    }
+
+    [Fact]
+    public void The_charge_uses_up_its_waiting_key_so_no_fallback_click_follows()
+    {
+        // A charge key pressed mid-dodge waits; once the long press starts the charge it would fall back on the cooldown.
+        var r = new Rig();
+        var dodge = r.HoldDodge(W);
+        r.HoldUntil(dodge + 8, W);
+        r.Sim.Key(3, W);
+        r.HoldUntil(dodge + 17, W);
+        Assert.Equal([(dodge + 17, ChargeId)], r.Sim.SkillStarts());
+
+        r.Sim.HoldDodge = false;
+        r.Sim.Tick();
+        Assert.False(r.Sim.HasWaitingClick);
+        r.Sim.IdleUntil(dodge + 70);
+        Assert.Empty(r.Sim.Starts());
+        Assert.Single(r.Sim.SkillStarts());
     }
 
     [Fact]

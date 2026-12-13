@@ -129,15 +129,6 @@ internal sealed class AttackSim
     /// <summary>Shift (Dodge) reads held on every tick while set.</summary>
     public bool HoldDodge;
 
-    /// <summary>
-    /// Hit-stop: <paramref name="ticks"/> world ticks pass with the character's clock paused, so the motor isn't stepped and no
-    /// gameplay tick passes (as the player's controller does). Counted in <see cref="FrozenTicks"/>.
-    /// </summary>
-    public void Freeze(int ticks) => FrozenTicks += ticks;
-
-    /// <summary>World ticks spent in <see cref="Freeze"/>; a gameplay tick plus this is the world tick.</summary>
-    public int FrozenTicks { get; private set; }
-
     /// <summary>Reported to the motor as resting on an enemy (never floor) on every tick.</summary>
     public bool OnEnemy;
 

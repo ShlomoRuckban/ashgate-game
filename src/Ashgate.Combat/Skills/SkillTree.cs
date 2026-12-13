@@ -41,6 +41,8 @@ public sealed class SkillTree
     private readonly Dictionary<string, SkillData> _skills = new(StringComparer.Ordinal);
     private readonly Dictionary<string, LearnedSkill> _learned = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ResolvedSkill> _resolved = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _stamps = new(StringComparer.Ordinal);
+    private int _learnings;
 
     /// <summary>Builds the tree from <paramref name="data"/> and the class's sanitized <paramref name="skills"/>; sanitizes the tree data.</summary>
     public SkillTree(SkillTreeData data, IReadOnlyList<SkillData> skills)
@@ -76,6 +78,12 @@ public sealed class SkillTree
     public LearnedSkill? Find(string skillId) => skillId is null ? null : _learned.GetValueOrDefault(skillId);
 
     public bool IsLearned(string skillId) => skillId is not null && _learned.ContainsKey(skillId);
+
+    /// <summary>
+    /// Stays the same while the skill stays learned (rank-ups and picks included) and changes each time it is learned
+    /// anew after being unlearned; 0 while it isn't learned. The skillbar keeps it to drop skills unlearned since.
+    /// </summary>
+    public int LearnedStamp(string skillId) => skillId is null ? 0 : _stamps.GetValueOrDefault(skillId);
 
     /// <summary>True for the base section, and for the chosen branch once it is chosen.</summary>
     public bool IsSectionOpen(SkillSection section) => section == SkillSection.Base || section == Branch;
@@ -169,6 +177,7 @@ public sealed class SkillTree
         unlearned = [];
         if (runActive) return SkillTreeResult.RunActive;
         unlearned = _learned.Keys.Where(id => _skills[id].Role != SkillRole.BasicSet).Order(StringComparer.Ordinal).ToArray();
+        foreach (var id in unlearned) _stamps.Remove(id);
         _learned.Clear();
         _resolved.Clear();
         PointsSpent = 0;
@@ -197,12 +206,18 @@ public sealed class SkillTree
     private void LearnBasicSet()
     {
         foreach (var entry in Data.Entries)
-            if (_skills[entry.SkillId].Role == SkillRole.BasicSet) _learned[entry.SkillId] = new LearnedSkill(entry.SkillId);
+            if (_skills[entry.SkillId].Role == SkillRole.BasicSet) Learn(new LearnedSkill(entry.SkillId));
+    }
+
+    private void Learn(LearnedSkill learned)
+    {
+        if (!_stamps.ContainsKey(learned.SkillId)) _stamps[learned.SkillId] = ++_learnings;
+        _learned[learned.SkillId] = learned;
     }
 
     private void Set(LearnedSkill learned)
     {
-        _learned[learned.SkillId] = learned;
+        Learn(learned);
         _resolved.Remove(learned.SkillId);
         Revision++;
     }

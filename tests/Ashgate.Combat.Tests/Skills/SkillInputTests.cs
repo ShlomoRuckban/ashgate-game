@@ -223,6 +223,22 @@ public class SkillInputTests
     }
 
     [Fact]
+    public void A_key_reads_its_skill_from_the_skillbar()
+    {
+        var rig = new Rig();
+        var bar = new Skillbar(rig.Tree);
+        Assert.Equal(SkillbarResult.Done, bar.Assign(7, LungeId));
+        rig.Key(5, 7);
+        rig.Key(5, 8);
+
+        Assert.Equal(SkillPressOutcome.None, rig.Input.ReadKey(rig.Buffer, 5, bar.SkillAt, rig.User, false, false).Outcome);
+        rig.Key(6, 7);
+        var result = rig.Input.ReadKey(rig.Buffer, 6, bar.SkillAt, rig.User, false, false);
+        Assert.Equal(SkillPressOutcome.Fire, result.Outcome);
+        Assert.Equal(LungeId, result.SkillId);
+    }
+
+    [Fact]
     public void Dropping_keys_uses_up_every_key_press_and_leaves_the_clicks()
     {
         var rig = new Rig();

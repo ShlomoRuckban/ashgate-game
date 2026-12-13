@@ -58,9 +58,10 @@ public sealed class TestRoomScenario : Scenario
         .Check(1, "open floor around the dummy's spot: nothing solid within 6.5 m of it, up to the wall tops", ctx =>
         {
             var dummy = DummySetup.Dummy(ctx);
-            var query = new PhysicsShapeQueryParameters3D
+            using var clear = new CylinderShape3D { Radius = ClearRadius, Height = 5.9f };
+            using var query = new PhysicsShapeQueryParameters3D
             {
-                Shape = new CylinderShape3D { Radius = ClearRadius, Height = 5.9f },
+                Shape = clear,
                 Transform = new Transform3D(Basis.Identity, AttackWatch.DummyHome + Vector3.Up * 3f),
                 CollisionMask = WorldLayer | BlockersLayer | TrainingDummy.EnemiesLayer,
                 Exclude = [dummy.GetRid()],
@@ -85,7 +86,8 @@ public sealed class TestRoomScenario : Scenario
     private static Vector3? HitPoint(ScenarioContext ctx, Vector3 from, Vector3 to, uint mask)
     {
         var space = ((Node3D)ctx.Scene).GetWorld3D().DirectSpaceState;
-        var hit = space.IntersectRay(PhysicsRayQueryParameters3D.Create(from, to, mask));
+        using var query = PhysicsRayQueryParameters3D.Create(from, to, mask);
+        var hit = space.IntersectRay(query);
         return hit.Count > 0 ? (Vector3)hit["position"] : null;
     }
 
@@ -93,7 +95,8 @@ public sealed class TestRoomScenario : Scenario
     private static Node? Ray(ScenarioContext ctx, Vector3 from, Vector3 to)
     {
         var space = ((Node3D)ctx.Scene).GetWorld3D().DirectSpaceState;
-        var hit = space.IntersectRay(PhysicsRayQueryParameters3D.Create(from, to));
+        using var query = PhysicsRayQueryParameters3D.Create(from, to);
+        var hit = space.IntersectRay(query);
         return hit.Count > 0 ? hit["collider"].As<Node>() : null;
     }
 }

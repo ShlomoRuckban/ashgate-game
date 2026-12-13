@@ -313,7 +313,20 @@ public partial class ScenarioRunner : Node
         while (_pendingScreenshots > 0)
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
-        // Errors logged during the last tick or while saving screenshots.
+        // At shutdown Godot disposes only the C# wrappers the GC hasn't collected yet; one collected but not yet
+        // finalized keeps its shape alive, reported as a leaked RID. So free the scene and finish its finalizers here.
+        if (GetTree().CurrentScene is { } scene)
+        {
+            scene.QueueFree();
+            while (IsInstanceValid(scene))
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+
+        // Errors logged during the last tick, while saving screenshots or while freeing the scene.
         if (passed && _errors!.FirstError is { } error)
         {
             passed = false;

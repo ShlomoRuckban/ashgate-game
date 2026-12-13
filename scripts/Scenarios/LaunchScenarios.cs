@@ -808,7 +808,7 @@ public sealed class LaunchDataScenario : Scenario
             var dummy = LaunchWatch.Dummy(ctx);
             var from = dummy.GlobalPosition + Vector3.Up * 0.1f;
             // What the dummy's body collides with: the ceiling is on player_blockers.
-            var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Up * 20f, dummy.CollisionMask & ~TrainingDummy.PlayerLayer);
+            using var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Up * 20f, dummy.CollisionMask & ~TrainingDummy.PlayerLayer);
             var hit = dummy.GetWorld3D().DirectSpaceState.IntersectRay(query);
             var top = dummy.State.Tuning.LaunchHeight + 2.1f;
             if (hit.Count == 0) ScenarioContext.Fail("setup: no ceiling found above the dummy");

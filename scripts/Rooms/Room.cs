@@ -458,17 +458,25 @@ public partial class Room : Node3D, IAttackSlotsOwner
         foreach (var player in Players()) _playerSpots.Add(new System.Numerics.Vector2(player.GlobalPosition.X, player.GlobalPosition.Z));
         var y = point.Y;
         var probe = ProbeFor(enemy);
+        // Freed here, not by the GC: a shape still waiting for its finalizer at exit is reported as a leaked RID.
+        using var query = probe.Query;
+        using var fallback = probe.OwnShape;
         var found = SpawnClearance.TryPlace(new System.Numerics.Vector2(point.X, point.Z), _playerSpots, _tuning.SpawnClearance,
-            s => SpotFree(new Vector3(s.X, y, s.Y), probe.Query, probe.Offset), out var placed, _tuning.SpawnRingStep, _tuning.SpawnMaxPush);
+            s => SpotFree(new Vector3(s.X, y, s.Y), query, probe.Offset), out var placed, _tuning.SpawnRingStep, _tuning.SpawnMaxPush);
         if (!found) GD.PushWarning($"[room] {Name}: no clear spot near {point}; spawning on the point");
         return new Vector3(placed.X, y, placed.Y);
     }
 
-    /// <summary>A query for <paramref name="enemy"/>'s own body shape ("Collision"), and that shape's place relative to the enemy's origin.</summary>
-    private static (PhysicsShapeQueryParameters3D Query, Transform3D Offset) ProbeFor(Enemy enemy)
+    /// <summary>
+    /// A query for <paramref name="enemy"/>'s own body shape ("Collision"), and that shape's place relative to the enemy's origin.
+    /// <c>OwnShape</c> is the fallback shape made here when the enemy has none (null otherwise); the caller disposes it and the query.
+    /// </summary>
+    private static (PhysicsShapeQueryParameters3D Query, Shape3D? OwnShape, Transform3D Offset) ProbeFor(Enemy enemy)
     {
         var collision = enemy.GetNodeOrNull<CollisionShape3D>("Collision");
-        var shape = collision?.Shape ?? new CapsuleShape3D { Radius = FallbackProbeRadius, Height = FallbackProbeHeight };
+        var shape = collision?.Shape;
+        var own = shape is null ? new CapsuleShape3D { Radius = FallbackProbeRadius, Height = FallbackProbeHeight } : null;
+        shape ??= own;
         var offset = collision?.Transform ?? new Transform3D(Basis.Identity, Vector3.Up * (FallbackProbeHeight / 2f));
         var query = new PhysicsShapeQueryParameters3D
         {
@@ -478,7 +486,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
             CollideWithBodies = true,
             Exclude = [enemy.GetRid()],
         };
-        return (query, offset);
+        return (query, own, offset);
     }
 
     private bool SpotFree(Vector3 at, PhysicsShapeQueryParameters3D query, Transform3D offset)

@@ -204,9 +204,11 @@ public static class DevCheats
     {
         var start = player.GlobalPosition;
         var motion = target - start;
-        var query = new PhysicsShapeQueryParameters3D
+        // Freed here, not by the GC: a shape still waiting for its finalizer at exit is reported as a leaked RID.
+        using var sphere = new SphereShape3D { Radius = radius };
+        using var query = new PhysicsShapeQueryParameters3D
         {
-            Shape = new SphereShape3D { Radius = radius },
+            Shape = sphere,
             Transform = new Transform3D(Basis.Identity, start + Vector3.Up * DummyProbeHeight),
             Motion = motion,
             CollisionMask = TrainingDummy.BodyMask & ~TrainingDummy.PlayerLayer,

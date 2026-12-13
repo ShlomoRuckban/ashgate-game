@@ -335,6 +335,40 @@ public class SkillFeelTests
         Assert.DoesNotContain(real, line => line.Contains("not in the set"));
     }
 
+    [Fact]
+    public void A_cancel_into_an_ultimate_or_a_harmless_skill_doesnt_shorten_the_damage_check()
+    {
+        // The same burst as above: only a target that deals damage and isn't Wrath-gated follows it on tick 9.
+        var burst = Plain("burst", 6, 3, 30, 300, 10, Hit(6, 8, 55));
+        burst = burst with { Frames = burst.Frames with { CancelledBy = AttackCancels.None } };
+        var ultimate = Rise with { Id = "warrior.wrath", Role = SkillRole.Ultimate, Sequence = null, MpCost = 0, CooldownTicks = 0, Hits = [Hit(8, 11, 400)] };
+        var step = Plain("step", 4, 4, 20, 200, 5);
+        var tuning = new SkillFeelTuning { RotationTolerance = 1 };
+        Assert.DoesNotContain(Problems([Lunge, Rise, Bulwark, ultimate, burst with { CancelInto = ["warrior.wrath"] }], tuning), line => line.StartsWith("burst.r1 deals"));
+        Assert.DoesNotContain(Problems([Lunge, Rise, Bulwark, step, burst with { CancelInto = ["step"] }], tuning), line => line.StartsWith("burst.r1 deals"));
+        Assert.Contains(Problems([Lunge, Rise, Bulwark, step, burst with { CancelInto = ["step", "warrior.rise"] }], tuning), line => line.StartsWith("burst.r1 deals"));
+    }
+
+    [Fact]
+    public void Each_branch_is_checked_with_the_base_skills_but_never_with_the_other_branch()
+    {
+        // Two launchers on 200-tick cooldowns cancelling into each other never let the target land; one alone does.
+        var b = Plain("b", 5, 1, 14, 200, 10, Hit(5, 5, 1, AttackKind.Launcher));
+        var c = b with { Id = "c" };
+        var tuning = new SkillFeelTuning { RotationTolerance = 1 };
+        bool Juggles(IEnumerable<string> lines, string prefix) => lines.Any(line => line.StartsWith($"{prefix}the shortest launch cycle"));
+        var pair = Linked(2, i => i == 0 ? b : c);
+        Assert.True(Juggles(Problems(pair, tuning), ""));
+        Assert.False(Juggles(Problems([pair[0] with { Section = SkillSection.BranchA }, pair[1] with { Section = SkillSection.BranchB }], tuning), ""));
+        // Both in branch A: only base + branch A finds it, and the line says so.
+        var bothA = Problems([pair[0] with { Section = SkillSection.BranchA }, pair[1] with { Section = SkillSection.BranchA }, Lunge with { Section = SkillSection.BranchB }], tuning);
+        Assert.True(Juggles(bothA, "base + branch A: "), string.Join(" | ", bothA));
+        Assert.False(Juggles(bothA, ""));
+        Assert.False(Juggles(bothA, "base + branch B: "));
+        // A base launcher with one in a branch is checked together.
+        Assert.True(Juggles(Problems([pair[0], pair[1] with { Section = SkillSection.BranchB }, Lunge with { Section = SkillSection.BranchA }], tuning), "base + branch B: "));
+    }
+
     private static List<SkillData> Linked(int count, Func<int, SkillData> make)
     {
         var skills = Enumerable.Range(0, count).Select(make).ToList();
@@ -381,6 +415,26 @@ public class SkillFeelTests
         clock.Stop();
         Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
         Assert.True(run.Ticks > 60, $"{run}");
+    }
+
+    [Fact]
+    public void Five_linked_double_launchers_are_searched_exactly()
+    {
+        // Two launches per use on 600 + 37 i cooldowns: each launcher can come twice in the 1200-tick horizon.
+        var skills = Linked(5, i =>
+        {
+            int st = 5 + i % 4, ac = 3 + i % 3, rec = 16 + i * 5 % 9;
+            return Plain($"d{i}", st, ac, rec, 600 + 37 * i, 10,
+                Hit(st, st, 10, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 0.6f },
+                Hit(st + 2, st + 2, 5, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 0.3f });
+        });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var run = SkillFeel.LongestJuggle(skills, new TargetTuning(), 1200);
+        clock.Stop();
+        Assert.True(run.Exact, $"{run}");
+        Assert.True(run.Ticks < 600, $"{run}");
+        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+        Assert.DoesNotContain(Problems(skills, new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
     }
 
     [Fact]

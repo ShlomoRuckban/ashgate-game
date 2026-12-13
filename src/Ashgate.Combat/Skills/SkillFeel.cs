@@ -49,7 +49,7 @@ public sealed record SkillFeelTuning
 
     public const int DefaultMaxCountedRecoveryTicks = 30;
 
-    public const int DefaultMaxSearchStates = 20_000;
+    public const int DefaultMaxSearchStates = 200_000;
 
     public const double MaxShare = 10.0;
 
@@ -57,7 +57,7 @@ public sealed record SkillFeelTuning
 
     public const int MaxProtectedCap = 600;
 
-    public const int MaxSearchStatesCap = 200_000;
+    public const int MaxSearchStatesCap = 2_000_000;
 
     public const int MaxCountedRecoveryCap = 600;
 
@@ -274,6 +274,7 @@ public static class SkillFeel
         // Relative times below these change no choice that grows the run, so states that differ only there are one.
         var floor = -uses.Max(u => u.Spans.Max(s => s.End)) - 1;
         var startFloor = floor - uses.Max(u => u.TotalTicks);
+        var maxSpans = uses.Max(u => u.Spans.Count);
         var memo = new Dictionary<string, long>();
         var onPath = new HashSet<string>();
         var states = 0;
@@ -289,12 +290,28 @@ public static class SkillFeel
             return end;
         }
 
+        // Every value fits in 32 bits (between the floors and the horizon), two chars each.
+        string Key(int current, long start, long[] ready, long end)
+        {
+            var chars = new char[2 * (ready.Length + 2)];
+            void Put(int at, long value)
+            {
+                var bits = (uint)(int)value;
+                chars[2 * at] = (char)(bits >> 16);
+                chars[2 * at + 1] = (char)bits;
+            }
+            Put(0, current);
+            Put(1, start);
+            for (var i = 0; i < ready.Length; i++) Put(i + 2, Math.Clamp(ready[i] - end, floor, horizonTicks + 1L));
+            return new string(chars);
+        }
+
         // The most the run can grow past `end`, capped at the horizon.
         long Grow(int current, long currentStart, long[] ready, long end, int depth)
         {
             if (stopped) return 0;
             // A use ready only past the horizon can't start again this run, so all such times are one.
-            var key = $"{current}|{Math.Max(startFloor, currentStart - end)}|{string.Join(',', ready.Select(r => Math.Clamp(r - end, floor, horizonTicks + 1L)))}";
+            var key = Key(current, Math.Max(startFloor, currentStart - end), ready, end);
             if (memo.TryGetValue(key, out var known)) return known;
             // The same state again with the run longer: it can repeat forever.
             if (onPath.Contains(key)) return horizonTicks;
@@ -304,14 +321,26 @@ public static class SkillFeel
                 return 0;
             }
             onPath.Add(key);
+            var starts = new long[maxSpans + 2];
             long best = 0;
             for (var i = 0; i < uses.Count && best < horizonTicks && !stopped; i++)
             {
                 var use = uses[i];
                 var earliest = Math.Max(ready[i], currentStart + NextStartOffset(uses[current], use));
-                var starts = use.Spans.Select(s => end - s.Start).Append(end).Append(earliest).Where(s => s >= earliest).Distinct();
-                foreach (var s in starts)
+                var count = 0;
+                void Add(long s)
                 {
+                    if (s < earliest) return;
+                    for (var k = 0; k < count; k++)
+                        if (starts[k] == s) return;
+                    starts[count++] = s;
+                }
+                foreach (var span in use.Spans) Add(end - span.Start);
+                Add(end);
+                Add(earliest);
+                for (var k = 0; k < count; k++)
+                {
+                    var s = starts[k];
                     var newEnd = Apply(use, s, cutByNextStart ? Math.Min(end, s) : end, 0);
                     if (newEnd <= end) continue;
                     var next = (long[])ready.Clone();
@@ -370,9 +399,12 @@ public static class SkillFeel
     /// on world ticks with hit-stop); and a launch cycle that keeps a target up for <see cref="SkillFeelTuning.MaxJuggleTicks"/>
     /// or longer; and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks
     /// in a row. Ultimates take part in none of them (Wrath gates them). A skill's damage gets one line, for its rank
-    /// and picks farthest outside the band. <see cref="SkillData.CancelInto"/> ids not in the set are reported and
+    /// and picks farthest outside the band; only a <see cref="SkillData.CancelInto"/> target that deals damage and isn't an
+    /// ultimate ends its damage window early. <see cref="SkillData.CancelInto"/> ids not in the set are reported and
     /// ignored. The protected-ticks check chains the dodge in (<paramref name="dodge"/>, the defaults when null). A search
     /// past <see cref="SkillFeelTuning.MaxSearchStates"/> checks an upper bound instead, and its line says so.
+    /// The branch choice is final, so with branch skills (<see cref="SkillData.Section"/>) the checks run on base +
+    /// branch A and on base + branch B, never on both branches together; a line only one of them finds names it.
     /// <paramref name="skills"/> should be sanitized; <paramref name="tuning"/> is sanitized here.
     /// </summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains, TargetTuning target,
@@ -382,15 +414,37 @@ public static class SkillFeel
         tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out var tuningProblems);
         problems.AddRange(tuningProblems.Select(line => $"tuning: {line}"));
 
-        // Only skills in the set can be cancelled into, so only they may end a skill early.
         var ids = skills.Select(s => s.Id).ToHashSet();
-        var linked = skills.Select(s =>
+        foreach (var s in skills)
         {
             var unknown = s.CancelInto.Where(c => !ids.Contains(c)).ToList();
-            if (unknown.Count == 0) return s;
-            problems.Add($"{s.Id} {nameof(SkillData.CancelInto)} lists {string.Join(", ", unknown.Select(c => $"'{c}'"))}, not in the set; ignored");
-            return s with { CancelInto = s.CancelInto.Where(ids.Contains).ToList() };
-        }).ToList();
+            if (unknown.Count > 0)
+                problems.Add($"{s.Id} {nameof(SkillData.CancelInto)} lists {string.Join(", ", unknown.Select(c => $"'{c}'"))}, not in the set; ignored");
+        }
+
+        var branches = new[] { (SkillSection.BranchA, "base + branch A"), (SkillSection.BranchB, "base + branch B") }
+            .Where(b => skills.Any(s => s.Section == b.Item1))
+            .Select(b => (Name: b.Item2, Set: skills.Where(s => s.Section == SkillSection.Base || s.Section == b.Item1).ToList()))
+            .ToList();
+        if (branches.Count == 0) branches.Add(("", skills.ToList()));
+        var found = branches.Select(b => (b.Name, Lines: SetProblems(b.Set, chains, target, maxMp, regenPerSecond, tuning, dodge))).ToList();
+        foreach (var (name, lines) in found)
+            foreach (var line in lines)
+            {
+                var everywhere = found.All(f => f.Lines.Contains(line));
+                var text = everywhere ? line : $"{name}: {line}";
+                if (!problems.Contains(text)) problems.Add(text);
+            }
+        return problems;
+    }
+
+    private static List<string> SetProblems(List<SkillData> skills, AttackChainTuning chains, TargetTuning target,
+        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge)
+    {
+        var problems = new List<string>();
+        // Only skills in the set can be cancelled into, so only they may end a skill early.
+        var ids = skills.Select(s => s.Id).ToHashSet();
+        var linked = skills.Select(s => s with { CancelInto = s.CancelInto.Where(ids.Contains).ToList() }).ToList();
         var normal = linked.Where(s => s.Role != SkillRole.Ultimate).ToList();
 
         var low = tuning.RotationEmptySeconds * (1 - tuning.RotationTolerance);
@@ -412,11 +466,14 @@ public static class SkillFeel
                 problems.Add($"rotation at {name} empties {maxMp} MP in {s:F1} s, outside {low:F1}-{high:F1} s");
         }
 
+        // Only a follow-up that deals damage and isn't Wrath-gated ends a skill's damage window early.
+        var damaging = normal.Where(s => s.AllVariants().Any(v => v.TotalDamage > 0)).Select(s => s.Id).ToHashSet();
+        var measured = normal.Select(s => s with { CancelInto = s.CancelInto.Where(damaging.Contains).ToList() }).ToList();
         foreach (var withHitStop in new[] { false, true })
         {
             var suffix = withHitStop ? " with hit-stop" : "";
             var basic = AttackChainBalance.DamagePerTick(chains, AttackChainBalance.Plain(chains, AttackButton.Left), withHitStop);
-            foreach (var skill in normal)
+            foreach (var skill in measured)
             {
                 // One line per skill: the variant farthest outside the band, and how many are outside.
                 var outside = skill.AllVariants().Where(v => v.TotalDamage > 0)

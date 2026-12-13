@@ -39,7 +39,8 @@ public sealed record ResolvedSkill(
 
     /// <summary>
     /// The earliest tick a move with damage can follow the skill, with every hit dealt: its chain window's start, or
-    /// its cancel window's start when it lists a skill in <see cref="SkillData.CancelInto"/>, else its length; never
+    /// its cancel window's start when it lists a skill in <see cref="SkillData.CancelInto"/> (<see cref="SkillFeel.Problems"/>
+    /// keeps only targets that deal damage and aren't ultimates), else its length; never
     /// before the last hit's last live tick has passed. A dodge or the guard cancelling it deal nothing, so they don't
     /// count (the basic chain is measured the same way).
     /// </summary>

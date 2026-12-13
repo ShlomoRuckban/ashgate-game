@@ -148,7 +148,8 @@ public static class SkillFeel
     /// <summary>
     /// The longest a target stays up without landing, in ticks, at most <paramref name="horizonTicks"/>. Every launcher
     /// hit of every launching skill is its own launch, keeping the target up for at most
-    /// <see cref="JuggleMath.AirtimeBoundTicks"/> with its factor, whatever basic hits juggle it in between. The launches
+    /// <see cref="JuggleMath.AirtimeBoundTicks"/> with its factor, whatever basic hits juggle it in between: from its
+    /// earliest launch (its window's first tick) until its latest launch lands (<see cref="LatestLaunchTick"/>). The launches
     /// are timed by a search over the skills' cooldowns and cancels (see <see cref="LongestRun"/>), not one fixed order.
     /// A skill counts with every launch of all its ranks and picks and its shortest cooldown. Hit-stop freezes both
     /// sides, so it isn't counted. 0 when no skill launches.
@@ -163,11 +164,18 @@ public static class SkillFeel
                 x.Skill,
                 x.Variants.Min(v => v.CooldownTicks),
                 x.Variants.SelectMany(v => v.Hits.Where(h => h.Hit.Kind == AttackKind.Launcher))
-                    .Select(h => (h.Hit.Window.Start, h.Hit.Window.Start + JuggleMath.AirtimeBoundTicks(target, heightFactor: h.Hit.LaunchHeightFactor)))
+                    .Select(h => (h.Hit.Window.Start, LatestLaunchTick(h.Hit) + JuggleMath.AirtimeBoundTicks(target, heightFactor: h.Hit.LaunchHeightFactor)))
                     .Distinct().OrderBy(s => s.Item1).ThenBy(s => s.Item2).ToList()))
             .ToList();
         return LongestRun(uses, cutByNextStart: false, horizonTicks);
     }
+
+    /// <summary>
+    /// The latest tick from the skill's start a launcher hit can launch: its live window's last tick, and for a pull-in
+    /// the drive's <see cref="SkillHit.KnockbackTicks"/> and the tick after it, as a grounded target is pulled first.
+    /// </summary>
+    public static int LatestLaunchTick(SkillHit hit) =>
+        hit.Window.End + (hit.Mode == KnockbackMode.PullIn ? hit.KnockbackTicks + 1 : 0);
 
     /// <summary>
     /// The longest run of protected ticks (invulnerable or super armor) chaining the skills gives, at most
@@ -217,7 +225,8 @@ public static class SkillFeel
         // The most the run can grow past `end`, capped at the horizon.
         long Grow(int current, long currentStart, long[] ready, long end)
         {
-            var key = $"{current}|{Math.Max(startFloor, currentStart - end)}|{string.Join(',', ready.Select(r => Math.Max(floor, r - end)))}";
+            // A skill ready only past the horizon can't start again this run, so all such times are one.
+            var key = $"{current}|{Math.Max(startFloor, currentStart - end)}|{string.Join(',', ready.Select(r => Math.Clamp(r - end, floor, horizonTicks + 1L)))}";
             if (memo.TryGetValue(key, out var known)) return known;
             // The same state again with the run longer: it can repeat forever.
             if (!onPath.Add(key)) return horizonTicks;
@@ -262,13 +271,27 @@ public static class SkillFeel
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
     /// on world ticks with hit-stop); and a launch cycle that keeps a target up for <see cref="SkillFeelTuning.MaxJuggleTicks"/>
     /// or longer; and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks
-    /// in a row. Ultimates take part in none of them (Wrath gates them). <paramref name="skills"/> should be sanitized.
+    /// in a row. Ultimates take part in none of them (Wrath gates them). A skill's damage gets one line, for its rank
+    /// and picks farthest outside the band. <see cref="SkillData.CancelInto"/> ids not in the set are reported and
+    /// ignored. <paramref name="skills"/> should be sanitized; <paramref name="tuning"/> is sanitized here.
     /// </summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains, TargetTuning target,
         int maxMp, double regenPerSecond, SkillFeelTuning tuning)
     {
         var problems = new List<string>();
-        var normal = skills.Where(s => s.Role != SkillRole.Ultimate).ToList();
+        tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out var tuningProblems);
+        problems.AddRange(tuningProblems.Select(line => $"tuning: {line}"));
+
+        // Only skills in the set can be cancelled into, so only they may end a skill early.
+        var ids = skills.Select(s => s.Id).ToHashSet();
+        var linked = skills.Select(s =>
+        {
+            var unknown = s.CancelInto.Where(c => !ids.Contains(c)).ToList();
+            if (unknown.Count == 0) return s;
+            problems.Add($"{s.Id} {nameof(SkillData.CancelInto)} lists {string.Join(", ", unknown.Select(c => $"'{c}'"))}, not in the set; ignored");
+            return s with { CancelInto = s.CancelInto.Where(ids.Contains).ToList() };
+        }).ToList();
+        var normal = linked.Where(s => s.Role != SkillRole.Ultimate).ToList();
 
         var low = tuning.RotationEmptySeconds * (1 - tuning.RotationTolerance);
         var high = tuning.RotationEmptySeconds * (1 + tuning.RotationTolerance);
@@ -293,11 +316,17 @@ public static class SkillFeel
         {
             var suffix = withHitStop ? " with hit-stop" : "";
             var basic = AttackChainBalance.DamagePerTick(chains, AttackChainBalance.Plain(chains, AttackButton.Left), withHitStop);
-            foreach (var v in normal.SelectMany(s => s.AllVariants()).Where(v => v.TotalDamage > 0))
+            foreach (var skill in normal)
             {
-                var share = basic > 0 ? DamagePerTick(v, withHitStop) / basic : double.PositiveInfinity;
-                if (share < tuning.MinDamageShare || share > tuning.MaxDamageShare)
-                    problems.Add($"{v.Name} deals {share:F2} times the plain LMB chain's damage per tick{suffix}, outside {tuning.MinDamageShare}-{tuning.MaxDamageShare}");
+                // One line per skill: the variant farthest outside the band, and how many are outside.
+                var outside = skill.AllVariants().Where(v => v.TotalDamage > 0)
+                    .Select(v => (Variant: v, Share: basic > 0 ? DamagePerTick(v, withHitStop) / basic : double.PositiveInfinity))
+                    .Where(x => x.Share < tuning.MinDamageShare || x.Share > tuning.MaxDamageShare)
+                    .ToList();
+                if (outside.Count == 0) continue;
+                var worst = outside.MaxBy(x => Math.Max(x.Share / tuning.MaxDamageShare, tuning.MinDamageShare / Math.Max(x.Share, double.Epsilon)));
+                var others = outside.Count > 1 ? $" ({outside.Count} rank and pick sets of {skill.Id} are outside)" : "";
+                problems.Add($"{worst.Variant.Name} deals {worst.Share:F2} times the plain LMB chain's damage per tick{suffix}, outside {tuning.MinDamageShare}-{tuning.MaxDamageShare}{others}");
             }
         }
 

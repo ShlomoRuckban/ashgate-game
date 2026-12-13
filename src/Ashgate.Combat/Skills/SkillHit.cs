@@ -46,10 +46,10 @@ public sealed record SkillHit
     /// <summary>Goes through a raised guard (an orange attack).</summary>
     public bool GuardBreak { get; init; }
 
-    /// <summary>Poise a landed hit takes; null = the damage.</summary>
+    /// <summary>Poise a landed hit takes; null = the damage. Ranks and picks scale it like the damage.</summary>
     public int? PoiseDamage { get; init; }
 
-    /// <summary>Break gauge a landed hit takes off a boss; null = the damage.</summary>
+    /// <summary>Break gauge a landed hit takes off a boss; null = the damage. Ranks and picks scale it like the damage.</summary>
     public int? BreakDamage { get; init; }
 
     /// <summary>A launcher hit launches the target to its launch height times this.</summary>
@@ -186,7 +186,12 @@ public sealed record SkillHit
 
         int? Optional(int? value, string field)
         {
-            if (value is not { } v || v >= 0) return value;
+            if (value is not { } v || (v >= 0 && v <= MaxDamage)) return value;
+            if (v > MaxDamage)
+            {
+                found.Add($"{name} {field} {v} must be at most {MaxDamage}; using {MaxDamage}");
+                return MaxDamage;
+            }
             found.Add($"{name} {field} {v} must be 0 or more; using the damage");
             return null;
         }

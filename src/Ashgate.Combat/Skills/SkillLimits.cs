@@ -21,9 +21,9 @@ public sealed record SkillLimits
 
     public const float MaxHitboxSizeCap = 50f;
 
-    public const int MaxMilestonesCap = 9;
+    public const int MaxMilestonesCap = 4;
 
-    public const int MaxHitsCap = 256;
+    public const int MaxHitsCap = 64;
 
     /// <summary>A copy where every invalid value is back at its default, with one line per fix.</summary>
     public SkillLimits Sanitized(out List<string> problems)

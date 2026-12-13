@@ -36,26 +36,49 @@ public class SkillSanitizeTests
     }
 
     [Fact]
-    public void A_rank_that_lowers_the_cooldown_below_the_skills_length_is_reported_and_floored()
+    public void A_rank_that_lowers_the_cooldown_below_the_skills_length_is_reported_and_raised()
     {
-        // 34 ticks long; rank 3 takes the cooldown from 60 to 20.
+        // 34 ticks long; rank 3 would take the cooldown from 60 to 20, so its -40 becomes -26.
         var s = (Lunge with { CooldownTicks = 60, RankChanges = [new(), new() { CooldownTicks = -40 }], Milestones = [] }).Sanitized(out var problems);
-        Assert.Contains(problems, p => p.Contains("rank 3") && p.Contains("shorter than the skill's 34 ticks"));
-        Assert.DoesNotContain(problems, p => p.Contains("rank 2"));
+        Assert.Equal("warrior.lunge rank 3 CooldownTicks -40 would take the cooldown under the skill's 34 ticks; using -26", Assert.Single(problems));
+        Assert.Equal(-26, s.RankChanges[1].CooldownTicks);
         Assert.Equal(60, s.Resolve(2).CooldownTicks);
         Assert.Equal(34, s.Resolve(3).CooldownTicks);
+        s.Sanitized(out problems);
+        Assert.Empty(problems);
     }
 
     [Fact]
-    public void A_modifier_that_lowers_the_cooldown_below_the_skills_length_is_reported_for_its_pick_sets()
+    public void A_modifier_that_lowers_the_cooldown_below_the_skills_length_is_reported_and_raised()
     {
-        var fast = Lunge with { CooldownTicks = 120 };
-        // 120 - 30 (rank 3) - 60 = 30 < 34, with or without a rank 3 pick.
-        fast.Sanitized(out var problems);
-        Assert.Equal(3, problems.Count);
-        Assert.All(problems, p => Assert.Contains("rank 5", p));
-        Assert.All(problems, p => Assert.Contains("fast", p));
-        Assert.Equal(34, fast.Sanitized(out _).Resolve(5, "fast").CooldownTicks);
+        // 120 - 30 (rank 3) - 60 (the rank 5 pick "fast") = 30 < 34, so "fast" becomes -56.
+        var s = (Lunge with { CooldownTicks = 120 }).Sanitized(out var problems);
+        var line = Assert.Single(problems);
+        Assert.Contains("rank 5 modifier 'fast'", line);
+        Assert.Contains("using -56", line);
+        Assert.Equal(-56, s.FindModifier("fast")!.Value.Modifier.CooldownTicks);
+        Assert.Equal(34, s.Resolve(5, "fast").CooldownTicks);
+        Assert.Equal(34, s.Resolve(5, "pull", "fast").CooldownTicks);
+        Assert.Equal(90, s.Resolve(5, "cheap").CooldownTicks);
+    }
+
+    [Fact]
+    public void A_rank_and_a_pick_lowering_the_cooldown_together_are_both_raised_and_sanitizing_again_is_clean()
+    {
+        // From 100: rank 2 -10 and the rank 2 pick -70 would give 20, 14 short of 34; the rank's change goes first (to 0), then the pick (to -66).
+        var s = (Lunge with
+        {
+            CooldownTicks = 100, RankChanges = [new() { CooldownTicks = -10 }],
+            Milestones = [new() { Rank = 2, Options = [new() { Id = "quick", CooldownTicks = -70 }, new() { Id = "slow", CooldownTicks = 20 }] }],
+        }).Sanitized(out var problems);
+        Assert.Equal(2, problems.Count);
+        Assert.Equal(0, s.RankChanges[0].CooldownTicks);
+        Assert.Equal(-66, s.FindModifier("quick")!.Value.Modifier.CooldownTicks);
+        Assert.Equal(20, s.FindModifier("slow")!.Value.Modifier.CooldownTicks);
+        Assert.All(s.AllVariants(), v => Assert.True(v.CooldownTicks >= 34));
+        Assert.Equal(34, s.Resolve(2, "quick").CooldownTicks);
+        s.Sanitized(out problems);
+        Assert.Empty(problems);
     }
 
     [Fact]
@@ -76,12 +99,9 @@ public class SkillSanitizeTests
     }
 
     [Fact]
-    public void A_sequence_without_a_direction_keeps_its_turn_factor()
+    public void A_skill_without_a_sequence_keeps_its_turn_factor()
     {
-        var s = (Bulwark with { Sequence = InputSequence.Parse("R"), Frames = Bulwark.Frames with { TurnSpeedFactor = 0.5f } }).Sanitized(out var problems);
-        Assert.Equal(0.5f, s.Frames.TurnSpeedFactor);
-        Assert.Empty(problems);
-        var skillbar = (Lunge with { Frames = Lunge.Frames with { TurnSpeedFactor = 0.5f } }).Sanitized(out problems);
+        var skillbar = (Lunge with { Frames = Lunge.Frames with { TurnSpeedFactor = 0.5f } }).Sanitized(out var problems);
         Assert.Equal(0.5f, skillbar.Frames.TurnSpeedFactor);
         Assert.Empty(problems);
     }
@@ -378,8 +398,7 @@ public class SkillSanitizeTests
     [Theory]
     [InlineData("S+L", SkillStart.Air)]
     [InlineData("S+L", SkillStart.Both)]
-    [InlineData("L", SkillStart.Air)]
-    [InlineData("Jump L S+L", SkillStart.Both)]
+    [InlineData("W+R S+L", SkillStart.Both)]
     public void An_air_skill_cant_take_the_air_slams_input(string sequence, SkillStart start)
     {
         var s = (Rise with { Sequence = InputSequence.Parse(sequence), StartsOn = start }).Sanitized(out var problems);
@@ -433,6 +452,21 @@ public class SkillSanitizeTests
         Assert.Equal(new SkillLimits().MaxHits, twenty.Hits.Count);
     }
 
+    [Theory]
+    [InlineData("R")]
+    [InlineData("L")]
+    [InlineData("N+L")]
+    [InlineData("S+R L")]
+    [InlineData("Jump")]
+    public void A_basic_set_sequence_with_an_undirected_step_is_refused(string sequence)
+    {
+        var s = (Bulwark with { Sequence = InputSequence.Parse(sequence), Frames = Bulwark.Frames with { TurnSpeedFactor = 0.5f } }).Sanitized(out var problems);
+        Assert.Null(s.Sequence);
+        Assert.Equal(SkillRole.Normal, s.Role);
+        Assert.Equal(0.5f, s.Frames.TurnSpeedFactor);
+        Assert.Contains(problems, p => p.Contains("needs W, A, S or D held on every step"));
+    }
+
     [Fact]
     public void A_basic_set_skill_without_a_sequence_is_reported()
     {
@@ -456,6 +490,50 @@ public class SkillSanitizeTests
     }
 
     [Fact]
+    public void Poise_and_break_damage_are_capped_and_scale_with_ranks_and_picks()
+    {
+        var s = (Lunge with
+        {
+            Hits = [Hit(8, 10, 20) with { PoiseDamage = 2_000_000_000, BreakDamage = 2_000_000_000 }, Hit(12, 13, 15) with { PoiseDamage = 50, BreakDamage = 10 }],
+        }).Sanitized(out var problems);
+        Assert.Equal(SkillHit.MaxDamage, s.Hits[0].PoiseDamage);
+        Assert.Equal(SkillHit.MaxDamage, s.Hits[0].BreakDamage);
+        Assert.Equal(2, problems.Count);
+        // Rank 2 adds 10 %: damage 15 -> 17 (16.5 rounds up), poise 50 -> 55, break 10 -> 11; a hit without its own stays null.
+        var r2 = s.Resolve(2).Hits[1].Hit;
+        Assert.Equal((17, 55, 11), (r2.Damage, r2.PoiseDamage, r2.BreakDamage));
+        Assert.Null(Lunge.Sanitized(out _).Resolve(2).Hits[1].Hit.PoiseDamage);
+        Assert.Equal(SkillHit.MaxDamage, s.Resolve(5).Hits[0].Hit.BreakDamage);
+    }
+
+    [Fact]
+    public void Sanitizing_sanitized_data_finds_nothing()
+    {
+        var messy = Lunge with
+        {
+            Id = "Bad Id", CooldownTicks = 40, MpCost = -3, LongPress = true, Role = SkillRole.BasicSet, Sequence = InputSequence.Parse("L"),
+            Hits = [Hit(0, 99, int.MaxValue) with { HitboxSize = new Vector3(99f), PoiseDamage = -1, Mode = KnockbackMode.PullIn, PullStopDistance = 9f }],
+            RankChanges = [new() { CooldownTicks = -30, DamagePercent = 5000 }, new() { ExtraHits = Enumerable.Range(0, 30).Select(_ => Hit(8, 8, 1)).ToList() }],
+            Milestones =
+            [
+                new() { Rank = 2, Options = [new() { Id = "a", CooldownTicks = -99, PullIn = new PullInChange(0f, 0f) }, new() { Id = "b", HitboxScale = 9f }] },
+                new() { Rank = 3, Options = [new() { Id = "c" }] },
+                new() { Rank = 4, Options = [new() { Id = "d", CooldownTicks = -50 }, new() { Id = "e" }] },
+            ],
+            SuperArmorWindow = new(-5, 999), CancelInto = ["Bad Id", "", "x", "x"],
+        };
+        var once = messy.Sanitized(out var first);
+        Assert.NotEmpty(first);
+        once.Sanitized(out var second);
+        Assert.Empty(second);
+        foreach (var sample in SkillSamples.Set.Select(x => x with { CooldownTicks = 35 }))
+        {
+            sample.Sanitized(out _).Sanitized(out var again);
+            Assert.Empty(again);
+        }
+    }
+
+    [Fact]
     public void Default_limits_are_clean_and_bad_ones_fall_back()
     {
         var d = new SkillLimits();
@@ -467,5 +545,12 @@ public class SkillSanitizeTests
         var wide = new SkillLimits { MaxHitboxSize = 20f, MaxHitboxReach = 5f }.Sanitized(out problems);
         Assert.Equal(d, wide);
         Assert.Single(problems);
+        // Past the caps, the rank and pick sets (and hits per set) would grow too far to check.
+        var many = new SkillLimits { MaxMilestones = 5, MaxHits = 65 }.Sanitized(out problems);
+        Assert.Equal(d, many);
+        Assert.Equal(2, problems.Count);
+        var atCaps = new SkillLimits { MaxMilestones = SkillLimits.MaxMilestonesCap, MaxHits = SkillLimits.MaxHitsCap };
+        Assert.Same(atCaps, atCaps.Sanitized(out problems));
+        Assert.Equal((4, 64), (SkillLimits.MaxMilestonesCap, SkillLimits.MaxHitsCap));
     }
 }

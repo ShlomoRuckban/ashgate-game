@@ -230,12 +230,15 @@ public sealed record SkillData
 
         var rawHits = Hits.Concat(ranks.SelectMany(r => r.ExtraHits ?? [])).Concat(mods.SelectMany(m => m.ExtraHits ?? []));
         var prefix = ResolvedSkill.NameOf(Id, rank, mods.Select(m => m.Id));
+        int Scaled(int value) => (int)Math.Clamp(Math.Floor(value * (100.0 + damagePercent) / 100.0 + 0.5), 0, SkillHit.MaxDamage);
         var hits = rawHits.Select((h, i) =>
         {
             var (size, offset) = SkillHit.FitHitbox(h.HitboxSize * hitboxScale, h.HitboxOffset, Limits);
             var hit = h with
             {
-                Damage = (int)Math.Clamp(Math.Floor(h.Damage * (100.0 + damagePercent) / 100.0 + 0.5), 0, SkillHit.MaxDamage),
+                Damage = Scaled(h.Damage),
+                PoiseDamage = h.PoiseDamage is { } poise ? Scaled(poise) : null,
+                BreakDamage = h.BreakDamage is { } breakDamage ? Scaled(breakDamage) : null,
                 HitboxSize = size,
                 HitboxOffset = offset,
             };
@@ -258,9 +261,9 @@ public sealed record SkillData
     /// A copy where every invalid value is back at its default, with one line per fix. Beyond the per-field
     /// checks: a skill never cancels into itself; a directed sequence gets <see cref="AttackData.TurnSpeedFactor"/> 0
     /// (holding the direction would turn the user); a long press needs a sequence and a sequence needs the
-    /// basic set; an ultimate costs no MP and has no cooldown; and every rank and set of picks whose cooldown
-    /// would be shorter than the skill gets one line (<see cref="Resolve"/> uses the skill's length then).
-    /// A basic-set skill needs a sequence, and one that can start in the air may not end on a step <c>S+LMB</c>
+    /// basic set, with W, A, S or D held on every step; an ultimate costs no MP and has no cooldown; and a rank's or
+    /// a pick's cooldown change that would take the shortest cooldown at some rank under the skill's length is raised
+    /// until it doesn't, so sanitizing the result again finds nothing. A basic-set skill needs a sequence, and one that can start in the air may not end on a step <c>S+LMB</c>
     /// matches (that stays the air slam). Hitboxes, hit counts and milestones stay inside <paramref name="limits"/>
     /// (the defaults when null), which the copy keeps.
     /// </summary>
@@ -308,6 +311,12 @@ public sealed record SkillData
         if (sequence is not null && role != SkillRole.BasicSet)
         {
             Add($"{nameof(Sequence)} '{sequence}' is only for a basic-set skill; using none");
+            sequence = null;
+        }
+        if (sequence is not null && sequence.Steps.Any(s => s.Direction is null or Direction.None))
+        {
+            // An undirected step would take plain clicks (plan assumption 3: every basic-set step has a direction).
+            Add($"{nameof(Sequence)} '{sequence}' needs W, A, S or D held on every step; using none");
             sequence = null;
         }
         if (sequence is null && role == SkillRole.BasicSet)
@@ -450,6 +459,43 @@ public sealed record SkillData
             cooldown = frames.TotalTicks;
         }
 
+        if (role != SkillRole.Ultimate)
+        {
+            // The shortest cooldown at each rank (every negative pick taken) must stay at least the skill's length.
+            var length = frames.TotalTicks;
+            var shortest = cooldown;
+            for (var rank = 2; rank <= maxRank; rank++)
+            {
+                var rankChange = rank - 2 < ranks.Count ? ranks[rank - 2].CooldownTicks : 0;
+                var mi = milestones.FindIndex(m => m.Rank == rank);
+                var pickMin = mi >= 0 ? Math.Min(0, milestones[mi].Options.Min(o => o.CooldownTicks)) : 0;
+                var deficit = length - (shortest + rankChange + pickMin);
+                if (deficit > 0 && rankChange < 0)
+                {
+                    var raised = rankChange + Math.Min(deficit, -rankChange);
+                    Add($"rank {rank} {nameof(SkillRankChange.CooldownTicks)} {rankChange} would take the cooldown under the skill's {length} ticks; using {raised}");
+                    deficit -= raised - rankChange;
+                    rankChange = raised;
+                    ranks[rank - 2] = ranks[rank - 2] with { CooldownTicks = raised };
+                }
+                if (deficit > 0)
+                {
+                    var floor = pickMin + deficit;
+                    milestones[mi] = milestones[mi] with
+                    {
+                        Options = milestones[mi].Options.Select(o =>
+                        {
+                            if (o.CooldownTicks >= floor) return o;
+                            Add($"milestone rank {rank} modifier '{o.Id}' {nameof(SkillModifier.CooldownTicks)} {o.CooldownTicks} would take the cooldown under the skill's {length} ticks; using {floor}");
+                            return o with { CooldownTicks = floor };
+                        }).ToList(),
+                    };
+                    pickMin = floor;
+                }
+                shortest += rankChange + pickMin;
+            }
+        }
+
         var result = new SkillData
         {
             Id = id,
@@ -472,14 +518,6 @@ public sealed record SkillData
             Milestones = milestones,
             Limits = limits,
         };
-
-        if (role != SkillRole.Ultimate)
-            foreach (var v in result.AllVariants())
-            {
-                var raw = cooldown + ranks.Take(v.Rank - 1).Sum(r => r.CooldownTicks) + v.Modifiers.Sum(m => result.FindModifier(m)!.Value.Modifier.CooldownTicks);
-                if (raw < result.TotalTicks)
-                    Add($"cooldown {raw} at rank {v.Rank}{string.Concat(v.Modifiers.Select(m => " " + m))} is shorter than the skill's {result.TotalTicks} ticks; using {result.TotalTicks}");
-            }
 
         problems = found;
         return result;

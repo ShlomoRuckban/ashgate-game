@@ -104,7 +104,8 @@ public class SkillFeelTests
     {
         var target = new TargetTuning();
         var rise = Rise.Sanitized(out _);
-        Assert.Equal(JuggleMath.AirtimeBoundTicks(target, heightFactor: 1.3f), SkillFeel.LongestJuggleTicks([rise], target, 3600));
+        // From the window's first tick (8) until a launch on its last tick (11) lands.
+        Assert.Equal(11 - 8 + JuggleMath.AirtimeBoundTicks(target, heightFactor: 1.3f), SkillFeel.LongestJuggleTicks([rise], target, 3600));
         Assert.Equal(0, SkillFeel.LongestJuggleTicks([Lunge.Sanitized(out _)], target, 3600));
     }
 
@@ -247,6 +248,74 @@ public class SkillFeelTests
         Assert.Equal(3600, SkillFeel.LongestProtectedTicks([i.Sanitized(out _)], 3600));
         Assert.Contains(Problems([Lunge, Rise, Bulwark, i], new SkillFeelTuning { RotationTolerance = 1 }), line => line.Contains("protected ticks"));
         Assert.NotEmpty(Problems(SkillSamples.Set, new SkillFeelTuning { MaxProtectedTicks = 10 }));
+    }
+
+    [Fact]
+    public void The_run_search_stays_fast_with_many_skills_each_used_once()
+    {
+        // Ten skills, each invulnerable for ticks 0-5, cancellable into any other from tick 3, on a cooldown past the horizon.
+        var ids = Enumerable.Range(0, 10).Select(i => $"s{i}").ToList();
+        var skills = ids.Select(id => (Plain(id, 1, 2, 10, 36_000, 10, Hit(1, 2, 5)) with
+        {
+            InvulnerableWindow = new(0, 5), CancelInto = ids.Where(x => x != id).ToList(),
+        }).Sanitized(out _)).ToList();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var run = SkillFeel.LongestProtectedTicks(skills, 120);
+        clock.Stop();
+        // Each starts as the one before's window ends: 10 x 6 ticks.
+        Assert.Equal(60, run);
+        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+    }
+
+    [Fact]
+    public void A_pull_in_launcher_counts_from_its_latest_launch()
+    {
+        var target = new TargetTuning();
+        var airtime = JuggleMath.AirtimeBoundTicks(target);
+        var pull = Hit(6, 8, 10, AttackKind.Launcher) with { Mode = KnockbackMode.PullIn, PullStopDistance = 1.5f, KnockbackDistance = 3f, KnockbackTicks = 60 };
+        var slow = Plain("pull", 6, 3, 21, 3000, 10, pull).Sanitized(out var problems);
+        Assert.Empty(problems);
+        // The window's last tick (8), the 60-tick drive and the tick after it: launched on tick 69 at the latest.
+        Assert.Equal(69, SkillFeel.LatestLaunchTick(slow.Hits[0]));
+        Assert.Equal(69 + airtime - 6, SkillFeel.LongestJuggleTicks([slow], target, 3600));
+        // Back every 150 ticks, its next launch comes before the latest one lands.
+        var quick = slow with { CooldownTicks = 150 };
+        Assert.Equal(1200, SkillFeel.LongestJuggleTicks([quick], target, 1200));
+        Assert.Contains(Problems([quick], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
+    }
+
+    [Fact]
+    public void Damage_gets_one_line_per_skill()
+    {
+        var p = Problems([Lunge with { RankChanges = [new() { DamagePercent = 500 }] }, Rise, Bulwark]);
+        var lines = p.Where(line => line.StartsWith("warrior.lunge.")).ToList();
+        Assert.Equal(2, lines.Count);
+        Assert.Single(lines, line => line.Contains("hit-stop"));
+        Assert.All(lines, line => Assert.Contains("rank and pick sets of warrior.lunge are outside", line));
+    }
+
+    [Fact]
+    public void Problems_sanitizes_its_tuning()
+    {
+        var b = Plain("b", 5, 1, 14, 50, 10, Hit(5, 5, 1, AttackKind.Launcher));
+        var p = Problems([b], new SkillFeelTuning { MaxJuggleTicks = int.MaxValue, MaxProtectedTicks = int.MaxValue, RotationTolerance = 1 });
+        Assert.Contains(p, line => line.StartsWith("tuning: MaxJuggleTicks"));
+        Assert.Contains(p, line => line.StartsWith("tuning: MaxProtectedTicks"));
+        Assert.Contains(p, line => line.StartsWith("the shortest launch cycle"));
+    }
+
+    [Fact]
+    public void Cancel_targets_outside_the_set_are_reported_and_dont_end_a_skill_early()
+    {
+        // 100 damage over 69 ticks that nothing cancels: inside the band; cancellable from tick 9, far above it.
+        var burst = Plain("burst", 6, 3, 60, 300, 10, Hit(6, 8, 100));
+        burst = burst with { Frames = burst.Frames with { CancelledBy = AttackCancels.None } };
+        var p = Problems([Lunge, Rise, Bulwark, burst with { CancelInto = ["nowhere"] }], new SkillFeelTuning { RotationTolerance = 1 });
+        Assert.Contains("burst CancelInto lists 'nowhere', not in the set; ignored", p);
+        Assert.DoesNotContain(p, line => line.StartsWith("burst.r1 deals"));
+        var real = Problems([Lunge, Rise, Bulwark, burst with { CancelInto = ["warrior.rise"] }], new SkillFeelTuning { RotationTolerance = 1 });
+        Assert.Contains(real, line => line.StartsWith("burst.r1 deals"));
+        Assert.DoesNotContain(real, line => line.Contains("not in the set"));
     }
 
     [Fact]

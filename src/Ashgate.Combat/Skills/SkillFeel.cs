@@ -119,7 +119,9 @@ public sealed record SkillFeelTuning
 /// <summary>
 /// Feel checks on a class's skills (data tests; the numbers are estimates until the playtest). Timings are in
 /// gameplay ticks at 60 per second. A skill may start the next one at its cancel window's first tick when it lists
-/// that skill in <see cref="SkillData.CancelInto"/>, otherwise on the tick after its last tick.
+/// that skill in <see cref="SkillData.CancelInto"/>, otherwise on the tick after its last tick; with the chains given,
+/// also through its chain window: a click there starts L1 (or R1), and any skill may cancel that step from its first
+/// <see cref="AttackCancels.Skill"/> tick, whichever comes first.
 /// </summary>
 public static class SkillFeel
 {
@@ -130,7 +132,7 @@ public static class SkillFeel
     /// and the user is free (of the skills that can start, the costliest first, then by id, so the list order doesn't
     /// matter), with MP regenerating every tick.
     /// It is empty on the first tick a skill could start but can't pay. Null when that doesn't happen within
-    /// <paramref name="horizonTicks"/>. Ultimates take no part.
+    /// <paramref name="horizonTicks"/>. Ultimates take no part. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
     /// </summary>
     public static double? RotationEmptySeconds(IReadOnlyList<ResolvedSkill> skills, int maxMp, double regenPerSecond, int horizonTicks,
         AttackChainTuning? chains = null)
@@ -215,7 +217,7 @@ public static class SkillFeel
     /// earliest launch (its window's first tick) until its latest launch lands (<see cref="LatestLaunchTick"/>). The launches
     /// are timed by a search over the skills' cooldowns and cancels (see <see cref="LongestRun"/>), not one fixed order.
     /// A skill counts with every launch of all its ranks and picks and its shortest cooldown. Hit-stop freezes both
-    /// sides, so it isn't counted. 0 when no skill launches.
+    /// sides, so it isn't counted. 0 when no skill launches. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
     /// </summary>
     public static RunLength LongestJuggle(IReadOnlyList<SkillData> skills, TargetTuning target, int horizonTicks,
         int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth, AttackChainTuning? chains = null)
@@ -252,7 +254,7 @@ public static class SkillFeel
     /// when null). Starting the next move ends the running one's windows. A skill whose cancel window lets a dodge
     /// cancel it can dodge from that window's first tick; after a dodge any skill can start, and a
     /// <see cref="SkillRole.Movement"/> skill (the shield charge starts from a dodge) on any of its ticks.
-    /// Ultimates take no part. 0 when nothing protects.
+    /// Ultimates take no part. 0 when nothing protects. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
     /// </summary>
     public static RunLength LongestProtected(IReadOnlyList<SkillData> skills, int horizonTicks, DodgeTuning? dodge = null,
         int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth, AttackChainTuning? chains = null)
@@ -414,7 +416,7 @@ public static class SkillFeel
     /// a rotation at rank 1 or at max rank (each skill with its fastest-draining picks) that empties max MP
     /// outside <see cref="SkillFeelTuning.RotationEmptySeconds"/> ± its tolerance, or never; a damaging skill, at any
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
-    /// on world ticks with hit-stop); and a launch cycle that keeps a target up for <see cref="SkillFeelTuning.MaxJuggleTicks"/>
+    /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>); and a launch cycle that keeps a target up for <see cref="SkillFeelTuning.MaxJuggleTicks"/>
     /// or longer; and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks
     /// in a row. Ultimates take part in none of them (Wrath gates them). A skill's damage gets one line, for its rank
     /// and picks farthest outside the band; only a <see cref="SkillData.CancelInto"/> target that deals damage and isn't an

@@ -211,6 +211,37 @@ public static class DevCheats
             if (args.Count == 1) mp.Set(WholeNumber(args, 0));
             return CommandResult.Success($"MP {mp.Current} / {mp.Max}.");
         }));
+
+        registry.Register(new ConsoleCommand("bind", "<slot> <skill>",
+            $"Puts a learned skill in skillbar slot 1 to {Skillbar.SlotCount} (it leaves its old slot; the slot's skill leaves the bar).", args =>
+        {
+            args.ExpectCount(2);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var slot = SlotNumber(args, 0);
+            var id = args[1];
+            if (skills.Find(id) is null) return CommandResult.Error($"Unknown skill '{id}'. Skills: {string.Join(", ", skills.Skills.Select(s => s.Id))}.");
+            return skills.Bar.Assign(slot, id) switch
+            {
+                SkillbarResult.Done => CommandResult.Success($"Slot {slot} is {id}."),
+                SkillbarResult.NotLearned => CommandResult.Error($"{id} is not learned. Learn it first."),
+                var refused => CommandResult.Error($"Cannot bind {id} to slot {slot}: {refused}."),
+            };
+        }));
+
+        registry.Register(new ConsoleCommand("unbind", "<slot>", $"Empties skillbar slot 1 to {Skillbar.SlotCount}.", args =>
+        {
+            args.ExpectCount(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var slot = SlotNumber(args, 0);
+            return skills.Bar.Clear(slot) ? CommandResult.Success($"Slot {slot} is empty.") : CommandResult.Success($"Slot {slot} was already empty.");
+        }));
+    }
+
+    private static int SlotNumber(CommandArgs args, int index)
+    {
+        var slot = WholeNumber(args, index);
+        if (slot < 1 || slot > Skillbar.SlotCount) throw new CommandArgException($"Slot must be from 1 to {Skillbar.SlotCount}.");
+        return slot;
     }
 
     /// <summary>

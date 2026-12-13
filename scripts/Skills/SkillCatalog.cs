@@ -22,9 +22,13 @@ public static class SkillCatalog
     /// <param name="Skills">Every class's skills, sanitized, in file name order.</param>
     /// <param name="Trees">Each class's tree data by class id, not sanitized (the <see cref="SkillTree"/> does it).</param>
     /// <param name="Input">Sanitized; the player still checks the long press against its own L1 and dodge.</param>
+    /// <param name="ShortNames">Each skill's skillbar name by skill id, from its file (<see cref="SkillFile.ShortName"/>).</param>
     public sealed record Data(IReadOnlyList<SkillData> Skills, IReadOnlyDictionary<string, SkillTreeData> Trees, SkillInputTuning Input, MpTuning Mp,
-        SkillLimits Limits, IReadOnlyList<string> Problems)
+        SkillLimits Limits, IReadOnlyList<string> Problems, IReadOnlyDictionary<string, string> ShortNames)
     {
+        /// <summary>The skillbar name of <paramref name="skillId"/>: its file's, else made from the id (<see cref="NameFromId"/>).</summary>
+        public string ShortNameOf(string skillId) => ShortNames.TryGetValue(skillId, out var name) ? name : NameFromId(skillId);
+
         /// <summary>The skills of <paramref name="classId"/>.</summary>
         public IReadOnlyList<SkillData> SkillsOf(string classId) => Skills.Where(s => s.ClassId == classId).ToList();
 
@@ -53,6 +57,7 @@ public static class SkillCatalog
 
         var skills = new List<SkillData>();
         var trees = new Dictionary<string, SkillTreeData>();
+        var shortNames = new Dictionary<string, string>();
         var files = ResourceLoader.ListDirectory(SkillsDir).Where(f => f.EndsWith(".tres")).Order().ToList();
         if (files.Count == 0) problems.Add($"no skill files in {SkillsDir}");
         foreach (var file in files)
@@ -70,6 +75,7 @@ public static class SkillCatalog
                         break;
                     }
                     skills.Add(raw.Sanitized(out var p, limits));
+                    if (!string.IsNullOrWhiteSpace(skill.ShortName)) shortNames[raw.Id] = skill.ShortName.Trim();
                     problems.AddRange(p.Select(line => $"{raw.Id}: {line}"));
                     break;
                 case SkillTreeFile tree:
@@ -82,7 +88,14 @@ public static class SkillCatalog
             }
         }
         foreach (var line in problems) GD.PushWarning($"[skills] {line}");
-        return new Data(skills, trees, input, mp, limits, problems);
+        return new Data(skills, trees, input, mp, limits, problems, shortNames);
+    }
+
+    /// <summary>A skillbar name made from a skill id: its last segment, first letter upper case (<c>warrior.launcher</c> is "Launcher").</summary>
+    public static string NameFromId(string skillId)
+    {
+        var last = (skillId ?? "").Split('.')[^1].Replace('_', ' ').Trim();
+        return last.Length == 0 ? "?" : char.ToUpperInvariant(last[0]) + last[1..];
     }
 
     private static T? Read<T>(string path, List<string> problems) where T : Resource

@@ -21,7 +21,8 @@ public partial class DodgeOverlay : CanvasLayer
 {
     private const float BarWidth = 360f;
     private const float BarHeight = 14f;
-    private const float BarBottomMargin = 96f;
+    // High enough that the label under the bar clears the skillbar (bottom 24 to 78 px).
+    private const float BarBottomMargin = 160f;
     private const int FlashFrames = 45;
 
     private static readonly Color StartupColor = new(0.55f, 0.55f, 0.55f);
@@ -213,6 +214,10 @@ public partial class DodgeOverlay : CanvasLayer
         AddChild(label);
         return label;
     }
+
+    /// <summary>Where the dodge and attack bars and the three labels are on the screen, as last laid out.</summary>
+    public Rect2[] ScreenRects() =>
+        [BarRect(), AttackBarRect(), _label!.GetGlobalRect(), _flash!.GetGlobalRect(), _attackLabel!.GetGlobalRect()];
 
     private Rect2 BarRect()
     {

@@ -22,7 +22,13 @@ public static class SceneCache
         return scene;
     }
 
-    /// <summary>Changes the current scene to the one at <paramref name="path"/>, as <see cref="SceneTree.ChangeSceneToFile"/>.</summary>
-    public static Error ChangeTo(SceneTree tree, string path) =>
-        Load(path) is { } scene ? tree.ChangeSceneToPacked(scene) : Error.CantOpen;
+    /// <summary>
+    /// Changes the current scene to the one at <paramref name="path"/>, as <see cref="SceneTree.ChangeSceneToFile"/>. The
+    /// scene being left is kept too, so the boot scene (loaded by the engine, not here) is covered.
+    /// </summary>
+    public static Error ChangeTo(SceneTree tree, string path)
+    {
+        if (tree.CurrentScene?.SceneFilePath is { Length: > 0 } current) Load(current);
+        return Load(path) is { } scene ? tree.ChangeSceneToPacked(scene) : Error.CantOpen;
+    }
 }

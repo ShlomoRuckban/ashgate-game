@@ -58,6 +58,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Plan-reviewer round 2: M5.2c also depends on M5.3a (the skillbar model in the progress holder) and M5.4a (the rank-swap rule); the shield charge's super armor and "a W+D diagonal counts as W" became questions 12 and 13.
   - Posted on #52: the 19 working assumptions and 13 questions (the plan's "Questions for SR", the designer's four included), one comment each, prefixed "M5 plan:".
 - `dotnet build Ashgate.sln` passes on this branch (docs-only change).
+- Agents: test-runner PASS at `b85be80` (build with 0 warnings, 1544 unit tests, import, smoke run, 259/259 scenarios, all headless); the later commits change docs only. plan-reviewer round 1 NEEDS CHANGES (dependencies, slot dimming, branch identities, buffer and fallback, trainer, #52 posts), all fixed; round 2: 3 items (M5.2c dependencies, shield-charge super armor, the W+D question), fixed in `a660614`. designer: 19 findings, all added as rules or acceptance criteria; its 4 questions are on #52.
 
 ## 2026-12-12: M4.6c Grade badge and results screen
 

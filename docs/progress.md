@@ -16,6 +16,21 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC. The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
 
+## 2026-12-13: M5.7a EXP and levels (engine-free)
+
+- **Level curve** (`src/Ashgate.Combat/Progress/LevelTuning.cs`): `ExpPerLevel` holds the EXP to go from each level to the next, 19 entries (level 2 to 20, the cap `LevelTuning.LevelCap`), each above the one before. Default: 100 for level 2 and 50 more per level, 1000 for level 20 (estimate, unmeasured). `SkillPointsPerLevel` (default 1); `SkillPointsAt(level)` = (level - 1) x points, so 0 at 1, 1 at 2, 9 at 10, 19 at 20. This is the "points earned" number M5.4a reads. Sanitizing: a missing curve, a wrong length, an entry outside 1 to 1,000,000, or a flat or falling step puts the whole default curve back; points outside 0 to 10 fall back to 1.
+- **Level progress** (`LevelProgress`): one player's level (starts at 1) and EXP toward the next level. `AddExp` levels up as many times as the EXP covers, keeps the remainder, returns the levels gained, and drops everything past the cap (EXP stays 0 at 20). 0 or negative adds nothing. It is a plain object; M5.2c's session holder keeps one per player id.
+- **Run EXP** (`src/Ashgate.Combat/Run/RunExp.cs`): one per run. `Claim(playerId, outcome, overall grade)` gives the dungeon's base EXP times that grade's `GradeReward.ExpMultiplier`, rounded to the nearest point (halves up), the first time a player asks after a clear, and 0 every other time. A running or failed run gives 0 and doesn't use up the claim. `For` gives the number without claiming (for the results screen).
+- **Base EXP** is a new field of the dungeon's grade data: `GradeTuning.BaseExp`, default 300 (estimate), sanitized to 0 to 1,000,000. With the default rewards a clear gives S 450, A 375, B 300, C 270, D 225. M5.7b adds it to `GradeData` and `config/dungeon_grades.tres`; nothing in `scripts/` changes in this task.
+- **Pace with the defaults (estimate, unmeasured):** level 10 (advanced class) takes 2700 EXP, 9 B-grade clears; level 20 takes 10,450, about 35.
+- **Working assumptions** (for #52, each phrased so "yes" accepts):
+  - (1) The dungeon's base EXP sits in its grade data (`dungeon_grades.tres`), next to the grade multipliers it is scaled by.
+  - (2) The default curve and base EXP above: 9 B-grade clears to level 10, about 35 to level 20.
+  - (3) Run EXP rounds to the nearest whole point, halves up.
+- **Unit tests:** `LevelProgressTests` (below and on a threshold, across calls, several levels at once with the remainder, the cap and EXP after it, zero and negative, overflow, points following the level), `LevelTuningTests` (default curve, points at 1, 2, 10 and 20, clamping, bad curves and points fall back), `RunExpTests` (each grade, failed and running runs, asking twice, asking before the clear, two players, a new run, rounding), `GradeTuningTests` (base EXP range and fallback).
+- **Proved red** (each mutation alone, run, then reverted): levelling only past the threshold (4 tests); EXP kept at the cap (1); a claim that never marks the player (2); a flat curve step accepted (1); `BaseExp` dropped by sanitizing when another value falls back (1).
+- Scenarios: 270 of 270 as expected (no Godot code changed). Review agents are run by the orchestrator.
+
 ## 2026-12-13: M4 wrap-up (screenshots and summary)
 
 - M4.5c screenshots rendered from the final boss scenarios in a windowed run: `m4.5c-phase1-sweep.png` and `m4.5c-phase2-quake.png` (`boss_phases_no_skip`), `m4.5c-phase3-eruption.png` (`boss_multizone_shapes`, the phase 3 eruption with HP held at 30 %), `m4.5c-quake-knockdown.png` (`boss_quake_knockdown`). PROVENANCE row added.

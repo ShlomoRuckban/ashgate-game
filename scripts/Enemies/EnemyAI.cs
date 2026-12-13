@@ -173,6 +173,13 @@ public partial class EnemyAI : Node
         if (_enemy is not null) _enemy.WindupArmor = false;
     }
 
+    // Godot calls Dispose when the node is freed; left to the GC, the query can still be waiting for its finalizer at exit.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _sightQuery?.Dispose();
+        base.Dispose(disposing);
+    }
+
     /// <summary>
     /// Ends every zone still in its lead, so it never hits, and the shot it would fire. Call after resetting the brain
     /// from outside. A line whose shot is in flight belongs to the shot and stays until the shot ends.

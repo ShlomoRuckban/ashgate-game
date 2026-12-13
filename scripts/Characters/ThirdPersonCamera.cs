@@ -200,6 +200,14 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
         if (_input?.MouseCapture == this) _input.MouseCapture = null;
     }
 
+    // Godot calls Dispose when the node is freed; left to the GC, a shape can still be waiting for its finalizer at exit
+    // and is reported as a leaked RID.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _probe.Dispose();
+        base.Dispose(disposing);
+    }
+
     public override void _Notification(int what)
     {
         // On focus loss Godot only calls ReleaseCapture and leaves the cursor clipped to the

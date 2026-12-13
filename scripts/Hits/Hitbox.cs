@@ -75,6 +75,7 @@ public partial class Hitbox : Area3D
 
     private readonly HitboxLifetime _lifetime = new();
     private readonly PhysicsShapeQueryParameters3D _query = new() { CollideWithAreas = true, CollideWithBodies = false };
+    private BoxShape3D? _shape;
     private CollisionShape3D? _shapeNode;
     private StandardMaterial3D? _material;
     private HitPipeline? _pipeline;
@@ -111,10 +112,10 @@ public partial class Hitbox : Area3D
         CollisionLayer = 0;
         CollisionMask = 0;
 
-        var shape = new BoxShape3D { Size = Size };
-        _shapeNode = new CollisionShape3D { Name = "Shape", Shape = shape, Position = Offset + new Vector3(0, Size.Y / 2, 0), Disabled = true };
+        _shape = new BoxShape3D { Size = Size };
+        _shapeNode = new CollisionShape3D { Name = "Shape", Shape = _shape, Position = Offset + new Vector3(0, Size.Y / 2, 0), Disabled = true };
         AddChild(_shapeNode);
-        _query.Shape = shape;
+        _query.Shape = _shape;
         _query.CollisionMask = HurtboxMask;
 
         if (ShowVolume)
@@ -154,6 +155,18 @@ public partial class Hitbox : Area3D
 
     // A hitbox taken out of the tree mid-swing comes back off, with its activation closed.
     public override void _ExitTree() => Cancel();
+
+    // Godot calls Dispose when the node is freed; left to the GC, a shape can still be waiting for its finalizer at exit
+    // and is reported as a leaked RID.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _query.Dispose();
+            _shape?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
 
     /// <summary>Starts a new activation, live for the next <paramref name="ticks"/> steps of its owner.</summary>
     public void Activate(int ticks)

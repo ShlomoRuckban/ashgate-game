@@ -1,0 +1,41 @@
+using Ashgate.Combat.Skills;
+using Godot;
+
+namespace Ashgate.Skills;
+
+/// <summary>
+/// Thresholds of the skill feel checks as a text resource (<c>config/skill_feel.tres</c>). Mirrors
+/// <see cref="SkillFeelTuning"/>. The data tests read the file; the game doesn't run the checks.
+/// </summary>
+public partial class SkillFeelData : Resource
+{
+    private static readonly SkillFeelTuning Defaults = new();
+
+    [Export(PropertyHint.Range, "1,600,0.5,suffix:s")] public double RotationEmptySeconds { get; set; } = Defaults.RotationEmptySeconds;
+
+    [Export(PropertyHint.Range, "0,1,0.05")] public double RotationTolerance { get; set; } = Defaults.RotationTolerance;
+
+    [Export(PropertyHint.Range, "0,10,0.05")] public double MinDamageShare { get; set; } = Defaults.MinDamageShare;
+
+    [Export(PropertyHint.Range, "0,10,0.05")] public double MaxDamageShare { get; set; } = Defaults.MaxDamageShare;
+
+    [Export(PropertyHint.Range, "1,36000,1,suffix:ticks")] public int MaxJuggleTicks { get; set; } = Defaults.MaxJuggleTicks;
+
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int MaxProtectedTicks { get; set; } = Defaults.MaxProtectedTicks;
+
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int MaxCountedRecoveryTicks { get; set; } = Defaults.MaxCountedRecoveryTicks;
+
+    [Export(PropertyHint.Range, "1,2000000,1")] public int MaxSearchStates { get; set; } = Defaults.MaxSearchStates;
+
+    public SkillFeelTuning ToTuning() => new()
+    {
+        RotationEmptySeconds = RotationEmptySeconds,
+        RotationTolerance = RotationTolerance,
+        MinDamageShare = MinDamageShare,
+        MaxDamageShare = MaxDamageShare,
+        MaxJuggleTicks = MaxJuggleTicks,
+        MaxProtectedTicks = MaxProtectedTicks,
+        MaxCountedRecoveryTicks = MaxCountedRecoveryTicks,
+        MaxSearchStates = MaxSearchStates,
+    };
+}

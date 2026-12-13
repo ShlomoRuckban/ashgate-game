@@ -3,6 +3,7 @@ using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Skills;
+using Ashgate.Combat.Tests.Skills;
 
 namespace Ashgate.Combat.Tests.Attacks;
 
@@ -22,13 +23,14 @@ internal sealed class AttackSim
     private readonly BufferedDownAttackActions? _downAttacks;
 
     /// <param name="launcher">
-    /// Also fires the launch skill (<c>S+L</c> on the ground, built from the chain tuning by <see cref="LauncherSkill"/>) and the slam's
-    /// sequence in the air; off by default, so S+LMB is a plain click.
+    /// Also fires the launch skill (<c>S+L</c> on the ground, <see cref="TestLauncher"/> from <paramref name="launcherFrames"/>, by default
+    /// <c>Attack("Launcher")</c>, on <paramref name="launcherCooldown"/>) and the slam's sequence in the air; off by default, so S+LMB is a plain click.
     /// </param>
     /// <param name="downAttack">Also takes F presses for the down attack; off by default.</param>
     /// <param name="skills">Builds the skill actions on the sim's buffer instead of the launcher's (needs <paramref name="launcher"/> off).</param>
     public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null, GuardTuning? guard = null, bool launcher = false,
-        bool downAttack = false, ReactionTuning? reactions = null, Func<InputBuffer, BufferedSkillActions>? skills = null)
+        bool downAttack = false, ReactionTuning? reactions = null, Func<InputBuffer, BufferedSkillActions>? skills = null, AttackData? launcherFrames = null,
+        int launcherCooldown = 60, ResolvedSkill? launcherSkill = null)
     {
         Chains = chains;
         Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains, guard, reactions);
@@ -36,7 +38,8 @@ internal sealed class AttackSim
         if (launcher)
         {
             _launches = new BufferedLaunchActions(Buffer, chains.BufferTicks);
-            Skills = LauncherSkill.Actions(Buffer, chains, out var problems);
+            Skills = TestLauncher.Actions(Buffer, launcherSkill?.Data ?? TestLauncher.Data(launcherFrames ?? Attack("Launcher"), launcherCooldown), out var problems,
+                resolved: launcherSkill);
             Assert.Empty(problems);
         }
         else if (skills is not null)

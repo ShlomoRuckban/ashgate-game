@@ -120,7 +120,7 @@ public interface ILaunchActions
 /// </summary>
 public sealed class BufferedLaunchActions(InputBuffer buffer, int bufferTicks) : ILaunchActions
 {
-    /// <summary>The <c>S+LMB</c> sequence: the slam's in the air, and the launch skill's on the ground (<see cref="Skills.LauncherSkill"/>).</summary>
+    /// <summary>The <c>S+LMB</c> sequence: the slam's in the air, and the launch skill's on the ground (its skill data, <c>config/skills/warrior_launcher.tres</c>).</summary>
     public const string Sequence = "S+L";
 
     private const string LauncherId = "launcher";

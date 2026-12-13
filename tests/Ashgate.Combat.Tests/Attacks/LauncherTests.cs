@@ -11,7 +11,7 @@ public class LauncherTests
     private static readonly Vector2 Back = new(0, -1);
     private const int Cooldown = 60;
 
-    private static AttackChainTuning Tuning(AttackCancels basicCancels = AttackCancels.Dodge | AttackCancels.Skill, AttackData? launcher = null)
+    private static AttackChainTuning Tuning(AttackCancels basicCancels = AttackCancels.Dodge | AttackCancels.Skill)
     {
         var c = AttackSim.Chain();
         AttackData With(AttackData a) => a with { CancelledBy = basicCancels };
@@ -19,12 +19,11 @@ public class LauncherTests
         {
             Left = c.Left.Select(With).ToArray(),
             Right = c.Right.Select(With).ToArray(),
-            Launcher = launcher ?? AttackSim.Attack("Launcher"),
-            LauncherCooldownTicks = Cooldown,
         };
     }
 
-    private static AttackSim Sim(AttackChainTuning? tuning = null) => new(tuning ?? Tuning(), launcher: true);
+    private static AttackSim Sim(AttackChainTuning? tuning = null, AttackData? launcher = null) =>
+        new(tuning ?? Tuning(), launcher: true, launcherFrames: launcher, launcherCooldown: Cooldown);
 
     [Fact]
     public void S_LMB_while_free_starts_the_launcher_and_its_cooldown()
@@ -167,7 +166,7 @@ public class LauncherTests
         {
             StartupTicks = 1, ActiveTicks = 1, RecoveryTicks = 1, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None,
         };
-        var sim = Sim(Tuning(launcher: shortLauncher));
+        var sim = Sim(Tuning(), shortLauncher);
         Assert.True(shortLauncher.TotalTicks < sim.Motor.Tuning.JumpBufferTicks);
         var events = sim.Tick(Back, 0f, CommandKind.Holster, CommandKind.AttackLeft);
         Assert.True(events.HasFlag(MotorEvents.LauncherStarted));
@@ -207,7 +206,7 @@ public class LauncherTests
             StartupTicks = 1, ActiveTicks = 1, RecoveryTicks = 10,
             ChainWindow = new TickWindow(2, 11), CancelWindow = new TickWindow(2, 11), CancelledBy = AttackCancels.Dodge,
         };
-        var sim = Sim(Tuning(AttackCancels.Skill, launcher));
+        var sim = Sim(Tuning(AttackCancels.Skill), launcher);
         sim.Tick(CommandKind.AttackLeft);
         var l1 = sim.Now;
         sim.IdleUntil(l1 + 2);
@@ -229,18 +228,6 @@ public class LauncherTests
         sim.IdleUntil(launched + 7);
         sim.Tick(CommandKind.AttackRight);
         Assert.Equal([(launched + 8, new ChainStep(AttackButton.Right, 1))], sim.Starts());
-    }
-
-    [Fact]
-    public void Sanitizing_fixes_a_bad_launcher_and_cooldown()
-    {
-        var bad = new AttackChainTuning { Launcher = null!, LauncherCooldownTicks = -5 }.Sanitized(out var problems);
-        Assert.Equal(new AttackChainTuning().Launcher, bad.Launcher);
-        Assert.Equal(new AttackChainTuning().LauncherCooldownTicks, bad.LauncherCooldownTicks);
-        Assert.Equal(2, problems.Count);
-        var zeroActive = new AttackChainTuning { Launcher = new AttackData { Id = "Launcher", ActiveTicks = 0 } }.Sanitized(out var p2);
-        Assert.Equal(new AttackData().ActiveTicks, zeroActive.Launcher.ActiveTicks);
-        Assert.Contains(p2, line => line.StartsWith("launcher:"));
     }
 
     [Fact]

@@ -719,6 +719,99 @@ public class SkillInputTests
         Assert.Equal(2, problems.Count);
     }
 
+    // The shipped L1's timing: a skill may cancel it on ticks 9 to 23. The default dodge lasts 24 ticks.
+    private static readonly Ashgate.Combat.Attacks.AttackData CheckL1 = new()
+    {
+        Id = "L1", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 15, CancelWindow = new(9, 23),
+        CancelledBy = Ashgate.Combat.Attacks.AttackCancels.Dodge | Ashgate.Combat.Attacks.AttackCancels.Skill,
+    };
+
+    [Theory]
+    [InlineData(18)]
+    [InlineData(10)]
+    [InlineData(24)]
+    public void A_long_press_whose_threshold_tick_l1_and_the_dodge_allow_is_kept(int ticks)
+    {
+        var tuning = new SkillInputTuning { LongPressTicks = ticks }.Checked(CheckL1, new Ashgate.Combat.Movement.DodgeTuning(), out var problems);
+        Assert.Equal(ticks, tuning.LongPressTicks);
+        Assert.Empty(problems);
+    }
+
+    [Theory]
+    [InlineData(9)]
+    [InlineData(3)]
+    [InlineData(25)]
+    public void A_long_press_outside_l1s_skill_cancel_window_loads_as_the_default_with_one_line(int ticks)
+    {
+        var tuning = new SkillInputTuning { LongPressTicks = ticks, BufferTicks = 12 }.Checked(CheckL1, new Ashgate.Combat.Movement.DodgeTuning(), out var problems);
+        Assert.Equal(18, tuning.LongPressTicks);
+        Assert.Equal(12, tuning.BufferTicks);
+        var line = Assert.Single(problems);
+        Assert.Contains("L1", line);
+    }
+
+    [Fact]
+    public void A_long_press_at_or_past_the_dodges_length_loads_as_the_default_with_one_line()
+    {
+        var shortDodge = new Ashgate.Combat.Movement.DodgeTuning { RecoveryTicks = 5 };
+        Assert.Equal(20, shortDodge.TotalTicks);
+        Assert.Equal(20, new SkillInputTuning { LongPressTicks = 20 }.Checked(CheckL1, shortDodge, out var fine).LongPressTicks);
+        Assert.Empty(fine);
+
+        var tuning = new SkillInputTuning { LongPressTicks = 21 }.Checked(CheckL1, shortDodge, out var problems);
+        Assert.Equal(18, tuning.LongPressTicks);
+        Assert.Contains("dodge", Assert.Single(problems));
+    }
+
+    [Fact]
+    public void An_l1_no_skill_may_cancel_refuses_every_long_press()
+    {
+        var noSkill = CheckL1 with { CancelledBy = Ashgate.Combat.Attacks.AttackCancels.Dodge };
+        new SkillInputTuning().Checked(noSkill, new Ashgate.Combat.Movement.DodgeTuning(), out var problems);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void When_the_default_fails_too_a_second_line_says_long_presses_cant_cut_l1_short()
+    {
+        var shortWindow = CheckL1 with { CancelWindow = new(9, 15) };
+        var tuning = new SkillInputTuning { LongPressTicks = 20 }.Checked(shortWindow, new Ashgate.Combat.Movement.DodgeTuning(), out var problems);
+        Assert.Equal(18, tuning.LongPressTicks);
+        Assert.Equal(2, problems.Count);
+        Assert.Contains("default", problems[1]);
+        Assert.Contains("long presses can't cut L1 short", problems[1]);
+        Assert.DoesNotContain("dodge", problems[1]);
+
+        var tuning2 = new SkillInputTuning().Checked(shortWindow, new Ashgate.Combat.Movement.DodgeTuning(), out var defaultOnly);
+        Assert.Equal(18, tuning2.LongPressTicks);
+        var line = Assert.Single(defaultOnly);
+        Assert.Contains("long presses can't cut L1 short", line);
+        Assert.DoesNotContain("using", line);
+    }
+
+    [Fact]
+    public void The_cant_cut_line_names_only_what_fails()
+    {
+        var shortDodge = new Ashgate.Combat.Movement.DodgeTuning { RecoveryTicks = 2 };
+        Assert.Equal(17, shortDodge.TotalTicks);
+        new SkillInputTuning().Checked(CheckL1, shortDodge, out var dodgeOnly);
+        var line = Assert.Single(dodgeOnly);
+        Assert.Contains("long presses can't cut the dodge short", line);
+        Assert.DoesNotContain("L1", line);
+
+        var both = CheckL1 with { CancelWindow = new(9, 15) };
+        new SkillInputTuning().Checked(both, shortDodge, out var bothFail);
+        Assert.Contains("long presses can't cut L1 or the dodge short", Assert.Single(bothFail));
+    }
+
+    [Fact]
+    public void The_check_sanitizes_first()
+    {
+        var tuning = new SkillInputTuning { LongPressTicks = 0 }.Checked(CheckL1, new Ashgate.Combat.Movement.DodgeTuning(), out var problems);
+        Assert.Equal(18, tuning.LongPressTicks);
+        Assert.Single(problems);
+    }
+
     [Fact]
     public void The_input_sanitizes_its_tuning()
     {

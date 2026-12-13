@@ -148,7 +148,8 @@ public partial class DodgeOverlay : CanvasLayer
             var name = chain.Step is { } step ? PlayerController.StepName(step)
                 : chain.AirStep is { } air ? $"A{air}"
                 : chain.IsSlam ? "Slam"
-                : chain.IsDownAttack ? "DownAttack" : "Launcher";
+                : chain.IsDownAttack ? "DownAttack"
+                : chain.Skill?.Name ?? "?";
             _lastAttack = (name, attack);
             ShownAttackLabel = AttackLabel(name, attack, chain.Tick);
         }

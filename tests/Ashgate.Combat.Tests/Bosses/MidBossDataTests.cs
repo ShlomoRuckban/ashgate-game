@@ -65,6 +65,24 @@ public class MidBossDataTests
         Assert.Equal(0.75f, radius);
     }
 
+    [Fact]
+    public void A_skill_files_hit_stop_counts_in_the_dealt_hit_stop()
+    {
+        var (_, radius) = LoadMidBoss();
+        var copy = Skills.ShippedSkills.CopyWithLauncherHitStop(12);
+        try
+        {
+            var rules = ShippedBossData.Rules(radius, copy);
+            Assert.Equal(12, rules.DealtHitStopTicks);
+            // The launcher started as a zone appears: its first dodge-cancel tick 14 plus its hit's 12 ticks, under R2's 34.
+            Assert.Equal(34, rules.CommitLockTicks);
+        }
+        finally
+        {
+            Directory.Delete(copy, recursive: true);
+        }
+    }
+
     private static BossAvoidabilityRules ShippedRules(float bossRadius) => ShippedBossData.Rules(bossRadius);
 
     private static (BossTuning Tuning, float Radius) LoadMidBoss() => ShippedBossData.LoadBoss("midboss.tres");

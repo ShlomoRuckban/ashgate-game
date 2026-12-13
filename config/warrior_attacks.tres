@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=13 format=3]
+[gd_resource type="Resource" load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
 [ext_resource type="Script" path="res://scripts/Characters/AttackChainData.cs" id="2_chain"]
@@ -108,26 +108,6 @@ HitStopTicks = 8
 KnockbackDistance = 0.8
 KnockbackTicks = 10
 
-[sub_resource type="Resource" id="Resource_launcher"]
-script = ExtResource("1_frame")
-Id = "Launcher"
-StartupTicks = 8
-ActiveTicks = 4
-RecoveryTicks = 22
-ChainWindowStart = 14
-ChainWindowEnd = 33
-CancelWindowStart = 14
-CancelWindowEnd = 33
-CancelledBy = 1
-Damage = 14
-HitboxOffset = Vector3(0, 1.1, -0.825)
-HitboxSize = Vector3(1.6, 1.4, 1.05)
-LungeDistance = 0.2
-MoveSpeedFactor = 0.0
-TurnSpeedFactor = 0.0
-HitStopTicks = 6
-KnockbackDistance = 0.0
-
 [sub_resource type="Resource" id="Resource_a1"]
 script = ExtResource("1_frame")
 Id = "A1"
@@ -216,8 +196,6 @@ script = ExtResource("2_chain")
 BufferTicks = 9
 Left = [SubResource("Resource_l1"), SubResource("Resource_l2"), SubResource("Resource_l3")]
 Right = [SubResource("Resource_r1"), SubResource("Resource_r2")]
-Launcher = SubResource("Resource_launcher")
-LauncherCooldownTicks = 120
 DownAttack = SubResource("Resource_down_attack")
 Air = [SubResource("Resource_a1"), SubResource("Resource_a2")]
 AirAttackGravityFactor = 0.25

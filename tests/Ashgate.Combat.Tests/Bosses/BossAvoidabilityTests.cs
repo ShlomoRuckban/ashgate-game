@@ -6,6 +6,7 @@ using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Targets;
 using Ashgate.Combat.Telegraphs;
+using Ashgate.Combat.Tests.Skills;
 
 namespace Ashgate.Combat.Tests.Bosses;
 
@@ -107,7 +108,7 @@ public class BossAvoidabilityTests
         Assert.Equal(30, BossAvoidabilityRules.CommitLock(chain.Left[2]));
         Assert.Equal(34, BossAvoidabilityRules.CommitLock(chain.Right[1]));
         Assert.Equal(13, BossAvoidabilityRules.CommitLock(chain.Left[0]));
-        Assert.Equal(20, BossAvoidabilityRules.CommitLock(chain.Launcher));
+        Assert.Equal(20, BossAvoidabilityRules.CommitLock(TestLauncher.Data().Sanitized(out _).Resolve(1)));
         // A swing a dodge can't cancel locks for its whole length.
         Assert.Equal(6 + 3 + 15 + 4, BossAvoidabilityRules.CommitLock(chain.Left[0] with { CancelledBy = AttackCancels.Guard }));
         Assert.Equal(6 + 3 + 15 + 4, BossAvoidabilityRules.CommitLock(chain.Left[0] with { CancelWindow = TickWindow.None }));
@@ -118,6 +119,27 @@ public class BossAvoidabilityTests
         Assert.Equal(34, rules.CommitLockTicks);
         var slowR2 = chain with { Right = [chain.Right[0], chain.Right[1] with { CancelWindow = new TickWindow(30, 37) }] };
         Assert.Equal(38, BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), slowR2, Body).CommitLockTicks);
+    }
+
+    [Fact]
+    public void Skills_count_in_the_dealt_hit_stop_and_ground_skills_in_the_commit_lock()
+    {
+        var chain = new AttackChainTuning();
+        var rules = BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), chain, Body);
+        Assert.Equal((8, 34), (rules.DealtHitStopTicks, rules.CommitLockTicks));
+
+        // A launcher hit of 12 ticks: the longest hit-stop; its lock (14 + 12) stays under R2's 34.
+        var heavy = TestLauncher.Data(TestLauncher.DefaultFrames with { HitStopTicks = 12 }).Sanitized(out _);
+        rules = BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), chain, Body, skills: [heavy]);
+        Assert.Equal((12, 34), (rules.DealtHitStopTicks, rules.CommitLockTicks));
+
+        // A ground skill no dodge cancels locks for its whole length plus its hit-stop; the same skill in the air only adds its hit-stop.
+        var stuck = TestLauncher.Data(TestLauncher.DefaultFrames with { CancelledBy = AttackCancels.None }).Sanitized(out _);
+        rules = BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), chain, Body, skills: [stuck]);
+        Assert.Equal(34 + 6, rules.CommitLockTicks);
+        Assert.Equal(34 + 6, BossAvoidabilityRules.CommitLock(stuck.Resolve(1)));
+        var air = stuck with { Sequence = null, Role = Ashgate.Combat.Skills.SkillRole.Normal, StartsOn = Ashgate.Combat.Skills.SkillStart.Air };
+        Assert.Equal(34, BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), chain, Body, skills: [air]).CommitLockTicks);
     }
 
     [Fact]

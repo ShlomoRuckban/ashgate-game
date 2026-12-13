@@ -1,0 +1,48 @@
+[gd_resource type="Resource" load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "Launcher"
+StartupTicks = 8
+ActiveTicks = 4
+RecoveryTicks = 22
+ChainWindowStart = 14
+ChainWindowEnd = 33
+CancelWindowStart = 14
+CancelWindowEnd = 33
+CancelledBy = 1
+Damage = 0
+LungeDistance = 0.2
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 8
+WindowEnd = 11
+Damage = 14
+HitboxOffset = Vector3(0, 1.1, -0.825)
+HitboxSize = Vector3(1.6, 1.4, 1.05)
+Kind = 1
+HitStopTicks = 6
+KnockbackDistance = 0.0
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.launcher"
+ClassId = "warrior"
+Section = 0
+Role = 1
+Sequence = "S+L"
+StartsOn = 0
+MpCost = 25
+CooldownTicks = 150
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1")]
+MaxRank = 5

@@ -26,8 +26,6 @@ public class DownAttackTests
         {
             Left = c.Left.Select(With).ToArray(),
             Right = c.Right.Select(With).ToArray(),
-            Launcher = AttackSim.Attack("Launcher"),
-            LauncherCooldownTicks = 60,
             DownAttack = down ?? Down(),
         };
     }

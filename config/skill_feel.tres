@@ -1,0 +1,14 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Skills/SkillFeelData.cs" id="1_feel"]
+
+[resource]
+script = ExtResource("1_feel")
+RotationEmptySeconds = 20.0
+RotationTolerance = 0.5
+MinDamageShare = 0.5
+MaxDamageShare = 2.5
+MaxJuggleTicks = 600
+MaxProtectedTicks = 60
+MaxCountedRecoveryTicks = 30
+MaxSearchStates = 200000

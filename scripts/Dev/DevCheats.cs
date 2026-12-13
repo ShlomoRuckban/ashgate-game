@@ -1,9 +1,13 @@
 #if DEBUG
+using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Commands;
+using Ashgate.Combat.Skills;
 using Ashgate.Enemies;
+using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.Dev;
@@ -170,6 +174,68 @@ public static class DevCheats
                 ? $"Hitboxes shown ({console.Hitboxes.Count} shapes)."
                 : "Hitboxes hidden.");
         }));
+
+        registry.Register(new ConsoleCommand("learn", "<skill> [rank]",
+            "Learns a skill or raises it to a rank, ignoring level and points. No rank: one rank up (rank 1 if not learned).", args =>
+        {
+            args.ExpectCount(1, 2);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var id = args[0];
+            if (skills.Find(id) is not { } skill) return CommandResult.Error($"Unknown skill '{id}'. Skills: {string.Join(", ", skills.Skills.Select(s => s.Id))}.");
+            var current = skills.Tree.Find(id)?.Rank ?? 0;
+            var rank = args.Count == 2 ? WholeNumber(args, 1) : current + 1;
+            if (rank < 1 || rank > skill.MaxRank) throw new CommandArgException($"Rank must be from 1 to {skill.MaxRank}.");
+            if (rank < current) return CommandResult.Error($"{id} is already rank {current}. Forget it first to go lower.");
+            var refused = Learn(skills.Tree, id, rank);
+            var now = skills.Tree.Find(id)?.Rank ?? 0;
+            return refused is null
+                ? CommandResult.Success($"{id} is rank {now}.")
+                : CommandResult.Error($"{id} stopped at rank {now}: {refused}.");
+        }));
+
+        registry.Register(new ConsoleCommand("forget", "<skill>", "Unlearns a skill and refunds its points (basic-set skills go back to rank 1).", args =>
+        {
+            args.ExpectCount(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var result = skills.Tree.Forget(args[0]);
+            return result == SkillTreeResult.Done
+                ? CommandResult.Success(skills.Tree.Find(args[0]) is { } kept ? $"{args[0]} is back to rank {kept.Rank}." : $"Forgot {args[0]}.")
+                : CommandResult.Error($"Cannot forget {args[0]}: {result}.");
+        }));
+
+        registry.Register(new ConsoleCommand("mp", "[value]", "Sets the player's MP (clamped to 0 to max). No argument shows it.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var mp = skills.User.Mp;
+            if (args.Count == 1) mp.Set(WholeNumber(args, 0));
+            return CommandResult.Success($"MP {mp.Current} / {mp.Max}.");
+        }));
+    }
+
+    /// <summary>
+    /// Unlocks <paramref name="skillId"/> if needed and ranks it up to <paramref name="rank"/>, with level and points out of
+    /// the way (points are still spent). Returns why the tree refused a step, or null when it reached the rank.
+    /// </summary>
+    public static SkillTreeResult? Learn(SkillTree tree, string skillId, int rank)
+    {
+        const int anyLevel = int.MaxValue;
+        while ((tree.Find(skillId)?.Rank ?? 0) < rank)
+        {
+            var points = tree.PointsSpent + tree.Data.PointsPerRank;
+            var result = tree.IsLearned(skillId) ? tree.RankUp(skillId, anyLevel, points) : tree.Unlock(skillId, anyLevel, points);
+            if (result != SkillTreeResult.Done) return result;
+        }
+        return null;
+    }
+
+    private static PlayerSkills? LocalSkills() => PlayerController.Local?.SkillProgress;
+
+    private static int WholeNumber(CommandArgs args, int index)
+    {
+        var value = args.Float(index);
+        if (value != MathF.Floor(value)) throw new CommandArgException($"'{args[index]}' is not a whole number.");
+        return (int)Math.Clamp(value, int.MinValue, int.MaxValue);
     }
 
     /// <summary>

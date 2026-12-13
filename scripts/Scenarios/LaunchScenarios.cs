@@ -723,7 +723,7 @@ public sealed class LauncherDodgeCancelScenario : Scenario
             .Check(Last, "Shift on the launcher's tick 2: dodged on its cancel window's first tick if within the dodge buffer, else dropped", ctx =>
             {
                 var player = LaunchWatch.Player(ctx);
-                var launcher = player.Motor.Chain.Tuning.Launcher;
+                var launcher = player.LaunchSkill!.Frames;
                 var withinBuffer = launcher.CancelWindow.Start - 2 <= player.Motor.Dodge.BufferTicks;
                 var during = DodgesDuring(_w.Launches[0].Frame, launcher.TotalTicks);
                 ctx.Log($"first launcher dodges: {string.Join(", ", during)}; within buffer: {withinBuffer}");
@@ -733,7 +733,7 @@ public sealed class LauncherDodgeCancelScenario : Scenario
             })
             .Check(Last, "Shift two ticks into the launcher's cancel window dodged on that tick", ctx =>
             {
-                var launcher = LaunchWatch.Player(ctx).Motor.Chain.Tuning.Launcher;
+                var launcher = LaunchWatch.Player(ctx).LaunchSkill!.Frames;
                 if (_w.Launches.Count != 2) return false;
                 var during = DodgesDuring(_w.Launches[1].Frame, launcher.TotalTicks);
                 ctx.Log($"second launcher dodges: {string.Join(", ", during)}");
@@ -788,8 +788,8 @@ public sealed class LaunchDataScenario : Scenario
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s) => s
-        .Check(5, "the player's attack data loaded without problems, with a launcher on a cooldown", ctx =>
-            LaunchWatch.Player(ctx) is { AttackDataProblems.Count: 0 } p && p.Motor.Chain.Tuning.LauncherCooldownTicks > 0)
+        .Check(5, "the player's attack and skill data loaded without problems, with a launcher on a cooldown", ctx =>
+            LaunchWatch.Player(ctx) is { AttackDataProblems.Count: 0, SkillDataProblems.Count: 0, LaunchSkill.CooldownTicks: > 0 })
         .Check(5, "every LMB hitbox reaches the dummy's feet at the launch height", ctx =>
         {
             var height = LaunchWatch.Dummy(ctx).State.Tuning.LaunchHeight;
@@ -822,7 +822,7 @@ public sealed class LaunchDataScenario : Scenario
             var box = player.LauncherHitbox;
             var spec = HitPipeline.Instance!.Attack(player.LauncherAttackId);
             return box is { Kind: AttackKind.Launcher, AttackTeam: Team.Players } && box.AttackId == player.LauncherAttackId
-                && spec is { Kind: AttackKind.Launcher } && spec.Damage == player.Motor.Chain.Tuning.Launcher.Damage;
+                && spec is { Kind: AttackKind.Launcher } && spec.Damage == player.LaunchSkill!.Hits[0].Hit.Damage;
         })
         .End(6);
 }

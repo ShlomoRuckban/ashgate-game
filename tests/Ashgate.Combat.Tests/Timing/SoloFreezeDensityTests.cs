@@ -4,7 +4,9 @@ using System.Text.RegularExpressions;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
+using Ashgate.Combat.Skills;
 using Ashgate.Combat.Tests.Attacks;
+using Ashgate.Combat.Tests.Skills;
 using Ashgate.Combat.Timing;
 using Xunit.Abstractions;
 
@@ -36,7 +38,8 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     // A window must start within this many world ticks of the string's start; strings run until it is covered.
     private const int WindowStartLimit = 40;
 
-    private sealed record Shipped(AttackChainTuning Attacks, DodgeTuning Dodge, GuardTuning Guard);
+    /// <param name="Launcher">The launch skill (the <c>S+L</c> sequence on the ground) at the rank and picks with the most hit-stop.</param>
+    private sealed record Shipped(AttackChainTuning Attacks, DodgeTuning Dodge, GuardTuning Guard, ResolvedSkill Launcher);
 
     private readonly record struct Hit(long Tick, int HitStop, string Attack);
 
@@ -109,6 +112,25 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         Assert.Equal(hitStops, DensestWindow(result.Value.Hits, 600, WindowStartLimit));
     }
 
+    [Fact]
+    public void A_skill_files_hit_stop_is_what_the_search_counts_for_it()
+    {
+        Assert.Equal(6, Assert.Single(Evaluate(LoadShipped(), [Act.Launcher])!.Value.Hits).HitStop);
+        var copy = ShippedSkills.CopyWithLauncherHitStop(12);
+        try
+        {
+            var result = Evaluate(LoadShipped(copy), [Act.Launcher]);
+            Assert.NotNull(result);
+            var hit = Assert.Single(result.Value.Hits);
+            Assert.Equal(("warrior.launcher.r1.h1", 12), (hit.Attack, hit.HitStop));
+            Assert.Equal(12, DensestWindow(result.Value.Hits, 600, WindowStartLimit));
+        }
+        finally
+        {
+            Directory.Delete(copy, recursive: true);
+        }
+    }
+
     /// <summary>
     /// Plays <paramref name="script"/> on a motor from rest, each action pressed on every tick until it
     /// takes effect (so at its earliest tick), then lets the last attack run out. Every attack but the
@@ -117,14 +139,14 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     /// </summary>
     private static (List<Hit> Hits, long WorldTicks)? Evaluate(Shipped shipped, List<Act> script)
     {
-        var sim = new AttackSim(shipped.Attacks, shipped.Dodge, guard: shipped.Guard, launcher: true, downAttack: true);
+        var sim = new AttackSim(shipped.Attacks, shipped.Dodge, guard: shipped.Guard, launcher: true, downAttack: true, launcherSkill: shipped.Launcher);
         var start = sim.Now;
         foreach (var act in script)
         {
             if (!Do(sim, act)) return null;
         }
         for (var i = 0; i < MaxWait; i++) Step(sim, default);
-        var hits = Hits(sim, shipped.Attacks);
+        var hits = Hits(sim, shipped.Attacks, shipped.Launcher);
         var lastActTick = sim.Now - MaxWait - start;
         return (hits.Select(h => h with { Tick = h.Tick - start }).ToList(), lastActTick + hits.Sum(h => h.HitStop));
     }
@@ -175,14 +197,19 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         return events;
     }
 
-    /// <summary>Each attack's first active tick (gameplay ticks), with its hit-stop; the down attack is left out.</summary>
-    private static List<Hit> Hits(AttackSim sim, AttackChainTuning chains)
+    /// <summary>Each attack's first active tick and each launcher hit's first live tick (gameplay ticks), with its hit-stop; the down attack is left out.</summary>
+    private static List<Hit> Hits(AttackSim sim, AttackChainTuning chains, ResolvedSkill launcher)
     {
         var hits = new List<Hit>();
         foreach (var r in sim.Log)
         {
-            AttackData? attack = r.Launcher ? chains.Launcher
-                : r.Slam ? chains.Slam
+            if (r.Launcher)
+            {
+                foreach (var h in launcher.Hits)
+                    if (r.AttackTick == h.Hit.Window.Start) hits.Add(new Hit(r.Tick, h.Hit.HitStopTicks, h.AttackId));
+                continue;
+            }
+            AttackData? attack = r.Slam ? chains.Slam
                 : r.AirStep is { } a ? chains.Air[a - 1]
                 : r.Step is { } s ? chains[s] : null;
             if (attack is null || r.Phase != AttackPhase.Active || r.AttackTick != attack.StartupTicks) continue;
@@ -223,7 +250,8 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         return best;
     }
 
-    private static Shipped LoadShipped()
+    /// <summary>The shipped player data; the skills from <paramref name="skillsDir"/> (default <c>config/skills/</c>).</summary>
+    private static Shipped LoadShipped(string? skillsDir = null)
     {
         var config = Path.Combine(RepoRoot(), "config");
         var attacks = ReadTres(Path.Combine(config, "warrior_attacks.tres"));
@@ -239,8 +267,6 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             BufferTicks = Int(chain, "BufferTicks"),
             Left = Chain("Left"),
             Right = Chain("Right"),
-            Launcher = Attack(chain["Launcher"]),
-            LauncherCooldownTicks = Int(chain, "LauncherCooldownTicks"),
             DownAttack = Attack(chain["DownAttack"]),
             Air = Chain("Air"),
             AirAttackGravityFactor = Float(chain, "AirAttackGravityFactor"),
@@ -250,7 +276,11 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             SlamFallSpeed = Float(chain, "SlamFallSpeed"),
         }.Sanitized(out var problems);
         Assert.Empty(problems);
-        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard));
+        var skills = ShippedSkills.Load(out var skillProblems, skillsDir);
+        Assert.Empty(skillProblems);
+        var launch = InputSequence.Parse(BufferedLaunchActions.Sequence);
+        var launcher = Assert.Single(skills, s => launch.Equals(s.Sequence) && s.StartsOn != SkillStart.Air);
+        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), launcher.AllVariants().MaxBy(v => v.TotalHitStopTicks)!);
     }
 
     private static AttackData ToAttack(Dictionary<string, string> f)

@@ -186,6 +186,29 @@ public sealed class SkillTree
         return SkillTreeResult.Done;
     }
 
+    /// <summary>
+    /// Unlearns one skill and refunds the points its ranks cost; its picks go with it (the dev console's <c>forget</c>).
+    /// A basic-set skill is always known, so it goes back to rank 1 without picks instead, refunding the ranks above 1
+    /// (rank 1 was free). Skills that need it as a prerequisite stay learned.
+    /// </summary>
+    public SkillTreeResult Forget(string skillId)
+    {
+        if (skillId is null || !_entries.ContainsKey(skillId)) return SkillTreeResult.UnknownSkill;
+        if (!_learned.TryGetValue(skillId, out var learned)) return SkillTreeResult.NotLearned;
+        if (_skills[skillId].Role == SkillRole.BasicSet)
+        {
+            PointsSpent = Math.Max(0, PointsSpent - (learned.Rank - 1) * Data.PointsPerRank);
+            Set(new LearnedSkill(skillId));
+            return SkillTreeResult.Done;
+        }
+        PointsSpent = Math.Max(0, PointsSpent - learned.Rank * Data.PointsPerRank);
+        _learned.Remove(skillId);
+        _resolved.Remove(skillId);
+        _stamps.Remove(skillId);
+        Revision++;
+        return SkillTreeResult.Done;
+    }
+
     public SkillTreeResult CanChooseBranch(SkillSection branch, int level)
     {
         if (branch is not (SkillSection.BranchA or SkillSection.BranchB)) return SkillTreeResult.NotABranch;

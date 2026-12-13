@@ -18,16 +18,16 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 
 - Third-person camera behind the character, free mouse-look. Camera-relative WASD movement.
 - **Basic attacks:** left and right mouse button chains. LMB chains up to about 3 quick attacks. Chains come from repeated clicks, not holding; a long press is kept for special moves (side swing, shield charge). Hit-stop, screen shake, knockback, launches and air juggles.
-- **Jump (Space)** is part of combat: Jump + LMB = aerial attack, LMB on a launched enemy continues the juggle, S + LMB in the air = downward slam.
+- **Jump (Space)** is part of combat: Jump + LMB = aerial attack, LMB on a launched enemy continues the juggle, S + LMB in the air = downward slam. Chaining air skills can keep the character hovering in the air for air combos.
 - **No juggle limit:** an enemy stays airborne as long as the player keeps landing launches. Balance comes from the cooldowns on launching attacks.
 - **Combo counter:** every hit on any enemy adds to it; it resets after a set time without landing a hit (timeout tunable in data). "Max combo" in the dungeon grade is the highest value it reached.
 - **Dodge (Shift + direction; Shift alone = backstep):** unlimited, with a committed animation and an invulnerability window the player has to time. No stamina.
 - **Shield charge (long press W+Shift):** fires only if the character has learned that skill in the skill tree. Otherwise a long press is a normal forward dodge, like a tap. The charge starts with super armor. Holding on keeps the character charging at no extra cost, at the charge's speed, with a push blast on each step that hits every enemy in a wide arc in front for a little damage, but without super armor: any hit from any side, melee or shot, breaks the charge, and the hit's own knockback or knockdown applies.
 - **Holstering:** characters can holster their weapons. While holstered, moving is an automatic sprint, faster than the normal run speed. (M3)
-- **Guard (Q):** hold to block frontal attacks, free to hold, slow movement, no attacking while guarding. Some enemy attacks are unblockable/guard-breaking and are telegraphed in **orange** instead of red. Blocking at the last moment is a **perfect guard** that staggers the attacker.
+- **Guard (Q):** hold to block frontal attacks, free to hold, slow movement, no attacking while guarding. Some enemy attacks are unblockable/guard-breaking and are telegraphed in **orange** instead of red. Blocking at the last moment is a **perfect guard** that staggers the attacker. Skills that hold the shield in front of the character in a defensive stance block and allow perfect guards too; orange attacks don't break a skill's guard (like a dodge in that respect).
 - **Down Attack (F):** hits enemies lying on the ground.
 - Enemy attacks are telegraphed with red floor zones (orange = can't be guarded).
-- **Resources:** HP, MP, and a **Wrath gauge** (placeholder name) that fills by dealing and taking damage. When full it enables an ultimate skill / empowered state. Wrath unlocks with the advanced class. No combat stamina.
+- **Resources:** HP, MP, and a **Wrath gauge** (placeholder name). Wrath unlocks with the advanced class and starts empty at the start of each run. Perfect guards fill it the most: each enemy hit a perfect guard catches adds a random amount from a range that equipment and passive skills can change. Dealing damage and taking hits fill it only a little. When full it enables an ultimate skill, which has special effects and gives the player a timed buff. The Warrior's buffs change numbers only (for example damage resistance or damage); future classes may also get speed buffs, depending on the class. No combat stamina.
 
 ## Skills
 
@@ -35,10 +35,10 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
   - `S+LMB`: launch attack.
   - `S+RMB`: defensive skill.
   - `A/D + long LMB`: side swing.
-- The **skillbar** has 9 slots, **keys 1 to 9**. A slot holds a skill without a sequence, or a shortcut to a skill with one. Firing a skill from its sequence or its key is identical: same effect, cost, cooldown and cancel rules, no penalty. A skillbar slot dims only while its skill is on cooldown or MP is short, or, for an ultimate, while the Wrath gauge isn't full; the HUD does not show cancel windows, players learn that timing by feel.
+- The **skillbar** has 9 slots, **keys 1 to 9**. A slot holds a skill without a sequence, or a shortcut to a skill with one, except skills that need a held direction (the side swing). Slots show no skill names. Firing a skill from its sequence or its key is identical: same effect, cost, cooldown and cancel rules, no penalty. A skillbar slot dims only while its skill is on cooldown or MP is short, or, for an ultimate, while the Wrath gauge isn't full; the HUD does not show cancel windows, players learn that timing by feel.
 - Short input buffer (~0.3 s).
-- If a skill is on cooldown or MP is short, its input falls back to basic attacks.
-- Skills cost MP and have cooldowns. Skills can cancel out of basic attack chains, and a skill can cancel into another skill during the current skill's cancel window.
+- If a skill can't fire (on cooldown, MP short), its input does nothing: it never falls back to basic attacks.
+- Skills cost MP and have cooldowns, paid when the skill fires and lost if it is cancelled or the player is knocked. Skills can cancel out of basic attack chains, basic attacks can cancel skills, and a skill can cancel into another skill during the current skill's cancel window. Each skill's data says what may cancel it and when: some skills can be cancelled, others must finish.
 - **Super armor** (on skills whose data gives it): while it lasts, no hit has any effect on the character (no flinch, knockback, knockdown, launch or pull, from any attack), and the damage still lands but reduced. The damage resistance is data per skill (default 30%, an estimate until playtested).
 
 ### Skill tree
@@ -49,7 +49,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 - **When the skill is used**, the game takes its rank's base data and applies the player's equipped items to work out the final numbers. They are fixed for that use, from the moment it starts. The server works them out from its own record of the player's ranks and items; the client predicts the same numbers for instant feedback, and the server's result wins.
 - At milestone ranks the player **chooses one of two modifiers** (for example "launches higher" or "pulls enemies in").
 - The advanced class adds its own skills to the tree.
-- **No character stat nodes, anywhere.**
+- **Passive skills:** permanent buffs that need no trigger, raised with skill points. A passive can raise stats (HP, MP, damage), change how something works (for example the perfect-guard Wrath range), or both.
 
 ## Runes
 
@@ -61,7 +61,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 
 ## Gear and loot
 
-- Gear drops with rarity. Gear can be **enhanced** with materials earned only by playing. Success chance falls at higher levels. A failure costs materials or a level but **never destroys the item**.
+- Gear drops with rarity. Equipped items can raise max MP and change skill numbers when a skill is used (see Skill tree). Gear can be **enhanced** with materials earned only by playing. Success chance falls at higher levels. A failure costs materials or a level but **never destroys the item**.
 - **Mob drops are shared on the ground** for the whole party. Whoever presses **R** first takes it, and that race is part of the fun. Rarity shows as a colored light beam.
 - **End-of-dungeon rewards are separate for each player.** Each player opens reward chests; their grade sets how many, not what is inside. Chest loot goes straight into that player's inventory and never drops to the floor, unless the player drops it.
 - Direct player-to-player trading. No auction house for now.
@@ -77,7 +77,8 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 ## Leveling
 
 - Level cap 20 in the slice. Advanced class choice at level 10. The choice is final for that character: a player who wants the other advanced class levels a new character.
-- Levels give skill points (see Skill tree).
+- Levels give skill points (see Skill tree) and can raise max HP and MP, never damage.
+- EXP comes from enemies killed during a run as well as from the end-of-dungeon reward.
 
 ## Classes
 
@@ -85,7 +86,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 - Each class has its own base weapon type: **Shaman**: staff. **Warrior**: sword and shield. **Hunter**: bow or dagger.
 - "Hunter" is a working name, to be replaced (for example by Ranger) before any release, so the class lineup stays our own (SR decision, 2026-12-12).
 - An advanced class can change the weapon style. Examples only: Shaman: melee staff or magic staff. Warrior: greatsword; bulwark shield and sword; or a smaller shield and sword with faster attacks. Hunter: bow mastery with a small dagger, keeping bow and arrow skills.
-- Slice class: **Warrior** (sword and shield), two advanced branches (names and identities to be decided).
+- Slice class: **Warrior** (sword and shield), two advanced branches (names to be decided): guard and control, keeping sword and shield; and fast blade, with the shield carried on the back and the one-handed sword wielded with both hands (not a greatsword).
 - Each class has its own **movement skill**, for example a shield charge for shield users and a teleport for the shaman. These are skills (milestone 5).
 
 ## Social

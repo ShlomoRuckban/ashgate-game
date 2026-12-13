@@ -297,10 +297,10 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
         LastHitOwnTick = _state.Tick;
         if (hit.Outcome == HitOutcome.Hit && _state.TakesHitStop) _hitStop.Start(hit.Tick, hit.Reaction.HitStopTicks);
         // The resolver's direction (ADR 0004); worked out here only when the event carries none.
-        var away = hit.Away != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Away.X, 0f, hit.Away.Y) : AwayFrom(hit.AttackerId);
+        var away = hit.Push != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Push.X, 0f, hit.Push.Y) : AwayFrom(hit.AttackerId);
         var wasAirborne = _state.State == TargetState.Airborne;
         var popsBefore = _state.PopsUsed;
-        _state.TakeHit(hit.Outcome, away, hit.Reaction, 1f / GameTime.BaseTicksPerSecond, hit.Kind);
+        _state.TakeHit(hit.Outcome, away, hit.Reaction, 1f / GameTime.BaseTicksPerSecond, hit.Kind, launchHeightFactor: hit.LaunchHeightFactor);
         if (hit.Outcome == HitOutcome.Hit && hit.Kind == AttackKind.Basic && wasAirborne
             && _state.State == TargetState.Airborne && _state.PopsUsed == popsBefore)
             StartJolt(away);

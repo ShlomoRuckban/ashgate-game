@@ -46,20 +46,20 @@ public sealed class EnemyLife
 
     /// <summary>
     /// Applies a resolved hit on this enemy. <paramref name="away"/> is the knockback direction
-    /// (the event's <see cref="HitEvent.Away"/> in X and Z, unless the caller works it out).
+    /// (the event's <see cref="HitEvent.Push"/> in X and Z, unless the caller works it out).
     /// Returns whether this hit killed it (true only once), what the hit did to its body and the HP it removed.
     /// </summary>
     public EnemyHitResult ApplyHit(in HitEvent hit, Vector3 away, float tickSeconds = TargetStateMachine.DefaultTickSeconds)
     {
         if (IsDead) return new EnemyHitResult(false, TargetReaction.Ignored);
         var removed = hit.Outcome.Lands() ? Health.TakeDamage(hit.Damage, hit.Tick) : 0;
-        if (!IsDead) return new EnemyHitResult(false, State.TakeHit(hit.Outcome, away, hit.Reaction, tickSeconds, hit.Kind, hit.PoiseDamage), removed);
-        return new EnemyHitResult(true, State.TakeKillingHit(hit.Outcome, away, hit.Reaction, Tuning.DeathKnockbackMultiplier, tickSeconds, hit.Kind), removed);
+        if (!IsDead) return new EnemyHitResult(false, State.TakeHit(hit.Outcome, away, hit.Reaction, tickSeconds, hit.Kind, hit.PoiseDamage, hit.LaunchHeightFactor), removed);
+        return new EnemyHitResult(true, State.TakeKillingHit(hit.Outcome, away, hit.Reaction, Tuning.DeathKnockbackMultiplier, tickSeconds, hit.Kind, hit.LaunchHeightFactor), removed);
     }
 
-    /// <summary>Applies a resolved hit, knocking back along the event's own <see cref="HitEvent.Away"/>.</summary>
+    /// <summary>Applies a resolved hit, knocking back along the event's own <see cref="HitEvent.Push"/>.</summary>
     public EnemyHitResult ApplyHit(in HitEvent hit, float tickSeconds = TargetStateMachine.DefaultTickSeconds) =>
-        ApplyHit(hit, new Vector3(hit.Away.X, 0f, hit.Away.Y), tickSeconds);
+        ApplyHit(hit, new Vector3(hit.Push.X, 0f, hit.Push.Y), tickSeconds);
 }
 
 /// <summary>

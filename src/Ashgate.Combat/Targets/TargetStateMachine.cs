@@ -227,6 +227,12 @@ public sealed class TargetStateMachine
     // Scales launch and pop rises; only a killing blow sets it (TakeKillingHit).
     private float _riseScale = 1f;
 
+    // A launcher that pulls in launches once the pull's drive has run: steps left until then (0 = none), its height factor,
+    // and whether its hit broke the poise (which earns the launch through super armor, as for a hit that launches at once).
+    private int _launchDelay;
+    private float _pendingLaunchFactor = 1f;
+    private bool _pendingBrokePoise;
+
     // Set only during a killing blow: armor and super armor no longer matter once the target dies.
     private bool _killingBlow;
 
@@ -324,7 +330,7 @@ public sealed class TargetStateMachine
     /// <summary>The body's height (feet) as of the last <see cref="SyncAfterMove"/>, metres.</summary>
     public float Height => _height;
 
-    /// <summary>Highest the feet may get in the current airtime: the launch floor plus <see cref="TargetTuning.LaunchHeight"/>.</summary>
+    /// <summary>Highest the feet may get in the current airtime: the launch floor plus the launch's height (<see cref="Launch"/>).</summary>
     public float PeakHeight => _peakHeight;
 
     /// <summary>Peak of the latest launch or pop in the current airtime; the next pop peaks at least <see cref="TargetTuning.PopPeakDrop"/> lower.</summary>
@@ -345,11 +351,18 @@ public sealed class TargetStateMachine
     /// the target at all. A target that isn't <see cref="Launchable"/> takes a launcher as a basic hit, and
     /// basic hits don't pop it. An <see cref="Unflinchable"/> target reacts only as described there.
     /// Returns <see cref="TargetReaction.Absorbed"/> when poise or super armor kept the target from moving.
+    /// A launch goes to the launch height times <paramref name="launchHeightFactor"/> (<see cref="Launch"/>).
     /// </summary>
-    public TargetReaction TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic, int poiseDamage = 0)
+    public TargetReaction TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic, int poiseDamage = 0, float launchHeightFactor = 1f) =>
+        React(outcome, kind, poiseDamage, launchHeightFactor, 0);
+
+    // pullTicks > 0: a launch from the ground waits that many steps (the pull's drive), flinching meanwhile.
+    private TargetReaction React(HitOutcome outcome, AttackKind kind, int poiseDamage, float launchHeightFactor, int pullTicks)
     {
         if (outcome != HitOutcome.Hit || State is TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead)
             return TargetReaction.Ignored;
+        // A later hit ends a launch still waiting for its pull; a new pull-launch below sets its own.
+        _launchDelay = 0;
         var wasBroken = Poise.State == PoiseState.Broken;
         if (!_killingBlow && !Poise.TakeHit(poiseDamage, HoldsPoise)) return TargetReaction.Absorbed;
         var breaksPoise = !wasBroken && Poise.State == PoiseState.Broken;
@@ -358,7 +371,18 @@ public sealed class TargetStateMachine
         if (superArmor && !LaunchRuleOpen) return TargetReaction.Absorbed;
         if (kind == AttackKind.Launcher && launchable && RelaunchGuardTicksLeft == 0)
         {
-            Launch();
+            // Super armor isn't pulled: it launches at once, as without a pull.
+            if (pullTicks > 0 && State != TargetState.Airborne && !superArmor)
+            {
+                // The drive's last move is on step pullTicks; the launch comes on the step after it.
+                State = TargetState.Flinch;
+                StateTicksLeft = pullTicks + 1;
+                _launchDelay = pullTicks + 1;
+                _pendingLaunchFactor = launchHeightFactor;
+                _pendingBrokePoise = breaksPoise;
+                return TargetReaction.Moved;
+            }
+            Launch(launchHeightFactor);
             return TargetReaction.Moved;
         }
         if (State == TargetState.Airborne)
@@ -383,14 +407,15 @@ public sealed class TargetStateMachine
     };
 
     /// <summary>
-    /// Sends the target up so its feet peak <see cref="TargetTuning.LaunchHeight"/>
-    /// above the floor it last stood on (or above where it is now, if it fell
-    /// below that floor), and gives it a fresh set of pops. Also from the air:
+    /// Sends the target up so its feet peak <see cref="TargetTuning.LaunchHeight"/> times <paramref name="heightFactor"/>
+    /// (kept inside <see cref="AttackSpec"/>'s factor limits) above the floor it last stood on (or above where it is now, if it fell
+    /// below that floor), never more than <see cref="TargetTuning.MaxLaunchHeight"/>, and gives it a fresh set of pops. Also from the air:
     /// only a new launch restores the full height. It goes straight up: a
     /// knockback still running from an earlier hit stops. Not while down, getting up, spawning or dead.
     /// </summary>
-    public void Launch()
+    public void Launch(float heightFactor = 1f)
     {
+        _launchDelay = 0;
         if (State is TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return;
         _planar = Vector2.Zero;
         _planarTicksLeft = 0;
@@ -399,7 +424,7 @@ public sealed class TargetStateMachine
         _popsUsed = 0;
         // Off a ledge the last floor is above it: measuring from there would send it past every hitbox.
         var from = OnFloor ? _floorHeight : MathF.Min(_floorHeight, _height);
-        _peakHeight = from + Tuning.LaunchHeight * _riseScale;
+        _peakHeight = from + JuggleMath.LaunchPeakHeight(Tuning, heightFactor, _riseScale);
         _lastPeak = _peakHeight;
         _verticalSpeed = SpeedForRise(_peakHeight - _height);
     }
@@ -456,7 +481,7 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// Applies a resolved hit with its <paramref name="reaction"/>: a landed hit
-    /// reacts as <see cref="TakeHit(HitOutcome, AttackKind, int)"/> and, if the target is
+    /// reacts as <see cref="TakeHit(HitOutcome, AttackKind, int, float)"/> and, if the target is
     /// still on its feet, is knocked back along
     /// <paramref name="away"/> (horizontal part; the attacker-to-target direction),
     /// covering the knockback distance in its ticks of
@@ -464,46 +489,57 @@ public sealed class TargetStateMachine
     /// A staggered target keeps its stagger and isn't knocked back. A launched or
     /// popped target isn't either: the launch is its reaction, straight up, so it
     /// stays in reach of the juggle. An armored (<see cref="Poise"/>) or <see cref="Unflinchable"/> target isn't either.
+    /// A launcher whose reaction pulls in (<see cref="KnockbackMode.PullIn"/>) on a target on the ground pulls first:
+    /// the target flinches through the pull's drive and launches from where it ends, on the step after its last move.
     /// Returns what the hit did, as the other overload.
     /// </summary>
     public TargetReaction TakeHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic,
-        int poiseDamage = 0)
+        int poiseDamage = 0, float launchHeightFactor = 1f)
     {
         if (outcome != HitOutcome.Hit) return TargetReaction.Ignored;
         var wasStaggered = State == TargetState.Staggered;
-        var result = TakeHit(outcome, kind, poiseDamage);
-        if (result != TargetReaction.Moved) return result;
-        if (wasStaggered || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return result;
-        if (!reaction.HasKnockback || !(tickSeconds > 0f) || !float.IsFinite(tickSeconds)) return result;
         var planar = new Vector2(away.X, away.Z);
-        if (!float.IsFinite(planar.X) || !float.IsFinite(planar.Y) || planar.LengthSquared() < 1e-8f) return result;
+        var canPush = !wasStaggered && reaction.HasKnockback && tickSeconds > 0f && float.IsFinite(tickSeconds)
+            && float.IsFinite(planar.X) && float.IsFinite(planar.Y) && planar.LengthSquared() >= 1e-8f;
+        var pullTicks = canPush && !_killingBlow && kind == AttackKind.Launcher && reaction.Mode == KnockbackMode.PullIn ? reaction.KnockbackTicks : 0;
+        var result = React(outcome, kind, poiseDamage, launchHeightFactor, pullTicks);
+        if (result != TargetReaction.Moved || !canPush) return result;
+        if (State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return result;
         var direction = Vector2.Normalize(planar);
         var speed = reaction.KnockbackDistance / (reaction.KnockbackTicks * tickSeconds);
         Drive(new Vector3(direction.X, 0f, direction.Y) * speed, reaction.KnockbackTicks);
         return result;
     }
 
-    /// <summary>(Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch. Not while launched, down, getting up, spawning or dead.</summary>
+    /// <summary>
+    /// (Re)starts a stagger of <see cref="TargetTuning.StaggerTicks"/>, replacing a flinch and dropping a launch still waiting for its pull.
+    /// Not while launched, down, getting up, spawning or dead.
+    /// </summary>
     public void Stagger()
     {
         if (Tuning.StaggerTicks <= 0 || State is TargetState.Airborne or TargetState.Downed or TargetState.GettingUp or TargetState.Spawning or TargetState.Dead) return;
+        _launchDelay = 0;
         State = TargetState.Staggered;
         StateTicksLeft = Tuning.StaggerTicks;
     }
 
     /// <summary>
     /// Applies the hit that killed the target, then makes it <see cref="Die"/>: the hit reacts as
-    /// <see cref="TakeHit(HitOutcome, Vector3, HitReaction, float, AttackKind, int)"/>, with its knockback
+    /// <see cref="TakeHit(HitOutcome, Vector3, HitReaction, float, AttackKind, int, float)"/>, with its knockback
     /// distance and any launch or pop rise scaled by <paramref name="multiplier"/> (0 = drops in place).
     /// So the body still slides or flies from the killing blow, then lies still. Neither poise nor
     /// <see cref="Unflinchable"/> stops it: an armored target reacts to its killing blow too, though the launch rule still applies.
+    /// A killing launcher launches at once, without waiting for a pull-in. A pull-in or knock-aside is never lengthened (the
+    /// resolver measured it to stop short of the attacker), only shortened by a multiplier below 1.
     /// </summary>
-    public TargetReaction TakeKillingHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float multiplier, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic)
+    public TargetReaction TakeKillingHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float multiplier, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic,
+        float launchHeightFactor = 1f)
     {
         _riseScale = float.IsFinite(multiplier) && multiplier >= 0f ? multiplier : 1f;
-        var scaled = (reaction with { KnockbackDistance = reaction.KnockbackDistance * _riseScale }).Clamped();
+        var pushScale = reaction.Mode == KnockbackMode.Away ? _riseScale : MathF.Min(_riseScale, 1f);
+        var scaled = (reaction with { KnockbackDistance = reaction.KnockbackDistance * pushScale }).Clamped();
         _killingBlow = true;
-        var result = TakeHit(outcome, away, scaled, tickSeconds, kind);
+        var result = TakeHit(outcome, away, scaled, tickSeconds, kind, launchHeightFactor: launchHeightFactor);
         _killingBlow = false;
         _riseScale = 1f;
         Die();
@@ -520,6 +556,7 @@ public sealed class TargetStateMachine
     {
         State = TargetState.Dead;
         StateTicksLeft = 0;
+        _launchDelay = 0;
         _popsUsed = 0;
         InvulnerableTicksLeft = 0;
         RelaunchGuardTicksLeft = 0;
@@ -547,10 +584,11 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// Stops all motion and makes the target airborne until its next floor contact (teleports).
-    /// It changes no state but Airborne: a spawning or dead target stays so, with its timers.
+    /// It changes no state but Airborne: a spawning or dead target stays so, with its timers. A launch waiting for a pull-in is dropped.
     /// </summary>
     public void Stop()
     {
+        _launchDelay = 0;
         _planar = Vector2.Zero;
         _planarTicksLeft = 0;
         _verticalSpeed = 0f;
@@ -569,6 +607,9 @@ public sealed class TargetStateMachine
         if (Frozen) return;
         Tick++;
         if (delta > 0f && float.IsFinite(delta)) _tickSeconds = delta;
+        // Checked again when it fires, as the hit itself checks: a target that re-armored, or whose launch window closed, during the pull stays on the ground.
+        if (_launchDelay > 0 && --_launchDelay == 0 && Launchable && !(Unflinchable && !_pendingBrokePoise && !LaunchRuleOpen))
+            Launch(_pendingLaunchFactor);
         StepMotion(delta);
         if (State is not (TargetState.Spawning or TargetState.Dead)) Poise.Step();
         if (InvulnerableTicksLeft > 0) InvulnerableTicksLeft--;

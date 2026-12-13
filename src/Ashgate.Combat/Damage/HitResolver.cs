@@ -54,13 +54,14 @@ public sealed class HitResolver
     /// Adds an attack. Registering the same spec again is fine; returns false
     /// (and keeps the existing spec) when the id already has a different one.
     /// The spec's <see cref="AttackSpec.Reaction"/> is kept inside <see cref="HitReaction"/>'s limits,
-    /// whatever the client sent (<see cref="HitReaction.Clamped"/>). A spec with an undefined
+    /// whatever the client sent (<see cref="HitReaction.Clamped"/>), and so is its launch height factor
+    /// (<see cref="AttackSpec.ClampLaunchHeightFactor"/>). A spec with an undefined
     /// <see cref="AttackSpec.Source"/> is refused (returns false), so no guard check guesses its source.
     /// </summary>
     public bool RegisterAttack(AttackSpec spec)
     {
         if (!Enum.IsDefined(spec.Source)) return false;
-        spec = spec with { Reaction = spec.Reaction.Clamped() };
+        spec = spec with { Reaction = spec.Reaction.Clamped(), LaunchHeightFactor = AttackSpec.ClampLaunchHeightFactor(spec.LaunchHeightFactor) };
         if (_attacks.TryGetValue(spec.Id, out var existing)) return existing == spec;
         _attacks[spec.Id] = spec;
         return true;
@@ -150,7 +151,7 @@ public sealed class HitResolver
 
             var firstTouch = activation.Hits.FirstTouch(claim.TargetId, claim.Tick);
             var targetPose = _poseOf?.Invoke(claim.TargetId);
-            var (from, away) = Source(attack, activation.SourceId, activation.FixedSource, claim.AttackerId, targetPose);
+            var (from, away, sourcePose) = Source(attack, activation.SourceId, activation.FixedSource, claim.AttackerId, targetPose);
             var guard = state.Guard;
             // A missing source position counts as from the front.
             var facesAttacker = guard is { } g && targetPose is { } tp
@@ -168,9 +169,22 @@ public sealed class HitResolver
                 damage = Math.Clamp(damage, 0, left);
                 _dealtThisBatch[claim.TargetId] = _dealtThisBatch.GetValueOrDefault(claim.TargetId) + damage;
             }
+            var reaction = landed ? attack.Reaction : default;
+            System.Numerics.Vector2? push = null;
+            if (landed && reaction.Mode != KnockbackMode.Away)
+            {
+                // A projectile's pull reels the target in to whoever shot it, not to the shot itself.
+                var origin = reaction.Mode == KnockbackMode.PullIn && attack.Source == GuardSource.Projectile ? _poseOf?.Invoke(claim.AttackerId) : sourcePose;
+                // Without both poses a pull or knock-aside can't be worked out, so the target isn't moved at all.
+                var (direction, distance, ticks) = origin is { } sourceAt && targetPose is { } targetAt
+                    ? KnockbackRules.Resolve(reaction, sourceAt, targetAt.Position)
+                    : (System.Numerics.Vector2.Zero, 0f, 0);
+                push = direction;
+                reaction = reaction with { KnockbackDistance = distance, KnockbackTicks = ticks };
+            }
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick,
-                landed ? attack.Reaction : default, landed && firstLanded && attack.FreezesAttacker, attack.Kind, away, landed ? attack.PoiseDamageDealt : 0,
-                landed && attack.BreakDamage is not null ? attack.BreakDamageDealt : null));
+                reaction, landed && firstLanded && attack.FreezesAttacker, attack.Kind, away, landed ? attack.PoiseDamageDealt : 0,
+                landed && attack.BreakDamage is not null ? attack.BreakDamageDealt : null, push, landed ? attack.LaunchHeightFactor : 1f));
         }
         _pending.Clear();
         return _events;
@@ -181,18 +195,19 @@ public sealed class HitResolver
     /// A caster source is the fixed pose the activation was opened with, else the attacker's current pose.
     /// A projectile counts as coming from straight back along its travel, so a grazing or fast shot is
     /// guarded by facing where it came from, and it pushes along its travel.
+    /// Also returns the source's pose, which pull-in and knock-aside hits measure from (null when unknown).
     /// </summary>
-    private (System.Numerics.Vector2? From, System.Numerics.Vector2 Away) Source(
+    private (System.Numerics.Vector2? From, System.Numerics.Vector2 Away, BodyPose? Pose) Source(
         AttackSpec attack, ulong? sourceId, BodyPose? fixedSource, ulong attackerId, BodyPose? targetPose)
     {
         if (attack.Source == GuardSource.Projectile)
         {
-            if (sourceId is not { } id || _poseOf?.Invoke(id) is not { } projectile) return (null, default);
+            if (sourceId is not { } id || _poseOf?.Invoke(id) is not { } projectile) return (null, default, null);
             var travel = projectile.Forward;
-            return (targetPose is { } t ? t.Position - travel : null, travel);
+            return (targetPose is { } t ? t.Position - travel : null, travel, projectile);
         }
-        if ((fixedSource ?? _poseOf?.Invoke(attackerId)) is not { } caster) return (null, default);
-        return (caster.Position, targetPose is { } to ? GuardRules.Away(caster, to.Position) : default);
+        if ((fixedSource ?? _poseOf?.Invoke(attackerId)) is not { } caster) return (null, default, null);
+        return (caster.Position, targetPose is { } to ? GuardRules.Away(caster, to.Position) : default, caster);
     }
 
     /// <summary>Only the down attack hits a downed target, and it hits nothing else; nothing hits a target floored, getting up, spawning or dead.</summary>

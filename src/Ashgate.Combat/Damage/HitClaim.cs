@@ -9,10 +9,24 @@ namespace Ashgate.Combat.Damage;
 /// <see cref="PoiseDamage"/> is what a landed hit takes off the target's poise (null = its damage).
 /// <see cref="FreezesAttacker"/> false means a landed hit never freezes the attacker (telegraph zones: not the caster's own swing).
 /// <see cref="BreakDamage"/> is what a landed hit takes off a boss's break gauge (null = its damage).
+/// <see cref="LaunchHeightFactor"/> scales the launch height of a launcher hit (1 = the target's own launch height).
 /// </summary>
 public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, HitReaction Reaction = default, AttackKind Kind = AttackKind.Basic,
-    GuardSource Source = GuardSource.Caster, int? PoiseDamage = null, bool FreezesAttacker = true, int? BreakDamage = null)
+    GuardSource Source = GuardSource.Caster, int? PoiseDamage = null, bool FreezesAttacker = true, int? BreakDamage = null, float LaunchHeightFactor = 1f)
 {
+    /// <summary>Lowest launch height factor the resolver allows.</summary>
+    public const float MinLaunchHeightFactor = 0.5f;
+
+    /// <summary>
+    /// Highest launch height factor the resolver allows; the target's <see cref="Targets.TargetTuning.MaxLaunchHeight"/> still caps the height.
+    /// At the default launch height (1.4 m) it peaks at 2.52 m, inside a jumping player's air-attack reach (a data test checks it).
+    /// </summary>
+    public const float MaxLaunchHeightFactor = 1.8f;
+
+    /// <summary>A launch height factor inside the limits; one that isn't finite is 1.</summary>
+    public static float ClampLaunchHeightFactor(float factor) =>
+        float.IsFinite(factor) ? Math.Clamp(factor, MinLaunchHeightFactor, MaxLaunchHeightFactor) : 1f;
+
     /// <summary>The poise a landed hit takes: <see cref="PoiseDamage"/>, or the damage when it is unset; never below 0.</summary>
     public int PoiseDamageDealt => Math.Max(0, PoiseDamage ?? Damage);
 
@@ -65,9 +79,18 @@ public enum TargetPosture
 /// <see cref="KnockbackDistance"/> metres away from the attacker over
 /// <see cref="KnockbackTicks"/> ticks of its own clock. Zero or less means none.
 /// <see cref="KnocksDown"/> floors a player it lands on instead of flinching them.
+/// <see cref="Mode"/> says which way the knockback goes (<see cref="KnockbackRules"/>): away from the attacker,
+/// pulled in to <see cref="PullStopDistance"/> metres from it, or aside off its line of travel.
 /// </summary>
-public readonly record struct HitReaction(int HitStopTicks, float KnockbackDistance, int KnockbackTicks, bool KnocksDown = false)
+public readonly record struct HitReaction(int HitStopTicks, float KnockbackDistance, int KnockbackTicks, bool KnocksDown = false,
+    KnockbackMode Mode = KnockbackMode.Away, float PullStopDistance = 0f)
 {
+    /// <summary>Farthest from the attacker a pull-in may stop, in metres.</summary>
+    public const float MaxPullStopDistance = 3f;
+
+    /// <summary>Nearest to the attacker a pull-in may stop, in metres: about a player's and an enemy's body radius together.</summary>
+    public const float MinPullStopDistance = 1f;
+
     /// <summary>Longest hit-stop allowed (half a second at 60 ticks).</summary>
     public const int MaxHitStopTicks = 30;
 
@@ -84,13 +107,22 @@ public readonly record struct HitReaction(int HitStopTicks, float KnockbackDista
 
     /// <summary>
     /// A copy inside the limits: hit-stop 0 to <see cref="MaxHitStopTicks"/>, knockback 0 to
-    /// <see cref="MaxKnockbackDistance"/> (not finite = 0), knockback ticks 0 (none) to <see cref="MaxKnockbackTicks"/>.
+    /// <see cref="MaxKnockbackDistance"/> (not finite = 0), knockback ticks 0 (none) to <see cref="MaxKnockbackTicks"/>,
+    /// an unknown mode is <see cref="KnockbackMode.Away"/>, the pull stop 0 to <see cref="MaxPullStopDistance"/> (not finite = 0),
+    /// and at least <see cref="MinPullStopDistance"/> for a pull-in.
     /// </summary>
-    public HitReaction Clamped() => new(
-        Math.Clamp(HitStopTicks, 0, MaxHitStopTicks),
-        float.IsFinite(KnockbackDistance) ? Math.Clamp(KnockbackDistance, 0f, MaxKnockbackDistance) : 0f,
-        Math.Clamp(KnockbackTicks, 0, MaxKnockbackTicks),
-        KnocksDown);
+    public HitReaction Clamped()
+    {
+        var mode = Enum.IsDefined(Mode) ? Mode : KnockbackMode.Away;
+        var minStop = mode == KnockbackMode.PullIn ? MinPullStopDistance : 0f;
+        return new(
+            Math.Clamp(HitStopTicks, 0, MaxHitStopTicks),
+            float.IsFinite(KnockbackDistance) ? Math.Clamp(KnockbackDistance, 0f, MaxKnockbackDistance) : 0f,
+            Math.Clamp(KnockbackTicks, 0, MaxKnockbackTicks),
+            KnocksDown,
+            mode,
+            float.IsFinite(PullStopDistance) ? Math.Clamp(PullStopDistance, minStop, MaxPullStopDistance) : minStop);
+    }
 }
 
 /// <summary>Who fights whom. Attacks never hit their own team (no friendly fire).</summary>
@@ -132,6 +164,8 @@ public readonly record struct HitClaim(
 /// <see cref="PoiseDamage"/> is what it takes off the target's poise (0 unless it lands).
 /// <see cref="BreakDamage"/> is what a landed hit takes off a boss's break gauge; null when the attack sets none, which
 /// means the hit's damage (<see cref="BreakDamageDealt"/>).
+/// <see cref="PushDirection"/> is a landed pull-in or knock-aside hit's knockback direction, null when the knockback goes along
+/// <see cref="Away"/>; drive the knockback along <see cref="Push"/>. <see cref="LaunchHeightFactor"/> is the attack's for a landed hit, else 1.
 /// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
@@ -145,8 +179,13 @@ public readonly record struct HitEvent(
     AttackKind Kind = AttackKind.Basic,
     System.Numerics.Vector2 Away = default,
     int PoiseDamage = 0,
-    int? BreakDamage = null)
+    int? BreakDamage = null,
+    System.Numerics.Vector2? PushDirection = null,
+    float LaunchHeightFactor = 1f)
 {
+    /// <summary>The ground direction a landed hit's knockback drives the target: <see cref="PushDirection"/>, else <see cref="Away"/>.</summary>
+    public System.Numerics.Vector2 Push => PushDirection ?? Away;
+
     /// <summary>The break gauge this hit takes: 0 unless it lands, else <see cref="BreakDamage"/> or the damage.</summary>
     public int BreakDamageDealt => !Outcome.Lands() ? 0 : Math.Max(0, BreakDamage ?? Damage);
 }

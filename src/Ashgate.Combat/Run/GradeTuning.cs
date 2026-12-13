@@ -62,7 +62,7 @@ public sealed record GradeLimits(double S, double A, double B, double C)
     }
 }
 
-/// <summary>What an overall grade gives: an EXP multiplier and a reward chest count (shown only, until EXP and chests exist).</summary>
+/// <summary>What an overall grade gives: an EXP multiplier on the dungeon's base EXP (<see cref="RunExp"/>) and a reward chest count (shown only, until chests exist).</summary>
 public sealed record GradeReward(double ExpMultiplier, int Chests);
 
 /// <summary>
@@ -90,7 +90,11 @@ public sealed record GradeTuning
     /// <summary>The best overall grade a player with a D in any category can get.</summary>
     public Grade AnyDCap { get; init; } = Grade.B;
 
+    /// <summary>EXP a cleared run of this dungeon gives before the overall grade's multiplier (estimate, unmeasured).</summary>
+    public int BaseExp { get; init; } = 300;
+
     public const double MaxExpMultiplier = 10;
+    public const int MaxBaseExp = 1_000_000;
     public const int MaxChests = 20;
 
     public static bool HigherIsBetter(GradeCategory category) => category == GradeCategory.MaxCombo;
@@ -174,7 +178,14 @@ public sealed record GradeTuning
             RewardC = Reward(RewardC, Grade.C, nameof(RewardC)),
             RewardD = Reward(RewardD, Grade.D, nameof(RewardD)),
             AnyDCap = AnyDCap,
+            BaseExp = BaseExp,
         };
+
+        if (BaseExp < 0 || BaseExp > MaxBaseExp)
+        {
+            found.Add($"{nameof(BaseExp)} {BaseExp} must be 0 to {MaxBaseExp}; using {d.BaseExp}");
+            result = result with { BaseExp = d.BaseExp };
+        }
 
         GradeReward[] rewards = [result.RewardD, result.RewardC, result.RewardB, result.RewardA, result.RewardS];
         for (var i = 1; i < rewards.Length; i++)

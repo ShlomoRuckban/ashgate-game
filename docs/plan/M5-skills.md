@@ -72,7 +72,7 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
     - The ultimate costs no MP and has no cooldown of its own. The gauge empties on the ultimate's first active tick, so an interrupt during its startup keeps the gauge.
     - design.md says "an ultimate skill / empowered state": M5 builds the ultimate skill only (SR question).
 14. **EXP and levels.**
-    - The overall grade scales the end-of-dungeon EXP (design.md): a cleared run gives the dungeon's base EXP (data) times the grade's multiplier (`GradeReward.ExpMultiplier`), granted once, from the run's Cleared event. A failed run gives none. Enemies give no EXP of their own in M5 (SR question).
+    - The overall grade scales the end-of-dungeon EXP (design.md): a cleared run gives the dungeon's base EXP (data) times the grade's multiplier (`GradeReward.ExpMultiplier`), granted once, when the grade is final: two ticks after the clear, since the finishing blow's combo can still count on the tick after it (`RunTracker.IsGradeFinal`). A failed run gives none. Enemies give no EXP of their own in M5 (SR question).
     - The EXP needed per level up to 20 is data. At level 20, EXP stops counting.
     - Levels give skill points only. HP, MP and damage don't grow with level (design.md: no stat nodes; gear comes in M6).
 15. **Test room trainer.** Release builds have no dev console and nothing is saved, so the test room gets a placeholder trainer panel (set level 1, 10 or 20, reset the character). It ships in the Windows zip until saving and the town exist, like the dodge overlay and the practice hazard (#52, M2.3). SR question.
@@ -420,14 +420,14 @@ Acceptance:
 Depends on: M5.4b, M5.7a  
 Gate: none
 
-- The run's Cleared event adds its EXP (M5.7a) to the player's progress, once (assumption 14). The results screen shows the EXP gained and the new level instead of the multiplier alone.
+- Once the run's grade is final (two ticks after the Cleared event, `RunTracker.IsGradeFinal`), its EXP (M5.7a) is added to the player's progress, once (assumption 14). The results screen shows the EXP gained and the new level instead of the multiplier alone.
 - **Level HUD:** level and an EXP bar (placeholder look). A level-up shows a short placeholder notice.
 - The skill window shows the points earned from the level.
 - **Test room trainer** (assumption 15): a placeholder object in the test room that opens a panel with "level 1", "level 10", "level 20" and "reset character". It ships in release builds.
 - Dev console: `level <n>`, `exp <amount>`.
 
 Acceptance:
-- Scenario: a cleared scripted run with a known grade gives base EXP times that grade's multiplier on the Cleared event, before the results screen opens, and the results screen shows it; a failed run gives none; the EXP is granted once however long the results screen stays open.
+- Scenario: a cleared scripted run with a known grade gives base EXP times that grade's multiplier once the grade is final (two ticks after the Cleared event), and the results screen shows it; a failed run gives none; the EXP is granted once however long the results screen stays open.
 - Scenario: EXP that crosses two levels raises the level twice and gives two points.
 - Scenario: the trainer sets level 10 and the skill window then shows the points for level 10; "reset character" goes back to level 1 with the basic set only.
 - If M4.5c is merged, the run scenarios use its finishing step for the final room.

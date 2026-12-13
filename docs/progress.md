@@ -57,6 +57,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Changed numbers:** none (the dodge overlay's bottom margin, 96 to 160 px, is a debug overlay position; the minimum window size is new, 1152 x 648, the project's default size).
 - Checks run here (headless, under the scenario lock): `dotnet build Ashgate.sln` 0 warnings; `dotnet test Ashgate.sln` 2212 passed; import clean (no `ERROR`); smoke prints "Ashgate boot OK"; `tools/run-scenarios.sh` 284 of 284, no `leaked` line (`m5.3b-full1.log`, in the worker's scratchpad, not the repo).
 - Round 1 checks (headless, under the scenario lock): build 0 warnings; `dotnet test` 2214 passed; import clean; smoke "Ashgate boot OK"; `tools/run-scenarios.sh` 287 of 287, no `leaked` line (`m5.3b-full2.log`, worker's scratchpad).
+- Round 2 checks (headless, under the scenario lock, after merging `origin/dev`): build 0 warnings; `dotnet test` 2216 passed; import clean; smoke "Ashgate boot OK"; `tools/run-scenarios.sh` 288 of 288, no `leaked` line (`m5.3b-full3.log`, worker's scratchpad).
 - Review agents: round 1: test-runner PASS 284/284 at b1dbfc8; plan-reviewer NOT READY (screenshot, rendered by the orchestrator); designer round 1: 1 must-fix, 4 should-fix, fixed; notes handed off. Round 2: test-runner PASS 287/287 at 680140d; plan-reviewer READY; designer round 2: 2 should-fix (waiting key hid fallback, narrow windows), fixed; screenshot rendered by the orchestrator. Run by the orchestrator.
 
 ## 2026-12-13: M5.2c Skills in the game

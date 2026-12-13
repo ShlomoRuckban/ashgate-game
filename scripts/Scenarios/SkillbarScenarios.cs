@@ -448,6 +448,87 @@ public sealed class SkillbarReadyKeyBeatsNewerFallbackScenario : Scenario
 }
 
 /// <summary>
+/// A waiting key that can't start yet doesn't hide a newer key's fallback: during the launcher (fired from key 3), key 4
+/// for a ready test skill the launcher can't cancel into is seen on the launcher's tick 10, and key 3 (now cooling down) on
+/// its tick 12. Key 3's fallback click starts L1 on the first tick of the launcher's chain window, and key 4 still fires
+/// the test skill out of L1.
+/// </summary>
+public sealed class SkillbarWaitingKeyDoesNotHideFallbackScenario : Scenario
+{
+    private const string TestId = "warrior.test_strike";
+    private const int ReadySlot = 4;
+    private const int Begin = 20;
+    private const int Last = 140;
+
+    private readonly LaunchWatch _w = new();
+    private bool _readySent;
+    private bool _fallbackSent;
+    private readonly List<(int Frame, string Skill, ChainStep? Replaced, int ReplacedTick)> _skills = [];
+    private ChainStep? _lastStep;
+    private int _lastTick = -1;
+
+    public override string Name => "skillbar_waiting_key_does_not_hide_fallback";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            var record = SkillSession.Replace(player.PlayerId,
+                SkillCatalog.Current.SkillsOf(SkillSession.DefaultClass).Append(SkillbarBench.TestStrike(TestId)).ToList(), SkillbarBench.TreeWith(TestId));
+            if (record.Problems.Any()) throw new ScenarioFailure($"test record: {string.Join(" | ", record.Problems)}");
+            var unlock = record.Tree.Unlock(TestId, int.MaxValue, record.Tree.PointsSpent + record.Tree.Data.PointsPerRank);
+            if (unlock != SkillTreeResult.Done) throw new ScenarioFailure($"unlock: {unlock}");
+            player.ReloadSkills();
+            if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
+            if (player.LaunchSkill?.Data.CancelInto.Contains(TestId) != false) throw new ScenarioFailure("the launcher must not cancel into the test skill");
+            // Facing away from the dummy, so no hit-stop shifts the launcher's ticks.
+            _w.Setup(ctx, LaunchWatch.Start, Mathf.Pi);
+            SkillbarBench.BindLauncher(ctx);
+            if (record.Bar.Assign(ReadySlot, TestId) != SkillbarResult.Done) throw new ScenarioFailure("binding the test skill to slot 4");
+        }, "the launcher in slot 3, a ready test skill in slot 4 the launcher can't cancel into; player facing away from the dummy");
+        LaunchWatch.EveryFrame(s, _w, Begin, Last, Drive);
+        s.Check(Last, "key 3's fallback click started L1 on the first tick of the launcher's chain window", ctx =>
+            {
+                var launcher = SkillBench.Launcher(ctx);
+                var l1 = _w.Attacks.Starts.FirstOrDefault(a => a.Step == new ChainStep(AttackButton.Left, 1));
+                ctx.Log($"launches {string.Join(", ", _w.Launches)}; starts {string.Join(", ", _w.Attacks.Starts)}; skills {string.Join(", ", _skills)}; hits {_w.Hits.Count}; chain window from {launcher.Frames.ChainWindow.Start}");
+                return _readySent && _fallbackSent && _w.Launches.Count == 1 && _w.Hits.Count == 0 && _w.Attacks.Starts.Count == 1
+                    && l1.Frame > 0 && l1.Previous is null && l1.PreviousTick + 1 == launcher.Frames.ChainWindow.Start;
+            })
+            .Check(Last, "key 4 still fired the test skill afterwards, cutting L1 short in its skill cancel window", ctx =>
+            {
+                var l1 = LaunchWatch.Player(ctx).Motor.Chain.Tuning.Left[0];
+                return _skills.Count == 2 && _skills[1].Skill == TestId && _skills[1].Replaced == new ChainStep(AttackButton.Left, 1)
+                    && _skills[1].ReplacedTick + 1 >= l1.CancelWindow.Start;
+            })
+            .End(Last);
+    }
+
+    private void Drive(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        var chain = player.Motor.Chain;
+        if (ctx.Frame == Begin) _w.Attacks.Tap(ctx, SkillbarBench.Key);
+        if (player.LastEvents.HasFlag(MotorEvents.SkillStarted)) _skills.Add((ctx.Frame, chain.Skill?.Data.Id ?? "none", _lastStep, _lastTick));
+        _lastStep = chain.Step;
+        _lastTick = chain.Tick;
+        if (!chain.IsLauncher) return;
+        if (!_readySent && chain.Tick == 10 - AttackWatch.InputLatency)
+        {
+            _readySent = true;
+            _w.Attacks.Tap(ctx, InputActions.Skill(ReadySlot));
+        }
+        else if (!_fallbackSent && chain.Tick == 12 - AttackWatch.InputLatency)
+        {
+            _fallbackSent = true;
+            _w.Attacks.Tap(ctx, SkillbarBench.Key);
+        }
+    }
+}
+
+/// <summary>
 /// Key 3 tapped on the first floored tick of a knockdown fires nothing: not while floored, not after the get-up. A fresh
 /// press after the get-up fires the launcher.
 /// </summary>

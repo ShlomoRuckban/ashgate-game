@@ -330,6 +330,42 @@ public class SkillMotorTests
     }
 
     [Fact]
+    public void A_waiting_key_that_cannot_start_yet_does_not_hide_a_newer_keys_fallback_click()
+    {
+        var r = new Rig();
+        r.Sim.Key(1);
+        r.Sim.IdleUntil(r.Sim.Now + 40);
+        r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
+        var rise = r.Sim.Now;
+        r.Sim.IdleUntil(rise + 10);
+        // Vanish is ready but Rise doesn't cancel into it; Lunge is on cooldown.
+        r.Sim.Key(5);
+        r.Sim.IdleUntil(rise + 12);
+        r.Sim.Key(1);
+        r.Sim.IdleUntil(rise + 20);
+
+        Assert.Equal([(rise + 14, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts().Where(s => s.Tick >= rise));
+    }
+
+    [Fact]
+    public void A_newer_keys_fallback_does_not_use_up_an_older_key_waiting_for_a_cancel_window()
+    {
+        var r = new Rig();
+        r.Sim.Key(1);
+        r.Sim.IdleUntil(r.Sim.Now + 40);
+        r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
+        var rise = r.Sim.Now;
+        r.Sim.IdleUntil(rise + 10);
+        // Vanish waits for Rise to end; Lunge's fallback click starts L1 in Rise's chain window, and Vanish still fires after.
+        r.Sim.Key(5);
+        r.Sim.IdleUntil(rise + 12);
+        r.Sim.Key(1);
+        r.Sim.IdleUntil(rise + 40);
+
+        Assert.Contains(r.Sim.SkillStarts(), s => s.Skill == VanishId && s.Tick > rise + 14);
+    }
+
+    [Fact]
     public void A_skill_never_cancels_into_itself()
     {
         var r = new Rig(wrathFull: true);

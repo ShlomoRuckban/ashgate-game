@@ -779,10 +779,29 @@ public class SkillInputTests
         Assert.Equal(18, tuning.LongPressTicks);
         Assert.Equal(2, problems.Count);
         Assert.Contains("default", problems[1]);
-        Assert.Contains("can't cut L1", problems[1]);
+        Assert.Contains("long presses can't cut L1 short", problems[1]);
+        Assert.DoesNotContain("dodge", problems[1]);
 
-        new SkillInputTuning().Checked(shortWindow, new Ashgate.Combat.Movement.DodgeTuning(), out var defaultOnly);
-        Assert.Single(defaultOnly);
+        var tuning2 = new SkillInputTuning().Checked(shortWindow, new Ashgate.Combat.Movement.DodgeTuning(), out var defaultOnly);
+        Assert.Equal(18, tuning2.LongPressTicks);
+        var line = Assert.Single(defaultOnly);
+        Assert.Contains("long presses can't cut L1 short", line);
+        Assert.DoesNotContain("using", line);
+    }
+
+    [Fact]
+    public void The_cant_cut_line_names_only_what_fails()
+    {
+        var shortDodge = new Ashgate.Combat.Movement.DodgeTuning { RecoveryTicks = 2 };
+        Assert.Equal(17, shortDodge.TotalTicks);
+        new SkillInputTuning().Checked(CheckL1, shortDodge, out var dodgeOnly);
+        var line = Assert.Single(dodgeOnly);
+        Assert.Contains("long presses can't cut the dodge short", line);
+        Assert.DoesNotContain("L1", line);
+
+        var both = CheckL1 with { CancelWindow = new(9, 15) };
+        new SkillInputTuning().Checked(both, shortDodge, out var bothFail);
+        Assert.Contains("long presses can't cut L1 or the dodge short", Assert.Single(bothFail));
     }
 
     [Fact]

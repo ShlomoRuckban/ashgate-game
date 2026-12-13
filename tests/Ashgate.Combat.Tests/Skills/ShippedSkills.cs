@@ -161,7 +161,7 @@ internal static partial class ShippedSkills
     /// </summary>
     public static string CopyWithLauncherHitStop(int hitStopTicks)
     {
-        var dir = Directory.CreateTempSubdirectory("m5.2c-skills-").FullName;
+        var dir = Directory.CreateTempSubdirectory("ashgate-skill-copy-").FullName;
         foreach (var path in Directory.GetFiles(SkillsDir, "*.tres"))
         {
             var text = File.ReadAllText(path);

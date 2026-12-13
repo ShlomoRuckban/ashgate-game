@@ -401,7 +401,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (launch is null) problems.Add($"no skill '{LaunchSkillId}' to launch with; S+LMB on the ground is a plain click");
         foreach (var p in problems.Skip(catalog.Problems.Count)) GD.PushWarning($"[player] {Name}: {p}");
         SkillDataProblems = problems;
-        // The Wrath gauge (M5.6b) and the movement skill (M5.8) aren't in the game yet.
+        // No Wrath gauge and no movement skill exist in the game yet, so neither is passed.
         _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch);
         _syncedTreeRevision = -1;
     }

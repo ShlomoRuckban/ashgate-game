@@ -50,7 +50,16 @@ public sealed class SkillDataLoadedScenario : Scenario
             return player.SkillDataProblems.Count == 0 && !SkillBench.Progress(ctx).Problems.Any()
                 && player.LauncherHitbox is not null && SkillBench.Mp(ctx) == SkillBench.Progress(ctx).User.Mp.Max;
         })
-        .End(2);
+        .At(1, ctx => SkillBench.Progress(ctx).User.Mp.Set(40), "set MP to 40")
+        .Check(3, "the MP bar shows the player's MP", ctx =>
+        {
+            var hud = LifeBench.Hud(ctx);
+            var max = SkillBench.Progress(ctx).User.Mp.Max;
+            ctx.Log($"MP bar {hud.ShownMp}, fill {hud.MpFillRatio:0.000}, '{hud.ShownMpText}'");
+            return hud.ShownMp == (40, max) && Mathf.Abs(hud.MpFillRatio - 40f / max) < 0.001f && hud.ShownMpText == UI.HpHud.MpText(40, max);
+        })
+        .Screenshot(3, "mp_bar")
+        .End(4);
 }
 
 /// <summary>

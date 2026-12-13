@@ -353,6 +353,9 @@ Scenarios fail CI at random with `ERROR: 1 RID allocations of type 'P12GodotShap
 
 Acceptance:
 - Every per-call physics query / shape object in `scripts/` is freed deterministically (`using` or explicit dispose).
+- Every node that stores a physics query or a shape it created disposes it when the node is freed.
+- Before it quits, `ScenarioRunner` frees the scenario scene and waits for the finalizers of what it left, so shutdown never meets a wrapper the GC collected but didn't finalize.
+- A leak probe (finalizer thread blocked, a GC forced at the scenario's end) finds 0 leaked query objects and 0 leaked shapes on `boss_bot_lance` and `boot`.
 - The full scenario run passes repeatedly (several full runs, logs kept), with no RID leak line.
 
 ## M5.2c: Skills in the game

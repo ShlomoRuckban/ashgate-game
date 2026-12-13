@@ -4,43 +4,23 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **Release M3: Combat core** (#96) is open into `main` with the `needs-SR` label, with the full M3 playtest checklist. After SR merges it, tag `main` as `v0.3.0`. The M3 playtest follow-ups M3.9 to M3.12 are merged into `dev` (#100, #103, #104, #105); SR judges their feel with the next playtest.
+- **Release M3: Combat core** (#96) is merged into `main` and tagged `v0.3.0`. The M3 playtest follow-ups M3.9 to M3.12 are merged into `dev` (#100, #103, #104, #105); SR judges their feel with the next playtest.
 - 48 M3 working assumptions are posted on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
 - **M5: Skills** is planned in `plan/M5-skills.md` (M5.0, #23): 18 tasks in two orchestrator chats (see its "Chat split"). Gates work as in M3 and M4: M5.6b (Wrath, the one gate) merges on approval and SR playtests at the release. No M5 task depends on M4.5c (#114).
   - **First chat** (engine-free): M5.1c hit effects (#149), M5.1a skill data format (#24), M5.1b MP and cooldowns (#148), M5.2a skill input matching (#25), M5.3a skillbar rules (#26), M5.4a skill tree rules (#27), M5.6a Wrath gauge (#29), M5.7a EXP and levels (#30), M5.2b skills in the motor (#150), M5.2d long presses (#151).
   - **Second chat:** M5.2c skills in the game (#152), M5.3b skillbar in the game (#153), M5.5a Warrior base skills (#28), M5.4b skill window (#154), M5.7b EXP and levels in the game (#155), M5.8 shield charge (#156), M5.5b advanced branches (#157), M5.6b Wrath and the ultimates (#158, gate), then the summary docs PR and the release PR.
   - Task graph: M5.1c, M5.6a and M5.7a start together. M5.1c → M5.1a → M5.1b, M5.4a; M5.1b → M5.2a; M5.1a + M5.1b → M5.3a; M5.1a + M5.1b + M5.1c + M5.2a → M5.2b → M5.2d; M5.2b + M5.2d + M5.3a + M5.4a → M5.2c; M5.2c + M5.3a → M5.3b; M5.3b + M5.4a → M5.5a → M5.4b, M5.8; M5.4b + M5.7a → M5.7b; M5.4b + M5.7b → M5.5b; M5.5b + M5.6a → M5.6b.
   - The 19 M5 working assumptions and the plan's 13 "Questions for SR" are posted on #52 (prefix "M5 plan:"). None blocks a task: the branch identities are placeholders in data.
-- **M4: Enemies and rooms** is planned in `plan/M4-enemies-rooms.md` (M4.0, #16). **Checkpoint after chat 3 (2026-12-13):** every M4 task is merged except M4.5c, final boss (#114, Gate: SR playtest; under M4's gate rule it merges on approval). The screenshots of all merged tasks are in `docs/screenshots/`.
-  - **Next chat** (`/run-milestone M4`): run M4.5c and render its screenshots, open the milestone summary docs PR, then open the release PR `Release M4: Enemies and rooms` (`dev` → `main`, label `needs-SR`) with the full playtest checklist from every M4 task's playtest note, including the M4.2b telegraph zones.
-  - **M4.5c** final boss (#114) has its PR open (see its entry). Its hand-offs are handled: the check counts the commit lock, the load-time cost is about 250 ms for both bosses, the results scenarios finish the boss in its last phase, `ExitOpensOnClear` stays false. The two per-call physics queries (`scripts/Dev/DevCheats.cs:206`, `scripts/Rooms/Room.cs:473`) still rely on the GC (untouched).
-  - **Open:** the questions on the pinned Decisions for SR issue #52.
-  - Task graph:
-  - Start together: M4.1a enemy life and death (#17), M4.1d poise, launch resistance and freeze budget (#118), M4.1e lying hurtbox when downed (#120), M4.2a telegraph zones (#18), M4.4a room and wave rules (#20), M4.6b run stats and grades (#116), M4.6d stacked input gate (#122).
-  - After M4.1a: M4.1b enemy base in the game (#106). After M4.1d: M4.1c player reactions to enemy hits (#107). After M4.2a: M4.2b telegraph zones in the game (#108, gate).
-  - After M4.1a + M4.1c + M4.2a: M4.3a enemy brain, engine-free (#19). After M4.3a: M4.5a boss framework (#21), then M4.5d boss avoidability check (#121). After M4.3a + M4.1b + M4.2b: M4.3b melee grunt in the game (#119).
-  - After M4.3b: M4.3c ranged (#109), M4.3d heavy (#110), M4.4b rooms in the game (#111, also needs M4.4a). After M4.4b + M4.1c + M4.6d: M4.6a player HP, death and revives (#115).
-  - M4.4b + M4.3c + M4.3d → M4.4c the dungeon run (#112). M4.4c + M4.5d + M4.6a → M4.5b mid-boss (#113, gate) → M4.5c final boss (#114, gate). M4.4c + M4.6a + M4.6b → M4.6c grade badge and results screen (#22).
-- **M4.2a telegraph zones** (#18) is merged (PR #124). **M4.2b telegraph zones in the game** (#108, gate: SR playtest at the release) is merged (PR #131), so M4.3b (melee grunt, #119) needs only M4.3a.
-- Gates in M4 work as in M3 (SR decision, 2026-12-12): approved gated PRs (M4.2b, M4.5b, M4.5c) merge at once without `sr-playtest`, and SR playtests on the release PR. The 16 M4 working assumptions at the top of the plan are to be posted on #52.
-- **M4.1a** enemy life and death (#17) is merged (PR #123). **M4.4a** room and wave rules (#20) is merged (PR #125); M4.4b rooms in the game (#111) also needs M4.3b.
-- **M4.6d** stacked input gate (#122) is merged (PR #126). Panels derive from `GatedPanel`; M4.6a follows the `ClearBuffer` contract in its entry.
-- **M4.1d** poise, launch resistance and freeze budget (#118) is merged (PR #127), so M4.1c player reactions to enemy hits (#107) is unblocked; it wires `HitStop.StartReceived` into the player.
-- **M4.1b** enemy base in the game (#106) is merged (PR #130).
-- **M4.6b** run stats and grades (#116) is merged (PR #128). M4.6c builds on its `RunTracker` and `GradeTuning` (see its entry).
-- **M4.1e** lying hurtbox when downed (#120) is merged (PR #129); it also makes the enemy's hurtbox lie down.
-- **M4.1c** player reactions to enemy hits (#107) is merged (PR #132). M4.6a also needs it. Enemy attack data sets `HitReaction.KnocksDown` to floor the player.
-- **M4.3a** enemy brain, engine-free (#19) is merged (PR #133). M4.3b melee grunt (#119) drives `EnemyBrain` as its entry says.
-- **M4.5a** boss framework, engine-free (#21) is merged (PR #135).
-- **M4.3b** melee grunt in the game (#119) is merged (PR #136), so M4.3c ranged (#109), M4.3d heavy (#110) and M4.4b rooms in the game (#111) can start; each builds on `EnemyAI` and `EnemyKindData` as its entry says.
-- **M4.5d** boss avoidability check (#121) is merged (PR #137). M4.5b (mid-boss, #113) builds on it as its entry says; it also needs M4.4c and M4.6a.
-- **M4.3d** heavy enemy (#110) is merged (PR #138). With M4.4b and M4.3c it unblocks M4.4c the dungeon run (#112); `spawn_enemy heavy` and `scenes/enemies/Heavy.tscn` are ready for its rooms.
-- **M4.3c** ranged enemy (#109) is merged (PR #139). M4.4c the dungeon run (#112) also needs M4.4b; it can place `ranged` enemies in its waves as its entry says.
-- **M4.4b** rooms in the game (#111) is merged (PR #140), so M4.4c the dungeon run (#112) and M4.6a (#115) could start. Both build on `Room` as its entry says.
-- **M4.6a** player HP, death and revives (#115) is merged (PR #142). M4.4c calls its run hooks (`RunState.Start`, `RunState.Leave`, `PlayerController.EnterBossRoom`); M4.6c reads `RunState.Current` (see its entry).
-- **M4.4c** the dungeon run (#112) is merged (PR #141). With M4.6a it unblocks M4.5b (mid-boss, #113); with M4.6a and M4.6b, M4.6c (#22). Each builds on `DungeonRun` as its entry says.
-- **M4.5b** mid-boss (#113) is merged (PR #144). M4.5c (final boss, #114) builds on `BossKindData` and the boss path in `Enemy`/`EnemyAI` as its entry says.
-- **M4.6c** grade badge and results screen (#22) is merged (PR #143). The run failed state, the badge and both panels are in; see its entry.
+- **M4: Enemies and rooms is done** (plan `plan/M4-enemies-rooms.md`, all 23 tasks merged into `dev`, the last one M4.5c final boss, PR #160). **Release M4: Enemies and rooms** (#161) is open into `main` with the `needs-SR` label and the full M4 playtest checklist; it is also the playtest for the three gated tasks (M4.2b, M4.5b, M4.5c). After SR merges it, tag `main` as `v0.4.0`.
+  - What M4 delivered: enemy life, death, poise and reactions; telegraph zones (circle, ring, rectangle, cone; red guardable, orange not); the grunt, ranged and heavy enemies driven by an engine-free brain; rooms that seal and spawn waves; a five-room dungeon reached through the test room's archway; a mid-boss and a three-phase final boss with a load-time avoidability check; player HP, deaths and 3 revives per run; run grades with a badge and a results or run failed screen; a stacked input gate for UI panels. Screenshots: `docs/screenshots/m4.*.png`.
+  - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
+  - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC. The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
+
+## 2026-12-13: M4 wrap-up (screenshots and summary)
+
+- M4.5c screenshots rendered from the final boss scenarios in a windowed run: `m4.5c-phase1-sweep.png` and `m4.5c-phase2-quake.png` (`boss_phases_no_skip`), `m4.5c-phase3-eruption.png` (`boss_multizone_shapes`, the phase 3 eruption with HP held at 30 %), `m4.5c-quake-knockdown.png` (`boss_quake_knockdown`). PROVENANCE row added.
+- "Next up" now holds the M4 summary and the release PR (#161). The stale chat 3 checkpoint lines and the M4 task graph are removed; each task's entry below keeps its details.
+- Review agents: docs only, so no test-runner, plan-reviewer or designer run; pr-reviewer reviews the PR.
 
 ## 2026-12-13: M4.5c Final boss
 

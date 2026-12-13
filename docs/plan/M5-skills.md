@@ -338,7 +338,7 @@ Start-then-cancel (assumption 5) in `CharacterMotor`.
 
 Acceptance (unit tests):
 - LMB held 17 ticks with A held: a plain L1. Held 18 ticks with A held: L1, then the side swing to the left on exactly that tick. D: to the right. No direction: plain L1, then the chain as today. A pressed only after the click, or released before the threshold: plain L1.
-- A hit-stop during the hold delays the threshold tick by the frozen ticks.
+- A hit-stop during the hold delays the threshold tick by the frozen ticks (moved to M5.2c's scenarios: the motor isn't stepped during hit-stop, so a unit test can't see it).
 - An L2, an RMB step or an aerial attack held past the threshold: no side swing.
 - Shift and W held past the threshold with the charge learned: the dodge becomes the charge on that tick; with W following Shift inside `DirectionLenienceTicks`, too, counting from the dodge's first tick; in the air, never; unlearned, the dodge runs its full length (design.md).
 - A held press on cooldown or short of MP doesn't cancel.

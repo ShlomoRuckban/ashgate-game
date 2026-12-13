@@ -82,7 +82,7 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
     - The HUD shows each slot's key and a placeholder short name. A slot dims only while its skill is on cooldown or MP is short (design.md), with a cooldown fill for the time left. There is no cancel-window display (design.md).
 17. **Self effects.**
     - The defensive skill's guard window blocks frontal hits like the Guard (Q), with no perfect guard, and orange attacks break it.
-    - Super armor ticks let hits land and deal damage without flinch or knockback on the player. `KnocksDown` hits still floor the player and orange hits still flinch them (SR question).
+    - Super armor ticks let hits land and deal damage without flinch or knockback on the player. `KnocksDown` hits still floor the player and orange hits still flinch them (SR question). The skills with super armor are the defensive and branch skills that say so in their data and the shield charge (M5.8; design.md doesn't give the charge super armor, so this is an SR question too).
     - Both are data per skill. A data check bounds the longest run of protected ticks (invulnerable or super armor) that chaining the shipped skills by their cancels allows (default cap 60 ticks, estimate).
 18. **Air skills** keep normal gravity (no hang), and each can start once per airtime, so chaining air skills can't hover.
 19. **Placeholders only.** Skills have no animation assets: primitives, colour flashes and the greybox kit. Skill names, descriptions, branch names and UI labels are placeholder text, recorded in `PROVENANCE.md`.
@@ -101,6 +101,8 @@ Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan 
 9. **Key-fired long-press skills** (assumption 5): a key-fired side swing with no A or D held doesn't fire; a key-fired shield charge goes along the camera's forward.
 10. **Launcher cycle balance** (M5.1a): a data test that the shortest launch, juggle and relaunch cycle the shipped skills allow leaves a gap where the target lands.
 11. **Perfect guard and Wrath** (assumption 13): a perfect guard fills a flat amount of Wrath.
+12. **Shield charge super armor** (assumption 17, M5.8): the charge has super armor, so hits during it deal damage but don't flinch or knock back the Warrior.
+13. **Diagonals in long presses** (assumption 5, M5.8): a W+D (or W+A) diagonal counts as W, so it can trigger the shield charge, as `S+LMB` already reads S while strafing (#52, M2.1).
 
 ## Rules for every M5 task
 
@@ -136,7 +138,7 @@ M5.1b                          ──► M5.2a
 M5.1a + M5.1b                  ──► M5.3a
 M5.1a + M5.1b + M5.1c + M5.2a  ──► M5.2b
 M5.2b                          ──► M5.2d
-M5.2b + M5.2d                  ──► M5.2c
+M5.2b + M5.2d + M5.3a + M5.4a  ──► M5.2c
 M5.2c + M5.3a                  ──► M5.3b
 M5.3b + M5.4a                  ──► M5.5a
 M5.5a                          ──► M5.4b, M5.8
@@ -147,7 +149,7 @@ M5.5b + M5.6a                  ──► M5.6b
 
 How the graph runs:
 - The first chat is engine-free. M5.1c, M5.6a and M5.7a start together. M5.1a needs M5.1c's hit effects in its data; M5.1b's can-fire check reads M5.1a's skill types; M5.2a fires through M5.1b's can-fire check. M5.4a follows M5.1a, and M5.3a follows M5.1b. The motor work (M5.2b, then M5.2d) needs the data, MP and cooldowns, the hit effects and the matcher.
-- The second chat starts with M5.2c, which puts skills into the game and moves the launcher into skill data. The skillbar (M5.3b) follows, then the Warrior's base skills (M5.5a), which write the first real tree. The skill window (M5.4b) and the shield charge (M5.8) build on that tree. EXP in the game (M5.7b) needs the window to show the points it gives; the branches (M5.5b) need level 10 and the window; Wrath in the game (M5.6b) needs a branch.
+- The second chat starts with M5.2c, which puts skills into the game and moves the launcher into skill data; it also needs the skillbar model (M5.3a) for the session progress holder and the tree's rank-swap rule (M5.4a). The skillbar (M5.3b) follows, then the Warrior's base skills (M5.5a), which write the first real tree. The skill window (M5.4b) and the shield charge (M5.8) build on that tree. EXP in the game (M5.7b) needs the window to show the points it gives; the branches (M5.5b) need level 10 and the window; Wrath in the game (M5.6b) needs a branch.
 
 **Known merge overlaps** (the task that merges second merges `origin/dev` and combines):
 - M5.4a with M5.1b: both build on M5.1a's learned-skill record (the tree's ranks vs the can-fire check's "learned").
@@ -342,7 +344,7 @@ Acceptance (unit tests):
 
 ## M5.2c: Skills in the game
 
-Depends on: M5.2b, M5.2d  
+Depends on: M5.2b, M5.2d, M5.3a, M5.4a  
 Gate: none
 
 - **Skill data resources:** a `SkillData` resource mirroring M5.1a (`scripts/Skills/`), with files in `config/skills/`. The launcher moves from `config/warrior_attacks.tres` into `config/skills/warrior_launcher.tres`, keeping its frame data and cooldown, with an MP cost (data); M5.2b's adapter is removed.

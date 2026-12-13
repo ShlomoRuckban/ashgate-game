@@ -899,7 +899,7 @@ public sealed class CharacterMotor
     /// first, then the skillbar key that decides (<see cref="SkillInput.ReadKey"/>). A sequence press made before the current
     /// floor contact began (in the air) never fires a skill on the ground. A key that may fire but can't start yet waits in the
     /// buffer; a key that falls back (cooldown or short MP) becomes an LMB click from its own tick, which this tick's click
-    /// check can already take. A falling-back key for the skill running now is dropped.
+    /// check can already take.
     /// </summary>
     private bool TrySkill(MotorInput input, IMotorActions actions, IAttackActions? attacks, BufferedSkillActions? skills, out MotorEvents started)
     {
@@ -922,8 +922,7 @@ public sealed class CharacterMotor
         if (key.Outcome == SkillPressOutcome.FallBack)
         {
             skills.UseKey(key);
-            // Mashing the running skill's key is not a click, or its chain window would turn it into an L1.
-            if (!(State == MotorState.Attacking && Chain.Skill?.Id == key.SkillId)) attacks?.AddFallbackClick(key.FallbackClick);
+            attacks?.AddFallbackClick(key.FallbackClick);
         }
         return false;
     }

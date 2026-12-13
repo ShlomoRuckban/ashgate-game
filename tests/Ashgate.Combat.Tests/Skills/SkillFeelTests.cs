@@ -83,17 +83,45 @@ public class SkillFeelTests
     }
 
     [Fact]
-    public void Protected_ticks_chain_through_the_chain_window_and_L1()
+    public void Protected_ticks_do_not_chain_through_the_chain_window_and_L1()
     {
-        // Armor on ticks 0-29 of 40 and no cancel into each other: only the chain window (tick 10) + L1's skill cancel (9) joins them.
+        // Armor on ticks 0-29 of 40 and no cancel into each other. Through the chain window (tick 10) b could start on L1's
+        // tick 9, but starting L1 ends a's armor and L1 has none, so the motor leaves a gap: one skill's 30 ticks.
         var a = (Plain("a", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 29) }).Sanitized(out _);
         a = a with { Frames = a.Frames with { ChainWindow = new(10, 39) } };
         var b = a with { Id = "b" };
-        Assert.Equal(60, SkillFeel.LongestProtected([a, b], 3600, chains: new AttackChainTuning()).Ticks);
-        Assert.Equal(30, SkillFeel.LongestProtected([a, b], 3600, chains: NoSkillLink()).Ticks);
         Assert.Equal(30, SkillFeel.LongestProtected([a, b], 3600).Ticks);
-        Assert.Contains(SkillFeel.Problems([a, b], new AttackChainTuning(), new TargetTuning(), new MpTuning(), new SkillFeelTuning { MaxProtectedTicks = 50 }),
+        Assert.DoesNotContain(SkillFeel.Problems([a, b], new AttackChainTuning(), new TargetTuning(), new MpTuning(), new SkillFeelTuning { MaxProtectedTicks = 50, RotationTolerance = 1 }),
             line => line.Contains("protected ticks"));
+    }
+
+    [Fact]
+    public void An_air_only_skills_chain_window_leads_to_no_skill()
+    {
+        // In the air a click during an attack starts no ground step, so Rise as an air skill reaches Bulwark only at its end.
+        var rise = (Rise with { StartsOn = SkillStart.Air, Sequence = null, Role = SkillRole.Normal }).Sanitized(out _).Resolve(1);
+        Assert.Equal(SkillStart.Air, rise.Data.StartsOn);
+        var bulwark = (Bulwark with { MpCost = 10 }).Sanitized(out _).Resolve(1);
+        Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000, new AttackChainTuning()));
+        Assert.Equal(0, SkillFeel.LinkedDamagePerTick(rise, new AttackChainTuning().Left[0], 9, false));
+        // Ground or air: the ground start counts.
+        var both = (Rise with { StartsOn = SkillStart.Both, Sequence = null, Role = SkillRole.Normal }).Sanitized(out _).Resolve(1);
+        Assert.Equal(SkillStart.Both, both.Data.StartsOn);
+        Assert.Equal(23.0 / 60, SkillFeel.RotationEmptySeconds([both, bulwark], 20, 0, 6000, new AttackChainTuning()));
+        Assert.Equal(32.0 / 23, SkillFeel.LinkedDamagePerTick(both, new AttackChainTuning().Left[0], 9, false));
+    }
+
+    [Fact]
+    public void A_chain_window_closed_before_the_last_hit_has_passed_links_no_damage()
+    {
+        // Hits on ticks 6-8 and 20-22 (active 6-22), chain window 10-15: L1 can't start after the last hit inside it.
+        var late = (Plain("late", 6, 17, 17, 600, 10, Hit(6, 8, 20), Hit(20, 22, 20))).Sanitized(out _);
+        late = late with { Frames = late.Frames with { ChainWindow = new(10, 15) } };
+        Assert.Equal(2, late.Resolve(1).Hits.Count);
+        Assert.Equal(0, SkillFeel.LinkedDamagePerTick(late.Resolve(1), new AttackChainTuning().Left[0], 9, false));
+        // Open until tick 23: L1 starts there.
+        var open = late with { Frames = late.Frames with { ChainWindow = new(10, 23) } };
+        Assert.Equal(50.0 / 32, SkillFeel.LinkedDamagePerTick(open.Resolve(1), new AttackChainTuning().Left[0], 9, false));
     }
 
     [Fact]

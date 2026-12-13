@@ -120,8 +120,8 @@ public sealed record SkillFeelTuning
 /// Feel checks on a class's skills (data tests; the numbers are estimates until the playtest). Timings are in
 /// gameplay ticks at 60 per second. A skill may start the next one at its cancel window's first tick when it lists
 /// that skill in <see cref="SkillData.CancelInto"/>, otherwise on the tick after its last tick; with the chains given,
-/// also through its chain window: a click there starts L1 (or R1), and any skill may cancel that step from its first
-/// <see cref="AttackCancels.Skill"/> tick, whichever comes first.
+/// a skill that can start on the ground also through its chain window: a click there starts L1 (or R1), and any skill
+/// may cancel that step from its first <see cref="AttackCancels.Skill"/> tick, whichever comes first.
 /// </summary>
 public static class SkillFeel
 {
@@ -193,13 +193,16 @@ public static class SkillFeel
     /// <summary>
     /// Damage per tick of one use, every hit landing, then <paramref name="step"/> (a step 1) started on its chain window's
     /// first tick (not before its last hit has passed), until <paramref name="skillAt"/> into the step, when the next skill
-    /// may start; with hit-stop, the skill's and the step's freezes lengthen it (world ticks). 0 without a chain window.
+    /// may start; with hit-stop, the skill's and the step's freezes lengthen it (world ticks). 0 without a chain window,
+    /// for an air-only skill, or when the window has closed by the tick after the last hit.
     /// </summary>
     public static double LinkedDamagePerTick(ResolvedSkill skill, AttackData step, int skillAt, bool withHitStop)
     {
-        if (skill.Frames.ChainWindow.IsEmpty) return 0;
+        if (!HasChainLink(skill.Data, skill.Frames)) return 0;
         var lastHit = skill.Hits.Count == 0 ? 0 : skill.Hits.Max(h => h.Hit.Window.End + 1);
-        var ticks = Math.Max(skill.Frames.ChainWindow.Start, lastHit) + Math.Max(0, skillAt)
+        var stepStart = Math.Max(skill.Frames.ChainWindow.Start, lastHit);
+        if (stepStart > skill.Frames.ChainWindow.End) return 0;
+        var ticks = stepStart + Math.Max(0, skillAt)
             + (withHitStop ? skill.TotalHitStopTicks + step.HitStopTicks : 0);
         return ticks == 0 ? 0 : (double)(skill.TotalDamage + step.Damage) / ticks;
     }
@@ -254,10 +257,11 @@ public static class SkillFeel
     /// when null). Starting the next move ends the running one's windows. A skill whose cancel window lets a dodge
     /// cancel it can dodge from that window's first tick; after a dodge any skill can start, and a
     /// <see cref="SkillRole.Movement"/> skill (the shield charge starts from a dodge) on any of its ticks.
-    /// Ultimates take no part. 0 when nothing protects. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
+    /// Ultimates take no part. 0 when nothing protects. The chain window's way on through L1 doesn't count: a skill's
+    /// windows end when the step starts, and the step protects nothing until the next skill may cancel it.
     /// </summary>
     public static RunLength LongestProtected(IReadOnlyList<SkillData> skills, int horizonTicks, DodgeTuning? dodge = null,
-        int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth, AttackChainTuning? chains = null)
+        int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth)
     {
         var uses = skills
             .Where(s => s.Role != SkillRole.Ultimate)
@@ -270,7 +274,7 @@ public static class SkillFeel
         var d = (dodge ?? new DodgeTuning()).Sanitized(out _);
         if (d.InvulnerableTicks > 0)
             uses.Add(new RunUse(null, DodgeId, d.TotalTicks, d.TotalTicks, [(d.StartupTicks, d.StartupTicks + d.InvulnerableTicks)]));
-        return LongestRun(uses, cutByNextStart: true, horizonTicks, maxStates, maxDepth, LinkTicks(chains));
+        return LongestRun(uses, cutByNextStart: true, horizonTicks, maxStates, maxDepth, link: null);
     }
 
     /// <summary><see cref="LongestProtected"/>'s ticks, with the default dodge.</summary>
@@ -509,7 +513,7 @@ public static class SkillFeel
                 double Share(double perTick) => basic > 0 ? perTick / basic : double.PositiveInfinity;
                 // One line per skill: the variant farthest outside the band (alone, or then a step 1 through its chain window), and how many are outside.
                 var outside = skill.AllVariants().Where(v => v.TotalDamage > 0)
-                    .SelectMany(v => links.Where(_ => !v.Frames.ChainWindow.IsEmpty)
+                    .SelectMany(v => links.Where(_ => HasChainLink(v.Data, v.Frames))
                         .Select(l => (Variant: v, Name: $"{v.Name} then {l.Step.Id}", Share: Share(LinkedDamagePerTick(v, l.Step, l.SkillAt, withHitStop))))
                         .Prepend((Variant: v, Name: v.Name, Share: Share(DamagePerTick(v, withHitStop, tuning.MaxCountedRecoveryTicks)))))
                     .Where(x => x.Share < tuning.MinDamageShare || x.Share > tuning.MaxDamageShare)
@@ -529,7 +533,7 @@ public static class SkillFeel
         if (juggle.Ticks >= tuning.MaxJuggleTicks)
             problems.Add($"the shortest launch cycle keeps a target up for {juggle.Ticks} ticks without a landing, {tuning.MaxJuggleTicks} or more{Bound(juggle)}");
 
-        var protectedRun = LongestProtected(normal, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates, chains: chains);
+        var protectedRun = LongestProtected(normal, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates);
         if (protectedRun.Ticks > tuning.MaxProtectedTicks)
             problems.Add($"chaining the skills and the dodge gives {protectedRun.Ticks} protected ticks in a row, more than {tuning.MaxProtectedTicks}{Bound(protectedRun)}");
         return problems;
@@ -541,8 +545,11 @@ public static class SkillFeel
     {
         var offset = !frames.CancelWindow.IsEmpty && current.CancelInto.Contains(nextId) && nextId != current.Id ? frames.CancelWindow.Start : frames.TotalTicks;
         // Through the chain window: a click starts step 1, and that step's skill cancel lets any skill follow.
-        return link is { } l && !frames.ChainWindow.IsEmpty ? Math.Min(offset, frames.ChainWindow.Start + l) : offset;
+        return link is { } l && HasChainLink(current, frames) ? Math.Min(offset, frames.ChainWindow.Start + l) : offset;
     }
+
+    // A click during an attack only starts a ground step on the floor, so an air-only skill's chain window leads nowhere.
+    private static bool HasChainLink(SkillData skill, AttackData frames) => !frames.ChainWindow.IsEmpty && skill.StartsOn != SkillStart.Air;
 
     /// <summary>
     /// The step 1s a skill's chain window leads into (L1 and R1) that a skill may cancel, each with its first tick a

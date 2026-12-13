@@ -192,23 +192,36 @@ public class SkillMotorTests
         Assert.Single(r.Sim.SkillStarts(), s => s.Skill == LungeId);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_key_for_the_running_skill_is_dropped_not_a_click_its_chain_window_takes(bool click)
+    [Fact]
+    public void Super_armor_ends_when_the_chain_window_starts_L1_and_is_off_until_the_next_skill()
     {
-        var r = new Rig();
-        Assert.True(r.Sim.Key(1).HasFlag(MotorEvents.SkillStarted));
-        var lunge = r.Sim.Now;
-        r.Sim.IdleUntil(lunge + 21);
-        if (click) r.Sim.Tick(CommandKind.AttackLeft);
-        else r.Sim.Key(1);
-        r.Sim.IdleUntil(lunge + 50);
+        // Armor over the whole skill, chain window from tick 10; the test chain's L1 lets a skill cancel it from its tick 7.
+        var armor = (Plain("warrior.armor", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 39) }).Sanitized(out _);
+        armor = armor with { Frames = armor.Frames with { ChainWindow = new(10, 39) } };
+        var r = new Rig([armor, S(Lunge)]);
+        r.Slots[7] = armor.Id;
+        var armored = new List<bool>();
+        Assert.True(r.Sim.Key(7).HasFlag(MotorEvents.SkillStarted));
+        var start = r.Sim.Now;
+        armored.Add(r.Motor.HasSuperArmor);
+        while (r.Sim.Now < start + 9)
+        {
+            r.Sim.Tick();
+            armored.Add(r.Motor.HasSuperArmor);
+        }
+        r.Sim.Tick(CommandKind.AttackLeft);
+        armored.Add(r.Motor.HasSuperArmor);
+        while (r.Sim.Now < start + 16)
+        {
+            r.Sim.Tick();
+            armored.Add(r.Motor.HasSuperArmor);
+        }
+        r.Sim.Key(1);
 
-        Assert.Single(r.Sim.SkillStarts());
-        // The same tick as a plain click, which the chain window (30-33) takes as L1.
-        if (click) Assert.Equal([(lunge + 30, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts());
-        else Assert.Empty(r.Sim.Starts());
+        Assert.Equal([(start + 10, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts());
+        Assert.Equal([(start, armor.Id), (start + 17, LungeId)], r.Sim.SkillStarts());
+        Assert.All(armored.Take(10), Assert.True);
+        Assert.All(armored.Skip(10), Assert.False);
     }
 
     [Fact]

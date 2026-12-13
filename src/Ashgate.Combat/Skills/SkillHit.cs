@@ -11,6 +11,9 @@ namespace Ashgate.Combat.Skills;
 /// </summary>
 public sealed record SkillHit
 {
+    /// <summary>Most damage one hit may deal, at any rank and set of picks.</summary>
+    public const int MaxDamage = 100_000;
+
     /// <summary>Ticks the hitbox is live, inside the skill's active ticks (sanitizing clips it there).</summary>
     public TickWindow Window { get; init; } = new(6, 8);
 
@@ -60,11 +63,22 @@ public sealed record SkillHit
         new(attackId, Damage, GuardBreak, Reaction, Kind, GuardSource.Caster, PoiseDamage, true, BreakDamage, LaunchHeightFactor);
 
     /// <summary>
+    /// The hitbox kept inside <paramref name="limits"/>: each axis's size at most <see cref="SkillLimits.MaxHitboxSize"/>,
+    /// then the offset moved in until the box's edge is within <see cref="SkillLimits.MaxHitboxReach"/>.
+    /// </summary>
+    public static (Vector3 Size, Vector3 Offset) FitHitbox(Vector3 size, Vector3 offset, SkillLimits limits)
+    {
+        var fitted = Vector3.Min(size, new Vector3(limits.MaxHitboxSize));
+        var room = new Vector3(limits.MaxHitboxReach) - fitted / 2f;
+        return (fitted, Vector3.Clamp(offset, -room, room));
+    }
+
+    /// <summary>
     /// A copy where every invalid value is back at its default, with one line per fix, each starting
     /// with <paramref name="name"/>. The window is clipped to <paramref name="activeTicks"/> (the skill's
-    /// active ticks); a window outside them becomes the whole of them.
+    /// active ticks); a window outside them becomes the whole of them. The hitbox is fitted inside <paramref name="limits"/>.
     /// </summary>
-    public SkillHit Sanitized(string name, TickWindow activeTicks, out List<string> problems)
+    public SkillHit Sanitized(string name, TickWindow activeTicks, SkillLimits limits, out List<string> problems)
     {
         var d = new SkillHit();
         var found = new List<string>();
@@ -108,13 +122,14 @@ public sealed record SkillHit
             found.Add($"{name} {nameof(HitboxOffset)} {offset} must be finite; using {d.HitboxOffset}");
             offset = d.HitboxOffset;
         }
-        else
-        {
-            var reach = new Vector3(AttackData.MaxHitboxReach);
-            var capped = Vector3.Clamp(offset, -reach, reach);
-            if (capped != offset) found.Add($"{name} {nameof(HitboxOffset)} {offset} must be within {AttackData.MaxHitboxReach} on every axis; using {capped}");
-            offset = capped;
-        }
+
+        var (fittedSize, fittedOffset) = FitHitbox(size, offset, limits);
+        if (fittedSize != size)
+            found.Add($"{name} {nameof(HitboxSize)} {size} must be at most {limits.MaxHitboxSize} on every axis; using {fittedSize}");
+        if (fittedOffset != offset)
+            found.Add($"{name} {nameof(HitboxOffset)} {offset} puts the hitbox's edge past {limits.MaxHitboxReach} m; using {fittedOffset}");
+        size = fittedSize;
+        offset = fittedOffset;
 
         var kind = Kind;
         if (kind is not (AttackKind.Basic or AttackKind.Launcher or AttackKind.Slam))
@@ -176,10 +191,17 @@ public sealed record SkillHit
             return null;
         }
 
+        var damage = AtLeast(Damage, 0, d.Damage, nameof(Damage));
+        if (damage > MaxDamage)
+        {
+            found.Add($"{name} {nameof(Damage)} {damage} must be at most {MaxDamage}; using {MaxDamage}");
+            damage = MaxDamage;
+        }
+
         var result = new SkillHit
         {
             Window = window,
-            Damage = AtLeast(Damage, 0, d.Damage, nameof(Damage)),
+            Damage = damage,
             HitboxOffset = offset,
             HitboxSize = size,
             Kind = kind,

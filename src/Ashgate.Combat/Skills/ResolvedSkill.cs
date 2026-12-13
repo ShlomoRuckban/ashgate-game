@@ -37,6 +37,24 @@ public sealed record ResolvedSkill(
 
     public int TotalTicks => Frames.TotalTicks;
 
+    /// <summary>
+    /// The earliest tick the user can leave the skill with every hit dealt: its chain window's start, or its cancel
+    /// window's start when something may cancel it (a dodge, the guard, or a skill in <see cref="SkillData.CancelInto"/>),
+    /// else its length; never before the last hit's last live tick has passed.
+    /// </summary>
+    public int ExitTicks
+    {
+        get
+        {
+            var exit = TotalTicks;
+            if (!Frames.ChainWindow.IsEmpty) exit = Math.Min(exit, Frames.ChainWindow.Start);
+            if (!Frames.CancelWindow.IsEmpty && (Frames.CancelledBy != AttackCancels.None || Data.CancelInto.Count > 0))
+                exit = Math.Min(exit, Frames.CancelWindow.Start);
+            var lastHit = Hits.Count == 0 ? 0 : Hits.Max(h => h.Hit.Window.End + 1);
+            return Math.Max(exit, lastHit);
+        }
+    }
+
     /// <summary>Total damage of all hits on one target, if every hit lands.</summary>
     public int TotalDamage => Hits.Sum(h => h.Hit.Damage);
 

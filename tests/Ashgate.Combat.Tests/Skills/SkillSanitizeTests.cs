@@ -195,7 +195,7 @@ public class SkillSanitizeTests
         var d = new SkillHit();
         Assert.Equal(d.Damage, h.Damage);
         Assert.Equal(d.HitboxSize, h.HitboxSize);
-        Assert.Equal(new Vector3(AttackData.MaxHitboxReach, 0, 0), h.HitboxOffset);
+        Assert.Equal(new Vector3(new SkillLimits().MaxHitboxReach - d.HitboxSize.X / 2, 0, 0), h.HitboxOffset);
         Assert.Equal(AttackKind.Basic, h.Kind);
         Assert.Equal(HitReaction.MaxHitStopTicks, h.HitStopTicks);
         Assert.Equal(d.KnockbackDistance, h.KnockbackDistance);
@@ -294,7 +294,7 @@ public class SkillSanitizeTests
         var o = s.Milestones[0].Options[0];
         Assert.Equal(0, o.DamagePercent);
         Assert.Equal(0f, o.LaunchHeightFactorAdd);
-        Assert.Equal(new PullInChange(HitReaction.MinPullStopDistance, 0f), o.PullIn);
+        Assert.Null(o.PullIn);
         Assert.Equal(0, o.CooldownTicks);
         Assert.Equal(0, o.MpCost);
         Assert.Equal(1f, o.HitboxScale);
@@ -322,5 +322,150 @@ public class SkillSanitizeTests
         Assert.Empty(problems);
         Assert.Equal(once.Hits, twice.Hits);
         Assert.Equal(once.CancelInto, twice.CancelInto);
+    }
+
+    private static void AssertInsideLimits(SkillHit h, SkillLimits limits)
+    {
+        foreach (var (size, offset) in new[] { (h.HitboxSize.X, h.HitboxOffset.X), (h.HitboxSize.Y, h.HitboxOffset.Y), (h.HitboxSize.Z, h.HitboxOffset.Z) })
+        {
+            Assert.True(size <= limits.MaxHitboxSize, $"size {h.HitboxSize}");
+            Assert.True(Math.Abs(offset) + size / 2 <= limits.MaxHitboxReach + 1e-4f, $"offset {h.HitboxOffset} size {h.HitboxSize}");
+        }
+    }
+
+    [Fact]
+    public void A_huge_hitbox_is_capped_and_scaling_picks_keep_it_inside_the_limits()
+    {
+        var limits = new SkillLimits();
+        var huge = Lunge with
+        {
+            Hits = [Hit(8, 10, 20) with { HitboxSize = new Vector3(500f), HitboxOffset = new Vector3(0f, 1f, -5f) }, Hit(12, 13, 15) with { HitboxSize = new Vector3(3f), HitboxOffset = new Vector3(0f, 1f, -4f) }],
+            Milestones =
+            [
+                new() { Rank = 3, Options = [new() { Id = "big", HitboxScale = 4f }, new() { Id = "x" }] },
+                new() { Rank = 5, Options = [new() { Id = "huge", HitboxScale = 4f }, new() { Id = "y" }] },
+            ],
+        };
+        var s = huge.Sanitized(out var problems);
+        Assert.Equal(new Vector3(limits.MaxHitboxSize), s.Hits[0].HitboxSize);
+        Assert.Contains(problems, p => p.Contains("HitboxSize") && p.Contains("at most"));
+        Assert.Contains(problems, p => p.Contains("HitboxOffset") && p.Contains("edge"));
+        foreach (var hit in s.Hits) AssertInsideLimits(hit, limits);
+        foreach (var v in s.AllVariants())
+            foreach (var h in v.Hits) AssertInsideLimits(h.Hit, limits);
+        // The second hit, 3 m scaled 16 times, is held at the size limit and moved in to keep its edge inside the reach.
+        var scaled = s.Resolve(5, "big", "huge").Hits[1].Hit;
+        Assert.Equal(new Vector3(limits.MaxHitboxSize), scaled.HitboxSize);
+
+        var tight = new SkillLimits { MaxHitboxSize = 2f, MaxHitboxReach = 3f };
+        var t = huge.Sanitized(out _, tight);
+        Assert.Same(tight, t.Limits);
+        foreach (var v in t.AllVariants())
+            foreach (var h in v.Hits) AssertInsideLimits(h.Hit, tight);
+    }
+
+    [Fact]
+    public void A_hit_above_the_damage_limit_is_capped_and_ranks_cant_push_it_past()
+    {
+        var s = (Lunge with { Hits = [Hit(8, 10, int.MaxValue), Hit(12, 13, int.MaxValue)] }).Sanitized(out var problems);
+        Assert.All(s.Hits, h => Assert.Equal(SkillHit.MaxDamage, h.Damage));
+        Assert.Equal(2, problems.Count(p => p.Contains("Damage") && p.Contains("at most")));
+        var r5 = s.Resolve(5);
+        Assert.All(r5.Hits, h => Assert.True(h.Hit.Damage <= SkillHit.MaxDamage));
+        Assert.Equal(r5.Hits.Sum(h => (long)h.Hit.Damage), r5.TotalDamage);
+    }
+
+    [Theory]
+    [InlineData("S+L", SkillStart.Air)]
+    [InlineData("S+L", SkillStart.Both)]
+    [InlineData("L", SkillStart.Air)]
+    [InlineData("Jump L S+L", SkillStart.Both)]
+    public void An_air_skill_cant_take_the_air_slams_input(string sequence, SkillStart start)
+    {
+        var s = (Rise with { Sequence = InputSequence.Parse(sequence), StartsOn = start }).Sanitized(out var problems);
+        Assert.Equal(SkillStart.Ground, s.StartsOn);
+        Assert.Contains(problems, p => p.Contains("air slam"));
+    }
+
+    [Theory]
+    [InlineData("S+L", SkillStart.Ground)]
+    [InlineData("S+R", SkillStart.Air)]
+    [InlineData("W+L", SkillStart.Both)]
+    public void Other_sequences_keep_their_start(string sequence, SkillStart start)
+    {
+        var s = (Rise with { Sequence = InputSequence.Parse(sequence), StartsOn = start, Frames = Rise.Frames with { TurnSpeedFactor = 0f } }).Sanitized(out var problems);
+        Assert.Equal(start, s.StartsOn);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Milestones_past_the_limit_are_dropped()
+    {
+        var many = Lunge with
+        {
+            MaxRank = 10, RankChanges = [],
+            Milestones = Enumerable.Range(2, 9).Select(r => new SkillMilestone { Rank = r, Options = [new() { Id = $"a{r}" }, new() { Id = $"b{r}" }] }).ToList(),
+        };
+        var s = many.Sanitized(out var problems);
+        Assert.Equal([2, 3, 4], s.Milestones.Select(m => m.Rank));
+        Assert.Equal(6, problems.Count(p => p.Contains("milestones per skill")));
+        Assert.Equal(1 + 3 + 9 + 27 * 7, s.AllVariants().Count());
+        Assert.Single(many.Sanitized(out _, new SkillLimits { MaxMilestones = 1 }).Milestones);
+    }
+
+    [Fact]
+    public void Hits_past_the_limit_are_dropped_at_every_rank_and_pick()
+    {
+        var limits = new SkillLimits { MaxHits = 4 };
+        var s = (Lunge with
+        {
+            Hits = [Hit(8, 8, 1), Hit(9, 9, 1), Hit(10, 10, 1)],
+            RankChanges = [new() { ExtraHits = [Hit(11, 11, 1)] }, new() { ExtraHits = [Hit(12, 12, 1)] }],
+            Milestones = [new() { Rank = 3, Options = [new() { Id = "more", ExtraHits = [Hit(13, 13, 1)] }, new() { Id = "x" }] }],
+        }).Sanitized(out var problems, limits);
+        Assert.Equal(3, s.Hits.Count);
+        Assert.Single(s.RankChanges[0].ExtraHits);
+        Assert.Empty(s.RankChanges[1].ExtraHits);
+        Assert.Empty(s.Milestones[0].Options[0].ExtraHits);
+        Assert.Equal(2, problems.Count(p => p.Contains("hits per skill")));
+        Assert.All(s.AllVariants(), v => Assert.True(v.Hits.Count <= limits.MaxHits));
+        var twenty = (Lunge with { Hits = Enumerable.Range(0, 20).Select(_ => Hit(8, 8, 5)).ToList(), RankChanges = [], Milestones = [] }).Sanitized(out _);
+        Assert.Equal(new SkillLimits().MaxHits, twenty.Hits.Count);
+    }
+
+    [Fact]
+    public void A_basic_set_skill_without_a_sequence_is_reported()
+    {
+        var s = (Rise with { Sequence = null }).Sanitized(out var problems);
+        Assert.Equal(SkillRole.Normal, s.Role);
+        Assert.Contains(problems, p => p.Contains("needs a Sequence"));
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(-1f)]
+    [InlineData(float.NaN)]
+    public void A_pull_in_modifier_that_pulls_nowhere_is_dropped(float distance)
+    {
+        var s = (Lunge with { Milestones = [new() { Rank = 3, Options = [new() { Id = "pull", PullIn = new PullInChange(1.5f, distance) }, new() { Id = "x" }] }] }).Sanitized(out var problems);
+        Assert.Null(s.Milestones[0].Options[0].PullIn);
+        Assert.Single(problems, p => p.Contains("PullIn Distance"));
+        var hits = s.Resolve(3, "pull").Hits;
+        Assert.All(hits, h => Assert.Equal(KnockbackMode.Away, h.Hit.Mode));
+        Assert.Equal(0.3f, hits[0].Hit.KnockbackDistance);
+    }
+
+    [Fact]
+    public void Default_limits_are_clean_and_bad_ones_fall_back()
+    {
+        var d = new SkillLimits();
+        Assert.Same(d, d.Sanitized(out var problems));
+        Assert.Empty(problems);
+        var bad = new SkillLimits { MaxHitboxSize = float.NaN, MaxHitboxReach = -1f, MaxMilestones = 0, MaxHits = 999 }.Sanitized(out problems);
+        Assert.Equal(d, bad);
+        Assert.Equal(4, problems.Count);
+        var wide = new SkillLimits { MaxHitboxSize = 20f, MaxHitboxReach = 5f }.Sanitized(out problems);
+        Assert.Equal(d, wide);
+        Assert.Single(problems);
     }
 }

@@ -20,7 +20,7 @@ internal static class SkillSamples
         Id = "warrior.lunge", MpCost = 20, CooldownTicks = 300,
         Frames = new AttackData
         {
-            StartupTicks = 8, ActiveTicks = 6, RecoveryTicks = 20, ChainWindow = new(20, 33), CancelWindow = new(20, 33),
+            StartupTicks = 8, ActiveTicks = 6, RecoveryTicks = 20, ChainWindow = new(30, 33), CancelWindow = new(30, 33),
             CancelledBy = AttackCancels.Dodge | AttackCancels.Guard, LungeDistance = 1.5f, Damage = 0,
         },
         Hits = [Hit(8, 10, 20), Hit(12, 13, 15)],
@@ -67,4 +67,15 @@ internal static class SkillSamples
     };
 
     public static IReadOnlyList<SkillData> Set => [Lunge, Rise, Bulwark];
+
+    /// <summary>A bare skill: dodge-cancellable for its whole recovery, no chain window, no ranks.</summary>
+    public static SkillData Plain(string id, int startup, int active, int recovery, int cooldown, int mp, params SkillHit[] hits) => new()
+    {
+        Id = id, MpCost = mp, CooldownTicks = cooldown, Hits = hits,
+        Frames = new AttackData
+        {
+            StartupTicks = startup, ActiveTicks = active, RecoveryTicks = recovery, ChainWindow = TickWindow.None,
+            CancelWindow = new(startup + active, startup + active + recovery - 1), CancelledBy = AttackCancels.Dodge, LungeDistance = 0f, Damage = 0,
+        },
+    };
 }

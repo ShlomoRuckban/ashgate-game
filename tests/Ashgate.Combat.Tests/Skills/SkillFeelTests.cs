@@ -33,12 +33,12 @@ public class SkillFeelTests
     [Fact]
     public void A_rotation_waits_for_the_running_skill_unless_it_cancels_into_the_next()
     {
-        // Two skills, 34 ticks each, 10 MP, long cooldowns: the second starts at the cancel window (tick 20) or at the end (tick 34).
+        // Two skills, 34 ticks each, 10 MP, long cooldowns: the second starts at the cancel window (tick 30) or at the end (tick 34).
         var a = (Lunge with { Id = "a", MpCost = 10, CooldownTicks = 3000, CancelInto = ["b"], RankChanges = [], Milestones = [] }).Sanitized(out _);
         var b = a with { Id = "b", CancelInto = [] };
         // 20 MP, no regen: the third start (a again, tick 3000) can't pay; what matters is that b started.
         Assert.Equal(50.0, SkillFeel.RotationEmptySeconds([a.Resolve(1), b.Resolve(1)], 20, 0, 6000));
-        Assert.Equal(20.0 / 60, SkillFeel.RotationEmptySeconds([a.Resolve(1), b.Resolve(1)], 10, 0, 6000));
+        Assert.Equal(30.0 / 60, SkillFeel.RotationEmptySeconds([a.Resolve(1), b.Resolve(1)], 10, 0, 6000));
         var noCancel = a with { CancelInto = [] };
         Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([noCancel.Resolve(1), b.Resolve(1)], 10, 0, 6000));
     }
@@ -66,12 +66,13 @@ public class SkillFeelTests
     }
 
     [Fact]
-    public void Damage_per_tick_counts_every_hit_over_the_skills_length_and_hit_stop_lengthens_it()
+    public void Damage_per_tick_counts_every_hit_until_the_skill_can_be_left_and_hit_stop_lengthens_it()
     {
-        // 20 + 15 damage over 34 ticks; each hit adds 4 ticks of hit-stop.
+        // 20 + 15 damage until the chain and cancel windows open on tick 30 (34 ticks long); each hit adds 4 ticks of hit-stop.
         var lunge = Lunge.Sanitized(out _).Resolve(1);
-        Assert.Equal(35.0 / 34, SkillFeel.DamagePerTick(lunge, false));
-        Assert.Equal(35.0 / 42, SkillFeel.DamagePerTick(lunge, true));
+        Assert.Equal(30, lunge.ExitTicks);
+        Assert.Equal(35.0 / 30, SkillFeel.DamagePerTick(lunge, false));
+        Assert.Equal(35.0 / 38, SkillFeel.DamagePerTick(lunge, true));
     }
 
     [Fact]
@@ -166,5 +167,93 @@ public class SkillFeelTests
         var swapped = new SkillFeelTuning { MinDamageShare = 3, MaxDamageShare = 2 }.Sanitized(out problems);
         Assert.Equal((d.MinDamageShare, d.MaxDamageShare), (swapped.MinDamageShare, swapped.MaxDamageShare));
         Assert.Single(problems);
+        var noProtected = new SkillFeelTuning { MaxProtectedTicks = 0 }.Sanitized(out problems);
+        Assert.Equal(d.MaxProtectedTicks, noProtected.MaxProtectedTicks);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void A_slower_launcher_in_the_set_doesnt_hide_an_endless_juggle()
+    {
+        // B relaunches every 50 ticks, far inside a launch's airtime; A is a slow launcher that lands first.
+        var a = Plain("a", 0, 1, 299, 300, 10, Hit(0, 0, 1, AttackKind.Launcher)).Sanitized(out _);
+        var b = Plain("b", 5, 1, 14, 50, 10, Hit(5, 5, 1, AttackKind.Launcher)).Sanitized(out _);
+        var target = new TargetTuning();
+        Assert.Equal(1200, SkillFeel.LongestJuggleTicks([b], target, 1200));
+        Assert.Equal(1200, SkillFeel.LongestJuggleTicks([a, b], target, 1200));
+        Assert.Equal(1200, SkillFeel.LongestJuggleTicks([b, a], target, 1200));
+        Assert.Contains(Problems([a, b], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
+    }
+
+    [Fact]
+    public void Every_launcher_hit_is_its_own_launch()
+    {
+        var target = new TargetTuning();
+        var airtime = JuggleMath.AirtimeBoundTicks(target);
+        var hits = new[] { 5, 60, 120, 180, 240, 300, 360 }.Select(t => Hit(t, t, 1, AttackKind.Launcher)).ToArray();
+        var many = Plain("many", 5, 400, 10, 3000, 10, hits).Sanitized(out _);
+        // The first launch on tick 5, the last on tick 360, each well inside the one before's airtime.
+        Assert.Equal(360 + airtime - 5, SkillFeel.LongestJuggleTicks([many], target, 3600));
+        // Relaunched as soon as it is ready again (tick 415), the first launch comes before the last one lands.
+        var again = Plain("again", 5, 400, 10, 415, 10, hits).Sanitized(out _);
+        Assert.Equal(3600, SkillFeel.LongestJuggleTicks([again], target, 3600));
+    }
+
+    [Fact]
+    public void A_skill_cancelled_early_counts_its_damage_until_it_can_be_left()
+    {
+        // 127 damage, dodge-cancellable from tick 9 of 69: only 9 ticks of the user's time.
+        var nuke = Plain("nuke", 6, 3, 60, 300, 10, Hit(6, 8, 127)).Sanitized(out _);
+        Assert.Equal(9, nuke.Resolve(1).ExitTicks);
+        Assert.Equal(127.0 / 9, SkillFeel.DamagePerTick(nuke.Resolve(1), false));
+        Assert.Contains(Problems([Lunge, Rise, Bulwark, nuke], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("nuke.r1 deals") && !line.Contains("hit-stop"));
+        // Nothing may cancel it and it has no chain window: the user waits out its whole length.
+        var stuck = nuke with { Frames = nuke.Frames with { CancelledBy = AttackCancels.None } };
+        Assert.Equal(69, stuck.Resolve(1).ExitTicks);
+        Assert.Equal(9, (stuck with { CancelInto = ["warrior.rise"] }).Resolve(1).ExitTicks);
+    }
+
+    [Fact]
+    public void The_rotation_doesnt_depend_on_the_list_order()
+    {
+        var free = Plain("free", 6, 3, 21, 30, 0, Hit(6, 8, 10)).Sanitized(out _).Resolve(1);
+        var cost = Plain("cost", 6, 3, 21, 120, 25, Hit(6, 8, 30)).Sanitized(out _).Resolve(1);
+        var first = SkillFeel.RotationEmptySeconds([free, cost], 100, 5, 3600);
+        Assert.NotNull(first);
+        Assert.Equal(first, SkillFeel.RotationEmptySeconds([cost, free], 100, 5, 3600));
+    }
+
+    [Fact]
+    public void Protected_ticks_chained_past_the_cap_fail()
+    {
+        Assert.Equal(20, SkillFeel.LongestProtectedTicks([Bulwark.Sanitized(out _)], 3600));
+        // Super armor over a whole 40-tick skill: each alone is under 60, back to back they give 80.
+        var a = Plain("a", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 39) };
+        var b = a with { Id = "b" };
+        Assert.Equal(40, SkillFeel.LongestProtectedTicks([a.Sanitized(out _)], 3600));
+        Assert.Equal(80, SkillFeel.LongestProtectedTicks([a.Sanitized(out _), b.Sanitized(out _)], 3600));
+        Assert.Contains(Problems([Lunge, Rise, a, b], new SkillFeelTuning { RotationTolerance = 1 }), line => line.Contains("protected ticks"));
+        // Starting the next skill ends the running one's window: y's armor (ticks 20-49 of 60) can't join a's,
+        // because cancelling into y on tick 20 ends a's armor there, and y's armor ends 10 ticks before a can start.
+        var x = a with { Id = "x", CancelInto = ["y"] };
+        var y = Plain("y", 6, 3, 51, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(20, 49) };
+        Assert.Equal(40, SkillFeel.LongestProtectedTicks([x.Sanitized(out _), y.Sanitized(out _)], 3600));
+    }
+
+    [Fact]
+    public void An_invulnerable_skill_on_its_own_length_cooldown_is_endless()
+    {
+        var i = Plain("i", 6, 3, 21, 0, 0, Hit(6, 8, 10)) with { InvulnerableWindow = new(0, 999) };
+        Assert.Equal(3600, SkillFeel.LongestProtectedTicks([i.Sanitized(out _)], 3600));
+        Assert.Contains(Problems([Lunge, Rise, Bulwark, i], new SkillFeelTuning { RotationTolerance = 1 }), line => line.Contains("protected ticks"));
+        Assert.NotEmpty(Problems(SkillSamples.Set, new SkillFeelTuning { MaxProtectedTicks = 10 }));
+    }
+
+    [Fact]
+    public void Huge_hits_dont_overflow_the_checks()
+    {
+        var o = Plain("o", 6, 3, 21, 60, 10, Hit(6, 8, int.MaxValue), Hit(6, 8, int.MaxValue));
+        var p = Problems([Lunge, Rise, Bulwark, o]);
+        Assert.Contains(p, line => line.StartsWith("o.r1 deals"));
     }
 }

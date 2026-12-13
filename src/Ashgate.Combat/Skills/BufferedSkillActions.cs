@@ -59,7 +59,7 @@ public sealed class BufferedSkillActions
         Input.ReadKey(_buffer, Now, _slotSkill, User, airborne, WrathFull, allowed);
 
     /// <summary><see cref="SkillInput.UseKey"/>: uses up the key press the motor acts on; a fallback keeps older keys still waiting to fire.</summary>
-    public void UseKey(SkillPress press, bool airborne = false)
+    public void UseKey(SkillPress press, bool airborne)
     {
         var now = Now;
         var wrathFull = WrathFull;

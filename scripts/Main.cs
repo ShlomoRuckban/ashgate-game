@@ -20,6 +20,8 @@ public partial class Main : Node3D
     public static Vector2I MinWindowSize()
     {
         var value = ProjectSettings.GetSetting(MinWindowSizeSetting, DefaultMinWindowSize);
-        return value.VariantType == Variant.Type.Vector2I && value.AsVector2I() is { X: > 0, Y: > 0 } size ? size : DefaultMinWindowSize;
+        if (value.VariantType == Variant.Type.Vector2I && value.AsVector2I() is { X: > 0, Y: > 0 } size) return size;
+        GD.PushWarning($"[window] {MinWindowSizeSetting} is {value.VariantType} {value}, not a positive Vector2i; using {DefaultMinWindowSize}");
+        return DefaultMinWindowSize;
     }
 }

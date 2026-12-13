@@ -362,7 +362,10 @@ public class SkillMotorTests
         r.Sim.Key(1);
         r.Sim.IdleUntil(rise + 40);
 
-        Assert.Contains(r.Sim.SkillStarts(), s => s.Skill == VanishId && s.Tick > rise + 14);
+        Assert.Equal([(rise + 14, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts().Where(s => s.Tick >= rise));
+        // Vanish once, on the first tick of the fallback L1's skill cancel window.
+        var l1Cancel = r.Motor.Chain.Tuning.Left[0].CancelWindow.Start;
+        Assert.Equal([(rise, RiseId), (rise + 14 + l1Cancel, VanishId)], r.Sim.SkillStarts().Where(s => s.Tick >= rise));
     }
 
     [Fact]

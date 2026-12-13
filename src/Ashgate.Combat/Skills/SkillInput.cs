@@ -45,7 +45,8 @@ public sealed class SkillInput
 {
     private readonly Func<string, ResolvedSkill?> _resolve;
     private readonly SequenceMatcher<string> _taps;
-    private readonly List<(string Id, InputSequence Sequence)> _longPresses = [];
+    // A side long press also keeps its mirror (A for D), made once here so matching allocates nothing.
+    private readonly List<(string Id, InputSequence Sequence, InputSequence? Mirror)> _longPresses = [];
 
     /// <param name="skills">The class's sanitized skills; those with a sequence take part.</param>
     /// <param name="resolve">The player's learned skill at its current rank and picks, or null when not learned (<see cref="SkillTree.TryResolve"/>).</param>
@@ -75,7 +76,8 @@ public sealed class SkillInput
             kept.Add(skill);
         }
         _taps = new(kept.Where(s => !s.LongPress).Select(s => new KeyValuePair<string, InputSequence>(s.Id, s.Sequence!)));
-        foreach (var s in kept.Where(s => s.LongPress)) _longPresses.Add((s.Id, s.Sequence!));
+        foreach (var s in kept.Where(s => s.LongPress))
+            _longPresses.Add((s.Id, s.Sequence!, IsSide(s.Sequence!.Steps[^1].Direction) ? Mirrored(s.Sequence!) : null));
         Problems = problems;
     }
 
@@ -205,19 +207,75 @@ public sealed class SkillInput
     /// The long-press skill whose sequence <paramref name="chain"/> (oldest first, ending with the press that just
     /// started an action) completes, if it is learned and may start where the player is. A long-press step that names A
     /// or D accepts either side; the press's direction is the side. Cooldown and MP are checked at the threshold
-    /// (<see cref="SkillUser.CanFire"/>), not here. Changes nothing.
+    /// (<see cref="ReadLongPress"/>), not here. Changes nothing.
     /// </summary>
     public bool TryFindLongPress(IReadOnlyList<InputCommand> chain, bool airborne, out LongPressCandidate candidate)
     {
         ArgumentNullException.ThrowIfNull(chain);
         candidate = default;
         if (chain.Count == 0) return false;
-        foreach (var (id, sequence) in _longPresses)
+        foreach (var (id, sequence, mirror) in _longPresses)
         {
-            if (!MatchesLongPress(sequence, chain) || _resolve(id) is not { } skill || !StartsHere(skill.Data.StartsOn, airborne)) continue;
-            candidate = new(id, chain[^1]);
+            if (!(sequence.MatchesEndOf(chain) || mirror?.MatchesEndOf(chain) == true) || !TryLongPressFor(id, chain[^1], airborne, out candidate)) continue;
             return true;
         }
+        return false;
+    }
+
+    /// <summary>
+    /// <see cref="TryFindLongPress(IReadOnlyList{InputCommand}, bool, out LongPressCandidate)"/> for the buffer's chain at
+    /// <paramref name="now"/>, when it ends with <paramref name="press"/> (the click that just started an action). Reads the
+    /// chain only when <paramref name="press"/> can end a long-press sequence, so an ordinary click allocates nothing.
+    /// </summary>
+    public bool TryFindLongPress(InputBuffer buffer, long now, InputCommand press, bool airborne, out LongPressCandidate candidate)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        candidate = default;
+        if (!EndsLongPress(press)) return false;
+        var chain = buffer.Chain(now);
+        return chain.Count > 0 && chain[^1] == press && TryFindLongPress(chain, airborne, out candidate);
+    }
+
+    /// <summary>
+    /// A candidate for skill <paramref name="skillId"/> from <paramref name="press"/> with no sequence to match (the movement
+    /// skill on a long dodge press): when the skill is learned and may start where the player is. Changes nothing.
+    /// </summary>
+    public bool TryLongPressFor(string skillId, InputCommand press, bool airborne, out LongPressCandidate candidate)
+    {
+        ArgumentNullException.ThrowIfNull(skillId);
+        candidate = default;
+        if (_resolve(skillId) is not { } skill || !StartsHere(skill.Data.StartsOn, airborne)) return false;
+        candidate = new(skillId, press);
+        return true;
+    }
+
+    /// <summary>
+    /// The threshold check for <paramref name="candidate"/>: <see cref="SkillPressOutcome.Fire"/> with the skill at its current
+    /// rank when it can fire now (<see cref="SkillUser.CanFire"/>), else <see cref="SkillPressOutcome.None"/> with the refusal:
+    /// a long press that can't fire never falls back, the action it started just goes on. Changes nothing.
+    /// </summary>
+    public SkillPress ReadLongPress(LongPressCandidate candidate, SkillUser user, bool airborne, bool wrathFull)
+    {
+        ArgumentNullException.ThrowIfNull(user);
+        var skill = _resolve(candidate.SkillId);
+        var refusal = user.CanFire(skill, airborne, wrathFull);
+        return new(refusal == SkillRefusal.None ? SkillPressOutcome.Fire : SkillPressOutcome.None, candidate.Press, candidate.SkillId, skill, refusal);
+    }
+
+    /// <summary>
+    /// The side (<see cref="Direction.Left"/> or <see cref="Direction.Right"/>) a skill whose long-press step names A or D goes
+    /// toward when started by a press with <paramref name="held"/>; <see cref="Direction.None"/> for any other skill or press.
+    /// </summary>
+    public static Direction SideOf(SkillData data, Direction held)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        return data.LongPress && data.Sequence is { } sequence && IsSide(sequence.Steps[^1].Direction) && IsSide(held) ? held : Direction.None;
+    }
+
+    private bool EndsLongPress(InputCommand press)
+    {
+        foreach (var (_, sequence, mirror) in _longPresses)
+            if (sequence.Steps[^1].Matches(press) || mirror is not null && mirror.Steps[^1].Matches(press)) return true;
         return false;
     }
 
@@ -229,9 +287,6 @@ public sealed class SkillInput
     };
 
     private static bool IsSide(Direction? d) => d is Direction.Left or Direction.Right;
-
-    private static bool MatchesLongPress(InputSequence sequence, IReadOnlyList<InputCommand> chain) =>
-        sequence.MatchesEndOf(chain) || IsSide(sequence.Steps[^1].Direction) && Mirrored(sequence).MatchesEndOf(chain);
 
     // From a key only a side long press needs a held direction (A or D); any other goes along the camera (plan assumption 5).
     private static bool HoldsSide(SkillData data, Direction held) =>

@@ -448,7 +448,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var enemyPush = onEnemy ? new System.Numerics.Vector2(away.X, away.Z) * SlideOffEnemySpeed : System.Numerics.Vector2.Zero;
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance,
-                onEnemy, enemyPush),
+                onEnemy, enemyPush, frame.IsHeld(HeldButtons.AttackLeft), frame.IsHeld(HeldButtons.Dodge)),
             StandsOnFloor,
             actions,
             (float)delta,

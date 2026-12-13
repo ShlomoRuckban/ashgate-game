@@ -46,9 +46,7 @@ public class SkillInputTests
         rig.Key(7, 9);
         Assert.Equal(SkillPressOutcome.Fire, rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false).Outcome);
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.PerRun(() => rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false)));
     }
 
     private sealed class Rig
@@ -532,6 +530,89 @@ public class SkillInputTests
         Assert.False(unlearned.TryFindLongPress([new InputCommand(10, CommandKind.AttackLeft, Direction.Left)], false, out _));
     }
 
+    [Theory]
+    [InlineData(Direction.Left)]
+    [InlineData(Direction.Right)]
+    public void The_buffer_lookup_finds_the_candidate_only_for_the_click_its_chain_ends_with(Direction side)
+    {
+        var rig = new Rig();
+        var click = new InputCommand(10, CommandKind.AttackLeft, side, 0, 0.5f);
+        rig.Buffer.Add(click);
+
+        Assert.True(rig.Input.TryFindLongPress(rig.Buffer, 10, click, airborne: false, out var candidate));
+        Assert.Equal((SideSwingId, click), (candidate.SkillId, candidate.Press));
+        Assert.False(rig.Input.TryFindLongPress(rig.Buffer, 10, click, airborne: true, out _));
+
+        // A newer click ends the chain: the older one is no longer the press an action just started from.
+        rig.Press(11, CommandKind.AttackLeft, side);
+        Assert.False(rig.Input.TryFindLongPress(rig.Buffer, 11, click, airborne: false, out _));
+    }
+
+    [Fact]
+    public void The_buffer_lookup_allocates_nothing_for_a_click_that_ends_no_long_press()
+    {
+        var rig = new Rig();
+        var click = new InputCommand(10, CommandKind.AttackLeft, Direction.None);
+        rig.Buffer.Add(click);
+        Assert.False(rig.Input.TryFindLongPress(rig.Buffer, 10, click, false, out _));
+
+        Assert.Equal(0, Allocations.PerRun(() => rig.Input.TryFindLongPress(rig.Buffer, 10, click, false, out _)));
+    }
+
+    [Fact]
+    public void Matching_a_mirrored_long_press_allocates_nothing()
+    {
+        var rig = new Rig();
+        IReadOnlyList<InputCommand> chain = [new InputCommand(10, CommandKind.AttackLeft, Direction.Right)];
+        Assert.True(rig.Input.TryFindLongPress(chain, false, out _));
+
+        Assert.Equal(0, Allocations.PerRun(() => rig.Input.TryFindLongPress(chain, false, out _)));
+    }
+
+    [Fact]
+    public void The_threshold_check_fires_only_when_the_skill_can_and_never_falls_back()
+    {
+        var rig = new Rig();
+        var candidate = new LongPressCandidate(SideSwingId, new InputCommand(10, CommandKind.AttackLeft, Direction.Left));
+
+        var ready = rig.Input.ReadLongPress(candidate, rig.User, airborne: false, wrathFull: false);
+        Assert.Equal(SkillPressOutcome.Fire, ready.Outcome);
+        Assert.Equal(SideSwingId, ready.Skill!.Id);
+        Assert.Equal(candidate.Press, ready.Press);
+
+        rig.StartCooldown(SideSwingId);
+        var cooling = rig.Input.ReadLongPress(candidate, rig.User, false, false);
+        Assert.Equal((SkillPressOutcome.None, SkillRefusal.Cooldown), (cooling.Outcome, cooling.Refusal));
+
+        var poor = new Rig(maxMp: 10);
+        var shortMp = poor.Input.ReadLongPress(candidate, poor.User, false, false);
+        Assert.Equal((SkillPressOutcome.None, SkillRefusal.ShortMp), (shortMp.Outcome, shortMp.Refusal));
+    }
+
+    [Fact]
+    public void A_movement_skill_candidate_needs_it_learned_and_on_the_ground()
+    {
+        var rig = new Rig();
+        var press = new InputCommand(10, CommandKind.Dodge, Direction.Forward);
+        Assert.True(rig.Input.TryLongPressFor(LungeId, press, airborne: false, out var candidate));
+        Assert.Equal((LungeId, press), (candidate.SkillId, candidate.Press));
+        Assert.False(rig.Input.TryLongPressFor(LungeId, press, airborne: true, out _));
+
+        var unlearned = new Rig(learnAll: false);
+        Assert.False(unlearned.Input.TryLongPressFor(LungeId, press, false, out _));
+    }
+
+    [Theory]
+    [InlineData(Direction.Left, Direction.Left)]
+    [InlineData(Direction.Right, Direction.Right)]
+    [InlineData(Direction.None, Direction.None)]
+    [InlineData(Direction.Forward, Direction.None)]
+    public void The_side_of_a_side_long_press_is_the_a_or_d_held(Direction held, Direction side)
+    {
+        Assert.Equal(side, SkillInput.SideOf(SideSwing, held));
+        Assert.Equal(Direction.None, SkillInput.SideOf(S(Lunge), held));
+    }
+
     // Same skill both ways
 
     [Fact]
@@ -607,6 +688,35 @@ public class SkillInputTests
     {
         Assert.Equal(ticks, new SkillInputTuning { BufferTicks = ticks }.Sanitized(out var problems).BufferTicks);
         Assert.Empty(problems);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0)]
+    [InlineData(121)]
+    public void A_bad_long_press_threshold_falls_back_to_18_with_one_line(int ticks)
+    {
+        var tuning = new SkillInputTuning { LongPressTicks = ticks }.Sanitized(out var problems);
+        Assert.Equal(18, tuning.LongPressTicks);
+        Assert.Equal(18, tuning.BufferTicks);
+        Assert.Single(problems);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(120)]
+    public void Edge_long_press_thresholds_are_kept(int ticks)
+    {
+        Assert.Equal(ticks, new SkillInputTuning { LongPressTicks = ticks }.Sanitized(out var problems).LongPressTicks);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void A_bad_buffer_and_threshold_give_two_lines()
+    {
+        var tuning = new SkillInputTuning { BufferTicks = 0, LongPressTicks = 0 }.Sanitized(out var problems);
+        Assert.Equal((18, 18), (tuning.BufferTicks, tuning.LongPressTicks));
+        Assert.Equal(2, problems.Count);
     }
 
     [Fact]

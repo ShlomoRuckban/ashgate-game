@@ -326,9 +326,7 @@ public class InputBufferTests
             buffer.Add(new InputCommand(t, t % 3 == 0 ? CommandKind.Skill : CommandKind.AttackLeft, Direction.Back, t % 3 == 0 ? 1 : 0));
         Assert.Empty(buffer.Chain(200));
 
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var i = 0; i < 1000; i++) buffer.Chain(200);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, Allocations.PerRun(() => buffer.Chain(200)));
     }
 
     [Fact]

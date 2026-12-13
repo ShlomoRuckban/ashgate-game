@@ -369,6 +369,7 @@ Gate: none
 - **Player:** `PlayerController` builds hitboxes for the learned skills' resolved hits, registers their specs, and rebuilds them when a rank or pick changes, once the skill in use ends (assumption 10). It owns MP and cooldowns, refills MP on a revive and on entering a boss room, and feeds held LMB and Shift into the motor.
 - **MP bar** under the HP bar (placeholder look, `PROVENANCE.md`).
 - **Dev console** (debug builds): `learn <skill> [rank]`, `forget <skill>`, `mp [value]`.
+- **Long-press threshold** (from M5.2d): `SkillInputTuning.LongPressTicks` comes from the input tuning data file. At load, `LongPressTicks - 1` must fall inside L1's `Skill` cancel window and below the dodge's `TotalTicks`; otherwise a problem line is reported and the default (18) is used.
 
 Acceptance:
 - Unit test: a skill file with `HitStopTicks` 12 makes `SoloFreezeDensityTests` and `MidBossDataTests` count 12 for it (proved on a test copy, then removed).
@@ -376,6 +377,8 @@ Acceptance:
 - Scenario: MP regenerates to full at the data rate (within a tick), and refills on a revive.
 - Scenario: learned progress survives walking through the archway into the dungeon and back.
 - Scenario: `learn` raising the launcher's rank while it runs: the running launcher keeps its attack id, the next one uses the new rank's id, and the cooldown already running is kept.
+- Unit test: a `LongPressTicks` outside L1's `Skill` cancel window or at or past the dodge's `TotalTicks` reports one problem line and loads as the default.
+- Scenario (moved here from M5.2d, which can't show it without the game's hit-stop): A+LMB held while L1 lands on the dummy; the side swing still starts on L1's tick 17, later in world ticks by the hit-stop. Until M5.5a ships the side swing, the scenario learns a test long-press skill on `A+L`.
 - Every `launcher_*`, `launch_*` and slam scenario passes with its intent kept.
 
 ## M5.3b: Skillbar in the game

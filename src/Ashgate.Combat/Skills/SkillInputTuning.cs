@@ -17,6 +17,7 @@ public sealed record SkillInputTuning
 
     public const int MaxBufferTicks = 120;
 
+    // With 1 the threshold would fall on the action's tick 0, which the motor never checks.
     public const int MinLongPressTicks = 2;
 
     public const int MaxLongPressTicks = 120;

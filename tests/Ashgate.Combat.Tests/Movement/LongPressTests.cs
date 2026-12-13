@@ -329,7 +329,7 @@ public class LongPressTests
     }
 
     [Fact]
-    public void A_longer_threshold_from_the_tuning_moves_the_cancel()
+    public void A_12_tick_threshold_from_the_tuning_moves_the_cancel_earlier()
     {
         var r = new Rig(tuning: new SkillInputTuning { LongPressTicks = 12 });
         var l1 = r.HoldClick(D);

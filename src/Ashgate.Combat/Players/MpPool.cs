@@ -54,6 +54,13 @@ public sealed class MpPool
         _units = Current >= Max ? 0 : _units % UnitsPerPoint;
     }
 
+    /// <summary>Sets MP to <paramref name="value"/>, clamped to 0 to <see cref="Max"/>, and drops the partial point (the dev console).</summary>
+    public void Set(int value)
+    {
+        Current = Math.Clamp(value, 0, Max);
+        _units = 0;
+    }
+
     /// <summary>Back to <see cref="Max"/> (a revive, a boss room).</summary>
     public void Refill()
     {

@@ -3,6 +3,7 @@ using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Movement;
+using Ashgate.Combat.Skills;
 using Ashgate.Combat.Telegraphs;
 
 namespace Ashgate.Combat.Bosses;
@@ -12,7 +13,7 @@ namespace Ashgate.Combat.Bosses;
 /// deals (the attacking player is frozen that long, so it adds to the reaction), the dodge, the run, the player's body
 /// radius, the knockdown times, the boss's own body radius (no one stands inside the boss) and the narrowest safe spot.
 /// The player defaults match the shipped player data (<c>config/dodge.tres</c>, <c>config/player_reactions.tres</c>,
-/// <c>config/warrior_attacks.tres</c>, the 0.35 m hurtbox).
+/// <c>config/warrior_attacks.tres</c>, the skills in <c>config/skills/</c>, the 0.35 m hurtbox).
 /// </summary>
 public sealed record BossAvoidabilityRules
 {
@@ -65,20 +66,24 @@ public sealed record BossAvoidabilityRules
 
     /// <summary>
     /// Rules from the player's loaded data and the boss's body radius. The dealt hit-stop is the longest of any attack in
-    /// <paramref name="attacks"/>, and the commit lock the longest <see cref="CommitLock"/> of its ground attacks.
+    /// <paramref name="attacks"/> and of any hit of <paramref name="skills"/> at any rank and picks, and the commit lock the
+    /// longest <see cref="CommitLock(AttackData)"/> of its ground attacks and <see cref="CommitLock(ResolvedSkill)"/> of the
+    /// skills that can start on the ground.
     /// </summary>
     public static BossAvoidabilityRules FromPlayer(DodgeTuning dodge, MovementTuning movement, ReactionTuning reactions,
-        AttackChainTuning attacks, float bodyRadius, float casterBodyRadius = 0.35f, int reactionTicks = 15)
+        AttackChainTuning attacks, float bodyRadius, float casterBodyRadius = 0.35f, int reactionTicks = 15, IEnumerable<SkillData>? skills = null)
     {
-        var all = attacks.Left.Concat(attacks.Right).Concat(attacks.Air)
-            .Append(attacks.Launcher).Append(attacks.DownAttack).Append(attacks.Slam);
+        var all = attacks.Left.Concat(attacks.Right).Concat(attacks.Air).Append(attacks.DownAttack).Append(attacks.Slam);
         // Airborne players can't dodge at all, so only ground swings count (the check assumes a player on the ground).
-        var ground = attacks.Left.Concat(attacks.Right).Append(attacks.Launcher).Append(attacks.DownAttack);
+        var ground = attacks.Left.Concat(attacks.Right).Append(attacks.DownAttack);
+        var variants = (skills ?? []).Where(s => s is not null).SelectMany(s => s.AllVariants()).ToList();
+        var skillHitStop = variants.SelectMany(v => v.Hits).Select(h => h.Hit.HitStopTicks).DefaultIfEmpty(0).Max();
+        var skillLock = variants.Where(v => v.Data.StartsOn != SkillStart.Air).Select(CommitLock).DefaultIfEmpty(0).Max();
         return new BossAvoidabilityRules
         {
             ReactionTicks = reactionTicks,
-            DealtHitStopTicks = all.Where(a => a is not null).Select(a => a.HitStopTicks).DefaultIfEmpty(0).Max(),
-            CommitLockTicks = ground.Where(a => a is not null).Select(CommitLock).DefaultIfEmpty(0).Max(),
+            DealtHitStopTicks = Math.Max(skillHitStop, all.Where(a => a is not null).Select(a => a.HitStopTicks).DefaultIfEmpty(0).Max()),
+            CommitLockTicks = Math.Max(skillLock, ground.Where(a => a is not null).Select(CommitLock).DefaultIfEmpty(0).Max()),
             Dodge = dodge,
             Reactions = reactions,
             RunSpeed = movement.RunSpeed,
@@ -98,6 +103,18 @@ public sealed record BossAvoidabilityRules
             ? attack.CancelWindow.Start
             : attack.StartupTicks + attack.ActiveTicks + attack.RecoveryTicks;
         return free + attack.HitStopTicks;
+    }
+
+    /// <summary>
+    /// <see cref="CommitLock(AttackData)"/> for a skill: its first dodge-cancel tick (its whole length when a dodge can't
+    /// cancel it), plus the hit-stop of every hit that goes live before then, as each landed hit freezes its clock.
+    /// </summary>
+    public static int CommitLock(ResolvedSkill skill)
+    {
+        ArgumentNullException.ThrowIfNull(skill);
+        var frames = skill.Frames;
+        var free = frames.CancelledBy.HasFlag(AttackCancels.Dodge) && !frames.CancelWindow.IsEmpty ? frames.CancelWindow.Start : frames.TotalTicks;
+        return free + skill.Hits.Where(h => h.Hit.Window.Start < free).Sum(h => h.Hit.HitStopTicks);
     }
 
     /// <summary>A copy with bad values fixed, one problem line each (the dodge and reactions sanitized too).</summary>

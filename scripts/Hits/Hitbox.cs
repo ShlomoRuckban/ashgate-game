@@ -64,6 +64,12 @@ public partial class Hitbox : Area3D
     /// <summary>The attack's team when <see cref="Attacker"/> isn't an <see cref="IHittable"/> (hazards, scripted hitboxes).</summary>
     [Export] public Team Team { get; set; } = Team.Enemies;
 
+    /// <summary>
+    /// The full spec to register instead of the one the exports above make (skill hits carry pull-ins, launch height and
+    /// break damage). Set before the hitbox enters the tree, with its <see cref="AttackSpec.Id"/> equal to <see cref="AttackId"/>.
+    /// </summary>
+    public AttackSpec? Spec { get; set; }
+
     /// <summary>Whose attack this is; claims carry its id. Defaults to the hitbox itself.</summary>
     public Node? Attacker { get; set; }
 
@@ -144,8 +150,9 @@ public partial class Hitbox : Area3D
             SetPhysicsProcess(false);
             return;
         }
-        if (!_pipeline.RegisterAttack(new AttackSpec(AttackId, Damage, GuardBreak, new HitReaction(HitStopTicks, KnockbackDistance, KnockbackTicks, KnocksDown), Kind,
-                PoiseDamage: PoiseDamage >= 0 ? PoiseDamage : null)))
+        var spec = Spec ?? new AttackSpec(AttackId, Damage, GuardBreak, new HitReaction(HitStopTicks, KnockbackDistance, KnockbackTicks, KnocksDown), Kind,
+            PoiseDamage: PoiseDamage >= 0 ? PoiseDamage : null);
+        if (!_pipeline.RegisterAttack(spec))
         {
             // The pipeline already logged the error; a hitbox with the wrong data must not hit at all.
             _pipeline = null;

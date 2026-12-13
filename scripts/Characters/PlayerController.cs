@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
@@ -10,6 +11,7 @@ using Ashgate.Controls;
 using Ashgate.Dev;
 using Ashgate.Hits;
 using Ashgate.Run;
+using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -73,6 +75,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>Prefix of the attack ids the resolver knows this character's attacks by (<c>warrior.L1</c>).</summary>
     [Export] public string AttackIdPrefix { get; set; } = "warrior";
+
+    /// <summary>The skill <c>S+LMB</c> on the ground starts as the launcher (<c>config/skills/warrior_launcher.tres</c>).</summary>
+    [ExportGroup("Skills")]
+    [Export] public string LaunchSkillId { get; set; } = "warrior.launcher";
+
+    /// <summary>
+    /// Which player's session progress (skills, skillbar, MP, cooldowns; <see cref="SkillSession"/>) this body uses. It
+    /// stays the same across scenes, unlike the node; the one local player is 1 until online play.
+    /// </summary>
+    [Export] public long PlayerId { get; set; } = 1;
 
     /// <summary>How far past this tick's attack motion the ledge probe looks for floor.</summary>
     [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float LedgeProbeMargin { get; set; } = 0.1f;
@@ -138,7 +150,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedSkillActions? _skillActions;
     private BufferedDownAttackActions? _downAttackActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
-    private Hitbox? _launcherHitbox;
+    private readonly Dictionary<string, SkillHitbox> _skillHitboxes = [];
+    private PlayerSkills? _skillProgress;
+    private int _syncedTreeRevision = -1;
+    private ResolvedSkill? _syncedSkill;
     private Hitbox? _downAttackHitbox;
     private readonly List<Hitbox> _airHitboxes = [];
     private Hitbox? _slamHitbox;
@@ -210,8 +225,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// floored, getting-up or dead player) and the HP left (a hit takes at most that).
     /// </summary>
     public TargetSnapshot HitState => new(IsInvulnerable, GodMode || ImmuneAfterRun, Team, _motor.Posture,
-        Guard: _motor.IsGuarding ? new GuardSnapshot(FreshGuardPressTick, _motor.Guard.PerfectGuardTicks, _motor.Guard.ArcDegrees) : null,
-        HpLeft: Life.Hp);
+        Guard: _motor.GuardFor(FreshGuardPressTick), HpLeft: Life.Hp);
 
     /// <summary>Landed hits that started a flinch.</summary>
     public int Flinches { get; private set; }
@@ -245,6 +259,15 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>Problems found in the attack data at start (empty when the file was fine).</summary>
     public IReadOnlyList<string> AttackDataProblems { get; private set; } = [];
+
+    /// <summary>Problems found in the skill data, the skill input timing, the MP data and the tree when the skills were built (empty when all was fine).</summary>
+    public IReadOnlyList<string> SkillDataProblems { get; private set; } = [];
+
+    /// <summary>This player's session skill progress (tree, skillbar, MP, cooldowns), or null before the motor is built.</summary>
+    public PlayerSkills? SkillProgress => _skillProgress;
+
+    /// <summary>The skill input timing in use, after the long-press check against this player's L1 and dodge.</summary>
+    public SkillInputTuning SkillInputTuning => _skillActions?.Input.Tuning ?? new SkillInputTuning();
 
     /// <summary>Resolved hits of this player's attacks that landed (outcome Hit).</summary>
     public int HitsDealt { get; private set; }
@@ -342,28 +365,69 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var raw = Attacks?.ToTuning(attackProblems) ?? new AttackChainTuning();
         var attacks = raw.Sanitized(out var sanitizeProblems, input.Buffer.WindowTicks);
         attackProblems.AddRange(sanitizeProblems);
-        // The launcher runs on the skill path, its skill data built from the attack data until it has a skill file.
-        _skillActions = LauncherSkill.Actions(input.Buffer, attacks, out var launcherProblems);
-        attackProblems.AddRange(launcherProblems.ConvertAll(p => $"launcher skill: {p}"));
         foreach (var p in attackProblems) GD.PushWarning($"[player] {Name}: attacks: {p}");
         AttackDataProblems = attackProblems;
 
         _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks, guard, reactions);
         input.HoldsPressAge = () => _motor.IsReacting;
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
+        BuildSkills(attacks, dodge);
         // A sequence's last click stays unconsumed for the skill buffer, though it waits as a basic attack only for the click buffer.
-        _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks, _skillActions.Input.Tuning.BufferTicks);
+        _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks, _skillActions!.Input.Tuning.BufferTicks);
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
         _downAttackActions = new BufferedDownAttackActions(input.Buffer, attacks.BufferTicks);
         BuildHitboxes(attacks);
     }
 
-    /// <summary>One hitbox per chain step (ground and aerial), one each for the launcher, the down attack and the slam; each <see cref="AttackSpec"/> comes from the attack data.</summary>
+    /// <summary>
+    /// The skill actions from this player's session record (<see cref="SkillSession"/>): its skills, tree, skillbar and
+    /// MP and cooldowns, with the skill input timing checked against <paramref name="attacks"/>' L1 and the dodge.
+    /// </summary>
+    private void BuildSkills(AttackChainTuning attacks, DodgeTuning dodge)
+    {
+        var input = _input!;
+        var catalog = SkillCatalog.Current;
+        var progress = SkillSession.For(PlayerId);
+        _skillProgress = progress;
+        var problems = new List<string>(catalog.Problems);
+        var timing = catalog.Input.Checked(attacks.Left[0], dodge, out var timingProblems);
+        problems.AddRange(timingProblems.ConvertAll(p => $"skill input: {p}"));
+        if (timing.BufferTicks > input.Buffer.WindowTicks)
+            problems.Add($"skill input: {nameof(SkillInputTuning.BufferTicks)} {timing.BufferTicks} is longer than the input buffer window {input.Buffer.WindowTicks}; presses count for {input.Buffer.WindowTicks}");
+        var skillInput = new SkillInput(progress.Skills, ResolveSkill, timing);
+        problems.AddRange(skillInput.Problems.Select(p => $"skill input: {p}"));
+        problems.AddRange(progress.Problems);
+        var launch = progress.Find(LaunchSkillId) is null ? null : LaunchSkillId;
+        if (launch is null) problems.Add($"no skill '{LaunchSkillId}' to launch with; S+LMB on the ground is a plain click");
+        foreach (var p in problems.Skip(catalog.Problems.Count)) GD.PushWarning($"[player] {Name}: {p}");
+        SkillDataProblems = problems;
+        // The Wrath gauge (M5.6b) and the movement skill (M5.8) aren't in the game yet.
+        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch);
+        _syncedTreeRevision = -1;
+    }
+
+    private ResolvedSkill? ResolveSkill(string id) => _skillProgress is { } p && p.Tree.TryResolve(id, out var skill) ? skill : null;
+
+    /// <summary>
+    /// Picks up this player's session record again after it was replaced (<see cref="SkillSession.Replace"/>, scenarios),
+    /// rebuilding the skill actions and the skill hitboxes. Call it while no skill runs.
+    /// </summary>
+    public void ReloadSkills()
+    {
+        if (_input is null) return;
+        CancelHitboxes();
+        BuildSkills(_motor.Chain.Tuning, _motor.Dodge);
+        SyncSkillHitboxes();
+    }
+
+    /// <summary>
+    /// One hitbox per chain step (ground and aerial), one each for the down attack and the slam, each <see cref="AttackSpec"/>
+    /// from the attack data; and one per hit of each learned skill (<see cref="SyncSkillHitboxes"/>).
+    /// </summary>
     private void BuildHitboxes(AttackChainTuning attacks)
     {
         foreach (var box in _hitboxes.Values) box.QueueFree();
         _hitboxes.Clear();
-        _launcherHitbox?.QueueFree();
         _downAttackHitbox?.QueueFree();
         foreach (var box in _airHitboxes) box.QueueFree();
         _airHitboxes.Clear();
@@ -380,9 +444,79 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 _hitboxes[step] = AddHitbox($"Hitbox{StepName(step)}", AttackId(step), chain[i], AttackKind.Basic);
             }
         }
-        _launcherHitbox = AddHitbox("HitboxLauncher", LauncherAttackId, attacks.Launcher, AttackKind.Launcher);
         _downAttackHitbox = AddHitbox("HitboxDownAttack", DownAttackId, attacks.DownAttack, AttackKind.DownAttack);
+        SyncSkillHitboxes();
     }
+
+    /// <summary>A skill hit's hitbox and the gameplay tick it was last stepped on.</summary>
+    private sealed class SkillHitbox(Hitbox box)
+    {
+        public Hitbox Box { get; } = box;
+
+        public long SteppedTick { get; set; } = long.MinValue;
+    }
+
+    /// <summary>
+    /// One hitbox per hit of every learned skill at its current rank and picks, plus the running skill's (it keeps the
+    /// rank it started with, plan assumption 10), each registering its hit's own spec. Runs when the tree changes or
+    /// another skill starts or ends, so a rank-up's new hits are ready for the next start and the old rank's hitboxes
+    /// go once nothing uses them.
+    /// </summary>
+    private void SyncSkillHitboxes()
+    {
+        if (_skillProgress is not { } progress) return;
+        var running = _motor.Chain.Skill;
+        if (progress.Tree.Revision == _syncedTreeRevision && ReferenceEquals(running, _syncedSkill)) return;
+        _syncedTreeRevision = progress.Tree.Revision;
+        _syncedSkill = running;
+        var wanted = new Dictionary<string, ResolvedSkillHit>();
+        foreach (var learned in progress.Tree.Learned)
+            if (progress.Tree.TryResolve(learned.SkillId, out var skill))
+                foreach (var hit in skill.Hits) wanted[hit.AttackId] = hit;
+        if (running is not null)
+            foreach (var hit in running.Hits) wanted[hit.AttackId] = hit;
+        foreach (var (id, slot) in _skillHitboxes.ToList())
+        {
+            if (wanted.ContainsKey(id)) continue;
+            // Not the running skill's, so a live one belongs to a skill that just ended or was cut short: it stops now anyway.
+            slot.Box.Cancel();
+            slot.Box.QueueFree();
+            _skillHitboxes.Remove(id);
+        }
+        foreach (var (id, hit) in wanted)
+            if (!_skillHitboxes.ContainsKey(id)) _skillHitboxes[id] = new SkillHitbox(AddSkillHitbox(hit));
+    }
+
+    private Hitbox AddSkillHitbox(ResolvedSkillHit hit)
+    {
+        var spec = hit.Spec;
+        var size = ToGodot(hit.Hit.HitboxSize);
+        var box = new Hitbox
+        {
+            Name = $"HitboxSkill_{hit.AttackId.Replace('.', '_')}",
+            AttackId = spec.Id,
+            Spec = spec,
+            Damage = spec.Damage,
+            GuardBreak = spec.GuardBreak,
+            Kind = spec.Kind,
+            Size = size,
+            // Hitbox.Offset is the box's bottom centre; the data gives its centre.
+            Offset = ToGodot(hit.Hit.HitboxOffset) - new Vector3(0, size.Y / 2, 0),
+            Attacker = this,
+            Team = Team,
+            HitStopTicks = spec.Reaction.HitStopTicks,
+            KnockbackDistance = spec.Reaction.KnockbackDistance,
+            KnockbackTicks = spec.Reaction.KnockbackTicks,
+        };
+        AddChild(box);
+        return box;
+    }
+
+    /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.r1.h1</c>), or null when that hit has none now.</summary>
+    public Hitbox? SkillHitboxOf(string attackId) => _skillHitboxes.TryGetValue(attackId, out var slot) ? slot.Box : null;
+
+    /// <summary>The attack ids that have a skill hitbox now.</summary>
+    public IReadOnlyCollection<string> SkillHitboxIds => _skillHitboxes.Keys;
 
     private Hitbox AddHitbox(string name, string attackId, AttackData data, AttackKind kind)
     {
@@ -527,11 +661,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>The hitbox of <paramref name="step"/>, or null when the chain has no such step.</summary>
     public Hitbox? HitboxOf(ChainStep step) => _hitboxes.GetValueOrDefault(step);
 
-    /// <summary>The attack id the resolver knows the launcher by (<c>warrior.launcher</c>).</summary>
-    public string LauncherAttackId => $"{AttackIdPrefix}.launcher";
+    /// <summary>
+    /// The attack id the resolver knows the launch skill's first hit by at its current rank and picks
+    /// (<c>warrior.launcher.r1.h1</c>); a launcher already running keeps the id it started with (<see cref="CharacterMotor.Chain"/>).
+    /// </summary>
+    public string LauncherAttackId => ResolveSkill(LaunchSkillId) is { Hits.Count: > 0 } launcher ? launcher.Hits[0].AttackId : $"{LaunchSkillId}.r1.h1";
 
-    /// <summary>The launcher's hitbox (null before the motor is built).</summary>
-    public Hitbox? LauncherHitbox => _launcherHitbox;
+    /// <summary>The launch skill at its current rank and picks (the next launcher's), or null when there is none.</summary>
+    public ResolvedSkill? LaunchSkill => ResolveSkill(LaunchSkillId);
+
+    /// <summary>The hitbox of <see cref="LauncherAttackId"/> (null before the motor is built).</summary>
+    public Hitbox? LauncherHitbox => SkillHitboxOf(LauncherAttackId);
 
     /// <summary>The attack id the resolver knows the down attack by (<c>warrior.down_attack</c>).</summary>
     public string DownAttackId => $"{AttackIdPrefix}.down_attack";
@@ -547,10 +687,38 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         var chain = _motor.Chain;
         foreach (var (step, box) in _hitboxes) StepHitbox(box, chain.Step == step);
-        if (_launcherHitbox is { } launcher) StepHitbox(launcher, chain.IsLauncher);
         if (_downAttackHitbox is { } down) StepHitbox(down, chain.IsDownAttack);
         for (var i = 0; i < _airHitboxes.Count; i++) StepHitbox(_airHitboxes[i], chain.AirStep == i + 1);
         if (_slamHitbox is { } slam) StepHitbox(slam, chain.IsSlam);
+        StepSkillHitboxes();
+    }
+
+    /// <summary>
+    /// Each hit of the running skill has its own hitbox and activation, switched on on the first tick of the hit's own
+    /// window and live through it (<see cref="AttackChain.IsSkillHitLive"/>); a later hit can hit the same target again.
+    /// Every other skill hitbox is switched off.
+    /// </summary>
+    private void StepSkillHitboxes()
+    {
+        SyncSkillHitboxes();
+        var chain = _motor.Chain;
+        var tick = _lastStepTick;
+        if (chain.Skill is { } skill)
+        {
+            for (var i = 0; i < skill.Hits.Count; i++)
+            {
+                if (!_skillHitboxes.TryGetValue(skill.Hits[i].AttackId, out var slot)) continue;
+                var window = skill.Hits[i].Hit.Window;
+                var live = chain.IsSkillHitLive(i);
+                if (live && chain.Tick == window.Start) slot.Box.Activate(window.End - window.Start + 1);
+                if (!slot.Box.IsActive) continue;
+                slot.SteppedTick = tick;
+                if (live) slot.Box.Step();
+                else slot.Box.Cancel();
+            }
+        }
+        foreach (var slot in _skillHitboxes.Values)
+            if (slot.SteppedTick != tick && slot.Box.IsActive) slot.Box.Cancel();
     }
 
     private void StepHitbox(Hitbox box, bool current)
@@ -566,7 +734,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private void CancelHitboxes()
     {
         foreach (var box in _hitboxes.Values) box.Cancel();
-        _launcherHitbox?.Cancel();
+        foreach (var slot in _skillHitboxes.Values) slot.Box.Cancel();
         _downAttackHitbox?.Cancel();
         foreach (var box in _airHitboxes) box.Cancel();
         _slamHitbox?.Cancel();
@@ -609,7 +777,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             LastReceivedFreezeTicks = hit.Reaction.HitStopTicks > 0 && _input is not null
                 ? _input.Clock.HitStop.StartReceived(hit.Tick, hit.Reaction.HitStopTicks)
                 : 0;
-            var reaction = _motor.TakeHit(hit.Outcome, hit.Push, hit.Reaction, 1f / GameTime.BaseTicksPerSecond);
+            // An orange (guard-breaking) attack flinches through super armor; the event doesn't carry the flag, its spec does.
+            var guardBreak = HitPipeline.Instance?.Attack(hit.AttackId)?.GuardBreak ?? false;
+            var reaction = _motor.TakeHit(hit.Outcome, hit.Push, hit.Reaction, 1f / GameTime.BaseTicksPerSecond, guardBreak);
             if ((reaction & (MotorEvents.Flinched | MotorEvents.KnockedDown)) != 0)
             {
                 if ((reaction & MotorEvents.Flinched) != 0) Flinches++;
@@ -662,6 +832,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (!Life.CanRevive) return false;
         Life.Revive((long)Engine.GetPhysicsFrames(), RunState.Current);
         _motor.Revive();
+        if (_skillProgress?.User.Mp is { Tuning.RefillOnRevive: true } mp) mp.Refill();
         Revives++;
         FreshGuardPressTick = -1;
         _input?.ClearBuffer();
@@ -684,8 +855,15 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         foreach (var p in Life.Problems) GD.PushWarning($"[player] {Name}: life {p}");
     }
 
-    /// <summary>The "entered boss room" hook: refills a living player's HP when the life data says so. Returns whether it did.</summary>
-    public bool EnterBossRoom() => Life.RefillForBossRoom();
+    /// <summary>
+    /// The "entered boss room" hook: refills a living player's HP when the life data says so, and their MP when the MP
+    /// data says so. Returns whether HP was refilled.
+    /// </summary>
+    public bool EnterBossRoom()
+    {
+        if (Life.IsLiving && _skillProgress?.User.Mp is { Tuning.RefillOnBossRoom: true } mp) mp.Refill();
+        return Life.RefillForBossRoom();
+    }
 
     /// <summary>Moves the player to <paramref name="position"/> at rest, facing <paramref name="yaw"/> (radians). A dead player stays dead.</summary>
     public void Teleport(Vector3 position, float yaw = 0f)
@@ -788,9 +966,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public const float DefaultHurtboxRadius = 0.35f;
 
     /// <summary>
-    /// The boss avoidability check's player numbers from this player's data (dodge, run, reactions, attack hit-stops,
-    /// hurtbox radius) and a boss body of <paramref name="bossBodyRadius"/>. Reads only exports and resources, so it
-    /// works before the player is ready.
+    /// The boss avoidability check's player numbers from this player's data (dodge, run, reactions, attack and skill
+    /// hit-stops, hurtbox radius) and a boss body of <paramref name="bossBodyRadius"/>. Reads only exports and resources
+    /// (the skills from <see cref="SkillCatalog"/>), so it works before the player is ready.
     /// </summary>
     public Ashgate.Combat.Bosses.BossAvoidabilityRules AvoidabilityRules(float bossBodyRadius)
     {
@@ -803,6 +981,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             CylinderShape3D cylinder => cylinder.Radius,
             _ => DefaultHurtboxRadius,
         };
-        return Ashgate.Combat.Bosses.BossAvoidabilityRules.FromPlayer(dodge, ReadTuning().Sanitized(out _), reactions, attacks, radius, bossBodyRadius);
+        return Ashgate.Combat.Bosses.BossAvoidabilityRules.FromPlayer(dodge, ReadTuning().Sanitized(out _), reactions, attacks, radius, bossBodyRadius,
+            skills: SkillCatalog.Current.SkillsOf(SkillSession.DefaultClass));
     }
 }

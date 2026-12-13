@@ -1,0 +1,79 @@
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Input;
+using Ashgate.Combat.Players;
+using Ashgate.Combat.Skills;
+using Ashgate.Combat.Targets;
+using Xunit.Abstractions;
+
+namespace Ashgate.Combat.Tests.Skills;
+
+/// <summary>
+/// The shipped skill data (<c>config/skills/*.tres</c> and the skill tuning files) loads clean and passes the feel
+/// checks with the shipped attacks, dodge, MP and thresholds. The scenario <c>skill_data_loaded</c> checks the game's own loading.
+/// </summary>
+public class ShippedSkillDataTests(ITestOutputHelper output)
+{
+    [Fact]
+    public void Every_shipped_skill_file_sanitizes_without_problems()
+    {
+        var skills = ShippedSkills.Load(out var problems);
+        foreach (var line in problems) output.WriteLine(line);
+        Assert.Empty(problems);
+        Assert.Contains(skills, s => s.Id == "warrior.launcher");
+        Assert.Equal(skills.Count, skills.Select(s => s.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public void The_shipped_tuning_files_sanitize_without_problems()
+    {
+        ShippedSkills.Limits().Sanitized(out var limits);
+        ShippedSkills.Mp().Sanitized(out var mp);
+        ShippedSkills.Feel().Sanitized(out var feel);
+        var input = ShippedSkills.Input().Checked(ShippedSkills.Attacks().Left[0], ShippedSkills.Dodge(), out var inputProblems);
+        Assert.Empty(limits.Concat(mp).Concat(feel).Concat(inputProblems));
+        Assert.Equal(ShippedSkills.Input().LongPressTicks, input.LongPressTicks);
+    }
+
+    [Fact]
+    public void The_launcher_file_keeps_the_frames_and_hit_it_had_as_a_basic_attack()
+    {
+        var launcher = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.launcher");
+        var old = TestLauncher.DefaultFrames;
+
+        Assert.Equal(SkillRole.BasicSet, launcher.Role);
+        Assert.Equal(InputSequence.Parse(BufferedLaunchActions.Sequence), launcher.Sequence);
+        Assert.Equal(SkillStart.Ground, launcher.StartsOn);
+        Assert.Equal((old.StartupTicks, old.ActiveTicks, old.RecoveryTicks), (launcher.Frames.StartupTicks, launcher.Frames.ActiveTicks, launcher.Frames.RecoveryTicks));
+        Assert.Equal((old.ChainWindow, old.CancelWindow, old.CancelledBy), (launcher.Frames.ChainWindow, launcher.Frames.CancelWindow, launcher.Frames.CancelledBy));
+        Assert.Equal(old.LungeDistance, launcher.Frames.LungeDistance);
+
+        var hit = Assert.Single(launcher.Hits);
+        Assert.Equal(AttackKind.Launcher, hit.Kind);
+        Assert.Equal(new TickWindow(8, 11), hit.Window);
+        Assert.Equal((old.Damage, old.HitStopTicks, old.KnockbackDistance, old.KnockbackTicks), (hit.Damage, hit.HitStopTicks, hit.KnockbackDistance, hit.KnockbackTicks));
+        Assert.Equal((old.HitboxOffset, old.HitboxSize), (hit.HitboxOffset, hit.HitboxSize));
+        Assert.Equal("warrior.launcher.r1.h1", launcher.Resolve(1).Hits[0].AttackId);
+    }
+
+    [Fact]
+    public void The_shipped_skills_pass_the_feel_checks()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var problems = SkillFeel.Problems(skills, ShippedSkills.Attacks(), new TargetTuning(), ShippedSkills.Mp(), ShippedSkills.Feel(), ShippedSkills.Dodge());
+        foreach (var line in problems) output.WriteLine(line);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void The_shipped_skills_fit_a_tree_and_input_without_problems()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var tree = new SkillTree(ShippedSkills.Tree(), skills);
+        var input = new SkillInput(skills, id => tree.TryResolve(id, out var s) ? s : null, ShippedSkills.Input());
+        Assert.Empty(tree.Problems);
+        Assert.Empty(input.Problems);
+        Assert.True(tree.IsLearned("warrior.launcher"));
+        Assert.Empty(new MpPool(ShippedSkills.Mp()).Problems);
+    }
+}

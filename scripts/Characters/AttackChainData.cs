@@ -8,7 +8,7 @@ namespace Ashgate.Characters;
 /// <summary>
 /// A character's basic chains as a text resource (the Warrior's is
 /// <c>config/warrior_attacks.tres</c>): the LMB chain, the RMB chain, the
-/// attack buffer, the launcher with its cooldown, the down attack, the aerial chain and the air slam. Mirrors <see cref="AttackChainTuning"/>, which holds the
+/// attack buffer, the down attack, the aerial chain and the air slam. The launcher is a skill (<c>config/skills/</c>). Mirrors <see cref="AttackChainTuning"/>, which holds the
 /// rules; <see cref="AttackChainTuning.Sanitized"/> fixes bad values.
 /// </summary>
 public partial class AttackChainData : Resource
@@ -21,12 +21,6 @@ public partial class AttackChainData : Resource
 
     /// <summary>RMB chain, step 1 first; the last one is the finisher.</summary>
     [Export] public AttackFrameData[] Right { get; set; } = [];
-
-    /// <summary>The launcher (<c>S+LMB</c> on the ground), a stand-in for the basic-set launch skill.</summary>
-    [Export] public AttackFrameData? Launcher { get; set; }
-
-    /// <summary>Gameplay ticks from one launcher start until the next may start.</summary>
-    [Export(PropertyHint.Range, "0,1200,1,suffix:ticks")] public int LauncherCooldownTicks { get; set; } = new AttackChainTuning().LauncherCooldownTicks;
 
     /// <summary>The down attack (F on the ground), which hits only downed targets.</summary>
     [Export] public AttackFrameData? DownAttack { get; set; }
@@ -51,7 +45,6 @@ public partial class AttackChainData : Resource
     public AttackChainTuning ToTuning(List<string> problems)
     {
         var defaults = new AttackChainTuning();
-        if (Launcher is null) problems.Add("no Launcher entry; using the default launcher");
         if (DownAttack is null) problems.Add("no DownAttack entry; using the default down attack");
         if (Slam is null) problems.Add("no Slam entry; using the default slam");
         if (Air is null || Air.Length == 0) problems.Add("no Air entries; using the default aerial chain");
@@ -60,8 +53,6 @@ public partial class AttackChainData : Resource
             BufferTicks = BufferTicks,
             Left = Chain(Left, "L", problems),
             Right = Chain(Right, "R", problems),
-            Launcher = Launcher?.ToData() ?? defaults.Launcher,
-            LauncherCooldownTicks = LauncherCooldownTicks,
             DownAttack = DownAttack?.ToData() ?? defaults.DownAttack,
             Air = Air is { Length: > 0 } air ? Chain(air, "A", problems) : defaults.Air,
             AirAttackGravityFactor = AirAttackGravityFactor,

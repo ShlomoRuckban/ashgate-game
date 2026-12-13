@@ -387,4 +387,61 @@ public class SkillTreeTests
         Assert.False(tree.NeedsPick(null!));
         Assert.Equal(0, tree.PointsSpent);
     }
+
+    [Fact]
+    public void Forget_unlearns_one_skill_and_refunds_its_ranks()
+    {
+        var tree = WithLunge();
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.lunge", 3, Lots));
+        Assert.Equal(3, tree.PointsSpent);
+        var stamp = tree.LearnedStamp("warrior.lunge");
+        var revision = tree.Revision;
+
+        Assert.Equal(SkillTreeResult.Done, tree.Forget("warrior.lunge"));
+        Assert.False(tree.IsLearned("warrior.lunge"));
+        Assert.False(tree.TryResolve("warrior.lunge", out _));
+        Assert.Equal(0, tree.LearnedStamp("warrior.lunge"));
+        Assert.Equal(1, tree.PointsSpent);
+        Assert.True(tree.Revision > revision);
+        // Rise, its prerequisite, stays at rank 2.
+        Assert.Equal(2, tree.Find("warrior.rise")!.Rank);
+
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.lunge", 3, Lots));
+        Assert.NotEqual(stamp, tree.LearnedStamp("warrior.lunge"));
+        Assert.Equal(1, tree.Find("warrior.lunge")!.Rank);
+    }
+
+    [Fact]
+    public void Forget_refunds_only_the_paid_ranks_of_a_basic_set_skill_and_a_reset_brings_it_back()
+    {
+        var tree = NewTree();
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 3, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.Forget("warrior.rise"));
+        Assert.Equal(0, tree.PointsSpent);
+        Assert.False(tree.IsLearned("warrior.rise"));
+
+        Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out _));
+        Assert.Equal(new LearnedSkill("warrior.rise"), tree.Find("warrior.rise"));
+    }
+
+    [Fact]
+    public void Forget_refuses_an_unknown_or_unlearned_skill_and_changes_nothing()
+    {
+        var tree = NewTree();
+        var revision = tree.Revision;
+        Assert.Equal(SkillTreeResult.UnknownSkill, tree.Forget("warrior.nothing"));
+        Assert.Equal(SkillTreeResult.UnknownSkill, tree.Forget(null!));
+        Assert.Equal(SkillTreeResult.NotLearned, tree.Forget("warrior.stomp"));
+        Assert.Equal(revision, tree.Revision);
+    }
+
+    [Fact]
+    public void A_forgotten_skill_leaves_the_skillbar_by_itself()
+    {
+        var tree = WithLunge();
+        var bar = new Skillbar(tree);
+        Assert.Equal(SkillbarResult.Done, bar.Assign(4, "warrior.lunge"));
+        tree.Forget("warrior.lunge");
+        Assert.Null(bar.SkillAt(4));
+    }
 }

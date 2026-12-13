@@ -18,8 +18,6 @@ public class AerialTests
 
     private static AttackChainTuning Tuning(int airCount = 2, AttackData? slam = null) => AttackSim.Chain() with
     {
-        Launcher = AttackSim.Attack("Launcher"),
-        LauncherCooldownTicks = 60,
         Air = Enumerable.Range(1, airCount).Select(i => Air($"A{i}", i < airCount ? new TickWindow(7, 18) : TickWindow.None)).ToArray(),
         AirAttackGravityFactor = 0.25f,
         AirAttackMaxFallSpeed = 1.5f,

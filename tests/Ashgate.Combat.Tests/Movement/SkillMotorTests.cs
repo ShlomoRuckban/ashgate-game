@@ -6,6 +6,7 @@ using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Tests.Attacks;
+using Ashgate.Combat.Tests.Skills;
 using static Ashgate.Combat.Tests.Skills.SkillSamples;
 
 namespace Ashgate.Combat.Tests.Movement;
@@ -654,8 +655,7 @@ public class SkillMotorTests
     /// <summary>S+LMB on the tick after the guard comes down; the guard-release lock ends when the click is <paramref name="age"/> ticks old.</summary>
     private static (AttackSim Sim, long Release) LauncherSim(int age)
     {
-        var chains = AttackSim.Chain() with { Launcher = AttackSim.Attack("Launcher"), LauncherCooldownTicks = 60 };
-        var sim = new AttackSim(chains, guard: new GuardTuning { GuardReleaseTicks = age + 1 }, launcher: true);
+        var sim = new AttackSim(AttackSim.Chain(), guard: new GuardTuning { GuardReleaseTicks = age + 1 }, launcher: true);
         var release = ReleaseGuard(sim);
         sim.Tick(Back, 0f, CommandKind.AttackLeft);
         sim.IdleUntil(release + 40);
@@ -665,17 +665,16 @@ public class SkillMotorTests
     [Fact]
     public void The_launch_skill_reports_the_launcher_and_its_cooldown()
     {
-        var chains = AttackSim.Chain() with { Launcher = AttackSim.Attack("Launcher"), LauncherCooldownTicks = 60 };
-        var sim = new AttackSim(chains, launcher: true);
+        var sim = new AttackSim(AttackSim.Chain(), launcher: true);
         Assert.True(sim.Motor.CanLaunch);
         var e = sim.Tick(Back, 0f, CommandKind.AttackLeft);
 
         Assert.True(e.HasFlag(MotorEvents.LauncherStarted));
         Assert.True(e.HasFlag(MotorEvents.SkillStarted));
-        Assert.Equal(LauncherSkill.Id, sim.Motor.Chain.Skill!.Id);
+        Assert.Equal(TestLauncher.Id, sim.Motor.Chain.Skill!.Id);
         Assert.True(sim.Motor.Chain.IsLauncher);
         Assert.Equal(60, sim.Motor.LauncherCooldownLeft);
-        Assert.Equal(60, sim.Skills!.User.Cooldowns.TicksLeft(LauncherSkill.Id));
+        Assert.Equal(60, sim.Skills!.User.Cooldowns.TicksLeft(TestLauncher.Id));
         Assert.False(sim.Motor.CanLaunch);
     }
 

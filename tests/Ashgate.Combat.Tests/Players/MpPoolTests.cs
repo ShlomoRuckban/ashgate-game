@@ -130,6 +130,32 @@ public class MpPoolTests
         Assert.Equal(100, pool.Current);
     }
 
+    [Theory]
+    [InlineData(40, 40)]
+    [InlineData(0, 0)]
+    [InlineData(-5, 0)]
+    [InlineData(250, 100)]
+    public void Set_clamps_to_0_and_max(int value, int expected)
+    {
+        var pool = new MpPool(new MpTuning());
+        pool.Set(value);
+        Assert.Equal(expected, pool.Current);
+    }
+
+    [Fact]
+    public void Set_drops_the_partial_point()
+    {
+        var pool = new MpPool(new MpTuning());
+        pool.TrySpend(50);
+        Tick(pool, 11);
+        pool.Set(40);
+        // A full step (12 ticks at 5/s) after the set, not the one tick left before it.
+        Tick(pool, 11);
+        Assert.Equal(40, pool.Current);
+        pool.Tick();
+        Assert.Equal(41, pool.Current);
+    }
+
     [Fact]
     public void Bad_tuning_is_sanitized_and_reported()
     {

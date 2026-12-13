@@ -1,3 +1,6 @@
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Movement;
+
 namespace Ashgate.Combat.Skills;
 
 /// <summary>
@@ -21,6 +24,29 @@ public sealed record SkillInputTuning
     public const int MinLongPressTicks = 2;
 
     public const int MaxLongPressTicks = 120;
+
+    /// <summary>
+    /// <see cref="Sanitized"/>, then the long press checked against the actions it cuts short: its threshold tick
+    /// (<see cref="LongPressTicks"/> - 1) must be one where a skill may cancel <paramref name="firstStep"/> (L1: inside
+    /// its cancel window, with the <see cref="AttackCancels.Skill"/> flag) and inside <paramref name="dodge"/>
+    /// (below its <see cref="DodgeTuning.TotalTicks"/>). Otherwise one line, and <see cref="LongPressTicks"/> goes back
+    /// to its default.
+    /// </summary>
+    public SkillInputTuning Checked(AttackData firstStep, DodgeTuning dodge, out List<string> problems)
+    {
+        ArgumentNullException.ThrowIfNull(firstStep);
+        ArgumentNullException.ThrowIfNull(dodge);
+        var tuning = Sanitized(out problems);
+        var threshold = tuning.LongPressTicks - 1;
+        var inStep = firstStep.CanCancel(threshold, AttackCancels.Skill);
+        if (inStep && threshold < dodge.TotalTicks) return tuning;
+        var d = new SkillInputTuning();
+        var why = !inStep
+            ? $"falls outside {firstStep.Id}'s {nameof(AttackCancels.Skill)} cancel window (ticks {firstStep.CancelWindow.Start} to {firstStep.CancelWindow.End})"
+            : $"is not below the dodge's {dodge.TotalTicks} ticks";
+        problems.Add($"{nameof(LongPressTicks)} {tuning.LongPressTicks}: its threshold tick {threshold} {why}; using {d.LongPressTicks}");
+        return tuning with { LongPressTicks = d.LongPressTicks };
+    }
 
     /// <summary>A copy where every invalid value is back at its default, with one line per fix.</summary>
     public SkillInputTuning Sanitized(out List<string> problems)

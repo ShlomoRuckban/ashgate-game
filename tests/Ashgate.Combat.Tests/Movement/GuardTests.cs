@@ -534,8 +534,6 @@ public class GuardTests
         {
             Left = c.Left.Select(With).ToArray(),
             Right = c.Right.Select(With).ToArray(),
-            Launcher = AttackSim.Attack("Launcher"),
-            LauncherCooldownTicks = 60,
         };
         return new AttackSim(chains, guard: Guard, launcher: true);
     }

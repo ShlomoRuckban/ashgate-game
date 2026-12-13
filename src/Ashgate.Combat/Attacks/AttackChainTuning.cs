@@ -45,15 +45,6 @@ public sealed record AttackChainTuning
 
     public IReadOnlyList<AttackData> Right { get; init; } = DefaultRight;
 
-    /// <summary>
-    /// The launcher (<c>S+LMB</c> on the ground), a stand-in for the basic-set launch skill.
-    /// A click in its chain window starts step 1 of that button's chain.
-    /// </summary>
-    public AttackData Launcher { get; init; } = DefaultLauncher;
-
-    /// <summary>Ticks of the character's gameplay clock from one launcher start until the next may start.</summary>
-    public int LauncherCooldownTicks { get; init; } = 120;
-
     /// <summary>The down attack (F on the ground): a short low strike that hits only downed targets.</summary>
     public AttackData DownAttack { get; init; } = DefaultDownAttack;
 
@@ -153,16 +144,6 @@ public sealed record AttackChainTuning
             return result;
         }
 
-        if (Launcher is null) found.Add("Launcher is missing; using the default launcher");
-        var launcher = (Launcher ?? DefaultLauncher).Sanitized(out var launcherProblems);
-        found.AddRange(launcherProblems.Select(line => $"launcher: {line}"));
-        var cooldown = LauncherCooldownTicks;
-        if (cooldown < 0)
-        {
-            found.Add($"{nameof(LauncherCooldownTicks)} {cooldown} must be 0 or more; using {new AttackChainTuning().LauncherCooldownTicks}");
-            cooldown = new AttackChainTuning().LauncherCooldownTicks;
-        }
-
         if (DownAttack is null) found.Add("DownAttack is missing; using the default down attack");
         var downAttack = (DownAttack ?? DefaultDownAttack).Sanitized(out var downProblems);
         found.AddRange(downProblems.Select(line => $"down attack: {line}"));
@@ -196,8 +177,6 @@ public sealed record AttackChainTuning
             BufferTicks = buffer,
             Left = Chain(Left, DefaultLeft, "L"),
             Right = Chain(Right, DefaultRight, "R"),
-            Launcher = launcher,
-            LauncherCooldownTicks = cooldown,
             DownAttack = downAttack,
             Air = Chain(Air, DefaultAir, "A"),
             AirAttackGravityFactor = Range(AirAttackGravityFactor, 0f, 1f, false, defaults.AirAttackGravityFactor, nameof(AirAttackGravityFactor)),
@@ -248,14 +227,6 @@ public sealed record AttackChainTuning
     ];
 
     // An upward slash; L1's reach, taller. Its chain window lets the juggle go on with L1 while the target rises.
-    private static readonly AttackData DefaultLauncher = new()
-    {
-        Id = "Launcher", StartupTicks = 8, ActiveTicks = 4, RecoveryTicks = 22, ChainWindow = new(14, 33),
-        CancelledBy = AttackCancels.Dodge, CancelWindow = new(14, 33), Damage = 14,
-        HitboxOffset = new Vector3(0f, 1.1f, -0.825f), HitboxSize = new Vector3(1.6f, 1.4f, 1.05f), LungeDistance = 0.2f,
-        HitStopTicks = 6,
-    };
-
     // A low stab at the ground in front; no knockback, since a downed target doesn't slide.
     private static readonly AttackData DefaultDownAttack = new()
     {

@@ -7,6 +7,7 @@ using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Targets;
 using Ashgate.Combat.Telegraphs;
+using Ashgate.Combat.Tests.Skills;
 
 namespace Ashgate.Combat.Tests.Bosses;
 
@@ -19,15 +20,17 @@ internal static partial class ShippedBossData
 {
     /// <summary>
     /// The avoidability rules from the shipped player data: <c>config/dodge.tres</c>, <c>player_reactions.tres</c>, the
-    /// attacks in <c>warrior_attacks.tres</c> (dealt hit-stop and commit lock), the player's default run numbers and its
-    /// 0.35 m hurtbox.
+    /// attacks in <c>warrior_attacks.tres</c> and the skills in <paramref name="skillsDir"/> (default <c>config/skills/</c>;
+    /// dealt hit-stop and commit lock), the player's default run numbers and its 0.35 m hurtbox.
     /// </summary>
-    public static BossAvoidabilityRules Rules(float bossRadius)
+    public static BossAvoidabilityRules Rules(float bossRadius, string? skillsDir = null)
     {
         var config = Path.Combine(RepoRoot(), "config");
         var dodge = Fill(new DodgeTuning(), ReadTres(Path.Combine(config, "dodge.tres"))["resource"]);
         var reactions = Fill(new ReactionTuning(), ReadTres(Path.Combine(config, "player_reactions.tres"))["resource"]);
-        return BossAvoidabilityRules.FromPlayer(dodge, new MovementTuning(), reactions, WarriorAttacks(), 0.35f, bossRadius);
+        var skills = ShippedSkills.Load(out var problems, skillsDir);
+        if (problems.Count > 0) throw new InvalidOperationException($"shipped skill data has problems: {string.Join("; ", problems)}");
+        return BossAvoidabilityRules.FromPlayer(dodge, new MovementTuning(), reactions, WarriorAttacks(), 0.35f, bossRadius, skills: skills);
     }
 
     /// <summary>The frame data of <c>config/warrior_attacks.tres</c> the avoidability rules read.</summary>
@@ -39,7 +42,7 @@ internal static partial class ShippedBossData
         AttackData One(string key) => List(key).Single();
         return new AttackChainTuning
         {
-            Left = List("Left"), Right = List("Right"), Launcher = One("Launcher"), DownAttack = One("DownAttack"),
+            Left = List("Left"), Right = List("Right"), DownAttack = One("DownAttack"),
             Air = List("Air"), Slam = One("Slam"),
         };
     }

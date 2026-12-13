@@ -1,0 +1,73 @@
+using System.Collections.Generic;
+using System.Linq;
+using Ashgate.Combat.Players;
+using Ashgate.Combat.Skills;
+
+namespace Ashgate.Skills;
+
+/// <summary>
+/// One player's skill progress for the session: the class's skills, its <see cref="SkillTree"/> (learned skills, ranks,
+/// picks), the <see cref="Skillbar"/> built on that tree and the <see cref="SkillUser"/> (MP, cooldowns). Kept together
+/// so a bar never meets another player's tree or user.
+/// </summary>
+public sealed class PlayerSkills
+{
+    public PlayerSkills(IReadOnlyList<SkillData> skills, SkillTreeData tree, MpTuning mp)
+    {
+        Skills = skills;
+        Tree = new SkillTree(tree, skills);
+        Bar = new Skillbar(Tree);
+        User = new SkillUser(mp);
+    }
+
+    /// <summary>The class's sanitized skills.</summary>
+    public IReadOnlyList<SkillData> Skills { get; }
+
+    public SkillTree Tree { get; }
+
+    public Skillbar Bar { get; }
+
+    public SkillUser User { get; }
+
+    /// <summary>The skill with <paramref name="id"/>, or null.</summary>
+    public SkillData? Find(string id) => Skills.FirstOrDefault(s => s.Id == id);
+
+    /// <summary>What building the tree and the MP pool fixed in their data.</summary>
+    public IEnumerable<string> Problems => Tree.Problems.Select(p => $"tree: {p}").Concat(User.Mp.Problems.Select(p => $"mp: {p}"));
+}
+
+/// <summary>
+/// Skill progress per player id for the session (plan assumption 1: nothing is saved until M7). It lives outside the
+/// player node, which each scene builds anew, so progress, MP and cooldowns survive the switch between the test room
+/// and the dungeon. Starts empty when the game starts; each player's record starts at the defaults (the basic set at
+/// rank 1, an empty skillbar, full MP). The scenario runner resets it before each scenario.
+/// </summary>
+public static class SkillSession
+{
+    private static readonly Dictionary<long, PlayerSkills> Players = [];
+
+    /// <summary>The class every player is until classes are chosen (only the Warrior is in the slice).</summary>
+    public const string DefaultClass = "warrior";
+
+    /// <summary>The record of <paramref name="playerId"/>, made from the loaded data on first use.</summary>
+    public static PlayerSkills For(long playerId)
+    {
+        if (Players.TryGetValue(playerId, out var found)) return found;
+        var data = SkillCatalog.Current;
+        return Players[playerId] = new PlayerSkills(data.SkillsOf(DefaultClass), data.TreeOf(DefaultClass), data.Mp);
+    }
+
+    /// <summary>
+    /// A fresh record for <paramref name="playerId"/> with <paramref name="skills"/> (sanitized) as the class's skills and
+    /// the class's tree data, replacing the old one (scenarios that need a test skill). The player picks it up when its
+    /// next scene builds it, or at once through <c>PlayerController.ReloadSkills</c>.
+    /// </summary>
+    public static PlayerSkills Replace(long playerId, IReadOnlyList<SkillData> skills, SkillTreeData? tree = null)
+    {
+        var data = SkillCatalog.Current;
+        return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), data.Mp);
+    }
+
+    /// <summary>Forgets every player's progress (the defaults again on next use).</summary>
+    public static void Reset() => Players.Clear();
+}

@@ -38,24 +38,50 @@ public readonly record struct SkillSlotView(int Slot, string? SkillId, SkillSlot
 }
 
 /// <summary>
-/// One player's skillbar: slots 1 to 9, the keys <see cref="CommandTranslator"/> reads. A slot holds one learned skill,
-/// sequence or not, and a skill sits in at most one slot: assigning it to another slot moves it. Slots start empty.
+/// One player's skillbar over that player's <see cref="SkillTree"/>: slots 1 to 9, the keys <see cref="CommandTranslator"/>
+/// reads. A slot holds one learned skill, sequence or not, and a skill sits in at most one slot: assigning it to another
+/// slot moves it. Slots start empty. A skill the tree unlearns (a reset) leaves its slot before any member answers, also
+/// when it was learned again since, so a stale slot can never show or fire.
 /// </summary>
 public sealed class Skillbar
 {
     public const int SlotCount = CommandTranslator.SkillSlots;
 
     private readonly string?[] _slots = new string?[SlotCount];
+    private readonly int[] _stamps = new int[SlotCount];
+    private int _revision;
+    private int _treeRevision;
 
-    /// <summary>Goes up by one on every change, so the HUD can tell when to refresh.</summary>
-    public int Revision { get; private set; }
+    public Skillbar(SkillTree tree)
+    {
+        ArgumentNullException.ThrowIfNull(tree);
+        Tree = tree;
+        _treeRevision = tree.Revision;
+    }
+
+    public SkillTree Tree { get; }
+
+    /// <summary>Goes up by one on every change, a tree reset clearing slots included, so the HUD can tell when to refresh.</summary>
+    public int Revision
+    {
+        get
+        {
+            Sync();
+            return _revision;
+        }
+    }
 
     /// <summary>The skill id in <paramref name="slot"/>, or null for an empty slot or a slot outside 1 to <see cref="SlotCount"/>.</summary>
-    public string? SkillAt(int slot) => IsSlot(slot) ? _slots[slot - 1] : null;
+    public string? SkillAt(int slot)
+    {
+        Sync();
+        return IsSlot(slot) ? _slots[slot - 1] : null;
+    }
 
     /// <summary>The slot holding <paramref name="skillId"/>, or 0 when it isn't on the bar.</summary>
     public int SlotOf(string skillId)
     {
+        Sync();
         if (skillId is null) return 0;
         var index = Array.IndexOf(_slots, skillId);
         return index < 0 ? 0 : index + 1;
@@ -65,16 +91,17 @@ public sealed class Skillbar
     /// Puts the learned <paramref name="skillId"/> in <paramref name="slot"/>. It leaves the slot it was in, and the skill
     /// that was in <paramref name="slot"/> leaves the bar.
     /// </summary>
-    public SkillbarResult Assign(int slot, string skillId, SkillTree tree)
+    public SkillbarResult Assign(int slot, string skillId)
     {
-        ArgumentNullException.ThrowIfNull(tree);
+        Sync();
         if (!IsSlot(slot)) return SkillbarResult.BadSlot;
-        if (!tree.IsLearned(skillId)) return SkillbarResult.NotLearned;
+        if (!Tree.IsLearned(skillId)) return SkillbarResult.NotLearned;
         if (_slots[slot - 1] == skillId) return SkillbarResult.Done;
         var old = SlotOf(skillId);
         if (old != 0) _slots[old - 1] = null;
         _slots[slot - 1] = skillId;
-        Revision++;
+        _stamps[slot - 1] = Tree.LearnedStamp(skillId);
+        _revision++;
         return SkillbarResult.Done;
     }
 
@@ -83,46 +110,41 @@ public sealed class Skillbar
     {
         if (SkillAt(slot) is null) return false;
         _slots[slot - 1] = null;
-        Revision++;
+        _revision++;
         return true;
-    }
-
-    /// <summary>
-    /// Empties every slot whose skill <paramref name="tree"/> no longer has learned, after a tree reset or anything else
-    /// that unlearns skills. Returns the emptied slots in order.
-    /// </summary>
-    public IReadOnlyList<int> ClearUnlearned(SkillTree tree)
-    {
-        ArgumentNullException.ThrowIfNull(tree);
-        var cleared = new List<int>();
-        for (var i = 0; i < SlotCount; i++)
-        {
-            if (_slots[i] is not { } id || tree.IsLearned(id)) continue;
-            _slots[i] = null;
-            cleared.Add(i + 1);
-        }
-
-        if (cleared.Count > 0) Revision++;
-        return cleared;
     }
 
     /// <summary>
     /// What <paramref name="slot"/> shows: empty, ready, cooling down or MP short, from <see cref="SkillUser.CanFire"/>.
     /// Only its cooldown and MP refusals dim, so the place and the Wrath gauge never do (an ultimate's slot stays lit
-    /// while the gauge fills). A skill <paramref name="tree"/> no longer has learned shows empty.
+    /// while the gauge fills).
     /// </summary>
-    public SkillSlotView View(int slot, SkillTree tree, SkillUser user)
+    public SkillSlotView View(int slot, SkillUser user)
     {
-        ArgumentNullException.ThrowIfNull(tree);
         ArgumentNullException.ThrowIfNull(user);
         var id = SkillAt(slot);
-        if (id is null || !tree.TryResolve(id, out var skill)) return new(slot, null, SkillSlotStatus.Empty, 0f);
+        if (id is null || !Tree.TryResolve(id, out var skill)) return new(slot, null, SkillSlotStatus.Empty, 0f);
         return user.CanFire(skill, airborne: false, wrathFull: false) switch
         {
             SkillRefusal.Cooldown => new(slot, id, SkillSlotStatus.CoolingDown, user.Cooldowns.FractionLeft(id)),
             SkillRefusal.ShortMp => new(slot, id, SkillSlotStatus.ShortMp, 0f),
             _ => new(slot, id, SkillSlotStatus.Ready, 0f),
         };
+    }
+
+    private void Sync()
+    {
+        if (Tree.Revision == _treeRevision) return;
+        _treeRevision = Tree.Revision;
+        var cleared = false;
+        for (var i = 0; i < SlotCount; i++)
+        {
+            if (_slots[i] is not { } id || Tree.LearnedStamp(id) == _stamps[i]) continue;
+            _slots[i] = null;
+            cleared = true;
+        }
+
+        if (cleared) _revision++;
     }
 
     private static bool IsSlot(int slot) => slot is >= 1 and <= SlotCount;

@@ -49,7 +49,7 @@ public class SkillbarTests
     [Fact]
     public void Nine_slots_start_empty()
     {
-        var bar = new Skillbar();
+        var bar = new Skillbar(NewTree());
         Assert.Equal(9, Skillbar.SlotCount);
         Assert.All(Contents(bar), Assert.Null);
         Assert.Null(bar.SkillAt(0));
@@ -61,10 +61,10 @@ public class SkillbarTests
     public void Assign_puts_a_learned_skill_in_a_slot_with_or_without_a_sequence()
     {
         var tree = Learned();
-        var bar = new Skillbar();
-        Assert.Equal(SkillbarResult.Done, bar.Assign(3, Rise, tree));
-        Assert.Equal(SkillbarResult.Done, bar.Assign(9, Stomp, tree));
-        Assert.Equal(SkillbarResult.Done, bar.Assign(1, Lunge, tree));
+        var bar = new Skillbar(tree);
+        Assert.Equal(SkillbarResult.Done, bar.Assign(3, Rise));
+        Assert.Equal(SkillbarResult.Done, bar.Assign(9, Stomp));
+        Assert.Equal(SkillbarResult.Done, bar.Assign(1, Lunge));
         AssertSlots(bar, Lunge, null, Rise, null, null, null, null, null, Stomp);
         Assert.Equal(3, bar.SlotOf(Rise));
         Assert.Equal(9, bar.SlotOf(Stomp));
@@ -75,9 +75,9 @@ public class SkillbarTests
     public void Assigning_a_skill_to_another_slot_moves_it()
     {
         var tree = Learned();
-        var bar = new Skillbar();
-        bar.Assign(2, Stomp, tree);
-        Assert.Equal(SkillbarResult.Done, bar.Assign(5, Stomp, tree));
+        var bar = new Skillbar(tree);
+        bar.Assign(2, Stomp);
+        Assert.Equal(SkillbarResult.Done, bar.Assign(5, Stomp));
         AssertSlots(bar, null, null, null, null, Stomp, null, null, null, null);
         Assert.Equal(5, bar.SlotOf(Stomp));
     }
@@ -86,12 +86,12 @@ public class SkillbarTests
     public void A_skill_is_never_in_two_slots()
     {
         var tree = Learned();
-        var bar = new Skillbar();
+        var bar = new Skillbar(tree);
         string[] ids = [Rise, Bulwark, Lunge, Stomp];
         var rng = new Random(7);
         for (var i = 0; i < 200; i++)
         {
-            Assert.Equal(SkillbarResult.Done, bar.Assign(rng.Next(1, 10), ids[rng.Next(ids.Length)], tree));
+            Assert.Equal(SkillbarResult.Done, bar.Assign(rng.Next(1, 10), ids[rng.Next(ids.Length)]));
             foreach (var id in ids) Assert.True(Contents(bar).Count(s => s == id) <= 1, $"{id} in two slots after step {i}");
         }
     }
@@ -100,10 +100,10 @@ public class SkillbarTests
     public void Assigning_into_a_filled_slot_takes_the_old_skill_off_the_bar()
     {
         var tree = Learned();
-        var bar = new Skillbar();
-        bar.Assign(4, Rise, tree);
-        bar.Assign(6, Stomp, tree);
-        Assert.Equal(SkillbarResult.Done, bar.Assign(4, Stomp, tree));
+        var bar = new Skillbar(tree);
+        bar.Assign(4, Rise);
+        bar.Assign(6, Stomp);
+        Assert.Equal(SkillbarResult.Done, bar.Assign(4, Stomp));
         AssertSlots(bar, null, null, null, Stomp, null, null, null, null, null);
         Assert.Equal(0, bar.SlotOf(Rise));
     }
@@ -112,8 +112,8 @@ public class SkillbarTests
     public void Clear_empties_a_slot()
     {
         var tree = Learned();
-        var bar = new Skillbar();
-        bar.Assign(7, Lunge, tree);
+        var bar = new Skillbar(tree);
+        bar.Assign(7, Lunge);
         Assert.True(bar.Clear(7));
         Assert.Null(bar.SkillAt(7));
         Assert.Equal(0, bar.SlotOf(Lunge));
@@ -126,11 +126,11 @@ public class SkillbarTests
     public void An_unlearned_skill_cant_be_assigned()
     {
         var tree = NewTree();
-        var bar = new Skillbar();
-        Assert.Equal(SkillbarResult.NotLearned, bar.Assign(1, Stomp, tree));
-        Assert.Equal(SkillbarResult.NotLearned, bar.Assign(1, Ultimate, tree));
-        Assert.Equal(SkillbarResult.NotLearned, bar.Assign(1, "warrior.nothing", tree));
-        Assert.Equal(SkillbarResult.NotLearned, bar.Assign(1, null!, tree));
+        var bar = new Skillbar(tree);
+        Assert.Equal(SkillbarResult.NotLearned, bar.Assign(1, Stomp));
+        Assert.Equal(SkillbarResult.NotLearned, bar.Assign(1, Ultimate));
+        Assert.Equal(SkillbarResult.NotLearned, bar.Assign(1, "warrior.nothing"));
+        Assert.Equal(SkillbarResult.NotLearned, bar.Assign(1, null!));
         Assert.All(Contents(bar), Assert.Null);
     }
 
@@ -138,10 +138,10 @@ public class SkillbarTests
     public void Only_slots_1_to_9_take_a_skill()
     {
         var tree = NewTree();
-        var bar = new Skillbar();
-        Assert.Equal(SkillbarResult.BadSlot, bar.Assign(0, Rise, tree));
-        Assert.Equal(SkillbarResult.BadSlot, bar.Assign(10, Rise, tree));
-        Assert.Equal(SkillbarResult.BadSlot, bar.Assign(-1, Rise, tree));
+        var bar = new Skillbar(tree);
+        Assert.Equal(SkillbarResult.BadSlot, bar.Assign(0, Rise));
+        Assert.Equal(SkillbarResult.BadSlot, bar.Assign(10, Rise));
+        Assert.Equal(SkillbarResult.BadSlot, bar.Assign(-1, Rise));
         Assert.All(Contents(bar), Assert.Null);
     }
 
@@ -149,26 +149,53 @@ public class SkillbarTests
     public void A_tree_reset_clears_the_slots_of_the_skills_it_unlearned()
     {
         var tree = Learned();
-        var bar = new Skillbar();
-        bar.Assign(1, Lunge, tree);
-        bar.Assign(2, Rise, tree);
-        bar.Assign(5, Stomp, tree);
+        var bar = new Skillbar(tree);
+        bar.Assign(1, Lunge);
+        bar.Assign(2, Rise);
+        bar.Assign(5, Stomp);
         Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out var unlearned));
         Assert.Equal([Lunge, Stomp], unlearned);
-
-        Assert.Equal([1, 5], bar.ClearUnlearned(tree));
         AssertSlots(bar, null, Rise, null, null, null, null, null, null, null);
-        Assert.Empty(bar.ClearUnlearned(tree));
+    }
+
+    [Fact]
+    public void A_skill_learned_again_after_a_reset_doesnt_come_back_to_its_old_slot()
+    {
+        var tree = Learned();
+        var bar = new Skillbar(tree);
+        bar.Assign(4, Stomp);
+        Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out _));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock(Stomp, 5, Lots));
+
+        Assert.Null(bar.SkillAt(4));
+        Assert.Equal(0, bar.SlotOf(Stomp));
+        Assert.Equal(SkillSlotStatus.Empty, bar.View(4, NewUser()).Status);
+        Assert.Equal(SkillbarResult.Done, bar.Assign(4, Stomp));
+        Assert.Equal(Stomp, bar.SkillAt(4));
+    }
+
+    [Fact]
+    public void Rank_ups_and_picks_keep_the_skill_in_its_slot()
+    {
+        var tree = Learned();
+        var bar = new Skillbar(tree);
+        bar.Assign(1, Lunge);
+        bar.Assign(2, Rise);
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp(Lunge, 5, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp(Lunge, 5, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.Pick(Lunge, "pull"));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp(Rise, 5, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out _));
+        AssertSlots(bar, null, Rise, null, null, null, null, null, null, null);
     }
 
     [Fact]
     public void A_reset_refused_in_a_run_clears_nothing()
     {
         var tree = Learned();
-        var bar = new Skillbar();
-        bar.Assign(1, Lunge, tree);
+        var bar = new Skillbar(tree);
+        bar.Assign(1, Lunge);
         Assert.Equal(SkillTreeResult.RunActive, tree.Reset(runActive: true, out _));
-        Assert.Empty(bar.ClearUnlearned(tree));
         Assert.Equal(Lunge, bar.SkillAt(1));
     }
 
@@ -176,29 +203,31 @@ public class SkillbarTests
     public void Revision_goes_up_on_every_change_only()
     {
         var tree = Learned();
-        var bar = new Skillbar();
+        var bar = new Skillbar(tree);
         var r = bar.Revision;
-        bar.Assign(1, Lunge, tree);
+        bar.Assign(1, Lunge);
         Assert.Equal(++r, bar.Revision);
-        bar.Assign(1, Lunge, tree);
-        bar.Assign(0, Lunge, tree);
-        bar.Assign(2, "warrior.nothing", tree);
+        bar.Assign(1, Lunge);
+        bar.Assign(0, Lunge);
+        bar.Assign(2, "warrior.nothing");
         bar.Clear(3);
         Assert.Equal(r, bar.Revision);
-        bar.Assign(2, Lunge, tree);
+        bar.Assign(2, Lunge);
         Assert.Equal(++r, bar.Revision);
         bar.Clear(2);
         Assert.Equal(++r, bar.Revision);
-        bar.Assign(2, Lunge, tree);
+        bar.Assign(2, Lunge);
+        Assert.Equal(++r, bar.Revision);
+        tree.RankUp(Rise, 5, Lots);
+        Assert.Equal(r, bar.Revision);
         tree.Reset(false, out _);
-        bar.ClearUnlearned(tree);
-        Assert.Equal(r + 2, bar.Revision);
+        Assert.Equal(++r, bar.Revision);
     }
 
     [Fact]
     public void An_empty_slot_shows_empty_and_doesnt_dim()
     {
-        var view = new Skillbar().View(4, NewTree(), NewUser());
+        var view = new Skillbar(NewTree()).View(4, NewUser());
         Assert.Equal(new SkillSlotView(4, null, SkillSlotStatus.Empty, 0f), view);
         Assert.False(view.Dimmed);
     }
@@ -207,9 +236,9 @@ public class SkillbarTests
     public void A_ready_skill_shows_ready_and_doesnt_dim()
     {
         var tree = Learned();
-        var bar = new Skillbar();
-        bar.Assign(2, Lunge, tree);
-        var view = bar.View(2, tree, NewUser());
+        var bar = new Skillbar(tree);
+        bar.Assign(2, Lunge);
+        var view = bar.View(2, NewUser());
         Assert.Equal(new SkillSlotView(2, Lunge, SkillSlotStatus.Ready, 0f), view);
         Assert.False(view.Dimmed);
     }
@@ -218,54 +247,54 @@ public class SkillbarTests
     public void A_cooling_down_slot_dims_with_the_fraction_left_until_the_exact_tick_it_is_ready()
     {
         var tree = Learned();
-        var bar = new Skillbar();
+        var bar = new Skillbar(tree);
         var user = NewUser();
-        bar.Assign(2, Lunge, tree);
+        bar.Assign(2, Lunge);
         Assert.True(tree.TryResolve(Lunge, out var lunge));
         Assert.True(user.TryStart(lunge, false, false, out _));
 
-        var view = bar.View(2, tree, user);
+        var view = bar.View(2, user);
         Assert.Equal(SkillSlotStatus.CoolingDown, view.Status);
         Assert.True(view.Dimmed);
         Assert.Equal(1f, view.CooldownFraction);
 
         for (var i = 0; i < 150; i++) user.Tick();
-        Assert.Equal(0.5f, bar.View(2, tree, user).CooldownFraction);
+        Assert.Equal(0.5f, bar.View(2, user).CooldownFraction);
         for (var i = 0; i < 149; i++) user.Tick();
-        Assert.Equal(SkillSlotStatus.CoolingDown, bar.View(2, tree, user).Status);
+        Assert.Equal(SkillSlotStatus.CoolingDown, bar.View(2, user).Status);
         user.Tick();
-        Assert.Equal(new SkillSlotView(2, Lunge, SkillSlotStatus.Ready, 0f), bar.View(2, tree, user));
+        Assert.Equal(new SkillSlotView(2, Lunge, SkillSlotStatus.Ready, 0f), bar.View(2, user));
     }
 
     [Fact]
     public void A_slot_short_of_mp_dims_and_lights_again_once_mp_covers_the_cost()
     {
         var tree = Learned();
-        var bar = new Skillbar();
+        var bar = new Skillbar(tree);
         var user = NewUser();
-        bar.Assign(2, Stomp, tree);
+        bar.Assign(2, Stomp);
         Assert.True(user.Mp.TrySpend(81));
 
-        var view = bar.View(2, tree, user);
+        var view = bar.View(2, user);
         Assert.Equal(new SkillSlotView(2, Stomp, SkillSlotStatus.ShortMp, 0f), view);
         Assert.True(view.Dimmed);
 
         for (var i = 0; i < 12; i++) user.Tick();
         Assert.Equal(20, user.Mp.Current);
-        Assert.Equal(SkillSlotStatus.Ready, bar.View(2, tree, user).Status);
+        Assert.Equal(SkillSlotStatus.Ready, bar.View(2, user).Status);
     }
 
     [Fact]
     public void Cooldown_shows_before_short_mp()
     {
         var tree = Learned();
-        var bar = new Skillbar();
+        var bar = new Skillbar(tree);
         var user = NewUser();
-        bar.Assign(2, Lunge, tree);
+        bar.Assign(2, Lunge);
         Assert.True(tree.TryResolve(Lunge, out var lunge));
         Assert.True(user.TryStart(lunge, false, false, out _));
         user.Mp.TrySpend(user.Mp.Current);
-        Assert.Equal(SkillSlotStatus.CoolingDown, bar.View(2, tree, user).Status);
+        Assert.Equal(SkillSlotStatus.CoolingDown, bar.View(2, user).Status);
     }
 
     [Fact]
@@ -274,12 +303,12 @@ public class SkillbarTests
         var tree = NewTree();
         Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchA, 10));
         Assert.Equal(SkillTreeResult.Done, tree.Unlock(Ultimate, 10, Lots));
-        var bar = new Skillbar();
-        Assert.Equal(SkillbarResult.Done, bar.Assign(9, Ultimate, tree));
+        var bar = new Skillbar(tree);
+        Assert.Equal(SkillbarResult.Done, bar.Assign(9, Ultimate));
         var user = NewUser();
         user.Mp.TrySpend(user.Mp.Current);
 
-        var view = bar.View(9, tree, user);
+        var view = bar.View(9, user);
         Assert.Equal(new SkillSlotView(9, Ultimate, SkillSlotStatus.Ready, 0f), view);
         Assert.False(view.Dimmed);
     }
@@ -288,25 +317,25 @@ public class SkillbarTests
     public void A_ground_skill_shows_the_same_in_the_air()
     {
         var tree = Learned();
-        var bar = new Skillbar();
+        var bar = new Skillbar(tree);
         var user = NewUser();
-        bar.Assign(2, Stomp, tree);
+        bar.Assign(2, Stomp);
         Assert.True(tree.TryResolve(Stomp, out var stomp));
         Assert.Equal(SkillRefusal.WrongPlace, user.CanFire(stomp, airborne: true, wrathFull: false));
-        Assert.Equal(SkillSlotStatus.Ready, bar.View(2, tree, user).Status);
+        Assert.Equal(SkillSlotStatus.Ready, bar.View(2, user).Status);
     }
 
     [Fact]
-    public void A_slot_whose_skill_the_tree_unlearned_shows_empty_until_cleared()
+    public void A_slot_whose_skill_the_tree_unlearned_shows_empty()
     {
         var tree = Learned();
-        var bar = new Skillbar();
-        bar.Assign(2, Stomp, tree);
+        var bar = new Skillbar(tree);
+        bar.Assign(2, Stomp);
         tree.Reset(false, out _);
-        Assert.Equal(new SkillSlotView(2, null, SkillSlotStatus.Empty, 0f), bar.View(2, tree, NewUser()));
+        Assert.Equal(new SkillSlotView(2, null, SkillSlotStatus.Empty, 0f), bar.View(2, NewUser()));
     }
 
     [Fact]
     public void A_slot_outside_1_to_9_shows_empty() =>
-        Assert.Equal(SkillSlotStatus.Empty, new Skillbar().View(10, NewTree(), NewUser()).Status);
+        Assert.Equal(SkillSlotStatus.Empty, new Skillbar(NewTree()).View(10, NewUser()).Status);
 }

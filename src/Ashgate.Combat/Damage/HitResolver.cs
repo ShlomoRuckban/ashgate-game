@@ -23,7 +23,7 @@ public sealed class HitResolver
     private readonly Func<ulong, TargetSnapshot?> _targetState;
     private readonly Func<ulong, BodyPose?>? _poseOf;
     private readonly Dictionary<string, AttackSpec> _attacks = new(StringComparer.Ordinal);
-    private readonly Dictionary<(ulong Attacker, long Activation), (string AttackId, Team Team, HitActivation Hits, ulong? SourceId, BodyPose? FixedSource)> _activations = [];
+    private readonly Dictionary<(ulong Attacker, long Activation), (AttackSpec Attack, Team Team, HitActivation Hits, ulong? SourceId, BodyPose? FixedSource)> _activations = [];
     private readonly List<HitClaim> _pending = [];
     private readonly List<HitEvent> _events = [];
     private readonly List<ClaimProblem> _problems = [];
@@ -61,11 +61,15 @@ public sealed class HitResolver
     public bool RegisterAttack(AttackSpec spec)
     {
         if (!Enum.IsDefined(spec.Source)) return false;
-        spec = spec with { Reaction = spec.Reaction.Clamped(), LaunchHeightFactor = AttackSpec.ClampLaunchHeightFactor(spec.LaunchHeightFactor) };
+        spec = Limited(spec);
         if (_attacks.TryGetValue(spec.Id, out var existing)) return existing == spec;
         _attacks[spec.Id] = spec;
         return true;
     }
+
+    /// <summary>The fixed limits every attack's numbers are kept inside, whatever the client sent.</summary>
+    private static AttackSpec Limited(AttackSpec spec) =>
+        spec with { Reaction = spec.Reaction.Clamped(), LaunchHeightFactor = AttackSpec.ClampLaunchHeightFactor(spec.LaunchHeightFactor) };
 
     public AttackSpec? Attack(string id) => _attacks.GetValueOrDefault(id);
 
@@ -78,12 +82,22 @@ public sealed class HitResolver
     /// pose its guard checks measure from; without it nothing opens.
     /// <paramref name="fixedSource"/> pins a <see cref="GuardSource.Caster"/> attack's source to a pose (a zone's
     /// caster where it stood when the lead started), whatever the caster does later; a projectile attack refuses it.
+    /// <paramref name="use"/> is one use's numbers for the attack (a skill's use snapshot, which the authority built from
+    /// its own skill data and its own record of the attacker's ranks, picks and items): the activation's hits deal its
+    /// damage and reactions instead of the registered spec's, kept inside the same fixed limits as any attack. It must
+    /// name <paramref name="attackId"/> and keep the registered kind and guard source, or nothing opens.
     /// </summary>
-    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, ulong? sourceId = null, BodyPose? fixedSource = null)
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, ulong? sourceId = null, BodyPose? fixedSource = null,
+        AttackSpec? use = null)
     {
         if (!_attacks.TryGetValue(attackId, out var spec)) return false;
+        if (use is not null)
+        {
+            if (!string.Equals(use.Id, attackId, StringComparison.Ordinal) || use.Kind != spec.Kind || use.Source != spec.Source) return false;
+            spec = Limited(use);
+        }
         if (spec.Source == GuardSource.Projectile && (sourceId is null || fixedSource is not null)) return false;
-        return _activations.TryAdd((attackerId, activationId), (attackId, team, new HitActivation(), sourceId, fixedSource));
+        return _activations.TryAdd((attackerId, activationId), (spec, team, new HitActivation(), sourceId, fixedSource));
     }
 
     public void Submit(in HitClaim claim) => _pending.Add(claim);
@@ -118,12 +132,13 @@ public sealed class HitResolver
                 _problems.Add(new ClaimProblem(claim, ClaimProblemKind.UnknownActivation, null));
                 continue;
             }
-            if (!string.Equals(activation.AttackId, claim.AttackId, StringComparison.Ordinal))
+            if (!string.Equals(activation.Attack.Id, claim.AttackId, StringComparison.Ordinal))
             {
                 _problems.Add(new ClaimProblem(claim, ClaimProblemKind.AttackMismatch, null));
                 continue;
             }
-            var attack = _attacks[activation.AttackId];
+            // The numbers come from the activation the authority opened, never from the claim.
+            var attack = activation.Attack;
             if (_targetState(claim.TargetId) is not { } state)
             {
                 _problems.Add(new ClaimProblem(claim, ClaimProblemKind.UnknownTarget, null));

@@ -53,14 +53,28 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.Equal(new TickWindow(8, 11), hit.Window);
         Assert.Equal((old.Damage, old.HitStopTicks, old.KnockbackDistance, old.KnockbackTicks), (hit.Damage, hit.HitStopTicks, hit.KnockbackDistance, hit.KnockbackTicks));
         Assert.Equal((old.HitboxOffset, old.HitboxSize), (hit.HitboxOffset, hit.HitboxSize));
-        Assert.Equal("warrior.launcher.r1.h1", launcher.Resolve(1).Hits[0].AttackId);
+        Assert.Equal("warrior.launcher.h1", launcher.Resolve(1).Hits[0].AttackId);
+        // Rank 1 keeps the numbers it shipped with before ranks had base data.
+        Assert.Equal((14, 25, 150), (launcher.Resolve(1).Hits[0].Hit.Damage, launcher.Resolve(1).MpCost, launcher.Resolve(1).CooldownTicks));
+    }
+
+    [Fact]
+    public void Every_shipped_skill_hit_has_one_attack_id_at_every_rank_and_pick()
+    {
+        foreach (var skill in ShippedSkills.Load(out _))
+        {
+            var defined = skill.HitDefinitions().Select(h => h.AttackId).ToList();
+            Assert.Equal(defined.Count, defined.Distinct().Count());
+            Assert.All(skill.AllVariants().SelectMany(v => v.Hits), h => Assert.Contains(h.AttackId, defined));
+            Assert.All(defined, id => Assert.Matches(@"^[a-z0-9_.]+\.h\d+$", id));
+        }
     }
 
     [Fact]
     public void The_shipped_skills_pass_the_feel_checks()
     {
         var skills = ShippedSkills.Load(out _);
-        var problems = SkillFeel.Problems(skills, ShippedSkills.Attacks(), new TargetTuning(), ShippedSkills.Mp(), ShippedSkills.Feel(), ShippedSkills.Dodge());
+        var problems = SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), ShippedSkills.Feel(), ShippedSkills.Dodge());
         foreach (var line in problems) output.WriteLine(line);
         Assert.Empty(problems);
     }

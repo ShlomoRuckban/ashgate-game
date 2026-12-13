@@ -14,7 +14,10 @@ internal static class SkillSamples
         Window = new(start, end), Damage = damage, Kind = kind, HitStopTicks = 4, KnockbackDistance = 0.3f, KnockbackTicks = 6,
     };
 
-    /// <summary>A two-hit lunge: 34 ticks, rank changes at every rank, milestones at 3 and 5.</summary>
+    /// <summary>
+    /// A two-hit lunge: 34 ticks; rank 2 raises the damage, rank 3 lowers the cooldown, rank 4 adds a hit, rank 5 raises
+    /// the damage again; milestones at 3 and 5.
+    /// </summary>
     public static SkillData Lunge => new()
     {
         Id = "warrior.lunge", MpCost = 20, CooldownTicks = 300,
@@ -25,12 +28,12 @@ internal static class SkillSamples
         },
         Hits = [Hit(8, 10, 20), Hit(12, 13, 15)],
         CancelInto = ["warrior.rise"],
-        RankChanges =
+        Ranks =
         [
-            new() { DamagePercent = 10 },
-            new() { CooldownTicks = -30 },
+            new() { HitDamage = [22, 17] },
+            new() { CooldownTicks = 270 },
             new() { ExtraHits = [Hit(13, 13, 10)] },
-            new() { DamagePercent = 10 },
+            new() { HitDamage = [24, 18, 12] },
         ],
         Milestones =
         [

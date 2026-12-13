@@ -122,7 +122,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             var result = Evaluate(LoadShipped(copy), [Act.Launcher]);
             Assert.NotNull(result);
             var hit = Assert.Single(result.Value.Hits);
-            Assert.Equal(("warrior.launcher.r1.h1", 12), (hit.Attack, hit.HitStop));
+            Assert.Equal(("warrior.launcher.h1", 12), (hit.Attack, hit.HitStop));
             Assert.Equal(12, DensestWindow(result.Value.Hits, 600, WindowStartLimit));
         }
         finally

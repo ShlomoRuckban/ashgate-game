@@ -19,8 +19,6 @@ public partial class SkillFeelData : Resource
 
     [Export(PropertyHint.Range, "0,10,0.05")] public double MaxDamageShare { get; set; } = Defaults.MaxDamageShare;
 
-    [Export(PropertyHint.Range, "1,36000,1,suffix:ticks")] public int MaxJuggleTicks { get; set; } = Defaults.MaxJuggleTicks;
-
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int MaxProtectedTicks { get; set; } = Defaults.MaxProtectedTicks;
 
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int MaxCountedRecoveryTicks { get; set; } = Defaults.MaxCountedRecoveryTicks;
@@ -33,7 +31,6 @@ public partial class SkillFeelData : Resource
         RotationTolerance = RotationTolerance,
         MinDamageShare = MinDamageShare,
         MaxDamageShare = MaxDamageShare,
-        MaxJuggleTicks = MaxJuggleTicks,
         MaxProtectedTicks = MaxProtectedTicks,
         MaxCountedRecoveryTicks = MaxCountedRecoveryTicks,
         MaxSearchStates = MaxSearchStates,

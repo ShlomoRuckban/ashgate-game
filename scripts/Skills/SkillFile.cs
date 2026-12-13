@@ -39,9 +39,10 @@ public partial class SkillFile : Resource
 
     [Export] public SkillStart StartsOn { get; set; } = Defaults.StartsOn;
 
+    /// <summary>MP cost at rank 1.</summary>
     [Export(PropertyHint.Range, "0,10000,1")] public int MpCost { get; set; } = Defaults.MpCost;
 
-    /// <summary>Gameplay ticks from one start until the next may start.</summary>
+    /// <summary>Gameplay ticks from one start until the next may start, at rank 1.</summary>
     [Export(PropertyHint.Range, "0,36000,1,suffix:ticks")] public int CooldownTicks { get; set; } = Defaults.CooldownTicks;
 
     /// <summary>Frame data (startup, active, recovery, chain and cancel windows, cancels, lunge, move and turn factors).</summary>
@@ -63,8 +64,8 @@ public partial class SkillFile : Resource
     [ExportGroup("Ranks")]
     [Export(PropertyHint.Range, "1,10,1")] public int MaxRank { get; set; } = Defaults.MaxRank;
 
-    /// <summary>Entry i is what reaching rank i + 2 changes.</summary>
-    [Export] public SkillRankData[] RankChanges { get; set; } = [];
+    /// <summary>Entry i is rank i + 2's base data; a rank without an entry has the rank below's numbers.</summary>
+    [Export] public SkillRankData[] Ranks { get; set; } = [];
 
     [Export] public SkillMilestoneData[] Milestones { get; set; } = [];
 
@@ -102,11 +103,11 @@ public partial class SkillFile : Resource
             SuperArmorWindow = new TickWindow(SuperArmorWindowStart, SuperArmorWindowEnd),
             InvulnerableWindow = new TickWindow(InvulnerableWindowStart, InvulnerableWindowEnd),
             MaxRank = MaxRank,
-            RankChanges = (RankChanges ?? []).Select((rank, i) =>
+            Ranks = (Ranks ?? []).Select((rank, i) =>
             {
-                if (rank is not null) return rank.ToChange(problems, $"{Id}: rank {i + 2}");
-                problems.Add($"{Id}: rank {i + 2} change is missing; using no change");
-                return new SkillRankChange();
+                if (rank is not null) return rank.ToRank(problems, $"{Id}: rank {i + 2}");
+                problems.Add($"{Id}: rank {i + 2} is missing; using the rank below's numbers");
+                return new SkillRank();
             }).ToArray(),
             Milestones = (Milestones ?? []).Select((milestone, i) =>
             {

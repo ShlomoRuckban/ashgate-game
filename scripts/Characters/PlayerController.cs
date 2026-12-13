@@ -152,8 +152,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private readonly Dictionary<string, SkillHitbox> _skillHitboxes = [];
     private PlayerSkills? _skillProgress;
-    private int _syncedTreeRevision = -1;
-    private ResolvedSkill? _syncedSkill;
+    private ResolvedSkill? _setUpSkill;
     private Hitbox? _downAttackHitbox;
     private readonly List<Hitbox> _airHitboxes = [];
     private Hitbox? _slamHitbox;
@@ -403,7 +402,6 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         SkillDataProblems = problems;
         // No Wrath gauge and no movement skill exist in the game yet, so neither is passed.
         _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch);
-        _syncedTreeRevision = -1;
     }
 
     private ResolvedSkill? ResolveSkill(string id) => _skillProgress is { } p && p.Tree.TryResolve(id, out var skill) ? skill : null;
@@ -417,12 +415,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (_input is null) return;
         CancelHitboxes();
         BuildSkills(_motor.Chain.Tuning, _motor.Dodge);
-        SyncSkillHitboxes();
+        BuildSkillHitboxes();
     }
 
     /// <summary>
     /// One hitbox per chain step (ground and aerial), one each for the down attack and the slam, each <see cref="AttackSpec"/>
-    /// from the attack data; and one per hit of each learned skill (<see cref="SyncSkillHitboxes"/>).
+    /// from the attack data; and one per hit each of the class's skills defines (<see cref="BuildSkillHitboxes"/>).
     /// </summary>
     private void BuildHitboxes(AttackChainTuning attacks)
     {
@@ -445,7 +443,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             }
         }
         _downAttackHitbox = AddHitbox("HitboxDownAttack", DownAttackId, attacks.DownAttack, AttackKind.DownAttack);
-        SyncSkillHitboxes();
+        BuildSkillHitboxes();
     }
 
     /// <summary>A skill hit's hitbox and the gameplay tick it was last stepped on.</summary>
@@ -457,34 +455,35 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     }
 
     /// <summary>
-    /// One hitbox per hit of every learned skill at its current rank and picks, plus the running skill's (it keeps the
-    /// rank it started with: a rank-up or pick takes effect once the skill ends), each registering its hit's own spec. Runs when the tree changes or
-    /// another skill starts or ends, so a rank-up's new hits are ready for the next start and the old rank's hitboxes
-    /// go once nothing uses them.
+    /// One hitbox per hit each of the player's class skills defines (<see cref="SkillData.HitDefinitions"/>), registering
+    /// the hit as the data defines it under its attack id. Ranks, picks and effects don't change them: each use sets its
+    /// own numbers and box when it starts (<see cref="SetUpUse"/>).
     /// </summary>
-    private void SyncSkillHitboxes()
+    private void BuildSkillHitboxes()
     {
-        if (_skillProgress is not { } progress) return;
-        var running = _motor.Chain.Skill;
-        if (progress.Tree.Revision == _syncedTreeRevision && ReferenceEquals(running, _syncedSkill)) return;
-        _syncedTreeRevision = progress.Tree.Revision;
-        _syncedSkill = running;
-        var wanted = new Dictionary<string, ResolvedSkillHit>();
-        foreach (var learned in progress.Tree.Learned)
-            if (progress.Tree.TryResolve(learned.SkillId, out var skill))
-                foreach (var hit in skill.Hits) wanted[hit.AttackId] = hit;
-        if (running is not null)
-            foreach (var hit in running.Hits) wanted[hit.AttackId] = hit;
-        foreach (var (id, slot) in _skillHitboxes.ToList())
+        foreach (var slot in _skillHitboxes.Values)
         {
-            if (wanted.ContainsKey(id)) continue;
-            // Not the running skill's, so a live one belongs to a skill that just ended or was cut short: it stops now anyway.
             slot.Box.Cancel();
             slot.Box.QueueFree();
-            _skillHitboxes.Remove(id);
         }
-        foreach (var (id, hit) in wanted)
-            if (!_skillHitboxes.ContainsKey(id)) _skillHitboxes[id] = new SkillHitbox(AddSkillHitbox(hit));
+        _skillHitboxes.Clear();
+        _setUpSkill = null;
+        if (_skillProgress is not { } progress) return;
+        foreach (var skill in progress.Skills)
+            foreach (var hit in skill.HitDefinitions())
+                if (!_skillHitboxes.ContainsKey(hit.AttackId)) _skillHitboxes[hit.AttackId] = new SkillHitbox(AddSkillHitbox(hit));
+    }
+
+    /// <summary>Sets each hitbox of <paramref name="use"/>'s hits to that use's numbers and box, before any of them opens.</summary>
+    private void SetUpUse(ResolvedSkill use)
+    {
+        foreach (var hit in use.Hits)
+        {
+            if (!_skillHitboxes.TryGetValue(hit.AttackId, out var slot)) continue;
+            var size = ToGodot(hit.Hit.HitboxSize);
+            // Hitbox.Offset is the box's bottom centre; the data gives its centre.
+            slot.Box.SetUse(hit.Spec, size, ToGodot(hit.Hit.HitboxOffset) - new Vector3(0, size.Y / 2, 0));
+        }
     }
 
     private Hitbox AddSkillHitbox(ResolvedSkillHit hit)
@@ -512,7 +511,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         return box;
     }
 
-    /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.r1.h1</c>), or null when that hit has none now.</summary>
+    /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.h1</c>), or null when that hit has none.</summary>
     public Hitbox? SkillHitboxOf(string attackId) => _skillHitboxes.TryGetValue(attackId, out var slot) ? slot.Box : null;
 
     /// <summary>The attack ids that have a skill hitbox now.</summary>
@@ -661,11 +660,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>The hitbox of <paramref name="step"/>, or null when the chain has no such step.</summary>
     public Hitbox? HitboxOf(ChainStep step) => _hitboxes.GetValueOrDefault(step);
 
-    /// <summary>
-    /// The attack id the resolver knows the launch skill's first hit by at its current rank and picks
-    /// (<c>warrior.launcher.r1.h1</c>); a launcher already running keeps the id it started with (<see cref="CharacterMotor.Chain"/>).
-    /// </summary>
-    public string LauncherAttackId => ResolveSkill(LaunchSkillId) is { Hits.Count: > 0 } launcher ? launcher.Hits[0].AttackId : $"{LaunchSkillId}.r1.h1";
+    /// <summary>The attack id the resolver knows the launch skill's first hit by (<c>warrior.launcher.h1</c>), the same at every rank and pick.</summary>
+    public string LauncherAttackId => SkillData.HitId(LaunchSkillId, 1);
 
     /// <summary>The launch skill at its current rank and picks (the next launcher's), or null when there is none.</summary>
     public ResolvedSkill? LaunchSkill => ResolveSkill(LaunchSkillId);
@@ -696,13 +692,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>
     /// Each hit of the running skill has its own hitbox and activation, switched on on the first tick of the hit's own
     /// window and live through it (<see cref="AttackChain.IsSkillHitLive"/>); a later hit can hit the same target again.
-    /// Every other skill hitbox is switched off.
+    /// Every other skill hitbox is switched off. When a use starts, its hitboxes first take that use's numbers and boxes.
     /// </summary>
     private void StepSkillHitboxes()
     {
-        SyncSkillHitboxes();
         var chain = _motor.Chain;
         var tick = _lastStepTick;
+        if (!ReferenceEquals(chain.Skill, _setUpSkill))
+        {
+            _setUpSkill = chain.Skill;
+            if (chain.Skill is { } started) SetUpUse(started);
+        }
         if (chain.Skill is { } skill)
         {
             for (var i = 0; i < skill.Hits.Count; i++)

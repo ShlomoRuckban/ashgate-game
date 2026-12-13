@@ -126,7 +126,6 @@ internal static partial class ShippedSkills
             RotationTolerance = Tres.Float(f, "RotationTolerance", (float)d.RotationTolerance),
             MinDamageShare = Tres.Float(f, "MinDamageShare", (float)d.MinDamageShare),
             MaxDamageShare = Tres.Float(f, "MaxDamageShare", (float)d.MaxDamageShare),
-            MaxJuggleTicks = Tres.Int(f, "MaxJuggleTicks", d.MaxJuggleTicks),
             MaxProtectedTicks = Tres.Int(f, "MaxProtectedTicks", d.MaxProtectedTicks),
             MaxCountedRecoveryTicks = Tres.Int(f, "MaxCountedRecoveryTicks", d.MaxCountedRecoveryTicks),
             MaxSearchStates = Tres.Int(f, "MaxSearchStates", d.MaxSearchStates),
@@ -221,10 +220,12 @@ internal static partial class ShippedSkills
             SuperArmorWindow = Window(f, "SuperArmorWindow"),
             InvulnerableWindow = Window(f, "InvulnerableWindow"),
             MaxRank = Tres.Int(f, "MaxRank", d.MaxRank),
-            RankChanges = file.Refs(f, "RankChanges").Select(r => new SkillRankChange
+            // Mirrors SkillRankData.ToRank: below 0 keeps the rank below's.
+            Ranks = file.Refs(f, "Ranks").Select(r => new SkillRank
             {
-                DamagePercent = Tres.Int(r, "DamagePercent", 0),
-                CooldownTicks = Tres.Int(r, "CooldownTicks", 0),
+                MpCost = Tres.Int(r, "MpCost", -1) is var mp and >= 0 ? mp : null,
+                CooldownTicks = Tres.Int(r, "CooldownTicks", -1) is var cd and >= 0 ? cd : null,
+                HitDamage = Tres.Ints(r, "HitDamage").Select(d => d >= 0 ? d : (int?)null).ToArray(),
                 ExtraHits = file.Refs(r, "ExtraHits").Select(ToHit).ToArray(),
             }).ToArray(),
             Milestones = file.Refs(f, "Milestones").Select(m => new SkillMilestone
@@ -371,6 +372,17 @@ internal sealed partial class Tres
 
     public static string[] Strings(Dictionary<string, string> f, string key) =>
         f.TryGetValue(key, out var v) ? Quoted().Matches(v).Select(m => m.Groups[1].Value).ToArray() : [];
+
+    /// <summary>A <c>PackedInt32Array(1, 2)</c> (or <c>[1, 2]</c>) field's numbers; none when missing.</summary>
+    public static int[] Ints(Dictionary<string, string> f, string key)
+    {
+        if (!f.TryGetValue(key, out var v)) return [];
+        var open = v.IndexOfAny(['(', '[']);
+        var close = v.LastIndexOfAny([')', ']']);
+        if (open < 0 || close <= open) return [];
+        return v[(open + 1)..close].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => int.Parse(s, CultureInfo.InvariantCulture)).ToArray();
+    }
 
     public static Vector3 Vector3(Dictionary<string, string> f, string key, Vector3 fallback)
     {

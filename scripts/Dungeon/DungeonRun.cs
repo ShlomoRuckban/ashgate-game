@@ -190,7 +190,7 @@ public partial class DungeonRun : Node3D
     {
         if (_returning) return;
         _returning = true;
-        var err = GetTree().ChangeSceneToFile(ReturnScene);
+        var err = SceneCache.ChangeTo(GetTree(), ReturnScene);
         if (err != Error.Ok) GD.PushError($"[dungeon] {Name}: could not load {ReturnScene}: {err}");
     }
 

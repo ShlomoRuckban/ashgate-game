@@ -93,7 +93,7 @@ internal sealed class RangedBench
     /// <summary>Spawns an archer at <paramref name="at"/> and records its shots; <paramref name="configure"/> sets its exports before it is ready.</summary>
     public Enemy Spawn(ScenarioContext ctx, Vector3 at, string name = "Ranged", Action<Enemy>? configure = null)
     {
-        if (GD.Load<PackedScene>(RangedScene)?.Instantiate() is not Enemy archer) throw new ScenarioFailure($"{RangedScene} is not an Enemy scene");
+        if (SceneCache.Load(RangedScene)?.Instantiate() is not Enemy archer) throw new ScenarioFailure($"{RangedScene} is not an Enemy scene");
         archer.Name = name;
         configure?.Invoke(archer);
         ctx.Scene.AddChild(archer);

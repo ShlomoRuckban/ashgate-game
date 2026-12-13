@@ -160,7 +160,7 @@ public sealed class SystemMenuSceneChangeScenario : Scenario
         .At(4, ctx =>
         {
             _oldCamera = Cam(ctx);
-            if (ctx.Tree.ChangeSceneToFile("res://scenes/TestRoom.tscn") != Error.Ok) ScenarioContext.Fail("scene change failed");
+            if (SceneCache.ChangeTo(ctx.Tree, "res://scenes/TestRoom.tscn") != Error.Ok) ScenarioContext.Fail("scene change failed");
         }, "load the test room again under the menu")
         .Check(7, "a new camera is in, blocked, and the mouse stays free", ctx =>
             Cam(ctx) is { } cam && cam != _oldCamera && cam.LookBlocked

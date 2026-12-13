@@ -198,7 +198,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
         if (KindInfoByKind.TryGetValue(kind, out var known)) return known;
         int? timeout = null;
         var isBoss = false;
-        if (EnemyCatalog.Scenes.TryGetValue(kind, out var path) && GD.Load<PackedScene>(path)?.Instantiate() is { } node)
+        if (EnemyCatalog.Scenes.TryGetValue(kind, out var path) && SceneCache.Load(path)?.Instantiate() is { } node)
         {
             if (node is Enemy { Kind: { } kindData })
             {
@@ -313,7 +313,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
 
     private void Spawn(RoomSpawn spawn)
     {
-        if (!EnemyCatalog.Scenes.TryGetValue(spawn.Kind, out var path) || GD.Load<PackedScene>(path)?.Instantiate() is not Enemy enemy)
+        if (!EnemyCatalog.Scenes.TryGetValue(spawn.Kind, out var path) || SceneCache.Load(path)?.Instantiate() is not Enemy enemy)
         {
             // Sanitizing keeps unknown kinds out, so this is a broken scene: count the enemy dead so the room goes on.
             GD.PushError($"[room] {Name}: kind '{spawn.Kind}' has no enemy scene; enemy {spawn.EnemyId} counted dead");

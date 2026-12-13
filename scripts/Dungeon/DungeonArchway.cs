@@ -20,7 +20,7 @@ public partial class DungeonArchway : Area3D
         foreach (var body in GetOverlappingBodies())
         {
             if (body is not PlayerController { IsLiving: true }) continue;
-            var err = GetTree().ChangeSceneToFile(DungeonScene);
+            var err = SceneCache.ChangeTo(GetTree(), DungeonScene);
             // A failed load leaves the player here; the next tick tries again.
             _leaving = err == Error.Ok;
             if (!_leaving && !_reported) GD.PushError($"[archway] {Name}: could not load {DungeonScene}: {err}");

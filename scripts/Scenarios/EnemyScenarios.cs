@@ -25,7 +25,7 @@ internal static class EnemySetup
     /// <summary>Spawns the basic enemy at <paramref name="position"/>; <paramref name="configure"/> sets its exports before it is ready.</summary>
     public static Enemy Spawn(ScenarioContext ctx, Vector3 position, string name, Action<Enemy>? configure = null)
     {
-        if (GD.Load<PackedScene>(Scene)?.Instantiate() is not Enemy enemy) throw new ScenarioFailure($"{Scene} is not an Enemy scene");
+        if (SceneCache.Load(Scene)?.Instantiate() is not Enemy enemy) throw new ScenarioFailure($"{Scene} is not an Enemy scene");
         enemy.Name = name;
         configure?.Invoke(enemy);
         ctx.Scene.AddChild(enemy);

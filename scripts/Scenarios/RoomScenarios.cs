@@ -1102,7 +1102,7 @@ public sealed class RoomDataCleanScenario : Scenario
             foreach (var file in DirAccess.GetFilesAt("res://scenes/rooms").Where(f => f.EndsWith(".tscn")))
             {
                 var path = $"res://scenes/rooms/{file}";
-                if (GD.Load<PackedScene>(path)?.Instantiate() is not Room room)
+                if (SceneCache.Load(path)?.Instantiate() is not Room room)
                 {
                     _problems.Add($"{path}: the root is not a Room");
                     continue;

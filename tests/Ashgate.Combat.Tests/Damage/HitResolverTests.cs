@@ -420,8 +420,10 @@ public class HitResolverTests
         Assert.False(_resolver.BeginActivation(1, "slash", 7, Team.Players, use: new AttackSpec("slash", 40, Reaction: new HitReaction(0, 0f, 0, KnocksDown: true))));
         Assert.Empty(Resolve(Raw(1, 100, activation: 1), Raw(1, 100, activation: 2), Raw(1, 100, activation: 3),
             Raw(1, 100, activation: 5), Raw(1, 100, activation: 6), Raw(1, 100, activation: 7)));
-        // A pull-in pick turns the push into a pull: the mode may change.
+        // A pull-in pick turns the push into a pull: the mode may become a pull, nothing else.
         Assert.True(_resolver.BeginActivation(1, "slash", 8, Team.Players,
             use: new AttackSpec("slash", 40, Reaction: new HitReaction(0, 1f, 8, Mode: KnockbackMode.PullIn, PullStopDistance: 1f))));
+        Assert.False(_resolver.BeginActivation(1, "slash", 9, Team.Players,
+            use: new AttackSpec("slash", 40, Reaction: new HitReaction(0, 1f, 8, Mode: KnockbackMode.Aside))));
     }
 }

@@ -71,7 +71,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Every_shipped_rank_above_1_changes_a_number_and_never_raises_mp_or_cooldown()
+    public void Every_shipped_rank_above_1_changes_a_number_never_lowers_damage_or_raises_mp_or_cooldown()
     {
         foreach (var skill in ShippedSkills.Load(out _))
             for (var rank = 2; rank <= skill.MaxRank; rank++)
@@ -83,6 +83,10 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
                     $"{skill.Id} rank {rank} changes nothing");
                 Assert.True(at.MpCost <= below.MpCost, $"{skill.Id} rank {rank} MP {below.MpCost} -> {at.MpCost}");
                 Assert.True(at.CooldownTicks <= below.CooldownTicks, $"{skill.Id} rank {rank} cooldown {below.CooldownTicks} -> {at.CooldownTicks}");
+                // A rank's hits start with the rank below's, in the same order.
+                for (var i = 0; i < below.Hits.Count; i++)
+                    Assert.True(at.Hits[i].Hit.Damage >= below.Hits[i].Hit.Damage,
+                        $"{skill.Id} rank {rank} hit {i + 1} damage {below.Hits[i].Hit.Damage} -> {at.Hits[i].Hit.Damage}");
             }
     }
 

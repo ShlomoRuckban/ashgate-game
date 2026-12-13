@@ -37,22 +37,18 @@ KnockbackDistance = 0.0
 [sub_resource type="Resource" id="Resource_rank2"]
 script = ExtResource("4_rank")
 MpCost = 24
-CooldownTicks = 145
 
 [sub_resource type="Resource" id="Resource_rank3"]
 script = ExtResource("4_rank")
 MpCost = 23
-CooldownTicks = 140
 
 [sub_resource type="Resource" id="Resource_rank4"]
 script = ExtResource("4_rank")
 MpCost = 22
-CooldownTicks = 135
 
 [sub_resource type="Resource" id="Resource_rank5"]
 script = ExtResource("4_rank")
 MpCost = 21
-CooldownTicks = 130
 
 [resource]
 script = ExtResource("3_skill")

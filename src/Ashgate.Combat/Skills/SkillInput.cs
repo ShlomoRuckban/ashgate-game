@@ -125,9 +125,10 @@ public sealed class SkillInput
 
     /// <summary>
     /// Checks the unconsumed skillbar key presses at most <see cref="SkillInputTuning.BufferTicks"/> old, for the skill
-    /// <paramref name="slotSkill"/> gives for each one's slot (null for an empty slot): the newest that would fire or fall
-    /// back decides, so a newer key that does nothing (an empty slot, a ground skill in the air) doesn't hide an older one
-    /// that can act. With none, the result is the newest press's <see cref="SkillPressOutcome.None"/>. Changes nothing, so the motor can
+    /// <paramref name="slotSkill"/> gives for each one's slot (null for an empty slot): the newest that would fire decides,
+    /// else the newest that would fall back, so a newer key that falls back or does nothing (an empty slot, a ground skill
+    /// in the air) doesn't hide an older one waiting to fire. With none, the result is the newest press's
+    /// <see cref="SkillPressOutcome.None"/>. Changes nothing, so the motor can
     /// read keys on every tick and call <see cref="UseKey"/> only on the tick it starts the skill or takes the fallback
     /// click; until then the press waits like any buffered press.
     /// <list type="bullet">
@@ -144,17 +145,19 @@ public sealed class SkillInput
         ArgumentNullException.ThrowIfNull(slotSkill);
         ArgumentNullException.ThrowIfNull(user);
         SkillPress newest = default;
+        SkillPress fallBack = default;
         var seen = false;
         // A plain loop, no predicate closure: the motor reads keys on every free tick.
         foreach (var c in buffer.NewestFirst(now))
         {
             if (c.Kind != CommandKind.Skill || now - c.Tick > Tuning.BufferTicks) continue;
             var read = Read(c, slotSkill, user, airborne, wrathFull);
-            if (read.Outcome != SkillPressOutcome.None) return read;
+            if (read.Outcome == SkillPressOutcome.Fire) return read;
+            if (read.Outcome == SkillPressOutcome.FallBack && fallBack.Outcome != SkillPressOutcome.FallBack) fallBack = read;
             if (!seen) newest = read;
             seen = true;
         }
-        return newest;
+        return fallBack.Outcome == SkillPressOutcome.FallBack ? fallBack : newest;
     }
 
     private SkillPress Read(InputCommand press, Func<int, string?> slotSkill, SkillUser user, bool airborne, bool wrathFull)
@@ -174,7 +177,8 @@ public sealed class SkillInput
     /// <summary>
     /// Uses up a key press <see cref="ReadKey"/> returned, on the tick the motor acts on it: the press and every older key
     /// press, and for <see cref="SkillPressOutcome.Fire"/> also every attack click pressed up to now, as a fired sequence
-    /// does. Does nothing for <see cref="SkillPressOutcome.None"/>.
+    /// does. A <see cref="SkillPressOutcome.FallBack"/> is returned only when no live press would fire, so it never uses up
+    /// a press waiting to fire. Does nothing for <see cref="SkillPressOutcome.None"/>.
     /// </summary>
     public static void UseKey(InputBuffer buffer, SkillPress press)
     {

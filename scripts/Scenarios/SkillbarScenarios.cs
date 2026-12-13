@@ -56,6 +56,25 @@ internal static class SkillbarBench
             + $"shown {shown?.Status.ToString() ?? "nothing"} (fill {hud.CooldownFillRatio(Slot):0.000}, dimmed {hud.IsDrawnDimmed(Slot)})";
     }
 
+    /// <summary>A ground skill with no sequence and no short name in a file, sanitized.</summary>
+    public static SkillData TestStrike(string id)
+    {
+        var strike = new SkillData
+        {
+            Id = id, Role = SkillRole.Normal, MpCost = 10, CooldownTicks = 120,
+            Frames = new AttackData { StartupTicks = 6, ActiveTicks = 4, RecoveryTicks = 20, ChainWindow = TickWindow.None, CancelWindow = new(10, 29), CancelledBy = AttackCancels.Dodge },
+            Hits = [new SkillHit { Window = new(6, 9), Damage = 5 }],
+        }.Sanitized(out var problems);
+        return problems.Count == 0 ? strike : throw new ScenarioFailure($"test skill: {string.Join(" | ", problems)}");
+    }
+
+    /// <summary>The class's tree data with <paramref name="id"/> added (learnable at any level, no prerequisite).</summary>
+    public static SkillTreeData TreeWith(string id)
+    {
+        var tree = SkillCatalog.Current.TreeOf(SkillSession.DefaultClass);
+        return tree with { Entries = [.. tree.Entries, new SkillTreeEntry { SkillId = id }] };
+    }
+
     public static string Starts(AttackWatch w) => string.Join(", ", w.Starts.Select(a => $"{PlayerController.StepName(a.Step)}@{a.Frame}"));
 }
 
@@ -350,6 +369,85 @@ public sealed class SkillbarKeyBufferScenario : Scenario
 }
 
 /// <summary>
+/// A waiting key for a ready skill beats a newer key that falls back: with the launcher cooling down in slot 3 and a ready
+/// test skill in slot 4, key 4 seen on L1's tick 2 and key 3 on its tick 3 start the test skill on the first tick of L1's
+/// skill cancel window; key 3's fallback click doesn't take its place as L2.
+/// </summary>
+public sealed class SkillbarReadyKeyBeatsNewerFallbackScenario : Scenario
+{
+    private const string TestId = "warrior.test_strike";
+    private const int ReadySlot = 4;
+    private const int Begin = 20;
+    private const int Last = 120;
+
+    private readonly LaunchWatch _w = new();
+    private int _sent;
+    private int _skillFrame = -1;
+    private string _skill = "";
+    private ChainStep? _skillReplaced;
+    private int _skillReplacedTick = -1;
+    private ChainStep? _lastStep;
+    private int _lastTick = -1;
+
+    public override string Name => "skillbar_ready_key_beats_newer_fallback";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            var catalog = SkillCatalog.Current;
+            var record = SkillSession.Replace(player.PlayerId, catalog.SkillsOf(SkillSession.DefaultClass).Append(SkillbarBench.TestStrike(TestId)).ToList(),
+                SkillbarBench.TreeWith(TestId));
+            if (record.Problems.Any()) throw new ScenarioFailure($"test record: {string.Join(" | ", record.Problems)}");
+            var unlock = record.Tree.Unlock(TestId, int.MaxValue, record.Tree.PointsSpent + record.Tree.Data.PointsPerRank);
+            if (unlock != SkillTreeResult.Done) throw new ScenarioFailure($"unlock: {unlock}");
+            player.ReloadSkills();
+            if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
+            _w.Setup(ctx);
+            SkillbarBench.BindLauncher(ctx);
+            if (record.Bar.Assign(ReadySlot, TestId) != SkillbarResult.Done) throw new ScenarioFailure("binding the test skill to slot 4");
+            if (!record.User.TryStart(player.LaunchSkill, airborne: false, wrathFull: false, out _)) throw new ScenarioFailure("starting the launcher's cooldown");
+        }, "a ready test skill in slot 4, the launcher cooling down in slot 3; player 1 m in front of the dummy");
+        s.Check(Begin - 1, "slot 3 cools down and slot 4 is ready", ctx =>
+            SkillbarBench.Hud(ctx).Shown(3) is { Status: SkillSlotStatus.CoolingDown } && SkillbarBench.Hud(ctx).Shown(ReadySlot) is { Status: SkillSlotStatus.Ready });
+        LaunchWatch.EveryFrame(s, _w, Begin, Last, Drive);
+        s.Check(Last, "the test skill started on the first tick of L1's skill cancel window, cutting L1 short", ctx =>
+            {
+                var l1 = LaunchWatch.Player(ctx).Motor.Chain.Tuning.Left[0];
+                ctx.Log($"skill {_skill} on {_skillFrame}, replacing {(_skillReplaced is { } st ? PlayerController.StepName(st) : "none")} at tick {_skillReplacedTick}; starts {SkillbarBench.Starts(_w.Attacks)}");
+                return _skill.StartsWith(TestId) && _skillReplaced == new ChainStep(AttackButton.Left, 1) && _skillReplacedTick + 1 == l1.CancelWindow.Start;
+            })
+            .Check(Last, "no L2 and no second basic attack: L1 was the only one", _ =>
+                _w.Attacks.Starts.Count == 1 && _w.Attacks.Starts[0].Step == new ChainStep(AttackButton.Left, 1))
+            .End(Last);
+    }
+
+    private void Drive(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        var chain = player.Motor.Chain;
+        if (ctx.Frame == Begin) _w.Attacks.Tap(ctx, InputActions.AttackLeft);
+        if (chain is { Step: { Button: AttackButton.Left, Step: 1 } } && _sent < 2 && chain.Tick == _sent)
+        {
+            // Seen on L1's tick 2 (key 4), then tick 3 (key 3).
+            _w.Attacks.Tap(ctx, _sent == 0 ? InputActions.Skill(ReadySlot) : SkillbarBench.Key);
+            _sent++;
+        }
+        if (_skillFrame < 0 && player.LastEvents.HasFlag(MotorEvents.SkillStarted))
+        {
+            _skillFrame = ctx.Frame;
+            _skill = chain.Skill?.Name ?? "none";
+            _skillReplaced = _lastStep;
+            _skillReplacedTick = _lastTick;
+        }
+        _lastStep = chain.Step;
+        _lastTick = chain.Tick;
+    }
+}
+
+/// <summary>
 /// Key 3 tapped on the first floored tick of a knockdown fires nothing: not while floored, not after the get-up. A fresh
 /// press after the get-up fires the launcher.
 /// </summary>
@@ -550,17 +648,8 @@ public sealed class SkillbarConsoleBindScenario : Scenario
         .At(1, ctx =>
         {
             var player = LaunchWatch.Player(ctx);
-            var catalog = SkillCatalog.Current;
-            var strike = new SkillData
-            {
-                Id = TestId, Role = SkillRole.Normal, MpCost = 10, CooldownTicks = 120,
-                Frames = new AttackData { StartupTicks = 6, ActiveTicks = 4, RecoveryTicks = 20, ChainWindow = TickWindow.None, CancelWindow = new(10, 29), CancelledBy = AttackCancels.Dodge },
-                Hits = [new SkillHit { Window = new(6, 9), Damage = 5 }],
-            }.Sanitized(out var problems);
-            if (problems.Count > 0) throw new ScenarioFailure($"test skill: {string.Join(" | ", problems)}");
-            var tree = catalog.TreeOf(SkillSession.DefaultClass);
-            tree = tree with { Entries = [.. tree.Entries, new SkillTreeEntry { SkillId = TestId }] };
-            var record = SkillSession.Replace(player.PlayerId, catalog.SkillsOf(SkillSession.DefaultClass).Append(strike).ToList(), tree);
+            var skills = SkillCatalog.Current.SkillsOf(SkillSession.DefaultClass).Append(SkillbarBench.TestStrike(TestId)).ToList();
+            var record = SkillSession.Replace(player.PlayerId, skills, SkillbarBench.TreeWith(TestId));
             if (record.Problems.Any()) throw new ScenarioFailure($"test record: {string.Join(" | ", record.Problems)}");
             player.ReloadSkills();
             if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
@@ -577,9 +666,10 @@ public sealed class SkillbarConsoleBindScenario : Scenario
         .Check(4, "the HUD shows both, the test skill under a name made from its id", ctx =>
         {
             var hud = SkillbarBench.Hud(ctx);
-            ctx.Log($"slot 3 '{hud.ShownName(3)}', slot 5 '{hud.ShownName(5)}' ({hud.Shown(5)})");
+            ctx.Log($"slot 3 '{hud.ShownName(3)}' ({hud.ShownNameLines(3)} lines), slot 5 '{hud.ShownName(5)}' ({hud.ShownNameLines(5)} lines, {hud.Shown(5)})");
             return hud.Shown(3)?.SkillId == Launcher(ctx) && hud.Shown(5) is { Status: SkillSlotStatus.Ready, SkillId: TestId }
-                && hud.ShownName(5) == "Test strike" && hud.ShownName(3) == SkillCatalog.Current.ShortNameOf(Launcher(ctx));
+                && hud.ShownName(5) == "Test strike" && hud.ShownNameLines(5) == 2 && hud.ShownNameLines(3) == 1
+                && hud.ShownName(3) == SkillCatalog.Current.ShortNameOf(Launcher(ctx));
         })
         .Check(4, "binding the launcher to slot 5 moves it there; the test skill leaves the bar", ctx =>
             Submit(ctx, $"bind 5 {Launcher(ctx)}").Ok && Bar(ctx).SkillAt(3) is null && Bar(ctx).SkillAt(5) == Launcher(ctx) && Bar(ctx).SlotOf(TestId) == 0)
@@ -659,4 +749,93 @@ public sealed class SequenceThenSameSkillKeyScenario : Scenario
             })
             .End(Last);
     }
+}
+
+/// <summary>
+/// At the default window size, no skillbar slot overlaps the HP and MP block or the dodge overlay's bars and labels,
+/// checked mid-dodge and mid-attack when the overlay's labels have text.
+/// </summary>
+public sealed class SkillbarLayoutScenario : Scenario
+{
+    private readonly List<string> _overlaps = [];
+
+    public override string Name => "skillbar_layout";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            DodgeSetup.Place(ctx, ReactionSetup.OpenSpot);
+            SparringSetup.Quiet(ctx);
+            _before = ctx.Tree.Root.Size;
+            // A headless run's window is tiny; give it the project's default size.
+            ctx.Tree.Root.Size = DefaultSize();
+        }, "player in the open; the window at the project's default size")
+        .Check(2, "the window is the project's default size", ctx =>
+        {
+            var size = ctx.Tree.Root.GetVisibleRect().Size;
+            ctx.Log($"window {size}, was {_before}");
+            return size == (Vector2)DefaultSize();
+        })
+        .Tap(3, InputActions.Dodge)
+        .At(8, ctx => Collect(ctx, "mid-dodge"), "compare the rects mid-dodge")
+        .Tap(40, InputActions.AttackLeft)
+        .At(44, ctx => Collect(ctx, "mid-attack"), "compare the rects mid-attack")
+        .Check(45, "no slot overlaps the HP and MP block or the dodge overlay", ctx =>
+        {
+            foreach (var o in _overlaps.Take(8)) ctx.Log(o);
+            return _overlaps.Count == 0;
+        })
+        .At(45, ctx => ctx.Tree.Root.Size = _before, "put the window size back")
+        .End(46);
+
+    private Vector2I _before;
+
+    private static Vector2I DefaultSize() => new(
+        (int)ProjectSettings.GetSetting("display/window/size/viewport_width", 1152),
+        (int)ProjectSettings.GetSetting("display/window/size/viewport_height", 648));
+
+    private void Collect(ScenarioContext ctx, string when)
+    {
+        var bar = SkillbarBench.Hud(ctx);
+        if (!bar.IsShown) throw new ScenarioFailure("the skillbar isn't shown");
+        var hp = LifeBench.Hud(ctx).ScreenRects().Select(r => ("HP/MP", r));
+        var overlay = ctx.Get<DodgeOverlay>("DodgeOverlay").ScreenRects().Select(r => ("overlay", r));
+        var others = hp.Concat(overlay).Where(o => o.r.Size.X > 0 && o.r.Size.Y > 0).ToList();
+        if (others.Count < 7) throw new ScenarioFailure($"only {others.Count} rects to compare");
+        for (var slot = 1; slot <= Skillbar.SlotCount; slot++)
+        {
+            var rect = bar.SlotRect(slot);
+            foreach (var (what, other) in others)
+                if (rect.Intersects(other)) _overlaps.Add($"{when}: slot {slot} {rect} overlaps {what} {other}");
+        }
+    }
+}
+
+/// <summary>
+/// Slot 3's key label follows its binding at runtime: a mouse button shows a short label, no binding shows a dash, and the
+/// default key comes back with the default bindings.
+/// </summary>
+public sealed class SkillbarKeyLabelsScenario : Scenario
+{
+    public override string Name => "skillbar_key_labels";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .Check(2, "slot 3 shows its default key", ctx => SkillbarBench.Hud(ctx).ShownKey(3) == "3")
+        .At(3, _ =>
+        {
+            InputMap.ActionEraseEvents(InputActions.Skill(3));
+            InputMap.ActionAddEvent(InputActions.Skill(3), new InputEventMouseButton { ButtonIndex = MouseButton.Xbutton1 });
+        }, "bind skill 3 to mouse button 4 only")
+        .Check(14, "slot 3 shows the mouse button; slot 2 still its key", ctx =>
+        {
+            ctx.Log($"slot 3 '{SkillbarBench.Hud(ctx).ShownKey(3)}', slot 2 '{SkillbarBench.Hud(ctx).ShownKey(2)}'");
+            return SkillbarBench.Hud(ctx).ShownKey(3) == SkillbarHud.MouseText(MouseButton.Xbutton1) && SkillbarBench.Hud(ctx).ShownKey(2) == "2";
+        })
+        .At(15, _ => InputMap.ActionEraseEvents(InputActions.Skill(3)), "unbind skill 3")
+        .Check(26, "slot 3 shows the unbound dash", ctx => SkillbarBench.Hud(ctx).ShownKey(3) == SkillbarHud.UnboundKey)
+        .At(27, ctx => InputBindings.Apply(InputBindings.LoadDefaults(out var _)), "restore the default bindings")
+        .Check(38, "slot 3 shows its default key again", ctx => SkillbarBench.Hud(ctx).ShownKey(3) == "3")
+        .End(39);
 }

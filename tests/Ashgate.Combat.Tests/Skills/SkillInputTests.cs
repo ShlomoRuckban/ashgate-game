@@ -283,6 +283,43 @@ public class SkillInputTests
     }
 
     [Fact]
+    public void A_waiting_key_that_fires_beats_a_newer_key_that_falls_back_and_the_fallback_waits_for_it()
+    {
+        var rig = new Rig();
+        rig.StartCooldown(LungeId);
+        rig.Key(5, 2);
+        rig.Key(7, 1);
+
+        var result = rig.ReadKey(8);
+
+        Assert.Equal(SkillPressOutcome.Fire, result.Outcome);
+        Assert.Equal(RiseId, result.SkillId);
+        Assert.Equal(5, result.Press.Tick);
+        Assert.True(rig.KeyFire(9, out _));
+        var after = rig.ReadKey(9);
+        Assert.Equal(SkillPressOutcome.FallBack, after.Outcome);
+        Assert.Equal(7, after.FallbackClick.Tick);
+    }
+
+    [Fact]
+    public void Of_several_keys_that_fall_back_the_newest_decides()
+    {
+        var rig = new Rig();
+        rig.StartCooldown(LungeId);
+        rig.StartCooldown(RiseId);
+        rig.Key(5, 1);
+        rig.Key(6, 9);
+        rig.Key(7, 2);
+
+        var result = rig.ReadKey(8);
+
+        Assert.Equal(SkillPressOutcome.FallBack, result.Outcome);
+        Assert.Equal(RiseId, result.SkillId);
+        SkillInput.UseKey(rig.Buffer, result);
+        Assert.False(rig.HasLiveKey(8));
+    }
+
+    [Fact]
     public void With_only_keys_that_do_nothing_the_newest_one_is_reported()
     {
         var rig = new Rig();

@@ -496,6 +496,33 @@ public class EnemyLifeTests
     }
 
     [Fact]
+    public void Apply_hit_reports_the_hp_actually_removed()
+    {
+        var life = Life(hp: 60);
+        Assert.Equal(50, life.ApplyHit(Hit(50)).HpRemoved);
+        // Overkill: a 50-damage hit on 10 HP left removes 10.
+        Assert.Equal(10, life.ApplyHit(Hit(50, tick: 6)).HpRemoved);
+        Assert.Equal(0, life.ApplyHit(Hit(50, tick: 7)).HpRemoved);
+    }
+
+    [Fact]
+    public void A_hit_held_at_the_phase_floor_reports_what_it_removed()
+    {
+        var life = Life(hp: 100);
+        life.Health.MinHp = 70;
+        Assert.Equal(30, life.ApplyHit(Hit(50)).HpRemoved);
+        Assert.Equal(0, life.ApplyHit(Hit(50, tick: 6)).HpRemoved);
+        Assert.Equal(70, life.Health.Hp);
+    }
+
+    [Fact]
+    public void A_guarded_event_removes_no_hp()
+    {
+        var life = Life();
+        Assert.Equal(0, life.ApplyHit(Hit(99) with { Outcome = HitOutcome.Blocked }).HpRemoved);
+    }
+
+    [Fact]
     public void A_guarded_event_deals_no_damage_and_does_not_kill()
     {
         var life = Life();

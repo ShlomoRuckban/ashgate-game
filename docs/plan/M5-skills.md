@@ -26,85 +26,88 @@ The M3 and M4 rule carries over (SR decided it for M3, M4 and M5). The `Gate: SR
 
 ## Chat split
 
-M5 has 20 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
+M5 has 24 tasks, so it runs in three orchestrator chats, one after another, never at the same time:
 1. **First chat** (engine-free, except the M5.9 and M5.9b Godot fixes): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d, M5.9 and M5.9b. It stops when all twelve are merged and `dev` CI is green.
-2. **Second chat:** M5.2c, M5.3b, M5.5a, M5.4b, M5.7b, M5.8, M5.5b and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
+2. **Second chat:** M5.2c and M5.3b (both merged), then M5.1d, M5.2e, M5.2f, M5.5a, M5.4b, M5.7b and M5.8.
+3. **Third chat:** M5.5b, M5.5c and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
 
-No task of the second chat is needed by a task of the first.
+SR answered every M5 working assumption and question on 2026-12-13 (in chat and on #52); the answers are inline below. M5.1d, M5.2e, M5.2f and M5.5c were added for them.
+
+No task of a later chat is needed by a task of an earlier one.
 
 M5.9 (fix the shape RID leak at exit, #172) was added during the run, after the CI flake on #171. It runs in the first chat, next to M5.2b, so the scenarios are reliable before M5.2c adds more physics queries. M5.9b (#177) followed when `dev` went red on `run_failed_panel`; it comes before any other task.
 
 **M4.5c (final boss, #114) is not merged into `dev` yet.** No M5 task depends on it. M5.7b ends dungeon runs in its scenarios; if M4.5c is merged by then, it uses M4.5c's finishing step for the final room (see the M4.6c hand-off in `progress.md`), otherwise the current stand-in.
 
-## Working assumptions (SR has not answered yet)
+## Working assumptions (SR answered them all on 2026-12-13)
 
-design.md doesn't decide these. Every task follows them until SR says otherwise. They go to the Decisions for SR issue (#52), phrased so "yes" accepts them. Numbers marked "estimate" are unmeasured; the tasks' data checks and the release playtest settle them.
+design.md didn't decide these. SR's answers are inline; where an answer changed the plan, design.md and the tasks below follow the answer. Smaller details SR didn't decide are marked "working assumption" and go to #52 as before. They go to the Decisions for SR issue (#52), phrased so "yes" accepts them. Numbers marked "estimate" are unmeasured; the tasks' data checks and the release playtest settle them.
 
-1. **Progress lasts for the session only.** Level, EXP, skill points, learned skills and ranks, modifier choices, the advanced branch and the skillbar layout live in memory until the game quits (saving is M7: "clients never write progress"). They are held outside the player node, in a session holder keyed by player id (like `RunState`), so they survive the switch between the test room and the dungeon. Every scenario starts from the defaults (level 1, basic set only) and sets what it needs through code.
-2. **The basic set is known from level 1.** The three basic-set skills (`S+LMB` launch, `S+RMB` defensive, `A/D + long LMB` side swing) start learned at rank 1; skill points raise their rank. Every other skill, the movement skill included (design.md: the shield charge fires "only if the character has learned that skill"), needs points.
-3. **Sequences in M5 are single steps.** Only the basic set has sequences (design.md), and each is one step with a direction (and a long press for the side swing), so no equipped sequence is the start of another. The M2.1 "short sequence that starts a longer one" question on #52 doesn't arise in M5; the matcher keeps refusing two skills with the same sequence.
-4. **Air state.** Each skill says where it can start: on the ground, in the air, or both. `S+LMB` in the air stays the air slam, a basic move (no MP, no cooldown, once per airtime, as M3.4b built it), so the launch skill is ground only.
-5. **Long presses: start, then cancel** (M3 working assumption 1). A press starts what it does today at once. If the button is still held when a long-press threshold passes, it cancels into the special, if that skill is learned and can fire; otherwise nothing changes.
+1. **Progress lasts for the session only.** Level, EXP, skill points, learned skills and ranks, modifier choices, the advanced branch and the skillbar layout live in memory until the game quits (saving is M7: "clients never write progress"). They are held outside the player node, in a session holder keyed by player id (like `RunState`), so they survive the switch between the test room and the dungeon. Every scenario starts from the defaults (level 1, basic set only) and sets what it needs through code. **SR answer (2026-12-13): yes.** Until the M7 backend; playtests use the dev console.
+2. **The basic set is known from level 1.** The three basic-set skills (`S+LMB` launch, `S+RMB` defensive, `A/D + long LMB` side swing) start learned at rank 1; skill points raise their rank. Every other skill, the movement skill included (design.md: the shield charge fires "only if the character has learned that skill"), needs points. **SR answer (2026-12-13): yes**, and every other skill also needs a minimum character level before points can go into it (`SkillTreeEntry.RequiredLevel`); the shield charge needs level 5 (M5.8).
+3. **Sequences in M5 are single steps.** Only the basic set has sequences (design.md), and each is one step with a direction (and a long press for the side swing), so no equipped sequence is the start of another. The M2.1 "short sequence that starts a longer one" question on #52 doesn't arise in M5; the matcher keeps refusing two skills with the same sequence. **SR answer (2026-12-13): yes.** This also settles the M2.1 question on #52.
+4. **Air state.** Each skill says where it can start: on the ground, in the air, or both. `S+LMB` in the air stays the air slam, a basic move (no MP, no cooldown, once per airtime, as M3.4b built it), so the launch skill is ground only. **SR answer (2026-12-13): yes.** An air launcher could later be its own skillbar skill (an idea, not planned).
+5. **Long presses: start, then cancel** (M3 working assumption 1). A press starts what it does today at once. If the button is still held when a long-press threshold passes, it cancels into the special, if that skill is learned and can fire; otherwise nothing changes. **SR answer (2026-12-13): yes.** The 18-tick threshold is tuned at the playtest.
    - The threshold is data, default 18 ticks (0.3 s, an estimate). That falls inside L1's cancel window (ticks 9 to 23) and before the dodge ends (tick 24). A hold of 17 ticks is a plain press.
    - It counts the cut-short action's own ticks from its first tick, on the player's gameplay clock, so hit-stop doesn't count.
    - The direction must be held both on the press and on the threshold tick. It is read from the camera-relative direction (`Direction`, so a W+D diagonal counts as W), never from raw keys.
    - Side swing: only an L1 that starts a new chain (from free, or out of the launcher's or down attack's chain window) qualifies; L2, L3, RMB steps and aerial attacks don't. LMB held past the threshold with A or D held, on the press and at the threshold, cancels L1 into the side swing toward that side.
    - Shield charge (M5.8): ground only. The forward dodge starts on the Shift press with W held, or becomes forward when W follows Shift inside the dodge's `DirectionLenienceTicks` (today's rule); the count starts on the dodge's first tick either way. Shift and W still held at the threshold cancel the dodge into the charge, along the dodge's direction. Unlearned, it stays a normal forward dodge (design.md).
-   - The same skills from a skillbar key: the side swing fires toward the held A or D, and with neither held it doesn't fire. The shield charge goes along the camera's forward.
-6. **MP.** Max MP is data (default 100), and MP regenerates at a data rate (default 5 per second, estimate) in and out of combat. There are no MP items (consumables aren't scheduled). MP refills on a revive and on entering a boss room, like HP (data flags). A skill pays its MP when it starts; a skill that can't pay doesn't start. An MP bar sits under the HP bar.
-7. **Cooldowns** start when the skill starts and count on the player's gameplay clock, so hit-stop pauses them, as the launcher's does today. A skill cut short keeps its cooldown and its cost.
-8. **Buffer and fallback** (design.md, Skills: "Short input buffer (~0.3 s)" and "If a skill is on cooldown or MP is short, its input falls back to basic attacks").
+   - ~~The same skills from a skillbar key: the side swing fires toward the held A or D, and with neither held it doesn't fire. The shield charge goes along the camera's forward.~~ **SR answer (2026-12-13, question 9):** the side swing can't be put in a skillbar slot (it needs a side and is a normal swing to one side). A skill with phases fired from a key starts its first phase; holding a relevant key continues it, and without one it stops after that phase. The shield charge goes along the camera's forward.
+6. **MP.** Max MP is data (default 100), and MP regenerates at a data rate (default 5 per second, estimate) in and out of combat. There are no MP items (consumables aren't scheduled). MP refills on a revive and on entering a boss room, like HP (data flags). A skill pays its MP when it starts; a skill that can't pay doesn't start. An MP bar sits under the HP bar. **SR answer (#52):** equipped items can add to max MP (M6), and ranking up lowers a skill's MP cost and cooldown (M5.1d).
+7. **Cooldowns** start when the skill starts and count on the player's gameplay clock, so hit-stop pauses them, as the launcher's does today. A skill cut short keeps its cooldown and its cost. **SR answer (2026-12-13): yes.** The cooldown starts and the MP is taken when the skill fires; a cancelled or knocked skill loses its cost. A press waiting in the buffer pays when it fires (working assumption).
+8. **Buffer and fallback** (design.md, Skills: "Short input buffer (~0.3 s)"). **SR answer (#52): no fallback.** A skill that can't fire does nothing, from a sequence or a key; the fallback bullets below are struck and M5.2f removes the fallback M5.2a to M5.3b built (design.md, Skills).
    - Skill input stays buffered for 18 ticks (data): a sequence's last click and a skillbar key press both count for a skill while at most 18 ticks old. Today's launcher uses the 9-tick click buffer; M5.2b moves it to 18.
-   - A sequence whose skill is on cooldown or short of MP falls back to basic attacks, as `S+LMB` already falls back to L1. The click then waits like any click (9 ticks).
-   - A skillbar key whose skill is on cooldown or short of MP falls back to a basic attack too: the press counts as an LMB click from that tick (the next chain step under the click rules). design.md's sentence covers "its input" without naming keys, so this reads it literally; it is an SR question.
+   - ~~A sequence whose skill is on cooldown or short of MP falls back to basic attacks, as `S+LMB` already falls back to L1. The click then waits like any click (9 ticks).~~
+   - ~~A skillbar key whose skill is on cooldown or short of MP falls back to a basic attack too: the press counts as an LMB click from that tick.~~
    - An empty slot, a skill that can't start for another reason (wrong ground or air state, a side swing with no A or D held), and an ultimate without a full Wrath gauge do nothing.
-9. **Cancels.** Skills cancel out of basic attacks inside their cancel windows (the `Launcher` cancel flag becomes a general `Skill` flag; the shipped basic attacks keep their windows). A skill can cancel into another skill inside its own cancel window, per its data (design.md), never into itself. A dodge or guard cancels a skill as its data allows, as for attacks.
+9. **Cancels.** Skills cancel out of basic attacks inside their cancel windows (the `Launcher` cancel flag becomes a general `Skill` flag; the shipped basic attacks keep their windows). A skill can cancel into another skill inside its own cancel window, per its data (design.md), never into itself. A dodge or guard cancels a skill as its data allows, as for attacks. **SR answer (#52):** decided per skill: some skills can be cancelled and some must finish. Basic attacks can cancel skills and skills can cancel basic attacks, each as the skill's data allows (design.md, Skills; M5.2f).
 10. **Ranks and modifiers.**
-    - Each rank costs 1 point. Max rank is data per skill (default 5). A rank changes damage, cooldown or adds a hit (design.md), all data per rank.
+    - Each rank costs 1 point. Max rank is data per skill (default 5). A rank changes damage, cooldown, MP cost or adds a hit (design.md), all data per rank.
     - Milestone ranks are data (default ranks 3 and 5). Each offers two modifiers, and the player picks one. A modifier changes the skill in a closed set of ways (damage, hit count, launch height, pull-in, cooldown, MP cost, hitbox size, lunge).
-    - Each rank-and-modifier combination is its own attack id (for example `warrior.lunge.r3.pull`), so ADR 0004's "one id stands for one set of data" still holds and no per-player scaling goes into `AttackSpec`.
+    - ~~Each rank-and-modifier combination is its own attack id (for example `warrior.lunge.r3.pull`).~~ **SR decision, 2026-12-13** (answer on #52 and in chat): each skill has base data per rank (damage, MP cost, cooldown); when the skill starts, the rank's data, the modifier picks and the equipped items' effects give that use's numbers (the use snapshot, ADR 0004). Attack ids name the skill and hit only. Built in M5.1d; M5.1a, M5.2b and M5.2c built the earlier per-combination ids.
     - A rank-up or pick made while that skill is running takes effect once the skill ends; its running cooldown is kept.
-11. **Skill points and reset.** Skill points per level are data (default 1 per level from level 2, so 19 at level 20). Resetting the tree is free and allowed any time outside a run, in the skill window. It refunds every point, clears modifier choices, keeps the basic set at rank 1, and takes skills no longer learned off the skillbar. It doesn't undo the advanced branch.
-12. **Advanced branches.** At level 10 the skill window offers the two Warrior branches. The choice is final for the character (the dev console can change it for testing). The identities are placeholders until SR decides (design.md: "names and identities to be decided"): branch A, guard and control (shield skills, pull-ins, super armor); branch B, fast blade (quick multi-hit sword skills). Both keep sword and shield in M5: a weapon style change needs new models and animations, so it waits. Each branch adds 3 skills and 1 ultimate to the tree. Branch skills and ultimates are plain skill data in the tree file, so other identities mean new data, not new code.
+11. **Skill points and reset.** Skill points per level are data (default 1 per level from level 2, so 19 at level 20). Resetting the tree is free and allowed any time outside a run, in the skill window. It refunds every point, clears modifier choices, keeps the basic set at rank 1, and takes skills no longer learned off the skillbar. It doesn't undo the advanced branch. **SR answer (2026-12-13): yes for now.** The reset stays free in M5; whether it costs something is decided once the economy exists (M6).
+12. **Advanced branches.** At level 10 the skill window offers the two Warrior branches. The choice is final for the character (the dev console can change it for testing). The identities are placeholders until SR decides (design.md: "names and identities to be decided"): branch A, guard and control (shield skills, pull-ins, super armor); branch B, fast blade (quick multi-hit sword skills). ~~Both keep sword and shield in M5.~~ (SR: branch B carries the shield on its back, below; real models and animations for the style still wait.) Each branch adds 3 skills and 1 ultimate to the tree. Branch skills and ultimates are plain skill data in the tree file, so other identities mean new data, not new code. **SR answers (2026-12-13):** the choice is final (question 6). Identities (question 3, #52): branch A guard and control, keeping sword and shield; branch B fast blade, with the shield carried on the back and the one-handed sword wielded with both hands (not a greatsword; design.md, Classes). M5.5b builds branch B's skills for that style.
 13. **Wrath.**
     - Before the advanced class, the gauge is hidden and doesn't fill (design.md: "Wrath unlocks with the advanced class").
-    - It fills by damage dealt and damage taken, each at a data rate per point. Only HP actually removed counts: no overkill past 0, and nothing a boss's phase floor held back. A block fills nothing; a perfect guard fills per HP of the hit it stopped (a data rate, by default equal to taking the hit), at most once per fresh guard press (M5.6a). Hits of the ultimate itself fill nothing, and neither do hits the player takes while their own ultimate runs. The killing blow fills nothing: death empties the gauge.
-    - It carries from room to room, empties on death, and starts empty at the start of a run.
-    - When full, it enables the branch's ultimate. The player puts the ultimate in a skillbar slot like any skill (no new key; design.md's control table has none). Its slot doesn't dim for Wrath (design.md: a slot dims only on cooldown or short MP); the Wrath gauge shows when it is ready.
+    - ~~It fills by damage dealt and damage taken, each at a data rate per point. A perfect guard fills per HP of the hit it stopped, at most once per fresh guard press (M5.6a).~~ **SR answers (2026-12-13, questions 11 and assumption 13):** perfect guards fill the most: each enemy hit a perfect guard catches adds a random amount from a range (one roll per caught hit, so a guard that catches 3 hits rolls 3 times); equipment (M6) and passive skills (M5.5c) can change the range. Dealing damage and taking hits fill only a little. Working assumptions: dealt and taken keep scaling with the HP removed, at small data rates; the roll is made by the authority with the seeded game RNG. Built in M5.6b. Only HP actually removed counts: no overkill past 0, and nothing a boss's phase floor held back. A block fills nothing. Hits of the ultimate itself fill nothing, and neither do hits the player takes while their own ultimate runs. The killing blow fills nothing: death empties the gauge.
+    - It carries from room to room, empties on death, and starts empty at the start of a run (SR: yes).
+    - When full, it enables the branch's ultimate. The player puts the ultimate in a skillbar slot like any skill (no new key; design.md's control table has none). ~~Its slot doesn't dim for Wrath.~~ **SR decision, 2026-12-13:** its slot dims while the Wrath gauge isn't full (design.md, Skills), and the gauge shows how full it is.
     - The ultimate costs no MP and has no cooldown of its own. The gauge empties on the ultimate's first active tick, so an interrupt during its startup keeps the gauge.
-    - design.md says "an ultimate skill / empowered state": M5 builds the ultimate skill only (SR question).
+    - ~~M5 builds the ultimate skill only.~~ **SR decision, 2026-12-13** (question 4, design.md Combat): the ultimate is a skill with special effects that also gives the player a timed buff. The Warrior's buffs change numbers only: branch A +30% damage resistance, branch B +20% damage, 8 s each (data, estimates). Speed buffs may come with future classes. Built in M5.6b.
 14. **EXP and levels.**
-    - The overall grade scales the end-of-dungeon EXP (design.md): a cleared run gives the dungeon's base EXP (data) times the grade's multiplier (`GradeReward.ExpMultiplier`), granted once, when the grade is final: two ticks after the clear, since the finishing blow's combo can still count on the tick after it (`RunTracker.IsGradeFinal`). A failed run gives none. Enemies give no EXP of their own in M5 (SR question).
+    - The overall grade scales the end-of-dungeon EXP (design.md): a cleared run gives the dungeon's base EXP (data) times the grade's multiplier (`GradeReward.ExpMultiplier`), granted once, when the grade is final: two ticks after the clear, since the finishing blow's combo can still count on the tick after it (`RunTracker.IsGradeFinal`). A failed run gives none. ~~Enemies give no EXP of their own in M5.~~ (SR: kills give EXP, below.)
     - The EXP needed per level up to 20 is data. At level 20, EXP stops counting.
-    - Levels give skill points only. HP, MP and damage don't grow with level (design.md: no stat nodes; gear comes in M6).
-15. **Test room trainer.** Release builds have no dev console and nothing is saved, so the test room gets a placeholder trainer panel (set level 1, 10 or 20, reset the character). It ships in the Windows zip until saving and the town exist, like the dodge overlay and the practice hazard (#52, M2.3). SR question.
-16. **Skillbar.**
+    - ~~Levels give skill points only.~~ **SR answers (#52, assumption 14 and question 5):** enemies killed during a run give EXP too, and levels can raise max HP and MP, never damage (design.md, Leveling). Built in M5.7b.
+15. **Test room trainer.** Release builds have no dev console and nothing is saved, so the test room gets a placeholder trainer panel (set level 1, 10 or 20, reset the character). It ships in the Windows zip until saving and the town exist, like the dodge overlay and the practice hazard (#52, M2.3). SR question. **SR answer (#52):** no trainer panel; the dev console goes into the normal chat, opened by a specific command. Open (asked on #52): there is no chat before the social milestone, and CLAUDE.md compiles the console out of release builds (`#if DEBUG`), so how release builds reach it is SR's call. Until then M5.7b ships no trainer and the level commands stay in the debug console.
+16. **Skillbar.** **SR answer (#52):** sequence skills don't need a slot but can be put in one (not the side swing, question 9); the HUD slots show no skill names. Working assumption: the key label stays, so slots can be told apart until skill icons exist. Built in M5.4b.
     - A skill sits in at most one slot. Slots start empty; sequence skills don't need one.
     - A slot is filled in the skill window by selecting a learned skill and pressing 1 to 9. There is no drag and drop in M5. A slot can be cleared there.
-    - The HUD shows each slot's key and a placeholder short name. A slot dims only while its skill is on cooldown or MP is short (design.md), with a cooldown fill for the time left. There is no cancel-window display (design.md).
+    - The HUD shows each slot's key ~~and a placeholder short name~~ (SR: no names, above). A slot dims only while its skill is on cooldown or MP is short (design.md), with a cooldown fill for the time left. There is no cancel-window display (design.md).
 17. **Self effects.**
-    - The defensive skill's guard window blocks frontal hits like the Guard (Q), with no perfect guard, and orange attacks break it.
-    - Super armor ticks let hits land and deal damage without flinch or knockback on the player. `KnocksDown` hits still floor the player and orange hits still flinch them (SR question). The skills with super armor are the defensive and branch skills that say so in their data and the shield charge (M5.8; design.md doesn't give the charge super armor, so this is an SR question too).
-    - Both are data per skill. A data check bounds the longest run of protected ticks (invulnerable or super armor) that chaining the shipped skills by their cancels allows (default cap 60 ticks, estimate).
-18. **Air skills** keep normal gravity (no hang), and each can start once per airtime, so chaining air skills can't hover.
-19. **Placeholders only.** Skills have no animation assets: primitives, colour flashes and the greybox kit. Skill names, descriptions, branch names and UI labels are placeholder text, recorded in `PROVENANCE.md`.
+    - ~~The defensive skill's guard window blocks frontal hits like the Guard (Q), with no perfect guard, and orange attacks break it.~~ **SR answer (2026-12-13):** any skill that holds the shield in front in a defensive stance allows a perfect guard, and orange attacks don't break a skill's guard (like a dodge in that respect; design.md, Combat). The Warrior's `S+RMB` becomes a back step with the shield up (blocks; a perfectly timed hit is a perfect guard that works like a dodge, harder to time than the Guard (Q)), then a shield blast forward with a little dash (still blocks). Working assumptions: the perfect-guard window is data per skill, counted from the skill's start like a fresh guard press; a skill's perfect guard counts like the Guard's (stagger, Wrath). Built in M5.2e (rules) and M5.5a (the skill).
+    - ~~Super armor ticks let hits land and deal damage without flinch or knockback on the player. `KnocksDown` hits still floor the player and orange hits still flinch them.~~ **SR decision, 2026-12-13** (question 8, design.md Skills): during super armor no hit has any effect on the player, from any attack (orange and `KnocksDown` included; no hit-stop received either), and the damage lands reduced by the skill's damage resistance (data per skill, default 30%, estimate). Built in M5.2e. The skills with super armor are the defensive and branch skills that say so in their data and the shield charge (M5.8: super armor in the charge phase only, SR answer to question 12).
+    - Both are data per skill. A data check bounds the longest run of protected ticks (invulnerable or super armor, and skill guard windows as a working assumption, since orange attacks no longer break them; M5.2e) that chaining the shipped skills by their cancels allows (default cap 60 ticks, estimate). SR didn't change the cap (working assumption: it stays).
+18. **Air skills** ~~keep normal gravity (no hang), and each can start once per airtime, so chaining air skills can't hover.~~ **SR answer (#52):** chaining air skills can hover, for air combos (design.md, Combat). Working assumptions: an air skill holds the player in the air (gravity off, data per skill) over its active ticks; each air skill still starts once per airtime. Built in M5.2f.
+19. **Placeholders only.** Skills have no animation assets: primitives, colour flashes and the greybox kit. Skill names, descriptions, branch names and UI labels are placeholder text, recorded in `PROVENANCE.md`. **SR answer (2026-12-13): yes.** Real human-made animations come later.
 
 ## Questions for SR
 
 Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan does:
-1. **Slot dimming** (assumptions 13 and 16): a skillbar slot dims only on cooldown or short MP, as design.md says, also for the ultimate; the Wrath gauge shows when the ultimate is ready.
-2. **A skillbar key that can't fire** (assumption 8): on cooldown or short MP, the key press counts as an LMB click, reading design.md's fallback rule literally.
-3. **Branch identities** (assumption 12): branch A guard and control, branch B fast blade, both keeping sword and shield. Non-blocking: M5.5b and M5.6b build the placeholders, and a "no" becomes a follow-up task that swaps the skill data.
-4. **Ultimate vs empowered state** (assumption 13): M5 builds an ultimate skill only.
-5. **EXP from kills** (assumption 14): none in M5; only a cleared run's EXP.
-6. **Final branch choice** (assumption 12): the choice can't be undone in the game.
-7. **Test room trainer** (assumption 15): it ships in release builds until saving exists.
-8. **Super armor limits** (assumption 17): `KnocksDown` hits still floor and orange hits still flinch a player in super armor.
-9. **Key-fired long-press skills** (assumption 5): a key-fired side swing with no A or D held doesn't fire; a key-fired shield charge goes along the camera's forward.
-10. **Launcher cycle balance** (M5.1a): a data test that the shortest launch, juggle and relaunch cycle the shipped skills allow leaves a gap where the target lands.
-11. **Perfect guard and Wrath** (assumption 13): a perfect guard fills Wrath per HP of the hit it stopped, at most once per guard press (M5.6a; first planned as a flat amount).
-12. **Shield charge super armor** (assumption 17, M5.8): the charge has super armor, so hits during it deal damage but don't flinch or knock back the Warrior.
-13. **Diagonals in long presses** (assumption 5, M5.8): a W+D (or W+A) diagonal counts as W, so it can trigger the shield charge, as `S+LMB` already reads S while strafing (#52, M2.1).
+1. **Slot dimming** (assumptions 13 and 16): a skillbar slot dims only on cooldown or short MP, as design.md says, also for the ultimate; the Wrath gauge shows when the ultimate is ready. **SR answer (2026-12-13): no.** The ultimate's slot dims until Wrath is full; built in M5.6b.
+2. **A skillbar key that can't fire** (assumption 8): on cooldown or short MP, the key press counts as an LMB click, reading design.md's fallback rule literally. **Answered by SR's reply on assumption 8 (#52): no fallback** (M5.2f). It replaces SR's earlier yes to the L1 fallback after playtesting the launcher (#52, 19:08); the later answer wins.
+3. **Branch identities** (assumption 12): branch A guard and control, branch B fast blade, both keeping sword and shield. Non-blocking: M5.5b and M5.6b build the placeholders, and a "no" becomes a follow-up task that swaps the skill data. **SR answer (#52):** branch B keeps the shield on its back and wields the one-handed sword with both hands (assumption 12).
+4. **Ultimate vs empowered state** (assumption 13): M5 builds an ultimate skill only. **SR answer (2026-12-13):** an ultimate skill with special effects and a timed buff; number buffs only for the Warrior (assumption 13).
+5. **EXP from kills** (assumption 14): none in M5; only a cleared run's EXP. **SR answer (#52): no.** Kills give EXP (assumption 14, M5.7b).
+6. **Final branch choice** (assumption 12): the choice can't be undone in the game. **SR answer (2026-12-13): yes.** Another advanced class means levelling a new character (design.md, Leveling).
+7. **Test room trainer** (assumption 15): it ships in release builds until saving exists. **Answered by SR's reply on assumption 15 (#52): no trainer;** the dev console in the chat instead; how is open (assumption 15).
+8. **Super armor limits** (assumption 17): `KnocksDown` hits still floor and orange hits still flinch a player in super armor. **SR answer (2026-12-13): no.** Super armor blocks every effect and reduces damage by a per-skill resistance (default 30%); built in M5.2e.
+9. **Key-fired long-press skills** (assumption 5): a key-fired side swing with no A or D held doesn't fire; a key-fired shield charge goes along the camera's forward. **SR answer (2026-12-13), shield charge:** the key starts the charge (along the camera's forward), and holding the key or W keeps the run going (M5.8). Side swing: it can't be put in a skillbar slot. A key-fired skill with phases runs only its first phase unless a relevant key stays held.
+10. **Launcher cycle balance** (M5.1a): a data test that the shortest launch, juggle and relaunch cycle the shipped skills allow leaves a gap where the target lands. **SR answer (2026-12-13): no.** Drop the check: skills may keep an enemy in the air indefinitely (design.md: no juggle limit). M5.1d removes it.
+11. **Perfect guard and Wrath** (assumption 13): a perfect guard fills Wrath per HP of the hit it stopped, at most once per guard press (M5.6a; first planned as a flat amount). **SR answer (2026-12-13): no.** One random roll per enemy hit caught, from a range equipment and passives change (assumption 13, M5.6b).
+12. **Shield charge super armor** (assumption 17, M5.8): the charge has super armor, so hits during it deal damage but don't flinch or knock back the Warrior. **SR answer (2026-12-13): partly.** Super armor only in the charge phase at the start; holding on continues as a run at the charge's speed that still knocks enemies aside, at no cost and without super armor (M5.8).
+13. **Diagonals in long presses** (assumption 5, M5.8): a W+D (or W+A) diagonal counts as W, so it can trigger the shield charge, as `S+LMB` already reads S while strafing (#52, M2.1). **SR answer (2026-12-13): yes.**
 
 ## Rules for every M5 task
 
@@ -113,7 +116,7 @@ Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan 
 - **Co-op ready.** Progress, MP, cooldowns and Wrath are per player. Code that picks or counts players takes a list of players.
 - **Skill presses drop with clicks.** Wherever clicks are dropped today (floored or dead, guarding, a dodge starting, the input gate), skill presses (keys and long-press candidates) are dropped too. None survives a knockdown.
 - **Same-tick priority:** dodge, then guard, then jump, then skills (a sequence skill first, then a skillbar key), then the down attack, then the slam, then a click. A skill that fires uses up the attack clicks pressed on or before its tick, as a fired sequence does today.
-- **Skill data feeds the data checks.** Every task that adds skill data (M5.2c, M5.5a, M5.5b, M5.6b, M5.8) keeps it inside `SoloFreezeDensityTests` and `MidBossDataTests`, which read `config/skills/*.tres` from M5.2c on, and inside the protected-ticks cap (assumption 17) and the feel checks (M5.1a).
+- **Skill data feeds the data checks.** Every task that adds skill data (M5.2c, M5.5a, M5.5b, M5.5c, M5.6b, M5.8) keeps it inside `SoloFreezeDensityTests` and `MidBossDataTests`, which read `config/skills/*.tres` from M5.2c on, and inside the protected-ticks cap (assumption 17) and the feel checks (M5.1a).
 - **The launcher keeps working.** M5.2b and M5.2c move it into the skill data. Every `launcher_*`, `launch_*` and slam scenario keeps its intent; a changed number (MP cost, the 18-tick buffer) is stated in the PR.
 - **Test room stays.** The training dummy, sparring post, practice strip and dungeon archway keep working, and their scenarios keep their intent.
 
@@ -121,10 +124,11 @@ Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan 
 
 - Saving progress (M7). Progress resets when the game quits.
 - Runes and the rune board (M6.5).
-- Weapon style changes for the advanced branches (needs models and animations).
+- Real models and animations for the advanced branches' weapon styles (M5.5b only moves the greybox shield to the back for branch B).
 - Other classes and their movement skills (only the Warrior is in the slice).
-- EXP from enemy kills (assumption 14), consumables and quick slots.
-- A Wrath empowered state (assumption 13).
+- Consumables and quick slots.
+- Speed buffs from ultimates (future classes, assumption 13).
+- Reaching the dev console from release builds (assumption 15, open).
 - Red damage numbers over the player: M4 working assumption 1 chose the HUD HP bar instead; the M3.3b question on #52 stays open.
 - The HUD cooldown list (design.md backlog).
 - Skill animation assets.
@@ -142,16 +146,21 @@ M5.1a + M5.1b + M5.1c + M5.2a  ──► M5.2b
 M5.2b                          ──► M5.2d
 M5.2b + M5.2d + M5.3a + M5.4a  ──► M5.2c
 M5.2c + M5.3a                  ──► M5.3b
-M5.3b + M5.4a                  ──► M5.5a
+M5.3b                          ──► M5.1d
+M5.1d                          ──► M5.2e
+M5.2e                          ──► M5.2f
+M5.2f + M5.3b + M5.4a          ──► M5.5a
 M5.5a                          ──► M5.4b, M5.8
 M5.4b + M5.7a                  ──► M5.7b
 M5.4b + M5.7b                  ──► M5.5b
-M5.5b + M5.6a                  ──► M5.6b
+M5.1d + M5.4b                  ──► M5.5c
+M5.5b + M5.5c + M5.6a          ──► M5.6b
 ```
 
 How the graph runs:
 - The first chat is engine-free. M5.1c, M5.6a and M5.7a start together. M5.1a needs M5.1c's hit effects in its data; M5.1b's can-fire check reads M5.1a's skill types; M5.2a fires through M5.1b's can-fire check. M5.4a follows M5.1a, and M5.3a follows M5.1b. The motor work (M5.2b, then M5.2d) needs the data, MP and cooldowns, the hit effects and the matcher.
-- The second chat starts with M5.2c, which puts skills into the game and moves the launcher into skill data; it also needs the skillbar model (M5.3a) for the session progress holder and the tree's rank-swap rule (M5.4a). The skillbar (M5.3b) follows, then the Warrior's base skills (M5.5a), which write the first real tree. The skill window (M5.4b) and the shield charge (M5.8) build on that tree. EXP in the game (M5.7b) needs the window to show the points it gives; the branches (M5.5b) need level 10 and the window; Wrath in the game (M5.6b) needs a branch.
+- The second chat starts with M5.2c, which puts skills into the game and moves the launcher into skill data; it also needs the skillbar model (M5.3a) for the session progress holder and the tree's rank-swap rule (M5.4a). The skillbar (M5.3b) follows. SR's answers then add three rule tasks before real skills: skill numbers per rank (M5.1d), super armor and skill guards (M5.2e), and no fallback, attack cancels and air hover (M5.2f), one after another since all touch the skill data and the motor. Then the Warrior's base skills (M5.5a), which write the first real tree. The skill window (M5.4b) and the shield charge (M5.8) build on that tree. EXP in the game (M5.7b) needs the window to show the points it gives.
+- The third chat: the branches (M5.5b) need level 10 and the window; passive skills (M5.5c) need the snapshot and the window; Wrath in the game (M5.6b) needs a branch and the passives' Wrath range.
 
 **Known merge overlaps** (the task that merges second merges `origin/dev` and combines):
 - M5.4a with M5.1b: both build on M5.1a's learned-skill record (the tree's ranks vs the can-fire check's "learned").
@@ -162,6 +171,8 @@ How the graph runs:
 - M5.3b, M5.6b and M5.7b: the HUD (skillbar and MP bar vs the Wrath gauge vs the level and EXP bar).
 - M5.7b and M4.5c (if M4.5c is still open): `RunResultsPanel`, `DungeonRun` and the results scenarios.
 - M5.2c and M4.5c (if M4.5c is still open): `PlayerController`, the player scene and `MidBossDataTests.cs`.
+- M5.5b and M5.5c: the Warrior tree file, `config/skills/` and the skill window (branch skills vs passives).
+- M5.5c and M5.6b: the use snapshot's effects and the resolver's resistances (passives vs the ultimate's buff), and the Wrath roll range.
 
 ## M5.1c: Hit effects for skills (engine-free)
 
@@ -388,7 +399,7 @@ Acceptance:
 - Scenario: `S+LMB` with the launcher ready fires it, spends its MP and starts its cooldown; pressed again on cooldown it falls back to L1; with MP short it falls back to L1 too.
 - Scenario: MP regenerates to full at the data rate (within a tick), and refills on a revive.
 - Scenario: learned progress survives walking through the archway into the dungeon and back.
-- Scenario: `learn` raising the launcher's rank while it runs: the running launcher keeps its attack id, the next one uses the new rank's id, and the cooldown already running is kept.
+- Scenario: `learn` raising the launcher's rank while it runs: the running launcher keeps its attack id, the next one uses the new rank's id, and the cooldown already running is kept (ids per rank replaced by M5.1d's use snapshot).
 - Unit test: a `LongPressTicks` outside L1's `Skill` cancel window or at or past the dodge's `TotalTicks` reports one problem line and loads as the default.
 - Scenario (moved here from M5.2d, which can't show it without the game's hit-stop): A+LMB held while L1 lands on the dummy; the side swing still starts on L1's tick 17, later in world ticks by the hit-stop. Until M5.5a ships the side swing, the scenario learns a test long-press skill on `A+L`.
 - Every `launcher_*`, `launch_*` and slam scenario passes with its intent kept.
@@ -410,25 +421,90 @@ Acceptance:
 - Scenario: a key pressed on the tick the Esc menu or the dev console opens fires nothing, and keys are ignored while either is open (the input gate).
 - Screenshot of the skillbar with a slot cooling down.
 
+## M5.1d: Skill numbers per rank, worked out at use
+
+Depends on: M5.3b  
+Gate: none
+
+Added on 2026-12-13 by SR decision (assumption 10, design.md Skill tree, ADR 0004 "Skill attack ids"). It replaces M5.1a's one attack id per rank and modifier set, before M5.5a writes the real skills. It comes after M5.3b because both touch `PlayerController`'s skill hitboxes and the skillbar's MP and cooldown reads.
+
+- **Base data per rank:** `SkillData` holds, for each rank, the skill's damage per hit, MP cost and cooldown (absolute values, not today's percent and tick deltas of `SkillRankChange`), plus the rank's extra hits. A hit's poise and break damage keep today's link to its damage (scaled by the rank's damage over its base), so today's numbers don't change. `SkillFile` and its data files follow; the launcher keeps its current rank 1 numbers.
+- **Modifiers** change the rank's base data in the existing closed set of ways (M5.1a), MP cost included.
+- **Use snapshot:** when a skill starts, its numbers for that use come from the rank's base data, the modifier picks and the effects of equipped items. The snapshot also fixes that use's hit list (the rank's and picks' extra hits included) and hitbox sizes (a modifier's hitbox scale), and the skill's hitboxes are set up from it when the use starts. There are no items before M6, so the item step changes nothing yet, but it is an explicit step in the engine-free code (a list of effects, empty for now), not a missing one. The snapshot holds until that use ends: a rank-up, pick or item change during the skill applies from the next use (assumption 10). MP cost and cooldown are paid from the snapshot.
+- **Attack ids:** one per hit defined in the skill's data (`{skill}.h{n}`), with no rank or modifier in it. `n` numbers every hit the data defines in a fixed order (base hits, then each rank's extra hits, then each modifier's), so an extra hit from one rank or modifier never shares an id with another's, and ADR 0004's "same id, different data" check sees one hit definition per id; the per-use damage and hitbox size come from the snapshot, not from a second registration. `PlayerController` no longer swaps hitboxes on a rank change; it sets them up per use.
+- **Authority (ADR 0004):** the resolver gets a skill hit's numbers from the use snapshot the authority built from its own skill data and its own record of the attacker's ranks, picks and items, never from the claim. The fixed limits on damage and reactions still apply to the snapshot.
+- Every data check that read per-rank ids or variants (`ShippedSkillDataTests`, `SkillFeel`, `SoloFreezeDensityTests`, `MidBossDataTests`, `BossAvoidability.CommitLock`) covers every rank and modifier set through the new data.
+- **Launch cycle check removed** (SR answer to question 10): `SkillFeel`'s launch, juggle and relaunch cycle check and its threshold in the feel data file go, with their tests. The launcher's cooldown stays as it is (stated in the PR; SR can tune it at the playtest).
+- The snapshot's effect list is the one place later effects join: equipped items (M6) and passive skills (M5.5c).
+
+Acceptance:
+- Unit tests: a skill with base damage 5, 7, 10, 15, 20 for ranks 1 to 5 deals exactly that per rank; its MP cost and cooldown come from the rank's row; a modifier changes exactly its fields on top of the row.
+- Unit test: a snapshot taken at the skill's start keeps its numbers when the rank changes before the skill ends; the next use takes the new rank.
+- Unit test: an item effect passed to the snapshot (test-only effect) changes the damage; an empty list gives the base data exactly.
+- Unit test: a claim for a skill hit gets its damage from the snapshot the resolver holds; a snapshot outside the fixed limits is clamped like any attack.
+- Unit test: attack ids carry no rank or modifier, and the same skill and hit give the same id at every rank. Every hit the data defines (base, every rank's and every modifier's extra hits) has a distinct id, and a skill whose rank 3 and modifier both add a hit gets two different ids for them.
+- Unit test: a snapshot with a hitbox-scale modifier picked gives scaled hitbox sizes and one with an extra-hit rank gives the extra hit; a rank-up during the use changes neither until the next use.
+- Scenario: `learn_while_launcher_runs` (M5.2c's "keeps its attack id" check, which asserts `.r1.` and `.r2.` ids) is rewritten for the snapshot: raising the launcher's rank while it runs, the running use deals rank 1's damage, the next use rank 2's, and the running cooldown is kept.
+- Every other existing launcher, skill and skillbar scenario passes; any changed number is stated in the PR.
+
+## M5.2e: Super armor and skill guards
+
+Depends on: M5.1d  
+Gate: none
+
+Added on 2026-12-13 by SR decision (question 8, assumption 17, design.md Skills). It replaces the exceptions M5.2b built (`KnocksDown` and orange hits got through super armor) before M5.5a ships the first skill with super armor. It comes after M5.1d because both change `SkillData` and `SkillFile`.
+
+- **Data:** each skill with a super armor window has a damage resistance (percent, data per skill, default 30, estimate), sanitized to 0 to 100 with a problem line outside it.
+- **Authority (ADR 0004):** the target's state the resolver holds carries the player's super armor (its window open on that tick and the resistance), from the resolver's own view, like the raised guard; a claim's copy is only compared. A landed hit on a super-armored target deals its damage reduced by the resistance (rounded to the nearest whole point, at least 1 when the hit had damage and the resistance is under 100; a resistance of 100 deals 0) and carries no reaction: no hit-stop on the target, knockback, knockdown, launch or pull. The attacker's own hit-stop is unchanged. ADR 0004 gets a line for it.
+- **Motor:** with super armor, `CharacterMotor` ignores every reaction, orange and `KnocksDown` hits included (today's exceptions at `CharacterMotor.cs:636` go).
+- **Skill guard windows** (SR answer on assumption 17, design.md Combat): a skill's guard window blocks frontal hits and, inside its perfect-guard window (data per skill, counted from the skill's start like a fresh guard press), gives a perfect guard like the Guard (Q) does. Orange (guard-breaking) attacks don't break a skill's guard window: they are blocked or perfect-guarded like any frontal hit. Working assumption: since that makes a skill's guard window protect against everything from the front, the protected-ticks cap (assumption 17) counts skill guard windows too: `SkillFeel.LongestProtected` adds them to the spans it chains. The Guard (Q) keeps today's rules. The resolver decides it from its own state (ADR 0004 gets the line).
+- Invulnerable windows keep their rules; super armor only changes what a landed hit does.
+
+Acceptance:
+- Unit tests: in super armor, a hit with damage 10 at 30% resistance deals 7; an orange hit and a `KnocksDown` hit deal reduced damage and cause no flinch, knockdown, knockback, launch, pull or received hit-stop; outside the window the same hits act as today.
+- Unit test: a resistance outside 0 to 100 is clamped with one problem line; a claim saying the target has super armor when the resolver's state doesn't is reported and the resolver's state wins.
+- Scenario: a skill file with a super armor window (test copy) running through a sparring red swing and a test orange hit: the player's HP drops by the reduced damage and the player never flinches or moves.
+- Unit tests: during a skill's guard window, a frontal red hit and a frontal orange hit are blocked, one inside the perfect-guard window is a perfect guard (the attacker staggers), and a hit from behind lands; the Guard (Q) is still broken by an orange hit.
+- Unit test: `SkillFeel.LongestProtected` counts a skill's guard window as protected ticks, so a chain of guard windows over the cap fails the check and the same chain without them passes.
+- Unit test: a resistance of 100 deals 0 damage; 99 on a 1-damage hit still deals 1.
+- The M5.2b motor tests for the old exceptions are rewritten to the new rule; every other test passes.
+
+## M5.2f: No fallback, attacks cancel skills, air hover
+
+Depends on: M5.2e  
+Gate: none
+
+Added on 2026-12-13 for SR's answers on #52 (assumptions 8, 9 and 18, questions 2; design.md Skills and Combat). It changes rules M5.2a, M5.2b, M5.2c and M5.3b built, before M5.5a ships real skills. It comes after M5.2e because both change the motor and the skill data.
+
+- **No fallback:** a skill that can't fire (cooldown, MP short) does nothing, from a sequence or a key. The fallback click goes (`SkillInput`'s fallback result, `BufferedAttackActions`' side slot, `SkillUser.FallsBack`). `S+LMB` with the launcher on cooldown or short of MP does nothing on the ground; in the air `S+LMB` stays the slam (assumption 4). The press is used up, so mashing a skill's key no longer gives an L1 after the skill (the open M5.2b question is settled). M5.3b's waiting-key rules simplify: with no fallback, a newer key that can't fire never takes a click. Re-check M5.3b's hand-off (a) in `progress.md` (chain windows opening at least 10 ticks after a skill's start): drop it if it only guarded the fallback, otherwise keep it as a data check.
+- **Attacks cancel skills:** a skill's data says which basic attacks may cancel it and in which window of its ticks (working assumption: none by default, so a skill finishes unless its data says otherwise); skills keep cancelling basic attacks as today. A skill that may be cancelled by a dodge or guard keeps its data rule.
+- **Air hover:** an air skill can hold the player in the air over its active ticks (gravity off, a data flag per skill), so chaining air skills keeps the player up; each air skill still starts once per airtime (working assumption). Air attacks and the slam keep today's gravity.
+
+Acceptance:
+- Unit tests: a key or a sequence for a skill on cooldown or short of MP starts nothing and leaves no click; mashing a skill's key during the skill gives no basic attack after it.
+- Unit tests: L1 cancels a skill inside the skill's data window and not outside it; a skill with no window can't be cancelled by an attack.
+- Unit test: a hovering air skill keeps the player's height over its active ticks and gravity resumes after; two different hovering air skills in a row keep the player up; the same one twice in one airtime is refused.
+- Scenarios: the M5.2c and M5.3b fallback scenarios (`skillbar_key_fallback` and the launcher-on-cooldown checks) are rewritten to "nothing happens"; every other scenario passes, any changed number stated in the PR.
+
 ## M5.5a: Warrior base skills
 
-Depends on: M5.3b, M5.4a  
+Depends on: M5.2f, M5.3b, M5.4a  
 Gate: none (judged at the release playtest)
 
 The Warrior's base section of the tree, as data (placeholder names, `PROVENANCE.md`).
 
-- **Basic set** (design.md, Skills): the launch skill (`S+LMB`, M5.2c's launcher), a defensive skill (`S+RMB`: a shield strike with a guard window over its startup, short range, big knockback) and the side swing (`A/D + long LMB`: a wide arc toward the held side).
-- **At least four sequence-less base skills**, each with its own job: a gap closer (a lunge with a hit), a multi-hit area skill (more hits by rank), a pull-in skill (pulls enemies in front together, M5.1c), and a second launching skill with a longer cooldown. Each has ranks and two milestone modifier pairs, at least one of them "launches higher" or "pulls enemies in" (design.md's examples).
+- **Basic set** (design.md, Skills): the launch skill (`S+LMB`, M5.2c's launcher), a defensive skill (`S+RMB`, SR answer on assumption 17: a back step with the shield up, whose guard window blocks frontal hits and has a short perfect-guard window that works like a dodge, then a shield blast forward with a little dash, still guarding during it; its range and knockback are data, picked in the task) and the side swing (`A/D + long LMB`: a wide arc toward the held side). The side swing's data marks it as not slottable (SR answer to question 9): `Skillbar` refuses it in any slot, and the dev console's `bind` reports why.
+- **At least four sequence-less base skills**, each with its own job: a gap closer (a lunge with a hit; SR's numbers from design.md: 25 MP and a 30 s cooldown at rank 1, base damage 5, 7, 10, 15, 20 at ranks 1 to 5, MP cost and cooldown falling with rank, as the starting data, the falling values picked in the task), a multi-hit area skill (more hits by rank), a pull-in skill (pulls enemies in front together, M5.1c), and a second launching skill with a longer cooldown. Each has ranks and two milestone modifier pairs, at least one of them "launches higher" or "pulls enemies in" (design.md's examples).
 - `config/skills/warrior_tree.tres`: the base section with required levels and prerequisites. The shield charge's slot in it is M5.8's.
 - The data passes every check: `SoloFreezeDensityTests`, `MidBossDataTests`, the protected-ticks cap (assumption 17) and M5.1a's feel checks. Ground skills that should keep a juggle going reach a target at launch height, checked like the basic attacks are (`LaunchReach`).
 
 Acceptance:
 - Scenario per skill on the training dummy: it fires (sequence or key), deals its data damage per hit, and its effect shows (the launcher launches, the pull-in moves the dummy toward the player, the multi-hit lands its hit count).
-- Scenario: the defensive skill blocks a red sparring swing from the front during its guard window and is hit from behind. Holding S through the whole skill, a frontal red swing is still blocked (turn factor 0).
-- Scenario: the side swing fires from a held LMB with A held and hits a dummy on the left; a hold one tick under the threshold with A held is a plain L1. From a key with A held it swings left; with no A or D held the key does nothing.
+- Scenario: the defensive skill blocks a red sparring swing from the front during the back step and is hit from behind; a swing timed into its perfect-guard window is a perfect guard (no damage, the attacker staggers); an orange hit during the back step is blocked, not a guard break; the shield blast then hits the dummy in front. Holding S through the whole skill, a frontal red swing is still blocked (turn factor 0).
+- Scenario: the side swing fires from a held LMB with A held and hits a dummy on the left; a hold one tick under the threshold with A held is a plain L1. Binding it to a slot (`bind`, or the skill window) is refused.
 - Scenario: skill into skill inside the cancel window; a basic chain into a skill inside L2's cancel window.
 - Screenshots of two skills mid-hit.
-- Before the first air or ground-and-air skill ships: a waiting ready skill key must not be pushed out by a newer cooling-down key's fallback click in the air (hand-off (c) in the M5.3b entry of `progress.md`, with its repro).
+- The M5.3b hand-off (c) (a newer key's fallback click pushing out a waiting air-skill key) no longer applies: M5.2f removes the fallback. Check its repro once to confirm.
 
 ## M5.4b: Skill window
 
@@ -436,12 +512,13 @@ Depends on: M5.5a
 Gate: none
 
 - The skill window on K (the existing `skills` action), a `GatedPanel` with the cursor shown: the class's tree by section, each skill's rank, cost, cooldown, MP and description (placeholders), available points, and unlock, rank-up, modifier pick and reset buttons (assumptions 10 and 11). Branch sections show as locked until M5.5b.
-- Selecting a learned skill and pressing 1 to 9 puts it in that slot; a clear button empties a slot (assumption 16).
+- Selecting a learned skill and pressing 1 to 9 puts it in that slot, sequence skills included; a clear button empties a slot (assumption 16). A skill marked not slottable (the side swing) can't be assigned, and the window says so.
+- **Skillbar HUD without names** (SR answer on assumption 16): the slots stop showing the skill's short name (M5.3b); the key label, dimming and cooldown fill stay (working assumption for the key label).
 - Changes apply at once to the skillbar; the player's hitboxes update once the skill in use ends (assumption 10).
 - Reset is refused (button disabled) during a run.
 
 Acceptance:
-- Scenario: with points given through code, unlocking a skill and raising it to a milestone rank asks for a modifier, and the picked modifier changes the skill's hits (its attack id in a landed hit event).
+- Scenario: with points given through code, unlocking a skill and raising it to a milestone rank asks for a modifier, and the picked modifier changes the skill's hits (the damage or reaction in a landed hit event).
 - Scenario: assigning a skill to slot 5 from the window; key 5 fires it after the window closes.
 - Scenario: reset refunds the points and clears the skill's slot; in a dungeon run, reset is disabled.
 - Scenario: Esc over the open window closes it first, then opens the menu; gameplay input is blocked while it is open.
@@ -455,13 +532,16 @@ Gate: none
 - Once the run's grade is final (two ticks after the Cleared event, `RunTracker.IsGradeFinal`), its EXP (M5.7a) is added to the player's progress, once (assumption 14). The results screen shows the EXP gained and the new level instead of the multiplier alone.
 - **Level HUD:** level and an EXP bar (placeholder look). A level-up shows a short placeholder notice.
 - The skill window shows the points earned from the level.
-- **Test room trainer** (assumption 15): a placeholder object in the test room that opens a panel with "level 1", "level 10", "level 20" and "reset character". It ships in release builds.
+- **EXP from kills** (SR answer on assumption 14): each enemy type gives EXP when it dies during a run (data per enemy type), to every player in the run (working assumption for co-op). The end-of-dungeon EXP stays.
+- **Level gains** (SR answer on assumption 14): each level can raise max HP and max MP (data per level, defaults small, estimates), never damage. Working assumption: current HP and MP rise by the same amount on a level-up.
+- ~~Test room trainer.~~ No trainer panel (SR answer on assumption 15); the level commands stay in the debug console.
 - Dev console: `level <n>`, `exp <amount>`.
 
 Acceptance:
 - Scenario: a cleared scripted run with a known grade gives base EXP times that grade's multiplier once the grade is final (two ticks after the Cleared event), and the results screen shows it; a failed run gives none; the EXP is granted once however long the results screen stays open.
 - Scenario: EXP that crosses two levels raises the level twice and gives two points.
-- Scenario: the trainer sets level 10 and the skill window then shows the points for level 10; "reset character" goes back to level 1 with the basic set only.
+- Scenario: `level 10` (debug console) and the skill window then shows the points for level 10, and max HP and MP match the level data.
+- Scenario: killing a grunt in a run adds its EXP at once; a level-up from it raises max HP and MP by the data amounts.
 - If M4.5c is merged, the run scenarios use its finishing step for the final room.
 
 ## M5.8: Warrior movement skill (shield charge)
@@ -471,17 +551,20 @@ Gate: none (judged at the release playtest)
 
 design.md, Combat and Classes: each class has its own movement skill; the Warrior's is the shield charge on a long W+Shift press, firing only once learned.
 
-- The shield charge as skill data: ground only, a fast charge over a data distance along the dodge's direction (from a key: the camera's forward), with super armor. Its hitbox reaches ahead of the body and uses M5.1c's knock-aside, so enemies in its path are pushed off its line instead of stopping it. A target that doesn't move (an armored heavy, a boss) stops the charge at its body. The charge stops at ledges, as attack lunges do. It has a cooldown and an MP cost, and is learned in the base section of the Warrior tree.
+- **Two phases (SR decision 2026-12-13, question 12, design.md Combat):** the **charge** is the start, with super armor (M5.2e) over its whole data distance; the **run** follows while W and Shift stay held (from a skillbar key: while that key or W stays held, SR answer to question 9), at the charge's speed and still knocking enemies aside, with no super armor and no extra MP or cooldown. SR (same day): the run pushes with a **blast per step**, a push pulse every data interval of ticks over a wide arc in front of the Warrior (a radius, not only straight ahead); each blast is its own activation and pushes every enemy in its arc once, so the next blast can push the same enemy again; each blast deals a little damage. Any landed hit on the Warrior from any side, melee or projectile, breaks the run, with the hit's own reaction (flinch, knockback or knockdown) applied as usual. Working assumptions (for #52): the blast is its own data hit (the charge's knock-aside, with its own small damage, interval and arc, all data; defaults estimates), a data check keeps the run's damage per second at most a data share of the LMB chain's (default 25%, estimate) so the free phase can't out-damage attacking, and the run ends on releasing W or Shift (or the key), on any attack, dodge, guard or jump, on any landed hit (SR, above), at a ledge, or at a target that doesn't move. The run has no time limit. The protected-ticks cap counts the charge only.
+- The shield charge as skill data: ground only, a fast charge over a data distance along the dodge's direction (from a key: the camera's forward), with super armor. Its hitbox reaches ahead of the body and uses M5.1c's knock-aside, so enemies in its path are pushed off its line instead of stopping it. A target that doesn't move (an armored heavy, a boss) stops the charge at its body. The charge stops at ledges, as attack lunges do. It has a cooldown and an MP cost, and is learned in the base section of the Warrior tree, from level 5 (SR answer to assumption 2: `RequiredLevel` 5).
 - Start-then-cancel from the forward dodge (M5.2d), counted from the dodge's first tick; W following Shift inside `DirectionLenienceTicks` qualifies. A W+D diagonal counts as W. Unlearned, a long W+Shift press is a normal forward dodge.
 - The movement skill is marked as such in the data, so later classes (the shaman's teleport, design.md) add theirs the same way.
 - The data passes every check (rules for every task).
 
 Acceptance:
 - Scenario: unlearned, holding W+Shift gives a normal forward dodge of its full length.
+- Unit test (shipped tree data): the shield charge can't take a point below level 5 and can at level 5.
 - Scenario: learned, holding W+Shift past the threshold turns the dodge into the charge on that tick; it covers its distance (within a tolerance), pushes a grunt in its path aside with one hit and isn't flinched by a sparring swing during it.
 - Scenario: a tap of W+Shift with the charge learned is a normal dodge; on cooldown, a long press is a normal dodge; in the air there is no charge.
 - Scenario: a charge toward a ledge stops at it.
-- Scenario: the charge fired from a skillbar key goes along the camera's forward.
+- Scenario: holding W+Shift past the charge's distance keeps the Warrior moving at the charge's speed with no MP spent; a grunt in front is pushed by each blast while it stays in the arc and loses the blast's damage each time; a grunt inside the arc but off the straight line is pushed too, and one behind the Warrior isn't; a sparring swing from the side and a ranged enemy's shot from behind each end the run, with their own reaction applied; releasing Shift ends it.
+- Scenario: the charge fired from a skillbar key goes along the camera's forward; releasing the key while holding W keeps the run going, and releasing both ends it.
 - The `dodge_*` scenarios pass with their intent kept.
 
 ## M5.5b: Advanced branches
@@ -489,7 +572,7 @@ Acceptance:
 Depends on: M5.4b, M5.7b  
 Gate: none (judged at the release playtest)
 
-- At level 10 the skill window offers the two Warrior branches (assumption 12, placeholder names and identities): A, guard and control; B, fast blade. The branch skills are data only, so if SR answers "no" on #52, a follow-up task swaps the data. The choice is confirmed in the window and is final (dev console `branch <a|b>` changes it in debug builds).
+- At level 10 the skill window offers the two Warrior branches (assumption 12, placeholder names): A, guard and control, with sword and shield; B, fast blade, with the shield carried on the back and the one-handed sword wielded with both hands (SR answer to question 3). Working assumptions: branch B's skills are sword-only (no shield skills, no skill guard windows), and the greybox shield moves to the character's back for branch B (primitives); real models wait. The choice is confirmed in the window and is final (dev console `branch <a|b>` changes it in debug builds).
 - Each branch adds 3 skills to the tree, with ranks and modifier pairs, required levels from 10. Their ultimates are M5.6b's.
 - The data passes every check (rules for every task).
 
@@ -499,19 +582,44 @@ Acceptance:
 - Scenario: a tree reset keeps the branch.
 - Screenshot of the window with a branch chosen.
 
+## M5.5c: Passive skills
+
+Depends on: M5.1d, M5.4b  
+Gate: none (judged at the release playtest)
+
+Added on 2026-12-13 for SR's answer: passive skills are permanent buffs that need no trigger, raised with skill points; a passive can raise stats, change how something works, or both (design.md, Skill tree, which no longer has "no character stat nodes").
+
+- **Engine-free:** a passive skill role in `SkillData`: no frames, hits, cost or cooldown, never slottable, always active once learned. Per rank, a closed set of effects (data): stat bonuses (max HP, max MP, damage percent, damage resistance percent) and rule effects (the perfect-guard Wrath roll range, a skill guard's perfect-guard window); one passive may carry both kinds.
+- Stat bonuses apply when learned or ranked up (max HP and MP at once, current values rise with them) and leave on a reset. Damage enters M5.1d's use snapshot as an effect (and a basic attack's damage at activation, as in M5.6b); resistance is applied by the resolver from its own record of the target (ADR 0004), like super armor's. The Wrath range effect is read by M5.6b.
+- The tree's "no stat nodes" wording in `src/Ashgate.Combat/Skills/SkillTreeData.cs` and `tests/Ashgate.Combat.Tests/Skills/SkillTreeSanitizeTests.cs` is updated to the passive rule.
+- **Warrior:** two placeholder passives in the base section (placeholder names, `PROVENANCE.md`): one stat passive (max HP per rank) and one that does both (wider perfect-guard Wrath range and a little damage resistance per rank). The skill window lists passives with their effects.
+- A damage passive also applies to basic attacks, at activation (the rule M5.6b states for buffs; this task builds that path first, and M5.6b reuses it).
+- Every data check that sums player numbers (`SoloFreezeDensityTests`, `MidBossDataTests`, the feel checks) counts the passives at max rank.
+
+Acceptance:
+- Unit tests: learning a max HP passive raises max HP and current HP by its rank's amount; a reset removes it; a damage passive raises the damage in a use snapshot; one passive with both kinds applies both; a damage passive raises a basic attack's damage too (at activation).
+- Unit test: a passive can't be put in a slot and has no cost or cooldown.
+- Scenario: learning the stat passive in the skill window raises the HP bar's maximum; a hit on the dummy with the both-kinds passive learned shows the snapshot's damage unchanged and a sparring hit taken reduced by its resistance.
+
 ## M5.6b: Wrath and the ultimates
 
-Depends on: M5.5b, M5.6a  
+Depends on: M5.5b, M5.5c, M5.6a  
 Gate: SR playtest (at the release; the PR merges on approval, see "How gates work in M5")
 
-- **Wrath gauge** in the game (assumption 13): hidden before the branch, then shown on the HUD (placeholder look) as the ultimate's readiness, filled from the HP the player's hits remove, the HP the player loses and perfect guards, emptied on death and at run start.
-- **One ultimate per branch** (placeholder names): a big skill the player puts in a skillbar slot; it needs a full gauge and empties it on its first active tick. Branch A: a wide area hit that pulls enemies in and launches them. Branch B: a long multi-hit flurry with super armor. Its slot doesn't dim for Wrath (assumption 16).
+- **Wrath gauge** in the game (assumption 13): hidden before the branch, then shown on the HUD (placeholder look) as the ultimate's readiness, emptied on death and at run start.
+- **Filling** (SR answers on question 11 and assumption 13): each enemy hit a perfect guard catches (the Guard (Q) or a skill's guard, M5.2e) adds one random roll from a range (data; equipment changes it in M6, passives in M5.5c); M5.6a's "once per fresh guard press" rule goes. Dealt and taken damage fill a little, by HP removed at small data rates (working assumption). M5.6a's feel check (a normal room's damage fills the gauge about once per 2 rooms) is rebuilt for the new sources: perfect guards are the main source, and dealt and taken damage alone fill clearly slower (thresholds are data, estimates). The roll is made by the authority with the seeded game RNG, so scenarios repeat.
+- **One ultimate per branch** (placeholder names): a big skill the player puts in a skillbar slot; it needs a full gauge and empties it on its first active tick. Branch A: a wide area hit that pulls enemies in and launches them. Branch B: a long multi-hit flurry with super armor. Its slot dims while the gauge isn't full (SR decision, question 1): `Skillbar`'s slot state (M5.3a, `src/Ashgate.Combat/Skills/Skillbar.cs`) dims an ultimate on a Wrath refusal too.
+- **Ultimate buff** (SR decision, assumption 13): the ultimate's first active tick starts a timed buff on the player, counted on the player's gameplay clock, data per ultimate: branch A +30% damage resistance, branch B +20% damage, 8 s each (estimates). A damage buff enters M5.1d's use snapshot of every skill started while it runs, and the damage of every basic attack activated while it runs: the authority applies the attacker's running damage effects to a basic attack when it opens the activation (ADR 0004), so the snapshot rule covers basic attacks too. Damage resistance is applied by the resolver from its own state (ADR 0004), like super armor's (M5.2e); working assumption: resistances multiply (30% and 30% leave 49% of the damage). The buff ends early on death and at run start. Special effects: a placeholder colour aura for the buff's length and a flash on the ultimate (primitives, `PROVENANCE.md`); the HUD shows the buff's time left next to the Wrath gauge (placeholder).
 - The data passes every check (rules for every task).
 - Dev console: `wrath [full|empty]`.
 
 Acceptance:
-- Scenario: before the branch, hits fill nothing and the gauge is hidden. After it, hits on the dummy fill it at the data rate, and taking a sparring hit fills it by the HP lost.
-- Scenario: with the gauge not full, the ultimate's slot doesn't dim and its key does nothing; with it full the key fires the ultimate, which empties the gauge on its first active tick.
+- Scenario: before the branch, hits fill nothing and the gauge is hidden. After it, hits on the dummy fill it at the small data rate, and taking a sparring hit fills it a little by the HP lost.
+- Unit tests: one perfect guard that catches three hits adds three rolls, each inside the range; the same seed gives the same rolls; a passive's wider range changes the bounds.
+- Unit tests: a damage buff raises the damage of an attack started during it and not of one started after it ends; a resistance buff with super armor leaves the multiplied share of the damage; the buff ends on death.
+- Scenario: after the branch A ultimate, a sparring hit deals 30% less damage until the buff's 8 s end; after branch B's, a basic attack on the dummy deals 20% more; the aura shows during the buff.
+- Unit test: an ultimate's slot state is dimmed while Wrath isn't full and lit on the tick it fills.
+- Scenario: with the gauge not full, the ultimate's slot is dimmed and its key does nothing; with it full the key fires the ultimate, which empties the gauge on its first active tick.
 - Scenario `ultimate_does_not_refill`: the ultimate's hits on the dummy leave the gauge at 0.
 - Scenario: the ultimate interrupted by a hit during its startup keeps the gauge full.
 - Scenario: dying empties the gauge; entering a run starts it empty.

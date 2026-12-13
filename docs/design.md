@@ -39,14 +39,14 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 - Short input buffer (~0.3 s).
 - If a skill can't fire (on cooldown, MP short), its input does nothing: it never falls back to basic attacks.
 - Skills cost MP and have cooldowns, paid when the skill fires and lost if it is cancelled or the player is knocked. Skills can cancel out of basic attack chains, basic attacks can cancel skills, and a skill can cancel into another skill during the current skill's cancel window. Each skill's data says what may cancel it and when: some skills can be cancelled, others must finish.
-- **Super armor** (on skills whose data gives it): while it lasts, no hit has any effect on the character (no flinch, knockback, knockdown, launch or pull, from any attack), and the damage still lands but reduced. The damage resistance is data per skill (default 30%, an estimate until playtested).
+- **Super armor** (on skills whose data gives it): while it lasts, no hit has any effect on the character (no flinch, knockback, knockdown, launch, pull or hit-stop freeze, from any attack), and the damage still lands but reduced. The damage resistance is data per skill (default 30%, an estimate until playtested).
 
 ### Skill tree
 
 - Skill points come from levels.
 - Points **unlock skills and raise their rank** (damage, cooldown, MP cost, extra hit). The basic set is known from level 1. Every other skill also needs a minimum character level before points can go into it (for example the shield charge from level 5).
 - Each skill has **base data for each rank**: damage, MP cost and cooldown. For example a lunge: 25 MP and a 30 s cooldown at rank 1, base damage 5, 7, 10, 15, 20 at ranks 1 to 5, with MP cost and cooldown falling as the rank rises.
-- **When the skill is used**, the game takes its rank's base data and applies the player's equipped items to work out the final numbers. They are fixed for that use, from the moment it starts. The server works them out from its own record of the player's ranks and items; the client predicts the same numbers for instant feedback, and the server's result wins.
+- **When the skill is used**, the game takes its rank's base data and applies the player's modifier picks, equipped items, passive skills and running buffs to work out the final numbers. They are fixed for that use, from the moment it starts. The server works them out from its own record of the player's ranks and items; the client predicts the same numbers for instant feedback, and the server's result wins.
 - At milestone ranks the player **chooses one of two modifiers** (for example "launches higher" or "pulls enemies in").
 - The advanced class adds its own skills to the tree.
 - **Passive skills:** permanent buffs that need no trigger, raised with skill points. A passive can raise stats (HP, MP, damage), change how something works (for example the perfect-guard Wrath range), or both.

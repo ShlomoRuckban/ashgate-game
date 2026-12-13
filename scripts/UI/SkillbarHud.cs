@@ -71,23 +71,27 @@ public partial class SkillbarHud : CanvasLayer
     }
 
     /// <summary>What <paramref name="slot"/> (1 to 9) showed on the latest rendered frame, or null while hidden or for a bad slot.</summary>
-    public SkillSlotView? Shown(int slot) => IsShown && slot is >= 1 and <= Skillbar.SlotCount ? _slots[slot - 1].View : null;
+    public SkillSlotView? Shown(int slot) => IsShown && IsSlot(slot) ? _slots[slot - 1].View : null;
 
-    /// <summary>Whether <paramref name="slot"/> was drawn dimmed on the latest rendered frame.</summary>
-    public bool IsDrawnDimmed(int slot) => _slots[slot - 1].Body.Modulate == DimColour;
+    /// <summary>Whether <paramref name="slot"/> (1 to 9) was drawn dimmed on the latest rendered frame; false for a bad slot.</summary>
+    public bool IsDrawnDimmed(int slot) => IsSlot(slot) && _slots[slot - 1].Body.Modulate == DimColour;
 
-    /// <summary>The part of <paramref name="slot"/> the cooldown fill covered on the latest rendered frame, 0 to 1.</summary>
-    public float CooldownFillRatio(int slot) => _slots[slot - 1].Fill.Size.Y / SlotSize;
+    /// <summary>The part of <paramref name="slot"/> the cooldown fill covered on the latest rendered frame, 0 to 1; 0 for a bad slot.</summary>
+    public float CooldownFillRatio(int slot) => IsSlot(slot) ? _slots[slot - 1].Fill.Size.Y / SlotSize : 0f;
 
-    public string ShownName(int slot) => _slots[slot - 1].Name.Text;
+    /// <summary>The name <paramref name="slot"/> shows; empty for a bad slot.</summary>
+    public string ShownName(int slot) => IsSlot(slot) ? _slots[slot - 1].Name.Text : "";
 
-    public string ShownKey(int slot) => _slots[slot - 1].Key.Text;
+    /// <summary>The key label <paramref name="slot"/> shows; empty for a bad slot.</summary>
+    public string ShownKey(int slot) => IsSlot(slot) ? _slots[slot - 1].Key.Text : "";
 
-    /// <summary>How many lines the slot's name takes (it wraps to two when it doesn't fit on one).</summary>
-    public int ShownNameLines(int slot) => _slots[slot - 1].Name.GetLineCount();
+    /// <summary>How many lines the slot's name takes (it wraps to two when it doesn't fit on one); 0 for a bad slot.</summary>
+    public int ShownNameLines(int slot) => IsSlot(slot) ? _slots[slot - 1].Name.GetLineCount() : 0;
 
-    /// <summary>Where <paramref name="slot"/> is on the screen.</summary>
-    public Rect2 SlotRect(int slot) => _slots[slot - 1].Box.GetGlobalRect();
+    /// <summary>Where <paramref name="slot"/> is on the screen; an empty rect for a bad slot.</summary>
+    public Rect2 SlotRect(int slot) => IsSlot(slot) ? _slots[slot - 1].Box.GetGlobalRect() : new Rect2();
+
+    private static bool IsSlot(int slot) => slot is >= 1 and <= Skillbar.SlotCount;
 
     /// <summary>A short label for the first input bound to the slot's action: the key, a mouse button, or <see cref="UnboundKey"/>.</summary>
     public static string KeyText(int slot)

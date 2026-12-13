@@ -1,0 +1,65 @@
+using Ashgate.Combat.Players;
+
+namespace Ashgate.Combat.Tests.Players;
+
+public class MpTuningTests
+{
+    [Fact]
+    public void Defaults_are_clean()
+    {
+        var t = new MpTuning();
+        Assert.Same(t, t.Sanitized(out var problems));
+        Assert.Empty(problems);
+        Assert.Equal(100, t.MaxMp);
+        Assert.Equal(5.0, t.RegenPerSecond);
+        Assert.True(t.RefillOnRevive);
+        Assert.True(t.RefillOnBossRoom);
+    }
+
+    [Fact]
+    public void Valid_custom_values_are_kept()
+    {
+        var t = new MpTuning { MaxMp = MpTuning.MaxMaxMp, RegenPerSecond = 0, RefillOnRevive = false, RefillOnBossRoom = false };
+        Assert.Same(t, t.Sanitized(out var problems));
+        Assert.Empty(problems);
+        var edge = t with { MaxMp = 1, RegenPerSecond = MpTuning.MaxRegenPerSecond };
+        Assert.Same(edge, edge.Sanitized(out problems));
+        Assert.Empty(problems);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    [InlineData(MpTuning.MaxMaxMp + 1)]
+    public void A_bad_max_falls_back(int max)
+    {
+        var s = new MpTuning { MaxMp = max, RefillOnRevive = false }.Sanitized(out var problems);
+        Assert.Equal(100, s.MaxMp);
+        Assert.False(s.RefillOnRevive);
+        Assert.Single(problems);
+        Assert.Contains(nameof(MpTuning.MaxMp), problems[0]);
+    }
+
+    [Theory]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(-0.5)]
+    [InlineData(MpTuning.MaxRegenPerSecond + 0.01)]
+    public void A_bad_regen_falls_back(double regen)
+    {
+        var s = new MpTuning { RegenPerSecond = regen, MaxMp = 50, RefillOnBossRoom = false }.Sanitized(out var problems);
+        Assert.Equal(5.0, s.RegenPerSecond);
+        Assert.Equal(50, s.MaxMp);
+        Assert.False(s.RefillOnBossRoom);
+        Assert.Single(problems);
+        Assert.Contains(nameof(MpTuning.RegenPerSecond), problems[0]);
+    }
+
+    [Theory]
+    [InlineData(5.0, 500)]
+    [InlineData(2.5, 250)]
+    [InlineData(0.125, 13)]
+    [InlineData(0, 0)]
+    public void Regen_counts_in_hundredths_per_second(double regen, int hundredths) =>
+        Assert.Equal(hundredths, new MpTuning { RegenPerSecond = regen }.RegenHundredthsPerSecond);
+}

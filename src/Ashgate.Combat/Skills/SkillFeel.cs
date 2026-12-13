@@ -1,6 +1,7 @@
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Movement;
+using Ashgate.Combat.Players;
 using Ashgate.Combat.Targets;
 
 namespace Ashgate.Combat.Skills;
@@ -406,8 +407,18 @@ public static class SkillFeel
     /// past <see cref="SkillFeelTuning.MaxSearchStates"/> checks an upper bound instead, and its line says so.
     /// The branch choice is final, so with branch skills (<see cref="SkillData.Section"/>) the checks run on base +
     /// branch A and on base + branch B, never on both branches together; a line only one of them finds names it.
-    /// <paramref name="skills"/> should be sanitized; <paramref name="tuning"/> is sanitized here.
+    /// <paramref name="skills"/> should be sanitized; <paramref name="mp"/> and <paramref name="tuning"/> are sanitized here (a line per fix).
     /// </summary>
+    public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains, TargetTuning target,
+        MpTuning mp, SkillFeelTuning tuning, DodgeTuning? dodge = null)
+    {
+        mp = (mp ?? new MpTuning()).Sanitized(out var mpProblems);
+        var problems = mpProblems.Select(line => $"mp: {line}").ToList();
+        problems.AddRange(Problems(skills, chains, target, mp.MaxMp, mp.RegenPerSecond, tuning, dodge));
+        return problems;
+    }
+
+    /// <summary>The checks of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, TargetTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/> with the MP numbers given directly.</summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains, TargetTuning target,
         int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge = null)
     {

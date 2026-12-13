@@ -1,6 +1,6 @@
 # M3 to M8: outline
 
-These are outlines. The first chat of each milestone (task `Mx.0`) turns its outline into its own file (`M3-combat.md` and so on) with task-level acceptance criteria, checked against what earlier milestones actually built. The `Mx.0` chat also gives every task its `Depends on:` and `Gate:` lines (see `README.md`, "Task fields"). Expected gates: M3.2 to M3.5 (combat feel), M4.2 and M4.5 (telegraphs and boss patterns), M5.6 (Wrath), M6.2 (pickup race). Anything else only if a human really has to judge it.
+These are outlines. The first chat of each milestone (task `Mx.0`) turns its outline into its own file (`M3-combat.md` and so on) with task-level acceptance criteria, checked against what earlier milestones actually built. The `Mx.0` chat also gives every task its `Depends on:` and `Gate:` lines, and adds a "Chat split" section when there are more than about 10 tasks (see `README.md`, "Task fields"). Expected gates: M3.2 to M3.5 (combat feel), M4.2 and M4.5 (telegraphs and boss patterns), M5.6 (Wrath), M6.2 (pickup race). Anything else only if a human really has to judge it.
 
 ## M3: Combat core
 
@@ -17,6 +17,8 @@ Refined in M3.0: the tasks, acceptance criteria and dependencies are in [`M3-com
 
 ## M4: Enemies and dungeon rooms
 
+Refined in M4.0: the tasks, acceptance criteria and dependencies are in [`M4-enemies-rooms.md`](M4-enemies-rooms.md), which replaces this outline for M4 (M4.1 is split into `a` to `e`, M4.3, M4.5 and M4.6 into `a` to `d`, M4.4 into `a`/`b`/`c`, M4.2 into `a`/`b`; M4.1c and M4.6a are new: player reactions to enemy hits, and player HP, death and revives). The original outline:
+
 - M4.1: Enemy base: HP, poise and stagger, death, spawn-in.
 - M4.2: Telegraphs: red (dodge or guard) and orange (dodge only) floor zones, shapes as data.
 - M4.3: Three enemy archetypes (melee grunt, ranged, heavy), simple state-machine AI.
@@ -25,6 +27,8 @@ Refined in M3.0: the tasks, acceptance criteria and dependencies are in [`M3-com
 - M4.6: Results screen with a grade per category (time, max combo, damage taken, revives) and an overall grade that scales EXP and sets the number of reward chests, live grade badge on the HUD during the run; 3 revives per player.
 
 ## M5: Skills
+
+Refined in M5.0: the tasks, acceptance criteria and dependencies are in [`M5-skills.md`](M5-skills.md), which replaces this outline for M5 (M5.1 is split into `a`/`b`/`c`, M5.2 into `a` to `d`, M5.3 to M5.7 into `a`/`b`, each with an engine-free part first; M5.1b MP and cooldowns and M5.1c the launch height and pull-in hit effects are new). The original outline:
 
 - M5.1: Skill data format: sequence, cost, cooldown, frame data, effects.
 - M5.2: Sequence matching including directions and air state, fallback to basic attacks on cooldown or low MP.

@@ -41,6 +41,12 @@ public partial class Hitbox : Area3D
     /// <summary>Ticks of the target's clock the push takes.</summary>
     [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int KnockbackTicks { get; set; } = HitReaction.DefaultKnockbackTicks;
 
+    /// <summary>A landed hit floors a player instead of flinching them (<see cref="HitReaction.KnocksDown"/>).</summary>
+    [Export] public bool KnocksDown { get; set; }
+
+    /// <summary>What a landed hit takes off the target's poise (<see cref="AttackSpec.PoiseDamage"/>); below 0 means the attack's damage.</summary>
+    [Export(PropertyHint.Range, "-1,1000,1")] public int PoiseDamage { get; set; } = -1;
+
     [Export] public Vector3 Size { get; set; } = new(1.6f, 1.8f, 1.6f);
 
     /// <summary>Where the bottom centre of the box sits, relative to this node.</summary>
@@ -58,6 +64,12 @@ public partial class Hitbox : Area3D
     /// <summary>The attack's team when <see cref="Attacker"/> isn't an <see cref="IHittable"/> (hazards, scripted hitboxes).</summary>
     [Export] public Team Team { get; set; } = Team.Enemies;
 
+    /// <summary>
+    /// The full spec to register instead of the one the exports above make (skill hits carry pull-ins, launch height and
+    /// break damage). Set before the hitbox enters the tree, with its <see cref="AttackSpec.Id"/> equal to <see cref="AttackId"/>.
+    /// </summary>
+    public AttackSpec? Spec { get; set; }
+
     /// <summary>Whose attack this is; claims carry its id. Defaults to the hitbox itself.</summary>
     public Node? Attacker { get; set; }
 
@@ -69,6 +81,7 @@ public partial class Hitbox : Area3D
 
     private readonly HitboxLifetime _lifetime = new();
     private readonly PhysicsShapeQueryParameters3D _query = new() { CollideWithAreas = true, CollideWithBodies = false };
+    private BoxShape3D? _shape;
     private CollisionShape3D? _shapeNode;
     private StandardMaterial3D? _material;
     private HitPipeline? _pipeline;
@@ -105,10 +118,10 @@ public partial class Hitbox : Area3D
         CollisionLayer = 0;
         CollisionMask = 0;
 
-        var shape = new BoxShape3D { Size = Size };
-        _shapeNode = new CollisionShape3D { Name = "Shape", Shape = shape, Position = Offset + new Vector3(0, Size.Y / 2, 0), Disabled = true };
+        _shape = new BoxShape3D { Size = Size };
+        _shapeNode = new CollisionShape3D { Name = "Shape", Shape = _shape, Position = Offset + new Vector3(0, Size.Y / 2, 0), Disabled = true };
         AddChild(_shapeNode);
-        _query.Shape = shape;
+        _query.Shape = _shape;
         _query.CollisionMask = HurtboxMask;
 
         if (ShowVolume)
@@ -137,7 +150,9 @@ public partial class Hitbox : Area3D
             SetPhysicsProcess(false);
             return;
         }
-        if (!_pipeline.RegisterAttack(new AttackSpec(AttackId, Damage, GuardBreak, new HitReaction(HitStopTicks, KnockbackDistance, KnockbackTicks), Kind)))
+        var spec = Spec ?? new AttackSpec(AttackId, Damage, GuardBreak, new HitReaction(HitStopTicks, KnockbackDistance, KnockbackTicks, KnocksDown), Kind,
+            PoiseDamage: PoiseDamage >= 0 ? PoiseDamage : null);
+        if (!_pipeline.RegisterAttack(spec))
         {
             // The pipeline already logged the error; a hitbox with the wrong data must not hit at all.
             _pipeline = null;
@@ -147,6 +162,18 @@ public partial class Hitbox : Area3D
 
     // A hitbox taken out of the tree mid-swing comes back off, with its activation closed.
     public override void _ExitTree() => Cancel();
+
+    // Godot calls Dispose when the node is freed; left to the GC, a shape can still be waiting for its finalizer at exit
+    // and is reported as a leaked RID.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _query.Dispose();
+            _shape?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
 
     /// <summary>Starts a new activation, live for the next <paramref name="ticks"/> steps of its owner.</summary>
     public void Activate(int ticks)

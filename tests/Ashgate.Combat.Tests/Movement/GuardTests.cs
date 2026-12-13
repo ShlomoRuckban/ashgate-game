@@ -528,14 +528,12 @@ public class GuardTests
     private static AttackSim LauncherSim()
     {
         var c = AttackSim.Chain();
-        var all = AttackCancels.Dodge | AttackCancels.Launcher | AttackCancels.Guard;
+        var all = AttackCancels.Dodge | AttackCancels.Skill | AttackCancels.Guard;
         AttackData With(AttackData a) => a with { CancelledBy = all };
         var chains = c with
         {
             Left = c.Left.Select(With).ToArray(),
             Right = c.Right.Select(With).ToArray(),
-            Launcher = AttackSim.Attack("Launcher"),
-            LauncherCooldownTicks = 60,
         };
         return new AttackSim(chains, guard: Guard, launcher: true);
     }

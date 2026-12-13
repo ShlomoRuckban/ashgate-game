@@ -4,6 +4,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Sparring;
 using Ashgate.Combat.Targets;
+using Ashgate.Combat.Telegraphs;
 using Ashgate.Hits;
 using Ashgate.Testing;
 using Godot;
@@ -32,22 +33,37 @@ internal static class SparringSetup
         PlayerMovementScenario.Camera(ctx).SetLook(Mathf.DegToRad(70), Mathf.DegToRad(-30));
     }
 
-    /// <summary>A point on the floor beside the marker: <paramref name="beyondEdge"/> metres out from its side edge (negative = inside).</summary>
-    public static Vector3 BesideMarker(SparringPost post, float beyondEdge)
+    /// <summary>
+    /// Puts the player back in the middle of the hit area once a swing's knockback pushed them out: only while the
+    /// post rests between swings and the player is free, and without resetting the motor (a held guard stays up).
+    /// </summary>
+    public static void StepBackInFront(ScenarioContext ctx)
     {
-        var centre = post.ToGlobal(new Vector3(post.HitOffset.X, 0, post.HitOffset.Z));
-        return centre + post.GlobalBasis.X.Normalized() * (post.HitSize.X / 2 + beyondEdge);
+        var player = DodgeSetup.Player(ctx);
+        if (Post(ctx).Cycle.Phase != SparringPhase.Rest || player.Motor.IsReacting || player.InHitStop) return;
+        if (Flat(player.GlobalPosition).DistanceTo(Flat(InFront)) < 0.02f) return;
+        player.GlobalPosition = new Vector3(InFront.X, player.GlobalPosition.Y, InFront.Z);
     }
+
+    private static Vector3 Flat(Vector3 v) => new(v.X, 0, v.Z);
+
+    /// <summary>The centre of the post's zone on the floor.</summary>
+    public static Vector3 ZoneCentre(SparringPost post) =>
+        post.ToGlobal(new Vector3(0, 0, -(post.ZoneNearEdge + post.ZoneLength / 2)));
+
+    /// <summary>A point on the floor beside the zone: <paramref name="beyondEdge"/> metres out from its side edge (negative = inside).</summary>
+    public static Vector3 BesideZone(SparringPost post, float beyondEdge) =>
+        ZoneCentre(post) + post.GlobalBasis.X.Normalized() * (post.ZoneWidth / 2 + beyondEdge);
 }
 
 /// <summary>
-/// Checks, on every live tick of the post's hitboxes, that the live swing's
-/// marker is up and has been up without a break for at least the minimum
-/// lead. The marker counts as new whenever it comes up and whenever a warning
-/// starts, so a marker that blinks or runs straight into the next swing can't
+/// Checks, on every live tick of the post's zone, that the zone shows the live
+/// swing's colour and has been up without a break for at least the minimum
+/// lead. The zone counts as new whenever it comes up and whenever a warning
+/// starts, so a zone that blinks or runs straight into the next swing can't
 /// borrow time.
 /// </summary>
-internal sealed class MarkerLeadWatcher(SparringPost post)
+internal sealed class ZoneLeadWatcher(SparringPost post)
 {
     private int _shownFrame = -1;
     private SparringPhase _lastPhase = SparringPhase.Rest;
@@ -57,34 +73,32 @@ internal sealed class MarkerLeadWatcher(SparringPost post)
     /// <summary>Call every frame; <paramref name="swing"/> is the latest swing that started (null before the first).</summary>
     public void Watch(ScenarioContext ctx, SparringSwing? swing)
     {
-        var marker = post.ShownMarker;
+        var zone = post.Zone!;
+        var shown = zone.IsShown && zone.IsVisibleInTree() && zone.GetNode<MeshInstance3D>("Mesh").Visible;
         var phase = post.Cycle.Phase;
-        if (marker is null) _shownFrame = -1;
+        if (!shown) _shownFrame = -1;
         else if (_shownFrame < 0 || (phase == SparringPhase.Warning && _lastPhase != SparringPhase.Warning)) _shownFrame = ctx.Frame;
         _lastPhase = phase;
 
-        foreach (var hitbox in new[] { post.RedHitbox!, post.OrangeHitbox! })
-        {
-            if (!hitbox.IsLive) continue;
-            if (swing is null || post.HitboxFor(swing) != hitbox) ScenarioContext.Fail($"{hitbox.Name} is live outside its swing");
-            var expected = swing!.Colour == WarningColour.Orange ? post.OrangeMarker : post.RedMarker;
-            if (marker != expected || !marker!.IsVisibleInTree())
-                ScenarioContext.Fail($"{hitbox.Name} is live without the {swing.Colour} marker up");
-            var lead = ctx.Frame - _shownFrame;
-            if (lead < post.Cycle.Tuning.MinLeadTicks)
-                ScenarioContext.Fail($"{swing.Colour} active tick only {lead} ticks after its marker came up (minimum {post.Cycle.Tuning.MinLeadTicks})");
-            ActiveFramesChecked++;
-        }
+        if (!zone.IsLive) return;
+        if (swing is null || post.Cycle.Phase != SparringPhase.Active) ScenarioContext.Fail("the zone is live outside a swing");
+        if (!shown || zone.Colour != swing!.Colour || zone.AttackId != post.AttackIdFor(swing.Colour))
+            ScenarioContext.Fail($"the zone is live without the {swing!.Colour} zone up");
+        var lead = ctx.Frame - _shownFrame;
+        var minimum = Mathf.Max(post.Cycle.Tuning.MinLeadTicks, TelegraphZone.MinLeadTicks(swing.Colour));
+        if (lead < minimum)
+            ScenarioContext.Fail($"{swing.Colour} active tick only {lead} ticks after its zone came up (minimum {minimum})");
+        ActiveFramesChecked++;
     }
 }
 
 /// <summary>
 /// The post swings at a player standing in front: every swing gives exactly
 /// one hit event on the player, with the swing's attack; every active tick of
-/// every swing comes at least the minimum lead time after its marker came up,
-/// with that swing's marker still up; orange swings carry the guard-break
+/// every swing comes at least the minimum lead time after its zone came up,
+/// with that swing's zone still up; orange swings carry the guard-break
 /// flag in the resolver's attack data and red ones don't. All keyed off the
-/// observed marker, hitbox and swing events, not fixed frames.
+/// observed zone and swing events, not fixed frames.
 /// </summary>
 public sealed class SparringPostSwingsScenario : Scenario
 {
@@ -94,7 +108,7 @@ public sealed class SparringPostSwingsScenario : Scenario
     private readonly List<SparringSwing> _swings = [];
     private readonly List<(int Swing, HitEvent Hit)> _hits = [];
     private readonly HashSet<WarningColour> _shot = [];
-    private MarkerLeadWatcher? _lead;
+    private ZoneLeadWatcher? _lead;
     private SparringPost? _post;
 
     public override string Name => "sparring_post_swings";
@@ -109,7 +123,7 @@ public sealed class SparringPostSwingsScenario : Scenario
             {
                 SparringSetup.Face(ctx);
                 _post = SparringSetup.Post(ctx);
-                _lead = new MarkerLeadWatcher(_post);
+                _lead = new ZoneLeadWatcher(_post);
                 _post.SwingStarted += OnSwing;
                 HitPipeline.Instance!.HitResolved += OnHit;
             }, "post in the open, player in front, listen for swings and hits")
@@ -118,15 +132,15 @@ public sealed class SparringPostSwingsScenario : Scenario
                 && t.Swings.Select(w => w.Colour).SequenceEqual([WarningColour.Red, WarningColour.Orange])
                 && t.Swings.All(w => w.LeadTicks >= t.MinLeadTicks))
             .Check(0, "attack ids are built from the data", _ =>
-                _post!.RedHitbox!.AttackId == $"sparring_red_{_post.RedDamage}"
-                && _post.OrangeHitbox!.AttackId == $"sparring_orange_{_post.OrangeDamage}")
-            .Check(1, "the player stands in the post's hit area, nothing has hit yet", ctx =>
-                _post!.RedHitbox!.GetNode<CollisionShape3D>("Shape").GlobalPosition with { Y = 0 } is var c
+                _post!.RedAttackId == $"sparring_red_{_post.RedDamage}"
+                && _post.OrangeAttackId == $"sparring_orange_{_post.OrangeDamage}")
+            .Check(1, "the player stands in the post's zone, nothing has hit yet", ctx =>
+                SparringSetup.ZoneCentre(_post!) with { Y = 0 } is var c
                 && c.DistanceTo(DodgeSetup.Player(ctx).GlobalPosition with { Y = 0 }) < 0.2f
                 && DodgeSetup.Player(ctx).HitsTaken == 0 && _hits.Count == 0);
 
         for (var f = 1; f <= LastFrame; f++)
-            s.At(f, Watch, "watch the marker and the hitboxes");
+            s.At(f, Watch, "watch the zone");
 
         s.Check(LastFrame, $"at least {Swings} swings, every active tick checked", _ =>
                 _swings.Count >= Swings && _lead!.ActiveFramesChecked >= Swings * _post!.ActiveTicks)
@@ -141,7 +155,7 @@ public sealed class SparringPostSwingsScenario : Scenario
                     if (hits.Count != 1) ScenarioContext.Fail($"swing {i} ({_swings[i].Colour}) gave {hits.Count} hit events");
                     var hit = hits[0];
                     if (hit.TargetId != player || hit.Outcome != HitOutcome.Hit
-                        || hit.AttackId != _post!.HitboxFor(_swings[i])!.AttackId)
+                        || hit.AttackId != _post!.AttackIdFor(_swings[i].Colour))
                         ScenarioContext.Fail($"swing {i} ({_swings[i].Colour}): unexpected event {hit}");
                 }
                 return DodgeSetup.Player(ctx).HitsTaken == _hits.Count;
@@ -164,10 +178,11 @@ public sealed class SparringPostSwingsScenario : Scenario
     private void Watch(ScenarioContext ctx)
     {
         _lead!.Watch(ctx, _swings.LastOrDefault());
+        SparringSetup.StepBackInFront(ctx);
         // One screenshot per colour, two thirds into its first warning.
         var cycle = _post!.Cycle;
         if (cycle.Phase == SparringPhase.Warning && cycle.PhaseTicksLeft == cycle.Swing.LeadTicks / 3 && _shot.Add(cycle.Swing.Colour))
-            ctx.Screenshot(cycle.Swing.Colour == WarningColour.Red ? "red_marker" : "orange_marker");
+            ctx.Screenshot(cycle.Swing.Colour == WarningColour.Red ? "red_zone" : "orange_zone");
     }
 
     private void OnSwing(SparringSwing swing) => _swings.Add(swing);
@@ -179,15 +194,22 @@ public sealed class SparringPostSwingsScenario : Scenario
 }
 
 /// <summary>
-/// The marker is the honest edge of the hit: a player whose centre stands
-/// 0.2 m outside the marker's side edge (the capsule still reaching over it)
-/// is never hit over two swings, and a player whose centre is just inside is.
+/// The zone is the honest edge of the hit (working assumption 10, M4.2b: a body
+/// that touches the drawn zone is in it): a player whose capsule stays 0.05 m clear
+/// of the zone's side edge is never hit over two swings, and one whose capsule
+/// reaches 0.05 m over it is.
 /// </summary>
 public sealed class SparringMarkerHonestScenario : Scenario
 {
-    private const float Outside = 0.2f;
-    private const float Inside = -0.1f;
+    private const float Margin = 0.05f;
     private const int LastFrame = 600;
+
+    private static float Radius(ScenarioContext ctx) =>
+        DodgeSetup.Player(ctx).GetNode<Hurtbox>("Hurtbox").TryFootprint(out _, out _, out var r) ? r : float.NaN;
+
+    private float Outside => _radius + Margin;
+    private float Inside => _radius - Margin;
+    private float _radius = float.NaN;
 
     private int _hits;
     private SparringPost? _post;
@@ -203,18 +225,19 @@ public sealed class SparringMarkerHonestScenario : Scenario
             {
                 SparringSetup.Face(ctx);
                 _post = SparringSetup.Post(ctx);
-                DodgeSetup.Place(ctx, SparringSetup.BesideMarker(_post, Outside));
+                _radius = Radius(ctx);
+                if (!(_radius > Margin)) ScenarioContext.Fail($"setup: the player's hurtbox radius is {_radius}");
+                DodgeSetup.Place(ctx, SparringSetup.BesideZone(_post, Outside));
                 HitPipeline.Instance!.HitResolved += OnHit;
-            }, "post in the open, player's centre 0.2 m outside the marker's side edge")
-            .Check(1, "the player stands where it was put, its capsule reaching over the marker's edge", ctx =>
-                DodgeSetup.Player(ctx).GlobalPosition.DistanceTo(SparringSetup.BesideMarker(_post!, Outside)) < 0.01f
-                && Outside < _post!.TargetRadius);
+            }, "post in the open, the player's capsule 0.05 m clear of the zone's side edge")
+            .Check(1, "the player stands where it was put", ctx =>
+                DodgeSetup.Player(ctx).GlobalPosition.DistanceTo(SparringSetup.BesideZone(_post!, Outside)) < 0.01f);
 
         for (var f = 1; f <= LastFrame; f++)
             s.At(f, Watch, "after two whole swings outside, step just inside");
 
         s.Check(LastFrame, "two whole swings passed with the player outside, without a hit", _ => _hitsBeforeMovingIn == 0)
-            .Check(LastFrame, "inside the marker, the swings hit again (at most once each)", _ =>
+            .Check(LastFrame, "reaching over the zone's edge, the swings hit again (at most once each)", _ =>
                 _movedInAtSwing >= 2 && _hits >= 1 && _hits <= _post!.SwingsStarted - _movedInAtSwing)
             .At(LastFrame, _ => HitPipeline.Instance!.HitResolved -= OnHit, "stop listening")
             .End(LastFrame);
@@ -226,7 +249,7 @@ public sealed class SparringMarkerHonestScenario : Scenario
         if (_movedInAtSwing >= 0 || post.SwingsStarted < 2 || post.Cycle.Phase != SparringPhase.Recovery) return;
         _hitsBeforeMovingIn = _hits;
         _movedInAtSwing = post.SwingsStarted;
-        DodgeSetup.Place(ctx, SparringSetup.BesideMarker(post, Inside));
+        DodgeSetup.Place(ctx, SparringSetup.BesideZone(post, Inside));
     }
 
     private void OnHit(HitEvent hit)
@@ -278,9 +301,9 @@ public sealed class SparringIgnoresDummyScenario : Scenario
 
 /// <summary>
 /// Switching the cycle off with 3 warning ticks left and on again 10 ticks
-/// later takes the marker down, cancels the swing and starts over with a full
+/// later takes the zone down, cancels the swing and starts over with a full
 /// rest: the same swing comes back with its whole lead, and every live tick
-/// is still at least the minimum lead after its marker came up.
+/// is still at least the minimum lead after its zone came up.
 /// </summary>
 public sealed class SparringCycleToggleScenario : Scenario
 {
@@ -288,7 +311,7 @@ public sealed class SparringCycleToggleScenario : Scenario
     private const int LastFrame = 480;
 
     private readonly List<SparringSwing> _swings = [];
-    private MarkerLeadWatcher? _lead;
+    private ZoneLeadWatcher? _lead;
     private SparringPost? _post;
     private WarningColour? _interrupted;
     private int _offFrame = -1;
@@ -303,7 +326,7 @@ public sealed class SparringCycleToggleScenario : Scenario
         {
             SparringSetup.Face(ctx);
             _post = SparringSetup.Post(ctx);
-            _lead = new MarkerLeadWatcher(_post);
+            _lead = new ZoneLeadWatcher(_post);
             _post.SwingStarted += OnSwing;
         }, "post in the open, player in front");
 
@@ -329,8 +352,8 @@ public sealed class SparringCycleToggleScenario : Scenario
         }
         else if (_offFrame > 0 && _onFrame < 0)
         {
-            if (post.ShownMarker is not null || post.RedHitbox!.IsActive || post.OrangeHitbox!.IsActive || _swings.Count > 0)
-                ScenarioContext.Fail("the switched-off post showed a marker or swung");
+            if (post.Zone!.IsShown || post.Zone.IsLive || post.Zone.ActivationId >= 0 || _swings.Count > 0)
+                ScenarioContext.Fail("the switched-off post showed a zone or swung");
             if (ctx.Frame == _offFrame + OffTicks)
             {
                 post.CycleEnabled = true;
@@ -344,11 +367,11 @@ public sealed class SparringCycleToggleScenario : Scenario
 }
 
 /// <summary>
-/// A post staggered while a swing is warned skips that swing: its marker
+/// A post staggered while a swing is warned skips that swing: its zone
 /// goes, nothing goes live and nothing hits for the whole stagger, which
 /// lasts exactly the stagger ticks on the post's own clock and shows as a
 /// lean with the arm dropped, and the next swing that goes live is the one
-/// after. Staggered again mid-swing, its live hitbox switches off at once.
+/// after. Staggered again mid-swing, its live zone switches off at once.
 /// </summary>
 public sealed class SparringPostStaggerScenario : Scenario
 {
@@ -379,7 +402,7 @@ public sealed class SparringPostStaggerScenario : Scenario
             .Check(1, "standing upright, arm level", _ => Lean() == 0f && _post!.Arm!.Rotation.X == 0f);
 
         for (var f = 1; f <= LastFrame; f++)
-            s.At(f, Watch, "stagger on the first marker, then watch");
+            s.At(f, Watch, "stagger on the first zone, then watch");
 
         s.Check(LastFrame, "the first stagger happened while a swing was warned", _ => _skipped is not null)
             .Check(LastFrame, "the stagger lasted exactly the stagger ticks on the post's own clock", _ =>
@@ -387,7 +410,7 @@ public sealed class SparringPostStaggerScenario : Scenario
             .Check(LastFrame, "the warned swing was skipped: the first live swing is the next one in the pattern", _ =>
                 _swings.Count >= 1 && _swings[0] == _post!.Cycle.Tuning.Swings[1 % _post.Cycle.Tuning.Swings.Count]
                 && _swings[0].Colour != _skipped)
-            .Check(LastFrame, "the second stagger, mid-swing, switched the live hitbox off at once", _ => _secondStaggerDone)
+            .Check(LastFrame, "the second stagger, mid-swing, switched the live zone off at once", _ => _secondStaggerDone)
             .At(LastFrame, _ =>
             {
                 _post!.SwingStarted -= OnSwing;
@@ -403,14 +426,15 @@ public sealed class SparringPostStaggerScenario : Scenario
         var post = _post!;
         var staggered = post.State.State == TargetState.Staggered;
 
-        if (_skipped is null && post.ShownMarker is not null)
+        var zone = post.Zone!;
+        if (_skipped is null && zone.IsShown)
         {
-            if (_swings.Count != 0 || _hits != 0) ScenarioContext.Fail("a swing went live before the first marker");
+            if (_swings.Count != 0 || _hits != 0) ScenarioContext.Fail("a swing went live before the first zone");
             _skipped = post.Cycle.Swing.Colour;
             _staggeredAt = post.State.Tick;
             post.Stagger();
-            if (post.State.State != TargetState.Staggered || post.ShownMarker is not null)
-                ScenarioContext.Fail("Stagger() didn't stagger the post and take its marker down");
+            if (post.State.State != TargetState.Staggered || zone.IsShown || zone.GetNode<MeshInstance3D>("Mesh").Visible)
+                ScenarioContext.Fail("Stagger() didn't stagger the post and take its zone down");
             return;
         }
 
@@ -431,8 +455,8 @@ public sealed class SparringPostStaggerScenario : Scenario
 
         if (staggered && _staggerOwnTicks is null)
         {
-            if (post.ShownMarker is not null || post.RedHitbox!.IsLive || post.OrangeHitbox!.IsLive || _swings.Count != 0 || _hits != 0)
-                ScenarioContext.Fail("the staggered post showed a marker, swung or hit");
+            if (zone.IsShown || zone.IsLive || _swings.Count != 0 || _hits != 0)
+                ScenarioContext.Fail("the staggered post showed a zone, swung or hit");
             if (post.Cycle is not { Phase: SparringPhase.Rest } cycle || cycle.PhaseTicksLeft != cycle.Tuning.RestTicks)
                 ScenarioContext.Fail("the swing cycle ran while the post was staggered");
         }
@@ -441,11 +465,13 @@ public sealed class SparringPostStaggerScenario : Scenario
             _staggerOwnTicks = post.State.Tick - _staggeredAt;
         }
 
-        if (!_secondStaggerDone && _swings.Count == 1 && post.HitboxFor(_swings[0]) is { IsLive: true } live)
+        if (!_secondStaggerDone && _swings.Count == 1 && zone.IsLive)
         {
+            var openBefore = HitPipeline.Instance!.OpenActivations;
             post.Stagger();
-            if (live.IsActive || live.IsLive || !live.GetNode<CollisionShape3D>("Shape").Disabled || post.ShownMarker is not null)
-                ScenarioContext.Fail("a mid-swing stagger left the hitbox or the marker on");
+            if (zone.IsLive || zone.IsShown || zone.ActivationId >= 0 || zone.GetNode<MeshInstance3D>("Mesh").Visible)
+                ScenarioContext.Fail("a mid-swing stagger left the zone on");
+            if (openBefore < 1) ScenarioContext.Fail($"setup: the live zone had no open activation ({openBefore})");
             _secondStaggerDone = true;
         }
     }

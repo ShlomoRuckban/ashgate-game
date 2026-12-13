@@ -1,0 +1,79 @@
+[gd_scene load_steps=19 format=3]
+
+[ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
+[ext_resource type="PackedScene" path="res://scenes/kit/Character.tscn" id="character"]
+[ext_resource type="Script" path="res://scripts/Controls/PlayerInput.cs" id="player_input"]
+[ext_resource type="Script" path="res://scripts/Characters/PlayerController.cs" id="player_controller"]
+[ext_resource type="Script" path="res://scripts/Characters/ThirdPersonCamera.cs" id="player_camera"]
+[ext_resource type="Resource" path="res://config/dodge.tres" id="dodge_frames"]
+[ext_resource type="Resource" path="res://config/warrior_attacks.tres" id="attack_frames"]
+[ext_resource type="Resource" path="res://config/guard.tres" id="guard_frames"]
+[ext_resource type="Resource" path="res://config/player_reactions.tres" id="player_reactions"]
+[ext_resource type="Resource" path="res://config/freeze_budget.tres" id="freeze_budget"]
+[ext_resource type="Resource" path="res://config/player_life.tres" id="player_life"]
+[ext_resource type="Script" path="res://scripts/Characters/DodgeOverlay.cs" id="dodge_overlay"]
+[ext_resource type="Script" path="res://scripts/Hits/Hurtbox.cs" id="hurtbox"]
+[ext_resource type="Script" path="res://scripts/Hits/ComboTracker.cs" id="combo_tracker"]
+[ext_resource type="Script" path="res://scripts/UI/ComboHud.cs" id="combo_hud"]
+[ext_resource type="PackedScene" path="res://scenes/rooms/GruntRoom.tscn" id="grunt_room"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.35
+height = 1.8
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player_hurtbox"]
+radius = 0.35
+height = 1.8
+
+[node name="RoomArena" type="Node3D"]
+
+[node name="PlayerInput" type="Node" parent="."]
+script = ExtResource("player_input")
+
+[node name="Lighting" parent="." instance=ExtResource("lighting")]
+
+[node name="Room" parent="." instance=ExtResource("grunt_room")]
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 16)
+collision_layer = 2
+collision_mask = 21
+script = ExtResource("player_controller")
+DodgeFrames = ExtResource("dodge_frames")
+Attacks = ExtResource("attack_frames")
+GuardFrames = ExtResource("guard_frames")
+Reactions = ExtResource("player_reactions")
+ReceivedFreezeBudget = ExtResource("freeze_budget")
+LifeData = ExtResource("player_life")
+
+[node name="Collision" type="CollisionShape3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_player")
+
+[node name="Character" parent="Player" instance=ExtResource("character")]
+
+[node name="Hurtbox" type="Area3D" parent="Player"]
+collision_layer = 8
+collision_mask = 0
+monitoring = false
+script = ExtResource("hurtbox")
+
+[node name="Shape" type="CollisionShape3D" parent="Player/Hurtbox"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_player_hurtbox")
+
+[node name="PlayerCamera" type="Node3D" parent="."]
+script = ExtResource("player_camera")
+
+[node name="Camera" type="Camera3D" parent="PlayerCamera"]
+current = true
+fov = 65.0
+
+[node name="DodgeOverlay" type="CanvasLayer" parent="."]
+script = ExtResource("dodge_overlay")
+
+[node name="ComboTracker" type="Node" parent="."]
+script = ExtResource("combo_tracker")
+
+[node name="ComboHud" type="CanvasLayer" parent="."]
+script = ExtResource("combo_hud")

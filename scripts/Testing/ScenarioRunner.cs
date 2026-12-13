@@ -149,7 +149,9 @@ public partial class ScenarioRunner : Node
         // Main.tscn waits for its own fresh instance instead of the boot one.
         _bootSceneId = GetTree().CurrentScene?.GetInstanceId() ?? 0;
         _loadRequested = true;
-        var err = GetTree().ChangeSceneToFile(_scenario!.ScenePath);
+        // Every scenario starts from the default skill progress, whatever the boot scene's player did with it.
+        Ashgate.Skills.SkillSession.Reset();
+        var err = SceneCache.ChangeTo(GetTree(), _scenario!.ScenePath);
         if (err != Error.Ok) Finish(false, $"could not load {_scenario.ScenePath}: {err}");
     }
 
@@ -313,7 +315,20 @@ public partial class ScenarioRunner : Node
         while (_pendingScreenshots > 0)
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
-        // Errors logged during the last tick or while saving screenshots.
+        // At shutdown Godot disposes only the C# wrappers the GC hasn't collected yet; one collected but not yet
+        // finalized keeps its shape alive, reported as a leaked RID. So free the scene and finish its finalizers here.
+        if (GetTree().CurrentScene is { } scene)
+        {
+            scene.QueueFree();
+            while (IsInstanceValid(scene))
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        }
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+
+        // Errors logged during the last tick, while saving screenshots or while freeing the scene.
         if (passed && _errors!.FirstError is { } error)
         {
             passed = false;

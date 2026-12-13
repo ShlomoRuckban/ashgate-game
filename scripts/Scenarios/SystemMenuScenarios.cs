@@ -30,7 +30,7 @@ public sealed class SystemMenuScenario : Scenario
         .Tap(5, InputActions.SystemMenu)
         .Check(6, "Esc opens the menu", ctx => Menu(ctx).IsOpen)
         .Check(6, "Resume has keyboard focus", ctx => Menu(ctx).ResumeButton.HasFocus())
-        .Check(6, "the menu disables PlayerInput and blocks the camera", ctx => !Pi(ctx).Enabled && Cam(ctx).LookBlocked)
+        .Check(6, "the menu turns PlayerInput off and blocks the camera", ctx => !Pi(ctx).ReadsKeys && Cam(ctx).LookBlocked)
         .Check(7, "the mouse is free", _ => Real(Input.MouseModeEnum.Visible))
         .Screenshot(7, "menu_open")
         .At(7, ctx => _yaw = Cam(ctx).Yaw, "record the yaw")
@@ -42,16 +42,16 @@ public sealed class SystemMenuScenario : Scenario
 
         // Esc again closes it.
         .Tap(11, InputActions.SystemMenu)
-        .Check(12, "Esc closes the menu and gives input back", ctx => !Menu(ctx).IsOpen && Pi(ctx).Enabled && !Cam(ctx).LookBlocked)
+        .Check(12, "Esc closes the menu and gives input back", ctx => !Menu(ctx).IsOpen && Pi(ctx).ReadsKeys && !Cam(ctx).LookBlocked)
         .Check(13, "the mouse is captured again", ctx => Cam(ctx).WantedMouseMode == Input.MouseModeEnum.Captured && Applied(ctx))
         .MouseMotion(14, new Vector2(10, 0))
         .Check(14, "mouse-look is back", ctx => Cam(ctx).Yaw != _yaw)
 
         // Resume closes it too.
         .Tap(16, InputActions.SystemMenu)
-        .Check(17, "Esc reopens the menu", ctx => Menu(ctx).IsOpen && !Pi(ctx).Enabled)
+        .Check(17, "Esc reopens the menu", ctx => Menu(ctx).IsOpen && !Pi(ctx).ReadsKeys)
         .At(18, ctx => Menu(ctx).ResumeButton.EmitSignal(BaseButton.SignalName.Pressed), "press Resume")
-        .Check(18, "Resume closes the menu", ctx => !Menu(ctx).IsOpen && Pi(ctx).Enabled)
+        .Check(18, "Resume closes the menu", ctx => !Menu(ctx).IsOpen && Pi(ctx).ReadsKeys)
         .Check(19, "and the mouse is captured again", ctx => Cam(ctx).WantedMouseMode == Input.MouseModeEnum.Captured && Applied(ctx))
 
         // Quit.
@@ -107,7 +107,7 @@ public sealed class SystemMenuScenario : Scenario
         .Check(52, "Esc opens the menu with system_menu unbound", ctx => Menu(ctx).IsOpen)
         .At(53, _ => Escape(true), "press Esc again")
         .At(54, _ => Escape(false), "release Esc")
-        .Check(55, "and closes it", ctx => !Menu(ctx).IsOpen && Pi(ctx).Enabled)
+        .Check(55, "and closes it", ctx => !Menu(ctx).IsOpen && Pi(ctx).ReadsKeys)
         .At(56, ctx => InputBindings.Apply(InputBindings.LoadDefaults(out _)), "restore the default bindings")
 
         // While a text field has focus (console, later chat) the menu key is typing, not the menu.
@@ -160,7 +160,7 @@ public sealed class SystemMenuSceneChangeScenario : Scenario
         .At(4, ctx =>
         {
             _oldCamera = Cam(ctx);
-            if (ctx.Tree.ChangeSceneToFile("res://scenes/TestRoom.tscn") != Error.Ok) ScenarioContext.Fail("scene change failed");
+            if (SceneCache.ChangeTo(ctx.Tree, "res://scenes/TestRoom.tscn") != Error.Ok) ScenarioContext.Fail("scene change failed");
         }, "load the test room again under the menu")
         .Check(7, "a new camera is in, blocked, and the mouse stays free", ctx =>
             Cam(ctx) is { } cam && cam != _oldCamera && cam.LookBlocked
@@ -190,16 +190,16 @@ public sealed class SystemMenuConsoleScenario : Scenario
         .At(5, _ => Escape(true), "press the real Esc key")
         .At(6, _ => Escape(false), "release Esc")
         .Check(7, "Esc closed the console", ctx => !Console(ctx).IsOpen)
-        .Check(7, "and did not open the menu", ctx => !SystemMenuScenario.Menu(ctx).IsOpen && Pi(ctx).Enabled)
+        .Check(7, "and did not open the menu", ctx => !SystemMenuScenario.Menu(ctx).IsOpen && Pi(ctx).ReadsKeys)
 
         .At(9, _ => Escape(true), "press Esc again")
         .At(10, _ => Escape(false), "release Esc")
-        .Check(11, "the next Esc opens the menu", ctx => SystemMenuScenario.Menu(ctx).IsOpen && !Pi(ctx).Enabled)
+        .Check(11, "the next Esc opens the menu", ctx => SystemMenuScenario.Menu(ctx).IsOpen && !Pi(ctx).ReadsKeys)
         .Tap(12, Dev.DevConsole.ToggleAction)
-        .Check(13, "the console doesn't open over the menu", ctx => !Console(ctx).IsOpen && SystemMenuScenario.Menu(ctx).IsOpen && !Pi(ctx).Enabled)
+        .Check(13, "the console doesn't open over the menu", ctx => !Console(ctx).IsOpen && SystemMenuScenario.Menu(ctx).IsOpen && !Pi(ctx).ReadsKeys)
         .At(14, _ => Escape(true), "press Esc")
         .At(15, _ => Escape(false), "release Esc")
-        .Check(16, "Esc closes the menu and gives input back", ctx => !SystemMenuScenario.Menu(ctx).IsOpen && Pi(ctx).Enabled)
+        .Check(16, "Esc closes the menu and gives input back", ctx => !SystemMenuScenario.Menu(ctx).IsOpen && Pi(ctx).ReadsKeys)
         .End(18);
 
     private static void Escape(bool pressed) => SystemMenuScenario.Escape(pressed);

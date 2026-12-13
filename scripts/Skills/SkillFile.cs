@@ -1,0 +1,125 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Input;
+using Ashgate.Combat.Skills;
+using Godot;
+
+namespace Ashgate.Skills;
+
+/// <summary>
+/// One skill as a text resource in <c>config/skills/</c> (the launch skill is <c>warrior_launcher.tres</c>). Mirrors
+/// <see cref="SkillData"/>, which holds the rules; <see cref="SkillData.Sanitized"/> fixes bad values. Of
+/// <see cref="Frames"/> only the timing, the windows, the cancels, the lunge and the move and turn factors count; the
+/// hits carry damage, hitboxes and reactions. A window whose end is below its start is empty.
+/// </summary>
+public partial class SkillFile : Resource
+{
+    private static readonly SkillData Defaults = new();
+
+    /// <summary>Dot-separated lower case segments, for example <c>warrior.launcher</c>.</summary>
+    [Export] public string Id { get; set; } = Defaults.Id;
+
+    [Export] public string ClassId { get; set; } = Defaults.ClassId;
+
+    [Export] public SkillSection Section { get; set; } = Defaults.Section;
+
+    [Export] public SkillRole Role { get; set; } = Defaults.Role;
+
+    /// <summary>The input sequence (basic set only), for example <c>S+L</c>; empty for none.</summary>
+    [Export] public string Sequence { get; set; } = "";
+
+    /// <summary>The sequence's last step is a long press.</summary>
+    [Export] public bool LongPress { get; set; }
+
+    [Export] public SkillStart StartsOn { get; set; } = Defaults.StartsOn;
+
+    [Export(PropertyHint.Range, "0,10000,1")] public int MpCost { get; set; } = Defaults.MpCost;
+
+    /// <summary>Gameplay ticks from one start until the next may start.</summary>
+    [Export(PropertyHint.Range, "0,36000,1,suffix:ticks")] public int CooldownTicks { get; set; } = Defaults.CooldownTicks;
+
+    /// <summary>Frame data (startup, active, recovery, chain and cancel windows, cancels, lunge, move and turn factors).</summary>
+    [Export] public AttackFrameData? Frames { get; set; }
+
+    [Export] public SkillHitData[] Hits { get; set; } = [];
+
+    /// <summary>Skills this one may cancel into inside its cancel window.</summary>
+    [Export] public string[] CancelInto { get; set; } = [];
+
+    [ExportGroup("Self effects")]
+    [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int GuardWindowStart { get; set; }
+    [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int GuardWindowEnd { get; set; } = -1;
+    [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int SuperArmorWindowStart { get; set; }
+    [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int SuperArmorWindowEnd { get; set; } = -1;
+    [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int InvulnerableWindowStart { get; set; }
+    [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int InvulnerableWindowEnd { get; set; } = -1;
+
+    [ExportGroup("Ranks")]
+    [Export(PropertyHint.Range, "1,10,1")] public int MaxRank { get; set; } = Defaults.MaxRank;
+
+    /// <summary>Entry i is what reaching rank i + 2 changes.</summary>
+    [Export] public SkillRankData[] RankChanges { get; set; } = [];
+
+    [Export] public SkillMilestoneData[] Milestones { get; set; } = [];
+
+    /// <summary>The skill as engine-free data, not sanitized yet. A missing entry or a bad sequence gets a line in <paramref name="problems"/>.</summary>
+    public SkillData ToData(List<string> problems)
+    {
+        InputSequence? sequence = null;
+        if (!string.IsNullOrWhiteSpace(Sequence))
+        {
+            try
+            {
+                sequence = InputSequence.Parse(Sequence);
+            }
+            catch (FormatException e)
+            {
+                problems.Add($"{Id}: {nameof(Sequence)} '{Sequence}' can't be read ({e.Message}); no sequence");
+            }
+        }
+        if (Frames is null) problems.Add($"{Id}: no {nameof(Frames)} entry; using the default frames");
+        return new SkillData
+        {
+            Id = Id,
+            ClassId = ClassId,
+            Section = Section,
+            Role = Role,
+            Sequence = sequence,
+            LongPress = LongPress,
+            StartsOn = StartsOn,
+            MpCost = MpCost,
+            CooldownTicks = CooldownTicks,
+            Frames = Frames?.ToData() ?? Defaults.Frames,
+            Hits = ReadHits(Hits, problems, $"{Id}: hit"),
+            CancelInto = (CancelInto ?? []).ToArray(),
+            GuardWindow = new TickWindow(GuardWindowStart, GuardWindowEnd),
+            SuperArmorWindow = new TickWindow(SuperArmorWindowStart, SuperArmorWindowEnd),
+            InvulnerableWindow = new TickWindow(InvulnerableWindowStart, InvulnerableWindowEnd),
+            MaxRank = MaxRank,
+            RankChanges = (RankChanges ?? []).Select((rank, i) =>
+            {
+                if (rank is not null) return rank.ToChange(problems, $"{Id}: rank {i + 2}");
+                problems.Add($"{Id}: rank {i + 2} change is missing; using no change");
+                return new SkillRankChange();
+            }).ToArray(),
+            Milestones = (Milestones ?? []).Select((milestone, i) =>
+            {
+                if (milestone is not null) return milestone.ToMilestone(problems, $"{Id}: milestone {i + 1}");
+                problems.Add($"{Id}: milestone {i + 1} is missing; dropped");
+                return null;
+            }).OfType<SkillMilestone>().ToArray(),
+        };
+    }
+
+    /// <summary>The hits of a list; a missing entry is dropped with a line.</summary>
+    internal static SkillHit[] ReadHits(SkillHitData?[]? hits, List<string> problems, string name) =>
+        (hits ?? []).Select((hit, i) =>
+        {
+            if (hit is not null) return hit.ToHit();
+            problems.Add($"{name} {i + 1} is missing; dropped");
+            return null;
+        }).OfType<SkillHit>().ToArray();
+}

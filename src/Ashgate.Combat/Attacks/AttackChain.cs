@@ -1,9 +1,11 @@
+using Ashgate.Combat.Skills;
+
 namespace Ashgate.Combat.Attacks;
 
 /// <summary>
 /// The attack a character is in and where its chain is. <see cref="Movement.CharacterMotor"/>
 /// drives it; presentation reads <see cref="Attack"/>, <see cref="Phase"/> and
-/// <see cref="Step"/> (or <see cref="IsLauncher"/>, <see cref="AirStep"/>, <see cref="IsSlam"/>) after each motor step.
+/// <see cref="Step"/> (or <see cref="Skill"/>, <see cref="IsLauncher"/>, <see cref="AirStep"/>, <see cref="IsSlam"/>) after each motor step.
 /// </summary>
 public sealed class AttackChain(AttackChainTuning tuning)
 {
@@ -11,11 +13,24 @@ public sealed class AttackChain(AttackChainTuning tuning)
 
     public bool IsAttacking => Tick >= 0;
 
-    /// <summary>The current ground chain step, or null when not attacking or in the launcher, the down attack, an aerial attack or the slam.</summary>
+    /// <summary>The current ground chain step, or null when not attacking or in a skill, the down attack, an aerial attack or the slam.</summary>
     public ChainStep? Step { get; private set; }
 
-    /// <summary>In the launcher (<see cref="AttackChainTuning.Launcher"/>), which is no chain step.</summary>
+    /// <summary>The skill running (its frames are <see cref="Attack"/>), which is no chain step; null otherwise.</summary>
+    public ResolvedSkill? Skill { get; private set; }
+
+    /// <summary>In a skill.</summary>
+    public bool IsSkill => Skill is not null;
+
+    /// <summary>In the launch skill (the <c>S+LMB</c> launcher), a <see cref="Skill"/>.</summary>
     public bool IsLauncher { get; private set; }
+
+    /// <summary>True when hit <paramref name="index"/> of the running skill (<see cref="ResolvedSkill.Hits"/>) is live on this tick.</summary>
+    public bool IsSkillHitLive(int index) =>
+        Skill is { } s && index >= 0 && index < s.Hits.Count && s.Hits[index].Hit.Window.Contains(Tick);
+
+    /// <summary>Inside the running skill's cancel window, where it may cancel into one of its <see cref="SkillData.CancelInto"/> skills.</summary>
+    public bool InSkillCancelWindow => Skill is { } s && Phase != AttackPhase.None && s.Frames.CancelWindow.Contains(Tick);
 
     /// <summary>The current aerial chain step (1 = the first, see <see cref="AttackChainTuning.Air"/>), or null.</summary>
     public int? AirStep { get; private set; }
@@ -31,7 +46,7 @@ public sealed class AttackChain(AttackChainTuning tuning)
 
     /// <summary>The current attack's frame data, or null when not attacking.</summary>
     public AttackData? Attack =>
-        IsLauncher ? Tuning.Launcher
+        Skill is { } skill ? skill.Frames
         : IsDownAttack ? Tuning.DownAttack
         : IsSlam ? Tuning.Slam
         : AirStep is { } a ? Tuning.Air[a - 1]
@@ -48,12 +63,12 @@ public sealed class AttackChain(AttackChainTuning tuning)
 
     /// <summary>
     /// The ground step a click of <paramref name="click"/> would start now: the next chain step inside the chain window,
-    /// step 1 inside the launcher's or down attack's chain window or when free, else null. Nothing follows an aerial attack or the slam on the ground.
+    /// step 1 inside a skill's or the down attack's chain window or when free, else null. Nothing follows an aerial attack or the slam on the ground.
     /// </summary>
     public ChainStep? NextFor(AttackButton click)
     {
         if (IsAerial || IsSlam) return null;
-        if (IsLauncher || IsDownAttack) return InChainWindow ? new ChainStep(click, 1) : null;
+        if (IsSkill || IsDownAttack) return InChainWindow ? new ChainStep(click, 1) : null;
         if (Step is not { } current) return new ChainStep(click, 1);
         return InChainWindow ? Tuning.Next(current, click) : null;
     }
@@ -80,11 +95,13 @@ public sealed class AttackChain(AttackChainTuning tuning)
         Tick = 0;
     }
 
-    /// <summary>Starts the launcher on tick 0; it ends any chain.</summary>
-    public void StartLauncher()
+    /// <summary>Starts <paramref name="skill"/> on tick 0, on its frames; it ends any chain or skill. <paramref name="isLauncher"/> marks the launch skill.</summary>
+    public void StartSkill(ResolvedSkill skill, bool isLauncher = false)
     {
+        ArgumentNullException.ThrowIfNull(skill);
         Stop();
-        IsLauncher = true;
+        Skill = skill;
+        IsLauncher = isLauncher;
         Tick = 0;
     }
 
@@ -143,6 +160,7 @@ public sealed class AttackChain(AttackChainTuning tuning)
     public void Stop()
     {
         Step = null;
+        Skill = null;
         IsLauncher = false;
         IsDownAttack = false;
         AirStep = null;

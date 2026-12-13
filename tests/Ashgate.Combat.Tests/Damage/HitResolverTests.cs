@@ -55,7 +55,7 @@ public class HitResolverTests
     public void Event_carries_attacker_target_attack_damage_outcome_and_tick()
     {
         var e = Assert.Single(Resolve(Claim(7, 200, activation: 3, tick: 42, attack: "stab")));
-        Assert.Equal(new HitEvent(7, 200, "stab", 25, HitOutcome.Hit, 42, default, StopsAttacker: true), e);
+        Assert.Equal(new HitEvent(7, 200, "stab", 25, HitOutcome.Hit, 42, default, StopsAttacker: true, PoiseDamage: 25), e);
     }
 
     [Theory]
@@ -111,6 +111,37 @@ public class HitResolverTests
     {
         Assert.True(_resolver.RegisterAttack(new AttackSpec("bash", 10, Reaction: new HitReaction(6, 0.4f, 8))));
         Assert.False(_resolver.RegisterAttack(new AttackSpec("bash", 10, Reaction: new HitReaction(7, 0.4f, 8))));
+        Assert.False(_resolver.RegisterAttack(new AttackSpec("bash", 10, Reaction: new HitReaction(6, 0.4f, 8, KnocksDown: true))));
+    }
+
+    [Fact]
+    public void The_knocks_down_flag_survives_clamping_and_reaches_a_landed_hits_event_only()
+    {
+        Assert.True(_resolver.RegisterAttack(new AttackSpec("sweep", 10, Reaction: new HitReaction(500, 1f, 8, KnocksDown: true))));
+        Assert.True(_resolver.Attack("sweep")!.Reaction.KnocksDown);
+        Assert.True(Assert.Single(Resolve(Claim(1, 100, attack: "sweep"))).Reaction.KnocksDown);
+        _world[200] = Dodging;
+        Assert.False(Assert.Single(Resolve(Claim(1, 200, activation: 2, attack: "sweep", seen: Dodging))).Reaction.KnocksDown);
+    }
+
+    public static TheoryData<TargetPosture, AttackKind> FlooredOrGettingUpByEveryKind()
+    {
+        var data = new TheoryData<TargetPosture, AttackKind>();
+        foreach (var posture in new[] { TargetPosture.Floored, TargetPosture.GettingUp })
+            foreach (var kind in Enum.GetValues<AttackKind>())
+                data.Add(posture, kind);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(FlooredOrGettingUpByEveryKind))]
+    public void A_player_floored_or_getting_up_is_passed_over_by_every_attack_kind(TargetPosture posture, AttackKind kind)
+    {
+        _resolver.RegisterAttack(new AttackSpec("enemy", 10, Kind: kind));
+        var player = new TargetSnapshot(false, false, Team.Players, posture);
+        _world[100] = player;
+        Assert.Empty(Resolve(Claim(1, 100, attack: "enemy", seen: player, team: Team.Enemies)));
+        Assert.Equal(ClaimProblemKind.PassedOver, Assert.Single(_resolver.Problems).Kind);
     }
 
     [Fact]
@@ -313,5 +344,40 @@ public class HitResolverTests
         Assert.True(_resolver.RegisterAttack(new AttackSpec("slash", 10)));
         Assert.False(_resolver.RegisterAttack(new AttackSpec("slash", 99)));
         Assert.Equal(10, _resolver.Attack("slash")!.Damage);
+    }
+
+    [Fact]
+    public void A_landed_hit_carries_its_poise_damage_which_defaults_to_its_damage()
+    {
+        _resolver.RegisterAttack(new AttackSpec("shove", 4, PoiseDamage: 30));
+        _resolver.RegisterAttack(new AttackSpec("tickle", 4, PoiseDamage: -5));
+        Assert.Equal(10, Assert.Single(Resolve(Claim(1, 100, activation: 1))).PoiseDamage);
+        Assert.Equal(30, Assert.Single(Resolve(Claim(1, 100, activation: 2, attack: "shove"))).PoiseDamage);
+        Assert.Equal(0, Assert.Single(Resolve(Claim(1, 100, activation: 3, attack: "tickle"))).PoiseDamage);
+    }
+
+    [Fact]
+    public void An_avoided_hit_carries_no_poise_damage()
+    {
+        _world[100] = Dodging;
+        var e = Assert.Single(Resolve(Claim(1, 100, seen: Dodging)));
+        Assert.Equal(HitOutcome.Invulnerable, e.Outcome);
+        Assert.Equal(0, e.PoiseDamage);
+    }
+
+    [Fact]
+    public void A_landed_hit_carries_its_break_damage_which_defaults_to_its_damage()
+    {
+        _resolver.RegisterAttack(new AttackSpec("crack", 4, BreakDamage: 30));
+        _resolver.RegisterAttack(new AttackSpec("brush", 4, BreakDamage: -5));
+        var unset = Assert.Single(Resolve(Claim(1, 100, activation: 1)));
+        Assert.Null(unset.BreakDamage);
+        Assert.Equal(10, unset.BreakDamageDealt);
+        Assert.Equal(30, Assert.Single(Resolve(Claim(1, 100, activation: 2, attack: "crack"))).BreakDamageDealt);
+        Assert.Equal(0, Assert.Single(Resolve(Claim(1, 100, activation: 3, attack: "brush"))).BreakDamageDealt);
+
+        _world[100] = Dodging;
+        var avoided = Assert.Single(Resolve(Claim(1, 100, activation: 4, attack: "crack", seen: Dodging)));
+        Assert.Equal(0, avoided.BreakDamageDealt);
     }
 }

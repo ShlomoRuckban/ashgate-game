@@ -10,7 +10,7 @@ namespace Ashgate.Characters;
 /// (held) shows the cursor and pauses mouse-look. While look isn't blocked it owns
 /// the mouse capture; losing window focus frees the mouse until the player clicks
 /// back in. It pulls in when a wall is
-/// between the player and the camera. Its yaw goes to <see cref="PlayerInput"/>
+/// between the player and the camera (not for see-through bodies such as room gates). Its yaw goes to <see cref="PlayerInput"/>
 /// so movement is camera-relative.
 /// This node reads mouse motion and the zoom/cursor actions directly: they
 /// only move the camera, never the character, so they are not gameplay commands.
@@ -21,6 +21,26 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
 {
     /// <summary>Group the camera rig is in, so tools can find it from any scene.</summary>
     public const string Group = "player_camera";
+
+    private static readonly System.Collections.Generic.HashSet<Rid> SeeThroughBodies = [];
+    private static Godot.Collections.Array<Rid> _seeThrough = [];
+
+    /// <summary>
+    /// Registers a body the camera sweeps through (a see-through gate): it still blocks players and enemies, but never
+    /// pulls the arm in. Call <see cref="RemoveSeeThrough"/> when it leaves the tree.
+    /// </summary>
+    public static void AddSeeThrough(Rid body)
+    {
+        if (SeeThroughBodies.Add(body)) _seeThrough = new Godot.Collections.Array<Rid>(SeeThroughBodies);
+    }
+
+    public static void RemoveSeeThrough(Rid body)
+    {
+        if (SeeThroughBodies.Remove(body)) _seeThrough = new Godot.Collections.Array<Rid>(SeeThroughBodies);
+    }
+
+    /// <summary>The bodies registered with <see cref="AddSeeThrough"/>.</summary>
+    public static Godot.Collections.Array<Rid> SeeThrough => _seeThrough;
 
     [Export] public NodePath TargetPath { get; set; } = "../Player";
     [Export] public NodePath PlayerInputPath { get; set; } = "../PlayerInput";
@@ -117,24 +137,27 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
     /// </summary>
     public bool CaptureWanted => _captureWanted;
 
+    /// <inheritdoc/>
+    public bool UiWantsCursor => UiInputGate.UiWantsCursor;
+
     /// <summary>
     /// The mouse mode this camera applies while look isn't blocked: captured only
-    /// with the window focused, capture wanted and Ctrl not held.
+    /// with no UI panel open, the window focused, capture wanted and Ctrl not held.
     /// </summary>
     public Input.MouseModeEnum WantedMouseMode =>
-        _captureWanted && !_cursorShown && DisplayServer.WindowIsFocused()
+        !UiWantsCursor && _captureWanted && !_cursorShown && DisplayServer.WindowIsFocused()
             ? Input.MouseModeEnum.Captured
             : Input.MouseModeEnum.Visible;
 
     public Camera3D? Camera => _camera;
 
     /// <summary>
-    /// True while gameplay input is off (the dev console or system menu is open) or a text field
+    /// True while a UI panel holds the input gate, gameplay input is off, or a text field
     /// has focus: the camera then ignores the mouse and wheel and leaves the
     /// cursor mode to whoever owns it.
     /// </summary>
     public bool LookBlocked =>
-        _input is { Enabled: false } || GetViewport()?.GuiGetFocusOwner() is LineEdit or TextEdit;
+        UiWantsCursor || _input is { Enabled: false } || GetViewport()?.GuiGetFocusOwner() is LineEdit or TextEdit;
 
     public override void _Ready()
     {
@@ -177,6 +200,14 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
         if (_input?.MouseCapture == this) _input.MouseCapture = null;
     }
 
+    // Godot calls Dispose when the node is freed; left to the GC, a shape can still be waiting for its finalizer at exit
+    // and is reported as a leaked RID.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _probe.Dispose();
+        base.Dispose(disposing);
+    }
+
     public override void _Notification(int what)
     {
         // On focus loss Godot only calls ReleaseCapture and leaves the cursor clipped to the
@@ -191,7 +222,10 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
         if (Input.MouseMode == Input.MouseModeEnum.Captured) Input.MouseMode = Input.MouseModeEnum.Visible;
     }
 
-    /// <summary>Takes the mouse again once look is unblocked (the system menu calls this when it closes, PlayerInput on a click into the game).</summary>
+    /// <summary>
+    /// Takes the mouse again once look is unblocked and no UI panel is open (the system menu calls this
+    /// when it closes, PlayerInput on a click into the game).
+    /// </summary>
     public void Recapture() => _captureWanted = true;
 
     public override void _UnhandledInput(InputEvent @event)
@@ -253,7 +287,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
 
     public override void _Process(double delta)
     {
-        // While look is blocked, the console or the menu owns the cursor.
+        // While look is blocked, the open UI panels (or a focused text field) own the cursor.
         if (!LookBlocked)
         {
             _cursorShown = Input.IsActionPressed(InputActions.ShowCursor);
@@ -321,16 +355,17 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
         if (_targetVisual is not null) _targetVisual.Visible = _arm >= HideTargetBelowArm;
     }
 
-    /// <summary>Fraction of <paramref name="motion"/> a sphere can travel from <paramref name="from"/> without touching the world.</summary>
+    /// <summary>Fraction of <paramref name="motion"/> a sphere can travel from <paramref name="from"/> without touching the world (see-through bodies aside).</summary>
     private float SweepFraction(PhysicsDirectSpaceState3D space, Vector3 from, Vector3 motion)
     {
         if (motion.LengthSquared() < 1e-8f) return 1f;
-        var query = new PhysicsShapeQueryParameters3D
+        using var query = new PhysicsShapeQueryParameters3D // freed here, see BodyContacts.Probe
         {
             Shape = _probe,
             Transform = new Transform3D(Basis.Identity, from),
             Motion = motion,
             CollisionMask = CollisionMask,
+            Exclude = _seeThrough,
         };
         var result = space.CastMotion(query);
         return result.Length > 0 ? Mathf.Clamp(result[0], 0f, 1f) : 1f;

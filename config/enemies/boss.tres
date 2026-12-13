@@ -1,0 +1,280 @@
+[gd_resource type="Resource" load_steps=36 format=3]
+
+[ext_resource type="Script" path="res://scripts/Enemies/BossKindData.cs" id="1_boss"]
+[ext_resource type="Script" path="res://scripts/Enemies/EnemyAttackData.cs" id="2_attack"]
+[ext_resource type="Script" path="res://scripts/Enemies/EnemyZoneData.cs" id="3_zone"]
+[ext_resource type="Script" path="res://scripts/Enemies/BossPhaseData.cs" id="4_phase"]
+[ext_resource type="Script" path="res://scripts/Enemies/BossStepData.cs" id="5_step"]
+
+[sub_resource type="Resource" id="Resource_sweep_zone"]
+script = ExtResource("3_zone")
+Kind = 3
+Radius = 4.8
+AngleDegrees = 140.0
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_sweep"]
+script = ExtResource("2_attack")
+Id = "boss_sweep"
+Zones = [SubResource("Resource_sweep_zone")]
+WindupTicks = 40
+ActiveTicks = 4
+RecoveryTicks = 32
+CooldownTicks = 0
+Damage = 24
+PoiseDamage = -1
+GuardBreak = false
+Range = 3.6
+HitStopTicks = 8
+KnockbackDistance = 1.2
+KnockbackTicks = 10
+KnocksDown = false
+
+[sub_resource type="Resource" id="Resource_lance_zone"]
+script = ExtResource("3_zone")
+Kind = 2
+Width = 2.4
+Length = 10.0
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_lance"]
+script = ExtResource("2_attack")
+Id = "boss_lance"
+Zones = [SubResource("Resource_lance_zone")]
+WindupTicks = 42
+ActiveTicks = 4
+RecoveryTicks = 36
+CooldownTicks = 0
+Damage = 26
+PoiseDamage = -1
+GuardBreak = false
+Range = 8.0
+HitStopTicks = 8
+KnockbackDistance = 1.4
+KnockbackTicks = 10
+KnocksDown = false
+
+[sub_resource type="Resource" id="Resource_quake_zone"]
+script = ExtResource("3_zone")
+Kind = 0
+Radius = 5.0
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_quake"]
+script = ExtResource("2_attack")
+Id = "boss_quake"
+Zones = [SubResource("Resource_quake_zone")]
+WindupTicks = 56
+ActiveTicks = 4
+RecoveryTicks = 52
+CooldownTicks = 0
+Damage = 30
+PoiseDamage = -1
+GuardBreak = true
+Range = 3.6
+HitStopTicks = 12
+KnockbackDistance = 1.5
+KnockbackTicks = 12
+KnocksDown = true
+
+[sub_resource type="Resource" id="Resource_ring_zone"]
+script = ExtResource("3_zone")
+Kind = 1
+Radius = 9.0
+InnerRadius = 3.2
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_ring"]
+script = ExtResource("2_attack")
+Id = "boss_ring"
+Zones = [SubResource("Resource_ring_zone")]
+WindupTicks = 54
+ActiveTicks = 4
+RecoveryTicks = 44
+CooldownTicks = 0
+Damage = 28
+PoiseDamage = -1
+GuardBreak = true
+Range = 7.0
+HitStopTicks = 10
+KnockbackDistance = 1.4
+KnockbackTicks = 12
+KnocksDown = false
+
+[sub_resource type="Resource" id="Resource_triad_front"]
+script = ExtResource("3_zone")
+Kind = 0
+Radius = 2.4
+Offset = Vector2(0, 3)
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_triad_left"]
+script = ExtResource("3_zone")
+Kind = 0
+Radius = 2.4
+Offset = Vector2(-4.6, -1)
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_triad_right"]
+script = ExtResource("3_zone")
+Kind = 0
+Radius = 2.4
+Offset = Vector2(4.6, -1)
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_triad"]
+script = ExtResource("2_attack")
+Id = "boss_triad"
+Zones = [SubResource("Resource_triad_front"), SubResource("Resource_triad_left"), SubResource("Resource_triad_right")]
+WindupTicks = 48
+ActiveTicks = 4
+RecoveryTicks = 36
+CooldownTicks = 0
+Damage = 24
+PoiseDamage = -1
+GuardBreak = false
+Range = 5.5
+HitStopTicks = 8
+KnockbackDistance = 1.2
+KnockbackTicks = 10
+KnocksDown = false
+
+[sub_resource type="Resource" id="Resource_eruption_core"]
+script = ExtResource("3_zone")
+Kind = 0
+Radius = 2.6
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_eruption_outer"]
+script = ExtResource("3_zone")
+Kind = 1
+Radius = 10.0
+InnerRadius = 5.2
+Height = 4.0
+Anchor = 0
+
+[sub_resource type="Resource" id="Resource_eruption"]
+script = ExtResource("2_attack")
+Id = "boss_eruption"
+Zones = [SubResource("Resource_eruption_core"), SubResource("Resource_eruption_outer")]
+WindupTicks = 60
+ActiveTicks = 4
+RecoveryTicks = 50
+CooldownTicks = 0
+Damage = 30
+PoiseDamage = -1
+GuardBreak = true
+Range = 6.0
+HitStopTicks = 10
+KnockbackDistance = 1.4
+KnockbackTicks = 12
+KnocksDown = false
+
+[sub_resource type="Resource" id="Resource_p1_sweep"]
+script = ExtResource("5_step")
+AttackId = "boss_sweep"
+WaitTicks = 40
+
+[sub_resource type="Resource" id="Resource_p1_lance"]
+script = ExtResource("5_step")
+AttackId = "boss_lance"
+WaitTicks = 40
+
+[sub_resource type="Resource" id="Resource_p1_ring"]
+script = ExtResource("5_step")
+AttackId = "boss_ring"
+WaitTicks = 50
+
+[sub_resource type="Resource" id="Resource_phase1"]
+script = ExtResource("4_phase")
+HpThreshold = 1.0
+Steps = [SubResource("Resource_p1_sweep"), SubResource("Resource_p1_lance"), SubResource("Resource_p1_ring")]
+
+[sub_resource type="Resource" id="Resource_p2_quake"]
+script = ExtResource("5_step")
+AttackId = "boss_quake"
+WaitTicks = 36
+
+[sub_resource type="Resource" id="Resource_p2_triad"]
+script = ExtResource("5_step")
+AttackId = "boss_triad"
+WaitTicks = 30
+
+[sub_resource type="Resource" id="Resource_p2_sweep"]
+script = ExtResource("5_step")
+AttackId = "boss_sweep"
+WaitTicks = 30
+
+[sub_resource type="Resource" id="Resource_p2_lance"]
+script = ExtResource("5_step")
+AttackId = "boss_lance"
+WaitTicks = 30
+
+[sub_resource type="Resource" id="Resource_phase2"]
+script = ExtResource("4_phase")
+HpThreshold = 0.65
+Steps = [SubResource("Resource_p2_quake"), SubResource("Resource_p2_triad"), SubResource("Resource_p2_sweep"), SubResource("Resource_p2_lance")]
+
+[sub_resource type="Resource" id="Resource_p3_eruption"]
+script = ExtResource("5_step")
+AttackId = "boss_eruption"
+WaitTicks = 24
+
+[sub_resource type="Resource" id="Resource_p3_quake"]
+script = ExtResource("5_step")
+AttackId = "boss_quake"
+WaitTicks = 30
+
+[sub_resource type="Resource" id="Resource_p3_triad"]
+script = ExtResource("5_step")
+AttackId = "boss_triad"
+WaitTicks = 20
+
+[sub_resource type="Resource" id="Resource_p3_ring"]
+script = ExtResource("5_step")
+AttackId = "boss_ring"
+WaitTicks = 20
+
+[sub_resource type="Resource" id="Resource_p3_sweep"]
+script = ExtResource("5_step")
+AttackId = "boss_sweep"
+WaitTicks = 20
+
+[sub_resource type="Resource" id="Resource_phase3"]
+script = ExtResource("4_phase")
+HpThreshold = 0.3
+Steps = [SubResource("Resource_p3_eruption"), SubResource("Resource_p3_quake"), SubResource("Resource_p3_triad"), SubResource("Resource_p3_ring"), SubResource("Resource_p3_sweep")]
+
+[resource]
+script = ExtResource("1_boss")
+DisplayName = "Ashen Regent"
+BodyRadius = 1.0
+BreakGauge = 300
+BrokenTicks = 240
+PerfectGuardBreak = 40
+Phases = [SubResource("Resource_phase1"), SubResource("Resource_phase2"), SubResource("Resource_phase3")]
+MaxHp = 2400
+MaxPoise = 0
+Launch = 2
+FlinchTicks = 12
+StaggerTicks = 45
+MoveSpeed = 3.0
+TurnSpeedDegrees = 300.0
+StopDistance = 0.2
+RetargetTicks = 30
+RetargetMargin = 1.0
+UninterruptibleTailTicks = 8
+SlotClass = 2
+HoldDistance = 5.0
+SlotSwitchDistance = 6.0
+SlotTimeoutTicks = 180
+MinAttackCycleTicks = 0
+Attacks = [SubResource("Resource_sweep"), SubResource("Resource_lance"), SubResource("Resource_quake"), SubResource("Resource_ring"), SubResource("Resource_triad"), SubResource("Resource_eruption")]

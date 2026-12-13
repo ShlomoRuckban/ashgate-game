@@ -441,11 +441,11 @@ public sealed class DroppedClickClearedWhileMenuOpenScenario : Scenario
         .Press(5, InputActions.ShowCursor)
         .At(5, _ => Mouse(MouseButton.Left, true), "LMB down (seen on frame 6)")
         .Tap(8, InputActions.SystemMenu)
-        .Check(9, "the menu is open and input is off", ctx => SystemMenu.IsOpenIn(ctx.Tree) && !Pi(ctx).Enabled)
+        .Check(9, "the menu is open and input is off", ctx => SystemMenu.IsOpenIn(ctx.Tree) && !Pi(ctx).ReadsKeys)
         .At(9, _ => Mouse(MouseButton.Left, false), "LMB up (seen on frame 10)")
         .Release(11, InputActions.ShowCursor)
         .Tap(14, InputActions.SystemMenu)
-        .Check(15, "the menu is closed and input is back", ctx => !SystemMenu.IsOpenIn(ctx.Tree) && Pi(ctx).Enabled)
+        .Check(15, "the menu is closed and input is back", ctx => !SystemMenu.IsOpenIn(ctx.Tree) && Pi(ctx).ReadsKeys)
         .Check(15, "no press reached gameplay so far", ctx => Pi(ctx).Buffer.Count == 0)
         .At(19, _ => Mouse(MouseButton.Left, true), "LMB down (seen on frame 20)")
         .At(20, _ => Mouse(MouseButton.Left, false), "LMB up")
@@ -456,7 +456,7 @@ public sealed class DroppedClickClearedWhileMenuOpenScenario : Scenario
         .Press(23, InputActions.ShowCursor)
         .At(23, _ => Mouse(MouseButton.Left, true), "LMB down (seen on frame 24)")
         .Tap(26, InputActions.SystemMenu)
-        .Check(27, "the menu is open again", ctx => SystemMenu.IsOpenIn(ctx.Tree) && !Pi(ctx).Enabled)
+        .Check(27, "the menu is open again", ctx => SystemMenu.IsOpenIn(ctx.Tree) && !Pi(ctx).ReadsKeys)
         .At(27, _ => Mouse(MouseButton.Left, false), "LMB up (seen on frame 28)")
         .Release(29, InputActions.ShowCursor)
         .At(31, _ =>
@@ -469,7 +469,7 @@ public sealed class DroppedClickClearedWhileMenuOpenScenario : Scenario
             MenuAction(false);
             Mouse(MouseButton.Left, false);
         }, "release both")
-        .Check(33, "the menu closed on that tick", ctx => !SystemMenu.IsOpenIn(ctx.Tree) && Pi(ctx).Enabled)
+        .Check(33, "the menu closed on that tick", ctx => !SystemMenu.IsOpenIn(ctx.Tree) && Pi(ctx).ReadsKeys)
         .Check(33, "the click on the closing tick is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
         .End(33);
 

@@ -39,6 +39,39 @@ public partial class Hurtbox : Area3D
         return null;
     }
 
+    /// <summary>Every hurtbox in the tree (telegraph zones test each one against their shape).</summary>
+    public static IReadOnlyList<Hurtbox> All => InTree;
+
+    /// <summary>
+    /// Where its first enabled shape stands on the ground: the shape's centre (X, Z), its bottom height
+    /// and its radius (a box counts as a disc of half its larger side). For upright capsules,
+    /// cylinders, spheres and boxes; false when it has no such shape.
+    /// </summary>
+    public bool TryFootprint(out System.Numerics.Vector2 feet, out float feetY, out float radius)
+    {
+        foreach (var child in GetChildren())
+        {
+            if (child is not CollisionShape3D { Disabled: false, Shape: { } shape } node) continue;
+            float halfHeight;
+            switch (shape)
+            {
+                case CapsuleShape3D c: radius = c.Radius; halfHeight = c.Height / 2f; break;
+                case CylinderShape3D c: radius = c.Radius; halfHeight = c.Height / 2f; break;
+                case SphereShape3D c: radius = c.Radius; halfHeight = c.Radius; break;
+                case BoxShape3D c: radius = Mathf.Max(c.Size.X, c.Size.Z) / 2f; halfHeight = c.Size.Y / 2f; break;
+                default: continue;
+            }
+            var centre = node.GlobalPosition;
+            feet = new System.Numerics.Vector2(centre.X, centre.Z);
+            feetY = centre.Y - halfHeight;
+            return true;
+        }
+        feet = default;
+        feetY = 0f;
+        radius = 0f;
+        return false;
+    }
+
     public override void _EnterTree() => InTree.Add(this);
 
     public override void _ExitTree() => InTree.Remove(this);

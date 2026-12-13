@@ -1,0 +1,8 @@
+[gd_resource type="NavigationMesh" format=3]
+
+[resource]
+vertices = PackedVector3Array(-1.1499996, 0.3, 13.35, -0.8999996, 0.3, 21.85, 0.8500004, 0.3, 21.85, 1.1000004, 0.3, 13.35, 1.1000004, 0.3, -13.4, -1.1499996, 0.3, -13.4, -13.4, 0.3, -13.4, -13.4, 0.3, 13.35, 0.8500004, 0.3, -21.9, -0.8999996, 0.3, -21.9, 13.35, 0.3, -13.4, 13.35, 0.3, 13.35)
+polygons = [PackedInt32Array(1, 0, 2), PackedInt32Array(2, 0, 3), PackedInt32Array(3, 0, 5), PackedInt32Array(3, 5, 4), PackedInt32Array(5, 0, 6), PackedInt32Array(6, 0, 7), PackedInt32Array(8, 4, 9), PackedInt32Array(9, 4, 5), PackedInt32Array(11, 3, 10), PackedInt32Array(10, 3, 4)]
+geometry_parsed_geometry_type = 1
+agent_height = 2.0
+region_min_size = 8.0

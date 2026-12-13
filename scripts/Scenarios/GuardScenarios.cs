@@ -98,7 +98,7 @@ public sealed class GuardBlockScenario : Scenario
 
         s.Check(LastFrame, "the red swing gave exactly one Blocked event, no damage", ctx =>
                 _log.Hits.Count >= 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.Blocked, Damage: 0 } h
-                && h.AttackId == SparringSetup.Post(ctx).RedHitbox!.AttackId)
+                && h.AttackId == SparringSetup.Post(ctx).RedAttackId)
             .Check(LastFrame, $"the block pushed the player away from the post by the data distance (within {Tolerance} m)", ctx =>
                 Mathf.Abs(_pushed - DodgeSetup.Player(ctx).Motor.Guard.PushbackDistance) <= Tolerance && Mathf.Abs(_sideways) <= Tolerance)
             .Check(LastFrame, "a plain block doesn't stagger the post", _ => !_staggeredAfterBlock)
@@ -215,7 +215,8 @@ public sealed class PerfectGuardScenario : Scenario
             _log.Start(ctx);
         }, "post in the open, the player in front facing it, the camera behind it, Q released");
         for (var f = 1; f <= LastFrame; f++) s.At(f, Watch, "press Q 3 ticks before the red swing, watch the outcome");
-        s.Check(LastFrame, "Q was pressed fresh before the swing", ctx => _pressed && DodgeSetup.Player(ctx).FreshGuardPressTick >= 0)
+        // Read when the hit is seen: a later swing that lands clears the press.
+        s.Check(LastFrame, "Q was pressed fresh before the swing", _ => _pressed && _pressTick >= 0)
             .Check(LastFrame, "the red swing gave one PerfectGuard event, no damage, inside the window from the first touch", ctx =>
                 _log.Hits.Count >= 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.PerfectGuard, Damage: 0 } h
                 && DodgeSetup.Player(ctx) is var p && h.Tick - _pressTick is var since
@@ -293,7 +294,8 @@ public sealed class PerfectGuardMashScenario : Scenario
             {
                 _log.Seen(ctx);
                 if (SparringSetup.Post(ctx).State.State == TargetState.Staggered) _staggered = true;
-            }, "watch for a stagger");
+                SparringSetup.StepBackInFront(ctx);
+            }, "watch for a stagger, step back in front after a knockback");
         s.Check(LastFrame, "no perfect guard, the post never staggered", ctx =>
                 _log.Hits.All(h => h.Hit.Outcome != HitOutcome.PerfectGuard) && !_staggered
                 && DodgeSetup.Player(ctx).PerfectGuards == 0)
@@ -419,7 +421,7 @@ public sealed class GuardTurnsWithCameraScenario : Scenario
             {
                 ctx.Log($"hits on the player (frame, outcome, attack): {string.Join(", ", _log.Hits.Select(x => $"({x.Frame}, {x.Hit.Outcome}, {x.Hit.AttackId})"))}");
                 return _log.Hits.Count >= 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.Blocked, Damage: 0 } h
-                    && h.AttackId == SparringSetup.Post(ctx).RedHitbox!.AttackId;
+                    && h.AttackId == SparringSetup.Post(ctx).RedAttackId;
             })
             .At(LastFrame, _ => _log.Stop(), "stop listening")
             .End(LastFrame);

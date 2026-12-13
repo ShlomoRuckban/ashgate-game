@@ -1,0 +1,29 @@
+[gd_resource type="Resource" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/Rooms/RoomResource.cs" id="1_room"]
+[ext_resource type="Script" path="res://scripts/Rooms/RoomWaveResource.cs" id="2_wave"]
+[ext_resource type="Script" path="res://scripts/Rooms/RoomSpawnResource.cs" id="3_spawn"]
+
+[sub_resource type="Resource" id="Resource_w1_boss"]
+script = ExtResource("3_spawn")
+Kind = "boss"
+SpawnPoint = "Boss"
+
+[sub_resource type="Resource" id="Resource_wave1"]
+script = ExtResource("2_wave")
+Spawns = [SubResource("Resource_w1_boss")]
+DelayTicks = 30
+
+[resource]
+script = ExtResource("1_room")
+Waves = [SubResource("Resource_wave1")]
+ExitOpensOnClear = false
+GateCloseTicks = 30
+GateOpenTicks = 30
+GateApproachMargin = 0.4
+StuckTicks = 180
+StuckDistance = 0.5
+OutOfBoundsTicks = 15
+SpawnClearance = 3.0
+SpawnRingStep = 0.5
+SpawnMaxPush = 8.0

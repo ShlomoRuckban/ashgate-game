@@ -18,7 +18,7 @@ namespace Ashgate.Controls;
 /// </summary>
 public partial class PlayerInput : Node
 {
-    /// <summary>Node group every PlayerInput joins, so UI (the dev console, the system menu) can switch them off.</summary>
+    /// <summary>Node group every PlayerInput joins, so gameplay code and tests can switch them all off.</summary>
     public const string Group = "player_input";
 
     public const double DefaultBufferSeconds = 0.3;
@@ -37,13 +37,20 @@ public partial class PlayerInput : Node
     public float DirectionDeadzone { get; set; } = Directions.DefaultDeadzone;
 
     /// <summary>
-    /// When false, every tick reads as nothing held or pressed. Input is also
-    /// off while a text field (dev console, later chat) has keyboard focus.
+    /// Gameplay's own switch: when false, every tick reads as nothing held or pressed. UI panels never
+    /// write it; input is also off while a panel holds the <see cref="UiInputGate"/> or a text field
+    /// (dev console, later chat) has keyboard focus (<see cref="ReadsKeys"/>).
     /// </summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>Whether the latest tick read the keys (see <see cref="Enabled"/>).</summary>
+    /// <summary>Whether the keys would be read right now: enabled, no UI panel open, no text field focused.</summary>
+    public bool ReadsKeys => Enabled && !UiInputGate.IsHeld && !TextFieldFocused();
+
+    /// <summary>Whether the latest tick read the keys (see <see cref="ReadsKeys"/>).</summary>
     public bool Active { get; private set; } = true;
+
+    /// <summary>Raised by <see cref="ClearBuffer"/>, so gameplay drops presses it keeps outside the buffer.</summary>
+    public event Action? BufferCleared;
 
     /// <summary>Input for the latest tick this node processed.</summary>
     public InputFrame Frame { get; private set; } = InputFrame.Empty(0);
@@ -51,8 +58,20 @@ public partial class PlayerInput : Node
     /// <summary>Recent presses, for buffered actions and sequence matching.</summary>
     public InputBuffer Buffer { get; private set; } = new(0);
 
-    /// <summary>The gameplay tick of <see cref="Frame"/>; use it as "now" when reading <see cref="Buffer"/>.</summary>
+    /// <summary>The gameplay tick of <see cref="Frame"/>.</summary>
     public long Tick => Frame.Tick;
+
+    /// <summary>
+    /// The tick presses in <see cref="Buffer"/> are stamped with; use it as "now" when reading it.
+    /// It follows <see cref="Tick"/> but holds on gameplay ticks where <see cref="HoldsPressAge"/>
+    /// was true at the start, so presses don't age while the character can't act on them.
+    /// </summary>
+    public long BufferTick => Clock.Tick - _heldTicks;
+
+    /// <summary>Asked at the start of each gameplay tick: whether presses should not age on it (the character is reacting to a hit).</summary>
+    public Func<bool>? HoldsPressAge { get; set; }
+
+    private long _heldTicks;
 
     /// <summary>
     /// The character's gameplay tick, advanced here at the start of every physics
@@ -90,12 +109,14 @@ public partial class PlayerInput : Node
         (InputActions.Holster, HeldButtons.Holster),
     ];
 
+    private static readonly StringName GuardAction = InputActions.Guard;
+
     private static readonly StringName[] SkillActions =
         Enumerable.Range(1, CommandTranslator.SkillSlots).Select(s => (StringName)InputActions.Skill(s)).ToArray();
 
     private static readonly StringName[] GameplayActions = Buttons.Select(b => b.Action).Concat(SkillActions).ToArray();
 
-    // Actions whose current press came from a click that isn't gameplay input; ignored until released.
+    // Actions whose current press isn't gameplay input (a click that isn't, or a guard held through a gate); ignored until released.
     private readonly HashSet<StringName> _dropped = [];
     private ulong _ignoredClick;
 
@@ -114,15 +135,19 @@ public partial class PlayerInput : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        Clock.Advance((long)Engine.GetPhysicsFrames());
-        Active = Enabled && !TextFieldFocused();
+        if (Clock.Advance((long)Engine.GetPhysicsFrames()) && (HoldsPressAge?.Invoke() ?? false)) _heldTicks++;
+        var active = ReadsKeys;
+        // A guard key held through a gate (a panel, death) must not raise the guard when input comes back: only a fresh press does.
+        if (active && !Active && Input.IsActionPressed(GuardAction) && !Input.IsActionJustPressed(GuardAction)) _dropped.Add(GuardAction);
+        Active = active;
         var raw = Active
             ? Sample(CameraYaw)
             : new RawInput(System.Numerics.Vector2.Zero, HeldButtons.None, HeldButtons.None, CameraYaw: CameraYaw);
         // After sampling, so a dropped click pressed and released within one tick is still skipped.
         _dropped.RemoveWhere(action => !Input.IsActionPressed(action));
         Frame = CommandTranslator.Translate(Clock.Tick, raw, DirectionDeadzone);
-        Buffer.AddRange(Frame.Presses);
+        var bufferTick = BufferTick;
+        Buffer.AddRange(_heldTicks == 0 ? Frame.Presses : Frame.Presses.Select(p => p with { Tick = bufferTick }));
     }
 
     /// <summary>
@@ -134,7 +159,7 @@ public partial class PlayerInput : Node
     public override void _Input(InputEvent @event)
     {
         if (@event is not InputEventMouseButton { Pressed: true } click || !IsClick(click.ButtonIndex)) return;
-        var off = !Enabled || TextFieldFocused();
+        var off = !ReadsKeys;
         var recapture = !off && MouseCapture is { CaptureWanted: false };
         var ignored = off || recapture || Input.IsActionPressed(InputActions.ShowCursor);
         _ignoredClick = ignored ? click.GetInstanceId() : 0;
@@ -158,31 +183,23 @@ public partial class PlayerInput : Node
         button is MouseButton.Left or MouseButton.Right or MouseButton.Middle or MouseButton.Xbutton1 or MouseButton.Xbutton2;
 
     /// <summary>
-    /// Sets <see cref="Enabled"/> on every PlayerInput in the tree, and on any added
-    /// while disabled (a scene loaded with the console or menu open). The console
-    /// and the system menu never stay open together, so one caller owns the gate at a time.
+    /// Drops every buffered press, so nothing pressed before now can fire later
+    /// (for player death and revive), and raises <see cref="BufferCleared"/>.
+    /// </summary>
+    public void ClearBuffer()
+    {
+        Buffer.Clear();
+        BufferCleared?.Invoke();
+    }
+
+    /// <summary>
+    /// Sets <see cref="Enabled"/> on every PlayerInput now in the tree (gameplay and tests). UI panels
+    /// don't use it: they hold the <see cref="UiInputGate"/>, which every PlayerInput reads.
     /// </summary>
     public static void SetEnabledInTree(SceneTree tree, bool enabled)
     {
         foreach (var node in tree.GetNodesInGroup(Group))
             if (node is PlayerInput input) input.Enabled = enabled;
-        if (enabled && _disablingNewInputs)
-        {
-            tree.NodeAdded -= DisableNewPlayerInput;
-            _disablingNewInputs = false;
-        }
-        else if (!enabled && !_disablingNewInputs)
-        {
-            tree.NodeAdded += DisableNewPlayerInput;
-            _disablingNewInputs = true;
-        }
-    }
-
-    private static bool _disablingNewInputs;
-
-    private static void DisableNewPlayerInput(Node node)
-    {
-        if (node is PlayerInput input) input.Enabled = false;
     }
 
     private int ValidTicks(double seconds, double fallback, int minTicks, int ticksPerSecond, string property)

@@ -1,0 +1,254 @@
+namespace Ashgate.Combat.Skills;
+
+/// <summary>What a skill tree action did, or why it was refused.</summary>
+public enum SkillTreeResult
+{
+    Done,
+    UnknownSkill,
+    AlreadyLearned,
+    NotLearned,
+
+    /// <summary>The skill sits in a branch that isn't the chosen one (or none is chosen yet).</summary>
+    BranchLocked,
+    LevelTooLow,
+    PrerequisiteMissing,
+    MaxRank,
+
+    /// <summary>The skill's rank is a milestone without a modifier pick yet.</summary>
+    PickNeeded,
+    NotEnoughPoints,
+    UnknownModifier,
+
+    /// <summary>The modifier's milestone rank is above the skill's rank.</summary>
+    MilestoneNotReached,
+
+    /// <summary>The modifier's milestone already has a pick.</summary>
+    AlreadyPicked,
+    RunActive,
+    BranchAlreadyChosen,
+    NotABranch,
+}
+
+/// <summary>
+/// One player's skill tree progress (design.md, Skill tree): learned skills with their ranks and picks, the points
+/// spent and the advanced branch. The level and the points earned (<c>LevelTuning.SkillPointsAt</c>) are inputs to
+/// each action. A change takes effect in the tree at once; a skill already running keeps the
+/// <see cref="ResolvedSkill"/> it started with, and its next start resolves the new record.
+/// </summary>
+public sealed class SkillTree
+{
+    private readonly Dictionary<string, SkillTreeEntry> _entries = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SkillData> _skills = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, LearnedSkill> _learned = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ResolvedSkill> _resolved = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, int> _stamps = new(StringComparer.Ordinal);
+    private int _learnings;
+
+    /// <summary>Builds the tree from <paramref name="data"/> and the class's sanitized <paramref name="skills"/>; sanitizes the tree data.</summary>
+    public SkillTree(SkillTreeData data, IReadOnlyList<SkillData> skills)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        Data = data.Sanitized(skills, out var problems);
+        Problems = problems;
+        foreach (var skill in skills)
+            if (skill is not null) _skills.TryAdd(skill.Id, skill);
+        foreach (var entry in Data.Entries) _entries.Add(entry.SkillId, entry);
+        LearnBasicSet();
+    }
+
+    /// <summary>The sanitized tree data.</summary>
+    public SkillTreeData Data { get; }
+
+    /// <summary>What sanitizing the tree data fixed.</summary>
+    public IReadOnlyList<string> Problems { get; }
+
+    public int PointsSpent { get; private set; }
+
+    /// <summary>The chosen advanced branch, or null before level <see cref="SkillTreeData.AdvancedLevel"/>'s choice.</summary>
+    public SkillSection? Branch { get; private set; }
+
+    /// <summary>Goes up by one on every change, so a window or HUD can tell when to refresh.</summary>
+    public int Revision { get; private set; }
+
+    public IEnumerable<LearnedSkill> Learned => _learned.Values;
+
+    /// <summary>Points left to spend; 0 when the level was set below what was already spent.</summary>
+    public int AvailablePoints(int pointsEarned) => Math.Max(0, pointsEarned - PointsSpent);
+
+    public LearnedSkill? Find(string skillId) => skillId is null ? null : _learned.GetValueOrDefault(skillId);
+
+    public bool IsLearned(string skillId) => skillId is not null && _learned.ContainsKey(skillId);
+
+    /// <summary>
+    /// Stays the same while the skill stays learned (rank-ups and picks included) and changes each time it is learned
+    /// anew after being unlearned; 0 while it isn't learned. The skillbar keeps it to drop skills unlearned since.
+    /// </summary>
+    public int LearnedStamp(string skillId) => skillId is null ? 0 : _stamps.GetValueOrDefault(skillId);
+
+    /// <summary>True for the base section, and for the chosen branch once it is chosen.</summary>
+    public bool IsSectionOpen(SkillSection section) => section == SkillSection.Base || section == Branch;
+
+    /// <summary>True when the skill's rank is a milestone with no pick yet: it can't rank up until one is picked.</summary>
+    public bool NeedsPick(string skillId) =>
+        skillId is not null && _learned.TryGetValue(skillId, out var learned) && MissingPickAt(_skills[skillId], learned) is not null;
+
+    /// <summary>
+    /// The learned skill resolved at its current rank and picks, for a skill starting now. The same instance until
+    /// the record changes. False when the skill isn't learned.
+    /// </summary>
+    public bool TryResolve(string skillId, out ResolvedSkill skill)
+    {
+        skill = null!;
+        if (skillId is null) return false;
+        if (_resolved.TryGetValue(skillId, out skill!)) return true;
+        if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], out skill, out _)) return false;
+        _resolved[skillId] = skill;
+        return true;
+    }
+
+    public SkillTreeResult CanUnlock(string skillId, int level, int pointsEarned)
+    {
+        if (skillId is null || !_entries.TryGetValue(skillId, out var entry)) return SkillTreeResult.UnknownSkill;
+        if (_learned.ContainsKey(skillId)) return SkillTreeResult.AlreadyLearned;
+        if (!IsSectionOpen(_skills[skillId].Section)) return SkillTreeResult.BranchLocked;
+        if (level < entry.RequiredLevel) return SkillTreeResult.LevelTooLow;
+        if (entry.Prerequisite is { } pre && (Find(pre.SkillId)?.Rank ?? 0) < pre.Rank) return SkillTreeResult.PrerequisiteMissing;
+        return AvailablePoints(pointsEarned) < Data.PointsPerRank ? SkillTreeResult.NotEnoughPoints : SkillTreeResult.Done;
+    }
+
+    /// <summary>Learns the skill at rank 1 for <see cref="SkillTreeData.PointsPerRank"/> points.</summary>
+    public SkillTreeResult Unlock(string skillId, int level, int pointsEarned)
+    {
+        var result = CanUnlock(skillId, level, pointsEarned);
+        if (result != SkillTreeResult.Done) return result;
+        Set(new LearnedSkill(skillId));
+        PointsSpent += Data.PointsPerRank;
+        return result;
+    }
+
+    public SkillTreeResult CanRankUp(string skillId, int level, int pointsEarned)
+    {
+        if (skillId is null || !_entries.TryGetValue(skillId, out var entry)) return SkillTreeResult.UnknownSkill;
+        if (!_learned.TryGetValue(skillId, out var learned)) return SkillTreeResult.NotLearned;
+        var skill = _skills[skillId];
+        if (learned.Rank >= skill.MaxRank) return SkillTreeResult.MaxRank;
+        if (MissingPickAt(skill, learned) is not null) return SkillTreeResult.PickNeeded;
+        if (level < entry.RequiredLevel) return SkillTreeResult.LevelTooLow;
+        return AvailablePoints(pointsEarned) < Data.PointsPerRank ? SkillTreeResult.NotEnoughPoints : SkillTreeResult.Done;
+    }
+
+    /// <summary>Raises the skill one rank for <see cref="SkillTreeData.PointsPerRank"/> points.</summary>
+    public SkillTreeResult RankUp(string skillId, int level, int pointsEarned)
+    {
+        var result = CanRankUp(skillId, level, pointsEarned);
+        if (result != SkillTreeResult.Done) return result;
+        Set(_learned[skillId].WithRank(_learned[skillId].Rank + 1));
+        PointsSpent += Data.PointsPerRank;
+        return result;
+    }
+
+    public SkillTreeResult CanPick(string skillId, string modifierId)
+    {
+        if (skillId is null || !_entries.ContainsKey(skillId)) return SkillTreeResult.UnknownSkill;
+        if (!_learned.TryGetValue(skillId, out var learned)) return SkillTreeResult.NotLearned;
+        if (modifierId is null || _skills[skillId].FindModifier(modifierId) is not { } found) return SkillTreeResult.UnknownModifier;
+        if (found.Rank > learned.Rank) return SkillTreeResult.MilestoneNotReached;
+        var milestone = _skills[skillId].Milestones.First(m => m.Rank == found.Rank);
+        return learned.Modifiers.Any(id => milestone.Options.Any(o => o.Id == id)) ? SkillTreeResult.AlreadyPicked : SkillTreeResult.Done;
+    }
+
+    /// <summary>Picks one of a reached milestone's two modifiers; free, and final until a reset.</summary>
+    public SkillTreeResult Pick(string skillId, string modifierId)
+    {
+        var result = CanPick(skillId, modifierId);
+        if (result != SkillTreeResult.Done) return result;
+        var learned = _learned[skillId];
+        Set(learned.WithModifiers(learned.Modifiers.Append(modifierId)));
+        return result;
+    }
+
+    /// <summary>
+    /// Refunds every point and clears every pick: the basic set goes back to rank 1, every other skill is unlearned.
+    /// The branch stays. Refused while <paramref name="runActive"/>. <paramref name="unlearned"/> lists the skills no
+    /// longer learned, for the skillbar to clear.
+    /// </summary>
+    public SkillTreeResult Reset(bool runActive, out IReadOnlyList<string> unlearned)
+    {
+        unlearned = [];
+        if (runActive) return SkillTreeResult.RunActive;
+        unlearned = _learned.Keys.Where(id => _skills[id].Role != SkillRole.BasicSet).Order(StringComparer.Ordinal).ToArray();
+        foreach (var id in unlearned) _stamps.Remove(id);
+        _learned.Clear();
+        _resolved.Clear();
+        PointsSpent = 0;
+        LearnBasicSet();
+        Revision++;
+        return SkillTreeResult.Done;
+    }
+
+    /// <summary>
+    /// Unlearns one skill and refunds the points its ranks cost; its picks go with it (the dev console's <c>forget</c>).
+    /// A basic-set skill is always known, so it goes back to rank 1 without picks instead, refunding the ranks above 1
+    /// (rank 1 was free). Skills that need it as a prerequisite stay learned.
+    /// </summary>
+    public SkillTreeResult Forget(string skillId)
+    {
+        if (skillId is null || !_entries.ContainsKey(skillId)) return SkillTreeResult.UnknownSkill;
+        if (!_learned.TryGetValue(skillId, out var learned)) return SkillTreeResult.NotLearned;
+        if (_skills[skillId].Role == SkillRole.BasicSet)
+        {
+            PointsSpent = Math.Max(0, PointsSpent - (learned.Rank - 1) * Data.PointsPerRank);
+            Set(new LearnedSkill(skillId));
+            return SkillTreeResult.Done;
+        }
+        PointsSpent = Math.Max(0, PointsSpent - learned.Rank * Data.PointsPerRank);
+        _learned.Remove(skillId);
+        _resolved.Remove(skillId);
+        _stamps.Remove(skillId);
+        Revision++;
+        return SkillTreeResult.Done;
+    }
+
+    public SkillTreeResult CanChooseBranch(SkillSection branch, int level)
+    {
+        if (branch is not (SkillSection.BranchA or SkillSection.BranchB)) return SkillTreeResult.NotABranch;
+        if (Branch is not null) return SkillTreeResult.BranchAlreadyChosen;
+        return level < Data.AdvancedLevel ? SkillTreeResult.LevelTooLow : SkillTreeResult.Done;
+    }
+
+    /// <summary>Chooses the advanced branch: its section becomes learnable and the other one never does.</summary>
+    public SkillTreeResult ChooseBranch(SkillSection branch, int level)
+    {
+        var result = CanChooseBranch(branch, level);
+        if (result != SkillTreeResult.Done) return result;
+        Branch = branch;
+        Revision++;
+        return result;
+    }
+
+    private void LearnBasicSet()
+    {
+        foreach (var entry in Data.Entries)
+            if (_skills[entry.SkillId].Role == SkillRole.BasicSet) Learn(new LearnedSkill(entry.SkillId));
+    }
+
+    private void Learn(LearnedSkill learned)
+    {
+        if (!_stamps.ContainsKey(learned.SkillId)) _stamps[learned.SkillId] = ++_learnings;
+        _learned[learned.SkillId] = learned;
+    }
+
+    private void Set(LearnedSkill learned)
+    {
+        Learn(learned);
+        _resolved.Remove(learned.SkillId);
+        Revision++;
+    }
+
+    private static SkillMilestone? MissingPickAt(SkillData skill, LearnedSkill learned)
+    {
+        var milestone = skill.Milestones.FirstOrDefault(m => m.Rank == learned.Rank);
+        if (milestone is null) return null;
+        return learned.Modifiers.Any(id => milestone.Options.Any(o => o.Id == id)) ? null : milestone;
+    }
+}

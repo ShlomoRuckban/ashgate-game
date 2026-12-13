@@ -1,0 +1,10 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Skills/MpData.cs" id="1_mp"]
+
+[resource]
+script = ExtResource("1_mp")
+MaxMp = 100
+RegenPerSecond = 5.0
+RefillOnRevive = true
+RefillOnBossRoom = true

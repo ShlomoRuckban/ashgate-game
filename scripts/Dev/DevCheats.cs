@@ -1,7 +1,13 @@
 #if DEBUG
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Commands;
+using Ashgate.Combat.Skills;
+using Ashgate.Enemies;
+using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.Dev;
@@ -13,7 +19,20 @@ public static class DevCheats
     public const float MaxTimeScale = 4f;
     public const string DummyScene = "res://scenes/kit/TrainingDummy.tscn";
 
-    /// <summary>How far in front of the player <c>spawn_dummy</c> puts a dummy, in metres.</summary>
+    public const string DefaultEnemyKind = "basic";
+
+    /// <summary>The scene <c>spawn_enemy</c> instantiates for each kind.</summary>
+    public static readonly IReadOnlyDictionary<string, string> EnemyScenes = new Dictionary<string, string>
+    {
+        [DefaultEnemyKind] = "res://scenes/enemies/BasicEnemy.tscn",
+        ["grunt"] = "res://scenes/enemies/Grunt.tscn",
+        ["ranged"] = "res://scenes/enemies/Ranged.tscn",
+        ["heavy"] = "res://scenes/enemies/Heavy.tscn",
+        ["midboss"] = "res://scenes/enemies/MidBoss.tscn",
+        ["boss"] = "res://scenes/enemies/Boss.tscn",
+    };
+
+    /// <summary>How far in front of the player <c>spawn_dummy</c> and <c>spawn_enemy</c> put a dummy or enemy, in metres.</summary>
     public const float DummyDistance = 3f;
 
     /// <summary>Radius of the probe that keeps a spawned dummy out of walls: the dummy's 0.35 m plus a margin.</summary>
@@ -97,13 +116,54 @@ public static class DevCheats
                 return CommandResult.Error($"{NoPlayer} Give a position: spawn_dummy <x> <y> <z>.");
             }
 
-            if (GD.Load<PackedScene>(DummyScene)?.Instantiate() is not Node3D dummy)
+            if (SceneCache.Load(DummyScene)?.Instantiate() is not Node3D dummy)
                 return CommandResult.Error($"Could not load {DummyScene}.");
             dummy.Name = "DevDummy";
             scene.AddChild(dummy, forceReadableName: true);
             if (dummy is TrainingDummy trainingDummy) trainingDummy.Teleport(position);
             else dummy.GlobalPosition = position;
             return CommandResult.Success($"Spawned a training dummy at {Format(position)}{(movedOutOfWall ? " (pulled in front of a wall)" : "")}.");
+        }));
+
+        registry.Register(new ConsoleCommand("spawn_enemy", "[kind] [x y z]",
+            $"Spawns an enemy ({string.Join(", ", EnemyScenes.Keys)}; default {DefaultEnemyKind}) at a position, or {Format(DummyDistance)} m in front of the player.", args =>
+        {
+            args.ExpectCount(0, 1, 3, 4);
+            if (tree.CurrentScene is not { } scene) return CommandResult.Error("No scene is loaded.");
+            var hasKind = args.Count is 1 or 4;
+            var kind = hasKind ? args[0].ToLowerInvariant() : DefaultEnemyKind;
+            if (!EnemyScenes.TryGetValue(kind, out var path))
+                return CommandResult.Error($"Unknown enemy kind '{args[0]}'. Kinds: {string.Join(", ", EnemyScenes.Keys)}.");
+            Vector3 position;
+            var movedOutOfWall = false;
+            Vector3? atPosition = args.Count >= 3 ? ToGodot(args.Vector3(hasKind ? 1 : 0)) : null;
+            var player = Player(tree) as Node3D;
+            if (atPosition is null && player is null) return CommandResult.Error($"{NoPlayer} Give a position: spawn_enemy [kind] <x> <y> <z>.");
+            if (SceneCache.Load(path)?.Instantiate() is not Enemy enemy)
+                return CommandResult.Error($"Could not load an enemy from {path}.");
+            if (atPosition is { } at)
+            {
+                position = at;
+            }
+            else
+            {
+                var forward = -player!.GlobalBasis.Z with { Y = 0 };
+                var wanted = player.GlobalPosition + (forward.IsZeroApprox() ? Vector3.Forward : forward.Normalized()) * DummyDistance;
+                position = ClearOfWalls(player, wanted, ProbeRadius(enemy));
+                movedOutOfWall = !position.IsEqualApprox(wanted);
+            }
+
+            enemy.Name = "DevEnemy";
+            scene.AddChild(enemy, forceReadableName: true);
+            enemy.Teleport(position);
+            return CommandResult.Success($"Spawned a {kind} enemy at {Format(enemy.GlobalPosition)}{(movedOutOfWall ? " (pulled in front of a wall)" : "")}.");
+        }));
+
+        registry.Register(new ConsoleCommand("kill_all", "", "Kills every living enemy in the scene, room enemies included.", args =>
+        {
+            args.ExpectAtMost(0);
+            var killed = KillAllEnemies(tree);
+            return CommandResult.Success(killed == 1 ? "Killed 1 enemy." : $"Killed {killed} enemies.");
         }));
 
         registry.Register(new ConsoleCommand("hitboxes", "[on|off]", "Shows collision shapes. No argument flips it.", args =>
@@ -114,6 +174,68 @@ public static class DevCheats
                 ? $"Hitboxes shown ({console.Hitboxes.Count} shapes)."
                 : "Hitboxes hidden.");
         }));
+
+        registry.Register(new ConsoleCommand("learn", "<skill> [rank]",
+            "Learns a skill or raises it to a rank, ignoring level and points. No rank: one rank up (rank 1 if not learned).", args =>
+        {
+            args.ExpectCount(1, 2);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var id = args[0];
+            if (skills.Find(id) is not { } skill) return CommandResult.Error($"Unknown skill '{id}'. Skills: {string.Join(", ", skills.Skills.Select(s => s.Id))}.");
+            var current = skills.Tree.Find(id)?.Rank ?? 0;
+            var rank = args.Count == 2 ? WholeNumber(args, 1) : current + 1;
+            if (rank < 1 || rank > skill.MaxRank) throw new CommandArgException($"Rank must be from 1 to {skill.MaxRank}.");
+            if (rank < current) return CommandResult.Error($"{id} is already rank {current}. Forget it first to go lower.");
+            var refused = Learn(skills.Tree, id, rank);
+            var now = skills.Tree.Find(id)?.Rank ?? 0;
+            return refused is null
+                ? CommandResult.Success($"{id} is rank {now}.")
+                : CommandResult.Error($"{id} stopped at rank {now}: {refused}.");
+        }));
+
+        registry.Register(new ConsoleCommand("forget", "<skill>", "Unlearns a skill and refunds its points (basic-set skills go back to rank 1).", args =>
+        {
+            args.ExpectCount(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var result = skills.Tree.Forget(args[0]);
+            return result == SkillTreeResult.Done
+                ? CommandResult.Success(skills.Tree.Find(args[0]) is { } kept ? $"{args[0]} is back to rank {kept.Rank}." : $"Forgot {args[0]}.")
+                : CommandResult.Error($"Cannot forget {args[0]}: {result}.");
+        }));
+
+        registry.Register(new ConsoleCommand("mp", "[value]", "Sets the player's MP (clamped to 0 to max). No argument shows it.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var mp = skills.User.Mp;
+            if (args.Count == 1) mp.Set(WholeNumber(args, 0));
+            return CommandResult.Success($"MP {mp.Current} / {mp.Max}.");
+        }));
+    }
+
+    /// <summary>
+    /// Unlocks <paramref name="skillId"/> if needed and ranks it up to <paramref name="rank"/>, with level and points out of
+    /// the way (points are still spent). Returns why the tree refused a step, or null when it reached the rank.
+    /// </summary>
+    public static SkillTreeResult? Learn(SkillTree tree, string skillId, int rank)
+    {
+        const int anyLevel = int.MaxValue;
+        while ((tree.Find(skillId)?.Rank ?? 0) < rank)
+        {
+            var points = tree.PointsSpent + tree.Data.PointsPerRank;
+            var result = tree.IsLearned(skillId) ? tree.RankUp(skillId, anyLevel, points) : tree.Unlock(skillId, anyLevel, points);
+            if (result != SkillTreeResult.Done) return result;
+        }
+        return null;
+    }
+
+    private static PlayerSkills? LocalSkills() => PlayerController.Local?.SkillProgress;
+
+    private static int WholeNumber(CommandArgs args, int index)
+    {
+        var value = args.Float(index);
+        if (value != MathF.Floor(value)) throw new CommandArgException($"'{args[index]}' is not a whole number.");
+        return (int)Math.Clamp(value, int.MinValue, int.MaxValue);
     }
 
     /// <summary>
@@ -136,13 +258,23 @@ public static class DevCheats
     /// swept from the player at chest height, reaches without touching the
     /// room ("world" and "player_blockers").
     /// </summary>
-    private static Vector3 ClearOfWalls(Node3D player, Vector3 target)
+    /// <summary>The enemy's body radius (its "Collision" capsule) plus the dummy probe's margin; the dummy's probe for any other shape.</summary>
+    public static float ProbeRadius(Enemy enemy) =>
+        enemy.GetNodeOrNull<CollisionShape3D>("Collision")?.Shape is CapsuleShape3D capsule
+            ? Mathf.Max(capsule.Radius + ProbeMargin, DummyProbeRadius)
+            : DummyProbeRadius;
+
+    private const float ProbeMargin = DummyProbeRadius - 0.35f;
+
+    private static Vector3 ClearOfWalls(Node3D player, Vector3 target, float radius = DummyProbeRadius)
     {
         var start = player.GlobalPosition;
         var motion = target - start;
-        var query = new PhysicsShapeQueryParameters3D
+        // Freed here, not by the GC: a shape still waiting for its finalizer at exit is reported as a leaked RID.
+        using var sphere = new SphereShape3D { Radius = radius };
+        using var query = new PhysicsShapeQueryParameters3D
         {
-            Shape = new SphereShape3D { Radius = DummyProbeRadius },
+            Shape = sphere,
             Transform = new Transform3D(Basis.Identity, start + Vector3.Up * DummyProbeHeight),
             Motion = motion,
             CollisionMask = TrainingDummy.BodyMask & ~TrainingDummy.PlayerLayer,
@@ -150,6 +282,34 @@ public static class DevCheats
         var result = player.GetWorld3D().DirectSpaceState.CastMotion(query);
         var safe = result.Length > 0 ? Mathf.Clamp(result[0], 0f, 1f) : 1f;
         return start + motion * safe;
+    }
+
+    /// <summary>
+    /// Kills every living enemy under the current scene now (as <see cref="Enemy.Kill"/>: a death like any other, so
+    /// rooms count it), including ones still spawning in. Returns how many died.
+    /// </summary>
+    public static int KillAllEnemies(SceneTree tree)
+    {
+        if (tree.CurrentScene is not { } scene) return 0;
+        var tick = (long)Engine.GetPhysicsFrames();
+        var killed = 0;
+        foreach (var enemy in EnemiesUnder(scene))
+            if (enemy.Kill(tick)) killed++;
+        return killed;
+    }
+
+    private static List<Enemy> EnemiesUnder(Node root)
+    {
+        var found = new List<Enemy>();
+        var stack = new Stack<Node>();
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            var node = stack.Pop();
+            if (node is Enemy enemy && !enemy.IsQueuedForDeletion()) found.Add(enemy);
+            foreach (var child in node.GetChildren()) stack.Push(child);
+        }
+        return found;
     }
 
     private static Node? Player(SceneTree tree) => tree.GetFirstNodeInGroup(IDevCheatTarget.PlayerGroup);

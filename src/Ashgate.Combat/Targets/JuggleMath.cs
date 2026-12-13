@@ -1,3 +1,5 @@
+using Ashgate.Combat.Damage;
+
 namespace Ashgate.Combat.Targets;
 
 /// <summary>
@@ -22,33 +24,46 @@ public static class JuggleMath
         return height <= capDistance ? Math.Sqrt(2 * height / t.Gravity) : capTime + (height - capDistance) / t.MaxFallSpeed;
     }
 
+    /// <summary>
+    /// How high a launch with <paramref name="heightFactor"/> (an attack's <see cref="AttackSpec.LaunchHeightFactor"/>, kept inside its
+    /// limits) peaks above its floor, metres: the launch height times the factor and <paramref name="scale"/> (a killing blow's),
+    /// at most <see cref="TargetTuning.MaxLaunchHeight"/>.
+    /// </summary>
+    public static float LaunchPeakHeight(TargetTuning t, float heightFactor = 1f, float scale = 1f) =>
+        MathF.Min(t.LaunchHeight * AttackSpec.ClampLaunchHeightFactor(heightFactor) * scale, TargetTuning.MaxLaunchHeight);
+
     /// <summary>Airtime of a launch from the floor with no further hits, in seconds.</summary>
-    public static double LaunchAirtimeSeconds(TargetTuning t) => RiseSeconds(t, t.LaunchHeight) + FallSeconds(t, t.LaunchHeight);
+    public static double LaunchAirtimeSeconds(TargetTuning t, float heightFactor = 1f)
+    {
+        var height = LaunchPeakHeight(t, heightFactor);
+        return RiseSeconds(t, height) + FallSeconds(t, height);
+    }
 
     /// <summary>
     /// Highest pop <paramref name="index"/> (0-based) can peak above the launch floor, metres: each
     /// pop peaks at least <see cref="TargetTuning.PopPeakDrop"/> below the launch or pop before it,
     /// and a hit that wouldn't lift the target isn't a pop and leaves its motion alone.
     /// </summary>
-    public static double PopPeakHeight(TargetTuning t, int index) => Math.Max(0, t.LaunchHeight - (index + 1) * (double)t.PopPeakDrop);
+    public static double PopPeakHeight(TargetTuning t, int index, float heightFactor = 1f) =>
+        Math.Max(0, LaunchPeakHeight(t, heightFactor) - (index + 1) * (double)t.PopPeakDrop);
 
     /// <summary>Longest airtime pop <paramref name="index"/> can leave: its rise, then a fall from its highest peak.</summary>
-    public static double PopAirtimeSeconds(TargetTuning t, int index)
+    public static double PopAirtimeSeconds(TargetTuning t, int index, float heightFactor = 1f)
     {
-        var peak = PopPeakHeight(t, index);
+        var peak = PopPeakHeight(t, index, heightFactor);
         return peak > 0 ? RiseSeconds(t, Math.Min(t.PopRise(index), peak)) + FallSeconds(t, peak) : 0;
     }
 
     /// <summary>
     /// Most ticks of the target's own clock from a launch to landing, whatever
     /// basic hits land in between: the launch's airtime plus each pop's, each
-    /// rounded up to whole ticks plus one tick of slack.
+    /// rounded up to whole ticks plus one tick of slack. <paramref name="heightFactor"/> is the launching attack's.
     /// </summary>
-    public static int AirtimeBoundTicks(TargetTuning t, double tickSeconds = TargetStateMachine.DefaultTickSeconds)
+    public static int AirtimeBoundTicks(TargetTuning t, double tickSeconds = TargetStateMachine.DefaultTickSeconds, float heightFactor = 1f)
     {
         int Ticks(double seconds) => (int)Math.Ceiling(seconds / tickSeconds - 1e-9) + 1;
-        var total = Ticks(LaunchAirtimeSeconds(t));
-        for (var i = 0; i < t.PopCount; i++) total += Ticks(PopAirtimeSeconds(t, i));
+        var total = Ticks(LaunchAirtimeSeconds(t, heightFactor));
+        for (var i = 0; i < t.PopCount; i++) total += Ticks(PopAirtimeSeconds(t, i, heightFactor));
         return total;
     }
 }

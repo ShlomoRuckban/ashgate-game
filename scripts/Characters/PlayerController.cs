@@ -1,12 +1,17 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
+using Ashgate.Combat.Players;
+using Ashgate.Combat.Skills;
 using Ashgate.Controls;
 using Ashgate.Dev;
 using Ashgate.Hits;
+using Ashgate.Run;
+using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -71,6 +76,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Prefix of the attack ids the resolver knows this character's attacks by (<c>warrior.L1</c>).</summary>
     [Export] public string AttackIdPrefix { get; set; } = "warrior";
 
+    /// <summary>The skill <c>S+LMB</c> on the ground starts as the launcher (<c>config/skills/warrior_launcher.tres</c>).</summary>
+    [ExportGroup("Skills")]
+    [Export] public string LaunchSkillId { get; set; } = "warrior.launcher";
+
+    /// <summary>
+    /// Which player's session progress (skills, skillbar, MP, cooldowns; <see cref="SkillSession"/>) this body uses. It
+    /// stays the same across scenes, unlike the node; the one local player is 1 until online play.
+    /// </summary>
+    [Export] public long PlayerId { get; set; } = 1;
+
     /// <summary>How far past this tick's attack motion the ledge probe looks for floor.</summary>
     [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float LedgeProbeMargin { get; set; } = 0.1f;
 
@@ -90,6 +105,38 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     [ExportGroup("Guard")]
     [Export] public GuardData? GuardFrames { get; set; }
 
+    /// <summary>Flinch, knockdown and get-up data (<c>config/player_reactions.tres</c>). Missing = built-in defaults, with a warning.</summary>
+    [ExportGroup("Hit reactions")]
+    [Export] public ReactionData? Reactions { get; set; }
+
+    /// <summary>The cap on freezes from hits the player takes (<c>config/freeze_budget.tres</c>). Missing = built-in defaults, with a warning.</summary>
+    [Export] public FreezeBudgetData? ReceivedFreezeBudget { get; set; }
+
+    /// <summary>How far the visual tips back during a flinch (placeholder pose).</summary>
+    [Export(PropertyHint.Range, "0,45,0.5,suffix:°")] public float FlinchLeanDegrees { get; set; } = 12f;
+
+    /// <summary>How far the visual tips over while floored (placeholder pose).</summary>
+    [Export(PropertyHint.Range, "0,90,0.5,suffix:°")] public float KnockdownTiltDegrees { get; set; } = 80f;
+
+    /// <summary>HP and revive data (<c>config/player_life.tres</c>). Missing = built-in defaults, with a warning.</summary>
+    [ExportGroup("Life")]
+    [Export] public PlayerLifeData? LifeData { get; set; }
+
+    /// <summary>How far the visual tips over while dead (placeholder pose).</summary>
+    [Export(PropertyHint.Range, "0,90,0.5,suffix:°")] public float DeadTiltDegrees { get; set; } = 90f;
+
+    /// <summary>Frames the body stays solid, then see-through, while the revive invulnerability runs (placeholder cue).</summary>
+    [Export(PropertyHint.Range, "1,30,1,suffix:frames")] public int ReviveBlinkFrames { get; set; } = 4;
+
+    /// <summary>How see-through the body is on the cue's faded frames (0 solid, 1 invisible).</summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float ReviveBlinkTransparency { get; set; } = 0.7f;
+
+    /// <summary>The revive invulnerability cue is running (set each physics frame).</summary>
+    public bool ReviveCueRunning { get; private set; }
+
+    /// <summary>The body is see-through this frame (one of the cue's faded frames).</summary>
+    public bool BodyFaded { get; private set; }
+
     /// <summary>Least horizontal speed off an enemy the player landed on: enemies are never floor.</summary>
     [ExportGroup("Enemies")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
@@ -100,9 +147,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedMotorActions? _actions;
     private BufferedAttackActions? _attackActions;
     private BufferedLaunchActions? _launchActions;
+    private BufferedSkillActions? _skillActions;
     private BufferedDownAttackActions? _downAttackActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
-    private Hitbox? _launcherHitbox;
+    private readonly Dictionary<string, SkillHitbox> _skillHitboxes = [];
+    private PlayerSkills? _skillProgress;
+    private int _syncedTreeRevision = -1;
+    private ResolvedSkill? _syncedSkill;
     private Hitbox? _downAttackHitbox;
     private readonly List<Hitbox> _airHitboxes = [];
     private Hitbox? _slamHitbox;
@@ -127,10 +178,41 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Dev cheat: hits are ignored (<see cref="HitRules"/>). Only the dev console sets it.</summary>
     public bool GodMode { get; set; }
 
-    /// <summary>In the dodge's invulnerable window, as of the latest physics tick.</summary>
-    public bool IsInvulnerable => _motor.IsInvulnerable;
+    /// <summary>
+    /// Set when the dungeon run ends (cleared or failed): hits are ignored like god mode, so a zone or shot still in flight
+    /// can't hurt or kill the player behind the results screen. A new scene makes a new player without it.
+    /// </summary>
+    public bool ImmuneAfterRun { get; set; }
+
+    /// <summary>In the dodge's, the get-up's or the revive's invulnerable window, as of the latest physics tick.</summary>
+    public bool IsInvulnerable => _motor.IsInvulnerable || Life.IsInvulnerable;
 
     public Team Team => Team.Players;
+
+    /// <summary>HP, death and revives. Replaced when the motor is built (the data is read then).</summary>
+    public PlayerLife Life { get; private set; } = new(0, new PlayerLifeTuning());
+
+    /// <summary>Not dead and not out: enemies target only living players, and only a living player seals a room.</summary>
+    public bool IsLiving => Life.IsLiving;
+
+    /// <summary>Whether <paramref name="node"/> (a node in the player group) counts as a living player; nodes that aren't a <see cref="PlayerController"/> always do.</summary>
+    public static bool IsLivingPlayer(Node node) => node is not PlayerController player || player.IsLiving;
+
+    /// <summary>The "damage taken" event: a landed hit took HP, with the HP lost (overkill not counted).</summary>
+    public event Action<int>? TookDamage;
+
+    /// <summary>Raised on the tick HP reaches 0 (before <see cref="WentOut"/> when it was the last revive).</summary>
+    public event Action? Died;
+
+    /// <summary>Raised when a death used the run's last revive: the player stays out.</summary>
+    public event Action? WentOut;
+
+    public event Action? Revived;
+
+    /// <summary>Deaths since the scene started.</summary>
+    public int Deaths { get; private set; }
+
+    public int Revives { get; private set; }
 
     /// <summary>
     /// World (physics) tick of the latest fresh guard press, or -1. The world tick,
@@ -138,16 +220,31 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     public long FreshGuardPressTick { get; private set; } = -1;
 
-    /// <summary>The state the resolver decides hits by, with the raised guard (null when not guarding).</summary>
-    public TargetSnapshot HitState => new(IsInvulnerable, GodMode, Team,
-        Guard: _motor.IsGuarding ? new GuardSnapshot(FreshGuardPressTick, _motor.Guard.PerfectGuardTicks, _motor.Guard.ArcDegrees) : null);
+    /// <summary>
+    /// The state the resolver decides hits by, with the raised guard (null when not guarding), the posture (attacks pass over a
+    /// floored, getting-up or dead player) and the HP left (a hit takes at most that).
+    /// </summary>
+    public TargetSnapshot HitState => new(IsInvulnerable, GodMode || ImmuneAfterRun, Team, _motor.Posture,
+        Guard: _motor.GuardFor(FreshGuardPressTick), HpLeft: Life.Hp);
+
+    /// <summary>Landed hits that started a flinch.</summary>
+    public int Flinches { get; private set; }
+
+    /// <summary>Landed hits that floored the player.</summary>
+    public int Knockdowns { get; private set; }
+
+    /// <summary>World (physics) tick of the latest hit that started a flinch or a knockdown, or -1.</summary>
+    public long LastReactionTick { get; private set; } = -1;
+
+    /// <summary>Received-hit freeze ticks the latest landed hit added (after the freeze budget).</summary>
+    public int LastReceivedFreezeTicks { get; private set; }
 
     /// <summary>Hits stopped by the guard (blocked or perfect guard).</summary>
     public int HitsGuarded { get; private set; }
 
     public int PerfectGuards { get; private set; }
 
-    /// <summary>Total damage from hits that landed. There is no health yet (M3), so nothing else happens.</summary>
+    /// <summary>Total damage of the hits that landed (each capped at the HP left by the resolver).</summary>
     public int DamageTaken { get; private set; }
 
     public int HitsTaken { get; private set; }
@@ -162,6 +259,15 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>Problems found in the attack data at start (empty when the file was fine).</summary>
     public IReadOnlyList<string> AttackDataProblems { get; private set; } = [];
+
+    /// <summary>Problems found in the skill data, the skill input timing, the MP data and the tree when the skills were built (empty when all was fine).</summary>
+    public IReadOnlyList<string> SkillDataProblems { get; private set; } = [];
+
+    /// <summary>This player's session skill progress (tree, skillbar, MP, cooldowns), or null before the motor is built.</summary>
+    public PlayerSkills? SkillProgress => _skillProgress;
+
+    /// <summary>The skill input timing in use, after the long-press check against this player's L1 and dodge.</summary>
+    public SkillInputTuning SkillInputTuning => _skillActions?.Input.Tuning ?? new SkillInputTuning();
 
     /// <summary>Resolved hits of this player's attacks that landed (outcome Hit).</summary>
     public int HitsDealt { get; private set; }
@@ -195,8 +301,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         else
         {
             Local = this;
+            _input.BufferCleared += DropPendingGuardPress;
         }
         _visual = GetNodeOrNull<Node3D>(VisualPath);
+        _bodyMeshes.Clear();
+        if (_visual is not null) CollectMeshes(_visual);
 
         var sword = GetNodeOrNull<Node3D>(WeaponSocketPath);
         var shield = GetNodeOrNull<Node3D>(ShieldSocketPath);
@@ -213,14 +322,22 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
         // On first entry _Ready sets it (the input is found there); this restores it when the player re-enters the tree.
-        if (_input is not null) Local = this;
+        if (_input is not null)
+        {
+            Local = this;
+            _input.BufferCleared += DropPendingGuardPress;
+        }
     }
 
     public override void _ExitTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
         if (Local == this) Local = null;
+        if (_input is not null) _input.BufferCleared -= DropPendingGuardPress;
     }
+
+    /// <summary>A Q press kept through hit-stop is a buffered press too: clearing the input buffer drops it.</summary>
+    private void DropPendingGuardPress() => _pendingGuardPressTick = -1;
 
     private void BuildMotor()
     {
@@ -233,6 +350,15 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (GuardFrames is null) GD.PushWarning($"[player] {Name}: no GuardFrames resource; using the default guard data");
         var guard = (GuardFrames?.ToTuning() ?? new GuardTuning()).Sanitized(out var guardProblems);
         foreach (var p in guardProblems) GD.PushWarning($"[player] {Name}: guard {p}");
+        if (Reactions is null) GD.PushWarning($"[player] {Name}: no Reactions resource; using the default hit reactions");
+        var reactions = (Reactions?.ToTuning() ?? new ReactionTuning()).Sanitized(out var reactionProblems);
+        foreach (var p in reactionProblems) GD.PushWarning($"[player] {Name}: reactions {p}");
+        if (ReceivedFreezeBudget is null) GD.PushWarning($"[player] {Name}: no ReceivedFreezeBudget resource; using the default freeze budget");
+        var budget = (ReceivedFreezeBudget?.ToBudget() ?? new Ashgate.Combat.Timing.FreezeBudget()).Sanitized(out var budgetProblems);
+        foreach (var p in budgetProblems) GD.PushWarning($"[player] {Name}: freeze budget {p}");
+        input.Clock.HitStop.Budget = budget;
+        if (LifeData is null) GD.PushWarning($"[player] {Name}: no LifeData resource; using the default HP and revives");
+        UseLife(LifeData?.ToTuning() ?? new PlayerLifeTuning());
 
         var attackProblems = new List<string>();
         if (Attacks is null) attackProblems.Add("no Attacks resource; using the default chains");
@@ -242,20 +368,66 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         foreach (var p in attackProblems) GD.PushWarning($"[player] {Name}: attacks: {p}");
         AttackDataProblems = attackProblems;
 
-        _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks, guard);
+        _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks, guard, reactions);
+        input.HoldsPressAge = () => _motor.IsReacting;
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
-        _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks);
+        BuildSkills(attacks, dodge);
+        // A sequence's last click stays unconsumed for the skill buffer, though it waits as a basic attack only for the click buffer.
+        _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks, _skillActions!.Input.Tuning.BufferTicks);
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
         _downAttackActions = new BufferedDownAttackActions(input.Buffer, attacks.BufferTicks);
         BuildHitboxes(attacks);
     }
 
-    /// <summary>One hitbox per chain step (ground and aerial), one each for the launcher, the down attack and the slam; each <see cref="AttackSpec"/> comes from the attack data.</summary>
+    /// <summary>
+    /// The skill actions from this player's session record (<see cref="SkillSession"/>): its skills, tree, skillbar and
+    /// MP and cooldowns, with the skill input timing checked against <paramref name="attacks"/>' L1 and the dodge.
+    /// </summary>
+    private void BuildSkills(AttackChainTuning attacks, DodgeTuning dodge)
+    {
+        var input = _input!;
+        var catalog = SkillCatalog.Current;
+        var progress = SkillSession.For(PlayerId);
+        _skillProgress = progress;
+        var problems = new List<string>(catalog.Problems);
+        var timing = catalog.Input.Checked(attacks.Left[0], dodge, out var timingProblems);
+        problems.AddRange(timingProblems.ConvertAll(p => $"skill input: {p}"));
+        if (timing.BufferTicks > input.Buffer.WindowTicks)
+            problems.Add($"skill input: {nameof(SkillInputTuning.BufferTicks)} {timing.BufferTicks} is longer than the input buffer window {input.Buffer.WindowTicks}; presses count for {input.Buffer.WindowTicks}");
+        var skillInput = new SkillInput(progress.Skills, ResolveSkill, timing);
+        problems.AddRange(skillInput.Problems.Select(p => $"skill input: {p}"));
+        problems.AddRange(progress.Problems);
+        var launch = progress.Find(LaunchSkillId) is null ? null : LaunchSkillId;
+        if (launch is null) problems.Add($"no skill '{LaunchSkillId}' to launch with; S+LMB on the ground is a plain click");
+        foreach (var p in problems.Skip(catalog.Problems.Count)) GD.PushWarning($"[player] {Name}: {p}");
+        SkillDataProblems = problems;
+        // No Wrath gauge and no movement skill exist in the game yet, so neither is passed.
+        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch);
+        _syncedTreeRevision = -1;
+    }
+
+    private ResolvedSkill? ResolveSkill(string id) => _skillProgress is { } p && p.Tree.TryResolve(id, out var skill) ? skill : null;
+
+    /// <summary>
+    /// Picks up this player's session record again after it was replaced (<see cref="SkillSession.Replace"/>, scenarios),
+    /// rebuilding the skill actions and the skill hitboxes. Call it while no skill runs.
+    /// </summary>
+    public void ReloadSkills()
+    {
+        if (_input is null) return;
+        CancelHitboxes();
+        BuildSkills(_motor.Chain.Tuning, _motor.Dodge);
+        SyncSkillHitboxes();
+    }
+
+    /// <summary>
+    /// One hitbox per chain step (ground and aerial), one each for the down attack and the slam, each <see cref="AttackSpec"/>
+    /// from the attack data; and one per hit of each learned skill (<see cref="SyncSkillHitboxes"/>).
+    /// </summary>
     private void BuildHitboxes(AttackChainTuning attacks)
     {
         foreach (var box in _hitboxes.Values) box.QueueFree();
         _hitboxes.Clear();
-        _launcherHitbox?.QueueFree();
         _downAttackHitbox?.QueueFree();
         foreach (var box in _airHitboxes) box.QueueFree();
         _airHitboxes.Clear();
@@ -272,9 +444,79 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 _hitboxes[step] = AddHitbox($"Hitbox{StepName(step)}", AttackId(step), chain[i], AttackKind.Basic);
             }
         }
-        _launcherHitbox = AddHitbox("HitboxLauncher", LauncherAttackId, attacks.Launcher, AttackKind.Launcher);
         _downAttackHitbox = AddHitbox("HitboxDownAttack", DownAttackId, attacks.DownAttack, AttackKind.DownAttack);
+        SyncSkillHitboxes();
     }
+
+    /// <summary>A skill hit's hitbox and the gameplay tick it was last stepped on.</summary>
+    private sealed class SkillHitbox(Hitbox box)
+    {
+        public Hitbox Box { get; } = box;
+
+        public long SteppedTick { get; set; } = long.MinValue;
+    }
+
+    /// <summary>
+    /// One hitbox per hit of every learned skill at its current rank and picks, plus the running skill's (it keeps the
+    /// rank it started with, plan assumption 10), each registering its hit's own spec. Runs when the tree changes or
+    /// another skill starts or ends, so a rank-up's new hits are ready for the next start and the old rank's hitboxes
+    /// go once nothing uses them.
+    /// </summary>
+    private void SyncSkillHitboxes()
+    {
+        if (_skillProgress is not { } progress) return;
+        var running = _motor.Chain.Skill;
+        if (progress.Tree.Revision == _syncedTreeRevision && ReferenceEquals(running, _syncedSkill)) return;
+        _syncedTreeRevision = progress.Tree.Revision;
+        _syncedSkill = running;
+        var wanted = new Dictionary<string, ResolvedSkillHit>();
+        foreach (var learned in progress.Tree.Learned)
+            if (progress.Tree.TryResolve(learned.SkillId, out var skill))
+                foreach (var hit in skill.Hits) wanted[hit.AttackId] = hit;
+        if (running is not null)
+            foreach (var hit in running.Hits) wanted[hit.AttackId] = hit;
+        foreach (var (id, slot) in _skillHitboxes.ToList())
+        {
+            if (wanted.ContainsKey(id)) continue;
+            // Not the running skill's, so a live one belongs to a skill that just ended or was cut short: it stops now anyway.
+            slot.Box.Cancel();
+            slot.Box.QueueFree();
+            _skillHitboxes.Remove(id);
+        }
+        foreach (var (id, hit) in wanted)
+            if (!_skillHitboxes.ContainsKey(id)) _skillHitboxes[id] = new SkillHitbox(AddSkillHitbox(hit));
+    }
+
+    private Hitbox AddSkillHitbox(ResolvedSkillHit hit)
+    {
+        var spec = hit.Spec;
+        var size = ToGodot(hit.Hit.HitboxSize);
+        var box = new Hitbox
+        {
+            Name = $"HitboxSkill_{hit.AttackId.Replace('.', '_')}",
+            AttackId = spec.Id,
+            Spec = spec,
+            Damage = spec.Damage,
+            GuardBreak = spec.GuardBreak,
+            Kind = spec.Kind,
+            Size = size,
+            // Hitbox.Offset is the box's bottom centre; the data gives its centre.
+            Offset = ToGodot(hit.Hit.HitboxOffset) - new Vector3(0, size.Y / 2, 0),
+            Attacker = this,
+            Team = Team,
+            HitStopTicks = spec.Reaction.HitStopTicks,
+            KnockbackDistance = spec.Reaction.KnockbackDistance,
+            KnockbackTicks = spec.Reaction.KnockbackTicks,
+        };
+        AddChild(box);
+        return box;
+    }
+
+    /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.r1.h1</c>), or null when that hit has none now.</summary>
+    public Hitbox? SkillHitboxOf(string attackId) => _skillHitboxes.TryGetValue(attackId, out var slot) ? slot.Box : null;
+
+    /// <summary>The attack ids that have a skill hitbox now.</summary>
+    public IReadOnlyCollection<string> SkillHitboxIds => _skillHitboxes.Keys;
 
     private Hitbox AddHitbox(string name, string attackId, AttackData data, AttackKind kind)
     {
@@ -304,6 +546,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var frame = input.Frame;
         // A Q press made while the clock is paused (hit-stop) is kept for the next step, with the world tick it was made on.
         if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = (long)Engine.GetPhysicsFrames();
+        // Every world tick, hit-stop included: a freeze can't stretch the revive window.
+        Life.Step();
+        UpdateReviveCue();
         // One motor step per gameplay tick: none while the clock is paused.
         if (input.Tick == _lastStepTick)
         {
@@ -317,14 +562,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var attacks = _attackActions!;
         var launches = _launchActions!;
         var downAttacks = _downAttackActions!;
-        actions.Now = input.Tick;
-        attacks.Now = input.Tick;
-        launches.Now = input.Tick;
-        downAttacks.Now = input.Tick;
-        // A click, F or H buffered just before the menu or console opened must not fire behind it or after it closes.
+        var skills = _skillActions!;
+        actions.Now = input.BufferTick;
+        attacks.Now = input.BufferTick;
+        launches.Now = input.BufferTick;
+        downAttacks.Now = input.BufferTick;
+        skills.Now = input.BufferTick;
+        // A click, skill key, F or H buffered just before the menu or console opened must not fire behind it or after it closes.
         if (!input.Active)
         {
             attacks.DropAttacks();
+            skills.DropKeys();
             downAttacks.DropDownAttacks();
             actions.DropHolster();
         }
@@ -334,14 +582,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var enemyPush = onEnemy ? new System.Numerics.Vector2(away.X, away.Z) * SlideOffEnemySpeed : System.Numerics.Vector2.Zero;
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance,
-                onEnemy, enemyPush),
+                onEnemy, enemyPush, frame.IsHeld(HeldButtons.AttackLeft), frame.IsHeld(HeldButtons.Dodge)),
             StandsOnFloor,
             actions,
             (float)delta,
             attacks,
             launches,
-            downAttacks);
+            downAttacks,
+            skills);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
+        if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
+            && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
         // A block's pushback never carries the guard off a ledge.
         var push = _motor.PushbackVelocity;
@@ -375,7 +626,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var length = step.Length();
         if (length < 1e-5f) return true;
         var ahead = GlobalPosition + step / length * (length + LedgeProbeMargin);
-        var query = PhysicsRayQueryParameters3D.Create(ahead + Vector3.Up * LedgeProbeDepth, ahead + Vector3.Down * LedgeProbeDepth, LedgeProbeMask);
+        using var query = PhysicsRayQueryParameters3D.Create(ahead + Vector3.Up * LedgeProbeDepth, ahead + Vector3.Down * LedgeProbeDepth, LedgeProbeMask);
         return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
     }
 
@@ -387,7 +638,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         // From a little above the feet, so a body resting on a surface still finds it.
         var from = GlobalPosition + Vector3.Up * 0.05f;
-        var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * FloorProbeRange, LedgeProbeMask | TrainingDummy.EnemiesLayer);
+        using var query = PhysicsRayQueryParameters3D.Create(from, from + Vector3.Down * FloorProbeRange, LedgeProbeMask | TrainingDummy.EnemiesLayer);
         var hit = GetWorld3D().DirectSpaceState.IntersectRay(query);
         return hit.Count > 0 ? MathF.Max(0f, GlobalPosition.Y - hit["position"].AsVector3().Y) : float.PositiveInfinity;
     }
@@ -410,11 +661,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>The hitbox of <paramref name="step"/>, or null when the chain has no such step.</summary>
     public Hitbox? HitboxOf(ChainStep step) => _hitboxes.GetValueOrDefault(step);
 
-    /// <summary>The attack id the resolver knows the launcher by (<c>warrior.launcher</c>).</summary>
-    public string LauncherAttackId => $"{AttackIdPrefix}.launcher";
+    /// <summary>
+    /// The attack id the resolver knows the launch skill's first hit by at its current rank and picks
+    /// (<c>warrior.launcher.r1.h1</c>); a launcher already running keeps the id it started with (<see cref="CharacterMotor.Chain"/>).
+    /// </summary>
+    public string LauncherAttackId => ResolveSkill(LaunchSkillId) is { Hits.Count: > 0 } launcher ? launcher.Hits[0].AttackId : $"{LaunchSkillId}.r1.h1";
 
-    /// <summary>The launcher's hitbox (null before the motor is built).</summary>
-    public Hitbox? LauncherHitbox => _launcherHitbox;
+    /// <summary>The launch skill at its current rank and picks (the next launcher's), or null when there is none.</summary>
+    public ResolvedSkill? LaunchSkill => ResolveSkill(LaunchSkillId);
+
+    /// <summary>The hitbox of <see cref="LauncherAttackId"/> (null before the motor is built).</summary>
+    public Hitbox? LauncherHitbox => SkillHitboxOf(LauncherAttackId);
 
     /// <summary>The attack id the resolver knows the down attack by (<c>warrior.down_attack</c>).</summary>
     public string DownAttackId => $"{AttackIdPrefix}.down_attack";
@@ -430,10 +687,38 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         var chain = _motor.Chain;
         foreach (var (step, box) in _hitboxes) StepHitbox(box, chain.Step == step);
-        if (_launcherHitbox is { } launcher) StepHitbox(launcher, chain.IsLauncher);
         if (_downAttackHitbox is { } down) StepHitbox(down, chain.IsDownAttack);
         for (var i = 0; i < _airHitboxes.Count; i++) StepHitbox(_airHitboxes[i], chain.AirStep == i + 1);
         if (_slamHitbox is { } slam) StepHitbox(slam, chain.IsSlam);
+        StepSkillHitboxes();
+    }
+
+    /// <summary>
+    /// Each hit of the running skill has its own hitbox and activation, switched on on the first tick of the hit's own
+    /// window and live through it (<see cref="AttackChain.IsSkillHitLive"/>); a later hit can hit the same target again.
+    /// Every other skill hitbox is switched off.
+    /// </summary>
+    private void StepSkillHitboxes()
+    {
+        SyncSkillHitboxes();
+        var chain = _motor.Chain;
+        var tick = _lastStepTick;
+        if (chain.Skill is { } skill)
+        {
+            for (var i = 0; i < skill.Hits.Count; i++)
+            {
+                if (!_skillHitboxes.TryGetValue(skill.Hits[i].AttackId, out var slot)) continue;
+                var window = skill.Hits[i].Hit.Window;
+                var live = chain.IsSkillHitLive(i);
+                if (live && chain.Tick == window.Start) slot.Box.Activate(window.End - window.Start + 1);
+                if (!slot.Box.IsActive) continue;
+                slot.SteppedTick = tick;
+                if (live) slot.Box.Step();
+                else slot.Box.Cancel();
+            }
+        }
+        foreach (var slot in _skillHitboxes.Values)
+            if (slot.SteppedTick != tick && slot.Box.IsActive) slot.Box.Cancel();
     }
 
     private void StepHitbox(Hitbox box, bool current)
@@ -449,7 +734,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private void CancelHitboxes()
     {
         foreach (var box in _hitboxes.Values) box.Cancel();
-        _launcherHitbox?.Cancel();
+        foreach (var slot in _skillHitboxes.Values) slot.Box.Cancel();
         _downAttackHitbox?.Cancel();
         foreach (var box in _airHitboxes) box.Cancel();
         _slamHitbox?.Cancel();
@@ -479,13 +764,35 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Whether the gameplay clock is frozen by hit-stop on the current physics tick.</summary>
     public bool InHitStop => _input is { } input && input.Clock.HitStop.Holds((long)Engine.GetPhysicsFrames());
 
+    /// <summary>
+    /// A resolved hit on the player. A landed one freezes the clock for its hit-stop under the freeze budget, then
+    /// flinches or floors the player and pushes them along the event's <see cref="HitEvent.Push"/> (the motor decides).
+    /// </summary>
     public void ApplyHit(HitEvent hit)
     {
         if (hit.Outcome.Lands())
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
-            StartHitStop(hit);
+            LastReceivedFreezeTicks = hit.Reaction.HitStopTicks > 0 && _input is not null
+                ? _input.Clock.HitStop.StartReceived(hit.Tick, hit.Reaction.HitStopTicks)
+                : 0;
+            // An orange (guard-breaking) attack flinches through super armor; the event doesn't carry the flag, its spec does.
+            var guardBreak = HitPipeline.Instance?.Attack(hit.AttackId)?.GuardBreak ?? false;
+            var reaction = _motor.TakeHit(hit.Outcome, hit.Push, hit.Reaction, 1f / GameTime.BaseTicksPerSecond, guardBreak);
+            if ((reaction & (MotorEvents.Flinched | MotorEvents.KnockedDown)) != 0)
+            {
+                if ((reaction & MotorEvents.Flinched) != 0) Flinches++;
+                else Knockdowns++;
+                LastReactionTick = hit.Tick;
+                // The cancelled swing stops hitting at once, and an earlier guard press can't make the next guard perfect.
+                CancelHitboxes();
+                FreshGuardPressTick = -1;
+                UpdateVisual();
+            }
+            var life = Life.TakeDamage(hit.Damage, hit.Tick, RunState.Current);
+            if ((life & LifeEvents.DamageTaken) != 0) TookDamage?.Invoke(Life.LastDamageTaken);
+            if ((life & LifeEvents.Died) != 0) OnDied((life & LifeEvents.Out) != 0);
         }
         else
         {
@@ -500,10 +807,69 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         HitReceived?.Invoke(hit.Outcome, hit.Damage);
     }
 
-    /// <summary>Moves the player to <paramref name="position"/> at rest, facing <paramref name="yaw"/> (radians).</summary>
+    /// <summary>
+    /// HP reached 0 on this tick: the player falls and can't act (the motor's dead state), the swing in progress stops,
+    /// and every buffered press is dropped. Then "died" and, with no revive left, "out".
+    /// </summary>
+    private void OnDied(bool outOfRevives)
+    {
+        _motor.Die();
+        Deaths++;
+        CancelHitboxes();
+        FreshGuardPressTick = -1;
+        _input?.ClearBuffer();
+        UpdateVisual();
+        Died?.Invoke();
+        if (outOfRevives) WentOut?.Invoke();
+    }
+
+    /// <summary>
+    /// Revives a dead player where they lie, with full HP and the revive's invulnerable window, and drops every buffered
+    /// press again. Returns false (nothing changes) unless dead with a revive offered.
+    /// </summary>
+    public bool Revive()
+    {
+        if (!Life.CanRevive) return false;
+        Life.Revive((long)Engine.GetPhysicsFrames(), RunState.Current);
+        _motor.Revive();
+        if (_skillProgress?.User.Mp is { Tuning.RefillOnRevive: true } mp) mp.Refill();
+        Revives++;
+        FreshGuardPressTick = -1;
+        _input?.ClearBuffer();
+        UpdateVisual();
+        Revived?.Invoke();
+        return true;
+    }
+
+    /// <summary>Replaces the life data of a living player, who starts again at full HP (scenarios). Ignored while dead or out.</summary>
+    public void UseLifeTuning(PlayerLifeTuning tuning)
+    {
+        if (!Life.IsLiving) return;
+        UseLife(tuning);
+    }
+
+    private void UseLife(PlayerLifeTuning tuning)
+    {
+        var name = Name;
+        Life = new PlayerLife(GetInstanceId(), tuning) { Warn = message => GD.PushWarning($"[player] {name}: {message}") };
+        foreach (var p in Life.Problems) GD.PushWarning($"[player] {Name}: life {p}");
+    }
+
+    /// <summary>
+    /// The "entered boss room" hook: refills a living player's HP when the life data says so, and their MP when the MP
+    /// data says so. Returns whether HP was refilled.
+    /// </summary>
+    public bool EnterBossRoom()
+    {
+        if (Life.IsLiving && _skillProgress?.User.Mp is { Tuning.RefillOnBossRoom: true } mp) mp.Refill();
+        return Life.RefillForBossRoom();
+    }
+
+    /// <summary>Moves the player to <paramref name="position"/> at rest, facing <paramref name="yaw"/> (radians). A dead player stays dead.</summary>
     public void Teleport(Vector3 position, float yaw = 0f)
     {
         _motor.Reset(yaw);
+        if (!Life.IsLiving) _motor.Die();
         FreshGuardPressTick = -1;
         _pendingGuardPressTick = -1;
         _input?.Clock.HitStop.Clear();
@@ -519,6 +885,32 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Dev console teleport: keeps the current facing.</summary>
     public void TeleportTo(Vector3 position) => Teleport(position, _motor.Yaw);
 
+    /// <summary>
+    /// Placeholder cue: the body blinks see-through while the revive invulnerability runs (PROVENANCE.md). Mesh transparency,
+    /// not <c>Visible</c>: the camera owns the body's visibility (it hides it when the arm is short).
+    /// </summary>
+    private void UpdateReviveCue()
+    {
+        ReviveCueRunning = Life.IsInvulnerable;
+        var blink = Math.Max(1, ReviveBlinkFrames);
+        var faded = ReviveCueRunning && (long)Engine.GetPhysicsFrames() / blink % 2 == 1;
+        if (faded == BodyFaded) return;
+        BodyFaded = faded;
+        foreach (var mesh in _bodyMeshes)
+            if (IsInstanceValid(mesh)) mesh.Transparency = faded ? ReviveBlinkTransparency : 0f;
+    }
+
+    private void CollectMeshes(Node node)
+    {
+        foreach (var child in node.GetChildren())
+        {
+            if (child is GeometryInstance3D mesh) _bodyMeshes.Add(mesh);
+            CollectMeshes(child);
+        }
+    }
+
+    private readonly List<GeometryInstance3D> _bodyMeshes = [];
+
     private void UpdateVisual()
     {
         // Stow first: on the tick an attack press draws, the swing's pose must win.
@@ -530,6 +922,21 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var t = _motor.Tuning.LandingTicks > 0 ? (float)_motor.LandingTicksLeft / _motor.Tuning.LandingTicks : 0f;
         var squash = LandingSquash * t;
         _visual.Scale = new Vector3(1 + squash * 0.5f, 1 - squash, 1 + squash * 0.5f);
+        _visual.Rotation = new Vector3(Mathf.DegToRad(ReactionTilt()), 0, 0);
+    }
+
+    /// <summary>Placeholder pose, tipping back (+X turns the top toward +Z, the back): a small lean while flinching, lying while floored or dead, rising while getting up.</summary>
+    private float ReactionTilt()
+    {
+        var r = _motor.Reactions;
+        return _motor.State switch
+        {
+            MotorState.Flinching => FlinchLeanDegrees,
+            MotorState.KnockedDown => KnockdownTiltDegrees,
+            MotorState.Dead => DeadTiltDegrees,
+            MotorState.GettingUp when r.GetUpTicks > 0 => KnockdownTiltDegrees * (1f - (float)_motor.ReactionTick / r.GetUpTicks),
+            _ => 0f,
+        };
     }
 
     private MovementTuning ReadTuning() => new()
@@ -554,4 +961,27 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     };
 
     private static Vector3 ToGodot(System.Numerics.Vector3 v) => new(v.X, v.Y, v.Z);
+
+    /// <summary>Hurtbox radius used when the hurtbox shape can't be read (the shipped capsule's).</summary>
+    public const float DefaultHurtboxRadius = 0.35f;
+
+    /// <summary>
+    /// The boss avoidability check's player numbers from this player's data (dodge, run, reactions, attack and skill
+    /// hit-stops, hurtbox radius) and a boss body of <paramref name="bossBodyRadius"/>. Reads only exports and resources
+    /// (the skills from <see cref="SkillCatalog"/>), so it works before the player is ready.
+    /// </summary>
+    public Ashgate.Combat.Bosses.BossAvoidabilityRules AvoidabilityRules(float bossBodyRadius)
+    {
+        var dodge = (DodgeFrames?.ToTuning() ?? new DodgeTuning()).Sanitized(out _);
+        var reactions = (Reactions?.ToTuning() ?? new ReactionTuning()).Sanitized(out _);
+        var attacks = Attacks?.ToTuning([]) ?? new AttackChainTuning();
+        var radius = GetNodeOrNull<CollisionShape3D>("Hurtbox/Shape")?.Shape switch
+        {
+            CapsuleShape3D capsule => capsule.Radius,
+            CylinderShape3D cylinder => cylinder.Radius,
+            _ => DefaultHurtboxRadius,
+        };
+        return Ashgate.Combat.Bosses.BossAvoidabilityRules.FromPlayer(dodge, ReadTuning().Sanitized(out _), reactions, attacks, radius, bossBodyRadius,
+            skills: SkillCatalog.Current.SkillsOf(SkillSession.DefaultClass));
+    }
 }

@@ -11,7 +11,7 @@ The work is cut so that **one task = one chat = one PR**. A chat never has to re
 
 ## Running a milestone (the usual way)
 
-Start one chat and type `/run-milestone M2`. That chat is the **orchestrator**: it works out which tasks can run at the same time from their `Depends on:` lines, starts a worker for each ready task in its own git worktree, runs the review agents on each PR, merges the approved ones, starts the tasks they unblocked, and at the end opens the release PR. It stops only at the points in CLAUDE.md, "When to stop and ask SR". Details in `.claude/skills/run-milestone/SKILL.md`.
+Start one chat and type `/run-milestone M2`. That chat is the **orchestrator** (about 10 tasks per chat; a bigger milestone continues in a new chat, see "Task fields"): it works out which tasks can run at the same time from their `Depends on:` lines, starts a worker for each ready task in its own git worktree, runs the review agents on each PR, merges the approved ones, starts the tasks they unblocked, and at the end opens the release PR. It stops only at the points in CLAUDE.md, "When to stop and ask SR". Details in `.claude/skills/run-milestone/SKILL.md`.
 
 ## Starting a single task
 
@@ -33,7 +33,7 @@ The chat then:
 7. Opens a PR **into `dev`** whose body contains `Closes #<issue>` and moves the card to **In Review**.
 8. Runs the **pr-reviewer** agent on the PR. It posts its verdict as a PR comment. On REQUEST CHANGES the chat fixes, pushes and runs it again; on WAITING it re-runs once CI finishes. After 3 rounds that still request changes, the chat labels the PR `needs-SR` and stops.
 9. On APPROVE: if the task says `Gate: SR playtest`, the chat labels the PR `sr-playtest` and stops; SR playtests and merges. Otherwise the chat squash-merges it into `dev` itself (CLAUDE.md, "Merging"; a hook enforces the conditions) and checks that `dev` stays green.
-   - M3 exception (SR decision, 2026-12-12): gated M3 PRs are squash-merged after approval like any other task, without the `sr-playtest` label; SR playtests them together on the release PR (`plan/M3-combat.md`, "How gates work in M3").
+   - M3, M4 and M5 exception (SR decision, 2026-12-12): gated M3, M4 and M5 PRs are squash-merged after approval like any other task, without the `sr-playtest` label; SR playtests them together on the release PR (`plan/M3-combat.md`, "How gates work in M3"; `plan/M4-enemies-rooms.md`, "How gates work in M4"; `plan/M5-skills.md`, "How gates work in M5").
 
 Because `dev` is the default branch, merging closes the issue and the card moves to **Done**. The next task starts from the updated `dev`.
 
@@ -43,7 +43,7 @@ Every task in a milestone file has two lines under its heading:
 - `Depends on:` the task ids that must be merged first (or `none`). The orchestrator runs tasks with no open dependencies in parallel.
 - `Gate:` `SR playtest` when the result is mostly about feel or looks and only a human can judge it (movement, dodge, combat feel, telegraphs, boss patterns), otherwise `none`. Keep gates rare: every gate is a stop for SR.
 
-The `Mx.0` chat that turns an outline into a milestone file fills in both lines for each task.
+The `Mx.0` chat that turns an outline into a milestone file fills in both lines for each task. If the milestone has more than about 10 tasks, it also adds a "Chat split" section saying which tasks each orchestrator chat runs (about 10 each, in order). Each split falls where no task of a later chat is needed by an earlier chat. The M4 orchestrator chat ran out of context after about 10 tasks.
 
 ## Releases
 

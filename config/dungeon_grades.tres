@@ -1,0 +1,33 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Run/GradeData.cs" id="1_grades"]
+
+[resource]
+script = ExtResource("1_grades")
+ClearTimeS = 18000.0
+ClearTimeA = 25200.0
+ClearTimeB = 36000.0
+ClearTimeC = 54000.0
+MaxComboS = 60.0
+MaxComboA = 40.0
+MaxComboB = 25.0
+MaxComboC = 10.0
+DamageTakenS = 0.5
+DamageTakenA = 1.0
+DamageTakenB = 2.0
+DamageTakenC = 3.0
+RevivesUsedS = 0.0
+RevivesUsedA = 1.0
+RevivesUsedB = 2.0
+RevivesUsedC = 3.0
+ExpMultiplierS = 1.5
+ChestsS = 4
+ExpMultiplierA = 1.25
+ChestsA = 3
+ExpMultiplierB = 1.0
+ChestsB = 2
+ExpMultiplierC = 0.9
+ChestsC = 1
+ExpMultiplierD = 0.75
+ChestsD = 1
+AnyDCap = 2

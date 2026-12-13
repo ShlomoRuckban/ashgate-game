@@ -1,4 +1,4 @@
-[gd_scene load_steps=36 format=3]
+[gd_scene load_steps=50 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
 [ext_resource type="Material" path="res://scenes/kit/materials/floor.tres" id="floor_mat"]
@@ -21,6 +21,12 @@
 [ext_resource type="Script" path="res://scripts/UI/ComboHud.cs" id="combo_hud"]
 [ext_resource type="PackedScene" path="res://scenes/kit/SparringPost.tscn" id="sparring_post"]
 [ext_resource type="Resource" path="res://config/guard.tres" id="guard_frames"]
+[ext_resource type="Resource" path="res://config/player_reactions.tres" id="player_reactions"]
+[ext_resource type="Resource" path="res://config/freeze_budget.tres" id="freeze_budget"]
+[ext_resource type="Resource" path="res://config/player_life.tres" id="player_life"]
+[ext_resource type="Script" path="res://scripts/Telegraphs/ZonePractice.cs" id="zone_practice"]
+[ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="dark_metal_mat"]
+[ext_resource type="Script" path="res://scripts/Dungeon/DungeonArchway.cs" id="dungeon_archway"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.35
@@ -75,6 +81,38 @@ size = Vector3(30.6, 4, 0.3)
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_rim_ew"]
 size = Vector3(0.3, 4, 30.6)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_zone_caster"]
+material = ExtResource("dark_metal_mat")
+top_radius = 0.08
+bottom_radius = 0.2
+height = 1.2
+radial_segments = 12
+
+[sub_resource type="BoxMesh" id="BoxMesh_arch_post"]
+material = ExtResource("wall_mat")
+size = Vector3(0.6, 3.6, 1.8)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_arch_post"]
+size = Vector3(0.6, 3.6, 1.8)
+
+[sub_resource type="BoxMesh" id="BoxMesh_arch_lintel"]
+material = ExtResource("wall_mat")
+size = Vector3(4.4, 0.6, 0.6)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_arch_lintel"]
+size = Vector3(4.4, 0.6, 0.6)
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_arch_dark"]
+shading_mode = 0
+albedo_color = Color(0.01, 0.01, 0.015, 1)
+
+[sub_resource type="BoxMesh" id="BoxMesh_arch_dark"]
+material = SubResource("StandardMaterial3D_arch_dark")
+size = Vector3(3.2, 3.6, 0.05)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_arch_trigger"]
+size = Vector3(3.2, 3.6, 0.55)
 
 [node name="TestRoom" type="Node3D"]
 
@@ -342,6 +380,9 @@ script = ExtResource("player_controller")
 DodgeFrames = ExtResource("dodge_frames")
 Attacks = ExtResource("attack_frames")
 GuardFrames = ExtResource("guard_frames")
+Reactions = ExtResource("player_reactions")
+ReceivedFreezeBudget = ExtResource("freeze_budget")
+LifeData = ExtResource("player_life")
 
 [node name="Collision" type="CollisionShape3D" parent="Player"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
@@ -377,6 +418,70 @@ CycleTicks = 120
 
 [node name="SparringPost" parent="." instance=ExtResource("sparring_post")]
 transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -10, 0, -10)
+
+[node name="ZonePractice" type="Node3D" parent="."]
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 10.5, 0, 10.5)
+script = ExtResource("zone_practice")
+
+[node name="Caster" type="MeshInstance3D" parent="ZonePractice"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.6, 0)
+mesh = SubResource("CylinderMesh_zone_caster")
+
+[node name="Label" type="Label3D" parent="ZonePractice"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.6, 0)
+pixel_size = 0.004
+billboard = 1
+text = "Zone practice"
+
+[node name="DungeonArchway" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.5, 0, 14.6)
+
+[node name="PostWest" type="StaticBody3D" parent="DungeonArchway"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.9, 1.8, -0.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="DungeonArchway/PostWest"]
+mesh = SubResource("BoxMesh_arch_post")
+
+[node name="Collision" type="CollisionShape3D" parent="DungeonArchway/PostWest"]
+shape = SubResource("BoxShape3D_arch_post")
+
+[node name="PostEast" type="StaticBody3D" parent="DungeonArchway"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.9, 1.8, -0.5)
+
+[node name="Mesh" type="MeshInstance3D" parent="DungeonArchway/PostEast"]
+mesh = SubResource("BoxMesh_arch_post")
+
+[node name="Collision" type="CollisionShape3D" parent="DungeonArchway/PostEast"]
+shape = SubResource("BoxShape3D_arch_post")
+
+[node name="Lintel" type="StaticBody3D" parent="DungeonArchway"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.9, -1.1)
+
+[node name="Mesh" type="MeshInstance3D" parent="DungeonArchway/Lintel"]
+mesh = SubResource("BoxMesh_arch_lintel")
+
+[node name="Collision" type="CollisionShape3D" parent="DungeonArchway/Lintel"]
+shape = SubResource("BoxShape3D_arch_lintel")
+
+[node name="Dark" type="MeshInstance3D" parent="DungeonArchway"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.8, 0.35)
+mesh = SubResource("BoxMesh_arch_dark")
+
+[node name="Trigger" type="Area3D" parent="DungeonArchway"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.8, 0.075)
+collision_layer = 0
+collision_mask = 2
+monitorable = false
+script = ExtResource("dungeon_archway")
+
+[node name="Shape" type="CollisionShape3D" parent="DungeonArchway/Trigger"]
+shape = SubResource("BoxShape3D_arch_trigger")
+
+[node name="Label" type="Label3D" parent="DungeonArchway"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.6, 0)
+pixel_size = 0.006
+billboard = 1
+text = "Dungeon"
 
 [node name="DodgeOverlay" type="CanvasLayer" parent="."]
 script = ExtResource("dodge_overlay")

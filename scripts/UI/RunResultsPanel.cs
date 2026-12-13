@@ -1,0 +1,125 @@
+using System.Collections.Generic;
+using System.Globalization;
+using Ashgate.Characters;
+using Ashgate.Combat.Run;
+using Ashgate.Dungeon;
+using Godot;
+
+namespace Ashgate.UI;
+
+/// <summary>
+/// The results screen: opens when the run ends (the final room cleared) and shows the local player's grades from the run's
+/// tracker (<see cref="DungeonRun.FinalGrade"/>): each category with its value, the overall grade, the EXP multiplier and
+/// the chest count. EXP and chests are only shown; nothing is given yet. It reads the grades again every physics frame while
+/// open, so the finishing blow's combo, which may come in a tick after the clear, is shown. Placeholder text (PROVENANCE.md).
+/// </summary>
+public partial class RunResultsPanel : RunEndPanel
+{
+    public const string Group = "run_results_panel";
+
+    private static readonly GradeCategory[] Categories =
+        [GradeCategory.ClearTime, GradeCategory.MaxCombo, GradeCategory.DamageTaken, GradeCategory.RevivesUsed];
+
+    private readonly Dictionary<GradeCategory, (Label Value, Label Grade)> _rows = [];
+
+    public Label OverallLabel { get; } = new() { Name = "Overall", HorizontalAlignment = HorizontalAlignment.Center };
+
+    public Label RewardLabel { get; } = new() { Name = "Reward", HorizontalAlignment = HorizontalAlignment.Center };
+
+    /// <summary>The report shown, or null (no report: the run wasn't cleared or the local player isn't in it).</summary>
+    public GradeReport? Report { get; private set; }
+
+    public override void _Ready()
+    {
+        AddToGroup(Group);
+        TitleLabel.Text = "Dungeon cleared";
+        BuildRows();
+        base._Ready();
+    }
+
+    protected override void Listen(DungeonRun run) => run.RunEnded += OpenForRunEnd;
+
+    /// <summary>The value and grade shown for <paramref name="category"/>, as "value | grade".</summary>
+    public string RowText(GradeCategory category) =>
+        _rows.TryGetValue(category, out var row) ? $"{row.Value.Text} | {row.Grade.Text}" : "";
+
+    protected override void Refresh()
+    {
+        Report = Run is not null && PlayerController.Local is { } player ? Run.FinalGrade(player) : null;
+        foreach (var category in Categories)
+        {
+            var (value, grade) = _rows[category];
+            value.Text = Report is null ? "-" : ValueText(category, Report.Values);
+            grade.Text = Report is null ? "-" : Report.For(category).ToString();
+        }
+        OverallLabel.Text = Report is null ? "No grade" : OverallText(Report.Overall);
+        RewardLabel.Text = Report is null ? "" : RewardText(Report.Reward);
+    }
+
+    /// <summary>A category's label (placeholder, see PROVENANCE.md).</summary>
+    public static string CategoryText(GradeCategory category) => category switch
+    {
+        GradeCategory.ClearTime => "Clear time",
+        GradeCategory.MaxCombo => "Max combo",
+        GradeCategory.DamageTaken => "Damage taken",
+        GradeCategory.RevivesUsed => "Revives used",
+        _ => category.ToString(),
+    };
+
+    /// <summary>
+    /// A category's value as shown: clear time as m:ss, damage taken as a whole percentage of max HP. Both round toward the
+    /// worse grade (up), so a shown value never reads as a better grade than it got: 18001 ticks show 5:01, not 5:00.
+    /// </summary>
+    public static string ValueText(GradeCategory category, GradeInput values) => category switch
+    {
+        GradeCategory.ClearTime => ClearTimeText(values.ClearTimeTicks),
+        GradeCategory.MaxCombo => values.MaxCombo.ToString(CultureInfo.InvariantCulture),
+        GradeCategory.DamageTaken => DamagePercent(values.DamageTaken).ToString(CultureInfo.InvariantCulture) + "% of max HP",
+        GradeCategory.RevivesUsed => values.RevivesUsed.ToString(CultureInfo.InvariantCulture),
+        _ => "",
+    };
+
+    /// <summary>World ticks (60 per second) as m:ss, whole seconds rounded up.</summary>
+    public static string ClearTimeText(long ticks)
+    {
+        var seconds = (System.Math.Max(0, ticks) + 59) / 60;
+        return $"{seconds / 60}:{seconds % 60:00}";
+    }
+
+    /// <summary>
+    /// Damage taken (fraction of max HP) as a whole percentage, rounded up; within the grade limits' tolerance of a whole
+    /// percentage it counts as that percentage, as the grade does.
+    /// </summary>
+    public static long DamagePercent(double fraction)
+    {
+        if (!double.IsFinite(fraction) || fraction <= 0) return 0;
+        return (long)System.Math.Ceiling(fraction * 100 - GradeLimits.Tolerance * 100);
+    }
+
+    public static string OverallText(Grade overall) => $"Overall grade: {overall}";
+
+    public static string RewardText(GradeReward reward) =>
+        $"EXP x{reward.ExpMultiplier.ToString("0.##", CultureInfo.InvariantCulture)}   Reward chests: {reward.Chests}";
+
+    private void BuildRows()
+    {
+        var grid = new GridContainer { Name = "Grades", Columns = 3 };
+        grid.AddThemeConstantOverride("h_separation", 24);
+        grid.AddThemeConstantOverride("v_separation", 6);
+        Body.AddChild(grid);
+        foreach (var category in Categories)
+        {
+            grid.AddChild(new Label { Name = $"{category}Name", Text = CategoryText(category), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+            var value = new Label { Name = $"{category}Value", HorizontalAlignment = HorizontalAlignment.Right };
+            var grade = new Label { Name = $"{category}Grade", HorizontalAlignment = HorizontalAlignment.Center, CustomMinimumSize = new Vector2(32, 0) };
+            grade.AddThemeFontSizeOverride("font_size", 20);
+            grid.AddChild(value);
+            grid.AddChild(grade);
+            _rows[category] = (value, grade);
+        }
+        Body.AddChild(new HSeparator { Name = "Separator" });
+        OverallLabel.AddThemeFontSizeOverride("font_size", 26);
+        Body.AddChild(OverallLabel);
+        Body.AddChild(RewardLabel);
+    }
+}

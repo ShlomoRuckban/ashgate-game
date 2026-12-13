@@ -71,10 +71,15 @@ public partial class HitPipeline : Node
     /// <summary>The registered data of attack <paramref name="id"/>, or null.</summary>
     public AttackSpec? Attack(string id) => _resolver.Attack(id);
 
-    /// <summary>Opens an activation in the resolver (the local simulation is the authority in solo).</summary>
-    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team)
+    /// <summary>
+    /// Opens an activation in the resolver (the local simulation is the authority in solo).
+    /// <paramref name="fixedSource"/> is the pose its guard arc and push measure from instead of the
+    /// attacker's live pose: a telegraph zone passes its caster's pose locked when the warning started.
+    /// <paramref name="sourceId"/> is the projectile a <see cref="GuardSource.Projectile"/> attack measures from.
+    /// </summary>
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, BodyPose? fixedSource = null, ulong? sourceId = null)
     {
-        if (_resolver.BeginActivation(attackerId, attackId, activationId, team)) return true;
+        if (_resolver.BeginActivation(attackerId, attackId, activationId, team, sourceId, fixedSource)) return true;
         GD.PushError($"[hits] can't open activation {activationId} of attack '{attackId}' for attacker {attackerId}");
         return false;
     }
@@ -90,9 +95,15 @@ public partial class HitPipeline : Node
         {
             var events = _resolver.Resolve();
             foreach (var p in _resolver.Problems) Report(p);
-            foreach (var hit in events)
+            foreach (var resolved in events)
             {
-                if (Target(hit.TargetId) is { } target) target.ApplyHit(hit);
+                var hit = resolved;
+                if (Target(hit.TargetId) is { } target)
+                {
+                    target.ApplyHit(hit);
+                    // Only while a boss's phase floor holds: the hit still lands, but numbers and counts get the HP it took.
+                    if (hit.Outcome.Lands() && target.LastHitHpLost is { } lost && lost < hit.Damage) hit = hit with { Damage = Math.Max(lost, 0) };
+                }
                 HitResolved?.Invoke(hit);
             }
         }

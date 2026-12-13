@@ -51,7 +51,8 @@ public sealed class CameraShoulderSwapScenario : Scenario
         {
             var space = ((Node3D)ctx.Scene).GetWorld3D().DirectSpaceState;
             var head = PlayerMovementScenario.Player(ctx).GlobalPosition + Vector3.Up * 1.6f;
-            return space.IntersectRay(PhysicsRayQueryParameters3D.Create(Cam(ctx).GlobalPosition, head, 1)).Count == 0;
+            using var query = PhysicsRayQueryParameters3D.Create(Cam(ctx).GlobalPosition, head, 1);
+            return space.IntersectRay(query).Count == 0;
         })
         .Screenshot(220, "right_against_wall")
 

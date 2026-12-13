@@ -2,6 +2,8 @@ using System.Numerics;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
+using Ashgate.Combat.Skills;
+using Ashgate.Combat.Tests.Skills;
 
 namespace Ashgate.Combat.Tests.Attacks;
 
@@ -20,22 +22,41 @@ internal sealed class AttackSim
     private readonly BufferedLaunchActions? _launches;
     private readonly BufferedDownAttackActions? _downAttacks;
 
-    /// <param name="launcher">Also fires the launcher's sequence (<c>S+L</c>); off by default, so S+LMB is a plain click.</param>
+    /// <param name="launcher">
+    /// Also fires the launch skill (<c>S+L</c> on the ground, <see cref="TestLauncher"/> from <paramref name="launcherFrames"/>, by default
+    /// <c>Attack("Launcher")</c>, on <paramref name="launcherCooldown"/>) and the slam's sequence in the air; off by default, so S+LMB is a plain click.
+    /// </param>
     /// <param name="downAttack">Also takes F presses for the down attack; off by default.</param>
+    /// <param name="skills">Builds the skill actions on the sim's buffer instead of the launcher's (needs <paramref name="launcher"/> off).</param>
     public AttackSim(AttackChainTuning chains, DodgeTuning? dodge = null, MovementTuning? movement = null, GuardTuning? guard = null, bool launcher = false,
-        bool downAttack = false)
+        bool downAttack = false, ReactionTuning? reactions = null, Func<InputBuffer, BufferedSkillActions>? skills = null, AttackData? launcherFrames = null,
+        int launcherCooldown = 60, ResolvedSkill? launcherSkill = null)
     {
         Chains = chains;
-        Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains, guard);
+        Motor = new CharacterMotor(movement ?? new MovementTuning(), 0f, dodge ?? new DodgeTuning { BufferTicks = 9 }, chains, guard, reactions);
         _actions = new BufferedMotorActions(Buffer, Motor.Tuning.JumpBufferTicks, Motor.Dodge.BufferTicks);
-        _attacks = new BufferedAttackActions(Buffer, chains.BufferTicks);
-        if (launcher) _launches = new BufferedLaunchActions(Buffer, chains.BufferTicks);
+        if (launcher)
+        {
+            _launches = new BufferedLaunchActions(Buffer, chains.BufferTicks);
+            Skills = TestLauncher.Actions(Buffer, launcherSkill?.Data ?? TestLauncher.Data(launcherFrames ?? Attack("Launcher"), launcherCooldown), out var problems,
+                resolved: launcherSkill);
+            Assert.Empty(problems);
+        }
+        else if (skills is not null)
+        {
+            _launches = new BufferedLaunchActions(Buffer, chains.BufferTicks);
+            Skills = skills(Buffer);
+        }
+        _attacks = new BufferedAttackActions(Buffer, chains.BufferTicks, Skills?.Input.Tuning.BufferTicks ?? 0);
         if (downAttack) _downAttacks = new BufferedDownAttackActions(Buffer, chains.BufferTicks);
         for (var i = 0; i < 3; i++) Tick();
         Log.Clear();
     }
 
     public AttackChainTuning Chains { get; }
+
+    /// <summary>The skill actions the motor gets, or null.</summary>
+    public BufferedSkillActions? Skills { get; }
 
     // Wider than any window under test, so only the per-action windows decide.
     public InputBuffer Buffer { get; } = new(60);
@@ -52,24 +73,35 @@ internal sealed class AttackSim
     public List<Record> Log { get; } = [];
 
     public readonly record struct Record(long Tick, MotorEvents Events, MotorState State, ChainStep? Step, int AttackTick, AttackPhase Phase, bool Launcher = false,
-        int? AirStep = null, bool Slam = false, float Height = 0f);
+        int? AirStep = null, bool Slam = false, float Height = 0f, string? Skill = null, float VelocityY = 0f);
+
+    /// <summary>The ticks on which a skill started, with its id.</summary>
+    public List<(long Tick, string Skill)> SkillStarts() =>
+        Log.Where(r => r.Events.HasFlag(MotorEvents.SkillStarted)).Select(r => (r.Tick, r.Skill!)).ToList();
 
     public MotorEvents Tick(params CommandKind[] presses) => Tick(default, 0f, presses);
 
     /// <summary>Guard (Q) held on the following ticks; a <see cref="CommandKind.Guard"/> press is the press itself.</summary>
     public bool GuardHeld;
 
-    public MotorEvents Tick(Vector2 move, float cameraYaw, params CommandKind[] presses)
+    public MotorEvents Tick(Vector2 move, float cameraYaw, params CommandKind[] presses) => Tick(move, cameraYaw, 0, presses);
+
+    /// <summary>A skillbar key for <paramref name="slot"/> pressed on the next tick, with any other presses (clicks before the key, as the translator orders them).</summary>
+    public MotorEvents Key(int slot, Vector2 move = default, params CommandKind[] presses) => Tick(move, 0f, slot, [.. presses, CommandKind.Skill]);
+
+    private MotorEvents Tick(Vector2 move, float cameraYaw, int slot, CommandKind[] presses)
     {
         Now++;
-        foreach (var p in presses) Buffer.Add(new InputCommand(Now, p, Directions.FromMove(move), 0, cameraYaw));
+        foreach (var p in presses) Buffer.Add(new InputCommand(Now, p, Directions.FromMove(move), p == CommandKind.Skill ? slot : 0, cameraYaw));
         _actions.Now = Now;
         _attacks.Now = Now;
         if (_launches is not null) _launches.Now = Now;
         if (_downAttacks is not null) _downAttacks.Now = Now;
+        if (Skills is not null) Skills.Now = Now;
         var floorDistance = _onFloor ? 0f : OverFloor ? Position.Y : float.PositiveInfinity;
-        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump) || HoldJump, GuardHeld, presses.Contains(CommandKind.Guard), floorDistance, OnEnemy || EnemyPush != Vector2.Zero, EnemyPush);
-        var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks, _launches, _downAttacks);
+        var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump) || HoldJump, GuardHeld, presses.Contains(CommandKind.Guard), floorDistance, OnEnemy || EnemyPush != Vector2.Zero, EnemyPush,
+            HoldAttack, HoldDodge);
+        var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks, _launches, _downAttacks, Skills);
         Position += Motor.Velocity * Dt;
         if (PushAfterMove != Vector2.Zero) Motor.SyncVelocity(Motor.Velocity + new Vector3(PushAfterMove.X, 0f, PushAfterMove.Y));
         var overFloor = OverFloor;
@@ -84,7 +116,8 @@ internal sealed class AttackSim
             _onFloor = false;
         }
         var chain = Motor.Chain;
-        Log.Add(new Record(Now, events, Motor.State, chain.Step, chain.Tick, chain.Phase, chain.IsLauncher, chain.AirStep, chain.IsSlam, Position.Y));
+        Log.Add(new Record(Now, events, Motor.State, chain.Step, chain.Tick, chain.Phase, chain.IsLauncher, chain.AirStep, chain.IsSlam, Position.Y, chain.Skill?.Id,
+            Motor.Velocity.Y));
         return events;
     }
 
@@ -92,6 +125,12 @@ internal sealed class AttackSim
 
     /// <summary>Jump stays held on every tick (a full-height jump), not only on the press.</summary>
     public bool HoldJump;
+
+    /// <summary>LMB reads held on every tick while set (a click is pressed but not held unless this is set).</summary>
+    public bool HoldAttack;
+
+    /// <summary>Shift (Dodge) reads held on every tick while set.</summary>
+    public bool HoldDodge;
 
     /// <summary>Reported to the motor as resting on an enemy (never floor) on every tick.</summary>
     public bool OnEnemy;

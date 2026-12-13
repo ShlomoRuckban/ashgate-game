@@ -299,4 +299,46 @@ public class InputBufferTests
         buffer.Add(Cmd(103));
         Assert.Equal([102L, 103L], buffer.Chain(103).Select(c => c.Tick));
     }
+
+    [Fact]
+    public void Skill_keys_take_no_part_in_a_chain()
+    {
+        var buffer = new InputBuffer(Window);
+        buffer.Add(new InputCommand(10, CommandKind.AttackLeft, Direction.Back));
+        buffer.Add(new InputCommand(10, CommandKind.Skill, Direction.Back, 2));
+        buffer.Add(new InputCommand(12, CommandKind.Skill, Direction.None, 5));
+
+        Assert.Equal([CommandKind.AttackLeft], buffer.Chain(12).Select(c => c.Kind));
+        Assert.False(buffer.NewestIsConsumed);
+        buffer.EndChain(1);
+        Assert.True(buffer.NewestIsConsumed);
+        Assert.False(buffer.TryConsume(12, CommandKind.AttackLeft, out _));
+        Assert.True(buffer.TryConsume(12, c => c.Kind == CommandKind.Skill && c.Slot == 2, out _));
+        Assert.True(buffer.TryConsume(12, c => c.Kind == CommandKind.Skill && c.Slot == 5, out _));
+    }
+
+    [Fact]
+    public void Asking_for_the_chain_with_no_live_press_allocates_nothing()
+    {
+        // The motor asks every tick; a full buffer whose newest press has aged out is the usual case.
+        var buffer = new InputBuffer(Window);
+        for (var t = 0; t < InputBuffer.DefaultCapacity; t++)
+            buffer.Add(new InputCommand(t, t % 3 == 0 ? CommandKind.Skill : CommandKind.AttackLeft, Direction.Back, t % 3 == 0 ? 1 : 0));
+        Assert.Empty(buffer.Chain(200));
+
+        Assert.Equal(0, Allocations.PerRun(() => buffer.Chain(200)));
+    }
+
+    [Fact]
+    public void A_chain_skips_skill_keys_between_its_presses_and_stops_at_a_gap()
+    {
+        var buffer = new InputBuffer(Window, sequenceGapTicks: 5);
+        buffer.Add(Cmd(1));
+        buffer.Add(Cmd(10, CommandKind.Dodge));
+        buffer.Add(new InputCommand(12, CommandKind.Skill, Direction.None, 3));
+        buffer.Add(Cmd(14, CommandKind.AttackRight));
+        buffer.Add(new InputCommand(15, CommandKind.Skill, Direction.None, 4));
+
+        Assert.Equal([10L, 14L], buffer.Chain(16).Select(c => c.Tick));
+    }
 }

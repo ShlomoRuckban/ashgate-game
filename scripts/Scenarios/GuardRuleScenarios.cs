@@ -354,6 +354,8 @@ public sealed class GuardPushbackStopsAtLedgeScenario : Scenario
         var player = DodgeSetup.Player(ctx);
         if (_blockFrame < 0 && _log.Hits.Count >= 1) _blockFrame = ctx.Frame;
         if (_blockFrame > 0 && ctx.Frame == _blockFrame + 4) ctx.Screenshot("ledge_block");
+        // Only the block is under test: the orange swing after it would knock the player off the ledge (knockback at ledges is undecided).
+        if (_blockFrame > 0 && ctx.Frame == _blockFrame + player.Motor.Guard.PushbackTicks + 4) SparringSetup.Post(ctx).CycleEnabled = false;
         if (!player.StandsOnFloor && _offFloorFrame < 0) _offFloorFrame = ctx.Frame;
         _maxX = Mathf.Max(_maxX, player.GlobalPosition.X);
     }
@@ -362,15 +364,15 @@ public sealed class GuardPushbackStopsAtLedgeScenario : Scenario
 /// <summary>
 /// In front of the dummy, S held, then Q and LMB on the same tick: the guard
 /// goes up and the launcher doesn't start. After Q is released, S+LMB on the
-/// next tick doesn't launch while the guard-release lock runs; S+LMB later does.
+/// next tick doesn't launch while the guard-release lock runs; it waits in the
+/// 18-tick skill buffer and launches on the tick the lock ends, with no basic attack.
 /// </summary>
 public sealed class GuardBeatsLauncherScenario : Scenario
 {
     private const int HoldS = 20;
     private const int Both = HoldS + 3;
     private const int ReleaseQ = Both + 20;
-    private const int LateClick = ReleaseQ + 60;
-    private const int Last = LateClick + 20;
+    private const int Last = ReleaseQ + 60;
 
     private readonly LaunchWatch _w = new();
     private int _guardDownFrame = -1;
@@ -390,18 +392,18 @@ public sealed class GuardBeatsLauncherScenario : Scenario
                 LaunchWatch.Player(ctx) is { Motor.IsGuarding: true } p && p.LastEvents.HasFlag(MotorEvents.GuardStarted)
                 && !p.LastEvents.HasFlag(MotorEvents.AttackStarted))
             .Release(ReleaseQ, InputActions.Guard)
-            .Tap(ReleaseQ + 1, InputActions.AttackLeft)
-            .Tap(LateClick, InputActions.AttackLeft);
+            .Tap(ReleaseQ + 1, InputActions.AttackLeft);
         LaunchWatch.EveryFrame(s, _w, Both, Last, ctx =>
         {
             if (_guardDownFrame < 0 && ctx.Frame > Both + 1 && !LaunchWatch.Player(ctx).Motor.IsGuarding) _guardDownFrame = ctx.Frame;
         });
-        s.Check(LateClick, "no launcher or attack from the S+LMB with Q, nor from the one during the release lock", ctx =>
+        s.Check(Last, "no launcher or attack from the S+LMB with Q; the one during the release lock launched on the tick the lock ended", ctx =>
             {
-                ctx.Log($"guard down on frame {_guardDownFrame}; launches on frames {string.Join(" ", _w.Launches.Select(l => l.Frame))}");
-                return _guardDownFrame > 0 && _w.Launches.Count == 0 && _w.Attacks.Starts.Count == 0;
+                var lockTicks = LaunchWatch.Player(ctx).Motor.Guard.GuardReleaseTicks;
+                ctx.Log($"guard down on frame {_guardDownFrame}, lock {lockTicks} ticks; launches on frames {string.Join(" ", _w.Launches.Select(l => l.Frame))}");
+                return _guardDownFrame > 0 && _w.Attacks.Starts.Count == 0
+                    && _w.Launches.Count == 1 && _w.Launches[0].Frame == _guardDownFrame + lockTicks;
             })
-            .Check(Last, "S+LMB after the lock launched", _ => _w.Launches.Count == 1 && _w.Launches[0].Frame == LateClick + 1)
             .End(Last);
     }
 }

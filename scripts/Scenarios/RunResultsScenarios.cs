@@ -92,6 +92,23 @@ internal sealed class ResultsBench
         return killed;
     }
 
+    /// <summary>
+    /// Call every frame with the final room's boss: puts the player in front of it once (<paramref name="met"/>) and takes
+    /// it through its phases with scripted hits (<see cref="BossDrive"/>). True once its last phase has started (always
+    /// true for an enemy that isn't a boss).
+    /// </summary>
+    public static bool InLastPhase(ScenarioContext ctx, Enemy enemy, ref bool met)
+    {
+        if (enemy.Boss is not { } core) return true;
+        if (!met)
+        {
+            met = true;
+            BossDrive.Meet(Player(ctx.Scene), enemy);
+        }
+        BossDrive.Step(enemy, BossDrive.LastPhase(enemy));
+        return core.PhaseIndex == BossDrive.LastPhase(enemy);
+    }
+
     /// <summary>The room's first living enemy that has finished spawning in, or null.</summary>
     public static Enemy? Standing(Room room) => room.LiveEnemies.Select(e => e.Enemy).FirstOrDefault(e => !e.IsSpawning && !e.IsDead);
 
@@ -611,13 +628,14 @@ public sealed class ResultsEscMenuScenario : Scenario
 }
 
 /// <summary>
-/// The finishing blow's combo counts: in the final room the player lands 59 one-damage hits on the stand-in boss, then a
-/// 60th that kills it and so ends the run. The results screen shows max combo 60 and grade S (the shipped limit), although
-/// the finishing hit's combo may reach the run's tracker on the tick after the clear.
+/// The finishing blow's combo counts: in the final room the boss is taken to its last phase by scripted hits (no
+/// attacker, so no combo), then the player lands 59 one-damage hits on it and a 60th that kills it and so ends the run.
+/// The results screen shows max combo 60 and grade S (the shipped limit), although the finishing hit's combo may reach
+/// the run's tracker on the tick after the clear.
 /// </summary>
 public sealed class ResultsLastHitComboScenario : Scenario
 {
-    private const int Last = 600;
+    private const int Last = 1000;
     private const int Hits = 60;
 
     private readonly ResultsBench _b = new();
@@ -628,6 +646,7 @@ public sealed class ResultsLastHitComboScenario : Scenario
     private int _hitFrame = -1;
     private int _lastHitFrame = -1;
     private string? _shown;
+    private bool _met;
 
     public override string Name => "results_last_hit_combo";
     public override string ScenePath => DungeonRun.DungeonScene;
@@ -680,6 +699,8 @@ public sealed class ResultsLastHitComboScenario : Scenario
         if (_hits >= Hits || ctx.Frame <= _hitFrame + 1) return;
         _target ??= ResultsBench.Standing(run.Rooms[ResultsBench.FinalRoom]);
         if (_target is null || _target.IsDead) return;
+        // The boss holds its HP at each phase's threshold, so it is taken to its last phase first (scripted, no combo).
+        if (!ResultsBench.InLastPhase(ctx, _target, ref _met)) return;
         ResultsBench.StrikeNow(_hits == Hits - 1 ? _finisher! : _strike!, _target);
         _hits++;
         _hitFrame = ctx.Frame;
@@ -691,12 +712,12 @@ public sealed class ResultsLastHitComboScenario : Scenario
 /// A clear on the same tick as the last player's out counts as a clear (working assumption 15). With every revive already
 /// used (recorded in the run's tracker), the player's out and the final room's last enemy dying land on one tick, the out
 /// first: a scripted landed hit kills the player before the hit pipeline runs, which then resolves the player's finisher on
-/// the boss. The finisher's combo (1) still counts, though the player went out on that tick. The run ends as cleared: the results screen opens with the player's grades (3 revives used), the run failed panel
+/// the boss, taken to its last phase first by scripted hits. The finisher's combo (1) still counts, though the player went out on that tick. The run ends as cleared: the results screen opens with the player's grades (3 revives used), the run failed panel
 /// never opens, and the revive panel under it says "No revives left".
 /// </summary>
 public sealed class ResultsClearOnLastOutTickScenario : Scenario
 {
-    private const int Last = 400;
+    private const int Last = 800;
 
     private readonly ResultsBench _b = new();
     private Hitbox? _finisher;
@@ -706,6 +727,7 @@ public sealed class ResultsClearOnLastOutTickScenario : Scenario
     private bool _outBeforeEnd;
     private bool _failedEverOpen;
     private string? _atEnd;
+    private bool _met;
 
     public override string Name => "results_clear_on_last_out_tick";
     public override string ScenePath => DungeonRun.DungeonScene;
@@ -758,7 +780,8 @@ public sealed class ResultsClearOnLastOutTickScenario : Scenario
                     ScenarioContext.Fail("the run refused a scripted death or revive");
             ResultsBench.IntoRoom(run, ResultsBench.FinalRoom);
         }
-        if (_strikeFrame < 0 && ctx.Frame > _b.StartFrame + 2 && ResultsBench.Standing(run.Rooms[ResultsBench.FinalRoom]) is { } boss)
+        if (_strikeFrame < 0 && ctx.Frame > _b.StartFrame + 2 && ResultsBench.Standing(run.Rooms[ResultsBench.FinalRoom]) is { } boss
+            && ResultsBench.InLastPhase(ctx, boss, ref _met))
         {
             player.GodMode = false;
             player.ApplyHit(new HitEvent(0, player.GetInstanceId(), "scenario_tie_kill", player.Life.Hp, HitOutcome.Hit, ResultsBench.Tick, new HitReaction(0, 0f, 1)));

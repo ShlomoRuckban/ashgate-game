@@ -100,6 +100,83 @@ public class BossAvoidabilityTests
     }
 
     [Fact]
+    public void A_swing_started_as_the_zone_appears_locks_the_player_until_its_dodge_cancel()
+    {
+        var chain = new AttackChainTuning();
+        // First dodge-cancel tick plus the swing's own hit-stop: L3 22 + 8, R2 26 + 8, L1 9 + 4, the launcher 14 + 6.
+        Assert.Equal(30, BossAvoidabilityRules.CommitLock(chain.Left[2]));
+        Assert.Equal(34, BossAvoidabilityRules.CommitLock(chain.Right[1]));
+        Assert.Equal(13, BossAvoidabilityRules.CommitLock(chain.Left[0]));
+        Assert.Equal(20, BossAvoidabilityRules.CommitLock(chain.Launcher));
+        // A swing a dodge can't cancel locks for its whole length.
+        Assert.Equal(6 + 3 + 15 + 4, BossAvoidabilityRules.CommitLock(chain.Left[0] with { CancelledBy = AttackCancels.Guard }));
+        Assert.Equal(6 + 3 + 15 + 4, BossAvoidabilityRules.CommitLock(chain.Left[0] with { CancelWindow = TickWindow.None }));
+
+        // Only ground swings count: an air swing that never cancels changes nothing.
+        var slow = chain.Air[0] with { CancelledBy = AttackCancels.None, RecoveryTicks = 200 };
+        var rules = BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), chain with { Air = [slow] }, Body);
+        Assert.Equal(34, rules.CommitLockTicks);
+        var slowR2 = chain with { Right = [chain.Right[0], chain.Right[1] with { CancelWindow = new TickWindow(30, 37) }] };
+        Assert.Equal(38, BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), slowR2, Body).CommitLockTicks);
+    }
+
+    [Fact]
+    public void The_commit_lock_raises_the_reaction_for_dodging_through_and_for_escaping()
+    {
+        var locked = Rules with { CommitLockTicks = 34 };
+        Assert.Equal(34, locked.EffectiveReactionTicks);
+        // Under the reaction plus the dealt hit-stop it changes nothing.
+        Assert.Equal(23, (Rules with { CommitLockTicks = 20 }).EffectiveReactionTicks);
+        // A dodge pressed on tick 34 is invulnerable from tick 37: a red attack needs a 37-tick windup to be dodged through.
+        Assert.False(Check(Attack("red36", 36, 4, Zone(ZoneShape.Circle(3f))), locked).IFrameable);
+        Assert.True(Check(Attack("red37", 37, 4, Zone(ZoneShape.Circle(3f))), locked).IFrameable);
+        // Escaping starts after the lock too.
+        var escape = Check(Attack("small_long", 50, 20, Zone(ZoneShape.Circle(1f))), locked);
+        Assert.Equal(locked.Reach(50 - 34), escape.Reach, 1e-4f);
+        Assert.Equal(Rules.Reach(50 - 23), Check(Attack("small_long", 50, 20, Zone(ZoneShape.Circle(1f)))).Reach, 1e-4f);
+    }
+
+    [Fact]
+    public void The_quick_pass_agrees_with_the_full_check()
+    {
+        EnemyAttack[] attacks =
+        [
+            Attack("big_quick", 30, 4, Zone(ZoneShape.Circle(6f))),
+            Attack("small_long", 40, 20, Zone(ZoneShape.Circle(1f))),
+            Attack("big_long", 40, 20, Zone(ZoneShape.Circle(6f))),
+            Attack("red25", 25, 4, Zone(ZoneShape.Circle(3f))),
+            Attack("pair_gap", 30, 4, Zone(ZoneShape.Circle(1f) with { Offset = new Vector2(-3f, 0f) }), Zone(ZoneShape.Circle(1f) with { Offset = new Vector2(3f, 0f) })),
+            Attack("pair_overlap", 30, 4, Zone(ZoneShape.Circle(2f) with { Offset = new Vector2(-1f, 0f) }), Zone(ZoneShape.Circle(2f) with { Offset = new Vector2(1f, 0f) })),
+            Attack("pair_big", 30, 4, Zone(ZoneShape.Circle(6f) with { Offset = new Vector2(-3f, 0f) }), Zone(ZoneShape.Circle(6f) with { Offset = new Vector2(3f, 0f) })),
+        ];
+        var passed = 0;
+        foreach (var attack in attacks.Select(a => a.Sanitized(out _)!))
+        foreach (var reaction in new int?[] { null, 10, 40 })
+        {
+            var full = BossAvoidability.Check(attack, Rules, reaction).Passes;
+            Assert.True(full == BossAvoidability.Passes(attack, Rules, reaction), $"{attack.Id}, reaction {reaction}");
+            if (full) passed++;
+        }
+        // Both answers occur, so the comparison means something.
+        Assert.InRange(passed, 1, attacks.Length * 3 - 1);
+    }
+
+    [Fact]
+    public void A_walkable_area_takes_away_the_safe_spots_beyond_a_wall()
+    {
+        // A 3 m circle on the caster: open floor, the worst point is against the boss's body (3.35 - 0.7 m out).
+        var zones = new[] { PlacedZone.At(ZoneShape.Circle(3f), new BodyPose(Vector2.Zero, 0f)) };
+        var open = BossAvoidability.WorstEscape(zones, Body, Rules.BlockedRadius);
+        Assert.Equal(3f + Body - Rules.BlockedRadius, open.Distance, Tolerance);
+        // A wall 1 m to the right and the floor ending 1 m ahead: a body on the wall side has to go round to the left or back.
+        var walled = BossAvoidability.WorstEscape(zones, Body, Rules.BlockedRadius, walkable: p => p.X <= 1f && p.Y >= -1f);
+        Assert.True(walled.Distance > open.Distance + 0.5f, $"{walled} vs {open}");
+        Assert.True(walled.Point.X <= 1f && walled.Point.Y >= -1f, walled.ToString());
+        // Nothing walkable is in the zone: nobody can stand in it.
+        Assert.Equal(0f, BossAvoidability.WorstEscape(zones, Body, Rules.BlockedRadius, walkable: p => p.X > 10f).Distance);
+    }
+
+    [Fact]
     public void One_dodge_must_cover_every_zone_of_a_sequence()
     {
         // Each zone is 4 active ticks, but the second hits 10 ticks after the first: 14 ticks of danger, over the 12 invulnerable ones.
@@ -309,13 +386,13 @@ public class BossAvoidabilityTests
     public void Rules_come_from_the_player_data_and_bad_values_fall_back()
     {
         var rules = BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), new AttackChainTuning(), Body);
-        Assert.Equal(Rules, rules);
+        Assert.Equal(Rules with { CommitLockTicks = 34 }, rules);
         Assert.Equal(8, rules.DealtHitStopTicks);
-        Assert.Equal(23, rules.EffectiveReactionTicks);
+        Assert.Equal(34, rules.EffectiveReactionTicks);
 
-        var bad = new BossAvoidabilityRules { ReactionTicks = -1, DealtHitStopTicks = 99, RunSpeed = float.NaN, BodyRadius = -1f }.Sanitized(out var problems);
+        var bad = new BossAvoidabilityRules { ReactionTicks = -1, DealtHitStopTicks = 99, CommitLockTicks = -1, RunSpeed = float.NaN, BodyRadius = -1f }.Sanitized(out var problems);
         Assert.Equal(Rules, bad);
-        Assert.Equal(4, problems.Count);
+        Assert.Equal(5, problems.Count);
         Tuning([Attack("a", 30, 4)], Phase(1f, ("a", 0))).Sanitized(new BossAvoidabilityRules { ReactionTicks = -1 }, out var reported);
         Assert.Contains(reported, p => p.StartsWith("avoidability rules: ReactionTicks -1"));
     }

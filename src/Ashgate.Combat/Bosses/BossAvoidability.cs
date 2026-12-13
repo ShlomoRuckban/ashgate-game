@@ -28,6 +28,13 @@ public sealed record BossAvoidabilityRules
     /// <summary>The longest hit-stop one player swing deals (overlapping freezes take the longest, never the sum).</summary>
     public int DealtHitStopTicks { get; init; } = 8;
 
+    /// <summary>
+    /// The longest a player who starts a ground swing on the tick a zone appears waits before they can dodge: the swing's
+    /// first dodge-cancel tick plus its own hit-stop (R2: 26 + 8 = 34 with the shipped data). 0 here (not counted);
+    /// <see cref="FromPlayer"/> counts it from the attack data.
+    /// </summary>
+    public int CommitLockTicks { get; init; }
+
     public DodgeTuning Dodge { get; init; } = new();
 
     public ReactionTuning Reactions { get; init; } = new();
@@ -47,22 +54,31 @@ public sealed record BossAvoidabilityRules
     /// <summary>The narrowest a safe spot may be, in metres, beyond what the player's body needs: a sliver thinner than this doesn't count.</summary>
     public float MinSafeWidth { get; init; } = 0.2f;
 
-    /// <summary>The reaction time plus the dealt hit-stop: the first tick after a zone appears that a player can act on.</summary>
-    public int EffectiveReactionTicks => ReactionTicks + DealtHitStopTicks;
+    /// <summary>
+    /// The first tick after a zone appears that a player can act on: the reaction time plus the dealt hit-stop, or the
+    /// commit lock of a swing started as the zone appears, whichever is later.
+    /// </summary>
+    public int EffectiveReactionTicks => Math.Max(ReactionTicks + DealtHitStopTicks, CommitLockTicks);
 
     /// <summary>How far the player's centre stays from the boss's centre: the two bodies touching.</summary>
     public float BlockedRadius => CasterBodyRadius + BodyRadius;
 
-    /// <summary>Rules from the player's loaded data and the boss's body radius. The dealt hit-stop is the longest of any attack in <paramref name="attacks"/>.</summary>
+    /// <summary>
+    /// Rules from the player's loaded data and the boss's body radius. The dealt hit-stop is the longest of any attack in
+    /// <paramref name="attacks"/>, and the commit lock the longest <see cref="CommitLock"/> of its ground attacks.
+    /// </summary>
     public static BossAvoidabilityRules FromPlayer(DodgeTuning dodge, MovementTuning movement, ReactionTuning reactions,
         AttackChainTuning attacks, float bodyRadius, float casterBodyRadius = 0.35f, int reactionTicks = 15)
     {
         var all = attacks.Left.Concat(attacks.Right).Concat(attacks.Air)
             .Append(attacks.Launcher).Append(attacks.DownAttack).Append(attacks.Slam);
+        // Airborne players can't dodge at all, so only ground swings count (the check assumes a player on the ground).
+        var ground = attacks.Left.Concat(attacks.Right).Append(attacks.Launcher).Append(attacks.DownAttack);
         return new BossAvoidabilityRules
         {
             ReactionTicks = reactionTicks,
             DealtHitStopTicks = all.Where(a => a is not null).Select(a => a.HitStopTicks).DefaultIfEmpty(0).Max(),
+            CommitLockTicks = ground.Where(a => a is not null).Select(CommitLock).DefaultIfEmpty(0).Max(),
             Dodge = dodge,
             Reactions = reactions,
             RunSpeed = movement.RunSpeed,
@@ -70,6 +86,18 @@ public sealed record BossAvoidabilityRules
             BodyRadius = bodyRadius,
             CasterBodyRadius = casterBodyRadius,
         };
+    }
+
+    /// <summary>
+    /// Ticks from a swing's start until its player can dodge: its first dodge-cancel tick (its whole length when a dodge
+    /// can't cancel it), plus its own hit-stop, which freezes the swing's clock when it lands.
+    /// </summary>
+    public static int CommitLock(AttackData attack)
+    {
+        var free = attack.CancelledBy.HasFlag(AttackCancels.Dodge) && !attack.CancelWindow.IsEmpty
+            ? attack.CancelWindow.Start
+            : attack.StartupTicks + attack.ActiveTicks + attack.RecoveryTicks;
+        return free + attack.HitStopTicks;
     }
 
     /// <summary>A copy with bad values fixed, one problem line each (the dodge and reactions sanitized too).</summary>
@@ -98,6 +126,7 @@ public sealed record BossAvoidabilityRules
         {
             ReactionTicks = Ticks(ReactionTicks, MaxReactionTicks, d.ReactionTicks, nameof(ReactionTicks)),
             DealtHitStopTicks = Ticks(DealtHitStopTicks, HitReaction.MaxHitStopTicks, d.DealtHitStopTicks, nameof(DealtHitStopTicks)),
+            CommitLockTicks = Ticks(CommitLockTicks, MaxReactionTicks, d.CommitLockTicks, nameof(CommitLockTicks)),
             Dodge = dodge,
             Reactions = reactions,
             RunSpeed = Positive(RunSpeed, 1000f, d.RunSpeed, nameof(RunSpeed), false),
@@ -196,12 +225,7 @@ public static class BossAvoidability
         var minDelay = zones.Min(z => z.DelayTicks);
         var maxDelay = zones.Max(z => z.DelayTicks);
         var reaction = reactionTicks ?? rules.EffectiveReactionTicks;
-        var dodge = rules.Dodge;
-
-        // The dodge pressed on tick p (the zones appeared on tick 0) is invulnerable on ticks p + startup to p + startup + invulnerable - 1.
-        var dangerTicks = maxDelay - minDelay + attack.ActiveTicks;
-        var firstActive = attack.WindupTicks + minDelay;
-        var iFrameable = dangerTicks <= dodge.InvulnerableTicks && firstActive - dodge.StartupTicks >= reaction;
+        var iFrameable = IFrameable(attack, rules, reaction);
 
         var placements = Placements(attack, rules);
         int? overlap = null;
@@ -238,6 +262,24 @@ public static class BossAvoidability
         return new AttackAvoidability(iFrameable, escapable, worstEscape, worstReach, overlap, zones.Count > 1);
     }
 
+    /// <summary>
+    /// Whether <see cref="Check"/> passes the attack, without sampling its zones when one dodge covers a single zone
+    /// (such an attack always passes: one zone can't overlap another). The load-time check uses it; failures still get
+    /// <see cref="Check"/> for their problem line.
+    /// </summary>
+    public static bool Passes(EnemyAttack attack, BossAvoidabilityRules rules, int? reactionTicks = null) =>
+        attack.Zones.Count == 1 && IFrameable(attack, rules, reactionTicks ?? rules.EffectiveReactionTicks)
+        || Check(attack, rules, reactionTicks).Passes;
+
+    // One dodge pressed after the reaction has its invulnerable ticks over every active tick of every zone: a dodge pressed
+    // on tick p (the zones appeared on tick 0) is invulnerable on ticks p + startup to p + startup + invulnerable - 1.
+    private static bool IFrameable(EnemyAttack attack, BossAvoidabilityRules rules, int reaction)
+    {
+        var minDelay = attack.Zones.Min(z => z.DelayTicks);
+        var dangerTicks = attack.Zones.Max(z => z.DelayTicks) - minDelay + attack.ActiveTicks;
+        return dangerTicks <= rules.Dodge.InvulnerableTicks && attack.WindupTicks + minDelay - rules.Dodge.StartupTicks >= reaction;
+    }
+
     /// <summary>The problem line for an attack that fails, naming each reason.</summary>
     public static string Describe(EnemyAttack attack, AttackAvoidability result, BossAvoidabilityRules rules, int? reactionTicks = null)
     {
@@ -263,9 +305,11 @@ public static class BossAvoidability
     /// to the nearest safe spot, sampled on a grid (within about a 400th of the zones' spread). A safe spot is where the body
     /// touches no zone, outside the disc of <paramref name="blockedRadius"/> around the origin (the boss's body plus the
     /// player's), in a safe area at least <paramref name="minSafeWidth"/> wide. No one stands inside that disc, and a way
-    /// out that would cross it goes around it.
+    /// out that would cross it goes around it. <paramref name="walkable"/>, when given, says where a body centre may be (an
+    /// arena's floor): points outside it are neither standing points nor safe spots (the way out isn't routed around them).
     /// </summary>
-    public static EscapePoint WorstEscape(IReadOnlyList<PlacedZone> zones, float bodyRadius, float blockedRadius = 0f, float minSafeWidth = 0f)
+    public static EscapePoint WorstEscape(IReadOnlyList<PlacedZone> zones, float bodyRadius, float blockedRadius = 0f, float minSafeWidth = 0f,
+        Func<Vector2, bool>? walkable = null)
     {
         var grid = Grid.Over(zones, bodyRadius, minSafeWidth);
         if (grid.Width == 0) return new EscapePoint(Vector2.Zero, 0f);
@@ -278,7 +322,7 @@ public static class BossAvoidability
         {
             var i = y * grid.Width + x;
             var p = grid.Point(x, y);
-            var blocked = p.Length() < blockedRadius;
+            var blocked = p.Length() < blockedRadius || (walkable is not null && !walkable(p));
             var inZone = false;
             foreach (var zone in zones)
             {
@@ -411,7 +455,7 @@ public static class BossAvoidability
         BossAvoidabilityRules rules)
     {
         var r = rules.Reactions;
-        var checks = new Dictionary<(string, int), AttackAvoidability>();
+        var checks = new Dictionary<(string, int), bool>();
         foreach (var (p, i, first) in Knockdowns(phases, attacks))
         {
             var latestHit = first.WindupTicks + first.ActiveSpanTicks - 1;
@@ -420,10 +464,10 @@ public static class BossAvoidability
             Follow(phases, attacks, p, i, 0, standsUp, (q, k, t, attack) =>
             {
                 var reaction = Math.Max(rules.EffectiveReactionTicks, standsUp - t);
-                if (!checks.TryGetValue((attack.Id, reaction), out var result))
-                    checks[(attack.Id, reaction)] = result = Check(attack, rules, reaction);
-                if (result.Passes) return Visit.Deeper;
-                found = new KnockdownFollowUpFound(p, i, q, k, reaction, result);
+                if (!checks.TryGetValue((attack.Id, reaction), out var passes))
+                    checks[(attack.Id, reaction)] = passes = Passes(attack, rules, reaction);
+                if (passes) return Visit.Deeper;
+                found = new KnockdownFollowUpFound(p, i, q, k, reaction, Check(attack, rules, reaction));
                 return Visit.Stop;
             });
             if (found is not null) return found;

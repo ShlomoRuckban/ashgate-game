@@ -13,6 +13,7 @@ using Ashgate.Dungeon;
 using Ashgate.Enemies;
 using Ashgate.Hits;
 using Ashgate.Rooms;
+using Ashgate.Telegraphs;
 using Ashgate.Testing;
 using Ashgate.UI;
 using Godot;
@@ -20,25 +21,29 @@ using BossCore = Ashgate.Combat.Bosses.Boss;
 
 namespace Ashgate.Scenarios;
 
-/// <summary>One attack the mid-boss started: the frame, the attack, the phase it started in, its zone, and the frame that zone went active.</summary>
-internal sealed class BossStart(int frame, EnemyAttack attack, int phase, TelegraphRun? run)
+/// <summary>
+/// One attack a boss started: the frame, the attack, the phase it started in, its zones (the first is <see cref="Run"/>),
+/// and the frame they went active.
+/// </summary>
+internal sealed class BossStart(int frame, EnemyAttack attack, int phase, IReadOnlyList<TelegraphZoneNode> zones)
 {
     public int Frame { get; } = frame;
     public EnemyAttack Attack { get; } = attack;
     public string Id => Attack.Id;
     public int Phase { get; } = phase;
-    public TelegraphRun? Run { get; } = run;
+    public IReadOnlyList<TelegraphZoneNode> Zones { get; } = zones;
+    public TelegraphRun? Run { get; } = zones.Count > 0 ? zones[0].Run : null;
     public int ActiveFrame { get; set; } = -1;
 
     public override string ToString() => $"{Id}(p{Phase})@{Frame}->{ActiveFrame}";
 }
 
 /// <summary>
-/// The mid-boss in the dungeon (<c>scenes/dungeon/Dungeon.tscn</c>): the player is put on the mid-boss room's entry
-/// trigger facing into the room, which seals it and spawns the boss at its "Boss" spawn point. Records the boss's attack
-/// starts (with each zone's first active frame), its hits on the player and the hits it takes.
+/// A boss in the dungeon (<c>scenes/dungeon/Dungeon.tscn</c>), the mid-boss's room by default: the player is put on the
+/// boss room's entry trigger facing into the room, which seals it and spawns the boss at its "Boss" spawn point. Records
+/// the boss's attack starts (with each zone's first active frame), its hits on the player and the hits it takes.
 /// </summary>
-internal sealed class MidBossBench
+internal sealed class BossBench(string roomPath = BossBench.RoomPath)
 {
     public const string RoomPath = "Rooms/MidBoss";
     public const string KindPath = "res://config/enemies/midboss.tres";
@@ -65,6 +70,9 @@ internal sealed class MidBossBench
 
     public static Room Room(ScenarioContext ctx) => ctx.Get<Room>(RoomPath);
 
+    /// <summary>This bench's boss room.</summary>
+    public Room RoomNode(ScenarioContext ctx) => ctx.Get<Room>(roomPath);
+
     public static PlayerController Player(ScenarioContext ctx) => ctx.Get<PlayerController>("Player");
 
     public static EnemyAI AI(Enemy boss) => boss.GetNode<EnemyAI>("AI");
@@ -76,7 +84,7 @@ internal sealed class MidBossBench
     {
         var player = Player(ctx);
         player.GodMode = godMode;
-        var trigger = Room(ctx).GetNode<Node3D>("EntryTrigger").GlobalPosition;
+        var trigger = RoomNode(ctx).GetNode<Node3D>("EntryTrigger").GlobalPosition;
         player.Teleport(trigger with { Y = 0 }, 0f);
         PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-22));
         var playerId = player.GetInstanceId();
@@ -101,7 +109,7 @@ internal sealed class MidBossBench
     {
         Frame = ctx.Frame;
         Keys.Observe(ctx);
-        Boss ??= Room(ctx).SpawnedEnemies.Select(t => t.Enemy).FirstOrDefault(e => e.IsBoss);
+        Boss ??= RoomNode(ctx).SpawnedEnemies.Select(t => t.Enemy).FirstOrDefault(e => e.IsBoss);
         if (Boss is null || !GodotObject.IsInstanceValid(Boss)) return;
         if (SpawnFrame < 0) SpawnFrame = Frame;
         if (StandFrame < 0 && !Boss.IsSpawning) StandFrame = Frame;
@@ -109,8 +117,8 @@ internal sealed class MidBossBench
         if (ai.AttacksStarted > _seenStarts && ai.LastOutput.Started is { } started)
         {
             _seenStarts = ai.AttacksStarted;
-            var run = ai.Zones.FirstOrDefault(z => z.IsShown && z.Run is { Phase: TelegraphPhase.Lead, LeadElapsed: 1 })?.Run;
-            Starts.Add(new BossStart(Frame, started.Attack, Core.PhaseIndex, run));
+            var zones = ai.Zones.Where(z => z.IsShown && z.Run is { Phase: TelegraphPhase.Lead, LeadElapsed: 1 }).ToList();
+            Starts.Add(new BossStart(Frame, started.Attack, Core.PhaseIndex, zones));
         }
         foreach (var s in Starts)
             if (s.ActiveFrame < 0 && s.Run is { IsActive: true }) s.ActiveFrame = Frame;
@@ -131,6 +139,19 @@ internal sealed class MidBossBench
         Boss!.ApplyHit(new HitEvent(0, Boss.GetInstanceId(), "scenario_boss_strike", damage, HitOutcome.Hit, (long)Engine.GetPhysicsFrames(),
             new HitReaction(0, 0f, 1), BreakDamage: breakDamage));
 
+    /// <summary>
+    /// Call every frame: once the boss stands, scripted hits take its HP to each next phase's threshold until phase
+    /// <paramref name="phase"/> has started (a phase starts only after the one before has started an attack).
+    /// </summary>
+    public void DriveToPhase(int phase)
+    {
+        if (Boss is null || StandFrame < 0 || !GodotObject.IsInstanceValid(Boss)) return;
+        if (BossDrive.Step(Boss, phase) is { } struck) StrikesToPhase.Add((Frame, struck));
+    }
+
+    /// <summary>The scripted hits <see cref="DriveToPhase"/> dealt: frame and damage.</summary>
+    public List<(int Frame, int Damage)> StrikesToPhase { get; } = [];
+
     public string StartsText() => string.Join(" ", Starts);
 
     public string HitsText(IEnumerable<(int Frame, HitEvent Hit)> hits) => string.Join(", ", hits.Select(h => $"{h.Hit.AttackId}:{h.Hit.Outcome}:{h.Hit.Damage}@{h.Frame}"));
@@ -140,15 +161,18 @@ internal sealed class MidBossBench
 /// The 15-tick reaction bot: every time one of the boss's zones appears, the player starts a dodge 15 ticks later (the
 /// key is seen by gameplay on that tick), toward the spot 4 m away (the dodge's distance) that lies farthest outside the
 /// boss's shown zones, inside the room and not through the boss's body. The camera turns to that direction first, since
-/// movement is camera-relative.
+/// movement is camera-relative. Zones that appear together (one attack's) get one dodge. With <paramref name="keepRunning"/>
+/// it keeps running that way after the dodge until the zone it answered goes active (dodge, then step out); otherwise it
+/// lets go of the key 4 frames after the dodge.
 /// </summary>
-internal sealed class DodgeBot(MidBossBench bench)
+internal sealed class DodgeBot(BossBench bench, bool keepRunning = false)
 {
     public const int ReactionTicks = 15;
 
     private readonly HashSet<TelegraphRun> _seen = [];
     private readonly List<(int SendFrame, TelegraphRun Run)> _due = [];
     private readonly List<int> _releaseAt = [];
+    private TelegraphRun? _runningFor;
 
     /// <summary>Each dodge sent: frame, the attack it answered, the direction and how far outside every zone it ends (m).</summary>
     public List<(int Frame, string Attack, Vector3 Direction, float Clearance)> Dodges { get; } = [];
@@ -158,8 +182,13 @@ internal sealed class DodgeBot(MidBossBench bench)
     public void Step(ScenarioContext ctx)
     {
         if (_releaseAt.Remove(ctx.Frame)) ctx.SendNextFrame(InputActions.MoveForward, false);
+        if (_runningFor is { Phase: not TelegraphPhase.Lead })
+        {
+            _runningFor = null;
+            ctx.SendNextFrame(InputActions.MoveForward, false);
+        }
         if (bench.Boss is not { } boss || !GodotObject.IsInstanceValid(boss)) return;
-        var ai = MidBossBench.AI(boss);
+        var ai = BossBench.AI(boss);
         foreach (var zone in ai.Zones)
         {
             if (!zone.IsShown || zone.Run is not { Phase: TelegraphPhase.Lead } run || !_seen.Add(run)) continue;
@@ -168,25 +197,26 @@ internal sealed class DodgeBot(MidBossBench bench)
             _due.Add((appeared + ReactionTicks - AttackWatch.InputLatency, run));
             _attackOf[run] = bench.Starts.LastOrDefault(st => st.Run == run)?.Id ?? zone.AttackId ?? "?";
         }
-        foreach (var (send, run) in _due.Where(d => d.SendFrame == ctx.Frame).ToList())
+        foreach (var (send, run) in _due.Where(d => d.SendFrame == ctx.Frame).Take(1).ToList())
         {
             var shown = ai.Zones.Where(z => z.IsShown && z.Run is not null).Select(z => z.Run!.Zone).ToList();
-            var (direction, clearance) = Choose(ctx, boss, shown);
+            var (direction, clearance) = Choose(ctx, bench.RoomNode(ctx), boss, shown);
             PlayerMovementScenario.Camera(ctx).SetLook(Mathf.Atan2(-direction.X, -direction.Z), Mathf.DegToRad(-22));
             ctx.SendNextFrame(InputActions.MoveForward, true);
             bench.Keys.Tap(ctx, InputActions.Dodge);
-            _releaseAt.Add(ctx.Frame + 4);
+            if (keepRunning) _runningFor = run;
+            else _releaseAt.Add(ctx.Frame + 4);
             Dodges.Add((ctx.Frame, _attackOf[run], direction, clearance));
         }
         _due.RemoveAll(d => d.SendFrame <= ctx.Frame);
     }
 
-    private static (Vector3 Direction, float Clearance) Choose(ScenarioContext ctx, Enemy boss, List<PlacedZone> zones)
+    private static (Vector3 Direction, float Clearance) Choose(ScenarioContext ctx, Room bossRoom, Enemy boss, List<PlacedZone> zones)
     {
-        var player = MidBossBench.Player(ctx);
+        var player = BossBench.Player(ctx);
         var from = player.GlobalPosition;
         var distance = player.DodgeFrames?.Distance ?? 4f;
-        var room = MidBossBench.Room(ctx).GlobalPosition;
+        var room = bossRoom.GlobalPosition;
         const float half = 14f - 1.2f;
         var bossRadius = (boss.Kind as BossKindData)?.BodyRadius ?? 0.75f;
         var best = (Direction: Vector3.Back, Clearance: float.NegativeInfinity);
@@ -222,7 +252,7 @@ internal sealed class DodgeBot(MidBossBench bench)
 public sealed class MidBossDataCheckedScenario : Scenario
 {
     private const int Last = 150;
-    private readonly MidBossBench _b = new();
+    private readonly BossBench _b = new();
     private BossKindData? _kind;
     private int _checksAtLoad = -1;
 
@@ -233,7 +263,7 @@ public sealed class MidBossDataCheckedScenario : Scenario
     {
         s.At(2, ctx =>
         {
-            _kind = GD.Load<BossKindData>(MidBossBench.KindPath);
+            _kind = GD.Load<BossKindData>(BossBench.KindPath);
             _checksAtLoad = _kind.ChecksRun;
             ctx.Log($"checks run while loading {_checksAtLoad}, {_kind.LastCheckMilliseconds:0} ms");
             _b.Start(ctx, godMode: true);
@@ -278,7 +308,7 @@ public sealed class MidBossPatternPhasesScenario : Scenario
 {
     private const int Last = 1500;
     private const int FloorHitDamage = 30;
-    private readonly MidBossBench _b = new();
+    private readonly BossBench _b = new();
     private Hitbox? _hitbox;
     private int _struckAt = -1;
     private int _hpAfterStrike = -1;
@@ -301,7 +331,7 @@ public sealed class MidBossPatternPhasesScenario : Scenario
         {
             // ctx.Screenshot takes its picture on the next frame.
             if (_b.Starts.Count == 1 && ctx.Frame == _b.Starts[0].Frame + _b.Starts[0].Attack.WindupTicks / 2 - 1) ctx.Screenshot("phase1_cleave_zone");
-            if (_b.Starts.Count == 7 && _b.Starts[6].Id == MidBossBench.Ring && ctx.Frame == _b.Starts[6].Frame + _b.Starts[6].Attack.WindupTicks / 2 - 1)
+            if (_b.Starts.Count == 7 && _b.Starts[6].Id == BossBench.Ring && ctx.Frame == _b.Starts[6].Frame + _b.Starts[6].Attack.WindupTicks / 2 - 1)
                 ctx.Screenshot("phase2_ring_zone");
             if (_struckAt < 0 && _b.Starts.Count == 5 && ctx.Frame == _b.Starts[4].Frame + 5)
             {
@@ -327,7 +357,7 @@ public sealed class MidBossPatternPhasesScenario : Scenario
         s.Check(Last, "phase 1 played cleave, thrust, slam, cleave, thrust in order", ctx =>
             {
                 ctx.Log($"starts: {_b.StartsText()}");
-                string[] want = [MidBossBench.Cleave, MidBossBench.Thrust, MidBossBench.Slam, MidBossBench.Cleave, MidBossBench.Thrust];
+                string[] want = [BossBench.Cleave, BossBench.Thrust, BossBench.Slam, BossBench.Cleave, BossBench.Thrust];
                 return _b.Starts.Count >= 5 && _b.Starts.Take(5).Select(st => st.Id).SequenceEqual(want) && _b.Starts.Take(5).All(st => st.Phase == 0);
             })
             .Check(Last, "HP stopped at the threshold and phase 2 waited for the thrust in progress to land and recover", ctx =>
@@ -338,12 +368,12 @@ public sealed class MidBossPatternPhasesScenario : Scenario
                 ctx.Log($"struck on frame {_struckAt}, HP {_hpAfterStrike} (threshold {_thresholdHp}); thrust {thrust}, next {next}, "
                     + $"its windup + active + recovery {a.WindupTicks + a.ActiveTicks + a.RecoveryTicks}");
                 return _struckAt > thrust.Frame && _struckAt < thrust.Frame + a.WindupTicks && _hpAfterStrike == _thresholdHp
-                    && thrust.ActiveFrame > _struckAt && next is { Id: MidBossBench.Slam, Phase: 1 }
+                    && thrust.ActiveFrame > _struckAt && next is { Id: BossBench.Slam, Phase: 1 }
                     && next.Frame >= thrust.Frame + a.WindupTicks + a.ActiveTicks + a.RecoveryTicks;
             })
             .Check(Last, "phase 2 plays slam, ring, cleave in order", ctx =>
             {
-                string[] want = [MidBossBench.Slam, MidBossBench.Ring, MidBossBench.Cleave];
+                string[] want = [BossBench.Slam, BossBench.Ring, BossBench.Cleave];
                 var phase2 = _b.Starts.Skip(5).Take(3).ToList();
                 return phase2.Count == 3 && phase2.Select(st => st.Id).SequenceEqual(want) && phase2.All(st => st.Phase == 1);
             })
@@ -382,7 +412,7 @@ public sealed class MidBossBreakScenario : Scenario
     private int _heavyAt = -1;
     private BossStart? _windupAtBreak;
     private string? _timeOverState;
-    private readonly MidBossBench _b = new();
+    private readonly BossBench _b = new();
     private Hitbox? _chip;
     private Hitbox? _launcher;
     private Hitbox? _heavy;
@@ -470,10 +500,10 @@ public sealed class MidBossBreakScenario : Scenario
             {
                 var stagger = _b.Core.Tuning.StaggerTicks;
                 ctx.Log($"heavy hit on frame {_heavyAt} in {_windupAtBreak}, broken on frame {_breakFrame}, staggered {_staggerFrames} frames (boss stagger {stagger}), "
-                    + $"windups cancelled {MidBossBench.AI(_b.Boss!).WindupsCancelled}");
+                    + $"windups cancelled {BossBench.AI(_b.Boss!).WindupsCancelled}");
                 // A hit placed on frame N resolves on the next tick, seen on frame N + 1.
                 return _breakFrame > 0 && _breakFrame == _heavyAt + 1 && _windupAtBreak is { ActiveFrame: -1 }
-                    && MidBossBench.AI(_b.Boss!).WindupsCancelled == 1 && _staggerFrames == stagger;
+                    && BossBench.AI(_b.Boss!).WindupsCancelled == 1 && _staggerFrames == stagger;
             })
             .Check(Last, "a launcher during the broken time launched it", ctx =>
             {
@@ -503,7 +533,7 @@ public sealed class MidBossBreakScenario : Scenario
 public sealed class MidBossPerfectGuardScenario : Scenario
 {
     private const int Last = 540;
-    private readonly MidBossBench _b = new();
+    private readonly BossBench _b = new();
     private int _sentAt = -1;
     private int _gaugeBefore = -1;
     private int _staggeredAt = -1;
@@ -537,7 +567,7 @@ public sealed class MidBossPerfectGuardScenario : Scenario
         s.Check(Last, "the first attack was a cleave and was perfect-guarded; the boss staggered right after", ctx =>
             {
                 ctx.Log($"first start {_b.Starts.FirstOrDefault()}, guard sent {_sentAt}, hits {_b.HitsText(_b.PlayerHits)}, staggered {_staggeredAt}");
-                return _b.Starts.Count > 0 && _b.Starts[0].Id == MidBossBench.Cleave && _b.PlayerHits.Count >= 1
+                return _b.Starts.Count > 0 && _b.Starts[0].Id == BossBench.Cleave && _b.PlayerHits.Count >= 1
                     && _b.PlayerHits[0].Hit.Outcome == HitOutcome.PerfectGuard && _staggeredAt > 0 && _staggeredAt <= _b.PlayerHits[0].Frame + 1;
             })
             .Check(Last, "it staggered for the boss stagger length and the gauge dropped by the perfect-guard chunk", ctx =>
@@ -565,7 +595,7 @@ public sealed class MidBossRoomBarScenario : Scenario
     private const int StrikeDamage = 30;
     private const int BossStrike = 100;
     private const int BossStrikeBreak = 50;
-    private readonly MidBossBench _b = new();
+    private readonly BossBench _b = new();
     private Hitbox? _strike;
     private int _startFrame = -1;
     private int _hpAfterStrike = -1;
@@ -592,7 +622,7 @@ public sealed class MidBossRoomBarScenario : Scenario
         s.At(0, ctx =>
         {
             var run = DungeonBench.Run(ctx);
-            var player = MidBossBench.Player(ctx);
+            var player = BossBench.Player(ctx);
             player.GodMode = true;
             _strike = LifeBench.Strike(ctx, "scenario_midboss_room_strike", StrikeDamage);
             run.RunStarted += _ => _startFrame = ctx.Frame;
@@ -602,7 +632,7 @@ public sealed class MidBossRoomBarScenario : Scenario
                 _sealFrame = ctx.Frame;
                 _hpAtSeal = player.Life.Hp;
             };
-            MidBossBench.Room(ctx).FlowEvent += e =>
+            BossBench.Room(ctx).FlowEvent += e =>
             {
                 if (e.Kind == RoomEventKind.Cleared && _clearedFrame < 0) _clearedFrame = ctx.Frame;
             };
@@ -610,7 +640,7 @@ public sealed class MidBossRoomBarScenario : Scenario
         s.Press(2, InputActions.MoveForward);
         _b.EveryFrame(s, 2, Last, ctx =>
         {
-            var player = MidBossBench.Player(ctx);
+            var player = BossBench.Player(ctx);
             if (_startFrame < 0) return;
             if (ctx.Frame == _startFrame + 1) ctx.SendNextFrame(InputActions.MoveForward, false);
             if (ctx.Frame == _startFrame + 5)
@@ -643,11 +673,11 @@ public sealed class MidBossRoomBarScenario : Scenario
                 boss.Kill((long)Engine.GetPhysicsFrames());
             }
             if (_killAt > 0 && ctx.Frame == _killAt + 2) _shownAfterKill = Bar(boss)?.IsShown ?? false;
-            if (ctx.Frame == Last) _exitAtEnd = MidBossBench.Room(ctx).ExitGate!.State;
+            if (ctx.Frame == Last) _exitAtEnd = BossBench.Room(ctx).ExitGate!.State;
         });
         s.Check(Last, "sealing the mid-boss room refilled the player's HP", ctx =>
             {
-                var max = MidBossBench.Player(ctx).Life.MaxHp;
+                var max = BossBench.Player(ctx).Life.MaxHp;
                 ctx.Log($"run started {_startFrame}, HP after the hit {_hpAfterStrike}, sealed {_sealFrame} with HP {_hpAtSeal} of {max}");
                 return _hpAfterStrike == max - StrikeDamage && _sealFrame > 0 && _hpAtSeal == max;
             })
@@ -686,7 +716,7 @@ public sealed class MidBossL3CommitCleaveScenario : Scenario
 {
     private const int Last = 700;
     private const float HugGap = 0.2f;
-    private readonly MidBossBench _b = new();
+    private readonly BossBench _b = new();
     private bool _placed;
     private int _probeTap = -1;
     private int _chainTaken = -1;
@@ -706,7 +736,7 @@ public sealed class MidBossL3CommitCleaveScenario : Scenario
         s.At(1, ctx => _b.Start(ctx, godMode: true), "god-mode player onto the mid-boss room's trigger");
         _b.EveryFrame(s, 2, Last, ctx =>
         {
-            var player = MidBossBench.Player(ctx);
+            var player = BossBench.Player(ctx);
             var chain = player.Motor.Chain;
             if (_b.Boss is not { } boss || _b.StandFrame < 0) return;
             var bossRadius = ((BossKindData)boss.Kind!).BodyRadius;
@@ -729,7 +759,7 @@ public sealed class MidBossL3CommitCleaveScenario : Scenario
             if (_probeTap > 0 && _chainTaken < 0 && Lights(_probeTap).FirstOrDefault(st => st.Step.Step == 3) is { Frame: > 0 } probeL3)
                 _chainTaken = probeL3.Frame - _probeTap;
             // The second cleave starts the slam's cycle plus its wait after the slam starts.
-            if (_predictedCleave < 0 && _b.Starts.Count == 3 && _b.Starts[2].Id == MidBossBench.Slam)
+            if (_predictedCleave < 0 && _b.Starts.Count == 3 && _b.Starts[2].Id == BossBench.Slam)
             {
                 var slam = _b.Starts[2];
                 var wait = _b.Core.Tuning.Phases[0].Pattern[2].WaitTicks;
@@ -756,14 +786,14 @@ public sealed class MidBossL3CommitCleaveScenario : Scenario
                 var dodge = _b.Keys.Dodges.FirstOrDefault(d => d.Frame > _realTap);
                 ctx.Log($"starts: {_b.StartsText()}; chain took {_chainTaken} frames, predicted cleave {_predictedCleave}, real tap {_realTap}, "
                     + $"L3 {_l3Start}, dodge sent {_dodgeSent}, started {dodge}");
-                var cancelStart = MidBossBench.Player(ctx).Motor.Chain.Tuning.Left[2].CancelWindow.Start;
-                return cleave is { Id: MidBossBench.Cleave } && cleave.Frame == _predictedCleave && _l3Start == cleave.Frame
+                var cancelStart = BossBench.Player(ctx).Motor.Chain.Tuning.Left[2].CancelWindow.Start;
+                return cleave is { Id: BossBench.Cleave } && cleave.Frame == _predictedCleave && _l3Start == cleave.Frame
                     && dodge.Attack is { Button: AttackButton.Left, Step: 3 } && dodge.AttackTick == cancelStart - 1;
             })
             .Check(Last, "the cleave went active and landed no hit on the player", ctx =>
             {
                 var cleave = _b.Starts[3];
-                var hits = _b.PlayerHits.Where(h => h.Frame >= cleave.Frame && h.Hit.AttackId == MidBossBench.Cleave).ToList();
+                var hits = _b.PlayerHits.Where(h => h.Frame >= cleave.Frame && h.Hit.AttackId == BossBench.Cleave).ToList();
                 ctx.Log($"cleave {cleave}, its hits on the player: {_b.HitsText(hits)}");
                 return cleave.ActiveFrame > 0 && hits.All(h => !h.Hit.Outcome.Lands());
             })
@@ -779,7 +809,7 @@ public sealed class MidBossL3CommitCleaveScenario : Scenario
 /// </summary>
 public abstract class MidBossBotScenario : Scenario
 {
-    private readonly MidBossBench _b = new();
+    private readonly BossBench _b = new();
     private DodgeBot? _bot;
     private bool _toPhase2Done;
 
@@ -809,7 +839,7 @@ public abstract class MidBossBotScenario : Scenario
             var landed = _b.PlayerHits.Where(h => h.Hit.Outcome.Lands()).ToList();
             ctx.Log($"starts: {_b.StartsText()}");
             ctx.Log($"dodges: {string.Join(", ", _bot.Dodges.Select(d => $"{d.Attack}@{d.Frame}:{d.Clearance:0.00}m"))}");
-            ctx.Log($"boss hits on the player: {_b.HitsText(_b.PlayerHits)}; player HP {MidBossBench.Player(ctx).Life.Hp}");
+            ctx.Log($"boss hits on the player: {_b.HitsText(_b.PlayerHits)}; player HP {BossBench.Player(ctx).Life.Hp}");
             return mine.Count(st => st.ActiveFrame > 0) >= 2 && landed.All(h => h.Hit.AttackId != AttackId)
                 && _bot.Dodges.Count(d => d.Attack == AttackId) >= 2;
         })
@@ -821,25 +851,25 @@ public abstract class MidBossBotScenario : Scenario
 public sealed class MidBossBotCleaveScenario : MidBossBotScenario
 {
     public override string Name => "midboss_bot_cleave";
-    protected override string AttackId => MidBossBench.Cleave;
+    protected override string AttackId => BossBench.Cleave;
 }
 
 public sealed class MidBossBotThrustScenario : MidBossBotScenario
 {
     public override string Name => "midboss_bot_thrust";
-    protected override string AttackId => MidBossBench.Thrust;
+    protected override string AttackId => BossBench.Thrust;
 }
 
 public sealed class MidBossBotSlamScenario : MidBossBotScenario
 {
     public override string Name => "midboss_bot_slam";
-    protected override string AttackId => MidBossBench.Slam;
+    protected override string AttackId => BossBench.Slam;
 }
 
 public sealed class MidBossBotRingScenario : MidBossBotScenario
 {
     public override string Name => "midboss_bot_ring";
-    protected override string AttackId => MidBossBench.Ring;
+    protected override string AttackId => BossBench.Ring;
     protected override bool NeedsPhase2 => true;
     protected override int Last => 1700;
 }

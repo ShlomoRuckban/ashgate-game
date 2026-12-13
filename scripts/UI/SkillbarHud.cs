@@ -136,7 +136,8 @@ public partial class SkillbarHud : CanvasLayer
             }
             Box.Modulate = view.Dimmed ? DimColour : LitColour;
             var covered = view.Status == SkillSlotStatus.CoolingDown ? Mathf.Clamp(view.CooldownFraction, 0f, 1f) : 0f;
-            Fill.Size = new Vector2(SlotSize, SlotSize * covered);
+            var size = new Vector2(SlotSize, SlotSize * covered);
+            if (Fill.Size != size) Fill.Size = size;
         }
     }
 }

@@ -619,8 +619,9 @@ public sealed class SkillbarConsoleBindScenario : Scenario
 #endif
 
 /// <summary>
-/// S+LMB and key 3 (the launcher's slot) on the same tick fire the launcher once, and no basic attack follows within 30
-/// ticks after it ends: the sequence used up the key press, so it doesn't fall back to a click on the new cooldown.
+/// S+LMB and key 3 (the launcher's slot) on the same tick fire the launcher once, and no basic attack follows, also not
+/// within 30 ticks after it ends: the sequence used up the key press, so it doesn't fall back to a click on the new
+/// cooldown.
 /// </summary>
 public sealed class SequenceThenSameSkillKeyScenario : Scenario
 {
@@ -654,7 +655,7 @@ public sealed class SequenceThenSameSkillKeyScenario : Scenario
             {
                 ctx.Log($"launches {string.Join(", ", _w.Launches)}, launcher ended on {_endFrame}; starts {SkillbarBench.Starts(_w.Attacks)}");
                 return _w.Launches.Count == 1 && _w.Launches[0].Frame == Begin + AttackWatch.InputLatency && _endFrame > 0 && Last >= _endFrame + 30
-                    && _w.Attacks.Starts.All(a => a.Frame < _endFrame);
+                    && _w.Attacks.Starts.Count == 0;
             })
             .End(Last);
     }

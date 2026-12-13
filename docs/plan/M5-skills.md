@@ -32,6 +32,8 @@ M5 has 18 tasks, so it runs in two orchestrator chats, one after another, never 
 
 No task of the second chat is needed by a task of the first.
 
+M5.9 (fix the shape RID leak at exit, #172) was added during the run, after the CI flake on #171. It runs in the first chat, next to M5.2b, so the scenarios are reliable before M5.2c adds more physics queries.
+
 **M4.5c (final boss, #114) is not merged into `dev` yet.** No M5 task depends on it. M5.7b ends dungeon runs in its scenarios; if M4.5c is merged by then, it uses M4.5c's finishing step for the final room (see the M4.6c hand-off in `progress.md`), otherwise the current stand-in.
 
 ## Working assumptions (SR has not answered yet)
@@ -341,6 +343,17 @@ Acceptance (unit tests):
 - Shift and W held past the threshold with the charge learned: the dodge becomes the charge on that tick; with W following Shift inside `DirectionLenienceTicks`, too, counting from the dodge's first tick; in the air, never; unlearned, the dodge runs its full length (design.md).
 - A held press on cooldown or short of MP doesn't cancel.
 - The dodge's and chain's existing tests pass unchanged.
+
+## M5.9: Fix the shape RID leak at exit
+
+Depends on: none  
+Gate: none
+
+Scenarios fail CI at random with `ERROR: 1 RID allocations of type 'P12GodotShape3D' were leaked at exit` (seen on `boss_bot_lance`, run 49100774529, on the docs-only PR #171). Per-call physics query objects at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` (and possibly the boss code) still rely on the GC to free their shapes.
+
+Acceptance:
+- Every per-call physics query / shape object in `scripts/` is freed deterministically (`using` or explicit dispose).
+- The full scenario run passes repeatedly (several full runs, logs kept), with no RID leak line.
 
 ## M5.2c: Skills in the game
 

@@ -389,7 +389,7 @@ Acceptance:
 - Scenario: `S+LMB` with the launcher ready fires it, spends its MP and starts its cooldown; pressed again on cooldown it falls back to L1; with MP short it falls back to L1 too.
 - Scenario: MP regenerates to full at the data rate (within a tick), and refills on a revive.
 - Scenario: learned progress survives walking through the archway into the dungeon and back.
-- Scenario: `learn` raising the launcher's rank while it runs: the running launcher keeps its attack id, the next one uses the new rank's id, and the cooldown already running is kept.
+- Scenario: `learn` raising the launcher's rank while it runs: the running launcher keeps its attack id, the next one uses the new rank's id, and the cooldown already running is kept (ids per rank replaced by M5.1d's use snapshot).
 - Unit test: a `LongPressTicks` outside L1's `Skill` cancel window or at or past the dodge's `TotalTicks` reports one problem line and loads as the default.
 - Scenario (moved here from M5.2d, which can't show it without the game's hit-stop): A+LMB held while L1 lands on the dummy; the side swing still starts on L1's tick 17, later in world ticks by the hit-stop. Until M5.5a ships the side swing, the scenario learns a test long-press skill on `A+L`.
 - Every `launcher_*`, `launch_*` and slam scenario passes with its intent kept.
@@ -418,7 +418,7 @@ Gate: none
 
 Added on 2026-12-13 by SR decision (assumption 10, design.md Skill tree, ADR 0004 "Skill attack ids"). It replaces M5.1a's one attack id per rank and modifier set, before M5.5a writes the real skills. It comes after M5.3b because both touch `PlayerController`'s skill hitboxes and the skillbar's MP and cooldown reads.
 
-- **Base data per rank:** `SkillData` holds, for each rank, the skill's damage per hit, MP cost and cooldown (absolute values, not today's percent and tick deltas of `SkillRankChange`), plus the rank's extra hits. `SkillFile` and its data files follow; the launcher keeps its current rank 1 numbers.
+- **Base data per rank:** `SkillData` holds, for each rank, the skill's damage per hit, MP cost and cooldown (absolute values, not today's percent and tick deltas of `SkillRankChange`), plus the rank's extra hits. A hit's poise and break damage keep today's link to its damage (scaled by the rank's damage over its base), so today's numbers don't change. `SkillFile` and its data files follow; the launcher keeps its current rank 1 numbers.
 - **Modifiers** change the rank's base data in the existing closed set of ways (M5.1a), MP cost included.
 - **Use snapshot:** when a skill starts, its numbers for that use come from the rank's base data, the modifier picks and the effects of equipped items. There are no items before M6, so the item step changes nothing yet, but it is an explicit step in the engine-free code (a list of effects, empty for now), not a missing one. The snapshot holds until that use ends: a rank-up, pick or item change during the skill applies from the next use (assumption 10). MP cost and cooldown are paid from the snapshot.
 - **Attack ids:** one per skill hit (`{skill}.h{n}`), with no rank or modifier in it. `PlayerController` no longer swaps hitboxes on a rank change.
@@ -431,7 +431,8 @@ Acceptance:
 - Unit test: an item effect passed to the snapshot (test-only effect) changes the damage; an empty list gives the base data exactly.
 - Unit test: a claim for a skill hit gets its damage from the snapshot the resolver holds; a snapshot outside the fixed limits is clamped like any attack.
 - Unit test: attack ids carry no rank or modifier, and the same skill and hit give the same id at every rank.
-- Every existing launcher, skill and skillbar scenario passes; any changed number is stated in the PR.
+- Scenario: `learn_while_launcher_runs` (M5.2c's "keeps its attack id" check, which asserts `.r1.` and `.r2.` ids) is rewritten for the snapshot: raising the launcher's rank while it runs, the running use deals rank 1's damage, the next use rank 2's, and the running cooldown is kept.
+- Every other existing launcher, skill and skillbar scenario passes; any changed number is stated in the PR.
 
 ## M5.5a: Warrior base skills
 
@@ -441,7 +442,7 @@ Gate: none (judged at the release playtest)
 The Warrior's base section of the tree, as data (placeholder names, `PROVENANCE.md`).
 
 - **Basic set** (design.md, Skills): the launch skill (`S+LMB`, M5.2c's launcher), a defensive skill (`S+RMB`: a shield strike with a guard window over its startup, short range, big knockback) and the side swing (`A/D + long LMB`: a wide arc toward the held side).
-- **At least four sequence-less base skills**, each with its own job: a gap closer (a lunge with a hit; SR's numbers from design.md: 25 MP and a 30 s cooldown at rank 1, base damage 5, 7, 10, 15, 20 at ranks 1 to 5, MP cost and cooldown falling with rank, the falling values picked in the task; if they fail a feel check, the task keeps them and asks SR on #52), a multi-hit area skill (more hits by rank), a pull-in skill (pulls enemies in front together, M5.1c), and a second launching skill with a longer cooldown. Each has ranks and two milestone modifier pairs, at least one of them "launches higher" or "pulls enemies in" (design.md's examples).
+- **At least four sequence-less base skills**, each with its own job: a gap closer (a lunge with a hit; SR's numbers from design.md: 25 MP and a 30 s cooldown at rank 1, base damage 5, 7, 10, 15, 20 at ranks 1 to 5, MP cost and cooldown falling with rank, as the starting data, the falling values picked in the task), a multi-hit area skill (more hits by rank), a pull-in skill (pulls enemies in front together, M5.1c), and a second launching skill with a longer cooldown. Each has ranks and two milestone modifier pairs, at least one of them "launches higher" or "pulls enemies in" (design.md's examples).
 - `config/skills/warrior_tree.tres`: the base section with required levels and prerequisites. The shield charge's slot in it is M5.8's.
 - The data passes every check: `SoloFreezeDensityTests`, `MidBossDataTests`, the protected-ticks cap (assumption 17) and M5.1a's feel checks. Ground skills that should keep a juggle going reach a target at launch height, checked like the basic attacks are (`LaunchReach`).
 

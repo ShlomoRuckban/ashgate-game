@@ -46,7 +46,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 - Points **unlock skills and raise their rank** (damage, cooldown, MP cost, extra hit).
 - Each skill has **base data for each rank**: damage, MP cost and cooldown. For example a lunge: 25 MP and a 30 s cooldown at rank 1, base damage 5, 7, 10, 15, 20 at ranks 1 to 5, with MP cost and cooldown falling as the rank rises.
 - **When the skill is used**, the game takes its rank's base data and applies the player's equipped items to work out the final numbers. They are fixed for that use, from the moment it starts. The server works them out from its own record of the player's ranks and items; the client predicts the same numbers for instant feedback, and the server's result wins.
-- At milestone ranks the player **chooses one of two modifiers** (for example "launches higher" or "pulls enemies in"). A modifier changes the rank's base data.
+- At milestone ranks the player **chooses one of two modifiers** (for example "launches higher" or "pulls enemies in").
 - The advanced class adds its own skills to the tree.
 - **No character stat nodes, anywhere.**
 

@@ -59,7 +59,7 @@ gh project item-edit --project-id PVT_kwHOBYGKd84BvhEw --id <item id> \
   --field-id PVTSSF_lAHOBYGKd84BvhEwzhtg_xM --single-select-option-id <option>
 ```
 
-Options: Todo `65fd4559`, In Progress `41634cbf`, In Review `976e3e13`, Done `28fed0fe`. When you sync, check every card, not only this milestone's: a closed issue in Todo or In Review goes to Done. A task that is split or added gets its new issue on the board (`gh project item-add 2 --owner ShlomoRuckban --url <issue url>`).
+Options: Todo `65fd4559`, In Progress `41634cbf`, In Review `976e3e13`, Done `28fed0fe`. When you sync, check every card, not only this milestone's: a closed issue in any other column goes to Done. A task that is split or added gets its new issue on the board (`gh project item-add 2 --owner ShlomoRuckban --url <issue url>`).
 
 ## 1. Loop until every task is merged
 
@@ -79,7 +79,7 @@ Workers can't start subagents, so the review agents are yours to run.
 **On APPROVE:**
 - If the task's Gate is `SR playtest`: label the PR `sr-playtest` and send SR one line (PR link and what to try). Treat the task as not merged until SR merges it or removes the label. Keep running the tasks that don't depend on it.
 - Exception: for milestones where the plan file's "How gates work" section says so (M3, M4, M5), merge the approved gated PR like any other task and add its playtest note to the release checklist.
-- Otherwise: `gh pr merge <n> --squash`. The guard hook checks the conditions; if it blocks, fix the cause and never work around the hook. Then move the task's card to Done, and check CI on `dev` (`gh run list --branch dev --limit 1`). If `dev` is red, fixing it comes before starting anything new.
+- Otherwise: `gh pr merge <n> --squash`. The guard hook checks the conditions; if it blocks, fix the cause and never work around the hook. Then move the task's card to Done (after every merge, the gated exception included; a PR SR merges is caught at the next sync), and check CI on `dev` (`gh run list --branch dev --limit 1`). If `dev` is red, fixing it comes before starting anything new.
 
 **After every merge:** open PRs from other tasks may now be behind `dev` or conflict. Ask their workers to merge `origin/dev` into their branch (no rebase; force-push is denied) and push. A new head commit means `pr-reviewer` has to run again before merging. Then start the tasks this merge made ready.
 

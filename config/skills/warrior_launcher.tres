@@ -36,6 +36,7 @@ KnockbackDistance = 0.0
 [resource]
 script = ExtResource("3_skill")
 Id = "warrior.launcher"
+ShortName = "Launch"
 ClassId = "warrior"
 Section = 0
 Role = 1

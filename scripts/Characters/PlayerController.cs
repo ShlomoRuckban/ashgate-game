@@ -458,7 +458,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>
     /// One hitbox per hit of every learned skill at its current rank and picks, plus the running skill's (it keeps the
-    /// rank it started with, plan assumption 10), each registering its hit's own spec. Runs when the tree changes or
+    /// rank it started with: a rank-up or pick takes effect once the skill ends), each registering its hit's own spec. Runs when the tree changes or
     /// another skill starts or ends, so a rank-up's new hits are ready for the next start and the old rank's hitboxes
     /// go once nothing uses them.
     /// </summary>

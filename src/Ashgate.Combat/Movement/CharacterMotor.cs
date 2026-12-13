@@ -1009,16 +1009,15 @@ public sealed class CharacterMotor
             skills.UseKeysFor(sequence.SkillId!);
             return TryStartSkill(input, actions, attacks, skills, sequence.Skill!, sequence.Press, airborne, out started);
         }
-        var key = skills.ReadKey(airborne);
-        if (key.Outcome == SkillPressOutcome.Fire && MayEnterSkill(key.SkillId!)
-            && TryStartSkill(input, actions, attacks, skills, key.Skill!, key.Press, airborne, out started))
+        var key = skills.ReadKey(airborne, _mayEnterSkill);
+        if (key.Outcome == SkillPressOutcome.Fire && TryStartSkill(input, actions, attacks, skills, key.Skill!, key.Press, airborne, out started))
         {
-            skills.UseKey(key);
+            skills.UseKey(key, airborne);
             return true;
         }
         if (key.Outcome == SkillPressOutcome.FallBack)
         {
-            skills.UseKey(key);
+            skills.UseKey(key, airborne);
             attacks?.AddFallbackClick(key.FallbackClick);
         }
         return false;

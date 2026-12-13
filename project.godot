@@ -8,6 +8,10 @@ config/description="Working title. Original dark-fantasy action MMO prototype."
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.8", "C#", "Forward Plus")
 
+[ashgate]
+
+window/min_size=Vector2i(1152, 648)
+
 [autoload]
 
 InputBindings="*res://scripts/Controls/InputBindings.cs"
@@ -16,6 +20,7 @@ DevTools="*res://scripts/Dev/DevTools.cs"
 SystemMenu="*res://scripts/UI/SystemMenu.cs"
 RevivePanel="*res://scripts/UI/RevivePanel.cs"
 HpHud="*res://scripts/UI/HpHud.cs"
+SkillbarHud="*res://scripts/UI/SkillbarHud.cs"
 HitPipeline="*res://scripts/Hits/HitPipeline.cs"
 HitFeedback="*res://scripts/Feedback/HitFeedback.cs"
 

@@ -22,6 +22,9 @@ public partial class SkillFile : Resource
     /// <summary>Dot-separated lower case segments, for example <c>warrior.launcher</c>.</summary>
     [Export] public string Id { get; set; } = Defaults.Id;
 
+    /// <summary>The name on the skillbar slot; empty: made from the id's last segment.</summary>
+    [Export] public string ShortName { get; set; } = "";
+
     [Export] public string ClassId { get; set; } = Defaults.ClassId;
 
     [Export] public SkillSection Section { get; set; } = Defaults.Section;

@@ -1,0 +1,197 @@
+using Ashgate.Characters;
+using Ashgate.Combat.Skills;
+using Ashgate.Controls;
+using Ashgate.Skills;
+using Godot;
+
+namespace Ashgate.UI;
+
+/// <summary>
+/// Autoload. The local player's skillbar, bottom centre: nine slots, each with its key and the short name of the skill in
+/// it, read from <see cref="PlayerController.Local"/>'s <see cref="Skillbar"/> every frame. A slot dims only while its
+/// skill cools down or MP is short; while it cools down, a light fill with a bright edge covers the part of the cooldown
+/// left. Cancel windows aren't shown. Hidden while there is no local player. Changes nothing. Placeholder look
+/// (PROVENANCE.md).
+/// </summary>
+public partial class SkillbarHud : CanvasLayer
+{
+    public const string Group = "skillbar_hud";
+
+    public const float SlotSize = 54f;
+    private const float Gap = 6f;
+    private const float BottomMargin = 24f;
+    private const float EdgeHeight = 2f;
+
+    /// <summary>Shown for a slot whose action has no binding.</summary>
+    public const string UnboundKey = "–";
+
+    /// <summary>The modulate of a dimmed slot's back, name and key, and of a lit one.</summary>
+    public static readonly Color DimColour = new(0.45f, 0.45f, 0.5f, 0.7f);
+    public static readonly Color LitColour = Colors.White;
+
+    private readonly Control _root = new() { Name = "Root", MouseFilter = Control.MouseFilterEnum.Ignore };
+    private readonly Slot[] _slots = new Slot[Skillbar.SlotCount];
+    private bool _hasBar;
+    private int _nextKeyRefresh;
+
+    /// <summary>Whether the bar showed on the latest rendered frame.</summary>
+    public bool IsShown => _root.Visible && _hasBar;
+
+    public override void _Ready()
+    {
+        Layer = 40;
+        AddToGroup(Group);
+        var width = Skillbar.SlotCount * SlotSize + (Skillbar.SlotCount - 1) * Gap;
+        _root.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterBottom);
+        _root.Position += new Vector2(-width / 2f, -BottomMargin - SlotSize);
+        AddChild(_root);
+        for (var i = 0; i < _slots.Length; i++)
+        {
+            _slots[i] = new Slot(i + 1);
+            _slots[i].Box.Position = new Vector2(i * (SlotSize + Gap), 0);
+            _slots[i].Key.Text = KeyText(i + 1);
+            _root.AddChild(_slots[i].Box);
+        }
+        _root.Visible = false;
+    }
+
+    public override void _Process(double delta)
+    {
+        // Bindings can change at runtime; one slot's key a frame keeps the cost to one small array a frame.
+        var refresh = _slots[_nextKeyRefresh];
+        var key = KeyText(refresh.Number);
+        if (refresh.Key.Text != key) refresh.Key.Text = key;
+        _nextKeyRefresh = (_nextKeyRefresh + 1) % _slots.Length;
+
+        var progress = PlayerController.Local?.SkillProgress;
+        _hasBar = progress is not null;
+        _root.Visible = _hasBar;
+        if (progress is null) return;
+        foreach (var slot in _slots) slot.Show(progress.Bar.View(slot.Number, progress.User));
+    }
+
+    /// <summary>What <paramref name="slot"/> (1 to 9) showed on the latest rendered frame, or null while hidden or for a bad slot.</summary>
+    public SkillSlotView? Shown(int slot) => IsShown && slot is >= 1 and <= Skillbar.SlotCount ? _slots[slot - 1].View : null;
+
+    /// <summary>Whether <paramref name="slot"/> was drawn dimmed on the latest rendered frame.</summary>
+    public bool IsDrawnDimmed(int slot) => _slots[slot - 1].Body.Modulate == DimColour;
+
+    /// <summary>The part of <paramref name="slot"/> the cooldown fill covered on the latest rendered frame, 0 to 1.</summary>
+    public float CooldownFillRatio(int slot) => _slots[slot - 1].Fill.Size.Y / SlotSize;
+
+    public string ShownName(int slot) => _slots[slot - 1].Name.Text;
+
+    public string ShownKey(int slot) => _slots[slot - 1].Key.Text;
+
+    /// <summary>How many lines the slot's name takes (it wraps to two when it doesn't fit on one).</summary>
+    public int ShownNameLines(int slot) => _slots[slot - 1].Name.GetLineCount();
+
+    /// <summary>Where <paramref name="slot"/> is on the screen.</summary>
+    public Rect2 SlotRect(int slot) => _slots[slot - 1].Box.GetGlobalRect();
+
+    /// <summary>A short label for the first input bound to the slot's action: the key, a mouse button, or <see cref="UnboundKey"/>.</summary>
+    public static string KeyText(int slot)
+    {
+        var action = InputActions.Skill(slot);
+        if (!InputMap.HasAction(action)) return UnboundKey;
+        foreach (var e in InputMap.ActionGetEvents(action))
+            switch (e)
+            {
+                case InputEventKey key when (key.PhysicalKeycode != Key.None ? key.PhysicalKeycode : key.Keycode) is var code and not Key.None:
+                    return OS.GetKeycodeString(code);
+                case InputEventMouseButton mouse:
+                    return MouseText(mouse.ButtonIndex);
+            }
+        return UnboundKey;
+    }
+
+    /// <summary>The skillbar label of a mouse button (placeholder, PROVENANCE.md).</summary>
+    public static string MouseText(MouseButton button) => button switch
+    {
+        MouseButton.Left => "LMB",
+        MouseButton.Right => "RMB",
+        MouseButton.Middle => "MMB",
+        MouseButton.Xbutton1 => "M4",
+        MouseButton.Xbutton2 => "M5",
+        MouseButton.WheelUp => "WhUp",
+        MouseButton.WheelDown => "WhDn",
+        _ => $"M{(int)button}",
+    };
+
+    /// <summary>One slot's nodes and what it shows; the name changes only when its skill does.</summary>
+    private sealed class Slot
+    {
+        private string? _skillId;
+
+        public Slot(int number)
+        {
+            Number = number;
+            Box = new Control { Name = $"Slot{number}", Size = new Vector2(SlotSize, SlotSize), MouseFilter = Control.MouseFilterEnum.Ignore };
+            Body = new Control { Name = "Body", Size = Box.Size, MouseFilter = Control.MouseFilterEnum.Ignore };
+            Box.AddChild(Body);
+            Body.AddChild(new ColorRect
+            {
+                Name = "Back", Color = new Color(0.12f, 0.12f, 0.15f, 0.9f), Size = Box.Size, MouseFilter = Control.MouseFilterEnum.Ignore,
+            });
+            Name = new Label
+            {
+                Name = "SkillName", Size = new Vector2(SlotSize - 4f, SlotSize - 16f), Position = new Vector2(2f, 14f), ClipText = true,
+                AutowrapMode = TextServer.AutowrapMode.WordSmart,
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            Name.AddThemeFontSizeOverride("font_size", 12);
+            Name.AddThemeConstantOverride("line_spacing", -2);
+            Name.AddThemeColorOverride("font_outline_color", Colors.Black);
+            Name.AddThemeConstantOverride("outline_size", 3);
+            Body.AddChild(Name);
+            Key = new Label { Name = "Key", Position = new Vector2(4f, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
+            Key.AddThemeFontSizeOverride("font_size", 12);
+            Key.AddThemeColorOverride("font_color", new Color(0.85f, 0.8f, 0.6f));
+            Key.AddThemeColorOverride("font_outline_color", Colors.Black);
+            Key.AddThemeConstantOverride("outline_size", 3);
+            Body.AddChild(Key);
+            // Over the dimmed body, undimmed, so the cooldown left reads clearly against it.
+            Fill = new ColorRect { Name = "CooldownFill", Color = new Color(0.55f, 0.7f, 1f, 0.35f), Size = new Vector2(SlotSize, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
+            Box.AddChild(Fill);
+            Edge = new ColorRect
+            {
+                Name = "CooldownEdge", Color = new Color(0.8f, 0.9f, 1f, 0.95f), Size = new Vector2(SlotSize, EdgeHeight), Visible = false,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            Box.AddChild(Edge);
+        }
+
+        public int Number { get; }
+
+        public Control Box { get; }
+
+        public Control Body { get; }
+
+        public ColorRect Fill { get; }
+
+        public ColorRect Edge { get; }
+
+        public Label Name { get; }
+
+        public Label Key { get; }
+
+        public SkillSlotView View { get; private set; }
+
+        public void Show(SkillSlotView view)
+        {
+            View = view;
+            if (view.SkillId != _skillId)
+            {
+                _skillId = view.SkillId;
+                Name.Text = view.SkillId is null ? "" : SkillCatalog.Current.ShortNameOf(view.SkillId);
+            }
+            Body.Modulate = view.Dimmed ? DimColour : LitColour;
+            var covered = view.Status == SkillSlotStatus.CoolingDown ? Mathf.Clamp(view.CooldownFraction, 0f, 1f) : 0f;
+            var size = new Vector2(SlotSize, SlotSize * covered);
+            if (Fill.Size == size) return;
+            Fill.Size = size;
+            Edge.Visible = covered > 0f;
+            Edge.Position = new Vector2(0f, Mathf.Max(0f, size.Y - EdgeHeight));
+        }
+    }
+}

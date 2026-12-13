@@ -246,11 +246,55 @@ public class SkillTreeTests
         Assert.Equal(2, tree.Find("warrior.rise")!.Rank);
 
         Assert.Equal(1, running.Rank);
-        Assert.All(running.Hits, h => Assert.StartsWith("warrior.rise.r1.", h.AttackId));
+        Assert.Equal("warrior.rise.r1", running.Name);
 
         Assert.True(tree.TryResolve("warrior.rise", out var next));
         Assert.Equal(2, next.Rank);
-        Assert.All(next.Hits, h => Assert.StartsWith("warrior.rise.r2.", h.AttackId));
+        Assert.Equal("warrior.rise.r2", next.Name);
+        // The same hit keeps its id across the ranks.
+        Assert.Equal(running.Hits.Select(h => h.AttackId), next.Hits.Select(h => h.AttackId));
+    }
+
+    [Fact]
+    public void A_use_snapshot_keeps_its_numbers_when_the_rank_changes_before_it_ends()
+    {
+        var tree = WithLunge();
+        Assert.True(tree.TryResolve("warrior.lunge", out var running));
+        var before = (string.Join(",", running.Hits.Select(h => h.Hit.Damage)), running.MpCost, running.CooldownTicks, running.Hits.Count);
+        // Ranks 2 to 4 raise the damage, lower the cooldown and add a hit (the lunge sample's rows).
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.lunge", 3, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.lunge", 3, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.Pick("warrior.lunge", "wide"));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.lunge", 3, Lots));
+        Assert.Equal(before, (string.Join(",", running.Hits.Select(h => h.Hit.Damage)), running.MpCost, running.CooldownTicks, running.Hits.Count));
+        Assert.Equal("20,15", before.Item1);
+
+        Assert.True(tree.TryResolve("warrior.lunge", out var next));
+        Assert.Equal(4, next.Rank);
+        Assert.Equal([22, 17, 10], next.Hits.Select(h => h.Hit.Damage));
+        Assert.Equal(270, next.CooldownTicks);
+        Assert.Equal(running.Hits[0].Hit.HitboxSize * 1.5f, next.Hits[0].Hit.HitboxSize);
+    }
+
+    private sealed record Plus5 : SkillEffect
+    {
+        public override SkillHit Hit(SkillData skill, SkillHit hit) => hit with { Damage = hit.Damage + 5 };
+    }
+
+    [Fact]
+    public void Effects_reach_the_next_start_and_leave_a_running_snapshot()
+    {
+        var tree = WithLunge();
+        Assert.True(tree.TryResolve("warrior.lunge", out var running));
+        var revision = tree.Revision;
+        tree.SetEffects([new Plus5()]);
+        Assert.True(tree.Revision > revision);
+        Assert.Equal([20, 15], running.Hits.Select(h => h.Hit.Damage));
+        Assert.True(tree.TryResolve("warrior.lunge", out var next));
+        Assert.Equal([25, 20], next.Hits.Select(h => h.Hit.Damage));
+        tree.SetEffects([]);
+        Assert.True(tree.TryResolve("warrior.lunge", out var plain));
+        Assert.Equal([20, 15], plain.Hits.Select(h => h.Hit.Damage));
     }
 
     [Fact]

@@ -53,14 +53,48 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.Equal(new TickWindow(8, 11), hit.Window);
         Assert.Equal((old.Damage, old.HitStopTicks, old.KnockbackDistance, old.KnockbackTicks), (hit.Damage, hit.HitStopTicks, hit.KnockbackDistance, hit.KnockbackTicks));
         Assert.Equal((old.HitboxOffset, old.HitboxSize), (hit.HitboxOffset, hit.HitboxSize));
-        Assert.Equal("warrior.launcher.r1.h1", launcher.Resolve(1).Hits[0].AttackId);
+        Assert.Equal("warrior.launcher.h1", launcher.Resolve(1).Hits[0].AttackId);
+        // Rank 1 keeps the numbers it shipped with before ranks had base data.
+        Assert.Equal((14, 25, 150), (launcher.Resolve(1).Hits[0].Hit.Damage, launcher.Resolve(1).MpCost, launcher.Resolve(1).CooldownTicks));
+    }
+
+    [Fact]
+    public void Every_shipped_skill_hit_has_one_attack_id_at_every_rank_and_pick()
+    {
+        foreach (var skill in ShippedSkills.Load(out _))
+        {
+            var defined = skill.HitDefinitions().Select(h => h.AttackId).ToList();
+            Assert.Equal(defined.Count, defined.Distinct().Count());
+            Assert.All(skill.AllVariants().SelectMany(v => v.Hits), h => Assert.Contains(h.AttackId, defined));
+            Assert.All(defined, id => Assert.Matches(@"^[a-z0-9_.]+\.h\d+$", id));
+        }
+    }
+
+    [Fact]
+    public void Every_shipped_rank_above_1_changes_a_number_never_lowers_damage_or_raises_mp_or_cooldown()
+    {
+        foreach (var skill in ShippedSkills.Load(out _))
+            for (var rank = 2; rank <= skill.MaxRank; rank++)
+            {
+                var below = skill.Resolve(rank - 1);
+                var at = skill.Resolve(rank);
+                var damage = string.Join(",", at.Hits.Select(h => h.Hit.Damage));
+                Assert.True(at.MpCost != below.MpCost || at.CooldownTicks != below.CooldownTicks || damage != string.Join(",", below.Hits.Select(h => h.Hit.Damage)),
+                    $"{skill.Id} rank {rank} changes nothing");
+                Assert.True(at.MpCost <= below.MpCost, $"{skill.Id} rank {rank} MP {below.MpCost} -> {at.MpCost}");
+                Assert.True(at.CooldownTicks <= below.CooldownTicks, $"{skill.Id} rank {rank} cooldown {below.CooldownTicks} -> {at.CooldownTicks}");
+                // A rank's hits start with the rank below's, in the same order.
+                for (var i = 0; i < below.Hits.Count; i++)
+                    Assert.True(at.Hits[i].Hit.Damage >= below.Hits[i].Hit.Damage,
+                        $"{skill.Id} rank {rank} hit {i + 1} damage {below.Hits[i].Hit.Damage} -> {at.Hits[i].Hit.Damage}");
+            }
     }
 
     [Fact]
     public void The_shipped_skills_pass_the_feel_checks()
     {
         var skills = ShippedSkills.Load(out _);
-        var problems = SkillFeel.Problems(skills, ShippedSkills.Attacks(), new TargetTuning(), ShippedSkills.Mp(), ShippedSkills.Feel(), ShippedSkills.Dodge());
+        var problems = SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), ShippedSkills.Feel(), ShippedSkills.Dodge());
         foreach (var line in problems) output.WriteLine(line);
         Assert.Empty(problems);
     }

@@ -380,4 +380,50 @@ public class HitResolverTests
         var avoided = Assert.Single(Resolve(Claim(1, 100, activation: 4, attack: "crack", seen: Dodging)));
         Assert.Equal(0, avoided.BreakDamageDealt);
     }
+
+    [Fact]
+    public void A_claim_deals_the_use_numbers_the_authority_opened_the_activation_with()
+    {
+        var use = new AttackSpec("slash", 40, PoiseDamage: 55, BreakDamage: 60);
+        Assert.True(_resolver.BeginActivation(1, "slash", 1, Team.Players, use: use));
+        var hit = Assert.Single(Resolve(Raw(1, 100, activation: 1)));
+        Assert.Equal(40, hit.Damage);
+        Assert.Equal(55, hit.PoiseDamage);
+        Assert.Equal(60, hit.BreakDamageDealt);
+
+        // Another activation without a use, and the registered spec itself, keep the registered numbers.
+        Assert.Equal(10, Assert.Single(Resolve(Claim(1, 200, activation: 2))).Damage);
+        Assert.Equal(10, _resolver.Attack("slash")!.Damage);
+    }
+
+    [Fact]
+    public void A_use_is_kept_inside_the_fixed_limits()
+    {
+        Assert.True(_resolver.RegisterAttack(new AttackSpec("rise", 10, Kind: AttackKind.Launcher)));
+        var wild = new HitReaction(999, float.PositiveInfinity, 9000);
+        Assert.True(_resolver.BeginActivation(1, "rise", 1, Team.Players,
+            use: new AttackSpec("rise", 10, Reaction: wild, Kind: AttackKind.Launcher, LaunchHeightFactor: 9f)));
+        var hit = Assert.Single(Resolve(Raw(1, 100, activation: 1, attack: "rise")));
+        Assert.Equal(wild.Clamped(), hit.Reaction);
+        Assert.Equal(AttackSpec.MaxLaunchHeightFactor, hit.LaunchHeightFactor);
+    }
+
+    [Fact]
+    public void A_use_that_names_another_attack_or_changes_more_than_numbers_opens_nothing()
+    {
+        Assert.False(_resolver.BeginActivation(1, "slash", 1, Team.Players, use: new AttackSpec("stab", 40)));
+        Assert.False(_resolver.BeginActivation(1, "slash", 2, Team.Players, use: new AttackSpec("slash", 40, Kind: AttackKind.Launcher)));
+        Assert.False(_resolver.BeginActivation(1, "slash", 3, Team.Players, sourceId: 9, use: new AttackSpec("slash", 40, Source: GuardSource.Projectile)));
+        Assert.False(_resolver.BeginActivation(1, "nothing", 4, Team.Players, use: new AttackSpec("nothing", 40)));
+        Assert.False(_resolver.BeginActivation(1, "slash", 5, Team.Players, use: new AttackSpec("slash", 40, GuardBreak: true)));
+        Assert.False(_resolver.BeginActivation(1, "slash", 6, Team.Players, use: new AttackSpec("slash", 40, FreezesAttacker: false)));
+        Assert.False(_resolver.BeginActivation(1, "slash", 7, Team.Players, use: new AttackSpec("slash", 40, Reaction: new HitReaction(0, 0f, 0, KnocksDown: true))));
+        Assert.Empty(Resolve(Raw(1, 100, activation: 1), Raw(1, 100, activation: 2), Raw(1, 100, activation: 3),
+            Raw(1, 100, activation: 5), Raw(1, 100, activation: 6), Raw(1, 100, activation: 7)));
+        // A pull-in pick turns the push into a pull: the mode may become a pull, nothing else.
+        Assert.True(_resolver.BeginActivation(1, "slash", 8, Team.Players,
+            use: new AttackSpec("slash", 40, Reaction: new HitReaction(0, 1f, 8, Mode: KnockbackMode.PullIn, PullStopDistance: 1f))));
+        Assert.False(_resolver.BeginActivation(1, "slash", 9, Team.Players,
+            use: new AttackSpec("slash", 40, Reaction: new HitReaction(0, 1f, 8, Mode: KnockbackMode.Aside))));
+    }
 }

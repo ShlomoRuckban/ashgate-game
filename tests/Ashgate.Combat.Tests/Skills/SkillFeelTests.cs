@@ -11,17 +11,17 @@ namespace Ashgate.Combat.Tests.Skills;
 public class SkillFeelTests
 {
     private static List<string> Problems(IEnumerable<SkillData> skills, SkillFeelTuning? tuning = null) =>
-        SkillFeel.Problems(skills.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(), new TargetTuning(), new MpTuning(), tuning ?? new SkillFeelTuning());
+        SkillFeel.Problems(skills.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(), new MpTuning(), tuning ?? new SkillFeelTuning());
 
     [Fact]
     public void The_mp_tuning_is_sanitized_and_its_numbers_used()
     {
-        var p = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(), new TargetTuning(),
+        var p = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(),
             new MpTuning { MaxMp = 0 }, new SkillFeelTuning());
         Assert.Contains(p, line => line.StartsWith("mp: MaxMp 0"));
         Assert.Single(p);
 
-        var slow = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(), new TargetTuning(),
+        var slow = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(),
             new MpTuning { MaxMp = 10_000 }, new SkillFeelTuning());
         Assert.Contains(slow, line => line.Contains("10000 MP"));
     }
@@ -36,7 +36,7 @@ public class SkillFeelTests
     public void A_rotation_empties_the_pool_on_the_first_start_it_cant_pay()
     {
         // 10 MP every second, no regen: starts on ticks 0, 60, ... 540, and tick 600 can't pay.
-        var skill = (Lunge with { MpCost = 10, CooldownTicks = 60, RankChanges = [], Milestones = [] }).Sanitized(out _).Resolve(1);
+        var skill = (Lunge with { MpCost = 10, CooldownTicks = 60, Ranks = [], Milestones = [] }).Sanitized(out _).Resolve(1);
         Assert.Equal(10.0, SkillFeel.RotationEmptySeconds([skill], 100, 0, 3600));
         Assert.Null(SkillFeel.RotationEmptySeconds([skill], 100, 10, 3600));
     }
@@ -45,7 +45,7 @@ public class SkillFeelTests
     public void A_rotation_waits_for_the_running_skill_unless_it_cancels_into_the_next()
     {
         // Two skills, 34 ticks each, 10 MP, long cooldowns: the second starts at the cancel window (tick 30) or at the end (tick 34).
-        var a = (Lunge with { Id = "a", MpCost = 10, CooldownTicks = 3000, CancelInto = ["b"], RankChanges = [], Milestones = [] }).Sanitized(out _);
+        var a = (Lunge with { Id = "a", MpCost = 10, CooldownTicks = 3000, CancelInto = ["b"], Ranks = [], Milestones = [] }).Sanitized(out _);
         var b = a with { Id = "b", CancelInto = [] };
         // 20 MP, no regen: the third start (a again, tick 3000) can't pay; what matters is that b started.
         Assert.Equal(50.0, SkillFeel.RotationEmptySeconds([a.Resolve(1), b.Resolve(1)], 20, 0, 6000));
@@ -74,12 +74,12 @@ public class SkillFeelTests
         Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000));
 
         // The same through the checks: 23 ticks is inside 0.21-0.39 s, 34 isn't.
-        var set = new[] { Rise with { RankChanges = [], Milestones = [] }, Bulwark with { MpCost = 10, RankChanges = [], Milestones = [] } }
+        var set = new[] { Rise with { Ranks = [], Milestones = [] }, Bulwark with { MpCost = 10, Ranks = [], Milestones = [] } }
             .Select(s => s.Sanitized(out _)).ToList();
         var mp = new MpTuning { MaxMp = 20, RegenPerSecond = 0 };
         var tuning = new SkillFeelTuning { RotationEmptySeconds = 0.3, RotationTolerance = 0.3 };
-        Assert.DoesNotContain(SkillFeel.Problems(set, new AttackChainTuning(), new TargetTuning(), mp, tuning), line => line.StartsWith("rotation"));
-        Assert.Contains(SkillFeel.Problems(set, NoSkillLink(), new TargetTuning(), mp, tuning), line => line.StartsWith("rotation at rank 1 empties"));
+        Assert.DoesNotContain(SkillFeel.Problems(set, new AttackChainTuning(), mp, tuning), line => line.StartsWith("rotation"));
+        Assert.Contains(SkillFeel.Problems(set, NoSkillLink(), mp, tuning), line => line.StartsWith("rotation at rank 1 empties"));
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public class SkillFeelTests
         a = a with { Frames = a.Frames with { ChainWindow = new(10, 39) } };
         var b = a with { Id = "b" };
         Assert.Equal(30, SkillFeel.LongestProtected([a, b], 3600).Ticks);
-        Assert.DoesNotContain(SkillFeel.Problems([a, b], new AttackChainTuning(), new TargetTuning(), new MpTuning(), new SkillFeelTuning { MaxProtectedTicks = 50, RotationTolerance = 1 }),
+        Assert.DoesNotContain(SkillFeel.Problems([a, b], new AttackChainTuning(), new MpTuning(), new SkillFeelTuning { MaxProtectedTicks = 50, RotationTolerance = 1 }),
             line => line.Contains("protected ticks"));
     }
 
@@ -125,24 +125,6 @@ public class SkillFeelTests
     }
 
     [Fact]
-    public void A_launch_cycle_goes_through_the_chain_window_and_L1()
-    {
-        // 200 ticks long, launching on ticks 8-11, chain window from tick 10: without the link the next launcher
-        // starts long after the target landed; with it from tick 19, so it relaunches just as the target lands.
-        var target = new TargetTuning();
-        var a = (Plain("a", 8, 4, 188, 3000, 10, Hit(8, 11, 22, AttackKind.Launcher)) with { }).Sanitized(out _);
-        a = a with { Frames = a.Frames with { ChainWindow = new(10, 199) } };
-        var b = a with { Id = "b" };
-        var one = SkillFeel.LongestJuggleTicks([a], target, 3600);
-        Assert.True(one < 200 - 11, $"one launch keeps it up {one} ticks");
-        Assert.Equal(one, SkillFeel.LongestJuggle([a, b], target, 3600, chains: NoSkillLink()).Ticks);
-        Assert.Equal(2 * one, SkillFeel.LongestJuggle([a, b], target, 3600, chains: new AttackChainTuning()).Ticks);
-        var tuning = new SkillFeelTuning { MaxJuggleTicks = one + 1, RotationTolerance = 1 };
-        Assert.Contains(SkillFeel.Problems([a, b], new AttackChainTuning(), target, new MpTuning(), tuning), line => line.StartsWith("the shortest launch cycle"));
-        Assert.DoesNotContain(SkillFeel.Problems([a, b], NoSkillLink(), target, new MpTuning(), tuning), line => line.StartsWith("the shortest launch cycle"));
-    }
-
-    [Fact]
     public void The_damage_check_counts_L1_after_a_skills_chain_window()
     {
         var rise = Rise.Sanitized(out _).Resolve(1);
@@ -157,8 +139,8 @@ public class SkillFeelTests
         var basic = AttackChainBalance.DamagePerTick(chains, AttackChainBalance.Plain(chains, AttackButton.Left));
         var tuning = new SkillFeelTuning { MinDamageShare = (22.0 / 14 + 32.0 / 23) / 2 / basic, RotationTolerance = 1 };
         var skills = SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList();
-        Assert.Contains(SkillFeel.Problems(skills, chains, new TargetTuning(), new MpTuning(), tuning), line => line.StartsWith("warrior.rise.r1 then R1 deals"));
-        Assert.DoesNotContain(SkillFeel.Problems(skills, NoSkillLink(), new TargetTuning(), new MpTuning(), tuning), line => line.StartsWith("warrior.rise"));
+        Assert.Contains(SkillFeel.Problems(skills, chains, new MpTuning(), tuning), line => line.StartsWith("warrior.rise.r1 then R1 deals"));
+        Assert.DoesNotContain(SkillFeel.Problems(skills, NoSkillLink(), new MpTuning(), tuning), line => line.StartsWith("warrior.rise"));
     }
 
     [Fact]
@@ -204,7 +186,8 @@ public class SkillFeelTests
     [Fact]
     public void A_rank_that_pushes_damage_out_of_the_band_fails_at_that_rank()
     {
-        var p = Problems([Lunge with { RankChanges = [.. Lunge.RankChanges.Take(3), new() { DamagePercent = 200 }] }, Rise, Bulwark]);
+        // Rank 5 triples rank 4's damage.
+        var p = Problems([Lunge with { Ranks = [.. Lunge.Ranks.Take(3), new() { HitDamage = [66, 51, 30] }] }, Rise, Bulwark]);
         Assert.Contains(p, line => line.StartsWith("warrior.lunge.r5"));
         Assert.DoesNotContain(p, line => line.StartsWith("warrior.lunge.r4"));
     }
@@ -218,39 +201,14 @@ public class SkillFeelTests
     }
 
     [Fact]
-    public void One_launcher_keeps_a_target_up_for_one_launchs_airtime_at_most()
+    public void A_launch_cycle_with_no_landing_is_not_a_problem()
     {
-        var target = new TargetTuning();
-        var rise = Rise.Sanitized(out _);
-        // From the window's first tick (8) until a launch on its last tick (11) lands.
-        Assert.Equal(11 - 8 + JuggleMath.AirtimeBoundTicks(target, heightFactor: 1.3f), SkillFeel.LongestJuggleTicks([rise], target, 3600));
-        Assert.Equal(0, SkillFeel.LongestJuggleTicks([Lunge.Sanitized(out _)], target, 3600));
-    }
-
-    [Fact]
-    public void A_launch_cycle_with_no_landing_fails()
-    {
-        // Two launchers on short cooldowns cancelling into each other relaunch before the target can land.
+        // Two launchers on short cooldowns cancelling into each other relaunch before the target can land: skills may
+        // juggle without limit (design.md), so nothing reports it.
         var a = Rise with { Id = "warrior.rise", CooldownTicks = 120, CancelInto = ["warrior.rise2"] };
         var b = Rise with { Id = "warrior.rise2", Sequence = null, Role = SkillRole.Normal, CooldownTicks = 120, CancelInto = ["warrior.rise"] };
         var p = Problems([a, b], new SkillFeelTuning { RotationTolerance = 1 });
-        Assert.Contains(p, line => line.StartsWith("the shortest launch cycle"));
-        var juggle = SkillFeel.LongestJuggleTicks([a.Sanitized(out _), b.Sanitized(out _)], new TargetTuning(), 1200);
-        Assert.True(juggle >= 1200, $"{juggle}");
-    }
-
-    [Fact]
-    public void A_launch_modifier_that_lowers_the_cooldown_counts_in_the_cycle()
-    {
-        var target = new TargetTuning();
-        var airtime = JuggleMath.AirtimeBoundTicks(target, heightFactor: 1.3f);
-        // Rank 3 "fast" takes the cooldown under the airtime: back-to-back launches never let it land.
-        var rise = Rise with
-        {
-            Milestones = [new() { Rank = 3, Options = [new() { Id = "high", LaunchHeightFactorAdd = 0.3f }, new() { Id = "fast", CooldownTicks = 34 - 240 }] }],
-        };
-        Assert.True(airtime > 34);
-        Assert.Contains(Problems([rise], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
+        Assert.Empty(p);
     }
 
     [Fact]
@@ -265,7 +223,6 @@ public class SkillFeelTests
     {
         Assert.NotEmpty(Problems(SkillSamples.Set, new SkillFeelTuning { MaxDamageShare = 1.0 }));
         Assert.NotEmpty(Problems(SkillSamples.Set, new SkillFeelTuning { RotationEmptySeconds = 60, RotationTolerance = 0.1 }));
-        Assert.NotEmpty(Problems(SkillSamples.Set, new SkillFeelTuning { MaxJuggleTicks = 30 }));
     }
 
     [Fact]
@@ -280,42 +237,15 @@ public class SkillFeelTests
     public void Bad_feel_tuning_falls_back()
     {
         var d = new SkillFeelTuning();
-        var s = new SkillFeelTuning { RotationEmptySeconds = 0, RotationTolerance = double.NaN, MinDamageShare = -1, MaxDamageShare = 99, MaxJuggleTicks = 0 }.Sanitized(out var problems);
+        var s = new SkillFeelTuning { RotationEmptySeconds = 0, RotationTolerance = double.NaN, MinDamageShare = -1, MaxDamageShare = 99 }.Sanitized(out var problems);
         Assert.Equal(d, s);
-        Assert.Equal(5, problems.Count);
+        Assert.Equal(4, problems.Count);
         var swapped = new SkillFeelTuning { MinDamageShare = 3, MaxDamageShare = 2 }.Sanitized(out problems);
         Assert.Equal((d.MinDamageShare, d.MaxDamageShare), (swapped.MinDamageShare, swapped.MaxDamageShare));
         Assert.Single(problems);
         var noProtected = new SkillFeelTuning { MaxProtectedTicks = 0 }.Sanitized(out problems);
         Assert.Equal(d.MaxProtectedTicks, noProtected.MaxProtectedTicks);
         Assert.Single(problems);
-    }
-
-    [Fact]
-    public void A_slower_launcher_in_the_set_doesnt_hide_an_endless_juggle()
-    {
-        // B relaunches every 50 ticks, far inside a launch's airtime; A is a slow launcher that lands first.
-        var a = Plain("a", 0, 1, 299, 300, 10, Hit(0, 0, 1, AttackKind.Launcher)).Sanitized(out _);
-        var b = Plain("b", 5, 1, 14, 50, 10, Hit(5, 5, 1, AttackKind.Launcher)).Sanitized(out _);
-        var target = new TargetTuning();
-        Assert.Equal(1200, SkillFeel.LongestJuggleTicks([b], target, 1200));
-        Assert.Equal(1200, SkillFeel.LongestJuggleTicks([a, b], target, 1200));
-        Assert.Equal(1200, SkillFeel.LongestJuggleTicks([b, a], target, 1200));
-        Assert.Contains(Problems([a, b], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
-    }
-
-    [Fact]
-    public void Every_launcher_hit_is_its_own_launch()
-    {
-        var target = new TargetTuning();
-        var airtime = JuggleMath.AirtimeBoundTicks(target);
-        var hits = new[] { 5, 60, 120, 180, 240, 300, 360 }.Select(t => Hit(t, t, 1, AttackKind.Launcher)).ToArray();
-        var many = Plain("many", 5, 400, 10, 3000, 10, hits).Sanitized(out _);
-        // The first launch on tick 5, the last on tick 360, each well inside the one before's airtime.
-        Assert.Equal(360 + airtime - 5, SkillFeel.LongestJuggleTicks([many], target, 3600));
-        // Relaunched as soon as it is ready again (tick 415), the first launch comes before the last one lands.
-        var again = Plain("again", 5, 400, 10, 415, 10, hits).Sanitized(out _);
-        Assert.Equal(3600, SkillFeel.LongestJuggleTicks([again], target, 3600));
     }
 
     [Fact]
@@ -403,26 +333,10 @@ public class SkillFeelTests
     }
 
     [Fact]
-    public void A_pull_in_launcher_counts_from_its_latest_launch()
-    {
-        var target = new TargetTuning();
-        var airtime = JuggleMath.AirtimeBoundTicks(target);
-        var pull = Hit(6, 8, 10, AttackKind.Launcher) with { Mode = KnockbackMode.PullIn, PullStopDistance = 1.5f, KnockbackDistance = 3f, KnockbackTicks = 60 };
-        var slow = Plain("pull", 6, 3, 21, 3000, 10, pull).Sanitized(out var problems);
-        Assert.Empty(problems);
-        // The window's last tick (8), the 60-tick drive and the tick after it: launched on tick 69 at the latest.
-        Assert.Equal(69, SkillFeel.LatestLaunchTick(slow.Hits[0]));
-        Assert.Equal(69 + airtime - 6, SkillFeel.LongestJuggleTicks([slow], target, 3600));
-        // Back every 150 ticks, its next launch comes before the latest one lands.
-        var quick = slow with { CooldownTicks = 150 };
-        Assert.Equal(1200, SkillFeel.LongestJuggleTicks([quick], target, 1200));
-        Assert.Contains(Problems([quick], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
-    }
-
-    [Fact]
     public void Damage_gets_one_line_per_skill()
     {
-        var p = Problems([Lunge with { RankChanges = [new() { DamagePercent = 500 }] }, Rise, Bulwark]);
+        // Six times the damage from rank 2 up.
+        var p = Problems([Lunge with { Ranks = [new() { HitDamage = [120, 90] }] }, Rise, Bulwark]);
         var lines = p.Where(line => line.StartsWith("warrior.lunge.")).ToList();
         Assert.Equal(2, lines.Count);
         Assert.Single(lines, line => line.Contains("hit-stop"));
@@ -432,11 +346,11 @@ public class SkillFeelTests
     [Fact]
     public void Problems_sanitizes_its_tuning()
     {
-        var b = Plain("b", 5, 1, 14, 50, 10, Hit(5, 5, 1, AttackKind.Launcher));
-        var p = Problems([b], new SkillFeelTuning { MaxJuggleTicks = int.MaxValue, MaxProtectedTicks = int.MaxValue, RotationTolerance = 1 });
-        Assert.Contains(p, line => line.StartsWith("tuning: MaxJuggleTicks"));
+        // Armor over a whole 40-tick skill twice in a row: 80 ticks, past the default cap the bad value falls back to.
+        var a = Plain("a", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 39) };
+        var p = Problems([a, a with { Id = "b" }], new SkillFeelTuning { MaxProtectedTicks = int.MaxValue, RotationTolerance = 1 });
         Assert.Contains(p, line => line.StartsWith("tuning: MaxProtectedTicks"));
-        Assert.Contains(p, line => line.StartsWith("the shortest launch cycle"));
+        Assert.Contains(p, line => line.StartsWith("chaining the skills and the dodge gives 80"));
     }
 
     [Fact]
@@ -470,11 +384,11 @@ public class SkillFeelTests
     [Fact]
     public void Each_branch_is_checked_with_the_base_skills_but_never_with_the_other_branch()
     {
-        // Two launchers on 200-tick cooldowns cancelling into each other never let the target land; one alone does.
-        var b = Plain("b", 5, 1, 14, 200, 10, Hit(5, 5, 1, AttackKind.Launcher));
+        // Two skills armored over all 40 of their ticks give 80 protected ticks back to back; one alone stays under 60.
+        var b = Plain("b", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 39) };
         var c = b with { Id = "c" };
         var tuning = new SkillFeelTuning { RotationTolerance = 1 };
-        bool Juggles(IEnumerable<string> lines, string prefix) => lines.Any(line => line.StartsWith($"{prefix}the shortest launch cycle"));
+        bool Juggles(IEnumerable<string> lines, string prefix) => lines.Any(line => line.StartsWith($"{prefix}chaining the skills and the dodge gives"));
         var pair = Linked(2, i => i == 0 ? b : c);
         Assert.True(Juggles(Problems(pair, tuning), ""));
         Assert.False(Juggles(Problems([pair[0] with { Section = SkillSection.BranchA }, pair[1] with { Section = SkillSection.BranchB }], tuning), ""));
@@ -483,7 +397,7 @@ public class SkillFeelTests
         Assert.True(Juggles(bothA, "base + branch A: "), string.Join(" | ", bothA));
         Assert.False(Juggles(bothA, ""));
         Assert.False(Juggles(bothA, "base + branch B: "));
-        // A base launcher with one in a branch is checked together.
+        // A base skill with one in a branch is checked together.
         Assert.True(Juggles(Problems([pair[0], pair[1] with { Section = SkillSection.BranchB }, Lunge with { Section = SkillSection.BranchA }], tuning), "base + branch B: "));
     }
 
@@ -492,23 +406,6 @@ public class SkillFeelTests
         var skills = Enumerable.Range(0, count).Select(make).ToList();
         var ids = skills.Select(s => s.Id).ToList();
         return skills.Select(s => (s with { CancelInto = ids.Where(id => id != s.Id).ToList() }).Sanitized(out _)).ToList();
-    }
-
-    [Fact]
-    public void Ten_launchers_cancelling_into_each_other_stay_within_the_search_budget()
-    {
-        // Cooldowns 1300 + 23 i: each launcher at most once in the 1200-tick horizon, in any order.
-        var skills = Linked(10, i =>
-        {
-            int st = 5 + i % 4, ac = 3 + i % 3, rec = 16 + i * 5 % 9;
-            return Plain($"j{i}", st, ac, rec, 1300 + 23 * i, 10, Hit(st, st + ac - 1, 10, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 0.5f + 0.1f * (i % 5) });
-        });
-        var run = SkillFeel.LongestJuggle(skills, new TargetTuning(), 1200);
-        Assert.True(run.States <= SkillFeelTuning.DefaultMaxSearchStates, $"{run}");
-        // Ten launches of 100+ ticks each, back to back, keep the target up past the threshold either way.
-        Assert.True(run.Ticks >= 600, $"{run}");
-        var p = Problems(skills, new SkillFeelTuning { RotationTolerance = 1 });
-        Assert.Contains(p, line => line.StartsWith("the shortest launch cycle"));
     }
 
     [Fact]
@@ -529,27 +426,6 @@ public class SkillFeelTests
     }
 
     [Fact]
-    public void Five_linked_double_launchers_are_searched_exactly()
-    {
-        // Two launches per use on 600 + 37 i cooldowns: each launcher can come twice in the 1200-tick horizon.
-        var skills = Linked(5, i =>
-        {
-            int st = 5 + i % 4, ac = 3 + i % 3, rec = 16 + i * 5 % 9;
-            return Plain($"d{i}", st, ac, rec, 600 + 37 * i, 10,
-                Hit(st, st, 10, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 0.6f },
-                Hit(st + 2, st + 2, 5, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 0.3f });
-        });
-        var run = SkillFeel.LongestJuggle(skills, new TargetTuning(), 1200);
-        Assert.True(run.Exact, $"{run}");
-        Assert.True(run.Ticks < 600, $"{run}");
-        // It needs more than 20,000 states: a smaller budget stops there and gives a bound.
-        var small = SkillFeel.LongestJuggle(skills, new TargetTuning(), 1200, maxStates: 20_000);
-        Assert.Equal((false, 20_000), (small.Exact, small.States));
-        Assert.True(small.Ticks >= run.Ticks, $"{small}");
-        Assert.DoesNotContain(Problems(skills, new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
-    }
-
-    [Fact]
     public void A_warrior_sized_set_is_searched_exactly()
     {
         // The samples plus five more: two more launchers, a protected skill and two plain ones, cancelling in a ring.
@@ -564,30 +440,31 @@ public class SkillFeelTests
         var set = SkillSamples.Set.Concat(more).ToList();
         var ids = set.Select(s => s.Id).ToList();
         var ring = set.Select((s, i) => (s with { CancelInto = [ids[(i + 1) % ids.Count]] }).Sanitized(out _)).ToList();
-        Assert.True(SkillFeel.LongestJuggle(ring, new TargetTuning(), 1200).Exact);
         Assert.True(SkillFeel.LongestProtected(ring, 120).Exact);
-        Assert.True(SkillFeel.LongestJuggle(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new TargetTuning(), 1200).Exact);
         Assert.DoesNotContain(Problems(ring, new SkillFeelTuning { RotationTolerance = 1 }), line => line.Contains("upper bound"));
     }
 
     [Fact]
     public void A_search_past_its_budget_checks_an_upper_bound_and_says_so()
     {
-        // Two launchers on 400-tick cooldowns: the second launches just as the first lands, then both wait.
-        var target = new TargetTuning();
-        var b = Plain("b", 5, 1, 14, 400, 10, Hit(5, 5, 1, AttackKind.Launcher));
+        // Two skills armored on ticks 0-24 of 40 on 600-tick cooldowns: 25 ticks each, with a gap between them.
+        var b = Plain("b", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 24) };
         var pair = new[] { b, b with { Id = "c" } }.Select(s => s.Sanitized(out _)).ToList();
-        var exact = SkillFeel.LongestJuggle(pair, target, 1200);
-        var bounded = SkillFeel.LongestJuggle(pair, target, 1200, maxStates: 1);
+        var exact = SkillFeel.LongestProtected(pair, 1200);
+        var bounded = SkillFeel.LongestProtected(pair, 1200, maxStates: 1);
         Assert.True(exact.Exact);
+        Assert.Equal(25, exact.Ticks);
         Assert.False(bounded.Exact);
         Assert.True(bounded.Ticks >= exact.Ticks, $"{bounded} vs {exact}");
-        Assert.False(SkillFeel.LongestJuggle(pair, target, 1200, maxDepth: 0).Exact);
+        // The pair never chains, so only a run that takes a step (a dodge into the movement skill) passes a depth of 0.
+        Assert.True(SkillFeel.LongestProtected(pair, 1200, maxDepth: 0).Exact);
+        var charge = (Plain("charge", 6, 30, 20, 600, 10, Hit(6, 35, 10)) with { Role = SkillRole.Movement, SuperArmorWindow = new(0, 49) }).Sanitized(out _);
+        Assert.False(SkillFeel.LongestProtected([charge], 3600, maxDepth: 0).Exact);
         // A bound under the threshold still passes; one over it fails, naming the budget.
         Assert.Empty(Problems(SkillSamples.Set, new SkillFeelTuning { MaxSearchStates = 1 }));
-        Assert.DoesNotContain(Problems(pair, new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
+        Assert.DoesNotContain(Problems(pair, new SkillFeelTuning { RotationTolerance = 1 }), line => line.Contains("protected ticks"));
         var p = Problems(pair, new SkillFeelTuning { MaxSearchStates = 1, RotationTolerance = 1 });
-        Assert.Contains(p, line => line.StartsWith("the shortest launch cycle") && line.Contains("upper bound") && line.Contains("1 states"));
+        Assert.Contains(p, line => line.StartsWith("chaining the skills and the dodge gives") && line.Contains("upper bound") && line.Contains("1 states"));
     }
 
     [Fact]

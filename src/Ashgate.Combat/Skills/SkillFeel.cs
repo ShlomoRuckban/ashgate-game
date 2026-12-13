@@ -25,12 +25,6 @@ public sealed record SkillFeelTuning
     public double MaxDamageShare { get; init; } = 2.5;
 
     /// <summary>
-    /// Longest the shortest launch cycle may keep a target off the ground without a landing, in ticks of the
-    /// target's clock. The cycle relaunches with every launching skill as soon as it can.
-    /// </summary>
-    public int MaxJuggleTicks { get; init; } = 600;
-
-    /// <summary>
     /// Longest run of protected ticks (invulnerable or super armor) chaining the skills by their cancels may give,
     /// in ticks of the user's clock (plan assumption 17).
     /// </summary>
@@ -43,8 +37,8 @@ public sealed record SkillFeelTuning
     public int MaxCountedRecoveryTicks { get; init; } = DefaultMaxCountedRecoveryTicks;
 
     /// <summary>
-    /// Most states the juggle and protected-ticks searches may visit each. Past it a search gives an upper bound
-    /// instead (<see cref="SkillFeel.LongestJuggle"/>).
+    /// Most states the protected-ticks search may visit. Past it the search gives an upper bound
+    /// instead (<see cref="SkillFeel.LongestProtected"/>).
     /// </summary>
     public int MaxSearchStates { get; init; } = DefaultMaxSearchStates;
 
@@ -53,8 +47,6 @@ public sealed record SkillFeelTuning
     public const int DefaultMaxSearchStates = 200_000;
 
     public const double MaxShare = 10.0;
-
-    public const int MaxJuggleCap = 36_000;
 
     public const int MaxProtectedCap = 600;
 
@@ -83,12 +75,6 @@ public sealed record SkillFeelTuning
             minShare = d.MinDamageShare;
             maxShare = d.MaxDamageShare;
         }
-        var juggle = MaxJuggleTicks;
-        if (juggle < 1 || juggle > MaxJuggleCap)
-        {
-            found.Add($"{nameof(MaxJuggleTicks)} {juggle} must be 1 to {MaxJuggleCap}; using {d.MaxJuggleTicks}");
-            juggle = d.MaxJuggleTicks;
-        }
         int Count(int value, int min, int max, int fallback, string name)
         {
             if (value >= min && value <= max) return value;
@@ -106,7 +92,6 @@ public sealed record SkillFeelTuning
             RotationTolerance = Range(RotationTolerance, 0, 1, d.RotationTolerance, nameof(RotationTolerance)),
             MinDamageShare = minShare,
             MaxDamageShare = maxShare,
-            MaxJuggleTicks = juggle,
             MaxProtectedTicks = protectedTicks,
             MaxCountedRecoveryTicks = recovery,
             MaxSearchStates = states,
@@ -214,46 +199,9 @@ public static class SkillFeel
     public const int MaxSearchDepth = 1000;
 
     /// <summary>
-    /// The longest a target stays up without landing, in ticks, at most <paramref name="horizonTicks"/>. Every launcher
-    /// hit of every launching skill is its own launch, keeping the target up for at most
-    /// <see cref="JuggleMath.AirtimeBoundTicks"/> with its factor, whatever basic hits juggle it in between: from its
-    /// earliest launch (its window's first tick) until its latest launch lands (<see cref="LatestLaunchTick"/>). The launches
-    /// are timed by a search over the skills' cooldowns and cancels (see <see cref="LongestRun"/>), not one fixed order.
-    /// A skill counts with every launch of all its ranks and picks and its shortest cooldown. Hit-stop freezes both
-    /// sides, so it isn't counted. 0 when no skill launches. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
-    /// </summary>
-    public static RunLength LongestJuggle(IReadOnlyList<SkillData> skills, TargetTuning target, int horizonTicks,
-        int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth, AttackChainTuning? chains = null)
-    {
-        var uses = skills
-            .Where(s => s.Role != SkillRole.Ultimate)
-            .Select(s => (Skill: s, Variants: s.AllVariants().Where(v => v.Launches).ToList()))
-            .Where(x => x.Variants.Count > 0)
-            .Select(x => RunUse.Of(
-                x.Skill,
-                x.Variants.Min(v => v.CooldownTicks),
-                x.Variants.SelectMany(v => v.Hits.Where(h => h.Hit.Kind == AttackKind.Launcher))
-                    .Select(h => (h.Hit.Window.Start, LatestLaunchTick(h.Hit) + JuggleMath.AirtimeBoundTicks(target, heightFactor: h.Hit.LaunchHeightFactor)))
-                    .Distinct().OrderBy(s => s.Item1).ThenBy(s => s.Item2).ToList()))
-            .ToList();
-        return LongestRun(uses, cutByNextStart: false, horizonTicks, maxStates, maxDepth, LinkTicks(chains));
-    }
-
-    /// <summary><see cref="LongestJuggle"/>'s ticks.</summary>
-    public static int LongestJuggleTicks(IReadOnlyList<SkillData> skills, TargetTuning target, int horizonTicks) =>
-        LongestJuggle(skills, target, horizonTicks).Ticks;
-
-    /// <summary>
-    /// The latest tick from the skill's start a launcher hit can launch: its live window's last tick, and for a pull-in
-    /// the drive's <see cref="SkillHit.KnockbackTicks"/> and the tick after it, as a grounded target is pulled first.
-    /// </summary>
-    public static int LatestLaunchTick(SkillHit hit) =>
-        hit.Window.End + (hit.Mode == KnockbackMode.PullIn ? hit.KnockbackTicks + 1 : 0);
-
-    /// <summary>
     /// The longest run of protected ticks (invulnerable or super armor) chaining the skills and the dodge gives, at
-    /// most <paramref name="horizonTicks"/>: the same search as <see cref="LongestJuggle"/> over each skill's two self
-    /// windows and its shortest cooldown, and the dodge's invulnerable ticks (<paramref name="dodge"/>, the defaults
+    /// most <paramref name="horizonTicks"/>: a search (<see cref="LongestRun"/>) over each skill's two self windows and its
+    /// shortest cooldown at any rank and picks, and the dodge's invulnerable ticks (<paramref name="dodge"/>, the defaults
     /// when null). Starting the next move ends the running one's windows. A skill whose cancel window lets a dodge
     /// cancel it can dodge from that window's first tick; after a dodge any skill can start, and a
     /// <see cref="SkillRole.Movement"/> skill (the shield charge starts from a dodge) on any of its ticks.
@@ -420,9 +368,9 @@ public static class SkillFeel
     /// a rotation at rank 1 or at max rank (each skill with its fastest-draining picks) that empties max MP
     /// outside <see cref="SkillFeelTuning.RotationEmptySeconds"/> ± its tolerance, or never; a damaging skill, at any
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
-    /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>); and a launch cycle that keeps a target up for <see cref="SkillFeelTuning.MaxJuggleTicks"/>
-    /// or longer; and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks
-    /// in a row. Ultimates take part in none of them (Wrath gates them). A skill's damage gets one line, for its rank
+    /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>);
+    /// and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks in a row.
+    /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part in none of them (Wrath gates them). A skill's damage gets one line, for its rank
     /// and picks farthest outside the band; only a <see cref="SkillData.CancelInto"/> target that deals damage and isn't an
     /// ultimate ends its damage window early. <see cref="SkillData.CancelInto"/> ids not in the set are reported and
     /// ignored. The protected-ticks check chains the dodge in (<paramref name="dodge"/>, the defaults when null). A search
@@ -431,17 +379,17 @@ public static class SkillFeel
     /// branch A and on base + branch B, never on both branches together; a line only one of them finds names it.
     /// <paramref name="skills"/> should be sanitized; <paramref name="mp"/> and <paramref name="tuning"/> are sanitized here (a line per fix).
     /// </summary>
-    public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains, TargetTuning target,
+    public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains,
         MpTuning mp, SkillFeelTuning tuning, DodgeTuning? dodge = null)
     {
         mp = (mp ?? new MpTuning()).Sanitized(out var mpProblems);
         var problems = mpProblems.Select(line => $"mp: {line}").ToList();
-        problems.AddRange(Problems(skills, chains, target, mp.MaxMp, mp.RegenPerSecond, tuning, dodge));
+        problems.AddRange(Problems(skills, chains, mp.MaxMp, mp.RegenPerSecond, tuning, dodge));
         return problems;
     }
 
-    /// <summary>The checks of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, TargetTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/> with the MP numbers given directly.</summary>
-    public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains, TargetTuning target,
+    /// <summary>The checks of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/> with the MP numbers given directly.</summary>
+    public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains,
         int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge = null)
     {
         var problems = new List<string>();
@@ -461,7 +409,7 @@ public static class SkillFeel
             .Select(b => (Name: b.Item2, Set: skills.Where(s => s.Section == SkillSection.Base || s.Section == b.Item1).ToList()))
             .ToList();
         if (branches.Count == 0) branches.Add(("", skills.ToList()));
-        var found = branches.Select(b => (b.Name, Lines: SetProblems(b.Set, chains, target, maxMp, regenPerSecond, tuning, dodge))).ToList();
+        var found = branches.Select(b => (b.Name, Lines: SetProblems(b.Set, chains, maxMp, regenPerSecond, tuning, dodge))).ToList();
         foreach (var (name, lines) in found)
             foreach (var line in lines)
             {
@@ -472,7 +420,7 @@ public static class SkillFeel
         return problems;
     }
 
-    private static List<string> SetProblems(List<SkillData> skills, AttackChainTuning chains, TargetTuning target,
+    private static List<string> SetProblems(List<SkillData> skills, AttackChainTuning chains,
         int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge)
     {
         var problems = new List<string>();
@@ -528,10 +476,6 @@ public static class SkillFeel
 
         string Bound(RunLength run) => run.Exact ? "" :
             $" (an upper bound: the search stopped at {tuning.MaxSearchStates} states or {MaxSearchDepth} steps, so it can't show a gap)";
-
-        var juggle = LongestJuggle(normal, target, tuning.MaxJuggleTicks * 2, tuning.MaxSearchStates, chains: chains);
-        if (juggle.Ticks >= tuning.MaxJuggleTicks)
-            problems.Add($"the shortest launch cycle keeps a target up for {juggle.Ticks} ticks without a landing, {tuning.MaxJuggleTicks} or more{Bound(juggle)}");
 
         var protectedRun = LongestProtected(normal, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates);
         if (protectedRun.Ticks > tuning.MaxProtectedTicks)

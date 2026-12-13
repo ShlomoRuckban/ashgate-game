@@ -93,15 +93,30 @@ public sealed class SkillTree
         skillId is not null && _learned.TryGetValue(skillId, out var learned) && MissingPickAt(_skills[skillId], learned) is not null;
 
     /// <summary>
-    /// The learned skill resolved at its current rank and picks, for a skill starting now. The same instance until
-    /// the record changes. False when the skill isn't learned.
+    /// The effects on the owner's skill numbers (equipped items, passive skills, running buffs), applied to every use
+    /// snapshot after the rank and picks. Empty until something provides them.
+    /// </summary>
+    public IReadOnlyList<SkillEffect> Effects { get; private set; } = [];
+
+    /// <summary>Replaces <see cref="Effects"/>; the next start of each skill uses them, a running one keeps its snapshot.</summary>
+    public void SetEffects(IReadOnlyList<SkillEffect> effects)
+    {
+        ArgumentNullException.ThrowIfNull(effects);
+        Effects = effects.ToArray();
+        _resolved.Clear();
+        Revision++;
+    }
+
+    /// <summary>
+    /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="Effects"/>. The
+    /// same instance until the record or the effects change. False when the skill isn't learned.
     /// </summary>
     public bool TryResolve(string skillId, out ResolvedSkill skill)
     {
         skill = null!;
         if (skillId is null) return false;
         if (_resolved.TryGetValue(skillId, out skill!)) return true;
-        if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], out skill, out _)) return false;
+        if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], Effects, out skill, out _)) return false;
         _resolved[skillId] = skill;
         return true;
     }

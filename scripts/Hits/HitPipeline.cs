@@ -76,10 +76,12 @@ public partial class HitPipeline : Node
     /// <paramref name="fixedSource"/> is the pose its guard arc and push measure from instead of the
     /// attacker's live pose: a telegraph zone passes its caster's pose locked when the warning started.
     /// <paramref name="sourceId"/> is the projectile a <see cref="GuardSource.Projectile"/> attack measures from.
+    /// <paramref name="use"/> is a skill hit's numbers for this use (<see cref="HitResolver.BeginActivation"/>).
     /// </summary>
-    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, BodyPose? fixedSource = null, ulong? sourceId = null)
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, BodyPose? fixedSource = null, ulong? sourceId = null,
+        AttackSpec? use = null)
     {
-        if (_resolver.BeginActivation(attackerId, attackId, activationId, team, sourceId, fixedSource)) return true;
+        if (_resolver.BeginActivation(attackerId, attackId, activationId, team, sourceId, fixedSource, use)) return true;
         GD.PushError($"[hits] can't open activation {activationId} of attack '{attackId}' for attacker {attackerId}");
         return false;
     }

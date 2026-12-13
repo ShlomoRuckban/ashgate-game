@@ -16,6 +16,20 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC. The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
 
+## 2026-12-13: M5.6a Wrath gauge (engine-free)
+
+- **`WrathGauge`** (`src/Ashgate.Combat/Players/WrathGauge.cs`), one per player (assumption 13): locked until `Unlock()` (the advanced class; final, starts empty), and while locked nothing fills and it is never full. `OnHitDealt(hpRemoved, byUltimate)` fills `DealtPerHp` per HP removed; the ultimate's hits fill nothing. `OnHitTaken(outcome, hpLost)` fills `TakenPerHp` per HP lost on a landed hit (`Hit`, `GuardBroken`), the flat `PerfectGuardFill` on a perfect guard, and nothing on a block, a dodge or god mode. Both return true on the exact hit that makes it full; it stops at `Max`. `TryUse()` empties a full gauge (call it on the ultimate's first active tick) and is refused otherwise. `Empty()` is for death and run start; the gauge stays unlocked.
+- **Only HP actually removed counts:** the gauge takes the HP number, and callers pass what `TargetHealth.TakeDamage` returns (overkill and a boss's phase floor already cut off) and `PlayerLife.LastDamageTaken`. Unit tests drive both through the real health classes.
+- **`WrathTuning`** (`src/Ashgate.Combat/Players/WrathTuning.cs`), whole gauge points so filling is exact integer math. Defaults (estimates, unmeasured): `Max` 10000, `DealtPerHp` 7, `TakenPerHp` 10 (the player's whole 200 HP fills 20 %), `PerfectGuardFill` 250 (2.5 %), `RoomsPerFill` 2 (the feel target). Sanitizing: `Max` 1 to 1,000,000; rates 0 to 10000; the perfect-guard fill 0 to the sanitized `Max`; `RoomsPerFill` 0.5 to 20. No data file yet: M5.6b adds the resource.
+- **Feel check** (`WrathFeelDataTests`): the shipped normal dungeon rooms (`config/rooms/dungeon_*.tres` that spawn no `BossKindData` kind: 500, 580 and 1140 enemy HP, average 740) fill the gauge once per 1.93 rooms from dealt damage alone; the check allows the target +/- 25 %.
+- **Decisions** (working assumptions, for #52, each phrased so "yes" accepts):
+  - (1) The gauge counts in whole points (max 10000) with integer rates per HP, so fills are exact and the same on client and server.
+  - (2) The feel check counts dealt damage only and averages the normal (non-boss) dungeon rooms' total enemy HP; taken damage and perfect guards fill it faster in play. "About once per 2 rooms" means within 25 %.
+  - (3) Default rates: 7 points per HP dealt, 10 per HP lost, 250 per perfect guard (estimates; the release playtest judges them).
+  - (4) A dodge-avoided or god-mode hit fills nothing, like a block.
+- **Proved red** (each mutation alone, then reverted): `DealtPerHp` 4 (the feel check, 3.38 rooms); the ultimate flag ignored, the perfect-guard branch removed and every fill reporting full (6 gauge tests).
+- **For M5.6b:** call `OnHitDealt` with the resolver's HP removed per landed player hit (pass `byUltimate` for the ultimate's attack ids), `OnHitTaken` with every hit outcome on the player, `TryUse` on the ultimate's first active tick, and `Empty` on death and run start. Hold the gauge with the session progress (assumption 1) and unlock it when the branch is picked.
+
 ## 2026-12-13: M4 wrap-up (screenshots and summary)
 
 - M4.5c screenshots rendered from the final boss scenarios in a windowed run: `m4.5c-phase1-sweep.png` and `m4.5c-phase2-quake.png` (`boss_phases_no_skip`), `m4.5c-phase3-eruption.png` (`boss_multizone_shapes`, the phase 3 eruption with HP held at 30 %), `m4.5c-quake-knockdown.png` (`boss_quake_knockdown`). PROVENANCE row added.

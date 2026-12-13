@@ -545,8 +545,8 @@ public class SkillInputTests
         Assert.Equal((SideSwingId, click), (candidate.SkillId, candidate.Press));
         Assert.False(rig.Input.TryFindLongPress(rig.Buffer, 10, click, airborne: true, out _));
 
-        // A newer press ends the chain: the click is no longer the one an action just started from.
-        rig.Press(11, CommandKind.Jump);
+        // A newer click ends the chain: the older one is no longer the press an action just started from.
+        rig.Press(11, CommandKind.AttackLeft, side);
         Assert.False(rig.Input.TryFindLongPress(rig.Buffer, 11, click, airborne: false, out _));
     }
 

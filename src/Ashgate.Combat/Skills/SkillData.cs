@@ -300,10 +300,10 @@ public sealed record SkillData
         var frames = (Frames ?? DefaultFrames).Sanitized(out var frameProblems);
         found.AddRange(frameProblems.Select(line => $"{id} frames: {line}"));
         frames = frames with { Id = id, Damage = 0, HitStopTicks = 0, KnockbackDistance = 0f };
-        if (frames.CancelledBy.HasFlag(AttackCancels.Launcher))
+        if (frames.CancelledBy.HasFlag(AttackCancels.Skill))
         {
-            var cancels = frames.CancelledBy & ~AttackCancels.Launcher;
-            Add($"frames {nameof(AttackData.CancelledBy)} must not include {nameof(AttackCancels.Launcher)} (skill-to-skill cancels go in {nameof(CancelInto)}); using {cancels}");
+            var cancels = frames.CancelledBy & ~AttackCancels.Skill;
+            Add($"frames {nameof(AttackData.CancelledBy)} must not include {nameof(AttackCancels.Skill)} (skill-to-skill cancels go in {nameof(CancelInto)}); using {cancels}");
             frames = frames with { CancelledBy = cancels };
         }
 

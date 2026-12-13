@@ -90,18 +90,24 @@ public sealed class SkillInput
     /// part of the match). Firing ends the chain (<see cref="InputBuffer.EndChain"/>). Otherwise the buffer is untouched,
     /// so the presses fall back to basic attacks, and <paramref name="result"/> says why the best match didn't fire.
     /// Firing uses the presses up, so the motor calls this only on a tick a skill may start, as for the launcher today.
+    /// <paramref name="maxAge"/> lowers the age limit (the motor passes the ticks since the feet touched the floor, so a
+    /// press made in the air never fires a skill on the ground); <paramref name="allowed"/> is the motor's own check
+    /// (a running skill may cancel only into its <see cref="SkillData.CancelInto"/> skills). A skill it refuses doesn't fire,
+    /// and its presses stay, as for any other refusal.
     /// </summary>
-    public bool TryFireSequence(InputBuffer buffer, long now, SkillUser user, bool airborne, bool wrathFull, out SkillPress result)
+    public bool TryFireSequence(InputBuffer buffer, long now, SkillUser user, bool airborne, bool wrathFull, out SkillPress result,
+        int maxAge = int.MaxValue, Func<ResolvedSkill, bool>? allowed = null)
     {
         ArgumentNullException.ThrowIfNull(buffer);
         ArgumentNullException.ThrowIfNull(user);
         result = default;
         if (buffer.NewestIsConsumed) return false;
         var chain = buffer.Chain(now);
-        if (chain.Count == 0 || now - chain[^1].Tick > Tuning.BufferTicks) return false;
+        if (chain.Count == 0 || now - chain[^1].Tick > Math.Min(Tuning.BufferTicks, maxAge)) return false;
         var press = chain[^1];
 
-        if (_taps.TryFire(buffer, now, id => user.CanFire(_resolve(id), airborne, wrathFull) == SkillRefusal.None, out var fired))
+        if (_taps.TryFire(buffer, now, id => _resolve(id) is { } s && user.CanFire(s, airborne, wrathFull) == SkillRefusal.None && (allowed?.Invoke(s) ?? true),
+                out var fired))
         {
             result = new(SkillPressOutcome.Fire, press, fired, _resolve(fired), SkillRefusal.None);
             return true;
@@ -116,8 +122,10 @@ public sealed class SkillInput
     }
 
     /// <summary>
-    /// Checks the newest unconsumed skillbar key press at most <see cref="SkillInputTuning.BufferTicks"/> old, for the
-    /// skill <paramref name="slotSkill"/> gives for its slot (null for an empty slot). Changes nothing, so the motor can
+    /// Checks the unconsumed skillbar key presses at most <see cref="SkillInputTuning.BufferTicks"/> old, for the skill
+    /// <paramref name="slotSkill"/> gives for each one's slot (null for an empty slot): the newest that would fire or fall
+    /// back decides, so a newer key that does nothing (an empty slot, a ground skill in the air) doesn't hide an older one
+    /// that can act. With none, the result is the newest press's <see cref="SkillPressOutcome.None"/>. Changes nothing, so the motor can
     /// read keys on every tick and call <see cref="UseKey"/> only on the tick it starts the skill or takes the fallback
     /// click; until then the press waits like any buffered press.
     /// <list type="bullet">
@@ -134,8 +142,24 @@ public sealed class SkillInput
         ArgumentNullException.ThrowIfNull(slotSkill);
         ArgumentNullException.ThrowIfNull(user);
         var maxAge = Tuning.BufferTicks;
-        if (!buffer.TryPeekNewest(now, c => c.Kind == CommandKind.Skill && now - c.Tick <= maxAge, out var press)) return default;
+        SkillPress newest = default;
+        var seen = false;
+        SkillPress acting = default;
+        var found = buffer.TryPeekNewest(now, c =>
+        {
+            if (c.Kind != CommandKind.Skill || now - c.Tick > maxAge) return false;
+            var read = Read(c, slotSkill, user, airborne, wrathFull);
+            if (!seen) newest = read;
+            seen = true;
+            if (read.Outcome == SkillPressOutcome.None) return false;
+            acting = read;
+            return true;
+        }, out _);
+        return found ? acting : newest;
+    }
 
+    private SkillPress Read(InputCommand press, Func<int, string?> slotSkill, SkillUser user, bool airborne, bool wrathFull)
+    {
         var id = slotSkill(press.Slot);
         if (id is null) return new(SkillPressOutcome.None, press, null, null, SkillRefusal.NotLearned);
         var skill = _resolve(id);
@@ -160,6 +184,17 @@ public sealed class SkillInput
         var pressTick = press.Press.Tick;
         buffer.ConsumeAll(c => c.Kind == CommandKind.Skill && c.Tick <= pressTick);
         if (press.Outcome == SkillPressOutcome.Fire) buffer.EndChain(0);
+    }
+
+    /// <summary>
+    /// Uses up every waiting key press whose slot holds <paramref name="skillId"/>; called when a sequence fires that skill,
+    /// so mashing its sequence and its key together doesn't leave the key to fall back to a stray LMB click.
+    /// </summary>
+    public static void UseKeysFor(InputBuffer buffer, Func<int, string?> slotSkill, string skillId)
+    {
+        ArgumentNullException.ThrowIfNull(buffer);
+        ArgumentNullException.ThrowIfNull(slotSkill);
+        buffer.ConsumeAll(c => c.Kind == CommandKind.Skill && slotSkill(c.Slot) == skillId);
     }
 
     /// <summary>Uses up every skillbar key press not used yet, whatever its age: wherever clicks are dropped, keys are too.</summary>

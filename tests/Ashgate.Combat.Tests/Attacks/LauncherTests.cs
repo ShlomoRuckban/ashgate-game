@@ -11,7 +11,7 @@ public class LauncherTests
     private static readonly Vector2 Back = new(0, -1);
     private const int Cooldown = 60;
 
-    private static AttackChainTuning Tuning(AttackCancels basicCancels = AttackCancels.Dodge | AttackCancels.Launcher, AttackData? launcher = null)
+    private static AttackChainTuning Tuning(AttackCancels basicCancels = AttackCancels.Dodge | AttackCancels.Skill, AttackData? launcher = null)
     {
         var c = AttackSim.Chain();
         AttackData With(AttackData a) => a with { CancelledBy = basicCancels };
@@ -207,7 +207,7 @@ public class LauncherTests
             StartupTicks = 1, ActiveTicks = 1, RecoveryTicks = 10,
             ChainWindow = new TickWindow(2, 11), CancelWindow = new TickWindow(2, 11), CancelledBy = AttackCancels.Dodge,
         };
-        var sim = Sim(Tuning(AttackCancels.Launcher, launcher));
+        var sim = Sim(Tuning(AttackCancels.Skill, launcher));
         sim.Tick(CommandKind.AttackLeft);
         var l1 = sim.Now;
         sim.IdleUntil(l1 + 2);

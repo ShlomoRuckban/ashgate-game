@@ -228,7 +228,6 @@ public class SkillInputTests
         var rig = new Rig();
         var bar = new Skillbar(rig.Tree);
         Assert.Equal(SkillbarResult.Done, bar.Assign(7, LungeId));
-        rig.Key(5, 7);
         rig.Key(5, 8);
 
         Assert.Equal(SkillPressOutcome.None, rig.Input.ReadKey(rig.Buffer, 5, bar.SkillAt, rig.User, false, false).Outcome);
@@ -236,6 +235,63 @@ public class SkillInputTests
         var result = rig.Input.ReadKey(rig.Buffer, 6, bar.SkillAt, rig.User, false, false);
         Assert.Equal(SkillPressOutcome.Fire, result.Outcome);
         Assert.Equal(LungeId, result.SkillId);
+    }
+
+    [Fact]
+    public void A_newer_key_that_does_nothing_does_not_hide_an_older_key_that_fires()
+    {
+        var rig = new Rig();
+        rig.Key(5, 1);
+        rig.Key(6, 9);
+
+        var result = rig.ReadKey(6);
+
+        Assert.Equal(SkillPressOutcome.Fire, result.Outcome);
+        Assert.Equal(LungeId, result.SkillId);
+        Assert.Equal(5, result.Press.Tick);
+        SkillInput.UseKey(rig.Buffer, result);
+        Assert.Equal(SkillPressOutcome.None, rig.ReadKey(6).Outcome);
+    }
+
+    [Fact]
+    public void A_newer_key_that_does_nothing_does_not_hide_an_older_key_that_falls_back()
+    {
+        var rig = new Rig();
+        Assert.True(rig.User.TryStart(rig.Tree.TryResolve(LungeId, out var lunge) ? lunge : null, false, false, out _));
+        rig.Key(5, 1);
+        rig.Key(6, 9);
+
+        var result = rig.ReadKey(6);
+
+        Assert.Equal(SkillPressOutcome.FallBack, result.Outcome);
+        Assert.Equal(5, result.FallbackClick.Tick);
+    }
+
+    [Fact]
+    public void With_only_keys_that_do_nothing_the_newest_one_is_reported()
+    {
+        var rig = new Rig();
+        rig.Key(5, 9);
+        rig.Key(6, 8);
+
+        var result = rig.ReadKey(6);
+
+        Assert.Equal(SkillPressOutcome.None, result.Outcome);
+        Assert.Equal(8, result.Press.Slot);
+        Assert.Equal(6, result.Press.Tick);
+    }
+
+    [Fact]
+    public void A_newer_ground_skill_key_in_the_air_does_not_hide_an_older_air_skill_key_and_still_fires_on_landing()
+    {
+        var rig = new Rig();
+        rig.Key(5, 4);
+        rig.Key(6, 1);
+
+        Assert.True(rig.KeyFire(6, out var air, airborne: true));
+        Assert.Equal(AirCutId, air.SkillId);
+        Assert.True(rig.KeyFire(8, out var ground));
+        Assert.Equal(LungeId, ground.SkillId);
     }
 
     [Fact]

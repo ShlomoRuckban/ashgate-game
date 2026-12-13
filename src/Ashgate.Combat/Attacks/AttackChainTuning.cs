@@ -212,7 +212,7 @@ public sealed record AttackChainTuning
 
     // Placeholder numbers until M3.2c ships the Warrior's data file; also the fallback for missing data.
     // Finishers can't be dodge-cancelled early in their recovery, and mixing buttons stays below the plain LMB chain.
-    private const AttackCancels BasicCancels = AttackCancels.Dodge | AttackCancels.Launcher | AttackCancels.Guard | AttackCancels.DownAttack;
+    private const AttackCancels BasicCancels = AttackCancels.Dodge | AttackCancels.Skill | AttackCancels.Guard | AttackCancels.DownAttack;
 
     private static readonly AttackData[] DefaultLeft =
     [

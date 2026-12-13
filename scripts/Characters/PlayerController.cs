@@ -5,6 +5,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
+using Ashgate.Combat.Skills;
 using Ashgate.Controls;
 using Ashgate.Dev;
 using Ashgate.Hits;
@@ -134,6 +135,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedMotorActions? _actions;
     private BufferedAttackActions? _attackActions;
     private BufferedLaunchActions? _launchActions;
+    private BufferedSkillActions? _skillActions;
     private BufferedDownAttackActions? _downAttackActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private Hitbox? _launcherHitbox;
@@ -340,13 +342,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var raw = Attacks?.ToTuning(attackProblems) ?? new AttackChainTuning();
         var attacks = raw.Sanitized(out var sanitizeProblems, input.Buffer.WindowTicks);
         attackProblems.AddRange(sanitizeProblems);
+        // The launcher runs on the skill path, its skill data built from the attack data until it has a skill file.
+        _skillActions = LauncherSkill.Actions(input.Buffer, attacks, out var launcherProblems);
+        attackProblems.AddRange(launcherProblems.ConvertAll(p => $"launcher skill: {p}"));
         foreach (var p in attackProblems) GD.PushWarning($"[player] {Name}: attacks: {p}");
         AttackDataProblems = attackProblems;
 
         _motor = new CharacterMotor(tuning, Rotation.Y, dodge, attacks, guard, reactions);
         input.HoldsPressAge = () => _motor.IsReacting;
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
-        _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks);
+        // A sequence's last click stays unconsumed for the skill buffer, though it waits as a basic attack only for the click buffer.
+        _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks, _skillActions.Input.Tuning.BufferTicks);
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
         _downAttackActions = new BufferedDownAttackActions(input.Buffer, attacks.BufferTicks);
         BuildHitboxes(attacks);
@@ -422,14 +428,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var attacks = _attackActions!;
         var launches = _launchActions!;
         var downAttacks = _downAttackActions!;
+        var skills = _skillActions!;
         actions.Now = input.BufferTick;
         attacks.Now = input.BufferTick;
         launches.Now = input.BufferTick;
         downAttacks.Now = input.BufferTick;
-        // A click, F or H buffered just before the menu or console opened must not fire behind it or after it closes.
+        skills.Now = input.BufferTick;
+        // A click, skill key, F or H buffered just before the menu or console opened must not fire behind it or after it closes.
         if (!input.Active)
         {
             attacks.DropAttacks();
+            skills.DropKeys();
             downAttacks.DropDownAttacks();
             actions.DropHolster();
         }
@@ -445,7 +454,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             (float)delta,
             attacks,
             launches,
-            downAttacks);
+            downAttacks,
+            skills);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
         if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
             && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();

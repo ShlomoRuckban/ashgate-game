@@ -18,7 +18,7 @@ public class DownAttackTests
         ChainWindow = TickWindow.None, CancelledBy = AttackCancels.Dodge, CancelWindow = new TickWindow(startup + active, startup + active + recovery - 1),
     };
 
-    private static AttackChainTuning Tuning(AttackCancels basicCancels = AttackCancels.Dodge | AttackCancels.Launcher | AttackCancels.DownAttack, AttackData? down = null)
+    private static AttackChainTuning Tuning(AttackCancels basicCancels = AttackCancels.Dodge | AttackCancels.Skill | AttackCancels.DownAttack, AttackData? down = null)
     {
         var c = AttackSim.Chain();
         AttackData With(AttackData a) => a with { CancelledBy = basicCancels };
@@ -87,7 +87,7 @@ public class DownAttackTests
     [Fact]
     public void An_attack_the_down_attack_may_not_cancel_runs_out_first()
     {
-        var sim = Sim(Tuning(AttackCancels.Dodge | AttackCancels.Launcher));
+        var sim = Sim(Tuning(AttackCancels.Dodge | AttackCancels.Skill));
         sim.Tick(CommandKind.AttackLeft);
         var l1 = sim.Now;
         sim.IdleUntil(l1 + 11);

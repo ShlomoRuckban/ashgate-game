@@ -125,15 +125,32 @@ public sealed class InputBuffer
     /// </summary>
     public IReadOnlyList<InputCommand> Chain(long now)
     {
-        var links = ChainEntries();
-        if (links.Count == 0) return [];
-        var newest = links[^1].Command.Tick;
+        // Walks the entries in place: the motor asks every tick, so nothing is allocated unless a chain is returned.
+        var newestIndex = PreviousLink(_entries.Count);
+        if (newestIndex < 0) return [];
+        var newest = _entries[newestIndex].Command.Tick;
         if (now < newest || now - newest > WindowTicks) return [];
-        var start = links.Count - 1;
-        while (start > 0 && links[start].Command.Tick - links[start - 1].Command.Tick <= SequenceGapTicks) start--;
-        var chain = new InputCommand[links.Count - start];
-        for (var i = start; i < links.Count; i++) chain[i - start] = links[i].Command;
+        var count = 1;
+        var oldestIndex = newestIndex;
+        for (var prev = PreviousLink(oldestIndex); prev >= 0; prev = PreviousLink(prev))
+        {
+            if (_entries[oldestIndex].Command.Tick - _entries[prev].Command.Tick > SequenceGapTicks) break;
+            oldestIndex = prev;
+            count++;
+        }
+        var chain = new InputCommand[count];
+        var n = 0;
+        for (var i = oldestIndex; i <= newestIndex; i++)
+            if (IsChainLink(_entries[i].Command)) chain[n++] = _entries[i].Command;
         return chain;
+    }
+
+    // The index of the last chain link before index, not before the last EndChain; -1 when there is none.
+    private int PreviousLink(int index)
+    {
+        for (var i = index - 1; i >= _chainStart; i--)
+            if (IsChainLink(_entries[i].Command)) return i;
+        return -1;
     }
 
     /// <summary>True when the newest press, the one a <see cref="Chain"/> ends with, has been consumed.</summary>
@@ -149,14 +166,6 @@ public sealed class InputBuffer
 
     /// <summary>Skillbar key presses take no part in chains, so a key pressed with or after a sequence's last click doesn't break it.</summary>
     public static bool IsChainLink(InputCommand c) => c.Kind != CommandKind.Skill;
-
-    private List<Entry> ChainEntries()
-    {
-        var links = new List<Entry>();
-        for (var i = _chainStart; i < _entries.Count; i++)
-            if (IsChainLink(_entries[i].Command)) links.Add(_entries[i]);
-        return links;
-    }
 
     /// <summary>
     /// Call when a sequence fires: its <paramref name="matchedPresses"/> newest chain presses

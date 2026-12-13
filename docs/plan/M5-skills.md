@@ -103,7 +103,7 @@ Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan 
 9. **Key-fired long-press skills** (assumption 5): a key-fired side swing with no A or D held doesn't fire; a key-fired shield charge goes along the camera's forward.
 10. **Launcher cycle balance** (M5.1a): a data test that the shortest launch, juggle and relaunch cycle the shipped skills allow leaves a gap where the target lands.
 11. **Perfect guard and Wrath** (assumption 13): a perfect guard fills Wrath per HP of the hit it stopped, at most once per guard press (M5.6a; first planned as a flat amount).
-12. **Shield charge super armor** (assumption 17, M5.8): the charge has super armor, so hits during it deal damage but don't flinch or knock back the Warrior.
+12. **Shield charge super armor** (assumption 17, M5.8): the charge has super armor, so hits during it deal damage but don't flinch or knock back the Warrior. **SR answer (2026-12-13): partly.** Super armor only in the charge phase at the start; holding on continues as a run at the charge's speed that still knocks enemies aside, at no cost and without super armor (M5.8).
 13. **Diagonals in long presses** (assumption 5, M5.8): a W+D (or W+A) diagonal counts as W, so it can trigger the shield charge, as `S+LMB` already reads S while strafing (#52, M2.1).
 
 ## Rules for every M5 task
@@ -514,6 +514,7 @@ Gate: none (judged at the release playtest)
 
 design.md, Combat and Classes: each class has its own movement skill; the Warrior's is the shield charge on a long W+Shift press, firing only once learned.
 
+- **Two phases (SR decision 2026-12-13, question 12, design.md Combat):** the **charge** is the start, with super armor (M5.2e) over its whole data distance; the **run** follows while W and Shift stay held (from a key: while the key stays held), at the charge's speed and still knocking enemies aside, with no super armor and no extra MP or cooldown. Working assumptions (for #52): the run's hit is its own data hit (default: the charge's knock-aside with 0 damage, so the free phase deals no free damage), it hits each enemy at most once per run (one activation), and the run ends on releasing W or Shift (or the key), on any attack, dodge, guard or jump, on a hit that flinches the Warrior, at a ledge, or at a target that doesn't move. The run has no time limit. The protected-ticks cap counts the charge only.
 - The shield charge as skill data: ground only, a fast charge over a data distance along the dodge's direction (from a key: the camera's forward), with super armor. Its hitbox reaches ahead of the body and uses M5.1c's knock-aside, so enemies in its path are pushed off its line instead of stopping it. A target that doesn't move (an armored heavy, a boss) stops the charge at its body. The charge stops at ledges, as attack lunges do. It has a cooldown and an MP cost, and is learned in the base section of the Warrior tree.
 - Start-then-cancel from the forward dodge (M5.2d), counted from the dodge's first tick; W following Shift inside `DirectionLenienceTicks` qualifies. A W+D diagonal counts as W. Unlearned, a long W+Shift press is a normal forward dodge.
 - The movement skill is marked as such in the data, so later classes (the shaman's teleport, design.md) add theirs the same way.
@@ -524,6 +525,7 @@ Acceptance:
 - Scenario: learned, holding W+Shift past the threshold turns the dodge into the charge on that tick; it covers its distance (within a tolerance), pushes a grunt in its path aside with one hit and isn't flinched by a sparring swing during it.
 - Scenario: a tap of W+Shift with the charge learned is a normal dodge; on cooldown, a long press is a normal dodge; in the air there is no charge.
 - Scenario: a charge toward a ledge stops at it.
+- Scenario: holding W+Shift past the charge's distance keeps the Warrior moving at the charge's speed with no MP spent; a grunt in the run's path is pushed aside once and takes no damage; a sparring swing during the run flinches the Warrior and ends it; releasing Shift ends it.
 - Scenario: the charge fired from a skillbar key goes along the camera's forward.
 - The `dodge_*` scenarios pass with their intent kept.
 

@@ -25,7 +25,7 @@ public sealed record LevelTuning
     /// </summary>
     public IReadOnlyList<int> ExpPerLevel { get; init; } = DefaultExpPerLevel;
 
-    /// <summary>Skill points each level from 2 on gives (assumption 11: 1, so 19 at level 20).</summary>
+    /// <summary>Skill points each level from 2 on gives (default 1, so 19 at level 20).</summary>
     public int SkillPointsPerLevel { get; init; } = 1;
 
     /// <summary>EXP needed to go from <paramref name="level"/> - 1 to <paramref name="level"/> (2 to <see cref="LevelCap"/>).</summary>
@@ -57,10 +57,10 @@ public sealed record LevelTuning
         }
 
         var points = SkillPointsPerLevel;
-        if (points < 0 || points > MaxSkillPointsPerLevel)
+        if (points < 1 || points > MaxSkillPointsPerLevel)
         {
             var fallback = new LevelTuning().SkillPointsPerLevel;
-            found.Add($"{nameof(SkillPointsPerLevel)} {points} must be 0 to {MaxSkillPointsPerLevel}; using {fallback}");
+            found.Add($"{nameof(SkillPointsPerLevel)} {points} must be 1 to {MaxSkillPointsPerLevel}; using {fallback}");
             points = fallback;
         }
 

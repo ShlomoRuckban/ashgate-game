@@ -2,18 +2,23 @@ namespace Ashgate.Combat.Run;
 
 /// <summary>
 /// The EXP one dungeon run gives each player: a cleared run gives the dungeon's base EXP times the
-/// player's overall grade multiplier, a failed or unfinished run gives nothing. Each player can claim
-/// it once; asking again returns 0. Create one per run.
+/// player's final overall grade multiplier, a failed or unfinished run gives nothing. Each player in the
+/// run can claim it once, after the grade is final (<see cref="RunTracker.IsGradeFinal"/>); asking again
+/// returns 0. Create one per run, with that run's tracker.
 /// </summary>
 public sealed class RunExp
 {
+    private readonly RunTracker _tracker;
     private readonly GradeTuning _tuning;
-    private readonly HashSet<ulong> _claimed = [];
+    private readonly Dictionary<ulong, int> _claimed = [];
 
+    /// <param name="tracker">The run's tracker; the grade is read from it.</param>
     /// <param name="tuning">The dungeon's sanitized grade tuning.</param>
-    public RunExp(GradeTuning tuning)
+    public RunExp(RunTracker tracker, GradeTuning tuning)
     {
+        ArgumentNullException.ThrowIfNull(tracker);
         ArgumentNullException.ThrowIfNull(tuning);
+        _tracker = tracker;
         _tuning = tuning;
     }
 
@@ -25,19 +30,23 @@ public sealed class RunExp
         return exp >= int.MaxValue ? int.MaxValue : (int)exp;
     }
 
-    /// <summary>What a run with this outcome and overall grade gives, without claiming it.</summary>
-    public int For(RunOutcome outcome, Grade overall) =>
-        outcome == RunOutcome.Cleared ? Amount(_tuning.BaseExp, _tuning.RewardFor(overall).ExpMultiplier) : 0;
+    public bool HasClaimed(ulong playerId) => _claimed.ContainsKey(playerId);
 
-    public bool HasClaimed(ulong playerId) => _claimed.Contains(playerId);
+    /// <summary>What the player's claim paid, or null before they claimed.</summary>
+    public int? ClaimedExp(ulong playerId) => _claimed.TryGetValue(playerId, out var exp) ? exp : null;
 
     /// <summary>
-    /// The player's EXP for the run, the first time it is asked for after a clear; 0 every other time.
-    /// Asking while the run is running or after it failed returns 0 and claims nothing.
+    /// The player's EXP for the run, the first time it is asked for once the grade is final on
+    /// <paramref name="worldTick"/>; 0 every other time. Asking before that (running, failed, or the grade
+    /// still open) returns 0 and claims nothing. A player not in the run gets 0.
     /// </summary>
-    public int Claim(ulong playerId, RunOutcome outcome, Grade overall)
+    public int Claim(ulong playerId, long worldTick)
     {
-        if (outcome != RunOutcome.Cleared || !_claimed.Add(playerId)) return 0;
-        return For(outcome, overall);
+        if (!_tracker.IsGradeFinal(worldTick) || _claimed.ContainsKey(playerId)) return 0;
+        var grade = _tracker.FinalGrade(playerId, _tuning);
+        if (grade is null) return 0;
+        var exp = Amount(_tuning.BaseExp, grade.Reward.ExpMultiplier);
+        _claimed.Add(playerId, exp);
+        return exp;
     }
 }

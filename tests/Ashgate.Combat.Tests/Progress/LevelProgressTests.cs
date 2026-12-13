@@ -108,6 +108,64 @@ public class LevelProgressTests
         Assert.True(p.AtCap);
     }
 
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(10, 9)]
+    [InlineData(20, 19)]
+    public void SetLevel_sets_level_exp_and_points(int level, int points)
+    {
+        var p = new LevelProgress(new LevelTuning());
+        p.AddExp(250);
+        p.SetLevel(level, 0);
+        Assert.Equal(level, p.Level);
+        Assert.Equal(0, p.Exp);
+        Assert.Equal(points, p.SkillPointsEarned);
+    }
+
+    [Fact]
+    public void SetLevel_keeps_exp_below_the_next_threshold()
+    {
+        var p = new LevelProgress(Tuning);
+        p.SetLevel(5, 49);
+        Assert.Equal(5, p.Level);
+        Assert.Equal(49, p.Exp);
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(-4, 1)]
+    [InlineData(21, 20)]
+    [InlineData(int.MaxValue, 20)]
+    public void SetLevel_clamps_the_level(int level, int expected)
+    {
+        var p = new LevelProgress(Tuning);
+        p.SetLevel(level, 0);
+        Assert.Equal(expected, p.Level);
+    }
+
+    [Fact]
+    public void SetLevel_carries_exp_over_when_the_curve_is_lower()
+    {
+        // Saved at level 5 with 70 toward level 6 under a steeper curve; level 6 now needs 50, level 7 60.
+        var p = new LevelProgress(Tuning, 5, 70);
+        Assert.Equal(6, p.Level);
+        Assert.Equal(20, p.Exp);
+        p.SetLevel(5, 50 + 60 + 5);
+        Assert.Equal(7, p.Level);
+        Assert.Equal(5, p.Exp);
+    }
+
+    [Fact]
+    public void SetLevel_drops_exp_at_the_cap_and_negative_exp()
+    {
+        var p = new LevelProgress(Tuning, 20, 500);
+        Assert.Equal(20, p.Level);
+        Assert.Equal(0, p.Exp);
+        p.SetLevel(3, -10);
+        Assert.Equal(3, p.Level);
+        Assert.Equal(0, p.Exp);
+    }
+
     [Fact]
     public void Skill_points_follow_the_level()
     {

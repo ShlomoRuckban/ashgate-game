@@ -9,10 +9,13 @@ public sealed class LevelProgress
     private readonly LevelTuning _tuning;
 
     /// <param name="tuning">Sanitized level tuning.</param>
-    public LevelProgress(LevelTuning tuning)
+    /// <param name="level">Starting level, as for <see cref="SetLevel"/>.</param>
+    /// <param name="exp">Starting EXP toward the next level, as for <see cref="SetLevel"/>.</param>
+    public LevelProgress(LevelTuning tuning, int level = 1, long exp = 0)
     {
         ArgumentNullException.ThrowIfNull(tuning);
         _tuning = tuning;
+        SetLevel(level, exp);
     }
 
     public int Level { get; private set; } = 1;
@@ -27,6 +30,18 @@ public sealed class LevelProgress
 
     /// <summary>Skill points the current level has earned, spent or not.</summary>
     public int SkillPointsEarned => _tuning.SkillPointsAt(Level);
+
+    /// <summary>
+    /// Sets the level (clamped to 1 to <see cref="LevelTuning.LevelCap"/>) and the EXP toward the next one, for a trainer,
+    /// the dev console or restoring saved progress. EXP that covers the next level (a lower curve than when it was saved)
+    /// carries over as level-ups; negative EXP counts as 0.
+    /// </summary>
+    public void SetLevel(int level, long exp)
+    {
+        Level = Math.Clamp(level, 1, LevelTuning.LevelCap);
+        Exp = 0;
+        AddExp(exp);
+    }
 
     /// <summary>Adds <paramref name="amount"/> EXP and returns how many levels it gained. 0 or less adds nothing.</summary>
     public int AddExp(long amount)

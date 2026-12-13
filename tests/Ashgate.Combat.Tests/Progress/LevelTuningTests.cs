@@ -56,7 +56,7 @@ public class LevelTuningTests
     [Fact]
     public void Valid_custom_values_are_kept()
     {
-        var t = new LevelTuning { ExpPerLevel = Curve(l => l * l), SkillPointsPerLevel = 0 };
+        var t = new LevelTuning { ExpPerLevel = Curve(l => l * l), SkillPointsPerLevel = LevelTuning.MaxSkillPointsPerLevel };
         Assert.Same(t, t.Sanitized(out var problems));
         Assert.Empty(problems);
     }
@@ -89,6 +89,7 @@ public class LevelTuningTests
 
     [Theory]
     [InlineData(-1)]
+    [InlineData(0)]
     [InlineData(LevelTuning.MaxSkillPointsPerLevel + 1)]
     public void Bad_skill_points_fall_back_to_the_default(int points)
     {

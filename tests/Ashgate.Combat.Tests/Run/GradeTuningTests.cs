@@ -204,6 +204,34 @@ public class GradeTuningTests
         Assert.Empty(problems);
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(GradeTuning.MaxBaseExp + 1)]
+    public void A_base_exp_out_of_range_falls_back(int baseExp)
+    {
+        var clean = new GradeTuning { BaseExp = baseExp }.Sanitized(out var problems);
+        Assert.Equal(new GradeTuning().BaseExp, clean.BaseExp);
+        Assert.Single(problems);
+        Assert.Contains(nameof(GradeTuning.BaseExp), problems[0]);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(GradeTuning.MaxBaseExp)]
+    public void A_base_exp_in_range_is_kept(int baseExp)
+    {
+        var t = new GradeTuning { BaseExp = baseExp };
+        Assert.Same(t, t.Sanitized(out var problems));
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void A_base_exp_is_kept_when_other_values_fall_back()
+    {
+        var clean = new GradeTuning { BaseExp = 1234, AnyDCap = (Grade)9 }.Sanitized(out _);
+        Assert.Equal(1234, clean.BaseExp);
+    }
+
     private static string Name(GradeCategory c) => c switch
     {
         GradeCategory.ClearTime => nameof(GradeTuning.ClearTimeTicks),

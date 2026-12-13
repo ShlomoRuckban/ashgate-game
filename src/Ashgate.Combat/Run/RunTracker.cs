@@ -193,6 +193,12 @@ public sealed class RunTracker
     public GradeReport? FinalGrade(ulong playerId, GradeTuning tuning) =>
         Outcome == RunOutcome.Cleared ? Report(playerId, EndTick - StartTick, tuning) : null;
 
+    /// <summary>
+    /// True when the run is cleared and its final grades can no longer change on <paramref name="worldTick"/>:
+    /// from EndTick + 2 on, since the finishing blow's combo still counts on EndTick + 1 and may come after other code that tick.
+    /// </summary>
+    public bool IsGradeFinal(long worldTick) => Outcome == RunOutcome.Cleared && worldTick >= EndTick + 2;
+
     private GradeReport? Report(ulong playerId, long clearTimeTicks, GradeTuning tuning) =>
         _stats.TryGetValue(playerId, out var s)
             ? GradeRules.Report(tuning, new GradeInput(clearTimeTicks, s.MaxCombo, s.DamageTaken, s.RevivesUsed))

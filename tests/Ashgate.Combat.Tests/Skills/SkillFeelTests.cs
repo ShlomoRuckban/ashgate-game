@@ -1,6 +1,7 @@
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Movement;
+using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Targets;
 using static Ashgate.Combat.Tests.Skills.SkillSamples;
@@ -9,12 +10,21 @@ namespace Ashgate.Combat.Tests.Skills;
 
 public class SkillFeelTests
 {
-    // The planned MP defaults: max 100, 5 per second.
-    private const int MaxMp = 100;
-    private const double Regen = 5;
-
     private static List<string> Problems(IEnumerable<SkillData> skills, SkillFeelTuning? tuning = null) =>
-        SkillFeel.Problems(skills.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(), new TargetTuning(), MaxMp, Regen, tuning ?? new SkillFeelTuning());
+        SkillFeel.Problems(skills.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(), new TargetTuning(), new MpTuning(), tuning ?? new SkillFeelTuning());
+
+    [Fact]
+    public void The_mp_tuning_is_sanitized_and_its_numbers_used()
+    {
+        var p = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(), new TargetTuning(),
+            new MpTuning { MaxMp = 0 }, new SkillFeelTuning());
+        Assert.Contains(p, line => line.StartsWith("mp: MaxMp 0"));
+        Assert.Single(p);
+
+        var slow = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(), new TargetTuning(),
+            new MpTuning { MaxMp = 10_000 }, new SkillFeelTuning());
+        Assert.Contains(slow, line => line.Contains("10000 MP"));
+    }
 
     [Fact]
     public void The_sample_set_passes_every_feel_check()

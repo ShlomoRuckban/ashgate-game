@@ -55,11 +55,11 @@ public class HitEffectTargetTests
         }
 
         /// <summary>Applies a hit the way the game does: the resolver's push and its resolved reaction.</summary>
-        public TargetReaction Take(HitReaction reaction, AttackKind kind, float factor = 1f)
+        public TargetReaction Take(HitReaction reaction, AttackKind kind, float factor = 1f, int poiseDamage = 0)
         {
             var (direction, distance, ticks) = KnockbackRules.Resolve(reaction, Attacker, Ground);
             return M.TakeHit(HitOutcome.Hit, new Vector3(direction.X, 0f, direction.Y), reaction with { KnockbackDistance = distance, KnockbackTicks = ticks }, Dt, kind,
-                launchHeightFactor: factor);
+                poiseDamage, factor);
         }
     }
 
@@ -354,6 +354,23 @@ public class HitEffectTargetTests
             b.Tick();
             Assert.Equal(0f, b.Y);
         }
+    }
+
+    [Fact]
+    public void A_pull_launch_that_breaks_a_super_armored_targets_poise_still_launches_like_a_plain_launcher()
+    {
+        // Super armor with the always-launchable rule: the poise-breaking hit is earned, with or without a pull.
+        var tuning = new TargetTuning { Poise = new PoiseTuning { MaxPoise = 10, BrokenTicks = 600 } };
+        var plain = new Body(tuning, new Vector2(0f, -4f)) { M = { Unflinchable = true } };
+        plain.M.TakeHit(HitOutcome.Hit, AttackKind.Launcher, 20);
+        Assert.Equal(TargetState.Airborne, plain.M.State);
+
+        var pulled = new Body(tuning, new Vector2(0f, -4f)) { M = { Unflinchable = true } };
+        pulled.Take(PullIn(), AttackKind.Launcher, poiseDamage: 20);
+        Assert.Equal(TargetState.Flinch, pulled.M.State);
+        for (var i = 0; i < 20 && pulled.M.State != TargetState.Airborne; i++) pulled.Tick();
+        Assert.Equal(TargetState.Airborne, pulled.M.State);
+        Assert.Equal(Stop, pulled.Ground.Length(), 3);
     }
 
     [Fact]

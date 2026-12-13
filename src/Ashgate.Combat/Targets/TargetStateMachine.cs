@@ -227,9 +227,11 @@ public sealed class TargetStateMachine
     // Scales launch and pop rises; only a killing blow sets it (TakeKillingHit).
     private float _riseScale = 1f;
 
-    // A launcher that pulls in launches once the pull's drive has run: steps left until then (0 = none), and its height factor.
+    // A launcher that pulls in launches once the pull's drive has run: steps left until then (0 = none), its height factor,
+    // and whether its hit broke the poise (which earns the launch through super armor, as for a hit that launches at once).
     private int _launchDelay;
     private float _pendingLaunchFactor = 1f;
+    private bool _pendingBrokePoise;
 
     // Set only during a killing blow: armor and super armor no longer matter once the target dies.
     private bool _killingBlow;
@@ -377,6 +379,7 @@ public sealed class TargetStateMachine
                 StateTicksLeft = pullTicks + 1;
                 _launchDelay = pullTicks + 1;
                 _pendingLaunchFactor = launchHeightFactor;
+                _pendingBrokePoise = breaksPoise;
                 return TargetReaction.Moved;
             }
             Launch(launchHeightFactor);
@@ -478,7 +481,7 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// Applies a resolved hit with its <paramref name="reaction"/>: a landed hit
-    /// reacts as <see cref="TakeHit(HitOutcome, AttackKind, int)"/> and, if the target is
+    /// reacts as <see cref="TakeHit(HitOutcome, AttackKind, int, float)"/> and, if the target is
     /// still on its feet, is knocked back along
     /// <paramref name="away"/> (horizontal part; the attacker-to-target direction),
     /// covering the knockback distance in its ticks of
@@ -522,7 +525,7 @@ public sealed class TargetStateMachine
 
     /// <summary>
     /// Applies the hit that killed the target, then makes it <see cref="Die"/>: the hit reacts as
-    /// <see cref="TakeHit(HitOutcome, Vector3, HitReaction, float, AttackKind, int)"/>, with its knockback
+    /// <see cref="TakeHit(HitOutcome, Vector3, HitReaction, float, AttackKind, int, float)"/>, with its knockback
     /// distance and any launch or pop rise scaled by <paramref name="multiplier"/> (0 = drops in place).
     /// So the body still slides or flies from the killing blow, then lies still. Neither poise nor
     /// <see cref="Unflinchable"/> stops it: an armored target reacts to its killing blow too, though the launch rule still applies.
@@ -604,8 +607,9 @@ public sealed class TargetStateMachine
         if (Frozen) return;
         Tick++;
         if (delta > 0f && float.IsFinite(delta)) _tickSeconds = delta;
-        // Checked again when it fires: a target that re-armored, or whose launch window closed, during the pull stays on the ground.
-        if (_launchDelay > 0 && --_launchDelay == 0 && Launchable && (!Unflinchable || LaunchRuleOpen)) Launch(_pendingLaunchFactor);
+        // Checked again when it fires, as the hit itself checks: a target that re-armored, or whose launch window closed, during the pull stays on the ground.
+        if (_launchDelay > 0 && --_launchDelay == 0 && Launchable && !(Unflinchable && !_pendingBrokePoise && !LaunchRuleOpen))
+            Launch(_pendingLaunchFactor);
         StepMotion(delta);
         if (State is not (TargetState.Spawning or TargetState.Dead)) Poise.Step();
         if (InvulnerableTicksLeft > 0) InvulnerableTicksLeft--;

@@ -192,6 +192,25 @@ public class SkillMotorTests
         Assert.Single(r.Sim.SkillStarts(), s => s.Skill == LungeId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_key_for_the_running_skill_is_dropped_not_a_click_its_chain_window_takes(bool click)
+    {
+        var r = new Rig();
+        Assert.True(r.Sim.Key(1).HasFlag(MotorEvents.SkillStarted));
+        var lunge = r.Sim.Now;
+        r.Sim.IdleUntil(lunge + 21);
+        if (click) r.Sim.Tick(CommandKind.AttackLeft);
+        else r.Sim.Key(1);
+        r.Sim.IdleUntil(lunge + 50);
+
+        Assert.Single(r.Sim.SkillStarts());
+        // The same tick as a plain click, which the chain window (30-33) takes as L1.
+        if (click) Assert.Equal([(lunge + 30, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts());
+        else Assert.Empty(r.Sim.Starts());
+    }
+
     [Fact]
     public void A_key_that_falls_back_with_S_held_is_a_plain_click_and_never_fires_the_S_LMB_skill()
     {
@@ -541,6 +560,38 @@ public class SkillMotorTests
         r.Sim.Tick(CommandKind.Jump);
         Assert.True(r.Sim.Key(3).HasFlag(MotorEvents.SkillStarted));
     }
+
+    [Fact]
+    public void An_air_skill_keeps_the_jumps_momentum()
+    {
+        var r = new Rig();
+        var plain = new Rig();
+        foreach (var sim in new[] { r.Sim, plain.Sim })
+        {
+            for (var i = 0; i < 30; i++) sim.Tick(Away, 0f);
+            sim.HoldJump = true;
+            sim.Tick(Away, 0f, CommandKind.Jump);
+            sim.Tick(Away, 0f);
+        }
+        var before = Horizontal(r.Motor);
+        Assert.True(before > 5f, $"running jump speed {before}");
+        Assert.Equal(before, Horizontal(plain.Motor), 5);
+
+        Assert.True(r.Sim.Key(3).HasFlag(MotorEvents.SkillStarted));
+        plain.Sim.Tick();
+        for (var i = 0; i < 5; i++)
+        {
+            r.Sim.Tick();
+            plain.Sim.Tick();
+        }
+        Assert.Equal(MotorState.Attacking, r.Motor.State);
+        Assert.Equal(MotorState.Airborne, plain.Motor.State);
+        var airBrake = r.Motor.Tuning.AirDeceleration * 6 / 60f;
+        Assert.True(Horizontal(r.Motor) >= Horizontal(plain.Motor) - 1e-4f, $"skill {Horizontal(r.Motor)}, plain jump {Horizontal(plain.Motor)}");
+        Assert.True(Horizontal(r.Motor) >= before - airBrake - 1e-4f, $"skill {Horizontal(r.Motor)}, before {before}");
+    }
+
+    private static float Horizontal(CharacterMotor motor) => new Vector2(motor.Velocity.X, motor.Velocity.Z).Length();
 
     [Fact]
     public void Without_skill_actions_keys_and_s_lmb_start_no_skill()

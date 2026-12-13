@@ -54,6 +54,85 @@ public class SkillFeelTests
         Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([noCancel.Resolve(1), b.Resolve(1)], 10, 0, 6000));
     }
 
+    /// <summary>The default chains with no skill cancel on L1 and R1, so a chain window leads to no skill sooner.</summary>
+    private static AttackChainTuning NoSkillLink()
+    {
+        var c = new AttackChainTuning();
+        AttackData NoSkill(AttackData a) => a with { CancelledBy = a.CancelledBy & ~AttackCancels.Skill };
+        return c with { Left = [NoSkill(c.Left[0]), .. c.Left.Skip(1)], Right = [NoSkill(c.Right[0]), .. c.Right.Skip(1)] };
+    }
+
+    [Fact]
+    public void A_rotation_reaches_any_skill_through_the_chain_window_and_L1()
+    {
+        // Rise lists only Lunge, but its chain window (tick 14) leads into L1, which a skill cancels from its tick 9.
+        var rise = Rise.Sanitized(out _).Resolve(1);
+        var bulwark = (Bulwark with { MpCost = 10 }).Sanitized(out _).Resolve(1);
+        // 20 MP, no regen: Rise (15) on tick 0, then Bulwark (10) can't pay on the first tick it could start.
+        Assert.Equal(23.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000, new AttackChainTuning()));
+        Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000, NoSkillLink()));
+        Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000));
+
+        // The same through the checks: 23 ticks is inside 0.21-0.39 s, 34 isn't.
+        var set = new[] { Rise with { RankChanges = [], Milestones = [] }, Bulwark with { MpCost = 10, RankChanges = [], Milestones = [] } }
+            .Select(s => s.Sanitized(out _)).ToList();
+        var mp = new MpTuning { MaxMp = 20, RegenPerSecond = 0 };
+        var tuning = new SkillFeelTuning { RotationEmptySeconds = 0.3, RotationTolerance = 0.3 };
+        Assert.DoesNotContain(SkillFeel.Problems(set, new AttackChainTuning(), new TargetTuning(), mp, tuning), line => line.StartsWith("rotation"));
+        Assert.Contains(SkillFeel.Problems(set, NoSkillLink(), new TargetTuning(), mp, tuning), line => line.StartsWith("rotation at rank 1 empties"));
+    }
+
+    [Fact]
+    public void Protected_ticks_chain_through_the_chain_window_and_L1()
+    {
+        // Armor on ticks 0-29 of 40 and no cancel into each other: only the chain window (tick 10) + L1's skill cancel (9) joins them.
+        var a = (Plain("a", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 29) }).Sanitized(out _);
+        a = a with { Frames = a.Frames with { ChainWindow = new(10, 39) } };
+        var b = a with { Id = "b" };
+        Assert.Equal(60, SkillFeel.LongestProtected([a, b], 3600, chains: new AttackChainTuning()).Ticks);
+        Assert.Equal(30, SkillFeel.LongestProtected([a, b], 3600, chains: NoSkillLink()).Ticks);
+        Assert.Equal(30, SkillFeel.LongestProtected([a, b], 3600).Ticks);
+        Assert.Contains(SkillFeel.Problems([a, b], new AttackChainTuning(), new TargetTuning(), new MpTuning(), new SkillFeelTuning { MaxProtectedTicks = 50 }),
+            line => line.Contains("protected ticks"));
+    }
+
+    [Fact]
+    public void A_launch_cycle_goes_through_the_chain_window_and_L1()
+    {
+        // 200 ticks long, launching on ticks 8-11, chain window from tick 10: without the link the next launcher
+        // starts long after the target landed; with it from tick 19, so it relaunches just as the target lands.
+        var target = new TargetTuning();
+        var a = (Plain("a", 8, 4, 188, 3000, 10, Hit(8, 11, 22, AttackKind.Launcher)) with { }).Sanitized(out _);
+        a = a with { Frames = a.Frames with { ChainWindow = new(10, 199) } };
+        var b = a with { Id = "b" };
+        var one = SkillFeel.LongestJuggleTicks([a], target, 3600);
+        Assert.True(one < 200 - 11, $"one launch keeps it up {one} ticks");
+        Assert.Equal(one, SkillFeel.LongestJuggle([a, b], target, 3600, chains: NoSkillLink()).Ticks);
+        Assert.Equal(2 * one, SkillFeel.LongestJuggle([a, b], target, 3600, chains: new AttackChainTuning()).Ticks);
+        var tuning = new SkillFeelTuning { MaxJuggleTicks = one + 1, RotationTolerance = 1 };
+        Assert.Contains(SkillFeel.Problems([a, b], new AttackChainTuning(), target, new MpTuning(), tuning), line => line.StartsWith("the shortest launch cycle"));
+        Assert.DoesNotContain(SkillFeel.Problems([a, b], NoSkillLink(), target, new MpTuning(), tuning), line => line.StartsWith("the shortest launch cycle"));
+    }
+
+    [Fact]
+    public void The_damage_check_counts_L1_after_a_skills_chain_window()
+    {
+        var rise = Rise.Sanitized(out _).Resolve(1);
+        var l1 = new AttackChainTuning().Left[0];
+        // 22 + L1's 10, from the start until L1's skill cancel: chain window 14 + 9; hit-stop adds Rise's 4 and L1's 4.
+        Assert.Equal(32.0 / 23, SkillFeel.LinkedDamagePerTick(rise, l1, 9, false));
+        Assert.Equal(32.0 / 31, SkillFeel.LinkedDamagePerTick(rise, l1, 9, true));
+        Assert.Equal(0, SkillFeel.LinkedDamagePerTick(Bulwark.Sanitized(out _).Resolve(1), l1, 9, false));
+
+        // A band Rise alone (22 over 14 ticks) passes but Rise then L1 doesn't; then R1 (skill cancel from its tick 13) is lower still.
+        var chains = new AttackChainTuning();
+        var basic = AttackChainBalance.DamagePerTick(chains, AttackChainBalance.Plain(chains, AttackButton.Left));
+        var tuning = new SkillFeelTuning { MinDamageShare = (22.0 / 14 + 32.0 / 23) / 2 / basic, RotationTolerance = 1 };
+        var skills = SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList();
+        Assert.Contains(SkillFeel.Problems(skills, chains, new TargetTuning(), new MpTuning(), tuning), line => line.StartsWith("warrior.rise.r1 then R1 deals"));
+        Assert.DoesNotContain(SkillFeel.Problems(skills, NoSkillLink(), new TargetTuning(), new MpTuning(), tuning), line => line.StartsWith("warrior.rise"));
+    }
+
     [Fact]
     public void A_rotation_that_empties_the_pool_too_fast_fails()
     {

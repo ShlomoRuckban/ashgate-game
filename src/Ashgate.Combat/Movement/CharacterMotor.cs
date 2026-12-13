@@ -899,7 +899,7 @@ public sealed class CharacterMotor
     /// first, then the skillbar key that decides (<see cref="SkillInput.ReadKey"/>). A sequence press made before the current
     /// floor contact began (in the air) never fires a skill on the ground. A key that may fire but can't start yet waits in the
     /// buffer; a key that falls back (cooldown or short MP) becomes an LMB click from its own tick, which this tick's click
-    /// check can already take.
+    /// check can already take. A falling-back key for the skill running now is dropped.
     /// </summary>
     private bool TrySkill(MotorInput input, IMotorActions actions, IAttackActions? attacks, BufferedSkillActions? skills, out MotorEvents started)
     {
@@ -922,7 +922,8 @@ public sealed class CharacterMotor
         if (key.Outcome == SkillPressOutcome.FallBack)
         {
             skills.UseKey(key);
-            attacks?.AddFallbackClick(key.FallbackClick);
+            // Mashing the running skill's key is not a click, or its chain window would turn it into an L1.
+            if (!(State == MotorState.Attacking && Chain.Skill?.Id == key.SkillId)) attacks?.AddFallbackClick(key.FallbackClick);
         }
         return false;
     }
@@ -1017,8 +1018,8 @@ public sealed class CharacterMotor
         if (hasInput && attack.TurnSpeedFactor > 0f)
             Yaw = MoveMath.TurnToward(Yaw, MoveMath.YawOf(wish), t.TurnSpeedDegrees * attack.TurnSpeedFactor * MathF.PI / 180f * delta);
 
-        // In the air the carried momentum brakes like any air movement, so an aerial attack doesn't stop a running jump dead.
-        var air = Chain.IsAerial && !_onFloor;
+        // In the air the carried momentum brakes like any air movement, so an aerial attack or a skill doesn't stop a running jump dead.
+        var air = (Chain.IsAerial || Chain.IsSkill) && !_onFloor;
         var target = wish * (t.RunSpeed * attack.MoveSpeedFactor);
         // In the air, a held direction the attack doesn't follow (target speed 0) must not brake harder than letting go.
         var rate = air
@@ -1031,7 +1032,7 @@ public sealed class CharacterMotor
         var horizontal = _attackDrift + lunge;
         // A slam that landed on an enemy slides off it during the recovery instead of standing there.
         if (Chain.IsSlam) horizontal += input.EnemyPush;
-        var vy = _onFloor ? 0f : air ? AerialFall(Velocity.Y, input.JumpHeld, delta) : Fall(Velocity.Y, input.JumpHeld, delta);
+        var vy = _onFloor ? 0f : Chain.IsAerial ? AerialFall(Velocity.Y, input.JumpHeld, delta) : Fall(Velocity.Y, input.JumpHeld, delta);
         Velocity = new Vector3(horizontal.X, vy, horizontal.Y);
         _lastVerticalSpeed = vy;
     }

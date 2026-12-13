@@ -112,7 +112,7 @@ public static class DevCheats
                 return CommandResult.Error($"{NoPlayer} Give a position: spawn_dummy <x> <y> <z>.");
             }
 
-            if (GD.Load<PackedScene>(DummyScene)?.Instantiate() is not Node3D dummy)
+            if (SceneCache.Load(DummyScene)?.Instantiate() is not Node3D dummy)
                 return CommandResult.Error($"Could not load {DummyScene}.");
             dummy.Name = "DevDummy";
             scene.AddChild(dummy, forceReadableName: true);
@@ -135,7 +135,7 @@ public static class DevCheats
             Vector3? atPosition = args.Count >= 3 ? ToGodot(args.Vector3(hasKind ? 1 : 0)) : null;
             var player = Player(tree) as Node3D;
             if (atPosition is null && player is null) return CommandResult.Error($"{NoPlayer} Give a position: spawn_enemy [kind] <x> <y> <z>.");
-            if (GD.Load<PackedScene>(path)?.Instantiate() is not Enemy enemy)
+            if (SceneCache.Load(path)?.Instantiate() is not Enemy enemy)
                 return CommandResult.Error($"Could not load an enemy from {path}.");
             if (atPosition is { } at)
             {

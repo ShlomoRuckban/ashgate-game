@@ -289,7 +289,7 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// </summary>
     public static void PrepareBoss(string scenePath, SceneTree tree)
     {
-        if (GD.Load<PackedScene>(scenePath)?.Instantiate() is not { } node) return;
+        if (SceneCache.Load(scenePath)?.Instantiate() is not { } node) return;
         if (node is Enemy { Kind: BossKindData kind } enemy)
         {
             CheckBoss(kind, enemy.ReadTuning(), tree);

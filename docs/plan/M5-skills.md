@@ -26,13 +26,13 @@ The M3 and M4 rule carries over (SR decided it for M3, M4 and M5). The `Gate: SR
 
 ## Chat split
 
-M5 has 19 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
-1. **First chat** (engine-free, except the M5.9 Godot fix): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d and M5.9. It stops when all eleven are merged and `dev` CI is green.
+M5 has 20 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
+1. **First chat** (engine-free, except the M5.9 and M5.9b Godot fixes): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d, M5.9 and M5.9b. It stops when all twelve are merged and `dev` CI is green.
 2. **Second chat:** M5.2c, M5.3b, M5.5a, M5.4b, M5.7b, M5.8, M5.5b and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
 
 No task of the second chat is needed by a task of the first.
 
-M5.9 (fix the shape RID leak at exit, #172) was added during the run, after the CI flake on #171. It runs in the first chat, next to M5.2b, so the scenarios are reliable before M5.2c adds more physics queries.
+M5.9 (fix the shape RID leak at exit, #172) was added during the run, after the CI flake on #171. It runs in the first chat, next to M5.2b, so the scenarios are reliable before M5.2c adds more physics queries. M5.9b (#177) followed when `dev` went red on `run_failed_panel`; it comes before any other task.
 
 **M4.5c (final boss, #114) is not merged into `dev` yet.** No M5 task depends on it. M5.7b ends dungeon runs in its scenarios; if M4.5c is merged by then, it uses M4.5c's finishing step for the final room (see the M4.6c hand-off in `progress.md`), otherwise the current stand-in.
 
@@ -357,6 +357,18 @@ Acceptance:
 - Before it quits, `ScenarioRunner` frees the scenario scene and waits for the finalizers of what it left, so shutdown never meets a wrapper the GC collected but didn't finalize.
 - A leak probe (finalizer thread blocked, a GC forced at the scenario's end) finds 0 leaked query objects and 0 leaked shapes on `boss_bot_lance` and `boot`.
 - The full scenario run passes repeatedly (several full runs, logs kept), with no RID leak line.
+
+## M5.9b: Fix "Handle is not initialized" on scene changes
+
+Depends on: M5.9  
+Gate: none
+
+`dev` CI went red on a docs-only merge (#176, run 49127193486; also run 49120788925 on the M5.2d branch): `run_failed_panel` FAIL at frame 730 with `ERROR: System.InvalidOperationException: Handle is not initialized.`, logged twice. Frame 730 is when the archway loads the dungeon a second time.
+
+Acceptance:
+- Root cause found from the code, and reproduced before the fix where possible.
+- Fixed so no wrapper is used after disposal, with the RID leak still fixed (M5.9's acceptance still holds).
+- Repeated runs of `run_failed_panel` and the other scene-change scenarios, plus several full scenario runs, with no `Handle is not initialized` and no `leaked` line.
 
 ## M5.2c: Skills in the game
 

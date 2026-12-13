@@ -243,7 +243,7 @@ public sealed class InputGateSceneChangePanelScenario : Scenario
             .Check(2, "it holds the gate", ctx => _panel!.IsOpen && GateWatch.Held(ctx, 1))
             .At(ChangeFrame, ctx =>
             {
-                if (ctx.Tree.ChangeSceneToFile("res://scenes/TestRoom.tscn") != Error.Ok) ScenarioContext.Fail("scene change failed");
+                if (SceneCache.ChangeTo(ctx.Tree, "res://scenes/TestRoom.tscn") != Error.Ok) ScenarioContext.Fail("scene change failed");
             }, "change the scene with the panel open");
         for (var f = ChangeFrame + 1; f <= ChangeFrame + 5; f++)
             s.At(f, ctx => { if (_releasedFrame < 0 && !UiInputGate.IsHeld) _releasedFrame = ctx.Frame; }, "watch for the release");

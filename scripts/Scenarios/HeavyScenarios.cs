@@ -69,7 +69,7 @@ internal sealed class HeavyBench
     /// <summary>Spawns a heavy at <paramref name="at"/>; <paramref name="configure"/> sets its exports before it is ready (a test hook).</summary>
     public static Enemy Spawn(ScenarioContext ctx, Vector3 at, string name = "Heavy", Action<Enemy>? configure = null)
     {
-        if (GD.Load<PackedScene>(HeavyScene)?.Instantiate() is not Enemy heavy) throw new ScenarioFailure($"{HeavyScene} is not an Enemy scene");
+        if (SceneCache.Load(HeavyScene)?.Instantiate() is not Enemy heavy) throw new ScenarioFailure($"{HeavyScene} is not an Enemy scene");
         heavy.Name = name;
         configure?.Invoke(heavy);
         ctx.Scene.AddChild(heavy);

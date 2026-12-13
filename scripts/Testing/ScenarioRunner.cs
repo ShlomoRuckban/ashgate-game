@@ -149,7 +149,7 @@ public partial class ScenarioRunner : Node
         // Main.tscn waits for its own fresh instance instead of the boot one.
         _bootSceneId = GetTree().CurrentScene?.GetInstanceId() ?? 0;
         _loadRequested = true;
-        var err = GetTree().ChangeSceneToFile(_scenario!.ScenePath);
+        var err = SceneCache.ChangeTo(GetTree(), _scenario!.ScenePath);
         if (err != Error.Ok) Finish(false, $"could not load {_scenario.ScenePath}: {err}");
     }
 

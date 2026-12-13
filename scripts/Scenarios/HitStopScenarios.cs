@@ -294,7 +294,7 @@ public sealed class HitStopOncePerSwingScenario : Scenario
                 DodgeSetup.Place(ctx, PlayerSpot);
                 SparringSetup.Quiet(ctx);
                 AttackWatch.Dummy(ctx).Teleport(new Vector3(3f, 0f, -4f));
-                _b = GD.Load<PackedScene>("res://scenes/kit/TrainingDummy.tscn").Instantiate<TrainingDummy>();
+                _b = SceneCache.Load("res://scenes/kit/TrainingDummy.tscn")!.Instantiate<TrainingDummy>();
                 _b.Name = "DummyB";
                 ctx.Scene.AddChild(_b);
                 _b.Teleport(new Vector3(4f, 0f, 4f));

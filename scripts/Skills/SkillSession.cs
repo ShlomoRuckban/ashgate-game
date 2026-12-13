@@ -37,7 +37,7 @@ public sealed class PlayerSkills
 }
 
 /// <summary>
-/// Skill progress per player id for the session (plan assumption 1: nothing is saved until M7). It lives outside the
+/// Skill progress per player id for the session (progress lasts until the game quits; nothing is saved yet). It lives outside the
 /// player node, which each scene builds anew, so progress, MP and cooldowns survive the switch between the test room
 /// and the dungeon. Starts empty when the game starts; each player's record starts at the defaults (the basic set at
 /// rank 1, an empty skillbar, full MP). The scenario runner resets it before each scenario.

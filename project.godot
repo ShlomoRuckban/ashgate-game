@@ -16,6 +16,7 @@ DevTools="*res://scripts/Dev/DevTools.cs"
 SystemMenu="*res://scripts/UI/SystemMenu.cs"
 RevivePanel="*res://scripts/UI/RevivePanel.cs"
 HpHud="*res://scripts/UI/HpHud.cs"
+SkillbarHud="*res://scripts/UI/SkillbarHud.cs"
 HitPipeline="*res://scripts/Hits/HitPipeline.cs"
 HitFeedback="*res://scripts/Feedback/HitFeedback.cs"
 

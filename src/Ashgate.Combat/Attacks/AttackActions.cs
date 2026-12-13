@@ -17,30 +17,56 @@ public interface IAttackActions
 
     /// <summary>Uses up the clicks that waited longer than the attack buffer, so nothing reads them later. Called once per tick.</summary>
     void ExpireAttacks();
+
+    /// <summary>
+    /// A skillbar key press that fell back to a basic attack (cooldown or short MP): from now on it waits like an LMB click
+    /// pressed on <paramref name="click"/>'s tick. It never takes part in a sequence.
+    /// </summary>
+    void AddFallbackClick(InputCommand click) { }
 }
 
 /// <summary>
 /// Takes attack clicks from an <see cref="InputBuffer"/>: a click waits at most
 /// <see cref="AttackChainTuning.BufferTicks"/>. Set <see cref="Now"/> to the character's
 /// current gameplay tick before each <see cref="Movement.CharacterMotor.Step"/>.
+/// A fallback click from a skillbar key waits in a slot of its own, outside the buffer, so the sequence matcher never reads it.
 /// </summary>
-public sealed class BufferedAttackActions(InputBuffer buffer, int bufferTicks) : IAttackActions
+/// <param name="keepTicks">
+/// How long an unused click stays unconsumed in the buffer before <see cref="ExpireAttacks"/> uses it up; at least
+/// <paramref name="bufferTicks"/>. Longer keeps a sequence's last click for the skill buffer (18 ticks) while it waits as a
+/// basic attack for only <paramref name="bufferTicks"/>.
+/// </param>
+public sealed class BufferedAttackActions(InputBuffer buffer, int bufferTicks, int keepTicks = 0) : IAttackActions
 {
+    private readonly int _keepTicks = Math.Max(bufferTicks, keepTicks);
+    private InputCommand? _fallback;
+
     public long Now { get; set; }
 
     public bool TryPeekAttack(out InputCommand press)
     {
         var now = Now;
-        return buffer.TryPeekNewest(now, c => IsWaiting(c, now), out press);
+        var found = buffer.TryPeekNewest(now, c => IsWaiting(c, now), out press);
+        // The key that fell back is ordered after a click on its own tick, as the translator orders keys after clicks.
+        if (_fallback is not { } f || now - f.Tick > bufferTicks || now < f.Tick || (found && press.Tick > f.Tick)) return found;
+        press = f;
+        return true;
     }
 
-    public void DropAttacks() => buffer.ConsumeAll(AttackButtons.IsAttackClick);
+    public void DropAttacks()
+    {
+        buffer.ConsumeAll(AttackButtons.IsAttackClick);
+        _fallback = null;
+    }
 
     public void ExpireAttacks()
     {
         var now = Now;
-        buffer.ConsumeAll(c => AttackButtons.IsAttackClick(c) && now - c.Tick > bufferTicks);
+        buffer.ConsumeAll(c => AttackButtons.IsAttackClick(c) && now - c.Tick > _keepTicks);
+        if (_fallback is { } f && now - f.Tick > bufferTicks) _fallback = null;
     }
+
+    public void AddFallbackClick(InputCommand click) => _fallback = click with { Kind = CommandKind.AttackLeft, Slot = 0 };
 
     private bool IsWaiting(InputCommand c, long now) => AttackButtons.IsAttackClick(c) && now - c.Tick <= bufferTicks;
 }
@@ -72,13 +98,16 @@ public sealed class BufferedDownAttackActions(InputBuffer buffer, int bufferTick
     public void DropDownAttacks() => buffer.ConsumeAll(c => c.Kind == CommandKind.DownAttack);
 }
 
-/// <summary>Where <see cref="Movement.CharacterMotor"/> gets the <c>S+LMB</c> sequence from (the launcher on the ground, the slam in the air).</summary>
+/// <summary>
+/// Where <see cref="Movement.CharacterMotor"/> gets the <c>S+LMB</c> sequence for the air slam from. On the ground the
+/// same sequence is the launch skill, which goes through the skill path (<see cref="Skills.BufferedSkillActions"/>).
+/// </summary>
 public interface ILaunchActions
 {
     /// <summary>
     /// Fires the sequence if its last press is waiting and at most <paramref name="maxAge"/> ticks old,
     /// and returns that press. Firing uses up the presses it matched and every older attack click; a buffered
-    /// dodge or jump stays. The motor asks only when the launcher or the slam may start now.
+    /// dodge or jump stays. The motor asks only when the slam may start now.
     /// </summary>
     bool TryTakeLaunch(int maxAge, out InputCommand press);
 }
@@ -91,7 +120,7 @@ public interface ILaunchActions
 /// </summary>
 public sealed class BufferedLaunchActions(InputBuffer buffer, int bufferTicks) : ILaunchActions
 {
-    /// <summary>The launcher's sequence until the skill system (M5) makes it data.</summary>
+    /// <summary>The <c>S+LMB</c> sequence: the slam's in the air, and the launch skill's on the ground (<see cref="Skills.LauncherSkill"/>).</summary>
     public const string Sequence = "S+L";
 
     private const string LauncherId = "launcher";

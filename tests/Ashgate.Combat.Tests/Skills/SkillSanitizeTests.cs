@@ -172,7 +172,7 @@ public class SkillSanitizeTests
     [Fact]
     public void Frames_are_sanitized_and_their_hit_fields_zeroed()
     {
-        var s = (Lunge with { Frames = Lunge.Frames with { ActiveTicks = 0, Damage = 40, HitStopTicks = 5, KnockbackDistance = 1f, CancelledBy = AttackCancels.Dodge | AttackCancels.Launcher } })
+        var s = (Lunge with { Frames = Lunge.Frames with { ActiveTicks = 0, Damage = 40, HitStopTicks = 5, KnockbackDistance = 1f, CancelledBy = AttackCancels.Dodge | AttackCancels.Skill } })
             .Sanitized(out var problems);
         Assert.Equal(new AttackData().ActiveTicks, s.Frames.ActiveTicks);
         Assert.Equal(0, s.Frames.Damage);
@@ -181,7 +181,7 @@ public class SkillSanitizeTests
         Assert.Equal("warrior.lunge", s.Frames.Id);
         Assert.Equal(AttackCancels.Dodge, s.Frames.CancelledBy);
         Assert.Contains(problems, p => p.Contains("frames") && p.Contains(nameof(AttackData.ActiveTicks)));
-        Assert.Contains(problems, p => p.Contains(nameof(AttackCancels.Launcher)));
+        Assert.Contains(problems, p => p.Contains(nameof(AttackCancels.Skill)));
     }
 
     [Fact]

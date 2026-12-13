@@ -528,7 +528,7 @@ public class GuardTests
     private static AttackSim LauncherSim()
     {
         var c = AttackSim.Chain();
-        var all = AttackCancels.Dodge | AttackCancels.Launcher | AttackCancels.Guard;
+        var all = AttackCancels.Dodge | AttackCancels.Skill | AttackCancels.Guard;
         AttackData With(AttackData a) => a with { CancelledBy = all };
         var chains = c with
         {

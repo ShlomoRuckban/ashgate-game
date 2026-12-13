@@ -310,7 +310,7 @@ public sealed class LauncherCancelsLmbScenario : Scenario
                 return _w.Attacks.Starts.Count == 1 && _w.Launches.Count == 1
                     && _w.Launches[0].Previous == new ChainStep(AttackButton.Left, 1)
                     && _w.Launches[0].PreviousTick + 1 == l1.CancelWindow.Start + 1
-                    && l1.CancelledBy.HasFlag(AttackCancels.Launcher);
+                    && l1.CancelledBy.HasFlag(AttackCancels.Skill);
             })
             .Check(Last, "L1 hit and the launcher launched", _ =>
                 _w.Hits.Count == 2 && _w.Hits[1].Hit.Kind == AttackKind.Launcher && _w.LaunchOwnTick is not null)

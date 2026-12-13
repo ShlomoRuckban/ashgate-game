@@ -73,27 +73,29 @@ public class FinalBossDataTests
         // The boss's centre stays its radius inside the walls; a player's body centre stays 0.35 m inside.
         var bossLimit = RoomHalf - radius;
         var playerLimit = RoomHalf - rules.BodyRadius;
-        // The room is a square and the facings are 45° apart, so mirroring maps every pose onto one in this quadrant.
-        float[] spots = [0f, 6f, bossLimit - 3f, bossLimit];
         foreach (var attack in multi)
         {
             var reach = rules.Reach(attack.WindupTicks - rules.EffectiveReactionTicks);
             var symmetric = attack.Zones.All(z => z.Shape.Kind is ZoneShapeKind.Circle or ZoneShapeKind.Ring && z.Shape.Offset == Vector2.Zero);
+            // The room is a square and the facings are 45° apart, so mirroring maps every pose onto one in this quadrant:
+            // every 0.5 m for a round attack, every 2 m with 8 facings for the others (the boss against a wall included).
             var facings = symmetric ? 1 : 8;
-            var worst = (Distance: 0f, Where: "");
-            foreach (var x in spots)
-            foreach (var z in spots)
-            for (var f = 0; f < facings; f++)
+            var step = symmetric ? 0.5f : 2f;
+            var spots = Enumerable.Range(0, (int)(bossLimit / step) + 1).Select(i => i * step).Append(bossLimit).Distinct().ToList();
+            var poses = (from x in spots from z in spots from f in Enumerable.Range(0, facings)
+                         select (Boss: new Vector2(x, z), Yaw: f * MathF.Tau / facings)).ToList();
+            var results = new (float Distance, string Where)[poses.Count];
+            Parallel.For(0, poses.Count, i =>
             {
-                var yaw = f * MathF.Tau / facings;
-                var caster = new BodyPose(Vector2.Zero, yaw);
-                var placed = attack.Zones.Select(zone => PlacedZone.At(zone.Shape, caster)).ToList();
-                var boss = new Vector2(x, z);
+                var (boss, yaw) = poses[i];
+                var placed = attack.Zones.Select(zone => PlacedZone.At(zone.Shape, new BodyPose(Vector2.Zero, yaw))).ToList();
                 var escape = BossAvoidability.WorstEscape(placed, rules.BodyRadius, rules.BlockedRadius, rules.MinSafeWidth,
                     p => MathF.Abs(boss.X + p.X) <= playerLimit && MathF.Abs(boss.Y + p.Y) <= playerLimit);
-                if (escape.Distance > worst.Distance) worst = (escape.Distance, $"boss at {boss}, yaw {yaw:0.00}, point {escape.Point}");
-            }
-            Assert.True(worst.Distance <= reach, $"{attack.Id}: {worst.Distance:0.00} m from {worst.Where}, reach {reach:0.00} m");        }
+                results[i] = (escape.Distance, $"boss at {boss}, yaw {yaw:0.00}, point {escape.Point}");
+            });
+            var worst = results.MaxBy(r => r.Distance);
+            Assert.True(worst.Distance <= reach, $"{attack.Id}: {worst.Distance:0.00} m from {worst.Where}, reach {reach:0.00} m ({poses.Count} poses)");
+        }
     }
 
     [Fact]

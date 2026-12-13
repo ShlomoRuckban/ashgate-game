@@ -454,7 +454,7 @@ public partial class Enemy : CharacterBody3D, IHittable
         // A received hit: its freeze counts against the freeze budget (M4.1d).
         if (hit.Outcome == HitOutcome.Hit && State.TakesHitStop && !IsDead) _hitStop.StartReceived(hit.Tick, hit.Reaction.HitStopTicks);
         // The resolver's direction (ADR 0004); worked out here only when the event carries none.
-        var away = hit.Away != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Away.X, 0f, hit.Away.Y) : AwayFrom(hit.AttackerId);
+        var away = hit.Push != System.Numerics.Vector2.Zero ? new System.Numerics.Vector3(hit.Push.X, 0f, hit.Push.Y) : AwayFrom(hit.AttackerId);
         var tickSeconds = 1f / GameTime.BaseTicksPerSecond;
         var killed = (_boss is { } boss ? boss.ApplyHit(hit, away, tickSeconds) : _life.ApplyHit(hit, away, tickSeconds)).Killed;
         var lost = hpBefore - Health.Hp;

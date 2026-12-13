@@ -128,9 +128,9 @@ public sealed class Boss
         return Life.ApplyHit(hit, away, tickSeconds);
     }
 
-    /// <summary>Applies a resolved hit, knocking back along the event's own <see cref="HitEvent.Away"/>.</summary>
+    /// <summary>Applies a resolved hit, knocking back along the event's own <see cref="HitEvent.Push"/>.</summary>
     public EnemyHitResult ApplyHit(in HitEvent hit, float tickSeconds = TargetStateMachine.DefaultTickSeconds) =>
-        ApplyHit(hit, new Vector3(hit.Away.X, 0f, hit.Away.Y), tickSeconds);
+        ApplyHit(hit, new Vector3(hit.Push.X, 0f, hit.Push.Y), tickSeconds);
 
     /// <summary>A player perfect-guarded one of its attacks: it staggers for its stagger length and the gauge drops by the chunk.</summary>
     public void PerfectGuarded()

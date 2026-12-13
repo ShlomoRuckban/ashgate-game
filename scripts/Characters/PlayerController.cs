@@ -588,7 +588,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>
     /// A resolved hit on the player. A landed one freezes the clock for its hit-stop under the freeze budget, then
-    /// flinches or floors the player and pushes them along the event's <see cref="HitEvent.Away"/> (the motor decides).
+    /// flinches or floors the player and pushes them along the event's <see cref="HitEvent.Push"/> (the motor decides).
     /// </summary>
     public void ApplyHit(HitEvent hit)
     {
@@ -599,7 +599,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             LastReceivedFreezeTicks = hit.Reaction.HitStopTicks > 0 && _input is not null
                 ? _input.Clock.HitStop.StartReceived(hit.Tick, hit.Reaction.HitStopTicks)
                 : 0;
-            var reaction = _motor.TakeHit(hit.Outcome, hit.Away, hit.Reaction, 1f / GameTime.BaseTicksPerSecond);
+            var reaction = _motor.TakeHit(hit.Outcome, hit.Push, hit.Reaction, 1f / GameTime.BaseTicksPerSecond);
             if ((reaction & (MotorEvents.Flinched | MotorEvents.KnockedDown)) != 0)
             {
                 if ((reaction & MotorEvents.Flinched) != 0) Flinches++;

@@ -104,7 +104,7 @@ Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan 
 10. **Launcher cycle balance** (M5.1a): a data test that the shortest launch, juggle and relaunch cycle the shipped skills allow leaves a gap where the target lands.
 11. **Perfect guard and Wrath** (assumption 13): a perfect guard fills Wrath per HP of the hit it stopped, at most once per guard press (M5.6a; first planned as a flat amount).
 12. **Shield charge super armor** (assumption 17, M5.8): the charge has super armor, so hits during it deal damage but don't flinch or knock back the Warrior. **SR answer (2026-12-13): partly.** Super armor only in the charge phase at the start; holding on continues as a run at the charge's speed that still knocks enemies aside, at no cost and without super armor (M5.8).
-13. **Diagonals in long presses** (assumption 5, M5.8): a W+D (or W+A) diagonal counts as W, so it can trigger the shield charge, as `S+LMB` already reads S while strafing (#52, M2.1).
+13. **Diagonals in long presses** (assumption 5, M5.8): a W+D (or W+A) diagonal counts as W, so it can trigger the shield charge, as `S+LMB` already reads S while strafing (#52, M2.1). **SR answer (2026-12-13): yes.**
 
 ## Rules for every M5 task
 

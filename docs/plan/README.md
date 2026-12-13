@@ -35,7 +35,7 @@ The chat then:
 9. On APPROVE: if the task says `Gate: SR playtest`, the chat labels the PR `sr-playtest` and stops; SR playtests and merges. Otherwise the chat squash-merges it into `dev` itself (CLAUDE.md, "Merging"; a hook enforces the conditions) and checks that `dev` stays green.
    - M3, M4 and M5 exception (SR decision, 2026-12-12): gated M3, M4 and M5 PRs are squash-merged after approval like any other task, without the `sr-playtest` label; SR playtests them together on the release PR (`plan/M3-combat.md`, "How gates work in M3"; `plan/M4-enemies-rooms.md`, "How gates work in M4"; `plan/M5-skills.md`, "How gates work in M5").
 
-Because `dev` is the default branch, merging closes the issue and the card moves to **Done**. The next task starts from the updated `dev`.
+Because `dev` is the default branch, merging closes the issue. The board doesn't move the card by itself: whoever merges moves it to **Done** (the `run-milestone` orchestrator does this and syncs the whole board at the start and end of each chat). The next task starts from the updated `dev`.
 
 ## Task fields
 

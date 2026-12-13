@@ -38,16 +38,38 @@ Both runs edit `docs/progress.md`, so merge `origin/dev` before each push as usu
 1. Read `CLAUDE.md`, `docs/plan/README.md`, `docs/progress.md` and the milestone's plan file. If the milestone only has an outline (M3 to M8 in `docs/plan/M3-M8-outline.md`), the first task is `Mx.0`: run it alone first, since it writes the milestone file with `Depends on:` and `Gate:` lines and its "Chat split" section.
 2. `git fetch origin`. Find each task's issue (`gh issue list --milestone "<milestone title>" --state all`) and its state: merged (issue closed), PR open, or not started (Todo). Pick up PRs that are already open instead of restarting their task.
 3. Build the dependency graph from the `Depends on:` lines. A task is **ready** when every dependency is merged into `dev`.
+4. Sync the board (see "Board cards"): every card on the board, in both repos, gets the column that matches its real state.
+
+## Board cards
+
+The board doesn't move cards to Done when an issue closes, and workers don't always move theirs, so the orchestrator keeps the board right. Columns follow `docs/plan/README.md`:
+
+| State | Column |
+|---|---|
+| Issue closed (PR merged) | Done |
+| PR open, including `needs-SR` and `sr-playtest` | In Review |
+| A worker is on it, no PR yet | In Progress |
+| Not started | Todo |
+
+To move a card (project `PVT_kwHOBYGKd84BvhEw`, Status field `PVTSSF_lAHOBYGKd84BvhEwzhtg_xM`):
+
+```bash
+gh project item-list 2 --owner ShlomoRuckban --format json --limit 500   # item id = .items[].id; match .content.repository + .content.number
+gh project item-edit --project-id PVT_kwHOBYGKd84BvhEw --id <item id> \
+  --field-id PVTSSF_lAHOBYGKd84BvhEwzhtg_xM --single-select-option-id <option>
+```
+
+Options: Todo `65fd4559`, In Progress `41634cbf`, In Review `976e3e13`, Done `28fed0fe`. When you sync, check every card, not only this milestone's: a closed issue in any other column goes to Done. A task that is split or added gets its new issue on the board (`gh project item-add 2 --owner ShlomoRuckban --url <issue url>`).
 
 ## 1. Loop until every task is merged
 
-**Start ready tasks.** For each ready task in this chat's part (see "Ground rules") with no worker yet, at most 3 at a time, start a worker: an `Agent` with `subagent_type: "general-purpose"`, `isolation: "worktree"`, running in the background. Give it this brief, with the blanks filled in:
+**Start ready tasks.** For each ready task in this chat's part (see "Ground rules") with no worker yet, at most 3 at a time, start a worker: an `Agent` with `subagent_type: "general-purpose"`, `isolation: "worktree"`, running in the background. Move its card to In Progress yourself when you start it. Give it this brief, with the blanks filled in:
 
 > You are implementing task <ID> (<title>, issue #<n>) in the Ashgate game repo. Read CLAUDE.md, docs/progress.md, the task in docs/plan/<file>, and only the parts of docs/design.md the task touches. Follow docs/plan/README.md steps 2 to 7: move the card to In Progress, create branch `<type>/<id>-<short-name>` from `origin/dev`, implement with tests, run `dotnet build Ashgate.sln`, `dotnet test Ashgate.sln` and the scenarios from CLAUDE.md yourself, update docs/progress.md, push, open a PR into `dev` with `Closes #<n>` and the body CLAUDE.md asks for, and move the card to In Review. If the task's Gate is `SR playtest`, include screenshots and a precise playtest note. Don't merge, and don't run the review agents (the orchestrator does that). If the task needs a design change, money, or a content-rule call, stop and report instead of guessing. Other tasks run in parallel on other branches: touch only what your task needs. Your last lines must be: `PR <url>`, `Branch <name>`, `Worktree <absolute path>`, then any open design questions.
 
 Workers can't start subagents, so the review agents are yours to run.
 
-**When a worker reports back with a PR**, review it:
+**When a worker reports back with a PR**, check that its card is in In Review (move it if not), then review it:
 1. Run `test-runner`, then `plan-reviewer`, then `designer`, telling each one the worktree path to `cd` into and the task id. Run them in the foreground, one at a time.
 2. If they find problems, send the findings to the same worker with `SendMessage` (it keeps its context) and ask it to fix, push and report again. Then repeat step 1.
 3. Run `pr-reviewer` on the PR number. On REQUEST CHANGES, send its findings to the worker, then re-run `pr-reviewer` after the push. On WAITING, run it again once CI has finished (check with `gh pr checks <n>`; don't poll in a loop, check again after your next piece of other work).
@@ -57,7 +79,7 @@ Workers can't start subagents, so the review agents are yours to run.
 **On APPROVE:**
 - If the task's Gate is `SR playtest`: label the PR `sr-playtest` and send SR one line (PR link and what to try). Treat the task as not merged until SR merges it or removes the label. Keep running the tasks that don't depend on it.
 - Exception: for milestones where the plan file's "How gates work" section says so (M3, M4, M5), merge the approved gated PR like any other task and add its playtest note to the release checklist.
-- Otherwise: `gh pr merge <n> --squash`. The guard hook checks the conditions; if it blocks, fix the cause and never work around the hook. Then check CI on `dev` (`gh run list --branch dev --limit 1`). If `dev` is red, fixing it comes before starting anything new.
+- Otherwise: `gh pr merge <n> --squash`. The guard hook checks the conditions; if it blocks, fix the cause and never work around the hook. Then move the task's card to Done (after every merge, the gated exception included; a PR SR merges is caught at the next sync), and check CI on `dev` (`gh run list --branch dev --limit 1`). If `dev` is red, fixing it comes before starting anything new.
 
 **After every merge:** open PRs from other tasks may now be behind `dev` or conflict. Ask their workers to merge `origin/dev` into their branch (no rebase; force-push is denied) and push. A new head commit means `pr-reviewer` has to run again before merging. Then start the tasks this merge made ready.
 
@@ -80,5 +102,6 @@ When every task is merged (gated ones by SR):
 - **At your stopping point** (or earlier if context gets long):
   - Let in-flight workers push, then stop them.
   - Make sure `dev` CI is green.
+  - Sync the board again (see "Board cards").
   - Write the state into `docs/progress.md` in a small `docs/` PR, reviewed and merged like a task: "Next up" lists the open PRs and their state, and the next chat's tasks.
   - Tell SR to start a new chat with `/run-milestone <Mx>`. Step 0 picks the work up from there.

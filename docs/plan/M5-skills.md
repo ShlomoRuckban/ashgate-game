@@ -66,7 +66,7 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
 12. **Advanced branches.** At level 10 the skill window offers the two Warrior branches. The choice is final for the character (the dev console can change it for testing). The identities are placeholders until SR decides (design.md: "names and identities to be decided"): branch A, guard and control (shield skills, pull-ins, super armor); branch B, fast blade (quick multi-hit sword skills). Both keep sword and shield in M5: a weapon style change needs new models and animations, so it waits. Each branch adds 3 skills and 1 ultimate to the tree. Branch skills and ultimates are plain skill data in the tree file, so other identities mean new data, not new code.
 13. **Wrath.**
     - Before the advanced class, the gauge is hidden and doesn't fill (design.md: "Wrath unlocks with the advanced class").
-    - It fills by damage dealt and damage taken, each at a data rate per point. Only HP actually removed counts: no overkill past 0, and nothing a boss's phase floor held back. A block fills nothing; a perfect guard fills a flat data amount. Hits of the ultimate itself fill nothing.
+    - It fills by damage dealt and damage taken, each at a data rate per point. Only HP actually removed counts: no overkill past 0, and nothing a boss's phase floor held back. A block fills nothing; a perfect guard fills per HP of the hit it stopped (a data rate, by default equal to taking the hit), at most once per fresh guard press (M5.6a). Hits of the ultimate itself fill nothing, and neither do hits the player takes while their own ultimate runs. The killing blow fills nothing: death empties the gauge.
     - It carries from room to room, empties on death, and starts empty at the start of a run.
     - When full, it enables the branch's ultimate. The player puts the ultimate in a skillbar slot like any skill (no new key; design.md's control table has none). Its slot doesn't dim for Wrath (design.md: a slot dims only on cooldown or short MP); the Wrath gauge shows when it is ready.
     - The ultimate costs no MP and has no cooldown of its own. The gauge empties on the ultimate's first active tick, so an interrupt during its startup keeps the gauge.
@@ -100,7 +100,7 @@ Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan 
 8. **Super armor limits** (assumption 17): `KnocksDown` hits still floor and orange hits still flinch a player in super armor.
 9. **Key-fired long-press skills** (assumption 5): a key-fired side swing with no A or D held doesn't fire; a key-fired shield charge goes along the camera's forward.
 10. **Launcher cycle balance** (M5.1a): a data test that the shortest launch, juggle and relaunch cycle the shipped skills allow leaves a gap where the target lands.
-11. **Perfect guard and Wrath** (assumption 13): a perfect guard fills a flat amount of Wrath.
+11. **Perfect guard and Wrath** (assumption 13): a perfect guard fills Wrath per HP of the hit it stopped, at most once per guard press (M5.6a; first planned as a flat amount).
 12. **Shield charge super armor** (assumption 17, M5.8): the charge has super armor, so hits during it deal damage but don't flinch or knock back the Warrior.
 13. **Diagonals in long presses** (assumption 5, M5.8): a W+D (or W+A) diagonal counts as W, so it can trigger the shield charge, as `S+LMB` already reads S while strafing (#52, M2.1).
 
@@ -270,13 +270,13 @@ Acceptance (unit tests):
 Depends on: none  
 Gate: none
 
-- The gauge (assumption 13): max, current, locked until the advanced class, fill per point of HP removed from a target and per point of HP lost (data), a flat amount per perfect guard (data), full, emptied on the ultimate's first active tick, on death and at run start.
+- The gauge (assumption 13): max, current, locked until the advanced class, fill per point of HP removed from a target and per point of HP lost (data), per point of HP a perfect guard stopped, once per guard press (data), full, emptied on the ultimate's first active tick, on death and at run start.
 - Tuning record with sanitizing, and a feel check (data test, estimate): at the default rates, the damage a normal room takes fills the gauge about once per a data number of rooms (default 2).
 
 Acceptance (unit tests):
 - Locked: nothing fills. Unlocked: fills from dealt and taken damage at their rates, stops at max, reports full on the exact hit that fills it.
 - Only HP actually removed counts: a 50-damage hit on a target with 10 HP left fills for 10; a hit held at a boss phase floor fills for what it removed.
-- A block fills nothing; a perfect guard fills the flat amount.
+- A block fills nothing; a perfect guard fills per HP it stopped, once per guard press.
 - Hits of the ultimate fill nothing.
 - Using it empties it and is refused when not full. Death and run start empty it.
 - Sanitizing.

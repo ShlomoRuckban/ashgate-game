@@ -78,7 +78,8 @@ public partial class HpHud : CanvasLayer
         _label.AddThemeConstantOverride("outline_size", 5);
         _root.AddChild(_label);
 
-        // On the HP text's line, right-aligned over the bars, so it stays clear of the skillbar at narrow windows.
+        // On the HP text's line, right-aligned over the bars, inside the block's width; the skillbar clears the block
+        // only down to the minimum window size (Main.MinWindowSize).
         _mpLabel.Position = new Vector2(0, 6);
         _mpLabel.Size = new Vector2(BarWidth, 20);
         _mpLabel.HorizontalAlignment = HorizontalAlignment.Right;

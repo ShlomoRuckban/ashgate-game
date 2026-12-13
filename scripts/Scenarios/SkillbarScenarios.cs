@@ -833,48 +833,54 @@ public sealed class SequenceThenSameSkillKeyScenario : Scenario
 }
 
 /// <summary>
-/// At the default window size, no skillbar slot overlaps the HP and MP block or the dodge overlay's bars and labels,
-/// checked mid-dodge and mid-attack when the overlay's labels have text.
+/// The window can't shrink below the minimum size from the project settings (1152x648). At that size and at 1280x720, no
+/// skillbar slot overlaps the HP and MP block or the dodge overlay's bars and labels, checked mid-dodge and mid-attack when
+/// the overlay's labels have text.
 /// </summary>
 public sealed class SkillbarLayoutScenario : Scenario
 {
+    private static readonly Vector2I Wide = new(1280, 720);
+
     private readonly List<string> _overlaps = [];
+    private Vector2I _before;
 
     public override string Name => "skillbar_layout";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
-    public override void Build(ScenarioScript s) => s
-        .At(0, ctx =>
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
         {
             DodgeSetup.Place(ctx, ReactionSetup.OpenSpot);
             SparringSetup.Quiet(ctx);
             _before = ctx.Tree.Root.Size;
-            // A headless run's window is tiny; give it the project's default size.
-            ctx.Tree.Root.Size = DefaultSize();
-        }, "player in the open; the window at the project's default size")
-        .Check(2, "the window is the project's default size", ctx =>
+        }, "player in the open");
+        s.Check(1, "the window's minimum size is 1152x648, from the project settings", ctx =>
         {
-            var size = ctx.Tree.Root.GetVisibleRect().Size;
-            ctx.Log($"window {size}, was {_before}");
-            return size == (Vector2)DefaultSize();
-        })
-        .Tap(3, InputActions.Dodge)
-        .At(8, ctx => Collect(ctx, "mid-dodge"), "compare the rects mid-dodge")
-        .Tap(40, InputActions.AttackLeft)
-        .At(44, ctx => Collect(ctx, "mid-attack"), "compare the rects mid-attack")
-        .Check(45, "no slot overlaps the HP and MP block or the dodge overlay", ctx =>
-        {
-            foreach (var o in _overlaps.Take(8)) ctx.Log(o);
-            return _overlaps.Count == 0;
-        })
-        .At(45, ctx => ctx.Tree.Root.Size = _before, "put the window size back")
-        .End(46);
+            var min = ctx.Tree.Root.MinSize;
+            ctx.Log($"minimum {min}, setting {ProjectSettings.GetSetting(Main.MinWindowSizeSetting)}, window {_before}");
+            return min == new Vector2I(1152, 648) && min == Main.MinWindowSize()
+                && ProjectSettings.GetSetting(Main.MinWindowSizeSetting).VariantType == Variant.Type.Vector2I;
+        });
+        // A headless run's window may be tiny; size it by hand for each layout.
+        Layout(s, 2, new Vector2I(1152, 648), "1152x648");
+        Layout(s, 102, Wide, "1280x720");
+        s.Check(201, "no slot overlaps the HP and MP block or the dodge overlay", ctx =>
+            {
+                foreach (var o in _overlaps.Take(8)) ctx.Log(o);
+                return _overlaps.Count == 0;
+            })
+            .At(201, ctx => ctx.Tree.Root.Size = _before, "put the window size back")
+            .End(202);
+    }
 
-    private Vector2I _before;
-
-    private static Vector2I DefaultSize() => new(
-        (int)ProjectSettings.GetSetting("display/window/size/viewport_width", 1152),
-        (int)ProjectSettings.GetSetting("display/window/size/viewport_height", 648));
+    private void Layout(ScenarioScript s, int from, Vector2I size, string what) => s
+        .At(from, ctx => ctx.Tree.Root.Size = size, $"the window at {what}")
+        .Check(from + 2, $"the window is {what}", ctx => ctx.Tree.Root.GetVisibleRect().Size == (Vector2)size)
+        .Tap(from + 3, InputActions.Dodge)
+        .At(from + 8, ctx => Collect(ctx, $"{what}, mid-dodge"), $"compare the rects mid-dodge at {what}")
+        .Tap(from + 40, InputActions.AttackLeft)
+        .At(from + 44, ctx => Collect(ctx, $"{what}, mid-attack"), $"compare the rects mid-attack at {what}");
 
     private void Collect(ScenarioContext ctx, string when)
     {

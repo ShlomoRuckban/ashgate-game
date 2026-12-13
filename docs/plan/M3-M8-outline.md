@@ -47,6 +47,7 @@ Refined in M5.0: the tasks, acceptance criteria and dependencies are in [`M5-ski
 - M6.4: Enhancement with falling success rates; failure never destroys the item.
 - M6.5: Rune board: about 9 slots, skill-specific runes, set bonuses at 3/4/5/6 with a preview, rarity effects, Mythic skill changes.
 - M6.6: Per-player end-of-dungeon reward chests (count from the grade), loot straight into the player's inventory.
+- For M6.0 to ask SR: whether the skill tree reset (free in M5) costs something once the economy exists. Equipped items feed skill numbers through M5.1d's use snapshot.
 
 ## M7: Backend (`ashgate-backend`) and persistence
 

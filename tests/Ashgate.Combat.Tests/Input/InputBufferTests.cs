@@ -299,4 +299,21 @@ public class InputBufferTests
         buffer.Add(Cmd(103));
         Assert.Equal([102L, 103L], buffer.Chain(103).Select(c => c.Tick));
     }
+
+    [Fact]
+    public void Skill_keys_take_no_part_in_a_chain()
+    {
+        var buffer = new InputBuffer(Window);
+        buffer.Add(new InputCommand(10, CommandKind.AttackLeft, Direction.Back));
+        buffer.Add(new InputCommand(10, CommandKind.Skill, Direction.Back, 2));
+        buffer.Add(new InputCommand(12, CommandKind.Skill, Direction.None, 5));
+
+        Assert.Equal([CommandKind.AttackLeft], buffer.Chain(12).Select(c => c.Kind));
+        Assert.False(buffer.NewestIsConsumed);
+        buffer.EndChain(1);
+        Assert.True(buffer.NewestIsConsumed);
+        Assert.False(buffer.TryConsume(12, CommandKind.AttackLeft, out _));
+        Assert.True(buffer.TryConsume(12, c => c.Kind == CommandKind.Skill && c.Slot == 2, out _));
+        Assert.True(buffer.TryConsume(12, c => c.Kind == CommandKind.Skill && c.Slot == 5, out _));
+    }
 }

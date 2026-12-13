@@ -772,6 +772,20 @@ public class SkillInputTests
     }
 
     [Fact]
+    public void When_the_default_fails_too_a_second_line_says_long_presses_cant_cut_l1_short()
+    {
+        var shortWindow = CheckL1 with { CancelWindow = new(9, 15) };
+        var tuning = new SkillInputTuning { LongPressTicks = 20 }.Checked(shortWindow, new Ashgate.Combat.Movement.DodgeTuning(), out var problems);
+        Assert.Equal(18, tuning.LongPressTicks);
+        Assert.Equal(2, problems.Count);
+        Assert.Contains("default", problems[1]);
+        Assert.Contains("can't cut L1", problems[1]);
+
+        new SkillInputTuning().Checked(shortWindow, new Ashgate.Combat.Movement.DodgeTuning(), out var defaultOnly);
+        Assert.Single(defaultOnly);
+    }
+
+    [Fact]
     public void The_check_sanitizes_first()
     {
         var tuning = new SkillInputTuning { LongPressTicks = 0 }.Checked(CheckL1, new Ashgate.Combat.Movement.DodgeTuning(), out var problems);

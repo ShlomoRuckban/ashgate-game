@@ -600,6 +600,7 @@ public sealed class MidBossRoomBarScenario : Scenario
     private int _startFrame = -1;
     private int _hpAfterStrike = -1;
     private int _hpAtSeal = -1;
+    private int _mpAtSeal = -1;
     private int _sealFrame = -1;
     private bool _barBeforeSpawn;
     private string? _barAtStand;
@@ -631,6 +632,7 @@ public sealed class MidBossRoomBarScenario : Scenario
                 if (_sealFrame >= 0) return;
                 _sealFrame = ctx.Frame;
                 _hpAtSeal = player.Life.Hp;
+                _mpAtSeal = player.SkillProgress?.User.Mp.Current ?? -1;
             };
             BossBench.Room(ctx).FlowEvent += e =>
             {
@@ -647,6 +649,7 @@ public sealed class MidBossRoomBarScenario : Scenario
             {
                 player.GodMode = false;
                 LifeBench.HitNow(_strike!, player);
+                player.SkillProgress!.User.Mp.Set(10);
             }
             if (ctx.Frame == _startFrame + 6)
             {
@@ -680,6 +683,11 @@ public sealed class MidBossRoomBarScenario : Scenario
                 var max = BossBench.Player(ctx).Life.MaxHp;
                 ctx.Log($"run started {_startFrame}, HP after the hit {_hpAfterStrike}, sealed {_sealFrame} with HP {_hpAtSeal} of {max}");
                 return _hpAfterStrike == max - StrikeDamage && _sealFrame > 0 && _hpAtSeal == max;
+            })
+            .Check(Last, "sealing the mid-boss room refilled the player's MP from 10", ctx =>
+            {
+                ctx.Log($"MP at the seal {_mpAtSeal}");
+                return _sealFrame > 0 && _mpAtSeal == BossBench.Player(ctx).SkillProgress!.User.Mp.Max;
             })
             .Check(Last, "no boss bar before the boss; at its spawn the bar shows its name, full HP and full gauge", ctx =>
             {

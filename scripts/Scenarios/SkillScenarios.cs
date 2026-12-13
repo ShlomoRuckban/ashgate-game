@@ -375,6 +375,17 @@ public sealed class LearnWhileLauncherRunsScenario : Scenario
                 return _w.Launches.Count == 2 && LaunchWatch.Player(ctx).LaunchSkill is { Rank: 2 } now && _secondSkill == now.Name
                     && _w.Hits.Count >= 2 && _w.Hits[^1].Hit.AttackId == r2;
             })
+            .Check(Last, "forget puts the basic-set launcher back at rank 1 with its point refunded, and learn 1 charges nothing", ctx =>
+            {
+                var console = ctx.Tree.Root.GetNodeOrNull<DevConsole>("DevTools/DevConsole") ?? throw new ScenarioFailure("no DevTools/DevConsole under the root");
+                var id = LaunchWatch.Player(ctx).LaunchSkillId;
+                var tree = SkillBench.Progress(ctx).Tree;
+                var forget = console.Submit($"forget {id}");
+                var afterForget = (tree.Find(id)?.Rank, tree.PointsSpent);
+                var learn = console.Submit($"learn {id} 1");
+                ctx.Log($"forget: {forget.Message} -> rank/points {afterForget}; learn 1: {learn.Message} -> rank {tree.Find(id)?.Rank}, points {tree.PointsSpent}");
+                return forget.Ok && afterForget == (1, 0) && learn.Ok && tree.Find(id)?.Rank == 1 && tree.PointsSpent == 0;
+            })
             .End(Last);
     }
 

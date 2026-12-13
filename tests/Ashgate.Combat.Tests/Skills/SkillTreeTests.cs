@@ -412,16 +412,38 @@ public class SkillTreeTests
     }
 
     [Fact]
-    public void Forget_refunds_only_the_paid_ranks_of_a_basic_set_skill_and_a_reset_brings_it_back()
+    public void Forget_puts_a_basic_set_skill_back_at_rank_1_and_refunds_only_the_paid_ranks()
     {
         var tree = NewTree();
         Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 3, Lots));
-        Assert.Equal(SkillTreeResult.Done, tree.Forget("warrior.rise"));
-        Assert.Equal(0, tree.PointsSpent);
-        Assert.False(tree.IsLearned("warrior.rise"));
+        var stamp = tree.LearnedStamp("warrior.rise");
+        var revision = tree.Revision;
 
-        Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out _));
+        Assert.Equal(SkillTreeResult.Done, tree.Forget("warrior.rise"));
+
+        Assert.Equal(0, tree.PointsSpent);
         Assert.Equal(new LearnedSkill("warrior.rise"), tree.Find("warrior.rise"));
+        Assert.True(tree.TryResolve("warrior.rise", out var resolved));
+        Assert.Equal(1, resolved.Rank);
+        Assert.Equal(stamp, tree.LearnedStamp("warrior.rise"));
+        Assert.True(tree.Revision > revision);
+    }
+
+    [Fact]
+    public void Forgetting_and_relearning_a_basic_set_skill_leaks_no_points()
+    {
+        var tree = NewTree();
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 3, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 3, Lots));
+        Assert.Equal(2, tree.PointsSpent);
+
+        for (var round = 0; round < 3; round++)
+        {
+            Assert.Equal(SkillTreeResult.Done, tree.Forget("warrior.rise"));
+            Assert.Equal(SkillTreeResult.AlreadyLearned, tree.Unlock("warrior.rise", 3, Lots));
+            Assert.Equal(0, tree.PointsSpent);
+            Assert.Equal(1, tree.Find("warrior.rise")!.Rank);
+        }
     }
 
     [Fact]

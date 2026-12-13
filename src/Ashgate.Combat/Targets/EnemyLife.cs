@@ -36,7 +36,7 @@ public sealed class EnemyLife
     /// <summary>
     /// Its current HP, which the resolver caps a hit's damage at (<see cref="TargetSnapshot.HpLeft"/>). A floor
     /// (<see cref="TargetHealth.MinHp"/>, a boss's phase threshold) can stop the HP higher, so a hit's event may then show
-    /// more damage than the HP it took.
+    /// more damage than the HP it took; <see cref="EnemyHitResult.HpRemoved"/> has what it took.
     /// </summary>
     public int HpLeft => Health.Hp;
 
@@ -47,14 +47,14 @@ public sealed class EnemyLife
     /// <summary>
     /// Applies a resolved hit on this enemy. <paramref name="away"/> is the knockback direction
     /// (the event's <see cref="HitEvent.Away"/> in X and Z, unless the caller works it out).
-    /// Returns whether this hit killed it (true only once) and what the hit did to its body.
+    /// Returns whether this hit killed it (true only once), what the hit did to its body and the HP it removed.
     /// </summary>
     public EnemyHitResult ApplyHit(in HitEvent hit, Vector3 away, float tickSeconds = TargetStateMachine.DefaultTickSeconds)
     {
         if (IsDead) return new EnemyHitResult(false, TargetReaction.Ignored);
-        if (hit.Outcome.Lands()) Health.TakeDamage(hit.Damage, hit.Tick);
-        if (!IsDead) return new EnemyHitResult(false, State.TakeHit(hit.Outcome, away, hit.Reaction, tickSeconds, hit.Kind, hit.PoiseDamage));
-        return new EnemyHitResult(true, State.TakeKillingHit(hit.Outcome, away, hit.Reaction, Tuning.DeathKnockbackMultiplier, tickSeconds, hit.Kind));
+        var removed = hit.Outcome.Lands() ? Health.TakeDamage(hit.Damage, hit.Tick) : 0;
+        if (!IsDead) return new EnemyHitResult(false, State.TakeHit(hit.Outcome, away, hit.Reaction, tickSeconds, hit.Kind, hit.PoiseDamage), removed);
+        return new EnemyHitResult(true, State.TakeKillingHit(hit.Outcome, away, hit.Reaction, Tuning.DeathKnockbackMultiplier, tickSeconds, hit.Kind), removed);
     }
 
     /// <summary>Applies a resolved hit, knocking back along the event's own <see cref="HitEvent.Away"/>.</summary>
@@ -62,5 +62,8 @@ public sealed class EnemyLife
         ApplyHit(hit, new Vector3(hit.Away.X, 0f, hit.Away.Y), tickSeconds);
 }
 
-/// <summary>What <see cref="EnemyLife.ApplyHit(in HitEvent, Vector3, float)"/> did: whether the hit killed the enemy, and how its body reacted.</summary>
-public readonly record struct EnemyHitResult(bool Killed, TargetReaction Reaction);
+/// <summary>
+/// What <see cref="EnemyLife.ApplyHit(in HitEvent, Vector3, float)"/> did: whether the hit killed the enemy, how its body
+/// reacted, and the HP it actually removed (no overkill past 0, nothing below a boss's phase floor).
+/// </summary>
+public readonly record struct EnemyHitResult(bool Killed, TargetReaction Reaction, int HpRemoved = 0);

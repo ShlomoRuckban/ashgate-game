@@ -520,9 +520,9 @@ public class PoiseTests
         var life = new EnemyLife(new EnemyTuning { MaxHp = 100, SpawnInTicks = 0, Target = new TargetTuning { Poise = Heavy() } });
         life.State.SyncAfterMove(Vector3.Zero, onFloor: true, height: 0f);
         var hit = new HitEvent(1, 2, "a", 10, HitOutcome.Hit, 5, Push, true, AttackKind.Basic, Vector2.UnitX, PoiseDamage: 40);
-        Assert.Equal(new EnemyHitResult(false, TargetReaction.Absorbed), life.ApplyHit(hit));
-        Assert.Equal(new EnemyHitResult(false, TargetReaction.Moved), life.ApplyHit(hit with { Tick = 6, PoiseDamage = 60 }));
-        Assert.Equal(new EnemyHitResult(true, TargetReaction.Moved), life.ApplyHit(hit with { Tick = 7, Damage = 80 }));
+        Assert.Equal(new EnemyHitResult(false, TargetReaction.Absorbed, 10), life.ApplyHit(hit));
+        Assert.Equal(new EnemyHitResult(false, TargetReaction.Moved, 10), life.ApplyHit(hit with { Tick = 6, PoiseDamage = 60 }));
+        Assert.Equal(new EnemyHitResult(true, TargetReaction.Moved, 80), life.ApplyHit(hit with { Tick = 7, Damage = 80 }));
         Assert.Equal(new EnemyHitResult(false, TargetReaction.Ignored), life.ApplyHit(hit with { Tick = 8 }));
     }
 

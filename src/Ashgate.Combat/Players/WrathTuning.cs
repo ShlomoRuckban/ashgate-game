@@ -15,8 +15,11 @@ public sealed record WrathTuning
     /// <summary>Points per HP the player loses.</summary>
     public int TakenPerHp { get; init; } = 10;
 
-    /// <summary>Flat points per perfect guard. A plain block fills nothing.</summary>
-    public int PerfectGuardFill { get; init; } = 250;
+    /// <summary>
+    /// Points per HP a perfect guard stopped, paid once per fresh guard press, so it never beats taking the hit.
+    /// A plain block fills nothing.
+    /// </summary>
+    public int PerfectGuardPerHp { get; init; } = 10;
 
     /// <summary>
     /// The feel target: how many normal rooms' worth of enemy HP fill the gauge once from dealt damage alone.
@@ -45,7 +48,6 @@ public sealed record WrathTuning
             return fallback;
         }
 
-        var max = Range(Max, 1, MaxMax, d.Max, nameof(Max));
         var rooms = RoomsPerFill;
         if (!double.IsFinite(rooms) || rooms < MinRoomsPerFill || rooms > MaxRoomsPerFill)
         {
@@ -55,10 +57,10 @@ public sealed record WrathTuning
 
         var result = this with
         {
-            Max = max,
+            Max = Range(Max, 1, MaxMax, d.Max, nameof(Max)),
             DealtPerHp = Range(DealtPerHp, 0, MaxPerHp, d.DealtPerHp, nameof(DealtPerHp)),
             TakenPerHp = Range(TakenPerHp, 0, MaxPerHp, d.TakenPerHp, nameof(TakenPerHp)),
-            PerfectGuardFill = Range(PerfectGuardFill, 0, max, Math.Min(d.PerfectGuardFill, max), nameof(PerfectGuardFill)),
+            PerfectGuardPerHp = Range(PerfectGuardPerHp, 0, MaxPerHp, d.PerfectGuardPerHp, nameof(PerfectGuardPerHp)),
             RoomsPerFill = rooms,
         };
         problems = found;

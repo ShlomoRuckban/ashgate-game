@@ -15,7 +15,7 @@ public class WrathTuningTests
     [Fact]
     public void Valid_custom_values_are_kept()
     {
-        var t = new WrathTuning { Max = 1, DealtPerHp = 0, TakenPerHp = WrathTuning.MaxPerHp, PerfectGuardFill = 1, RoomsPerFill = 0.5 };
+        var t = new WrathTuning { Max = 1, DealtPerHp = 0, TakenPerHp = WrathTuning.MaxPerHp, PerfectGuardPerHp = 1, RoomsPerFill = 0.5 };
         Assert.Same(t, t.Sanitized(out var problems));
         Assert.Empty(problems);
     }
@@ -38,36 +38,11 @@ public class WrathTuningTests
     public void Bad_rates_fall_back(int rate)
     {
         var d = new WrathTuning();
-        var s = new WrathTuning { DealtPerHp = rate, TakenPerHp = rate }.Sanitized(out var problems);
+        var s = new WrathTuning { DealtPerHp = rate, TakenPerHp = rate, PerfectGuardPerHp = rate }.Sanitized(out var problems);
         Assert.Equal(d.DealtPerHp, s.DealtPerHp);
         Assert.Equal(d.TakenPerHp, s.TakenPerHp);
-        Assert.Equal(2, problems.Count);
-    }
-
-    [Fact]
-    public void A_negative_perfect_guard_fill_falls_back()
-    {
-        var s = new WrathTuning { PerfectGuardFill = -5 }.Sanitized(out var problems);
-        Assert.Equal(new WrathTuning().PerfectGuardFill, s.PerfectGuardFill);
-        Assert.Single(problems);
-    }
-
-    [Fact]
-    public void A_perfect_guard_fill_above_max_falls_back_within_max()
-    {
-        var s = new WrathTuning { Max = 100, PerfectGuardFill = 101 }.Sanitized(out var problems);
-        Assert.Equal(100, s.Max);
-        Assert.Equal(100, s.PerfectGuardFill);
-        Assert.Single(problems);
-    }
-
-    [Fact]
-    public void A_perfect_guard_fill_is_checked_against_the_sanitized_max()
-    {
-        var s = new WrathTuning { Max = 0, PerfectGuardFill = 5000 }.Sanitized(out var problems);
-        Assert.Equal(new WrathTuning().Max, s.Max);
-        Assert.Equal(5000, s.PerfectGuardFill);
-        Assert.Single(problems);
+        Assert.Equal(d.PerfectGuardPerHp, s.PerfectGuardPerHp);
+        Assert.Equal(3, problems.Count);
     }
 
     [Theory]

@@ -76,7 +76,7 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
 
 ## Leveling
 
-- Level cap 20 in the slice. Advanced class choice at level 10.
+- Level cap 20 in the slice. Advanced class choice at level 10. The choice is final for that character: a player who wants the other advanced class levels a new character.
 - Levels give skill points (see Skill tree).
 
 ## Classes

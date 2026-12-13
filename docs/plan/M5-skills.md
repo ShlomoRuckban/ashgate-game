@@ -97,7 +97,7 @@ Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan 
 3. **Branch identities** (assumption 12): branch A guard and control, branch B fast blade, both keeping sword and shield. Non-blocking: M5.5b and M5.6b build the placeholders, and a "no" becomes a follow-up task that swaps the skill data.
 4. **Ultimate vs empowered state** (assumption 13): M5 builds an ultimate skill only.
 5. **EXP from kills** (assumption 14): none in M5; only a cleared run's EXP.
-6. **Final branch choice** (assumption 12): the choice can't be undone in the game.
+6. **Final branch choice** (assumption 12): the choice can't be undone in the game. **SR answer (2026-12-13): yes.** Another advanced class means levelling a new character (design.md, Leveling).
 7. **Test room trainer** (assumption 15): it ships in release builds until saving exists.
 8. **Super armor limits** (assumption 17): `KnocksDown` hits still floor and orange hits still flinch a player in super armor. **SR answer (2026-12-13): no.** Super armor blocks every effect and reduces damage by a per-skill resistance (default 30%); built in M5.2e.
 9. **Key-fired long-press skills** (assumption 5): a key-fired side swing with no A or D held doesn't fire; a key-fired shield charge goes along the camera's forward. **SR answer (2026-12-13), shield charge:** the key starts the charge (along the camera's forward), and holding the key or W keeps the run going (M5.8). Side swing: it can't be put in a skillbar slot. A key-fired skill with phases runs only its first phase unless a relevant key stays held.

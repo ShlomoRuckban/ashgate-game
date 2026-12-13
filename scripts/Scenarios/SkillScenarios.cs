@@ -468,20 +468,28 @@ public sealed class LearnWhileLauncherRunsScenario : Scenario
 
 /// <summary>
 /// A use sets its hitbox up from its snapshot: with a test copy of the launcher whose rank 2 milestone offers a 1.5 times
-/// hitbox, raised to rank 2 with that pick, the launcher's physics box, while live, has the snapshot's size and centre
-/// (not the data's), and its hit lands on the dummy.
+/// hitbox, raised to rank 2 with that pick, the player stands where only the bigger box reaches the dummy. The launcher's
+/// physics box, while live, has the snapshot's size and centre, and its hit lands. After a reset clears the pick, the
+/// next launcher's live box is back at the data's size and, from the same spot, misses.
 /// </summary>
 public sealed class SkillUseSetsHitboxShapeScenario : Scenario
 {
     private const int Begin = 20;
-    private const int Last = 120;
+    private const int Last = 420;
     private const string WideId = "wide";
+    private const float Gap = 2.05f;
+
+    private static readonly Vector3 At = new(0, 0, -3f + Gap);
 
     private readonly LaunchWatch _w = new();
     private Vector3 _definitionSize;
+    private Vector3 _definitionCentre;
     private Vector3 _useSize;
     private Vector3 _useCentre;
     private string _live = "";
+    private int _resetAt = -1;
+    private int _secondAt = -1;
+    private string _secondLive = "";
 
     public override string Name => "skill_use_sets_hitbox_shape";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -509,13 +517,14 @@ public sealed class SkillUseSetsHitboxShapeScenario : Scenario
             if (up != SkillTreeResult.Done || pick != SkillTreeResult.Done) throw new ScenarioFailure($"rank up {up}, pick {pick}");
             player.ReloadSkills();
             if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
-            _w.Setup(ctx);
-        }, "a launcher at rank 2 with a 1.5 times hitbox pick; player 1 m in front of the dummy");
+            _w.Setup(ctx, At);
+        }, $"a launcher at rank 2 with a 1.5 times hitbox pick; player {Gap} m in front of the dummy");
         s.Check(Begin - 1, "the snapshot's box is bigger than the data's", ctx =>
         {
             var launcher = SkillBench.Launcher(ctx);
             var hit = launcher.Hits[0].Hit;
             _definitionSize = ToGodot(launcher.Data.Hits[0].HitboxSize);
+            _definitionCentre = ToGodot(launcher.Data.Hits[0].HitboxOffset);
             _useSize = ToGodot(hit.HitboxSize);
             _useCentre = ToGodot(hit.HitboxOffset);
             ctx.Log($"{launcher.Name}: data size {_definitionSize}, use size {_useSize}, use centre {_useCentre}");
@@ -523,16 +532,48 @@ public sealed class SkillUseSetsHitboxShapeScenario : Scenario
         });
         LaunchWatch.EveryFrame(s, _w, Begin, Last, ctx =>
         {
-            if (ctx.Frame == Begin) _w.TapLaunch(ctx);
             var player = LaunchWatch.Player(ctx);
-            if (_live != "" || player.SkillHitboxOf(player.LauncherAttackId) is not { IsActive: true } box) return;
+            if (ctx.Frame == Begin) _w.TapLaunch(ctx);
+            if (_resetAt < 0 && _w.Launches.Count == 1 && player.Motor.CanLaunch && !player.Motor.Chain.IsAttacking
+                && LaunchWatch.Dummy(ctx).State.State == Combat.Targets.TargetState.Standing)
+            {
+                var reset = SkillBench.Progress(ctx).Tree.Reset(false, out _);
+                if (reset != SkillTreeResult.Done) ScenarioContext.Fail($"reset: {reset}");
+                _resetAt = ctx.Frame;
+                // The launcher's lunge moved the player in; back to the same spot.
+                player.Teleport(At, 0f);
+                return;
+            }
+            if (_resetAt > 0 && _secondAt < 0 && ctx.Frame >= _resetAt + 5)
+            {
+                _secondAt = ctx.Frame;
+                _w.TapLaunch(ctx);
+            }
+            if (player.SkillHitboxOf(player.LauncherAttackId) is not { IsActive: true } box) return;
             var shape = box.GetNodeOrNull<CollisionShape3D>("Shape") ?? throw new ScenarioFailure("the launcher hitbox has no Shape node");
             var size = (shape.Shape as BoxShape3D)?.Size ?? Vector3.Zero;
-            _live = size.IsEqualApprox(_useSize) && shape.Position.IsEqualApprox(_useCentre) ? "matches" : $"size {size}, centre {shape.Position}";
-            ctx.Log($"live on {ctx.Frame}: {_live}");
+            if (_live == "")
+            {
+                _live = size.IsEqualApprox(_useSize) && shape.Position.IsEqualApprox(_useCentre) ? "matches" : $"size {size}, centre {shape.Position}";
+                ctx.Log($"first live on {ctx.Frame}: {_live}");
+            }
+            else if (_secondAt > 0 && _secondLive == "")
+            {
+                _secondLive = size.IsEqualApprox(_definitionSize) && shape.Position.IsEqualApprox(_definitionCentre) ? "matches" : $"size {size}, centre {shape.Position}";
+                ctx.Log($"second live on {ctx.Frame}: {_secondLive}");
+            }
         });
-        s.Check(Last, "the live physics box had the snapshot's size and centre", _ => _live == "matches")
-            .Check(Last, "the launcher hit the dummy", ctx => _w.Hits.Count >= 1 && _w.Hits[0].Hit.AttackId == LaunchWatch.Player(ctx).LauncherAttackId)
+        s.Check(Last, "the first launcher's live box had the snapshot's size and centre and hit the dummy", ctx =>
+            {
+                ctx.Log($"hits: {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId}@{h.Hit.Tick}"))}; dummy at {LaunchWatch.Dummy(ctx).GlobalPosition}");
+                return _live == "matches" && _w.Hits.Count >= 1 && _w.Hits[0].Hit.AttackId == LaunchWatch.Player(ctx).LauncherAttackId;
+            })
+            .Check(Last, "after the reset the second launcher's live box was the data's and missed from the same spot", ctx =>
+            {
+                ctx.Log($"reset on {_resetAt}, second launch on {_secondAt}, launches {_w.Launches.Count}");
+                return _w.Launches.Count == 2 && _secondLive == "matches" && _w.Hits.Count == 1
+                    && SkillBench.Launcher(ctx) is { Rank: 1, Modifiers.Count: 0 };
+            })
             .End(Last);
     }
 }

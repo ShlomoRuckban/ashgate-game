@@ -1,0 +1,159 @@
+using Ashgate.Combat.Progress;
+
+namespace Ashgate.Combat.Skills;
+
+/// <summary>A skill that must be learned at <see cref="Rank"/> or higher before another skill can be unlocked.</summary>
+public sealed record SkillPrerequisite(string SkillId, int Rank = 1);
+
+/// <summary>
+/// One entry of a class's skill tree: a skill, the level it needs and an optional prerequisite. The section
+/// (base, branch A, branch B) comes from the skill's own <see cref="SkillData.Section"/>.
+/// </summary>
+public sealed record SkillTreeEntry
+{
+    public string SkillId { get; init; } = "";
+
+    public int RequiredLevel { get; init; } = 1;
+
+    public SkillPrerequisite? Prerequisite { get; init; }
+}
+
+/// <summary>
+/// A class's skill tree (design.md, Skill tree): skills only, never stat nodes. <see cref="Sanitized"/> checks
+/// the entries against the class's skill data.
+/// </summary>
+public sealed record SkillTreeData
+{
+    public const int MaxPointsPerRank = 10;
+
+    public string ClassId { get; init; } = "warrior";
+
+    /// <summary>The level the advanced branch can be chosen from (design.md, Leveling: level 10).</summary>
+    public int AdvancedLevel { get; init; } = 10;
+
+    /// <summary>Skill points an unlock or a rank-up costs.</summary>
+    public int PointsPerRank { get; init; } = 1;
+
+    public IReadOnlyList<SkillTreeEntry> Entries { get; init; } = [];
+
+    /// <summary>
+    /// A copy that fits <paramref name="skills"/> (already sanitized), with one line per fix. Dropped: an entry that
+    /// names no skill (the tree holds skills only, no stat nodes), a skill of another class, a repeated skill, and a
+    /// basic-set skill outside the base section (the basic set starts learned). A basic-set entry needs level 1 and
+    /// no prerequisite. A prerequisite is dropped when it names itself, no entry of the tree, a branch skill for a
+    /// base skill, the other branch, or closes a loop; its rank is kept within 1 to that skill's max rank.
+    /// </summary>
+    public SkillTreeData Sanitized(IReadOnlyList<SkillData> skills, out List<string> problems)
+    {
+        ArgumentNullException.ThrowIfNull(skills);
+        var d = new SkillTreeData();
+        var found = new List<string>();
+
+        var classId = string.IsNullOrWhiteSpace(ClassId) ? d.ClassId : ClassId;
+        if (classId != ClassId) found.Add($"{nameof(ClassId)} is empty; using '{classId}'");
+
+        int Range(int value, int min, int max, int fallback, string name)
+        {
+            if (value >= min && value <= max) return value;
+            found.Add($"{name} {value} must be {min} to {max}; using {fallback}");
+            return fallback;
+        }
+
+        var advancedLevel = Range(AdvancedLevel, 1, LevelTuning.LevelCap, d.AdvancedLevel, nameof(AdvancedLevel));
+        var pointsPerRank = Range(PointsPerRank, 1, MaxPointsPerRank, d.PointsPerRank, nameof(PointsPerRank));
+
+        var byId = new Dictionary<string, SkillData>(StringComparer.Ordinal);
+        foreach (var skill in skills)
+            if (skill is not null) byId.TryAdd(skill.Id, skill);
+
+        var kept = new List<SkillTreeEntry>();
+        var keptIds = new Dictionary<string, SkillData>(StringComparer.Ordinal);
+        var entries = Entries ?? [];
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var entry = entries[i];
+            if (entry is null)
+            {
+                found.Add($"entry {i + 1} is empty; dropped");
+                continue;
+            }
+            if (entry.SkillId is null || !byId.TryGetValue(entry.SkillId, out var skill))
+            {
+                found.Add($"entry {i + 1} '{entry.SkillId}' is not a skill; dropped (the tree holds skills only, no stat nodes)");
+                continue;
+            }
+            if (skill.ClassId != classId)
+            {
+                found.Add($"{skill.Id} belongs to class '{skill.ClassId}', not '{classId}'; dropped");
+                continue;
+            }
+            if (keptIds.ContainsKey(skill.Id))
+            {
+                found.Add($"{skill.Id} is in the tree twice; the second entry is dropped");
+                continue;
+            }
+            if (skill.Role == SkillRole.BasicSet && skill.Section != SkillSection.Base)
+            {
+                found.Add($"{skill.Id} is a basic-set skill in {skill.Section}; dropped (the basic set sits in {SkillSection.Base} and starts learned)");
+                continue;
+            }
+
+            var level = entry.RequiredLevel;
+            if (level < 1 || level > LevelTuning.LevelCap)
+            {
+                var clamped = Math.Clamp(level, 1, LevelTuning.LevelCap);
+                found.Add($"{skill.Id} {nameof(SkillTreeEntry.RequiredLevel)} {level} must be 1 to {LevelTuning.LevelCap}; using {clamped}");
+                level = clamped;
+            }
+            if (skill.Role == SkillRole.BasicSet && level != 1)
+            {
+                found.Add($"{skill.Id} is a basic-set skill, learned from level 1; {nameof(SkillTreeEntry.RequiredLevel)} {level} becomes 1");
+                level = 1;
+            }
+            kept.Add(entry with { SkillId = skill.Id, RequiredLevel = level });
+            keptIds.Add(skill.Id, skill);
+        }
+
+        var prerequisites = new Dictionary<string, string>(StringComparer.Ordinal);
+        for (var i = 0; i < kept.Count; i++)
+        {
+            var entry = kept[i];
+            if (entry.Prerequisite is not { } pre) continue;
+            var skill = keptIds[entry.SkillId];
+            var drop = PrerequisiteProblem(skill, pre, keptIds, prerequisites);
+            if (drop is not null)
+            {
+                found.Add($"{skill.Id} prerequisite '{pre.SkillId}' {drop}; dropped");
+                kept[i] = entry with { Prerequisite = null };
+                continue;
+            }
+            var maxRank = keptIds[pre.SkillId].MaxRank;
+            if (pre.Rank < 1 || pre.Rank > maxRank)
+            {
+                var rank = Math.Clamp(pre.Rank, 1, maxRank);
+                found.Add($"{skill.Id} prerequisite '{pre.SkillId}' rank {pre.Rank} must be 1 to {maxRank}; using {rank}");
+                kept[i] = entry with { Prerequisite = pre with { Rank = rank } };
+            }
+            prerequisites[skill.Id] = pre.SkillId;
+        }
+
+        problems = found;
+        return this with
+        {
+            ClassId = classId, AdvancedLevel = advancedLevel, PointsPerRank = pointsPerRank, Entries = kept.ToArray(),
+        };
+    }
+
+    private static string? PrerequisiteProblem(
+        SkillData skill, SkillPrerequisite pre, Dictionary<string, SkillData> entries, Dictionary<string, string> prerequisites)
+    {
+        if (skill.Role == SkillRole.BasicSet) return "is set on a basic-set skill, which starts learned";
+        if (pre.SkillId == skill.Id) return "is the skill itself";
+        if (pre.SkillId is null || !entries.TryGetValue(pre.SkillId, out var required)) return "is not in the tree";
+        if (required.Section != SkillSection.Base && required.Section != skill.Section)
+            return $"sits in {required.Section}, which a {skill.Section} skill can't rely on";
+        for (var at = pre.SkillId; at is not null; at = prerequisites.GetValueOrDefault(at))
+            if (at == skill.Id) return "closes a loop of prerequisites";
+        return null;
+    }
+}

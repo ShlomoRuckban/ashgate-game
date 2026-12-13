@@ -314,24 +314,28 @@ public sealed class SkillProgressSurvivesScenesScenario : Scenario
 
 #if DEBUG
 /// <summary>
-/// The console's <c>learn</c> raises the launcher's rank while it runs: the running launcher keeps its rank 1 attack id
-/// (its hit on the dummy carries it), the cooldown and MP go on as they were, and the next launcher is rank 2 with the
-/// rank 2 id. Once the first launcher is over, only the rank 2 hitbox is left.
+/// The console's <c>learn</c> raises the launcher's rank while it runs, with a test copy of the launcher whose rank 2 deals
+/// <see cref="Rank2Damage"/>: the running launcher keeps its use snapshot (its hit on the dummy deals rank 1's damage),
+/// the cooldown and MP go on as they were, the next launcher deals rank 2's damage, and the hitbox is never swapped.
 /// </summary>
 public sealed class LearnWhileLauncherRunsScenario : Scenario
 {
     private const int Begin = 20;
     private const int Last = 700;
+    private const int Rank2Damage = 20;
 
     private readonly LaunchWatch _w = new();
-    private string _r1 = "";
+    private string _attackId = "";
+    private int _rank1Damage = -1;
+    private Hitbox? _box;
+    private string _ids = "";
     private int _learnFrame = -1;
     private string _learnResult = "";
     private int _cooldownAtLearn = -1;
     private int _cooldownAfterLearn = -1;
     private int _mpAtLearn = -1;
     private int _mpAfterLearn = -1;
-    private string _firstHitboxesAfter = "";
+    private string _boxAfterLearn = "";
     private int _secondAt = -1;
     private string _secondSkill = "";
 
@@ -340,11 +344,27 @@ public sealed class LearnWhileLauncherRunsScenario : Scenario
 
     public override void Build(ScenarioScript s)
     {
-        s.At(0, ctx => _w.Setup(ctx), "player 1 m in front of the dummy");
-        s.Check(Begin - 1, "the launcher is rank 1", ctx =>
+        s.At(0, ctx =>
         {
-            _r1 = LaunchWatch.Player(ctx).LauncherAttackId;
-            return SkillBench.Launcher(ctx).Rank == 1;
+            var player = LaunchWatch.Player(ctx);
+            var skills = SkillCatalog.Current.SkillsOf(SkillSession.DefaultClass)
+                .Select(k => k.Id == player.LaunchSkillId ? k with { Ranks = [new SkillRank { HitDamage = [Rank2Damage] }] } : k)
+                .ToList();
+            var record = SkillSession.Replace(player.PlayerId, skills);
+            if (record.Problems.Any()) throw new ScenarioFailure($"test record: {string.Join(" | ", record.Problems)}");
+            player.ReloadSkills();
+            if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
+            _w.Setup(ctx);
+        }, "a launcher whose rank 2 deals more damage; player 1 m in front of the dummy");
+        s.Check(Begin - 1, "the launcher is rank 1 with its own hitbox", ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            _attackId = player.LauncherAttackId;
+            _rank1Damage = SkillBench.Launcher(ctx).Hits[0].Hit.Damage;
+            _box = player.SkillHitboxOf(_attackId);
+            _ids = string.Join(",", player.SkillHitboxIds.OrderBy(i => i));
+            ctx.Log($"rank 1 deals {_rank1Damage}; hitboxes {_ids}");
+            return SkillBench.Launcher(ctx).Rank == 1 && _box is not null && _rank1Damage > 0 && _rank1Damage != Rank2Damage;
         });
         LaunchWatch.EveryFrame(s, _w, Begin, Last, Drive);
         s.Check(Last, "learn raised the launcher to rank 2 during its startup", ctx =>
@@ -352,28 +372,28 @@ public sealed class LearnWhileLauncherRunsScenario : Scenario
                 ctx.Log($"learn on {_learnFrame}: {_learnResult}");
                 return _learnFrame > 0 && SkillBench.Progress(ctx).Tree.Find(LaunchWatch.Player(ctx).LaunchSkillId)?.Rank == 2;
             })
-            .Check(Last, "the running launcher's hit kept the rank 1 id", ctx =>
+            .Check(Last, "the running launcher's hit dealt rank 1's damage", ctx =>
             {
-                ctx.Log($"hits: {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId}@{h.Hit.Tick}"))}");
-                return _w.Hits.Count >= 1 && _w.Hits[0].Hit.AttackId == _r1 && _r1.Contains(".r1.");
+                ctx.Log($"hits: {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Damage}@{h.Hit.Tick}"))}");
+                return _w.Hits.Count >= 1 && _w.Hits[0].Hit.AttackId == _attackId && _w.Hits[0].Hit.Damage == _rank1Damage;
             })
             .Check(Last, "the cooldown and MP went on as they were", ctx =>
             {
                 ctx.Log($"cooldown {_cooldownAtLearn} -> {_cooldownAfterLearn}, MP {_mpAtLearn} -> {_mpAfterLearn}");
                 return _cooldownAtLearn > 0 && _cooldownAfterLearn == _cooldownAtLearn - 1 && _mpAfterLearn >= _mpAtLearn;
             })
-            .Check(Last, "after the first launcher only the rank 2 hitbox was left", ctx =>
+            .Check(Last, "the launcher kept the same hitbox and attack id through the rank change", ctx =>
             {
-                ctx.Log($"hitboxes after the first launcher: {_firstHitboxesAfter}");
-                var r2 = LaunchWatch.Player(ctx).LauncherAttackId;
-                return r2.Contains(".r2.") && _firstHitboxesAfter == r2;
+                var player = LaunchWatch.Player(ctx);
+                ctx.Log($"after learn: {_boxAfterLearn}; now id {player.LauncherAttackId}");
+                return _boxAfterLearn == "same" && ReferenceEquals(player.SkillHitboxOf(_attackId), _box)
+                    && string.Join(",", player.SkillHitboxIds.OrderBy(i => i)) == _ids && player.LauncherAttackId == _attackId;
             })
-            .Check(Last, "the next launcher was rank 2 and hit with the rank 2 id", ctx =>
+            .Check(Last, "the next launcher was rank 2 and dealt rank 2's damage", ctx =>
             {
-                var r2 = LaunchWatch.Player(ctx).LauncherAttackId;
                 ctx.Log($"second launch tapped on {_secondAt}, ran {_secondSkill}");
                 return _w.Launches.Count == 2 && LaunchWatch.Player(ctx).LaunchSkill is { Rank: 2 } now && _secondSkill == now.Name
-                    && _w.Hits.Count >= 2 && _w.Hits[^1].Hit.AttackId == r2;
+                    && _w.Hits.Count >= 2 && _w.Hits[^1].Hit.AttackId == _attackId && _w.Hits[^1].Hit.Damage == Rank2Damage;
             })
             .Check(Last, "forget puts the basic-set launcher back at rank 1 with its point refunded, and learn 1 charges nothing", ctx =>
             {
@@ -398,6 +418,7 @@ public sealed class LearnWhileLauncherRunsScenario : Scenario
         {
             _cooldownAfterLearn = player.Motor.LauncherCooldownLeft;
             _mpAfterLearn = progress.User.Mp.Current;
+            _boxAfterLearn = ReferenceEquals(player.SkillHitboxOf(_attackId), _box) ? "same" : "swapped";
         }
         if (_learnFrame < 0 && player.LastEvents.HasFlag(MotorEvents.LauncherStarted))
         {
@@ -409,8 +430,6 @@ public sealed class LearnWhileLauncherRunsScenario : Scenario
             _learnResult = $"{(result.Ok ? "ok" : "error")}: {result.Message}";
             if (!result.Ok) ScenarioContext.Fail($"learn failed: {result.Message}");
         }
-        if (_learnFrame > 0 && _firstHitboxesAfter == "" && _w.Launches.Count == 1 && !player.Motor.Chain.IsLauncher)
-            _firstHitboxesAfter = string.Join(",", player.SkillHitboxIds.OrderBy(i => i));
         if (_secondAt < 0 && _w.Launches.Count == 1 && player.Motor.CanLaunch && !player.Motor.Chain.IsAttacking
             && LaunchWatch.Dummy(ctx).State.State == Combat.Targets.TargetState.Standing)
         {

@@ -118,39 +118,63 @@ public sealed class InputBuffer
     }
 
     /// <summary>
-    /// The current run of presses, oldest first: empty when the newest press is
+    /// The current run of presses, oldest first, skillbar keys left out (<see cref="IsChainLink"/>): empty when the newest press is
     /// more than <see cref="WindowTicks"/> old at <paramref name="now"/>;
     /// otherwise it goes back from the newest press while each gap to the next
     /// press is within <see cref="SequenceGapTicks"/>, stopping at the last <see cref="EndChain"/>.
     /// </summary>
     public IReadOnlyList<InputCommand> Chain(long now)
     {
-        if (_entries.Count <= _chainStart) return [];
-        var newest = _entries[^1].Command.Tick;
+        var links = ChainEntries();
+        if (links.Count == 0) return [];
+        var newest = links[^1].Command.Tick;
         if (now < newest || now - newest > WindowTicks) return [];
-        var start = _entries.Count - 1;
-        while (start > _chainStart && _entries[start].Command.Tick - _entries[start - 1].Command.Tick <= SequenceGapTicks) start--;
-        var chain = new InputCommand[_entries.Count - start];
-        for (var i = start; i < _entries.Count; i++) chain[i - start] = _entries[i].Command;
+        var start = links.Count - 1;
+        while (start > 0 && links[start].Command.Tick - links[start - 1].Command.Tick <= SequenceGapTicks) start--;
+        var chain = new InputCommand[links.Count - start];
+        for (var i = start; i < links.Count; i++) chain[i - start] = links[i].Command;
         return chain;
     }
 
     /// <summary>True when the newest press, the one a <see cref="Chain"/> ends with, has been consumed.</summary>
-    public bool NewestIsConsumed => _entries.Count > 0 && _entries[^1].Consumed;
+    public bool NewestIsConsumed
+    {
+        get
+        {
+            for (var i = _entries.Count - 1; i >= 0; i--)
+                if (IsChainLink(_entries[i].Command)) return _entries[i].Consumed;
+            return false;
+        }
+    }
+
+    /// <summary>Skillbar key presses take no part in chains, so a key pressed with or after a sequence's last click doesn't break it.</summary>
+    public static bool IsChainLink(InputCommand c) => c.Kind != CommandKind.Skill;
+
+    private List<Entry> ChainEntries()
+    {
+        var links = new List<Entry>();
+        for (var i = _chainStart; i < _entries.Count; i++)
+            if (IsChainLink(_entries[i].Command)) links.Add(_entries[i]);
+        return links;
+    }
 
     /// <summary>
-    /// Call when a sequence fires: its <paramref name="matchedPresses"/> newest presses
+    /// Call when a sequence fires: its <paramref name="matchedPresses"/> newest chain presses
     /// and every older attack click are consumed, and the next <see cref="Chain"/> starts
     /// with the next press, so neither the sequence nor a click before it can fire again.
-    /// Other buffered presses (a dodge, jump or guard pressed before the sequence) stay consumable.
+    /// Other buffered presses (a dodge, jump or guard pressed before the sequence, a skillbar key) stay consumable.
     /// </summary>
     public void EndChain(int matchedPresses)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(matchedPresses);
-        var firstMatched = Math.Max(0, _entries.Count - matchedPresses);
-        for (var i = 0; i < _entries.Count; i++)
-            if (i >= firstMatched || _entries[i].Command.Kind is CommandKind.AttackLeft or CommandKind.AttackRight)
-                _entries[i].Consumed = true;
+        var left = matchedPresses;
+        for (var i = _entries.Count - 1; i >= 0; i--)
+        {
+            var c = _entries[i].Command;
+            var matched = left > 0 && IsChainLink(c);
+            if (matched) left--;
+            if (matched || c.Kind is CommandKind.AttackLeft or CommandKind.AttackRight) _entries[i].Consumed = true;
+        }
         _chainStart = _entries.Count;
     }
 

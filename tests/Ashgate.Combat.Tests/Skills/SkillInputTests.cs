@@ -69,8 +69,16 @@ public class SkillInputTests
         public bool Sequence(long now, out SkillPress result, bool airborne = false) =>
             Input.TryFireSequence(Buffer, now, User, airborne, wrathFull: false, out result);
 
-        public bool KeyFire(long now, out SkillPress result, bool airborne = false) =>
-            Input.TryFireKey(Buffer, now, slot => Slots.GetValueOrDefault(slot), User, airborne, wrathFull: false, out result);
+        public SkillPress ReadKey(long now, bool airborne = false) =>
+            Input.ReadKey(Buffer, now, slot => Slots.GetValueOrDefault(slot), User, airborne, wrathFull: false);
+
+        // A motor that can act now: it reads the key and uses up whatever it acts on.
+        public bool KeyFire(long now, out SkillPress result, bool airborne = false)
+        {
+            result = ReadKey(now, airborne);
+            SkillInput.UseKey(Buffer, result);
+            return result.Outcome == SkillPressOutcome.Fire;
+        }
 
         public void StartCooldown(string id)
         {
@@ -183,7 +191,50 @@ public class SkillInputTests
         Assert.False(rig.Sequence(10, out _));
     }
 
+    [Theory]
+    [InlineData(10)]
+    [InlineData(12)]
+    public void A_key_pressed_with_or_after_the_last_click_does_not_break_the_sequence(long keyTick)
+    {
+        var rig = new Rig();
+        rig.Press(10, CommandKind.AttackLeft, Direction.Back);
+        rig.Key(keyTick, 9, Direction.Back);
+
+        Assert.True(rig.Sequence(12, out var result));
+        Assert.Equal(RiseId, result.SkillId);
+        Assert.True(rig.HasLiveKey(12));
+    }
+
     // Skill keys
+
+    [Fact]
+    public void Reading_a_key_changes_nothing_so_a_key_pressed_while_busy_fires_on_the_first_tick_a_skill_may_start()
+    {
+        var rig = new Rig();
+        rig.Press(5, CommandKind.AttackLeft);
+        rig.Key(5, 1);
+        for (var t = 5; t < 23; t++) Assert.Equal(SkillPressOutcome.Fire, rig.ReadKey(t).Outcome);
+        Assert.True(rig.HasLiveKey(22));
+        Assert.True(rig.HasLiveClick(14));
+
+        Assert.True(rig.KeyFire(23, out var result));
+        Assert.Equal(LungeId, result.SkillId);
+        Assert.False(rig.HasLiveKey(23));
+    }
+
+    [Fact]
+    public void Dropping_keys_uses_up_every_key_press_and_leaves_the_clicks()
+    {
+        var rig = new Rig();
+        rig.Key(5, 1);
+        rig.Press(6, CommandKind.AttackLeft);
+        rig.Key(7, 2);
+        SkillInput.DropKeys(rig.Buffer);
+
+        Assert.False(rig.HasLiveKey(7));
+        Assert.Equal(SkillPressOutcome.None, rig.ReadKey(7).Outcome);
+        Assert.True(rig.HasLiveClick(7));
+    }
 
     [Fact]
     public void A_key_press_fires_its_slots_skill_and_uses_up_the_clicks_up_to_now()
@@ -313,6 +364,25 @@ public class SkillInputTests
         Assert.False(rig.KeyFire(5, out var result));
         Assert.Equal(SkillPressOutcome.None, result.Outcome);
         Assert.True(rig.HasLiveKey(5));
+    }
+
+    [Theory]
+    [InlineData(Direction.None)]
+    [InlineData(Direction.Back)]
+    [InlineData(Direction.Left)]
+    public void A_key_fired_long_press_with_a_forward_step_needs_no_held_direction(Direction held)
+    {
+        var charge = S(Plain("warrior.charge", 4, 6, 14, 300, 10, Hit(4, 9, 10)) with
+        {
+            Role = SkillRole.BasicSet, Sequence = InputSequence.Parse("W+L"), LongPress = true,
+        });
+        var input = new SkillInput([charge], id => id == charge.Id ? charge.Resolve(1) : null, new SkillInputTuning());
+        var buffer = new InputBuffer(18);
+        buffer.Add(new InputCommand(5, CommandKind.Skill, held, 1));
+
+        var result = input.ReadKey(buffer, 5, _ => charge.Id, new SkillUser(new MpTuning()), false, false);
+        Assert.Equal(SkillPressOutcome.Fire, result.Outcome);
+        Assert.Equal(charge.Id, result.SkillId);
     }
 
     [Theory]

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Bosses;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Rooms;
@@ -108,8 +109,38 @@ public sealed class BossDataCheckedScenario : Scenario
                 return body is not null && hurt is not null
                     && Mathf.IsEqualApprox(body.Radius, _kind.BodyRadius) && Mathf.IsEqualApprox(hurt.Radius, _kind.BodyRadius);
             })
+            .Check(Last, $"both boss rooms' walls stand {BossRoom.HalfSize} m from the middle, the size the walls test uses", ctx =>
+            {
+                var ok = true;
+                foreach (var path in new[] { BossBench.RoomPath, FinalBoss.RoomPath })
+                {
+                    var distances = WallDistances(ctx.Get<Node3D>(path));
+                    ctx.Log($"{path}: walls at {string.Join(", ", distances.Select(d => d.ToString("0.000")))} m (east, west, south, north)");
+                    ok &= distances.All(d => Mathf.Abs(d - BossRoom.HalfSize) < 0.01f);
+                }
+                return ok;
+            })
             .At(Last, _ => _b.Stop(), "stop listening")
             .End(Last);
+    }
+
+    private const uint WorldLayer = 1u;
+    // Rays run this far off the room's middle line, clear of the doorways in the north and south walls.
+    private const float WallProbeOffset = 5f;
+
+    /// <summary>Distance from the room's middle to the first world collider east, west, south and north, 1 m up.</summary>
+    private static float[] WallDistances(Node3D room)
+    {
+        var space = room.GetWorld3D().DirectSpaceState;
+        var centre = room.GlobalPosition + Vector3.Up;
+        return new[] { Vector3.Right, Vector3.Left, Vector3.Back, Vector3.Forward }.Select(local =>
+        {
+            var dir = room.GlobalBasis * local;
+            var from = centre + room.GlobalBasis * new Vector3(local.Z, 0, local.X) * WallProbeOffset;
+            using var query = PhysicsRayQueryParameters3D.Create(from, from + dir * (BossRoom.HalfSize * 2), WorldLayer);
+            var hit = space.IntersectRay(query);
+            return hit.Count == 0 ? float.PositiveInfinity : (hit["position"].AsVector3() - from).Dot(dir);
+        }).ToArray();
     }
 }
 
@@ -453,8 +484,8 @@ public sealed class BossKillEndsRunScenario : Scenario
 
 /// <summary>
 /// One final boss attack against the 15-tick reaction bot (<see cref="DodgeBot"/>, which keeps running after its dodge
-/// until the zone goes active): the bot answers every attack, and the given attack goes active at least twice and lands
-/// no hit on the player. Later phases are reached by scripted hits
+/// until the zone goes active): the bot answers every attack, the given attack goes active at least twice, and no boss
+/// attack lands a hit on the player (HP stays full). Later phases are reached by scripted hits
 /// to each threshold once the boss stands.
 /// </summary>
 public abstract class BossBotScenario : Scenario
@@ -477,14 +508,15 @@ public abstract class BossBotScenario : Scenario
             _b.DriveToPhase(Phase);
             _bot.Step(ctx);
         }, "the bot answers every zone");
-        s.Check(Last, $"{AttackId} went active at least twice and landed no hit on the bot", ctx =>
+        s.Check(Last, $"{AttackId} went active at least twice and no boss attack landed a hit on the bot", ctx =>
             {
                 var mine = _b.Starts.Where(st => st.Id == AttackId).ToList();
                 var landed = _b.PlayerHits.Where(h => h.Hit.Outcome.Lands()).ToList();
+                var life = BossBench.Player(ctx).Life;
                 ctx.Log($"starts: {_b.StartsText()}");
                 ctx.Log($"dodges: {string.Join(", ", _bot.Dodges.Select(d => $"{d.Attack}@{d.Frame}:{d.Clearance:0.00}m"))}");
-                ctx.Log($"boss hits on the player: {_b.HitsText(_b.PlayerHits)}; player HP {BossBench.Player(ctx).Life.Hp}");
-                return mine.Count(st => st.ActiveFrame > 0) >= 2 && landed.All(h => h.Hit.AttackId != AttackId)
+                ctx.Log($"boss hits on the player: {_b.HitsText(_b.PlayerHits)}; player HP {life.Hp} / {life.MaxHp}");
+                return mine.Count(st => st.ActiveFrame > 0) >= 2 && landed.Count == 0 && life.Hp == life.MaxHp
                     && _bot.Dodges.Count(d => d.Attack == AttackId) >= 2;
             })
             .At(Last, _ => _b.Stop(), "stop listening")

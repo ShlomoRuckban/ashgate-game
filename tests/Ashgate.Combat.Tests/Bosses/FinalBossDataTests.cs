@@ -14,8 +14,7 @@ namespace Ashgate.Combat.Tests.Bosses;
 /// </summary>
 public class FinalBossDataTests
 {
-    // The boss room's floor (scenes/dungeon/BossRoomShell.tscn): walls 0.4 m thick centred 14.2 m from the middle.
-    private const float RoomHalf = 14f;
+    private const float RoomHalf = BossRoom.HalfSize;
 
     [Fact]
     public void The_shipped_final_boss_keeps_its_three_phases_and_reports_nothing()

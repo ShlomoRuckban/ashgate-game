@@ -8,7 +8,7 @@ namespace Ashgate.Combat.Tests.Skills;
 
 public class SkillFeelTests
 {
-    // M5 working assumption 6: max MP 100, 5 per second.
+    // The planned MP defaults: max 100, 5 per second.
     private const int MaxMp = 100;
     private const double Regen = 5;
 
@@ -63,6 +63,15 @@ public class SkillFeelTests
         var p = Problems([Lunge with { Milestones = [Lunge.Milestones[0], new() { Rank = 5, Options = [new() { Id = "fast", CooldownTicks = -250 }, new() { Id = "cheap" }] }] }, Rise, Bulwark]);
         Assert.Contains(p, line => line.StartsWith("rotation at max rank"));
         Assert.DoesNotContain(p, line => line.StartsWith("rotation at rank 1"));
+    }
+
+    [Fact]
+    public void Damage_per_tick_counts_every_hit_over_the_skills_length_and_hit_stop_lengthens_it()
+    {
+        // 20 + 15 damage over 34 ticks; each hit adds 4 ticks of hit-stop.
+        var lunge = Lunge.Sanitized(out _).Resolve(1);
+        Assert.Equal(35.0 / 34, SkillFeel.DamagePerTick(lunge, false));
+        Assert.Equal(35.0 / 42, SkillFeel.DamagePerTick(lunge, true));
     }
 
     [Fact]

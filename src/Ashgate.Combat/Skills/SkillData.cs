@@ -29,7 +29,7 @@ public enum SkillRole
     Ultimate,
 }
 
-/// <summary>Where a skill can start (M5 working assumption 4).</summary>
+/// <summary>Where a skill can start: on the ground, in the air, or both.</summary>
 public enum SkillStart
 {
     Ground,

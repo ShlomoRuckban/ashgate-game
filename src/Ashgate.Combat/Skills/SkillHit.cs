@@ -34,7 +34,7 @@ public sealed record SkillHit
     /// <summary>Ticks of the target's clock the knockback takes, after the hit-stop.</summary>
     public int KnockbackTicks { get; init; } = HitReaction.DefaultKnockbackTicks;
 
-    /// <summary>Which way the knockback moves the target (M5.1c): away, pulled in, or knocked aside.</summary>
+    /// <summary>Which way the knockback moves the target: away, pulled in, or knocked aside.</summary>
     public KnockbackMode Mode { get; init; } = KnockbackMode.Away;
 
     /// <summary>For a pull-in, how far in front of the attacker the target stops, metres.</summary>
@@ -49,7 +49,7 @@ public sealed record SkillHit
     /// <summary>Break gauge a landed hit takes off a boss; null = the damage.</summary>
     public int? BreakDamage { get; init; }
 
-    /// <summary>A launcher hit launches the target to its launch height times this (M5.1c).</summary>
+    /// <summary>A launcher hit launches the target to its launch height times this.</summary>
     public float LaunchHeightFactor { get; init; } = 1f;
 
     /// <summary>The hit-stop and knockback this hit's landed hits cause.</summary>

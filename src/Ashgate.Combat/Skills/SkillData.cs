@@ -1,0 +1,580 @@
+using System.Text.RegularExpressions;
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Input;
+
+namespace Ashgate.Combat.Skills;
+
+/// <summary>Which part of a class's skill tree a skill sits in.</summary>
+public enum SkillSection
+{
+    Base,
+    BranchA,
+    BranchB,
+}
+
+/// <summary>What kind of skill it is, beyond a plain skillbar skill.</summary>
+public enum SkillRole
+{
+    /// <summary>A skillbar skill without a sequence.</summary>
+    Normal,
+
+    /// <summary>One of the class's basic set (design.md, Skills): it has an input sequence and can also sit on the skillbar.</summary>
+    BasicSet,
+
+    /// <summary>The class's movement skill (the Warrior's shield charge).</summary>
+    Movement,
+
+    /// <summary>A branch's ultimate: powered by a full Wrath gauge, no MP and no cooldown of its own.</summary>
+    Ultimate,
+}
+
+/// <summary>Where a skill can start: on the ground, in the air, or both.</summary>
+public enum SkillStart
+{
+    Ground,
+    Air,
+    Both,
+}
+
+/// <summary>
+/// The data one skill is made of (design.md, Skills and Skill tree). Frame data reuses <see cref="AttackData"/>:
+/// of <see cref="Frames"/> only the timing, the chain and cancel windows, <see cref="AttackData.CancelledBy"/>,
+/// the lunge and the move and turn factors count; the hits carry damage, hitboxes and reactions, so sanitizing
+/// zeroes the frames' own damage, hit-stop and knockback. A skill's hits must be live inside the frames' active
+/// ticks. <see cref="Resolve"/> turns a rank and a set of modifiers into the data the game runs.
+/// </summary>
+public sealed record SkillData
+{
+    /// <summary>Highest <see cref="MaxRank"/> sanitizing allows.</summary>
+    public const int RankCap = 10;
+
+    public const int MaxMpCost = 10_000;
+
+    /// <summary>Longest cooldown sanitizing allows (10 minutes).</summary>
+    public const int MaxCooldownTicks = 36_000;
+
+    public const int MinDamagePercent = -100;
+
+    public const int MaxDamagePercent = 1000;
+
+    public const float MinHitboxScale = 0.25f;
+
+    public const float MaxHitboxScale = 4f;
+
+    /// <summary>
+    /// Lower case segments of letters, digits and underscores joined by dots (<c>warrior.lunge</c>). A segment may
+    /// not look like a rank or hit marker (<c>r3</c>, <c>h1</c>), so the attack ids <see cref="Resolve"/> builds can't collide.
+    /// </summary>
+    private static readonly Regex IdPattern = new(@"^(?![rh]\d+(\.|$))[a-z0-9_]+(\.(?![rh]\d+(\.|$))[a-z0-9_]+)*$", RegexOptions.CultureInvariant);
+
+    private static readonly Regex ModifierIdPattern = new(@"^(?![rh]\d+$)[a-z0-9_]+$", RegexOptions.CultureInvariant);
+
+    /// <summary>Unique id, also the start of every attack id the skill's hits get.</summary>
+    public string Id { get; init; } = "skill";
+
+    /// <summary>The class whose tree holds the skill.</summary>
+    public string ClassId { get; init; } = "warrior";
+
+    public SkillSection Section { get; init; } = SkillSection.Base;
+
+    public SkillRole Role { get; init; } = SkillRole.Normal;
+
+    /// <summary>The input sequence; only a basic-set skill has one.</summary>
+    public InputSequence? Sequence { get; init; }
+
+    /// <summary>The sequence's last step is a long press (the side swing).</summary>
+    public bool LongPress { get; init; }
+
+    public SkillStart StartsOn { get; init; } = SkillStart.Ground;
+
+    public int MpCost { get; init; } = 10;
+
+    /// <summary>Ticks of the owner's gameplay clock from one start until the next may start; at least the skill's length.</summary>
+    public int CooldownTicks { get; init; } = 180;
+
+    /// <summary>Frame data; see the class summary for which fields count.</summary>
+    public AttackData Frames { get; init; } = DefaultFrames;
+
+    public IReadOnlyList<SkillHit> Hits { get; init; } = [];
+
+    /// <summary>Skills this one may cancel into inside its <see cref="AttackData.CancelWindow"/>; never itself.</summary>
+    public IReadOnlyList<string> CancelInto { get; init; } = [];
+
+    /// <summary>Ticks a guard blocks frontal hits like the Guard (Q), without a perfect guard.</summary>
+    public TickWindow GuardWindow { get; init; } = TickWindow.None;
+
+    /// <summary>Ticks hits land and deal damage without flinching or knocking the user back.</summary>
+    public TickWindow SuperArmorWindow { get; init; } = TickWindow.None;
+
+    /// <summary>Ticks hits don't touch the user.</summary>
+    public TickWindow InvulnerableWindow { get; init; } = TickWindow.None;
+
+    public int MaxRank { get; init; } = 5;
+
+    /// <summary>Entry i is what reaching rank i + 2 changes; at most <see cref="MaxRank"/> - 1 entries, missing ones change nothing.</summary>
+    public IReadOnlyList<SkillRankChange> RankChanges { get; init; } = [];
+
+    /// <summary>The milestone ranks, each offering two modifiers.</summary>
+    public IReadOnlyList<SkillMilestone> Milestones { get; init; } = [];
+
+    /// <summary>The limits <see cref="Sanitized"/> applied; <see cref="Resolve"/> keeps scaled hits inside them.</summary>
+    public SkillLimits Limits { get; init; } = new();
+
+    public int TotalTicks => Frames.TotalTicks;
+
+    /// <summary>The ticks the hits may be live: the frames' active ticks.</summary>
+    public TickWindow ActiveTicks => new(Frames.StartupTicks, Frames.StartupTicks + Frames.ActiveTicks - 1);
+
+    private static readonly AttackData DefaultFrames = new()
+    {
+        Id = "skill", StartupTicks = 6, ActiveTicks = 3, RecoveryTicks = 21, ChainWindow = TickWindow.None,
+        CancelWindow = new(15, 29), CancelledBy = AttackCancels.Dodge | AttackCancels.Guard, Damage = 0,
+    };
+
+    /// <summary>True when a step of the sequence needs a held direction (forward, back, left or right).</summary>
+    public bool HasDirectedSequence => Sequence?.Steps.Any(s => s.Direction is { } d && d != Direction.None) == true;
+
+    /// <summary>
+    /// The modifier with <paramref name="modifierId"/> and the milestone rank it belongs to, or null when
+    /// the skill has none by that id.
+    /// </summary>
+    public (SkillModifier Modifier, int Rank)? FindModifier(string modifierId)
+    {
+        foreach (var m in Milestones)
+            foreach (var o in m.Options)
+                if (o.Id == modifierId) return (o, m.Rank);
+        return null;
+    }
+
+    /// <summary>
+    /// The skill at <paramref name="rank"/> with the chosen <paramref name="modifiers"/> (ids, any order).
+    /// Refused (false, with the reason) when the rank is outside 1 to <see cref="MaxRank"/>, a modifier is
+    /// unknown or belongs to a milestone above the rank, or two modifiers come from the same milestone.
+    /// A reached milestone with no pick yet is fine.
+    /// </summary>
+    public bool TryResolve(int rank, IReadOnlyCollection<string> modifiers, out ResolvedSkill skill, out string reason)
+    {
+        skill = null!;
+        if (rank < 1 || rank > MaxRank)
+        {
+            reason = $"{Id}: rank {rank} must be 1 to {MaxRank}";
+            return false;
+        }
+        var chosen = new List<(SkillModifier Modifier, int Rank)>();
+        foreach (var id in modifiers)
+        {
+            if (FindModifier(id) is not { } found)
+            {
+                reason = $"{Id}: no modifier '{id}'";
+                return false;
+            }
+            if (found.Rank > rank)
+            {
+                reason = $"{Id}: modifier '{id}' needs rank {found.Rank}, the skill is rank {rank}";
+                return false;
+            }
+            if (chosen.Any(c => c.Rank == found.Rank))
+            {
+                reason = $"{Id}: modifier '{id}' is a second pick at milestone rank {found.Rank}";
+                return false;
+            }
+            chosen.Add(found);
+        }
+        chosen.Sort((a, b) => a.Rank.CompareTo(b.Rank));
+        skill = Build(rank, chosen);
+        reason = "";
+        return true;
+    }
+
+    /// <summary><see cref="TryResolve"/>, throwing <see cref="ArgumentException"/> when it refuses.</summary>
+    public ResolvedSkill Resolve(int rank, params string[] modifiers) =>
+        TryResolve(rank, modifiers, out var skill, out var reason) ? skill : throw new ArgumentException(reason);
+
+    /// <summary>Every rank with every allowed set of picks (none or one per reached milestone).</summary>
+    public IEnumerable<ResolvedSkill> AllVariants()
+    {
+        for (var rank = 1; rank <= MaxRank; rank++)
+        {
+            var reached = Milestones.Where(m => m.Rank <= rank).OrderBy(m => m.Rank).ToList();
+            foreach (var picks in Picks(reached, 0))
+                yield return Build(rank, picks);
+        }
+    }
+
+    private static IEnumerable<List<(SkillModifier, int)>> Picks(List<SkillMilestone> milestones, int index)
+    {
+        if (index == milestones.Count)
+        {
+            yield return [];
+            yield break;
+        }
+        foreach (var rest in Picks(milestones, index + 1))
+        {
+            yield return rest;
+            foreach (var option in milestones[index].Options)
+                yield return [(option, milestones[index].Rank), .. rest];
+        }
+    }
+
+    private ResolvedSkill Build(int rank, List<(SkillModifier Modifier, int Rank)> chosen)
+    {
+        var ranks = RankChanges.Take(rank - 1).Where(r => r is not null).ToList();
+        var mods = chosen.Select(c => c.Modifier).ToList();
+
+        var damagePercent = ranks.Sum(r => r.DamagePercent) + mods.Sum(m => m.DamagePercent);
+        var factorAdd = mods.Sum(m => m.LaunchHeightFactorAdd);
+        var hitboxScale = mods.Aggregate(1f, (s, m) => s * m.HitboxScale);
+        // A later milestone's pull wins over an earlier one's.
+        var pull = mods.LastOrDefault(m => m.PullIn is not null)?.PullIn;
+
+        var rawHits = Hits.Concat(ranks.SelectMany(r => r.ExtraHits ?? [])).Concat(mods.SelectMany(m => m.ExtraHits ?? []));
+        var prefix = ResolvedSkill.NameOf(Id, rank, mods.Select(m => m.Id));
+        int Scaled(int value) => (int)Math.Clamp(Math.Floor(value * (100.0 + damagePercent) / 100.0 + 0.5), 0, SkillHit.MaxDamage);
+        var hits = rawHits.Select((h, i) =>
+        {
+            var (size, offset) = SkillHit.FitHitbox(h.HitboxSize * hitboxScale, h.HitboxOffset, Limits);
+            var hit = h with
+            {
+                Damage = Scaled(h.Damage),
+                PoiseDamage = h.PoiseDamage is { } poise ? Scaled(poise) : null,
+                BreakDamage = h.BreakDamage is { } breakDamage ? Scaled(breakDamage) : null,
+                HitboxSize = size,
+                HitboxOffset = offset,
+            };
+            if (hit.Kind == AttackKind.Launcher && factorAdd != 0f)
+                hit = hit with { LaunchHeightFactor = AttackSpec.ClampLaunchHeightFactor(hit.LaunchHeightFactor + factorAdd) };
+            if (pull is not null)
+                hit = hit with { Mode = KnockbackMode.PullIn, PullStopDistance = pull.StopDistance, KnockbackDistance = pull.Distance };
+            return new ResolvedSkillHit($"{prefix}.h{i + 1}", hit);
+        }).ToList();
+
+        var ultimate = Role == SkillRole.Ultimate;
+        var cooldown = ultimate ? 0 : Math.Max(TotalTicks, CooldownTicks + ranks.Sum(r => r.CooldownTicks) + mods.Sum(m => m.CooldownTicks));
+        var mp = ultimate ? 0 : Math.Max(0, MpCost + mods.Sum(m => m.MpCost));
+        var lunge = Math.Clamp(Frames.LungeDistance + mods.Sum(m => m.LungeDistance), 0f, AttackData.MaxLungeDistance);
+
+        return new ResolvedSkill(this, rank, mods.Select(m => m.Id).ToList(), Frames with { LungeDistance = lunge }, hits, mp, cooldown);
+    }
+
+    /// <summary>
+    /// A copy where every invalid value is back at its default, with one line per fix. Beyond the per-field
+    /// checks: a skill never cancels into itself; a directed sequence gets <see cref="AttackData.TurnSpeedFactor"/> 0
+    /// (holding the direction would turn the user); a long press needs a sequence and a sequence needs the
+    /// basic set, with W, A, S or D held on every step; an ultimate costs no MP and has no cooldown; and a rank's or
+    /// a pick's cooldown change that would take the shortest cooldown at some rank under the skill's length is raised
+    /// until it doesn't, so sanitizing the result again finds nothing. A basic-set skill needs a sequence, and one that can start in the air may not end on a step <c>S+LMB</c>
+    /// matches (that stays the air slam). Hitboxes, hit counts and milestones stay inside <paramref name="limits"/>
+    /// (the defaults when null), which the copy keeps.
+    /// </summary>
+    public SkillData Sanitized(out List<string> problems, SkillLimits? limits = null)
+    {
+        var d = new SkillData();
+        var found = new List<string>();
+        limits = (limits ?? new SkillLimits()).Sanitized(out var limitProblems);
+        found.AddRange(limitProblems.Select(line => $"limits: {line}"));
+        var id = Id is not null && IdPattern.IsMatch(Id) ? Id : d.Id;
+        if (id != Id) found.Add($"{nameof(Id)} '{Id}' must be dot-separated lower case segments (letters, digits, _), none like r3 or h1; using '{id}'");
+
+        void Add(string line) => found.Add($"{id} {line}");
+
+        int Range(int value, int min, int max, int fallback, string name)
+        {
+            if (value >= min && value <= max) return value;
+            Add($"{name} {value} must be {min} to {max}; using {fallback}");
+            return fallback;
+        }
+
+        T Known<T>(T value, T fallback, string name) where T : struct, Enum
+        {
+            if (Enum.IsDefined(value)) return value;
+            Add($"{name} {value} is unknown; using {fallback}");
+            return fallback;
+        }
+
+        var classId = string.IsNullOrWhiteSpace(ClassId) ? d.ClassId : ClassId;
+        if (classId != ClassId) Add($"{nameof(ClassId)} is empty; using '{classId}'");
+        var role = Known(Role, d.Role, nameof(Role));
+
+        if (Frames is null) Add($"{nameof(Frames)} are missing; using the default frames");
+        var frames = (Frames ?? DefaultFrames).Sanitized(out var frameProblems);
+        found.AddRange(frameProblems.Select(line => $"{id} frames: {line}"));
+        frames = frames with { Id = id, Damage = 0, HitStopTicks = 0, KnockbackDistance = 0f };
+        if (frames.CancelledBy.HasFlag(AttackCancels.Launcher))
+        {
+            var cancels = frames.CancelledBy & ~AttackCancels.Launcher;
+            Add($"frames {nameof(AttackData.CancelledBy)} must not include {nameof(AttackCancels.Launcher)} (skill-to-skill cancels go in {nameof(CancelInto)}); using {cancels}");
+            frames = frames with { CancelledBy = cancels };
+        }
+
+        var sequence = Sequence;
+        if (sequence is not null && role != SkillRole.BasicSet)
+        {
+            Add($"{nameof(Sequence)} '{sequence}' is only for a basic-set skill; using none");
+            sequence = null;
+        }
+        if (sequence is not null && sequence.Steps.Any(s => s.Direction is null or Direction.None))
+        {
+            // An undirected step would take plain clicks (plan assumption 3: every basic-set step has a direction).
+            Add($"{nameof(Sequence)} '{sequence}' needs W, A, S or D held on every step; using none");
+            sequence = null;
+        }
+        if (sequence is null && role == SkillRole.BasicSet)
+        {
+            Add($"a {SkillRole.BasicSet} skill needs a {nameof(Sequence)}; using {SkillRole.Normal}");
+            role = SkillRole.Normal;
+        }
+        var startsOn = Known(StartsOn, d.StartsOn, nameof(StartsOn));
+        if (startsOn != SkillStart.Ground && sequence is not null
+            && sequence.Steps[^1] is { Button: SequenceButton.Left, Direction: null or Direction.Back })
+        {
+            Add($"{nameof(StartsOn)} {startsOn} with a sequence ending on '{sequence.Steps[^1]}' would take S+LMB in the air from the air slam; using {SkillStart.Ground}");
+            startsOn = SkillStart.Ground;
+        }
+        var longPress = LongPress;
+        if (longPress && sequence is null)
+        {
+            Add($"{nameof(LongPress)} needs a sequence; using false");
+            longPress = false;
+        }
+        if (sequence?.Steps.Any(s => s.Direction is { } dir && dir != Direction.None) == true && frames.TurnSpeedFactor != 0f)
+        {
+            Add($"frames {nameof(AttackData.TurnSpeedFactor)} {frames.TurnSpeedFactor} must be 0 with a directed sequence (holding the direction would turn the user); using 0");
+            frames = frames with { TurnSpeedFactor = 0f };
+        }
+
+        var mp = Range(MpCost, 0, MaxMpCost, d.MpCost, nameof(MpCost));
+        var cooldown = Range(CooldownTicks, 0, MaxCooldownTicks, d.CooldownTicks, nameof(CooldownTicks));
+        if (role == SkillRole.Ultimate)
+        {
+            if (mp != 0) Add($"{nameof(MpCost)} {mp} must be 0 for an ultimate (Wrath powers it); using 0");
+            if (cooldown != 0) Add($"{nameof(CooldownTicks)} {cooldown} must be 0 for an ultimate; using 0");
+            mp = 0;
+            cooldown = 0;
+        }
+
+        var active = new TickWindow(frames.StartupTicks, frames.StartupTicks + frames.ActiveTicks - 1);
+        IReadOnlyList<SkillHit> HitList(IReadOnlyList<SkillHit>? hits, string name)
+        {
+            var list = new List<SkillHit>();
+            if (hits is null) return list;
+            for (var i = 0; i < hits.Count; i++)
+            {
+                list.Add((hits[i] ?? new SkillHit()).Sanitized($"{name} {i + 1}", active, limits, out var p));
+                found.AddRange(p.Select(line => $"{id} {line}"));
+            }
+            return list;
+        }
+
+        // Hits left before a skill at its highest rank with its most hits per pick reaches the limit.
+        var hitRoom = limits.MaxHits;
+        IReadOnlyList<SkillHit> Room(IReadOnlyList<SkillHit> hits, string name)
+        {
+            if (hits.Count <= hitRoom) return hits;
+            Add($"{name} {hits.Count} hits go past {limits.MaxHits} hits per skill; keeping {hitRoom}");
+            return hits.Take(hitRoom).ToList();
+        }
+        var baseHits = Room(HitList(Hits, "hit"), $"{nameof(Hits)}:");
+        hitRoom -= baseHits.Count;
+
+        var last = frames.TotalTicks - 1;
+        TickWindow Window(TickWindow w, string name)
+        {
+            if (w.IsEmpty) return TickWindow.None;
+            var clipped = new TickWindow(Math.Max(w.Start, 0), Math.Min(w.End, last));
+            if (clipped == w) return w;
+            var result = clipped.IsEmpty ? TickWindow.None : clipped;
+            Add($"{name} {w.Start}-{w.End} must lie within ticks 0-{last}; using {(result.IsEmpty ? "none" : $"{result.Start}-{result.End}")}");
+            return result;
+        }
+
+        var cancelInto = new List<string>();
+        foreach (var target in CancelInto ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(target)) Add($"{nameof(CancelInto)} has an empty id; dropped");
+            else if (target == id) Add($"{nameof(CancelInto)} lists the skill itself (it would cancel into itself); dropped");
+            else if (cancelInto.Contains(target)) Add($"{nameof(CancelInto)} lists '{target}' twice; dropped");
+            else cancelInto.Add(target);
+        }
+
+        var maxRank = Range(MaxRank, 1, RankCap, d.MaxRank, nameof(MaxRank));
+        var ranks = new List<SkillRankChange>();
+        var rankList = RankChanges ?? [];
+        if (rankList.Count > maxRank - 1) Add($"{nameof(RankChanges)} has {rankList.Count} entries, more than ranks 2-{maxRank}; dropping the rest");
+        for (var i = 0; i < Math.Min(rankList.Count, maxRank - 1); i++)
+        {
+            var r = rankList[i] ?? new SkillRankChange();
+            var name = $"rank {i + 2}";
+            var extra = Room(HitList(r.ExtraHits, $"{name} extra hit"), $"{name} extra hits:");
+            hitRoom -= extra.Count;
+            ranks.Add(new SkillRankChange
+            {
+                DamagePercent = Range(r.DamagePercent, MinDamagePercent, MaxDamagePercent, 0, $"{name} {nameof(SkillRankChange.DamagePercent)}"),
+                CooldownTicks = Range(r.CooldownTicks, -MaxCooldownTicks, MaxCooldownTicks, 0, $"{name} {nameof(SkillRankChange.CooldownTicks)}"),
+                ExtraHits = extra,
+            });
+        }
+
+        var milestones = new List<SkillMilestone>();
+        var modifierIds = new HashSet<string>();
+        foreach (var m in (Milestones ?? []).Where(m => m is not null).OrderBy(m => m.Rank))
+        {
+            if (m.Rank < 2 || m.Rank > maxRank)
+            {
+                Add($"milestone rank {m.Rank} must be 2 to {maxRank}; dropped");
+                continue;
+            }
+            if (milestones.Any(x => x.Rank == m.Rank))
+            {
+                Add($"milestone rank {m.Rank} is listed twice; dropped");
+                continue;
+            }
+            var options = (m.Options ?? []).Where(o => o is not null).ToList();
+            if (options.Count != 2)
+            {
+                Add($"milestone rank {m.Rank} has {options.Count} modifiers, must have 2; dropped");
+                continue;
+            }
+            var sanitized = options.Select(o => SanitizeModifier(o, $"milestone rank {m.Rank}", Add, HitList)).ToList();
+            var duplicate = sanitized.FirstOrDefault(o => !ModifierIdPattern.IsMatch(o.Id) || modifierIds.Contains(o.Id) || sanitized.Count(x => x.Id == o.Id) > 1);
+            if (duplicate is not null)
+            {
+                Add($"milestone rank {m.Rank} modifier id '{duplicate.Id}' must be unique in the skill and lower case letters, digits and _ (not like r3 or h1); dropped");
+                continue;
+            }
+            if (milestones.Count == limits.MaxMilestones)
+            {
+                Add($"milestone rank {m.Rank} goes past {limits.MaxMilestones} milestones per skill; dropped");
+                continue;
+            }
+            foreach (var o in sanitized) modifierIds.Add(o.Id);
+            sanitized = sanitized.Select(o => o with { ExtraHits = Room(o.ExtraHits, $"milestone rank {m.Rank} modifier '{o.Id}' extra hits:") }).ToList();
+            hitRoom -= sanitized.Max(o => o.ExtraHits.Count);
+            milestones.Add(new SkillMilestone { Rank = m.Rank, Options = sanitized });
+        }
+
+        if (role != SkillRole.Ultimate && cooldown < frames.TotalTicks)
+        {
+            Add($"{nameof(CooldownTicks)} {cooldown} is shorter than the skill's {frames.TotalTicks} ticks; using {frames.TotalTicks}");
+            cooldown = frames.TotalTicks;
+        }
+
+        if (role != SkillRole.Ultimate)
+        {
+            // The shortest cooldown at each rank (every negative pick taken) must stay at least the skill's length.
+            var length = frames.TotalTicks;
+            var shortest = cooldown;
+            for (var rank = 2; rank <= maxRank; rank++)
+            {
+                var rankChange = rank - 2 < ranks.Count ? ranks[rank - 2].CooldownTicks : 0;
+                var mi = milestones.FindIndex(m => m.Rank == rank);
+                var pickMin = mi >= 0 ? Math.Min(0, milestones[mi].Options.Min(o => o.CooldownTicks)) : 0;
+                var deficit = length - (shortest + rankChange + pickMin);
+                if (deficit > 0 && rankChange < 0)
+                {
+                    var raised = rankChange + Math.Min(deficit, -rankChange);
+                    Add($"rank {rank} {nameof(SkillRankChange.CooldownTicks)} {rankChange} would take the cooldown under the skill's {length} ticks; using {raised}");
+                    deficit -= raised - rankChange;
+                    rankChange = raised;
+                    ranks[rank - 2] = ranks[rank - 2] with { CooldownTicks = raised };
+                }
+                if (deficit > 0)
+                {
+                    var floor = pickMin + deficit;
+                    milestones[mi] = milestones[mi] with
+                    {
+                        Options = milestones[mi].Options.Select(o =>
+                        {
+                            if (o.CooldownTicks >= floor) return o;
+                            Add($"milestone rank {rank} modifier '{o.Id}' {nameof(SkillModifier.CooldownTicks)} {o.CooldownTicks} would take the cooldown under the skill's {length} ticks; using {floor}");
+                            return o with { CooldownTicks = floor };
+                        }).ToList(),
+                    };
+                    pickMin = floor;
+                }
+                shortest += rankChange + pickMin;
+            }
+        }
+
+        var result = new SkillData
+        {
+            Id = id,
+            ClassId = classId,
+            Section = Known(Section, d.Section, nameof(Section)),
+            Role = role,
+            Sequence = sequence,
+            LongPress = longPress,
+            StartsOn = startsOn,
+            MpCost = mp,
+            CooldownTicks = cooldown,
+            Frames = frames,
+            Hits = baseHits,
+            CancelInto = cancelInto,
+            GuardWindow = Window(GuardWindow, nameof(GuardWindow)),
+            SuperArmorWindow = Window(SuperArmorWindow, nameof(SuperArmorWindow)),
+            InvulnerableWindow = Window(InvulnerableWindow, nameof(InvulnerableWindow)),
+            MaxRank = maxRank,
+            RankChanges = ranks,
+            Milestones = milestones,
+            Limits = limits,
+        };
+
+        problems = found;
+        return result;
+    }
+
+    private static SkillModifier SanitizeModifier(SkillModifier o, string where, Action<string> add, Func<IReadOnlyList<SkillHit>?, string, IReadOnlyList<SkillHit>> hitList)
+    {
+        var name = $"{where} modifier '{o.Id}'";
+
+        int Range(int value, int min, int max, string field)
+        {
+            if (value >= min && value <= max) return value;
+            add($"{name} {field} {value} must be {min} to {max}; using 0");
+            return 0;
+        }
+
+        float Finite(float value, float min, float max, float fallback, string field)
+        {
+            if (float.IsFinite(value) && value >= min && value <= max) return value;
+            add($"{name} {field} {value} must be {min} to {max}; using {fallback}");
+            return fallback;
+        }
+
+        var factorSpan = AttackSpec.MaxLaunchHeightFactor - AttackSpec.MinLaunchHeightFactor;
+        PullInChange? pull = o.PullIn;
+        if (pull is not null)
+        {
+            var stop = Finite(pull.StopDistance, HitReaction.MinPullStopDistance, HitReaction.MaxPullStopDistance, HitReaction.MinPullStopDistance, $"{nameof(SkillModifier.PullIn)} {nameof(PullInChange.StopDistance)}");
+            var distance = pull.Distance;
+            if (!float.IsFinite(distance) || distance <= 0f)
+            {
+                // A 0 m pull would only wipe every hit's knockback.
+                add($"{name} {nameof(SkillModifier.PullIn)} {nameof(PullInChange.Distance)} {distance} must be above 0; dropping the pull-in");
+                pull = null;
+            }
+            else
+            {
+                if (distance > HitReaction.MaxKnockbackDistance)
+                {
+                    add($"{name} {nameof(SkillModifier.PullIn)} {nameof(PullInChange.Distance)} {distance} must be at most {HitReaction.MaxKnockbackDistance}; using {HitReaction.MaxKnockbackDistance}");
+                    distance = HitReaction.MaxKnockbackDistance;
+                }
+                pull = new PullInChange(stop, distance);
+            }
+        }
+
+        return new SkillModifier
+        {
+            Id = o.Id ?? "",
+            DamagePercent = Range(o.DamagePercent, MinDamagePercent, MaxDamagePercent, nameof(SkillModifier.DamagePercent)),
+            ExtraHits = hitList(o.ExtraHits, $"{name} extra hit"),
+            LaunchHeightFactorAdd = Finite(o.LaunchHeightFactorAdd, -factorSpan, factorSpan, 0f, nameof(SkillModifier.LaunchHeightFactorAdd)),
+            PullIn = pull,
+            CooldownTicks = Range(o.CooldownTicks, -MaxCooldownTicks, MaxCooldownTicks, nameof(SkillModifier.CooldownTicks)),
+            MpCost = Range(o.MpCost, -MaxMpCost, MaxMpCost, nameof(SkillModifier.MpCost)),
+            HitboxScale = Finite(o.HitboxScale, MinHitboxScale, MaxHitboxScale, 1f, nameof(SkillModifier.HitboxScale)),
+            LungeDistance = Finite(o.LungeDistance, -AttackData.MaxLungeDistance, AttackData.MaxLungeDistance, 0f, nameof(SkillModifier.LungeDistance)),
+        };
+    }
+}

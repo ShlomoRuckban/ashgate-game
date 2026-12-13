@@ -1,0 +1,556 @@
+using System.Numerics;
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Input;
+using Ashgate.Combat.Skills;
+using static Ashgate.Combat.Tests.Skills.SkillSamples;
+
+namespace Ashgate.Combat.Tests.Skills;
+
+public class SkillSanitizeTests
+{
+    [Fact]
+    public void The_samples_and_the_defaults_are_clean()
+    {
+        foreach (var s in SkillSamples.Set.Append(new SkillData()))
+        {
+            s.Sanitized(out var problems);
+            Assert.Empty(problems);
+        }
+    }
+
+    [Fact]
+    public void A_skill_listing_itself_as_a_cancel_target_loses_that_entry()
+    {
+        var s = (Lunge with { CancelInto = ["warrior.lunge", "warrior.rise"] }).Sanitized(out var problems);
+        Assert.Equal(["warrior.rise"], s.CancelInto);
+        Assert.Contains(problems, p => p.Contains("itself"));
+    }
+
+    [Fact]
+    public void Empty_and_repeated_cancel_targets_are_dropped()
+    {
+        var s = (Lunge with { CancelInto = ["", "warrior.rise", "warrior.rise"] }).Sanitized(out var problems);
+        Assert.Equal(["warrior.rise"], s.CancelInto);
+        Assert.Equal(2, problems.Count);
+    }
+
+    [Fact]
+    public void A_rank_that_lowers_the_cooldown_below_the_skills_length_is_reported_and_raised()
+    {
+        // 34 ticks long; rank 3 would take the cooldown from 60 to 20, so its -40 becomes -26.
+        var s = (Lunge with { CooldownTicks = 60, RankChanges = [new(), new() { CooldownTicks = -40 }], Milestones = [] }).Sanitized(out var problems);
+        Assert.Equal("warrior.lunge rank 3 CooldownTicks -40 would take the cooldown under the skill's 34 ticks; using -26", Assert.Single(problems));
+        Assert.Equal(-26, s.RankChanges[1].CooldownTicks);
+        Assert.Equal(60, s.Resolve(2).CooldownTicks);
+        Assert.Equal(34, s.Resolve(3).CooldownTicks);
+        s.Sanitized(out problems);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void A_modifier_that_lowers_the_cooldown_below_the_skills_length_is_reported_and_raised()
+    {
+        // 120 - 30 (rank 3) - 60 (the rank 5 pick "fast") = 30 < 34, so "fast" becomes -56.
+        var s = (Lunge with { CooldownTicks = 120 }).Sanitized(out var problems);
+        var line = Assert.Single(problems);
+        Assert.Contains("rank 5 modifier 'fast'", line);
+        Assert.Contains("using -56", line);
+        Assert.Equal(-56, s.FindModifier("fast")!.Value.Modifier.CooldownTicks);
+        Assert.Equal(34, s.Resolve(5, "fast").CooldownTicks);
+        Assert.Equal(34, s.Resolve(5, "pull", "fast").CooldownTicks);
+        Assert.Equal(90, s.Resolve(5, "cheap").CooldownTicks);
+    }
+
+    [Fact]
+    public void A_rank_and_a_pick_lowering_the_cooldown_together_are_both_raised_and_sanitizing_again_is_clean()
+    {
+        // From 100: rank 2 -10 and the rank 2 pick -70 would give 20, 14 short of 34; the rank's change goes first (to 0), then the pick (to -66).
+        var s = (Lunge with
+        {
+            CooldownTicks = 100, RankChanges = [new() { CooldownTicks = -10 }],
+            Milestones = [new() { Rank = 2, Options = [new() { Id = "quick", CooldownTicks = -70 }, new() { Id = "slow", CooldownTicks = 20 }] }],
+        }).Sanitized(out var problems);
+        Assert.Equal(2, problems.Count);
+        Assert.Equal(0, s.RankChanges[0].CooldownTicks);
+        Assert.Equal(-66, s.FindModifier("quick")!.Value.Modifier.CooldownTicks);
+        Assert.Equal(20, s.FindModifier("slow")!.Value.Modifier.CooldownTicks);
+        Assert.All(s.AllVariants(), v => Assert.True(v.CooldownTicks >= 34));
+        Assert.Equal(34, s.Resolve(2, "quick").CooldownTicks);
+        s.Sanitized(out problems);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void A_cooldown_shorter_than_the_skill_at_rank_1_is_reported()
+    {
+        var s = (Bulwark with { CooldownTicks = 10 }).Sanitized(out var problems);
+        Assert.Single(problems);
+        Assert.Equal(40, s.CooldownTicks);
+        Assert.All(s.AllVariants(), v => Assert.Equal(40, v.CooldownTicks));
+    }
+
+    [Fact]
+    public void A_directed_sequence_skill_gets_turn_factor_0()
+    {
+        var s = (Bulwark with { Frames = Bulwark.Frames with { TurnSpeedFactor = 0.5f } }).Sanitized(out var problems);
+        Assert.Equal(0f, s.Frames.TurnSpeedFactor);
+        Assert.Contains(problems, p => p.Contains(nameof(AttackData.TurnSpeedFactor)));
+    }
+
+    [Fact]
+    public void A_skill_without_a_sequence_keeps_its_turn_factor()
+    {
+        var skillbar = (Lunge with { Frames = Lunge.Frames with { TurnSpeedFactor = 0.5f } }).Sanitized(out var problems);
+        Assert.Equal(0.5f, skillbar.Frames.TurnSpeedFactor);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void A_sequence_needs_the_basic_set_and_a_long_press_needs_a_sequence()
+    {
+        var s = (Lunge with { Sequence = InputSequence.Parse("S+L"), LongPress = true }).Sanitized(out var problems);
+        Assert.Null(s.Sequence);
+        Assert.False(s.LongPress);
+        Assert.Equal(2, problems.Count);
+        var side = (Rise with { Sequence = InputSequence.Parse("A+L"), LongPress = true }).Sanitized(out problems);
+        Assert.True(side.LongPress);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void An_ultimate_costs_no_mp_and_has_no_cooldown()
+    {
+        var s = (Lunge with { Role = SkillRole.Ultimate, MpCost = 20, CooldownTicks = 300 }).Sanitized(out var problems);
+        Assert.Equal(0, s.MpCost);
+        Assert.Equal(0, s.CooldownTicks);
+        Assert.Equal(2, problems.Count);
+    }
+
+    [Theory]
+    [InlineData("Warrior.Lunge")]
+    [InlineData("")]
+    [InlineData("warrior..lunge")]
+    [InlineData("warrior lunge")]
+    [InlineData("warrior.r3")]
+    [InlineData("h1.lunge")]
+    public void A_bad_id_falls_back(string id)
+    {
+        var s = (Lunge with { Id = id }).Sanitized(out var problems);
+        Assert.Equal("skill", s.Id);
+        Assert.Contains(problems, p => p.Contains(nameof(SkillData.Id)));
+    }
+
+    [Theory]
+    [InlineData("warrior.lunge")]
+    [InlineData("warrior.r3x")]
+    [InlineData("shaman.h_1")]
+    public void Good_ids_are_kept(string id)
+    {
+        Assert.Equal(id, (Lunge with { Id = id, CancelInto = [] }).Sanitized(out _).Id);
+    }
+
+    [Fact]
+    public void Bad_costs_cooldowns_ranks_and_enums_fall_back()
+    {
+        var s = (Lunge with
+        {
+            MpCost = -1, CooldownTicks = -5, MaxRank = 0, Section = (SkillSection)9, Role = (SkillRole)9, StartsOn = (SkillStart)9,
+            ClassId = " ", RankChanges = [], Milestones = [],
+        }).Sanitized(out var problems);
+        var d = new SkillData();
+        Assert.Equal(d.MpCost, s.MpCost);
+        Assert.Equal(d.CooldownTicks, s.CooldownTicks);
+        Assert.Equal(d.MaxRank, s.MaxRank);
+        Assert.Equal(d.Section, s.Section);
+        Assert.Equal(d.Role, s.Role);
+        Assert.Equal(d.StartsOn, s.StartsOn);
+        Assert.Equal(d.ClassId, s.ClassId);
+        Assert.Equal(7, problems.Count);
+    }
+
+    [Fact]
+    public void Frames_are_sanitized_and_their_hit_fields_zeroed()
+    {
+        var s = (Lunge with { Frames = Lunge.Frames with { ActiveTicks = 0, Damage = 40, HitStopTicks = 5, KnockbackDistance = 1f, CancelledBy = AttackCancels.Dodge | AttackCancels.Launcher } })
+            .Sanitized(out var problems);
+        Assert.Equal(new AttackData().ActiveTicks, s.Frames.ActiveTicks);
+        Assert.Equal(0, s.Frames.Damage);
+        Assert.Equal(0, s.Frames.HitStopTicks);
+        Assert.Equal(0f, s.Frames.KnockbackDistance);
+        Assert.Equal("warrior.lunge", s.Frames.Id);
+        Assert.Equal(AttackCancels.Dodge, s.Frames.CancelledBy);
+        Assert.Contains(problems, p => p.Contains("frames") && p.Contains(nameof(AttackData.ActiveTicks)));
+        Assert.Contains(problems, p => p.Contains(nameof(AttackCancels.Launcher)));
+    }
+
+    [Fact]
+    public void Hit_windows_are_clipped_to_the_active_ticks()
+    {
+        // Active ticks 8-13.
+        var s = (Lunge with { Hits = [Hit(5, 9, 10), Hit(13, 20, 10), Hit(20, 25, 10)] }).Sanitized(out var problems);
+        Assert.Equal([new TickWindow(8, 9), new TickWindow(13, 13), new TickWindow(8, 13)], s.Hits.Select(h => h.Window));
+        Assert.Equal(3, problems.Count);
+    }
+
+    [Fact]
+    public void Rank_and_modifier_extra_hits_are_clipped_too()
+    {
+        var s = (Lunge with { RankChanges = [new() { ExtraHits = [Hit(30, 31, 5)] }] }).Sanitized(out var problems);
+        Assert.Equal(new TickWindow(8, 13), s.RankChanges[0].ExtraHits[0].Window);
+        Assert.Single(problems);
+        Assert.Contains("rank 2 extra hit 1", problems[0]);
+    }
+
+    [Fact]
+    public void Bad_hit_values_fall_back_or_are_clamped()
+    {
+        var bad = new SkillHit
+        {
+            Window = new(8, 9), Damage = -1, HitboxSize = new Vector3(0, 1, 1), HitboxOffset = new Vector3(9, 0, 0), Kind = AttackKind.DownAttack,
+            HitStopTicks = 99, KnockbackDistance = float.NaN, KnockbackTicks = 0, Mode = (KnockbackMode)7, PullStopDistance = 2f,
+            PoiseDamage = -3, BreakDamage = -4, LaunchHeightFactor = 3f,
+        };
+        var h = (Lunge with { Hits = [bad] }).Sanitized(out var problems).Hits[0];
+        var d = new SkillHit();
+        Assert.Equal(d.Damage, h.Damage);
+        Assert.Equal(d.HitboxSize, h.HitboxSize);
+        Assert.Equal(new Vector3(new SkillLimits().MaxHitboxReach - d.HitboxSize.X / 2, 0, 0), h.HitboxOffset);
+        Assert.Equal(AttackKind.Basic, h.Kind);
+        Assert.Equal(HitReaction.MaxHitStopTicks, h.HitStopTicks);
+        Assert.Equal(d.KnockbackDistance, h.KnockbackDistance);
+        Assert.Equal(d.KnockbackTicks, h.KnockbackTicks);
+        Assert.Equal(KnockbackMode.Away, h.Mode);
+        Assert.Equal(0f, h.PullStopDistance);
+        Assert.Null(h.PoiseDamage);
+        Assert.Null(h.BreakDamage);
+        Assert.Equal(AttackSpec.MaxLaunchHeightFactor, h.LaunchHeightFactor);
+        Assert.Equal(12, problems.Count);
+    }
+
+    [Theory]
+    [InlineData(0.5f, HitReaction.MinPullStopDistance)]
+    [InlineData(4f, HitReaction.MaxPullStopDistance)]
+    [InlineData(float.NaN, HitReaction.MinPullStopDistance)]
+    public void A_pull_in_hit_keeps_its_stop_within_the_resolvers_limits(float stop, float expected)
+    {
+        var h = (Lunge with { Hits = [Hit(8, 9, 10) with { Mode = KnockbackMode.PullIn, PullStopDistance = stop }] }).Sanitized(out var problems).Hits[0];
+        Assert.Equal(expected, h.PullStopDistance);
+        Assert.Single(problems);
+        var spec = h.ToSpec("x");
+        Assert.Equal(spec.Reaction, spec.Reaction.Clamped());
+    }
+
+    [Fact]
+    public void Self_effect_windows_are_clipped_to_the_skill()
+    {
+        // 40 ticks: 0-39.
+        var s = (Bulwark with { GuardWindow = new(-5, 10), SuperArmorWindow = new(30, 60), InvulnerableWindow = new(50, 60) }).Sanitized(out var problems);
+        Assert.Equal(new TickWindow(0, 10), s.GuardWindow);
+        Assert.Equal(new TickWindow(30, 39), s.SuperArmorWindow);
+        Assert.True(s.InvulnerableWindow.IsEmpty);
+        Assert.Equal(3, problems.Count);
+    }
+
+    [Fact]
+    public void Rank_changes_past_the_max_rank_are_dropped_and_bad_ones_fixed()
+    {
+        var s = (Lunge with
+        {
+            MaxRank = 3, Milestones = [],
+            RankChanges = [new() { DamagePercent = 5000 }, new() { CooldownTicks = 99_999 }, new(), new()],
+        }).Sanitized(out var problems);
+        Assert.Equal(2, s.RankChanges.Count);
+        Assert.Equal(0, s.RankChanges[0].DamagePercent);
+        Assert.Equal(0, s.RankChanges[1].CooldownTicks);
+        Assert.Equal(3, problems.Count);
+    }
+
+    [Fact]
+    public void Modifiers_live_only_at_milestone_ranks_2_to_max_with_two_options_each()
+    {
+        SkillModifier M(string id) => new() { Id = id };
+        var s = (Lunge with
+        {
+            MaxRank = 4, RankChanges = [],
+            Milestones =
+            [
+                new() { Rank = 1, Options = [M("a"), M("b")] },
+                new() { Rank = 5, Options = [M("c"), M("d")] },
+                new() { Rank = 2, Options = [M("e")] },
+                new() { Rank = 3, Options = [M("f"), M("g")] },
+                new() { Rank = 3, Options = [M("h"), M("i")] },
+                new() { Rank = 4, Options = [M("f"), M("j")] },
+            ],
+        }).Sanitized(out var problems);
+        Assert.Equal([3], s.Milestones.Select(m => m.Rank));
+        Assert.Equal(["f", "g"], s.Milestones[0].Options.Select(o => o.Id));
+        Assert.Equal(5, problems.Count);
+        Assert.False(s.TryResolve(4, ["a"], out _, out _));
+    }
+
+    [Theory]
+    [InlineData("Pull")]
+    [InlineData("r3")]
+    [InlineData("h2")]
+    [InlineData("a.b")]
+    [InlineData("")]
+    public void A_bad_modifier_id_drops_its_milestone(string id)
+    {
+        var s = (Lunge with { Milestones = [new() { Rank = 3, Options = [new() { Id = id }, new() { Id = "ok" }] }] }).Sanitized(out var problems);
+        Assert.Empty(s.Milestones);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void Bad_modifier_values_are_fixed()
+    {
+        var m = new SkillModifier
+        {
+            Id = "bad", DamagePercent = -500, LaunchHeightFactorAdd = float.PositiveInfinity, PullIn = new PullInChange(9f, -1f),
+            CooldownTicks = 50_000, MpCost = 20_000, HitboxScale = 0f, LungeDistance = float.NaN,
+        };
+        var s = (Lunge with { Milestones = [new() { Rank = 3, Options = [m, new() { Id = "ok" }] }] }).Sanitized(out var problems);
+        var o = s.Milestones[0].Options[0];
+        Assert.Equal(0, o.DamagePercent);
+        Assert.Equal(0f, o.LaunchHeightFactorAdd);
+        Assert.Null(o.PullIn);
+        Assert.Equal(0, o.CooldownTicks);
+        Assert.Equal(0, o.MpCost);
+        Assert.Equal(1f, o.HitboxScale);
+        Assert.Equal(0f, o.LungeDistance);
+        Assert.Equal(8, problems.Count);
+    }
+
+    [Fact]
+    public void Null_lists_and_entries_become_empty_or_defaults()
+    {
+        var s = (Lunge with { Hits = null!, CancelInto = null!, RankChanges = [null!], Milestones = null!, Frames = null! }).Sanitized(out var problems);
+        Assert.Empty(s.Hits);
+        Assert.Empty(s.CancelInto);
+        Assert.Empty(s.Milestones);
+        Assert.Single(s.RankChanges);
+        Assert.Single(problems); // the missing frames
+        Assert.Equal(new SkillData().TotalTicks, s.TotalTicks);
+    }
+
+    [Fact]
+    public void Sanitizing_a_clean_skill_again_changes_nothing()
+    {
+        var once = (Lunge with { CancelInto = ["warrior.lunge"], Hits = [Hit(1, 30, 5)] }).Sanitized(out _);
+        var twice = once.Sanitized(out var problems);
+        Assert.Empty(problems);
+        Assert.Equal(once.Hits, twice.Hits);
+        Assert.Equal(once.CancelInto, twice.CancelInto);
+    }
+
+    private static void AssertInsideLimits(SkillHit h, SkillLimits limits)
+    {
+        foreach (var (size, offset) in new[] { (h.HitboxSize.X, h.HitboxOffset.X), (h.HitboxSize.Y, h.HitboxOffset.Y), (h.HitboxSize.Z, h.HitboxOffset.Z) })
+        {
+            Assert.True(size <= limits.MaxHitboxSize, $"size {h.HitboxSize}");
+            Assert.True(Math.Abs(offset) + size / 2 <= limits.MaxHitboxReach + 1e-4f, $"offset {h.HitboxOffset} size {h.HitboxSize}");
+        }
+    }
+
+    [Fact]
+    public void A_huge_hitbox_is_capped_and_scaling_picks_keep_it_inside_the_limits()
+    {
+        var limits = new SkillLimits();
+        var huge = Lunge with
+        {
+            Hits = [Hit(8, 10, 20) with { HitboxSize = new Vector3(500f), HitboxOffset = new Vector3(0f, 1f, -5f) }, Hit(12, 13, 15) with { HitboxSize = new Vector3(3f), HitboxOffset = new Vector3(0f, 1f, -4f) }],
+            Milestones =
+            [
+                new() { Rank = 3, Options = [new() { Id = "big", HitboxScale = 4f }, new() { Id = "x" }] },
+                new() { Rank = 5, Options = [new() { Id = "huge", HitboxScale = 4f }, new() { Id = "y" }] },
+            ],
+        };
+        var s = huge.Sanitized(out var problems);
+        Assert.Equal(new Vector3(limits.MaxHitboxSize), s.Hits[0].HitboxSize);
+        Assert.Contains(problems, p => p.Contains("HitboxSize") && p.Contains("at most"));
+        Assert.Contains(problems, p => p.Contains("HitboxOffset") && p.Contains("edge"));
+        foreach (var hit in s.Hits) AssertInsideLimits(hit, limits);
+        foreach (var v in s.AllVariants())
+            foreach (var h in v.Hits) AssertInsideLimits(h.Hit, limits);
+        // The second hit, 3 m scaled 16 times, is held at the size limit and moved in to keep its edge inside the reach.
+        var scaled = s.Resolve(5, "big", "huge").Hits[1].Hit;
+        Assert.Equal(new Vector3(limits.MaxHitboxSize), scaled.HitboxSize);
+
+        var tight = new SkillLimits { MaxHitboxSize = 2f, MaxHitboxReach = 3f };
+        var t = huge.Sanitized(out _, tight);
+        Assert.Same(tight, t.Limits);
+        foreach (var v in t.AllVariants())
+            foreach (var h in v.Hits) AssertInsideLimits(h.Hit, tight);
+    }
+
+    [Fact]
+    public void A_hit_above_the_damage_limit_is_capped_and_ranks_cant_push_it_past()
+    {
+        var s = (Lunge with { Hits = [Hit(8, 10, int.MaxValue), Hit(12, 13, int.MaxValue)] }).Sanitized(out var problems);
+        Assert.All(s.Hits, h => Assert.Equal(SkillHit.MaxDamage, h.Damage));
+        Assert.Equal(2, problems.Count(p => p.Contains("Damage") && p.Contains("at most")));
+        var r5 = s.Resolve(5);
+        Assert.All(r5.Hits, h => Assert.True(h.Hit.Damage <= SkillHit.MaxDamage));
+        Assert.Equal(r5.Hits.Sum(h => (long)h.Hit.Damage), r5.TotalDamage);
+    }
+
+    [Theory]
+    [InlineData("S+L", SkillStart.Air)]
+    [InlineData("S+L", SkillStart.Both)]
+    [InlineData("W+R S+L", SkillStart.Both)]
+    public void An_air_skill_cant_take_the_air_slams_input(string sequence, SkillStart start)
+    {
+        var s = (Rise with { Sequence = InputSequence.Parse(sequence), StartsOn = start }).Sanitized(out var problems);
+        Assert.Equal(SkillStart.Ground, s.StartsOn);
+        Assert.Contains(problems, p => p.Contains("air slam"));
+    }
+
+    [Theory]
+    [InlineData("S+L", SkillStart.Ground)]
+    [InlineData("S+R", SkillStart.Air)]
+    [InlineData("W+L", SkillStart.Both)]
+    public void Other_sequences_keep_their_start(string sequence, SkillStart start)
+    {
+        var s = (Rise with { Sequence = InputSequence.Parse(sequence), StartsOn = start, Frames = Rise.Frames with { TurnSpeedFactor = 0f } }).Sanitized(out var problems);
+        Assert.Equal(start, s.StartsOn);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Milestones_past_the_limit_are_dropped()
+    {
+        var many = Lunge with
+        {
+            MaxRank = 10, RankChanges = [],
+            Milestones = Enumerable.Range(2, 9).Select(r => new SkillMilestone { Rank = r, Options = [new() { Id = $"a{r}" }, new() { Id = $"b{r}" }] }).ToList(),
+        };
+        var s = many.Sanitized(out var problems);
+        Assert.Equal([2, 3, 4], s.Milestones.Select(m => m.Rank));
+        Assert.Equal(6, problems.Count(p => p.Contains("milestones per skill")));
+        Assert.Equal(1 + 3 + 9 + 27 * 7, s.AllVariants().Count());
+        Assert.Single(many.Sanitized(out _, new SkillLimits { MaxMilestones = 1 }).Milestones);
+    }
+
+    [Fact]
+    public void Hits_past_the_limit_are_dropped_at_every_rank_and_pick()
+    {
+        var limits = new SkillLimits { MaxHits = 4 };
+        var s = (Lunge with
+        {
+            Hits = [Hit(8, 8, 1), Hit(9, 9, 1), Hit(10, 10, 1)],
+            RankChanges = [new() { ExtraHits = [Hit(11, 11, 1)] }, new() { ExtraHits = [Hit(12, 12, 1)] }],
+            Milestones = [new() { Rank = 3, Options = [new() { Id = "more", ExtraHits = [Hit(13, 13, 1)] }, new() { Id = "x" }] }],
+        }).Sanitized(out var problems, limits);
+        Assert.Equal(3, s.Hits.Count);
+        Assert.Single(s.RankChanges[0].ExtraHits);
+        Assert.Empty(s.RankChanges[1].ExtraHits);
+        Assert.Empty(s.Milestones[0].Options[0].ExtraHits);
+        Assert.Equal(2, problems.Count(p => p.Contains("hits per skill")));
+        Assert.All(s.AllVariants(), v => Assert.True(v.Hits.Count <= limits.MaxHits));
+        var twenty = (Lunge with { Hits = Enumerable.Range(0, 20).Select(_ => Hit(8, 8, 5)).ToList(), RankChanges = [], Milestones = [] }).Sanitized(out _);
+        Assert.Equal(new SkillLimits().MaxHits, twenty.Hits.Count);
+    }
+
+    [Theory]
+    [InlineData("R")]
+    [InlineData("L")]
+    [InlineData("N+L")]
+    [InlineData("S+R L")]
+    [InlineData("Jump")]
+    public void A_basic_set_sequence_with_an_undirected_step_is_refused(string sequence)
+    {
+        var s = (Bulwark with { Sequence = InputSequence.Parse(sequence), Frames = Bulwark.Frames with { TurnSpeedFactor = 0.5f } }).Sanitized(out var problems);
+        Assert.Null(s.Sequence);
+        Assert.Equal(SkillRole.Normal, s.Role);
+        Assert.Equal(0.5f, s.Frames.TurnSpeedFactor);
+        Assert.Contains(problems, p => p.Contains("needs W, A, S or D held on every step"));
+    }
+
+    [Fact]
+    public void A_basic_set_skill_without_a_sequence_is_reported()
+    {
+        var s = (Rise with { Sequence = null }).Sanitized(out var problems);
+        Assert.Equal(SkillRole.Normal, s.Role);
+        Assert.Contains(problems, p => p.Contains("needs a Sequence"));
+    }
+
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(-1f)]
+    [InlineData(float.NaN)]
+    public void A_pull_in_modifier_that_pulls_nowhere_is_dropped(float distance)
+    {
+        var s = (Lunge with { Milestones = [new() { Rank = 3, Options = [new() { Id = "pull", PullIn = new PullInChange(1.5f, distance) }, new() { Id = "x" }] }] }).Sanitized(out var problems);
+        Assert.Null(s.Milestones[0].Options[0].PullIn);
+        Assert.Single(problems, p => p.Contains("PullIn Distance"));
+        var hits = s.Resolve(3, "pull").Hits;
+        Assert.All(hits, h => Assert.Equal(KnockbackMode.Away, h.Hit.Mode));
+        Assert.Equal(0.3f, hits[0].Hit.KnockbackDistance);
+    }
+
+    [Fact]
+    public void Poise_and_break_damage_are_capped_and_scale_with_ranks_and_picks()
+    {
+        var s = (Lunge with
+        {
+            Hits = [Hit(8, 10, 20) with { PoiseDamage = 2_000_000_000, BreakDamage = 2_000_000_000 }, Hit(12, 13, 15) with { PoiseDamage = 50, BreakDamage = 10 }],
+        }).Sanitized(out var problems);
+        Assert.Equal(SkillHit.MaxDamage, s.Hits[0].PoiseDamage);
+        Assert.Equal(SkillHit.MaxDamage, s.Hits[0].BreakDamage);
+        Assert.Equal(2, problems.Count);
+        // Rank 2 adds 10 %: damage 15 -> 17 (16.5 rounds up), poise 50 -> 55, break 10 -> 11; a hit without its own stays null.
+        var r2 = s.Resolve(2).Hits[1].Hit;
+        Assert.Equal((17, 55, 11), (r2.Damage, r2.PoiseDamage, r2.BreakDamage));
+        Assert.Null(Lunge.Sanitized(out _).Resolve(2).Hits[1].Hit.PoiseDamage);
+        Assert.Equal(SkillHit.MaxDamage, s.Resolve(5).Hits[0].Hit.BreakDamage);
+    }
+
+    [Fact]
+    public void Sanitizing_sanitized_data_finds_nothing()
+    {
+        var messy = Lunge with
+        {
+            Id = "Bad Id", CooldownTicks = 40, MpCost = -3, LongPress = true, Role = SkillRole.BasicSet, Sequence = InputSequence.Parse("L"),
+            Hits = [Hit(0, 99, int.MaxValue) with { HitboxSize = new Vector3(99f), PoiseDamage = -1, Mode = KnockbackMode.PullIn, PullStopDistance = 9f }],
+            RankChanges = [new() { CooldownTicks = -30, DamagePercent = 5000 }, new() { ExtraHits = Enumerable.Range(0, 30).Select(_ => Hit(8, 8, 1)).ToList() }],
+            Milestones =
+            [
+                new() { Rank = 2, Options = [new() { Id = "a", CooldownTicks = -99, PullIn = new PullInChange(0f, 0f) }, new() { Id = "b", HitboxScale = 9f }] },
+                new() { Rank = 3, Options = [new() { Id = "c" }] },
+                new() { Rank = 4, Options = [new() { Id = "d", CooldownTicks = -50 }, new() { Id = "e" }] },
+            ],
+            SuperArmorWindow = new(-5, 999), CancelInto = ["Bad Id", "", "x", "x"],
+        };
+        var once = messy.Sanitized(out var first);
+        Assert.NotEmpty(first);
+        once.Sanitized(out var second);
+        Assert.Empty(second);
+        foreach (var sample in SkillSamples.Set.Select(x => x with { CooldownTicks = 35 }))
+        {
+            sample.Sanitized(out _).Sanitized(out var again);
+            Assert.Empty(again);
+        }
+    }
+
+    [Fact]
+    public void Default_limits_are_clean_and_bad_ones_fall_back()
+    {
+        var d = new SkillLimits();
+        Assert.Same(d, d.Sanitized(out var problems));
+        Assert.Empty(problems);
+        var bad = new SkillLimits { MaxHitboxSize = float.NaN, MaxHitboxReach = -1f, MaxMilestones = 0, MaxHits = 999 }.Sanitized(out problems);
+        Assert.Equal(d, bad);
+        Assert.Equal(4, problems.Count);
+        var wide = new SkillLimits { MaxHitboxSize = 20f, MaxHitboxReach = 5f }.Sanitized(out problems);
+        Assert.Equal(d, wide);
+        Assert.Single(problems);
+        // Past the caps, the rank and pick sets (and hits per set) would grow too far to check.
+        var many = new SkillLimits { MaxMilestones = 5, MaxHits = 65 }.Sanitized(out problems);
+        Assert.Equal(d, many);
+        Assert.Equal(2, problems.Count);
+        var atCaps = new SkillLimits { MaxMilestones = SkillLimits.MaxMilestonesCap, MaxHits = SkillLimits.MaxHitsCap };
+        Assert.Same(atCaps, atCaps.Sanitized(out problems));
+        Assert.Equal((4, 64), (SkillLimits.MaxMilestonesCap, SkillLimits.MaxHitsCap));
+    }
+}

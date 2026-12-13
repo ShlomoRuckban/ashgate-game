@@ -6,8 +6,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 - **Release M3: Combat core** (#96) is merged into `main` and tagged `v0.3.0`. The M3 playtest follow-ups M3.9 to M3.12 are merged into `dev` (#100, #103, #104, #105); SR judges their feel with the next playtest.
 - 48 M3 working assumptions are posted on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
-- **M5: Skills** is planned in `plan/M5-skills.md` (M5.0, #23): 18 tasks in two orchestrator chats (see its "Chat split"). Gates work as in M3 and M4: M5.6b (Wrath, the one gate) merges on approval and SR playtests at the release. No M5 task depends on M4.5c (#114).
-  - **First chat** (engine-free): M5.1c hit effects (#149), M5.1a skill data format (#24), M5.1b MP and cooldowns (#148), M5.2a skill input matching (#25), M5.3a skillbar rules (#26), M5.4a skill tree rules (#27), M5.6a Wrath gauge (#29), M5.7a EXP and levels (#30), M5.2b skills in the motor (#150), M5.2d long presses (#151).
+- **M5: Skills** is planned in `plan/M5-skills.md` (M5.0, #23): 19 tasks (M5.9 added during the run) in two orchestrator chats (see its "Chat split"). Gates work as in M3 and M4: M5.6b (Wrath, the one gate) merges on approval and SR playtests at the release. No M5 task depends on M4.5c (#114).
+  - **First chat** (engine-free, except the M5.9 Godot fix): M5.9 shape RID leak at exit (#172), M5.1c hit effects (#149), M5.1a skill data format (#24), M5.1b MP and cooldowns (#148), M5.2a skill input matching (#25), M5.3a skillbar rules (#26), M5.4a skill tree rules (#27), M5.6a Wrath gauge (#29), M5.7a EXP and levels (#30), M5.2b skills in the motor (#150), M5.2d long presses (#151).
   - **Second chat:** M5.2c skills in the game (#152), M5.3b skillbar in the game (#153), M5.5a Warrior base skills (#28), M5.4b skill window (#154), M5.7b EXP and levels in the game (#155), M5.8 shield charge (#156), M5.5b advanced branches (#157), M5.6b Wrath and the ultimates (#158, gate), then the summary docs PR and the release PR.
   - Task graph: M5.1c, M5.6a and M5.7a start together. M5.1c → M5.1a → M5.1b, M5.4a; M5.1b → M5.2a; M5.1a + M5.1b → M5.3a; M5.1a + M5.1b + M5.1c + M5.2a → M5.2b → M5.2d; M5.2b + M5.2d + M5.3a + M5.4a → M5.2c; M5.2c + M5.3a → M5.3b; M5.3b + M5.4a → M5.5a → M5.4b, M5.8; M5.4b + M5.7a → M5.7b; M5.4b + M5.7b → M5.5b; M5.5b + M5.6a → M5.6b.
   - The 19 M5 working assumptions and the plan's 13 "Questions for SR" are posted on #52 (prefix "M5 plan:"). None blocks a task: the branch identities are placeholders in data.
@@ -40,9 +40,12 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   | before (`origin/dev`) | 0 | 14 | 12 | 25 |
   | after | 0 | 0 | 0 | 0 |
 
-  After the fix no RID leak line of any type is left under the probe. Full runs: three full `tools/run-scenarios.sh` runs after all three parts, 270 of 270 each, no `leaked` line in any log (three earlier runs with part 1 alone were clean too).
+  After the fix no RID leak line of any type is left under the probe. Full runs: three full `tools/run-scenarios.sh` runs after all three parts, 270 of 270 each, no `leaked` line in any log (three earlier runs with part 1 alone were clean too). The logs are outside the repo, in the worker's scratchpad: `m5.9-full2-1.log`, `m5.9-full2-2.log`, `m5.9-full2-3.log` (full fix), `m5.9-full-1.log` to `m5.9-full-3.log` (part 1), and the probe logs `m5.9-probe-before-*.log` / `m5.9-probe-after-*.log`.
 - **Side finding:** under the probe a few non-RID `Leaked unsafe reference` lines are left (3 `StyleBoxFlat` from the UI autoloads; in `boot` also the player's config resources). They become garbage during teardown after `Quit`, so they could only leak if a GC runs during teardown; not changed here.
-- Review agents: pending (run by the orchestrator).
+- **Left for later** (designer hand-offs):
+  - The player's normal quit (`SystemMenu.QuitHandler`, a bare `GetTree().Quit()`, and closing the window) has no scene free plus GC flush, so a rare `leaked at exit` line can still show in `Ashgate.console.exe`. Harmless; if it ever shows, mirror the runner's teardown there.
+  - Meshes made in code are left to the GC (`Enemy.cs:635`, `GuardSpark`, `HitSpark`, the `Hitbox` debug volume, `PracticeHazard`, `ProjectileNode`, `TelegraphZoneNode`, `HitboxOverlay`). The runner's teardown covers them in CI; they only matter for that quit path.
+- Review agents: test-runner 270/270, no leak lines; plan-reviewer READY (4 doc nits fixed); designer no findings (2 hand-offs recorded).
 
 ## 2026-12-13: M5.2a Skill input matching (engine-free)
 

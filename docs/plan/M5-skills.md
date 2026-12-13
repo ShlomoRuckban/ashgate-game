@@ -26,8 +26,8 @@ The M3 and M4 rule carries over (SR decided it for M3, M4 and M5). The `Gate: SR
 
 ## Chat split
 
-M5 has 18 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
-1. **First chat** (all engine-free, no Godot code): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b and M5.2d. It stops when all ten are merged and `dev` CI is green.
+M5 has 19 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
+1. **First chat** (engine-free, except the M5.9 Godot fix): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d and M5.9. It stops when all eleven are merged and `dev` CI is green.
 2. **Second chat:** M5.2c, M5.3b, M5.5a, M5.4b, M5.7b, M5.8, M5.5b and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
 
 No task of the second chat is needed by a task of the first.

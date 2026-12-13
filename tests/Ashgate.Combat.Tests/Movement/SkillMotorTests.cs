@@ -43,7 +43,8 @@ public class SkillMotorTests
     private sealed class Rig
     {
         public Rig(IReadOnlyList<SkillData>? skills = null, int maxMp = 100, GuardTuning? guard = null,
-            AttackCancels basic = AttackCancels.Dodge | AttackCancels.Skill | AttackCancels.Guard, bool wrathFull = false)
+            AttackCancels basic = AttackCancels.Dodge | AttackCancels.Skill | AttackCancels.Guard, bool wrathFull = false, DodgeTuning? dodge = null,
+            ReactionTuning? reactions = null)
         {
             WrathFull = wrathFull;
             Data = skills ?? DefaultSkills;
@@ -56,7 +57,7 @@ public class SkillMotorTests
             var c = AttackSim.Chain();
             AttackData With(AttackData a) => a with { CancelledBy = basic };
             var chains = c with { Left = c.Left.Select(With).ToArray(), Right = c.Right.Select(With).ToArray() };
-            Sim = new AttackSim(chains, guard: guard, skills: buffer => new BufferedSkillActions(buffer,
+            Sim = new AttackSim(chains, dodge, guard: guard, reactions: reactions, skills: buffer => new BufferedSkillActions(buffer,
                 new SkillInput(Data, id => Learned.Contains(id) && Resolved.TryGetValue(id, out var s) ? s : null, new SkillInputTuning()),
                 User, slot => Slots.GetValueOrDefault(slot), wrathFull: () => WrathFull));
         }
@@ -298,8 +299,10 @@ public class SkillMotorTests
         var r = new Rig();
         r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
         var rise = r.Sim.Now;
-        r.Sim.IdleUntil(rise + 13);
+        // A click before the chain window waits for its first tick (tick 14), 9 ticks later.
+        r.Sim.IdleUntil(rise + 4);
         r.Sim.Tick(CommandKind.AttackLeft);
+        r.Sim.IdleUntil(rise + 20);
 
         Assert.Equal([(rise + 14, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts());
     }
@@ -334,7 +337,8 @@ public class SkillMotorTests
     [Fact]
     public void A_key_and_a_dodge_on_the_same_tick_dodge_and_the_key_is_dropped()
     {
-        var r = new Rig();
+        // A 5-tick dodge, so the key would still be inside its 18 ticks when the dodge ends.
+        var r = new Rig(dodge: new DodgeTuning { StartupTicks = 1, InvulnerableTicks = 2, RecoveryTicks = 2 });
         var e = r.Sim.Key(1, default, CommandKind.Dodge);
 
         Assert.True(e.HasFlag(MotorEvents.DodgeStarted));
@@ -386,7 +390,8 @@ public class SkillMotorTests
     [Fact]
     public void A_skill_key_pressed_on_the_first_floored_tick_never_fires_and_a_fresh_one_after_the_get_up_does()
     {
-        var r = new Rig();
+        // A short knockdown, so the key would still be inside its 18 ticks after the get-up (the game also holds press ages while reacting).
+        var r = new Rig(reactions: new ReactionTuning { KnockdownTicks = 4, GetUpTicks = 2, GetUpInvulnerableTicks = 0 });
         r.Motor.TakeHit(HitOutcome.Hit, Away, Swing with { KnocksDown = true }, AttackSim.Dt);
         r.Sim.Key(1);
         Assert.Equal(MotorState.KnockedDown, r.Motor.State);

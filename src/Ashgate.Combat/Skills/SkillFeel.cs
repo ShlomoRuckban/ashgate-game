@@ -364,9 +364,10 @@ public static class SkillFeel
                 ready[i] = Math.Max(1, uses[i].CooldownTicks);
                 longest = Math.Max(longest, end - runStart + Grow(i, 0, ready, end, 0));
             }
+        var visited = Math.Min(states, maxStates);
         return stopped
-            ? new RunLength(UpperBound(uses, horizonTicks), false)
-            : new RunLength((int)Math.Min(horizonTicks, longest), true);
+            ? new RunLength(UpperBound(uses, horizonTicks), false, visited)
+            : new RunLength((int)Math.Min(horizonTicks, longest), true, visited);
     }
 
     /// <summary>
@@ -527,6 +528,9 @@ public static class SkillFeel
     }
 }
 
-/// <summary>The longest run a feel search found, in ticks; when not <see cref="Exact"/>, an upper bound (the search hit its budget).</summary>
-public readonly record struct RunLength(int Ticks, bool Exact);
+/// <summary>
+/// The longest run a feel search found, in ticks; when not <see cref="Exact"/>, an upper bound (the search hit its
+/// budget). <see cref="States"/> is how many states the search visited, at most its budget.
+/// </summary>
+public readonly record struct RunLength(int Ticks, bool Exact, int States = 0);
 

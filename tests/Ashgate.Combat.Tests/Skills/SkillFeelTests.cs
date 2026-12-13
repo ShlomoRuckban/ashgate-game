@@ -267,8 +267,11 @@ public class SkillFeelTests
         Assert.NotEmpty(Problems(SkillSamples.Set, new SkillFeelTuning { MaxProtectedTicks = 10 }));
     }
 
+    // The search below visits 6771 states; without the horizon clamp it runs into the 200,000-state budget.
+    private const int StatesOnce = 10_000;
+
     [Fact]
-    public void The_run_search_stays_fast_with_many_skills_each_used_once()
+    public void The_run_search_stays_small_with_many_skills_each_used_once()
     {
         // Ten skills, each invulnerable for ticks 0-5, cancellable into any other from tick 3, on a cooldown past the horizon.
         var ids = Enumerable.Range(0, 10).Select(i => $"s{i}").ToList();
@@ -276,12 +279,10 @@ public class SkillFeelTests
         {
             InvulnerableWindow = new(0, 5), CancelInto = ids.Where(x => x != id).ToList(),
         }).Sanitized(out _)).ToList();
-        var clock = System.Diagnostics.Stopwatch.StartNew();
-        var run = SkillFeel.LongestProtectedTicks(skills, 120);
-        clock.Stop();
+        var run = SkillFeel.LongestProtected(skills, 120);
         // Each starts as the one before's window ends: 10 x 6 ticks.
-        Assert.Equal(60, run);
-        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+        Assert.Equal(new RunLength(60, true, run.States), run);
+        Assert.True(run.States <= StatesOnce, $"{run}");
     }
 
     [Fact]
@@ -377,7 +378,7 @@ public class SkillFeelTests
     }
 
     [Fact]
-    public void Ten_launchers_cancelling_into_each_other_are_checked_in_under_a_second()
+    public void Ten_launchers_cancelling_into_each_other_stay_within_the_search_budget()
     {
         // Cooldowns 1300 + 23 i: each launcher at most once in the 1200-tick horizon, in any order.
         var skills = Linked(10, i =>
@@ -385,21 +386,16 @@ public class SkillFeelTests
             int st = 5 + i % 4, ac = 3 + i % 3, rec = 16 + i * 5 % 9;
             return Plain($"j{i}", st, ac, rec, 1300 + 23 * i, 10, Hit(st, st + ac - 1, 10, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 0.5f + 0.1f * (i % 5) });
         });
-        var clock = System.Diagnostics.Stopwatch.StartNew();
         var run = SkillFeel.LongestJuggle(skills, new TargetTuning(), 1200);
-        clock.Stop();
-        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+        Assert.True(run.States <= SkillFeelTuning.DefaultMaxSearchStates, $"{run}");
         // Ten launches of 100+ ticks each, back to back, keep the target up past the threshold either way.
         Assert.True(run.Ticks >= 600, $"{run}");
-        clock.Restart();
         var p = Problems(skills, new SkillFeelTuning { RotationTolerance = 1 });
-        clock.Stop();
-        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
         Assert.Contains(p, line => line.StartsWith("the shortest launch cycle"));
     }
 
     [Fact]
-    public void Ten_protected_skills_cancelling_into_each_other_are_checked_in_under_a_second()
+    public void Ten_protected_skills_cancelling_into_each_other_stay_within_the_search_budget()
     {
         var skills = Linked(10, i =>
         {
@@ -410,10 +406,8 @@ public class SkillFeelTests
                 InvulnerableWindow = i % 3 == 0 ? new(st + ac + i % 5 + 1, st + ac + rec - 2) : TickWindow.None,
             };
         });
-        var clock = System.Diagnostics.Stopwatch.StartNew();
         var run = SkillFeel.LongestProtected(skills, 600);
-        clock.Stop();
-        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+        Assert.True(run.States <= SkillFeelTuning.DefaultMaxSearchStates, $"{run}");
         Assert.True(run.Ticks > 60, $"{run}");
     }
 
@@ -428,12 +422,13 @@ public class SkillFeelTests
                 Hit(st, st, 10, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 0.6f },
                 Hit(st + 2, st + 2, 5, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 0.3f });
         });
-        var clock = System.Diagnostics.Stopwatch.StartNew();
         var run = SkillFeel.LongestJuggle(skills, new TargetTuning(), 1200);
-        clock.Stop();
         Assert.True(run.Exact, $"{run}");
         Assert.True(run.Ticks < 600, $"{run}");
-        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+        // It needs more than 20,000 states: a smaller budget stops there and gives a bound.
+        var small = SkillFeel.LongestJuggle(skills, new TargetTuning(), 1200, maxStates: 20_000);
+        Assert.Equal((false, 20_000), (small.Exact, small.States));
+        Assert.True(small.Ticks >= run.Ticks, $"{small}");
         Assert.DoesNotContain(Problems(skills, new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
     }
 

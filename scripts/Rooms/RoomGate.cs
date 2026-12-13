@@ -38,6 +38,7 @@ public partial class RoomGate : AnimatableBody3D
     private float _progress;
     private PhysicsShapeQueryParameters3D? _query;
     private BoxShape3D? _queryShape;
+    private BoxShape3D? _bodyShape;
     private bool _ready;
     private float _approachMargin = new Ashgate.Combat.Rooms.RoomTuning().GateApproachMargin;
 
@@ -84,7 +85,8 @@ public partial class RoomGate : AnimatableBody3D
             shape = new CollisionShape3D { Name = "Collision" };
             AddChild(shape);
         }
-        shape.Shape = new BoxShape3D { Size = Size };
+        _bodyShape = new BoxShape3D { Size = Size };
+        shape.Shape = _bodyShape;
         shape.Position = new Vector3(0f, Size.Y / 2f, 0f);
         var mesh = GetNodeOrNull<MeshInstance3D>("Mesh");
         if (mesh is not null && mesh.Mesh is BoxMesh shared)
@@ -103,6 +105,19 @@ public partial class RoomGate : AnimatableBody3D
     public override void _EnterTree() => Characters.ThirdPersonCamera.AddSeeThrough(GetRid());
 
     public override void _ExitTree() => Characters.ThirdPersonCamera.RemoveSeeThrough(GetRid());
+
+    // Godot calls Dispose when the node is freed; left to the GC, a shape can still be waiting for its finalizer at exit
+    // and is reported as a leaked RID.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _query?.Dispose();
+            _queryShape?.Dispose();
+            _bodyShape?.Dispose();
+        }
+        base.Dispose(disposing);
+    }
 
     /// <summary>Starts closing (nothing if closed or closing).</summary>
     public void Close()

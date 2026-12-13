@@ -273,6 +273,7 @@ public sealed class PlayerCameraScenario : Scenario
     private static bool Hits(ScenarioContext ctx, Vector3 from, Vector3 to, uint mask)
     {
         var space = ((Node3D)ctx.Scene).GetWorld3D().DirectSpaceState;
-        return space.IntersectRay(PhysicsRayQueryParameters3D.Create(from, to, mask)).Count > 0;
+        using var query = PhysicsRayQueryParameters3D.Create(from, to, mask);
+        return space.IntersectRay(query).Count > 0;
     }
 }

@@ -118,9 +118,10 @@ internal sealed class RoomBench
     /// <summary>Whether a body on <paramref name="mask"/> that is <paramref name="body"/> overlaps <paramref name="gate"/>'s slab (a hair smaller, so touching its face doesn't count).</summary>
     public static bool InsideGate(Node3D body, RoomGate gate, uint mask)
     {
-        var query = new PhysicsShapeQueryParameters3D
+        using var slab = new BoxShape3D { Size = gate.Size - Vector3.One * 0.02f };
+        using var query = new PhysicsShapeQueryParameters3D
         {
-            Shape = new BoxShape3D { Size = gate.Size - Vector3.One * 0.02f },
+            Shape = slab,
             Transform = gate.SlabTransform,
             CollisionMask = mask,
             CollideWithBodies = true,
@@ -1010,7 +1011,7 @@ public sealed class RoomCameraClearOfGateScenario : Scenario
     private static string? NotAGateBetween(ScenarioContext ctx, ThirdPersonCamera camera, Vector3 at)
     {
         var head = RoomBench.Player(ctx).GlobalPosition + Vector3.Up * camera.PivotHeight;
-        var query = PhysicsRayQueryParameters3D.Create(head, at, camera.CollisionMask, ThirdPersonCamera.SeeThrough);
+        using var query = PhysicsRayQueryParameters3D.Create(head, at, camera.CollisionMask, ThirdPersonCamera.SeeThrough);
         var hit = camera.GetWorld3D().DirectSpaceState.IntersectRay(query);
         return hit.Count == 0 ? null : (hit["collider"].AsGodotObject() as Node)?.Name ?? "a body";
     }

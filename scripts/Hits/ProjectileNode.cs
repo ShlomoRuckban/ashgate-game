@@ -112,6 +112,13 @@ public partial class ProjectileNode : Node3D
         Finish(ProjectileEnd.Removed);
     }
 
+    // Godot calls Dispose when the node is freed; left to the GC, the query can still be waiting for its finalizer at exit.
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _wallQuery?.Dispose();
+        base.Dispose(disposing);
+    }
+
     public override void _PhysicsProcess(double delta)
     {
         if (Flight is not { Done: false } flight || _pipeline is null) return;

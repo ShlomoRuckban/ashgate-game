@@ -26,11 +26,13 @@ The M3 and M4 rule carries over (SR decided it for M3, M4 and M5). The `Gate: SR
 
 ## Chat split
 
-M5 has 18 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
-1. **First chat** (all engine-free, no Godot code): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b and M5.2d. It stops when all ten are merged and `dev` CI is green.
+M5 has 19 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
+1. **First chat** (engine-free, except the M5.9 Godot fix): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d and M5.9. It stops when all eleven are merged and `dev` CI is green.
 2. **Second chat:** M5.2c, M5.3b, M5.5a, M5.4b, M5.7b, M5.8, M5.5b and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
 
 No task of the second chat is needed by a task of the first.
+
+M5.9 (fix the shape RID leak at exit, #172) was added during the run, after the CI flake on #171. It runs in the first chat, next to M5.2b, so the scenarios are reliable before M5.2c adds more physics queries.
 
 **M4.5c (final boss, #114) is not merged into `dev` yet.** No M5 task depends on it. M5.7b ends dungeon runs in its scenarios; if M4.5c is merged by then, it uses M4.5c's finishing step for the final room (see the M4.6c hand-off in `progress.md`), otherwise the current stand-in.
 
@@ -341,6 +343,20 @@ Acceptance (unit tests):
 - Shift and W held past the threshold with the charge learned: the dodge becomes the charge on that tick; with W following Shift inside `DirectionLenienceTicks`, too, counting from the dodge's first tick; in the air, never; unlearned, the dodge runs its full length (design.md).
 - A held press on cooldown or short of MP doesn't cancel.
 - The dodge's and chain's existing tests pass unchanged.
+
+## M5.9: Fix the shape RID leak at exit
+
+Depends on: none  
+Gate: none
+
+Scenarios fail CI at random with `ERROR: 1 RID allocations of type 'P12GodotShape3D' were leaked at exit` (seen on `boss_bot_lance`, run 49100774529, on the docs-only PR #171). Per-call physics query objects at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` (and possibly the boss code) still rely on the GC to free their shapes.
+
+Acceptance:
+- Every per-call physics query / shape object in `scripts/` is freed deterministically (`using` or explicit dispose).
+- Every node that stores a physics query or a shape it created disposes it when the node is freed.
+- Before it quits, `ScenarioRunner` frees the scenario scene and waits for the finalizers of what it left, so shutdown never meets a wrapper the GC collected but didn't finalize.
+- A leak probe (finalizer thread blocked, a GC forced at the scenario's end) finds 0 leaked query objects and 0 leaked shapes on `boss_bot_lance` and `boot`.
+- The full scenario run passes repeatedly (several full runs, logs kept), with no RID leak line.
 
 ## M5.2c: Skills in the game
 

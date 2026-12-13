@@ -26,9 +26,9 @@ The M3 and M4 rule carries over (SR decided it for M3, M4 and M5). The `Gate: SR
 
 ## Chat split
 
-M5 has 21 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
+M5 has 22 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
 1. **First chat** (engine-free, except the M5.9 and M5.9b Godot fixes): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d, M5.9 and M5.9b. It stops when all twelve are merged and `dev` CI is green.
-2. **Second chat:** M5.2c, M5.3b, M5.1d, M5.5a, M5.4b, M5.7b, M5.8, M5.5b and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
+2. **Second chat:** M5.2c, M5.3b, M5.1d, M5.2e, M5.5a, M5.4b, M5.7b, M5.8, M5.5b and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
 
 No task of the second chat is needed by a task of the first.
 
@@ -70,7 +70,7 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
     - Before the advanced class, the gauge is hidden and doesn't fill (design.md: "Wrath unlocks with the advanced class").
     - It fills by damage dealt and damage taken, each at a data rate per point. Only HP actually removed counts: no overkill past 0, and nothing a boss's phase floor held back. A block fills nothing; a perfect guard fills per HP of the hit it stopped (a data rate, by default equal to taking the hit), at most once per fresh guard press (M5.6a). Hits of the ultimate itself fill nothing, and neither do hits the player takes while their own ultimate runs. The killing blow fills nothing: death empties the gauge.
     - It carries from room to room, empties on death, and starts empty at the start of a run.
-    - When full, it enables the branch's ultimate. The player puts the ultimate in a skillbar slot like any skill (no new key; design.md's control table has none). Its slot doesn't dim for Wrath (design.md: a slot dims only on cooldown or short MP); the Wrath gauge shows when it is ready.
+    - When full, it enables the branch's ultimate. The player puts the ultimate in a skillbar slot like any skill (no new key; design.md's control table has none). ~~Its slot doesn't dim for Wrath.~~ **SR decision, 2026-12-13:** its slot dims while the Wrath gauge isn't full (design.md, Skills), and the gauge shows how full it is.
     - The ultimate costs no MP and has no cooldown of its own. The gauge empties on the ultimate's first active tick, so an interrupt during its startup keeps the gauge.
     - design.md says "an ultimate skill / empowered state": M5 builds the ultimate skill only (SR question).
 14. **EXP and levels.**
@@ -84,7 +84,7 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
     - The HUD shows each slot's key and a placeholder short name. A slot dims only while its skill is on cooldown or MP is short (design.md), with a cooldown fill for the time left. There is no cancel-window display (design.md).
 17. **Self effects.**
     - The defensive skill's guard window blocks frontal hits like the Guard (Q), with no perfect guard, and orange attacks break it.
-    - Super armor ticks let hits land and deal damage without flinch or knockback on the player. `KnocksDown` hits still floor the player and orange hits still flinch them (SR question). The skills with super armor are the defensive and branch skills that say so in their data and the shield charge (M5.8; design.md doesn't give the charge super armor, so this is an SR question too).
+    - ~~Super armor ticks let hits land and deal damage without flinch or knockback on the player. `KnocksDown` hits still floor the player and orange hits still flinch them.~~ **SR decision, 2026-12-13** (question 8, design.md Skills): during super armor no hit has any effect on the player, from any attack (orange and `KnocksDown` included; no hit-stop received either), and the damage lands reduced by the skill's damage resistance (data per skill, default 30%, estimate). Built in M5.2e. The skills with super armor are the defensive and branch skills that say so in their data and the shield charge (M5.8; design.md doesn't give the charge super armor, so this is an SR question too).
     - Both are data per skill. A data check bounds the longest run of protected ticks (invulnerable or super armor) that chaining the shipped skills by their cancels allows (default cap 60 ticks, estimate).
 18. **Air skills** keep normal gravity (no hang), and each can start once per airtime, so chaining air skills can't hover.
 19. **Placeholders only.** Skills have no animation assets: primitives, colour flashes and the greybox kit. Skill names, descriptions, branch names and UI labels are placeholder text, recorded in `PROVENANCE.md`.
@@ -92,14 +92,14 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
 ## Questions for SR
 
 Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan does:
-1. **Slot dimming** (assumptions 13 and 16): a skillbar slot dims only on cooldown or short MP, as design.md says, also for the ultimate; the Wrath gauge shows when the ultimate is ready.
+1. **Slot dimming** (assumptions 13 and 16): a skillbar slot dims only on cooldown or short MP, as design.md says, also for the ultimate; the Wrath gauge shows when the ultimate is ready. **SR answer (2026-12-13): no.** The ultimate's slot dims until Wrath is full; built in M5.6b.
 2. **A skillbar key that can't fire** (assumption 8): on cooldown or short MP, the key press counts as an LMB click, reading design.md's fallback rule literally.
 3. **Branch identities** (assumption 12): branch A guard and control, branch B fast blade, both keeping sword and shield. Non-blocking: M5.5b and M5.6b build the placeholders, and a "no" becomes a follow-up task that swaps the skill data.
 4. **Ultimate vs empowered state** (assumption 13): M5 builds an ultimate skill only.
 5. **EXP from kills** (assumption 14): none in M5; only a cleared run's EXP.
 6. **Final branch choice** (assumption 12): the choice can't be undone in the game.
 7. **Test room trainer** (assumption 15): it ships in release builds until saving exists.
-8. **Super armor limits** (assumption 17): `KnocksDown` hits still floor and orange hits still flinch a player in super armor.
+8. **Super armor limits** (assumption 17): `KnocksDown` hits still floor and orange hits still flinch a player in super armor. **SR answer (2026-12-13): no.** Super armor blocks every effect and reduces damage by a per-skill resistance (default 30%); built in M5.2e.
 9. **Key-fired long-press skills** (assumption 5): a key-fired side swing with no A or D held doesn't fire; a key-fired shield charge goes along the camera's forward.
 10. **Launcher cycle balance** (M5.1a): a data test that the shortest launch, juggle and relaunch cycle the shipped skills allow leaves a gap where the target lands.
 11. **Perfect guard and Wrath** (assumption 13): a perfect guard fills Wrath per HP of the hit it stopped, at most once per guard press (M5.6a; first planned as a flat amount).
@@ -143,7 +143,8 @@ M5.2b                          ──► M5.2d
 M5.2b + M5.2d + M5.3a + M5.4a  ──► M5.2c
 M5.2c + M5.3a                  ──► M5.3b
 M5.3b                          ──► M5.1d
-M5.1d + M5.3b + M5.4a          ──► M5.5a
+M5.1d                          ──► M5.2e
+M5.2e + M5.3b + M5.4a          ──► M5.5a
 M5.5a                          ──► M5.4b, M5.8
 M5.4b + M5.7a                  ──► M5.7b
 M5.4b + M5.7b                  ──► M5.5b
@@ -435,9 +436,27 @@ Acceptance:
 - Scenario: `learn_while_launcher_runs` (M5.2c's "keeps its attack id" check, which asserts `.r1.` and `.r2.` ids) is rewritten for the snapshot: raising the launcher's rank while it runs, the running use deals rank 1's damage, the next use rank 2's, and the running cooldown is kept.
 - Every other existing launcher, skill and skillbar scenario passes; any changed number is stated in the PR.
 
+## M5.2e: Super armor as damage resistance
+
+Depends on: M5.1d  
+Gate: none
+
+Added on 2026-12-13 by SR decision (question 8, assumption 17, design.md Skills). It replaces the exceptions M5.2b built (`KnocksDown` and orange hits got through super armor) before M5.5a ships the first skill with super armor. It comes after M5.1d because both change `SkillData` and `SkillFile`.
+
+- **Data:** each skill with a super armor window has a damage resistance (percent, data per skill, default 30, estimate), sanitized to 0 to 100 with a problem line outside it.
+- **Authority (ADR 0004):** the target's state the resolver holds carries the player's super armor (its window open on that tick and the resistance), from the resolver's own view, like the raised guard; a claim's copy is only compared. A landed hit on a super-armored target deals its damage reduced by the resistance (rounded to the nearest whole point, at least 1 when the hit had damage) and carries no reaction: no hit-stop on the target, knockback, knockdown, launch or pull. The attacker's own hit-stop is unchanged. ADR 0004 gets a line for it.
+- **Motor:** with super armor, `CharacterMotor` ignores every reaction, orange and `KnocksDown` hits included (today's exceptions at `CharacterMotor.cs:636` go).
+- Guard windows, invulnerable windows and guard breaks keep their rules; super armor only changes what a landed hit does.
+
+Acceptance:
+- Unit tests: in super armor, a hit with damage 10 at 30% resistance deals 7; an orange hit and a `KnocksDown` hit deal reduced damage and cause no flinch, knockdown, knockback, launch, pull or received hit-stop; outside the window the same hits act as today.
+- Unit test: a resistance outside 0 to 100 is clamped with one problem line; a claim saying the target has super armor when the resolver's state doesn't is reported and the resolver's state wins.
+- Scenario: a skill file with a super armor window (test copy) running through a sparring red swing and a test orange hit: the player's HP drops by the reduced damage and the player never flinches or moves.
+- The M5.2b motor tests for the old exceptions are rewritten to the new rule; every other test passes.
+
 ## M5.5a: Warrior base skills
 
-Depends on: M5.1d, M5.3b, M5.4a  
+Depends on: M5.1d, M5.2e, M5.3b, M5.4a  
 Gate: none (judged at the release playtest)
 
 The Warrior's base section of the tree, as data (placeholder names, `PROVENANCE.md`).
@@ -529,13 +548,14 @@ Depends on: M5.5b, M5.6a
 Gate: SR playtest (at the release; the PR merges on approval, see "How gates work in M5")
 
 - **Wrath gauge** in the game (assumption 13): hidden before the branch, then shown on the HUD (placeholder look) as the ultimate's readiness, filled from the HP the player's hits remove, the HP the player loses and perfect guards, emptied on death and at run start.
-- **One ultimate per branch** (placeholder names): a big skill the player puts in a skillbar slot; it needs a full gauge and empties it on its first active tick. Branch A: a wide area hit that pulls enemies in and launches them. Branch B: a long multi-hit flurry with super armor. Its slot doesn't dim for Wrath (assumption 16).
+- **One ultimate per branch** (placeholder names): a big skill the player puts in a skillbar slot; it needs a full gauge and empties it on its first active tick. Branch A: a wide area hit that pulls enemies in and launches them. Branch B: a long multi-hit flurry with super armor. Its slot dims while the gauge isn't full (SR decision, question 1): `Skillbar`'s slot state (M5.3a, `src/Ashgate.Combat/Skills/Skillbar.cs`) dims an ultimate on a Wrath refusal too.
 - The data passes every check (rules for every task).
 - Dev console: `wrath [full|empty]`.
 
 Acceptance:
 - Scenario: before the branch, hits fill nothing and the gauge is hidden. After it, hits on the dummy fill it at the data rate, and taking a sparring hit fills it by the HP lost.
-- Scenario: with the gauge not full, the ultimate's slot doesn't dim and its key does nothing; with it full the key fires the ultimate, which empties the gauge on its first active tick.
+- Unit test: an ultimate's slot state is dimmed while Wrath isn't full and lit on the tick it fills.
+- Scenario: with the gauge not full, the ultimate's slot is dimmed and its key does nothing; with it full the key fires the ultimate, which empties the gauge on its first active tick.
 - Scenario `ultimate_does_not_refill`: the ultimate's hits on the dummy leave the gauge at 0.
 - Scenario: the ultimate interrupted by a hit during its startup keeps the gauge full.
 - Scenario: dying empties the gauge; entering a run starts it empty.

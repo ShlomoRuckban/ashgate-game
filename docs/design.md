@@ -35,10 +35,11 @@ Priorities, in order: **combat feel > dungeon runs > classes > gear > mood/art >
   - `S+LMB`: launch attack.
   - `S+RMB`: defensive skill.
   - `A/D + long LMB`: side swing.
-- The **skillbar** has 9 slots, **keys 1 to 9**. A slot holds a skill without a sequence, or a shortcut to a skill with one. Firing a skill from its sequence or its key is identical: same effect, cost, cooldown and cancel rules, no penalty. A skillbar slot dims only while its skill is on cooldown or MP is short; the HUD does not show cancel windows, players learn that timing by feel.
+- The **skillbar** has 9 slots, **keys 1 to 9**. A slot holds a skill without a sequence, or a shortcut to a skill with one. Firing a skill from its sequence or its key is identical: same effect, cost, cooldown and cancel rules, no penalty. A skillbar slot dims only while its skill is on cooldown or MP is short, or, for an ultimate, while the Wrath gauge isn't full; the HUD does not show cancel windows, players learn that timing by feel.
 - Short input buffer (~0.3 s).
 - If a skill is on cooldown or MP is short, its input falls back to basic attacks.
 - Skills cost MP and have cooldowns. Skills can cancel out of basic attack chains, and a skill can cancel into another skill during the current skill's cancel window.
+- **Super armor** (on skills whose data gives it): while it lasts, no hit has any effect on the character (no flinch, knockback, knockdown, launch or pull, from any attack), and the damage still lands but reduced. The damage resistance is data per skill (default 30%, an estimate until playtested).
 
 ### Skill tree
 

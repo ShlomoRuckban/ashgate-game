@@ -71,6 +71,22 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Every_shipped_rank_above_1_changes_a_number_and_never_raises_mp_or_cooldown()
+    {
+        foreach (var skill in ShippedSkills.Load(out _))
+            for (var rank = 2; rank <= skill.MaxRank; rank++)
+            {
+                var below = skill.Resolve(rank - 1);
+                var at = skill.Resolve(rank);
+                var damage = string.Join(",", at.Hits.Select(h => h.Hit.Damage));
+                Assert.True(at.MpCost != below.MpCost || at.CooldownTicks != below.CooldownTicks || damage != string.Join(",", below.Hits.Select(h => h.Hit.Damage)),
+                    $"{skill.Id} rank {rank} changes nothing");
+                Assert.True(at.MpCost <= below.MpCost, $"{skill.Id} rank {rank} MP {below.MpCost} -> {at.MpCost}");
+                Assert.True(at.CooldownTicks <= below.CooldownTicks, $"{skill.Id} rank {rank} cooldown {below.CooldownTicks} -> {at.CooldownTicks}");
+            }
+    }
+
+    [Fact]
     public void The_shipped_skills_pass_the_feel_checks()
     {
         var skills = ShippedSkills.Load(out _);

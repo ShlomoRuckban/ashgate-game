@@ -409,7 +409,7 @@ public class HitResolverTests
     }
 
     [Fact]
-    public void A_use_that_names_another_attack_or_changes_its_kind_or_source_opens_nothing()
+    public void A_use_that_names_another_attack_or_changes_more_than_numbers_opens_nothing()
     {
         Assert.False(_resolver.BeginActivation(1, "slash", 1, Team.Players, use: new AttackSpec("stab", 40)));
         Assert.False(_resolver.BeginActivation(1, "slash", 2, Team.Players, use: new AttackSpec("slash", 40, Kind: AttackKind.Launcher)));

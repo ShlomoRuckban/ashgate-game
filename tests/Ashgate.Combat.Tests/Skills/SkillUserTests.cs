@@ -223,10 +223,51 @@ public class SkillUserTests
     [InlineData(SkillRefusal.WrathNotFull, false)]
     [InlineData(SkillRefusal.WrongPlace, false)]
     [InlineData(SkillRefusal.AirUsed, false)]
-    public void Only_cooldown_and_short_mp_fall_back_and_dim_the_slot(SkillRefusal refusal, bool both)
+    public void Only_cooldown_and_short_mp_dim_the_slot(SkillRefusal refusal, bool dims) =>
+        Assert.Equal(dims, refusal.DimsSlot());
+
+    [Fact]
+    public void A_ground_skill_on_cooldown_falls_back_on_the_ground()
     {
-        Assert.Equal(both, refusal.FallsBack());
-        Assert.Equal(both, refusal.DimsSlot());
+        var user = NewUser();
+        Assert.True(user.TryStart(Lunge1, false, false, out _));
+        Assert.True(user.FallsBack(Lunge1, airborne: false, wrathFull: false));
+    }
+
+    [Fact]
+    public void A_ground_skill_short_of_mp_falls_back_on_the_ground() =>
+        Assert.True(NewUser(maxMp: 5).FallsBack(Lunge1, airborne: false, wrathFull: false));
+
+    [Fact]
+    public void A_ground_skill_on_cooldown_pressed_in_the_air_does_nothing()
+    {
+        var user = NewUser();
+        Assert.True(user.TryStart(Lunge1, false, false, out _));
+        Assert.Equal(SkillRefusal.Cooldown, user.CanFire(Lunge1, airborne: true, wrathFull: false));
+        Assert.True(user.CanFire(Lunge1, true, false).DimsSlot());
+        Assert.False(user.FallsBack(Lunge1, airborne: true, wrathFull: false));
+        Assert.False(NewUser(maxMp: 5).FallsBack(Lunge1, airborne: true, wrathFull: false));
+    }
+
+    [Fact]
+    public void An_air_skill_used_this_airtime_and_on_cooldown_does_nothing()
+    {
+        var user = NewUser();
+        Assert.True(user.TryStart(AirCut, airborne: true, false, out _));
+        Assert.Equal(SkillRefusal.Cooldown, user.CanFire(AirCut, true, false));
+        Assert.False(user.FallsBack(AirCut, airborne: true, wrathFull: false));
+        user.Land();
+        Assert.True(user.FallsBack(AirCut, airborne: true, wrathFull: false));
+    }
+
+    [Fact]
+    public void Nothing_falls_back_when_the_skill_can_fire_or_for_other_refusals()
+    {
+        var user = NewUser();
+        Assert.False(user.FallsBack(Lunge1, false, false));
+        Assert.False(user.FallsBack(null, false, false));
+        Assert.False(user.FallsBack(Ultimate, false, wrathFull: false));
+        Assert.False(user.FallsBack(Lunge1, true, false));
     }
 
     [Fact]

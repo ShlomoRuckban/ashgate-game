@@ -56,6 +56,31 @@ public class MpTuningTests
     }
 
     [Theory]
+    [InlineData(0.004, 0.0)]
+    [InlineData(0.333, 0.33)]
+    [InlineData(0.125, 0.13)]
+    [InlineData(4.999, 5.0)]
+    public void A_rate_finer_than_hundredths_is_rounded_with_a_line(double regen, double rounded)
+    {
+        var s = new MpTuning { RegenPerSecond = regen }.Sanitized(out var problems);
+        Assert.Equal(rounded, s.RegenPerSecond);
+        Assert.Single(problems);
+        Assert.Contains("hundredths", problems[0]);
+    }
+
+    [Theory]
+    [InlineData(0.1)]
+    [InlineData(0.33)]
+    [InlineData(2.5)]
+    [InlineData(999.99)]
+    public void A_rate_in_hundredths_is_kept(double regen)
+    {
+        var t = new MpTuning { RegenPerSecond = regen };
+        Assert.Same(t, t.Sanitized(out var problems));
+        Assert.Empty(problems);
+    }
+
+    [Theory]
     [InlineData(5.0, 500)]
     [InlineData(2.5, 250)]
     [InlineData(0.125, 13)]

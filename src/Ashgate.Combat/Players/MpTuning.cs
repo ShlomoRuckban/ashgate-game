@@ -8,7 +8,7 @@ public sealed record MpTuning
 {
     public int MaxMp { get; init; } = 100;
 
-    /// <summary>MP regained per second, in and out of combat.</summary>
+    /// <summary>MP regained per second, in and out of combat, in hundredths: sanitizing rounds a finer rate, with a line.</summary>
     public double RegenPerSecond { get; init; } = 5.0;
 
     /// <summary>A revive refills MP.</summary>
@@ -44,6 +44,12 @@ public sealed record MpTuning
         {
             found.Add($"{nameof(RegenPerSecond)} {regen} must be 0 to {MaxRegenPerSecond}; using {d.RegenPerSecond}");
             regen = d.RegenPerSecond;
+        }
+        var rounded = Math.Round(regen * 100, MidpointRounding.AwayFromZero) / 100;
+        if (rounded != regen)
+        {
+            found.Add($"{nameof(RegenPerSecond)} {regen} counts in hundredths; using {rounded}");
+            regen = rounded;
         }
 
         problems = found;

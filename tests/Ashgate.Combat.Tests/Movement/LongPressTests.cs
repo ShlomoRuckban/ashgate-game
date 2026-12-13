@@ -248,6 +248,20 @@ public class LongPressTests
     }
 
     [Fact]
+    public void A_second_click_starting_L2_ends_the_long_press_even_if_LMB_never_reads_released()
+    {
+        // Released and pressed again between two ticks: LMB reads held on every tick.
+        var r = new Rig();
+        var l1 = r.HoldClick(A);
+        r.HoldUntil(l1 + 7, A);
+        r.Sim.Tick(A, 0f, CommandKind.AttackLeft);
+        r.HoldUntil(l1 + 30, A);
+
+        Assert.Equal([(l1, L1), (l1 + 8, new ChainStep(AttackButton.Left, 2))], r.Sim.Starts());
+        Assert.Empty(r.Sim.SkillStarts());
+    }
+
+    [Fact]
     public void An_RMB_step_held_past_the_threshold_is_no_side_swing()
     {
         var r = new Rig();

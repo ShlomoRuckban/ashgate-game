@@ -312,8 +312,9 @@ public sealed record SkillData
                 hit = hit with { LaunchHeightFactor = AttackSpec.ClampLaunchHeightFactor(hit.LaunchHeightFactor + factorAdd) };
             if (pull is not null)
                 hit = hit with { Mode = KnockbackMode.PullIn, PullStopDistance = pull.StopDistance, KnockbackDistance = pull.Distance };
+            var picked = hit;
             foreach (var effect in effects) hit = effect.Hit(this, hit);
-            return new ResolvedSkillHit(HitId(Id, d.Number), Kept(hit, h));
+            return new ResolvedSkillHit(HitId(Id, d.Number), Kept(hit, h, picked));
         }).ToList();
 
         var ultimate = Role == SkillRole.Ultimate;
@@ -334,9 +335,10 @@ public sealed record SkillData
     /// <summary>
     /// <paramref name="hit"/> kept inside the skill's limits after the effects: damage, poise and break 0 to
     /// <see cref="SkillHit.MaxDamage"/>, the hitbox fitted, the launch height factor clamped; its live ticks and kind
-    /// stay <paramref name="definition"/>'s.
+    /// stay <paramref name="definition"/>'s, and whether it breaks guards and how it pushes stay <paramref name="picked"/>'s
+    /// (the hit after the picks, before the effects).
     /// </summary>
-    private SkillHit Kept(SkillHit hit, SkillHit definition)
+    private SkillHit Kept(SkillHit hit, SkillHit definition, SkillHit picked)
     {
         static int Damage(int value) => Math.Clamp(value, 0, SkillHit.MaxDamage);
         var size = hit.HitboxSize;
@@ -349,6 +351,8 @@ public sealed record SkillData
         {
             Window = definition.Window,
             Kind = definition.Kind,
+            GuardBreak = picked.GuardBreak,
+            Mode = picked.Mode,
             Damage = Damage(hit.Damage),
             PoiseDamage = hit.PoiseDamage is { } poise ? Damage(poise) : null,
             BreakDamage = hit.BreakDamage is { } breakDamage ? Damage(breakDamage) : null,

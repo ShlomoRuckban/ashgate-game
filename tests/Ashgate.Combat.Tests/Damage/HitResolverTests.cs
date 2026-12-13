@@ -415,6 +415,13 @@ public class HitResolverTests
         Assert.False(_resolver.BeginActivation(1, "slash", 2, Team.Players, use: new AttackSpec("slash", 40, Kind: AttackKind.Launcher)));
         Assert.False(_resolver.BeginActivation(1, "slash", 3, Team.Players, sourceId: 9, use: new AttackSpec("slash", 40, Source: GuardSource.Projectile)));
         Assert.False(_resolver.BeginActivation(1, "nothing", 4, Team.Players, use: new AttackSpec("nothing", 40)));
-        Assert.Empty(Resolve(Raw(1, 100, activation: 1), Raw(1, 100, activation: 2), Raw(1, 100, activation: 3)));
+        Assert.False(_resolver.BeginActivation(1, "slash", 5, Team.Players, use: new AttackSpec("slash", 40, GuardBreak: true)));
+        Assert.False(_resolver.BeginActivation(1, "slash", 6, Team.Players, use: new AttackSpec("slash", 40, FreezesAttacker: false)));
+        Assert.False(_resolver.BeginActivation(1, "slash", 7, Team.Players, use: new AttackSpec("slash", 40, Reaction: new HitReaction(0, 0f, 0, KnocksDown: true))));
+        Assert.Empty(Resolve(Raw(1, 100, activation: 1), Raw(1, 100, activation: 2), Raw(1, 100, activation: 3),
+            Raw(1, 100, activation: 5), Raw(1, 100, activation: 6), Raw(1, 100, activation: 7)));
+        // A pull-in pick turns the push into a pull: the mode may change.
+        Assert.True(_resolver.BeginActivation(1, "slash", 8, Team.Players,
+            use: new AttackSpec("slash", 40, Reaction: new HitReaction(0, 1f, 8, Mode: KnockbackMode.PullIn, PullStopDistance: 1f))));
     }
 }

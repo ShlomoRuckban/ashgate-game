@@ -69,8 +69,8 @@ public sealed record SkillMilestone
 /// <summary>
 /// Something that changes a skill's numbers for one use (design.md, Skill tree: equipped items, passive skills and
 /// running buffs). The use snapshot applies every effect after the rank's base data and the modifier picks, then keeps
-/// the result inside the skill's limits. An effect changes numbers only: the hit list, the hits' live ticks and kinds,
-/// and so the attack ids, stay the data's. Nothing provides effects yet, so the list is empty in the game.
+/// the result inside the skill's limits. An effect changes numbers only: the hit list, the hits' live ticks, kinds,
+/// guard breaking and knockback mode, and so the attack ids, stay what the data and the picks made them. Nothing provides effects yet, so the list is empty in the game.
 /// </summary>
 public abstract record SkillEffect
 {

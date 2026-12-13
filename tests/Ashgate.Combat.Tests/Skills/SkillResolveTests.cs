@@ -248,6 +248,24 @@ public class SkillResolveTests
         public override int CooldownTicks(SkillData skill, int cooldownTicks) => cooldownTicks + Cooldown;
     }
 
+    private sealed record Rewired : SkillEffect
+    {
+        public override SkillHit Hit(SkillData skill, SkillHit hit) =>
+            hit with { GuardBreak = !hit.GuardBreak, Mode = hit.Mode == KnockbackMode.Away ? KnockbackMode.PullIn : KnockbackMode.Away, Damage = hit.Damage + 1 };
+    }
+
+    [Fact]
+    public void An_effect_changes_no_hits_guard_breaking_or_knockback_mode()
+    {
+        var s = Clean(Lunge);
+        var plain = s.Resolve(3);
+        var rewired = s.Resolve(3, [new Rewired()]);
+        Assert.Equal(plain.Hits.Select(h => (h.Hit.GuardBreak, h.Hit.Mode)), rewired.Hits.Select(h => (h.Hit.GuardBreak, h.Hit.Mode)));
+        Assert.Equal(plain.Hits.Select(h => h.Hit.Damage + 1), rewired.Hits.Select(h => h.Hit.Damage));
+        // A pull-in pick's mode stays under the effect.
+        Assert.All(s.Resolve(3, [new Rewired()], "pull").Hits, h => Assert.Equal(KnockbackMode.PullIn, h.Hit.Mode));
+    }
+
     [Fact]
     public void An_effect_changes_the_use_and_no_effects_give_the_base_data_exactly()
     {

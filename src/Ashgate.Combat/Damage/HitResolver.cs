@@ -85,7 +85,9 @@ public sealed class HitResolver
     /// <paramref name="use"/> is one use's numbers for the attack (a skill's use snapshot, which the authority built from
     /// its own skill data and its own record of the attacker's ranks, picks and items): the activation's hits deal its
     /// damage and reactions instead of the registered spec's, kept inside the same fixed limits as any attack. It must
-    /// name <paramref name="attackId"/> and keep the registered kind and guard source, or nothing opens.
+    /// name <paramref name="attackId"/> and keep the registered kind, guard source, guard breaking, knockdown and
+    /// attacker freeze, or nothing opens. Its numbers are only clamped, never checked: build it from the authority's
+    /// own data, never from a client's message.
     /// </summary>
     public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, ulong? sourceId = null, BodyPose? fixedSource = null,
         AttackSpec? use = null)
@@ -93,7 +95,10 @@ public sealed class HitResolver
         if (!_attacks.TryGetValue(attackId, out var spec)) return false;
         if (use is not null)
         {
-            if (!string.Equals(use.Id, attackId, StringComparison.Ordinal) || use.Kind != spec.Kind || use.Source != spec.Source) return false;
+            // The knockback mode isn't pinned: a pull-in pick turns a hit's push into a pull.
+            if (!string.Equals(use.Id, attackId, StringComparison.Ordinal) || use.Kind != spec.Kind || use.Source != spec.Source
+                || use.GuardBreak != spec.GuardBreak || use.FreezesAttacker != spec.FreezesAttacker
+                || use.Reaction.KnocksDown != spec.Reaction.KnocksDown) return false;
             spec = Limited(use);
         }
         if (spec.Source == GuardSource.Projectile && (sourceId is null || fixedSource is not null)) return false;

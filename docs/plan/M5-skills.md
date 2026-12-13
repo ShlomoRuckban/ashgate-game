@@ -26,9 +26,9 @@ The M3 and M4 rule carries over (SR decided it for M3, M4 and M5). The `Gate: SR
 
 ## Chat split
 
-M5 has 20 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
+M5 has 21 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
 1. **First chat** (engine-free, except the M5.9 and M5.9b Godot fixes): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d, M5.9 and M5.9b. It stops when all twelve are merged and `dev` CI is green.
-2. **Second chat:** M5.2c, M5.3b, M5.5a, M5.4b, M5.7b, M5.8, M5.5b and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
+2. **Second chat:** M5.2c, M5.3b, M5.1d, M5.5a, M5.4b, M5.7b, M5.8, M5.5b and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
 
 No task of the second chat is needed by a task of the first.
 
@@ -60,9 +60,9 @@ design.md doesn't decide these. Every task follows them until SR says otherwise.
    - An empty slot, a skill that can't start for another reason (wrong ground or air state, a side swing with no A or D held), and an ultimate without a full Wrath gauge do nothing.
 9. **Cancels.** Skills cancel out of basic attacks inside their cancel windows (the `Launcher` cancel flag becomes a general `Skill` flag; the shipped basic attacks keep their windows). A skill can cancel into another skill inside its own cancel window, per its data (design.md), never into itself. A dodge or guard cancels a skill as its data allows, as for attacks.
 10. **Ranks and modifiers.**
-    - Each rank costs 1 point. Max rank is data per skill (default 5). A rank changes damage, cooldown or adds a hit (design.md), all data per rank.
+    - Each rank costs 1 point. Max rank is data per skill (default 5). A rank changes damage, cooldown, MP cost or adds a hit (design.md), all data per rank.
     - Milestone ranks are data (default ranks 3 and 5). Each offers two modifiers, and the player picks one. A modifier changes the skill in a closed set of ways (damage, hit count, launch height, pull-in, cooldown, MP cost, hitbox size, lunge).
-    - Each rank-and-modifier combination is its own attack id (for example `warrior.lunge.r3.pull`), so ADR 0004's "one id stands for one set of data" still holds and no per-player scaling goes into `AttackSpec`.
+    - ~~Each rank-and-modifier combination is its own attack id (for example `warrior.lunge.r3.pull`).~~ **SR decision, 2026-12-13** (answer on #52 and in chat): each skill has base data per rank (damage, MP cost, cooldown); when the skill starts, the rank's data, the modifier picks and the equipped items' effects give that use's numbers (the use snapshot, ADR 0004). Attack ids name the skill and hit only. Built in M5.1d; M5.1a, M5.2b and M5.2c built the earlier per-combination ids.
     - A rank-up or pick made while that skill is running takes effect once the skill ends; its running cooldown is kept.
 11. **Skill points and reset.** Skill points per level are data (default 1 per level from level 2, so 19 at level 20). Resetting the tree is free and allowed any time outside a run, in the skill window. It refunds every point, clears modifier choices, keeps the basic set at rank 1, and takes skills no longer learned off the skillbar. It doesn't undo the advanced branch.
 12. **Advanced branches.** At level 10 the skill window offers the two Warrior branches. The choice is final for the character (the dev console can change it for testing). The identities are placeholders until SR decides (design.md: "names and identities to be decided"): branch A, guard and control (shield skills, pull-ins, super armor); branch B, fast blade (quick multi-hit sword skills). Both keep sword and shield in M5: a weapon style change needs new models and animations, so it waits. Each branch adds 3 skills and 1 ultimate to the tree. Branch skills and ultimates are plain skill data in the tree file, so other identities mean new data, not new code.
@@ -142,7 +142,8 @@ M5.1a + M5.1b + M5.1c + M5.2a  ──► M5.2b
 M5.2b                          ──► M5.2d
 M5.2b + M5.2d + M5.3a + M5.4a  ──► M5.2c
 M5.2c + M5.3a                  ──► M5.3b
-M5.3b + M5.4a                  ──► M5.5a
+M5.3b                          ──► M5.1d
+M5.1d + M5.3b + M5.4a          ──► M5.5a
 M5.5a                          ──► M5.4b, M5.8
 M5.4b + M5.7a                  ──► M5.7b
 M5.4b + M5.7b                  ──► M5.5b
@@ -410,15 +411,37 @@ Acceptance:
 - Scenario: a key pressed on the tick the Esc menu or the dev console opens fires nothing, and keys are ignored while either is open (the input gate).
 - Screenshot of the skillbar with a slot cooling down.
 
+## M5.1d: Skill numbers per rank, worked out at use
+
+Depends on: M5.3b  
+Gate: none
+
+Added on 2026-12-13 by SR decision (assumption 10, design.md Skill tree, ADR 0004 "Skill attack ids"). It replaces M5.1a's one attack id per rank and modifier set, before M5.5a writes the real skills. It comes after M5.3b because both touch `PlayerController`'s skill hitboxes and the skillbar's MP and cooldown reads.
+
+- **Base data per rank:** `SkillData` holds, for each rank, the skill's damage per hit, MP cost and cooldown (absolute values, not today's percent and tick deltas of `SkillRankChange`), plus the rank's extra hits. `SkillFile` and its data files follow; the launcher keeps its current rank 1 numbers.
+- **Modifiers** change the rank's base data in the existing closed set of ways (M5.1a), MP cost included.
+- **Use snapshot:** when a skill starts, its numbers for that use come from the rank's base data, the modifier picks and the effects of equipped items. There are no items before M6, so the item step changes nothing yet, but it is an explicit step in the engine-free code (a list of effects, empty for now), not a missing one. The snapshot holds until that use ends: a rank-up, pick or item change during the skill applies from the next use (assumption 10). MP cost and cooldown are paid from the snapshot.
+- **Attack ids:** one per skill hit (`{skill}.h{n}`), with no rank or modifier in it. `PlayerController` no longer swaps hitboxes on a rank change.
+- **Authority (ADR 0004):** the resolver gets a skill hit's numbers from the use snapshot the authority built from its own skill data and its own record of the attacker's ranks, picks and items, never from the claim. The fixed limits on damage and reactions still apply to the snapshot.
+- Every data check that read per-rank ids or variants (`ShippedSkillDataTests`, `SkillFeel`, `SoloFreezeDensityTests`, `MidBossDataTests`, `BossAvoidability.CommitLock`) covers every rank and modifier set through the new data.
+
+Acceptance:
+- Unit tests: a skill with base damage 5, 7, 10, 15, 20 for ranks 1 to 5 deals exactly that per rank; its MP cost and cooldown come from the rank's row; a modifier changes exactly its fields on top of the row.
+- Unit test: a snapshot taken at the skill's start keeps its numbers when the rank changes before the skill ends; the next use takes the new rank.
+- Unit test: an item effect passed to the snapshot (test-only effect) changes the damage; an empty list gives the base data exactly.
+- Unit test: a claim for a skill hit gets its damage from the snapshot the resolver holds; a snapshot outside the fixed limits is clamped like any attack.
+- Unit test: attack ids carry no rank or modifier, and the same skill and hit give the same id at every rank.
+- Every existing launcher, skill and skillbar scenario passes; any changed number is stated in the PR.
+
 ## M5.5a: Warrior base skills
 
-Depends on: M5.3b, M5.4a  
+Depends on: M5.1d, M5.3b, M5.4a  
 Gate: none (judged at the release playtest)
 
 The Warrior's base section of the tree, as data (placeholder names, `PROVENANCE.md`).
 
 - **Basic set** (design.md, Skills): the launch skill (`S+LMB`, M5.2c's launcher), a defensive skill (`S+RMB`: a shield strike with a guard window over its startup, short range, big knockback) and the side swing (`A/D + long LMB`: a wide arc toward the held side).
-- **At least four sequence-less base skills**, each with its own job: a gap closer (a lunge with a hit), a multi-hit area skill (more hits by rank), a pull-in skill (pulls enemies in front together, M5.1c), and a second launching skill with a longer cooldown. Each has ranks and two milestone modifier pairs, at least one of them "launches higher" or "pulls enemies in" (design.md's examples).
+- **At least four sequence-less base skills**, each with its own job: a gap closer (a lunge with a hit; SR's numbers from design.md: 25 MP and a 30 s cooldown at rank 1, base damage 5, 7, 10, 15, 20 at ranks 1 to 5, MP cost and cooldown falling with rank, the falling values picked in the task; if they fail a feel check, the task keeps them and asks SR on #52), a multi-hit area skill (more hits by rank), a pull-in skill (pulls enemies in front together, M5.1c), and a second launching skill with a longer cooldown. Each has ranks and two milestone modifier pairs, at least one of them "launches higher" or "pulls enemies in" (design.md's examples).
 - `config/skills/warrior_tree.tres`: the base section with required levels and prerequisites. The shield charge's slot in it is M5.8's.
 - The data passes every check: `SoloFreezeDensityTests`, `MidBossDataTests`, the protected-ticks cap (assumption 17) and M5.1a's feel checks. Ground skills that should keep a juggle going reach a target at launch height, checked like the basic attacks are (`LaunchReach`).
 
@@ -440,7 +463,7 @@ Gate: none
 - Reset is refused (button disabled) during a run.
 
 Acceptance:
-- Scenario: with points given through code, unlocking a skill and raising it to a milestone rank asks for a modifier, and the picked modifier changes the skill's hits (its attack id in a landed hit event).
+- Scenario: with points given through code, unlocking a skill and raising it to a milestone rank asks for a modifier, and the picked modifier changes the skill's hits (the damage or reaction in a landed hit event).
 - Scenario: assigning a skill to slot 5 from the window; key 5 fires it after the window closes.
 - Scenario: reset refunds the points and clears the skill's slot; in a dungeon run, reset is disabled.
 - Scenario: Esc over the open window closes it first, then opens the menu; gameplay input is blocked while it is open.

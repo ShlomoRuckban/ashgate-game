@@ -38,9 +38,10 @@ public sealed record ResolvedSkill(
     public int TotalTicks => Frames.TotalTicks;
 
     /// <summary>
-    /// The earliest tick the user can leave the skill with every hit dealt: its chain window's start, or its cancel
-    /// window's start when something may cancel it (a dodge, the guard, or a skill in <see cref="SkillData.CancelInto"/>),
-    /// else its length; never before the last hit's last live tick has passed.
+    /// The earliest tick a move with damage can follow the skill, with every hit dealt: its chain window's start, or
+    /// its cancel window's start when it lists a skill in <see cref="SkillData.CancelInto"/>, else its length; never
+    /// before the last hit's last live tick has passed. A dodge or the guard cancelling it deal nothing, so they don't
+    /// count (the basic chain is measured the same way).
     /// </summary>
     public int ExitTicks
     {
@@ -48,7 +49,7 @@ public sealed record ResolvedSkill(
         {
             var exit = TotalTicks;
             if (!Frames.ChainWindow.IsEmpty) exit = Math.Min(exit, Frames.ChainWindow.Start);
-            if (!Frames.CancelWindow.IsEmpty && (Frames.CancelledBy != AttackCancels.None || Data.CancelInto.Count > 0))
+            if (!Frames.CancelWindow.IsEmpty && Data.CancelInto.Count > 0)
                 exit = Math.Min(exit, Frames.CancelWindow.Start);
             var lastHit = Hits.Count == 0 ? 0 : Hits.Max(h => h.Hit.Window.End + 1);
             return Math.Max(exit, lastHit);

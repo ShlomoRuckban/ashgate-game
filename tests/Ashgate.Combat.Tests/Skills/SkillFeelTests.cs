@@ -1,5 +1,6 @@
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Movement;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Targets;
 using static Ashgate.Combat.Tests.Skills.SkillSamples;
@@ -201,17 +202,33 @@ public class SkillFeelTests
     }
 
     [Fact]
-    public void A_skill_cancelled_early_counts_its_damage_until_it_can_be_left()
+    public void A_long_recovery_doesnt_dilute_a_skills_damage()
     {
-        // 127 damage, dodge-cancellable from tick 9 of 69: only 9 ticks of the user's time.
+        // 127 damage on ticks 6-8, then 60 recovery ticks: only the hits and 30 recovery ticks count (39), not 69.
         var nuke = Plain("nuke", 6, 3, 60, 300, 10, Hit(6, 8, 127)).Sanitized(out _);
-        Assert.Equal(9, nuke.Resolve(1).ExitTicks);
-        Assert.Equal(127.0 / 9, SkillFeel.DamagePerTick(nuke.Resolve(1), false));
+        Assert.Equal(69, nuke.Resolve(1).ExitTicks);
+        Assert.Equal(39, SkillFeel.CountedTicks(nuke.Resolve(1), 30));
+        Assert.Equal(127.0 / 39, SkillFeel.DamagePerTick(nuke.Resolve(1), false));
         Assert.Contains(Problems([Lunge, Rise, Bulwark, nuke], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("nuke.r1 deals") && !line.Contains("hit-stop"));
-        // Nothing may cancel it and it has no chain window: the user waits out its whole length.
-        var stuck = nuke with { Frames = nuke.Frames with { CancelledBy = AttackCancels.None } };
-        Assert.Equal(69, stuck.Resolve(1).ExitTicks);
-        Assert.Equal(9, (stuck with { CancelInto = ["warrior.rise"] }).Resolve(1).ExitTicks);
+        // A skill it cancels into follows it on tick 9.
+        Assert.Equal(9, (nuke with { CancelInto = ["warrior.rise"] }).Resolve(1).ExitTicks);
+        // Round 1's case: 2000 recovery ticks still count as 30.
+        var huge = Plain("huge", 6, 3, 2000, 2009, 10, Hit(6, 8, 3708)).Sanitized(out _);
+        Assert.Contains(Problems([Lunge, Rise, Bulwark, huge], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("huge.r1 deals") && !line.Contains("hit-stop"));
+        Assert.Equal(9, SkillFeel.CountedTicks(nuke.Resolve(1), 0));
+    }
+
+    [Fact]
+    public void A_dodge_or_guard_cancel_doesnt_shorten_the_damage_check()
+    {
+        // One 40-damage hit on ticks 12-15 of 46, dodge-cancellable from tick 16: measured over 46 like the LMB finisher.
+        var swing = Plain("swing", 12, 4, 30, 300, 10, Hit(12, 15, 40));
+        var resolved = swing.Sanitized(out _).Resolve(1);
+        Assert.Equal(46, resolved.ExitTicks);
+        Assert.Equal(40.0 / 46, SkillFeel.DamagePerTick(resolved, false));
+        var guarded = swing with { Frames = swing.Frames with { CancelledBy = AttackCancels.Dodge | AttackCancels.Guard } };
+        Assert.Equal(46, guarded.Sanitized(out _).Resolve(1).ExitTicks);
+        Assert.DoesNotContain(Problems([Lunge, Rise, Bulwark, swing], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("swing.r1 deals"));
     }
 
     [Fact]
@@ -307,8 +324,8 @@ public class SkillFeelTests
     [Fact]
     public void Cancel_targets_outside_the_set_are_reported_and_dont_end_a_skill_early()
     {
-        // 100 damage over 69 ticks that nothing cancels: inside the band; cancellable from tick 9, far above it.
-        var burst = Plain("burst", 6, 3, 60, 300, 10, Hit(6, 8, 100));
+        // 55 damage over 39 ticks with nothing following it: inside the band; cancelled into a skill on tick 9, far above it.
+        var burst = Plain("burst", 6, 3, 30, 300, 10, Hit(6, 8, 55));
         burst = burst with { Frames = burst.Frames with { CancelledBy = AttackCancels.None } };
         var p = Problems([Lunge, Rise, Bulwark, burst with { CancelInto = ["nowhere"] }], new SkillFeelTuning { RotationTolerance = 1 });
         Assert.Contains("burst CancelInto lists 'nowhere', not in the set; ignored", p);
@@ -316,6 +333,121 @@ public class SkillFeelTests
         var real = Problems([Lunge, Rise, Bulwark, burst with { CancelInto = ["warrior.rise"] }], new SkillFeelTuning { RotationTolerance = 1 });
         Assert.Contains(real, line => line.StartsWith("burst.r1 deals"));
         Assert.DoesNotContain(real, line => line.Contains("not in the set"));
+    }
+
+    private static List<SkillData> Linked(int count, Func<int, SkillData> make)
+    {
+        var skills = Enumerable.Range(0, count).Select(make).ToList();
+        var ids = skills.Select(s => s.Id).ToList();
+        return skills.Select(s => (s with { CancelInto = ids.Where(id => id != s.Id).ToList() }).Sanitized(out _)).ToList();
+    }
+
+    [Fact]
+    public void Ten_launchers_cancelling_into_each_other_are_checked_in_under_a_second()
+    {
+        // Cooldowns 1300 + 23 i: each launcher at most once in the 1200-tick horizon, in any order.
+        var skills = Linked(10, i =>
+        {
+            int st = 5 + i % 4, ac = 3 + i % 3, rec = 16 + i * 5 % 9;
+            return Plain($"j{i}", st, ac, rec, 1300 + 23 * i, 10, Hit(st, st + ac - 1, 10, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 0.5f + 0.1f * (i % 5) });
+        });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var run = SkillFeel.LongestJuggle(skills, new TargetTuning(), 1200);
+        clock.Stop();
+        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+        // Ten launches of 100+ ticks each, back to back, keep the target up past the threshold either way.
+        Assert.True(run.Ticks >= 600, $"{run}");
+        clock.Restart();
+        var p = Problems(skills, new SkillFeelTuning { RotationTolerance = 1 });
+        clock.Stop();
+        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+        Assert.Contains(p, line => line.StartsWith("the shortest launch cycle"));
+    }
+
+    [Fact]
+    public void Ten_protected_skills_cancelling_into_each_other_are_checked_in_under_a_second()
+    {
+        var skills = Linked(10, i =>
+        {
+            int st = 4 + i % 3, ac = 4 + i % 4, rec = 14 + i * 7 % 11;
+            return Plain($"p{i}", st, ac, rec, 60 + 30 * i, 10, Hit(st, st + ac - 1, 15)) with
+            {
+                SuperArmorWindow = new(0, st + ac - 1 + i % 5),
+                InvulnerableWindow = i % 3 == 0 ? new(st + ac + i % 5 + 1, st + ac + rec - 2) : TickWindow.None,
+            };
+        });
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var run = SkillFeel.LongestProtected(skills, 600);
+        clock.Stop();
+        Assert.True(clock.ElapsedMilliseconds < 1000, $"{clock.ElapsedMilliseconds} ms");
+        Assert.True(run.Ticks > 60, $"{run}");
+    }
+
+    [Fact]
+    public void A_warrior_sized_set_is_searched_exactly()
+    {
+        // The samples plus five more: two more launchers, a protected skill and two plain ones, cancelling in a ring.
+        var more = new[]
+        {
+            Plain("w.uppercut", 6, 4, 24, 420, 15, Hit(6, 9, 20, AttackKind.Launcher) with { KnockbackDistance = 0f }),
+            Plain("w.rising", 8, 4, 22, 480, 15, Hit(8, 11, 22, AttackKind.Launcher) with { KnockbackDistance = 0f, LaunchHeightFactor = 1.3f }),
+            Plain("w.brace", 4, 16, 16, 600, 15, Hit(16, 19, 20)) with { SuperArmorWindow = new(4, 19) },
+            Plain("w.cleave", 8, 4, 22, 300, 15, Hit(8, 11, 25)),
+            Plain("w.thrust", 6, 3, 21, 240, 10, Hit(6, 8, 18)),
+        };
+        var set = SkillSamples.Set.Concat(more).ToList();
+        var ids = set.Select(s => s.Id).ToList();
+        var ring = set.Select((s, i) => (s with { CancelInto = [ids[(i + 1) % ids.Count]] }).Sanitized(out _)).ToList();
+        Assert.True(SkillFeel.LongestJuggle(ring, new TargetTuning(), 1200).Exact);
+        Assert.True(SkillFeel.LongestProtected(ring, 120).Exact);
+        Assert.True(SkillFeel.LongestJuggle(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new TargetTuning(), 1200).Exact);
+        Assert.DoesNotContain(Problems(ring, new SkillFeelTuning { RotationTolerance = 1 }), line => line.Contains("upper bound"));
+    }
+
+    [Fact]
+    public void A_search_past_its_budget_checks_an_upper_bound_and_says_so()
+    {
+        // Two launchers on 400-tick cooldowns: the second launches just as the first lands, then both wait.
+        var target = new TargetTuning();
+        var b = Plain("b", 5, 1, 14, 400, 10, Hit(5, 5, 1, AttackKind.Launcher));
+        var pair = new[] { b, b with { Id = "c" } }.Select(s => s.Sanitized(out _)).ToList();
+        var exact = SkillFeel.LongestJuggle(pair, target, 1200);
+        var bounded = SkillFeel.LongestJuggle(pair, target, 1200, maxStates: 1);
+        Assert.True(exact.Exact);
+        Assert.False(bounded.Exact);
+        Assert.True(bounded.Ticks >= exact.Ticks, $"{bounded} vs {exact}");
+        Assert.False(SkillFeel.LongestJuggle(pair, target, 1200, maxDepth: 0).Exact);
+        // A bound under the threshold still passes; one over it fails, naming the budget.
+        Assert.Empty(Problems(SkillSamples.Set, new SkillFeelTuning { MaxSearchStates = 1 }));
+        Assert.DoesNotContain(Problems(pair, new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("the shortest launch cycle"));
+        var p = Problems(pair, new SkillFeelTuning { MaxSearchStates = 1, RotationTolerance = 1 });
+        Assert.Contains(p, line => line.StartsWith("the shortest launch cycle") && line.Contains("upper bound") && line.Contains("1 states"));
+    }
+
+    [Fact]
+    public void The_dodge_joins_a_protected_chain()
+    {
+        // A dodge (invulnerable on ticks 3-14) can turn into the movement skill, whose armor covers its first 50 ticks:
+        // started as the invulnerability ends, the two run on for 12 + 50 ticks.
+        var charge = (Plain("charge", 6, 30, 20, 600, 10, Hit(6, 35, 10)) with { Role = SkillRole.Movement, SuperArmorWindow = new(0, 49) }).Sanitized(out _);
+        Assert.Equal(12 + 50, SkillFeel.LongestProtected([charge], 3600).Ticks);
+        Assert.Equal(20 + 50, SkillFeel.LongestProtected([charge], 3600, new DodgeTuning { InvulnerableTicks = 20 }).Ticks);
+        // A skill that isn't the movement skill starts only once the dodge is over (tick 24), after a gap.
+        var plain = charge with { Role = SkillRole.Normal };
+        Assert.Equal(50, SkillFeel.LongestProtected([plain], 3600).Ticks);
+        Assert.Contains(Problems([Lunge, Rise, Bulwark, charge], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("chaining the skills and the dodge gives 62"));
+    }
+
+    [Fact]
+    public void Protected_ticks_have_their_own_cap()
+    {
+        var t = new SkillFeelTuning { MaxProtectedTicks = 601 }.Sanitized(out var problems);
+        Assert.Equal(new SkillFeelTuning().MaxProtectedTicks, t.MaxProtectedTicks);
+        Assert.Single(problems);
+        Assert.Equal(600, new SkillFeelTuning { MaxProtectedTicks = 600 }.Sanitized(out _).MaxProtectedTicks);
+        var bad = new SkillFeelTuning { MaxSearchStates = 0, MaxCountedRecoveryTicks = -1 }.Sanitized(out problems);
+        Assert.Equal(2, problems.Count);
+        Assert.Equal((SkillFeelTuning.DefaultMaxSearchStates, SkillFeelTuning.DefaultMaxCountedRecoveryTicks), (bad.MaxSearchStates, bad.MaxCountedRecoveryTicks));
     }
 
     [Fact]

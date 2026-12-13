@@ -1,5 +1,6 @@
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Movement;
 using Ashgate.Combat.Targets;
 
 namespace Ashgate.Combat.Skills;
@@ -34,9 +35,31 @@ public sealed record SkillFeelTuning
     /// </summary>
     public int MaxProtectedTicks { get; init; } = 60;
 
+    /// <summary>
+    /// Most recovery ticks after a skill's last hit the damage check counts when nothing follows the skill sooner
+    /// (no chain window and no <see cref="SkillData.CancelInto"/> target), so a long recovery can't dilute its damage.
+    /// </summary>
+    public int MaxCountedRecoveryTicks { get; init; } = DefaultMaxCountedRecoveryTicks;
+
+    /// <summary>
+    /// Most states the juggle and protected-ticks searches may visit each. Past it a search gives an upper bound
+    /// instead (<see cref="SkillFeel.LongestJuggle"/>).
+    /// </summary>
+    public int MaxSearchStates { get; init; } = DefaultMaxSearchStates;
+
+    public const int DefaultMaxCountedRecoveryTicks = 30;
+
+    public const int DefaultMaxSearchStates = 20_000;
+
     public const double MaxShare = 10.0;
 
     public const int MaxJuggleCap = 36_000;
+
+    public const int MaxProtectedCap = 600;
+
+    public const int MaxSearchStatesCap = 200_000;
+
+    public const int MaxCountedRecoveryCap = 600;
 
     /// <summary>A copy where every invalid value is back at its default, with one line per fix.</summary>
     public SkillFeelTuning Sanitized(out List<string> problems)
@@ -65,12 +88,16 @@ public sealed record SkillFeelTuning
             found.Add($"{nameof(MaxJuggleTicks)} {juggle} must be 1 to {MaxJuggleCap}; using {d.MaxJuggleTicks}");
             juggle = d.MaxJuggleTicks;
         }
-        var protectedTicks = MaxProtectedTicks;
-        if (protectedTicks < 1 || protectedTicks > MaxJuggleCap)
+        int Count(int value, int min, int max, int fallback, string name)
         {
-            found.Add($"{nameof(MaxProtectedTicks)} {protectedTicks} must be 1 to {MaxJuggleCap}; using {d.MaxProtectedTicks}");
-            protectedTicks = d.MaxProtectedTicks;
+            if (value >= min && value <= max) return value;
+            found.Add($"{name} {value} must be {min} to {max}; using {fallback}");
+            return fallback;
         }
+
+        var protectedTicks = Count(MaxProtectedTicks, 1, MaxProtectedCap, d.MaxProtectedTicks, nameof(MaxProtectedTicks));
+        var recovery = Count(MaxCountedRecoveryTicks, 0, MaxCountedRecoveryCap, d.MaxCountedRecoveryTicks, nameof(MaxCountedRecoveryTicks));
+        var states = Count(MaxSearchStates, 1, MaxSearchStatesCap, d.MaxSearchStates, nameof(MaxSearchStates));
 
         var result = new SkillFeelTuning
         {
@@ -80,6 +107,8 @@ public sealed record SkillFeelTuning
             MaxDamageShare = maxShare,
             MaxJuggleTicks = juggle,
             MaxProtectedTicks = protectedTicks,
+            MaxCountedRecoveryTicks = recovery,
+            MaxSearchStates = states,
         };
         problems = found;
         return found.Count == 0 ? this : result;
@@ -136,14 +165,31 @@ public static class SkillFeel
     }
 
     /// <summary>
-    /// Damage per tick of one use, every hit landing, over the ticks until the user can leave it
-    /// (<see cref="ResolvedSkill.ExitTicks"/>); with hit-stop, each hit's freeze lengthens it (world ticks).
+    /// The ticks the damage check counts for one use: until the next move with damage can start
+    /// (<see cref="ResolvedSkill.ExitTicks"/>, like the basic chain is measured), but at most
+    /// <paramref name="maxCountedRecoveryTicks"/> past the last hit.
     /// </summary>
-    public static double DamagePerTick(ResolvedSkill skill, bool withHitStop)
+    public static int CountedTicks(ResolvedSkill skill, int maxCountedRecoveryTicks)
     {
-        var ticks = skill.ExitTicks + (withHitStop ? skill.TotalHitStopTicks : 0);
+        var lastHit = skill.Hits.Count == 0 ? 0 : skill.Hits.Max(h => h.Hit.Window.End + 1);
+        return Math.Max(lastHit, Math.Min(skill.ExitTicks, lastHit + Math.Max(0, maxCountedRecoveryTicks)));
+    }
+
+    /// <summary>
+    /// Damage per tick of one use, every hit landing, over <see cref="CountedTicks"/>; with hit-stop, each hit's
+    /// freeze lengthens it (world ticks).
+    /// </summary>
+    public static double DamagePerTick(ResolvedSkill skill, bool withHitStop, int maxCountedRecoveryTicks = SkillFeelTuning.DefaultMaxCountedRecoveryTicks)
+    {
+        var ticks = CountedTicks(skill, maxCountedRecoveryTicks) + (withHitStop ? skill.TotalHitStopTicks : 0);
         return ticks == 0 ? 0 : (double)skill.TotalDamage / ticks;
     }
+
+    /// <summary>
+    /// Most steps one search path may take (each step starts one more skill). Past it the search gives an upper
+    /// bound instead, so a deep horizon can't overflow the stack.
+    /// </summary>
+    public const int MaxSearchDepth = 1000;
 
     /// <summary>
     /// The longest a target stays up without landing, in ticks, at most <paramref name="horizonTicks"/>. Every launcher
@@ -154,21 +200,26 @@ public static class SkillFeel
     /// A skill counts with every launch of all its ranks and picks and its shortest cooldown. Hit-stop freezes both
     /// sides, so it isn't counted. 0 when no skill launches.
     /// </summary>
-    public static int LongestJuggleTicks(IReadOnlyList<SkillData> skills, TargetTuning target, int horizonTicks)
+    public static RunLength LongestJuggle(IReadOnlyList<SkillData> skills, TargetTuning target, int horizonTicks,
+        int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth)
     {
         var uses = skills
             .Where(s => s.Role != SkillRole.Ultimate)
             .Select(s => (Skill: s, Variants: s.AllVariants().Where(v => v.Launches).ToList()))
             .Where(x => x.Variants.Count > 0)
-            .Select(x => new RunUse(
+            .Select(x => RunUse.Of(
                 x.Skill,
                 x.Variants.Min(v => v.CooldownTicks),
                 x.Variants.SelectMany(v => v.Hits.Where(h => h.Hit.Kind == AttackKind.Launcher))
                     .Select(h => (h.Hit.Window.Start, LatestLaunchTick(h.Hit) + JuggleMath.AirtimeBoundTicks(target, heightFactor: h.Hit.LaunchHeightFactor)))
                     .Distinct().OrderBy(s => s.Item1).ThenBy(s => s.Item2).ToList()))
             .ToList();
-        return LongestRun(uses, cutByNextStart: false, horizonTicks);
+        return LongestRun(uses, cutByNextStart: false, horizonTicks, maxStates, maxDepth);
     }
+
+    /// <summary><see cref="LongestJuggle"/>'s ticks.</summary>
+    public static int LongestJuggleTicks(IReadOnlyList<SkillData> skills, TargetTuning target, int horizonTicks) =>
+        LongestJuggle(skills, target, horizonTicks).Ticks;
 
     /// <summary>
     /// The latest tick from the skill's start a launcher hit can launch: its live window's last tick, and for a pull-in
@@ -178,39 +229,55 @@ public static class SkillFeel
         hit.Window.End + (hit.Mode == KnockbackMode.PullIn ? hit.KnockbackTicks + 1 : 0);
 
     /// <summary>
-    /// The longest run of protected ticks (invulnerable or super armor) chaining the skills gives, at most
-    /// <paramref name="horizonTicks"/>: the same search as <see cref="LongestJuggleTicks"/> over each skill's two self
-    /// windows and its shortest cooldown, where starting the next skill ends the running one's windows. Ultimates take
-    /// no part. 0 when no skill protects.
+    /// The longest run of protected ticks (invulnerable or super armor) chaining the skills and the dodge gives, at
+    /// most <paramref name="horizonTicks"/>: the same search as <see cref="LongestJuggle"/> over each skill's two self
+    /// windows and its shortest cooldown, and the dodge's invulnerable ticks (<paramref name="dodge"/>, the defaults
+    /// when null). Starting the next move ends the running one's windows. A skill whose cancel window lets a dodge
+    /// cancel it can dodge from that window's first tick; after a dodge any skill can start, and a
+    /// <see cref="SkillRole.Movement"/> skill (the shield charge starts from a dodge) on any of its ticks.
+    /// Ultimates take no part. 0 when nothing protects.
     /// </summary>
-    public static int LongestProtectedTicks(IReadOnlyList<SkillData> skills, int horizonTicks)
+    public static RunLength LongestProtected(IReadOnlyList<SkillData> skills, int horizonTicks, DodgeTuning? dodge = null,
+        int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth)
     {
         var uses = skills
             .Where(s => s.Role != SkillRole.Ultimate)
             .Select(s => (Skill: s, Spans: new[] { s.InvulnerableWindow, s.SuperArmorWindow }
                 .Where(w => !w.IsEmpty).Select(w => (w.Start, w.End + 1)).OrderBy(w => w.Item1).ToList()))
             .Where(x => x.Spans.Count > 0)
-            .Select(x => new RunUse(x.Skill, x.Skill.AllVariants().Min(v => v.CooldownTicks), x.Spans))
+            .Select(x => RunUse.Of(x.Skill, x.Skill.AllVariants().Min(v => v.CooldownTicks), x.Spans))
             .ToList();
-        return LongestRun(uses, cutByNextStart: true, horizonTicks);
+        if (uses.Count == 0) return new RunLength(0, true);
+        var d = (dodge ?? new DodgeTuning()).Sanitized(out _);
+        if (d.InvulnerableTicks > 0)
+            uses.Add(new RunUse(null, DodgeId, d.TotalTicks, d.TotalTicks, [(d.StartupTicks, d.StartupTicks + d.InvulnerableTicks)]));
+        return LongestRun(uses, cutByNextStart: true, horizonTicks, maxStates, maxDepth);
     }
+
+    /// <summary><see cref="LongestProtected"/>'s ticks, with the default dodge.</summary>
+    public static int LongestProtectedTicks(IReadOnlyList<SkillData> skills, int horizonTicks) =>
+        LongestProtected(skills, horizonTicks).Ticks;
 
     /// <summary>
     /// The longest unbroken run of spans the uses can chain, at most <paramref name="horizonTicks"/>. A use started on
     /// tick s covers [s + start, s + end) for each span; the run goes on while each span starts no later than the
-    /// run's end. A skill can start once its cooldown is over and the running skill lets it (<see cref="NextStartOffset"/>);
+    /// run's end. A use can start once its cooldown is over and the running one lets it (<see cref="NextStartOffset(RunUse, RunUse)"/>);
     /// other skills in between only cost time, so they are left out. A depth-first search with memory tries each use
     /// at its earliest start and with each of its spans starting just as the run would end. With
-    /// <paramref name="cutByNextStart"/>, starting the next skill ends the running one's spans.
+    /// <paramref name="cutByNextStart"/>, starting the next use ends the running one's spans.
+    /// Past <paramref name="maxStates"/> states or <paramref name="maxDepth"/> steps (at most <see cref="MaxSearchDepth"/>) it stops and gives
+    /// <see cref="UpperBound"/> instead (not exact).
     /// </summary>
-    private static int LongestRun(List<RunUse> uses, bool cutByNextStart, int horizonTicks)
+    private static RunLength LongestRun(List<RunUse> uses, bool cutByNextStart, int horizonTicks, int maxStates, int maxDepth)
     {
-        if (uses.Count == 0 || horizonTicks <= 0) return 0;
+        if (uses.Count == 0 || horizonTicks <= 0) return new RunLength(0, true);
         // Relative times below these change no choice that grows the run, so states that differ only there are one.
         var floor = -uses.Max(u => u.Spans.Max(s => s.End)) - 1;
-        var startFloor = floor - uses.Max(u => u.Skill.TotalTicks);
+        var startFloor = floor - uses.Max(u => u.TotalTicks);
         var memo = new Dictionary<string, long>();
         var onPath = new HashSet<string>();
+        var states = 0;
+        var stopped = false;
 
         long Apply(RunUse use, long start, long end, int firstSpan)
         {
@@ -223,18 +290,25 @@ public static class SkillFeel
         }
 
         // The most the run can grow past `end`, capped at the horizon.
-        long Grow(int current, long currentStart, long[] ready, long end)
+        long Grow(int current, long currentStart, long[] ready, long end, int depth)
         {
-            // A skill ready only past the horizon can't start again this run, so all such times are one.
+            if (stopped) return 0;
+            // A use ready only past the horizon can't start again this run, so all such times are one.
             var key = $"{current}|{Math.Max(startFloor, currentStart - end)}|{string.Join(',', ready.Select(r => Math.Clamp(r - end, floor, horizonTicks + 1L)))}";
             if (memo.TryGetValue(key, out var known)) return known;
             // The same state again with the run longer: it can repeat forever.
-            if (!onPath.Add(key)) return horizonTicks;
+            if (onPath.Contains(key)) return horizonTicks;
+            if (++states > maxStates || depth > Math.Min(maxDepth, MaxSearchDepth))
+            {
+                stopped = true;
+                return 0;
+            }
+            onPath.Add(key);
             long best = 0;
-            for (var i = 0; i < uses.Count && best < horizonTicks; i++)
+            for (var i = 0; i < uses.Count && best < horizonTicks && !stopped; i++)
             {
                 var use = uses[i];
-                var earliest = Math.Max(ready[i], currentStart + NextStartOffset(uses[current].Skill, uses[current].Skill.Frames, use.Skill.Id));
+                var earliest = Math.Max(ready[i], currentStart + NextStartOffset(uses[current], use));
                 var starts = use.Spans.Select(s => end - s.Start).Append(end).Append(earliest).Where(s => s >= earliest).Distinct();
                 foreach (var s in starts)
                 {
@@ -242,26 +316,50 @@ public static class SkillFeel
                     if (newEnd <= end) continue;
                     var next = (long[])ready.Clone();
                     next[i] = s + Math.Max(1, use.CooldownTicks);
-                    best = Math.Max(best, Math.Min(horizonTicks, newEnd - end + Grow(i, s, next, newEnd)));
-                    if (best >= horizonTicks) break;
+                    best = Math.Max(best, Math.Min(horizonTicks, newEnd - end + Grow(i, s, next, newEnd, depth + 1)));
+                    if (best >= horizonTicks || stopped) break;
                 }
             }
             onPath.Remove(key);
-            memo[key] = best;
+            if (!stopped) memo[key] = best;
             return best;
         }
 
         long longest = 0;
-        for (var i = 0; i < uses.Count && longest < horizonTicks; i++)
-            for (var j = 0; j < uses[i].Spans.Count; j++)
+        for (var i = 0; i < uses.Count && longest < horizonTicks && !stopped; i++)
+            for (var j = 0; j < uses[i].Spans.Count && !stopped; j++)
             {
                 var runStart = uses[i].Spans[j].Start;
                 var end = Apply(uses[i], 0, runStart, j);
                 var ready = new long[uses.Count];
                 ready[i] = Math.Max(1, uses[i].CooldownTicks);
-                longest = Math.Max(longest, end - runStart + Grow(i, 0, ready, end));
+                longest = Math.Max(longest, end - runStart + Grow(i, 0, ready, end, 0));
             }
-        return (int)Math.Min(horizonTicks, longest);
+        return stopped
+            ? new RunLength(UpperBound(uses, horizonTicks), false)
+            : new RunLength((int)Math.Min(horizonTicks, longest), true);
+    }
+
+    /// <summary>
+    /// A bound no run can pass, at most <paramref name="horizonTicks"/>: the longest L where, in L ticks, every use
+    /// starting as often as its cooldown allows (L / cooldown + 1 times) could cover L ticks with its spans.
+    /// </summary>
+    private static int UpperBound(List<RunUse> uses, int horizonTicks)
+    {
+        var cover = uses.Select(u =>
+        {
+            long covered = 0, reached = long.MinValue;
+            foreach (var (start, end) in u.Spans)
+            {
+                var from = Math.Max(start, reached);
+                if (end > from) covered += end - from;
+                reached = Math.Max(reached, end);
+            }
+            return (Spacing: Math.Max(1L, u.CooldownTicks), Covered: covered);
+        }).ToList();
+        for (long length = horizonTicks; length > 0; length--)
+            if (cover.Sum(c => (length / c.Spacing + 1) * c.Covered) >= length) return (int)length;
+        return 0;
     }
 
     /// <summary>
@@ -273,10 +371,12 @@ public static class SkillFeel
     /// or longer; and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks
     /// in a row. Ultimates take part in none of them (Wrath gates them). A skill's damage gets one line, for its rank
     /// and picks farthest outside the band. <see cref="SkillData.CancelInto"/> ids not in the set are reported and
-    /// ignored. <paramref name="skills"/> should be sanitized; <paramref name="tuning"/> is sanitized here.
+    /// ignored. The protected-ticks check chains the dodge in (<paramref name="dodge"/>, the defaults when null). A search
+    /// past <see cref="SkillFeelTuning.MaxSearchStates"/> checks an upper bound instead, and its line says so.
+    /// <paramref name="skills"/> should be sanitized; <paramref name="tuning"/> is sanitized here.
     /// </summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains, TargetTuning target,
-        int maxMp, double regenPerSecond, SkillFeelTuning tuning)
+        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge = null)
     {
         var problems = new List<string>();
         tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out var tuningProblems);
@@ -320,7 +420,7 @@ public static class SkillFeel
             {
                 // One line per skill: the variant farthest outside the band, and how many are outside.
                 var outside = skill.AllVariants().Where(v => v.TotalDamage > 0)
-                    .Select(v => (Variant: v, Share: basic > 0 ? DamagePerTick(v, withHitStop) / basic : double.PositiveInfinity))
+                    .Select(v => (Variant: v, Share: basic > 0 ? DamagePerTick(v, withHitStop, tuning.MaxCountedRecoveryTicks) / basic : double.PositiveInfinity))
                     .Where(x => x.Share < tuning.MinDamageShare || x.Share > tuning.MaxDamageShare)
                     .ToList();
                 if (outside.Count == 0) continue;
@@ -330,13 +430,16 @@ public static class SkillFeel
             }
         }
 
-        var juggle = LongestJuggleTicks(normal, target, tuning.MaxJuggleTicks * 2);
-        if (juggle >= tuning.MaxJuggleTicks)
-            problems.Add($"the shortest launch cycle keeps a target up for {juggle} ticks without a landing, {tuning.MaxJuggleTicks} or more");
+        string Bound(RunLength run) => run.Exact ? "" :
+            $" (an upper bound: the search stopped at {tuning.MaxSearchStates} states or {MaxSearchDepth} steps, so it can't show a gap)";
 
-        var protectedTicks = LongestProtectedTicks(normal, tuning.MaxProtectedTicks * 2);
-        if (protectedTicks > tuning.MaxProtectedTicks)
-            problems.Add($"chaining the skills gives {protectedTicks} protected ticks in a row, more than {tuning.MaxProtectedTicks}");
+        var juggle = LongestJuggle(normal, target, tuning.MaxJuggleTicks * 2, tuning.MaxSearchStates);
+        if (juggle.Ticks >= tuning.MaxJuggleTicks)
+            problems.Add($"the shortest launch cycle keeps a target up for {juggle.Ticks} ticks without a landing, {tuning.MaxJuggleTicks} or more{Bound(juggle)}");
+
+        var protectedRun = LongestProtected(normal, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates);
+        if (protectedRun.Ticks > tuning.MaxProtectedTicks)
+            problems.Add($"chaining the skills and the dodge gives {protectedRun.Ticks} protected ticks in a row, more than {tuning.MaxProtectedTicks}{Bound(protectedRun)}");
         return problems;
     }
 
@@ -345,6 +448,28 @@ public static class SkillFeel
     private static int NextStartOffset(SkillData current, AttackData frames, string nextId) =>
         !frames.CancelWindow.IsEmpty && current.CancelInto.Contains(nextId) && nextId != current.Id ? frames.CancelWindow.Start : frames.TotalTicks;
 
-    /// <summary>A skill in a run search: its shortest cooldown and its spans (start, exclusive end) in ticks from its start, by start.</summary>
-    private sealed record RunUse(SkillData Skill, int CooldownTicks, IReadOnlyList<(int Start, int End)> Spans);
+    private const string DodgeId = "(dodge)";
+
+    private static int NextStartOffset(RunUse current, RunUse next)
+    {
+        if (current.Skill is null) return next.Skill?.Role == SkillRole.Movement ? 0 : current.TotalTicks;
+        var frames = current.Skill.Frames;
+        if (next.Skill is null)
+            return !frames.CancelWindow.IsEmpty && frames.CancelledBy.HasFlag(AttackCancels.Dodge) ? frames.CancelWindow.Start : frames.TotalTicks;
+        return NextStartOffset(current.Skill, frames, next.Id);
+    }
+
+    /// <summary>
+    /// A move in a run search (a skill, or the dodge when <see cref="Skill"/> is null): its length, its shortest
+    /// cooldown and its spans (start, exclusive end) in ticks from its start, by start.
+    /// </summary>
+    private sealed record RunUse(SkillData? Skill, string Id, int TotalTicks, int CooldownTicks, IReadOnlyList<(int Start, int End)> Spans)
+    {
+        public static RunUse Of(SkillData skill, int cooldownTicks, IReadOnlyList<(int Start, int End)> spans) =>
+            new(skill, skill.Id, skill.TotalTicks, cooldownTicks, spans);
+    }
 }
+
+/// <summary>The longest run a feel search found, in ticks; when not <see cref="Exact"/>, an upper bound (the search hit its budget).</summary>
+public readonly record struct RunLength(int Ticks, bool Exact);
+

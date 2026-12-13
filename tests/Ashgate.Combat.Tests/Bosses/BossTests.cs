@@ -168,10 +168,10 @@ public class BossTests
     {
         var sim = Sim(Phase(1f, ("a", 0)), Phase(0.5f, ("b", 0)));
         sim.StepUntil(() => sim.Starts.Count == 1);
-        sim.Hit(500, breakDamage: 30);
+        Assert.Equal(500, sim.Hit(500, breakDamage: 30).HpRemoved);
         Assert.Equal(500, sim.Boss.Life.Health.Hp);
         Assert.Equal(170, sim.Boss.Gauge.Current);
-        sim.Hit(100, breakDamage: 30);
+        Assert.Equal(0, sim.Hit(100, breakDamage: 30).HpRemoved);
         Assert.Equal(500, sim.Boss.Life.Health.Hp);
         Assert.Equal(170, sim.Boss.Gauge.Current);
         // Once the phase has started the floor is gone and hits break again.

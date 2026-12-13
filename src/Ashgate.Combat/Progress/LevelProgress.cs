@@ -8,13 +8,13 @@ public sealed class LevelProgress
 {
     private readonly LevelTuning _tuning;
 
-    /// <param name="tuning">Sanitized level tuning.</param>
+    /// <param name="tuning">Level tuning; sanitized again here, so a bad curve falls back instead of throwing later.</param>
     /// <param name="level">Starting level, as for <see cref="SetLevel"/>.</param>
     /// <param name="exp">Starting EXP toward the next level, as for <see cref="SetLevel"/>.</param>
     public LevelProgress(LevelTuning tuning, int level = 1, long exp = 0)
     {
         ArgumentNullException.ThrowIfNull(tuning);
-        _tuning = tuning;
+        _tuning = tuning.Sanitized(out _);
         SetLevel(level, exp);
     }
 

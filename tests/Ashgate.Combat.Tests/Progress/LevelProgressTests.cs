@@ -167,6 +167,24 @@ public class LevelProgressTests
     }
 
     [Fact]
+    public void A_curve_of_the_wrong_length_falls_back_instead_of_throwing()
+    {
+        var p = new LevelProgress(new LevelTuning { ExpPerLevel = [10, 20, 30] });
+        Assert.Equal(100, p.ExpToNext);
+        Assert.Equal(19, p.AddExp(long.MaxValue));
+        Assert.True(p.AtCap);
+    }
+
+    [Fact]
+    public void Changing_the_callers_curve_later_does_not_change_progress()
+    {
+        var curve = Enumerable.Range(1, 19).Select(i => 10 * i).ToArray();
+        var p = new LevelProgress(new LevelTuning { ExpPerLevel = curve });
+        curve[0] = 500;
+        Assert.Equal(10, p.ExpToNext);
+    }
+
+    [Fact]
     public void Skill_points_follow_the_level()
     {
         var p = new LevelProgress(new LevelTuning());

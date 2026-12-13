@@ -42,7 +42,8 @@ public sealed record LevelTuning
     /// <summary>
     /// A copy where unusable values are back at their defaults, with one line per fix.
     /// A curve that is missing, has the wrong length, an entry outside 1 to <see cref="MaxExpPerLevel"/>,
-    /// or doesn't rise strictly falls back as a whole. Returns this instance when nothing needed fixing.
+    /// or doesn't rise strictly falls back as a whole. A custom curve is copied, so later changes to the caller's list
+    /// don't reach it; with the default curve and nothing to fix, returns this instance.
     /// </summary>
     public LevelTuning Sanitized(out List<string> problems)
     {
@@ -65,7 +66,9 @@ public sealed record LevelTuning
         }
 
         problems = found;
-        return found.Count == 0 ? this : this with { ExpPerLevel = curve, SkillPointsPerLevel = points };
+        if (found.Count == 0 && ReferenceEquals(curve, DefaultExpPerLevel)) return this;
+        if (!ReferenceEquals(curve, DefaultExpPerLevel)) curve = new ReadOnlyCollection<int>([.. curve]);
+        return this with { ExpPerLevel = curve, SkillPointsPerLevel = points };
     }
 
     private static string? CurveProblem(IReadOnlyList<int>? curve)

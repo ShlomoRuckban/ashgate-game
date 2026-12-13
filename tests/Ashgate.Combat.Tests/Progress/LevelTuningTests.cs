@@ -56,7 +56,28 @@ public class LevelTuningTests
     [Fact]
     public void Valid_custom_values_are_kept()
     {
-        var t = new LevelTuning { ExpPerLevel = Curve(l => l * l), SkillPointsPerLevel = LevelTuning.MaxSkillPointsPerLevel };
+        var curve = Curve(l => l * l);
+        var t = new LevelTuning { ExpPerLevel = curve, SkillPointsPerLevel = LevelTuning.MaxSkillPointsPerLevel };
+        var s = t.Sanitized(out var problems);
+        Assert.Empty(problems);
+        Assert.Equal(curve, s.ExpPerLevel);
+        Assert.Equal(LevelTuning.MaxSkillPointsPerLevel, s.SkillPointsPerLevel);
+    }
+
+    [Fact]
+    public void Sanitizing_copies_a_custom_curve()
+    {
+        var curve = Curve(l => l * 10);
+        var s = new LevelTuning { ExpPerLevel = curve }.Sanitized(out _);
+        curve[0] = 999_999;
+        Assert.Equal(20, s.ExpToReach(2));
+        Assert.True(Assert.IsAssignableFrom<IList<int>>(s.ExpPerLevel).IsReadOnly);
+    }
+
+    [Fact]
+    public void Default_values_sanitize_to_the_same_instance_with_other_points()
+    {
+        var t = new LevelTuning { SkillPointsPerLevel = 3 };
         Assert.Same(t, t.Sanitized(out var problems));
         Assert.Empty(problems);
     }

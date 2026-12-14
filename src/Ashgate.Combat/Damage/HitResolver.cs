@@ -198,7 +198,7 @@ public sealed class HitResolver
             // Super armor takes every effect on the target; the hit-stop stays only for the attacker's own freeze.
             var reaction = armored ? new HitReaction(attack.Reaction.HitStopTicks, 0f, 0) : landed ? attack.Reaction : default;
             System.Numerics.Vector2? push = null;
-            if (landed && !armored && reaction.Mode != KnockbackMode.Away)
+            if (landed && reaction.Mode != KnockbackMode.Away)
             {
                 // A projectile's pull reels the target in to whoever shot it, not to the shot itself.
                 var origin = reaction.Mode == KnockbackMode.PullIn && attack.Source == GuardSource.Projectile ? _poseOf?.Invoke(claim.AttackerId) : sourcePose;

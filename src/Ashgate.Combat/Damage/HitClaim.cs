@@ -136,8 +136,11 @@ public enum Team
 /// The parts of a target's state that decide a hit's outcome. <see cref="Guard"/>
 /// is the raised guard, or null when the target isn't guarding. <see cref="HpLeft"/> is the
 /// HP of a target that can die, or null for one that never dies (the training dummy).
+/// <see cref="SuperArmor"/> is the damage resistance in percent (0 to 100) while the target's super armor window is open on
+/// that tick, or null without super armor.
 /// </summary>
-public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null, int? HpLeft = null);
+public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null, int? HpLeft = null,
+    int? SuperArmor = null);
 
 /// <summary>
 /// A client's report that a hitbox touched a target: the attacker, the target,
@@ -166,6 +169,9 @@ public readonly record struct HitClaim(
 /// means the hit's damage (<see cref="BreakDamageDealt"/>).
 /// <see cref="PushDirection"/> is a landed pull-in or knock-aside hit's knockback direction, null when the knockback goes along
 /// <see cref="Away"/>; drive the knockback along <see cref="Push"/>. <see cref="LaunchHeightFactor"/> is the attack's for a landed hit, else 1.
+/// <see cref="SuperArmored"/>: the hit landed on the target's super armor, so its damage is already reduced and it has no
+/// effect on the target (no received hit-stop, knockback, knockdown, launch or pull); <see cref="Reaction"/> keeps only the
+/// hit-stop, which the attacker's own freeze uses.
 /// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
@@ -181,7 +187,8 @@ public readonly record struct HitEvent(
     int PoiseDamage = 0,
     int? BreakDamage = null,
     System.Numerics.Vector2? PushDirection = null,
-    float LaunchHeightFactor = 1f)
+    float LaunchHeightFactor = 1f,
+    bool SuperArmored = false)
 {
     /// <summary>The ground direction a landed hit's knockback drives the target: <see cref="PushDirection"/>, else <see cref="Away"/>.</summary>
     public System.Numerics.Vector2 Push => PushDirection ?? Away;

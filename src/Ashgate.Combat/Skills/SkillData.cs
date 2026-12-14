@@ -63,6 +63,12 @@ public sealed record SkillData
 
     public const float MaxHitboxScale = 4f;
 
+    /// <summary>Damage resistance a super armor window has when the data gives none, in percent (an estimate until playtested).</summary>
+    public const int DefaultSuperArmorResistance = 30;
+
+    /// <summary>Longest perfect-guard window a skill's guard may have, in ticks from the skill's start.</summary>
+    public const int MaxPerfectGuardTicks = 60;
+
     /// <summary>
     /// Lower case segments of letters, digits and underscores joined by dots (<c>warrior.lunge</c>). A segment may
     /// not look like a hit marker (<c>h1</c>), so the attack ids (<c>{skill}.h{n}</c>) can't collide; rank markers
@@ -106,11 +112,23 @@ public sealed record SkillData
     /// <summary>Skills this one may cancel into inside its <see cref="AttackData.CancelWindow"/>; never itself.</summary>
     public IReadOnlyList<string> CancelInto { get; init; } = [];
 
-    /// <summary>Ticks a guard blocks frontal hits like the Guard (Q), without a perfect guard.</summary>
+    /// <summary>
+    /// Ticks a guard blocks frontal hits like the Guard (Q), orange (guard-breaking) ones included, and gives a perfect guard
+    /// for <see cref="PerfectGuardTicks"/>.
+    /// </summary>
     public TickWindow GuardWindow { get; init; } = TickWindow.None;
 
-    /// <summary>Ticks hits land and deal damage without flinching or knocking the user back.</summary>
+    /// <summary>
+    /// A hit whose first touch lands 0 to this - 1 ticks after the skill's start, inside <see cref="GuardWindow"/>, is a perfect
+    /// guard, as if the guard had been pressed fresh when the skill started. 0 = none.
+    /// </summary>
+    public int PerfectGuardTicks { get; init; }
+
+    /// <summary>Ticks a landed hit has no effect on the user (no flinch, knockback, knockdown, launch, pull or hit-stop) and deals reduced damage.</summary>
     public TickWindow SuperArmorWindow { get; init; } = TickWindow.None;
+
+    /// <summary>How much of a landed hit's damage <see cref="SuperArmorWindow"/> takes away, in percent (0 to 100).</summary>
+    public int SuperArmorResistance { get; init; } = DefaultSuperArmorResistance;
 
     /// <summary>Ticks hits don't touch the user.</summary>
     public TickWindow InvulnerableWindow { get; init; } = TickWindow.None;
@@ -450,6 +468,14 @@ public sealed record SkillData
         }
 
         var mp = Range(MpCost, 0, MaxMpCost, d.MpCost, nameof(MpCost));
+        int Clamped(int value, int min, int max, string name)
+        {
+            var clamped = Math.Clamp(value, min, max);
+            if (clamped != value) Add($"{name} {value} must be {min} to {max}; using {clamped}");
+            return clamped;
+        }
+        var resistance = Clamped(SuperArmorResistance, 0, 100, nameof(SuperArmorResistance));
+        var perfectGuard = Clamped(PerfectGuardTicks, 0, MaxPerfectGuardTicks, nameof(PerfectGuardTicks));
         var cooldown = Range(CooldownTicks, 0, MaxCooldownTicks, d.CooldownTicks, nameof(CooldownTicks));
         if (role == SkillRole.Ultimate)
         {
@@ -649,7 +675,9 @@ public sealed record SkillData
             Hits = baseHits,
             CancelInto = cancelInto,
             GuardWindow = Window(GuardWindow, nameof(GuardWindow)),
+            PerfectGuardTicks = perfectGuard,
             SuperArmorWindow = Window(SuperArmorWindow, nameof(SuperArmorWindow)),
+            SuperArmorResistance = resistance,
             InvulnerableWindow = Window(InvulnerableWindow, nameof(InvulnerableWindow)),
             MaxRank = maxRank,
             Ranks = ranks,

@@ -262,6 +262,47 @@ public class SkillSanitizeTests
         Assert.Equal(3, problems.Count);
     }
 
+    [Theory]
+    [InlineData(-5, 0)]
+    [InlineData(101, 100)]
+    [InlineData(int.MaxValue, 100)]
+    public void A_super_armor_resistance_outside_0_to_100_is_clamped_with_one_problem_line(int resistance, int expected)
+    {
+        var s = (Bulwark with { SuperArmorResistance = resistance }).Sanitized(out var problems);
+        Assert.Equal(expected, s.SuperArmorResistance);
+        Assert.Contains(nameof(SkillData.SuperArmorResistance), Assert.Single(problems));
+        s.Sanitized(out var again);
+        Assert.Empty(again);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(30)]
+    [InlineData(100)]
+    public void A_super_armor_resistance_inside_0_to_100_is_kept(int resistance)
+    {
+        var s = (Bulwark with { SuperArmorResistance = resistance }).Sanitized(out var problems);
+        Assert.Equal(resistance, s.SuperArmorResistance);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void The_super_armor_resistance_defaults_to_30_and_the_perfect_guard_to_none()
+    {
+        Assert.Equal(30, new SkillData().SuperArmorResistance);
+        Assert.Equal(0, new SkillData().PerfectGuardTicks);
+    }
+
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(61, 60)]
+    public void A_perfect_guard_window_outside_its_limits_is_clamped_with_one_problem_line(int ticks, int expected)
+    {
+        var s = (Bulwark with { PerfectGuardTicks = ticks }).Sanitized(out var problems);
+        Assert.Equal(expected, s.PerfectGuardTicks);
+        Assert.Contains(nameof(SkillData.PerfectGuardTicks), Assert.Single(problems));
+    }
+
     [Fact]
     public void Ranks_past_the_max_rank_are_dropped_and_bad_values_keep_the_rank_below()
     {

@@ -217,7 +217,9 @@ internal static partial class ShippedSkills
             Hits = file.Refs(f, "Hits").Select(ToHit).ToArray(),
             CancelInto = Tres.Strings(f, "CancelInto"),
             GuardWindow = Window(f, "GuardWindow"),
+            PerfectGuardTicks = Tres.Int(f, "PerfectGuardTicks", d.PerfectGuardTicks),
             SuperArmorWindow = Window(f, "SuperArmorWindow"),
+            SuperArmorResistance = Tres.Int(f, "SuperArmorResistance", d.SuperArmorResistance),
             InvulnerableWindow = Window(f, "InvulnerableWindow"),
             MaxRank = Tres.Int(f, "MaxRank", d.MaxRank),
             // Mirrors SkillRankData.ToRank: below 0 keeps the rank below's.

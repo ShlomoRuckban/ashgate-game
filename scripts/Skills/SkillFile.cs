@@ -56,8 +56,14 @@ public partial class SkillFile : Resource
     [ExportGroup("Self effects")]
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int GuardWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int GuardWindowEnd { get; set; } = -1;
+
+    /// <summary>Ticks from the skill's start in which a guarded frontal hit is a perfect guard; 0 = none.</summary>
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int PerfectGuardTicks { get; set; } = Defaults.PerfectGuardTicks;
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int SuperArmorWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int SuperArmorWindowEnd { get; set; } = -1;
+
+    /// <summary>Percent of a landed hit's damage the super armor window takes away.</summary>
+    [Export(PropertyHint.Range, "0,100,1,suffix:%")] public int SuperArmorResistance { get; set; } = Defaults.SuperArmorResistance;
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int InvulnerableWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int InvulnerableWindowEnd { get; set; } = -1;
 
@@ -100,7 +106,9 @@ public partial class SkillFile : Resource
             Hits = ReadHits(Hits, problems, $"{Id}: hit"),
             CancelInto = (CancelInto ?? []).ToArray(),
             GuardWindow = new TickWindow(GuardWindowStart, GuardWindowEnd),
+            PerfectGuardTicks = PerfectGuardTicks,
             SuperArmorWindow = new TickWindow(SuperArmorWindowStart, SuperArmorWindowEnd),
+            SuperArmorResistance = SuperArmorResistance,
             InvulnerableWindow = new TickWindow(InvulnerableWindowStart, InvulnerableWindowEnd),
             MaxRank = MaxRank,
             Ranks = (Ranks ?? []).Select((rank, i) =>

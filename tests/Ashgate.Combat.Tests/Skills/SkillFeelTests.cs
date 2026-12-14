@@ -306,6 +306,32 @@ public class SkillFeelTests
     }
 
     [Fact]
+    public void Skill_guard_windows_count_as_protected_ticks()
+    {
+        // Each 40-tick skill has super armor on ticks 0-19 and a guard over all 40: the armor alone leaves a gap before
+        // the other skill can start, while the guard windows run back to back for 80 ticks, past the 60-tick cap.
+        var a = Plain("a", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 19), GuardWindow = new(0, 39) };
+        var b = a with { Id = "b" };
+        var tuning = new SkillFeelTuning { RotationTolerance = 1 };
+        Assert.Equal(40, SkillFeel.LongestProtectedTicks([a.Sanitized(out _)], 3600));
+        Assert.Equal(80, SkillFeel.LongestProtectedTicks([a.Sanitized(out _), b.Sanitized(out _)], 3600));
+        Assert.Contains(Problems([Lunge, Rise, a, b], tuning), line => line.Contains("protected ticks"));
+
+        var unguarded = new[] { a, b }.Select(s => s with { GuardWindow = TickWindow.None }).ToArray();
+        Assert.Equal(20, SkillFeel.LongestProtectedTicks(unguarded.Select(s => s.Sanitized(out _)).ToList(), 3600));
+        Assert.DoesNotContain(Problems([Lunge, Rise, .. unguarded], tuning), line => line.Contains("protected ticks"));
+    }
+
+    [Fact]
+    public void A_guard_window_inside_super_armor_adds_nothing()
+    {
+        var armor = Plain("a", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 29) };
+        var both = armor with { GuardWindow = new(5, 20) };
+        Assert.Equal(30, SkillFeel.LongestProtectedTicks([armor.Sanitized(out _)], 3600));
+        Assert.Equal(30, SkillFeel.LongestProtectedTicks([both.Sanitized(out _)], 3600));
+    }
+
+    [Fact]
     public void An_invulnerable_skill_on_its_own_length_cooldown_is_endless()
     {
         var i = Plain("i", 6, 3, 21, 0, 0, Hit(6, 8, 10)) with { InvulnerableWindow = new(0, 999) };

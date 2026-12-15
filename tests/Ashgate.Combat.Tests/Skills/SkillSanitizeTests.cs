@@ -304,6 +304,33 @@ public class SkillSanitizeTests
     }
 
     [Fact]
+    public void A_perfect_guard_window_without_a_guard_window_is_dropped_with_one_problem_line()
+    {
+        var s = (Bulwark with { GuardWindow = TickWindow.None, PerfectGuardTicks = 8 }).Sanitized(out var problems);
+        Assert.Equal(0, s.PerfectGuardTicks);
+        Assert.Contains(nameof(SkillData.PerfectGuardTicks), Assert.Single(problems));
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(3)]
+    public void A_perfect_guard_window_that_ends_before_the_guard_window_opens_is_dropped_with_one_problem_line(int ticks)
+    {
+        // Bulwark's guard window opens on tick 4; the perfect window covers ticks 0 to ticks - 1 from the skill's start.
+        var s = (Bulwark with { PerfectGuardTicks = ticks }).Sanitized(out var problems);
+        Assert.Equal(0, s.PerfectGuardTicks);
+        Assert.Contains(nameof(SkillData.GuardWindow), Assert.Single(problems));
+    }
+
+    [Fact]
+    public void A_perfect_guard_window_reaching_one_tick_into_the_guard_window_is_kept()
+    {
+        var s = (Bulwark with { PerfectGuardTicks = 5 }).Sanitized(out var problems);
+        Assert.Equal(5, s.PerfectGuardTicks);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
     public void Ranks_past_the_max_rank_are_dropped_and_bad_values_keep_the_rank_below()
     {
         var s = (Lunge with

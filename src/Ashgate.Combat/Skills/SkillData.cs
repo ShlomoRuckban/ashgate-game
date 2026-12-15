@@ -520,6 +520,18 @@ public sealed record SkillData
             return result;
         }
 
+        var guardWindow = Window(GuardWindow, nameof(GuardWindow));
+        if (perfectGuard > 0 && guardWindow.IsEmpty)
+        {
+            Add($"{nameof(PerfectGuardTicks)} {perfectGuard} has no {nameof(GuardWindow)} to perfect-guard in; using 0");
+            perfectGuard = 0;
+        }
+        else if (perfectGuard > 0 && guardWindow.Start >= perfectGuard)
+        {
+            Add($"{nameof(PerfectGuardTicks)} {perfectGuard} ends before {nameof(GuardWindow)} opens on tick {guardWindow.Start} (both count from the skill's start); using 0");
+            perfectGuard = 0;
+        }
+
         var cancelInto = new List<string>();
         foreach (var target in CancelInto ?? [])
         {
@@ -674,7 +686,7 @@ public sealed record SkillData
             Frames = frames,
             Hits = baseHits,
             CancelInto = cancelInto,
-            GuardWindow = Window(GuardWindow, nameof(GuardWindow)),
+            GuardWindow = guardWindow,
             PerfectGuardTicks = perfectGuard,
             SuperArmorWindow = Window(SuperArmorWindow, nameof(SuperArmorWindow)),
             SuperArmorResistance = resistance,

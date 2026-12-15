@@ -2,6 +2,7 @@ using System.Numerics;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
 using Ashgate.Combat.Skills;
 using static Ashgate.Combat.Tests.Skills.SkillSamples;
 
@@ -298,9 +299,42 @@ public class SkillSanitizeTests
     [InlineData(61, 60)]
     public void A_perfect_guard_window_outside_its_limits_is_clamped_with_one_problem_line(int ticks, int expected)
     {
-        var s = (Bulwark with { PerfectGuardTicks = ticks }).Sanitized(out var problems);
+        // A Guard (Q) window longer than any skill's, so only the 0 to 60 range applies here.
+        var s = (Bulwark with { PerfectGuardTicks = ticks }).Sanitized(out var problems, new SkillLimits { GuardPerfectGuardTicks = 100 });
         Assert.Equal(expected, s.PerfectGuardTicks);
         Assert.Contains(nameof(SkillData.PerfectGuardTicks), Assert.Single(problems));
+    }
+
+    [Fact]
+    public void A_perfect_guard_window_as_long_as_the_guards_is_cut_to_one_tick_shorter_with_one_problem_line()
+    {
+        var skill = Bulwark with { GuardWindow = new(0, 30), PerfectGuardTicks = 20 };
+        var s = skill.Sanitized(out var problems, new SkillLimits { GuardPerfectGuardTicks = 8 });
+        Assert.Equal(7, s.PerfectGuardTicks);
+        Assert.Contains("fewer than the Guard's 8", Assert.Single(problems));
+
+        Assert.Equal(7, (skill with { PerfectGuardTicks = 8 }).Sanitized(out var atEight, new SkillLimits { GuardPerfectGuardTicks = 8 }).PerfectGuardTicks);
+        Assert.Single(atEight);
+        Assert.Equal(7, (skill with { PerfectGuardTicks = 7 }).Sanitized(out var under, new SkillLimits { GuardPerfectGuardTicks = 8 }).PerfectGuardTicks);
+        Assert.Empty(under);
+    }
+
+    [Fact]
+    public void The_perfect_window_length_counts_only_the_ticks_inside_the_guard_window()
+    {
+        // Bulwark's guard window opens on tick 4: 11 perfect ticks reach 7 ticks into it, under the Guard's 8; 12 reach 8.
+        Assert.Equal(11, (Bulwark with { PerfectGuardTicks = 11 }).Sanitized(out var under).PerfectGuardTicks);
+        Assert.Empty(under);
+        Assert.Equal(11, (Bulwark with { PerfectGuardTicks = 12 }).Sanitized(out var over).PerfectGuardTicks);
+        Assert.Single(over);
+    }
+
+    [Fact]
+    public void The_default_limits_take_the_guards_perfect_guard_ticks_from_its_tuning()
+    {
+        Assert.Equal(new GuardTuning().PerfectGuardTicks, new SkillLimits().GuardPerfectGuardTicks);
+        Assert.Equal(0, new SkillLimits { GuardPerfectGuardTicks = -3 }.Sanitized(out var problems).GuardPerfectGuardTicks);
+        Assert.Single(problems);
     }
 
     [Fact]

@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
 using Godot;
@@ -18,6 +20,9 @@ public static class SkillCatalog
     public const string InputPath = "res://config/skill_input.tres";
     public const string MpPath = "res://config/player_mp.tres";
     public const string LimitsPath = "res://config/skill_limits.tres";
+
+    /// <summary>The Guard (Q)'s data, which the player loads too; a skill's perfect-guard window must be shorter than its.</summary>
+    public const string GuardPath = "res://config/guard.tres";
 
     /// <param name="Skills">Every class's skills, sanitized, in file name order.</param>
     /// <param name="Trees">Each class's tree data by class id, not sanitized (the <see cref="SkillTree"/> does it).</param>
@@ -48,7 +53,8 @@ public static class SkillCatalog
     {
         var problems = new List<string>();
         var limits = Read<SkillLimitsData>(LimitsPath, problems)?.ToLimits() ?? new SkillLimits();
-        limits = limits.Sanitized(out var limitProblems);
+        var guard = (Read<GuardData>(GuardPath, problems)?.ToTuning() ?? new GuardTuning()).Sanitized(out _);
+        limits = (limits with { GuardPerfectGuardTicks = guard.PerfectGuardTicks }).Sanitized(out var limitProblems);
         problems.AddRange(limitProblems.Select(p => $"limits: {p}"));
         var input = (Read<SkillInputData>(InputPath, problems)?.ToTuning() ?? new SkillInputTuning()).Sanitized(out var inputProblems);
         problems.AddRange(inputProblems.Select(p => $"skill input: {p}"));

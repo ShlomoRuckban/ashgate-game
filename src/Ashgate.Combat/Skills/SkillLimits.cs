@@ -19,6 +19,13 @@ public sealed record SkillLimits
     /// <summary>Most hits a skill may have at any rank and set of picks.</summary>
     public int MaxHits { get; init; } = 16;
 
+    /// <summary>
+    /// The Guard (Q)'s perfect-guard ticks (<see cref="Movement.GuardTuning.PerfectGuardTicks"/>): a skill's reachable perfect-guard
+    /// window must be shorter, since a skill's perfect guard is harder to time than the Guard's. Comes from the guard data, not
+    /// from the limits file.
+    /// </summary>
+    public int GuardPerfectGuardTicks { get; init; } = new Movement.GuardTuning().PerfectGuardTicks;
+
     public const float MaxHitboxSizeCap = 50f;
 
     public const int MaxMilestonesCap = 4;
@@ -60,7 +67,9 @@ public sealed record SkillLimits
             MaxHitboxReach = reach,
             MaxMilestones = Count(MaxMilestones, MaxMilestonesCap, d.MaxMilestones, nameof(MaxMilestones)),
             MaxHits = Count(MaxHits, MaxHitsCap, d.MaxHits, nameof(MaxHits)),
+            GuardPerfectGuardTicks = GuardPerfectGuardTicks >= 0 ? GuardPerfectGuardTicks : 0,
         };
+        if (GuardPerfectGuardTicks < 0) found.Add($"{nameof(GuardPerfectGuardTicks)} {GuardPerfectGuardTicks} must be 0 or more; using 0");
         problems = found;
         return found.Count == 0 ? this : result;
     }

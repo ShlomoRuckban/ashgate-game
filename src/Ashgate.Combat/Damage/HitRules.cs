@@ -47,14 +47,16 @@ public static class HitRules
     /// guard would have been perfect. <paramref name="guardFacesAttacker"/> says
     /// whether the attacker is inside the guard's frontal arc;
     /// <paramref name="perfect"/> whether the first touch is inside the perfect-guard window.
-    /// A guard that <paramref name="holdsGuardBreak"/> (a skill's guard window) treats a guard-breaking attack like any other.
+    /// A guard that <paramref name="holdsGuardBreak"/> (a skill's guard window) blocks a guard-breaking attack but never
+    /// perfect-guards it, so a skill can't turn an orange attack into a stagger.
     /// </summary>
     public static HitOutcome Resolve(bool invulnerable, bool godMode, bool guarding, bool guardFacesAttacker, bool perfect, bool guardBreak,
         bool holdsGuardBreak = false)
     {
         if (invulnerable) return HitOutcome.Invulnerable;
         var guarded = guarding && guardFacesAttacker;
-        if (guarded && (!guardBreak || holdsGuardBreak)) return perfect ? HitOutcome.PerfectGuard : HitOutcome.Blocked;
+        if (guarded && !guardBreak) return perfect ? HitOutcome.PerfectGuard : HitOutcome.Blocked;
+        if (guarded && holdsGuardBreak) return HitOutcome.Blocked;
         if (godMode) return HitOutcome.GodMode;
         return guarded ? HitOutcome.GuardBroken : HitOutcome.Hit;
     }

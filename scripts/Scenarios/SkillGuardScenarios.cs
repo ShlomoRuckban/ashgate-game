@@ -15,30 +15,36 @@ using Godot;
 namespace Ashgate.Scenarios;
 
 /// <summary>
-/// A test skill on key 4 with a guard window on its ticks 0 to 30 and an 8-tick perfect-guard window, fired in front of the
-/// sparring post so the post's orange swing first touches the player a set number of ticks after the skill started.
+/// A test skill on key 4 with a guard window on its ticks 0 to 30 and a 6-tick perfect-guard window, fired in front of the
+/// sparring post so the post's swing of one colour first touches the player a set number of ticks after the skill started.
 /// </summary>
-public abstract class SkillGuardOrangeScenario : Scenario
+public abstract class SkillGuardPostScenario : Scenario
 {
     internal const string GuardId = "warrior.test_guard";
     internal const int Slot = 4;
-    internal const int PerfectTicks = 8;
+    internal const int PerfectTicks = 6;
     private const int Last = 420;
 
     private readonly ReactionSetup.HitLog _log = new();
     private SparringPost? _post;
     private int _keyFrame = -1;
-    private int _orangeFrame = -1;
+    private int _hitFrame = -1;
     private long _touchAfterStart = -1;
     private long _seenStart = -1;
     private bool _staggered;
-    private (int Damage, int Flinches, int Guarded, int Perfect) _beforeOrange;
-    private (int Damage, int Flinches, int Guarded, int Perfect) _afterOrange;
+    private (int Damage, int Flinches, int Guarded, int Perfect) _before;
+    private (int Damage, int Flinches, int Guarded, int Perfect) _after;
 
-    /// <summary>The orange warning's ticks left on the frame the skill key goes down.</summary>
+    /// <summary>The colour of the post's swing the skill meets.</summary>
+    protected abstract WarningColour Colour { get; }
+
+    /// <summary>That swing's warning ticks left on the frame the skill key goes down.</summary>
     protected abstract int KeyAtTicksLeft { get; }
 
-    /// <summary>True when the orange swing's first touch is meant to fall inside the perfect-guard window.</summary>
+    /// <summary>True when the swing's first touch is meant to fall inside the skill's perfect-guard window.</summary>
+    protected abstract bool TouchInPerfectWindow { get; }
+
+    /// <summary>True when the swing must be a perfect guard; otherwise it must be only blocked.</summary>
     protected abstract bool ExpectPerfect { get; }
 
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -52,34 +58,34 @@ public abstract class SkillGuardOrangeScenario : Scenario
                 _post = SparringSetup.Post(ctx);
                 _log.Start(ctx, _post);
             }, "test skill with a guard window on key 4; the post in front of the player");
-        for (var f = 1; f <= Last; f++) s.At(f, Watch, "take the red swing, then fire the skill into the orange warning");
-        s.Check(Last, "the orange swing touched the player inside the skill's guard window, at the intended tick after its start", ctx =>
+        for (var f = 1; f <= Last; f++) s.At(f, Watch, $"fire the skill into the {Colour} warning");
+        s.Check(Last, $"the {Colour} swing touched the player inside the skill's guard window, at the intended tick after its start", ctx =>
             {
-                ctx.Log($"key {_keyFrame}, orange seen {_orangeFrame}, first touch {_touchAfterStart} ticks after the skill's start");
-                return _orangeFrame > 0 && _touchAfterStart >= 0 && _touchAfterStart <= 30
-                    && (ExpectPerfect ? _touchAfterStart < PerfectTicks : _touchAfterStart >= PerfectTicks);
+                ctx.Log($"key {_keyFrame}, hit seen {_hitFrame}, first touch {_touchAfterStart} ticks after the skill's start");
+                return _hitFrame > 0 && _touchAfterStart >= 0 && _touchAfterStart <= 30
+                    && (TouchInPerfectWindow ? _touchAfterStart < PerfectTicks : _touchAfterStart >= PerfectTicks);
             });
         if (ExpectPerfect)
-            s.Check(Last, "the orange swing was a perfect guard: no damage, perfect guards +1, no flinch, and the post staggered", ctx =>
+            s.Check(Last, $"the {Colour} swing was a perfect guard: no damage, perfect guards +1, no flinch, and the post staggered", ctx =>
             {
-                ctx.Log($"before {_beforeOrange}, after {_afterOrange}, staggered {_staggered}");
-                return OrangeHit(ctx) is { Outcome: HitOutcome.PerfectGuard, Damage: 0 }
-                    && _afterOrange == (_beforeOrange.Damage, _beforeOrange.Flinches, _beforeOrange.Guarded + 1, _beforeOrange.Perfect + 1)
+                ctx.Log($"before {_before}, after {_after}, staggered {_staggered}");
+                return SwingHit(ctx) is { Outcome: HitOutcome.PerfectGuard, Damage: 0 }
+                    && _after == (_before.Damage, _before.Flinches, _before.Guarded + 1, _before.Perfect + 1)
                     && _staggered;
             });
         else
-            s.Check(Last, "the orange swing was blocked: no damage, no perfect guard, no flinch, and the post didn't stagger", ctx =>
+            s.Check(Last, $"the {Colour} swing was only blocked: no damage, no perfect guard, no flinch, and the post didn't stagger", ctx =>
             {
-                ctx.Log($"before {_beforeOrange}, after {_afterOrange}, staggered {_staggered}");
-                return OrangeHit(ctx) is { Outcome: HitOutcome.Blocked, Damage: 0 }
-                    && _afterOrange == (_beforeOrange.Damage, _beforeOrange.Flinches, _beforeOrange.Guarded + 1, _beforeOrange.Perfect)
+                ctx.Log($"before {_before}, after {_after}, staggered {_staggered}");
+                return SwingHit(ctx) is { Outcome: HitOutcome.Blocked, Damage: 0 }
+                    && _after == (_before.Damage, _before.Flinches, _before.Guarded + 1, _before.Perfect)
                     && !_staggered;
             });
         s.At(Last, _ => _log.Stop(), "stop listening").End(Last);
     }
 
-    private HitEvent? OrangeHit(ScenarioContext ctx) =>
-        _log.Hits.Where(h => h.Hit.AttackId == SparringSetup.Post(ctx).OrangeAttackId).Select(h => (HitEvent?)h.Hit).FirstOrDefault();
+    private HitEvent? SwingHit(ScenarioContext ctx) =>
+        _log.Hits.Where(h => h.Hit.AttackId == SparringSetup.Post(ctx).AttackIdFor(Colour)).Select(h => (HitEvent?)h.Hit).FirstOrDefault();
 
     private static (int, int, int, int) Counters(PlayerController p) => (p.DamageTaken, p.Flinches, p.HitsGuarded, p.PerfectGuards);
 
@@ -91,26 +97,26 @@ public abstract class SkillGuardOrangeScenario : Scenario
         if (_keyFrame < 0)
         {
             SparringSetup.StepBackInFront(ctx);
-            if (post.Cycle is { Phase: SparringPhase.Warning } c && c.Swing.Colour == WarningColour.Orange && c.PhaseTicksLeft == KeyAtTicksLeft)
+            if (post.Cycle is { Phase: SparringPhase.Warning } c && c.Swing.Colour == Colour && c.PhaseTicksLeft == KeyAtTicksLeft)
             {
                 _keyFrame = ctx.Frame;
-                _beforeOrange = Counters(player);
+                _before = Counters(player);
                 ctx.SendNextFrame(InputActions.Skill(Slot), true);
             }
             return;
         }
         if (ctx.Frame == _keyFrame + 1) ctx.SendNextFrame(InputActions.Skill(Slot), false);
         if (_seenStart < 0 && player.Motor.Chain.Skill?.Id == GuardId) _seenStart = TestSkill.StartedOn();
-        if (_orangeFrame < 0 && OrangeHit(ctx) is { } orange)
+        if (_hitFrame < 0 && SwingHit(ctx) is { } hit)
         {
-            _orangeFrame = ctx.Frame;
-            _touchAfterStart = _seenStart < 0 ? -1 : orange.Tick - _seenStart;
-            ctx.Log($"orange first touch on tick {orange.Tick}; skill seen starting on tick {_seenStart}, the player's SkillStartTick {player.SkillStartTick}");
-            ctx.Screenshot("orange_on_skill_guard");
+            _hitFrame = ctx.Frame;
+            _touchAfterStart = _seenStart < 0 ? -1 : hit.Tick - _seenStart;
+            ctx.Log($"{Colour} first touch on tick {hit.Tick}; skill seen starting on tick {_seenStart}, the player's SkillStartTick {player.SkillStartTick}");
+            ctx.Screenshot("swing_on_skill_guard");
         }
-        if (_orangeFrame > 0 && ctx.Frame <= _orangeFrame + 3) _staggered |= post.State.State == TargetState.Staggered;
-        if (_orangeFrame > 0 && ctx.Frame == _orangeFrame + 3) _afterOrange = Counters(player);
-        post.CycleEnabled = _orangeFrame < 0;
+        if (_hitFrame > 0 && ctx.Frame <= _hitFrame + 3) _staggered |= post.State.State == TargetState.Staggered;
+        if (_hitFrame > 0 && ctx.Frame == _hitFrame + 3) _after = Counters(player);
+        post.CycleEnabled = _hitFrame < 0;
     }
 
     /// <summary>A ground skill on a key: no hits, no lunge, 40 ticks, a guard window on ticks 0 to 30.</summary>
@@ -130,19 +136,36 @@ public abstract class SkillGuardOrangeScenario : Scenario
     }
 }
 
-/// <summary>The post's orange swing first touches the skill's guard about 4 ticks after the skill started: a perfect guard that staggers the post.</summary>
-public sealed class SkillGuardPerfectsOrangeScenario : SkillGuardOrangeScenario
+/// <summary>The post's red swing first touches the skill's guard about 4 ticks after the skill started: a perfect guard that staggers the post.</summary>
+public sealed class SkillGuardPerfectsRedScenario : SkillGuardPostScenario
 {
-    public override string Name => "skill_guard_perfects_orange";
+    public override string Name => "skill_guard_perfects_red";
+    protected override WarningColour Colour => WarningColour.Red;
     protected override int KeyAtTicksLeft => 6;
+    protected override bool TouchInPerfectWindow => true;
     protected override bool ExpectPerfect => true;
 }
 
-/// <summary>The post's orange swing first touches the skill's guard about 12 ticks after the skill started: blocked, not perfect.</summary>
-public sealed class SkillGuardBlocksOrangeLateScenario : SkillGuardOrangeScenario
+/// <summary>
+/// The post's orange swing first touches the skill's guard about 4 ticks after the skill started, inside the perfect-guard
+/// window: only blocked, since a skill's guard never perfect-guards an orange attack; the post doesn't stagger.
+/// </summary>
+public sealed class SkillGuardBlocksOrangeInPerfectWindowScenario : SkillGuardPostScenario
+{
+    public override string Name => "skill_guard_blocks_orange_in_perfect_window";
+    protected override WarningColour Colour => WarningColour.Orange;
+    protected override int KeyAtTicksLeft => 6;
+    protected override bool TouchInPerfectWindow => true;
+    protected override bool ExpectPerfect => false;
+}
+
+/// <summary>The post's orange swing first touches the skill's guard about 12 ticks after the skill started: blocked.</summary>
+public sealed class SkillGuardBlocksOrangeLateScenario : SkillGuardPostScenario
 {
     public override string Name => "skill_guard_blocks_orange_late";
+    protected override WarningColour Colour => WarningColour.Orange;
     protected override int KeyAtTicksLeft => 14;
+    protected override bool TouchInPerfectWindow => false;
     protected override bool ExpectPerfect => false;
 }
 
@@ -169,7 +192,7 @@ public sealed class SkillGuardBehindLandsScenario : Scenario
     {
         s.At(0, ctx =>
             {
-                TestSkill.Learn(ctx, SkillGuardOrangeScenario.GuardSkill(), SkillGuardOrangeScenario.Slot);
+                TestSkill.Learn(ctx, SkillGuardPostScenario.GuardSkill(), SkillGuardPostScenario.Slot);
                 SparringSetup.Face(ctx);
                 SparringSetup.Quiet(ctx);
                 var from = new Vector3(0, 0, 1f);
@@ -182,13 +205,13 @@ public sealed class SkillGuardBehindLandsScenario : Scenario
                 ctx.Scene.AddChild(_strike);
                 _log.Start(ctx, _strike);
             }, "test skill with a guard window on key 4; the post quiet; an orange strike behind the player")
-            .Tap(10, InputActions.Skill(SkillGuardOrangeScenario.Slot));
+            .Tap(10, InputActions.Skill(SkillGuardPostScenario.Slot));
         for (var f = 10; f <= Last; f++) s.At(f, Watch, "start the strike 4 ticks into the skill");
         s.Check(Last, "the strike from behind landed inside the guard and perfect windows with its full damage and flinched the player", ctx =>
             {
                 var player = DodgeSetup.Player(ctx);
                 ctx.Log($"skill {_skillFrame}, touch {_touchAfterStart} ticks after the start, in guard window {_inGuardWindow}, flinches {player.Flinches}, taken {player.DamageTaken}");
-                return _skillFrame > 0 && _inGuardWindow && _touchAfterStart is >= 0 and < SkillGuardOrangeScenario.PerfectTicks
+                return _skillFrame > 0 && _inGuardWindow && _touchAfterStart is >= 0 and < SkillGuardPostScenario.PerfectTicks
                     && _log.Hits.Count == 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.Hit, Damage: Damage }
                     && player is { Flinches: 1, HitsGuarded: 0, PerfectGuards: 0, DamageTaken: Damage };
             })
@@ -202,7 +225,7 @@ public sealed class SkillGuardBehindLandsScenario : Scenario
         var player = DodgeSetup.Player(ctx);
         if (_skillFrame < 0)
         {
-            if (player.Motor.Chain.Skill?.Id != SkillGuardOrangeScenario.GuardId) return;
+            if (player.Motor.Chain.Skill?.Id != SkillGuardPostScenario.GuardId) return;
             _skillFrame = ctx.Frame;
             _seenStart = TestSkill.StartedOn();
         }

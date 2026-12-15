@@ -531,6 +531,15 @@ public sealed record SkillData
             Add($"{nameof(PerfectGuardTicks)} {perfectGuard} ends before {nameof(GuardWindow)} opens on tick {guardWindow.Start} (both count from the skill's start); using 0");
             perfectGuard = 0;
         }
+        else if (perfectGuard > 0 && Math.Min(perfectGuard, guardWindow.End + 1) - guardWindow.Start >= limits.GuardPerfectGuardTicks)
+        {
+            // The reachable part must stay shorter than the Guard (Q)'s window; with none left, no perfect guard at all.
+            var longest = limits.GuardPerfectGuardTicks - 1;
+            var clamped = longest > 0 ? guardWindow.Start + longest : 0;
+            Add($"{nameof(PerfectGuardTicks)} {perfectGuard} gives {Math.Min(perfectGuard, guardWindow.End + 1) - guardWindow.Start} perfect-guard ticks inside "
+                + $"{nameof(GuardWindow)}, which must be fewer than the Guard's {limits.GuardPerfectGuardTicks}; using {clamped}");
+            perfectGuard = clamped;
+        }
 
         var cancelInto = new List<string>();
         foreach (var target in CancelInto ?? [])

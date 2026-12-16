@@ -68,6 +68,8 @@ HitDamage = PackedInt32Array(16)
 [resource]
 script = ExtResource("3_skill")
 Id = "warrior.shield_charge"
+DisplayName = "Shield Charge"
+Description = "Hold W + Shift (or press its key): charge forward behind the shield, shoving enemies aside."
 ClassId = "warrior"
 Section = 0
 Role = 2

@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Sparring;
@@ -665,5 +666,292 @@ public sealed class ShieldChargeStopsAtHeavyScenario : Scenario
             })
             .At(Last, _ => _w.Stop(), "stop listening")
             .End(Last);
+    }
+}
+
+/// <summary>
+/// Per-frame record of what reached the player while a halted charge runs out: flinches, knockdowns, a received freeze,
+/// and whether the super armor held on every charge frame.
+/// </summary>
+internal sealed class HaltedChargeArmor
+{
+    private int _flinches = -1;
+    private int _knockdowns = -1;
+    public bool Reacted;
+    public bool ArmorOnEveryChargeFrame = true;
+    public int ArmorFrames;
+
+    /// <summary>Call on every frame after <see cref="ChargeWatch.Watch"/>.</summary>
+    public void Watch(ScenarioContext ctx, ChargeWatch w)
+    {
+        var player = DodgeSetup.Player(ctx);
+        if (ctx.Frame == w.ChargeFrame)
+        {
+            _flinches = player.Flinches;
+            _knockdowns = player.Knockdowns;
+        }
+        if (w.ChargeFrame < 0 || (w.ChargeEndFrame > 0 && ctx.Frame > w.ChargeEndFrame + 1)) return;
+        if (w.ChargeEndFrame < 0)
+        {
+            ArmorOnEveryChargeFrame &= player.Motor.HasSuperArmor;
+            if (player.Motor.HasSuperArmor) ArmorFrames++;
+        }
+        Reacted |= player.Flinches != _flinches || player.Knockdowns != _knockdowns || (player.InHitStop && !player.Motor.HasSuperArmor);
+    }
+
+    public string Text(PlayerController player) =>
+        $"reacted {Reacted}, armor on every charge frame {ArmorOnEveryChargeFrame} ({ArmorFrames} frames), flinches {player.Flinches}, knockdowns {player.Knockdowns}";
+}
+
+/// <summary>
+/// In the enemy arena, the charge from a key into a grunt in the unflinchable end of its swing's windup: the hit doesn't
+/// move it, so the charge halts at its body and skips to its recovery; the grunt's swing lands in that recovery on the
+/// super armor the halt kept, with no reaction from the charge's start up to the frame after it ends.
+/// </summary>
+public sealed class ShieldChargeIntoGruntWindupScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Last = 300;
+    private static readonly Vector3 PlayerAt = new(5f, 0f, 6f);
+
+    private readonly ChargeWatch _w = new();
+    private readonly GruntBench _b = new();
+    private readonly HaltedChargeArmor _armor = new();
+    private Enemy? _grunt;
+    private int _keyFrame = -1;
+    private int _keyElapsed = -1;
+    private string _atHit = "no hit";
+    private bool _hitInTail;
+
+    public override string Name => "shield_charge_into_grunt_windup";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _b.Start(ctx, PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = GruntBench.Spawn(ctx, PlayerAt + new Vector3(0f, 0f, -3f), "Grunt");
+                _grunt.HitReceived += OnGruntHit;
+            }, "player facing -Z, a grunt 3 m ahead on the line that walks in and swings, the charge on key 4");
+        _b.EveryFrame(s, 1, Last, Watch);
+        s.Check(Last, "setup: the charge hit the grunt once inside its windup's unflinchable end, and halted at its body", ctx =>
+            {
+                ctx.Log($"key {_keyFrame} at windup tick {_keyElapsed}; {_w.Text()}; at the hit: {_atHit}");
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _hitInTail && _w.Halted && _w.ChargeDistance < 3f;
+            })
+            .Check(Last, "the grunt's swing landed on the halted charge's recovery, on its super armor", ctx =>
+            {
+                ctx.Log($"halt {_w.HaltFrame}, charge end {_w.ChargeEndFrame}; swing hits: {string.Join(", ", _b.PlayerHits.Select(h => $"{h.Hit.Outcome} {h.Hit.Damage} armored {h.Hit.SuperArmored} @{h.Frame}"))}");
+                return _b.PlayerHits.Count >= 1 && _b.PlayerHits[0].Hit is { Outcome: HitOutcome.Hit, SuperArmored: true }
+                    && _b.PlayerHits[0].Frame >= _w.HaltFrame && _b.PlayerHits[0].Frame < _w.ChargeEndFrame;
+            })
+            .Check(Last, "no flinch, knockdown or received freeze from the charge's start up to the frame after it ends", ctx =>
+            {
+                ctx.Log(_armor.Text(DodgeSetup.Player(ctx)));
+                return _w.ChargeEndFrame > 0 && !_armor.Reacted && _armor.ArmorOnEveryChargeFrame;
+            })
+            .At(Last, _ =>
+            {
+                _w.Stop();
+                _b.Stop();
+                _grunt!.HitReceived -= OnGruntHit;
+            }, "stop listening")
+            .End(Last);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        _w.Watch(ctx);
+        _armor.Watch(ctx, _w);
+        var brain = GruntBench.Brain(_grunt!);
+        var tailStart = GruntBench.Swing(_grunt!).WindupTicks - brain.Tuning.UninterruptibleTailTicks + 1;
+        // The key reaches gameplay two ticks later and the charge's hit lands on its first tick: inside the tail.
+        if (_keyFrame < 0 && brain.Phase == BrainPhase.Windup && brain.WindupElapsed == tailStart - 1 && _grunt!.SpawnGraceTicksLeft == 0)
+        {
+            _keyFrame = ctx.Frame;
+            _keyElapsed = brain.WindupElapsed;
+            ctx.SendNextFrame(InputActions.Skill(Slot), true);
+        }
+        if (_keyFrame > 0 && ctx.Frame == _keyFrame + 1) ctx.SendNextFrame(InputActions.Skill(Slot), false);
+    }
+
+    private void OnGruntHit(HitEvent hit)
+    {
+        if (hit.AttackId != ChargeWatch.HitId || _atHit != "no hit") return;
+        var brain = GruntBench.Brain(_grunt!);
+        _hitInTail = brain.Phase == BrainPhase.Windup && brain.InUninterruptibleTail && _grunt!.State.Unflinchable;
+        _atHit = $"phase {brain.Phase}, windup tick {brain.WindupElapsed}, tail {brain.InUninterruptibleTail}, unflinchable {_grunt!.State.Unflinchable}, pushed {_grunt.State.LastHitPushed}";
+    }
+}
+
+/// <summary>
+/// In the enemy arena, the charge from a key into a grunt still in its spawn grace (its AI off): the hit doesn't move it,
+/// so the charge halts at its body; an enemy strike in the halted charge's recovery lands on the super armor the halt kept,
+/// with no reaction from the charge's start up to the frame after it ends.
+/// </summary>
+public sealed class ShieldChargeIntoGruntSpawnGraceScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Last = 200;
+    private const string StrikeId = "scenario_strike_in_recovery";
+    private static readonly Vector3 PlayerAt = new(5f, 0f, 6f);
+    private static readonly Vector3 StrikeFrom = new(0f, 0f, -1f);
+
+    private readonly ChargeWatch _w = new();
+    private readonly HaltedChargeArmor _armor = new();
+    private readonly ReactionSetup.HitLog _log = new();
+    private Enemy? _grunt;
+    private Hitbox? _strike;
+    private int _keyFrame = -1;
+    private int _graceAtKey = -1;
+    private int _strikeFrame = -1;
+    private string _atHit = "no hit";
+    private bool _hitInGrace;
+
+    public override string Name => "shield_charge_into_grunt_spawn_grace";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = GruntBench.Spawn(ctx, PlayerAt + new Vector3(0f, 0f, -1.5f), "Grunt");
+                GruntBench.AI(_grunt).ProcessMode = Node.ProcessModeEnum.Disabled;
+                _grunt.HitReceived += OnGruntHit;
+                _strike = ReactionSetup.EnemyStrike(ctx, StrikeId, PlayerAt, StrikeFrom, hitStop: 6);
+                _log.Start(ctx, _strike);
+            }, "player facing -Z, a spawning grunt 1.5 m ahead on the line with its AI off, the charge on key 4");
+        for (var f = 1; f <= Last; f++) s.At(f, Watch, "fire the charge in the grunt's spawn grace; strike the player in the recovery; watch");
+        s.Check(Last, "setup: the charge hit the grunt once in its spawn grace, and halted at its body", ctx =>
+            {
+                ctx.Log($"key {_keyFrame} with grace {_graceAtKey}; {_w.Text()}; at the hit: {_atHit}");
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _hitInGrace && _w.Halted && _w.ChargeDistance < 3f;
+            })
+            .Check(Last, "the strike landed on the halted charge's recovery, on its super armor", ctx =>
+            {
+                ctx.Log($"halt {_w.HaltFrame}, strike {_strikeFrame}, charge end {_w.ChargeEndFrame}; hits: {string.Join(", ", _log.Hits.Select(h => $"{h.Hit.Outcome} {h.Hit.Damage} armored {h.Hit.SuperArmored} @{h.Frame}"))}");
+                return _log.Hits.Count == 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.Hit, SuperArmored: true }
+                    && _log.Hits[0].Frame > _w.HaltFrame && _log.Hits[0].Frame < _w.ChargeEndFrame;
+            })
+            .Check(Last, "no flinch, knockdown or received freeze from the charge's start up to the frame after it ends", ctx =>
+            {
+                ctx.Log(_armor.Text(DodgeSetup.Player(ctx)));
+                return _w.ChargeEndFrame > 0 && !_armor.Reacted && _armor.ArmorOnEveryChargeFrame;
+            })
+            .At(Last, _ =>
+            {
+                _w.Stop();
+                _log.Stop();
+                _grunt!.HitReceived -= OnGruntHit;
+            }, "stop listening")
+            .End(Last);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        _log.Seen(ctx);
+        _w.Watch(ctx);
+        _armor.Watch(ctx, _w);
+        var g = _grunt!;
+        if (_keyFrame < 0 && !g.IsSpawning && g.SpawnGraceTicksLeft > 0 && g.SpawnGraceTicksLeft <= 12)
+        {
+            _keyFrame = ctx.Frame;
+            _graceAtKey = g.SpawnGraceTicksLeft;
+            ctx.SendNextFrame(InputActions.Skill(Slot), true);
+        }
+        if (_keyFrame > 0 && ctx.Frame == _keyFrame + 1) ctx.SendNextFrame(InputActions.Skill(Slot), false);
+        // Three ticks into the recovery the halt skipped to.
+        if (_strikeFrame < 0 && _w.HaltFrame > 0 && ctx.Frame == _w.HaltFrame + 3)
+        {
+            _strikeFrame = ctx.Frame;
+            var at = DodgeSetup.Player(ctx).GlobalPosition;
+            _strike!.Position = at + StrikeFrom;
+            _strike.Activate(1);
+        }
+    }
+
+    private void OnGruntHit(HitEvent hit)
+    {
+        if (hit.AttackId != ChargeWatch.HitId || _atHit != "no hit") return;
+        _hitInGrace = _grunt!.SpawnGraceTicksLeft > 0 && _grunt.State.Unflinchable;
+        _atHit = $"grace {_grunt.SpawnGraceTicksLeft}, unflinchable {_grunt.State.Unflinchable}, pushed {_grunt.State.LastHitPushed}";
+    }
+}
+
+/// <summary>
+/// In the enemy arena, the charge from a key into an armored grunt (AI off, windup armor on) that is still sliding from
+/// an older push: the charge's own hit doesn't move it, so the charge halts at its body though the old slide still runs.
+/// </summary>
+public sealed class ShieldChargeStopsAtSlidingArmoredGruntScenario : Scenario
+{
+    private const int Slot = 4;
+    // The grunt spawns in for about 46 ticks, then has 20 ticks of spawn grace.
+    private const int Key = 80;
+    private const int Last = 140;
+    private static readonly Vector3 PlayerAt = new(5f, 0f, 6f);
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _grunt;
+    private string _atHit = "no hit";
+    private bool _absorbedWhileSliding;
+
+    public override string Name => "shield_charge_stops_at_sliding_armored_grunt";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = GruntBench.Spawn(ctx, PlayerAt + new Vector3(0f, 0f, -2f), "Grunt");
+                GruntBench.AI(_grunt).ProcessMode = Node.ProcessModeEnum.Disabled;
+                _grunt.HitReceived += OnGruntHit;
+            }, "player facing -Z, a grunt 2 m ahead on the line with its AI off, the charge on key 4")
+            .At(Key - 2, ctx =>
+            {
+                var g = _grunt!;
+                if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: the grunt is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+                g.WindupArmor = true;
+                // A slow slide toward the player, still running when the charge hits.
+                g.State.Drive(new System.Numerics.Vector3(0f, 0f, 0.05f), 60);
+            }, "armor the grunt and start an old slow slide on it")
+            .Tap(Key, InputActions.Skill(Slot));
+        for (var f = 1; f <= Last; f++) s.At(f, _w.Watch, "watch");
+        s.Check(Last, "setup: the charge hit the grunt once, absorbed while its old slide still ran", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; at the hit: {_atHit}");
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _absorbedWhileSliding;
+            })
+            .Check(Last, "the charge halted at the grunt's body, well short of its 5 m", ctx =>
+            {
+                var gap = ChargeWatch.Flat(_grunt!.GlobalPosition - _w.AtChargeEnd).Length();
+                ctx.Log($"gap to the grunt at the end {gap:0.00} m");
+                return _w.Halted && _w.ChargeDistance < 2f && gap < 1.5f;
+            })
+            .At(Last, _ =>
+            {
+                _w.Stop();
+                _grunt!.HitReceived -= OnGruntHit;
+            }, "stop listening")
+            .End(Last);
+    }
+
+    private void OnGruntHit(HitEvent hit)
+    {
+        if (hit.AttackId != ChargeWatch.HitId || _atHit != "no hit") return;
+        var state = _grunt!.State;
+        _absorbedWhileSliding = state.DriveTicksLeft > 0 && !state.LastHitPushed;
+        _atHit = $"drive ticks left {state.DriveTicksLeft}, pushed {state.LastHitPushed}, unflinchable {state.Unflinchable}, state {state.State}";
     }
 }

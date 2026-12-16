@@ -298,6 +298,12 @@ public sealed class TargetStateMachine
     /// <summary>Ticks of the target's own clock the current horizontal drive still lasts.</summary>
     public int DriveTicksLeft => _planarTicksLeft;
 
+    /// <summary>
+    /// Whether the latest <see cref="TakeHit(HitOutcome, Vector3, HitReaction, float, AttackKind, int, float)"/> started a
+    /// knockback drive: false when that hit was absorbed, ignored or didn't push, even while an older drive still runs.
+    /// </summary>
+    public bool LastHitPushed { get; private set; }
+
     /// <summary>Steps left of the get-up invulnerability.</summary>
     public int InvulnerableTicksLeft { get; private set; }
 
@@ -353,8 +359,11 @@ public sealed class TargetStateMachine
     /// Returns <see cref="TargetReaction.Absorbed"/> when poise or super armor kept the target from moving.
     /// A launch goes to the launch height times <paramref name="launchHeightFactor"/> (<see cref="Launch"/>).
     /// </summary>
-    public TargetReaction TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic, int poiseDamage = 0, float launchHeightFactor = 1f) =>
-        React(outcome, kind, poiseDamage, launchHeightFactor, 0);
+    public TargetReaction TakeHit(HitOutcome outcome, AttackKind kind = AttackKind.Basic, int poiseDamage = 0, float launchHeightFactor = 1f)
+    {
+        LastHitPushed = false;
+        return React(outcome, kind, poiseDamage, launchHeightFactor, 0);
+    }
 
     // pullTicks > 0: a launch from the ground waits that many steps (the pull's drive), flinching meanwhile.
     private TargetReaction React(HitOutcome outcome, AttackKind kind, int poiseDamage, float launchHeightFactor, int pullTicks)
@@ -496,6 +505,7 @@ public sealed class TargetStateMachine
     public TargetReaction TakeHit(HitOutcome outcome, Vector3 away, HitReaction reaction, float tickSeconds = DefaultTickSeconds, AttackKind kind = AttackKind.Basic,
         int poiseDamage = 0, float launchHeightFactor = 1f)
     {
+        LastHitPushed = false;
         if (outcome != HitOutcome.Hit) return TargetReaction.Ignored;
         var wasStaggered = State == TargetState.Staggered;
         var planar = new Vector2(away.X, away.Z);
@@ -508,6 +518,7 @@ public sealed class TargetStateMachine
         var direction = Vector2.Normalize(planar);
         var speed = reaction.KnockbackDistance / (reaction.KnockbackTicks * tickSeconds);
         Drive(new Vector3(direction.X, 0f, direction.Y) * speed, reaction.KnockbackTicks);
+        LastHitPushed = true;
         return result;
     }
 

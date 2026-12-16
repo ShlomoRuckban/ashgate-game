@@ -827,11 +827,14 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         return false;
     }
 
-    /// <summary>Whether the hit's target is being driven by a knockback now (the target applies the hit before this event).</summary>
+    /// <summary>
+    /// Whether this hit moved its target and started its knockback (the target applies the hit before this event), not an
+    /// older slide still running on a target that absorbed it.
+    /// </summary>
     private static bool PushedBy(HitEvent hit) => InstanceFromId(hit.TargetId) switch
     {
-        Enemy enemy => enemy.State.DriveTicksLeft > 0,
-        TrainingDummy dummy => dummy.State.DriveTicksLeft > 0,
+        Enemy enemy => enemy.State.LastHitPushed,
+        TrainingDummy dummy => dummy.State.LastHitPushed,
         _ => false,
     };
 

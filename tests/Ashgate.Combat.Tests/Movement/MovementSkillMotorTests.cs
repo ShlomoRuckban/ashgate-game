@@ -1,5 +1,6 @@
 using System.Numerics;
 using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
@@ -22,7 +23,7 @@ public class MovementSkillMotorTests
     private static readonly Vector2 A = new(-1, 0);
 
     /// <summary>28 ticks, 5 m along the facing over ticks 0-19 with super armor, no turning or run input; cooldown 30.</summary>
-    private static SkillData Charge(SkillRole role = SkillRole.Movement) => new SkillData
+    private static SkillData Charge(SkillRole role = SkillRole.Movement, TickWindow? superArmor = null) => new SkillData
     {
         Id = ChargeId, Role = role, StartsOn = SkillStart.Ground, MpCost = 10, CooldownTicks = 30,
         Frames = new AttackData
@@ -31,14 +32,14 @@ public class MovementSkillMotorTests
             CancelledBy = AttackCancels.None, LungeDistance = 0f, MoveSpeedFactor = 0f, TurnSpeedFactor = 0f, Damage = 0,
         },
         Moves = [new SkillMove { Ticks = new(0, 19), Distance = 5f }],
-        SuperArmorWindow = new(0, 19),
+        SuperArmorWindow = superArmor ?? new(0, 19),
     }.Sanitized(out _);
 
     private sealed class Rig
     {
-        public Rig(SkillRole role = SkillRole.Movement)
+        public Rig(SkillRole role = SkillRole.Movement, TickWindow? superArmor = null)
         {
-            var data = Charge(role);
+            var data = Charge(role, superArmor);
             var resolved = data.Resolve(1);
             User = new SkillUser(new MpTuning { MaxMp = 100, RegenPerSecond = 0 });
             Sim = new AttackSim(AttackSim.Chain(), skills: buffer => new BufferedSkillActions(buffer,
@@ -131,12 +132,15 @@ public class MovementSkillMotorTests
         Assert.True(r.Motor.SkillMovesHalted);
         Assert.Equal(Vector2.Zero, r.Ground);
         var z = r.Sim.Position.Z;
-        // The next tick is the first of its 8 recovery ticks: no super armor, no movement.
+        // The next tick is the first of its 8 recovery ticks: no movement, and the super armor it was halted in holds.
         for (var i = 0; i < 8; i++)
         {
             r.Sim.Tick(W, 0f);
             Assert.Equal(AttackPhase.Recovery, r.Motor.Chain.Phase);
-            Assert.False(r.Motor.HasSuperArmor);
+            Assert.True(r.Motor.HasSuperArmor);
+            Assert.Equal(30, r.Motor.SuperArmorResistance);
+            Assert.Equal(MotorEvents.None, r.Motor.TakeHit(HitOutcome.Hit, new Vector2(0, -1), new HitReaction(6, 0.5f, 8), 1f / 60f));
+            Assert.Equal(MotorState.Attacking, r.Motor.State);
             Assert.Equal(Vector2.Zero, r.Ground);
             Assert.Equal(ChargeId, r.Motor.Chain.Skill?.Id);
         }
@@ -146,11 +150,28 @@ public class MovementSkillMotorTests
         Assert.Equal(start + 14, r.Sim.Now);
         Assert.Null(r.Motor.Chain.Skill);
         Assert.False(r.Motor.SkillMovesHalted);
+        Assert.False(r.Motor.HasSuperArmor);
         // Once the cooldown is over, the next use moves again.
         while (r.Sim.Now < start + 30) r.Sim.Tick(Vector2.Zero, 0f);
         r.Sim.Key(Slot, Vector2.Zero, 0f);
         Assert.Equal(2, r.Sim.SkillStarts().Count);
         AssertAlong(Forward(0f), r.Ground);
+    }
+
+    [Fact]
+    public void A_halt_after_the_super_armor_window_keeps_no_super_armor()
+    {
+        var r = new Rig(superArmor: new TickWindow(0, 3));
+        r.Sim.Key(Slot, Vector2.Zero, 0f);
+        for (var i = 0; i < 5; i++) r.Sim.Tick(Vector2.Zero, 0f);
+        Assert.False(r.Motor.HasSuperArmor);
+
+        r.Motor.HaltSkillMoves();
+
+        Assert.True(r.Motor.SkillMovesHalted);
+        r.Sim.Tick(Vector2.Zero, 0f);
+        Assert.Equal(AttackPhase.Recovery, r.Motor.Chain.Phase);
+        Assert.False(r.Motor.HasSuperArmor);
     }
 
     [Fact]

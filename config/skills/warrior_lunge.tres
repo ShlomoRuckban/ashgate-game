@@ -10,8 +10,8 @@
 [sub_resource type="Resource" id="Resource_frames"]
 script = ExtResource("1_frame")
 Id = "Lunge"
-StartupTicks = 8
-ActiveTicks = 6
+StartupTicks = 3
+ActiveTicks = 11
 RecoveryTicks = 18
 ChainWindowStart = 18
 ChainWindowEnd = 31
@@ -27,7 +27,7 @@ KnockbackDistance = 0.0
 
 [sub_resource type="Resource" id="Resource_hit1"]
 script = ExtResource("2_hit")
-WindowStart = 8
+WindowStart = 3
 WindowEnd = 13
 Damage = 5
 HitboxOffset = Vector3(0, 1.1, -0.8)

@@ -13,10 +13,9 @@ namespace Ashgate.Combat.Skills;
 public sealed record SkillFeelTuning
 {
     /// <summary>
-    /// Seconds a full rotation of the skills takes to empty a full MP pool at the regen rate. When the opening burst (every
-    /// played skill's cost once) is above max MP, the pool empties during the opening whatever the costs, so the check can't
-    /// fail on cost changes: the shipped Warrior kit opens with 121 MP of 100 at rank 1 (empty at ~2.1 s), and
-    /// <see cref="SkillFeel.RotationDrains"/> logs the sustained drain instead.
+    /// Seconds a full MP pool lasts at a rotation's sustained drain after its opening (<see cref="SkillFeel.RotationDrain.FullPoolSeconds"/>:
+    /// every played skill's cost over its cooldown, less regen). Not the time to empty the pool from the start: when the
+    /// opening burst (every played skill's cost once) is above max MP, that ends in the opening whatever the costs.
     /// </summary>
     public double RotationEmptySeconds { get; init; } = 20.0;
 
@@ -398,8 +397,9 @@ public static class SkillFeel
 
     /// <summary>
     /// What is wrong with a class's skills, one line per problem (empty when they pass):
-    /// a rotation of <see cref="RotationSet"/> at rank 1 or at max rank (each skill with its fastest-draining picks) that empties max MP
-    /// outside <see cref="SkillFeelTuning.RotationEmptySeconds"/> ± its tolerance, or never; a damaging skill, at any
+    /// a rotation of <see cref="RotationSet"/> at rank 1 or at max rank (each skill with its fastest-draining picks) whose sustained
+    /// drain empties a full pool (<see cref="RotationDrain.FullPoolSeconds"/>) outside <see cref="SkillFeelTuning.RotationEmptySeconds"/>
+    /// ± its tolerance, or never; a damaging skill, at any
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
     /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>);
     /// and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks in a row.
@@ -473,15 +473,14 @@ public static class SkillFeel
 
         var low = tuning.RotationEmptySeconds * (1 - tuning.RotationTolerance);
         var high = tuning.RotationEmptySeconds * (1 + tuning.RotationTolerance);
-        var horizon = (int)Math.Ceiling(high * TicksPerSecond * 2);
-        foreach (var (name, rotation) in Rotations(normal, tuning.RotationSlots))
+        foreach (var r in Drains(normal, maxMp, regenPerSecond, tuning.RotationSlots))
         {
-            if (rotation.Count == 0) continue;
-            var seconds = RotationEmptySeconds(rotation, maxMp, regenPerSecond, horizon, chains);
-            if (seconds is not { } s)
-                problems.Add($"rotation at {name} never empties {maxMp} MP at {regenPerSecond}/s within {horizon / TicksPerSecond:F0} s");
-            else if (s < low || s > high)
-                problems.Add($"rotation at {name} empties {maxMp} MP in {s:F1} s, outside {low:F1}-{high:F1} s");
+            if (r.Skills == 0) continue;
+            if (double.IsPositiveInfinity(r.FullPoolSeconds))
+                problems.Add($"rotation at {r.Name} never empties {maxMp} MP: its sustained drain {r.DrainPerSecond:F1} MP/s is within regen {regenPerSecond}/s");
+            else if (r.FullPoolSeconds < low || r.FullPoolSeconds > high)
+                problems.Add($"rotation at {r.Name}: a full pool of {maxMp} MP lasts {r.FullPoolSeconds:F1} s at the sustained drain "
+                    + $"({r.DrainPerSecond:F1} MP/s - regen {regenPerSecond}/s), outside {low:F1}-{high:F1} s");
         }
 
         // Only a follow-up that deals damage and isn't Wrath-gated ends a skill's damage window early.
@@ -543,22 +542,23 @@ public static class SkillFeel
     public readonly record struct RotationDrain(string Name, int Skills, int BurstMp, double DrainPerSecond, double NetPerSecond, double FullPoolSeconds);
 
     /// <summary>
-    /// The MP use of the rank 1 and max rank rotations the rotation check plays (<see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/>),
-    /// for its log: when <see cref="RotationDrain.BurstMp"/> is above max MP, the opening alone empties the pool and
-    /// the check's time can't reflect the costs.
+    /// The MP use of the rank 1 and max rank rotations the rotation check plays and judges by <see cref="RotationDrain.FullPoolSeconds"/>
+    /// (<see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/>).
     /// </summary>
     public static List<RotationDrain> RotationDrains(IReadOnlyList<SkillData> skills, int maxMp, double regenPerSecond, SkillFeelTuning tuning)
     {
         tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out _);
-        var normal = skills.Where(s => s.Role != SkillRole.Ultimate).ToList();
-        return Rotations(normal, tuning.RotationSlots).Select(r =>
+        return Drains(skills.Where(s => s.Role != SkillRole.Ultimate).ToList(), maxMp, regenPerSecond, tuning.RotationSlots);
+    }
+
+    private static List<RotationDrain> Drains(IReadOnlyList<SkillData> normal, int maxMp, double regenPerSecond, int slots) =>
+        Rotations(normal, slots).Select(r =>
         {
             var drain = r.Skills.Sum(s => s.MpCost * TicksPerSecond / Math.Max(1, s.CooldownTicks));
             var net = drain - regenPerSecond;
             return new RotationDrain(r.Name, r.Skills.Count, r.Skills.Sum(s => s.MpCost), drain, net,
                 net > 0 ? maxMp / net : double.PositiveInfinity);
         }).ToList();
-    }
 
     public static List<SkillData> RotationSet(IReadOnlyList<SkillData> skills, int slots)
     {

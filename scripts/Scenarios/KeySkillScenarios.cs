@@ -171,6 +171,20 @@ public sealed class LungePointBlankOffAxisScenario : KeySkillOnDummyScenario
     });
 }
 
+/// <summary>
+/// The lunge from 1.2 m in front of the dummy and 0.9 m to its side, beside the body but inside the hit's sideways reach:
+/// the hit lands once for 5 (the base checks) instead of the lunge carrying the player past before its hit goes live.
+/// </summary>
+public sealed class LungeCloseSideTargetScenario : KeySkillOnDummyScenario
+{
+    public override string Name => "lunge_close_side_target";
+    protected override string SkillId => KeySkills.LungeId;
+    protected override Vector3 Start => new(0.9f, 0, -1.8f);
+
+    protected override void CheckEffect(ScenarioScript s) => s.Check(Last, "the lunge's one hit landed for 5", _ =>
+        Hits.Count(h => h.AttackId == "warrior.lunge.h1" && h.Outcome == HitOutcome.Hit && h.Damage == 5) == 1);
+}
+
 /// <summary>The whirl next to the dummy: all three of its rank 1 hits land, each its own attack.</summary>
 public sealed class WhirlHitsDummyScenario : KeySkillOnDummyScenario
 {

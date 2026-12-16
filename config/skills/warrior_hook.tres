@@ -108,6 +108,7 @@ Frames = SubResource("Resource_frames")
 Hits = [SubResource("Resource_hit1")]
 CancelInto = PackedStringArray("warrior.rising_slash", "warrior.whirl")
 CancelledByAttacks = 3
+MinDamageShare = 0.4
 MaxRank = 5
 Ranks = [SubResource("Resource_rank2"), SubResource("Resource_rank3"), SubResource("Resource_rank4"), SubResource("Resource_rank5")]
 Milestones = [SubResource("Resource_milestone3"), SubResource("Resource_milestone5")]

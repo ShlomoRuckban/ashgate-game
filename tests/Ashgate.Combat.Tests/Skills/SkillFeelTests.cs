@@ -73,14 +73,24 @@ public class SkillFeelTests
         Assert.Equal(23.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000, new AttackChainTuning()));
         Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000, NoSkillLink()));
         Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000));
+    }
 
-        // The same through the checks: 23 ticks is inside 0.21-0.39 s, 34 isn't.
-        var set = new[] { Rise with { Ranks = [], Milestones = [] }, Bulwark with { MpCost = 10, Ranks = [], Milestones = [] } }
-            .Select(s => s.Sanitized(out _)).ToList();
-        var mp = new MpTuning { MaxMp = 20, RegenPerSecond = 0 };
-        var tuning = new SkillFeelTuning { RotationEmptySeconds = 0.3, RotationTolerance = 0.3 };
-        Assert.DoesNotContain(SkillFeel.Problems(set, new AttackChainTuning(), mp, tuning), line => line.StartsWith("rotation"));
-        Assert.Contains(SkillFeel.Problems(set, NoSkillLink(), mp, tuning), line => line.StartsWith("rotation at rank 1 empties"));
+    [Fact]
+    public void The_rotation_check_judges_how_long_a_full_pool_lasts_at_the_sustained_drain()
+    {
+        // The sample set drains 10.25 MP/s against 5 regen: a full pool of 100 lasts 19.0 s, whatever the opening does.
+        Assert.DoesNotContain(Problems(SkillSamples.Set, new SkillFeelTuning { RotationEmptySeconds = 19, RotationTolerance = 0.05 }),
+            line => line.StartsWith("rotation at rank 1"));
+        Assert.Contains(Problems(SkillSamples.Set, new SkillFeelTuning { RotationEmptySeconds = 30, RotationTolerance = 0.3 }),
+            line => line.StartsWith("rotation at rank 1: a full pool of 100 MP lasts 19.0 s"));
+        // An opening burst (50 MP) above max MP (40) doesn't decide it: 40 MP last 7.6 s.
+        var small = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(),
+            new MpTuning { MaxMp = 40 }, new SkillFeelTuning { RotationEmptySeconds = 7.6, RotationTolerance = 0.05 });
+        Assert.DoesNotContain(small, line => line.StartsWith("rotation at rank 1"));
+        // Regen at or above the drain never empties the pool.
+        var slow = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(),
+            new MpTuning { RegenPerSecond = 20 }, new SkillFeelTuning());
+        Assert.Contains(slow, line => line.StartsWith("rotation at rank 1 never empties 100 MP"));
     }
 
     [Fact]

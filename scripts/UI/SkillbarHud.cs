@@ -10,7 +10,7 @@ namespace Ashgate.UI;
 /// Autoload. The local player's skillbar, bottom centre: nine slots, each with its key and the short name of the skill in
 /// it, read from <see cref="PlayerController.Local"/>'s <see cref="Skillbar"/> every frame. A slot dims only while its
 /// skill cools down or MP is short; while it cools down, a light fill with a bright edge covers the part of the cooldown
-/// left. Cancel windows aren't shown. A "not ready" line shows over the bar for <see cref="NotReadyFrames"/> after a skill
+/// left. Cancel windows aren't shown. A "not ready" line shows over the bar for <see cref="NotReadySeconds"/> after a skill
 /// press is used up without firing. Hidden while there is no local player. Changes nothing. Placeholder look (PROVENANCE.md).
 /// </summary>
 public partial class SkillbarHud : CanvasLayer
@@ -72,11 +72,11 @@ public partial class SkillbarHud : CanvasLayer
         _root.Visible = _hasBar;
         if (progress is null) return;
         foreach (var slot in _slots) slot.Show(progress.Bar.View(slot.Number, progress.User));
-        ShowNotReady(player!);
+        ShowNotReady(player!, delta);
     }
 
-    /// <summary>Frames the "not ready" cue stays up after a skill press is used up without firing (cooldown or MP short).</summary>
-    public const int NotReadyFrames = 30;
+    /// <summary>Seconds the "not ready" cue stays up after a skill press is used up without firing (cooldown or MP short).</summary>
+    public const double NotReadySeconds = 0.5;
 
     /// <summary>Placeholder text of the "not ready" cue (PROVENANCE.md).</summary>
     public const string NotReadyText = "Not ready";
@@ -89,13 +89,13 @@ public partial class SkillbarHud : CanvasLayer
 
     private PlayerController? _spentOf;
     private int _spentSeen;
-    private int _notReadyLeft;
+    private double _notReadyLeft;
 
     /// <summary>Whether the "not ready" cue showed on the latest rendered frame.</summary>
     public bool NotReadyShown => IsShown && _notReady.Visible;
 
     // A new player (a scene switch) starts its own count, so its first spent press is the one that shows.
-    private void ShowNotReady(PlayerController player)
+    private void ShowNotReady(PlayerController player, double delta)
     {
         var spent = player.SpentSkillPresses;
         if (!ReferenceEquals(player, _spentOf))
@@ -105,10 +105,11 @@ public partial class SkillbarHud : CanvasLayer
             _notReadyLeft = 0;
         }
         // A count that fell is a rebuilt skill set (a reload), not a press.
-        if (spent > _spentSeen) _notReadyLeft = NotReadyFrames;
+        if (spent > _spentSeen) _notReadyLeft = NotReadySeconds;
         _spentSeen = spent;
-        _notReady.Visible = _notReadyLeft > 0;
-        if (_notReadyLeft > 0) _notReadyLeft--;
+        // The small margin keeps float steps from adding a frame (0.5 s is exactly 30 frames at 60 per second).
+        _notReady.Visible = _notReadyLeft > 1e-6;
+        _notReadyLeft = Mathf.Max(0.0, _notReadyLeft - delta);
     }
 
     /// <summary>What <paramref name="slot"/> (1 to 9) showed on the latest rendered frame, or null while hidden or for a bad slot.</summary>

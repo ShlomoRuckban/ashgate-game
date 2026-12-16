@@ -59,7 +59,6 @@ HitDamage = PackedInt32Array(20)
 [resource]
 script = ExtResource("3_skill")
 Id = "warrior.side_swing"
-ShortName = "Sweep"
 ClassId = "warrior"
 Section = 0
 Role = 1

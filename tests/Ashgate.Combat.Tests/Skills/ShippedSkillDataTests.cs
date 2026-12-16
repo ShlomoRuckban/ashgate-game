@@ -99,7 +99,8 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     {
         var skills = ShippedSkills.Load(out _);
         var problems = SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), ShippedSkills.Feel(), ShippedSkills.Dodge());
-        foreach (var line in problems) output.WriteLine(line);        Assert.Empty(problems);
+        foreach (var line in problems) output.WriteLine(line);
+        Assert.Empty(problems);
     }
 
     [Fact]
@@ -147,15 +148,46 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.InRange(blast.PerfectGuardTicks, 1, guardPerfect - 1);
         Assert.True(blast.Frames.CancelWindow.Start >= blast.PerfectGuardTicks);
         Assert.True(blast.SuperArmorWindow.IsEmpty && blast.InvulnerableWindow.IsEmpty);
+        // It punishes the grunt's swing: on its first hit tick the box's front reaches past the grunt's attack range, measured
+        // from where the skill started (the back step and the dash so far included).
+        var gruntRange = Tres.Float(Tres.Read(Path.Combine(ShippedSkills.ConfigDir, "enemies", "grunt.tres")).Sections["Resource_swing"], "Range", 0f);
+        Assert.True(gruntRange > 0f, "config/enemies/grunt.tres should give its swing's range");
+        var moved = blast.Moves.Sum(m => m.PerTick * Enumerable.Range(m.Ticks.Start, m.Ticks.End - m.Ticks.Start + 1).Count(t => t <= hit.Window.Start));
+        var front = moved - hit.HitboxOffset.Z + hit.HitboxSize.Z / 2f;
+        output.WriteLine($"moved {moved:0.00} m by tick {hit.Window.Start}; box front {front:0.00} m from the start; grunt range {gruntRange}");
+        Assert.True(front >= gruntRange + 0.5f, $"the blast's box reaches {front:0.00} m from its start, under the grunt's {gruntRange} m range plus 0.5 m");
     }
 
     [Fact]
     public void The_launcher_cooldown_falls_with_rank_and_rank_1_keeps_its_numbers()
     {
         var launcher = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.launcher");
-        Assert.Equal([150, 144, 138, 132, 126], Enumerable.Range(1, 5).Select(r => launcher.Resolve(r).CooldownTicks));
+        Assert.Equal([150, 149, 148, 147, 147], Enumerable.Range(1, 5).Select(r => launcher.Resolve(r).CooldownTicks));
         Assert.Equal([25, 24, 23, 22, 21], Enumerable.Range(1, 5).Select(r => launcher.Resolve(r).MpCost));
         Assert.All(Enumerable.Range(1, 5), r => Assert.Equal(14, launcher.Resolve(r).Hits[0].Hit.Damage));
+    }
+
+    /// <summary>
+    /// A launch must be able to land before the launcher is ready again (#52, M5.1d correction: a 130-135 tick cooldown relaunched
+    /// before landing, an endless juggle). For every rank and pick: the next use's earliest launch comes after the latest launch's
+    /// worst-case airtime on the shipped targets (all use the default <see cref="TargetTuning"/>), a pull-in's drive included.
+    /// </summary>
+    [Fact]
+    public void The_launcher_is_never_ready_to_relaunch_before_its_launch_can_land()
+    {
+        var launcher = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.launcher");
+        var target = new TargetTuning();
+        foreach (var variant in launcher.AllVariants())
+        {
+            var launches = variant.Hits.Where(h => h.Hit.Kind == AttackKind.Launcher).Select(h => h.Hit).ToList();
+            Assert.NotEmpty(launches);
+            var earliest = launches.Min(h => h.Window.Start);
+            var landedBy = launches.Max(h => h.Window.End + (h.Mode == KnockbackMode.PullIn ? h.KnockbackTicks + 1 : 0)
+                + JuggleMath.AirtimeBoundTicks(target, heightFactor: h.LaunchHeightFactor));
+            output.WriteLine($"cooldown {variant.CooldownTicks}: next launch on tick {variant.CooldownTicks + earliest}, landed by {landedBy}");
+            Assert.True(variant.CooldownTicks + earliest > landedBy,
+                $"{variant.Id}: cooldown {variant.CooldownTicks} relaunches on tick {variant.CooldownTicks + earliest}, before the launch lands on {landedBy}");
+        }
     }
 
     /// <summary>

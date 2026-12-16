@@ -36,12 +36,18 @@ internal static class BaseSkills
 }
 
 /// <summary>
-/// S+RMB 1 m in front of the dummy, S held through the whole skill: the shield blast starts on the tick it is seen, pays its
-/// MP and starts its cooldown, steps 1.2 m back over its first 10 ticks without turning, dashes 0.6 m forward, and its one hit
-/// lands on the dummy with its data damage.
+/// S+RMB in front of the dummy, S held through the whole skill: the shield blast starts on the tick it is seen, pays its MP
+/// and starts its cooldown, steps 0.6 m back over its first 10 ticks without turning, and its one hit lands on the dummy with
+/// its data damage.
 /// </summary>
-public sealed class ShieldBlastHitsDummyScenario : Scenario
+public abstract class ShieldBlastOnDummyScenario : Scenario
 {
+    /// <summary>How far in front of the dummy's centre the player starts, metres.</summary>
+    protected abstract float Distance { get; }
+
+    /// <summary>Also check the dash's end (the dummy's body doesn't block it from this distance).</summary>
+    protected abstract bool ChecksDashEnd { get; }
+
     private const int Press = 10;
     private const int Last = 120;
 
@@ -56,20 +62,19 @@ public sealed class ShieldBlastHitsDummyScenario : Scenario
     private int _cooldownAtStart = -1;
     private bool _shot;
 
-    public override string Name => "shield_blast_hits_dummy";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
     {
         s.At(0, ctx =>
             {
-                new LaunchWatch().Setup(ctx);
+                new LaunchWatch().Setup(ctx, new Vector3(0, 0, -3f + Distance));
                 var player = LaunchWatch.Player(ctx);
                 LaunchWatch.Dummy(ctx).HitReceived += hit =>
                 {
                     if (hit.AttackerId == player.GetInstanceId()) _hits.Add(hit);
                 };
-            }, "player 1 m in front of the dummy")
+            }, "player in front of the dummy")
             .Press(Press, InputActions.MoveBack)
             .Tap(Press, InputActions.AttackRight);
         for (var f = 1; f <= Last; f++) s.At(f, Watch, "watch the blast");
@@ -78,17 +83,18 @@ public sealed class ShieldBlastHitsDummyScenario : Scenario
                 ctx.Log($"start frame {_startFrame}, MP {_mpAtStart}, cooldown {_cooldownAtStart}");
                 return _startFrame == Press + 1 && _mpAtStart == SkillBench.Progress(ctx).User.Mp.Max - 10 && _cooldownAtStart == 480;
             })
-            .Check(Last, "it stepped 1.2 m straight back over ticks 0-9, ended 0.6 m back after the dash, and never turned", ctx =>
-            {
-                var back = _afterBack.Z - _before.Z;
-                var end = _end.Z - _before.Z;
-                ctx.Log($"back {back:0.000} m (x {_afterBack.X - _before.X:0.000}), end {end:0.000} m, turned {_turned}");
-                return Mathf.Abs(back - 1.2f) < 0.02f && Mathf.Abs(_afterBack.X - _before.X) < 0.02f && Mathf.Abs(end - 0.6f) < 0.02f && !_turned;
-            })
             .Check(Last, "the blast's one hit landed on the dummy for 12", ctx =>
             {
                 ctx.Log($"hits: {string.Join(", ", _hits.Select(h => $"{h.AttackId} {h.Outcome} {h.Damage}"))}");
                 return _hits.Count == 1 && _hits[0] is { AttackId: "warrior.shield_blast.h1", Outcome: HitOutcome.Hit, Damage: 12 };
+            })
+            .Check(Last, "it stepped 0.6 m straight back over ticks 0-9 (and, when checked, ended 0.4 m forward after the 1 m dash) and never turned", ctx =>
+            {
+                var back = _afterBack.Z - _before.Z;
+                var end = _end.Z - _before.Z;
+                ctx.Log($"back {back:0.000} m (x {_afterBack.X - _before.X:0.000}), end {end:0.000} m, turned {_turned}");
+                return Mathf.Abs(back - 0.6f) < 0.02f && Mathf.Abs(_afterBack.X - _before.X) < 0.02f && !_turned
+                    && (!ChecksDashEnd || Mathf.Abs(end + 0.4f) < 0.02f);
             })
             .Release(Last - 1, InputActions.MoveBack)
             .End(Last);
@@ -121,6 +127,25 @@ public sealed class ShieldBlastHitsDummyScenario : Scenario
             ctx.Screenshot("shield_blast_hit");
         }
     }
+}
+
+/// <summary>The shield blast 1 m in front of the dummy.</summary>
+public sealed class ShieldBlastHitsDummyScenario : ShieldBlastOnDummyScenario
+{
+    public override string Name => "shield_blast_hits_dummy";
+    protected override float Distance => 1f;
+    protected override bool ChecksDashEnd => false;
+}
+
+/// <summary>
+/// The shield blast from the grunt's swing range (1.6 m, <c>config/enemies/grunt.tres</c>): after the back step the dash still
+/// carries the hit onto the dummy, exactly once, and ends 0.4 m forward of the start.
+/// </summary>
+public sealed class ShieldBlastReachesGruntRangeScenario : ShieldBlastOnDummyScenario
+{
+    public override string Name => "shield_blast_reaches_grunt_range";
+    protected override float Distance => 1.6f;
+    protected override bool ChecksDashEnd => true;
 }
 
 /// <summary>The shield blast (S+RMB, S held to the end) meets the sparring post's swing during its back step.</summary>
@@ -533,7 +558,7 @@ public sealed class SuperArmorCueScenario : Scenario
 
 /// <summary>
 /// The "not ready" cue: S+LMB launches; a second S+LMB during the cooldown is used up without firing, and the cue shows over
-/// the skillbar for its frames, then hides. Nothing shows before the spent press.
+/// the skillbar for its half second (30 frames at the scenarios' fixed 60 per second), then hides. Nothing shows before the spent press.
 /// </summary>
 public sealed class NotReadyCueScenario : Scenario
 {
@@ -565,13 +590,82 @@ public sealed class NotReadyCueScenario : Scenario
                 }
                 _lastShown = ctx.Frame;
             }, "watch the cue");
-        s.Check(Last, "no cue for the launch; the spent S+LMB showed it right away for its 30 frames, then it hid", ctx =>
+        s.Check(Last, "no cue for the launch; the spent S+LMB showed it right away for half a second (30 frames), then it hid", ctx =>
             {
                 var player = LaunchWatch.Player(ctx);
                 ctx.Log($"early {_shownEarly}, first {_firstShown}, last {_lastShown}, spent {player.SpentSkillPresses}");
                 return !_shownEarly && player.SpentSkillPresses == 1 && _firstShown is > Second and <= Second + 3
-                    && _lastShown - _firstShown + 1 == SkillbarHud.NotReadyFrames;
+                    && _lastShown - _firstShown + 1 == Mathf.RoundToInt(SkillbarHud.NotReadySeconds * 60);
             })
             .End(Last);
     }
+}
+
+/// <summary>
+/// The shield pose through a shield blast: raised in the guard pose while the back step guards (ticks before the hit),
+/// thrust ahead of it while the hit is live, and both sockets back at rest on the first frame the skill is over.
+/// </summary>
+public sealed class ShieldBlastLowersShieldScenario : Scenario
+{
+    private const int Press = 10;
+    private const int Last = 90;
+
+    private Transform3D _swordRest;
+    private Transform3D _shieldRest;
+    private readonly List<string> _wrong = [];
+    private int _raisedTicks;
+    private int _strikeTicks;
+    private int _endFrame = -1;
+    private bool _restAtEnd;
+
+    public override string Name => "shield_blast_lowers_shield";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DummySetup.MoveAside(ctx);
+                DodgeSetup.Place(ctx, new Vector3(0, 0, 1));
+                _swordRest = Sword(ctx).Transform;
+                _shieldRest = Shield(ctx).Transform;
+            }, "move the dummy aside, place the player, note the rest pose")
+            .Press(Press, InputActions.MoveBack).Tap(Press, InputActions.AttackRight).Release(Press + 2, InputActions.MoveBack);
+        for (var f = Press; f <= Last; f++) s.At(f, Watch, "watch the shield");
+        s.Check(Last, "raised on every guarding tick before the hit, ahead of the guard pose while the hit is live, at rest once the skill ended", ctx =>
+            {
+                var frames = BaseSkills.Data(BaseSkills.BlastId).Frames;
+                ctx.Log($"raised {_raisedTicks}, strike {_strikeTicks}, end frame {_endFrame}, rest at end {_restAtEnd}; wrong: {string.Join("; ", _wrong.Take(5))}");
+                return _wrong.Count == 0 && _raisedTicks == frames.StartupTicks && _strikeTicks == frames.ActiveTicks && _endFrame > 0 && _restAtEnd;
+            })
+            .End(Last);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        var player = DodgeSetup.Player(ctx);
+        var shield = Shield(ctx).Transform;
+        if (player.Motor.Chain.Skill?.Id == BaseSkills.BlastId)
+        {
+            var chain = player.Motor.Chain;
+            if (chain.Phase == AttackPhase.Startup)
+            {
+                _raisedTicks++;
+                if (!shield.IsEqualApprox(GuardPose.RaisedShield)) _wrong.Add($"tick {chain.Tick}: not raised");
+            }
+            else if (chain.Phase == AttackPhase.Active)
+            {
+                _strikeTicks++;
+                if (shield.Origin.Z >= GuardPose.RaisedShield.Origin.Z) _wrong.Add($"tick {chain.Tick}: shield at z {shield.Origin.Z:0.00}, not ahead of the guard pose");
+            }
+            return;
+        }
+        if (_raisedTicks == 0 || _endFrame > 0) return;
+        _endFrame = ctx.Frame;
+        _restAtEnd = shield.IsEqualApprox(_shieldRest) && Sword(ctx).Transform.IsEqualApprox(_swordRest);
+    }
+
+    private static Node3D Sword(ScenarioContext ctx) => ctx.Get<Node3D>("Player/Character/WeaponSocket");
+
+    private static Node3D Shield(ScenarioContext ctx) => ctx.Get<Node3D>("Player/Character/ShieldSocket");
 }

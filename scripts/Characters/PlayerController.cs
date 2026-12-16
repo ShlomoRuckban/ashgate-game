@@ -959,8 +959,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         // Stow first: on the tick an attack press draws, the swing's pose must win.
         // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.
         _holsterPose?.Apply(_motor.Holstered);
-        if (_swing?.Apply(_motor.Chain) == true) _holsterPose?.Reapply();
-        _guardPose?.Apply(_motor.IsGuarding || _motor.InSkillGuard, _motor.Chain.IsAttacking);
+        if (_swing?.Apply(_motor.Chain, _motor.SkillSide) == true) _holsterPose?.Reapply();
+        // A skill's guard shows the raised shield, except while its swing strikes with the shield.
+        _guardPose?.Apply(_motor.IsGuarding || (_motor.InSkillGuard && _swing?.ShieldStriking != true), _swing?.Posing == true);
         if (_superArmorCue is not null) _superArmorCue.Visible = _motor.HasSuperArmor;
         if (_visual is null) return;
         var t = _motor.Tuning.LandingTicks > 0 ? (float)_motor.LandingTicksLeft / _motor.Tuning.LandingTicks : 0f;

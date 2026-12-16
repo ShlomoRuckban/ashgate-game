@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
+using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Tests.Attacks;
 using Ashgate.Combat.Tests.Skills;
@@ -23,6 +24,8 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         Left,
         Right,
         Launcher,
+        ShieldBlast,
+        SideSwing,
         DownAttack,
         Hop,
         Jump,
@@ -31,6 +34,10 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     }
 
     private static readonly Vector2 Back = new(0, -1);
+    private static readonly Vector2 Left = new(-1, 0);
+
+    private const string ShieldBlastId = "warrior.shield_blast";
+    private const string SideSwingId = "warrior.side_swing";
 
     // Ticks an action may wait for its press to take effect before the string counts as impossible.
     private const int MaxWait = 40;
@@ -38,8 +45,12 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     // A window must start within this many world ticks of the string's start; strings run until it is covered.
     private const int WindowStartLimit = 40;
 
-    /// <param name="Launcher">The launch skill (the <c>S+L</c> sequence on the ground) at the rank and picks with the most hit-stop.</param>
-    private sealed record Shipped(AttackChainTuning Attacks, DodgeTuning Dodge, GuardTuning Guard, ResolvedSkill Launcher);
+    /// <param name="Skills">
+    /// The basic-set skills one player fires from inputs (the launcher on <c>S+L</c>, the shield blast on <c>S+R</c>, the side swing on
+    /// A + long LMB), each at the rank and picks with the most hit-stop, with the shipped skill input tuning and full MP.
+    /// </param>
+    private sealed record Shipped(AttackChainTuning Attacks, DodgeTuning Dodge, GuardTuning Guard, IReadOnlyList<SkillData> SkillData,
+        IReadOnlyDictionary<string, ResolvedSkill> Skills, string LauncherId, SkillInputTuning Input, MpTuning Mp);
 
     private readonly record struct Hit(long Tick, int HitStop, string Attack);
 
@@ -131,6 +142,19 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public void The_shield_blast_and_the_side_swing_are_in_the_search_with_their_hit_stop()
+    {
+        var shipped = LoadShipped();
+        var blast = Evaluate(shipped, [Act.ShieldBlast]);
+        Assert.NotNull(blast);
+        Assert.Equal(("warrior.shield_blast.h1", shipped.Skills[ShieldBlastId].Hits[0].Hit.HitStopTicks), (blast.Value.Hits.Single().Attack, blast.Value.Hits.Single().HitStop));
+        var swing = Evaluate(shipped, [Act.SideSwing]);
+        Assert.NotNull(swing);
+        var swingHit = Assert.Single(swing.Value.Hits, h => h.Attack == "warrior.side_swing.h1");
+        Assert.Equal(shipped.Skills[SideSwingId].Hits[0].Hit.HitStopTicks, swingHit.HitStop);
+    }
+
     /// <summary>
     /// Plays <paramref name="script"/> on a motor from rest, each action pressed on every tick until it
     /// takes effect (so at its earliest tick), then lets the last attack run out. Every attack but the
@@ -139,23 +163,29 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     /// </summary>
     private static (List<Hit> Hits, long WorldTicks)? Evaluate(Shipped shipped, List<Act> script)
     {
-        var sim = new AttackSim(shipped.Attacks, shipped.Dodge, guard: shipped.Guard, launcher: true, downAttack: true, launcherSkill: shipped.Launcher);
+        var sim = new AttackSim(shipped.Attacks, shipped.Dodge, guard: shipped.Guard, downAttack: true, skills: buffer =>
+        {
+            var input = new SkillInput(shipped.SkillData, id => shipped.Skills.GetValueOrDefault(id), shipped.Input);
+            Assert.Empty(input.Problems);
+            return new BufferedSkillActions(buffer, input, new SkillUser(shipped.Mp), launchSkillId: shipped.LauncherId);
+        });
         var start = sim.Now;
         foreach (var act in script)
         {
             if (!Do(sim, act)) return null;
         }
         for (var i = 0; i < MaxWait; i++) Step(sim, default);
-        var hits = Hits(sim, shipped.Attacks, shipped.Launcher);
+        var hits = Hits(sim, shipped.Attacks, shipped.Skills);
         var lastActTick = sim.Now - MaxWait - start;
         return (hits.Select(h => h with { Tick = h.Tick - start }).ToList(), lastActTick + hits.Sum(h => h.HitStop));
     }
 
-    private static bool Lands(Act act) => act is Act.Left or Act.Right or Act.Launcher;
+    private static bool Lands(Act act) => act is Act.Left or Act.Right or Act.Launcher or Act.ShieldBlast or Act.SideSwing;
 
     private static bool Do(AttackSim sim, Act act)
     {
         if (act == Act.Jump) sim.HoldJump = true;
+        if (act == Act.SideSwing) return SideSwing(sim);
         for (var i = 0; i < MaxWait; i++)
         {
             var events = act switch
@@ -163,6 +193,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
                 Act.Left => Step(sim, default, CommandKind.AttackLeft),
                 Act.Right => Step(sim, default, CommandKind.AttackRight),
                 Act.Launcher => Step(sim, Back, CommandKind.AttackLeft),
+                Act.ShieldBlast => Step(sim, Back, CommandKind.AttackRight),
                 Act.DownAttack => Step(sim, default, CommandKind.DownAttack),
                 Act.Hop or Act.Jump => Step(sim, default, CommandKind.Jump),
                 Act.Dodge => Step(sim, default, CommandKind.Dodge),
@@ -172,6 +203,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             {
                 Act.Left or Act.Right => events.HasFlag(MotorEvents.AttackStarted),
                 Act.Launcher => (events & (MotorEvents.LauncherStarted | MotorEvents.SlamStarted)) != 0,
+                Act.ShieldBlast => events.HasFlag(MotorEvents.SkillStarted) && sim.Motor.Chain.Skill?.Id == ShieldBlastId,
                 Act.DownAttack => events.HasFlag(MotorEvents.DownAttackStarted),
                 Act.Hop or Act.Jump => events.HasFlag(MotorEvents.Jumped),
                 Act.Dodge => events.HasFlag(MotorEvents.DodgeStarted),
@@ -182,6 +214,33 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             return true;
         }
         return false;
+    }
+
+    /// <summary>A held with LMB clicked until an action starts, then both held until the side swing starts from it; false if it never does.</summary>
+    private static bool SideSwing(AttackSim sim)
+    {
+        sim.HoldAttack = true;
+        try
+        {
+            var started = false;
+            for (var i = 0; i < MaxWait && !started; i++)
+            {
+                var events = Step(sim, Left, CommandKind.AttackLeft);
+                if (SwingStarted(events)) return true;
+                started = events.HasFlag(MotorEvents.AttackStarted);
+            }
+            for (var i = 0; started && i < MaxWait; i++)
+            {
+                if (SwingStarted(Step(sim, Left))) return true;
+            }
+            return false;
+        }
+        finally
+        {
+            sim.HoldAttack = false;
+        }
+
+        bool SwingStarted(MotorEvents events) => events.HasFlag(MotorEvents.SkillStarted) && sim.Motor.Chain.Skill?.Id == SideSwingId;
     }
 
     private static MotorEvents Guard(AttackSim sim)
@@ -197,15 +256,15 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         return events;
     }
 
-    /// <summary>Each attack's first active tick and each launcher hit's first live tick (gameplay ticks), with its hit-stop; the down attack is left out.</summary>
-    private static List<Hit> Hits(AttackSim sim, AttackChainTuning chains, ResolvedSkill launcher)
+    /// <summary>Each attack's first active tick and each skill hit's first live tick (gameplay ticks), with its hit-stop; the down attack is left out.</summary>
+    private static List<Hit> Hits(AttackSim sim, AttackChainTuning chains, IReadOnlyDictionary<string, ResolvedSkill> skills)
     {
         var hits = new List<Hit>();
         foreach (var r in sim.Log)
         {
-            if (r.Launcher)
+            if (r.Skill is { } id)
             {
-                foreach (var h in launcher.Hits)
+                foreach (var h in skills[id].Hits)
                     if (r.AttackTick == h.Hit.Window.Start) hits.Add(new Hit(r.Tick, h.Hit.HitStopTicks, h.AttackId));
                 continue;
             }
@@ -280,7 +339,11 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         Assert.Empty(skillProblems);
         var launch = InputSequence.Parse(BufferedLaunchActions.Sequence);
         var launcher = Assert.Single(skills, s => launch.Equals(s.Sequence) && s.StartsOn != SkillStart.Air);
-        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), launcher.AllVariants().MaxBy(v => v.TotalHitStopTicks)!);
+        var basicSet = skills.Where(s => s.Id == launcher.Id || s.Id is ShieldBlastId or SideSwingId).ToList();
+        Assert.Equal(3, basicSet.Count);
+        var mostHitStop = basicSet.ToDictionary(s => s.Id, s => s.AllVariants().MaxBy(v => v.TotalHitStopTicks)!);
+        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), basicSet, mostHitStop, launcher.Id, ShippedSkills.Input(),
+            ShippedSkills.Mp());
     }
 
     private static AttackData ToAttack(Dictionary<string, string> f)

@@ -1,11 +1,15 @@
+using System;
+using System.Collections.Generic;
 using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Input;
 using Godot;
 
 namespace Ashgate.Characters;
 
 /// <summary>
 /// Placeholder swing motion (no animation assets): moves the sword and shield
-/// sockets through a pose per chain step (aerial steps included, an uppercut for the launcher, a ground stab for the down attack, a downward strike for the slam). The first part of startup eases into
+/// sockets through a pose per chain step (aerial steps included, an uppercut for the launcher, a ground stab for the down attack, a downward strike for the slam)
+/// and per skill listed in <see cref="SkillSwings"/> (a skill not listed keeps the sockets at rest). The first part of startup eases into
 /// a wind-up pose and the rest sweeps to the strike pose, which it reaches on
 /// the first active tick (the tick a hit lands, and the one hit-stop freezes).
 /// The active ticks follow through past it and recovery eases back to rest.
@@ -74,6 +78,13 @@ public sealed class AttackSwing
         new Pose(new Vector3(0.1f, 0.5f, -0.6f), new Vector3(-165, 0, 0)),
         null, null);
 
+    // Skills by id; the side swing sweeps toward the held side (D mirrors A).
+    private static readonly Dictionary<string, Func<Direction, Swing>> SkillSwings = new()
+    {
+        ["warrior.shield_blast"] = _ => ShieldBash,
+        ["warrior.side_swing"] = side => side == Direction.Right ? SlashLeftToRight : SlashRightToLeft,
+    };
+
     private static readonly Swing[] LeftSwings = [SlashRightToLeft, SlashLeftToRight, Overhead];
     private static readonly Swing[] AirSwings = [SlashRightToLeft, SlashLeftToRight];
     private static readonly Swing[] RightSwings = [ShieldBash, Thrust];
@@ -92,15 +103,23 @@ public sealed class AttackSwing
         _shieldRest = RestOf(shield);
     }
 
+    /// <summary>True while a swing poses the sockets (set by <see cref="Apply"/>); otherwise another pose may hold them.</summary>
+    public bool Posing => _attacking;
+
+    /// <summary>True on the active ticks of a swing that strikes with the shield, so a raised guard shouldn't hide the strike.</summary>
+    public bool ShieldStriking { get; private set; }
+
     /// <summary>
-    /// Poses both sockets for <paramref name="chain"/>'s current attack and tick (rest when not attacking).
-    /// True on the tick the attack ended and the sockets went back to rest, so another pose can take them again.
+    /// Poses both sockets for <paramref name="chain"/>'s current attack and tick (rest when not attacking); <paramref name="skillSide"/>
+    /// is the side a sided skill was fired toward. True on the tick the attack ended and the sockets went back to rest, so another
+    /// pose can take them again.
     /// </summary>
-    public bool Apply(AttackChain chain)
+    public bool Apply(AttackChain chain, Direction skillSide = Direction.None)
     {
-        var swing = SwingOf(chain);
+        var swing = SwingOf(chain, skillSide);
         if (swing is null || chain.Attack is not { } attack)
         {
+            ShieldStriking = false;
             if (!_attacking) return false;
             _attacking = false;
             Set(_sword, _swordRest);
@@ -108,14 +127,16 @@ public sealed class AttackSwing
             return true;
         }
         _attacking = true;
+        ShieldStriking = swing.ShieldStrike is not null && chain.Phase == AttackPhase.Active;
         Set(_sword, PoseAt(attack, chain.Tick, _swordRest, swing.SwordWindup, swing.SwordStrike));
         Set(_shield, PoseAt(attack, chain.Tick, _shieldRest, swing.ShieldWindup, swing.ShieldStrike));
         return false;
     }
 
-    private static Swing? SwingOf(AttackChain chain)
+    private static Swing? SwingOf(AttackChain chain, Direction skillSide)
     {
         if (chain.IsLauncher) return Uppercut;
+        if (chain.Skill is { } skill) return SkillSwings.TryGetValue(skill.Id, out var swingFor) ? swingFor(skillSide) : null;
         if (chain.IsDownAttack) return GroundStab;
         if (chain.IsSlam) return Slam;
         if (chain.AirStep is { } air) return AirSwings[(air - 1) % AirSwings.Length];

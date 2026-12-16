@@ -80,6 +80,7 @@ Workers can't start subagents, so the review agents are yours to run.
 - If the task's Gate is `SR playtest`: label the PR `sr-playtest` and send SR one line (PR link and what to try). Treat the task as not merged until SR merges it or removes the label. Keep running the tasks that don't depend on it.
 - Exception: for milestones where the plan file's "How gates work" section says so (M3, M4, M5), merge the approved gated PR like any other task and add its playtest note to the release checklist.
 - Otherwise: `gh pr merge <n> --squash`. The guard hook checks the conditions; if it blocks, fix the cause and never work around the hook. Then move the task's card to Done (after every merge, the gated exception included; a PR SR merges is caught at the next sync), and check CI on `dev` (`gh run list --branch dev --limit 1`). If `dev` is red, fixing it comes before starting anything new.
+- After the merge, stop the task's worker and remove its worktree and local branch, as CLAUDE.md, "Git", "Worktrees" says (the worker's last lines name both). A gated PR that SR merges later is cleaned up at the next sync by the chat that owns the worktree (it started the worker, or the worktree was handed to it in "Next up").
 
 **After every merge:** open PRs from other tasks may now be behind `dev` or conflict. Ask their workers to merge `origin/dev` into their branch (no rebase; force-push is denied) and push. A new head commit has no CI run and means `pr-reviewer` has to run again before merging: start CI for it (`gh pr ready <n> --undo && gh pr ready <n>`) first. Then start the tasks this merge made ready.
 
@@ -101,6 +102,7 @@ When every task is merged (gated ones by SR):
 - **One chat runs about 10 tasks at most** (one chat ran out of context after about 10 in M4). If the plan file has a "Chat split" section, work out which part you are from what is already merged, and do only that part's tasks. With no such section, stop starting new tasks once about 10 have been started in this chat, and finish the ones in flight.
 - **At your stopping point** (or earlier if context gets long):
   - Let in-flight workers push, then stop them.
+  - Remove the worktrees of this chat's workers whose PRs are merged (CLAUDE.md, "Git", "Worktrees"). Keep the ones with an open PR and list their paths in "Next up": that hands them to the next chat, which removes them when they merge.
   - Make sure `dev` CI is green.
   - Sync the board again (see "Board cards").
   - Write the state into `docs/progress.md` in a small `docs/` PR, reviewed and merged like a task: "Next up" lists the open PRs and their state, and the next chat's tasks.

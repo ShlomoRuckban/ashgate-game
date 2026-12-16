@@ -20,7 +20,7 @@ namespace Ashgate.Scenarios;
 /// </summary>
 public sealed class SuperArmorThroughRedAndOrangeScenario : Scenario
 {
-    private const string ArmorId = "warrior.test_armor";
+    internal const string ArmorId = "warrior.test_armor";
     private const int Slot = 4;
     private const int Resistance = 30;
     private const int OrangeDamage = 20;
@@ -100,7 +100,7 @@ public sealed class SuperArmorThroughRedAndOrangeScenario : Scenario
     }
 
     /// <summary>A ground skill on a key: no hits, no lunge, 90 ticks, super armor on every tick.</summary>
-    private static SkillData ArmorSkill()
+    internal static SkillData ArmorSkill()
     {
         var armor = new SkillData
         {
@@ -151,5 +151,75 @@ public sealed class SuperArmorThroughRedAndOrangeScenario : Scenario
             ctx.Screenshot("armored_orange");
         }
         post.CycleEnabled = _orangeFrame < 0;
+    }
+}
+
+/// <summary>
+/// The same super armor skill with the player at 5 HP: the sparring post's red swing lands on the super armor and its reduced
+/// damage (7) is at least the HP left, so the player dies on it (5 taken, motor dead, one death) with no engine error.
+/// </summary>
+public sealed class SuperArmorLethalScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Hp = 5;
+    private const int Last = 200;
+
+    private readonly ReactionSetup.HitLog _log = new();
+    private SparringPost? _post;
+    private int _keyFrame = -1;
+    private int _hitFrame = -1;
+    private bool _armoredBeforeHit;
+
+    public override string Name => "super_armor_lethal";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                var player = DodgeSetup.Player(ctx);
+                TestSkill.Learn(ctx, SuperArmorThroughRedAndOrangeScenario.ArmorSkill(), Slot);
+                player.UseLifeTuning(player.Life.Tuning with { MaxHp = Hp });
+                if (player.Life.Hp != Hp) throw new ScenarioFailure($"setup: HP {player.Life.Hp}, wanted {Hp}");
+                SparringSetup.Face(ctx);
+                _post = SparringSetup.Post(ctx);
+                _log.Start(ctx, _post);
+            }, "test skill with super armor on key 4; the player at 5 HP in front of the post");
+        for (var f = 1; f <= Last; f++) s.At(f, Watch, "fire the skill late in the red warning; watch the player die on the armor");
+        s.Check(Last, "the red swing landed while the skill's super armor was up", ctx =>
+            {
+                ctx.Log($"key {_keyFrame}, hit seen {_hitFrame}, super armor on the frame before {_armoredBeforeHit}");
+                return _hitFrame > 0 && _armoredBeforeHit;
+            })
+            .Check(Last, "it dealt the HP left (5) on the super armor, and the player died once with the motor dead", ctx =>
+            {
+                var player = DodgeSetup.Player(ctx);
+                ctx.Log($"HP {player.Life.Hp}, deaths {player.Deaths}, motor {player.Motor.State}, life {player.Life.State}, taken {player.DamageTaken}");
+                return _log.Hits.Count == 1 && _log.Hits[0].Hit is { Outcome: HitOutcome.Hit, Damage: Hp, SuperArmored: true }
+                    && player is { Deaths: 1, DamageTaken: Hp, Life.Hp: 0, Life.IsLiving: false } && player.Motor.State == MotorState.Dead;
+            })
+            .At(Last, _ => _log.Stop(), "stop listening")
+            .End(Last);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        _log.Seen(ctx);
+        var player = DodgeSetup.Player(ctx);
+        var post = _post!;
+        if (_keyFrame < 0 && post.Cycle is { Phase: SparringPhase.Warning, PhaseTicksLeft: 8 } c && c.Swing.Colour == WarningColour.Red)
+        {
+            _keyFrame = ctx.Frame;
+            ctx.SendNextFrame(InputActions.Skill(Slot), true);
+            return;
+        }
+        if (_keyFrame > 0 && ctx.Frame == _keyFrame + 1) ctx.SendNextFrame(InputActions.Skill(Slot), false);
+        if (_hitFrame < 0 && _log.Hits.Count >= 1)
+        {
+            _hitFrame = ctx.Frame;
+            ctx.Screenshot("lethal_on_armor");
+        }
+        if (_hitFrame < 0) _armoredBeforeHit = player.Motor.HasSuperArmor && player.Motor.Chain.Skill?.Id == SuperArmorThroughRedAndOrangeScenario.ArmorId;
+        post.CycleEnabled = _hitFrame < 0;
     }
 }

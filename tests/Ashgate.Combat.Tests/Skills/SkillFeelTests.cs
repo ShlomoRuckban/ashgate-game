@@ -1,5 +1,6 @@
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
@@ -320,6 +321,18 @@ public class SkillFeelTests
         var unguarded = new[] { a, b }.Select(s => s with { GuardWindow = TickWindow.None }).ToArray();
         Assert.Equal(20, SkillFeel.LongestProtectedTicks(unguarded.Select(s => s.Sanitized(out _)).ToList(), 3600));
         Assert.DoesNotContain(Problems([Lunge, Rise, .. unguarded], tuning), line => line.Contains("protected ticks"));
+    }
+
+    [Fact]
+    public void A_perfect_guard_skill_cancelling_into_another_perfect_guard_skill_gets_one_problem_line()
+    {
+        var a = Bulwark with { Id = "warrior.guard_a", Sequence = InputSequence.Parse("S+R"), PerfectGuardTicks = 6, CancelInto = ["warrior.guard_b"] };
+        var b = Bulwark with { Id = "warrior.guard_b", Sequence = InputSequence.Parse("A+R"), PerfectGuardTicks = 6 };
+        var lines = Problems([Lunge, Rise, a, b]).Where(line => line.Contains("perfect-guard window")).ToList();
+        Assert.Contains("warrior.guard_a", Assert.Single(lines));
+
+        var plain = b with { PerfectGuardTicks = 0 };
+        Assert.DoesNotContain(Problems([Lunge, Rise, a, plain]), line => line.Contains("perfect-guard window"));
     }
 
     [Fact]

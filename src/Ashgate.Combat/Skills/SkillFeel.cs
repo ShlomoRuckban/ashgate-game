@@ -415,6 +415,15 @@ public static class SkillFeel
                 problems.Add($"{s.Id} {nameof(SkillData.CancelInto)} lists {string.Join(", ", unknown.Select(c => $"'{c}'"))}, not in the set; ignored");
         }
 
+        // Cancelling one perfect-guard skill into another would chain fresh perfect windows past each skill's cooldown.
+        var perfectGuards = skills.Where(s => s.PerfectGuardTicks > 0).Select(s => s.Id).ToHashSet();
+        foreach (var s in skills.Where(s => s.PerfectGuardTicks > 0))
+        {
+            var chained = s.CancelInto.Where(perfectGuards.Contains).ToList();
+            if (chained.Count > 0)
+                problems.Add($"{s.Id} has a perfect-guard window and {nameof(SkillData.CancelInto)} lists {string.Join(", ", chained.Select(c => $"'{c}'"))}, which has one too");
+        }
+
         var branches = new[] { (SkillSection.BranchA, "base + branch A"), (SkillSection.BranchB, "base + branch B") }
             .Where(b => skills.Any(s => s.Section == b.Item1))
             .Select(b => (Name: b.Item2, Set: skills.Where(s => s.Section == SkillSection.Base || s.Section == b.Item1).ToList()))

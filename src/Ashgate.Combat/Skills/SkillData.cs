@@ -706,6 +706,17 @@ public sealed record SkillData
             Limits = limits,
         };
 
+        if (result.PerfectGuardTicks > 0 && role != SkillRole.Ultimate)
+        {
+            // Q's perfect guard needs a fresh press; a skill's opens on every start, so its cooldown stands in for that wait.
+            var shortest = result.AllVariants().Min(v => v.CooldownTicks);
+            if (shortest < limits.GuardFreshPressTicks)
+            {
+                Add($"{nameof(PerfectGuardTicks)} {result.PerfectGuardTicks} needs a cooldown of at least the Guard's {limits.GuardFreshPressTicks} fresh-press ticks at every rank and pick, but the shortest is {shortest}; using 0");
+                result = result with { PerfectGuardTicks = 0 };
+            }
+        }
+
         problems = found;
         return result;
     }

@@ -26,6 +26,12 @@ public sealed record SkillLimits
     /// </summary>
     public int GuardPerfectGuardTicks { get; init; } = new Movement.GuardTuning().PerfectGuardTicks;
 
+    /// <summary>
+    /// The Guard (Q)'s fresh-press ticks (<see cref="Movement.GuardTuning.FreshPressTicks"/>): Q gives a perfect guard only after
+    /// being released this long, so a skill with a perfect-guard window needs a cooldown at least this long. From the guard data.
+    /// </summary>
+    public int GuardFreshPressTicks { get; init; } = new Movement.GuardTuning().FreshPressTicks;
+
     public const float MaxHitboxSizeCap = 50f;
 
     public const int MaxMilestonesCap = 4;
@@ -68,8 +74,10 @@ public sealed record SkillLimits
             MaxMilestones = Count(MaxMilestones, MaxMilestonesCap, d.MaxMilestones, nameof(MaxMilestones)),
             MaxHits = Count(MaxHits, MaxHitsCap, d.MaxHits, nameof(MaxHits)),
             GuardPerfectGuardTicks = GuardPerfectGuardTicks >= 0 ? GuardPerfectGuardTicks : 0,
+            GuardFreshPressTicks = GuardFreshPressTicks >= 0 ? GuardFreshPressTicks : 0,
         };
         if (GuardPerfectGuardTicks < 0) found.Add($"{nameof(GuardPerfectGuardTicks)} {GuardPerfectGuardTicks} must be 0 or more; using 0");
+        if (GuardFreshPressTicks < 0) found.Add($"{nameof(GuardFreshPressTicks)} {GuardFreshPressTicks} must be 0 or more; using 0");
         problems = found;
         return found.Count == 0 ? this : result;
     }

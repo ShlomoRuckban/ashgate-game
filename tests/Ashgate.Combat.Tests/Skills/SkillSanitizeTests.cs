@@ -329,10 +329,47 @@ public class SkillSanitizeTests
         Assert.Single(over);
     }
 
+    // A 10-tick skill with a guard window and a 5-tick perfect window, so sanitizing lets its cooldown go down to 10.
+    private static SkillData QuickGuard(int cooldown) => new()
+    {
+        Id = "warrior.quick_guard", Role = SkillRole.Normal, MpCost = 5, CooldownTicks = cooldown,
+        Frames = new AttackData { StartupTicks = 2, ActiveTicks = 2, RecoveryTicks = 6, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, CancelledBy = AttackCancels.None },
+        GuardWindow = new(0, 9), PerfectGuardTicks = 5,
+    };
+
+    [Fact]
+    public void A_perfect_guard_skill_with_a_cooldown_under_the_guards_fresh_press_ticks_loses_its_perfect_window_with_one_problem_line()
+    {
+        var s = QuickGuard(10).Sanitized(out var problems, new SkillLimits { GuardFreshPressTicks = 20 });
+        Assert.Equal(0, s.PerfectGuardTicks);
+        Assert.Contains("fresh-press", Assert.Single(problems));
+
+        var kept = QuickGuard(20).Sanitized(out var none, new SkillLimits { GuardFreshPressTicks = 20 });
+        Assert.Equal(5, kept.PerfectGuardTicks);
+        Assert.Empty(none);
+    }
+
+    [Fact]
+    public void The_fresh_press_check_takes_the_shortest_cooldown_at_any_rank_and_pick()
+    {
+        var picked = QuickGuard(30) with
+        {
+            MaxRank = 2, Milestones = [new() { Rank = 2, Options = [new() { Id = "quick", CooldownTicks = -15 }, new() { Id = "slow", CooldownTicks = 5 }] }],
+        };
+        var s = picked.Sanitized(out var problems, new SkillLimits { GuardFreshPressTicks = 20 });
+        Assert.Equal(0, s.PerfectGuardTicks);
+        Assert.Contains("the shortest is 15", Assert.Single(problems));
+
+        var ranked = QuickGuard(30) with { MaxRank = 2, Milestones = [], Ranks = [new() { CooldownTicks = 12 }] };
+        Assert.Equal(0, ranked.Sanitized(out var rankProblems, new SkillLimits { GuardFreshPressTicks = 20 }).PerfectGuardTicks);
+        Assert.Contains("the shortest is 12", Assert.Single(rankProblems));
+    }
+
     [Fact]
     public void The_default_limits_take_the_guards_perfect_guard_ticks_from_its_tuning()
     {
         Assert.Equal(new GuardTuning().PerfectGuardTicks, new SkillLimits().GuardPerfectGuardTicks);
+        Assert.Equal(new GuardTuning().FreshPressTicks, new SkillLimits().GuardFreshPressTicks);
         Assert.Equal(0, new SkillLimits { GuardPerfectGuardTicks = -3 }.Sanitized(out var problems).GuardPerfectGuardTicks);
         Assert.Single(problems);
     }

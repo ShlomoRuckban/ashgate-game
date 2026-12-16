@@ -54,7 +54,7 @@ public static class SkillCatalog
         var problems = new List<string>();
         var limits = Read<SkillLimitsData>(LimitsPath, problems)?.ToLimits() ?? new SkillLimits();
         var guard = (Read<GuardData>(GuardPath, problems)?.ToTuning() ?? new GuardTuning()).Sanitized(out _);
-        limits = (limits with { GuardPerfectGuardTicks = guard.PerfectGuardTicks }).Sanitized(out var limitProblems);
+        limits = (limits with { GuardPerfectGuardTicks = guard.PerfectGuardTicks, GuardFreshPressTicks = guard.FreshPressTicks }).Sanitized(out var limitProblems);
         problems.AddRange(limitProblems.Select(p => $"limits: {p}"));
         var input = (Read<SkillInputData>(InputPath, problems)?.ToTuning() ?? new SkillInputTuning()).Sanitized(out var inputProblems);
         problems.AddRange(inputProblems.Select(p => $"skill input: {p}"));

@@ -79,6 +79,9 @@ public sealed class SkillTree
 
     public bool IsLearned(string skillId) => skillId is not null && _learned.ContainsKey(skillId);
 
+    /// <summary>The class skill with <paramref name="skillId"/>, learned or not; null when the class has none by that id.</summary>
+    public SkillData? SkillOf(string skillId) => skillId is null ? null : _skills.GetValueOrDefault(skillId);
+
     /// <summary>
     /// Stays the same while the skill stays learned (rank-ups and picks included) and changes each time it is learned
     /// anew after being unlearned; 0 while it isn't learned. The skillbar keeps it to drop skills unlearned since.

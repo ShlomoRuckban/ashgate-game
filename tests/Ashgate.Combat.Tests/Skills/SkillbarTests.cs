@@ -135,6 +135,29 @@ public class SkillbarTests
     }
 
     [Fact]
+    public void A_skill_that_is_not_slottable_is_refused_in_every_slot_and_leaves_the_bar_as_it_was()
+    {
+        const string sideSwing = "warrior.side_swing";
+        var swing = (SkillSamples.Plain(sideSwing, 6, 4, 20, 240, 15, SkillSamples.Hit(6, 9, 20)) with
+        {
+            Role = SkillRole.BasicSet, Sequence = Ashgate.Combat.Input.InputSequence.Parse("A+L"), LongPress = true, Slottable = false,
+        }).Sanitized(out var problems);
+        Assert.Empty(problems);
+        var tree = new SkillTree(SkillTreeTests.Data, [.. SkillTreeTests.Skills, swing]);
+        Assert.True(tree.IsLearned(sideSwing));
+        var bar = new Skillbar(tree);
+        Assert.Equal(SkillbarResult.Done, bar.Assign(2, Rise));
+        var revision = bar.Revision;
+
+        for (var slot = 1; slot <= Skillbar.SlotCount; slot++) Assert.Equal(SkillbarResult.NotSlottable, bar.Assign(slot, sideSwing));
+        AssertSlots(bar, null, Rise, null, null, null, null, null, null, null);
+        Assert.Equal(revision, bar.Revision);
+        Assert.Equal(0, bar.SlotOf(sideSwing));
+        // An out-of-range slot is still a bad slot first.
+        Assert.Equal(SkillbarResult.BadSlot, bar.Assign(0, sideSwing));
+    }
+
+    [Fact]
     public void Only_slots_1_to_9_take_a_skill()
     {
         var tree = NewTree();

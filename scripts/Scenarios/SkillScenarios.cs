@@ -599,13 +599,13 @@ public sealed class SkillUseSetsHitboxShapeScenario : Scenario
 }
 
 /// <summary>
-/// A long press under hit-stop: with a test long-press skill on A+LMB learned, the player holds A and LMB in front of the
+/// A long press under hit-stop: with the side swing (A+LMB, learned from level 1), the player holds A and LMB in front of the
 /// dummy. L1's hit lands (hit-stop holds the player's clock), and the long press still fires on L1's own tick 17, so in
 /// world ticks it starts 17 plus the frozen ticks after L1.
 /// </summary>
 public sealed class LongPressUnderHitStopScenario : Scenario
 {
-    private const string SwingId = "warrior.test_swing";
+    private const string SwingId = "warrior.side_swing";
     private const int Hold = 20;
     private const int Last = 120;
 
@@ -626,31 +626,11 @@ public sealed class LongPressUnderHitStopScenario : Scenario
     {
         s.At(0, ctx =>
         {
-            var player = AttackWatch.Player(ctx);
-            var catalog = SkillCatalog.Current;
-            var swing = new SkillData
-            {
-                Id = SwingId, Role = SkillRole.BasicSet, Sequence = InputSequence.Parse("A+L"), LongPress = true, MpCost = 10, CooldownTicks = 240,
-                Frames = new AttackData
-                {
-                    StartupTicks = 6, ActiveTicks = 4, RecoveryTicks = 20, ChainWindow = TickWindow.None, CancelWindow = new(10, 29),
-                    CancelledBy = AttackCancels.Dodge, Damage = 0,
-                },
-                Hits = [new SkillHit { Window = new(6, 9), Damage = 5 }],
-            }.Sanitized(out var problems);
-            if (problems.Count > 0) throw new ScenarioFailure($"test skill: {string.Join(" | ", problems)}");
-            var skills = catalog.SkillsOf(SkillSession.DefaultClass).Append(swing).ToList();
-            var tree = catalog.TreeOf(SkillSession.DefaultClass);
-            tree = tree with { Entries = [.. tree.Entries, new SkillTreeEntry { SkillId = SwingId }] };
-            var record = SkillSession.Replace(player.PlayerId, skills, tree);
-            if (record.Problems.Any()) throw new ScenarioFailure($"test record: {string.Join(" | ", record.Problems)}");
-            player.ReloadSkills();
-            if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
-            _longPressTicks = player.SkillInputTuning.LongPressTicks;
+            _longPressTicks = AttackWatch.Player(ctx).SkillInputTuning.LongPressTicks;
             _w.Setup(ctx);
             SparringSetup.Quiet(ctx);
-        }, "learn a test long-press skill on A+LMB; player in front of the dummy");
-        s.Check(Hold - 1, "the test skill is learned with a hitbox", ctx =>
+        }, "player in front of the dummy");
+        s.Check(Hold - 1, "the side swing is learned with a hitbox", ctx =>
             AttackWatch.Player(ctx).SkillHitboxIds.Any(i => i.StartsWith(SwingId)) && SkillBench.Progress(ctx).Tree.IsLearned(SwingId));
         s.Press(Hold, InputActions.MoveLeft).Press(Hold, InputActions.AttackLeft);
         AttackWatch.EveryFrame(s, _w, Hold, Last, Watch);

@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=3 format=3]
+[gd_resource type="Resource" load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/Skills/SkillTreeEntryData.cs" id="1_entry"]
 [ext_resource type="Script" path="res://scripts/Skills/SkillTreeFile.cs" id="2_tree"]
@@ -8,9 +8,19 @@ script = ExtResource("1_entry")
 SkillId = "warrior.launcher"
 RequiredLevel = 1
 
+[sub_resource type="Resource" id="Resource_shield_blast"]
+script = ExtResource("1_entry")
+SkillId = "warrior.shield_blast"
+RequiredLevel = 1
+
+[sub_resource type="Resource" id="Resource_side_swing"]
+script = ExtResource("1_entry")
+SkillId = "warrior.side_swing"
+RequiredLevel = 1
+
 [resource]
 script = ExtResource("2_tree")
 ClassId = "warrior"
 AdvancedLevel = 10
 PointsPerRank = 1
-Entries = [SubResource("Resource_launcher")]
+Entries = [SubResource("Resource_launcher"), SubResource("Resource_shield_blast"), SubResource("Resource_side_swing")]

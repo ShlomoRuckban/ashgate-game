@@ -10,8 +10,8 @@ namespace Ashgate.UI;
 /// Autoload. The local player's skillbar, bottom centre: nine slots, each with its key and the short name of the skill in
 /// it, read from <see cref="PlayerController.Local"/>'s <see cref="Skillbar"/> every frame. A slot dims only while its
 /// skill cools down or MP is short; while it cools down, a light fill with a bright edge covers the part of the cooldown
-/// left. Cancel windows aren't shown. Hidden while there is no local player. Changes nothing. Placeholder look
-/// (PROVENANCE.md).
+/// left. Cancel windows aren't shown. A "not ready" line shows over the bar for <see cref="NotReadySeconds"/> after a skill
+/// press is used up without firing. Hidden while there is no local player. Changes nothing. Placeholder look (PROVENANCE.md).
 /// </summary>
 public partial class SkillbarHud : CanvasLayer
 {
@@ -52,6 +52,9 @@ public partial class SkillbarHud : CanvasLayer
             _slots[i].Key.Text = KeyText(i + 1);
             _root.AddChild(_slots[i].Box);
         }
+        _notReady.Position = new Vector2(0, -28f);
+        _notReady.Size = new Vector2(width, 24f);
+        _root.AddChild(_notReady);
         _root.Visible = false;
     }
 
@@ -63,31 +66,74 @@ public partial class SkillbarHud : CanvasLayer
         if (refresh.Key.Text != key) refresh.Key.Text = key;
         _nextKeyRefresh = (_nextKeyRefresh + 1) % _slots.Length;
 
-        var progress = PlayerController.Local?.SkillProgress;
+        var player = PlayerController.Local;
+        var progress = player?.SkillProgress;
         _hasBar = progress is not null;
         _root.Visible = _hasBar;
         if (progress is null) return;
         foreach (var slot in _slots) slot.Show(progress.Bar.View(slot.Number, progress.User));
+        ShowNotReady(player!, delta);
+    }
+
+    /// <summary>Seconds the "not ready" cue stays up after a skill press is used up without firing (cooldown or MP short).</summary>
+    public const double NotReadySeconds = 0.5;
+
+    /// <summary>Placeholder text of the "not ready" cue (PROVENANCE.md).</summary>
+    public const string NotReadyText = "Not ready";
+
+    private readonly Label _notReady = new()
+    {
+        Name = "NotReady", Text = NotReadyText, HorizontalAlignment = HorizontalAlignment.Center, Visible = false,
+        MouseFilter = Control.MouseFilterEnum.Ignore, Modulate = new Color(1f, 0.55f, 0.45f),
+    };
+
+    private PlayerController? _spentOf;
+    private int _spentSeen;
+    private double _notReadyLeft;
+
+    /// <summary>Whether the "not ready" cue showed on the latest rendered frame.</summary>
+    public bool NotReadyShown => IsShown && _notReady.Visible;
+
+    // A new player (a scene switch) starts its own count, so its first spent press is the one that shows.
+    private void ShowNotReady(PlayerController player, double delta)
+    {
+        var spent = player.SpentSkillPresses;
+        if (!ReferenceEquals(player, _spentOf))
+        {
+            _spentOf = player;
+            _spentSeen = spent;
+            _notReadyLeft = 0;
+        }
+        // A count that fell is a rebuilt skill set (a reload), not a press.
+        if (spent > _spentSeen) _notReadyLeft = NotReadySeconds;
+        _spentSeen = spent;
+        // The small margin keeps float steps from adding a frame (0.5 s is exactly 30 frames at 60 per second).
+        _notReady.Visible = _notReadyLeft > 1e-6;
+        _notReadyLeft = Mathf.Max(0.0, _notReadyLeft - delta);
     }
 
     /// <summary>What <paramref name="slot"/> (1 to 9) showed on the latest rendered frame, or null while hidden or for a bad slot.</summary>
-    public SkillSlotView? Shown(int slot) => IsShown && slot is >= 1 and <= Skillbar.SlotCount ? _slots[slot - 1].View : null;
+    public SkillSlotView? Shown(int slot) => IsShown && IsSlot(slot) ? _slots[slot - 1].View : null;
 
-    /// <summary>Whether <paramref name="slot"/> was drawn dimmed on the latest rendered frame.</summary>
-    public bool IsDrawnDimmed(int slot) => _slots[slot - 1].Body.Modulate == DimColour;
+    /// <summary>Whether <paramref name="slot"/> (1 to 9) was drawn dimmed on the latest rendered frame; false for a bad slot.</summary>
+    public bool IsDrawnDimmed(int slot) => IsSlot(slot) && _slots[slot - 1].Body.Modulate == DimColour;
 
-    /// <summary>The part of <paramref name="slot"/> the cooldown fill covered on the latest rendered frame, 0 to 1.</summary>
-    public float CooldownFillRatio(int slot) => _slots[slot - 1].Fill.Size.Y / SlotSize;
+    /// <summary>The part of <paramref name="slot"/> the cooldown fill covered on the latest rendered frame, 0 to 1; 0 for a bad slot.</summary>
+    public float CooldownFillRatio(int slot) => IsSlot(slot) ? _slots[slot - 1].Fill.Size.Y / SlotSize : 0f;
 
-    public string ShownName(int slot) => _slots[slot - 1].Name.Text;
+    /// <summary>The name <paramref name="slot"/> shows; empty for a bad slot.</summary>
+    public string ShownName(int slot) => IsSlot(slot) ? _slots[slot - 1].Name.Text : "";
 
-    public string ShownKey(int slot) => _slots[slot - 1].Key.Text;
+    /// <summary>The key label <paramref name="slot"/> shows; empty for a bad slot.</summary>
+    public string ShownKey(int slot) => IsSlot(slot) ? _slots[slot - 1].Key.Text : "";
 
-    /// <summary>How many lines the slot's name takes (it wraps to two when it doesn't fit on one).</summary>
-    public int ShownNameLines(int slot) => _slots[slot - 1].Name.GetLineCount();
+    /// <summary>How many lines the slot's name takes (it wraps to two when it doesn't fit on one); 0 for a bad slot.</summary>
+    public int ShownNameLines(int slot) => IsSlot(slot) ? _slots[slot - 1].Name.GetLineCount() : 0;
 
-    /// <summary>Where <paramref name="slot"/> is on the screen.</summary>
-    public Rect2 SlotRect(int slot) => _slots[slot - 1].Box.GetGlobalRect();
+    /// <summary>Where <paramref name="slot"/> is on the screen; an empty rect for a bad slot.</summary>
+    public Rect2 SlotRect(int slot) => IsSlot(slot) ? _slots[slot - 1].Box.GetGlobalRect() : new Rect2();
+
+    private static bool IsSlot(int slot) => slot is >= 1 and <= Skillbar.SlotCount;
 
     /// <summary>A short label for the first input bound to the slot's action: the key, a mouse button, or <see cref="UnboundKey"/>.</summary>
     public static string KeyText(int slot)

@@ -1,0 +1,75 @@
+[gd_resource type="Resource" load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillRankData.cs" id="4_rank"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "SideSwing"
+StartupTicks = 6
+ActiveTicks = 5
+RecoveryTicks = 20
+ChainWindowStart = 16
+ChainWindowEnd = 30
+CancelWindowStart = 16
+CancelWindowEnd = 30
+CancelledBy = 5
+Damage = 0
+LungeDistance = 0.3
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 6
+WindowEnd = 10
+Damage = 16
+HitboxOffset = Vector3(-1, 1, -0.5)
+HitboxSize = Vector3(2.4, 1.4, 2.2)
+Kind = 0
+HitStopTicks = 6
+KnockbackDistance = 1.0
+KnockbackTicks = 8
+
+[sub_resource type="Resource" id="Resource_rank2"]
+script = ExtResource("4_rank")
+CooldownTicks = 354
+HitDamage = PackedInt32Array(17)
+
+[sub_resource type="Resource" id="Resource_rank3"]
+script = ExtResource("4_rank")
+MpCost = 5
+CooldownTicks = 348
+HitDamage = PackedInt32Array(18)
+
+[sub_resource type="Resource" id="Resource_rank4"]
+script = ExtResource("4_rank")
+CooldownTicks = 342
+HitDamage = PackedInt32Array(19)
+
+[sub_resource type="Resource" id="Resource_rank5"]
+script = ExtResource("4_rank")
+CooldownTicks = 336
+HitDamage = PackedInt32Array(20)
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.side_swing"
+ClassId = "warrior"
+Section = 0
+Role = 1
+Sequence = "A+L"
+LongPress = true
+StartsOn = 0
+MpCost = 6
+CooldownTicks = 360
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1")]
+CancelledByAttacks = 3
+Slottable = false
+MaxRank = 5
+Ranks = [SubResource("Resource_rank2"), SubResource("Resource_rank3"), SubResource("Resource_rank4"), SubResource("Resource_rank5")]

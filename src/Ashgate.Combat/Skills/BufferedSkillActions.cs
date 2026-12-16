@@ -47,9 +47,22 @@ public sealed class BufferedSkillActions
 
     public bool WrathFull => _wrathFull?.Invoke() ?? false;
 
-    /// <summary><see cref="SkillInput.TryFireSequence"/> on this player's buffer at <see cref="Now"/>.</summary>
-    public bool TryFireSequence(bool airborne, int maxAge, Func<ResolvedSkill, bool> allowed, out SkillPress press) =>
-        Input.TryFireSequence(_buffer, Now, User, airborne, WrathFull, out press, maxAge, allowed);
+    /// <summary>
+    /// How many presses were used up without starting their skill (<see cref="SkillPressOutcome.Spent"/>: cooldown or short
+    /// MP), so a HUD can show a "not ready" cue when it goes up.
+    /// </summary>
+    public int SpentPresses { get; private set; }
+
+    /// <summary>The skill of the latest spent press, or null before the first.</summary>
+    public string? LastSpentSkillId { get; private set; }
+
+    /// <summary><see cref="SkillInput.TryFireSequence"/> on this player's buffer at <see cref="Now"/>; a spent sequence counts in <see cref="SpentPresses"/>.</summary>
+    public bool TryFireSequence(bool airborne, int maxAge, Func<ResolvedSkill, bool> allowed, out SkillPress press)
+    {
+        var fired = Input.TryFireSequence(_buffer, Now, User, airborne, WrathFull, out press, maxAge, allowed);
+        if (press.Outcome == SkillPressOutcome.Spent) CountSpent(press);
+        return fired;
+    }
 
     /// <summary>
     /// <see cref="SkillInput.ReadKey"/> on this player's buffer at <see cref="Now"/>, a key firing only when
@@ -58,8 +71,18 @@ public sealed class BufferedSkillActions
     public SkillPress ReadKey(bool airborne, Func<ResolvedSkill, bool>? allowed = null) =>
         Input.ReadKey(_buffer, Now, _slotSkill, User, airborne, WrathFull, allowed);
 
-    /// <summary><see cref="SkillInput.UseKey"/>: uses up the key press the motor acts on.</summary>
-    public void UseKey(SkillPress press) => SkillInput.UseKey(_buffer, press);
+    /// <summary><see cref="SkillInput.UseKey"/>: uses up the key press the motor acts on; a spent one counts in <see cref="SpentPresses"/>.</summary>
+    public void UseKey(SkillPress press)
+    {
+        SkillInput.UseKey(_buffer, press);
+        if (press.Outcome == SkillPressOutcome.Spent) CountSpent(press);
+    }
+
+    private void CountSpent(SkillPress press)
+    {
+        SpentPresses++;
+        LastSpentSkillId = press.SkillId;
+    }
 
     /// <summary><see cref="SkillInput.UseKeysFor"/>: a sequence fired <paramref name="skillId"/>, so its waiting key presses go.</summary>
     public void UseKeysFor(string skillId) => SkillInput.UseKeysFor(_buffer, _slotSkill, skillId);

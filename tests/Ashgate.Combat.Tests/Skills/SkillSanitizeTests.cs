@@ -140,9 +140,54 @@ public class SkillSanitizeTests
         Assert.Null(s.Sequence);
         Assert.False(s.LongPress);
         Assert.Equal(2, problems.Count);
-        var side = (Rise with { Sequence = InputSequence.Parse("A+L"), LongPress = true }).Sanitized(out problems);
+        var side = (Rise with { Sequence = InputSequence.Parse("A+L"), LongPress = true, Slottable = false }).Sanitized(out problems);
         Assert.True(side.LongPress);
         Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void A_long_press_on_a_or_d_is_not_slottable_and_other_skills_keep_their_choice()
+    {
+        var side = (Rise with { Sequence = InputSequence.Parse("D+L"), LongPress = true }).Sanitized(out var problems);
+        Assert.False(side.Slottable);
+        Assert.Single(problems, p => p.Contains(nameof(SkillData.Slottable)));
+
+        // A long press on S, a plain sequence and a skillbar skill may be slotted, or not if the data says so.
+        Assert.True((Rise with { LongPress = true }).Sanitized(out problems).Slottable);
+        Assert.Empty(problems);
+        Assert.True(Rise.Sanitized(out _).Slottable);
+        Assert.False((Lunge with { Slottable = false }).Sanitized(out problems).Slottable);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void Moves_stay_inside_the_skill_and_the_lunge_limit()
+    {
+        var length = Lunge.Frames.TotalTicks;
+        var s = (Lunge with
+        {
+            Moves =
+            [
+                new SkillMove { Ticks = new(0, 9), Distance = -1.2f },
+                new SkillMove { Ticks = new(length - 2, length + 10), Distance = 0.4f },
+                new SkillMove { Ticks = new(length + 1, length + 5), Distance = 1f },
+                new SkillMove { Ticks = new(2, 3), Distance = -9f },
+                new SkillMove { Ticks = new(2, 3), Distance = float.NaN },
+                null!,
+            ],
+        }).Sanitized(out var problems);
+
+        Assert.Equal(
+            [
+                new SkillMove { Ticks = new(0, 9), Distance = -1.2f },
+                new SkillMove { Ticks = new(length - 2, length - 1), Distance = 0.4f },
+                new SkillMove { Ticks = new(2, 3), Distance = -AttackData.MaxLungeDistance },
+                new SkillMove { Ticks = new(2, 3), Distance = 0f },
+            ],
+            s.Moves);
+        // The clipped one, the one past the end (clipped to nothing, then dropped), the two distances and the missing one.
+        Assert.Equal(6, problems.Count);
+        Assert.Equal(-0.12f, s.Moves[0].PerTick, 5);
     }
 
     [Fact]

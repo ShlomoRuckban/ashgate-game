@@ -168,6 +168,15 @@ public sealed record SkillData
     /// <summary>Ticks hits don't touch the user.</summary>
     public TickWindow InvulnerableWindow { get; init; } = TickWindow.None;
 
+    /// <summary>Movement along the user's facing over stretches of the skill's ticks, on top of the frames' lunge (<see cref="SkillMove"/>).</summary>
+    public IReadOnlyList<SkillMove> Moves { get; init; } = [];
+
+    /// <summary>
+    /// Whether the skill may sit in a skillbar slot. A skill whose long-press step needs A or D held (the side swing) may not
+    /// (design.md, Skills): a key can't say which side.
+    /// </summary>
+    public bool Slottable { get; init; } = true;
+
     public int MaxRank { get; init; } = 5;
 
     /// <summary>
@@ -421,7 +430,7 @@ public sealed record SkillData
     /// A copy where every invalid value is back at its default, with one line per fix. Beyond the per-field
     /// checks: a skill never cancels into itself; a directed sequence gets <see cref="AttackData.TurnSpeedFactor"/> 0
     /// (holding the direction would turn the user); a long press needs a sequence and a sequence needs the
-    /// basic set, with W, A, S or D held on every step; a ground-only skill doesn't hover; an ultimate costs no MP and has no cooldown at any rank; a rank's
+    /// basic set, with W, A, S or D held on every step; a long press on A or D can't be slotted; a ground-only skill doesn't hover; an ultimate costs no MP and has no cooldown at any rank; a rank's
     /// hit damage list is no longer than its hits; and where a rank's cooldown with the negative picks reached would be
     /// under the skill's length, that rank's picks and then its cooldown are raised until it isn't, so sanitizing the
     /// result again finds nothing. A basic-set skill needs a sequence, and one that can start in the air may not end on a step <c>S+LMB</c>
@@ -506,6 +515,12 @@ public sealed record SkillData
         {
             Add($"{nameof(LongPress)} needs a sequence; using false");
             longPress = false;
+        }
+        var slottable = Slottable;
+        if (slottable && longPress && sequence!.Steps[^1].Direction is Direction.Left or Direction.Right)
+        {
+            Add($"{nameof(Slottable)} must be false for a long press on A or D (a key can't say which side); using false");
+            slottable = false;
         }
         if (sequence?.Steps.Any(s => s.Direction is { } dir && dir != Direction.None) == true && frames.TurnSpeedFactor != 0f)
         {
@@ -592,6 +607,31 @@ public sealed record SkillData
             Add($"{nameof(PerfectGuardTicks)} {perfectGuard} gives {perfectGuard - guardWindow.Start} perfect-guard ticks inside "
                 + $"{nameof(GuardWindow)}, which must be fewer than the Guard's {limits.GuardPerfectGuardTicks}; using {clamped}");
             perfectGuard = clamped;
+        }
+
+        var moves = new List<SkillMove>();
+        for (var i = 0; i < (Moves ?? []).Count; i++)
+        {
+            var name = $"move {i + 1}";
+            if (Moves![i] is not { } move)
+            {
+                Add($"{name} is missing; dropped");
+                continue;
+            }
+            var ticks = Window(move.Ticks, $"{name} ticks");
+            if (ticks.IsEmpty)
+            {
+                Add($"{name} has no ticks inside the skill; dropped");
+                continue;
+            }
+            var distance = move.Distance;
+            if (!float.IsFinite(distance) || Math.Abs(distance) > AttackData.MaxLungeDistance)
+            {
+                var fixedDistance = float.IsFinite(distance) ? Math.Clamp(distance, -AttackData.MaxLungeDistance, AttackData.MaxLungeDistance) : 0f;
+                Add($"{name} distance {distance} must be -{AttackData.MaxLungeDistance} to {AttackData.MaxLungeDistance}; using {fixedDistance}");
+                distance = fixedDistance;
+            }
+            moves.Add(new SkillMove { Ticks = ticks, Distance = distance });
         }
 
         var cancelInto = new List<string>();
@@ -755,6 +795,8 @@ public sealed record SkillData
             SuperArmorWindow = Window(SuperArmorWindow, nameof(SuperArmorWindow)),
             SuperArmorResistance = resistance,
             InvulnerableWindow = Window(InvulnerableWindow, nameof(InvulnerableWindow)),
+            Moves = moves,
+            Slottable = slottable,
             MaxRank = maxRank,
             Ranks = ranks,
             Milestones = milestones,

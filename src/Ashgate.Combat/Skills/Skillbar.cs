@@ -11,6 +11,9 @@ public enum SkillbarResult
 
     /// <summary>The player hasn't learned the skill.</summary>
     NotLearned,
+
+    /// <summary>The skill can't sit in a slot (<see cref="SkillData.Slottable"/>: the side swing).</summary>
+    NotSlottable,
 }
 
 /// <summary>What a skillbar slot shows on the HUD.</summary>
@@ -89,12 +92,14 @@ public sealed class Skillbar
 
     /// <summary>
     /// Puts the learned <paramref name="skillId"/> in <paramref name="slot"/>. It leaves the slot it was in, and the skill
-    /// that was in <paramref name="slot"/> leaves the bar.
+    /// that was in <paramref name="slot"/> leaves the bar. A skill that isn't <see cref="SkillData.Slottable"/> is refused
+    /// whether learned or not, and nothing changes.
     /// </summary>
     public SkillbarResult Assign(int slot, string skillId)
     {
         Sync();
         if (!IsSlot(slot)) return SkillbarResult.BadSlot;
+        if (Tree.SkillOf(skillId) is { Slottable: false }) return SkillbarResult.NotSlottable;
         if (!Tree.IsLearned(skillId)) return SkillbarResult.NotLearned;
         if (_slots[slot - 1] == skillId) return SkillbarResult.Done;
         var old = SlotOf(skillId);

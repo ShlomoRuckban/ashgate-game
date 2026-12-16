@@ -1148,15 +1148,24 @@ public sealed class CharacterMotor
             ? target.LengthSquared() > 1e-6f ? t.AirAcceleration : t.AirDeceleration
             : hasInput ? t.GroundAcceleration : t.GroundDeceleration;
         _attackDrift = MoveMath.MoveToward(_attackDrift, target, rate * delta);
-        var lunge = Chain.Phase is AttackPhase.Startup or AttackPhase.Active
-            ? MoveMath.ToWorld(new Vector2(0, 1), Yaw) * (attack.LungePerTick / delta)
-            : Vector2.Zero;
+        var along = (Chain.Phase is AttackPhase.Startup or AttackPhase.Active ? attack.LungePerTick : 0f) + SkillMovePerTick();
+        var lunge = along != 0f ? MoveMath.ToWorld(new Vector2(0, 1), Yaw) * (along / delta) : Vector2.Zero;
         var horizontal = _attackDrift + lunge;
         // A slam that landed on an enemy slides off it during the recovery instead of standing there.
         if (Chain.IsSlam) horizontal += input.EnemyPush;
         var vy = _onFloor || IsHovering ? 0f : Chain.IsAerial ? AerialFall(Velocity.Y, input.JumpHeld, delta) : Fall(Velocity.Y, input.JumpHeld, delta);
         Velocity = new Vector3(horizontal.X, vy, horizontal.Y);
         _lastVerticalSpeed = vy;
+    }
+
+    /// <summary>Metres along the facing the running skill's <see cref="SkillData.Moves"/> cover on this tick of it; below 0 backward.</summary>
+    private float SkillMovePerTick()
+    {
+        if (Chain.Skill is not { } skill) return 0f;
+        var sum = 0f;
+        foreach (var move in skill.Data.Moves)
+            if (move.Ticks.Contains(Chain.Tick)) sum += move.PerTick;
+        return sum;
     }
 
     /// <summary>During an aerial attack: rising as usual, falling with less gravity and at most <see cref="AttackChainTuning.AirAttackMaxFallSpeed"/>.</summary>

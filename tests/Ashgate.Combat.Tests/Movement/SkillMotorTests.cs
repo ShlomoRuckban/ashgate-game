@@ -999,4 +999,110 @@ public class SkillMotorTests
         resolver.Submit(new HitClaim(enemy, player, attack, 1, tick, snapshot));
         return Assert.Single(resolver.Resolve()).Outcome;
     }
+
+    private const string StepId = "warrior.step";
+
+    /// <summary>A 30-tick skill on key 7 with no lunge: 1.2 m back over ticks 0-9, 0.6 m forward over ticks 14-21, never turning.</summary>
+    private static Rig StepRig()
+    {
+        var step = S(Plain(StepId, 18, 4, 8, 300, 10, Hit(18, 21, 5)) with
+        {
+            Moves = [new SkillMove { Ticks = new(0, 9), Distance = -1.2f }, new SkillMove { Ticks = new(14, 21), Distance = 0.6f }],
+        });
+        step = step with { Frames = step.Frames with { MoveSpeedFactor = 0f, TurnSpeedFactor = 0f } };
+        var r = new Rig([step]);
+        r.Slots[7] = StepId;
+        return r;
+    }
+
+    private static float Along(Vector3 from, Vector3 to, float yaw)
+    {
+        var forward = MoveMath.ToWorld(new Vector2(0, 1), yaw);
+        return (to.X - from.X) * forward.X + (to.Z - from.Z) * forward.Y;
+    }
+
+    [Fact]
+    public void A_skill_moves_back_then_forward_along_its_facing_over_its_move_windows_without_turning()
+    {
+        var r = StepRig();
+        var yaw = r.Motor.Yaw;
+        var start = r.Sim.Position;
+        // S held the whole way: the back step must not turn the body or add a drift of its own.
+        Assert.True(r.Sim.Key(7, Back).HasFlag(MotorEvents.SkillStarted));
+        var positions = new List<Vector3> { r.Sim.Position };
+        for (var i = 1; i < 30; i++)
+        {
+            r.Sim.Tick(Back, 0f);
+            positions.Add(r.Sim.Position);
+            Assert.Equal(yaw, r.Motor.Yaw, 5);
+        }
+
+        Assert.Equal(-1.2f, Along(start, positions[9], yaw), 3);
+        Assert.Equal(-1.2f, Along(start, positions[13], yaw), 3);
+        Assert.Equal(-0.6f, Along(start, positions[21], yaw), 3);
+        Assert.Equal(-0.6f, Along(start, positions[29], yaw), 3);
+        // Spread evenly: half the back step after its first five ticks.
+        Assert.Equal(-0.6f, Along(start, positions[4], yaw), 3);
+    }
+
+    [Fact]
+    public void Spent_presses_are_counted_once_each_and_fired_ones_are_not()
+    {
+        var r = new Rig();
+        var skills = r.Sim.Skills!;
+        Assert.True(r.Sim.Key(1).HasFlag(MotorEvents.SkillStarted));
+        Assert.Equal(0, skills.SpentPresses);
+        r.Sim.IdleUntil(r.Sim.Now + 60);
+
+        // Lunge on cooldown: its key is spent once.
+        r.Sim.Key(1);
+        r.Sim.IdleUntil(r.Sim.Now + 20);
+        Assert.Equal(1, skills.SpentPresses);
+        Assert.Equal(LungeId, skills.LastSpentSkillId);
+
+        // Rise's sequence with MP short: spent once.
+        r.User.Mp.Set(0);
+        r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
+        r.Sim.IdleUntil(r.Sim.Now + 20);
+        Assert.Equal(2, skills.SpentPresses);
+        Assert.Equal(RiseId, skills.LastSpentSkillId);
+        Assert.Single(r.Sim.SkillStarts());
+    }
+
+    /// <summary>
+    /// The air case handed over from the skillbar task: a second air skill on cooldown, then jump, LMB (A1), the air cut's key
+    /// 2 ticks later and the second skill's key 1 tick after that. With no fallback the newer spent key changes nothing: the
+    /// same starts as without it, and no A2.
+    /// </summary>
+    [Fact]
+    public void In_the_air_a_newer_spent_key_changes_nothing_for_an_older_air_skill_key()
+    {
+        const string otherId = "warrior.air_other";
+        List<(long, string)> Starts(bool spentKey, out List<(long, int)> air, out long a1)
+        {
+            var other = S(Plain(otherId, 4, 3, 13, 600, 10, Hit(4, 6, 10)) with { StartsOn = SkillStart.Air });
+            var r = new Rig([AirCut, other]);
+            r.Slots[7] = otherId;
+            r.User.Cooldowns.Start(otherId, 600);
+            r.Sim.HoldJump = true;
+            r.Sim.Tick(CommandKind.Jump);
+            r.Sim.IdleUntil(r.Sim.Now + 4);
+            r.Sim.Tick(CommandKind.AttackLeft);
+            a1 = r.Sim.Now;
+            r.Sim.Tick();
+            r.Sim.Key(3);
+            if (spentKey) r.Sim.Key(7);
+            else r.Sim.Tick();
+            r.Sim.IdleUntil(r.Sim.Now + 40);
+            air = r.Sim.AirStarts();
+            return r.Sim.SkillStarts();
+        }
+
+        var with = Starts(spentKey: true, out var airWith, out var a1With);
+        var without = Starts(spentKey: false, out var airWithout, out _);
+        Assert.Equal(without, with);
+        Assert.Equal(airWithout, airWith);
+        Assert.Equal([(a1With, 1)], airWith);
+        Assert.Equal(AirCutId, Assert.Single(with).Item2);
+    }
 }

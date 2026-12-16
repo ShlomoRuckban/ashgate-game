@@ -72,7 +72,7 @@ Workers can't start subagents, so the review agents are yours to run.
 **When a worker reports back with a PR**, check that its card is in In Review (move it if not), then review it:
 1. Run `test-runner`, then `plan-reviewer`, then `designer`, telling each one the worktree path to `cd` into and the task id. Run them in the foreground, one at a time.
 2. If they find problems, send the findings to the same worker with `SendMessage` (it keeps its context) and ask it to fix, push and report again. Then repeat step 1.
-3. Run `pr-reviewer` on the PR number. On REQUEST CHANGES, send its findings to the worker, then re-run `pr-reviewer` after the push. On WAITING, run it again once CI has finished (check with `gh pr checks <n>`; don't poll in a loop, check again after your next piece of other work).
+3. If the PR's head commit has no CI run yet (any push after the PR opened), start one: `gh workflow run ci.yml --ref <branch>`. CI no longer runs on every push, to save the free Actions minutes; start it once per review round, not per fix commit. Then run `pr-reviewer` on the PR number. On REQUEST CHANGES, send its findings to the worker, then start CI for the new head and re-run `pr-reviewer` after the push. On WAITING, run it again once CI has finished (check with `gh pr checks <n>`; don't poll in a loop, check again after your next piece of other work).
 4. After 3 `pr-reviewer` rounds that still request changes: label the PR `needs-SR`, comment why, and leave that task. Keep running the others.
 5. Post each designer "Open design question for SR" as a comment on the pinned **Decisions for SR** issue. If one is marked blocking, label the PR `needs-SR` and leave that task.
 

@@ -29,7 +29,7 @@ You'll be given a PR number. If not, use the open PR for the current branch (`gh
    - The title works as a squash commit message: imperative and short.
    - No commit on the PR has a `Co-Authored-By` trailer or other AI attribution (check each commit's `messageBody`), and the body has no AI attribution line such as "Generated with Claude Code". GitHub copies commit trailers into the squash commit on `dev`, so this is blocking.
    - The body has: what changed, how it maps to each acceptance criterion, a playtest note (what to try, what should happen), screenshots if the change is visual, and `Closes #<issue>` naming the task's issue.
-   - CI checks are green. Pending counts as not yet; failing is blocking.
+   - CI checks are green on the head commit. Pending counts as not yet; failing is blocking. No check at all on the head commit (CI runs only when a PR opens and when started by hand) also counts as not yet: say to start it with `gh workflow run ci.yml --ref <branch>`.
    - `docs/progress.md` has a new entry on top and an updated "Next up".
    - `design.md` changed only if the design changed, and the PR says SR approved it.
    - Every new asset or placeholder text has a `PROVENANCE.md` row.
@@ -49,7 +49,7 @@ You'll be given a PR number. If not, use the open PR for the current branch (`gh
 6. **Decide the verdict:**
    - **APPROVE:** no blocking findings. Nits allowed.
    - **REQUEST CHANGES:** any blocking finding. Blocking means: a failed process check (except the board card), a missing or partly met acceptance criterion, a correctness bug, a broken architecture/content/money rule, missing tests for a Combat rule, or red CI.
-   - **WAITING:** CI is still running and everything else is fine. Say what to re-run once it finishes.
+   - **WAITING:** CI is still running, or hasn't run on the head commit yet, and everything else is fine. Say what to re-run once it finishes.
 7. **Post the verdict** as one comment. The first line must be exactly `## pr-reviewer: APPROVE`, `## pr-reviewer: REQUEST CHANGES` or `## pr-reviewer: WAITING`, and the comment must contain `Reviewed head: <headRefOid>` for the commit you reviewed; the merge hook reads both. Post it: write the report to a temp file and run `gh pr comment <n> --body-file <file>`. GitHub won't let SR's account approve its own PR, so the comment is the record SR reads. If an earlier `pr-reviewer` comment exists, post a new one; don't edit the old one.
 8. Return the same report to the caller.
 

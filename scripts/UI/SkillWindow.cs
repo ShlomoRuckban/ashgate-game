@@ -23,6 +23,9 @@ public partial class SkillWindow : GatedPanel
 {
     public const string Group = "skill_window";
 
+    private const float PanelWidth = 820f;
+    private const float ScreenMargin = 24f;
+
     private readonly Control _root = new() { Name = "Root" };
     private readonly VBoxContainer _sections = new() { Name = "Sections" };
     private readonly Dictionary<SkillSection, SectionNodes> _sectionNodes = [];
@@ -267,19 +270,25 @@ public partial class SkillWindow : GatedPanel
         _root.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         AddChild(_root);
 
-        var center = new CenterContainer { Name = "Center", MouseFilter = Control.MouseFilterEnum.Ignore };
-        center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        _root.AddChild(center);
-
+        // Centred, a fixed width, and the screen's height less a margin: only the tree list scrolls, so the slots and the
+        // bottom buttons always stay on screen.
         var panel = new PanelContainer { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Stop };
+        panel.AnchorLeft = 0.5f;
+        panel.AnchorRight = 0.5f;
+        panel.AnchorTop = 0f;
+        panel.AnchorBottom = 1f;
+        panel.OffsetLeft = -PanelWidth / 2f;
+        panel.OffsetRight = PanelWidth / 2f;
+        panel.OffsetTop = ScreenMargin;
+        panel.OffsetBottom = -ScreenMargin;
         panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.06f, 0.06f, 0.08f, 0.95f),
+            BgColor = new Color(0.06f, 0.06f, 0.08f, 1f),
             ContentMarginLeft = 18, ContentMarginRight = 18, ContentMarginTop = 12, ContentMarginBottom = 12,
         });
-        center.AddChild(panel);
+        _root.AddChild(panel);
 
-        var box = new VBoxContainer { Name = "Box", CustomMinimumSize = new Vector2(780, 0) };
+        var box = new VBoxContainer { Name = "Box" };
         box.AddThemeConstantOverride("separation", 8);
         panel.AddChild(box);
 
@@ -288,7 +297,10 @@ public partial class SkillWindow : GatedPanel
         top.AddChild(PointsLabel);
         box.AddChild(top);
 
-        var scroll = new ScrollContainer { Name = "Scroll", CustomMinimumSize = new Vector2(0, 400), HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
+        var scroll = new ScrollContainer
+        {
+            Name = "Scroll", SizeFlagsVertical = Control.SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+        };
         _sections.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _sections.AddThemeConstantOverride("separation", 10);
         scroll.AddChild(_sections);

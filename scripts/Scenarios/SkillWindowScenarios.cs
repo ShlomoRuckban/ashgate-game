@@ -35,6 +35,23 @@ internal static class SkillWindowBench
 
     public static void Press(BaseButton button) => button.EmitSignal(BaseButton.SignalName.Pressed);
 
+    /// <summary>Null when the Reset and Close buttons lie fully inside the viewport; else where they are.</summary>
+    public static string? ButtonsOffScreen(ScenarioContext ctx)
+    {
+        var w = Window(ctx);
+        var screen = w.GetViewport().GetVisibleRect();
+        var reset = w.ResetButton.GetGlobalRect();
+        var close = w.CloseButton.GetGlobalRect();
+        return screen.Encloses(reset) && screen.Encloses(close) && reset.Size.Y > 0 ? null : $"screen {screen}, reset {reset}, close {close}";
+    }
+
+    /// <summary>Sends a real left click (press now, release on the next frame's input) at the middle of <paramref name="control"/>.</summary>
+    public static void Click(Control control, bool pressed)
+    {
+        var at = control.GetGlobalRect().GetCenter();
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = pressed, Position = at, GlobalPosition = at });
+    }
+
     /// <summary>
     /// Replaces player 1's record with the class's skills plus the test skill (a milestone at rank 2: heavy, +50% damage, or
     /// wide, a bigger hitbox) in the base section, and sets the level to <paramref name="level"/>.
@@ -114,6 +131,12 @@ public sealed class SkillWindowUnlockPickScenario : Scenario
                 && row.Picks.Visible && row.PickIds.SequenceEqual([SkillWindowBench.Heavy, SkillWindowBench.Wide])
                 && row.PickButton(SkillWindowBench.Heavy)!.Text.Contains("damage +50%") && row.RankUpButton.Disabled;
         })
+        .Check(6, "with the pick row showing, Reset and Close lie inside the screen", ctx =>
+        {
+            var off = SkillWindowBench.ButtonsOffScreen(ctx);
+            if (off is not null) ctx.Log(off);
+            return off is null && SkillWindowBench.Row(ctx, SkillWindowBench.TestId).Picks.Visible;
+        })
         .Screenshot(6, "pick_asked")
         .At(7, ctx => SkillWindowBench.Press(SkillWindowBench.Row(ctx, SkillWindowBench.TestId).PickButton(SkillWindowBench.Heavy)!), "pick heavy")
         .Check(7, "the pick is taken and the question goes away", ctx =>
@@ -168,6 +191,12 @@ public sealed class SkillWindowAssignSlotScenario : Scenario
                 ctx.Log($"'{w.Message.Text}' | slot 5 '{w.SlotText(5)}'");
                 return SkillBench.Progress(ctx).Bar.SkillAt(5) == Launcher(ctx) && w.SlotText(5).EndsWith(SkillCatalog.Current.NameOf(Launcher(ctx)))
                     && SkillbarBench.Hud(ctx).Shown(5)?.SkillId == Launcher(ctx);
+            })
+            .Check(6, "Reset and Close lie inside the screen", ctx =>
+            {
+                var off = SkillWindowBench.ButtonsOffScreen(ctx);
+                if (off is not null) ctx.Log(off);
+                return off is null;
             })
             .Screenshot(6, "window_assigned")
             .At(7, ctx => SkillWindowBench.Press(SkillWindowBench.Row(ctx, SwingId).SelectButton), "select the side swing")
@@ -296,7 +325,8 @@ public sealed class SkillWindowEscScenario : Scenario
 
 /// <summary>
 /// Space (ui_accept) after a click on Rank up doesn't press it again: at level 3 (2 points), Rank up raises the launcher to
-/// rank 2, the button is given focus as a mouse click would, and ui_accept leaves the rank and the points as they were.
+/// rank 2 through a real mouse click, which leaves no button with keyboard focus, and ui_accept then leaves the rank and the
+/// points as they were.
 /// </summary>
 public sealed class SkillWindowSpaceNoRepeatScenario : Scenario
 {
@@ -306,20 +336,20 @@ public sealed class SkillWindowSpaceNoRepeatScenario : Scenario
     public override void Build(ScenarioScript s) => s
         .At(0, ctx => SkillBench.Progress(ctx).Level.SetLevel(3, 0), "level 3 (2 points)")
         .Tap(2, InputActions.Skills)
-        .At(3, ctx =>
+        .At(4, ctx => SkillWindowBench.Click(SkillWindowBench.Row(ctx, Launcher(ctx)).RankUpButton, true), "mouse down on the launcher's Rank up")
+        .At(5, ctx => SkillWindowBench.Click(SkillWindowBench.Row(ctx, Launcher(ctx)).RankUpButton, false), "mouse up")
+        .Check(7, "the click raised the launcher to rank 2 with 1 point left, and no control has keyboard focus", ctx =>
         {
-            var button = SkillWindowBench.Row(ctx, Launcher(ctx)).RankUpButton;
-            SkillWindowBench.Press(button);
-            button.GrabFocus();
-        }, "press Rank up on the launcher and give it focus, as a click would")
-        .Check(3, "the launcher is at rank 2 with 1 point left", ctx => Rank(ctx) == 2 && Points(ctx) == 1)
-        .Tap(5, "ui_accept")
-        .Check(7, "ui_accept pressed nothing: rank 2, 1 point left", ctx =>
+            ctx.Log($"rank {Rank(ctx)}, points {Points(ctx)}, focus {ctx.Tree.Root.GuiGetFocusOwner()?.Name}");
+            return Rank(ctx) == 2 && Points(ctx) == 1 && ctx.Tree.Root.GuiGetFocusOwner() is null;
+        })
+        .Tap(8, "ui_accept")
+        .Check(10, "ui_accept pressed nothing: rank 2, 1 point left", ctx =>
         {
             ctx.Log($"rank {Rank(ctx)}, points {Points(ctx)}, focus {ctx.Tree.Root.GuiGetFocusOwner()?.Name}");
             return Rank(ctx) == 2 && Points(ctx) == 1;
         })
-        .End(8);
+        .End(11);
 
     private static string Launcher(ScenarioContext ctx) => LaunchWatch.Player(ctx).LaunchSkillId;
 

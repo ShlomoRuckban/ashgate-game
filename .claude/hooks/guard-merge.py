@@ -102,7 +102,7 @@ def main() -> None:
 
     checks = info.get("statusCheckRollup") or []
     if not checks:
-        block(f"PR #{pr} has no CI checks yet.")
+        block(f"PR #{pr} has no CI checks on its head commit. Start CI: `gh workflow run ci.yml --ref <branch>`.")
     for check in checks:
         state = check.get("conclusion") or check.get("state") or check.get("status")
         if (state or "").upper() not in OK_CONCLUSIONS:

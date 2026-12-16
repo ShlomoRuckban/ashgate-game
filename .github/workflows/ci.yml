@@ -1,9 +1,13 @@
 name: CI
 
+# Not on every PR push, to keep CI to one run per review round (SR, 2026-12-16).
+# Later pushes start it by hand (`gh workflow run ci.yml --ref <branch>`).
 on:
   pull_request:
+    types: [opened, reopened, ready_for_review]
   push:
     branches: [main, dev]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}

@@ -64,7 +64,8 @@ public sealed class SkillDataLoadedScenario : Scenario
 
 /// <summary>
 /// S+LMB fires the launcher: it pays its MP cost and starts its cooldown on that tick. A second S+LMB inside the cooldown
-/// is a basic L1 and pays nothing. Once the cooldown is over, an S+LMB with MP one short of the cost is a basic L1 too.
+/// starts nothing (no basic attack either) and pays nothing. Once the cooldown is over, an S+LMB with MP one short of the
+/// cost starts nothing too.
 /// </summary>
 public sealed class LauncherSpendsMpScenario : Scenario
 {
@@ -80,6 +81,8 @@ public sealed class LauncherSpendsMpScenario : Scenario
     private int _shortMp = -1;
     private int _afterShortMp = -1;
     private int _afterCooldownMp = -1;
+    private bool _cooldownTapUsedUp;
+    private bool _shortTapUsedUp;
 
     public override string Name => "launcher_spends_mp";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -98,20 +101,21 @@ public sealed class LauncherSpendsMpScenario : Scenario
                 return _w.Launches.Count == 1 && _launchMp == SkillBench.Progress(ctx).User.Mp.Max - launcher.MpCost
                     && _launchCooldown == launcher.CooldownTicks;
             })
-            .Check(Last, "the S+LMB inside the cooldown was a basic L1 and paid nothing", ctx =>
+            .Check(Last, "the S+LMB inside the cooldown reached gameplay, was used up and paid nothing", ctx =>
             {
-                var l1 = _w.Attacks.Starts.Where(a => a.Frame == _cooldownTapAt + AttackWatch.InputLatency).ToList();
-                ctx.Log($"tap on {_cooldownTapAt}, starts {string.Join(", ", _w.Attacks.Starts.Select(a => $"{PlayerController.StepName(a.Step)}@{a.Frame}"))}, MP {_cooldownTapMp} -> {_afterCooldownMp}");
-                return _cooldownTapAt > 0 && l1.Count == 1 && l1[0].Step == new ChainStep(AttackButton.Left, 1) && _afterCooldownMp >= _cooldownTapMp;
+                ctx.Log($"tap on {_cooldownTapAt} (seen and used up {_cooldownTapUsedUp}), MP {_cooldownTapMp} -> {_afterCooldownMp}");
+                return _cooldownTapAt > 0 && _cooldownTapUsedUp && _afterCooldownMp >= _cooldownTapMp;
             })
-            .Check(Last, "the S+LMB with MP one short, off cooldown, was a basic L1 and paid nothing", ctx =>
+            .Check(Last, "the S+LMB with MP one short, off cooldown, reached gameplay, was used up and paid nothing", ctx =>
             {
-                var l1 = _w.Attacks.Starts.Where(a => a.Frame == _shortTapAt + AttackWatch.InputLatency).ToList();
-                ctx.Log($"short tap on {_shortTapAt} with MP {_shortMp}, MP after {_afterShortMp}");
-                return _shortTapAt > 0 && _shortMp == SkillBench.Launcher(ctx).MpCost - 1
-                    && l1.Count == 1 && l1[0].Step == new ChainStep(AttackButton.Left, 1) && _afterShortMp == _shortMp;
+                ctx.Log($"short tap on {_shortTapAt} with MP {_shortMp} (seen and used up {_shortTapUsedUp}), MP after {_afterShortMp}");
+                return _shortTapAt > 0 && _shortMp == SkillBench.Launcher(ctx).MpCost - 1 && _shortTapUsedUp && _afterShortMp == _shortMp;
             })
-            .Check(Last, "only the first S+LMB launched", _ => _w.Launches.Count == 1)
+            .Check(Last, "only the first S+LMB launched, and no basic attack started at all", ctx =>
+            {
+                ctx.Log($"launches {_w.Launches.Count}; starts {string.Join(", ", _w.Attacks.Starts.Select(a => $"{PlayerController.StepName(a.Step)}@{a.Frame}"))}");
+                return _w.Launches.Count == 1 && _w.Attacks.Starts.Count == 0;
+            })
             .End(Last);
     }
 
@@ -131,7 +135,11 @@ public sealed class LauncherSpendsMpScenario : Scenario
             _cooldownTapMp = mp.Current;
             _w.TapLaunch(ctx);
         }
-        if (ctx.Frame == _cooldownTapAt + AttackWatch.InputLatency) _afterCooldownMp = mp.Current;
+        if (ctx.Frame == _cooldownTapAt + AttackWatch.InputLatency)
+        {
+            _afterCooldownMp = mp.Current;
+            _cooldownTapUsedUp = ClickSeenAndUsedUp(ctx);
+        }
         if (_shortTapAt < 0 && _cooldownTapAt > 0 && ctx.Frame > _cooldownTapAt + 2 && player.Motor.LauncherCooldownLeft == 0 && !player.Motor.Chain.IsAttacking)
         {
             _shortTapAt = ctx.Frame;
@@ -140,7 +148,19 @@ public sealed class LauncherSpendsMpScenario : Scenario
             _shortMp = mp.Current;
             _w.TapLaunch(ctx);
         }
-        if (ctx.Frame == _shortTapAt + AttackWatch.InputLatency) _afterShortMp = mp.Current;
+        if (ctx.Frame == _shortTapAt + AttackWatch.InputLatency)
+        {
+            _afterShortMp = mp.Current;
+            _shortTapUsedUp = ClickSeenAndUsedUp(ctx);
+        }
+    }
+
+    // On the frame a tap is seen: the S+LMB click reached gameplay and the motor used it up on that tick, so no click waits.
+    private static bool ClickSeenAndUsedUp(ScenarioContext ctx)
+    {
+        var pi = AttackWatch.Pi(ctx);
+        return pi.Frame.Presses.Any(p => p.Kind == CommandKind.AttackLeft)
+            && !pi.Buffer.TryPeekNewest(pi.BufferTick, c => c.Kind == CommandKind.AttackLeft, out _);
     }
 }
 

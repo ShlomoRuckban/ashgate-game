@@ -63,12 +63,14 @@ public sealed class AttackChain(AttackChainTuning tuning)
 
     /// <summary>
     /// The ground step a click of <paramref name="click"/> would start now: the next chain step inside the chain window,
-    /// step 1 inside a skill's or the down attack's chain window or when free, else null. Nothing follows an aerial attack or the slam on the ground.
+    /// step 1 inside the down attack's chain window, inside a skill's when its data lets that button cancel it
+    /// (<see cref="SkillData.CancelledByAttacks"/>), or when free, else null. Nothing follows an aerial attack or the slam on the ground.
     /// </summary>
     public ChainStep? NextFor(AttackButton click)
     {
         if (IsAerial || IsSlam) return null;
-        if (IsSkill || IsDownAttack) return InChainWindow ? new ChainStep(click, 1) : null;
+        if (Skill is { } skill) return InChainWindow && skill.Data.CancelledByAttacks.Allows(click) ? new ChainStep(click, 1) : null;
+        if (IsDownAttack) return InChainWindow ? new ChainStep(click, 1) : null;
         if (Step is not { } current) return new ChainStep(click, 1);
         return InChainWindow ? Tuning.Next(current, click) : null;
     }

@@ -89,7 +89,7 @@ public class SkillFeelTests
         // Armor on ticks 0-29 of 40 and no cancel into each other. Through the chain window (tick 10) b could start on L1's
         // tick 9, but starting L1 ends a's armor and L1 has none, so the motor leaves a gap: one skill's 30 ticks.
         var a = (Plain("a", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 29) }).Sanitized(out _);
-        a = a with { Frames = a.Frames with { ChainWindow = new(10, 39) } };
+        a = a with { Frames = a.Frames with { ChainWindow = new(10, 39) }, CancelledByAttacks = SkillAttackCancels.Known };
         var b = a with { Id = "b" };
         Assert.Equal(30, SkillFeel.LongestProtected([a, b], 3600).Ticks);
         Assert.DoesNotContain(SkillFeel.Problems([a, b], new AttackChainTuning(), new MpTuning(), new SkillFeelTuning { MaxProtectedTicks = 50, RotationTolerance = 1 }),
@@ -117,12 +117,36 @@ public class SkillFeelTests
     {
         // Hits on ticks 6-8 and 20-22 (active 6-22), chain window 10-15: L1 can't start after the last hit inside it.
         var late = (Plain("late", 6, 17, 17, 600, 10, Hit(6, 8, 20), Hit(20, 22, 20))).Sanitized(out _);
-        late = late with { Frames = late.Frames with { ChainWindow = new(10, 15) } };
+        late = late with { Frames = late.Frames with { ChainWindow = new(10, 15) }, CancelledByAttacks = SkillAttackCancels.Known };
         Assert.Equal(2, late.Resolve(1).Hits.Count);
         Assert.Equal(0, SkillFeel.LinkedDamagePerTick(late.Resolve(1), new AttackChainTuning().Left[0], 9, false));
         // Open until tick 23: L1 starts there.
         var open = late with { Frames = late.Frames with { ChainWindow = new(10, 23) } };
         Assert.Equal(50.0 / 32, SkillFeel.LinkedDamagePerTick(open.Resolve(1), new AttackChainTuning().Left[0], 9, false));
+    }
+
+    [Fact]
+    public void A_chain_window_no_basic_attack_may_cancel_through_links_nothing()
+    {
+        var none = (Rise with { CancelledByAttacks = SkillAttackCancels.None, CancelInto = [] }).Sanitized(out _).Resolve(1);
+        Assert.Equal(0, SkillFeel.LinkedDamagePerTick(none, new AttackChainTuning().Left[0], 9, false));
+        Assert.Equal(34, none.ExitTicks);
+        var withL = (Rise with { CancelledByAttacks = SkillAttackCancels.Left, CancelInto = [] }).Sanitized(out _).Resolve(1);
+        Assert.Equal(14, withL.ExitTicks);
+    }
+
+    [Fact]
+    public void The_damage_check_follows_a_skill_only_with_the_step_1s_its_data_lets_cancel_it()
+    {
+        // R1 hits for 1000, so Rise then R1 is far outside the band; a Rise only L1 may cancel never meets R1.
+        var c = new AttackChainTuning();
+        var chains = c with { Right = [c.Right[0] with { Damage = 1000 }, .. c.Right.Skip(1)] };
+        var tuning = new SkillFeelTuning { MinDamageShare = 0, MaxDamageShare = 20, RotationTolerance = 1 };
+        bool R1Line(SkillAttackCancels cancels) =>
+            SkillFeel.Problems([(Rise with { CancelledByAttacks = cancels, CancelInto = [] }).Sanitized(out _)], chains, new MpTuning(), tuning)
+                .Any(line => line.Contains("then R1"));
+        Assert.True(R1Line(SkillAttackCancels.Known));
+        Assert.False(R1Line(SkillAttackCancels.Left));
     }
 
     [Fact]

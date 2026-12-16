@@ -54,7 +54,7 @@ public class SkillInputTests
     }
 
     [Fact]
-    public void A_key_that_would_fire_but_may_not_start_yet_does_not_hide_a_newer_keys_fallback()
+    public void A_key_that_would_fire_but_may_not_start_yet_does_not_hide_a_newer_spent_key()
     {
         var rig = new Rig();
         Func<int, string?> slots = slot => rig.Slots.GetValueOrDefault(slot);
@@ -63,9 +63,9 @@ public class SkillInputTests
         rig.Key(7, 1);
 
         var waiting = rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false, s => s.Id != RiseId);
-        Assert.Equal(SkillPressOutcome.FallBack, waiting.Outcome);
+        Assert.Equal(SkillPressOutcome.Spent, waiting.Outcome);
         Assert.Equal(LungeId, waiting.SkillId);
-        Assert.Equal(7, waiting.FallbackClick.Tick);
+        Assert.Equal(7, waiting.Press.Tick);
 
         var free = rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false, _ => true);
         Assert.Equal(SkillPressOutcome.Fire, free.Outcome);
@@ -73,7 +73,7 @@ public class SkillInputTests
     }
 
     [Fact]
-    public void A_fallback_uses_up_older_keys_that_would_not_fire_and_keeps_one_that_would()
+    public void A_spent_key_is_used_up_alone_and_leaves_no_click()
     {
         var rig = new Rig();
         Func<int, string?> slots = slot => rig.Slots.GetValueOrDefault(slot);
@@ -81,32 +81,18 @@ public class SkillInputTests
         rig.Key(4, 9);
         rig.Key(5, 2);
         rig.Key(7, 1);
-        var fallBack = rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false, s => s.Id != RiseId);
-        Assert.Equal(SkillPressOutcome.FallBack, fallBack.Outcome);
+        var spent = rig.Input.ReadKey(rig.Buffer, 8, slots, rig.User, false, false, s => s.Id != RiseId);
+        Assert.Equal(SkillPressOutcome.Spent, spent.Outcome);
 
-        SkillInput.UseKey(rig.Buffer, fallBack, c => rig.Input.WouldFire(c, 8, slots, rig.User, false, false));
+        SkillInput.UseKey(rig.Buffer, spent);
 
-        Assert.False(rig.Buffer.TryPeekNewest(8, c => c.Kind == CommandKind.Skill && c.Slot is 9 or 1, out _));
+        Assert.False(rig.Buffer.TryPeekNewest(8, c => c.Kind == CommandKind.Skill && c.Slot == 1, out _));
+        Assert.True(rig.Buffer.TryPeekNewest(8, c => c.Kind == CommandKind.Skill && c.Slot == 9, out _));
+        Assert.False(rig.Buffer.TryPeekNewest(8, c => c.Kind is CommandKind.AttackLeft or CommandKind.AttackRight, out _));
         var after = rig.ReadKey(9);
         Assert.Equal(SkillPressOutcome.Fire, after.Outcome);
         Assert.Equal(RiseId, after.SkillId);
         Assert.Equal(5, after.Press.Tick);
-    }
-
-    [Fact]
-    public void Would_fire_is_true_only_for_a_live_key_whose_skill_can_fire()
-    {
-        var rig = new Rig();
-        Func<int, string?> slots = slot => rig.Slots.GetValueOrDefault(slot);
-        rig.StartCooldown(LungeId);
-        var rise = new InputCommand(5, CommandKind.Skill, Direction.None, 2, 0.5f);
-
-        Assert.True(rig.Input.WouldFire(rise, 23, slots, rig.User, false, false));
-        Assert.False(rig.Input.WouldFire(rise, 24, slots, rig.User, false, false));
-        Assert.False(rig.Input.WouldFire(rise, 6, slots, rig.User, airborne: true, false));
-        Assert.False(rig.Input.WouldFire(new InputCommand(5, CommandKind.Skill, Direction.None, 1, 0.5f), 6, slots, rig.User, false, false));
-        Assert.False(rig.Input.WouldFire(new InputCommand(5, CommandKind.Skill, Direction.None, 9, 0.5f), 6, slots, rig.User, false, false));
-        Assert.False(rig.Input.WouldFire(new InputCommand(5, CommandKind.AttackLeft, Direction.None, 0, 0.5f), 6, slots, rig.User, false, false));
     }
 
     private sealed class Rig
@@ -208,28 +194,43 @@ public class SkillInputTests
     }
 
     [Fact]
-    public void A_sequence_skill_on_cooldown_leaves_its_presses_for_the_basic_attack()
+    public void A_sequence_skill_on_cooldown_starts_nothing_and_uses_up_its_presses()
     {
         var rig = new Rig();
         rig.StartCooldown(RiseId);
         rig.Press(10, CommandKind.AttackLeft, Direction.Back);
 
         Assert.False(rig.Sequence(10, out var result));
-        Assert.Equal(SkillPressOutcome.FallBack, result.Outcome);
+        Assert.Equal(SkillPressOutcome.Spent, result.Outcome);
         Assert.Equal(SkillRefusal.Cooldown, result.Refusal);
-        Assert.True(rig.HasLiveClick(10));
+        Assert.False(rig.HasLiveClick(10));
+        Assert.True(rig.Buffer.NewestIsConsumed);
+        Assert.False(rig.Sequence(11, out _));
     }
 
     [Fact]
-    public void A_sequence_skill_short_of_mp_leaves_its_presses_for_the_basic_attack()
+    public void A_sequence_skill_short_of_mp_starts_nothing_and_uses_up_its_presses()
     {
         var rig = new Rig(maxMp: 14);
         rig.Press(10, CommandKind.AttackLeft, Direction.Back);
 
         Assert.False(rig.Sequence(10, out var result));
-        Assert.Equal(SkillPressOutcome.FallBack, result.Outcome);
+        Assert.Equal(SkillPressOutcome.Spent, result.Outcome);
         Assert.Equal(SkillRefusal.ShortMp, result.Refusal);
+        Assert.False(rig.HasLiveClick(10));
+    }
+
+    [Fact]
+    public void A_sequence_skill_on_cooldown_in_the_air_leaves_its_click_for_the_slam()
+    {
+        var rig = new Rig();
+        rig.StartCooldown(RiseId);
+        rig.Press(10, CommandKind.AttackLeft, Direction.Back);
+
+        Assert.False(rig.Sequence(10, out var result, airborne: true));
+        Assert.Equal(SkillPressOutcome.None, result.Outcome);
         Assert.True(rig.HasLiveClick(10));
+        Assert.False(rig.Buffer.NewestIsConsumed);
     }
 
     [Theory]
@@ -329,7 +330,7 @@ public class SkillInputTests
     }
 
     [Fact]
-    public void A_newer_key_that_does_nothing_does_not_hide_an_older_key_that_falls_back()
+    public void A_newer_key_that_does_nothing_does_not_hide_an_older_spent_key()
     {
         var rig = new Rig();
         Assert.True(rig.User.TryStart(rig.Tree.TryResolve(LungeId, out var lunge) ? lunge : null, false, false, out _));
@@ -338,12 +339,12 @@ public class SkillInputTests
 
         var result = rig.ReadKey(6);
 
-        Assert.Equal(SkillPressOutcome.FallBack, result.Outcome);
-        Assert.Equal(5, result.FallbackClick.Tick);
+        Assert.Equal(SkillPressOutcome.Spent, result.Outcome);
+        Assert.Equal(5, result.Press.Tick);
     }
 
     [Fact]
-    public void A_waiting_key_that_fires_beats_a_newer_key_that_falls_back_and_the_fallback_waits_for_it()
+    public void A_waiting_key_that_fires_beats_a_newer_spent_key()
     {
         var rig = new Rig();
         rig.StartCooldown(LungeId);
@@ -357,12 +358,13 @@ public class SkillInputTests
         Assert.Equal(5, result.Press.Tick);
         Assert.True(rig.KeyFire(9, out _));
         var after = rig.ReadKey(9);
-        Assert.Equal(SkillPressOutcome.FallBack, after.Outcome);
-        Assert.Equal(7, after.FallbackClick.Tick);
+        Assert.Equal(SkillPressOutcome.Spent, after.Outcome);
+        Assert.Equal(7, after.Press.Tick);
+        Assert.False(rig.HasLiveClick(9));
     }
 
     [Fact]
-    public void Of_several_keys_that_fall_back_the_newest_decides()
+    public void Of_several_spent_keys_the_newest_is_used_up_first_and_none_leaves_a_click()
     {
         var rig = new Rig();
         rig.StartCooldown(LungeId);
@@ -372,11 +374,16 @@ public class SkillInputTests
         rig.Key(7, 2);
 
         var result = rig.ReadKey(8);
-
-        Assert.Equal(SkillPressOutcome.FallBack, result.Outcome);
+        Assert.Equal(SkillPressOutcome.Spent, result.Outcome);
         Assert.Equal(RiseId, result.SkillId);
         SkillInput.UseKey(rig.Buffer, result);
-        Assert.False(rig.HasLiveKey(8));
+        var next = rig.ReadKey(8);
+        Assert.Equal(SkillPressOutcome.Spent, next.Outcome);
+        Assert.Equal(LungeId, next.SkillId);
+        SkillInput.UseKey(rig.Buffer, next);
+
+        Assert.Equal(SkillPressOutcome.None, rig.ReadKey(8).Outcome);
+        Assert.False(rig.HasLiveClick(8));
     }
 
     [Fact]
@@ -449,29 +456,30 @@ public class SkillInputTests
     }
 
     [Fact]
-    public void A_key_on_cooldown_falls_back_to_an_lmb_click_from_its_tick()
+    public void A_key_on_cooldown_starts_nothing_and_is_used_up()
     {
         var rig = new Rig();
         rig.StartCooldown(LungeId);
         rig.Key(5, 1, Direction.Right);
 
         Assert.False(rig.KeyFire(8, out var result));
-        Assert.Equal(SkillPressOutcome.FallBack, result.Outcome);
+        Assert.Equal(SkillPressOutcome.Spent, result.Outcome);
         Assert.Equal(SkillRefusal.Cooldown, result.Refusal);
-        Assert.Equal(new InputCommand(5, CommandKind.AttackLeft, Direction.Right, 0, 0.5f), result.FallbackClick);
         Assert.False(rig.HasLiveKey(8));
+        Assert.False(rig.HasLiveClick(8));
     }
 
     [Fact]
-    public void A_key_short_of_mp_falls_back_to_an_lmb_click()
+    public void A_key_short_of_mp_starts_nothing_and_is_used_up()
     {
         var rig = new Rig(maxMp: 19);
         rig.Key(5, 1);
 
         Assert.False(rig.KeyFire(5, out var result));
-        Assert.Equal(SkillPressOutcome.FallBack, result.Outcome);
+        Assert.Equal(SkillPressOutcome.Spent, result.Outcome);
         Assert.Equal(SkillRefusal.ShortMp, result.Refusal);
-        Assert.Equal(CommandKind.AttackLeft, result.FallbackClick.Kind);
+        Assert.False(rig.HasLiveKey(5));
+        Assert.False(rig.HasLiveClick(5));
     }
 
     [Fact]

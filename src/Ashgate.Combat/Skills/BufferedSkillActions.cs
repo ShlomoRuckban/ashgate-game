@@ -58,13 +58,8 @@ public sealed class BufferedSkillActions
     public SkillPress ReadKey(bool airborne, Func<ResolvedSkill, bool>? allowed = null) =>
         Input.ReadKey(_buffer, Now, _slotSkill, User, airborne, WrathFull, allowed);
 
-    /// <summary><see cref="SkillInput.UseKey"/>: uses up the key press the motor acts on; a fallback keeps older keys still waiting to fire.</summary>
-    public void UseKey(SkillPress press, bool airborne)
-    {
-        var now = Now;
-        var wrathFull = WrathFull;
-        SkillInput.UseKey(_buffer, press, c => Input.WouldFire(c, now, _slotSkill, User, airborne, wrathFull));
-    }
+    /// <summary><see cref="SkillInput.UseKey"/>: uses up the key press the motor acts on.</summary>
+    public void UseKey(SkillPress press) => SkillInput.UseKey(_buffer, press);
 
     /// <summary><see cref="SkillInput.UseKeysFor"/>: a sequence fired <paramref name="skillId"/>, so its waiting key presses go.</summary>
     public void UseKeysFor(string skillId) => SkillInput.UseKeysFor(_buffer, _slotSkill, skillId);

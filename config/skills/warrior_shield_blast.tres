@@ -1,0 +1,92 @@
+[gd_resource type="Resource" load_steps=14 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillRankData.cs" id="4_rank"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillMoveData.cs" id="5_move"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "ShieldBlast"
+StartupTicks = 18
+ActiveTicks = 4
+RecoveryTicks = 16
+ChainWindowStart = 24
+ChainWindowEnd = 37
+CancelWindowStart = 24
+CancelWindowEnd = 37
+CancelledBy = 5
+Damage = 0
+LungeDistance = 0.0
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 18
+WindowEnd = 21
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1)
+HitboxSize = Vector3(2, 1.6, 1.4)
+Kind = 0
+HitStopTicks = 6
+KnockbackDistance = 1.5
+KnockbackTicks = 10
+
+[sub_resource type="Resource" id="Resource_back"]
+script = ExtResource("5_move")
+TicksStart = 0
+TicksEnd = 9
+Distance = -1.2
+
+[sub_resource type="Resource" id="Resource_dash"]
+script = ExtResource("5_move")
+TicksStart = 14
+TicksEnd = 21
+Distance = 0.6
+
+[sub_resource type="Resource" id="Resource_rank2"]
+script = ExtResource("4_rank")
+CooldownTicks = 468
+HitDamage = PackedInt32Array(13)
+
+[sub_resource type="Resource" id="Resource_rank3"]
+script = ExtResource("4_rank")
+MpCost = 9
+CooldownTicks = 456
+HitDamage = PackedInt32Array(14)
+
+[sub_resource type="Resource" id="Resource_rank4"]
+script = ExtResource("4_rank")
+CooldownTicks = 444
+HitDamage = PackedInt32Array(15)
+
+[sub_resource type="Resource" id="Resource_rank5"]
+script = ExtResource("4_rank")
+MpCost = 8
+CooldownTicks = 432
+HitDamage = PackedInt32Array(16)
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.shield_blast"
+ShortName = "Blast"
+ClassId = "warrior"
+Section = 0
+Role = 1
+Sequence = "S+R"
+StartsOn = 0
+MpCost = 10
+CooldownTicks = 480
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1")]
+CancelledByAttacks = 3
+Moves = [SubResource("Resource_back"), SubResource("Resource_dash")]
+GuardWindowStart = 0
+GuardWindowEnd = 21
+PerfectGuardTicks = 5
+MaxRank = 5
+Ranks = [SubResource("Resource_rank2"), SubResource("Resource_rank3"), SubResource("Resource_rank4"), SubResource("Resource_rank5")]

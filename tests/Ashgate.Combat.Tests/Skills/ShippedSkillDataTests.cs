@@ -1,6 +1,7 @@
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Targets;
@@ -98,8 +99,89 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     {
         var skills = ShippedSkills.Load(out _);
         var problems = SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), ShippedSkills.Feel(), ShippedSkills.Dodge());
-        foreach (var line in problems) output.WriteLine(line);
-        Assert.Empty(problems);
+        foreach (var line in problems) output.WriteLine(line);        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void The_basic_set_ships_its_three_skills_learned_from_level_1()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var tree = new SkillTree(ShippedSkills.Tree(), skills);
+        string[] basic = ["warrior.launcher", "warrior.shield_blast", "warrior.side_swing"];
+        Assert.Equal(basic.Order(), skills.Where(s => s.Role == SkillRole.BasicSet).Select(s => s.Id).Order());
+        foreach (var id in basic)
+        {
+            Assert.Equal(1, tree.Find(id)?.Rank);
+            Assert.Equal(1, tree.Data.Entries.Single(e => e.SkillId == id).RequiredLevel);
+        }
+
+        var blast = skills.Single(s => s.Id == "warrior.shield_blast");
+        Assert.Equal(InputSequence.Parse("S+R"), blast.Sequence);
+        Assert.False(blast.LongPress);
+        Assert.True(blast.Slottable);
+
+        var swing = skills.Single(s => s.Id == "warrior.side_swing");
+        Assert.Equal(InputSequence.Parse("A+L"), swing.Sequence);
+        Assert.True(swing.LongPress);
+        Assert.False(swing.Slottable);
+    }
+
+    [Fact]
+    public void The_shield_blast_steps_back_with_a_short_guard_then_blasts_forward_still_guarding()
+    {
+        var blast = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.shield_blast");
+        var guardPerfect = Tres.Int(Tres.Read(Path.Combine(ShippedSkills.ConfigDir, "guard.tres")).Main, "PerfectGuardTicks", new GuardTuning().PerfectGuardTicks);
+        var hit = Assert.Single(blast.Hits);
+
+        // Back first (below 0), then forward, never both at once; no lunge of its own.
+        Assert.Equal(2, blast.Moves.Count);
+        Assert.True(blast.Moves[0].Distance < 0f && blast.Moves[1].Distance > 0f);
+        Assert.True(blast.Moves[0].Ticks.End < blast.Moves[1].Ticks.Start);
+        Assert.Equal(0f, blast.Frames.LungeDistance);
+        Assert.Equal(0f, blast.Frames.TurnSpeedFactor);
+        // The guard covers the back step and the blast's hit, and no longer: short (at most 24 ticks, a working assumption).
+        Assert.Equal(0, blast.GuardWindow.Start);
+        Assert.Equal(hit.Window.End, blast.GuardWindow.End);
+        Assert.InRange(blast.GuardWindow.End - blast.GuardWindow.Start + 1, 1, 24);
+        // A perfect guard harder to time than the Guard's, from the start; no dodge or guard cancel before it ends.
+        Assert.InRange(blast.PerfectGuardTicks, 1, guardPerfect - 1);
+        Assert.True(blast.Frames.CancelWindow.Start >= blast.PerfectGuardTicks);
+        Assert.True(blast.SuperArmorWindow.IsEmpty && blast.InvulnerableWindow.IsEmpty);
+    }
+
+    [Fact]
+    public void The_launcher_cooldown_falls_with_rank_and_rank_1_keeps_its_numbers()
+    {
+        var launcher = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.launcher");
+        Assert.Equal([150, 144, 138, 132, 126], Enumerable.Range(1, 5).Select(r => launcher.Resolve(r).CooldownTicks));
+        Assert.Equal([25, 24, 23, 22, 21], Enumerable.Range(1, 5).Select(r => launcher.Resolve(r).MpCost));
+        Assert.All(Enumerable.Range(1, 5), r => Assert.Equal(14, launcher.Resolve(r).Hits[0].Hit.Damage));
+    }
+
+    /// <summary>
+    /// Protected windows (guard, super armor, invulnerable) run on the skill's own ticks, so the user's own hit-stop stretches
+    /// them in real time: each shipped skill's protected run plus the hit-stop of every hit live inside it stays inside the
+    /// cap, at every rank and pick. Super armor keeps a resistance well under 100% (at most 50, a working assumption).
+    /// </summary>
+    [Fact]
+    public void Every_shipped_protected_run_stays_under_the_cap_in_world_ticks_and_super_armor_well_under_100()
+    {
+        var cap = ShippedSkills.Feel().MaxProtectedTicks;
+        foreach (var skill in ShippedSkills.Load(out _))
+        {
+            var windows = new[] { skill.GuardWindow, skill.SuperArmorWindow, skill.InvulnerableWindow }.Where(w => !w.IsEmpty).ToList();
+            if (!skill.SuperArmorWindow.IsEmpty) Assert.InRange(skill.SuperArmorResistance, 0, 50);
+            if (windows.Count == 0) continue;
+            // From the first protected tick to the last, gaps counted too: never shorter than the real run.
+            var span = new TickWindow(windows.Min(w => w.Start), windows.Max(w => w.End));
+            foreach (var use in skill.AllVariants())
+            {
+                var stretch = use.Hits.Where(h => h.Hit.Window.Start <= span.End && h.Hit.Window.End >= span.Start).Sum(h => h.Hit.HitStopTicks);
+                var world = span.End - span.Start + 1 + stretch;
+                output.WriteLine($"{use.Name}: protected ticks {span.Start}-{span.End} + {stretch} hit-stop = {world} world ticks");
+                Assert.True(world <= cap, $"{use.Name}: {world} world ticks protected, over the cap of {cap}");
+            }
+        }
     }
 
     [Fact]

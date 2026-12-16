@@ -223,6 +223,9 @@ internal static partial class ShippedSkills
             SuperArmorWindow = Window(f, "SuperArmorWindow"),
             SuperArmorResistance = Tres.Int(f, "SuperArmorResistance", d.SuperArmorResistance),
             InvulnerableWindow = Window(f, "InvulnerableWindow"),
+            Slottable = Tres.Bool(f, "Slottable", d.Slottable),
+            // Mirrors SkillMoveData.ToMove.
+            Moves = file.Refs(f, "Moves").Select(m => new SkillMove { Ticks = Window(m, "Ticks"), Distance = Tres.Float(m, "Distance", 0f) }).ToArray(),
             MaxRank = Tres.Int(f, "MaxRank", d.MaxRank),
             // Mirrors SkillRankData.ToRank: below 0 keeps the rank below's.
             Ranks = file.Refs(f, "Ranks").Select(r => new SkillRank

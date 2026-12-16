@@ -59,6 +59,12 @@ public partial class SkillFile : Resource
     /// <summary>In the air, the skill holds the user's height over its active ticks.</summary>
     [Export] public bool HoversInAir { get; set; } = Defaults.HoversInAir;
 
+    /// <summary>Whether the skill may sit in a skillbar slot (not the side swing).</summary>
+    [Export] public bool Slottable { get; set; } = Defaults.Slottable;
+
+    /// <summary>Movement along the facing over stretches of the skill's ticks (below 0: backward), on top of the frames' lunge.</summary>
+    [Export] public SkillMoveData[] Moves { get; set; } = [];
+
     [ExportGroup("Self effects")]
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int GuardWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int GuardWindowEnd { get; set; } = -1;
@@ -118,6 +124,13 @@ public partial class SkillFile : Resource
             SuperArmorWindow = new TickWindow(SuperArmorWindowStart, SuperArmorWindowEnd),
             SuperArmorResistance = SuperArmorResistance,
             InvulnerableWindow = new TickWindow(InvulnerableWindowStart, InvulnerableWindowEnd),
+            Slottable = Slottable,
+            Moves = (Moves ?? []).Select((move, i) =>
+            {
+                if (move is not null) return move.ToMove();
+                problems.Add($"{Id}: move {i + 1} is missing; dropped");
+                return null;
+            }).OfType<SkillMove>().ToArray(),
             MaxRank = MaxRank,
             Ranks = (Ranks ?? []).Select((rank, i) =>
             {

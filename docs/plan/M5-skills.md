@@ -26,9 +26,9 @@ The M3 and M4 rule carries over (SR decided it for M3, M4 and M5). The `Gate: SR
 
 ## Chat split
 
-M5 has 24 tasks, so it runs in three orchestrator chats, one after another, never at the same time:
+M5 has 25 tasks (M5.5d split from M5.5a during the run), so it runs in three orchestrator chats, one after another, never at the same time:
 1. **First chat** (engine-free, except the M5.9 and M5.9b Godot fixes): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d, M5.9 and M5.9b. It stops when all twelve are merged and `dev` CI is green.
-2. **Second chat:** M5.2c and M5.3b (both merged), then M5.1d, M5.2e, M5.2f, M5.5a, M5.4b, M5.7b and M5.8.
+2. **Second chat:** M5.2c and M5.3b (both merged), then M5.1d, M5.2e, M5.2f, M5.5a, M5.5d, M5.4b, M5.7b and M5.8.
 3. **Third chat:** M5.5b, M5.5c and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
 
 SR answered every M5 working assumption and question on 2026-12-13 (in chat and on #52); the answers are inline below. M5.1d, M5.2e, M5.2f and M5.5c were added for them.
@@ -150,7 +150,7 @@ M5.3b                          ──► M5.1d
 M5.1d                          ──► M5.2e
 M5.2e                          ──► M5.2f
 M5.2f + M5.3b + M5.4a          ──► M5.5a
-M5.5a                          ──► M5.4b, M5.8
+M5.5a                          ──► M5.4b, M5.8, M5.5d
 M5.4b + M5.7a                  ──► M5.7b
 M5.4b + M5.7b                  ──► M5.5b
 M5.1d + M5.4b                  ──► M5.5c
@@ -159,14 +159,14 @@ M5.5b + M5.5c + M5.6a          ──► M5.6b
 
 How the graph runs:
 - The first chat is engine-free. M5.1c, M5.6a and M5.7a start together. M5.1a needs M5.1c's hit effects in its data; M5.1b's can-fire check reads M5.1a's skill types; M5.2a fires through M5.1b's can-fire check. M5.4a follows M5.1a, and M5.3a follows M5.1b. The motor work (M5.2b, then M5.2d) needs the data, MP and cooldowns, the hit effects and the matcher.
-- The second chat starts with M5.2c, which puts skills into the game and moves the launcher into skill data; it also needs the skillbar model (M5.3a) for the session progress holder and the tree's rank-swap rule (M5.4a). The skillbar (M5.3b) follows. SR's answers then add three rule tasks before real skills: skill numbers per rank (M5.1d), super armor and skill guards (M5.2e), and no fallback, attack cancels and air hover (M5.2f), one after another since all touch the skill data and the motor. Then the Warrior's base skills (M5.5a), which write the first real tree. The skill window (M5.4b) and the shield charge (M5.8) build on that tree. EXP in the game (M5.7b) needs the window to show the points it gives.
+- The second chat starts with M5.2c, which puts skills into the game and moves the launcher into skill data; it also needs the skillbar model (M5.3a) for the session progress holder and the tree's rank-swap rule (M5.4a). The skillbar (M5.3b) follows. SR's answers then add three rule tasks before real skills: skill numbers per rank (M5.1d), super armor and skill guards (M5.2e), and no fallback, attack cancels and air hover (M5.2f), one after another since all touch the skill data and the motor. Then the Warrior's base skills (M5.5a), which write the first real tree. The skill window (M5.4b) and the shield charge (M5.8) build on that tree; M5.4b needs M5.5a's not-slottable rule and tree file, not M5.5d's skills (its unlock and milestone scenario can use a test skill until they exist). The sequence-less base skills (M5.5d) follow M5.5a and can run next to M5.4b and M5.8. EXP in the game (M5.7b) needs the window to show the points it gives.
 - The third chat: the branches (M5.5b) need level 10 and the window; passive skills (M5.5c) need the snapshot and the window; Wrath in the game (M5.6b) needs a branch and the passives' Wrath range.
 
 **Known merge overlaps** (the task that merges second merges `origin/dev` and combines):
 - M5.4a with M5.1b: both build on M5.1a's learned-skill record (the tree's ranks vs the can-fire check's "learned").
 - M5.4a with M5.2a, M5.3a and M5.6a, M5.7a: they run at the same time in the first chat but touch separate folders; only shared test helpers may overlap.
 - M5.2b and M5.2d: `CharacterMotor` and `MotorInput` (the skill state vs long presses). M5.2d starts after M5.2b, so it builds on it.
-- M5.5a and M5.8: the Warrior tree file and `config/skills/` (base skills vs the shield charge), and the data-check tests.
+- M5.5a, M5.5d and M5.8: the Warrior tree file and `config/skills/` (base skills vs the shield charge), and the data-check tests. M5.5d and M5.5b also share the feel checks' MP rotation budget (every class skill counts).
 - M5.4b and M5.7b: the skill window (unlock and rank vs the points level-ups give).
 - M5.3b, M5.6b and M5.7b: the HUD (skillbar and MP bar vs the Wrath gauge vs the level and EXP bar).
 - M5.7b and M4.5c (if M4.5c is still open): `RunResultsPanel`, `DungeonRun` and the results scenarios.
@@ -491,20 +491,35 @@ Acceptance:
 Depends on: M5.2f, M5.3b, M5.4a  
 Gate: none (judged at the release playtest)
 
-The Warrior's base section of the tree, as data (placeholder names, `PROVENANCE.md`).
+The Warrior's base section of the tree, as data (placeholder names, `PROVENANCE.md`). Split during the task (2026-12-16): M5.5a is the basic set and the tree file; the four sequence-less skills are M5.5d.
 
 - **Basic set** (design.md, Skills): the launch skill (`S+LMB`, M5.2c's launcher), a defensive skill (`S+RMB`, SR answer on assumption 17: a back step with the shield up, whose guard window blocks frontal hits and has a short perfect-guard window that works like a dodge, then a shield blast forward with a little dash, still guarding during it; its range and knockback are data, picked in the task) and the side swing (`A/D + long LMB`: a wide arc toward the held side). The side swing's data marks it as not slottable (SR answer to question 9): `Skillbar` refuses it in any slot, and the dev console's `bind` reports why.
-- **At least four sequence-less base skills**, each with its own job: a gap closer (a lunge with a hit; SR's numbers from design.md: 25 MP and a 30 s cooldown at rank 1, base damage 5, 7, 10, 15, 20 at ranks 1 to 5, MP cost and cooldown falling with rank, as the starting data, the falling values picked in the task), a multi-hit area skill (more hits by rank), a pull-in skill (pulls enemies in front together, M5.1c), and a second launching skill with a longer cooldown. Each has ranks and two milestone modifier pairs, at least one of them "launches higher" or "pulls enemies in" (design.md's examples).
 - `config/skills/warrior_tree.tres`: the base section with required levels and prerequisites. The shield charge's slot in it is M5.8's.
+- The data passes every check: `SoloFreezeDensityTests`, `MidBossDataTests`, the protected-ticks cap (assumption 17) and M5.1a's feel checks.
+
+Acceptance:
+- Scenario per basic-set skill on the training dummy: it fires (sequence or key) and deals its data damage per hit.
+- Scenario: the defensive skill blocks a red sparring swing from the front during the back step and is hit from behind; a swing timed into its perfect-guard window is a perfect guard (no damage, the attacker staggers); an orange hit during the back step is blocked, not a guard break; the shield blast then hits the dummy in front. Holding S through the whole skill, a frontal red swing is still blocked (turn factor 0).
+- Scenario: the side swing fires from a held LMB with A held and hits a dummy on the left; a hold one tick under the threshold with A held is a plain L1. Binding it to a slot (`bind`, or the skill window) is refused.
+- Scenario: a basic chain into a skill inside L2's cancel window.
+- Screenshots of two skills mid-hit.
+- The M5.3b hand-off (c) (a newer key's fallback click pushing out a waiting air-skill key) no longer applies: M5.2f removes the fallback. Check its repro once to confirm.
+
+## M5.5d: Warrior sequence-less base skills
+
+Depends on: M5.5a  
+Gate: none (judged at the release playtest)
+
+Split from M5.5a on 2026-12-16 (sizing rule). The rest of the base section, as data in `config/skills/` and entries in `warrior_tree.tres` (placeholder names, `PROVENANCE.md`).
+
+- **At least four sequence-less base skills**, each with its own job: a gap closer (a lunge with a hit; SR's numbers from design.md: 25 MP and a 30 s cooldown at rank 1, base damage 5, 7, 10, 15, 20 at ranks 1 to 5, MP cost and cooldown falling with rank, as the starting data, the falling values picked in the task), a multi-hit area skill (more hits by rank), a pull-in skill (pulls enemies in front together, M5.1c), and a second launching skill with a longer cooldown. Each has ranks and two milestone modifier pairs, at least one of them "launches higher" or "pulls enemies in" (design.md's examples).
+- Their tree entries with required levels and prerequisites.
 - The data passes every check: `SoloFreezeDensityTests`, `MidBossDataTests`, the protected-ticks cap (assumption 17) and M5.1a's feel checks. Ground skills that should keep a juggle going reach a target at launch height, checked like the basic attacks are (`LaunchReach`).
 
 Acceptance:
-- Scenario per skill on the training dummy: it fires (sequence or key), deals its data damage per hit, and its effect shows (the launcher launches, the pull-in moves the dummy toward the player, the multi-hit lands its hit count).
-- Scenario: the defensive skill blocks a red sparring swing from the front during the back step and is hit from behind; a swing timed into its perfect-guard window is a perfect guard (no damage, the attacker staggers); an orange hit during the back step is blocked, not a guard break; the shield blast then hits the dummy in front. Holding S through the whole skill, a frontal red swing is still blocked (turn factor 0).
-- Scenario: the side swing fires from a held LMB with A held and hits a dummy on the left; a hold one tick under the threshold with A held is a plain L1. Binding it to a slot (`bind`, or the skill window) is refused.
-- Scenario: skill into skill inside the cancel window; a basic chain into a skill inside L2's cancel window.
-- Screenshots of two skills mid-hit.
-- The M5.3b hand-off (c) (a newer key's fallback click pushing out a waiting air-skill key) no longer applies: M5.2f removes the fallback. Check its repro once to confirm.
+- Scenario per skill on the training dummy: it fires from its key, deals its data damage per hit, and its effect shows (the second launcher launches, the pull-in moves the dummy toward the player, the multi-hit lands its hit count).
+- Scenario: skill into skill inside the cancel window.
+- Screenshot of one of them mid-hit.
 
 ## M5.4b: Skill window
 

@@ -299,8 +299,9 @@ public class SkillSanitizeTests
     [InlineData(61, 60)]
     public void A_perfect_guard_window_outside_its_limits_is_clamped_with_one_problem_line(int ticks, int expected)
     {
-        // A Guard (Q) window longer than any skill's, so only the 0 to 60 range applies here.
-        var s = (Bulwark with { PerfectGuardTicks = ticks }).Sanitized(out var problems, new SkillLimits { GuardPerfectGuardTicks = 100 });
+        // An 80-tick guard window and a Guard (Q) window longer than any skill's, so only the 0 to 60 range applies here.
+        var longGuard = Bulwark with { Frames = Bulwark.Frames with { RecoveryTicks = 56 }, GuardWindow = new(0, 79), PerfectGuardTicks = ticks };
+        var s = longGuard.Sanitized(out var problems, new SkillLimits { GuardPerfectGuardTicks = 100 });
         Assert.Equal(expected, s.PerfectGuardTicks);
         Assert.Contains(nameof(SkillData.PerfectGuardTicks), Assert.Single(problems));
     }
@@ -372,6 +373,19 @@ public class SkillSanitizeTests
         Assert.Equal(new GuardTuning().FreshPressTicks, new SkillLimits().GuardFreshPressTicks);
         Assert.Equal(0, new SkillLimits { GuardPerfectGuardTicks = -3 }.Sanitized(out var problems).GuardPerfectGuardTicks);
         Assert.Single(problems);
+    }
+
+    [Fact]
+    public void A_perfect_guard_window_running_past_the_guard_windows_end_is_cut_to_it_with_one_problem_line()
+    {
+        var shortGuard = Bulwark with { GuardWindow = new(0, 3), PerfectGuardTicks = 60 };
+        var s = shortGuard.Sanitized(out var problems, new SkillLimits { GuardPerfectGuardTicks = 100 });
+        Assert.Equal(4, s.PerfectGuardTicks);
+        Assert.Contains("runs past", Assert.Single(problems));
+
+        var kept = (Bulwark with { GuardWindow = new(0, 30), PerfectGuardTicks = 6 }).Sanitized(out var none);
+        Assert.Equal(6, kept.PerfectGuardTicks);
+        Assert.Empty(none);
     }
 
     [Fact]

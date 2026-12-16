@@ -1,0 +1,181 @@
+using System.Numerics;
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
+using Ashgate.Combat.Players;
+using Ashgate.Combat.Skills;
+using Ashgate.Combat.Tests.Attacks;
+
+namespace Ashgate.Combat.Tests.Movement;
+
+/// <summary>
+/// The movement skill (the shield charge) in the motor: from a key it goes along the camera's forward, from a long dodge
+/// along the dodge, and a halt (a target that doesn't move) stops its movement for the rest of that use only.
+/// </summary>
+public class MovementSkillMotorTests
+{
+    private const string ChargeId = "warrior.charge";
+    private const int Slot = 3;
+    private const float Quarter = MathF.PI / 2f;
+
+    private static readonly Vector2 W = new(0, 1);
+    private static readonly Vector2 A = new(-1, 0);
+
+    /// <summary>28 ticks, 5 m along the facing over ticks 0-19 with super armor, no turning or run input; cooldown 30.</summary>
+    private static SkillData Charge(SkillRole role = SkillRole.Movement) => new SkillData
+    {
+        Id = ChargeId, Role = role, StartsOn = SkillStart.Ground, MpCost = 10, CooldownTicks = 30,
+        Frames = new AttackData
+        {
+            StartupTicks = 2, ActiveTicks = 18, RecoveryTicks = 8, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None,
+            CancelledBy = AttackCancels.None, LungeDistance = 0f, MoveSpeedFactor = 0f, TurnSpeedFactor = 0f, Damage = 0,
+        },
+        Moves = [new SkillMove { Ticks = new(0, 19), Distance = 5f }],
+        SuperArmorWindow = new(0, 19),
+    }.Sanitized(out _);
+
+    private sealed class Rig
+    {
+        public Rig(SkillRole role = SkillRole.Movement)
+        {
+            var data = Charge(role);
+            var resolved = data.Resolve(1);
+            User = new SkillUser(new MpTuning { MaxMp = 100, RegenPerSecond = 0 });
+            Sim = new AttackSim(AttackSim.Chain(), skills: buffer => new BufferedSkillActions(buffer,
+                new SkillInput([data], id => id == ChargeId ? resolved : null, new SkillInputTuning()),
+                User, slot => slot == Slot ? ChargeId : null, movementSkillId: ChargeId));
+        }
+
+        public SkillUser User { get; }
+
+        public AttackSim Sim { get; }
+
+        public CharacterMotor Motor => Sim.Motor;
+
+        public Vector2 Ground => new(Motor.Velocity.X, Motor.Velocity.Z);
+    }
+
+    private static Vector2 Forward(float yaw) => MoveMath.ToWorld(new Vector2(0, 1), yaw);
+
+    private static void AssertAlong(Vector2 expected, Vector2 velocity)
+    {
+        Assert.True(velocity.Length() > 1f, $"moving: {velocity}");
+        Assert.True(Vector2.Dot(Vector2.Normalize(velocity), expected) > 0.9999f, $"{velocity} goes along {expected}");
+    }
+
+    [Fact]
+    public void A_key_fired_movement_skill_with_no_direction_goes_along_the_camera_forward()
+    {
+        var r = new Rig();
+        Assert.Equal(0f, r.Motor.Yaw);
+
+        r.Sim.Key(Slot, Vector2.Zero, Quarter);
+
+        Assert.Equal([(r.Sim.Now, ChargeId)], r.Sim.SkillStarts());
+        Assert.Equal(MoveMath.WrapAngle(Quarter), r.Motor.Yaw, 4);
+        AssertAlong(Forward(Quarter), r.Ground);
+        for (var i = 0; i < 10; i++) r.Sim.Tick(Vector2.Zero, 0f);
+        // Turning the camera away during the charge doesn't steer it.
+        AssertAlong(Forward(Quarter), r.Ground);
+    }
+
+    [Fact]
+    public void The_same_skill_as_a_normal_skill_keeps_the_facing_with_no_direction()
+    {
+        var r = new Rig(SkillRole.Normal);
+
+        r.Sim.Key(Slot, Vector2.Zero, Quarter);
+
+        Assert.Equal([(r.Sim.Now, ChargeId)], r.Sim.SkillStarts());
+        Assert.Equal(0f, r.Motor.Yaw);
+        AssertAlong(Forward(0f), r.Ground);
+    }
+
+    [Fact]
+    public void A_key_fired_movement_skill_with_A_held_goes_along_the_camera_forward_not_left()
+    {
+        var r = new Rig();
+
+        r.Sim.Key(Slot, A, Quarter);
+        for (var i = 0; i < 10; i++) r.Sim.Tick(A, Quarter);
+
+        Assert.Equal([(r.Sim.Now - 10, ChargeId)], r.Sim.SkillStarts());
+        AssertAlong(Forward(Quarter), r.Ground);
+    }
+
+    [Fact]
+    public void From_a_long_dodge_the_movement_skill_goes_along_the_dodge_though_the_camera_turned()
+    {
+        var r = new Rig();
+        r.Sim.HoldDodge = true;
+        r.Sim.Tick(W, 0f, CommandKind.Dodge);
+        var dodge = r.Sim.Now;
+        while (r.Sim.Now < dodge + 17) r.Sim.Tick(W, Quarter);
+
+        Assert.Equal([(dodge + 17, ChargeId)], r.Sim.SkillStarts());
+        Assert.Equal(0f, r.Motor.Yaw, 4);
+        AssertAlong(Forward(0f), r.Ground);
+    }
+
+    [Fact]
+    public void A_halt_stops_the_movement_for_the_rest_of_that_use_with_super_armor_kept_and_the_next_use_moves_again()
+    {
+        var r = new Rig();
+        r.Sim.Key(Slot, Vector2.Zero, 0f);
+        var start = r.Sim.Now;
+        for (var i = 0; i < 5; i++) r.Sim.Tick(Vector2.Zero, 0f);
+        AssertAlong(Forward(0f), r.Ground);
+
+        r.Motor.HaltSkillMoves();
+
+        Assert.True(r.Motor.SkillMovesHalted);
+        Assert.Equal(Vector2.Zero, r.Ground);
+        var z = r.Sim.Position.Z;
+        while (r.Sim.Now < start + 27)
+        {
+            r.Sim.Tick(W, 0f);
+            Assert.Equal(Vector2.Zero, r.Ground);
+            Assert.Equal(ChargeId, r.Motor.Chain.Skill?.Id);
+        }
+        Assert.Equal(z, r.Sim.Position.Z);
+        Assert.False(r.Motor.HasSuperArmor);
+        Assert.True(r.Sim.Log.Single(l => l.Tick == start + 10).State == MotorState.Attacking);
+
+        // The use ends on its 28th tick; once the cooldown is over, the next use moves again.
+        r.Sim.Tick(Vector2.Zero, 0f);
+        Assert.Null(r.Motor.Chain.Skill);
+        Assert.False(r.Motor.SkillMovesHalted);
+        while (r.Sim.Now < start + 30) r.Sim.Tick(Vector2.Zero, 0f);
+        r.Sim.Key(Slot, Vector2.Zero, 0f);
+        Assert.Equal(2, r.Sim.SkillStarts().Count);
+        AssertAlong(Forward(0f), r.Ground);
+    }
+
+    [Fact]
+    public void A_halt_keeps_the_super_armor_up()
+    {
+        var r = new Rig();
+        r.Sim.Key(Slot, Vector2.Zero, 0f);
+        for (var i = 0; i < 3; i++) r.Sim.Tick(Vector2.Zero, 0f);
+
+        r.Motor.HaltSkillMoves();
+        for (var i = 0; i < 5; i++) r.Sim.Tick(Vector2.Zero, 0f);
+
+        Assert.True(r.Motor.HasSuperArmor);
+    }
+
+    [Fact]
+    public void A_halt_outside_a_skill_does_nothing()
+    {
+        var r = new Rig();
+        r.Sim.Tick(W, 0f);
+        r.Sim.Tick(W, 0f, CommandKind.AttackLeft);
+        Assert.Equal(MotorState.Attacking, r.Motor.State);
+        var before = r.Motor.Velocity;
+
+        r.Motor.HaltSkillMoves();
+
+        Assert.False(r.Motor.SkillMovesHalted);
+        Assert.Equal(before, r.Motor.Velocity);
+    }
+}

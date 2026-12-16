@@ -48,6 +48,26 @@ public static class BodyContacts
         body.Velocity = new Vector3(v.X + push.X, v.Y, v.Z + push.Z);
     }
 
+    /// <summary>
+    /// Call after <c>MoveAndSlide</c>: whether the last move ran into a collider in <paramref name="layers"/> head on, its
+    /// contact normal within about 45 degrees of straight against <paramref name="forward"/> (a ground direction).
+    /// </summary>
+    public static bool RanInto(CharacterBody3D body, uint layers, Vector3 forward)
+    {
+        forward = forward with { Y = 0 };
+        if (forward.LengthSquared() < 1e-6f) return false;
+        forward = forward.Normalized();
+        for (var i = 0; i < body.GetSlideCollisionCount(); i++)
+        {
+            // Freed here, not by the GC (see Probe).
+            using var hit = body.GetSlideCollision(i);
+            if (hit.GetCollider() is not CollisionObject3D other || (other.CollisionLayer & layers) == 0) continue;
+            var normal = hit.GetNormal() with { Y = 0 };
+            if (normal.LengthSquared() > 1e-6f && normal.Normalized().Dot(forward) < -0.7f) return true;
+        }
+        return false;
+    }
+
     private static void Probe(CharacterBody3D body, uint layers, out bool onLayer, out bool onOther, out Vector3 away)
     {
         onLayer = false;

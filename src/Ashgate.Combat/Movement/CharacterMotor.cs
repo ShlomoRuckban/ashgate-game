@@ -158,6 +158,9 @@ public sealed class CharacterMotor
     // The direction held on the press that started the running skill.
     private Direction _skillPressDirection;
 
+    // The running skill was halted (HaltSkillMoves); cleared when the next skill starts.
+    private bool _skillMovesHalted;
+
     private enum LongPressFrom
     {
         None,
@@ -614,6 +617,21 @@ public sealed class CharacterMotor
     }
 
     /// <summary>
+    /// The running skill moves no more until it ends: its lunge, its <see cref="SkillData.Moves"/> and the carried drift stop
+    /// from this tick (the shield charge meeting a target that doesn't move). Call after <see cref="Step"/>, before moving;
+    /// does nothing unless a skill runs. The next skill moves again.
+    /// </summary>
+    public void HaltSkillMoves()
+    {
+        if (State != MotorState.Attacking || !Chain.IsSkill) return;
+        _skillMovesHalted = true;
+        StopAttackMotion();
+    }
+
+    /// <summary>The running skill was halted (<see cref="HaltSkillMoves"/>) and moves no more until it ends.</summary>
+    public bool SkillMovesHalted => _skillMovesHalted && State == MotorState.Attacking && Chain.IsSkill;
+
+    /// <summary>
     /// A block: from the next <see cref="Step"/>, pushes the raised guard back along
     /// <paramref name="away"/> (a ground direction, X and Z) by
     /// <see cref="GuardTuning.PushbackDistance"/> over <see cref="GuardTuning.PushbackTicks"/>
@@ -1054,6 +1072,9 @@ public sealed class CharacterMotor
         actions.DropHolster();
         attacks?.DropAttacks();
         EnterAttack(input, press);
+        // The movement skill goes along the camera's forward, a direction held or not; from a long dodge TryLongPress turns it to the dodge's.
+        if (skill.Data.Role == SkillRole.Movement) Yaw = MoveMath.WrapAngle(input.CameraYaw);
+        _skillMovesHalted = false;
         _skillPressDirection = press.Direction;
         var launcher = skill.Id == skills.LaunchSkillId;
         Chain.StartSkill(skill, launcher);
@@ -1148,7 +1169,8 @@ public sealed class CharacterMotor
             ? target.LengthSquared() > 1e-6f ? t.AirAcceleration : t.AirDeceleration
             : hasInput ? t.GroundAcceleration : t.GroundDeceleration;
         _attackDrift = MoveMath.MoveToward(_attackDrift, target, rate * delta);
-        var along = (Chain.Phase is AttackPhase.Startup or AttackPhase.Active ? attack.LungePerTick : 0f) + SkillMovePerTick();
+        if (SkillMovesHalted) _attackDrift = Vector2.Zero;
+        var along = SkillMovesHalted ? 0f : (Chain.Phase is AttackPhase.Startup or AttackPhase.Active ? attack.LungePerTick : 0f) + SkillMovePerTick();
         var lunge = along != 0f ? MoveMath.ToWorld(new Vector2(0, 1), Yaw) * (along / delta) : Vector2.Zero;
         var horizontal = _attackDrift + lunge;
         // A slam that landed on an enemy slides off it during the recovery instead of standing there.

@@ -117,12 +117,13 @@ public static class SkillFeel
     /// and the user is free (of the skills that can start, the costliest first, then by id, so the list order doesn't
     /// matter), with MP regenerating every tick.
     /// It is empty on the first tick a skill could start but can't pay. Null when that doesn't happen within
-    /// <paramref name="horizonTicks"/>. Ultimates take no part. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
+    /// <paramref name="horizonTicks"/>. Ultimates and the movement skill take no part: Wrath gates the one, and the other is for
+    /// getting around, not for fighting. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
     /// </summary>
     public static double? RotationEmptySeconds(IReadOnlyList<ResolvedSkill> skills, int maxMp, double regenPerSecond, int horizonTicks,
         AttackChainTuning? chains = null)
     {
-        var rotation = skills.Where(s => s.Data.Role != SkillRole.Ultimate).ToList();
+        var rotation = skills.Where(s => s.Data.Role is not (SkillRole.Ultimate or SkillRole.Movement)).ToList();
         if (rotation.Count == 0) return null;
         var link = LinkTicks(chains);
         var readyAt = new long[rotation.Count];
@@ -380,7 +381,7 @@ public static class SkillFeel
 
     /// <summary>
     /// What is wrong with a class's skills, one line per problem (empty when they pass):
-    /// a rotation at rank 1 or at max rank (each skill with its fastest-draining picks) that empties max MP
+    /// a rotation at rank 1 or at max rank (each skill with its fastest-draining picks; the movement skill takes no part) that empties max MP
     /// outside <see cref="SkillFeelTuning.RotationEmptySeconds"/> ± its tolerance, or never; a damaging skill, at any
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
     /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>);
@@ -456,10 +457,11 @@ public static class SkillFeel
         var low = tuning.RotationEmptySeconds * (1 - tuning.RotationTolerance);
         var high = tuning.RotationEmptySeconds * (1 + tuning.RotationTolerance);
         var horizon = (int)Math.Ceiling(high * TicksPerSecond * 2);
+        var fighting = normal.Where(s => s.Role != SkillRole.Movement).ToList();
         var rotations = new (string Name, List<ResolvedSkill> Skills)[]
         {
-            ("rank 1", normal.Select(s => s.Resolve(1)).ToList()),
-            ("max rank", normal.Select(s => s.AllVariants().Where(v => v.Rank == s.MaxRank)
+            ("rank 1", fighting.Select(s => s.Resolve(1)).ToList()),
+            ("max rank", fighting.Select(s => s.AllVariants().Where(v => v.Rank == s.MaxRank)
                 .OrderByDescending(v => (double)v.MpCost / Math.Max(1, v.CooldownTicks)).First()).ToList()),
         };
         foreach (var (name, rotation) in rotations)

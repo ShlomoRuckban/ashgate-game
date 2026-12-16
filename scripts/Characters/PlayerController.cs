@@ -407,10 +407,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         problems.AddRange(progress.Problems);
         var launch = progress.Find(LaunchSkillId) is null ? null : LaunchSkillId;
         if (launch is null) problems.Add($"no skill '{LaunchSkillId}' to launch with; S+LMB on the ground is a plain click");
+        // The class's movement skill (the shield charge), which a long forward dodge becomes once it is learned.
+        var movement = progress.Skills.Where(s => s.Role == SkillRole.Movement).Select(s => s.Id).ToList();
+        if (movement.Count > 1) problems.Add($"more than one movement skill ({string.Join(", ", movement)}); a long dodge becomes '{movement[0]}'");
         foreach (var p in problems.Skip(catalog.Problems.Count)) GD.PushWarning($"[player] {Name}: {p}");
         SkillDataProblems = problems;
-        // No Wrath gauge and no movement skill exist in the game yet, so neither is passed.
-        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch);
+        // No Wrath gauge exists in the game yet, so none is passed.
+        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch, movementSkillId: movement.FirstOrDefault());
     }
 
     private ResolvedSkill? ResolveSkill(string id) => _skillProgress is { } p && p.Tree.TryResolve(id, out var skill) ? skill : null;
@@ -619,6 +622,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         MoveAndSlide();
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
+        // An enemy the charge's push didn't move (an armored heavy, a boss) stops the movement skill at its body.
+        if (_motor.Chain.Skill?.Data.Role == SkillRole.Movement && !_motor.SkillMovesHalted)
+        {
+            var facing = MoveMath.ToWorld(new System.Numerics.Vector2(0, 1), _motor.Yaw);
+            if (BodyContacts.RanInto(this, TrainingDummy.EnemiesLayer, new Vector3(facing.X, 0, facing.Y))) _motor.HaltSkillMoves();
+        }
         Rotation = new Vector3(0, _motor.Yaw, 0);
         StepHitboxes();
         UpdateVisual();

@@ -89,6 +89,9 @@ internal sealed class AttackSim
     /// <summary>A skillbar key for <paramref name="slot"/> pressed on the next tick, with any other presses (clicks before the key, as the translator orders them).</summary>
     public MotorEvents Key(int slot, Vector2 move = default, params CommandKind[] presses) => Tick(move, 0f, slot, [.. presses, CommandKind.Skill]);
 
+    /// <summary><see cref="Key"/> with the camera at <paramref name="cameraYaw"/> on that tick.</summary>
+    public MotorEvents Key(int slot, Vector2 move, float cameraYaw) => Tick(move, cameraYaw, slot, [CommandKind.Skill]);
+
     private MotorEvents Tick(Vector2 move, float cameraYaw, int slot, CommandKind[] presses)
     {
         Now++;

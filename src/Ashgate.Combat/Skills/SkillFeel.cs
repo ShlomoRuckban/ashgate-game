@@ -225,8 +225,9 @@ public static class SkillFeel
     }
 
     /// <summary>
-    /// The windows as spans [start, end + 1), ordered, with overlapping or touching ones joined. The run search already handles
-    /// overlaps, so joining changes no result; it only keeps the span lists short.
+    /// The windows as spans [start, end + 1), sorted by start, with overlapping or touching ones joined. The sort is required:
+    /// <see cref="LongestRun"/> stops at the first span that starts past the run's end. Joining changes no result when the
+    /// search finishes within its state budget; it keeps the span lists short.
     /// </summary>
     private static List<(int Start, int End)> Merged(IEnumerable<TickWindow> windows)
     {

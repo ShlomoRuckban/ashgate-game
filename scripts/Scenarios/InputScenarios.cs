@@ -380,16 +380,16 @@ public sealed class MouseClickDropsScenario : Scenario
     {
         s.At(2, _ =>
         {
-            InputMap.ActionAddEvent(InputActions.AttackLeft, new InputEventKey { PhysicalKeycode = Key.K });
+            InputMap.ActionAddEvent(InputActions.AttackLeft, new InputEventKey { PhysicalKeycode = Key.J });
             InputMap.ActionAddEvent(InputActions.Guard, new InputEventMouseButton { ButtonIndex = MouseButton.Right });
             InputMap.ActionAddEvent(InputActions.Skill(3), new InputEventMouseButton { ButtonIndex = MouseButton.Xbutton1 });
-        }, "bind K to attack_left, RMB also to guard, mouse button 4 to skill 3");
+        }, "bind J (unbound) to attack_left, RMB also to guard, mouse button 4 to skill 3");
 
         // Ctrl + a keyboard-bound attack is still an attack.
         s.Press(5, InputActions.ShowCursor)
-            .At(6, _ => KeyEvent(Key.K, true), "K down with Ctrl held")
-            .At(7, _ => KeyEvent(Key.K, false), "K up")
-            .Check(8, "Ctrl + K is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
+            .At(6, _ => KeyEvent(Key.J, true), "J down with Ctrl held")
+            .At(7, _ => KeyEvent(Key.J, false), "J up")
+            .Check(8, "Ctrl + J is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
 
             // Ctrl + RMB, bound to attack_right and guard: neither.
             .At(9, _ => Mouse(MouseButton.Right, true), "RMB down with Ctrl held")

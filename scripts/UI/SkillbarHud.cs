@@ -1,14 +1,15 @@
+using System.Collections.Generic;
+using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Skills;
 using Ashgate.Controls;
-using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.UI;
 
 /// <summary>
-/// Autoload. The local player's skillbar, bottom centre: nine slots, each with its key and the short name of the skill in
-/// it, read from <see cref="PlayerController.Local"/>'s <see cref="Skillbar"/> every frame. A slot dims only while its
+/// Autoload. The local player's skillbar, bottom centre: nine slots, each with its key and no skill name (SR: slots show no
+/// names), read from <see cref="PlayerController.Local"/>'s <see cref="Skillbar"/> every frame. A slot dims only while its
 /// skill cools down or MP is short; while it cools down, a light fill with a bright edge covers the part of the cooldown
 /// left. Cancel windows aren't shown. A "not ready" line shows over the bar for <see cref="NotReadySeconds"/> after a skill
 /// press is used up without firing. Hidden while there is no local player. Changes nothing. Placeholder look (PROVENANCE.md).
@@ -25,7 +26,7 @@ public partial class SkillbarHud : CanvasLayer
     /// <summary>Shown for a slot whose action has no binding.</summary>
     public const string UnboundKey = "–";
 
-    /// <summary>The modulate of a dimmed slot's back, name and key, and of a lit one.</summary>
+    /// <summary>The modulate of a dimmed slot's back and key, and of a lit one.</summary>
     public static readonly Color DimColour = new(0.45f, 0.45f, 0.5f, 0.7f);
     public static readonly Color LitColour = Colors.White;
 
@@ -121,14 +122,12 @@ public partial class SkillbarHud : CanvasLayer
     /// <summary>The part of <paramref name="slot"/> the cooldown fill covered on the latest rendered frame, 0 to 1; 0 for a bad slot.</summary>
     public float CooldownFillRatio(int slot) => IsSlot(slot) ? _slots[slot - 1].Fill.Size.Y / SlotSize : 0f;
 
-    /// <summary>The name <paramref name="slot"/> shows; empty for a bad slot.</summary>
-    public string ShownName(int slot) => IsSlot(slot) ? _slots[slot - 1].Name.Text : "";
-
     /// <summary>The key label <paramref name="slot"/> shows; empty for a bad slot.</summary>
     public string ShownKey(int slot) => IsSlot(slot) ? _slots[slot - 1].Key.Text : "";
 
-    /// <summary>How many lines the slot's name takes (it wraps to two when it doesn't fit on one); 0 for a bad slot.</summary>
-    public int ShownNameLines(int slot) => IsSlot(slot) ? _slots[slot - 1].Name.GetLineCount() : 0;
+    /// <summary>Every text <paramref name="slot"/> draws, the key label included; empty for a bad slot.</summary>
+    public IReadOnlyList<string> ShownTexts(int slot) =>
+        IsSlot(slot) ? _slots[slot - 1].Box.FindChildren("*", nameof(Label), true, false).OfType<Label>().Select(l => l.Text).ToList() : [];
 
     /// <summary>Where <paramref name="slot"/> is on the screen; an empty rect for a bad slot.</summary>
     public Rect2 SlotRect(int slot) => IsSlot(slot) ? _slots[slot - 1].Box.GetGlobalRect() : new Rect2();
@@ -164,11 +163,9 @@ public partial class SkillbarHud : CanvasLayer
         _ => $"M{(int)button}",
     };
 
-    /// <summary>One slot's nodes and what it shows; the name changes only when its skill does.</summary>
+    /// <summary>One slot's nodes and what it shows.</summary>
     private sealed class Slot
     {
-        private string? _skillId;
-
         public Slot(int number)
         {
             Number = number;
@@ -179,17 +176,6 @@ public partial class SkillbarHud : CanvasLayer
             {
                 Name = "Back", Color = new Color(0.12f, 0.12f, 0.15f, 0.9f), Size = Box.Size, MouseFilter = Control.MouseFilterEnum.Ignore,
             });
-            Name = new Label
-            {
-                Name = "SkillName", Size = new Vector2(SlotSize - 4f, SlotSize - 16f), Position = new Vector2(2f, 14f), ClipText = true,
-                AutowrapMode = TextServer.AutowrapMode.WordSmart,
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MouseFilter = Control.MouseFilterEnum.Ignore,
-            };
-            Name.AddThemeFontSizeOverride("font_size", 12);
-            Name.AddThemeConstantOverride("line_spacing", -2);
-            Name.AddThemeColorOverride("font_outline_color", Colors.Black);
-            Name.AddThemeConstantOverride("outline_size", 3);
-            Body.AddChild(Name);
             Key = new Label { Name = "Key", Position = new Vector2(4f, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
             Key.AddThemeFontSizeOverride("font_size", 12);
             Key.AddThemeColorOverride("font_color", new Color(0.85f, 0.8f, 0.6f));
@@ -217,8 +203,6 @@ public partial class SkillbarHud : CanvasLayer
 
         public ColorRect Edge { get; }
 
-        public Label Name { get; }
-
         public Label Key { get; }
 
         public SkillSlotView View { get; private set; }
@@ -226,11 +210,6 @@ public partial class SkillbarHud : CanvasLayer
         public void Show(SkillSlotView view)
         {
             View = view;
-            if (view.SkillId != _skillId)
-            {
-                _skillId = view.SkillId;
-                Name.Text = view.SkillId is null ? "" : SkillCatalog.Current.ShortNameOf(view.SkillId);
-            }
             Body.Modulate = view.Dimmed ? DimColour : LitColour;
             var covered = view.Status == SkillSlotStatus.CoolingDown ? Mathf.Clamp(view.CooldownFraction, 0f, 1f) : 0f;
             var size = new Vector2(SlotSize, SlotSize * covered);

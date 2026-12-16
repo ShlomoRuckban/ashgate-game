@@ -59,6 +59,8 @@ HitDamage = PackedInt32Array(20)
 [resource]
 script = ExtResource("3_skill")
 Id = "warrior.side_swing"
+DisplayName = "Side Sweep"
+Description = "Hold A or D and hold LMB: a wide swing toward that side."
 ClassId = "warrior"
 Section = 0
 Role = 1

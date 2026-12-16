@@ -271,6 +271,22 @@ public class SkillFeelTests
         var noProtected = new SkillFeelTuning { MaxProtectedTicks = 0 }.Sanitized(out problems);
         Assert.Equal(d.MaxProtectedTicks, noProtected.MaxProtectedTicks);
         Assert.Single(problems);
+        var slots = new SkillFeelTuning { RotationSlots = -1 }.Sanitized(out problems);
+        Assert.Equal(d.RotationSlots, slots.RotationSlots);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void The_rotation_counts_only_the_slot_count_of_skills_that_need_a_slot()
+    {
+        // Rise and Bulwark have sequences; three lunges need a slot, the costliest per tick being "heavy", then "lunge", then "light".
+        var heavy = SkillSamples.Lunge with { Id = "warrior.heavy", MpCost = 40 };
+        var light = SkillSamples.Lunge with { Id = "warrior.light", MpCost = 5 };
+        SkillData[] set = [light, .. SkillSamples.Set, heavy];
+        Assert.Equal(set.Select(s => s.Id), SkillFeel.RotationSet(set, 100).Select(s => s.Id));
+        Assert.Equal(["warrior.lunge", "warrior.rise", "warrior.bulwark", "warrior.heavy"], SkillFeel.RotationSet(set, 2).Select(s => s.Id));
+        Assert.Equal(["warrior.rise", "warrior.bulwark", "warrior.heavy"], SkillFeel.RotationSet(set, 1).Select(s => s.Id));
+        Assert.Equal(["warrior.rise", "warrior.bulwark"], SkillFeel.RotationSet(set, 0).Select(s => s.Id));
     }
 
     [Fact]

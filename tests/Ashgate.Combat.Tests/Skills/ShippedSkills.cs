@@ -124,6 +124,7 @@ internal static partial class ShippedSkills
         {
             RotationEmptySeconds = Tres.Float(f, "RotationEmptySeconds", (float)d.RotationEmptySeconds),
             RotationTolerance = Tres.Float(f, "RotationTolerance", (float)d.RotationTolerance),
+            RotationSlots = Tres.Int(f, "RotationSlots", d.RotationSlots),
             MinDamageShare = Tres.Float(f, "MinDamageShare", (float)d.MinDamageShare),
             MaxDamageShare = Tres.Float(f, "MaxDamageShare", (float)d.MaxDamageShare),
             MaxProtectedTicks = Tres.Int(f, "MaxProtectedTicks", d.MaxProtectedTicks),

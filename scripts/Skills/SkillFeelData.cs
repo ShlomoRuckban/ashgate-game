@@ -15,6 +15,9 @@ public partial class SkillFeelData : Resource
 
     [Export(PropertyHint.Range, "0,1,0.05")] public double RotationTolerance { get; set; } = Defaults.RotationTolerance;
 
+    /// <summary>Skills the rotation plays besides the basic set and the movement skill (the skillbar's slots).</summary>
+    [Export(PropertyHint.Range, "0,100,1")] public int RotationSlots { get; set; } = Defaults.RotationSlots;
+
     [Export(PropertyHint.Range, "0,10,0.05")] public double MinDamageShare { get; set; } = Defaults.MinDamageShare;
 
     [Export(PropertyHint.Range, "0,10,0.05")] public double MaxDamageShare { get; set; } = Defaults.MaxDamageShare;
@@ -29,6 +32,7 @@ public partial class SkillFeelData : Resource
     {
         RotationEmptySeconds = RotationEmptySeconds,
         RotationTolerance = RotationTolerance,
+        RotationSlots = RotationSlots,
         MinDamageShare = MinDamageShare,
         MaxDamageShare = MaxDamageShare,
         MaxProtectedTicks = MaxProtectedTicks,

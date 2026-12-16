@@ -193,6 +193,131 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         }
     }
 
+    private static readonly string[] SequenceLess = ["warrior.lunge", "warrior.whirl", "warrior.hook", "warrior.rising_slash"];
+
+    [Fact]
+    public void The_four_sequence_less_base_skills_are_skillbar_skills_with_ranks_and_two_milestone_pairs()
+    {
+        var skills = ShippedSkills.Load(out _);
+        foreach (var id in SequenceLess)
+        {
+            var s = skills.Single(k => k.Id == id);
+            Assert.Equal((SkillRole.Normal, SkillSection.Base, SkillStart.Ground), (s.Role, s.Section, s.StartsOn));
+            Assert.Null(s.Sequence);
+            Assert.True(s.Slottable, id);
+            Assert.Equal(5, s.MaxRank);
+            Assert.Equal(4, s.Ranks.Count);
+            Assert.Equal([3, 5], s.Milestones.Select(m => m.Rank));
+            Assert.All(s.Milestones, m => Assert.Equal(2, m.Options.Count));
+            // design.md's examples: at least one pick launches higher or pulls enemies in.
+            Assert.Contains(s.Milestones.SelectMany(m => m.Options), o => o.PullIn is not null || o.LaunchHeightFactorAdd > 0f);
+            Assert.True(s.GuardWindow.IsEmpty && s.SuperArmorWindow.IsEmpty && s.InvulnerableWindow.IsEmpty, $"{id} has no protected ticks");
+        }
+    }
+
+    [Fact]
+    public void The_lunge_has_srs_numbers_and_its_mp_cost_and_cooldown_fall_with_rank()
+    {
+        var lunge = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.lunge");
+        var ranks = Enumerable.Range(1, 5).Select(r => lunge.Resolve(r)).ToList();
+        Assert.Equal([5, 7, 10, 15, 20], ranks.Select(r => Assert.Single(r.Hits).Hit.Damage));
+        Assert.Equal((25, 1800), (ranks[0].MpCost, ranks[0].CooldownTicks));
+        Assert.Equal([25, 24, 23, 22, 20], ranks.Select(r => r.MpCost));
+        Assert.Equal([1800, 1740, 1680, 1620, 1560], ranks.Select(r => r.CooldownTicks));
+        // A gap closer: it travels while its hit is live.
+        Assert.True(lunge.Frames.LungeDistance >= 2f, $"lunge {lunge.Frames.LungeDistance} m");
+        Assert.True(lunge.Hits[0].Window.Start <= lunge.ActiveTicks.Start && lunge.Hits[0].Window.End == lunge.ActiveTicks.End);
+    }
+
+    [Fact]
+    public void The_whirl_gains_hits_with_rank_each_under_its_own_attack_id()
+    {
+        var whirl = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.whirl");
+        Assert.Equal([3, 3, 4, 4, 5], Enumerable.Range(1, 5).Select(r => whirl.Resolve(r).Hits.Count));
+        var top = whirl.Resolve(5);
+        Assert.Equal(top.Hits.Count, top.Hits.Select(h => h.AttackId).Distinct().Count());
+        // Hits one after another, never two live on the same tick, all around the user.
+        var windows = top.Hits.Select(h => h.Hit.Window).OrderBy(w => w.Start).ToList();
+        for (var i = 1; i < windows.Count; i++) Assert.True(windows[i].Start > windows[i - 1].End);
+        Assert.All(top.Hits, h => Assert.Equal(0f, h.Hit.HitboxOffset.Z));
+    }
+
+    [Fact]
+    public void The_hook_pulls_every_hit_in_at_every_rank_and_pick()
+    {
+        var hook = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.hook");
+        Assert.All(hook.AllVariants().SelectMany(v => v.Hits), h =>
+        {
+            Assert.Equal(KnockbackMode.PullIn, h.Hit.Mode);
+            Assert.True(h.Hit.KnockbackDistance > 1f, $"{h.AttackId} pulls {h.Hit.KnockbackDistance} m");
+        });
+        // It reaches in front of the user, past a basic swing.
+        var hit = hook.Hits[0];
+        Assert.True(-hit.HitboxOffset.Z + hit.HitboxSize.Z / 2f >= 3f);
+    }
+
+    [Fact]
+    public void The_rising_slash_launches_and_its_cooldown_is_longer_than_the_launchers_at_every_rank_and_pick()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var rising = skills.Single(s => s.Id == "warrior.rising_slash");
+        var launcher = skills.Single(s => s.Id == "warrior.launcher");
+        Assert.All(rising.AllVariants(), v => Assert.True(v.Launches, v.Name));
+        var longestLauncher = launcher.AllVariants().Max(v => v.CooldownTicks);
+        Assert.True(rising.AllVariants().Min(v => v.CooldownTicks) > longestLauncher);
+        Assert.Contains(rising.AllVariants(), v => v.Hits.Any(h => h.Hit.LaunchHeightFactor > 1f));
+    }
+
+    [Fact]
+    public void Every_hit_of_the_sequence_less_skills_reaches_a_target_at_launch_height()
+    {
+        var skills = ShippedSkills.Load(out _).Where(s => SequenceLess.Contains(s.Id));
+        var problems = LaunchReach.SkillProblems(new TargetTuning().LaunchHeight, skills.SelectMany(s => s.AllVariants()));
+        foreach (var line in problems) output.WriteLine(line);
+        Assert.Empty(problems);
+        // Red check: a target a metre higher is out of reach.
+        Assert.NotEmpty(LaunchReach.SkillProblems(new TargetTuning().LaunchHeight + 1f, skills.Select(s => s.Resolve(1))));
+    }
+
+    [Fact]
+    public void The_sequence_less_skills_need_their_level_and_prerequisite_in_the_tree()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var data = ShippedSkills.Tree();
+        var entries = SequenceLess.ToDictionary(id => id, id => data.Entries.Single(e => e.SkillId == id));
+        Assert.Equal([2, 4, 3, 6], SequenceLess.Select(id => entries[id].RequiredLevel));
+        Assert.Null(entries["warrior.lunge"].Prerequisite);
+        Assert.Null(entries["warrior.hook"].Prerequisite);
+        Assert.Equal(new SkillPrerequisite("warrior.lunge", 1), entries["warrior.whirl"].Prerequisite);
+        Assert.Equal(new SkillPrerequisite("warrior.launcher", 2), entries["warrior.rising_slash"].Prerequisite);
+
+        var tree = new SkillTree(data, skills);
+        Assert.All(SequenceLess, id => Assert.False(tree.IsLearned(id)));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.CanUnlock("warrior.lunge", 1, 10));
+        Assert.Equal(SkillTreeResult.PrerequisiteMissing, tree.CanUnlock("warrior.whirl", 20, 10));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.lunge", 2, 10));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.whirl", 4, 10));
+        Assert.Equal(SkillTreeResult.PrerequisiteMissing, tree.CanUnlock("warrior.rising_slash", 20, 10));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.launcher", 20, 10));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.rising_slash", 6, 10));
+    }
+
+    [Fact]
+    public void The_rotation_plays_the_slotless_skills_and_at_most_the_slot_count_of_the_others()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var feel = ShippedSkills.Feel();
+        Assert.Equal(Skillbar.SlotCount, feel.RotationSlots);
+        Assert.Equal(skills.Select(s => s.Id).Order(), SkillFeel.RotationSet(skills, feel.RotationSlots).Select(s => s.Id).Order());
+        // With two slots: the basic set, then the two skills draining the most MP per tick at rank 1.
+        var two = SkillFeel.RotationSet(skills, 2).Select(s => s.Id).ToList();
+        Assert.Equal(5, two.Count);
+        Assert.Contains("warrior.launcher", two);
+        Assert.Contains("warrior.side_swing", two);
+        Assert.Contains("warrior.rising_slash", two);
+        Assert.Contains("warrior.whirl", two);
+    }
+
     [Fact]
     public void The_shipped_skills_fit_a_tree_and_input_without_problems()
     {

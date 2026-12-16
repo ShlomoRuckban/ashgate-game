@@ -148,15 +148,15 @@ public sealed class SkillGuardPerfectsRedScenario : SkillGuardPostScenario
 
 /// <summary>
 /// The post's orange swing first touches the skill's guard about 4 ticks after the skill started, inside the perfect-guard
-/// window: only blocked, since a skill's guard never perfect-guards an orange attack; the post doesn't stagger.
+/// window: a perfect guard like a red one (orange doesn't break a skill's guard), and the post staggers.
 /// </summary>
-public sealed class SkillGuardBlocksOrangeInPerfectWindowScenario : SkillGuardPostScenario
+public sealed class SkillGuardPerfectsOrangeScenario : SkillGuardPostScenario
 {
-    public override string Name => "skill_guard_blocks_orange_in_perfect_window";
+    public override string Name => "skill_guard_perfects_orange";
     protected override WarningColour Colour => WarningColour.Orange;
     protected override int KeyAtTicksLeft => 6;
     protected override bool TouchInPerfectWindow => true;
-    protected override bool ExpectPerfect => false;
+    protected override bool ExpectPerfect => true;
 }
 
 /// <summary>The post's orange swing first touches the skill's guard about 12 ticks after the skill started: blocked.</summary>

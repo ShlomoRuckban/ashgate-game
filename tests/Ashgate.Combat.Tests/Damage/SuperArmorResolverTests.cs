@@ -175,26 +175,17 @@ public class SuperArmorResolverTests
     }
 
     [Theory]
-    [InlineData(10)]
-    [InlineData(15)]
-    public void A_frontal_red_hit_inside_a_skills_perfect_guard_window_is_a_perfect_guard(long tick)
+    [InlineData("red", 10)]
+    [InlineData("red", 15)]
+    [InlineData("orange", 10)]
+    [InlineData("orange", 15)]
+    public void A_frontal_hit_inside_a_skills_perfect_guard_window_is_a_perfect_guard(string attack, long tick)
     {
         _world[Player] = SkillGuard(skillStart: 10, perfectTicks: 6);
-        Assert.Equal(HitOutcome.PerfectGuard, Hit("red", tick).Outcome);
-    }
+        var e = Hit(attack, tick);
 
-    [Theory]
-    [InlineData(10)]
-    [InlineData(15)]
-    public void A_frontal_orange_hit_inside_a_skills_perfect_guard_window_is_only_blocked(long tick)
-    {
-        _world[Player] = SkillGuard(skillStart: 10, perfectTicks: 6);
-        var e = Hit("orange", tick);
-
-        Assert.Equal(HitOutcome.Blocked, e.Outcome);
+        Assert.Equal(HitOutcome.PerfectGuard, e.Outcome);
         Assert.Equal(0, e.Damage);
-        Assert.Equal(0, e.PoiseDamage);
-        Assert.Null(e.BreakDamage);
     }
 
     [Fact]

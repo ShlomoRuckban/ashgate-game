@@ -550,8 +550,7 @@ public class SkillMotorTests
         // The window counts from the skill's start, not from the guard window's first tick (4).
         Assert.Equal(HitOutcome.PerfectGuard, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 5));
         Assert.Equal(HitOutcome.PerfectGuard, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 7));
-        // An orange hit in the same window is only blocked: a skill's guard never perfect-guards it.
-        Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "orange", skillStart: start, tick: start + 7));
+        Assert.Equal(HitOutcome.PerfectGuard, Resolve(r.Motor, new Vector2(0, -1.5f), "orange", skillStart: start, tick: start + 7));
         Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 8));
         Assert.Equal(HitOutcome.Hit, Resolve(r.Motor, new Vector2(0, 1.5f), "red", skillStart: start, tick: start + 5));
     }

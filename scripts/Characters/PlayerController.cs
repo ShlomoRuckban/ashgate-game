@@ -9,6 +9,7 @@ using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
 using Ashgate.Controls;
 using Ashgate.Dev;
+using Ashgate.Enemies;
 using Ashgate.Hits;
 using Ashgate.Run;
 using Ashgate.Skills;
@@ -141,6 +142,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     [ExportGroup("Enemies")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
 
+    /// <summary>How head on a body contact must be to stop the movement skill: the least cosine between the contact's push and the facing.</summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float MovementSkillStopContactCos { get; set; } = 0.7f;
+
     private PlayerInput? _input;
     private Node3D? _visual;
     private CharacterMotor _motor = new(new MovementTuning());
@@ -151,6 +155,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedDownAttackActions? _downAttackActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private readonly Dictionary<string, SkillHitbox> _skillHitboxes = [];
+    // Targets the running movement skill hit that its push didn't move; cleared when a skill starts.
+    private readonly HashSet<ulong> _unmovedByMovementSkill = [];
+    // Bodies the running movement skill pushed aside: it passes through them until it ends, so their sideways push doesn't block it.
+    private readonly List<PhysicsBody3D> _pushedByMovementSkill = [];
     private PlayerSkills? _skillProgress;
     private ResolvedSkill? _setUpSkill;
     private Direction _setUpSide;
@@ -340,6 +348,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _ExitTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
+        EndPassThrough();
         if (Local == this) Local = null;
         if (_input is not null) _input.BufferCleared -= DropPendingGuardPress;
     }
@@ -609,7 +618,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             downAttacks,
             skills);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
-        if ((LastEvents & MotorEvents.SkillStarted) != 0) SkillStartTick = (long)Engine.GetPhysicsFrames();
+        if ((LastEvents & MotorEvents.SkillStarted) != 0)
+        {
+            SkillStartTick = (long)Engine.GetPhysicsFrames();
+            _unmovedByMovementSkill.Clear();
+            EndPassThrough();
+        }
+        if (_pushedByMovementSkill.Count > 0 && (_motor.Chain.Skill?.Data.Role != SkillRole.Movement || _motor.SkillMovesHalted)) EndPassThrough();
         if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
             && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
@@ -622,11 +637,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         MoveAndSlide();
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
-        // An enemy the charge's push didn't move (an armored heavy, a boss) stops the movement skill at its body.
-        if (_motor.Chain.Skill?.Data.Role == SkillRole.Movement && !_motor.SkillMovesHalted)
+        // Running head on into an enemy the movement skill already hit without moving it (an armored heavy, a boss) stops it there.
+        if (_motor.Chain.Skill?.Data.Role == SkillRole.Movement && !_motor.SkillMovesHalted && _unmovedByMovementSkill.Count > 0)
         {
             var facing = MoveMath.ToWorld(new System.Numerics.Vector2(0, 1), _motor.Yaw);
-            if (BodyContacts.RanInto(this, TrainingDummy.EnemiesLayer, new Vector3(facing.X, 0, facing.Y))) _motor.HaltSkillMoves();
+            if (BodyContacts.RanInto(this, TrainingDummy.EnemiesLayer, new Vector3(facing.X, 0, facing.Y), MovementSkillStopContactCos, _unmovedByMovementSkill))
+                _motor.HaltSkillMoves();
         }
         Rotation = new Vector3(0, _motor.Yaw, 0);
         StepHitboxes();
@@ -777,10 +793,47 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             DamageDealt += hit.Damage;
         }
         LastHitDealt = hit;
+        if (IsMovementSkillHit(hit))
+        {
+            if (!PushedBy(hit)) _unmovedByMovementSkill.Add(hit.TargetId);
+            else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body && !_pushedByMovementSkill.Contains(body))
+            {
+                _pushedByMovementSkill.Add(body);
+                AddCollisionExceptionWith(body);
+                body.AddCollisionExceptionWith(this);
+            }
+        }
         // One swing freezes its attacker once, on its first landed hit; later targets only freeze themselves.
         if (hit.StopsAttacker) StartHitStop(hit);
         HitDealt?.Invoke(hit);
     }
+
+    private void EndPassThrough()
+    {
+        foreach (var body in _pushedByMovementSkill)
+        {
+            if (!IsInstanceValid(body)) continue;
+            RemoveCollisionExceptionWith(body);
+            body.RemoveCollisionExceptionWith(this);
+        }
+        _pushedByMovementSkill.Clear();
+    }
+
+    private bool IsMovementSkillHit(HitEvent hit)
+    {
+        if (_motor.Chain.Skill is not { Data.Role: SkillRole.Movement } skill) return false;
+        for (var i = 1; i <= skill.Hits.Count; i++)
+            if (hit.AttackId == SkillData.HitId(skill.Id, i)) return true;
+        return false;
+    }
+
+    /// <summary>Whether the hit's target is being driven by a knockback now (the target applies the hit before this event).</summary>
+    private static bool PushedBy(HitEvent hit) => InstanceFromId(hit.TargetId) switch
+    {
+        Enemy enemy => enemy.State.DriveTicksLeft > 0,
+        TrainingDummy dummy => dummy.State.DriveTicksLeft > 0,
+        _ => false,
+    };
 
     /// <summary>Freezes the player's gameplay clock for a landed hit's hit-stop (dealt or taken; overlaps take the max).</summary>
     private void StartHitStop(HitEvent hit)

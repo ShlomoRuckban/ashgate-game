@@ -10,7 +10,7 @@ namespace Ashgate.Combat.Tests.Movement;
 
 /// <summary>
 /// The movement skill (the shield charge) in the motor: from a key it goes along the camera's forward, from a long dodge
-/// along the dodge, and a halt (a target that doesn't move) stops its movement for the rest of that use only.
+/// along the dodge without stopping between them, and a halt (a target that doesn't move) stops it and skips to its recovery.
 /// </summary>
 public class MovementSkillMotorTests
 {
@@ -118,7 +118,7 @@ public class MovementSkillMotorTests
     }
 
     [Fact]
-    public void A_halt_stops_the_movement_for_the_rest_of_that_use_with_super_armor_kept_and_the_next_use_moves_again()
+    public void A_halt_stops_the_movement_and_skips_to_the_recovery_and_the_next_use_moves_again()
     {
         var r = new Rig();
         r.Sim.Key(Slot, Vector2.Zero, 0f);
@@ -131,20 +131,22 @@ public class MovementSkillMotorTests
         Assert.True(r.Motor.SkillMovesHalted);
         Assert.Equal(Vector2.Zero, r.Ground);
         var z = r.Sim.Position.Z;
-        while (r.Sim.Now < start + 27)
+        // The next tick is the first of its 8 recovery ticks: no super armor, no movement.
+        for (var i = 0; i < 8; i++)
         {
             r.Sim.Tick(W, 0f);
+            Assert.Equal(AttackPhase.Recovery, r.Motor.Chain.Phase);
+            Assert.False(r.Motor.HasSuperArmor);
             Assert.Equal(Vector2.Zero, r.Ground);
             Assert.Equal(ChargeId, r.Motor.Chain.Skill?.Id);
         }
         Assert.Equal(z, r.Sim.Position.Z);
-        Assert.False(r.Motor.HasSuperArmor);
-        Assert.True(r.Sim.Log.Single(l => l.Tick == start + 10).State == MotorState.Attacking);
 
-        // The use ends on its 28th tick; once the cooldown is over, the next use moves again.
         r.Sim.Tick(Vector2.Zero, 0f);
+        Assert.Equal(start + 14, r.Sim.Now);
         Assert.Null(r.Motor.Chain.Skill);
         Assert.False(r.Motor.SkillMovesHalted);
+        // Once the cooldown is over, the next use moves again.
         while (r.Sim.Now < start + 30) r.Sim.Tick(Vector2.Zero, 0f);
         r.Sim.Key(Slot, Vector2.Zero, 0f);
         Assert.Equal(2, r.Sim.SkillStarts().Count);
@@ -152,16 +154,48 @@ public class MovementSkillMotorTests
     }
 
     [Fact]
-    public void A_halt_keeps_the_super_armor_up()
+    public void A_long_dodge_into_the_movement_skill_never_stops_on_the_way()
     {
         var r = new Rig();
+        r.Sim.HoldDodge = true;
+        r.Sim.Tick(W, 0f, CommandKind.Dodge);
+        var dodge = r.Sim.Now;
+        while (r.Sim.Now < dodge + 3) r.Sim.Tick(W, 0f);
+        while (r.Sim.Now < dodge + 20)
+        {
+            r.Sim.Tick(W, 0f);
+            Assert.True(r.Ground.Length() > 1f, $"tick {r.Sim.Now - dodge} of the dodge: {r.Ground}");
+        }
+        Assert.Equal([(dodge + 17, ChargeId)], r.Sim.SkillStarts());
+    }
+
+    [Fact]
+    public void A_movement_skill_fired_from_a_run_carries_no_momentum()
+    {
+        var r = new Rig();
+        for (var i = 0; i < 30; i++) r.Sim.Tick(A, 0f);
+        Assert.True(r.Ground.Length() > 1f);
+
         r.Sim.Key(Slot, Vector2.Zero, 0f);
-        for (var i = 0; i < 3; i++) r.Sim.Tick(Vector2.Zero, 0f);
 
-        r.Motor.HaltSkillMoves();
-        for (var i = 0; i < 5; i++) r.Sim.Tick(Vector2.Zero, 0f);
+        // 5 m over 20 ticks is 15 m/s, straight along the facing.
+        Assert.Equal(15f, r.Ground.Length(), 3);
+        AssertAlong(Forward(0f), r.Ground);
+    }
 
-        Assert.True(r.Motor.HasSuperArmor);
+    [Fact]
+    public void A_long_dodge_with_the_movement_skill_on_cooldown_stops_for_its_recovery_as_before()
+    {
+        var r = new Rig();
+        r.User.Cooldowns.Start(ChargeId, 100);
+        r.Sim.HoldDodge = true;
+        r.Sim.Tick(W, 0f, CommandKind.Dodge);
+        var dodge = r.Sim.Now;
+        while (r.Sim.Now < dodge + 15) r.Sim.Tick(W, 0f);
+
+        Assert.Equal(DodgePhase.Recovery, r.Motor.DodgePhase);
+        Assert.Equal(Vector2.Zero, r.Ground);
+        Assert.Empty(r.Sim.SkillStarts());
     }
 
     [Fact]

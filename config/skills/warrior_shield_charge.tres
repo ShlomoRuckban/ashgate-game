@@ -9,8 +9,8 @@
 [sub_resource type="Resource" id="Resource_frames"]
 script = ExtResource("1_frame")
 Id = "ShieldCharge"
-StartupTicks = 2
-ActiveTicks = 18
+StartupTicks = 0
+ActiveTicks = 20
 RecoveryTicks = 8
 ChainWindowStart = 0
 ChainWindowEnd = -1
@@ -26,7 +26,7 @@ KnockbackDistance = 0.0
 
 [sub_resource type="Resource" id="Resource_hit1"]
 script = ExtResource("2_hit")
-WindowStart = 2
+WindowStart = 0
 WindowEnd = 19
 Damage = 12
 HitboxOffset = Vector3(0, 1, -1.2)

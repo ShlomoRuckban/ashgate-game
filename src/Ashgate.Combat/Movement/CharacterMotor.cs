@@ -493,7 +493,7 @@ public sealed class CharacterMotor
                 StepAttack(input, delta);
                 return events | MotorEvents.DodgeEnded | chargeEvents;
             }
-            StepDodge(input, delta);
+            StepDodge(input, delta, CarriesIntoMovementSkill(input, skills));
             return events;
         }
 
@@ -617,15 +617,16 @@ public sealed class CharacterMotor
     }
 
     /// <summary>
-    /// The running skill moves no more until it ends: its lunge, its <see cref="SkillData.Moves"/> and the carried drift stop
-    /// from this tick (the shield charge meeting a target that doesn't move). Call after <see cref="Step"/>, before moving;
-    /// does nothing unless a skill runs. The next skill moves again.
+    /// The running skill moves no more and skips to its recovery (<see cref="AttackChain.SkipToRecovery"/>): its lunge, its
+    /// <see cref="SkillData.Moves"/> and the carried drift stop from this tick, and its windows end with this tick (the shield
+    /// charge meeting a target that doesn't move). Call after <see cref="Step"/>; does nothing unless a skill runs. The next skill moves again.
     /// </summary>
     public void HaltSkillMoves()
     {
         if (State != MotorState.Attacking || !Chain.IsSkill) return;
         _skillMovesHalted = true;
         StopAttackMotion();
+        Chain.SkipToRecovery();
     }
 
     /// <summary>The running skill was halted (<see cref="HaltSkillMoves"/>) and moves no more until it ends.</summary>
@@ -919,7 +920,16 @@ public sealed class CharacterMotor
         return MotorEvents.DodgeEnded;
     }
 
-    private void StepDodge(MotorInput input, float delta)
+    /// <summary>
+    /// A long forward dodge still counting toward the movement skill, which could fire now: its recovery keeps the dodge's
+    /// speed until the threshold, so the dodge runs into the skill without stopping.
+    /// </summary>
+    private bool CarriesIntoMovementSkill(MotorInput input, BufferedSkillActions? skills) =>
+        _longPressFrom == LongPressFrom.Dodge && skills is not null && _onFloor && input.DodgeHeld
+        && _dodgeHeld == Direction.Forward && Directions.FromMove(input.Move) == Direction.Forward
+        && skills.ReadLongPress(_longPress, airborne: false).Outcome == SkillPressOutcome.Fire;
+
+    private void StepDodge(MotorInput input, float delta, bool carry)
     {
         if (DodgeIsBackstep && DodgeTick >= 1 && DodgeTick <= Dodge.DirectionLenienceTicks)
         {
@@ -937,6 +947,7 @@ public sealed class CharacterMotor
         {
             DodgePhase.Startup => MoveMath.MoveToward(current, Vector2.Zero, Tuning.GroundDeceleration * delta),
             DodgePhase.Invulnerable => DodgeDirection * (Dodge.DistancePerTick / delta),
+            _ when carry => DodgeDirection * (Dodge.DistancePerTick / delta),
             // Off a ledge the recovery doesn't stop dead in mid-air; momentum decays like air braking.
             _ => _onFloor ? Vector2.Zero : MoveMath.MoveToward(current, Vector2.Zero, Tuning.AirDeceleration * delta),
         };
@@ -1073,7 +1084,12 @@ public sealed class CharacterMotor
         attacks?.DropAttacks();
         EnterAttack(input, press);
         // The movement skill goes along the camera's forward, a direction held or not; from a long dodge TryLongPress turns it to the dodge's.
-        if (skill.Data.Role == SkillRole.Movement) Yaw = MoveMath.WrapAngle(input.CameraYaw);
+        // It carries no momentum either, so it covers exactly its data distance in a straight line.
+        if (skill.Data.Role == SkillRole.Movement)
+        {
+            Yaw = MoveMath.WrapAngle(input.CameraYaw);
+            _attackDrift = Vector2.Zero;
+        }
         _skillMovesHalted = false;
         _skillPressDirection = press.Direction;
         var launcher = skill.Id == skills.LaunchSkillId;

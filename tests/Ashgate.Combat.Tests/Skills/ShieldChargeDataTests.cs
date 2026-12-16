@@ -74,9 +74,10 @@ public class ShieldChargeDataTests(ITestOutputHelper output)
     {
         var charge = Charge();
         var hit = Assert.Single(charge.Hits);
-        // Live over the whole charge from its first active tick, so each enemy in the path is pushed once by one activation.
-        Assert.Equal(charge.ActiveTicks.Start, hit.Window.Start);
-        Assert.Equal(charge.Moves[0].Ticks.End, hit.Window.End);
+        // Live over the whole move from its first tick, so each enemy in the path is pushed once by one activation, and one
+        // standing right in front is hit (and pushed) before the bodies meet.
+        Assert.Equal(charge.Moves[0].Ticks, hit.Window);
+        Assert.Equal(0, hit.Window.Start);
         Assert.Equal(KnockbackMode.Aside, hit.Reaction.Mode);
         Assert.True(hit.Reaction.HasKnockback);
         Assert.False(hit.Reaction.KnocksDown);

@@ -37,6 +37,9 @@ internal sealed class ChargeWatch
     public int CooldownAtCharge = -1;
     public bool ArmorAtCharge;
     public bool Halted;
+    public int HaltFrame = -1;
+    // Least ground speed from the dodge's first invulnerable tick to the charge's last move tick.
+    public float MinSpeedOnTheWay = float.PositiveInfinity;
     public int Flinches = -1;
     public readonly List<HitEvent> Hits = [];
     private int _lastDodgeTick = -1;
@@ -104,8 +107,11 @@ internal sealed class ChargeWatch
         if (charging)
         {
             AtChargeEnd = player.GlobalPosition;
+            if (motor.SkillMovesHalted && HaltFrame < 0) HaltFrame = ctx.Frame;
             Halted |= motor.SkillMovesHalted;
         }
+        if ((dodging && motor.DodgeTick >= 3) || (charging && motor.Chain.Tick <= 19))
+            MinSpeedOnTheWay = Mathf.Min(MinSpeedOnTheWay, new Vector2(motor.Velocity.X, motor.Velocity.Z).Length());
         if (ChargeFrame >= 0 && ChargeEndFrame < 0 && !charging) ChargeEndFrame = ctx.Frame;
         _lastDodgeTick = dodging ? motor.DodgeTick : -1;
         _lastPosition = player.GlobalPosition;
@@ -171,7 +177,7 @@ public sealed class ShieldChargeUnlearnedDodgesScenario : Scenario
 
 /// <summary>
 /// Learned, W and Shift held: the forward dodge turns into the charge on its tick 17 (the 18-tick threshold), going on
-/// along the dodge; the charge pays 15 MP, starts its 360-tick cooldown, has super armor from its first tick and covers its
+/// along the dodge without stopping in between; the charge pays 15 MP, starts its 360-tick cooldown, has super armor from its first tick and covers its
 /// 5 m (within 0.1 m).
 /// </summary>
 public sealed class ShieldChargeFromLongDodgeScenario : Scenario
@@ -217,6 +223,11 @@ public sealed class ShieldChargeFromLongDodgeScenario : Scenario
                 ctx.Log($"moved {moved}");
                 return Mathf.Abs(_w.ChargeDistance - 5f) < 0.1f && Mathf.Abs(moved.X) < 0.02f && moved.Z < 0f && !_w.Halted
                     && _w.ChargeEndFrame - _w.ChargeFrame == 28;
+            })
+            .Check(Last, "the body never stopped between the dodge and the charge (ground speed above 10 m/s throughout)", ctx =>
+            {
+                ctx.Log($"least ground speed {_w.MinSpeedOnTheWay:0.00} m/s");
+                return _w.MinSpeedOnTheWay > 10f;
             })
             .Release(Last, InputActions.MoveForward)
             .Release(Last, InputActions.Dodge)
@@ -523,8 +534,78 @@ public sealed class ShieldChargePushesGruntAsideScenario : Scenario
 }
 
 /// <summary>
+/// In the enemy arena, the charge from a key at a grunt standing still on its line, <see cref="Gap"/> m ahead (centre to
+/// centre, its AI off, past its spawn grace): one hit pushes it off the line and the charge runs its full 5 m, never halted.
+/// </summary>
+public abstract class ShieldChargePointBlankGruntScenario : Scenario
+{
+    private const int Slot = 4;
+    // The grunt spawns in for about 46 ticks, then has 20 ticks of spawn grace.
+    private const int Key = 80;
+    private const int Last = 140;
+    private static readonly Vector3 PlayerAt = new(5f, 0f, 6f);
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _grunt;
+    private float _gruntOffLine;
+
+    protected abstract float Gap { get; }
+
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = GruntBench.Spawn(ctx, PlayerAt + new Vector3(0f, 0f, -Gap), "Grunt");
+                GruntBench.AI(_grunt).ProcessMode = Node.ProcessModeEnum.Disabled;
+            }, $"player in the lane, a grunt {Gap} m ahead on the line with its AI off, the charge on key 4")
+            .Check(Key - 1, "the grunt is past its spawn grace and still stands on the line", ctx =>
+            {
+                var g = _grunt!;
+                ctx.Log($"grunt at {g.GlobalPosition}, spawning {g.IsSpawning}, grace {g.SpawnGraceTicksLeft}");
+                return !g.IsSpawning && g.SpawnGraceTicksLeft == 0 && Mathf.Abs(g.GlobalPosition.X - PlayerAt.X) < 0.05f
+                    && Mathf.Abs(g.GlobalPosition.Z - (PlayerAt.Z - Gap)) < 0.05f;
+            })
+            .Tap(Key, InputActions.Skill(Slot));
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                if (_w.ChargeFrame > 0) _gruntOffLine = Mathf.Max(_gruntOffLine, Mathf.Abs(_grunt!.GlobalPosition.X - PlayerAt.X));
+            }, "watch");
+        s.Check(Last, "one charge hit pushed the grunt at least 1.5 m off the line", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; grunt off the line {_gruntOffLine:0.00} m; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} {h.Damage} push {h.Push}"))}");
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _w.Hits[0].Outcome == HitOutcome.Hit && _w.Hits[0].TargetId == _grunt!.GetInstanceId()
+                    && _gruntOffLine >= 1.5f;
+            })
+            .Check(Last, "the charge was never halted and covered its 5 m (within 0.1 m) in its 28 ticks", _ =>
+                !_w.Halted && Mathf.Abs(_w.ChargeDistance - 5f) < 0.1f && _w.ChargeEndFrame - _w.ChargeFrame == 28)
+            .At(Last, _ => _w.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+public sealed class ShieldChargePointBlankGruntScenario15 : ShieldChargePointBlankGruntScenario
+{
+    public override string Name => "shield_charge_point_blank_grunt";
+    protected override float Gap => 1.5f;
+}
+
+public sealed class ShieldChargePointBlankGruntScenario10 : ShieldChargePointBlankGruntScenario
+{
+    public override string Name => "shield_charge_point_blank_grunt_close";
+    protected override float Gap => 1.0f;
+}
+
+/// <summary>
 /// In the enemy arena, the charge from a key at a heavy standing on its line: the heavy's poise holds (it doesn't move),
-/// so the charge stops at its body, well short of its 5 m, and the heavy stays where it stood.
+/// so the charge stops at its body, well short of its 5 m, skips to its recovery (ending early), and the heavy stays where it stood.
 /// </summary>
 public sealed class ShieldChargeStopsAtHeavyScenario : Scenario
 {
@@ -576,6 +657,11 @@ public sealed class ShieldChargeStopsAtHeavyScenario : Scenario
                 ctx.Log($"{_w.Text()}; heavy moved {_heavyMoved:0.000} m; gap to the heavy at the end {gap:0.00} m; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} {h.Damage}"))}");
                 return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _w.Hits[0].TargetId == _heavy!.GetInstanceId() && _heavyMoved < 0.05f
                     && _w.Halted && _w.ChargeDistance < 3f && gap < 1.5f;
+            })
+            .Check(Last, "the halted charge skipped to its 8-tick recovery and ended before its 28 ticks", ctx =>
+            {
+                ctx.Log($"charge frames {_w.ChargeFrame}-{_w.ChargeEndFrame}, halted on frame {_w.HaltFrame}");
+                return _w.HaltFrame > 0 && _w.ChargeEndFrame - _w.HaltFrame == 9 && _w.ChargeEndFrame - _w.ChargeFrame < 28;
             })
             .At(Last, _ => _w.Stop(), "stop listening")
             .End(Last);

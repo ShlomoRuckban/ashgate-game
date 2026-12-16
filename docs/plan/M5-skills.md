@@ -596,6 +596,7 @@ Acceptance:
 - Scenario: holding W+Shift past the charge's distance keeps the Warrior moving at the charge's speed with no MP spent; a grunt in front is pushed by each blast while it stays in the arc and loses the blast's damage each time; a grunt inside the arc but off the straight line is pushed too, and one behind the Warrior isn't; a sparring swing from the side and a ranged enemy's shot from behind each end the run, with their own reaction applied; releasing Shift ends it.
 - Scenario: the charge fired from a skillbar key: releasing the key while holding W keeps the run going, and releasing both ends it.
 - Unit test: the run's damage-share data check passes on the shipped data and fails on data shaped to break it.
+- The protected-ticks search lets a dodge become the movement skill only on the real long-press tick (`LongPressTicks` - 1), not on any of its ticks (deferred from M5.8).
 - The `dodge_*` and `shield_charge_*` scenarios pass with their intent kept.
 
 ## M5.5b: Advanced branches

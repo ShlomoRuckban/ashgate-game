@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -49,10 +50,11 @@ public static class BodyContacts
     }
 
     /// <summary>
-    /// Call after <c>MoveAndSlide</c>: whether the last move ran into a collider in <paramref name="layers"/> head on, its
-    /// contact normal within about 45 degrees of straight against <paramref name="forward"/> (a ground direction).
+    /// Call after <c>MoveAndSlide</c>: whether the last move ran head on into one of <paramref name="colliders"/> (instance ids)
+    /// in <paramref name="layers"/>: its contact normal against <paramref name="forward"/> (a ground direction) with a cosine of
+    /// at least <paramref name="minCos"/>.
     /// </summary>
-    public static bool RanInto(CharacterBody3D body, uint layers, Vector3 forward)
+    public static bool RanInto(CharacterBody3D body, uint layers, Vector3 forward, float minCos, IReadOnlySet<ulong> colliders)
     {
         forward = forward with { Y = 0 };
         if (forward.LengthSquared() < 1e-6f) return false;
@@ -61,9 +63,9 @@ public static class BodyContacts
         {
             // Freed here, not by the GC (see Probe).
             using var hit = body.GetSlideCollision(i);
-            if (hit.GetCollider() is not CollisionObject3D other || (other.CollisionLayer & layers) == 0) continue;
+            if (hit.GetCollider() is not CollisionObject3D other || (other.CollisionLayer & layers) == 0 || !colliders.Contains(other.GetInstanceId())) continue;
             var normal = hit.GetNormal() with { Y = 0 };
-            if (normal.LengthSquared() > 1e-6f && normal.Normalized().Dot(forward) < -0.7f) return true;
+            if (normal.LengthSquared() > 1e-6f && normal.Normalized().Dot(forward) <= -minCos) return true;
         }
         return false;
     }

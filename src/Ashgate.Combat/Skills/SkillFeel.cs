@@ -118,7 +118,7 @@ public static class SkillFeel
     /// matter), with MP regenerating every tick.
     /// It is empty on the first tick a skill could start but can't pay. Null when that doesn't happen within
     /// <paramref name="horizonTicks"/>. Ultimates and the movement skill take no part: Wrath gates the one, and the other is for
-    /// getting around, not for fighting. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
+    /// getting around, not for fighting (it can still be bound to a key, so it doesn't count as a slotless skill either). With <paramref name="chains"/>, a skill also leads into the next through its chain window.
     /// </summary>
     public static double? RotationEmptySeconds(IReadOnlyList<ResolvedSkill> skills, int maxMp, double regenPerSecond, int horizonTicks,
         AttackChainTuning? chains = null)

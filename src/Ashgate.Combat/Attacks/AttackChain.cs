@@ -148,6 +148,17 @@ public sealed class AttackChain(AttackChainTuning tuning)
     }
 
     /// <summary>
+    /// A running skill goes straight to its recovery: the next <see cref="Advance"/> lands on its first recovery tick (or ends
+    /// it when it has none). This tick keeps its phase. Does nothing for a chain step or a skill already in its recovery.
+    /// </summary>
+    public void SkipToRecovery()
+    {
+        if (Skill is not { } skill) return;
+        var recovery = skill.Frames.StartupTicks + skill.Frames.ActiveTicks;
+        Tick = Math.Max(Tick, recovery - 1);
+    }
+
+    /// <summary>
     /// Moves to the next tick; returns true when the attack just ran out (the character is free on this tick).
     /// A slam whose drop outlasts its active ticks goes into its recovery in the air.
     /// </summary>

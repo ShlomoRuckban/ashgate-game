@@ -100,6 +100,10 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         var skills = ShippedSkills.Load(out _);
         var problems = SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), ShippedSkills.Feel(), ShippedSkills.Dodge());
         foreach (var line in problems) output.WriteLine(line);
+        var mp = ShippedSkills.Mp();
+        foreach (var r in SkillFeel.RotationDrains(skills, mp.MaxMp, mp.RegenPerSecond, ShippedSkills.Feel()))
+            output.WriteLine($"rotation at {r.Name}: {r.Skills} skills, opening burst {r.BurstMp} MP of {mp.MaxMp}, sustained drain "
+                + $"{r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond} = net {r.NetPerSecond:F1} MP/s, a full pool lasts {r.FullPoolSeconds:F1} s after the burst");
         Assert.Empty(problems);
     }
 

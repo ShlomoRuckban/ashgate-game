@@ -169,6 +169,34 @@ public class SkillFeelTests
     }
 
     [Fact]
+    public void A_skills_own_damage_share_floor_replaces_the_tunings_for_that_skill_only()
+    {
+        var chains = new AttackChainTuning();
+        var tuning = new SkillFeelTuning { MinDamageShare = 5, MaxDamageShare = 10, RotationTolerance = 1 };
+        List<string> RiseLines(SkillData rise) => SkillFeel.Problems(
+            SkillSamples.Set.Select(s => s.Id == Rise.Id ? rise : s).Select(s => s.Sanitized(out _)).ToList(), chains, new MpTuning(), tuning);
+
+        Assert.Contains(RiseLines(Rise), line => line.StartsWith("warrior.rise") && line.Contains("outside 5-10"));
+        var own = RiseLines(Rise with { MinDamageShare = 0.1 });
+        Assert.DoesNotContain(own, line => line.StartsWith("warrior.rise"));
+        // Every other damaging skill still answers to the tuning's floor.
+        Assert.Contains(own, line => line.StartsWith("warrior.lunge") && line.Contains("outside 5-10"));
+    }
+
+    [Fact]
+    public void A_skills_damage_share_floor_out_of_range_falls_back_to_the_tunings()
+    {
+        Assert.Equal(-1, (Rise with { MinDamageShare = -7 }).Sanitized(out var problems).MinDamageShare);
+        Assert.Empty(problems);
+        Assert.Equal(0.3, (Rise with { MinDamageShare = 0.3 }).Sanitized(out _).MinDamageShare);
+        foreach (var bad in new[] { double.NaN, SkillFeelTuning.MaxShare + 1 })
+        {
+            Assert.Equal(-1, (Rise with { MinDamageShare = bad }).Sanitized(out problems).MinDamageShare);
+            Assert.Contains(problems, line => line.Contains(nameof(SkillData.MinDamageShare)));
+        }
+    }
+
+    [Fact]
     public void A_rotation_that_empties_the_pool_too_fast_fails()
     {
         var p = Problems([Lunge with { MpCost = 60 }, Rise, Bulwark]);
@@ -287,6 +315,22 @@ public class SkillFeelTests
         Assert.Equal(["warrior.lunge", "warrior.rise", "warrior.bulwark", "warrior.heavy"], SkillFeel.RotationSet(set, 2).Select(s => s.Id));
         Assert.Equal(["warrior.rise", "warrior.bulwark", "warrior.heavy"], SkillFeel.RotationSet(set, 1).Select(s => s.Id));
         Assert.Equal(["warrior.rise", "warrior.bulwark"], SkillFeel.RotationSet(set, 0).Select(s => s.Id));
+    }
+
+    [Fact]
+    public void The_rotation_drain_gives_the_opening_burst_and_the_sustained_net_drain_of_the_played_set()
+    {
+        var set = SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList();
+        var rank1 = SkillFeel.RotationDrains(set, 100, 5, new SkillFeelTuning()).Single(r => r.Name == "rank 1");
+        // Lunge 20 MP / 300 ticks, Rise 15 / 240, Bulwark 15 / 360: 4 + 3.75 + 2.5 MP/s.
+        Assert.Equal((3, 50), (rank1.Skills, rank1.BurstMp));
+        Assert.Equal(10.25, rank1.DrainPerSecond, 9);
+        Assert.Equal(5.25, rank1.NetPerSecond, 9);
+        Assert.Equal(100 / 5.25, rank1.FullPoolSeconds, 9);
+        // Without a slot the lunge sits out; regen above the drain never empties the pool.
+        var slotless = SkillFeel.RotationDrains(set, 100, 7, new SkillFeelTuning { RotationSlots = 0 }).Single(r => r.Name == "rank 1");
+        Assert.Equal((2, 30), (slotless.Skills, slotless.BurstMp));
+        Assert.Equal(double.PositiveInfinity, slotless.FullPoolSeconds);
     }
 
     [Fact]

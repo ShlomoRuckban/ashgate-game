@@ -149,6 +149,28 @@ public sealed class LungeHitsDummyScenario : KeySkillOnDummyScenario
     });
 }
 
+/// <summary>
+/// The lunge from 0.9 m in front of the dummy and 0.3 m to its side: the player stops at the dummy instead of sliding
+/// around it, and the hit lands once.
+/// </summary>
+public sealed class LungePointBlankOffAxisScenario : KeySkillOnDummyScenario
+{
+    private float _minGap = float.MaxValue;
+
+    public override string Name => "lunge_point_blank_off_axis";
+    protected override string SkillId => KeySkills.LungeId;
+    protected override Vector3 Start => new(0.3f, 0, -2.1f);
+
+    protected override void Each(ScenarioContext ctx) =>
+        _minGap = Mathf.Min(_minGap, LaunchWatch.Player(ctx).GlobalPosition.Z - LaunchWatch.Dummy(ctx).GlobalPosition.Z);
+
+    protected override void CheckEffect(ScenarioScript s) => s.Check(Last, "the player never got past the dummy's z + 0.5", ctx =>
+    {
+        ctx.Log($"smallest player z - dummy z {_minGap:0.00}");
+        return _minGap >= 0.5f;
+    });
+}
+
 /// <summary>The whirl next to the dummy: all three of its rank 1 hits land, each its own attack.</summary>
 public sealed class WhirlHitsDummyScenario : KeySkillOnDummyScenario
 {
@@ -309,6 +331,13 @@ public sealed class KeySkillFieldsLoadScenario : Scenario
                 && pull.PullIn == new PullInChange(1f, 1.5f) && Mathf.IsEqualApprox(Pick(l, "far").LungeDistance, 1f)
                 && Pick(l, "heavy").DamagePercent == 25 && Pick(l, "quick").CooldownTicks == -300
                 && (r5.MpCost, r5.CooldownTicks, r5.Hits[0].Hit.Damage) == (20, 1560, 20);
+        })
+        .Check(1, "the lunge alone carries its own damage-share floor; the other skills use the feel tuning's", ctx =>
+        {
+            var floors = new[] { KeySkills.LungeId, KeySkills.WhirlId, KeySkills.HookId, KeySkills.RisingSlashId }
+                .Select(id => (Id: id, Floor: BaseSkills.Data(id).MinDamageShare)).ToList();
+            ctx.Log(string.Join(", ", floors.Select(f => $"{f.Id} {f.Floor}")));
+            return Mathf.IsEqualApprox(floors[0].Floor, 0.3) && floors.Skip(1).All(f => f.Floor < 0);
         })
         .Check(1, "the whirl's extra hits per rank and its MP and hitbox picks arrived", ctx =>
         {

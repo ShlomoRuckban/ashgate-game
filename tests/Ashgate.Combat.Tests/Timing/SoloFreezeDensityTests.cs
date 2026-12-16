@@ -75,9 +75,10 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var budget = ShippedBudget();
         // A string goes on only while it is shorter than this in world ticks, and its next action waits at most MaxWait, so a skill
         // whose cooldown is at least the sum can't start twice in one string: trying it again would only fail. Not the launcher's
-        // action: in the air the same S+LMB is the slam, which has no cooldown.
+        // action: in the air the same S+LMB is the slam, which has no cooldown. The shortest cooldown of any rank and picks counts,
+        // not only the played variant's.
         var once = Enum.GetValues<Act>().Where(a => a != Act.Launcher && SkillOf(shipped, a) is { } id
-                && shipped.Skills[id].CooldownTicks >= WindowStartLimit + budget.WindowTicks + MaxWait)
+                && shipped.SkillData.Single(s => s.Id == id).AllVariants().Min(v => v.CooldownTicks) >= WindowStartLimit + budget.WindowTicks + MaxWait)
             .ToHashSet();
 
         // Each first action's strings are searched on their own thread; the results merge in action order, so ties keep the first found.

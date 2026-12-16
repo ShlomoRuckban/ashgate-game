@@ -30,6 +30,17 @@ public sealed class RunExp
         return exp >= int.MaxValue ? int.MaxValue : (int)exp;
     }
 
+    /// <summary>
+    /// The EXP <paramref name="playerId"/> gets for an enemy killed during <paramref name="run"/>: the enemy kind's
+    /// <paramref name="killExp"/> while the run is still running and the player is in it (out players too), else 0.
+    /// The final room's last kill comes before the clear that ends the run, so it counts.
+    /// </summary>
+    public static int ForKill(RunTracker? run, ulong playerId, int killExp)
+    {
+        if (run is not { Outcome: RunOutcome.Running } || killExp <= 0) return 0;
+        return run.StatsOf(playerId) is null ? 0 : killExp;
+    }
+
     public bool HasClaimed(ulong playerId) => _claimed.ContainsKey(playerId);
 
     /// <summary>What the player's claim paid, or null before they claimed.</summary>

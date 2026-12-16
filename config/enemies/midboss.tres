@@ -153,6 +153,7 @@ Steps = [SubResource("Resource_p2_slam"), SubResource("Resource_p2_ring"), SubRe
 [resource]
 script = ExtResource("1_boss")
 DisplayName = "Cinder Warden"
+KillExp = 50
 BodyRadius = 0.75
 BreakGauge = 240
 BrokenTicks = 240

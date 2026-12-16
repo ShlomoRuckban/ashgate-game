@@ -52,6 +52,9 @@ public partial class GradeData : Resource
     [ExportGroup("")]
     [Export] public Grade AnyDCap { get; set; } = Defaults.AnyDCap;
 
+    /// <summary>The dungeon's EXP for a cleared run, before the overall grade's multiplier.</summary>
+    [Export(PropertyHint.Range, "0,1000000,1")] public int BaseExp { get; set; } = Defaults.BaseExp;
+
     /// <summary>The values as they are in the file, not sanitized yet.</summary>
     public GradeTuning ToTuning() => new()
     {
@@ -65,5 +68,6 @@ public partial class GradeData : Resource
         RewardC = new GradeReward(ExpMultiplierC, ChestsC),
         RewardD = new GradeReward(ExpMultiplierD, ChestsD),
         AnyDCap = AnyDCap,
+        BaseExp = BaseExp,
     };
 }

@@ -9,9 +9,10 @@ namespace Ashgate.UI;
 
 /// <summary>
 /// The results screen: opens when the run ends (the final room cleared) and shows the local player's grades from the run's
-/// tracker (<see cref="DungeonRun.FinalGrade"/>): each category with its value, the overall grade, the EXP multiplier and
-/// the chest count. EXP and chests are only shown; nothing is given yet. It reads the grades again every physics frame while
-/// open, so the finishing blow's combo, which may come in a tick after the clear, is shown. Placeholder text (PROVENANCE.md).
+/// tracker (<see cref="DungeonRun.FinalGrade"/>): each category with its value, the overall grade, the EXP the run gave
+/// (with the grade's multiplier) and the chest count, then the player's level. Chests are only shown; nothing is given yet.
+/// It reads everything again every physics frame while open, so the finishing blow's combo, which may come in a tick after
+/// the clear, is shown. Placeholder text (PROVENANCE.md).
 /// </summary>
 public partial class RunResultsPanel : RunEndPanel
 {
@@ -25,6 +26,9 @@ public partial class RunResultsPanel : RunEndPanel
     public Label OverallLabel { get; } = new() { Name = "Overall", HorizontalAlignment = HorizontalAlignment.Center };
 
     public Label RewardLabel { get; } = new() { Name = "Reward", HorizontalAlignment = HorizontalAlignment.Center };
+
+    /// <summary>The local player's level now, and the level the run started at when it rose.</summary>
+    public Label LevelLabel { get; } = new() { Name = "Level", HorizontalAlignment = HorizontalAlignment.Center };
 
     /// <summary>The report shown, or null (no report: the run wasn't cleared or the local player isn't in it).</summary>
     public GradeReport? Report { get; private set; }
@@ -45,7 +49,8 @@ public partial class RunResultsPanel : RunEndPanel
 
     protected override void Refresh()
     {
-        Report = Run is not null && PlayerController.Local is { } player ? Run.FinalGrade(player) : null;
+        var player = PlayerController.Local;
+        Report = Run is not null && player is not null ? Run.FinalGrade(player) : null;
         foreach (var category in Categories)
         {
             var (value, grade) = _rows[category];
@@ -53,7 +58,8 @@ public partial class RunResultsPanel : RunEndPanel
             grade.Text = Report is null ? "-" : Report.For(category).ToString();
         }
         OverallLabel.Text = Report is null ? "No grade" : OverallText(Report.Overall);
-        RewardLabel.Text = Report is null ? "" : RewardText(Report.Reward);
+        RewardLabel.Text = Report is null ? "" : RewardText(Report.Reward, player is null ? null : Run?.RunExpOf(player));
+        LevelLabel.Text = player?.SkillProgress is { } progress ? LevelText(progress.Level.Level, Run?.LevelAtStart(player!)) : "";
     }
 
     /// <summary>A category's label (placeholder, see PROVENANCE.md).</summary>
@@ -98,8 +104,20 @@ public partial class RunResultsPanel : RunEndPanel
 
     public static string OverallText(Grade overall) => $"Overall grade: {overall}";
 
-    public static string RewardText(GradeReward reward) =>
-        $"EXP x{reward.ExpMultiplier.ToString("0.##", CultureInfo.InvariantCulture)}   Reward chests: {reward.Chests}";
+    /// <summary>
+    /// The reward line: the run's EXP with the grade's multiplier ("EXP +270 (x0.9)"), or the multiplier alone before the EXP
+    /// is given (<paramref name="exp"/> null), and the chest count.
+    /// </summary>
+    public static string RewardText(GradeReward reward, int? exp)
+    {
+        var multiplier = $"x{reward.ExpMultiplier.ToString("0.##", CultureInfo.InvariantCulture)}";
+        var gained = exp is { } e ? $"EXP +{e.ToString(CultureInfo.InvariantCulture)} ({multiplier})" : $"EXP {multiplier}";
+        return $"{gained}   Reward chests: {reward.Chests}";
+    }
+
+    /// <summary>"Level 3", or "Level 3 (up from 1)" when it rose since <paramref name="atStart"/>.</summary>
+    public static string LevelText(int level, int? atStart) =>
+        atStart is { } start && level > start ? $"Level {level} (up from {start})" : $"Level {level}";
 
     private void BuildRows()
     {
@@ -121,5 +139,6 @@ public partial class RunResultsPanel : RunEndPanel
         OverallLabel.AddThemeFontSizeOverride("font_size", 26);
         Body.AddChild(OverallLabel);
         Body.AddChild(RewardLabel);
+        Body.AddChild(LevelLabel);
     }
 }

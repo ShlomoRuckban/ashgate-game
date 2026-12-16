@@ -3,6 +3,7 @@ using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 using Godot;
 
@@ -11,7 +12,7 @@ namespace Ashgate.Skills;
 /// <summary>
 /// The skill data the game loads once per session: every <see cref="SkillFile"/> and <see cref="SkillTreeFile"/> in
 /// <c>config/skills/</c> (sanitized with <c>config/skill_limits.tres</c>), the skill input timing
-/// (<c>config/skill_input.tres</c>) and the MP numbers (<c>config/player_mp.tres</c>). A missing or broken file falls
+/// (<c>config/skill_input.tres</c>), the MP numbers (<c>config/player_mp.tres</c>) and the levels (<c>config/levels.tres</c>). A missing or broken file falls
 /// back to the defaults with a line in <see cref="Data.Problems"/>, also pushed as a warning.
 /// </summary>
 public static class SkillCatalog
@@ -20,6 +21,7 @@ public static class SkillCatalog
     public const string InputPath = "res://config/skill_input.tres";
     public const string MpPath = "res://config/player_mp.tres";
     public const string LimitsPath = "res://config/skill_limits.tres";
+    public const string LevelsPath = "res://config/levels.tres";
 
     /// <summary>The Guard (Q)'s data, which the player loads too; a skill's perfect-guard window must be shorter than the Guard's.</summary>
     public const string GuardPath = "res://config/guard.tres";
@@ -29,8 +31,10 @@ public static class SkillCatalog
     /// <param name="Input">Sanitized; the player still checks the long press against its own L1 and dodge.</param>
     /// <param name="Names">Each skill's window name by skill id, from its file (<see cref="SkillFile.DisplayName"/>).</param>
     /// <param name="Descriptions">Each skill's window description by skill id, from its file (<see cref="SkillFile.Description"/>).</param>
+    /// <param name="Levels">The level curve, skill points and level gains (<c>config/levels.tres</c>), sanitized.</param>
     public sealed record Data(IReadOnlyList<SkillData> Skills, IReadOnlyDictionary<string, SkillTreeData> Trees, SkillInputTuning Input, MpTuning Mp,
-        SkillLimits Limits, IReadOnlyList<string> Problems, IReadOnlyDictionary<string, string> Names, IReadOnlyDictionary<string, string> Descriptions)
+        SkillLimits Limits, IReadOnlyList<string> Problems, IReadOnlyDictionary<string, string> Names, IReadOnlyDictionary<string, string> Descriptions,
+        LevelTuning Levels)
     {
         /// <summary>The window name of <paramref name="skillId"/>: its file's, else made from the id (<see cref="NameFromId"/>).</summary>
         public string NameOf(string skillId) => Names.TryGetValue(skillId, out var name) ? name : NameFromId(skillId);
@@ -64,6 +68,8 @@ public static class SkillCatalog
         problems.AddRange(inputProblems.Select(p => $"skill input: {p}"));
         var mp = (Read<MpData>(MpPath, problems)?.ToTuning() ?? new MpTuning()).Sanitized(out var mpProblems);
         problems.AddRange(mpProblems.Select(p => $"mp: {p}"));
+        var levels = (Read<LevelData>(LevelsPath, problems)?.ToTuning() ?? new LevelTuning()).Sanitized(out var levelProblems);
+        problems.AddRange(levelProblems.Select(p => $"levels: {p}"));
 
         var skills = new List<SkillData>();
         var trees = new Dictionary<string, SkillTreeData>();
@@ -100,7 +106,7 @@ public static class SkillCatalog
             }
         }
         foreach (var line in problems) GD.PushWarning($"[skills] {line}");
-        return new Data(skills, trees, input, mp, limits, problems, names, descriptions);
+        return new Data(skills, trees, input, mp, limits, problems, names, descriptions, levels);
     }
 
     /// <summary>A skill name made from a skill id: its last segment, first letter upper case (<c>warrior.launcher</c> is "Launcher").</summary>

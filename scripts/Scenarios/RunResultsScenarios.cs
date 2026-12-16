@@ -304,7 +304,8 @@ public sealed class RunGradeBadgeResultsScenario : Scenario
         {
             ctx.Screenshot("results");
             var stats = run.Run?.StatsOf(player.GetInstanceId());
-            var damage = (double)StrikeDamage / player.Life.MaxHp;
+            // Against the max HP when the hit landed (level 1); the run's EXP has raised it since.
+            var damage = (double)StrikeDamage / player.Life.Tuning.MaxHp;
             _stats = stats is not null && stats.MaxCombo == 0 && Math.Abs(stats.DamageTaken - damage) < 1e-9 && stats.RevivesUsed == 0
                 && run.Run!.Outcome == RunOutcome.Cleared && run.Run.EndTick == _b.EndTick
                 ? $"ok: combo 0, damage {stats.DamageTaken:0.###}, revives 0, clear time {_b.EndTick - _b.StartTick}"
@@ -313,9 +314,11 @@ public sealed class RunGradeBadgeResultsScenario : Scenario
             _rowsSeen = Rows(results);
             _rowsExpected = string.Join("; ", new[] { GradeCategory.ClearTime, GradeCategory.MaxCombo, GradeCategory.DamageTaken, GradeCategory.RevivesUsed }
                     .Select(c => $"{RunResultsPanel.ValueText(c, expected.Values)} | {expected.For(c)}"))
-                + $"; {RunResultsPanel.OverallText(expected.Overall)}; {RunResultsPanel.RewardText(expected.Reward)}";
-            // The literal text for two rows, so a formatter mistake can't hide behind comparing it with itself.
-            if (results.RowText(GradeCategory.DamageTaken) != "15% of max HP | D" || results.RowText(GradeCategory.RevivesUsed) != "0 | S")
+                + $"; {RunResultsPanel.OverallText(expected.Overall)}"
+                + $"; {RunResultsPanel.RewardText(expected.Reward, RunExp.Amount(Limits.Sanitized(out _).BaseExp, expected.Reward.ExpMultiplier))}";
+            // The literal text for three rows, so a formatter mistake can't hide behind comparing it with itself.
+            if (results.RowText(GradeCategory.DamageTaken) != "15% of max HP | D" || results.RowText(GradeCategory.RevivesUsed) != "0 | S"
+                || results.RewardLabel.Text != "EXP +270 (x0.9)   Reward chests: 1")
                 _rowsSeen += " (literal rows differ)";
         }
         if (after == results.ButtonDelayFrames - 1)
@@ -982,7 +985,7 @@ public sealed class NoDamageAfterClearScenario : Scenario
 /// <summary>
 /// The run's tracker owns the outcome: when it already failed (every player out, recorded straight into it a tick earlier)
 /// and the final room is cleared after that, the clear is refused and the run counts as failed: the run failed panel
-/// shows, the results screen never does.
+/// shows, the results screen never does. The failed run gives no EXP, not even for the kill that came after the failure.
 /// </summary>
 public sealed class RunClearAfterFailureFailsScenario : Scenario
 {
@@ -992,6 +995,7 @@ public sealed class RunClearAfterFailureFailsScenario : Scenario
     private int _scriptFrame = -1;
     private bool _resultsEverOpen;
     private int _failedShown = -1;
+    private int _grants;
 
     public override string Name => "run_clear_after_failure_fails";
     public override string ScenePath => DungeonRun.DungeonScene;
@@ -1001,6 +1005,7 @@ public sealed class RunClearAfterFailureFailsScenario : Scenario
         s.At(0, ctx =>
         {
             _b.Listen(ctx);
+            DungeonBench.Run(ctx).ExpGranted += (_, _, _, _) => _grants++;
             ResultsBench.Player(ctx.Scene).GodMode = true;
         }, "god mode on");
         s.Press(1, InputActions.MoveForward);
@@ -1015,6 +1020,14 @@ public sealed class RunClearAfterFailureFailsScenario : Scenario
             {
                 ctx.Log($"ended frame {_b.EndFrame}, failed frame {_b.FailFrame} (tick {_b.FailTick}), failed panel shown on frame {_failedShown}, results ever open {_resultsEverOpen}");
                 return _b.EndFrame < 0 && _b.FailFrame == _scriptFrame && _failedShown > 0 && !_resultsEverOpen;
+            })
+            .Check(Last, "the failed run gave no EXP: none for the run and none for the kill after the failure", ctx =>
+            {
+                var run = DungeonBench.Run(ctx);
+                var player = ResultsBench.Player(run);
+                var total = Skills.SkillSession.For(player.PlayerId).Level.TotalExp;
+                ctx.Log($"grants {_grants}, total EXP {total}, run EXP {run.RunExpOf(player)?.ToString() ?? "none"}");
+                return _grants == 0 && total == 0 && run.RunExpOf(player) is null;
             })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);

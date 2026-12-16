@@ -4,9 +4,11 @@ using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Rooms;
 using Ashgate.Combat.Run;
+using Ashgate.Enemies;
 using Ashgate.Hits;
 using Ashgate.Rooms;
 using Ashgate.Run;
+using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.Dungeon;
@@ -21,6 +23,8 @@ namespace Ashgate.Dungeon;
 /// the tracker says every player is out, so a final clear on the last out's own tick still counts as a clear. The
 /// results and run failed panels' buttons call <see cref="ReturnToTestRoom"/>; with <see cref="ReturnWhenEnded"/> on, the
 /// player goes back on their own after <see cref="ReturnDelayTicks"/>. Leaving the dungeon in any way leaves the run.
+/// EXP: every enemy that dies in a room while the run is running gives its kind's EXP to every player in the run, at once;
+/// a cleared run gives each player its EXP (<see cref="RunExp"/>) once the grade is final, two ticks after the clear.
 /// </summary>
 public partial class DungeonRun : Node3D
 {
@@ -51,6 +55,9 @@ public partial class DungeonRun : Node3D
     private readonly List<RunEvent> _history = [];
     private readonly List<string> _problems = [];
     private readonly List<(Room Room, Action<RoomEvent> Handler)> _hooks = [];
+    private readonly List<(Room Room, Action<Enemy, long> Handler)> _killHooks = [];
+    private readonly Dictionary<ulong, int> _levelAtStart = [];
+    private RunExp? _runExp;
     private DungeonRunFlow _flow = new(new DungeonRunData());
     private Area3D? _start;
     private long _returnTick = -1;
@@ -93,6 +100,15 @@ public partial class DungeonRun : Node3D
     /// </summary>
     public event Action<long>? RunFailed;
 
+    /// <summary>Raised when a player gets EXP from the run: the player, the amount, whether it is the run's EXP (else a kill's) and the world tick.</summary>
+    public event Action<PlayerController, int, bool, long>? ExpGranted;
+
+    /// <summary>The run's EXP <paramref name="player"/> got once the grade was final, or null before (or with no clear).</summary>
+    public int? RunExpOf(PlayerController player) => _runExp?.ClaimedExp(player.GetInstanceId());
+
+    /// <summary><paramref name="player"/>'s level when the run started, or null (not in the run).</summary>
+    public int? LevelAtStart(PlayerController player) => _levelAtStart.TryGetValue(player.GetInstanceId(), out var level) ? level : null;
+
     /// <summary>Raised on the world tick a boss room first seals with the player inside.</summary>
     public event Action<Room, long>? EnteredBossRoom;
 
@@ -105,6 +121,9 @@ public partial class DungeonRun : Node3D
         foreach (var (room, handler) in _hooks)
             if (IsInstanceValid(room)) room.FlowEvent -= handler;
         _hooks.Clear();
+        foreach (var (room, handler) in _killHooks)
+            if (IsInstanceValid(room)) room.EnemyKilled -= handler;
+        _killHooks.Clear();
     }
 
     public override void _Ready()
@@ -136,6 +155,9 @@ public partial class DungeonRun : Node3D
             Action<RoomEvent> handler = e => OnRoomEvent(index, e);
             _rooms[i].FlowEvent += handler;
             _hooks.Add((_rooms[i], handler));
+            Action<Enemy, long> killed = OnEnemyKilled;
+            _rooms[i].EnemyKilled += killed;
+            _killHooks.Add((_rooms[i], killed));
         }
     }
 
@@ -149,7 +171,33 @@ public partial class DungeonRun : Node3D
         // Judged only once the last out's tick is over: a final clear on that tick wins the tie, whatever ran first.
         if (_run is { Outcome: RunOutcome.Failed } && _flow.Running && tick > _run.EndTick) _flow.RunFailed(_run.EndTick, _events);
         Handle();
+        ClaimRunExp(tick);
         if (_returnTick >= 0 && tick >= _returnTick && ReturnWhenEnded) ReturnToTestRoom();
+    }
+
+    private IEnumerable<PlayerController> Players() => GetTree().GetNodesInGroup(PlayerController.Group).OfType<PlayerController>();
+
+    /// <summary>Gives <paramref name="player"/> <paramref name="exp"/> in their session record and applies the level's gains at once.</summary>
+    private void Grant(PlayerController player, int exp, bool fromRun, long tick)
+    {
+        if (exp <= 0) return;
+        SkillSession.For(player.PlayerId).Level.AddExp(exp);
+        player.ApplyLevelGains();
+        ExpGranted?.Invoke(player, exp, fromRun, tick);
+    }
+
+    private void OnEnemyKilled(Enemy enemy, long tick)
+    {
+        foreach (var player in Players())
+            Grant(player, RunExp.ForKill(_run, player.GetInstanceId(), enemy.KillExp), false, tick);
+    }
+
+    /// <summary>Each player's run EXP, once the grade is final; <see cref="RunExp"/> pays each player once.</summary>
+    private void ClaimRunExp(long tick)
+    {
+        if (_runExp is null || _run is null || !_run.IsGradeFinal(tick)) return;
+        foreach (var player in Players())
+            if (!_runExp.HasClaimed(player.GetInstanceId())) Grant(player, _runExp.Claim(player.GetInstanceId(), tick), true, tick);
     }
 
     /// <summary>Swaps the grade rules (sanitized; problems are reported as warnings). Scenarios use it for small limits.</summary>
@@ -225,6 +273,9 @@ public partial class DungeonRun : Node3D
                     foreach (var node in GetTree().GetNodesInGroup(ComboTracker.Group))
                         if (node is ComboTracker combo) combo.Counter.ResetRun();
                     _run = RunState.Start(GetTree(), e.Tick);
+                    _runExp = null;
+                    _levelAtStart.Clear();
+                    foreach (var player in Players()) _levelAtStart[player.GetInstanceId()] = SkillSession.For(player.PlayerId).Level.Level;
                     RunStarted?.Invoke(e.Tick);
                     break;
                 case RunEventKind.EnteredBossRoom:
@@ -243,6 +294,8 @@ public partial class DungeonRun : Node3D
                         break;
                     }
                     _returnTick = e.Tick + ReturnDelayTicks;
+                    // The grades as they are at the clear; claimed once final (ClaimRunExp).
+                    if (_run is not null) _runExp = new RunExp(_run, _grades);
                     RunEnded?.Invoke(e.Tick);
                     break;
                 case RunEventKind.Failed:

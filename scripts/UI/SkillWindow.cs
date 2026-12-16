@@ -37,9 +37,9 @@ public partial class SkillWindow : GatedPanel
     /// <summary>The window's answer to the last action (what changed, or why nothing did).</summary>
     public Label Message { get; } = new() { Name = "Message", AutowrapMode = TextServer.AutowrapMode.WordSmart };
 
-    public Button ResetButton { get; } = new() { Name = "Reset", Text = "Reset skills" };
+    public Button ResetButton { get; } = new() { Name = "Reset", Text = "Reset skills", FocusMode = Control.FocusModeEnum.None };
 
-    public Button CloseButton { get; } = new() { Name = "Close", Text = "Close" };
+    public Button CloseButton { get; } = new() { Name = "Close", Text = "Close", FocusMode = Control.FocusModeEnum.None };
 
     /// <summary>The selected learned skill that 1 to 9 put on the skillbar, or null.</summary>
     public string? Selected { get; private set; }
@@ -65,7 +65,7 @@ public partial class SkillWindow : GatedPanel
 
     public override void _Ready()
     {
-        Layer = 80; // under the system menu (90) and the dev console (100)
+        Layer = 86; // over the revive (80) and results (85) panels, under the system menu (90) and the dev console (100)
         ProcessMode = ProcessModeEnum.Always;
         AddToGroup(Group);
         BuildUi();
@@ -358,7 +358,7 @@ public partial class SkillWindow : GatedPanel
             Box = new HBoxContainer { Name = $"Slot{slot}", CustomMinimumSize = new Vector2(240, 0) };
             Label = new Label { Name = "Label", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, ClipText = true };
             Box.AddChild(Label);
-            Clear = new Button { Name = "Clear", Text = "Clear" };
+            Clear = new Button { Name = "Clear", Text = "Clear", FocusMode = Control.FocusModeEnum.None };
             Box.AddChild(Clear);
         }
 
@@ -415,11 +415,11 @@ public partial class SkillWindow : GatedPanel
         /// <summary>Shown while the skill's rank is a milestone without a pick.</summary>
         public HBoxContainer Picks { get; }
 
-        public Button UnlockButton { get; } = new() { Name = "Unlock", Text = "Unlock" };
+        public Button UnlockButton { get; } = new() { Name = "Unlock", Text = "Unlock", FocusMode = Control.FocusModeEnum.None };
 
-        public Button RankUpButton { get; } = new() { Name = "RankUp", Text = "Rank up" };
+        public Button RankUpButton { get; } = new() { Name = "RankUp", Text = "Rank up", FocusMode = Control.FocusModeEnum.None };
 
-        public Button SelectButton { get; } = new() { Name = "Select", Text = "Select", ToggleMode = true };
+        public Button SelectButton { get; } = new() { Name = "Select", Text = "Select", ToggleMode = true, FocusMode = Control.FocusModeEnum.None };
 
         /// <summary>Raised with the modifier id when one of <see cref="Picks"/>' buttons is pressed.</summary>
         public event System.Action<string>? PickPressed;
@@ -475,7 +475,7 @@ public partial class SkillWindow : GatedPanel
                 if (i == _pickButtons.Count)
                 {
                     var index = i;
-                    var button = new Button { Name = $"Pick{i + 1}" };
+                    var button = new Button { Name = $"Pick{i + 1}", FocusMode = Control.FocusModeEnum.None };
                     button.Pressed += () => PickPressed?.Invoke(_pickIds[index]);
                     _pickButtons.Add(button);
                     Picks.AddChild(button);

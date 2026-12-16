@@ -3,6 +3,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Skills;
 using Ashgate.Controls;
+using Ashgate.Dungeon;
 using Ashgate.Run;
 using Ashgate.Skills;
 using Ashgate.Testing;
@@ -291,4 +292,147 @@ public sealed class SkillWindowEscScenario : Scenario
         .Tap(27, InputActions.SystemMenu)
         .Check(28, "Esc closes the menu; gameplay input is back", ctx => !SystemMenu.IsOpenIn(ctx.Tree) && SkillbarBench.Pi(ctx).ReadsKeys)
         .End(29);
+}
+
+/// <summary>
+/// Space (ui_accept) after a click on Rank up doesn't press it again: at level 3 (2 points), Rank up raises the launcher to
+/// rank 2, the button is given focus as a mouse click would, and ui_accept leaves the rank and the points as they were.
+/// </summary>
+public sealed class SkillWindowSpaceNoRepeatScenario : Scenario
+{
+    public override string Name => "skill_window_space_no_repeat";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx => SkillBench.Progress(ctx).Level.SetLevel(3, 0), "level 3 (2 points)")
+        .Tap(2, InputActions.Skills)
+        .At(3, ctx =>
+        {
+            var button = SkillWindowBench.Row(ctx, Launcher(ctx)).RankUpButton;
+            SkillWindowBench.Press(button);
+            button.GrabFocus();
+        }, "press Rank up on the launcher and give it focus, as a click would")
+        .Check(3, "the launcher is at rank 2 with 1 point left", ctx => Rank(ctx) == 2 && Points(ctx) == 1)
+        .Tap(5, "ui_accept")
+        .Check(7, "ui_accept pressed nothing: rank 2, 1 point left", ctx =>
+        {
+            ctx.Log($"rank {Rank(ctx)}, points {Points(ctx)}, focus {ctx.Tree.Root.GuiGetFocusOwner()?.Name}");
+            return Rank(ctx) == 2 && Points(ctx) == 1;
+        })
+        .End(8);
+
+    private static string Launcher(ScenarioContext ctx) => LaunchWatch.Player(ctx).LaunchSkillId;
+
+    private static int Rank(ScenarioContext ctx) => SkillBench.Progress(ctx).Tree.Find(Launcher(ctx))?.Rank ?? 0;
+
+    private static int Points(ScenarioContext ctx) => SkillBench.Progress(ctx).Tree.AvailablePoints(SkillBench.Progress(ctx).Level.SkillPointsEarned);
+}
+
+/// <summary>
+/// A slot key pressed on the same tick as the K that closes the window goes to the window, not to gameplay: with the
+/// launcher selected, key 5 and K on one frame put the launcher in slot 5 and close the window, and nothing fires.
+/// </summary>
+public sealed class SkillWindowCloseSameTickScenario : Scenario
+{
+    private const int Both = 10;
+    private const int Last = Both + 10;
+
+    private readonly LaunchWatch _w = new();
+
+    public override string Name => "skill_window_close_same_tick";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => _w.Setup(ctx), "player 1 m in front of the dummy")
+            .Tap(2, InputActions.Skills)
+            .At(3, ctx => SkillWindowBench.Press(SkillWindowBench.Row(ctx, Launcher(ctx)).SelectButton), "select the launcher")
+            .Tap(Both, InputActions.Skill(5))
+            .Tap(Both, InputActions.Skills)
+            .Check(Both + 1, "key 5 put the launcher in slot 5 and K closed the window", ctx =>
+                SkillBench.Progress(ctx).Bar.SkillAt(5) == Launcher(ctx) && !SkillWindowBench.Window(ctx).IsOpen);
+        LaunchWatch.EveryFrame(s, _w, 1, Last, _ => { });
+        s.Check(Last, "nothing fired: no launch, the launcher's cooldown untouched", ctx =>
+            {
+                ctx.Log($"launches {_w.Launches.Count}, cooldown {SkillBench.Progress(ctx).User.Cooldowns.TicksLeft(Launcher(ctx))}");
+                return _w.Launches.Count == 0 && SkillBench.Progress(ctx).User.Cooldowns.TicksLeft(Launcher(ctx)) == 0;
+            })
+            .End(Last);
+    }
+
+    private static string Launcher(ScenarioContext ctx) => LaunchWatch.Player(ctx).LaunchSkillId;
+}
+
+/// <summary>
+/// The skill window can be used on the results screen: after a cleared run, K opens the window over the results panel (a
+/// higher layer than the results and revive panels, and the top of the input gate), and Esc closes it with the results
+/// still open.
+/// </summary>
+public sealed class SkillWindowOnResultsScenario : Scenario
+{
+    private const int Last = 300;
+
+    private readonly ResultsBench _b = new();
+    private int _intoRoomFrame = -1;
+    private string? _over;
+    private string? _afterEsc;
+
+    public override string Name => "skill_window_on_results";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            _b.Listen(ctx);
+            ResultsBench.Player(ctx.Scene).GodMode = true;
+        }, "god mode on");
+        s.Press(1, InputActions.MoveForward);
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "K opened the window over the results panel, above it and the revive panel", ctx =>
+            {
+                ctx.Log($"over: {_over}");
+                return _over == "window open True, top True, results open True, above results True, above revive True";
+            })
+            .Check(Last, "Esc closed the window; the results stay open", ctx =>
+            {
+                ctx.Log($"after Esc: {_afterEsc}");
+                return _afterEsc == "window open False, results open True, results top True";
+            })
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        var run = DungeonBench.Run(ctx);
+        if (_b.StartFrame < 0) return;
+        _b.ReleaseWalkAfterStart(ctx);
+        if (ctx.Frame == _b.StartFrame + 2)
+        {
+            ResultsBench.IntoRoom(run, ResultsBench.FinalRoom);
+            _intoRoomFrame = ctx.Frame;
+        }
+        if (_intoRoomFrame > 0 && _b.EndFrame < 0) ResultsBench.KillAll(run.Rooms[ResultsBench.FinalRoom]);
+        if (_b.EndFrame < 0) return;
+        var results = ResultsBench.Results(run);
+        var shown = _b.ShownFrame(ctx, results);
+        if (shown < 0) return;
+        var window = SkillWindowBench.Window(ctx);
+        switch (ctx.Frame - shown)
+        {
+            case 3: ctx.SendNextFrame(InputActions.Skills, true); break;
+            case 4: ctx.SendNextFrame(InputActions.Skills, false); break;
+            case 6:
+                var revive = ctx.Tree.Root.GetNode<CanvasLayer>("RevivePanel");
+                _over = $"window open {window.IsOpen}, top {window.IsTop}, results open {results.IsOpen}, "
+                    + $"above results {window.Layer > results.Layer}, above revive {window.Layer > revive.Layer}";
+                ctx.Screenshot("window_over_results");
+                break;
+            case 8: ctx.SendNextFrame(InputActions.SystemMenu, true); break;
+            case 9: ctx.SendNextFrame(InputActions.SystemMenu, false); break;
+            case 12:
+                _afterEsc = $"window open {window.IsOpen}, results open {results.IsOpen}, results top {results.IsTop}";
+                break;
+        }
+    }
 }

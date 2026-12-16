@@ -139,6 +139,10 @@ public partial class PlayerInput : Node
         var active = ReadsKeys;
         // A guard key held through a gate (a panel, death) must not raise the guard when input comes back: only a fresh press does.
         if (active && !Active && Input.IsActionPressed(GuardAction) && !Input.IsActionJustPressed(GuardAction)) _dropped.Add(GuardAction);
+        // A slot key pressed while the gate was held, even on the tick it let go, went to the panel (the skill window assigns with it).
+        if (active && !Active)
+            foreach (var slot in SkillActions)
+                if (Input.IsActionPressed(slot) || Input.IsActionJustPressed(slot)) _dropped.Add(slot);
         Active = active;
         var raw = Active
             ? Sample(CameraYaw)

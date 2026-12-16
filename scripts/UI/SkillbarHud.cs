@@ -176,7 +176,7 @@ public partial class SkillbarHud : CanvasLayer
             {
                 Name = "Back", Color = new Color(0.12f, 0.12f, 0.15f, 0.9f), Size = Box.Size, MouseFilter = Control.MouseFilterEnum.Ignore,
             });
-            Key =new Label { Name = "Key", Position = new Vector2(4f, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
+            Key = new Label { Name = "Key", Position = new Vector2(4f, 0f), MouseFilter = Control.MouseFilterEnum.Ignore };
             Key.AddThemeFontSizeOverride("font_size", 12);
             Key.AddThemeColorOverride("font_color", new Color(0.85f, 0.8f, 0.6f));
             Key.AddThemeColorOverride("font_outline_color", Colors.Black);

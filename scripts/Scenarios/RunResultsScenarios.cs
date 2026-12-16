@@ -941,9 +941,11 @@ public sealed class NoDamageAfterClearScenario : Scenario
             .Check(Last, "the bolt reached the player after the clear and took nothing; the player is alive, no revive panel", ctx =>
             {
                 var player = ResultsBench.Player(ctx.Scene);
-                ctx.Log($"bolt hits on the player: {string.Join(", ", _playerHits)}; HP {player.Life.Hp} (at the shot {_hpAtFire}), living {player.IsLiving}, revive panel opened {_reviveOpened}");
+                // The run's EXP can raise the level after the shot: max HP and HP rise by the same bonus, so that is taken off.
+                var hp = player.Life.Hp - player.Life.MaxHpBonus;
+                ctx.Log($"bolt hits on the player: {string.Join(", ", _playerHits)}; HP {player.Life.Hp} less level bonus {player.Life.MaxHpBonus} = {hp} (at the shot {_hpAtFire}), living {player.IsLiving}, revive panel opened {_reviveOpened}");
                 return _playerHits.Count == 1 && !_playerHits[0].StartsWith(nameof(HitOutcome.Hit) + "@", StringComparison.Ordinal)
-                    && player.Life.Hp == _hpAtFire && player.IsLiving && !_reviveOpened;
+                    && hp == _hpAtFire && player.IsLiving && !_reviveOpened;
             })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);

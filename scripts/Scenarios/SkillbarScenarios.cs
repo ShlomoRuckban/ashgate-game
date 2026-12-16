@@ -182,10 +182,11 @@ public sealed class SkillbarKeyFiresSkillScenario : Scenario
 }
 
 /// <summary>
-/// Key 3 again during the launcher's cooldown starts L1 (the fallback click) and pays nothing. Off cooldown with MP one
-/// short of the cost, the slot dims and the key starts L1 too; the slot lights again on the frame MP regenerates to the cost.
+/// Key 3 again during the launcher's cooldown starts nothing (no basic attack either) and pays nothing. Off cooldown with
+/// MP one short of the cost, the slot dims and the key starts nothing too; the slot lights again on the frame MP regenerates
+/// to the cost.
 /// </summary>
-public sealed class SkillbarKeyFallbackScenario : Scenario
+public sealed class SkillbarKeyDimmedDoesNothingScenario : Scenario
 {
     private const int Begin = 20;
     private const int Last = 400;
@@ -195,13 +196,15 @@ public sealed class SkillbarKeyFallbackScenario : Scenario
     private int _cooldownTap = -1;
     private int _cooldownTapMp = -1;
     private int _afterCooldownTapMp = -1;
+    private bool _cooldownTapSeen;
     private int _shortAt = -1;
     private bool _shortShown;
     private int _shortTap = -1;
     private int _afterShortTapMp = -1;
+    private bool _shortTapSeen;
     private int _litAt = -1;
 
-    public override string Name => "skillbar_key_fallback";
+    public override string Name => "skillbar_key_dimmed_does_nothing";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
@@ -212,18 +215,22 @@ public sealed class SkillbarKeyFallbackScenario : Scenario
             SkillbarBench.BindLauncher(ctx);
         }, "player 1 m in front of the dummy; the launcher in slot 3");
         LaunchWatch.EveryFrame(s, _w, Begin, Last, Drive);
-        s.Check(Last, "key 3 during the cooldown started L1 on the tick it was seen and paid nothing", ctx =>
+        s.Check(Last, "key 3 during the cooldown reached the motor, started nothing and paid nothing", ctx =>
             {
-                ctx.Log($"cooldown tap on {_cooldownTap}; starts {SkillbarBench.Starts(_w.Attacks)}; MP {_cooldownTapMp} -> {_afterCooldownTapMp}");
-                return _cooldownTap > 0 && IsL1At(_cooldownTap + AttackWatch.InputLatency) && _afterCooldownTapMp >= _cooldownTapMp;
+                ctx.Log($"cooldown tap on {_cooldownTap} (seen {_cooldownTapSeen}); starts {SkillbarBench.Starts(_w.Attacks)}; MP {_cooldownTapMp} -> {_afterCooldownTapMp}");
+                return _cooldownTap > 0 && _cooldownTapSeen && _afterCooldownTapMp >= _cooldownTapMp;
             })
             .Check(Last, "with MP one short, the slot showed MP short, dimmed", _ => _shortShown)
-            .Check(Last, "key 3 with MP one short started L1 and paid nothing", ctx =>
+            .Check(Last, "key 3 with MP one short reached the motor, started nothing and paid nothing", ctx =>
             {
-                ctx.Log($"short tap on {_shortTap}, MP after {_afterShortTapMp} (cost {SkillBench.Launcher(ctx).MpCost})");
-                return _shortTap > 0 && IsL1At(_shortTap + AttackWatch.InputLatency) && _afterShortTapMp == SkillBench.Launcher(ctx).MpCost - 1;
+                ctx.Log($"short tap on {_shortTap} (seen {_shortTapSeen}), MP after {_afterShortTapMp} (cost {SkillBench.Launcher(ctx).MpCost})");
+                return _shortTap > 0 && _shortTapSeen && _afterShortTapMp == SkillBench.Launcher(ctx).MpCost - 1;
             })
-            .Check(Last, "only the first key press launched", _ => _w.Launches.Count == 1)
+            .Check(Last, "only the first key press launched, and no basic attack started at all", ctx =>
+            {
+                ctx.Log($"launches {_w.Launches.Count}; starts {SkillbarBench.Starts(_w.Attacks)}");
+                return _w.Launches.Count == 1 && _w.Attacks.Starts.Count == 0;
+            })
             .Check(Last, "the slot dimmed exactly while cooling down or short of MP, and lit again once regen reached the cost", ctx =>
             {
                 foreach (var e in _hudErrors.Take(5)) ctx.Log(e);
@@ -233,7 +240,13 @@ public sealed class SkillbarKeyFallbackScenario : Scenario
             .End(Last);
     }
 
-    private bool IsL1At(int frame) => _w.Attacks.Starts.Count(a => a.Frame == frame && a.Step == new ChainStep(AttackButton.Left, 1)) == 1;
+    // On the frame a tap is seen: the key press reached gameplay and the motor used it up on that tick, so no key is left waiting.
+    private static bool SeenAndUsedUp(ScenarioContext ctx)
+    {
+        var pi = SkillbarBench.Pi(ctx);
+        return pi.Frame.Presses.Any(p => p.Kind == CommandKind.Skill)
+            && !pi.Buffer.TryPeekNewest(pi.BufferTick, c => c.Kind == CommandKind.Skill, out _);
+    }
 
     private void Drive(ScenarioContext ctx)
     {
@@ -249,7 +262,11 @@ public sealed class SkillbarKeyFallbackScenario : Scenario
             _cooldownTapMp = mp.Current;
             _w.Attacks.Tap(ctx, SkillbarBench.Key);
         }
-        if (ctx.Frame == _cooldownTap + AttackWatch.InputLatency) _afterCooldownTapMp = mp.Current;
+        if (ctx.Frame == _cooldownTap + AttackWatch.InputLatency)
+        {
+            _afterCooldownTapMp = mp.Current;
+            _cooldownTapSeen = SeenAndUsedUp(ctx);
+        }
         if (_shortAt < 0 && _cooldownTap > 0 && ctx.Frame > _cooldownTap + AttackWatch.InputLatency && left == 0 && !player.Motor.Chain.IsAttacking)
         {
             _shortAt = ctx.Frame;
@@ -264,7 +281,11 @@ public sealed class SkillbarKeyFallbackScenario : Scenario
             _shortTap = ctx.Frame;
             _w.Attacks.Tap(ctx, SkillbarBench.Key);
         }
-        if (ctx.Frame == _shortTap + AttackWatch.InputLatency) _afterShortTapMp = mp.Current;
+        if (ctx.Frame == _shortTap + AttackWatch.InputLatency)
+        {
+            _afterShortTapMp = mp.Current;
+            _shortTapSeen = SeenAndUsedUp(ctx);
+        }
         if (_shortTap > 0 && _litAt < 0 && mp.Current >= cost) _litAt = ctx.Frame;
     }
 }
@@ -369,11 +390,11 @@ public sealed class SkillbarKeyBufferScenario : Scenario
 }
 
 /// <summary>
-/// A waiting key for a ready skill beats a newer key that falls back: with the launcher cooling down in slot 3 and a ready
+/// A waiting key for a ready skill beats a newer key that can't fire: with the launcher cooling down in slot 3 and a ready
 /// test skill in slot 4, key 4 seen on L1's tick 2 and key 3 on its tick 3 start the test skill on the first tick of L1's
-/// skill cancel window; key 3's fallback click doesn't take its place as L2.
+/// skill cancel window; key 3 starts nothing (no L2).
 /// </summary>
-public sealed class SkillbarReadyKeyBeatsNewerFallbackScenario : Scenario
+public sealed class SkillbarReadyKeyBeatsNewerSpentKeyScenario : Scenario
 {
     private const string TestId = "warrior.test_strike";
     private const int ReadySlot = 4;
@@ -389,7 +410,7 @@ public sealed class SkillbarReadyKeyBeatsNewerFallbackScenario : Scenario
     private ChainStep? _lastStep;
     private int _lastTick = -1;
 
-    public override string Name => "skillbar_ready_key_beats_newer_fallback";
+    public override string Name => "skillbar_ready_key_beats_newer_spent_key";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
@@ -448,26 +469,27 @@ public sealed class SkillbarReadyKeyBeatsNewerFallbackScenario : Scenario
 }
 
 /// <summary>
-/// A waiting key that can't start yet doesn't hide a newer key's fallback: during the launcher (fired from key 3), key 4
-/// for a ready test skill the launcher can't cancel into is seen on the launcher's tick 10, and key 3 (now cooling down) on
-/// its tick 12. Key 3's fallback click starts L1 on the first tick of the launcher's chain window, and key 4 still fires
-/// the test skill out of L1.
+/// A newer key that can't fire doesn't use up an older key waiting for its skill: during the launcher (fired from key 3),
+/// key 4 for a ready test skill the launcher can't cancel into is seen on the launcher's tick 20, and key 3 (now cooling
+/// down) on its tick 22. Key 3 starts nothing (no L1 in the launcher's chain window), and key 4 fires the test skill on
+/// the tick the launcher has run out.
 /// </summary>
-public sealed class SkillbarWaitingKeyDoesNotHideFallbackScenario : Scenario
+public sealed class SkillbarSpentKeyKeepsWaitingKeyScenario : Scenario
 {
     private const string TestId = "warrior.test_strike";
     private const int ReadySlot = 4;
     private const int Begin = 20;
     private const int Last = 140;
+    private const int ReadyTick = 20;
+    private const int SpentTick = 22;
 
     private readonly LaunchWatch _w = new();
     private bool _readySent;
-    private bool _fallbackSent;
-    private readonly List<(int Frame, string Skill, ChainStep? Replaced, int ReplacedTick)> _skills = [];
-    private ChainStep? _lastStep;
-    private int _lastTick = -1;
+    private bool _spentSent;
+    private readonly List<(int Frame, string Skill, int LauncherTick)> _skills = [];
+    private int _lastLauncherTick = -1;
 
-    public override string Name => "skillbar_waiting_key_does_not_hide_fallback";
+    public override string Name => "skillbar_spent_key_keeps_waiting_key";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
@@ -489,20 +511,16 @@ public sealed class SkillbarWaitingKeyDoesNotHideFallbackScenario : Scenario
             if (record.Bar.Assign(ReadySlot, TestId) != SkillbarResult.Done) throw new ScenarioFailure("binding the test skill to slot 4");
         }, "the launcher in slot 3, a ready test skill in slot 4 the launcher can't cancel into; player facing away from the dummy");
         LaunchWatch.EveryFrame(s, _w, Begin, Last, Drive);
-        s.Check(Last, "key 3's fallback click started L1 on the first tick of the launcher's chain window", ctx =>
+        s.Check(Last, "both keys were sent inside the launcher's chain window, and key 3 started no basic attack", ctx =>
             {
                 var launcher = SkillBench.Launcher(ctx);
-                var l1 = _w.Attacks.Starts.FirstOrDefault(a => a.Step == new ChainStep(AttackButton.Left, 1));
-                ctx.Log($"launches {string.Join(", ", _w.Launches)}; starts {string.Join(", ", _w.Attacks.Starts)}; skills {string.Join(", ", _skills)}; hits {_w.Hits.Count}; chain window from {launcher.Frames.ChainWindow.Start}");
-                return _readySent && _fallbackSent && _w.Launches.Count == 1 && _w.Hits.Count == 0 && _w.Attacks.Starts.Count == 1
-                    && l1.Frame > 0 && l1.Previous is null && l1.PreviousTick + 1 == launcher.Frames.ChainWindow.Start;
+                ctx.Log($"launches {string.Join(", ", _w.Launches)}; starts {SkillbarBench.Starts(_w.Attacks)}; skills {string.Join(", ", _skills)}; hits {_w.Hits.Count}; "
+                    + $"chain window {launcher.Frames.ChainWindow.Start}-{launcher.Frames.ChainWindow.End}");
+                return _readySent && _spentSent && launcher.Frames.ChainWindow.Contains(SpentTick) && _w.Launches.Count == 1 && _w.Hits.Count == 0
+                    && _w.Attacks.Starts.Count == 0;
             })
-            .Check(Last, "key 4 still fired the test skill afterwards, cutting L1 short in its skill cancel window", ctx =>
-            {
-                var l1 = LaunchWatch.Player(ctx).Motor.Chain.Tuning.Left[0];
-                return _skills.Count == 2 && _skills[1].Skill == TestId && _skills[1].Replaced == new ChainStep(AttackButton.Left, 1)
-                    && _skills[1].ReplacedTick + 1 >= l1.CancelWindow.Start;
-            })
+            .Check(Last, "key 4 fired the test skill on the tick the launcher ran out", ctx =>
+                _skills.Count == 2 && _skills[1].Skill == TestId && _skills[1].LauncherTick + 1 == SkillBench.Launcher(ctx).Frames.TotalTicks)
             .End(Last);
     }
 
@@ -511,18 +529,17 @@ public sealed class SkillbarWaitingKeyDoesNotHideFallbackScenario : Scenario
         var player = LaunchWatch.Player(ctx);
         var chain = player.Motor.Chain;
         if (ctx.Frame == Begin) _w.Attacks.Tap(ctx, SkillbarBench.Key);
-        if (player.LastEvents.HasFlag(MotorEvents.SkillStarted)) _skills.Add((ctx.Frame, chain.Skill?.Data.Id ?? "none", _lastStep, _lastTick));
-        _lastStep = chain.Step;
-        _lastTick = chain.Tick;
+        if (player.LastEvents.HasFlag(MotorEvents.SkillStarted)) _skills.Add((ctx.Frame, chain.Skill?.Data.Id ?? "none", _lastLauncherTick));
+        _lastLauncherTick = chain.IsLauncher ? chain.Tick : -1;
         if (!chain.IsLauncher) return;
-        if (!_readySent && chain.Tick == 10 - AttackWatch.InputLatency)
+        if (!_readySent && chain.Tick == ReadyTick - AttackWatch.InputLatency)
         {
             _readySent = true;
             _w.Attacks.Tap(ctx, InputActions.Skill(ReadySlot));
         }
-        else if (!_fallbackSent && chain.Tick == 12 - AttackWatch.InputLatency)
+        else if (!_spentSent && chain.Tick == SpentTick - AttackWatch.InputLatency)
         {
-            _fallbackSent = true;
+            _spentSent = true;
             _w.Attacks.Tap(ctx, SkillbarBench.Key);
         }
     }
@@ -791,8 +808,7 @@ public sealed class SkillbarConsoleBindScenario : Scenario
 
 /// <summary>
 /// S+LMB and key 3 (the launcher's slot) on the same tick fire the launcher once, and no basic attack follows, also not
-/// within 30 ticks after it ends: the sequence used up the key press, so it doesn't fall back to a click on the new
-/// cooldown.
+/// within 30 ticks after it ends.
 /// </summary>
 public sealed class SequenceThenSameSkillKeyScenario : Scenario
 {

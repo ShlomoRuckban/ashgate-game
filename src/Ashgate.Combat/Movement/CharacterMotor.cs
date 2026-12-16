@@ -279,6 +279,12 @@ public sealed class CharacterMotor
     /// </summary>
     public Direction SkillSide => State == MotorState.Attacking && Chain.Skill is { } skill ? SkillInput.SideOf(skill.Data, _skillPressDirection) : Direction.None;
 
+    /// <summary>
+    /// In the air in the active ticks of a running skill that hovers (<see cref="SkillData.HoversInAir"/>), as of the last
+    /// <see cref="Step"/>: no gravity, the height holds.
+    /// </summary>
+    public bool IsHovering => !_onFloor && State == MotorState.Attacking && Chain.Skill is { Data.HoversInAir: true } && Chain.Phase == AttackPhase.Active;
+
     private bool InSkillWindow(Func<SkillData, TickWindow> window) =>
         State == MotorState.Attacking && Chain.Skill is { } skill && window(skill.Data).Contains(Chain.Tick);
 
@@ -1003,7 +1009,6 @@ public sealed class CharacterMotor
         var airborne = !_onFloor;
         var read = skills.ReadLongPress(candidate, airborne);
         if (read.Outcome != SkillPressOutcome.Fire || !TryStartSkill(input, actions, attacks, skills, read.Skill!, candidate.Press, airborne, out started)) return false;
-        // As for a fired sequence: the same skill's waiting keys would otherwise meet its new cooldown and fall back to a click.
         skills.UseKeysFor(candidate.SkillId);
         // The movement skill goes along the dodge it cut short.
         if (from == LongPressFrom.Dodge) Yaw = MoveMath.YawOf(DodgeDirection);
@@ -1014,8 +1019,7 @@ public sealed class CharacterMotor
     /// Starts a skill when one may start now (<see cref="MayEnterSkill"/> and <see cref="SkillUser.CanFire"/>): a sequence
     /// first, then the skillbar key that decides (<see cref="SkillInput.ReadKey"/>). A sequence press made before the current
     /// floor contact began (in the air) never fires a skill on the ground. A key that may fire but can't start yet waits in the
-    /// buffer; a key that falls back (cooldown or short MP) becomes an LMB click from its own tick, which this tick's click
-    /// check can already take.
+    /// buffer; a sequence or key for a skill on cooldown or short of MP is used up and starts nothing (design.md: no fallback).
     /// </summary>
     private bool TrySkill(MotorInput input, IMotorActions actions, IAttackActions? attacks, BufferedSkillActions? skills, out MotorEvents started)
     {
@@ -1030,14 +1034,10 @@ public sealed class CharacterMotor
         var key = skills.ReadKey(airborne, _mayEnterSkill);
         if (key.Outcome == SkillPressOutcome.Fire && TryStartSkill(input, actions, attacks, skills, key.Skill!, key.Press, airborne, out started))
         {
-            skills.UseKey(key, airborne);
+            skills.UseKey(key);
             return true;
         }
-        if (key.Outcome == SkillPressOutcome.FallBack)
-        {
-            skills.UseKey(key, airborne);
-            attacks?.AddFallbackClick(key.FallbackClick);
-        }
+        if (key.Outcome == SkillPressOutcome.Spent) skills.UseKey(key);
         return false;
     }
 
@@ -1154,7 +1154,7 @@ public sealed class CharacterMotor
         var horizontal = _attackDrift + lunge;
         // A slam that landed on an enemy slides off it during the recovery instead of standing there.
         if (Chain.IsSlam) horizontal += input.EnemyPush;
-        var vy = _onFloor ? 0f : Chain.IsAerial ? AerialFall(Velocity.Y, input.JumpHeld, delta) : Fall(Velocity.Y, input.JumpHeld, delta);
+        var vy = _onFloor || IsHovering ? 0f : Chain.IsAerial ? AerialFall(Velocity.Y, input.JumpHeld, delta) : Fall(Velocity.Y, input.JumpHeld, delta);
         Velocity = new Vector3(horizontal.X, vy, horizontal.Y);
         _lastVerticalSpeed = vy;
     }

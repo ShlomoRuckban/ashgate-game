@@ -37,7 +37,8 @@ public sealed record ResolvedSkill(
     public int TotalTicks => Frames.TotalTicks;
 
     /// <summary>
-    /// The earliest tick a move with damage can follow the skill, with every hit dealt: its chain window's start, or
+    /// The earliest tick a move with damage can follow the skill, with every hit dealt: its chain window's start when a basic attack may cancel it
+    /// (<see cref="SkillData.CancelledByAttacks"/>), or
     /// its cancel window's start when it lists a skill in <see cref="SkillData.CancelInto"/> (<see cref="SkillFeel.Problems"/>
     /// keeps only targets that deal damage and aren't ultimates), else its length; never
     /// before the last hit's last live tick has passed. A dodge or the guard cancelling it deal nothing, so they don't
@@ -48,7 +49,7 @@ public sealed record ResolvedSkill(
         get
         {
             var exit = TotalTicks;
-            if (!Frames.ChainWindow.IsEmpty) exit = Math.Min(exit, Frames.ChainWindow.Start);
+            if (!Frames.ChainWindow.IsEmpty && Data.CancelledByAttacks != SkillAttackCancels.None) exit = Math.Min(exit, Frames.ChainWindow.Start);
             if (!Frames.CancelWindow.IsEmpty && Data.CancelInto.Count > 0)
                 exit = Math.Min(exit, Frames.CancelWindow.Start);
             var lastHit = Hits.Count == 0 ? 0 : Hits.Max(h => h.Hit.Window.End + 1);

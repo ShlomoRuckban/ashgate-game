@@ -53,6 +53,12 @@ public partial class SkillFile : Resource
     /// <summary>Skills this one may cancel into inside its cancel window.</summary>
     [Export] public string[] CancelInto { get; set; } = [];
 
+    /// <summary>The basic attacks (L1, R1) that may cut the skill short inside its frames' chain window; none: it finishes.</summary>
+    [Export(PropertyHint.Flags, "Left,Right")] public int CancelledByAttacks { get; set; } = (int)Defaults.CancelledByAttacks;
+
+    /// <summary>In the air, the skill holds the user's height over its active ticks.</summary>
+    [Export] public bool HoversInAir { get; set; } = Defaults.HoversInAir;
+
     [ExportGroup("Self effects")]
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int GuardWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int GuardWindowEnd { get; set; } = -1;
@@ -105,6 +111,8 @@ public partial class SkillFile : Resource
             Frames = Frames?.ToData() ?? Defaults.Frames,
             Hits = ReadHits(Hits, problems, $"{Id}: hit"),
             CancelInto = (CancelInto ?? []).ToArray(),
+            CancelledByAttacks = (SkillAttackCancels)CancelledByAttacks,
+            HoversInAir = HoversInAir,
             GuardWindow = new TickWindow(GuardWindowStart, GuardWindowEnd),
             PerfectGuardTicks = PerfectGuardTicks,
             SuperArmorWindow = new TickWindow(SuperArmorWindowStart, SuperArmorWindowEnd),

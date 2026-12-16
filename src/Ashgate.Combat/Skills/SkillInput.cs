@@ -12,10 +12,11 @@ public enum SkillPressOutcome
     Fire,
 
     /// <summary>
-    /// The skill is on cooldown or short of MP where it could otherwise start (<see cref="SkillUser.FallsBack"/>): a
-    /// sequence's presses stay for basic attacks; a key press becomes <see cref="SkillPress.FallbackClick"/> (<see cref="SkillInput.UseKey"/>).
+    /// The skill is on cooldown or short of MP where it could otherwise start (<see cref="SkillUser.UsesUpPress"/>): nothing
+    /// starts and the press is used up, never becoming a basic attack (a sequence's in <see cref="SkillInput.TryFireSequence"/>,
+    /// a key's in <see cref="SkillInput.UseKey"/>).
     /// </summary>
-    FallBack,
+    Spent,
 }
 
 /// <summary>
@@ -24,17 +25,13 @@ public enum SkillPressOutcome
 /// <see cref="SkillId"/> is null when nothing matched or the key's slot is empty; <see cref="Skill"/> is null when that
 /// skill isn't learned.
 /// </summary>
-public readonly record struct SkillPress(SkillPressOutcome Outcome, InputCommand Press, string? SkillId, ResolvedSkill? Skill, SkillRefusal Refusal)
-{
-    /// <summary>The LMB click a key press becomes on <see cref="SkillPressOutcome.FallBack"/>, from the key's own tick.</summary>
-    public InputCommand FallbackClick => Press with { Kind = CommandKind.AttackLeft, Slot = 0 };
-}
+public readonly record struct SkillPress(SkillPressOutcome Outcome, InputCommand Press, string? SkillId, ResolvedSkill? Skill, SkillRefusal Refusal);
 
 /// <summary>A press that may become <see cref="SkillId"/> if its button and direction are still held at the long-press threshold.</summary>
 public readonly record struct LongPressCandidate(string SkillId, InputCommand Press);
 
 /// <summary>
-/// Turns one player's presses into "start skill X" or "fall back" for the motor (design.md, Skills). Sequence skills
+/// Turns one player's presses into "start skill X" or "used up, nothing starts" for the motor (design.md, Skills). Sequence skills
 /// fire through <see cref="SequenceMatcher{TId}.TryFire"/>; skillbar keys fire the skill in their slot. Both take the
 /// skill from the same resolver and check it with <see cref="SkillUser.CanFire"/>, so a skill fired either way has the
 /// same rank, cost and cooldown. A sequence whose last step is a long press never fires on a tap: it is reported as a
@@ -89,9 +86,10 @@ public sealed class SkillInput
     /// <summary>
     /// Fires the sequence skill the buffer's chain completes at <paramref name="now"/> if its last press is unconsumed,
     /// at most <see cref="SkillInputTuning.BufferTicks"/> old, and the skill can fire here (the ground or air rule is
-    /// part of the match). Firing ends the chain (<see cref="InputBuffer.EndChain"/>). Otherwise the buffer is untouched,
-    /// so the presses fall back to basic attacks, and <paramref name="result"/> says why the best match didn't fire.
-    /// Firing uses the presses up, so the motor calls this only on a tick a skill may start, as for the launcher today.
+    /// part of the match). Firing ends the chain (<see cref="InputBuffer.EndChain"/>). When the best match is
+    /// <see cref="SkillPressOutcome.Spent"/> (cooldown or short MP), the chain ends the same way and nothing starts.
+    /// Otherwise the buffer is untouched, so the presses stay for basic attacks (or the slam), and <paramref name="result"/>
+    /// says why the best match didn't fire. The motor calls this only on a tick a skill may start, as for the launcher today.
     /// <paramref name="maxAge"/> lowers the age limit (the motor passes the ticks since the feet touched the floor, so a
     /// press made in the air never fires a skill on the ground); <paramref name="allowed"/> is the motor's own check
     /// (a running skill may cancel only into its <see cref="SkillData.CancelInto"/> skills). A skill it refuses doesn't fire,
@@ -117,8 +115,9 @@ public sealed class SkillInput
         if (_taps.TryMatch(chain, out var best))
         {
             var skill = _resolve(best);
-            var outcome = user.FallsBack(skill, airborne, wrathFull) ? SkillPressOutcome.FallBack : SkillPressOutcome.None;
-            result = new(outcome, press, best, skill, user.CanFire(skill, airborne, wrathFull));
+            var spent = user.UsesUpPress(skill, airborne, wrathFull);
+            if (spent) _taps.TryFire(buffer, now, id => id == best, out _);
+            result = new(spent ? SkillPressOutcome.Spent : SkillPressOutcome.None, press, best, skill, user.CanFire(skill, airborne, wrathFull));
         }
         return false;
     }
@@ -126,16 +125,16 @@ public sealed class SkillInput
     /// <summary>
     /// Checks the unconsumed skillbar key presses at most <see cref="SkillInputTuning.BufferTicks"/> old, for the skill
     /// <paramref name="slotSkill"/> gives for each one's slot (null for an empty slot): the newest that would fire decides,
-    /// else the newest that would fall back, so a newer key that falls back or does nothing (an empty slot, a ground skill
+    /// else the newest that is spent, so a newer key that is spent or does nothing (an empty slot, a ground skill
     /// in the air) doesn't hide an older one that can fire. A key whose skill could start but <paramref name="allowed"/>
-    /// says not yet (the motor is busy) is passed over: it waits, and a newer key may still fall back meanwhile. With none,
-    /// the result is the newest other press's <see cref="SkillPressOutcome.None"/>. Changes nothing, so the motor can
-    /// read keys on every tick and call <see cref="UseKey"/> only on the tick it starts the skill or takes the fallback
-    /// click; until then the press waits like any buffered press.
+    /// says not yet (the motor is busy) is passed over: it waits. With none, the result is the newest other press's
+    /// <see cref="SkillPressOutcome.None"/>. Changes nothing, so the motor can read keys on every tick and call
+    /// <see cref="UseKey"/> only on the tick it starts the skill or uses up a spent key; until then the press waits like
+    /// any buffered press.
     /// <list type="bullet">
     /// <item><see cref="SkillPressOutcome.Fire"/>: the skill can start now (and <paramref name="allowed"/> lets it).</item>
-    /// <item><see cref="SkillPressOutcome.FallBack"/>: cooldown or short MP where the skill could start; the press counts
-    /// as <see cref="SkillPress.FallbackClick"/>.</item>
+    /// <item><see cref="SkillPressOutcome.Spent"/>: cooldown or short MP where the skill could start; nothing starts and
+    /// the press is used up.</item>
     /// <item><see cref="SkillPressOutcome.None"/>: no press, an empty slot, any other refusal, or the side swing with
     /// neither A nor D held.</item>
     /// </list>
@@ -147,7 +146,7 @@ public sealed class SkillInput
         ArgumentNullException.ThrowIfNull(slotSkill);
         ArgumentNullException.ThrowIfNull(user);
         SkillPress newest = default;
-        SkillPress fallBack = default;
+        SkillPress spent = default;
         var seen = false;
         // A plain loop, no predicate closure: the motor reads keys on every free tick.
         foreach (var c in buffer.NewestFirst(now))
@@ -159,11 +158,11 @@ public sealed class SkillInput
                 if (allowed is null || allowed(read.Skill!)) return read;
                 continue;
             }
-            if (read.Outcome == SkillPressOutcome.FallBack && fallBack.Outcome != SkillPressOutcome.FallBack) fallBack = read;
+            if (read.Outcome == SkillPressOutcome.Spent && spent.Outcome != SkillPressOutcome.Spent) spent = read;
             if (!seen) newest = read;
             seen = true;
         }
-        return fallBack.Outcome == SkillPressOutcome.FallBack ? fallBack : newest;
+        return spent.Outcome == SkillPressOutcome.Spent ? spent : newest;
     }
 
     private SkillPress Read(InputCommand press, Func<int, string?> slotSkill, SkillUser user, bool airborne, bool wrathFull)
@@ -175,39 +174,36 @@ public sealed class SkillInput
         if (skill is not null && !HoldsSide(skill.Data, press.Direction)) return new(SkillPressOutcome.None, press, id, skill, refusal);
 
         var outcome = refusal == SkillRefusal.None ? SkillPressOutcome.Fire
-            : user.FallsBack(skill, airborne, wrathFull) ? SkillPressOutcome.FallBack
+            : user.UsesUpPress(skill, airborne, wrathFull) ? SkillPressOutcome.Spent
             : SkillPressOutcome.None;
         return new(outcome, press, id, skill, refusal);
     }
 
     /// <summary>
-    /// Uses up a key press <see cref="ReadKey"/> returned, on the tick the motor acts on it: the press and every older key
-    /// press, and for <see cref="SkillPressOutcome.Fire"/> also every attack click pressed up to now, as a fired sequence
-    /// does. For <see cref="SkillPressOutcome.FallBack"/>, older presses <paramref name="stillWaits"/> picks (a key waiting
-    /// for the motor to let its skill start, <see cref="WouldFire"/>) are kept. Does nothing for
-    /// <see cref="SkillPressOutcome.None"/>.
+    /// Uses up a key press <see cref="ReadKey"/> returned, on the tick the motor acts on it. For
+    /// <see cref="SkillPressOutcome.Fire"/>: the press, every older key press and every attack click pressed up to now, as a
+    /// fired sequence does. For <see cref="SkillPressOutcome.Spent"/>: that press only, so an older key waiting for the motor
+    /// to let its skill start still fires later. Does nothing for <see cref="SkillPressOutcome.None"/>.
     /// </summary>
-    public static void UseKey(InputBuffer buffer, SkillPress press, Func<InputCommand, bool>? stillWaits = null)
+    public static void UseKey(InputBuffer buffer, SkillPress press)
     {
         ArgumentNullException.ThrowIfNull(buffer);
-        if (press.Outcome == SkillPressOutcome.None) return;
         var used = press.Press;
-        var keep = press.Outcome == SkillPressOutcome.FallBack ? stillWaits : null;
-        buffer.ConsumeAll(c => c.Kind == CommandKind.Skill && c.Tick <= used.Tick && (c == used || keep is null || !keep(c)));
-        if (press.Outcome == SkillPressOutcome.Fire) buffer.EndChain(0);
+        switch (press.Outcome)
+        {
+            case SkillPressOutcome.Fire:
+                buffer.ConsumeAll(c => c.Kind == CommandKind.Skill && c.Tick <= used.Tick);
+                buffer.EndChain(0);
+                break;
+            case SkillPressOutcome.Spent:
+                buffer.ConsumeAll(c => c == used);
+                break;
+        }
     }
 
     /// <summary>
-    /// Whether the key press <paramref name="press"/> is live at <paramref name="now"/> and its skill could start, apart from
-    /// whether the motor lets it start now: a key that is waiting, not falling back or doing nothing.
-    /// </summary>
-    public bool WouldFire(InputCommand press, long now, Func<int, string?> slotSkill, SkillUser user, bool airborne, bool wrathFull) =>
-        press.Kind == CommandKind.Skill && now - press.Tick <= Tuning.BufferTicks
-        && Read(press, slotSkill, user, airborne, wrathFull).Outcome == SkillPressOutcome.Fire;
-
-    /// <summary>
-    /// Uses up every waiting key press whose slot holds <paramref name="skillId"/>; called when a sequence fires that skill,
-    /// so mashing its sequence and its key together doesn't leave the key to fall back to a stray LMB click.
+    /// Uses up every waiting key press whose slot holds <paramref name="skillId"/>; called when a sequence or a long press
+    /// fires that skill, so a key pressed together with it doesn't count again.
     /// </summary>
     public static void UseKeysFor(InputBuffer buffer, Func<int, string?> slotSkill, string skillId)
     {
@@ -272,7 +268,7 @@ public sealed class SkillInput
     /// <summary>
     /// The threshold check for <paramref name="candidate"/>: <see cref="SkillPressOutcome.Fire"/> with the skill at its current
     /// rank when it can fire now (<see cref="SkillUser.CanFire"/>), else <see cref="SkillPressOutcome.None"/> with the refusal:
-    /// a long press that can't fire never falls back, the action it started just goes on. Changes nothing.
+    /// a long press that can't fire changes nothing, the action it started just goes on. Changes nothing.
     /// </summary>
     public SkillPress ReadLongPress(LongPressCandidate candidate, SkillUser user, bool airborne, bool wrathFull)
     {

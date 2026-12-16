@@ -157,48 +157,159 @@ public class SkillMotorTests
     }
 
     [Fact]
-    public void Short_of_mp_a_key_becomes_an_lmb_click_on_its_tick()
+    public void Short_of_mp_a_key_starts_nothing_and_leaves_no_click()
     {
         var r = new Rig(maxMp: 10);
         var e = r.Sim.Key(1);
+        r.Sim.IdleUntil(r.Sim.Now + 30);
 
-        Assert.False(e.HasFlag(MotorEvents.SkillStarted));
-        Assert.True(e.HasFlag(MotorEvents.AttackStarted));
-        Assert.Equal(new ChainStep(AttackButton.Left, 1), r.Motor.Chain.Step);
+        Assert.False(e.HasFlag(MotorEvents.AttackStarted));
+        Assert.Empty(r.Sim.Starts());
+        Assert.Empty(r.Sim.SkillStarts());
         Assert.Equal(10, r.User.Mp.Current);
+        Assert.False(r.Sim.HasWaitingClick);
     }
 
     [Fact]
-    public void Short_of_mp_a_sequence_falls_back_to_L1()
+    public void Short_of_mp_a_sequence_starts_nothing_and_leaves_no_click()
     {
         var r = new Rig(maxMp: 10);
         var e = r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
+        r.Sim.IdleUntil(r.Sim.Now + 30);
 
-        Assert.False(e.HasFlag(MotorEvents.SkillStarted));
-        Assert.Equal(new ChainStep(AttackButton.Left, 1), r.Motor.Chain.Step);
+        Assert.False(e.HasFlag(MotorEvents.AttackStarted));
+        Assert.Empty(r.Sim.Starts());
+        Assert.Empty(r.Sim.SkillStarts());
         Assert.Equal(0, r.User.Cooldowns.TicksLeft(RiseId));
+        Assert.False(r.Sim.HasWaitingClick);
     }
 
     [Fact]
-    public void On_cooldown_a_key_becomes_an_lmb_click()
+    public void On_cooldown_a_key_or_a_sequence_starts_nothing_and_leaves_no_click()
     {
         var r = new Rig();
         r.Sim.Key(1);
-        r.Sim.IdleUntil(r.Sim.Now + 60);
+        r.Sim.IdleUntil(r.Sim.Now + 40);
+        r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
+        r.Sim.IdleUntil(r.Sim.Now + 40);
+        Assert.Equal(2, r.Sim.SkillStarts().Count);
         Assert.True(r.User.Cooldowns.TicksLeft(LungeId) > 0);
+        Assert.True(r.User.Cooldowns.TicksLeft(RiseId) > 0);
+        var from = r.Sim.Now;
 
-        var e = r.Sim.Key(1);
-        Assert.False(e.HasFlag(MotorEvents.SkillStarted));
-        Assert.Equal(new ChainStep(AttackButton.Left, 1), r.Motor.Chain.Step);
-        Assert.Single(r.Sim.SkillStarts(), s => s.Skill == LungeId);
+        Assert.False(r.Sim.Key(1).HasFlag(MotorEvents.AttackStarted));
+        Assert.False(r.Sim.Tick(Back, 0f, CommandKind.AttackLeft).HasFlag(MotorEvents.AttackStarted));
+        r.Sim.IdleUntil(from + 30);
+        Assert.Empty(r.Sim.Starts());
+        Assert.DoesNotContain(r.Sim.SkillStarts(), s => s.Tick >= from);
+        Assert.False(r.Sim.HasWaitingClick);
     }
+
+    [Fact]
+    public void Mashing_a_skills_key_or_sequence_during_it_gives_no_basic_attack_after_it()
+    {
+        // Lunge's chain window (30-33) lets L1 cancel it; mashing its own key through it and past its end starts nothing.
+        var r = new Rig();
+        r.Sim.Key(1);
+        var lunge = r.Sim.Now;
+        while (r.Sim.Now < lunge + 40) r.Sim.Key(1);
+        r.Sim.IdleUntil(lunge + 80);
+
+        // Rise (S+L, chain window 14-33), mashed the same way with S held.
+        r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
+        var rise = r.Sim.Now;
+        while (r.Sim.Now < rise + 40) r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
+        r.Sim.IdleUntil(rise + 80);
+
+        Assert.Equal([(lunge, LungeId), (rise, RiseId)], r.Sim.SkillStarts());
+        Assert.Empty(r.Sim.Starts());
+    }
+
+    [Fact]
+    public void L1_cancels_a_skill_inside_the_skills_data_window()
+    {
+        var r = Cancellable(SkillAttackCancels.Left, out var start);
+        r.Sim.IdleUntil(start + 20);
+        r.Sim.Tick(CommandKind.AttackLeft);
+        r.Sim.IdleUntil(start + 30);
+
+        Assert.Equal([(start + 21, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts());
+        Assert.Equal(start + 21, SkillEnd(r, start));
+    }
+
+    [Fact]
+    public void A_click_before_the_skills_window_waits_and_ages_out_and_one_after_it_waits_for_the_skills_end()
+    {
+        // The window is ticks 20-29 of 40: a click on tick 5 is gone (9 ticks) before it opens.
+        var early = Cancellable(SkillAttackCancels.Left, out var start);
+        early.Sim.IdleUntil(start + 4);
+        early.Sim.Tick(CommandKind.AttackLeft);
+        early.Sim.IdleUntil(start + 50);
+        Assert.Empty(early.Sim.Starts());
+        Assert.Equal(start + 40, SkillEnd(early, start));
+
+        // A click on tick 31 doesn't cut the skill short: it waits and starts L1 from free once the skill has run its 40 ticks.
+        var late = Cancellable(SkillAttackCancels.Left, out start);
+        late.Sim.IdleUntil(start + 30);
+        late.Sim.Tick(CommandKind.AttackLeft);
+        late.Sim.IdleUntil(start + 50);
+        Assert.Equal([(start + 40, new ChainStep(AttackButton.Left, 1))], late.Sim.Starts());
+        Assert.Equal(start + 40, SkillEnd(late, start));
+    }
+
+    [Fact]
+    public void Only_the_basic_attacks_the_skills_data_lists_cancel_it()
+    {
+        var leftOnly = Cancellable(SkillAttackCancels.Left, out var start);
+        leftOnly.Sim.IdleUntil(start + 20);
+        leftOnly.Sim.Tick(CommandKind.AttackRight);
+        leftOnly.Sim.IdleUntil(start + 50);
+        Assert.Empty(leftOnly.Sim.Starts());
+        Assert.Equal(start + 40, SkillEnd(leftOnly, start));
+
+        var rightToo = Cancellable(SkillAttackCancels.Left | SkillAttackCancels.Right, out start);
+        rightToo.Sim.IdleUntil(start + 20);
+        rightToo.Sim.Tick(CommandKind.AttackRight);
+        rightToo.Sim.IdleUntil(start + 30);
+        Assert.Equal([(start + 21, new ChainStep(AttackButton.Right, 1))], rightToo.Sim.Starts());
+    }
+
+    [Fact]
+    public void A_skill_with_no_attack_cancels_cannot_be_cancelled_by_an_attack()
+    {
+        var r = Cancellable(SkillAttackCancels.None, out var start);
+        for (var t = start + 1; t < start + 40; t += 3)
+        {
+            r.Sim.IdleUntil(t - 1);
+            r.Sim.Tick(CommandKind.AttackLeft);
+        }
+        r.Sim.IdleUntil(start + 60);
+
+        Assert.Equal(start + 40, SkillEnd(r, start));
+        Assert.DoesNotContain(r.Sim.Starts(), s => s.Tick < start + 40);
+    }
+
+    /// <summary>A 40-tick skill on key 7 whose chain window is ticks 20-29, with <paramref name="cancels"/>, started from free.</summary>
+    private static Rig Cancellable(SkillAttackCancels cancels, out long start)
+    {
+        var skill = S(Plain("warrior.cut", 6, 3, 31, 600, 10, Hit(6, 8, 10)) with { CancelledByAttacks = cancels });
+        skill = skill with { Frames = skill.Frames with { ChainWindow = new(20, 29) } };
+        var r = new Rig([skill]);
+        r.Slots[7] = skill.Id;
+        Assert.True(r.Sim.Key(7).HasFlag(MotorEvents.SkillStarted));
+        start = r.Sim.Now;
+        return r;
+    }
+
+    // The first tick after the start the skill no longer runs: cut short by an attack, or run out.
+    private static long SkillEnd(Rig r, long start) => r.Sim.Log.First(x => x.Tick > start && x.Skill is null).Tick;
 
     [Fact]
     public void Super_armor_ends_when_the_chain_window_starts_L1_and_is_off_until_the_next_skill()
     {
         // Armor over the whole skill, chain window from tick 10; the test chain's L1 lets a skill cancel it from its tick 7.
         var armor = (Plain("warrior.armor", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 39) }).Sanitized(out _);
-        armor = armor with { Frames = armor.Frames with { ChainWindow = new(10, 39) } };
+        armor = armor with { Frames = armor.Frames with { ChainWindow = new(10, 39) }, CancelledByAttacks = SkillAttackCancels.Left };
         var r = new Rig([armor, S(Lunge)]);
         r.Slots[7] = armor.Id;
         var armored = new List<bool>();
@@ -244,45 +355,31 @@ public class SkillMotorTests
     }
 
     [Fact]
-    public void A_key_that_falls_back_with_S_held_is_a_plain_click_and_never_fires_the_S_LMB_skill()
+    public void A_spent_key_with_S_held_starts_nothing_and_never_fires_the_S_LMB_skill()
     {
         var r = new Rig();
         r.User.Cooldowns.Start(LungeId, 300);
         var e = r.Sim.Key(1, Back);
+        r.Sim.IdleUntil(r.Sim.Now + 30);
 
-        Assert.False(e.HasFlag(MotorEvents.SkillStarted));
-        Assert.Equal(new ChainStep(AttackButton.Left, 1), r.Motor.Chain.Step);
+        Assert.False(e.HasFlag(MotorEvents.AttackStarted));
+        Assert.Empty(r.Sim.Starts());
+        Assert.Empty(r.Sim.SkillStarts());
         Assert.Equal(0, r.User.Cooldowns.TicksLeft(RiseId));
     }
 
     [Fact]
-    public void A_fallback_click_waits_like_a_click_from_the_keys_tick()
+    public void A_spent_key_during_L1_gives_no_L2()
     {
         var r = new Rig();
         r.User.Cooldowns.Start(LungeId, 300);
         r.Sim.Tick(CommandKind.AttackLeft);
         var l1 = r.Sim.Now;
-        // L1's chain window opens on its tick 7: a key pressed on tick 1 is 6 ticks old then and starts L2.
+        // L1's chain window opens on its tick 7; a key pressed on tick 1 is used up and never counts as a click there.
         r.Sim.IdleUntil(l1);
         r.Sim.Key(1);
-        r.Sim.IdleUntil(l1 + 10);
-        Assert.Equal([(l1, new ChainStep(AttackButton.Left, 1)), (l1 + 7, new ChainStep(AttackButton.Left, 2))], r.Sim.Starts());
-    }
-
-    [Theory]
-    [InlineData(9, true)] // the click is 8 ticks old when the guard-release lock ends
-    [InlineData(10, true)] // 9 ticks old: the last tick of the click buffer
-    [InlineData(11, false)] // 10 ticks old: gone
-    public void A_fallback_click_waits_the_click_buffer_from_the_keys_tick(int releaseTicks, bool attacks)
-    {
-        var r = new Rig(guard: new GuardTuning { GuardReleaseTicks = releaseTicks });
-        r.User.Cooldowns.Start(LungeId, 300);
-        var release = ReleaseGuard(r.Sim);
-        r.Sim.Key(1);
-        r.Sim.IdleUntil(release + 30);
-
-        Assert.Equal(attacks ? [(release + releaseTicks, new ChainStep(AttackButton.Left, 1))] : [], r.Sim.Starts());
-        Assert.Empty(r.Sim.SkillStarts());
+        r.Sim.IdleUntil(l1 + 30);
+        Assert.Equal([(l1, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts());
     }
 
     [Fact]
@@ -325,47 +422,28 @@ public class SkillMotorTests
         r.Sim.IdleUntil(rise + 40);
 
         Assert.Equal([RiseId], r.Sim.SkillStarts().Where(s => s.Tick >= rise).Select(s => s.Skill));
-        // The key fell back to an LMB click, which Rise's chain window takes as L1.
-        Assert.Equal([(rise + 15, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts().Where(s => s.Tick >= rise));
+        // The key was used up: no L1 in Rise's chain window either.
+        Assert.DoesNotContain(r.Sim.Starts(), s => s.Tick >= rise);
     }
 
     [Fact]
-    public void A_waiting_key_that_cannot_start_yet_does_not_hide_a_newer_keys_fallback_click()
+    public void A_newer_spent_key_does_not_use_up_an_older_key_waiting_for_its_skill()
     {
         var r = new Rig();
         r.Sim.Key(1);
         r.Sim.IdleUntil(r.Sim.Now + 40);
         r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
         var rise = r.Sim.Now;
-        r.Sim.IdleUntil(rise + 10);
-        // Vanish is ready but Rise doesn't cancel into it; Lunge is on cooldown.
+        r.Sim.IdleUntil(rise + 19);
+        // Vanish is ready but Rise doesn't cancel into it, so its key waits; Lunge is on cooldown, so its key is spent.
         r.Sim.Key(5);
-        r.Sim.IdleUntil(rise + 12);
+        r.Sim.IdleUntil(rise + 21);
         r.Sim.Key(1);
-        r.Sim.IdleUntil(rise + 20);
+        r.Sim.IdleUntil(rise + 60);
 
-        Assert.Equal([(rise + 14, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts().Where(s => s.Tick >= rise));
-    }
-
-    [Fact]
-    public void A_newer_keys_fallback_does_not_use_up_an_older_key_waiting_for_a_cancel_window()
-    {
-        var r = new Rig();
-        r.Sim.Key(1);
-        r.Sim.IdleUntil(r.Sim.Now + 40);
-        r.Sim.Tick(Back, 0f, CommandKind.AttackLeft);
-        var rise = r.Sim.Now;
-        r.Sim.IdleUntil(rise + 10);
-        // Vanish waits for Rise to end; Lunge's fallback click starts L1 in Rise's chain window, and Vanish still fires after.
-        r.Sim.Key(5);
-        r.Sim.IdleUntil(rise + 12);
-        r.Sim.Key(1);
-        r.Sim.IdleUntil(rise + 40);
-
-        Assert.Equal([(rise + 14, new ChainStep(AttackButton.Left, 1))], r.Sim.Starts().Where(s => s.Tick >= rise));
-        // Vanish once, on the first tick of the fallback L1's skill cancel window.
-        var l1Cancel = r.Motor.Chain.Tuning.Left[0].CancelWindow.Start;
-        Assert.Equal([(rise, RiseId), (rise + 14 + l1Cancel, VanishId)], r.Sim.SkillStarts().Where(s => s.Tick >= rise));
+        // No basic attack from the spent key; Vanish starts on the tick Rise has run its 34 ticks (its key 14 ticks old).
+        Assert.DoesNotContain(r.Sim.Starts(), s => s.Tick >= rise);
+        Assert.Equal([(rise, RiseId), (rise + 34, VanishId)], r.Sim.SkillStarts().Where(s => s.Tick >= rise));
     }
 
     [Fact]
@@ -720,6 +798,94 @@ public class SkillMotorTests
         r.Sim.HoldJump = true;
         r.Sim.Tick(CommandKind.Jump);
         Assert.True(r.Sim.Key(3).HasFlag(MotorEvents.SkillStarted));
+    }
+
+    private const string HoverAId = "warrior.hover_a";
+    private const string HoverBId = "warrior.hover_b";
+
+    /// <summary>Two 20-tick air skills (active 4-9, cancel window 10-19, cooldown 20) that cancel into each other; keys 8 and 9.</summary>
+    private static Rig HoverRig(bool hovers)
+    {
+        SkillData Air(string id, string other) =>
+            S(Plain(id, 4, 6, 10, 20, 10, Hit(4, 9, 5)) with { StartsOn = SkillStart.Air, HoversInAir = hovers, CancelInto = [other] });
+        var r = new Rig([Air(HoverAId, HoverBId), Air(HoverBId, HoverAId)]);
+        r.Slots[8] = HoverAId;
+        r.Slots[9] = HoverBId;
+        r.Sim.Position = new Vector3(0, 60, 0);
+        r.Sim.Tick();
+        return r;
+    }
+
+    [Fact]
+    public void A_hovering_air_skill_holds_the_height_over_its_active_ticks_and_falls_after()
+    {
+        var r = HoverRig(hovers: true);
+        r.Sim.IdleUntil(r.Sim.Now + 10);
+        Assert.True(r.Sim.Key(8).HasFlag(MotorEvents.SkillStarted));
+        var start = r.Sim.Now;
+        r.Sim.IdleUntil(start + 25);
+
+        Assert.True(r.Sim.At(start + 3).VelocityY < 0f);
+        var held = r.Sim.At(start + 3).Height;
+        for (var t = start + 4; t <= start + 9; t++)
+        {
+            Assert.True(r.Sim.At(t).Phase == AttackPhase.Active && r.Sim.At(t).Skill == HoverAId);
+            Assert.Equal(0f, r.Sim.At(t).VelocityY);
+            Assert.Equal(held, r.Sim.At(t).Height, 5);
+        }
+        Assert.True(r.Sim.At(start + 10).VelocityY < 0f);
+        Assert.True(r.Sim.At(start + 20).Height < held);
+    }
+
+    [Fact]
+    public void Two_different_hovering_air_skills_in_a_row_keep_the_player_up_and_the_same_one_again_is_refused()
+    {
+        var hover = HoverRig(hovers: true);
+        var plain = HoverRig(hovers: false);
+        long start = 0;
+        foreach (var r in new[] { hover, plain })
+        {
+            Assert.True(r.Sim.Key(8).HasFlag(MotorEvents.SkillStarted));
+            start = r.Sim.Now;
+            r.Sim.IdleUntil(start + 4);
+            r.Sim.Key(9);
+            r.Sim.IdleUntil(start + 30);
+            Assert.Equal([(start, HoverAId), (start + 10, HoverBId)], r.Sim.SkillStarts());
+        }
+
+        // Each hovers over its active ticks, so the pair loses less height than the same pair with gravity on.
+        for (var t = start + 14; t <= start + 19; t++) Assert.Equal(0f, hover.Sim.At(t).VelocityY);
+        Assert.True(hover.Sim.At(start + 20).Height > plain.Sim.At(start + 20).Height + 0.1f,
+            $"hover {hover.Sim.At(start + 20).Height}, plain {plain.Sim.At(start + 20).Height}");
+
+        // Still in the same airtime, off cooldown: A again is refused, and so is B.
+        Assert.Equal(0, hover.User.Cooldowns.TicksLeft(HoverAId));
+        Assert.Equal(0, hover.User.Cooldowns.TicksLeft(HoverBId));
+        Assert.False(hover.Sim.Key(8).HasFlag(MotorEvents.AttackStarted));
+        Assert.False(hover.Sim.Key(9).HasFlag(MotorEvents.AttackStarted));
+        Assert.Equal(SkillRefusal.AirUsed, hover.User.CanFire(hover.Resolved[HoverAId], true, false));
+        Assert.Equal(2, hover.Sim.SkillStarts().Count);
+    }
+
+    [Fact]
+    public void Air_attacks_keep_their_gravity_and_a_ground_skill_cannot_hover()
+    {
+        var problems = new List<string>();
+        var ground = (Plain("warrior.ground", 4, 6, 10, 200, 10, Hit(4, 9, 5)) with { HoversInAir = true }).Sanitized(out problems);
+        Assert.False(ground.HoversInAir);
+        Assert.Single(problems, p => p.Contains(nameof(SkillData.HoversInAir)));
+        var both = (Plain("warrior.both", 4, 6, 10, 200, 10, Hit(4, 9, 5)) with { StartsOn = SkillStart.Both, HoversInAir = true }).Sanitized(out problems);
+        Assert.True(both.HoversInAir);
+        Assert.Empty(problems);
+
+        // An aerial attack during the hover rig's airtime still falls (no skill runs).
+        var r = HoverRig(hovers: true);
+        r.Sim.Tick(CommandKind.AttackLeft);
+        var a1 = r.Sim.Now;
+        Assert.NotNull(r.Sim.At(a1).AirStep);
+        r.Sim.IdleUntil(a1 + 8);
+        Assert.All(Enumerable.Range(1, 8), i => Assert.True(r.Sim.At(a1 + i).VelocityY < 0f));
+        Assert.False(r.Motor.IsHovering);
     }
 
     [Fact]

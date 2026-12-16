@@ -485,7 +485,7 @@ public static class SkillFeel
                 double Share(double perTick) => basic > 0 ? perTick / basic : double.PositiveInfinity;
                 // One line per skill: the variant farthest outside the band (alone, or then a step 1 through its chain window), and how many are outside.
                 var outside = skill.AllVariants().Where(v => v.TotalDamage > 0)
-                    .SelectMany(v => links.Where(_ => HasChainLink(v.Data, v.Frames))
+                    .SelectMany(v => links.Where(l => HasChainLink(v.Data, v.Frames) && v.Data.CancelledByAttacks.Allows(l.Button))
                         .Select(l => (Variant: v, Name: $"{v.Name} then {l.Step.Id}", Share: Share(LinkedDamagePerTick(v, l.Step, l.SkillAt, withHitStop))))
                         .Prepend((Variant: v, Name: v.Name, Share: Share(DamagePerTick(v, withHitStop, tuning.MaxCountedRecoveryTicks)))))
                     .Where(x => x.Share < tuning.MinDamageShare || x.Share > tuning.MaxDamageShare)
@@ -517,24 +517,25 @@ public static class SkillFeel
     }
 
     // A click during an attack only starts a ground step on the floor, so an air-only skill's chain window leads nowhere.
-    private static bool HasChainLink(SkillData skill, AttackData frames) => !frames.ChainWindow.IsEmpty && skill.StartsOn != SkillStart.Air;
+    private static bool HasChainLink(SkillData skill, AttackData frames) =>
+        !frames.ChainWindow.IsEmpty && skill.CancelledByAttacks != SkillAttackCancels.None && skill.StartsOn != SkillStart.Air;
 
     /// <summary>
     /// The step 1s a skill's chain window leads into (L1 and R1) that a skill may cancel, each with its first tick a
     /// skill may (<see cref="AttackCancels.Skill"/>). Empty without <paramref name="chains"/>.
     /// </summary>
-    private static List<(AttackData Step, int SkillAt)> ChainLinks(AttackChainTuning? chains)
+    private static List<(AttackButton Button, AttackData Step, int SkillAt)> ChainLinks(AttackChainTuning? chains)
     {
-        var links = new List<(AttackData, int)>();
+        var links = new List<(AttackButton, AttackData, int)>();
         if (chains is null) return links;
-        foreach (var chain in new[] { chains.Left, chains.Right })
+        foreach (var (button, chain) in new[] { (AttackButton.Left, chains.Left), (AttackButton.Right, chains.Right) })
         {
             if (chain.Count == 0 || chain[0].CancelWindow.IsEmpty) continue;
             var step = chain[0];
             for (var t = step.CancelWindow.Start; t <= step.CancelWindow.End; t++)
                 if (step.CanCancel(t, AttackCancels.Skill))
                 {
-                    links.Add((step, t));
+                    links.Add((button, step, t));
                     break;
                 }
         }

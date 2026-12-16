@@ -37,6 +37,29 @@ public enum SkillStart
     Both,
 }
 
+/// <summary>The basic attacks whose step 1 may cut a skill short inside its frames' chain window (<see cref="SkillData.CancelledByAttacks"/>).</summary>
+[Flags]
+public enum SkillAttackCancels
+{
+    None = 0,
+
+    /// <summary>An LMB click starts L1.</summary>
+    Left = 1 << 0,
+
+    /// <summary>An RMB click starts R1.</summary>
+    Right = 1 << 1,
+
+    /// <summary>Every flag defined above; sanitizing drops the others.</summary>
+    Known = Left | Right,
+}
+
+public static class SkillAttackCancelsExtensions
+{
+    /// <summary>True when a click of <paramref name="button"/> may cut the skill short.</summary>
+    public static bool Allows(this SkillAttackCancels cancels, AttackButton button) =>
+        (cancels & (button == AttackButton.Left ? SkillAttackCancels.Left : SkillAttackCancels.Right)) != 0;
+}
+
 /// <summary>
 /// The data one skill is made of (design.md, Skills and Skill tree). Frame data reuses <see cref="AttackData"/>:
 /// of <see cref="Frames"/> only the timing, the chain and cancel windows, <see cref="AttackData.CancelledBy"/>,
@@ -111,6 +134,18 @@ public sealed record SkillData
 
     /// <summary>Skills this one may cancel into inside its <see cref="AttackData.CancelWindow"/>; never itself.</summary>
     public IReadOnlyList<string> CancelInto { get; init; } = [];
+
+    /// <summary>
+    /// The basic attacks that may cut the skill short inside its frames' <see cref="AttackData.ChainWindow"/>, on the floor
+    /// (a click there starts that button's step 1); none: no basic attack cancels it, so it finishes.
+    /// </summary>
+    public SkillAttackCancels CancelledByAttacks { get; init; }
+
+    /// <summary>
+    /// In the air, the skill holds the user's height over its frames' active ticks (no gravity); before and after them it
+    /// falls as usual. Not for a ground-only skill.
+    /// </summary>
+    public bool HoversInAir { get; init; }
 
     /// <summary>
     /// Ticks a guard blocks frontal hits like the Guard (Q), orange (guard-breaking) ones included, and gives a perfect guard
@@ -386,7 +421,7 @@ public sealed record SkillData
     /// A copy where every invalid value is back at its default, with one line per fix. Beyond the per-field
     /// checks: a skill never cancels into itself; a directed sequence gets <see cref="AttackData.TurnSpeedFactor"/> 0
     /// (holding the direction would turn the user); a long press needs a sequence and a sequence needs the
-    /// basic set, with W, A, S or D held on every step; an ultimate costs no MP and has no cooldown at any rank; a rank's
+    /// basic set, with W, A, S or D held on every step; a ground-only skill doesn't hover; an ultimate costs no MP and has no cooldown at any rank; a rank's
     /// hit damage list is no longer than its hits; and where a rank's cooldown with the negative picks reached would be
     /// under the skill's length, that rank's picks and then its cooldown are raised until it isn't, so sanitizing the
     /// result again finds nothing. A basic-set skill needs a sequence, and one that can start in the air may not end on a step <c>S+LMB</c>
@@ -456,6 +491,15 @@ public sealed record SkillData
         {
             Add($"{nameof(StartsOn)} {startsOn} with a sequence ending on '{sequence.Steps[^1]}' would take S+LMB in the air from the air slam; using {SkillStart.Ground}");
             startsOn = SkillStart.Ground;
+        }
+        var attackCancels = CancelledByAttacks & SkillAttackCancels.Known;
+        if (attackCancels != CancelledByAttacks)
+            Add($"{nameof(CancelledByAttacks)} {(int)CancelledByAttacks} has unknown flags; using {attackCancels}");
+        var hovers = HoversInAir;
+        if (hovers && startsOn == SkillStart.Ground)
+        {
+            Add($"{nameof(HoversInAir)} needs a skill that can start in the air ({nameof(StartsOn)} {SkillStart.Air} or {SkillStart.Both}); using false");
+            hovers = false;
         }
         var longPress = LongPress;
         if (longPress && sequence is null)
@@ -704,6 +748,8 @@ public sealed record SkillData
             Frames = frames,
             Hits = baseHits,
             CancelInto = cancelInto,
+            CancelledByAttacks = attackCancels,
+            HoversInAir = hovers,
             GuardWindow = guardWindow,
             PerfectGuardTicks = perfectGuard,
             SuperArmorWindow = Window(SuperArmorWindow, nameof(SuperArmorWindow)),

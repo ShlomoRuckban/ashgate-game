@@ -47,6 +47,9 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.Equal((old.StartupTicks, old.ActiveTicks, old.RecoveryTicks), (launcher.Frames.StartupTicks, launcher.Frames.ActiveTicks, launcher.Frames.RecoveryTicks));
         Assert.Equal((old.ChainWindow, old.CancelWindow, old.CancelledBy), (launcher.Frames.ChainWindow, launcher.Frames.CancelWindow, launcher.Frames.CancelledBy));
         Assert.Equal(old.LungeDistance, launcher.Frames.LungeDistance);
+        // L1 and R1 still follow it in its chain window, as they did when it was a basic attack.
+        Assert.Equal(SkillAttackCancels.Left | SkillAttackCancels.Right, launcher.CancelledByAttacks);
+        Assert.False(launcher.HoversInAir);
 
         var hit = Assert.Single(launcher.Hits);
         Assert.Equal(AttackKind.Launcher, hit.Kind);

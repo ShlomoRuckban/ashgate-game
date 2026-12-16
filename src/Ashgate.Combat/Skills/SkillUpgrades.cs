@@ -70,7 +70,8 @@ public sealed record SkillMilestone
 /// Something that changes a skill's numbers for one use (design.md, Skill tree: equipped items, passive skills and
 /// running buffs). The use snapshot applies every effect after the rank's base data and the modifier picks, then keeps
 /// the result inside the skill's limits. An effect changes numbers only: the hit list, the hits' live ticks, kinds,
-/// guard breaking and knockback mode, and so the attack ids, stay what the data and the picks made them. Nothing provides effects yet, so the list is empty in the game.
+/// guard breaking and knockback mode, and so the attack ids, stay what the data and the picks made them. Passive skills
+/// provide them now (<see cref="PassiveSkillEffect"/>); equipped items (M6) and running buffs join later.
 /// </summary>
 public abstract record SkillEffect
 {
@@ -82,4 +83,10 @@ public abstract record SkillEffect
 
     /// <summary>The cooldown this use of <paramref name="skill"/> starts.</summary>
     public virtual int CooldownTicks(SkillData skill, int cooldownTicks) => cooldownTicks;
+
+    /// <summary>
+    /// This use's perfect-guard window of <paramref name="skill"/>, in ticks from its start; only for a skill whose data has
+    /// one, and kept inside the data's limits afterwards (<see cref="SkillData.PerfectGuardTicksWith"/>).
+    /// </summary>
+    public virtual int PerfectGuardWindow(SkillData skill, int ticks) => ticks;
 }

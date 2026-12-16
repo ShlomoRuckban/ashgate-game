@@ -448,6 +448,12 @@ public static class SkillFeel
         int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge)
     {
         var problems = new List<string>();
+        // Passives take part through their effects at max rank: more MP to empty, and their damage on skills and basic attacks alike.
+        var passives = PassiveEffects.AtMaxRank(skills);
+        maxMp += passives.MaxMp;
+        var effects = passives.SkillEffects;
+        chains = WithDamagePercent(chains, passives.DamagePercent);
+        skills = skills.Where(s => !s.IsPassive).ToList();
         // Only skills in the set can be cancelled into, so only they may end a skill early.
         var ids = skills.Select(s => s.Id).ToHashSet();
         var linked = skills.Select(s => s with { CancelInto = s.CancelInto.Where(ids.Contains).ToList() }).ToList();
@@ -458,8 +464,8 @@ public static class SkillFeel
         var horizon = (int)Math.Ceiling(high * TicksPerSecond * 2);
         var rotations = new (string Name, List<ResolvedSkill> Skills)[]
         {
-            ("rank 1", normal.Select(s => s.Resolve(1)).ToList()),
-            ("max rank", normal.Select(s => s.AllVariants().Where(v => v.Rank == s.MaxRank)
+            ("rank 1", normal.Select(s => s.Resolve(1, effects)).ToList()),
+            ("max rank", normal.Select(s => s.AllVariants(effects).Where(v => v.Rank == s.MaxRank)
                 .OrderByDescending(v => (double)v.MpCost / Math.Max(1, v.CooldownTicks)).First()).ToList()),
         };
         foreach (var (name, rotation) in rotations)
@@ -473,7 +479,7 @@ public static class SkillFeel
         }
 
         // Only a follow-up that deals damage and isn't Wrath-gated ends a skill's damage window early.
-        var damaging = normal.Where(s => s.AllVariants().Any(v => v.TotalDamage > 0)).Select(s => s.Id).ToHashSet();
+        var damaging = normal.Where(s => s.AllVariants(effects).Any(v => v.TotalDamage > 0)).Select(s => s.Id).ToHashSet();
         var measured = normal.Select(s => s with { CancelInto = s.CancelInto.Where(damaging.Contains).ToList() }).ToList();
         var links = ChainLinks(chains);
         foreach (var withHitStop in new[] { false, true })
@@ -484,7 +490,7 @@ public static class SkillFeel
             {
                 double Share(double perTick) => basic > 0 ? perTick / basic : double.PositiveInfinity;
                 // One line per skill: the variant farthest outside the band (alone, or then a step 1 through its chain window), and how many are outside.
-                var outside = skill.AllVariants().Where(v => v.TotalDamage > 0)
+                var outside = skill.AllVariants(effects).Where(v => v.TotalDamage > 0)
                     .SelectMany(v => links.Where(l => HasChainLink(v.Data, v.Frames) && v.Data.CancelledByAttacks.Allows(l.Button))
                         .Select(l => (Variant: v, Name: $"{v.Name} then {l.Step.Id}", Share: Share(LinkedDamagePerTick(v, l.Step, l.SkillAt, withHitStop))))
                         .Prepend((Variant: v, Name: v.Name, Share: Share(DamagePerTick(v, withHitStop, tuning.MaxCountedRecoveryTicks)))))
@@ -505,6 +511,21 @@ public static class SkillFeel
         if (protectedRun.Ticks > tuning.MaxProtectedTicks)
             problems.Add($"chaining the skills and the dodge gives {protectedRun.Ticks} protected ticks in a row, more than {tuning.MaxProtectedTicks}{Bound(protectedRun)}");
         return problems;
+    }
+
+    /// <summary>The chains with every attack's damage raised by <paramref name="percent"/> (a damage passive, as basic attacks get it when they open).</summary>
+    private static AttackChainTuning WithDamagePercent(AttackChainTuning chains, int percent)
+    {
+        if (percent == 0) return chains;
+        AttackData Raised(AttackData a) => a with { Damage = DamageBonus.Apply(a.Damage, percent) };
+        return chains with
+        {
+            Left = chains.Left.Select(Raised).ToArray(),
+            Right = chains.Right.Select(Raised).ToArray(),
+            Air = chains.Air.Select(Raised).ToArray(),
+            DownAttack = Raised(chains.DownAttack),
+            Slam = Raised(chains.Slam),
+        };
     }
 
     private static int NextStartOffset(ResolvedSkill current, ResolvedSkill next, int? link) => NextStartOffset(current.Data, current.Frames, next.Id, link);

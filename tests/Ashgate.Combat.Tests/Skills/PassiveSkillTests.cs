@@ -1,0 +1,367 @@
+using System.Numerics;
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Players;
+using Ashgate.Combat.Skills;
+
+namespace Ashgate.Combat.Tests.Skills;
+
+/// <summary>Passive skills (design.md, Skill tree): permanent buffs raised with skill points, never started or slotted.</summary>
+public class PassiveSkillTests
+{
+    private const int Lots = 19;
+
+    private static SkillData Clean(SkillData skill)
+    {
+        var s = skill.Sanitized(out var problems);
+        Assert.Empty(problems);
+        return s;
+    }
+
+    private static SkillData Toughness => Clean(SkillSamples.Toughness);
+
+    private static SkillData Resolve => Clean(SkillSamples.Resolve);
+
+    private static SkillData Might => Clean(SkillSamples.Might);
+
+    /// <summary>The tree of <see cref="SkillTreeTests"/> with the three sample passives in the base section, learnable from level 1.</summary>
+    private static SkillTree NewTree()
+    {
+        var data = SkillTreeTests.Data with
+        {
+            Entries = [.. SkillTreeTests.Data.Entries, new() { SkillId = "warrior.toughness" }, new() { SkillId = "warrior.resolve" }, new() { SkillId = "warrior.might" }],
+        };
+        var tree = new SkillTree(data, [.. SkillTreeTests.Skills, Toughness, Resolve, Might]);
+        Assert.Empty(tree.Problems);
+        return tree;
+    }
+
+    private static void Learn(SkillTree tree, string id, int rank)
+    {
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock(id, Lots, Lots));
+        for (var r = 2; r <= rank; r++) Assert.Equal(SkillTreeResult.Done, tree.RankUp(id, Lots, Lots));
+    }
+
+    [Fact]
+    public void Learning_a_max_hp_passive_raises_max_hp_and_current_hp_by_its_ranks_amount_and_a_reset_removes_it()
+    {
+        var tree = NewTree();
+        var life = new PlayerLife(1, new PlayerLifeTuning { MaxHp = 200 });
+        life.TakeDamage(30, 1, null);
+        Assert.Equal((170, 200), (life.Hp, life.MaxHp));
+
+        Learn(tree, "warrior.toughness", 1);
+        life.SetBonusMaxHp(tree.Passives.MaxHp);
+        Assert.Equal((180, 210), (life.Hp, life.MaxHp));
+
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.toughness", Lots, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.toughness", Lots, Lots));
+        life.SetBonusMaxHp(tree.Passives.MaxHp);
+        Assert.Equal((200, 230), (life.Hp, life.MaxHp));
+
+        Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out var unlearned));
+        Assert.Contains("warrior.toughness", unlearned);
+        Assert.Equal(PassiveEffects.None, tree.Passives);
+        life.SetBonusMaxHp(tree.Passives.MaxHp);
+        Assert.Equal((200, 200), (life.Hp, life.MaxHp));
+    }
+
+    [Fact]
+    public void A_max_mp_bonus_raises_max_and_current_mp_and_dropping_it_keeps_mp_within_the_max()
+    {
+        var mp = new MpPool(new MpTuning { MaxMp = 100 });
+        Assert.True(mp.TrySpend(40));
+        mp.SetBonusMax(25);
+        Assert.Equal((85, 125), (mp.Current, mp.Max));
+        mp.Refill();
+        mp.SetBonusMax(0);
+        Assert.Equal((100, 100), (mp.Current, mp.Max));
+    }
+
+    [Fact]
+    public void A_dead_player_gets_the_max_hp_bonus_on_the_revive_not_before()
+    {
+        var life = new PlayerLife(1, new PlayerLifeTuning { MaxHp = 50 });
+        life.TakeDamage(50, 1, null);
+        life.SetBonusMaxHp(20);
+        Assert.Equal((0, 70), (life.Hp, life.MaxHp));
+        life.Revive(2, null);
+        Assert.Equal(70, life.Hp);
+    }
+
+    [Fact]
+    public void A_damage_passive_raises_the_damage_in_a_use_snapshot_and_a_running_snapshot_keeps_its_numbers()
+    {
+        var tree = NewTree();
+        Assert.True(tree.TryResolve("warrior.rise", out var before));
+        Learn(tree, "warrior.might", 2);
+        Assert.True(tree.TryResolve("warrior.rise", out var after));
+
+        var data = tree.SkillOf("warrior.rise")!;
+        Assert.Equal(data.Resolve(1).Hits.Select(h => h.Hit.Damage), before.Hits.Select(h => h.Hit.Damage));
+        // +20% at rank 2, rounded half up.
+        Assert.Equal(before.Hits.Select(h => DamageBonus.Apply(h.Hit.Damage, 20)), after.Hits.Select(h => h.Hit.Damage));
+        Assert.True(after.TotalDamage > before.TotalDamage);
+        // The snapshot taken before keeps its numbers; MP and cooldown don't change.
+        Assert.Equal(data.Resolve(1).TotalDamage, before.TotalDamage);
+        Assert.Equal((before.MpCost, before.CooldownTicks), (after.MpCost, after.CooldownTicks));
+    }
+
+    [Fact]
+    public void A_passive_learned_or_ranked_drops_every_cached_snapshot_and_a_forget_takes_it_back()
+    {
+        var tree = NewTree();
+        Learn(tree, "warrior.might", 1);
+        Assert.True(tree.TryResolve("warrior.rise", out var r1));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.might", Lots, Lots));
+        Assert.True(tree.TryResolve("warrior.rise", out var r2));
+        Assert.True(r2.TotalDamage > r1.TotalDamage);
+        Assert.Equal(SkillTreeResult.Done, tree.Forget("warrior.might"));
+        Assert.True(tree.TryResolve("warrior.rise", out var none));
+        Assert.Equal(tree.SkillOf("warrior.rise")!.Resolve(1).TotalDamage, none.TotalDamage);
+    }
+
+    [Fact]
+    public void One_passive_with_both_kinds_applies_both()
+    {
+        var tree = NewTree();
+        Learn(tree, "warrior.resolve", 3);
+        var p = tree.Passives;
+        Assert.Equal(6, p.DamageResistancePercent);
+        Assert.Equal(150, p.WrathRollMaxAdd);
+        Assert.Equal(0, p.WrathRollMinAdd);
+        // No damage part: a use snapshot is unchanged.
+        Assert.True(tree.TryResolve("warrior.rise", out var use));
+        Assert.Equal(tree.SkillOf("warrior.rise")!.Resolve(1).TotalDamage, use.TotalDamage);
+
+        // The resistance takes its share off a landed hit (the resolver's own record of the target).
+        var world = new Dictionary<ulong, TargetSnapshot> { [100] = new(false, false, Team.Players, HpLeft: 200, DamageResistance: p.DamageResistancePercent) };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null);
+        resolver.RegisterAttack(new AttackSpec("swing", 50));
+        Assert.True(resolver.BeginActivation(1, "swing", 1, Team.Enemies));
+        resolver.Submit(new HitClaim(1, 100, "swing", 1, 10, world[100]));
+        Assert.Equal(47, Assert.Single(resolver.Resolve()).Damage);
+    }
+
+    [Fact]
+    public void Passives_of_several_skills_add_up()
+    {
+        var tree = NewTree();
+        Learn(tree, "warrior.toughness", 2);
+        Learn(tree, "warrior.resolve", 1);
+        Learn(tree, "warrior.might", 1);
+        Assert.Equal(new PassiveEffects { MaxHp = 20, DamageResistancePercent = 2, WrathRollMaxAdd = 50, DamagePercent = 10 }, tree.Passives);
+    }
+
+    [Theory]
+    [InlineData(10, 0, 30, 7)] // super armor alone, as before
+    [InlineData(10, 10, 0, 9)]
+    [InlineData(100, 30, 30, 49)] // they multiply: 30% and 30% leave 49%
+    [InlineData(5, 0, 30, 4)] // 3.5 rounds away from zero
+    [InlineData(1, 99, 0, 1)]
+    [InlineData(10, 100, 30, 0)]
+    public void A_passive_resistance_multiplies_with_super_armor(int damage, int passive, int superArmor, int dealt)
+    {
+        var world = new Dictionary<ulong, TargetSnapshot>
+        {
+            [100] = new(false, false, Team.Players, HpLeft: 500, SuperArmor: superArmor > 0 ? superArmor : null, DamageResistance: passive),
+        };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null);
+        resolver.RegisterAttack(new AttackSpec("swing", damage));
+        Assert.True(resolver.BeginActivation(1, "swing", 1, Team.Enemies));
+        resolver.Submit(new HitClaim(1, 100, "swing", 1, 10, world[100]));
+        Assert.Equal(dealt, Assert.Single(resolver.Resolve()).Damage);
+    }
+
+    [Fact]
+    public void A_damage_passive_raises_a_basic_attacks_damage_when_it_opens_and_not_a_skill_snapshots_twice()
+    {
+        var percent = new Dictionary<ulong, int> { [1] = 20 };
+        var world = new Dictionary<ulong, TargetSnapshot> { [100] = new(false, false, Team.Enemies, HpLeft: 500) };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null, damagePercentOf: id => percent.GetValueOrDefault(id));
+        resolver.RegisterAttack(new AttackSpec("L1", 12, PoiseDamage: 5, BreakDamage: 9));
+        resolver.RegisterAttack(new AttackSpec("warrior.rise.h1", 14));
+
+        HitEvent Swing(string attack, long activation, AttackSpec? use = null)
+        {
+            Assert.True(resolver.BeginActivation(1, attack, activation, Team.Players, use: use));
+            resolver.Submit(new HitClaim(1, 100, attack, activation, 10 + activation, world[100]));
+            return Assert.Single(resolver.Resolve());
+        }
+
+        var basic = Swing("L1", 1);
+        Assert.Equal((14, 6, 11), (basic.Damage, basic.PoiseDamage, basic.BreakDamage));
+        // The percent is read when the activation opens: one opened after it changes keeps the new value only.
+        percent[1] = 0;
+        Assert.Equal(12, Swing("L1", 2).Damage);
+        percent[1] = 20;
+        // A skill's use snapshot already carries the passives, so the resolver adds nothing on top.
+        Assert.Equal(17, Swing("warrior.rise.h1", 3, new AttackSpec("warrior.rise.h1", 17)).Damage);
+    }
+
+    [Fact]
+    public void An_enemy_attacker_gets_no_damage_percent()
+    {
+        var world = new Dictionary<ulong, TargetSnapshot> { [100] = new(false, false, Team.Players, HpLeft: 500) };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null, damagePercentOf: _ => 0);
+        resolver.RegisterAttack(new AttackSpec("bite", 10));
+        Assert.True(resolver.BeginActivation(7, "bite", 1, Team.Enemies));
+        resolver.Submit(new HitClaim(7, 100, "bite", 1, 10, world[100]));
+        Assert.Equal(10, Assert.Single(resolver.Resolve()).Damage);
+    }
+
+    [Fact]
+    public void A_passive_cant_be_put_in_a_slot_has_no_cost_or_cooldown_and_never_starts()
+    {
+        var tree = NewTree();
+        Learn(tree, "warrior.toughness", 1);
+        var bar = new Skillbar(tree);
+        for (var slot = 1; slot <= Skillbar.SlotCount; slot++) Assert.Equal(SkillbarResult.NotSlottable, bar.Assign(slot, "warrior.toughness"));
+        Assert.All(Enumerable.Range(1, Skillbar.SlotCount), slot => Assert.Null(bar.SkillAt(slot)));
+
+        var skill = Toughness;
+        Assert.Equal((0, 0, false), (skill.MpCost, skill.CooldownTicks, skill.Slottable));
+        Assert.Empty(skill.Hits);
+        Assert.Empty(skill.AllVariants());
+        Assert.False(skill.TryResolve(1, [], out _, out var reason));
+        Assert.Contains("passive", reason);
+        Assert.False(tree.TryResolve("warrior.toughness", out _));
+    }
+
+    [Fact]
+    public void Sanitizing_a_passive_drops_what_only_a_skill_that_starts_has()
+    {
+        var raw = SkillSamples.Lunge with { Id = "warrior.odd", Role = SkillRole.Passive, Passive = [new PassiveEffects { MaxHp = 5 }] };
+        var s = raw.Sanitized(out var problems);
+        Assert.Equal(SkillRole.Passive, s.Role);
+        Assert.Equal((0, 0, false), (s.MpCost, s.CooldownTicks, s.Slottable));
+        Assert.Empty(s.Hits);
+        Assert.Empty(s.Ranks);
+        Assert.Empty(s.Milestones);
+        Assert.Empty(s.CancelInto);
+        Assert.Contains(problems, p => p.Contains("MpCost"));
+        Assert.Contains(problems, p => p.Contains("CooldownTicks"));
+        Assert.Contains(problems, p => p.Contains("Hits"));
+        Assert.Contains(problems, p => p.Contains("Ranks"));
+        Assert.Contains(problems, p => p.Contains("Milestones"));
+        Assert.Contains(problems, p => p.Contains("CancelInto"));
+        Assert.Equal(new PassiveEffects { MaxHp = 5 }, s.PassiveAt(1));
+        // Sanitizing the result again finds nothing.
+        s.Sanitized(out var again);
+        Assert.Empty(again);
+    }
+
+    [Fact]
+    public void Passive_effects_on_a_skill_that_starts_are_dropped_and_out_of_range_values_are_clamped()
+    {
+        var normal = SkillSamples.Rise with { Passive = [new PassiveEffects { MaxHp = 5 }] };
+        Assert.Empty(normal.Sanitized(out var lines).Passive);
+        Assert.Contains(lines, l => l.Contains("only for a Passive skill"));
+
+        var wild = SkillSamples.Passive("warrior.wild", new PassiveEffects { MaxHp = -5, DamageResistancePercent = 150, PerfectGuardTicks = 99, DamagePercent = 5000 });
+        var s = wild.Sanitized(out var problems);
+        Assert.Equal(new PassiveEffects { MaxHp = 0, DamageResistancePercent = 100, PerfectGuardTicks = SkillData.MaxPerfectGuardTicks, DamagePercent = SkillData.MaxDamagePercent },
+            s.PassiveAt(1));
+        Assert.Equal(4, problems.Count);
+    }
+
+    [Fact]
+    public void A_rank_without_effects_keeps_the_rank_belows_and_more_entries_than_ranks_are_dropped()
+    {
+        var s = (SkillSamples.Passive("warrior.short", new PassiveEffects { MaxHp = 10 }, new PassiveEffects { MaxHp = 25 }) with { MaxRank = 4 }).Sanitized(out var problems);
+        Assert.Empty(problems);
+        Assert.Equal([0, 10, 25, 25, 25], Enumerable.Range(0, 5).Select(r => s.PassiveAt(r).MaxHp));
+
+        var tooMany = (SkillSamples.Passive("warrior.long", Enumerable.Range(1, 7).Select(r => new PassiveEffects { MaxHp = r }).ToArray()) with { MaxRank = 5 })
+            .Sanitized(out var lines);
+        Assert.Equal(5, tooMany.Passive.Count);
+        Assert.Single(lines);
+    }
+
+    [Fact]
+    public void A_passive_with_no_effects_is_reported()
+    {
+        SkillSamples.Passive("warrior.empty").Sanitized(out var problems);
+        Assert.Contains(problems, p => p.Contains("does nothing"));
+    }
+
+    /// <summary>A guard skill: guard window ticks 0 to 30, a 4-tick perfect-guard window (the Guard's is 8).</summary>
+    private static SkillData GuardSkill => Clean(SkillSamples.Plain("warrior.wall", 6, 4, 30, 300, 10, SkillSamples.Hit(6, 9, 10)) with
+    {
+        GuardWindow = new(0, 30), PerfectGuardTicks = 4,
+    });
+
+    [Fact]
+    public void A_perfect_guard_passive_lengthens_a_skill_guards_window_but_keeps_it_shorter_than_the_guards()
+    {
+        var skill = GuardSkill;
+        Assert.Equal(4, skill.Resolve(1).PerfectGuardTicks);
+        Assert.Equal(6, skill.Resolve(1, new PassiveEffects { PerfectGuardTicks = 2 }.SkillEffects).PerfectGuardTicks);
+        // The Guard (Q) has 8: the skill's reachable window stays at 7 at most.
+        Assert.Equal(7, skill.Resolve(1, new PassiveEffects { PerfectGuardTicks = 20 }.SkillEffects).PerfectGuardTicks);
+        // A skill without a perfect window doesn't get one.
+        var plain = skill with { PerfectGuardTicks = 0 };
+        Assert.Equal(0, plain.Resolve(1, new PassiveEffects { PerfectGuardTicks = 3 }.SkillEffects).PerfectGuardTicks);
+    }
+
+    [Fact]
+    public void The_skill_window_lists_a_passives_effects_now_and_at_the_next_rank()
+    {
+        var tree = NewTree();
+        var bar = new Skillbar(tree);
+        SkillWindowRow Row() => SkillWindowView.Build(bar, Lots, Lots).SelectMany(s => s.Rows).Single(r => r.SkillId == "warrior.resolve");
+
+        var before = Row();
+        Assert.Equal(new PassiveEffects { DamageResistancePercent = 2, WrathRollMaxAdd = 50 }, before.Passive);
+        Assert.Null(before.NextPassive);
+        Assert.False(before.Slottable);
+        Assert.Equal((0, 0, 0), (before.MpCost, before.CooldownTicks, before.Damage));
+
+        Learn(tree, "warrior.resolve", 2);
+        var after = Row();
+        Assert.Equal(4, after.Passive!.DamageResistancePercent);
+        Assert.Equal(6, after.NextPassive!.DamageResistancePercent);
+        Assert.Equal("damage taken -4%, perfect-guard Wrath roll 0 to +100", SkillWindowView.Describe(after.Passive));
+        Assert.Equal("max HP +10", SkillWindowView.Describe(SkillSamples.Toughness.PassiveAt(1)));
+        Assert.Equal("no effect", SkillWindowView.Describe(PassiveEffects.None));
+        Assert.Null(SkillWindowView.Build(bar, Lots, Lots).SelectMany(s => s.Rows).Single(r => r.SkillId == "warrior.rise").Passive);
+    }
+
+    [Fact]
+    public void The_shown_numbers_of_a_skill_not_learned_yet_include_the_learned_passives()
+    {
+        var tree = NewTree();
+        var bar = new Skillbar(tree);
+        int StompDamage() => SkillWindowView.Build(bar, Lots, Lots).SelectMany(s => s.Rows).Single(r => r.SkillId == "warrior.stomp").Damage;
+        var plain = StompDamage();
+        Learn(tree, "warrior.might", 5);
+        Assert.Equal(DamageBonus.Apply(plain, 50), StompDamage());
+    }
+
+    [Fact]
+    public void The_feel_checks_count_a_max_mp_passive_at_max_rank()
+    {
+        // The sample set's rotation empties 100 MP inside the window; a passive giving 2000 MP at max rank (400 at rank 1) keeps it from emptying in time.
+        var skills = SkillSamples.Set.Select(Clean).ToList();
+        var chains = new AttackChainTuning();
+        var tuning = new SkillFeelTuning();
+        Assert.Empty(SkillFeel.Problems(skills, chains, 100, 5, tuning));
+        var deep = Clean(SkillSamples.Passive("warrior.deep", Enumerable.Range(1, 5).Select(r => new PassiveEffects { MaxMp = 400 * r }).ToArray()));
+        var withPassive = SkillFeel.Problems([.. skills, deep], chains, 100, 5, tuning);
+        Assert.Contains(withPassive, p => p.Contains("rotation") && p.Contains("2100 MP"));
+    }
+
+    [Fact]
+    public void The_feel_checks_apply_a_damage_passive_to_skills_and_basic_attacks_alike()
+    {
+        var skills = SkillSamples.Set.Select(Clean).ToList();
+        var chains = new AttackChainTuning();
+        var tuning = new SkillFeelTuning();
+        var plain = SkillFeel.Problems(skills, chains, 100, 5, tuning).Where(p => p.Contains("times the plain LMB chain")).ToList();
+        var boosted = SkillFeel.Problems([.. skills, Might], chains, 100, 5, tuning).Where(p => p.Contains("times the plain LMB chain")).ToList();
+        // Raising both sides by the same percent keeps each skill's share (to rounding): the same skills stay in or out of the band.
+        Assert.Equal(plain.Select(Skill), boosted.Select(Skill));
+
+        static string Skill(string line) => line[..line.IndexOf(' ')];
+    }
+}

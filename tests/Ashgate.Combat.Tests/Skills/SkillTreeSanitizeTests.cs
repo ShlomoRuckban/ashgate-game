@@ -26,14 +26,25 @@ public class SkillTreeSanitizeTests
     }
 
     [Fact]
-    public void A_stat_node_entry_is_refused()
+    public void An_entry_that_is_no_skill_is_refused_stats_come_from_passive_skills()
     {
         var fixedData = Fix(With(new SkillTreeEntry { SkillId = "warrior.stat.strength", RequiredLevel = 2 }), out var problems);
         Assert.DoesNotContain(fixedData.Entries, e => e.SkillId == "warrior.stat.strength");
         Assert.Equal(SkillTreeTests.Data.Entries.Count, fixedData.Entries.Count);
         var line = Assert.Single(problems);
         Assert.Contains("warrior.stat.strength", line);
-        Assert.Contains("no stat nodes", line);
+        Assert.Contains("stat bonuses are passive skills", line);
+    }
+
+    [Fact]
+    public void A_passive_skill_entry_is_kept()
+    {
+        var passive = SkillSamples.Toughness.Sanitized(out var skillProblems);
+        Assert.Empty(skillProblems);
+        var data = SkillTreeTests.Data with { Entries = [.. SkillTreeTests.Data.Entries, new SkillTreeEntry { SkillId = passive.Id, RequiredLevel = 2 }] };
+        var fixedData = data.Sanitized([.. SkillTreeTests.Skills, passive], out var problems);
+        Assert.Empty(problems);
+        Assert.Contains(fixedData.Entries, e => e.SkillId == passive.Id && e.RequiredLevel == 2);
     }
 
     [Fact]

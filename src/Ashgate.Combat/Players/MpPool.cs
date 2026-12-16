@@ -25,7 +25,25 @@ public sealed class MpPool
     /// <summary>What sanitizing fixed in the tuning it was given.</summary>
     public IReadOnlyList<string> Problems { get; }
 
-    public int Max => Tuning.MaxMp;
+    /// <summary>The data's max MP plus <see cref="BonusMax"/>.</summary>
+    public int Max => Tuning.MaxMp + BonusMax;
+
+    /// <summary>Max MP added on top of the data's (learned passive skills).</summary>
+    public int BonusMax { get; private set; }
+
+    /// <summary>
+    /// Sets <see cref="BonusMax"/> (0 to <see cref="MpTuning.MaxMaxMp"/>). MP rises by what the max rises and stays within the
+    /// new max when it falls.
+    /// </summary>
+    public void SetBonusMax(int bonus)
+    {
+        bonus = Math.Clamp(bonus, 0, MpTuning.MaxMaxMp);
+        var change = bonus - BonusMax;
+        if (change == 0) return;
+        BonusMax = bonus;
+        Current = Math.Clamp(Current + Math.Max(0, change), 0, Max);
+        if (Current >= Max) _units = 0;
+    }
 
     public int Current { get; private set; }
 

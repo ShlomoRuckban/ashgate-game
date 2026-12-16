@@ -12,6 +12,8 @@ namespace Ashgate.Combat.Skills;
 /// <param name="Damage">The snapshot's damage over all its hits.</param>
 /// <param name="PickNeeded">The milestone the skill's rank has reached without a pick; it can't rank up until one is picked.</param>
 /// <param name="Slot">The skillbar slot holding it, or 0.</param>
+/// <param name="Passive">A passive skill's effects at its rank (rank 1's while not learned); null for a skill that starts.</param>
+/// <param name="NextPassive">A passive's effects at the next rank, or null (at max rank, not learned, or not a passive).</param>
 public sealed record SkillWindowRow(
     string SkillId,
     SkillSection Section,
@@ -29,7 +31,9 @@ public sealed record SkillWindowRow(
     SkillMilestone? PickNeeded,
     IReadOnlyList<string> Picks,
     bool Slottable,
-    int Slot)
+    int Slot,
+    PassiveEffects? Passive = null,
+    PassiveEffects? NextPassive = null)
 {
     public bool Learned => Rank > 0;
 }
@@ -61,14 +65,35 @@ public static class SkillWindowView
         var learned = tree.Find(skill.Id);
         ResolvedSkill? use = null;
         if (learned is not null) tree.TryResolve(skill.Id, out use);
-        else if (skill.TryResolve(1, [], tree.Effects, out var first, out _)) use = first;
+        else if (skill.TryResolve(1, [], tree.UseEffects, out var first, out _)) use = first;
         var pick = learned is null ? null : skill.Milestones.FirstOrDefault(m => m.Rank == learned.Rank && tree.NeedsPick(skill.Id));
         return new SkillWindowRow(
             skill.Id, skill.Section, skill.Role, entry.RequiredLevel, entry.Prerequisite,
             learned?.Rank ?? 0, skill.MaxRank, tree.Data.PointsPerRank,
             use?.MpCost ?? skill.MpCost, use?.CooldownTicks ?? skill.CooldownTicks, use?.TotalDamage ?? 0,
             tree.CanUnlock(skill.Id, level, pointsEarned), tree.CanRankUp(skill.Id, level, pointsEarned),
-            pick, learned?.Modifiers ?? [], skill.Slottable, bar.SlotOf(skill.Id));
+            pick, learned?.Modifiers ?? [], skill.Slottable, bar.SlotOf(skill.Id),
+            skill.IsPassive ? skill.PassiveAt(Math.Max(1, learned?.Rank ?? 1)) : null,
+            skill.IsPassive && learned is not null && learned.Rank < skill.MaxRank ? skill.PassiveAt(learned.Rank + 1) : null);
+    }
+
+    /// <summary>
+    /// A short placeholder line for what a passive does, for example <c>max HP +20, damage taken -4%</c> (PROVENANCE.md).
+    /// "no effect" when it does nothing.
+    /// </summary>
+    public static string Describe(PassiveEffects effects)
+    {
+        ArgumentNullException.ThrowIfNull(effects);
+        var c = CultureInfo.InvariantCulture;
+        var parts = new List<string>();
+        if (effects.MaxHp != 0) parts.Add(string.Create(c, $"max HP {Signed(effects.MaxHp)}"));
+        if (effects.MaxMp != 0) parts.Add(string.Create(c, $"max MP {Signed(effects.MaxMp)}"));
+        if (effects.DamagePercent != 0) parts.Add(string.Create(c, $"damage {Signed(effects.DamagePercent)}%"));
+        if (effects.DamageResistancePercent != 0) parts.Add(string.Create(c, $"damage taken {Signed(-effects.DamageResistancePercent)}%"));
+        if (effects.WrathRollMinAdd != 0 || effects.WrathRollMaxAdd != 0)
+            parts.Add(string.Create(c, $"perfect-guard Wrath roll {Signed(effects.WrathRollMinAdd)} to {Signed(effects.WrathRollMaxAdd)}"));
+        if (effects.PerfectGuardTicks != 0) parts.Add(string.Create(c, $"skill perfect guard {Signed(effects.PerfectGuardTicks)} ticks"));
+        return parts.Count == 0 ? "no effect" : string.Join(", ", parts);
     }
 
     /// <summary>

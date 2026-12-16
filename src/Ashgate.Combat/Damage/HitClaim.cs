@@ -137,10 +137,11 @@ public enum Team
 /// is the raised guard, or null when the target isn't guarding. <see cref="HpLeft"/> is the
 /// HP of a target that can die, or null for one that never dies (the training dummy).
 /// <see cref="SuperArmor"/> is the damage resistance in percent (0 to 100) while the target's super armor window is open on
-/// that tick, or null without super armor.
+/// that tick, or null without super armor. <see cref="DamageResistance"/> is the target's lasting damage resistance in percent
+/// (a player's learned passives), taken off every landed hit; it multiplies with the super armor's.
 /// </summary>
 public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null, int? HpLeft = null,
-    int? SuperArmor = null);
+    int? SuperArmor = null, int DamageResistance = 0);
 
 /// <summary>
 /// A client's report that a hitbox touched a target: the attacker, the target,

@@ -77,7 +77,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     [Fact]
     public void Every_shipped_rank_above_1_changes_a_number_never_lowers_damage_or_raises_mp_or_cooldown()
     {
-        foreach (var skill in ShippedSkills.Load(out _))
+        foreach (var skill in ShippedSkills.Load(out _).Where(s => !s.IsPassive))
             for (var rank = 2; rank <= skill.MaxRank; rank++)
             {
                 var below = skill.Resolve(rank - 1);
@@ -92,6 +92,46 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
                     Assert.True(at.Hits[i].Hit.Damage >= below.Hits[i].Hit.Damage,
                         $"{skill.Id} rank {rank} hit {i + 1} damage {below.Hits[i].Hit.Damage} -> {at.Hits[i].Hit.Damage}");
             }
+    }
+
+    [Fact]
+    public void Every_shipped_passive_rank_raises_an_effect_and_lowers_none()
+    {
+        var passives = ShippedSkills.Load(out _).Where(s => s.IsPassive).ToList();
+        Assert.NotEmpty(passives);
+        foreach (var skill in passives)
+        {
+            Assert.False(skill.PassiveAt(1).IsNone, $"{skill.Id} rank 1 does nothing");
+            for (var rank = 2; rank <= skill.MaxRank; rank++)
+            {
+                var below = skill.PassiveAt(rank - 1);
+                var at = skill.PassiveAt(rank);
+                int[] Values(PassiveEffects p) => [p.MaxHp, p.MaxMp, p.DamagePercent, p.DamageResistancePercent, p.WrathRollMaxAdd - p.WrathRollMinAdd, p.PerfectGuardTicks];
+                Assert.True(at != below, $"{skill.Id} rank {rank} changes nothing");
+                Assert.All(Values(at).Zip(Values(below)), v => Assert.True(v.First >= v.Second, $"{skill.Id} rank {rank} lowers an effect: {at} after {below}"));
+            }
+        }
+    }
+
+    [Fact]
+    public void The_warrior_ships_a_stat_passive_and_one_of_both_kinds_in_the_base_section()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var tree = new SkillTree(ShippedSkills.Tree(), skills);
+        var toughness = skills.Single(s => s.Id == "warrior.toughness");
+        var resolve = skills.Single(s => s.Id == "warrior.steady_resolve");
+        Assert.All([toughness, resolve], s =>
+        {
+            Assert.Equal((SkillRole.Passive, SkillSection.Base, false), (s.Role, s.Section, s.Slottable));
+            Assert.Contains(tree.Data.Entries, e => e.SkillId == s.Id);
+            Assert.False(tree.IsLearned(s.Id));
+        });
+        // Stats only: max HP per rank.
+        Assert.Equal([10, 20, 30, 40, 50], Enumerable.Range(1, 5).Select(r => toughness.PassiveAt(r).MaxHp));
+        Assert.Equal(PassiveEffects.None, toughness.PassiveAt(5) with { MaxHp = 0 });
+        // Both kinds: a little damage resistance (a stat) and a wider perfect-guard Wrath roll (a rule).
+        Assert.Equal([2, 4, 6, 8, 10], Enumerable.Range(1, 5).Select(r => resolve.PassiveAt(r).DamageResistancePercent));
+        Assert.Equal([50, 100, 150, 200, 250], Enumerable.Range(1, 5).Select(r => resolve.PassiveAt(r).WrathRollMaxAdd));
     }
 
     [Fact]

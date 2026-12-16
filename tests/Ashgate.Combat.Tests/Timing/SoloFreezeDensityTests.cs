@@ -342,8 +342,10 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var basicSet = skills.Where(s => s.Id == launcher.Id || s.Id is ShieldBlastId or SideSwingId).ToList();
         Assert.Equal(3, basicSet.Count);
         var mostHitStop = basicSet.ToDictionary(s => s.Id, s => s.AllVariants().MaxBy(v => v.TotalHitStopTicks)!);
-        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), basicSet, mostHitStop, launcher.Id, ShippedSkills.Input(),
-            ShippedSkills.Mp());
+        // Passives at max rank: their max MP lets more skills start; they add no hits, so no hit-stop.
+        var mp = ShippedSkills.Mp();
+        mp = mp with { MaxMp = mp.MaxMp + PassiveEffects.AtMaxRank(skills).MaxMp };
+        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), basicSet, mostHitStop, launcher.Id, ShippedSkills.Input(), mp);
     }
 
     private static AttackData ToAttack(Dictionary<string, string> f)

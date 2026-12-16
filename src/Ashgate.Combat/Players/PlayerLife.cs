@@ -62,7 +62,25 @@ public sealed class PlayerLife
 
     public int Hp { get; private set; }
 
-    public int MaxHp => Tuning.MaxHp;
+    /// <summary>The data's max HP plus <see cref="BonusMaxHp"/>.</summary>
+    public int MaxHp => Tuning.MaxHp + BonusMaxHp;
+
+    /// <summary>Max HP added on top of the data's (learned passive skills).</summary>
+    public int BonusMaxHp { get; private set; }
+
+    /// <summary>
+    /// Sets <see cref="BonusMaxHp"/> (0 to <see cref="PlayerLifeTuning.MaxMaxHp"/>). A living player's HP rises by what the
+    /// max rises and stays within the new max when it falls; a dead player stays at 0.
+    /// </summary>
+    public void SetBonusMaxHp(int bonus)
+    {
+        bonus = Math.Clamp(bonus, 0, PlayerLifeTuning.MaxMaxHp);
+        var change = bonus - BonusMaxHp;
+        if (change == 0) return;
+        BonusMaxHp = bonus;
+        if (State != LifeState.Living) return;
+        Hp = Math.Clamp(Hp + Math.Max(0, change), 1, MaxHp);
+    }
 
     public LifeState State { get; private set; } = LifeState.Living;
 

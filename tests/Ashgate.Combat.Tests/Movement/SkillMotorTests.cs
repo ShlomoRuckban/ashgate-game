@@ -556,6 +556,43 @@ public class SkillMotorTests
     }
 
     [Fact]
+    public void A_perfect_guard_skill_started_soon_after_q_gets_no_perfect_window()
+    {
+        var r = new Rig([S(Bulwark with { PerfectGuardTicks = 8 })]);
+        var t0 = r.Sim.Now;
+        r.Sim.GuardHeld = true;
+        r.Sim.Tick(CommandKind.Guard);
+        r.Sim.IdleUntil(t0 + 8);
+        r.Sim.GuardHeld = false;
+        var released = r.Sim.Now;
+        r.Sim.IdleUntil(t0 + 20);
+        r.Sim.Key(4);
+        r.Sim.IdleUntil(r.Sim.Now + 15);
+        var start = Assert.Single(r.Sim.SkillStarts()).Tick;
+        Assert.True(start - released < r.Motor.Guard.FreshPressTicks, $"skill started {start - released} ticks after Q's release");
+
+        Assert.False(r.Motor.SkillPerfectGuard);
+        Assert.Equal(0, r.Motor.GuardFor(-1, start)!.Value.PerfectGuardTicks);
+        Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 2));
+    }
+
+    [Theory]
+    [InlineData(8, false)]
+    [InlineData(0, true)]
+    public void Starting_a_perfect_guard_skill_counts_as_a_q_press_for_the_next_fresh_press(int perfectTicks, bool fresh)
+    {
+        var r = new Rig([S(Bulwark with { PerfectGuardTicks = perfectTicks })]);
+        r.Sim.Key(4);
+        var start = Assert.Single(r.Sim.SkillStarts()).Tick;
+        Assert.Equal(perfectTicks > 0, r.Motor.SkillPerfectGuard);
+        r.Sim.IdleUntil(start + 9);
+        r.Sim.GuardHeld = true;
+        var e = r.Sim.Tick(CommandKind.Guard);
+
+        Assert.Equal(fresh, e.HasFlag(MotorEvents.FreshGuardPress));
+    }
+
+    [Fact]
     public void The_guard_q_is_still_broken_by_an_orange_hit()
     {
         var r = new Rig();

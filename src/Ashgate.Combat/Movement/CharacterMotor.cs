@@ -212,8 +212,17 @@ public sealed class CharacterMotor
     /// <summary>Guard up, as of the last <see cref="Step"/>.</summary>
     public bool IsGuarding => State == MotorState.Guarding;
 
-    /// <summary>Ticks in a row with Q released, as of the last <see cref="Step"/> (0 while held; large before any press).</summary>
+    /// <summary>
+    /// Ticks in a row with Q released, as of the last <see cref="Step"/> (0 while held; large before any press). Starting a skill
+    /// with a perfect-guard window sets it to 0 like a Q press.
+    /// </summary>
     public int GuardReleasedTicks { get; private set; } = ManyTicks;
+
+    /// <summary>
+    /// The latest perfect-guard skill use started with Q released for at least <see cref="GuardTuning.FreshPressTicks"/>, so it
+    /// gets its perfect-guard window; otherwise that use's guard window only blocks.
+    /// </summary>
+    public bool SkillPerfectGuard { get; private set; }
 
     /// <summary>Ticks of pushback left.</summary>
     public int PushbackTicksLeft => _pushTicksLeft;
@@ -276,12 +285,13 @@ public sealed class CharacterMotor
     /// <summary>
     /// The guard the hit resolver sees (<see cref="TargetSnapshot.Guard"/>): the raised Guard with its perfect-guard window
     /// from <paramref name="freshPressTick"/>; a skill's guard window, which holds orange attacks, with the skill's perfect-guard
-    /// window from <paramref name="skillStartTick"/> (the world tick the running skill started, -1 for none); or null when
+    /// window from <paramref name="skillStartTick"/> (the world tick the running skill started, -1 for none; none for a use that
+    /// started without a fresh guard budget, <see cref="SkillPerfectGuard"/>); or null when
     /// neither is up. Both ticks are on the claims' clock.
     /// </summary>
     public GuardSnapshot? GuardFor(long freshPressTick, long skillStartTick = -1) =>
         IsGuarding ? new GuardSnapshot(freshPressTick, Guard.PerfectGuardTicks, Guard.ArcDegrees)
-        : InSkillGuard ? new GuardSnapshot(skillStartTick, Chain.Skill!.Data.PerfectGuardTicks, Guard.ArcDegrees, HoldsGuardBreak: true)
+        : InSkillGuard ? new GuardSnapshot(skillStartTick, SkillPerfectGuard ? Chain.Skill!.Data.PerfectGuardTicks : 0, Guard.ArcDegrees, HoldsGuardBreak: true)
         : null;
 
     /// <summary>World ground direction (X, Z) of the current or last dodge, unit length.</summary>
@@ -830,6 +840,7 @@ public sealed class CharacterMotor
         _attackLockTicks = 0;
         PushbackVelocity = Vector2.Zero;
         GuardReleasedTicks = ManyTicks;
+        SkillPerfectGuard = false;
         _airTicks = 0;
         _coyote = false;
         _onFloor = false;
@@ -1046,6 +1057,12 @@ public sealed class CharacterMotor
         _skillPressDirection = press.Direction;
         var launcher = skill.Id == skills.LaunchSkillId;
         Chain.StartSkill(skill, launcher);
+        if (skill.Data.PerfectGuardTicks > 0)
+        {
+            // Q and perfect-guard skills share one fresh-press budget: the start counts as a guard press.
+            SkillPerfectGuard = GuardReleasedTicks >= Guard.FreshPressTicks;
+            GuardReleasedTicks = 0;
+        }
         started = MotorEvents.AttackStarted | MotorEvents.SkillStarted | (launcher ? MotorEvents.LauncherStarted : MotorEvents.None);
         return true;
     }

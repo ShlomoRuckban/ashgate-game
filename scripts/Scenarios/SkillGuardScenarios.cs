@@ -34,6 +34,13 @@ public abstract class SkillGuardPostScenario : Scenario
     private bool _staggered;
     private (int Damage, int Flinches, int Guarded, int Perfect) _before;
     private (int Damage, int Flinches, int Guarded, int Perfect) _after;
+    private int _qFrame = -1;
+    private bool _guardRaised;
+    private int _releasedBeforeStart = -1;
+    private bool _startedFresh;
+
+    /// <summary>The swing's warning ticks left on the frame a two-frame Q tap starts, or -1 for none.</summary>
+    protected virtual int QTapAtTicksLeft => -1;
 
     /// <summary>The colour of the post's swing the skill meets.</summary>
     protected abstract WarningColour Colour { get; }
@@ -55,6 +62,8 @@ public abstract class SkillGuardPostScenario : Scenario
             {
                 TestSkill.Learn(ctx, GuardSkill(), Slot);
                 SparringSetup.Face(ctx);
+                // A raised Q turns the body to the camera; looking at the post keeps the player facing it.
+                if (QTapAtTicksLeft >= 0) PostHitLog.GuardCamera(ctx);
                 _post = SparringSetup.Post(ctx);
                 _log.Start(ctx, _post);
             }, "test skill with a guard window on key 4; the post in front of the player");
@@ -64,6 +73,18 @@ public abstract class SkillGuardPostScenario : Scenario
                 ctx.Log($"key {_keyFrame}, hit seen {_hitFrame}, first touch {_touchAfterStart} ticks after the skill's start");
                 return _hitFrame > 0 && _touchAfterStart >= 0 && _touchAfterStart <= 30
                     && (TouchInPerfectWindow ? _touchAfterStart < PerfectTicks : _touchAfterStart >= PerfectTicks);
+            });
+        if (QTapAtTicksLeft < 0)
+            s.Check(Last, "the skill started fresh: Q never raised, released long enough, and the use got its perfect window", ctx =>
+            {
+                ctx.Log($"Q released {_releasedBeforeStart} ticks before the start, guard raised {_guardRaised}, fresh {_startedFresh}");
+                return !_guardRaised && _releasedBeforeStart >= DodgeSetup.Player(ctx).Motor.Guard.FreshPressTicks && _startedFresh;
+            });
+        else
+            s.Check(Last, "Q went up and came down less than its fresh-press ticks before the start, so the use got no perfect window", ctx =>
+            {
+                ctx.Log($"Q tap {_qFrame}, released {_releasedBeforeStart} ticks before the start, guard raised {_guardRaised}, fresh {_startedFresh}");
+                return _guardRaised && _releasedBeforeStart >= 0 && _releasedBeforeStart < DodgeSetup.Player(ctx).Motor.Guard.FreshPressTicks && !_startedFresh;
             });
         if (ExpectPerfect)
             s.Check(Last, $"the {Colour} swing was a perfect guard: no damage, perfect guards +1, no flinch, and the post staggered", ctx =>
@@ -94,9 +115,20 @@ public abstract class SkillGuardPostScenario : Scenario
         _log.Seen(ctx);
         var player = DodgeSetup.Player(ctx);
         var post = _post!;
+        if (_seenStart < 0 && player.Motor.Chain.Skill?.Id != GuardId)
+        {
+            _releasedBeforeStart = player.Motor.GuardReleasedTicks;
+            _guardRaised |= player.Motor.IsGuarding;
+        }
         if (_keyFrame < 0)
         {
             SparringSetup.StepBackInFront(ctx);
+            if (post.Cycle is { Phase: SparringPhase.Warning } q && q.Swing.Colour == Colour && q.PhaseTicksLeft == QTapAtTicksLeft)
+            {
+                _qFrame = ctx.Frame;
+                ctx.SendNextFrame(InputActions.Guard, true);
+            }
+            if (_qFrame > 0 && ctx.Frame == _qFrame + 2) ctx.SendNextFrame(InputActions.Guard, false);
             if (post.Cycle is { Phase: SparringPhase.Warning } c && c.Swing.Colour == Colour && c.PhaseTicksLeft == KeyAtTicksLeft)
             {
                 _keyFrame = ctx.Frame;
@@ -106,7 +138,11 @@ public abstract class SkillGuardPostScenario : Scenario
             return;
         }
         if (ctx.Frame == _keyFrame + 1) ctx.SendNextFrame(InputActions.Skill(Slot), false);
-        if (_seenStart < 0 && player.Motor.Chain.Skill?.Id == GuardId) _seenStart = TestSkill.StartedOn();
+        if (_seenStart < 0 && player.Motor.Chain.Skill?.Id == GuardId)
+        {
+            _seenStart = TestSkill.StartedOn();
+            _startedFresh = player.Motor.SkillPerfectGuard;
+        }
         if (_hitFrame < 0 && SwingHit(ctx) is { } hit)
         {
             _hitFrame = ctx.Frame;
@@ -144,6 +180,20 @@ public sealed class SkillGuardPerfectsRedScenario : SkillGuardPostScenario
     protected override int KeyAtTicksLeft => 6;
     protected override bool TouchInPerfectWindow => true;
     protected override bool ExpectPerfect => true;
+}
+
+/// <summary>
+/// Q tapped and released shortly before the guard skill starts (Q and perfect-guard skills share one fresh-press budget): the
+/// post's red swing touches inside the skill's perfect-guard window but is only blocked, and the post doesn't stagger.
+/// </summary>
+public sealed class SkillGuardAfterQBlocksRedScenario : SkillGuardPostScenario
+{
+    public override string Name => "skill_guard_after_q_blocks_red";
+    protected override WarningColour Colour => WarningColour.Red;
+    protected override int QTapAtTicksLeft => 24;
+    protected override int KeyAtTicksLeft => 6;
+    protected override bool TouchInPerfectWindow => true;
+    protected override bool ExpectPerfect => false;
 }
 
 /// <summary>

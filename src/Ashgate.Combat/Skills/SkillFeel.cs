@@ -385,7 +385,8 @@ public static class SkillFeel
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
     /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>);
     /// and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks in a row.
-    /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part in none of them (Wrath gates them). A skill's damage gets one line, for its rank
+    /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part in none of them (Wrath gates them),
+    /// and passives take part only through their effects at max rank (max MP, and damage on skills and the chain alike). A skill's damage gets one line, for its rank
     /// and picks farthest outside the band; only a <see cref="SkillData.CancelInto"/> target that deals damage and isn't an
     /// ultimate ends its damage window early. <see cref="SkillData.CancelInto"/> ids not in the set are reported and
     /// ignored. The protected-ticks check chains the dodge in (<paramref name="dodge"/>, the defaults when null). A search

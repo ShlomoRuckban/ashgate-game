@@ -60,7 +60,7 @@ public sealed class PassiveMaxHpInWindowScenario : Scenario
             var row = SkillWindowBench.Row(ctx, PassiveBench.ToughnessId);
             ctx.Log($"HP {player.Life.Hp}/{player.Life.MaxHp} (base {_baseMax}), bar {hud.Shown}, '{row.Info.Text}'");
             return player.Life.MaxHp == _baseMax + 10 && player.Life.Hp == _baseMax - Damage + 10 && hud.Shown == (_baseMax - Damage + 10, _baseMax + 10)
-                && row.Info.Text.Contains("Rank 1/5") && row.Info.Text.Contains("next rank: max HP +20") && !row.SelectButton.Visible;
+                && row.Info.Text.Contains("Rank 1/5") && row.Info.Text.Contains("at rank 2: max HP +20") && !row.SelectButton.Visible;
         })
         .Screenshot(6, "passive_learned")
         .At(7, ctx => SkillWindowBench.Press(SkillWindowBench.Row(ctx, PassiveBench.ToughnessId).RankUpButton), "press Rank up")

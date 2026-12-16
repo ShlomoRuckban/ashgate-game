@@ -466,7 +466,7 @@ public partial class SkillWindow : GatedPanel
             {
                 // A passive has no cost, cooldown or hits: its line lists what it does (rank 1's until learned) and the next rank's.
                 parts.Add("passive: " + SkillWindowView.Describe(passive));
-                if (row.NextPassive is { } next) parts.Add("next rank: " + SkillWindowView.Describe(next));
+                if (row.NextPassive is { } next) parts.Add($"at rank {row.Rank + 1}: " + SkillWindowView.Describe(next));
             }
             else
             {

@@ -634,6 +634,20 @@ public class SkillMotorTests
     }
 
     [Fact]
+    public void A_passive_widened_perfect_guard_is_the_window_the_motor_reports()
+    {
+        var bulwark = S(Bulwark with { PerfectGuardTicks = 6 });
+        var r = new Rig([bulwark]);
+        r.Resolved[BulwarkId] = bulwark.Resolve(1, new PassiveEffects { PerfectGuardTicks = 2 }.SkillEffects);
+        r.Sim.Key(4);
+        var start = r.Sim.Now;
+        r.Sim.IdleUntil(start + 5);
+        Assert.Equal(8, r.Motor.GuardFor(-1, start)!.Value.PerfectGuardTicks);
+        Assert.Equal(HitOutcome.PerfectGuard, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 7));
+        Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 8));
+    }
+
+    [Fact]
     public void A_perfect_guard_skill_started_soon_after_q_gets_no_perfect_window()
     {
         var r = new Rig([S(Bulwark with { PerfectGuardTicks = 8 })]);

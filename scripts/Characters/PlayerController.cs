@@ -153,6 +153,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private readonly Dictionary<string, SkillHitbox> _skillHitboxes = [];
     private PlayerSkills? _skillProgress;
     private ResolvedSkill? _setUpSkill;
+    private Direction _setUpSide;
     private Hitbox? _downAttackHitbox;
     private readonly List<Hitbox> _airHitboxes = [];
     private Hitbox? _slamHitbox;
@@ -269,6 +270,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>This player's session skill progress (tree, skillbar, MP, cooldowns), or null before the motor is built.</summary>
     public PlayerSkills? SkillProgress => _skillProgress;
 
+    /// <summary>Skill presses used up without firing (cooldown or MP short) since this player's skills were built; the HUD's "not ready" cue.</summary>
+    public int SpentSkillPresses => _skillActions?.SpentPresses ?? 0;
+
     /// <summary>The skill input timing in use, after the long-press check against this player's L1 and dodge.</summary>
     public SkillInputTuning SkillInputTuning => _skillActions?.Input.Tuning ?? new SkillInputTuning();
 
@@ -309,6 +313,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _visual = GetNodeOrNull<Node3D>(VisualPath);
         _bodyMeshes.Clear();
         if (_visual is not null) CollectMeshes(_visual);
+        AddSuperArmorCue();
 
         var sword = GetNodeOrNull<Node3D>(WeaponSocketPath);
         var shield = GetNodeOrNull<Node3D>(ShieldSocketPath);
@@ -478,15 +483,22 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 if (!_skillHitboxes.ContainsKey(hit.AttackId)) _skillHitboxes[hit.AttackId] = new SkillHitbox(AddSkillHitbox(hit));
     }
 
-    /// <summary>Sets each hitbox of <paramref name="use"/>'s hits to that use's numbers and box, before any of them opens.</summary>
-    private void SetUpUse(ResolvedSkill use)
+    /// <summary>
+    /// Sets each hitbox of <paramref name="use"/>'s hits to that use's numbers and box, before any of them opens. A side
+    /// long press's data places its boxes on its sequence's side; a use toward the other side mirrors them (X flipped).
+    /// </summary>
+    private void SetUpUse(ResolvedSkill use, Direction side)
     {
+        var dataSide = use.Data.Sequence?.Steps[^1].Direction;
+        var mirror = side is Direction.Left or Direction.Right && dataSide is Direction.Left or Direction.Right && side != dataSide;
         foreach (var hit in use.Hits)
         {
             if (!_skillHitboxes.TryGetValue(hit.AttackId, out var slot)) continue;
             var size = ToGodot(hit.Hit.HitboxSize);
+            var centre = ToGodot(hit.Hit.HitboxOffset);
+            if (mirror) centre.X = -centre.X;
             // Hitbox.Offset is the box's bottom centre; the data gives its centre.
-            slot.Box.SetUse(hit.Spec, size, ToGodot(hit.Hit.HitboxOffset) - new Vector3(0, size.Y / 2, 0));
+            slot.Box.SetUse(hit.Spec, size, centre - new Vector3(0, size.Y / 2, 0));
         }
     }
 
@@ -703,10 +715,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         var chain = _motor.Chain;
         var tick = _lastStepTick;
-        if (!ReferenceEquals(chain.Skill, _setUpSkill))
+        var side = _motor.SkillSide;
+        if (!ReferenceEquals(chain.Skill, _setUpSkill) || side != _setUpSide)
         {
             _setUpSkill = chain.Skill;
-            if (chain.Skill is { } started) SetUpUse(started);
+            _setUpSide = side;
+            if (chain.Skill is { } started) SetUpUse(started, side);
         }
         if (chain.Skill is { } skill)
         {
@@ -915,13 +929,39 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     private readonly List<GeometryInstance3D> _bodyMeshes = [];
 
+    private MeshInstance3D? _superArmorCue;
+
+    /// <summary>The placeholder super armor cue (a gold ring around the body) is showing: a running skill's super armor window is open.</summary>
+    public bool SuperArmorCueShown => _superArmorCue?.Visible == true;
+
+    private void AddSuperArmorCue()
+    {
+        if (_superArmorCue is not null) return;
+        _superArmorCue = new MeshInstance3D
+        {
+            Name = "SuperArmorCue",
+            Mesh = new TorusMesh { InnerRadius = 0.55f, OuterRadius = 0.68f },
+            Position = new Vector3(0, 1f, 0),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false,
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1f, 0.78f, 0.25f, 0.7f),
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        AddChild(_superArmorCue);
+    }
+
     private void UpdateVisual()
     {
         // Stow first: on the tick an attack press draws, the swing's pose must win.
         // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.
         _holsterPose?.Apply(_motor.Holstered);
         if (_swing?.Apply(_motor.Chain) == true) _holsterPose?.Reapply();
-        _guardPose?.Apply(_motor.IsGuarding, _motor.Chain.IsAttacking);
+        _guardPose?.Apply(_motor.IsGuarding || _motor.InSkillGuard, _motor.Chain.IsAttacking);
+        if (_superArmorCue is not null) _superArmorCue.Visible = _motor.HasSuperArmor;
         if (_visual is null) return;
         var t = _motor.Tuning.LandingTicks > 0 ? (float)_motor.LandingTicksLeft / _motor.Tuning.LandingTicks : 0f;
         var squash = LandingSquash * t;

@@ -224,6 +224,7 @@ public static class DevCheats
             {
                 SkillbarResult.Done => CommandResult.Success($"Slot {slot} is {id}."),
                 SkillbarResult.NotLearned => CommandResult.Error($"{id} is not learned. Learn it first."),
+                SkillbarResult.NotSlottable => CommandResult.Error($"{id} can't go on the skillbar: it needs A or D held, so a key can't fire it."),
                 var refused => CommandResult.Error($"Cannot bind {id} to slot {slot}: {refused}."),
             };
         }));

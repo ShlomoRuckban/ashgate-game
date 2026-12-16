@@ -10,8 +10,8 @@ namespace Ashgate.UI;
 /// Autoload. The local player's skillbar, bottom centre: nine slots, each with its key and the short name of the skill in
 /// it, read from <see cref="PlayerController.Local"/>'s <see cref="Skillbar"/> every frame. A slot dims only while its
 /// skill cools down or MP is short; while it cools down, a light fill with a bright edge covers the part of the cooldown
-/// left. Cancel windows aren't shown. Hidden while there is no local player. Changes nothing. Placeholder look
-/// (PROVENANCE.md).
+/// left. Cancel windows aren't shown. A "not ready" line shows over the bar for <see cref="NotReadyFrames"/> after a skill
+/// press is used up without firing. Hidden while there is no local player. Changes nothing. Placeholder look (PROVENANCE.md).
 /// </summary>
 public partial class SkillbarHud : CanvasLayer
 {
@@ -52,6 +52,9 @@ public partial class SkillbarHud : CanvasLayer
             _slots[i].Key.Text = KeyText(i + 1);
             _root.AddChild(_slots[i].Box);
         }
+        _notReady.Position = new Vector2(0, -28f);
+        _notReady.Size = new Vector2(width, 24f);
+        _root.AddChild(_notReady);
         _root.Visible = false;
     }
 
@@ -63,11 +66,49 @@ public partial class SkillbarHud : CanvasLayer
         if (refresh.Key.Text != key) refresh.Key.Text = key;
         _nextKeyRefresh = (_nextKeyRefresh + 1) % _slots.Length;
 
-        var progress = PlayerController.Local?.SkillProgress;
+        var player = PlayerController.Local;
+        var progress = player?.SkillProgress;
         _hasBar = progress is not null;
         _root.Visible = _hasBar;
         if (progress is null) return;
         foreach (var slot in _slots) slot.Show(progress.Bar.View(slot.Number, progress.User));
+        ShowNotReady(player!);
+    }
+
+    /// <summary>Frames the "not ready" cue stays up after a skill press is used up without firing (cooldown or MP short).</summary>
+    public const int NotReadyFrames = 30;
+
+    /// <summary>Placeholder text of the "not ready" cue (PROVENANCE.md).</summary>
+    public const string NotReadyText = "Not ready";
+
+    private readonly Label _notReady = new()
+    {
+        Name = "NotReady", Text = NotReadyText, HorizontalAlignment = HorizontalAlignment.Center, Visible = false,
+        MouseFilter = Control.MouseFilterEnum.Ignore, Modulate = new Color(1f, 0.55f, 0.45f),
+    };
+
+    private PlayerController? _spentOf;
+    private int _spentSeen;
+    private int _notReadyLeft;
+
+    /// <summary>Whether the "not ready" cue showed on the latest rendered frame.</summary>
+    public bool NotReadyShown => IsShown && _notReady.Visible;
+
+    // A new player (a scene switch) starts its own count, so its first spent press is the one that shows.
+    private void ShowNotReady(PlayerController player)
+    {
+        var spent = player.SpentSkillPresses;
+        if (!ReferenceEquals(player, _spentOf))
+        {
+            _spentOf = player;
+            _spentSeen = spent;
+            _notReadyLeft = 0;
+        }
+        // A count that fell is a rebuilt skill set (a reload), not a press.
+        if (spent > _spentSeen) _notReadyLeft = NotReadyFrames;
+        _spentSeen = spent;
+        _notReady.Visible = _notReadyLeft > 0;
+        if (_notReadyLeft > 0) _notReadyLeft--;
     }
 
     /// <summary>What <paramref name="slot"/> (1 to 9) showed on the latest rendered frame, or null while hidden or for a bad slot.</summary>

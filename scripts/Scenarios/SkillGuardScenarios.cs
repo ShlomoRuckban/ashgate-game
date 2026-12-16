@@ -54,13 +54,27 @@ public abstract class SkillGuardPostScenario : Scenario
     /// <summary>True when the swing must be a perfect guard; otherwise it must be only blocked.</summary>
     protected abstract bool ExpectPerfect { get; }
 
+    /// <summary>The skill that meets the swing: by default the test guard skill on key 4.</summary>
+    protected virtual string SkillId => GuardId;
+
+    /// <summary>The skill's perfect-guard ticks and the last tick of its guard window.</summary>
+    protected virtual (int Perfect, int GuardEnd) Windows => (PerfectTicks, 30);
+
+    /// <summary>Learns and binds the skill on frame 0.</summary>
+    protected virtual void SetUpSkill(ScenarioContext ctx) => TestSkill.Learn(ctx, GuardSkill(), Slot);
+
+    /// <summary>Sends the presses that fire the skill on the next frame; <see cref="ReleaseSkill"/> follows a frame later.</summary>
+    protected virtual void FireSkill(ScenarioContext ctx) => ctx.SendNextFrame(InputActions.Skill(Slot), true);
+
+    protected virtual void ReleaseSkill(ScenarioContext ctx) => ctx.SendNextFrame(InputActions.Skill(Slot), false);
+
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
     {
         s.At(0, ctx =>
             {
-                TestSkill.Learn(ctx, GuardSkill(), Slot);
+                SetUpSkill(ctx);
                 SparringSetup.Face(ctx);
                 // A raised Q turns the body to the camera; looking at the post keeps the player facing it.
                 if (QTapAtTicksLeft >= 0) PostHitLog.GuardCamera(ctx);
@@ -71,8 +85,9 @@ public abstract class SkillGuardPostScenario : Scenario
         s.Check(Last, $"the {Colour} swing touched the player inside the skill's guard window, at the intended tick after its start", ctx =>
             {
                 ctx.Log($"key {_keyFrame}, hit seen {_hitFrame}, first touch {_touchAfterStart} ticks after the skill's start");
-                return _hitFrame > 0 && _touchAfterStart >= 0 && _touchAfterStart <= 30
-                    && (TouchInPerfectWindow ? _touchAfterStart < PerfectTicks : _touchAfterStart >= PerfectTicks);
+                var (perfect, guardEnd) = Windows;
+                return _hitFrame > 0 && _touchAfterStart >= 0 && _touchAfterStart <= guardEnd
+                    && (TouchInPerfectWindow ? _touchAfterStart < perfect : _touchAfterStart >= perfect);
             });
         if (QTapAtTicksLeft < 0)
             s.Check(Last, "the skill started fresh: Q never raised, released long enough, and the use got its perfect window", ctx =>
@@ -115,7 +130,7 @@ public abstract class SkillGuardPostScenario : Scenario
         _log.Seen(ctx);
         var player = DodgeSetup.Player(ctx);
         var post = _post!;
-        if (_seenStart < 0 && player.Motor.Chain.Skill?.Id != GuardId)
+        if (_seenStart < 0 && player.Motor.Chain.Skill?.Id != SkillId)
         {
             _releasedBeforeStart = player.Motor.GuardReleasedTicks;
             _guardRaised |= player.Motor.IsGuarding;
@@ -133,12 +148,12 @@ public abstract class SkillGuardPostScenario : Scenario
             {
                 _keyFrame = ctx.Frame;
                 _before = Counters(player);
-                ctx.SendNextFrame(InputActions.Skill(Slot), true);
+                FireSkill(ctx);
             }
             return;
         }
-        if (ctx.Frame == _keyFrame + 1) ctx.SendNextFrame(InputActions.Skill(Slot), false);
-        if (_seenStart < 0 && player.Motor.Chain.Skill?.Id == GuardId)
+        if (ctx.Frame == _keyFrame + 1) ReleaseSkill(ctx);
+        if (_seenStart < 0 && player.Motor.Chain.Skill?.Id == SkillId)
         {
             _seenStart = TestSkill.StartedOn();
             _startedFresh = player.Motor.SkillPerfectGuard;

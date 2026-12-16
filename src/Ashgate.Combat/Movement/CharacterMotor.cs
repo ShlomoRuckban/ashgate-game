@@ -280,8 +280,8 @@ public sealed class CharacterMotor
     public Direction SkillSide => State == MotorState.Attacking && Chain.Skill is { } skill ? SkillInput.SideOf(skill.Data, _skillPressDirection) : Direction.None;
 
     /// <summary>
-    /// In the air in the active ticks of a running skill that hovers (<see cref="SkillData.HoversInAir"/>), as of the last
-    /// <see cref="Step"/>: no gravity, the height holds.
+    /// In the air in the active ticks of a running skill that hovers (<see cref="SkillData.HoversInAir"/>): no gravity, the
+    /// height holds.
     /// </summary>
     public bool IsHovering => !_onFloor && State == MotorState.Attacking && Chain.Skill is { Data.HoversInAir: true } && Chain.Phase == AttackPhase.Active;
 

@@ -512,7 +512,8 @@ public static class SkillFeel
     private static int NextStartOffset(SkillData current, AttackData frames, string nextId, int? link)
     {
         var offset = !frames.CancelWindow.IsEmpty && current.CancelInto.Contains(nextId) && nextId != current.Id ? frames.CancelWindow.Start : frames.TotalTicks;
-        // Through the chain window: a click starts step 1, and that step's skill cancel lets any skill follow.
+        // Through the chain window: a click starts step 1, and that step's skill cancel lets any skill follow. The link is the
+        // shortest of L1's and R1's even for a skill allowing only one: conservative, the next skill can only start earlier.
         return link is { } l && HasChainLink(current, frames) ? Math.Min(offset, frames.ChainWindow.Start + l) : offset;
     }
 

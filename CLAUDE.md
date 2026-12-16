@@ -27,7 +27,7 @@ This hands-off setup is an experiment SR chose for this repo only (2026-12-11). 
 
 A chat may squash-merge its own task PR into `dev` with `gh pr merge <n> --squash` when all of these hold. The hook `.claude/hooks/guard-merge.py` checks them and blocks the merge otherwise; never work around it.
 - The PR targets `dev`. Releases (`dev` → `main`) and hotfixes into `main` are always merged by SR.
-- CI is green on the PR's head commit. CI runs when a PR opens and after each merge into `dev`, not on every push (one run per review round). After any later push, start it once the local review round is done and before `pr-reviewer`: `gh workflow run ci.yml --ref <branch>`.
+- CI is green on the PR's head commit. CI runs when a PR opens and after each merge into `dev`, not on every push (one run per review round). After any later push, start it once the local review round is done and before `pr-reviewer`, by turning the PR into a draft and back: `gh pr ready <n> --undo && gh pr ready <n>`. A `gh workflow run` run isn't linked to the PR, so it doesn't count.
 - The latest `pr-reviewer` comment is APPROVE for the current head commit.
 - The PR has neither the `needs-SR` label (waiting for an SR decision) nor `sr-playtest` (the task is gated on SR's playtest; SR merges it or removes the label).
 - No commit on the PR has a `Co-Authored-By` trailer and the body has no AI attribution line (see "Git").

@@ -96,6 +96,8 @@ Options = [SubResource("Resource_heavy"), SubResource("Resource_quick")]
 [resource]
 script = ExtResource("3_skill")
 Id = "warrior.hook"
+DisplayName = "Hook"
+Description = "A key skill: a sweeping swing that drags enemies in front of you close."
 ClassId = "warrior"
 Section = 0
 Role = 0

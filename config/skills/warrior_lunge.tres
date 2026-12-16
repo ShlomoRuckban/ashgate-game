@@ -96,6 +96,8 @@ Options = [SubResource("Resource_heavy"), SubResource("Resource_quick")]
 [resource]
 script = ExtResource("3_skill")
 Id = "warrior.lunge"
+DisplayName = "Lunge"
+Description = "A key skill: dash forward and strike the first enemy in your path."
 ClassId = "warrior"
 Section = 0
 Role = 0

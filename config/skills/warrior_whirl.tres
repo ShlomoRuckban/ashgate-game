@@ -142,6 +142,8 @@ Options = [SubResource("Resource_heavy"), SubResource("Resource_cheap")]
 [resource]
 script = ExtResource("3_skill")
 Id = "warrior.whirl"
+DisplayName = "Whirlwind"
+Description = "A key skill: spin in place, hitting everything around you several times."
 ClassId = "warrior"
 Section = 0
 Role = 0

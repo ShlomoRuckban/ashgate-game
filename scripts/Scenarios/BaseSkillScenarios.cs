@@ -279,6 +279,8 @@ public abstract class SideSwingScenario : Scenario
     private int _swingFrame = -1;
     private int _l1TickBeforeSwing = -1;
     private bool _shot;
+    private Transform3D _swordRest;
+    private Transform3D? _swordAtStrike;
 
     /// <summary>The side the player holds (A or D); the dummy stands 1.6 m to that side.</summary>
     protected abstract string SideAction { get; }
@@ -298,6 +300,7 @@ public abstract class SideSwingScenario : Scenario
                 // Facing -Z, the player's left is -X: stand 1.6 m to the dummy's other side.
                 var side = SideAction == InputActions.MoveLeft ? 1.6f : -1.6f;
                 new LaunchWatch().Setup(ctx, new Vector3(dummy.X + side, 0, dummy.Z));
+                _swordRest = Sword(ctx).Transform;
                 var player = LaunchWatch.Player(ctx);
                 LaunchWatch.Dummy(ctx).HitReceived += hit =>
                 {
@@ -316,6 +319,13 @@ public abstract class SideSwingScenario : Scenario
             {
                 ctx.Log($"L1 frame {_l1Frame}, swing frame {_swingFrame} after L1 tick {_l1TickBeforeSwing}; hits {string.Join(", ", _hits.Select(h => $"{h.AttackId} {h.Damage}"))}");
                 return _l1TickBeforeSwing == 16 && _hits.Count == 1 && _hits[0] is { AttackId: "warrior.side_swing.h1", Outcome: HitOutcome.Hit, Damage: 16 };
+            });
+            // The character's local -X is its left: the slash ends on the held side.
+            s.Check(Last, "on the swing's first active tick the sword has left its rest pose and struck to the held side", ctx =>
+            {
+                var left = SideAction == InputActions.MoveLeft;
+                ctx.Log($"sword at the strike {_swordAtStrike?.Origin}, rest {_swordRest.Origin}");
+                return _swordAtStrike is { } strike && !strike.IsEqualApprox(_swordRest) && (left ? strike.Origin.X < 0f : strike.Origin.X > 0f);
             });
         }
         else
@@ -337,12 +347,17 @@ public abstract class SideSwingScenario : Scenario
         if (_l1Frame < 0 && chain.Step == new ChainStep(AttackButton.Left, 1)) _l1Frame = ctx.Frame;
         if (_swingFrame < 0 && chain.Skill?.Id == BaseSkills.SwingId) _swingFrame = ctx.Frame;
         if (_swingFrame < 0 && chain.Step == new ChainStep(AttackButton.Left, 1)) _l1TickBeforeSwing = chain.Tick;
+        if (_swordAtStrike is null && chain.Skill?.Id == BaseSkills.SwingId && chain.Phase == AttackPhase.Active
+            && chain.Tick == chain.Skill.Frames.StartupTicks)
+            _swordAtStrike = Sword(ctx).Transform;
         if (!_shot && _hits.Count > 0)
         {
             _shot = true;
             ctx.Screenshot("side_swing_hit");
         }
     }
+
+    private static Node3D Sword(ScenarioContext ctx) => ctx.Get<Node3D>("Player/Character/WeaponSocket");
 }
 
 public sealed class SideSwingHitsLeftScenario : SideSwingScenario
@@ -502,7 +517,7 @@ public sealed class BaseSkillFieldsLoadScenario : Scenario
             var l = BaseSkills.Data("warrior.launcher");
             var cooldowns = Enumerable.Range(1, l.MaxRank).Select(r => l.Resolve(r).CooldownTicks).ToList();
             ctx.Log($"cooldowns {string.Join(", ", cooldowns)}");
-            return cooldowns.SequenceEqual([150, 149, 148, 147, 147]);
+            return cooldowns.SequenceEqual([150, 144, 138, 132, 126]);
         })
         .End(2);
 }

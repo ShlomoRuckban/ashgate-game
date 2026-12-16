@@ -346,12 +346,12 @@ public sealed class KeySkillFieldsLoadScenario : Scenario
                 && Pick(l, "heavy").DamagePercent == 25 && Pick(l, "quick").CooldownTicks == -300
                 && (r5.MpCost, r5.CooldownTicks, r5.Hits[0].Hit.Damage) == (20, 1560, 20);
         })
-        .Check(1, "the lunge alone carries its own damage-share floor; the other skills use the feel tuning's", ctx =>
+        .Check(1, "the lunge and the hook carry their own damage-share floors; the whirl and the rising slash use the feel tuning's", ctx =>
         {
-            var floors = new[] { KeySkills.LungeId, KeySkills.WhirlId, KeySkills.HookId, KeySkills.RisingSlashId }
+            var floors = new[] { KeySkills.LungeId, KeySkills.HookId, KeySkills.WhirlId, KeySkills.RisingSlashId }
                 .Select(id => (Id: id, Floor: BaseSkills.Data(id).MinDamageShare)).ToList();
             ctx.Log(string.Join(", ", floors.Select(f => $"{f.Id} {f.Floor}")));
-            return Mathf.IsEqualApprox(floors[0].Floor, 0.3) && floors.Skip(1).All(f => f.Floor < 0);
+            return Mathf.IsEqualApprox(floors[0].Floor, 0.3) && Mathf.IsEqualApprox(floors[1].Floor, 0.4) && floors.Skip(2).All(f => f.Floor < 0);
         })
         .Check(1, "the whirl's extra hits per rank and its MP and hitbox picks arrived", ctx =>
         {

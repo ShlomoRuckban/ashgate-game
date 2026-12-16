@@ -25,6 +25,7 @@
       "Bash(gh pr comment:*)",
       "Bash(gh run view:*)",
       "Bash(gh run list:*)",
+      "Bash(gh workflow run ci.yml:*)",
       "Bash(gh issue view:*)",
       "Bash(gh issue list:*)",
       "Bash(gh issue create:*)",

@@ -17,6 +17,7 @@ TestResults/
 /build/
 /exports/
 *.log
+__pycache__/
 
 # OS
 Thumbs.db

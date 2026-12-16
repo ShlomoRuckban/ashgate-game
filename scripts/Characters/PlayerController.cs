@@ -219,12 +219,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     public long FreshGuardPressTick { get; private set; } = -1;
 
+    /// <summary>World (physics) tick the latest skill started on, or -1; a skill's perfect-guard window counts from it.</summary>
+    public long SkillStartTick { get; private set; } = -1;
+
     /// <summary>
-    /// The state the resolver decides hits by, with the raised guard (null when not guarding), the posture (attacks pass over a
-    /// floored, getting-up or dead player) and the HP left (a hit takes at most that).
+    /// The state the resolver decides hits by, with the raised guard or a skill's guard window (null when neither is up), the
+    /// posture (attacks pass over a floored, getting-up or dead player), the HP left (a hit takes at most that) and the running
+    /// skill's super armor.
     /// </summary>
     public TargetSnapshot HitState => new(IsInvulnerable, GodMode || ImmuneAfterRun, Team, _motor.Posture,
-        Guard: _motor.GuardFor(FreshGuardPressTick), HpLeft: Life.Hp);
+        Guard: _motor.GuardFor(FreshGuardPressTick, SkillStartTick), HpLeft: Life.Hp, SuperArmor: _motor.SuperArmorResistance);
 
     /// <summary>Landed hits that started a flinch.</summary>
     public int Flinches { get; private set; }
@@ -590,6 +594,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             downAttacks,
             skills);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
+        if ((LastEvents & MotorEvents.SkillStarted) != 0) SkillStartTick = (long)Engine.GetPhysicsFrames();
         if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
             && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
@@ -774,12 +779,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
-            LastReceivedFreezeTicks = hit.Reaction.HitStopTicks > 0 && _input is not null
+            // On super armor the hit has no effect beyond its reduced damage: no received freeze and no reaction.
+            LastReceivedFreezeTicks = !hit.SuperArmored && hit.Reaction.HitStopTicks > 0 && _input is not null
                 ? _input.Clock.HitStop.StartReceived(hit.Tick, hit.Reaction.HitStopTicks)
                 : 0;
-            // An orange (guard-breaking) attack flinches through super armor; the event doesn't carry the flag, its spec does.
-            var guardBreak = HitPipeline.Instance?.Attack(hit.AttackId)?.GuardBreak ?? false;
-            var reaction = _motor.TakeHit(hit.Outcome, hit.Push, hit.Reaction, 1f / GameTime.BaseTicksPerSecond, guardBreak);
+            var reaction = hit.SuperArmored ? MotorEvents.None : _motor.TakeHit(hit.Outcome, hit.Push, hit.Reaction, 1f / GameTime.BaseTicksPerSecond);
             if ((reaction & (MotorEvents.Flinched | MotorEvents.KnockedDown)) != 0)
             {
                 if ((reaction & MotorEvents.Flinched) != 0) Flinches++;

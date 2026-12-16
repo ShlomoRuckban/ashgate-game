@@ -63,6 +63,12 @@ public sealed record SkillData
 
     public const float MaxHitboxScale = 4f;
 
+    /// <summary>Damage resistance a super armor window has when the data gives none, in percent (an estimate until playtested).</summary>
+    public const int DefaultSuperArmorResistance = 30;
+
+    /// <summary>Longest perfect-guard window a skill's guard may have, in ticks from the skill's start.</summary>
+    public const int MaxPerfectGuardTicks = 60;
+
     /// <summary>
     /// Lower case segments of letters, digits and underscores joined by dots (<c>warrior.lunge</c>). A segment may
     /// not look like a hit marker (<c>h1</c>), so the attack ids (<c>{skill}.h{n}</c>) can't collide; rank markers
@@ -106,11 +112,23 @@ public sealed record SkillData
     /// <summary>Skills this one may cancel into inside its <see cref="AttackData.CancelWindow"/>; never itself.</summary>
     public IReadOnlyList<string> CancelInto { get; init; } = [];
 
-    /// <summary>Ticks a guard blocks frontal hits like the Guard (Q), without a perfect guard.</summary>
+    /// <summary>
+    /// Ticks a guard blocks frontal hits like the Guard (Q), orange (guard-breaking) ones included, and gives a perfect guard
+    /// for <see cref="PerfectGuardTicks"/>.
+    /// </summary>
     public TickWindow GuardWindow { get; init; } = TickWindow.None;
 
-    /// <summary>Ticks hits land and deal damage without flinching or knocking the user back.</summary>
+    /// <summary>
+    /// A hit whose first touch lands 0 to this - 1 ticks after the skill's start, inside <see cref="GuardWindow"/>, is a perfect
+    /// guard, as if the guard had been pressed fresh when the skill started. 0 = none.
+    /// </summary>
+    public int PerfectGuardTicks { get; init; }
+
+    /// <summary>Ticks a landed hit has no effect on the user (no flinch, knockback, knockdown, launch, pull or hit-stop) and deals reduced damage.</summary>
     public TickWindow SuperArmorWindow { get; init; } = TickWindow.None;
+
+    /// <summary>How much of a landed hit's damage <see cref="SuperArmorWindow"/> takes away, in percent (0 to 100).</summary>
+    public int SuperArmorResistance { get; init; } = DefaultSuperArmorResistance;
 
     /// <summary>Ticks hits don't touch the user.</summary>
     public TickWindow InvulnerableWindow { get; init; } = TickWindow.None;
@@ -326,7 +344,9 @@ public sealed record SkillData
             cooldown = effect.CooldownTicks(this, cooldown);
         }
         mp = ultimate ? 0 : Math.Clamp(mp, 0, MaxMpCost);
-        cooldown = ultimate ? 0 : Math.Clamp(cooldown, TotalTicks, Math.Max(TotalTicks, MaxCooldownTicks));
+        // A perfect-guard skill's cooldown stands in for the Guard's fresh press, so no effect may take it under that.
+        var floor = PerfectGuardTicks > 0 ? Math.Max(TotalTicks, Limits.GuardFreshPressTicks) : TotalTicks;
+        cooldown = ultimate ? 0 : Math.Clamp(cooldown, floor, Math.Max(floor, MaxCooldownTicks));
         var lunge = Math.Clamp(Frames.LungeDistance + mods.Sum(m => m.LungeDistance), 0f, AttackData.MaxLungeDistance);
 
         return new ResolvedSkill(this, rank, mods.Select(m => m.Id).ToList(), Frames with { LungeDistance = lunge }, hits, mp, cooldown);
@@ -450,6 +470,14 @@ public sealed record SkillData
         }
 
         var mp = Range(MpCost, 0, MaxMpCost, d.MpCost, nameof(MpCost));
+        int Clamped(int value, int min, int max, string name)
+        {
+            var clamped = Math.Clamp(value, min, max);
+            if (clamped != value) Add($"{name} {value} must be {min} to {max}; using {clamped}");
+            return clamped;
+        }
+        var resistance = Clamped(SuperArmorResistance, 0, 100, nameof(SuperArmorResistance));
+        var perfectGuard = Clamped(PerfectGuardTicks, 0, MaxPerfectGuardTicks, nameof(PerfectGuardTicks));
         var cooldown = Range(CooldownTicks, 0, MaxCooldownTicks, d.CooldownTicks, nameof(CooldownTicks));
         if (role == SkillRole.Ultimate)
         {
@@ -492,6 +520,34 @@ public sealed record SkillData
             var result = clipped.IsEmpty ? TickWindow.None : clipped;
             Add($"{name} {w.Start}-{w.End} must lie within ticks 0-{last}; using {(result.IsEmpty ? "none" : $"{result.Start}-{result.End}")}");
             return result;
+        }
+
+        var guardWindow = Window(GuardWindow, nameof(GuardWindow));
+        if (perfectGuard > 0 && guardWindow.IsEmpty)
+        {
+            Add($"{nameof(PerfectGuardTicks)} {perfectGuard} has no {nameof(GuardWindow)} to perfect-guard in; using 0");
+            perfectGuard = 0;
+        }
+        else if (perfectGuard > 0 && guardWindow.Start >= perfectGuard)
+        {
+            Add($"{nameof(PerfectGuardTicks)} {perfectGuard} ends before {nameof(GuardWindow)} opens on tick {guardWindow.Start} (both count from the skill's start); using 0");
+            perfectGuard = 0;
+        }
+        if (perfectGuard > guardWindow.End + 1)
+        {
+            // The perfect window counts world ticks and the guard window the skill's own, so the user's hit-stop would stretch
+            // a guard window that ends inside the perfect window past its data length; nothing past the guard's end counts anyway.
+            Add($"{nameof(PerfectGuardTicks)} {perfectGuard} runs past {nameof(GuardWindow)}'s end on tick {guardWindow.End}; using {guardWindow.End + 1}");
+            perfectGuard = guardWindow.End + 1;
+        }
+        if (perfectGuard > 0 && perfectGuard - guardWindow.Start >= limits.GuardPerfectGuardTicks)
+        {
+            // The reachable part must stay shorter than the Guard (Q)'s window; with none left, no perfect guard at all.
+            var longest = limits.GuardPerfectGuardTicks - 1;
+            var clamped = longest > 0 ? guardWindow.Start + longest : 0;
+            Add($"{nameof(PerfectGuardTicks)} {perfectGuard} gives {perfectGuard - guardWindow.Start} perfect-guard ticks inside "
+                + $"{nameof(GuardWindow)}, which must be fewer than the Guard's {limits.GuardPerfectGuardTicks}; using {clamped}");
+            perfectGuard = clamped;
         }
 
         var cancelInto = new List<string>();
@@ -648,14 +704,28 @@ public sealed record SkillData
             Frames = frames,
             Hits = baseHits,
             CancelInto = cancelInto,
-            GuardWindow = Window(GuardWindow, nameof(GuardWindow)),
+            GuardWindow = guardWindow,
+            PerfectGuardTicks = perfectGuard,
             SuperArmorWindow = Window(SuperArmorWindow, nameof(SuperArmorWindow)),
+            SuperArmorResistance = resistance,
             InvulnerableWindow = Window(InvulnerableWindow, nameof(InvulnerableWindow)),
             MaxRank = maxRank,
             Ranks = ranks,
             Milestones = milestones,
             Limits = limits,
         };
+
+        if (result.PerfectGuardTicks > 0 && role != SkillRole.Ultimate)
+        {
+            // Q's perfect guard needs a fresh press; a skill's opens on every start, so its cooldown stands in for that wait.
+            // Measured without the perfect window, whose use-time floor would hide a short data cooldown.
+            var shortest = (result with { PerfectGuardTicks = 0 }).AllVariants().Min(v => v.CooldownTicks);
+            if (shortest < limits.GuardFreshPressTicks)
+            {
+                Add($"{nameof(PerfectGuardTicks)} {result.PerfectGuardTicks} needs a cooldown of at least the Guard's {limits.GuardFreshPressTicks} fresh-press ticks at every rank and pick, but the shortest is {shortest}; using 0");
+                result = result with { PerfectGuardTicks = 0 };
+            }
+        }
 
         problems = found;
         return result;

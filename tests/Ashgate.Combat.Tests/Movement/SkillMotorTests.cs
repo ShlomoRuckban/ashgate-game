@@ -508,7 +508,7 @@ public class SkillMotorTests
     }
 
     [Fact]
-    public void The_guard_window_blocks_a_frontal_hit_not_one_from_behind_and_an_orange_hit_breaks_it()
+    public void The_guard_window_blocks_frontal_red_and_orange_hits_but_not_one_from_behind()
     {
         var r = new Rig();
         r.Sim.Key(4);
@@ -518,26 +518,92 @@ public class SkillMotorTests
         Assert.False(r.Motor.IsGuarding);
 
         Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "red"));
+        Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "orange"));
         Assert.Equal(HitOutcome.Hit, Resolve(r.Motor, new Vector2(0, 1.5f), "red"));
-        Assert.Equal(HitOutcome.GuardBroken, Resolve(r.Motor, new Vector2(0, -1.5f), "orange"));
-        Assert.True(HitOutcome.GuardBroken.Lands());
-
-        var e = r.Motor.TakeHit(HitOutcome.GuardBroken, Away, Swing, AttackSim.Dt, guardBreak: true);
-        Assert.True(e.HasFlag(MotorEvents.Flinched));
-        Assert.True(e.HasFlag(MotorEvents.AttackEnded));
+        Assert.Equal(HitOutcome.Hit, Resolve(r.Motor, new Vector2(0, 1.5f), "orange"));
     }
 
     [Fact]
-    public void The_guard_window_has_no_perfect_guard_and_ends_with_the_window()
+    public void The_guard_window_without_perfect_guard_ticks_has_no_perfect_guard_and_ends_with_the_window()
     {
         var r = new Rig();
         r.Sim.Key(4);
         var start = r.Sim.Now;
         r.Sim.IdleUntil(start + 4);
-        Assert.Equal(new GuardSnapshot(-1, 0, r.Motor.Guard.ArcDegrees), r.Motor.GuardFor(start + 4));
+        Assert.Equal(new GuardSnapshot(start, 0, r.Motor.Guard.ArcDegrees, HoldsGuardBreak: true), r.Motor.GuardFor(start + 4, start));
+        Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 4));
         r.Sim.IdleUntil(start + 24);
-        Assert.Null(r.Motor.GuardFor(start + 24));
+        Assert.Null(r.Motor.GuardFor(start + 24, start));
         Assert.Equal(HitOutcome.Hit, Resolve(r.Motor, new Vector2(0, -1.5f), "red"));
+    }
+
+    [Fact]
+    public void The_guard_window_gives_a_perfect_guard_counted_from_the_skills_start()
+    {
+        var bulwark = S(Bulwark with { PerfectGuardTicks = 8 });
+        var r = new Rig([bulwark]);
+        r.Sim.Key(4);
+        var start = r.Sim.Now;
+        r.Sim.IdleUntil(start + 5);
+        Assert.Equal(new GuardSnapshot(start, 8, r.Motor.Guard.ArcDegrees, HoldsGuardBreak: true), r.Motor.GuardFor(-1, start));
+
+        // The window counts from the skill's start, not from the guard window's first tick (4).
+        Assert.Equal(HitOutcome.PerfectGuard, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 5));
+        Assert.Equal(HitOutcome.PerfectGuard, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 7));
+        Assert.Equal(HitOutcome.PerfectGuard, Resolve(r.Motor, new Vector2(0, -1.5f), "orange", skillStart: start, tick: start + 7));
+        Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 8));
+        Assert.Equal(HitOutcome.Hit, Resolve(r.Motor, new Vector2(0, 1.5f), "red", skillStart: start, tick: start + 5));
+    }
+
+    [Fact]
+    public void A_perfect_guard_skill_started_soon_after_q_gets_no_perfect_window()
+    {
+        var r = new Rig([S(Bulwark with { PerfectGuardTicks = 8 })]);
+        var t0 = r.Sim.Now;
+        r.Sim.GuardHeld = true;
+        r.Sim.Tick(CommandKind.Guard);
+        r.Sim.IdleUntil(t0 + 8);
+        r.Sim.GuardHeld = false;
+        var released = r.Sim.Now;
+        r.Sim.IdleUntil(t0 + 20);
+        r.Sim.Key(4);
+        r.Sim.IdleUntil(r.Sim.Now + 15);
+        var start = Assert.Single(r.Sim.SkillStarts()).Tick;
+        Assert.True(start - released < r.Motor.Guard.FreshPressTicks, $"skill started {start - released} ticks after Q's release");
+
+        Assert.False(r.Motor.SkillPerfectGuard);
+        Assert.Equal(0, r.Motor.GuardFor(-1, start)!.Value.PerfectGuardTicks);
+        Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "red", skillStart: start, tick: start + 2));
+    }
+
+    [Theory]
+    [InlineData(8, false)]
+    [InlineData(0, true)]
+    public void Starting_a_perfect_guard_skill_counts_as_a_q_press_for_the_next_fresh_press(int perfectTicks, bool fresh)
+    {
+        var r = new Rig([S(Bulwark with { PerfectGuardTicks = perfectTicks })]);
+        r.Sim.Key(4);
+        var start = Assert.Single(r.Sim.SkillStarts()).Tick;
+        Assert.Equal(perfectTicks > 0, r.Motor.SkillPerfectGuard);
+        r.Sim.IdleUntil(start + 9);
+        r.Sim.GuardHeld = true;
+        var e = r.Sim.Tick(CommandKind.Guard);
+
+        Assert.Equal(fresh, e.HasFlag(MotorEvents.FreshGuardPress));
+    }
+
+    [Fact]
+    public void The_guard_q_is_still_broken_by_an_orange_hit()
+    {
+        var r = new Rig();
+        r.Sim.GuardHeld = true;
+        r.Sim.Tick(CommandKind.Guard);
+        r.Sim.Tick();
+        Assert.True(r.Motor.IsGuarding);
+        Assert.False(r.Motor.GuardFor(-1)!.Value.HoldsGuardBreak);
+
+        Assert.Equal(HitOutcome.Blocked, Resolve(r.Motor, new Vector2(0, -1.5f), "red"));
+        Assert.Equal(HitOutcome.GuardBroken, Resolve(r.Motor, new Vector2(0, -1.5f), "orange"));
     }
 
     [Fact]
@@ -557,18 +623,42 @@ public class SkillMotorTests
         Assert.Equal(7, r.Motor.Chain.Tick);
     }
 
-    [Fact]
-    public void Super_armor_does_not_hold_a_knockdown_or_an_orange_hit()
+    [Theory]
+    [InlineData(HitOutcome.Hit, true)]
+    [InlineData(HitOutcome.Hit, false)]
+    [InlineData(HitOutcome.GuardBroken, true)]
+    [InlineData(HitOutcome.GuardBroken, false)]
+    public void Super_armor_holds_knockdown_and_guard_breaking_hits_too(HitOutcome outcome, bool knocksDown)
     {
-        var floored = new Rig();
-        floored.Sim.Key(4);
-        floored.Sim.IdleUntil(floored.Sim.Now + 6);
-        Assert.True(floored.Motor.TakeHit(HitOutcome.Hit, Away, Swing with { KnocksDown = true }, AttackSim.Dt).HasFlag(MotorEvents.KnockedDown));
+        var r = new Rig();
+        r.Sim.Key(4);
+        var start = r.Sim.Now;
+        r.Sim.IdleUntil(start + 6);
+        Assert.True(r.Motor.HasSuperArmor);
 
-        var orange = new Rig();
-        orange.Sim.Key(4);
-        orange.Sim.IdleUntil(orange.Sim.Now + 6);
-        Assert.True(orange.Motor.TakeHit(HitOutcome.Hit, Away, Swing, AttackSim.Dt, guardBreak: true).HasFlag(MotorEvents.Flinched));
+        Assert.Equal(MotorEvents.None, r.Motor.TakeHit(outcome, Away, Swing with { KnocksDown = knocksDown }, AttackSim.Dt));
+        Assert.Equal(0, r.Motor.KnockbackTicksLeft);
+        r.Sim.Tick();
+        Assert.Equal(MotorState.Attacking, r.Motor.State);
+        Assert.Equal(BulwarkId, r.Motor.Chain.Skill!.Id);
+        Assert.Equal(7, r.Motor.Chain.Tick);
+    }
+
+    [Fact]
+    public void The_super_armor_resistance_is_the_running_skills_only_inside_its_window()
+    {
+        var r = new Rig([S(Bulwark with { SuperArmorResistance = 45 })]);
+        Assert.Null(r.Motor.SuperArmorResistance);
+        r.Sim.Key(4);
+        var start = r.Sim.Now;
+        r.Sim.IdleUntil(start + 3);
+        Assert.Null(r.Motor.SuperArmorResistance);
+        r.Sim.IdleUntil(start + 4);
+        Assert.Equal(45, r.Motor.SuperArmorResistance);
+        r.Sim.IdleUntil(start + 23);
+        Assert.Equal(45, r.Motor.SuperArmorResistance);
+        r.Sim.IdleUntil(start + 24);
+        Assert.Null(r.Motor.SuperArmorResistance);
     }
 
     [Fact]
@@ -727,17 +817,20 @@ public class SkillMotorTests
         return sim.Now;
     }
 
-    /// <summary>A hit from an enemy standing at <paramref name="attacker"/> on the player at the origin, against the motor's state now.</summary>
-    private static HitOutcome Resolve(CharacterMotor motor, Vector2 attacker, string attack)
+    /// <summary>
+    /// A hit from an enemy standing at <paramref name="attacker"/> on the player at the origin, against the motor's state now, first
+    /// touching on world tick <paramref name="tick"/>; the running skill started on <paramref name="skillStart"/>.
+    /// </summary>
+    private static HitOutcome Resolve(CharacterMotor motor, Vector2 attacker, string attack, long skillStart = -1, long tick = 50)
     {
         const ulong enemy = 1, player = 100;
-        var snapshot = new TargetSnapshot(motor.IsInvulnerable, false, Team.Players, Guard: motor.GuardFor(-1));
+        var snapshot = new TargetSnapshot(motor.IsInvulnerable, false, Team.Players, Guard: motor.GuardFor(-1, skillStart));
         var resolver = new HitResolver(id => id == player ? snapshot : null,
             id => id == player ? new BodyPose(Vector2.Zero, motor.Yaw) : id == enemy ? new BodyPose(attacker, 0f) : null);
         resolver.RegisterAttack(new AttackSpec("red", 10));
         resolver.RegisterAttack(new AttackSpec("orange", 20, GuardBreak: true));
         Assert.True(resolver.BeginActivation(enemy, attack, 1, Team.Enemies));
-        resolver.Submit(new HitClaim(enemy, player, attack, 1, 50, snapshot));
+        resolver.Submit(new HitClaim(enemy, player, attack, 1, tick, snapshot));
         return Assert.Single(resolver.Resolve()).Outcome;
     }
 }

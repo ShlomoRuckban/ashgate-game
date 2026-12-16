@@ -42,17 +42,19 @@ public static class HitRules
     /// <summary>
     /// The full rule: invulnerable, then a guard from the front (blocked or a
     /// perfect guard, credited like a dodge, so before god mode), then god mode,
-    /// then a hit. A guard-breaking attack is never blocked: from the front of a
+    /// then a hit. A guard-breaking attack isn't blocked by the Guard (Q): from the front of a
     /// raised guard it is <see cref="HitOutcome.GuardBroken"/>, also when the
     /// guard would have been perfect. <paramref name="guardFacesAttacker"/> says
     /// whether the attacker is inside the guard's frontal arc;
     /// <paramref name="perfect"/> whether the first touch is inside the perfect-guard window.
+    /// A guard that <paramref name="holdsGuardBreak"/> (a skill's guard window) treats a guard-breaking attack like any other.
     /// </summary>
-    public static HitOutcome Resolve(bool invulnerable, bool godMode, bool guarding, bool guardFacesAttacker, bool perfect, bool guardBreak)
+    public static HitOutcome Resolve(bool invulnerable, bool godMode, bool guarding, bool guardFacesAttacker, bool perfect, bool guardBreak,
+        bool holdsGuardBreak = false)
     {
         if (invulnerable) return HitOutcome.Invulnerable;
         var guarded = guarding && guardFacesAttacker;
-        if (guarded && !guardBreak) return perfect ? HitOutcome.PerfectGuard : HitOutcome.Blocked;
+        if (guarded && (!guardBreak || holdsGuardBreak)) return perfect ? HitOutcome.PerfectGuard : HitOutcome.Blocked;
         if (godMode) return HitOutcome.GodMode;
         return guarded ? HitOutcome.GuardBroken : HitOutcome.Hit;
     }

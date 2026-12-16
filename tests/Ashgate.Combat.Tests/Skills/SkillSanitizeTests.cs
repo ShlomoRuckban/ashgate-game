@@ -2,6 +2,7 @@ using System.Numerics;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
 using Ashgate.Combat.Skills;
 using static Ashgate.Combat.Tests.Skills.SkillSamples;
 
@@ -260,6 +261,158 @@ public class SkillSanitizeTests
         Assert.Equal(new TickWindow(30, 39), s.SuperArmorWindow);
         Assert.True(s.InvulnerableWindow.IsEmpty);
         Assert.Equal(3, problems.Count);
+    }
+
+    [Theory]
+    [InlineData(-5, 0)]
+    [InlineData(101, 100)]
+    [InlineData(int.MaxValue, 100)]
+    public void A_super_armor_resistance_outside_0_to_100_is_clamped_with_one_problem_line(int resistance, int expected)
+    {
+        var s = (Bulwark with { SuperArmorResistance = resistance }).Sanitized(out var problems);
+        Assert.Equal(expected, s.SuperArmorResistance);
+        Assert.Contains(nameof(SkillData.SuperArmorResistance), Assert.Single(problems));
+        s.Sanitized(out var again);
+        Assert.Empty(again);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(30)]
+    [InlineData(100)]
+    public void A_super_armor_resistance_inside_0_to_100_is_kept(int resistance)
+    {
+        var s = (Bulwark with { SuperArmorResistance = resistance }).Sanitized(out var problems);
+        Assert.Equal(resistance, s.SuperArmorResistance);
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void The_super_armor_resistance_defaults_to_30_and_the_perfect_guard_to_none()
+    {
+        Assert.Equal(30, new SkillData().SuperArmorResistance);
+        Assert.Equal(0, new SkillData().PerfectGuardTicks);
+    }
+
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(61, 60)]
+    public void A_perfect_guard_window_outside_its_limits_is_clamped_with_one_problem_line(int ticks, int expected)
+    {
+        // An 80-tick guard window and a Guard (Q) window longer than any skill's, so only the 0 to 60 range applies here.
+        var longGuard = Bulwark with { Frames = Bulwark.Frames with { RecoveryTicks = 56 }, GuardWindow = new(0, 79), PerfectGuardTicks = ticks };
+        var s = longGuard.Sanitized(out var problems, new SkillLimits { GuardPerfectGuardTicks = 100 });
+        Assert.Equal(expected, s.PerfectGuardTicks);
+        Assert.Contains(nameof(SkillData.PerfectGuardTicks), Assert.Single(problems));
+    }
+
+    [Fact]
+    public void A_perfect_guard_window_as_long_as_the_guards_is_cut_to_one_tick_shorter_with_one_problem_line()
+    {
+        var skill = Bulwark with { GuardWindow = new(0, 30), PerfectGuardTicks = 20 };
+        var s = skill.Sanitized(out var problems, new SkillLimits { GuardPerfectGuardTicks = 8 });
+        Assert.Equal(7, s.PerfectGuardTicks);
+        Assert.Contains("fewer than the Guard's 8", Assert.Single(problems));
+
+        Assert.Equal(7, (skill with { PerfectGuardTicks = 8 }).Sanitized(out var atEight, new SkillLimits { GuardPerfectGuardTicks = 8 }).PerfectGuardTicks);
+        Assert.Single(atEight);
+        Assert.Equal(7, (skill with { PerfectGuardTicks = 7 }).Sanitized(out var under, new SkillLimits { GuardPerfectGuardTicks = 8 }).PerfectGuardTicks);
+        Assert.Empty(under);
+    }
+
+    [Fact]
+    public void The_perfect_window_length_counts_only_the_ticks_inside_the_guard_window()
+    {
+        // Bulwark's guard window opens on tick 4: 11 perfect ticks reach 7 ticks into it, under the Guard's 8; 12 reach 8.
+        Assert.Equal(11, (Bulwark with { PerfectGuardTicks = 11 }).Sanitized(out var under).PerfectGuardTicks);
+        Assert.Empty(under);
+        Assert.Equal(11, (Bulwark with { PerfectGuardTicks = 12 }).Sanitized(out var over).PerfectGuardTicks);
+        Assert.Single(over);
+    }
+
+    // A 10-tick skill with a guard window and a 5-tick perfect window, so sanitizing lets its cooldown go down to 10.
+    private static SkillData QuickGuard(int cooldown) => new()
+    {
+        Id = "warrior.quick_guard", Role = SkillRole.Normal, MpCost = 5, CooldownTicks = cooldown,
+        Frames = new AttackData { StartupTicks = 2, ActiveTicks = 2, RecoveryTicks = 6, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, CancelledBy = AttackCancels.None },
+        GuardWindow = new(0, 9), PerfectGuardTicks = 5,
+    };
+
+    [Fact]
+    public void A_perfect_guard_skill_with_a_cooldown_under_the_guards_fresh_press_ticks_loses_its_perfect_window_with_one_problem_line()
+    {
+        var s = QuickGuard(10).Sanitized(out var problems, new SkillLimits { GuardFreshPressTicks = 20 });
+        Assert.Equal(0, s.PerfectGuardTicks);
+        Assert.Contains("fresh-press", Assert.Single(problems));
+
+        var kept = QuickGuard(20).Sanitized(out var none, new SkillLimits { GuardFreshPressTicks = 20 });
+        Assert.Equal(5, kept.PerfectGuardTicks);
+        Assert.Empty(none);
+    }
+
+    [Fact]
+    public void The_fresh_press_check_takes_the_shortest_cooldown_at_any_rank_and_pick()
+    {
+        var picked = QuickGuard(30) with
+        {
+            MaxRank = 2, Milestones = [new() { Rank = 2, Options = [new() { Id = "quick", CooldownTicks = -15 }, new() { Id = "slow", CooldownTicks = 5 }] }],
+        };
+        var s = picked.Sanitized(out var problems, new SkillLimits { GuardFreshPressTicks = 20 });
+        Assert.Equal(0, s.PerfectGuardTicks);
+        Assert.Contains("the shortest is 15", Assert.Single(problems));
+
+        var ranked = QuickGuard(30) with { MaxRank = 2, Milestones = [], Ranks = [new() { CooldownTicks = 12 }] };
+        Assert.Equal(0, ranked.Sanitized(out var rankProblems, new SkillLimits { GuardFreshPressTicks = 20 }).PerfectGuardTicks);
+        Assert.Contains("the shortest is 12", Assert.Single(rankProblems));
+    }
+
+    [Fact]
+    public void The_default_limits_take_the_guards_perfect_guard_ticks_from_its_tuning()
+    {
+        Assert.Equal(new GuardTuning().PerfectGuardTicks, new SkillLimits().GuardPerfectGuardTicks);
+        Assert.Equal(new GuardTuning().FreshPressTicks, new SkillLimits().GuardFreshPressTicks);
+        Assert.Equal(0, new SkillLimits { GuardPerfectGuardTicks = -3 }.Sanitized(out var problems).GuardPerfectGuardTicks);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void A_perfect_guard_window_running_past_the_guard_windows_end_is_cut_to_it_with_one_problem_line()
+    {
+        var shortGuard = Bulwark with { GuardWindow = new(0, 3), PerfectGuardTicks = 60 };
+        var s = shortGuard.Sanitized(out var problems, new SkillLimits { GuardPerfectGuardTicks = 100 });
+        Assert.Equal(4, s.PerfectGuardTicks);
+        Assert.Contains("runs past", Assert.Single(problems));
+
+        var kept = (Bulwark with { GuardWindow = new(0, 30), PerfectGuardTicks = 6 }).Sanitized(out var none);
+        Assert.Equal(6, kept.PerfectGuardTicks);
+        Assert.Empty(none);
+    }
+
+    [Fact]
+    public void A_perfect_guard_window_without_a_guard_window_is_dropped_with_one_problem_line()
+    {
+        var s = (Bulwark with { GuardWindow = TickWindow.None, PerfectGuardTicks = 8 }).Sanitized(out var problems);
+        Assert.Equal(0, s.PerfectGuardTicks);
+        Assert.Contains(nameof(SkillData.PerfectGuardTicks), Assert.Single(problems));
+    }
+
+    [Theory]
+    [InlineData(4)]
+    [InlineData(3)]
+    public void A_perfect_guard_window_that_ends_before_the_guard_window_opens_is_dropped_with_one_problem_line(int ticks)
+    {
+        // Bulwark's guard window opens on tick 4; the perfect window covers ticks 0 to ticks - 1 from the skill's start.
+        var s = (Bulwark with { PerfectGuardTicks = ticks }).Sanitized(out var problems);
+        Assert.Equal(0, s.PerfectGuardTicks);
+        Assert.Contains(nameof(SkillData.GuardWindow), Assert.Single(problems));
+    }
+
+    [Fact]
+    public void A_perfect_guard_window_reaching_one_tick_into_the_guard_window_is_kept()
+    {
+        var s = (Bulwark with { PerfectGuardTicks = 5 }).Sanitized(out var problems);
+        Assert.Equal(5, s.PerfectGuardTicks);
+        Assert.Empty(problems);
     }
 
     [Fact]

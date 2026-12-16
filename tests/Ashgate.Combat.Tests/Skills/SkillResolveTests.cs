@@ -1,3 +1,4 @@
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Skills;
 using static Ashgate.Combat.Tests.Skills.SkillSamples;
@@ -246,6 +247,25 @@ public class SkillResolveTests
         public override int MpCost(SkillData skill, int mpCost) => mpCost + Mp;
 
         public override int CooldownTicks(SkillData skill, int cooldownTicks) => cooldownTicks + Cooldown;
+    }
+
+    [Fact]
+    public void An_effect_never_takes_a_perfect_guard_skills_cooldown_under_the_guards_fresh_press_ticks()
+    {
+        // A 10-tick guard skill with a 5-tick perfect window and a 20-tick cooldown; a test effect cuts 100 ticks.
+        var guard = new SkillData
+        {
+            Id = "warrior.quick_guard", Role = SkillRole.Normal, MpCost = 5, CooldownTicks = 20,
+            Frames = new AttackData { StartupTicks = 2, ActiveTicks = 2, RecoveryTicks = 6, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None, CancelledBy = AttackCancels.None },
+            GuardWindow = new(0, 9), PerfectGuardTicks = 5,
+        }.Sanitized(out var problems, new SkillLimits { GuardFreshPressTicks = 20 });
+        Assert.Empty(problems);
+
+        Assert.True(guard.TryResolve(1, [], [new Costly(0, -100)], out var use, out _));
+        Assert.Equal(20, use.CooldownTicks);
+        // Without a perfect window the same effect still stops at the skill's length.
+        Assert.True((guard with { PerfectGuardTicks = 0 }).TryResolve(1, [], [new Costly(0, -100)], out var plain, out _));
+        Assert.Equal(10, plain.CooldownTicks);
     }
 
     private sealed record Rewired : SkillEffect

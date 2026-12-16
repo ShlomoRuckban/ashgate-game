@@ -212,8 +212,17 @@ public sealed class CharacterMotor
     /// <summary>Guard up, as of the last <see cref="Step"/>.</summary>
     public bool IsGuarding => State == MotorState.Guarding;
 
-    /// <summary>Ticks in a row with Q released, as of the last <see cref="Step"/> (0 while held; large before any press).</summary>
+    /// <summary>
+    /// Ticks in a row with Q released, as of the last <see cref="Step"/> (0 while held; large before any press). Starting a skill
+    /// with a perfect-guard window sets it to 0 like a Q press.
+    /// </summary>
     public int GuardReleasedTicks { get; private set; } = ManyTicks;
+
+    /// <summary>
+    /// The latest perfect-guard skill use started with Q released for at least <see cref="GuardTuning.FreshPressTicks"/>, so it
+    /// gets its perfect-guard window; otherwise that use's guard window only blocks.
+    /// </summary>
+    public bool SkillPerfectGuard { get; private set; }
 
     /// <summary>Ticks of pushback left.</summary>
     public int PushbackTicksLeft => _pushTicksLeft;
@@ -249,14 +258,20 @@ public sealed class CharacterMotor
     /// <summary>In the dodge's, the get-up's or a skill's invulnerable window, as of the last <see cref="Step"/>.</summary>
     public bool IsInvulnerable => DodgePhase == DodgePhase.Invulnerable || GetUpInvulnerableTicksLeft > 0 || InSkillWindow(s => s.InvulnerableWindow);
 
-    /// <summary>In a running skill's guard window, as of the last <see cref="Step"/>: frontal hits are blocked like the Guard's, with no perfect guard.</summary>
+    /// <summary>
+    /// In a running skill's guard window, as of the last <see cref="Step"/>: frontal hits are blocked like the Guard's, orange ones
+    /// too, with the skill's own perfect-guard window (<see cref="GuardFor"/>).
+    /// </summary>
     public bool InSkillGuard => InSkillWindow(s => s.GuardWindow);
 
     /// <summary>
-    /// In a running skill's super armor window, as of the last <see cref="Step"/>: a landed hit doesn't flinch or knock back
-    /// (<see cref="TakeHit"/>), unless it would floor the character or is orange.
+    /// In a running skill's super armor window, as of the last <see cref="Step"/>: a landed hit has no effect here
+    /// (<see cref="TakeHit"/>), from any attack.
     /// </summary>
     public bool HasSuperArmor => InSkillWindow(s => s.SuperArmorWindow);
+
+    /// <summary>The resolver's <see cref="TargetSnapshot.SuperArmor"/>: the running skill's damage resistance in its super armor window, else null.</summary>
+    public int? SuperArmorResistance => HasSuperArmor ? Chain.Skill!.Data.SuperArmorResistance : null;
 
     /// <summary>
     /// The side (<see cref="Direction.Left"/> or <see cref="Direction.Right"/>) the running skill goes toward when its long-press
@@ -269,11 +284,14 @@ public sealed class CharacterMotor
 
     /// <summary>
     /// The guard the hit resolver sees (<see cref="TargetSnapshot.Guard"/>): the raised Guard with its perfect-guard window
-    /// from <paramref name="freshPressTick"/>, a skill's guard window with none, or null when neither is up.
+    /// from <paramref name="freshPressTick"/>; a skill's guard window, which holds orange attacks, with the skill's perfect-guard
+    /// window from <paramref name="skillStartTick"/> (the world tick the running skill started, -1 for none; none for a use that
+    /// started without a fresh guard budget, <see cref="SkillPerfectGuard"/>); or null when
+    /// neither is up. Both ticks are on the claims' clock.
     /// </summary>
-    public GuardSnapshot? GuardFor(long freshPressTick) =>
+    public GuardSnapshot? GuardFor(long freshPressTick, long skillStartTick = -1) =>
         IsGuarding ? new GuardSnapshot(freshPressTick, Guard.PerfectGuardTicks, Guard.ArcDegrees)
-        : InSkillGuard ? new GuardSnapshot(-1, 0, Guard.ArcDegrees)
+        : InSkillGuard ? new GuardSnapshot(skillStartTick, SkillPerfectGuard ? Chain.Skill!.Data.PerfectGuardTicks : 0, Guard.ArcDegrees, HoldsGuardBreak: true)
         : null;
 
     /// <summary>World ground direction (X, Z) of the current or last dodge, unit length.</summary>
@@ -625,15 +643,14 @@ public sealed class CharacterMotor
     /// knockback over its ticks, which run on this motor's steps, so after any hit-stop; the flinch lasts at least that long.
     /// A hit on a floored or getting-up character changes nothing. A hit during a flinch replaces the push but doesn't restart the
     /// flinch, so hits in a row can't keep the player flinching (a <c>KnocksDown</c> one still floors them).
-    /// In a skill's super armor window (<see cref="HasSuperArmor"/>) a landed hit changes nothing here (no flinch, no knockback;
-    /// the damage is the caller's), unless it would floor the character (<c>KnocksDown</c> with the loop guard off) or is orange
-    /// (<paramref name="guardBreak"/>), which reacts as above.
+    /// In a skill's super armor window (<see cref="HasSuperArmor"/>) a landed hit changes nothing here, from any attack, orange and
+    /// <c>KnocksDown</c> ones included (no flinch, knockdown or knockback; the damage is the caller's).
     /// Returns what ended and what started.
     /// </summary>
-    public MotorEvents TakeHit(HitOutcome outcome, Vector2 away, HitReaction reaction, float tickSeconds, bool guardBreak = false)
+    public MotorEvents TakeHit(HitOutcome outcome, Vector2 away, HitReaction reaction, float tickSeconds)
     {
         if (!outcome.Lands() || State is MotorState.KnockedDown or MotorState.GettingUp or MotorState.Dead) return MotorEvents.None;
-        if (HasSuperArmor && !guardBreak && !(reaction.KnocksDown && KnockdownGuardTicksLeft == 0)) return MotorEvents.None;
+        if (HasSuperArmor) return MotorEvents.None;
         var events = MotorEvents.None;
         // Only the dodge's invulnerable ticks protect: a hit landing in its startup or recovery cancels it.
         if (State == MotorState.Dodging)
@@ -823,6 +840,7 @@ public sealed class CharacterMotor
         _attackLockTicks = 0;
         PushbackVelocity = Vector2.Zero;
         GuardReleasedTicks = ManyTicks;
+        SkillPerfectGuard = false;
         _airTicks = 0;
         _coyote = false;
         _onFloor = false;
@@ -1039,6 +1057,12 @@ public sealed class CharacterMotor
         _skillPressDirection = press.Direction;
         var launcher = skill.Id == skills.LaunchSkillId;
         Chain.StartSkill(skill, launcher);
+        if (skill.Data.PerfectGuardTicks > 0)
+        {
+            // Q and perfect-guard skills share one fresh-press budget: the start counts as a guard press.
+            SkillPerfectGuard = GuardReleasedTicks >= Guard.FreshPressTicks;
+            GuardReleasedTicks = 0;
+        }
         started = MotorEvents.AttackStarted | MotorEvents.SkillStarted | (launcher ? MotorEvents.LauncherStarted : MotorEvents.None);
         return true;
     }

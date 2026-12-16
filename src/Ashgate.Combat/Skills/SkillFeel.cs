@@ -25,7 +25,7 @@ public sealed record SkillFeelTuning
     public double MaxDamageShare { get; init; } = 2.5;
 
     /// <summary>
-    /// Longest run of protected ticks (invulnerable or super armor) chaining the skills by their cancels may give,
+    /// Longest run of protected ticks (invulnerable, super armor or a skill's guard window) chaining the skills by their cancels may give,
     /// in ticks of the user's clock (plan assumption 17).
     /// </summary>
     public int MaxProtectedTicks { get; init; } = 60;
@@ -199,8 +199,8 @@ public static class SkillFeel
     public const int MaxSearchDepth = 1000;
 
     /// <summary>
-    /// The longest run of protected ticks (invulnerable or super armor) chaining the skills and the dodge gives, at
-    /// most <paramref name="horizonTicks"/>: a search (<see cref="LongestRun"/>) over each skill's two self windows and its
+    /// The longest run of protected ticks (invulnerable, super armor or a skill's guard window) chaining the skills and the dodge gives, at
+    /// most <paramref name="horizonTicks"/>: a search (<see cref="LongestRun"/>) over each skill's three self windows and its
     /// shortest cooldown at any rank and picks, and the dodge's invulnerable ticks (<paramref name="dodge"/>, the defaults
     /// when null). Starting the next move ends the running one's windows. A skill whose cancel window lets a dodge
     /// cancel it can dodge from that window's first tick; after a dodge any skill can start, and a
@@ -213,8 +213,7 @@ public static class SkillFeel
     {
         var uses = skills
             .Where(s => s.Role != SkillRole.Ultimate)
-            .Select(s => (Skill: s, Spans: new[] { s.InvulnerableWindow, s.SuperArmorWindow }
-                .Where(w => !w.IsEmpty).Select(w => (w.Start, w.End + 1)).OrderBy(w => w.Item1).ToList()))
+            .Select(s => (Skill: s, Spans: Merged(new[] { s.InvulnerableWindow, s.SuperArmorWindow, s.GuardWindow })))
             .Where(x => x.Spans.Count > 0)
             .Select(x => RunUse.Of(x.Skill, x.Skill.AllVariants().Min(v => v.CooldownTicks), x.Spans))
             .ToList();
@@ -223,6 +222,22 @@ public static class SkillFeel
         if (d.InvulnerableTicks > 0)
             uses.Add(new RunUse(null, DodgeId, d.TotalTicks, d.TotalTicks, [(d.StartupTicks, d.StartupTicks + d.InvulnerableTicks)]));
         return LongestRun(uses, cutByNextStart: true, horizonTicks, maxStates, maxDepth, link: null);
+    }
+
+    /// <summary>
+    /// The windows as spans [start, end + 1), sorted by start, with overlapping or touching ones joined. The sort is required:
+    /// <see cref="LongestRun"/> stops at the first span that starts past the run's end. Joining changes no result when the
+    /// search finishes within its state budget; it keeps the span lists short.
+    /// </summary>
+    private static List<(int Start, int End)> Merged(IEnumerable<TickWindow> windows)
+    {
+        var spans = new List<(int Start, int End)>();
+        foreach (var w in windows.Where(w => !w.IsEmpty).OrderBy(w => w.Start))
+        {
+            if (spans.Count > 0 && w.Start <= spans[^1].End) spans[^1] = (spans[^1].Start, Math.Max(spans[^1].End, w.End + 1));
+            else spans.Add((w.Start, w.End + 1));
+        }
+        return spans;
     }
 
     /// <summary><see cref="LongestProtected"/>'s ticks, with the default dodge.</summary>
@@ -402,6 +417,15 @@ public static class SkillFeel
             var unknown = s.CancelInto.Where(c => !ids.Contains(c)).ToList();
             if (unknown.Count > 0)
                 problems.Add($"{s.Id} {nameof(SkillData.CancelInto)} lists {string.Join(", ", unknown.Select(c => $"'{c}'"))}, not in the set; ignored");
+        }
+
+        // Cancelling one perfect-guard skill into another would chain fresh perfect windows past each skill's cooldown.
+        var perfectGuards = skills.Where(s => s.PerfectGuardTicks > 0).Select(s => s.Id).ToHashSet();
+        foreach (var s in skills.Where(s => s.PerfectGuardTicks > 0))
+        {
+            var chained = s.CancelInto.Where(perfectGuards.Contains).ToList();
+            if (chained.Count > 0)
+                problems.Add($"{s.Id} has a perfect-guard window and {nameof(SkillData.CancelInto)} lists {string.Join(", ", chained.Select(c => $"'{c}'"))}, which has one too");
         }
 
         var branches = new[] { (SkillSection.BranchA, "base + branch A"), (SkillSection.BranchB, "base + branch B") }

@@ -15,7 +15,9 @@ namespace Ashgate.Combat.Damage;
 /// <see cref="Resolve"/>, and once a claim kills it, later claims in the batch pass over it.
 /// Guards (M3.5b) are decided from the target's guard state and the positions and facing
 /// (<c>poseOf</c>) of the target and the attack's guard source (the attacker, or its projectile),
-/// all from the resolver's own view.
+/// all from the resolver's own view. A skill's guard window (<see cref="GuardSnapshot.HoldsGuardBreak"/>) also blocks
+/// guard-breaking attacks. A landed hit on a target in super armor (<see cref="TargetSnapshot.SuperArmor"/>) deals damage reduced
+/// by its resistance and has no effect on the target (<see cref="HitEvent.SuperArmored"/>).
 /// In solo this runs on the client; in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
@@ -178,19 +180,23 @@ public sealed class HitResolver
             var facesAttacker = guard is { } g && targetPose is { } tp
                 && (from is not { } f || GuardRules.InFront(tp, f, g.ArcDegrees));
             var perfect = guard is { } pg && GuardRules.IsPerfect(pg, firstTouch);
-            var resolved = HitRules.Resolve(state.Invulnerable, state.GodMode, guard is not null, facesAttacker, perfect, attack.GuardBreak);
+            var resolved = HitRules.Resolve(state.Invulnerable, state.GodMode, guard is not null, facesAttacker, perfect, attack.GuardBreak,
+                guard?.HoldsGuardBreak ?? false);
             // One swing freezes its attacker once: only its first landed hit stops the attacker.
             var firstLanded = !activation.Hits.AnyLanded;
             if (activation.Hits.Touch(claim.TargetId, resolved) is not { } outcome) continue;
 
             var landed = outcome.Lands();
+            var armored = landed && state.SuperArmor is not null;
             var damage = landed ? attack.Damage : 0;
+            if (armored) damage = SuperArmorDamage(damage, state.SuperArmor!.Value);
             if (hpLeft is { } left)
             {
                 damage = Math.Clamp(damage, 0, left);
                 _dealtThisBatch[claim.TargetId] = _dealtThisBatch.GetValueOrDefault(claim.TargetId) + damage;
             }
-            var reaction = landed ? attack.Reaction : default;
+            // Super armor takes every effect on the target; the hit-stop stays only for the attacker's own freeze.
+            var reaction = armored ? new HitReaction(attack.Reaction.HitStopTicks, 0f, 0) : landed ? attack.Reaction : default;
             System.Numerics.Vector2? push = null;
             if (landed && reaction.Mode != KnockbackMode.Away)
             {
@@ -205,10 +211,24 @@ public sealed class HitResolver
             }
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick,
                 reaction, landed && firstLanded && attack.FreezesAttacker, attack.Kind, away, landed ? attack.PoiseDamageDealt : 0,
-                landed && attack.BreakDamage is not null ? attack.BreakDamageDealt : null, push, landed ? attack.LaunchHeightFactor : 1f));
+                landed && attack.BreakDamage is not null ? attack.BreakDamageDealt : null, push, landed && !armored ? attack.LaunchHeightFactor : 1f,
+                armored));
         }
         _pending.Clear();
         return _events;
+    }
+
+    /// <summary>
+    /// <paramref name="damage"/> reduced by a super armor's <paramref name="resistancePercent"/> (kept to 0 to 100), rounded to the
+    /// nearest point: at least 1 when the hit had damage and the resistance is under 100, and 0 at 100.
+    /// </summary>
+    public static int SuperArmorDamage(int damage, int resistancePercent)
+    {
+        if (damage <= 0) return Math.Max(0, damage);
+        var resistance = Math.Clamp(resistancePercent, 0, 100);
+        if (resistance == 100) return 0;
+        var reduced = (int)Math.Round(damage * (100 - resistance) / 100.0, MidpointRounding.AwayFromZero);
+        return Math.Max(1, reduced);
     }
 
     /// <summary>

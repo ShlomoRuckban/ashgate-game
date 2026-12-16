@@ -29,6 +29,22 @@ public class SkillSanitizeTests
     }
 
     [Fact]
+    public void By_default_no_basic_attack_cancels_a_skill_and_it_does_not_hover()
+    {
+        var d = new SkillData();
+        Assert.Equal(SkillAttackCancels.None, d.CancelledByAttacks);
+        Assert.False(d.HoversInAir);
+    }
+
+    [Fact]
+    public void Unknown_attack_cancel_flags_are_dropped_with_one_line()
+    {
+        var s = (Lunge with { CancelledByAttacks = SkillAttackCancels.Right | (SkillAttackCancels)8 }).Sanitized(out var problems);
+        Assert.Equal(SkillAttackCancels.Right, s.CancelledByAttacks);
+        Assert.Single(problems, p => p.Contains(nameof(SkillData.CancelledByAttacks)));
+    }
+
+    [Fact]
     public void Empty_and_repeated_cancel_targets_are_dropped()
     {
         var s = (Lunge with { CancelInto = ["", "warrior.rise", "warrior.rise"] }).Sanitized(out var problems);

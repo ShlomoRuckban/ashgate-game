@@ -31,8 +31,8 @@ public enum SkillRefusal
 public static class SkillRefusalExtensions
 {
     /// <summary>
-    /// Cooldown and short MP dim the skill's slot; nothing else does. Whether the input falls back to basic attacks is
-    /// <see cref="SkillUser.FallsBack"/>: it also needs the place and the airtime to allow the skill.
+    /// Cooldown and short MP dim the skill's slot; nothing else does. Whether the input is used up is
+    /// <see cref="SkillUser.UsesUpPress"/>: it also needs the place and the airtime to allow the skill.
     /// </summary>
     public static bool DimsSlot(this SkillRefusal refusal) => refusal is SkillRefusal.Cooldown or SkillRefusal.ShortMp;
 }
@@ -75,7 +75,7 @@ public sealed class SkillUser
     /// (<paramref name="wrathFull"/>, from <c>WrathGauge.IsFull</c>), its MP cost payable, allowed where the player is (<paramref name="airborne"/>), and, in the
     /// air, not yet started in this airtime. Returns the first reason in <see cref="SkillRefusal"/>'s order, so cooldown
     /// and short MP are reported whatever the player's place, and the slot dims the same on the ground and in the air;
-    /// <see cref="FallsBack"/> decides the fallback.
+    /// <see cref="UsesUpPress"/> decides whether the press is used up.
     /// </summary>
     public SkillRefusal CanFire(ResolvedSkill? skill, bool airborne, bool wrathFull)
     {
@@ -87,11 +87,12 @@ public sealed class SkillUser
     }
 
     /// <summary>
-    /// True when a press for <paramref name="skill"/> falls back to basic attacks: it is refused only for its cooldown or
-    /// short MP, and the place and the airtime would allow it. A skill that couldn't start here anyway (a ground skill in
-    /// the air, an air skill already used this airtime) does nothing, on cooldown or not.
+    /// True when a press for <paramref name="skill"/> is used up without starting anything (design.md: no fallback to basic
+    /// attacks): it is refused only for its cooldown or short MP, and the place and the airtime would allow it. A press for a
+    /// skill that couldn't start here anyway (a ground skill in the air, an air skill already used this airtime) is left
+    /// alone, on cooldown or not, so <c>S+LMB</c> in the air stays the slam.
     /// </summary>
-    public bool FallsBack(ResolvedSkill? skill, bool airborne, bool wrathFull) =>
+    public bool UsesUpPress(ResolvedSkill? skill, bool airborne, bool wrathFull) =>
         CanFire(skill, airborne, wrathFull) is SkillRefusal.Cooldown or SkillRefusal.ShortMp
         && PlaceRefusal(skill!, airborne) == SkillRefusal.None;
 

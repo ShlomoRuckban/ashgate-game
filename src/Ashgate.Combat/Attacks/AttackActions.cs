@@ -17,19 +17,12 @@ public interface IAttackActions
 
     /// <summary>Uses up the clicks that waited longer than the attack buffer, so nothing reads them later. Called once per tick.</summary>
     void ExpireAttacks();
-
-    /// <summary>
-    /// A skillbar key press that fell back to a basic attack (cooldown or short MP): from now on it waits like an LMB click
-    /// pressed on <paramref name="click"/>'s tick. It never takes part in a sequence.
-    /// </summary>
-    void AddFallbackClick(InputCommand click) { }
 }
 
 /// <summary>
 /// Takes attack clicks from an <see cref="InputBuffer"/>: a click waits at most
 /// <see cref="AttackChainTuning.BufferTicks"/>. Set <see cref="Now"/> to the character's
 /// current gameplay tick before each <see cref="Movement.CharacterMotor.Step"/>.
-/// A fallback click from a skillbar key waits in a slot of its own, outside the buffer, so the sequence matcher never reads it.
 /// </summary>
 /// <param name="keepTicks">
 /// How long an unused click stays unconsumed in the buffer before <see cref="ExpireAttacks"/> uses it up; at least
@@ -39,34 +32,22 @@ public interface IAttackActions
 public sealed class BufferedAttackActions(InputBuffer buffer, int bufferTicks, int keepTicks = 0) : IAttackActions
 {
     private readonly int _keepTicks = Math.Max(bufferTicks, keepTicks);
-    private InputCommand? _fallback;
 
     public long Now { get; set; }
 
     public bool TryPeekAttack(out InputCommand press)
     {
         var now = Now;
-        var found = buffer.TryPeekNewest(now, c => IsWaiting(c, now), out press);
-        // The key that fell back is ordered after a click on its own tick, as the translator orders keys after clicks.
-        if (_fallback is not { } f || now - f.Tick > bufferTicks || now < f.Tick || (found && press.Tick > f.Tick)) return found;
-        press = f;
-        return true;
+        return buffer.TryPeekNewest(now, c => IsWaiting(c, now), out press);
     }
 
-    public void DropAttacks()
-    {
-        buffer.ConsumeAll(AttackButtons.IsAttackClick);
-        _fallback = null;
-    }
+    public void DropAttacks() => buffer.ConsumeAll(AttackButtons.IsAttackClick);
 
     public void ExpireAttacks()
     {
         var now = Now;
         buffer.ConsumeAll(c => AttackButtons.IsAttackClick(c) && now - c.Tick > _keepTicks);
-        if (_fallback is { } f && now - f.Tick > bufferTicks) _fallback = null;
     }
-
-    public void AddFallbackClick(InputCommand click) => _fallback = click with { Kind = CommandKind.AttackLeft, Slot = 0 };
 
     private bool IsWaiting(InputCommand c, long now) => AttackButtons.IsAttackClick(c) && now - c.Tick <= bufferTicks;
 }

@@ -28,6 +28,7 @@ internal static class SkillSamples
         },
         Hits = [Hit(8, 10, 20), Hit(12, 13, 15)],
         CancelInto = ["warrior.rise"],
+        CancelledByAttacks = SkillAttackCancels.Known,
         Ranks =
         [
             new() { HitDamage = [22, 17] },
@@ -53,6 +54,7 @@ internal static class SkillSamples
         },
         Hits = [Hit(8, 11, 22, AttackKind.Launcher) with { HitboxOffset = new Vector3(0f, 1.1f, -0.8f), KnockbackDistance = 0f }],
         CancelInto = ["warrior.lunge"],
+        CancelledByAttacks = SkillAttackCancels.Known,
         Milestones =
         [
             new() { Rank = 3, Options = [new() { Id = "high", LaunchHeightFactorAdd = 0.3f }, new() { Id = "pull", PullIn = new PullInChange(1.2f, 2f) }] },

@@ -205,9 +205,9 @@ public class LongPressTests
     }
 
     [Fact]
-    public void The_side_swing_uses_up_its_waiting_key_so_no_fallback_click_follows()
+    public void The_side_swing_uses_up_its_waiting_key_so_no_attack_follows()
     {
-        // The swing's key pressed on the threshold tick would meet the swing's new cooldown and fall back to a click.
+        // The swing's key pressed on the threshold tick meets the swing's new cooldown: it starts nothing after the swing.
         var r = new Rig();
         var l1 = r.HoldClick(A);
         r.HoldUntil(l1 + 16, A);
@@ -361,9 +361,9 @@ public class LongPressTests
     }
 
     [Fact]
-    public void The_charge_uses_up_its_waiting_key_so_no_fallback_click_follows()
+    public void The_charge_uses_up_its_waiting_key_so_no_attack_follows()
     {
-        // A charge key pressed mid-dodge waits; once the long press starts the charge it would fall back on the cooldown.
+        // A charge key pressed mid-dodge waits; once the long press starts the charge it meets the cooldown and starts nothing.
         var r = new Rig();
         var dodge = r.HoldDodge(W);
         r.HoldUntil(dodge + 8, W);

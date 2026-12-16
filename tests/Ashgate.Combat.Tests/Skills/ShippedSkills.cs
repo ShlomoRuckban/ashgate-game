@@ -216,6 +216,8 @@ internal static partial class ShippedSkills
             Frames = frames ?? d.Frames,
             Hits = file.Refs(f, "Hits").Select(ToHit).ToArray(),
             CancelInto = Tres.Strings(f, "CancelInto"),
+            CancelledByAttacks = (SkillAttackCancels)Tres.Int(f, "CancelledByAttacks", (int)d.CancelledByAttacks),
+            HoversInAir = Tres.Bool(f, "HoversInAir", d.HoversInAir),
             GuardWindow = Window(f, "GuardWindow"),
             PerfectGuardTicks = Tres.Int(f, "PerfectGuardTicks", d.PerfectGuardTicks),
             SuperArmorWindow = Window(f, "SuperArmorWindow"),

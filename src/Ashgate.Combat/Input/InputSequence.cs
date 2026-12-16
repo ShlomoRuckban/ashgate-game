@@ -164,10 +164,9 @@ public sealed class SequenceMatcher<TId> where TId : notnull
     /// the presses the sequence matched and every older attack click, so none of them
     /// can fire again or also count as a buffered basic attack; a buffered dodge, jump
     /// or guard survives.
-    /// The chain's last press must be unconsumed: a press that already fell back to
-    /// a basic attack can't fire a sequence later.
-    /// If nothing can fire, the buffer is left untouched and the presses fall back
-    /// to basic attacks (design.md, Skills).
+    /// The chain's last press must be unconsumed: a press already taken as a basic
+    /// attack can't fire a sequence later.
+    /// If nothing can fire, the buffer is left untouched.
     /// </summary>
     public bool TryFire(InputBuffer buffer, long now, Func<TId, bool> canFire, out TId id)
     {

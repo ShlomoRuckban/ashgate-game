@@ -57,7 +57,8 @@ CooldownTicks = 126
 [resource]
 script = ExtResource("3_skill")
 Id = "warrior.launcher"
-ShortName = "Launch"
+DisplayName = "Rising Strike"
+Description = "S + LMB on the ground: an upward cut that throws the enemy into the air."
 ClassId = "warrior"
 Section = 0
 Role = 1

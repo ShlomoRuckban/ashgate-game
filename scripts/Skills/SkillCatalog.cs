@@ -27,12 +27,16 @@ public static class SkillCatalog
     /// <param name="Skills">Every class's skills, sanitized, in file name order.</param>
     /// <param name="Trees">Each class's tree data by class id, not sanitized (the <see cref="SkillTree"/> does it).</param>
     /// <param name="Input">Sanitized; the player still checks the long press against its own L1 and dodge.</param>
-    /// <param name="ShortNames">Each skill's skillbar name by skill id, from its file (<see cref="SkillFile.ShortName"/>).</param>
+    /// <param name="Names">Each skill's window name by skill id, from its file (<see cref="SkillFile.DisplayName"/>).</param>
+    /// <param name="Descriptions">Each skill's window description by skill id, from its file (<see cref="SkillFile.Description"/>).</param>
     public sealed record Data(IReadOnlyList<SkillData> Skills, IReadOnlyDictionary<string, SkillTreeData> Trees, SkillInputTuning Input, MpTuning Mp,
-        SkillLimits Limits, IReadOnlyList<string> Problems, IReadOnlyDictionary<string, string> ShortNames)
+        SkillLimits Limits, IReadOnlyList<string> Problems, IReadOnlyDictionary<string, string> Names, IReadOnlyDictionary<string, string> Descriptions)
     {
-        /// <summary>The skillbar name of <paramref name="skillId"/>: its file's, else made from the id (<see cref="NameFromId"/>).</summary>
-        public string ShortNameOf(string skillId) => ShortNames.TryGetValue(skillId, out var name) ? name : NameFromId(skillId);
+        /// <summary>The window name of <paramref name="skillId"/>: its file's, else made from the id (<see cref="NameFromId"/>).</summary>
+        public string NameOf(string skillId) => Names.TryGetValue(skillId, out var name) ? name : NameFromId(skillId);
+
+        /// <summary>The window description of <paramref name="skillId"/>; empty when its file has none.</summary>
+        public string DescriptionOf(string skillId) => Descriptions.GetValueOrDefault(skillId) ?? "";
 
         /// <summary>The skills of <paramref name="classId"/>.</summary>
         public IReadOnlyList<SkillData> SkillsOf(string classId) => Skills.Where(s => s.ClassId == classId).ToList();
@@ -63,7 +67,8 @@ public static class SkillCatalog
 
         var skills = new List<SkillData>();
         var trees = new Dictionary<string, SkillTreeData>();
-        var shortNames = new Dictionary<string, string>();
+        var names = new Dictionary<string, string>();
+        var descriptions = new Dictionary<string, string>();
         var files = ResourceLoader.ListDirectory(SkillsDir).Where(f => f.EndsWith(".tres")).Order().ToList();
         if (files.Count == 0) problems.Add($"no skill files in {SkillsDir}");
         foreach (var file in files)
@@ -81,7 +86,8 @@ public static class SkillCatalog
                         break;
                     }
                     skills.Add(raw.Sanitized(out var p, limits));
-                    if (!string.IsNullOrWhiteSpace(skill.ShortName)) shortNames[raw.Id] = skill.ShortName.Trim();
+                    if (!string.IsNullOrWhiteSpace(skill.DisplayName)) names[raw.Id] = skill.DisplayName.Trim();
+                    if (!string.IsNullOrWhiteSpace(skill.Description)) descriptions[raw.Id] = skill.Description.Trim();
                     problems.AddRange(p.Select(line => $"{raw.Id}: {line}"));
                     break;
                 case SkillTreeFile tree:
@@ -94,10 +100,10 @@ public static class SkillCatalog
             }
         }
         foreach (var line in problems) GD.PushWarning($"[skills] {line}");
-        return new Data(skills, trees, input, mp, limits, problems, shortNames);
+        return new Data(skills, trees, input, mp, limits, problems, names, descriptions);
     }
 
-    /// <summary>A skillbar name made from a skill id: its last segment, first letter upper case (<c>warrior.launcher</c> is "Launcher").</summary>
+    /// <summary>A skill name made from a skill id: its last segment, first letter upper case (<c>warrior.launcher</c> is "Launcher").</summary>
     public static string NameFromId(string skillId)
     {
         var last = (skillId ?? "").Split('.')[^1].Replace('_', ' ').Trim();

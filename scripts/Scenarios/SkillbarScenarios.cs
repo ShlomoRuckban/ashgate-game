@@ -56,7 +56,11 @@ internal static class SkillbarBench
             + $"shown {shown?.Status.ToString() ?? "nothing"} (fill {hud.CooldownFillRatio(Slot):0.000}, dimmed {hud.IsDrawnDimmed(Slot)})";
     }
 
-    /// <summary>A ground skill with no sequence and no short name in a file, sanitized.</summary>
+    /// <summary>True when <paramref name="slot"/> draws its key label and no other text (slots show no skill names).</summary>
+    public static bool ShowsKeyOnly(SkillbarHud hud, int slot) =>
+        hud.ShownTexts(slot).Where(t => t.Length > 0).SequenceEqual([hud.ShownKey(slot)]);
+
+    /// <summary>A ground skill with no sequence and no name in a file, sanitized.</summary>
     public static SkillData TestStrike(string id)
     {
         var strike = new SkillData
@@ -80,7 +84,7 @@ internal static class SkillbarBench
 
 /// <summary>
 /// The launcher bound to slot 3 fires on key 3 with the same attack id, MP cost and cooldown as from S+LMB. The slot shows
-/// the key and the skill's short name, dims with a fill for the cooldown left every frame of the cooldown, and lights
+/// the key and no skill name, dims with a fill for the cooldown left every frame of the cooldown, and lights
 /// again on the exact frame the cooldown ends.
 /// </summary>
 public sealed class SkillbarKeyFiresSkillScenario : Scenario
@@ -108,14 +112,14 @@ public sealed class SkillbarKeyFiresSkillScenario : Scenario
             _w.Setup(ctx);
             SkillbarBench.BindLauncher(ctx);
         }, "player 1 m in front of the dummy; the launcher in slot 3");
-        s.Check(2, "slot 3 shows key 3 and the launcher's short name, lit; the other slots are empty", ctx =>
+        s.Check(2, "slot 3 shows key 3 and no name, lit; the other slots are empty", ctx =>
         {
             var hud = SkillbarBench.Hud(ctx);
             var id = LaunchWatch.Player(ctx).LaunchSkillId;
-            ctx.Log($"slot 3: '{hud.ShownKey(3)}' '{hud.ShownName(3)}' {hud.Shown(3)}");
-            var others = Enumerable.Range(1, Skillbar.SlotCount).Where(i => i != 3).All(i => hud.Shown(i) is { Status: SkillSlotStatus.Empty } && hud.ShownName(i) == "");
+            ctx.Log($"slot 3: texts '{string.Join("', '", hud.ShownTexts(3))}' {hud.Shown(3)}");
+            var others = Enumerable.Range(1, Skillbar.SlotCount).Where(i => i != 3).All(i => hud.Shown(i) is { Status: SkillSlotStatus.Empty });
             return hud.IsShown && hud.Shown(3) is { Status: SkillSlotStatus.Ready } v && v.SkillId == id && !hud.IsDrawnDimmed(3)
-                && hud.ShownKey(3) == "3" && hud.ShownName(3) == SkillCatalog.Current.ShortNameOf(id) && hud.ShownName(3).Length > 0 && others;
+                && hud.ShownKey(3) == "3" && SkillbarBench.ShowsKeyOnly(hud, 3) && others;
         });
         s.Check(Begin - 1, "full MP and the launcher ready", ctx =>
             SkillBench.Mp(ctx) == SkillBench.Progress(ctx).User.Mp.Max && LaunchWatch.Player(ctx).Motor.LauncherCooldownLeft == 0);
@@ -730,7 +734,7 @@ public sealed class SkillbarKeyUnderConsoleScenario : Scenario
 
 /// <summary>
 /// The console's <c>bind</c> and <c>unbind</c>: an unknown skill, an unlearned one and a bad slot are refused; binding a
-/// learned skill shows it on the HUD (a skill with no short name in its file shows a name made from its id); binding it
+/// learned skill shows it on the HUD (its key, no name); binding it
 /// to another slot moves it; <c>unbind</c> empties a slot.
 /// </summary>
 public sealed class SkillbarConsoleBindScenario : Scenario
@@ -751,7 +755,7 @@ public sealed class SkillbarConsoleBindScenario : Scenario
             if (record.Problems.Any()) throw new ScenarioFailure($"test record: {string.Join(" | ", record.Problems)}");
             player.ReloadSkills();
             if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
-        }, "add an unlearned test skill without a short name to the player's tree")
+        }, "add an unlearned test skill to the player's tree")
         .Check(2, "bind refuses an unlearned skill, an unknown skill and slots 0 and 10", ctx =>
         {
             var refused = new[] { $"bind 3 {TestId}", "bind 3 warrior.nothing", $"bind 0 {Launcher(ctx)}", $"bind 10 {Launcher(ctx)}", "bind 3" }
@@ -761,20 +765,19 @@ public sealed class SkillbarConsoleBindScenario : Scenario
         .Check(2, "bind puts the launcher in slot 3; after learn, the test skill in slot 5", ctx =>
             Submit(ctx, $"bind 3 {Launcher(ctx)}").Ok && Submit(ctx, $"learn {TestId}").Ok && Submit(ctx, $"bind 5 {TestId}").Ok
             && Bar(ctx).SkillAt(3) == Launcher(ctx) && Bar(ctx).SkillAt(5) == TestId)
-        .Check(4, "the HUD shows both, the test skill under a name made from its id", ctx =>
+        .Check(4, "the HUD shows both, with their keys and no names", ctx =>
         {
             var hud = SkillbarBench.Hud(ctx);
-            ctx.Log($"slot 3 '{hud.ShownName(3)}' ({hud.ShownNameLines(3)} lines), slot 5 '{hud.ShownName(5)}' ({hud.ShownNameLines(5)} lines, {hud.Shown(5)})");
+            ctx.Log($"slot 3 '{string.Join("', '", hud.ShownTexts(3))}', slot 5 '{string.Join("', '", hud.ShownTexts(5))}' ({hud.Shown(5)})");
             return hud.Shown(3)?.SkillId == Launcher(ctx) && hud.Shown(5) is { Status: SkillSlotStatus.Ready, SkillId: TestId }
-                && hud.ShownName(5) == "Test strike" && hud.ShownNameLines(5) == 2 && hud.ShownNameLines(3) == 1
-                && hud.ShownName(3) == SkillCatalog.Current.ShortNameOf(Launcher(ctx));
+                && SkillbarBench.ShowsKeyOnly(hud, 3) && SkillbarBench.ShowsKeyOnly(hud, 5);
         })
         .Check(4, "binding the launcher to slot 5 moves it there; the test skill leaves the bar", ctx =>
             Submit(ctx, $"bind 5 {Launcher(ctx)}").Ok && Bar(ctx).SkillAt(3) is null && Bar(ctx).SkillAt(5) == Launcher(ctx) && Bar(ctx).SlotOf(TestId) == 0)
         .Check(6, "the HUD shows slot 3 empty and the launcher in slot 5", ctx =>
         {
             var hud = SkillbarBench.Hud(ctx);
-            return hud.Shown(3) is { Status: SkillSlotStatus.Empty } && hud.ShownName(3) == "" && hud.Shown(5)?.SkillId == Launcher(ctx);
+            return hud.Shown(3) is { Status: SkillSlotStatus.Empty } && SkillbarBench.ShowsKeyOnly(hud, 3) && hud.Shown(5)?.SkillId == Launcher(ctx);
         })
         .Check(6, "unbind empties slot 5; again says it was empty; a bad slot is refused", ctx =>
         {

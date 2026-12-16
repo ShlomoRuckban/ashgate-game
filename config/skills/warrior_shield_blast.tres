@@ -73,6 +73,8 @@ HitDamage = PackedInt32Array(16)
 [resource]
 script = ExtResource("3_skill")
 Id = "warrior.shield_blast"
+DisplayName = "Shield Blast"
+Description = "S + RMB: step back with the shield up, then burst forward and knock the enemy back."
 ClassId = "warrior"
 Section = 0
 Role = 1

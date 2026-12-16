@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Combat.Players;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 
 namespace Ashgate.Skills;
@@ -19,6 +20,12 @@ public sealed class PlayerSkills
         Bar = new Skillbar(Tree);
         User = new SkillUser(mp);
     }
+
+    /// <summary>
+    /// The player's level and EXP, from which the skill window reads the level and the skill points earned. Level 1 with
+    /// the default curve; nothing in the game gives EXP yet, so only code (scenarios) raises it.
+    /// </summary>
+    public LevelProgress Level { get; } = new(new LevelTuning());
 
     /// <summary>The class's sanitized skills.</summary>
     public IReadOnlyList<SkillData> Skills { get; }

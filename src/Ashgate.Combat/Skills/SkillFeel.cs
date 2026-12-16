@@ -224,7 +224,10 @@ public static class SkillFeel
         return LongestRun(uses, cutByNextStart: true, horizonTicks, maxStates, maxDepth, link: null);
     }
 
-    /// <summary>The windows as spans [start, end + 1), ordered, with overlapping or touching ones joined.</summary>
+    /// <summary>
+    /// The windows as spans [start, end + 1), ordered, with overlapping or touching ones joined. The run search already handles
+    /// overlaps, so joining changes no result; it only keeps the span lists short.
+    /// </summary>
     private static List<(int Start, int End)> Merged(IEnumerable<TickWindow> windows)
     {
         var spans = new List<(int Start, int End)>();

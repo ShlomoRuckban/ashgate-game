@@ -21,7 +21,7 @@ public static class SkillCatalog
     public const string MpPath = "res://config/player_mp.tres";
     public const string LimitsPath = "res://config/skill_limits.tres";
 
-    /// <summary>The Guard (Q)'s data, which the player loads too; a skill's perfect-guard window must be shorter than its.</summary>
+    /// <summary>The Guard (Q)'s data, which the player loads too; a skill's perfect-guard window must be shorter than the Guard's.</summary>
     public const string GuardPath = "res://config/guard.tres";
 
     /// <param name="Skills">Every class's skills, sanitized, in file name order.</param>

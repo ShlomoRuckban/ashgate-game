@@ -484,8 +484,8 @@ public sealed class BaseSkillFieldsLoadScenario : Scenario
             ctx.Log($"moves {string.Join("; ", b.Moves)}, guard {b.GuardWindow}, perfect {b.PerfectGuardTicks}, armor {b.SuperArmorWindow} {b.SuperArmorResistance}, "
                 + $"cancels {b.CancelledByAttacks}, slottable {b.Slottable}, sequence {b.Sequence}");
             return b.Moves.Count == 2
-                && b.Moves[0] == new SkillMove { Ticks = new TickWindow(0, 9), Distance = -1.2f }
-                && b.Moves[1] == new SkillMove { Ticks = new TickWindow(14, 21), Distance = 0.6f }
+                && b.Moves[0] == new SkillMove { Ticks = new TickWindow(0, 9), Distance = -0.6f }
+                && b.Moves[1] == new SkillMove { Ticks = new TickWindow(12, 18), Distance = 1.0f }
                 && b.GuardWindow == new TickWindow(0, 21) && b.PerfectGuardTicks == 5
                 && b.SuperArmorWindow.IsEmpty && b.SuperArmorResistance == SkillData.DefaultSuperArmorResistance
                 && b.CancelledByAttacks == (SkillAttackCancels.Left | SkillAttackCancels.Right)
@@ -502,7 +502,7 @@ public sealed class BaseSkillFieldsLoadScenario : Scenario
             var l = BaseSkills.Data("warrior.launcher");
             var cooldowns = Enumerable.Range(1, l.MaxRank).Select(r => l.Resolve(r).CooldownTicks).ToList();
             ctx.Log($"cooldowns {string.Join(", ", cooldowns)}");
-            return cooldowns.SequenceEqual([150, 144, 138, 132, 126]);
+            return cooldowns.SequenceEqual([150, 149, 148, 147, 147]);
         })
         .End(2);
 }

@@ -224,6 +224,31 @@ public static class DevCheats
             return CommandResult.Success(LevelReport(skills) + reset + OwedText(skills));
         }));
 
+        registry.Register(new ConsoleCommand("branch", "[a|b|none]",
+            $"Sets the advanced branch for testing (from level {new SkillTreeData().AdvancedLevel}; not during a dungeon run), forgetting the old " +
+            "branch's skills with their points back. In the game the choice is final. No argument shows the branch.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var tree = skills.Tree;
+            if (args.Count == 0) return CommandResult.Success(BranchReport(tree));
+            SkillSection? branch = args[0].ToLowerInvariant() switch
+            {
+                "a" => SkillSection.BranchA,
+                "b" => SkillSection.BranchB,
+                "none" => null,
+                _ => throw new CommandArgException("Branch must be a, b or none."),
+            };
+            var result = tree.ChangeBranch(branch, skills.Level.Level, Run.RunState.Current is not null, out var forgotten);
+            if (result == SkillTreeResult.LevelTooLow)
+                return CommandResult.Error($"The branch opens at level {tree.Data.AdvancedLevel}; the player is level {skills.Level.Level}.");
+            if (result == SkillTreeResult.RunActive) return CommandResult.Error("Can't change the branch during a dungeon run.");
+            if (result != SkillTreeResult.Done) return CommandResult.Error($"Can't set the branch: {result}.");
+            PlayerController.Local?.SyncPassives();
+            var dropped = forgotten.Count == 0 ? "" : $" Forgot {string.Join(", ", forgotten)} (points back, taken off the skillbar).";
+            return CommandResult.Success(BranchReport(tree) + dropped);
+        }));
+
         registry.Register(new ConsoleCommand("exp", "<amount>", "Gives the player EXP, levelling up as it covers (nothing past the level cap).", args =>
         {
             args.ExpectCount(1);
@@ -307,6 +332,9 @@ public static class DevCheats
     }
 
     private static PlayerSkills? LocalSkills() => PlayerController.Local?.SkillProgress;
+
+    private static string BranchReport(SkillTree tree) =>
+        tree.Branch is { } branch ? $"Branch {(branch == SkillSection.BranchA ? "a" : "b")}: {tree.Data.BranchInfo(branch).Name}." : "No advanced branch.";
 
     private static string LevelReport(PlayerSkills skills)
     {

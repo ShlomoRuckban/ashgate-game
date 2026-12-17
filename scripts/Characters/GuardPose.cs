@@ -16,8 +16,11 @@ public sealed class GuardPose
     public static readonly Transform3D RaisedShield = new(Basis.FromEuler(new Vector3(Mathf.DegToRad(-8f), 0, 0)), new Vector3(-0.08f, 1.2f, -0.5f));
 
     private readonly Node3D? _shield;
-    private readonly Transform3D _shieldRest;
+    private Transform3D _shieldRest;
     private bool _raised;
+
+    /// <summary>Where the shield goes back to when the guard comes down.</summary>
+    public void SetShieldRest(Transform3D rest) => _shieldRest = rest;
 
     public GuardPose(Node3D? shield)
     {

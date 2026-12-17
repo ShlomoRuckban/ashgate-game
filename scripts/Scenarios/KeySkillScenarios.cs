@@ -21,12 +21,15 @@ internal static class KeySkills
 
     /// <summary>
     /// Learns <paramref name="id"/> at rank 1 in the player's own record (its prerequisite first, level out of the way,
-    /// points spent as usual) and binds it to <paramref name="slot"/>.
+    /// points spent as usual; a branch skill's branch chosen first) and binds it to <paramref name="slot"/>.
     /// </summary>
     public static void Learn(ScenarioContext ctx, string id, int slot)
     {
         var record = SkillBench.Progress(ctx);
         var entry = record.Tree.Data.Entries.SingleOrDefault(e => e.SkillId == id) ?? throw new ScenarioFailure($"no tree entry for '{id}'");
+        var section = record.Tree.SkillOf(id)?.Section ?? SkillSection.Base;
+        if (section != SkillSection.Base && record.Tree.Branch != section && record.Tree.ChooseBranch(section, int.MaxValue) is var chose and not SkillTreeResult.Done)
+            throw new ScenarioFailure($"choosing {section} for '{id}': {chose}");
         if (entry.Prerequisite is { } pre) LearnTo(record.Tree, pre.SkillId, pre.Rank);
         LearnTo(record.Tree, id, 1);
         if (record.Bar.Assign(slot, id) != SkillbarResult.Done) throw new ScenarioFailure($"binding '{id}' to slot {slot}");

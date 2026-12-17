@@ -394,6 +394,12 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     /// </summary>
     private static readonly Dictionary<string, (int[] Mp, int[] Cooldown, Dictionary<(int Rank, string Id), (int Mp, int Cooldown)> Picks)> PinnedMpPace = new()
     {
+        ["warrior.bulwark_bash"] = ([25, 25, 24, 24, 23], [1200, 1170, 1140, 1110, 1080],
+            new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
+        ["warrior.ground_breaker"] = ([20, 20, 19, 19, 18], [1080, 1050, 1020, 990, 960],
+            new() { [(3, "higher")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
+        ["warrior.shield_sweep"] = ([15, 15, 14, 14, 13], [900, 885, 870, 855, 840],
+            new() { [(3, "reel")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-4, 0) }),
         ["warrior.hook"] = ([15, 15, 14, 14, 13], [600, 588, 576, 564, 552],
             new() { [(3, "reel")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
         ["warrior.launcher"] = ([25, 24, 23, 22, 21], [150, 144, 138, 132, 126], []),
@@ -411,7 +417,8 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     public void Every_rotation_skills_mp_cost_and_cooldown_are_pinned_at_every_rank_and_pick()
     {
         var skills = ShippedSkills.Load(out _);
-        var played = SkillFeel.RotationSet(skills, ShippedSkills.Feel().RotationSlots);
+        // The branch choice is final, so each rotation plays the base section and one branch (as the feel checks do).
+        var played = ShippedSkills.BranchSets(skills).SelectMany(set => SkillFeel.RotationSet(set, ShippedSkills.Feel().RotationSlots)).DistinctBy(s => s.Id).ToList();
         Assert.Equal(PinnedMpPace.Keys.Order(StringComparer.Ordinal), played.Select(s => s.Id).Order(StringComparer.Ordinal));
         foreach (var skill in played)
         {
@@ -517,9 +524,12 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         var skills = ShippedSkills.Load(out _);
         var feel = ShippedSkills.Feel();
         Assert.Equal(Skillbar.SlotCount, feel.RotationSlots);
-        // Every shipped skill but the movement skill and the passives, which take no part.
+        // Every shipped skill of the base section and one branch but the movement skill and the passives, which take no part.
         Assert.Contains(skills, s => s.Role == SkillRole.Movement);
-        Assert.Equal(skills.Where(s => s.Role != SkillRole.Movement && !s.IsPassive).Select(s => s.Id).Order(), SkillFeel.RotationSet(skills, feel.RotationSlots).Select(s => s.Id).Order());
+        foreach (var set in ShippedSkills.BranchSets(skills))
+            Assert.Equal(set.Where(s => s.Role is not (SkillRole.Movement or SkillRole.Ultimate) && !s.IsPassive).Select(s => s.Id).Order(),
+                SkillFeel.RotationSet(set, feel.RotationSlots).Select(s => s.Id).Order());
+        skills = skills.Where(s => s.Section == SkillSection.Base).ToList();
         // With two slots: the basic set, then the two skills draining the most MP per tick at rank 1.
         var two = SkillFeel.RotationSet(skills, 2).Select(s => s.Id).ToList();
         Assert.Equal(5, two.Count);
@@ -527,6 +537,77 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.Contains("warrior.side_swing", two);
         Assert.Contains("warrior.rising_slash", two);
         Assert.Contains("warrior.whirl", two);
+    }
+
+    private static readonly string[] BranchASkills = ["warrior.shield_sweep", "warrior.bulwark_bash", "warrior.ground_breaker"];
+
+    [Fact]
+    public void The_tree_names_both_branches_and_only_branch_b_carries_the_shield_on_the_back()
+    {
+        var data = new SkillTree(ShippedSkills.Tree(), ShippedSkills.Load(out _)).Data;
+        var a = data.BranchInfo(SkillSection.BranchA);
+        var b = data.BranchInfo(SkillSection.BranchB);
+        Assert.Equal(2, data.Branches.Count);
+        Assert.NotEqual(SkillBranchInfo.DefaultName(SkillSection.BranchA), a.Name);
+        Assert.NotEqual(SkillBranchInfo.DefaultName(SkillSection.BranchB), b.Name);
+        Assert.NotEqual(a.Name, b.Name);
+        Assert.False(string.IsNullOrWhiteSpace(a.Description) || string.IsNullOrWhiteSpace(b.Description));
+        Assert.False(a.ShieldOnBack);
+        Assert.True(b.ShieldOnBack);
+        Assert.Equal(10, data.AdvancedLevel);
+    }
+
+    [Fact]
+    public void Branch_a_ships_three_skillbar_skills_with_ranks_and_two_milestone_pairs_learned_from_the_advanced_level()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var data = ShippedSkills.Tree();
+        Assert.Equal(BranchASkills.Order(), skills.Where(s => s.Section == SkillSection.BranchA && s.Role != SkillRole.Ultimate).Select(s => s.Id).Order());
+        foreach (var id in BranchASkills)
+        {
+            var s = skills.Single(k => k.Id == id);
+            Assert.Equal((SkillRole.Normal, SkillStart.Ground), (s.Role, s.StartsOn));
+            Assert.Null(s.Sequence);
+            Assert.True(s.Slottable, id);
+            Assert.Equal(5, s.MaxRank);
+            Assert.Equal([3, 5], s.Milestones.Select(m => m.Rank));
+            Assert.All(s.Milestones, m => Assert.Equal(2, m.Options.Count));
+            Assert.InRange(data.Entries.Single(e => e.SkillId == id).RequiredLevel, data.AdvancedLevel, LevelTuning.LevelCap);
+        }
+        // Guard and control: one skill keeps super armor up to its hit, one pulls in at every rank and pick, one launches at every rank and pick.
+        var bash = skills.Single(s => s.Id == "warrior.bulwark_bash");
+        Assert.Equal(new TickWindow(0, bash.Hits[0].Window.End), bash.SuperArmorWindow);
+        Assert.All(skills.Single(s => s.Id == "warrior.shield_sweep").AllVariants().SelectMany(v => v.Hits), h => Assert.Equal(KnockbackMode.PullIn, h.Hit.Mode));
+        Assert.All(skills.Single(s => s.Id == "warrior.ground_breaker").AllVariants(), v => Assert.True(v.Launches, v.Name));
+    }
+
+    [Fact]
+    public void Branch_skills_need_the_branch_the_advanced_level_and_their_prerequisite()
+    {
+        var tree = new SkillTree(ShippedSkills.Tree(), ShippedSkills.Load(out _));
+        Assert.Equal(SkillTreeResult.BranchLocked, tree.CanUnlock("warrior.shield_sweep", 20, 19));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.ChooseBranch(SkillSection.BranchA, 9));
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchA, 10));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.shield_sweep", 10, 19));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.CanUnlock("warrior.bulwark_bash", 10, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.bulwark_bash", 11, 19));
+        Assert.Equal(SkillTreeResult.PrerequisiteMissing, tree.CanUnlock("warrior.ground_breaker", 20, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.shield_sweep", 13, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.ground_breaker", 13, 19));
+        // A reset keeps the branch.
+        Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out _));
+        Assert.Equal(SkillSection.BranchA, tree.Branch);
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.shield_sweep", 10, 19));
+    }
+
+    [Fact]
+    public void Every_hit_of_the_branch_skills_reaches_a_target_at_launch_height()
+    {
+        var skills = ShippedSkills.Load(out _).Where(s => s.Section != SkillSection.Base && s.Role != SkillRole.Ultimate).ToList();
+        Assert.NotEmpty(skills);
+        var problems = LaunchReach.SkillProblems(new TargetTuning().LaunchHeight, skills.SelectMany(s => s.AllVariants()));
+        foreach (var line in problems) output.WriteLine(line);
+        Assert.Empty(problems);
     }
 
     [Fact]

@@ -26,6 +26,38 @@ public class SkillTreeSanitizeTests
     }
 
     [Fact]
+    public void Branch_infos_drop_bad_entries_fix_bad_names_and_a_missing_branch_gets_its_default_name()
+    {
+        var data = SkillTreeTests.Data with
+        {
+            Branches =
+            [
+                new SkillBranchInfo { Section = SkillSection.BranchA, Name = "  Wall  ", Description = "hold", ShieldOnBack = false },
+                null!,
+                new SkillBranchInfo { Section = SkillSection.Base, Name = "Base" },
+                new SkillBranchInfo { Section = SkillSection.BranchA, Name = "Again" },
+            ],
+        };
+        var fixedData = Fix(data, out var problems);
+        Assert.Equal(3, problems.Count);
+        Assert.Contains(problems, p => p.Contains("branch 2 is empty"));
+        Assert.Contains(problems, p => p.Contains("branch 3") && p.Contains("Base"));
+        Assert.Contains(problems, p => p.Contains("described twice"));
+        Assert.Equal("Wall", Assert.Single(fixedData.Branches).Name);
+        Assert.Equal("hold", fixedData.BranchInfo(SkillSection.BranchA).Description);
+        Assert.Equal(("Branch B", false), (fixedData.BranchInfo(SkillSection.BranchB).Name, fixedData.BranchInfo(SkillSection.BranchB).ShieldOnBack));
+        Fix(fixedData, out var again);
+        Assert.Empty(again);
+
+        foreach (var bad in new[] { "", " ", new string('x', SkillBranchInfo.MaxNameLength + 1) })
+        {
+            var named = Fix(SkillTreeTests.Data with { Branches = [new SkillBranchInfo { Section = SkillSection.BranchB, Name = bad, ShieldOnBack = true }] }, out var lines);
+            Assert.Single(lines);
+            Assert.Equal(("Branch B", true), (named.BranchInfo(SkillSection.BranchB).Name, named.BranchInfo(SkillSection.BranchB).ShieldOnBack));
+        }
+    }
+
+    [Fact]
     public void An_entry_that_is_no_skill_is_refused_stats_come_from_passive_skills()
     {
         var fixedData = Fix(With(new SkillTreeEntry { SkillId = "warrior.stat.strength", RequiredLevel = 2 }), out var problems);

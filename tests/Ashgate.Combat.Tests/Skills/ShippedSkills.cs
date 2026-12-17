@@ -40,6 +40,19 @@ internal static partial class ShippedSkills
         return skills;
     }
 
+    /// <summary>
+    /// The skill sets one player can own, as the feel checks split them (the branch choice is final): base + branch A and
+    /// base + branch B, for each branch with skills; all of <paramref name="skills"/> when no branch has any.
+    /// </summary>
+    public static List<List<SkillData>> BranchSets(IReadOnlyList<SkillData> skills)
+    {
+        var sets = new[] { SkillSection.BranchA, SkillSection.BranchB }
+            .Where(b => skills.Any(s => s.Section == b))
+            .Select(b => skills.Where(s => s.Section == SkillSection.Base || s.Section == b).ToList())
+            .ToList();
+        return sets.Count > 0 ? sets : [skills.ToList()];
+    }
+
     /// <summary>The skill files of <paramref name="dir"/> as data, not sanitized.</summary>
     public static List<SkillData> LoadRaw(List<string> problems, string? dir = null)
     {
@@ -78,6 +91,14 @@ internal static partial class ShippedSkills
                         RequiredLevel = Tres.Int(e, "RequiredLevel", 1),
                         Prerequisite = pre.Length == 0 ? null : new SkillPrerequisite(pre, Tres.Int(e, "PrerequisiteRank", 1)),
                     };
+                }).ToArray(),
+                // Mirrors SkillBranchData.ToInfo.
+                Branches = file.Refs(f, "Branches").Select(b => new SkillBranchInfo
+                {
+                    Section = (SkillSection)Tres.Int(b, "Section", (int)SkillSection.BranchA),
+                    Name = Tres.Str(b, "Name", ""),
+                    Description = Tres.Str(b, "Description", ""),
+                    ShieldOnBack = Tres.Bool(b, "ShieldOnBack", false),
                 }).ToArray(),
             };
         }

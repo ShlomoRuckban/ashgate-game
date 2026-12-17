@@ -37,6 +37,26 @@ public class SkillWindowViewTests
     }
 
     [Fact]
+    public void A_branch_section_says_whether_it_can_be_chosen_now_and_which_one_is_chosen()
+    {
+        var bar = NewBar();
+        var view = SkillWindowView.Build(bar, 9, 8);
+        Assert.Null(view[0].Info);
+        Assert.Equal(SkillTreeResult.NotABranch, view[0].Choose);
+        Assert.Equal([SkillTreeResult.NotABranch, SkillTreeResult.LevelTooLow, SkillTreeResult.LevelTooLow], view.Select(s => s.Choose));
+        Assert.Equal(["Branch A", "Branch B"], view.Skip(1).Select(s => s.Info!.Name));
+
+        view = SkillWindowView.Build(bar, 10, 9);
+        Assert.Equal([SkillTreeResult.NotABranch, SkillTreeResult.Done, SkillTreeResult.Done], view.Select(s => s.Choose));
+        Assert.All(view, s => Assert.False(s.Chosen));
+
+        Assert.Equal(SkillTreeResult.Done, bar.Tree.ChooseBranch(SkillSection.BranchB, 10));
+        view = SkillWindowView.Build(bar, 10, 9);
+        Assert.Equal([SkillTreeResult.NotABranch, SkillTreeResult.BranchAlreadyChosen, SkillTreeResult.BranchAlreadyChosen], view.Select(s => s.Choose));
+        Assert.Equal([false, false, true], view.Select(s => s.Chosen));
+    }
+
+    [Fact]
     public void A_row_shows_the_rank_and_the_buttons_the_tree_would_allow()
     {
         var bar = NewBar();

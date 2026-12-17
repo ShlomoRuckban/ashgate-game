@@ -38,8 +38,14 @@ public sealed record SkillWindowRow(
     public bool Learned => Rank > 0;
 }
 
-/// <summary>A section of the window: base, branch A or branch B, with its skills in tree order. A closed section is locked.</summary>
-public sealed record SkillWindowSection(SkillSection Section, bool Open, IReadOnlyList<SkillWindowRow> Rows);
+/// <summary>
+/// A section of the window: base, branch A or branch B, with its skills in tree order. A closed section is locked.
+/// <paramref name="Info"/> is a branch's name and look (null for the base section); <paramref name="Choose"/> is what choosing
+/// it would answer now (<see cref="SkillTreeResult.NotABranch"/> for the base section), so its button is enabled exactly on
+/// <see cref="SkillTreeResult.Done"/>; <paramref name="Chosen"/> is true for the chosen branch.
+/// </summary>
+public sealed record SkillWindowSection(SkillSection Section, bool Open, IReadOnlyList<SkillWindowRow> Rows,
+    SkillBranchInfo? Info = null, SkillTreeResult Choose = SkillTreeResult.NotABranch, bool Chosen = false);
 
 /// <summary>What the skill window shows for one player's tree and skillbar at a level and a number of points earned.</summary>
 public static class SkillWindowView
@@ -54,7 +60,10 @@ public static class SkillWindowView
         foreach (var entry in tree.Data.Entries)
             if (tree.SkillOf(entry.SkillId) is { } skill)
                 rows.Add(Row(tree, bar, skill, entry, level, pointsEarned));
-        return Sections.Select(s => new SkillWindowSection(s, tree.IsSectionOpen(s), rows.Where(r => r.Section == s).ToArray())).ToArray();
+        return Sections.Select(s => new SkillWindowSection(s, tree.IsSectionOpen(s), rows.Where(r => r.Section == s).ToArray(),
+            s == SkillSection.Base ? null : tree.Data.BranchInfo(s),
+            s == SkillSection.Base ? SkillTreeResult.NotABranch : tree.CanChooseBranch(s, level),
+            s != SkillSection.Base && tree.Branch == s)).ToArray();
     }
 
     /// <summary>Reset is offered only outside a dungeon run (assumption 11); the tree refuses it during one too.</summary>

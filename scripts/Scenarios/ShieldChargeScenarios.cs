@@ -41,8 +41,6 @@ internal sealed class ChargeWatch
     public bool ArmorAtCharge;
     public bool Halted;
     public int HaltFrame = -1;
-    // Least ground speed from the dodge's first invulnerable tick to the charge's last move tick.
-    public float MinSpeedOnTheWay = float.PositiveInfinity;
     public int Flinches = -1;
     public readonly List<HitEvent> Hits = [];
     private int _lastDodgeTick = -1;
@@ -114,8 +112,6 @@ internal sealed class ChargeWatch
             if (motor.SkillMovesHalted && HaltFrame < 0) HaltFrame = ctx.Frame;
             Halted |= motor.SkillMovesHalted;
         }
-        if ((dodging && motor.DodgeTick >= 3) || (charging && motor.Chain.Tick <= 19))
-            MinSpeedOnTheWay = Mathf.Min(MinSpeedOnTheWay, new Vector2(motor.Velocity.X, motor.Velocity.Z).Length());
         if (ChargeFrame >= 0 && ChargeEndFrame < 0 && !charging) ChargeEndFrame = ctx.Frame;
         _lastDodgeTick = dodging ? motor.DodgeTick : -1;
         _lastPosition = player.GlobalPosition;
@@ -180,8 +176,8 @@ public sealed class ShieldChargeUnlearnedDodgesScenario : Scenario
 }
 
 /// <summary>
-/// Learned, W and Shift held: the forward dodge turns into the charge on its tick 17 (the 18-tick threshold), going on
-/// along the dodge without stopping in between; the charge pays 15 MP, starts its 360-tick cooldown, has super armor from its first tick and covers its
+/// Learned, W and Shift held: the forward dodge (its normal 4 m) turns into the charge on its tick 17 (the 18-tick threshold),
+/// from its recovery along the dodge; the charge pays 15 MP, starts its 360-tick cooldown, has super armor from its first tick and covers its
 /// 5 m (within 0.1 m).
 /// </summary>
 public sealed class ShieldChargeFromLongDodgeScenario : Scenario
@@ -228,10 +224,11 @@ public sealed class ShieldChargeFromLongDodgeScenario : Scenario
                 return Mathf.Abs(_w.ChargeDistance - 5f) < 0.1f && Mathf.Abs(moved.X) < 0.02f && moved.Z < 0f && !_w.Halted
                     && _w.ChargeEndFrame - _w.ChargeFrame == 28;
             })
-            .Check(Last, "the body never stopped between the dodge and the charge (ground speed above 10 m/s throughout)", ctx =>
+            .Check(Last, "the dodge covered its normal 4 m before the charge started from its recovery", ctx =>
             {
-                ctx.Log($"least ground speed {_w.MinSpeedOnTheWay:0.00} m/s");
-                return _w.MinSpeedOnTheWay > 10f;
+                var dodged = ChargeWatch.Flat(_w.AtCharge - _w.AtDodge).Length();
+                ctx.Log($"dodge {dodged:0.000} m before the charge");
+                return Mathf.Abs(dodged - 4f) <= 0.05f;
             })
             .Release(Last, InputActions.MoveForward)
             .Release(Last, InputActions.Dodge)

@@ -11,7 +11,7 @@ namespace Ashgate.Combat.Tests.Movement;
 
 /// <summary>
 /// The movement skill (the shield charge) in the motor: from a key it goes along the camera's forward, from a long dodge
-/// along the dodge without stopping between them, and a halt (a target that doesn't move) stops it and skips to its recovery.
+/// along the dodge from its recovery (the dodge itself unchanged), and a halt (a target that doesn't move) stops it and skips to its recovery.
 /// </summary>
 public class MovementSkillMotorTests
 {
@@ -38,14 +38,14 @@ public class MovementSkillMotorTests
 
     private sealed class Rig
     {
-        public Rig(SkillRole role = SkillRole.Movement, TickWindow? superArmor = null, bool keepsArmor = true)
+        public Rig(SkillRole role = SkillRole.Movement, TickWindow? superArmor = null, bool keepsArmor = true, bool learned = true)
         {
             var data = Charge(role, superArmor, keepsArmor);
             var resolved = data.Resolve(1);
             User = new SkillUser(new MpTuning { MaxMp = 100, RegenPerSecond = 0 });
             Sim = new AttackSim(AttackSim.Chain(), skills: buffer => new BufferedSkillActions(buffer,
                 new SkillInput([data], id => id == ChargeId ? resolved : null, new SkillInputTuning()),
-                User, slot => slot == Slot ? ChargeId : null, movementSkillId: ChargeId));
+                User, slot => slot == Slot ? ChargeId : null, movementSkillId: learned ? ChargeId : null));
         }
 
         public SkillUser User { get; }
@@ -191,19 +191,53 @@ public class MovementSkillMotorTests
     }
 
     [Fact]
-    public void A_long_dodge_into_the_movement_skill_never_stops_on_the_way()
+    public void A_long_dodge_stands_still_in_its_recovery_then_the_movement_skill_starts_on_the_threshold()
     {
         var r = new Rig();
         r.Sim.HoldDodge = true;
         r.Sim.Tick(W, 0f, CommandKind.Dodge);
         var dodge = r.Sim.Now;
         while (r.Sim.Now < dodge + 3) r.Sim.Tick(W, 0f);
-        while (r.Sim.Now < dodge + 20)
+        while (r.Sim.Now < dodge + 14)
         {
             r.Sim.Tick(W, 0f);
             Assert.True(r.Ground.Length() > 1f, $"tick {r.Sim.Now - dodge} of the dodge: {r.Ground}");
         }
+        // The dodge's recovery (ticks 15 and 16) stands still until the threshold, as without the skill.
+        while (r.Sim.Now < dodge + 16)
+        {
+            r.Sim.Tick(W, 0f);
+            Assert.Equal(Vector2.Zero, r.Ground);
+        }
+        r.Sim.Tick(W, 0f);
         Assert.Equal([(dodge + 17, ChargeId)], r.Sim.SkillStarts());
+        Assert.Equal(15f, r.Ground.Length(), 3);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(15)]
+    [InlineData(16)]
+    public void A_forward_dodge_with_the_skill_learned_and_ready_moves_exactly_as_without_it(int heldTicks)
+    {
+        List<Vector3> Path(bool learned)
+        {
+            var r = new Rig(learned: learned);
+            var path = new List<Vector3>();
+            r.Sim.HoldDodge = true;
+            r.Sim.Tick(W, 0f, CommandKind.Dodge);
+            var dodge = r.Sim.Now;
+            while (r.Sim.Now < dodge + 30)
+            {
+                r.Sim.HoldDodge = r.Sim.Now < dodge + heldTicks;
+                r.Sim.Tick(W, 0f);
+                path.Add(r.Sim.Position);
+            }
+            Assert.Empty(r.Sim.SkillStarts());
+            return path;
+        }
+
+        Assert.Equal(Path(learned: false), Path(learned: true));
     }
 
     [Theory]

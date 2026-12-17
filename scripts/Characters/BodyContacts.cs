@@ -64,8 +64,9 @@ public static class BodyContacts
             // Freed here, not by the GC (see Probe).
             using var hit = body.GetSlideCollision(i);
             if (hit.GetCollider() is not CollisionObject3D other || (other.CollisionLayer & layers) == 0 || !colliders.Contains(other.GetInstanceId())) continue;
-            var normal = hit.GetNormal() with { Y = 0 };
-            if (normal.LengthSquared() > 1e-6f && normal.Normalized().Dot(forward) <= -minCos) return true;
+            // The unit normal's ground part, not normalized: a near-vertical contact (a body brushed from below) stays short of minCos.
+            var normal = hit.GetNormal().Normalized() with { Y = 0 };
+            if (normal.Dot(forward) <= -minCos) return true;
         }
         return false;
     }

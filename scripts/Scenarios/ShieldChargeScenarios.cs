@@ -1336,3 +1336,56 @@ public sealed class DodgeLengthConstantWithChargeLearnedScenario : Scenario
             .End(Last);
     }
 }
+
+/// <summary>
+/// In the enemy arena, the charge from a key at a grunt 1 m ahead on its line with a second grunt 1.2 m to its right (both AIs
+/// off): the hit knocks the first into the second, which blocks it, but another body is not a wall, so the charge keeps passing
+/// through and runs its full 5 m.
+/// </summary>
+public sealed class ShieldChargeGruntPushedIntoGruntScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 80;
+    private const int Last = 140;
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _first;
+    private Enemy? _second;
+
+    public override string Name => "shield_charge_grunt_pushed_into_grunt";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PinnedGruntSetup.PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _first = PinnedGruntSetup.Spawn(ctx, 1f, wall: false);
+                _second = GruntBench.Spawn(ctx, PinnedGruntSetup.PlayerAt + new Vector3(1.2f, 0f, -1f), "SecondGrunt");
+                GruntBench.AI(_second).ProcessMode = Node.ProcessModeEnum.Disabled;
+            }, "player facing -Z, a grunt 1 m ahead on the line and a second 1.2 m to its right, AIs off, the charge on key 4")
+            .At(Key - 1, ctx =>
+            {
+                foreach (var g in new[] { _first!, _second! })
+                    if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: {g.Name} is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+            }, "both grunts are past their spawn grace")
+            .Tap(Key, InputActions.Skill(Slot));
+        for (var f = 1; f <= Last; f++) s.At(f, ctx => _w.Watch(ctx), "watch");
+        s.Check(Last, "setup: the charge hit only the first grunt, pushed it to the right, and ended", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; hits {string.Join(", ", _w.Hits.Select(h => $"{h.TargetId} {h.Outcome} push {h.Push}"))}");
+                return _w.ChargeFrame > 0 && _w.ChargeEndFrame > 0 && _w.Hits.Count == 1
+                    && _w.Hits[0].TargetId == _first!.GetInstanceId() && _w.Hits[0].Push.X > 0.5f;
+            })
+            .Check(Last, "the charge wasn't halted and ran its full 5 m (within 0.1 m)", ctx =>
+            {
+                ctx.Log($"halted {_w.Halted} at frame {_w.HaltFrame}, charge distance {_w.ChargeDistance:0.000} m");
+                return !_w.Halted && Mathf.Abs(_w.ChargeDistance - 5f) <= 0.1f;
+            })
+            .At(Last, _ => _w.Stop(), "stop listening")
+            .End(Last);
+    }
+}

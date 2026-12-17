@@ -148,7 +148,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>
     /// A body the movement skill pushed counts as pinned (a wall on the push side) once it has covered less than this share of
-    /// the push's distance so far, from <see cref="MovementSkillPinnedAfterTicks"/> ticks into the push: it stops being passed through.
+    /// the push's distance so far, from <see cref="MovementSkillPinnedAfterTicks"/> ticks into the push, and static world geometry
+    /// blocks it along the push: it stops being passed through. A body blocked only by another body stays passed through.
     /// </summary>
     [Export(PropertyHint.Range, "0,1,0.05")] public float MovementSkillPinnedShare { get; set; } = 0.5f;
 
@@ -171,7 +172,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     // Bodies whose pass-through ended while they still overlapped the player: their exceptions stay until the two separate.
     private readonly List<PhysicsBody3D> _separatingFromMovementSkill = [];
 
-    private sealed record PushedBody(PhysicsBody3D Body, Vector3 From, float Distance, int Ticks);
+    private sealed record PushedBody(PhysicsBody3D Body, Vector3 From, Vector3 Direction, float Distance, int Ticks);
+
+    // The world and the blockers layers: geometry that never moves, so a body pressed against it is pinned.
+    private const uint StaticWorldLayers = (1u << 0) | (1u << 2);
     private PlayerSkills? _skillProgress;
     private ResolvedSkill? _setUpSkill;
     private Direction _setUpSide;
@@ -816,7 +820,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body && !_pushedByMovementSkill.Any(p => p.Body == body))
             {
                 _separatingFromMovementSkill.Remove(body);
-                _pushedByMovementSkill.Add(new PushedBody(body, body.GlobalPosition, hit.Reaction.KnockbackDistance, Math.Max(1, hit.Reaction.KnockbackTicks)));
+                _pushedByMovementSkill.Add(new PushedBody(body, body.GlobalPosition, new Vector3(hit.Push.X, 0f, hit.Push.Y), hit.Reaction.KnockbackDistance,
+                    Math.Max(1, hit.Reaction.KnockbackTicks)));
                 AddCollisionExceptionWith(body);
                 body.AddCollisionExceptionWith(this);
             }
@@ -851,6 +856,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             if (elapsed < MovementSkillPinnedAfterTicks) continue;
             var moved = BodyContacts.Flat(pushed.Body.GlobalPosition - pushed.From).Length();
             if (moved >= MovementSkillPinnedShare * pushed.Distance * elapsed / pushed.Ticks) continue;
+            if (!BlockedByStaticWorld(pushed)) continue;
             _pushedByMovementSkill.RemoveAt(i);
             _unmovedByMovementSkill.Add(pushed.Body.GetInstanceId());
             if (!Overlaps(pushed.Body))
@@ -861,6 +867,21 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             _separatingFromMovementSkill.Add(pushed.Body);
             _motor.HaltSkillMoves();
         }
+    }
+
+    /// <summary>Whether a short move of the pushed body along its push runs into static world geometry (not another body).</summary>
+    private static bool BlockedByStaticWorld(PushedBody pushed)
+    {
+        if (pushed.Body is not CharacterBody3D body || pushed.Direction.LengthSquared() < 1e-6f) return false;
+        var probe = pushed.Direction.Normalized() * Mathf.Max(0.1f, pushed.Distance / pushed.Ticks);
+        // Freed here, not by the GC (see BodyContacts.Probe).
+        using var hit = new KinematicCollision3D();
+        if (!body.TestMove(body.GlobalTransform, probe, hit, body.SafeMargin, false, 4)) return false;
+        var minWall = Mathf.Cos(body.FloorMaxAngle);
+        for (var i = 0; i < hit.GetCollisionCount(); i++)
+            if (hit.GetCollider(i) is CollisionObject3D and not CharacterBody3D and var other && (other.CollisionLayer & StaticWorldLayers) != 0
+                && hit.GetNormal(i).Dot(body.UpDirection) < minWall) return true;
+        return false;
     }
 
     private void DropSeparatedExceptions()

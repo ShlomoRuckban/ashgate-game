@@ -156,7 +156,8 @@ public sealed class PassiveResistanceSparringScenario : Scenario
                 var hit = _log.Hits[0].Hit;
                 var raw = HitPipeline.Instance!.Attack(hit.AttackId)!.Damage;
                 ctx.Log($"{hit.AttackId} {hit.Outcome} raw {raw} dealt {hit.Damage} on frame {_hitFrame}; HP {_hpBefore} -> {_hpAfterHit} (now {player.Life.Hp})");
-                return hit.Outcome == HitOutcome.Hit && hit.Damage == DamageBonus.Resisted(raw, 10) && hit.Damage < raw
+                // The first resisted hit of this life starts from a carry of 0: the share is floored.
+                return hit.Outcome == HitOutcome.Hit && hit.Damage == raw * 90 / 100 && hit.Damage < raw
                     && _hpAfterHit == _hpBefore - hit.Damage;
             })
             .At(Last, _ => _log.Stop(), "stop listening")

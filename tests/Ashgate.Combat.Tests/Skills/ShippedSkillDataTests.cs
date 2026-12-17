@@ -107,7 +107,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
             {
                 var below = skill.PassiveAt(rank - 1);
                 var at = skill.PassiveAt(rank);
-                int[] Values(PassiveEffects p) => [p.MaxHp, p.MaxMp, p.DamagePercent, p.DamageResistancePercent, p.WrathRollMaxAdd - p.WrathRollMinAdd, p.PerfectGuardTicks];
+                int[] Values(PassiveEffects p) => [p.MaxHp, p.MaxMp, p.DamagePercent, p.DamageResistancePercent, p.WrathRollMinAdd, p.WrathRollMaxAdd, p.PerfectGuardTicks];
                 Assert.True(at != below, $"{skill.Id} rank {rank} changes nothing");
                 Assert.All(Values(at).Zip(Values(below)), v => Assert.True(v.First >= v.Second, $"{skill.Id} rank {rank} lowers an effect: {at} after {below}"));
             }

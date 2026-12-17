@@ -426,6 +426,8 @@ public class PassiveSkillTests
         Assert.Contains(problems, p => p.Contains("Milestones"));
         Assert.Contains(problems, p => p.Contains("CancelInto"));
         Assert.Equal(new PassiveEffects { MaxHp = 5 }, s.PassiveAt(1));
+        Assert.Contains(problems, p => p.Contains($"ranks 2-{s.MaxRank} have no Passive entry"));
+        Assert.Equal(s.MaxRank, s.Passive.Count);
         // Sanitizing the result again finds nothing.
         s.Sanitized(out var again);
         Assert.Empty(again);
@@ -438,7 +440,7 @@ public class PassiveSkillTests
         Assert.Empty(normal.Sanitized(out var lines).Passive);
         Assert.Contains(lines, l => l.Contains("only for a Passive skill"));
 
-        var wild = SkillSamples.Passive("warrior.wild", new PassiveEffects { MaxHp = -5, DamageResistancePercent = 150, PerfectGuardTicks = 99, DamagePercent = 5000 });
+        var wild = SkillSamples.Passive("warrior.wild", new PassiveEffects { MaxHp = -5, DamageResistancePercent = 150, PerfectGuardTicks = 99, DamagePercent = 5000 }) with { MaxRank = 1 };
         var s = wild.Sanitized(out var problems);
         Assert.Equal(new PassiveEffects { MaxHp = 0, DamageResistancePercent = 100, PerfectGuardTicks = SkillData.MaxPerfectGuardTicks, DamagePercent = SkillData.MaxDamagePercent },
             s.PassiveAt(1));
@@ -446,11 +448,15 @@ public class PassiveSkillTests
     }
 
     [Fact]
-    public void A_rank_without_effects_keeps_the_rank_belows_and_more_entries_than_ranks_are_dropped()
+    public void A_rank_without_effects_keeps_the_rank_belows_with_a_warning_and_more_entries_than_ranks_are_dropped()
     {
         var s = (SkillSamples.Passive("warrior.short", new PassiveEffects { MaxHp = 10 }, new PassiveEffects { MaxHp = 25 }) with { MaxRank = 4 }).Sanitized(out var problems);
-        Assert.Empty(problems);
+        Assert.Equal("warrior.short ranks 3-4 have no Passive entry; they repeat rank 2's", Assert.Single(problems));
         Assert.Equal([0, 10, 25, 25, 25], Enumerable.Range(0, 5).Select(r => s.PassiveAt(r).MaxHp));
+        (SkillSamples.Passive("warrior.short", new PassiveEffects { MaxHp = 10 }) with { MaxRank = 2 }).Sanitized(out problems);
+        Assert.Equal("warrior.short rank 2 has no Passive entry; it repeats rank 1's", Assert.Single(problems));
+        (SkillSamples.Passive("warrior.full", new PassiveEffects { MaxHp = 10 }, new PassiveEffects { MaxHp = 25 }) with { MaxRank = 2 }).Sanitized(out problems);
+        Assert.Empty(problems);
 
         var tooMany = (SkillSamples.Passive("warrior.long", Enumerable.Range(1, 7).Select(r => new PassiveEffects { MaxHp = r }).ToArray()) with { MaxRank = 5 })
             .Sanitized(out var lines);

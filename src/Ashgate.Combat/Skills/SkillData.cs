@@ -925,6 +925,10 @@ public sealed record SkillData
         }
         var rows = Passive ?? [];
         if (rows.Count > maxRank) add($"{nameof(Passive)} has {rows.Count} entries, more than ranks 1-{maxRank}; dropping the rest");
+        if (rows.Count > 0 && rows.Count < maxRank)
+            add(rows.Count + 1 == maxRank
+                ? $"rank {maxRank} has no {nameof(Passive)} entry; it repeats rank {rows.Count}'s"
+                : $"ranks {rows.Count + 1}-{maxRank} have no {nameof(Passive)} entry; they repeat rank {rows.Count}'s");
         var passive = new List<PassiveEffects>();
         for (var i = 0; i < Math.Min(rows.Count, maxRank); i++)
         {
@@ -936,6 +940,7 @@ public sealed record SkillData
             }
             passive.Add(row.Sanitized($"rank {i + 1}", add));
         }
+        while (passive.Count > 0 && passive.Count < maxRank) passive.Add(passive[^1]);
         if (passive.All(p => p.IsNone)) add($"a {SkillRole.Passive} skill with no {nameof(Passive)} effects does nothing");
 
         return new SkillData

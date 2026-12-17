@@ -70,6 +70,27 @@ public static class BodyContacts
         return false;
     }
 
+    public static Vector3 Flat(Vector3 v) => new(v.X, 0f, v.Z);
+
+    /// <summary>The ground radius of a body's widest direct collision shape (capsule, cylinder, sphere or box), 0 with none.</summary>
+    public static float FlatRadius(CollisionObject3D body)
+    {
+        var radius = 0f;
+        foreach (var child in body.GetChildren())
+        {
+            if (child is not CollisionShape3D { Disabled: false } shape) continue;
+            radius = Mathf.Max(radius, shape.Shape switch
+            {
+                CapsuleShape3D capsule => capsule.Radius,
+                CylinderShape3D cylinder => cylinder.Radius,
+                SphereShape3D sphere => sphere.Radius,
+                BoxShape3D box => Mathf.Max(box.Size.X, box.Size.Z) / 2f,
+                _ => 0f,
+            });
+        }
+        return radius;
+    }
+
     private static void Probe(CharacterBody3D body, uint layers, out bool onLayer, out bool onOther, out Vector3 away)
     {
         onLayer = false;

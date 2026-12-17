@@ -522,7 +522,7 @@ public class SkillFeelTests
         // The pair never chains, so only a run that takes a step (a dodge into the movement skill) passes a depth of 0.
         Assert.True(SkillFeel.LongestProtected(pair, 1200, maxDepth: 0).Exact);
         var charge = (Plain("charge", 6, 30, 20, 600, 10, Hit(6, 35, 10)) with { Role = SkillRole.Movement, SuperArmorWindow = new(0, 49) }).Sanitized(out _);
-        Assert.False(SkillFeel.LongestProtected([charge], 3600, maxDepth: 0).Exact);
+        Assert.False(SkillFeel.LongestProtected([charge], 3600, maxDepth: 0, longPressTicks: 16).Exact);
         // A bound under the threshold still passes; one over it fails, naming the budget.
         Assert.Empty(Problems(SkillSamples.Set, new SkillFeelTuning { MaxSearchStates = 1 }));
         Assert.DoesNotContain(Problems(pair, new SkillFeelTuning { RotationTolerance = 1 }), line => line.Contains("protected ticks"));
@@ -533,15 +533,31 @@ public class SkillFeelTests
     [Fact]
     public void The_dodge_joins_a_protected_chain()
     {
-        // A dodge (invulnerable on ticks 3-14) can turn into the movement skill, whose armor covers its first 50 ticks:
-        // started as the invulnerability ends, the two run on for 12 + 50 ticks.
+        // A dodge (invulnerable on ticks 3-14) turns into the movement skill, whose armor covers its first 50 ticks, on its
+        // long-press tick: with 16 that is tick 15, as the invulnerability ends, so the two run on for 12 + 50 ticks.
         var charge = (Plain("charge", 6, 30, 20, 600, 10, Hit(6, 35, 10)) with { Role = SkillRole.Movement, SuperArmorWindow = new(0, 49) }).Sanitized(out _);
-        Assert.Equal(12 + 50, SkillFeel.LongestProtected([charge], 3600).Ticks);
-        Assert.Equal(20 + 50, SkillFeel.LongestProtected([charge], 3600, new DodgeTuning { InvulnerableTicks = 20 }).Ticks);
+        Assert.Equal(12 + 50, SkillFeel.LongestProtected([charge], 3600, longPressTicks: 16).Ticks);
+        Assert.Equal(20 + 50, SkillFeel.LongestProtected([charge], 3600, new DodgeTuning { InvulnerableTicks = 20 }, longPressTicks: 16).Ticks);
+        // With the default 18 it starts on tick 17, after a gap, not on any earlier dodge tick.
+        Assert.Equal(50, SkillFeel.LongestProtected([charge], 3600).Ticks);
         // A skill that isn't the movement skill starts only once the dodge is over (tick 24), after a gap.
         var plain = charge with { Role = SkillRole.Normal };
-        Assert.Equal(50, SkillFeel.LongestProtected([plain], 3600).Ticks);
-        Assert.Contains(Problems([Lunge, Rise, Bulwark, charge], new SkillFeelTuning { RotationTolerance = 1 }), line => line.StartsWith("chaining the skills and the dodge gives 62"));
+        Assert.Equal(50, SkillFeel.LongestProtected([plain], 3600, longPressTicks: 16).Ticks);
+        var set = new[] { Lunge, Rise, Bulwark, charge }.Select(s => s.Sanitized(out _)).ToList();
+        Assert.Contains(SkillFeel.Problems(set, new AttackChainTuning(), new MpTuning(), new SkillFeelTuning { RotationTolerance = 1 }, longPressTicks: 16),
+            line => line.StartsWith("chaining the skills and the dodge gives 62"));
+    }
+
+    [Fact]
+    public void A_skill_that_keeps_super_armor_when_halted_counts_as_protected_to_its_last_tick()
+    {
+        var armored = (Plain("armored", 6, 30, 20, 600, 10, Hit(6, 35, 10)) with { SuperArmorWindow = new(0, 19) }).Sanitized(out _);
+        var total = armored.TotalTicks;
+        Assert.True(total > 20, $"{total} ticks");
+        Assert.Equal(20, SkillFeel.LongestProtected([armored], 3600).Ticks);
+        var kept = (armored with { KeepsSuperArmorWhenHalted = true }).Sanitized(out _);
+        Assert.Equal(new TickWindow(0, total - 1), kept.ProtectedSuperArmorWindow);
+        Assert.Equal(total, SkillFeel.LongestProtected([kept], 3600).Ticks);
     }
 
     [Fact]

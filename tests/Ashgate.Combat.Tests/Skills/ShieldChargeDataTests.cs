@@ -52,6 +52,8 @@ public class ShieldChargeDataTests(ITestOutputHelper output)
     public void The_charge_covers_its_distance_fast_with_super_armor_over_all_of_it_and_no_turning()
     {
         var charge = Charge();
+        // A halt (a target that doesn't move) keeps the super armor through the recovery.
+        Assert.True(charge.KeepsSuperArmorWhenHalted);
         var move = Assert.Single(charge.Moves);
         var ticks = move.Ticks.End - move.Ticks.Start + 1;
         var speed = move.PerTick * 60f;

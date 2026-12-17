@@ -222,6 +222,7 @@ internal static partial class ShippedSkills
             PerfectGuardTicks = Tres.Int(f, "PerfectGuardTicks", d.PerfectGuardTicks),
             SuperArmorWindow = Window(f, "SuperArmorWindow"),
             SuperArmorResistance = Tres.Int(f, "SuperArmorResistance", d.SuperArmorResistance),
+            KeepsSuperArmorWhenHalted = Tres.Bool(f, "KeepsSuperArmorWhenHalted", d.KeepsSuperArmorWhenHalted),
             InvulnerableWindow = Window(f, "InvulnerableWindow"),
             Slottable = Tres.Bool(f, "Slottable", d.Slottable),
             // Mirrors SkillMoveData.ToMove.

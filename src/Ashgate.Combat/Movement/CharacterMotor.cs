@@ -272,8 +272,8 @@ public sealed class CharacterMotor
 
     /// <summary>
     /// In a running skill's super armor window, as of the last <see cref="Step"/>: a landed hit has no effect here
-    /// (<see cref="TakeHit"/>), from any attack. A skill halted inside that window (<see cref="HaltSkillMoves"/>) keeps it
-    /// through the recovery it skipped to, until it ends.
+    /// (<see cref="TakeHit"/>), from any attack. A skill with <see cref="SkillData.KeepsSuperArmorWhenHalted"/> halted inside
+    /// that window (<see cref="HaltSkillMoves"/>) keeps it through the recovery it skipped to, until it ends.
     /// </summary>
     public bool HasSuperArmor => InSkillWindow(s => s.SuperArmorWindow) || (_haltedInSuperArmor && SkillMovesHalted);
 
@@ -623,13 +623,13 @@ public sealed class CharacterMotor
     /// <summary>
     /// The running skill moves no more and skips to its recovery (<see cref="AttackChain.SkipToRecovery"/>): its lunge, its
     /// <see cref="SkillData.Moves"/> and the carried drift stop from this tick, and its windows end with this tick, except super
-    /// armor, which a halt inside it keeps until the skill ends (the shield charge meeting a target that doesn't move, which may
-    /// be winding up a swing). Call after <see cref="Step"/>; does nothing unless a skill runs. The next skill moves again.
+    /// armor for a skill with <see cref="SkillData.KeepsSuperArmorWhenHalted"/>, which a halt inside it keeps until the skill ends
+    /// (the shield charge meeting a target that doesn't move, which may be winding up a swing). Call after <see cref="Step"/>; does nothing unless a skill runs. The next skill moves again.
     /// </summary>
     public void HaltSkillMoves()
     {
         if (State != MotorState.Attacking || !Chain.IsSkill) return;
-        _haltedInSuperArmor = HasSuperArmor;
+        _haltedInSuperArmor = HasSuperArmor && Chain.Skill!.Data.KeepsSuperArmorWhenHalted;
         _skillMovesHalted = true;
         StopAttackMotion();
         Chain.SkipToRecovery();

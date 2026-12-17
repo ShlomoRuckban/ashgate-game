@@ -955,3 +955,217 @@ public sealed class ShieldChargeStopsAtSlidingArmoredGruntScenario : Scenario
         _atHit = $"drive ticks left {state.DriveTicksLeft}, pushed {state.LastHitPushed}, unflinchable {state.Unflinchable}, state {state.State}";
     }
 }
+
+/// <summary>A grunt on the charge's line with its AI off, and a wall flush against its right side (the side an enemy on the line is knocked to).</summary>
+internal static class PinnedGruntSetup
+{
+    public static readonly Vector3 PlayerAt = new(5f, 0f, 6f);
+    public const float GruntRadius = 0.35f;
+    public const float PlayerRadius = 0.35f;
+
+    public static Enemy Spawn(ScenarioContext ctx, float gap, bool wall)
+    {
+        var grunt = GruntBench.Spawn(ctx, PlayerAt + new Vector3(0f, 0f, -gap), "Grunt");
+        GruntBench.AI(grunt).ProcessMode = Node.ProcessModeEnum.Disabled;
+        if (!wall) return grunt;
+        var size = new Vector3(0.5f, 3f, 3f);
+        var body = new StaticBody3D { Name = "PinWall", Position = new Vector3(PlayerAt.X + GruntRadius + size.X / 2f, size.Y / 2f, PlayerAt.Z - gap), CollisionLayer = 1 };
+        body.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = size } });
+        body.AddChild(new MeshInstance3D { Mesh = new BoxMesh { Size = size } });
+        ctx.Scene.AddChild(body);
+        return grunt;
+    }
+
+    public static float Distance(ScenarioContext ctx, Enemy grunt) => ChargeWatch.Flat(grunt.GlobalPosition - DodgeSetup.Player(ctx).GlobalPosition).Length();
+}
+
+/// <summary>
+/// In the enemy arena, the charge from a key at a grunt 3 m ahead on its line with a wall flush on its right: the charge's hit
+/// pushes it into the wall, where it can't move, so the charge stops passing through it and halts at its body, never inside it.
+/// </summary>
+public sealed class ShieldChargePinnedGruntAtWallScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 80;
+    private const int Last = 140;
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _grunt;
+    private Vector3 _gruntAtKey;
+    private float _gruntMoved;
+    private float _closest = float.PositiveInfinity;
+    private float _atHalt = -1f;
+
+    public override string Name => "shield_charge_pinned_grunt_at_wall";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PinnedGruntSetup.PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = PinnedGruntSetup.Spawn(ctx, 3f, wall: true);
+            }, "player facing -Z, a grunt 3 m ahead on the line with its AI off and a wall on its right, the charge on key 4")
+            .At(Key - 1, ctx =>
+            {
+                var g = _grunt!;
+                if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: the grunt is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+                _gruntAtKey = g.GlobalPosition;
+            }, "the grunt is past its spawn grace")
+            .Tap(Key, InputActions.Skill(Slot));
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                if (ctx.Frame < Key) return;
+                _gruntMoved = Mathf.Max(_gruntMoved, ChargeWatch.Flat(_grunt!.GlobalPosition - _gruntAtKey).Length());
+                _closest = Mathf.Min(_closest, PinnedGruntSetup.Distance(ctx, _grunt));
+                if (ctx.Frame == _w.HaltFrame) _atHalt = PinnedGruntSetup.Distance(ctx, _grunt);
+            }, "watch");
+        s.Check(Last, "setup: the charge hit the grunt once and the wall kept it from moving", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; grunt moved {_gruntMoved:0.000} m; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} push {h.Push}"))}");
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _w.Hits[0].Push.X > 0.99f && _gruntMoved < 0.1f;
+            })
+            .Check(Last, "the charge halted within 1.2 m of the grunt's front, never closer than the bodies allow", ctx =>
+            {
+                ctx.Log($"halt frame {_w.HaltFrame}, distance at the halt {_atHalt:0.000} m, closest {_closest:0.000} m");
+                return _w.Halted && _atHalt > 0f && _atHalt - PinnedGruntSetup.GruntRadius <= 1.2f
+                    && _closest >= PinnedGruntSetup.GruntRadius + PinnedGruntSetup.PlayerRadius - 0.05f;
+            })
+            .At(Last, _ => _w.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// In the enemy arena, the charge from a key at a grunt 4.9 m ahead on its line with a wall flush on its right: wherever the
+/// charge ends next to the pinned grunt, the player isn't popped out of it (at most 0.05 m a frame from the charge's end to 10 frames later).
+/// </summary>
+public sealed class ShieldChargeEndsBesidePinnedGruntScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 80;
+    private const int Last = 150;
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _grunt;
+    private Vector3 _last;
+    private float _maxStep;
+    private float _atEnd = -1f;
+
+    public override string Name => "shield_charge_ends_beside_pinned_grunt";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PinnedGruntSetup.PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = PinnedGruntSetup.Spawn(ctx, 4.9f, wall: true);
+            }, "player facing -Z, a grunt 4.9 m ahead on the line with its AI off and a wall on its right, the charge on key 4")
+            .At(Key - 1, ctx =>
+            {
+                var g = _grunt!;
+                if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: the grunt is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+            }, "the grunt is past its spawn grace")
+            .Tap(Key, InputActions.Skill(Slot));
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                var p = DodgeSetup.Player(ctx).GlobalPosition;
+                if (_w.ChargeEndFrame > 0 && ctx.Frame == _w.ChargeEndFrame) _atEnd = PinnedGruntSetup.Distance(ctx, _grunt!);
+                // The end frame is the first one free of the charge, where the pass-through ends.
+                if (_w.ChargeEndFrame > 0 && ctx.Frame >= _w.ChargeEndFrame && ctx.Frame <= _w.ChargeEndFrame + 10)
+                    _maxStep = Mathf.Max(_maxStep, ChargeWatch.Flat(p - _last).Length());
+                _last = p;
+            }, "watch");
+        s.Check(Last, "setup: the charge hit the grunt and ended", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; distance to the grunt at the end {_atEnd:0.000} m");
+                return _w.ChargeFrame > 0 && _w.ChargeEndFrame > 0 && _w.Hits.Count == 1 && _w.ChargeEndFrame + 10 < Last;
+            })
+            .Check(Last, "from the charge's end to 10 frames later the player moves at most 0.05 m a frame", ctx =>
+            {
+                ctx.Log($"largest step after the end {_maxStep:0.000} m");
+                return _maxStep <= 0.05f;
+            })
+            .At(Last, _ => _w.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// In the enemy arena, the charge from a key at a downed grunt 2 m ahead on its line (AI off, launched and landed): attacks
+/// pass over a downed target, so the charge lands no hit and isn't halted; the grunt's body (still upright for collisions)
+/// stops it at the bodies' touching distance, and the charge runs out its 28 ticks there. Today's behaviour, pinned.
+/// </summary>
+public sealed class ShieldChargeIntoDownedGruntScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Launch = 80;
+    private const int Last = 220;
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _grunt;
+    private int _keyFrame = -1;
+    private string _atKey = "";
+    private string _atEnd = "";
+    private float _distanceAtEnd = -1f;
+
+    public override string Name => "shield_charge_into_downed_grunt";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PinnedGruntSetup.PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = PinnedGruntSetup.Spawn(ctx, 2f, wall: false);
+            }, "player facing -Z, a grunt 2 m ahead on the line with its AI off, the charge on key 4")
+            .At(Launch, ctx =>
+            {
+                var g = _grunt!;
+                if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: the grunt is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+                g.State.Launch();
+            }, "launch the grunt so it lands downed");
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                var g = _grunt!;
+                if (_keyFrame < 0 && ctx.Frame > Launch && g.State.State == Ashgate.Combat.Targets.TargetState.Downed)
+                {
+                    _keyFrame = ctx.Frame;
+                    _atKey = $"grunt {g.State.State} for {g.State.StateTicksLeft} more ticks, {PinnedGruntSetup.Distance(ctx, g):0.00} m away";
+                    ctx.SendNextFrame(InputActions.Skill(Slot), true);
+                }
+                if (_keyFrame > 0 && ctx.Frame == _keyFrame + 1) ctx.SendNextFrame(InputActions.Skill(Slot), false);
+                if (_w.ChargeEndFrame > 0 && ctx.Frame == _w.ChargeEndFrame)
+                {
+                    _distanceAtEnd = PinnedGruntSetup.Distance(ctx, g);
+                    _atEnd = $"grunt {g.State.State}, {_distanceAtEnd:0.00} m away";
+                }
+            }, "fire the charge once the grunt lies downed; watch");
+        s.Check(Last, "setup: the grunt lay downed when the charge was fired, and stayed down through it", ctx =>
+            {
+                ctx.Log($"key {_keyFrame}: {_atKey}; at the end: {_atEnd}; {_w.Text()}; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} {h.Damage}"))}");
+                return _keyFrame > 0 && _w.ChargeFrame > 0 && _w.ChargeEndFrame > 0 && _atEnd.StartsWith("grunt Downed");
+            })
+            .Check(Last, "no hit and no halt: the grunt's body stopped the charge at touching distance, and it ran its 28 ticks", _ =>
+                _w.Hits.Count == 0 && !_w.Halted && _w.ChargeDistance < 1.5f && _w.ChargeEndFrame - _w.ChargeFrame == 28
+                && Mathf.Abs(_distanceAtEnd - (PinnedGruntSetup.GruntRadius + PinnedGruntSetup.PlayerRadius)) < 0.05f)
+            .At(Last, _ => _w.Stop(), "stop listening")
+            .End(Last);
+    }
+}

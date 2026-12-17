@@ -23,7 +23,7 @@ public class MovementSkillMotorTests
     private static readonly Vector2 A = new(-1, 0);
 
     /// <summary>28 ticks, 5 m along the facing over ticks 0-19 with super armor, no turning or run input; cooldown 30.</summary>
-    private static SkillData Charge(SkillRole role = SkillRole.Movement, TickWindow? superArmor = null) => new SkillData
+    private static SkillData Charge(SkillRole role = SkillRole.Movement, TickWindow? superArmor = null, bool keepsArmor = true) => new SkillData
     {
         Id = ChargeId, Role = role, StartsOn = SkillStart.Ground, MpCost = 10, CooldownTicks = 30,
         Frames = new AttackData
@@ -33,13 +33,14 @@ public class MovementSkillMotorTests
         },
         Moves = [new SkillMove { Ticks = new(0, 19), Distance = 5f }],
         SuperArmorWindow = superArmor ?? new(0, 19),
+        KeepsSuperArmorWhenHalted = keepsArmor,
     }.Sanitized(out _);
 
     private sealed class Rig
     {
-        public Rig(SkillRole role = SkillRole.Movement, TickWindow? superArmor = null)
+        public Rig(SkillRole role = SkillRole.Movement, TickWindow? superArmor = null, bool keepsArmor = true)
         {
-            var data = Charge(role, superArmor);
+            var data = Charge(role, superArmor, keepsArmor);
             var resolved = data.Resolve(1);
             User = new SkillUser(new MpTuning { MaxMp = 100, RegenPerSecond = 0 });
             Sim = new AttackSim(AttackSim.Chain(), skills: buffer => new BufferedSkillActions(buffer,
@@ -156,6 +157,21 @@ public class MovementSkillMotorTests
         r.Sim.Key(Slot, Vector2.Zero, 0f);
         Assert.Equal(2, r.Sim.SkillStarts().Count);
         AssertAlong(Forward(0f), r.Ground);
+    }
+
+    [Fact]
+    public void A_halt_of_a_skill_without_the_keep_flag_drops_its_super_armor()
+    {
+        var r = new Rig(keepsArmor: false);
+        r.Sim.Key(Slot, Vector2.Zero, 0f);
+        for (var i = 0; i < 5; i++) r.Sim.Tick(Vector2.Zero, 0f);
+        Assert.True(r.Motor.HasSuperArmor);
+
+        r.Motor.HaltSkillMoves();
+
+        r.Sim.Tick(Vector2.Zero, 0f);
+        Assert.Equal(AttackPhase.Recovery, r.Motor.Chain.Phase);
+        Assert.False(r.Motor.HasSuperArmor);
     }
 
     [Fact]

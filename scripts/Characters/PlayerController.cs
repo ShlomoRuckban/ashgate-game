@@ -7,6 +7,7 @@ using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
+using Ashgate.Combat.Targets;
 using Ashgate.Controls;
 using Ashgate.Dev;
 using Ashgate.Enemies;
@@ -145,6 +146,14 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>How head on a body contact must be to stop the movement skill: the least cosine between the contact's push and the facing.</summary>
     [Export(PropertyHint.Range, "0,1,0.05")] public float MovementSkillStopContactCos { get; set; } = 0.7f;
 
+    /// <summary>
+    /// A body the movement skill pushed counts as pinned (a wall on the push side) once it has covered less than this share of
+    /// the push's distance so far, from <see cref="MovementSkillPinnedAfterTicks"/> ticks into the push: it stops being passed through.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float MovementSkillPinnedShare { get; set; } = 0.5f;
+
+    [Export(PropertyHint.Range, "1,30,1,suffix:ticks")] public int MovementSkillPinnedAfterTicks { get; set; } = 3;
+
     private PlayerInput? _input;
     private Node3D? _visual;
     private CharacterMotor _motor = new(new MovementTuning());
@@ -158,7 +167,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     // Targets the running movement skill hit that its push didn't move; cleared when a skill starts.
     private readonly HashSet<ulong> _unmovedByMovementSkill = [];
     // Bodies the running movement skill pushed aside: it passes through them until it ends, so their sideways push doesn't block it.
-    private readonly List<PhysicsBody3D> _pushedByMovementSkill = [];
+    private readonly List<PushedBody> _pushedByMovementSkill = [];
+    // Bodies whose pass-through ended while they still overlapped the player: their exceptions stay until the two separate.
+    private readonly List<PhysicsBody3D> _separatingFromMovementSkill = [];
+
+    private sealed record PushedBody(PhysicsBody3D Body, Vector3 From, float Distance, int Ticks);
     private PlayerSkills? _skillProgress;
     private ResolvedSkill? _setUpSkill;
     private Direction _setUpSide;
@@ -349,6 +362,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
         EndPassThrough();
+        foreach (var body in _separatingFromMovementSkill) DropCollisionException(body);
+        _separatingFromMovementSkill.Clear();
         if (Local == this) Local = null;
         if (_input is not null) _input.BufferCleared -= DropPendingGuardPress;
     }
@@ -633,6 +648,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (StandsOnFloor && push != System.Numerics.Vector2.Zero && !FloorAhead(new System.Numerics.Vector3(push.X, 0, push.Y), (float)delta))
             _motor.CancelPushback();
 
+        DropPinnedFromPassThrough();
+        DropSeparatedExceptions();
         Velocity = ToGodot(_motor.Velocity);
         MoveAndSlide();
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
@@ -796,9 +813,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (IsMovementSkillHit(hit))
         {
             if (!PushedBy(hit)) _unmovedByMovementSkill.Add(hit.TargetId);
-            else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body && !_pushedByMovementSkill.Contains(body))
+            else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body && !_pushedByMovementSkill.Any(p => p.Body == body))
             {
-                _pushedByMovementSkill.Add(body);
+                _separatingFromMovementSkill.Remove(body);
+                _pushedByMovementSkill.Add(new PushedBody(body, body.GlobalPosition, hit.Reaction.KnockbackDistance, Math.Max(1, hit.Reaction.KnockbackTicks)));
                 AddCollisionExceptionWith(body);
                 body.AddCollisionExceptionWith(this);
             }
@@ -808,16 +826,64 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         HitDealt?.Invoke(hit);
     }
 
+    /// <summary>Ends the pass-through; a body still overlapping the player keeps it until they separate (no depenetration pop).</summary>
     private void EndPassThrough()
     {
-        foreach (var body in _pushedByMovementSkill)
+        foreach (var pushed in _pushedByMovementSkill)
         {
-            if (!IsInstanceValid(body)) continue;
-            RemoveCollisionExceptionWith(body);
-            body.RemoveCollisionExceptionWith(this);
+            if (Overlaps(pushed.Body)) _separatingFromMovementSkill.Add(pushed.Body);
+            else DropCollisionException(pushed.Body);
         }
         _pushedByMovementSkill.Clear();
     }
+
+    /// <summary>
+    /// A pushed body that has barely moved (pinned against a wall) is no longer passed through: it counts as unmoved, so running
+    /// head on into it halts the charge. One already overlapping the player stays passed through.
+    /// </summary>
+    private void DropPinnedFromPassThrough()
+    {
+        for (var i = _pushedByMovementSkill.Count - 1; i >= 0; i--)
+        {
+            var pushed = _pushedByMovementSkill[i];
+            if (!IsInstanceValid(pushed.Body) || DriveOf(pushed.Body) is not { } state) continue;
+            var elapsed = Math.Min(pushed.Ticks, pushed.Ticks - state.DriveTicksLeft);
+            if (elapsed < MovementSkillPinnedAfterTicks) continue;
+            var moved = BodyContacts.Flat(pushed.Body.GlobalPosition - pushed.From).Length();
+            if (moved >= MovementSkillPinnedShare * pushed.Distance * elapsed / pushed.Ticks || Overlaps(pushed.Body)) continue;
+            _pushedByMovementSkill.RemoveAt(i);
+            DropCollisionException(pushed.Body);
+            _unmovedByMovementSkill.Add(pushed.Body.GetInstanceId());
+        }
+    }
+
+    private void DropSeparatedExceptions()
+    {
+        for (var i = _separatingFromMovementSkill.Count - 1; i >= 0; i--)
+        {
+            var body = _separatingFromMovementSkill[i];
+            if (IsInstanceValid(body) && Overlaps(body)) continue;
+            _separatingFromMovementSkill.RemoveAt(i);
+            DropCollisionException(body);
+        }
+    }
+
+    private void DropCollisionException(PhysicsBody3D body)
+    {
+        if (!IsInstanceValid(body)) return;
+        RemoveCollisionExceptionWith(body);
+        body.RemoveCollisionExceptionWith(this);
+    }
+
+    private bool Overlaps(PhysicsBody3D body) =>
+        IsInstanceValid(body) && BodyContacts.Flat(body.GlobalPosition - GlobalPosition).Length() < BodyContacts.FlatRadius(this) + BodyContacts.FlatRadius(body);
+
+    private static TargetStateMachine? DriveOf(GodotObject body) => body switch
+    {
+        Enemy enemy => enemy.State,
+        TrainingDummy dummy => dummy.State,
+        _ => null,
+    };
 
     private bool IsMovementSkillHit(HitEvent hit)
     {

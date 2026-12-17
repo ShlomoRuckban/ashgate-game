@@ -3,7 +3,7 @@ namespace Ashgate.BackendClient;
 /// <summary>
 /// The game servers' side of the backend: read any character and write its progress. Sends the server key as
 /// <c>X-Game-Server-Key</c>; never a session. Game clients never hold a server key, so they never make one of these.
-/// Calls return a <see cref="BackendResult"/> instead of throwing; only the caller's own cancellation throws.
+/// Calls return a <see cref="BackendResult"/> instead of throwing; only the caller's own cancellation, or disposing the client during a call, throws.
 /// </summary>
 public sealed class GameServerBackendClient : IDisposable
 {
@@ -47,6 +47,27 @@ public sealed class GameServerBackendClient : IDisposable
     {
         ArgumentNullException.ThrowIfNull(progress);
         return _http.SendAsync<CharacterResponse>(BackendOperations.SetProgress, id, progress, Authorize, ct);
+    }
+
+    /// <summary>Any character's skill tree state.</summary>
+    public Task<BackendResult<SkillStateResponse>> GetSkillsAsync(Guid id, CancellationToken ct = default) =>
+        _http.SendAsync<SkillStateResponse>(BackendOperations.ServerGetSkills, id, null, Authorize, ct);
+
+    /// <summary>
+    /// Replaces a character's skill tree state. Like <see cref="SetProgressAsync"/> it carries the version read and shares it
+    /// with progress writes: a stale one is <see cref="BackendFailure.Conflict"/>, and the returned version is the one the
+    /// next write (skills or progress) sends. An advanced class below level 10 is <see cref="BackendFailure.Rejected"/>.
+    /// To drop below level 10 with a class, write the skills without it first, then the progress with the version returned.
+    /// </summary>
+    public Task<BackendResult<SkillStateResponse>> SetSkillsAsync(Guid id, SkillStateRequest state, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        if (state.Skills is null || state.Skillbar is null || state.Skills.Any(s => s?.Modifiers is null || s.SkillId is null)
+            || state.Skillbar.Any(s => s?.SkillId is null) || state.Skills.Any(s => s.Modifiers.Any(m => m is null)))
+        {
+            throw new ArgumentException("A skill write needs its lists, with no null entries.", nameof(state));
+        }
+        return _http.SendAsync<SkillStateResponse>(BackendOperations.SetSkills, id, state, Authorize, ct);
     }
 
     private void Authorize(System.Net.Http.Headers.HttpRequestHeaders headers) => headers.Add(KeyHeader, _serverKey);

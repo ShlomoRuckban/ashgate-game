@@ -38,10 +38,13 @@ internal static class BackendOperations
     public static readonly BackendOperation Me = new("GET", "/accounts/me", 200, Caller.Player, null, typeof(AccountResponse));
     public static readonly BackendOperation ListCharacters = new("GET", "/characters", 200, Caller.Player, null, typeof(CharacterResponse[]));
     public static readonly BackendOperation GetCharacter = new("GET", "/characters/{id}", 200, Caller.Player, null, typeof(CharacterResponse));
+    public static readonly BackendOperation GetSkills = new("GET", "/characters/{id}/skills", 200, Caller.Player, null, typeof(SkillStateResponse));
 
     public static readonly BackendOperation ServerGetCharacter = new("GET", "/characters/{id}", 200, Caller.GameServer, null, typeof(CharacterResponse));
     public static readonly BackendOperation SetProgress = new("PUT", "/characters/{id}/progress", 200, Caller.GameServer, typeof(ProgressRequest), typeof(CharacterResponse));
+    public static readonly BackendOperation ServerGetSkills = new("GET", "/characters/{id}/skills", 200, Caller.GameServer, null, typeof(SkillStateResponse));
+    public static readonly BackendOperation SetSkills = new("PUT", "/characters/{id}/skills", 200, Caller.GameServer, typeof(SkillStateRequest), typeof(SkillStateResponse));
 
     public static IReadOnlyList<BackendOperation> All { get; } =
-        [DevLogin, Logout, Me, ListCharacters, GetCharacter, ServerGetCharacter, SetProgress];
+        [DevLogin, Logout, Me, ListCharacters, GetCharacter, GetSkills, ServerGetCharacter, SetProgress, ServerGetSkills, SetSkills];
 }

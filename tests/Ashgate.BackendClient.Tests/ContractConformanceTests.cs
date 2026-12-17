@@ -21,7 +21,7 @@ public sealed class ContractConformanceTests
     [Fact]
     public void Every_operation_is_checked()
     {
-        Assert.Equal(7, BackendOperations.All.Count);
+        Assert.Equal(10, BackendOperations.All.Count);
         Assert.Equal(BackendOperations.All.Count, BackendOperations.All.Distinct().Count());
     }
 
@@ -38,6 +38,15 @@ public sealed class ContractConformanceTests
         { "dev login needs a session", "/paths/~1auth~1dev-login/post/security=>json:[{\"Session\":[]}]", "POST /auth/dev-login (Player): the client calls it anonymously, the contract needs Session." },
         { "new required query", "/paths/~1characters/get/parameters=>json:[{\"name\":\"realm\",\"in\":\"query\",\"required\":true,\"schema\":{\"type\":\"string\"}}]", "GET /characters (Player): the contract requires query parameter 'realm', which the client doesn't send." },
         { "required parameter on the path item", "/paths/~1accounts~1me/parameters=>json:[{\"name\":\"X-Realm\",\"in\":\"header\",\"required\":true}]", "GET /accounts/me (Player): the contract requires header parameter 'X-Realm', which the client doesn't send." },
+        { "new error status", "/paths/~1characters~1{id}~1progress/put/responses/429=>json:{\"description\":\"Too Many Requests\"}", "PUT /characters/{id}/progress (GameServer): the contract may answer 429, which the client has no failure kind for." },
+        { "skill write open to players", "/paths/~1characters~1{id}~1skills/put/security=>json:[{\"Session\":[]},{\"GameServer\":[]}]", "PUT /characters/{id}/skills (GameServer): a server-only write takes more than the server key (security: Session | GameServer)." },
+        { "new branch", "/components/schemas/AdvancedBranch/enum=>json:[\"BranchA\",\"BranchB\",\"BranchC\",null]", "GET /characters/{id}/skills (Player) response.advancedClass: the client's AdvancedBranch is [BranchA, BranchB], the contract's [BranchA, BranchB, BranchC] (string)." },
+        { "branch no longer nullable", "/components/schemas/SkillStateResponse/properties/advancedClass=>json:{\"$ref\":\"#/components/schemas/AdvancedBranch\"}", "GET /characters/{id}/skills (Player) response.advancedClass: the client allows null, the contract refuses it." },
+        { "request branch no longer nullable", "/components/schemas/SkillStateRequest/properties/advancedClass/type=>json:\"string\"", "PUT /characters/{id}/skills (GameServer) request.advancedClass: the client allows null, the contract refuses it." },
+        { "nested property removed", "/components/schemas/LearnedSkillState/properties/rank=>remove", "GET /characters/{id}/skills (Player) response.skills[].rank: not in the contract's LearnedSkillState." },
+        { "inline request item changed", "/components/schemas/SkillStateRequest/properties/skillbar/items/properties/slot/format=>json:\"int64\"", "PUT /characters/{id}/skills (GameServer) request.skillbar[].slot: the client has Int32 (integer/int32), the contract integer/int64." },
+        { "string list became a string", "/components/schemas/LearnedSkillState/properties/modifiers=>json:{\"type\":\"string\"}", "GET /characters/{id}/skills (Player) response.skills[].modifiers: the client has a list, the contract 'string'." },
+        { "nullable list items", "/components/schemas/SkillStateResponse/properties/skillbar/items=>json:{\"oneOf\":[{\"type\":\"null\"},{\"$ref\":\"#/components/schemas/SkillbarSlot\"}]}", "GET /characters/{id}/skills (Player) response.skillbar[]: the contract allows null items, the client refuses them." },
         { "second success status", "/paths/~1auth~1logout/post/responses/200=>json:{\"description\":\"OK\"}", "POST /auth/logout (Player): the contract may answer 200, which the client reports as an unexpected status." },
         { "other success status", "/paths/~1auth~1logout/post/responses/204=>rename:200", "POST /auth/logout (Player): the contract doesn't list the status 204 the client expects." },
         { "removed response property", "/components/schemas/CharacterResponse/properties/version=>remove", "GET /characters/{id} (Player) response.version: not in the contract's CharacterResponse." },

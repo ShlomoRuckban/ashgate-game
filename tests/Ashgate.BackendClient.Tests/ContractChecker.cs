@@ -116,6 +116,13 @@ public static class ContractChecker
         {
             problems.Add($"{name}: the contract may answer {status}, which the client reports as an unexpected status.");
         }
+        var unmapped = (spec["responses"] as JsonObject ?? [])
+            .Select(kv => kv.Key)
+            .Where(k => k.Length == 3 && k[0] is ('4' or '5') && !MappedFailures.Contains(k));
+        foreach (var status in unmapped)
+        {
+            problems.Add($"{name}: the contract may answer {status}, which the client has no failure kind for.");
+        }
 
         var responseSchema = success["content"]?["application/json"]?["schema"];
         if (op.ResponseBody is null && success["content"] is not null)
@@ -137,6 +144,8 @@ public static class ContractChecker
 
     private static void CheckType(JsonObject contract, Type type, JsonNode schema, bool request, string where, List<string> problems)
     {
+        // The caller has already compared nullability; only the non-null shape is checked here.
+        (schema, _) = Unwrap(schema);
         if ((string?)schema["$ref"] is { } reference)
         {
             var component = reference.Split('/')[^1];
@@ -154,20 +163,34 @@ public static class ContractChecker
         }
 
         var (jsonType, _) = TypeOf(schema);
-        if (type.IsArray)
+        if (ElementType(type) is { } element)
         {
             if (jsonType != "array" || schema["items"] is not JsonNode items)
             {
-                problems.Add($"{where}: the client reads an array, the contract has '{jsonType}'.");
+                problems.Add($"{where}: the client has a list, the contract '{jsonType}'.");
                 return;
             }
-            CheckType(contract, type.GetElementType()!, items, request, $"{where}[]", problems);
+            if (Unwrap(items).Nullable)
+            {
+                problems.Add($"{where}[]: the contract allows null items, the client refuses them.");
+            }
+            CheckType(contract, element, items, request, $"{where}[]", problems);
             return;
         }
 
         if (type.IsEnum)
         {
             CheckEnum(type, schema, where, problems);
+            return;
+        }
+
+        if (Primitives.TryGetValue(type, out var primitive))
+        {
+            var format = (string?)schema["format"];
+            if (jsonType != primitive.Type || format != primitive.Format)
+            {
+                problems.Add($"{where}: the client has {type.Name} ({primitive.Type}/{primitive.Format ?? "-"}), the contract {jsonType}/{format ?? "-"}.");
+            }
             return;
         }
 
@@ -225,33 +248,21 @@ public static class ContractChecker
     {
         var clientNullable = request ? prop.IsGetNullable : prop.IsSetNullable;
         var underlying = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
-        var (_, contractNullable) = TypeOf(schema);
+        var (_, contractNullable) = Unwrap(schema);
 
         // Reading: the client must accept null exactly where the contract allows it. Sending: never null where the contract forbids it.
         if (request ? clientNullable && !contractNullable : clientNullable != contractNullable)
         {
             problems.Add($"{at}: the client {(clientNullable ? "allows" : "refuses")} null, the contract {(contractNullable ? "allows" : "refuses")} it.");
         }
-
-        if (schema["$ref"] is not null || underlying.IsEnum || underlying.IsArray || !Primitives.ContainsKey(underlying))
-        {
-            CheckType(contract, underlying, schema, request, at, problems);
-            return;
-        }
-
-        var (jsonType, _) = TypeOf(schema);
-        var format = (string?)schema["format"];
-        var (expectedType, expectedFormat) = Primitives[underlying];
-        if (jsonType != expectedType || format != expectedFormat)
-        {
-            problems.Add($"{at}: the client has {underlying.Name} ({expectedType}/{expectedFormat ?? "-"}), the contract {jsonType}/{format ?? "-"}.");
-        }
+        CheckType(contract, underlying, schema, request, at, problems);
     }
 
     private static void CheckEnum(Type type, JsonNode schema, string where, List<string> problems)
     {
         var (jsonType, _) = TypeOf(schema);
-        var values = (schema["enum"] as JsonArray ?? []).Select(n => (string?)n).ToHashSet();
+        // A nullable enum lists null among its values; nullability is compared on the property.
+        var values = (schema["enum"] as JsonArray ?? []).Where(n => n is not null).Select(n => (string?)n).ToHashSet();
         var names = Enum.GetNames(type).Select(n => (string?)n).ToHashSet();
         if (jsonType != "string" || !values.SetEquals(names))
         {
@@ -259,13 +270,43 @@ public static class ContractChecker
         }
     }
 
-    // OpenAPI 3.1 writes a nullable type as ["null", "x"].
+    // OpenAPI 3.1 writes a nullable type as ["null", "x"], and a nullable reference as oneOf [{type: null}, {$ref}].
+    private static (JsonNode Schema, bool Nullable) Unwrap(JsonNode schema)
+    {
+        if ((schema["oneOf"] ?? schema["anyOf"]) is JsonArray { Count: 2 } ways)
+        {
+            var others = ways.Where(w => (string?)w?["type"] != "null").ToList();
+            if (others.Count == 1 && others[0] is JsonNode other)
+            {
+                return (other, true);
+            }
+        }
+        return (schema, TypeOf(schema).Nullable);
+    }
+
     private static (string? Type, bool Nullable) TypeOf(JsonNode schema) => schema["type"] switch
     {
         JsonValue v => ((string?)v, false),
         JsonArray a => (a.Select(n => (string?)n).FirstOrDefault(t => t != "null"), a.Any(n => (string?)n == "null")),
         _ => (null, false),
     };
+
+    private static Type? ElementType(Type type)
+    {
+        if (type.IsArray)
+        {
+            return type.GetElementType();
+        }
+        if (type.IsGenericType && type.GetGenericTypeDefinition() is var def
+            && (def == typeof(IReadOnlyList<>) || def == typeof(IList<>) || def == typeof(List<>) || def == typeof(IEnumerable<>)))
+        {
+            return type.GetGenericArguments()[0];
+        }
+        return null;
+    }
+
+    // The statuses BackendHttp gives their own BackendFailure kind.
+    private static readonly HashSet<string> MappedFailures = ["400", "401", "403", "404", "409", "422"];
 
     private static readonly Dictionary<Type, (string Type, string? Format)> Primitives = new()
     {

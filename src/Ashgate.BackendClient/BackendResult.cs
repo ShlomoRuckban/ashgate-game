@@ -13,11 +13,14 @@ public enum BackendFailure
     /// <summary>404: no such resource, another account's character, or the dev login is turned off.</summary>
     NotFound,
 
-    /// <summary>409: for a progress write, the character changed since its version was read.</summary>
+    /// <summary>409: for a progress or skill write, the character changed since its version was read.</summary>
     Conflict,
 
     /// <summary>400: the backend refused a value; see <see cref="BackendResult.Errors"/>.</summary>
     Invalid,
+
+    /// <summary>422: a well-formed write that breaks a stored rule (an advanced class below level 10); see <see cref="BackendResult.Message"/>.</summary>
+    Rejected,
 
     /// <summary>No answer: the connection failed or the call timed out. For a write, the backend may still have stored it.</summary>
     Unreachable,

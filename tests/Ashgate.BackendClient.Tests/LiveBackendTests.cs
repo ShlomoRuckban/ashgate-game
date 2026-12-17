@@ -91,6 +91,37 @@ public sealed class LiveBackendTests
 
             using var wrongKey = new GameServerBackendClient(options, "wrong-" + key);
             Assert.Equal(BackendFailure.Unauthorized, (await wrongKey.GetCharacterAsync(id)).Failure);
+
+            // Skills: a new character has none; a branch needs level 10, and dropping below 10 needs the branch cleared first.
+            var noSkills = await player.GetSkillsAsync(id);
+            Assert.True(noSkills.IsOk, $"player skills read: {noSkills}");
+            Assert.Null(noSkills.Value!.AdvancedClass);
+            Assert.Empty(noSkills.Value.Skills);
+            var level10 = await server.SetProgressAsync(id, new ProgressRequest(10, 0, 5, noSkills.Value.Version));
+            Assert.True(level10.IsOk, $"level 10: {level10}");
+            var lunge = new LearnedSkillState("warrior.lunge", 2, []);
+            var branch = await server.SetSkillsAsync(id, new SkillStateRequest(AdvancedBranch.BranchA, [lunge], [new SkillbarSlot(1, "warrior.lunge")], level10.Value!.Version));
+            Assert.True(branch.IsOk, $"skill write: {branch}");
+            Assert.Equal(AdvancedBranch.BranchA, branch.Value!.AdvancedClass);
+            var serverSkills = await server.GetSkillsAsync(id);
+            Assert.True(serverSkills.IsOk, $"server skills read: {serverSkills}");
+            Assert.Equal(branch.Value.Version, serverSkills.Value!.Version);
+            Assert.Equal([new SkillbarSlot(1, "warrior.lunge")], serverSkills.Value.Skillbar);
+            Assert.Equal("BranchA", (await player.GetCharacterAsync(id)).Value!.AdvancedClass);
+
+            var staleSkills = await server.SetSkillsAsync(id, new SkillStateRequest(null, [], [], level10.Value.Version));
+            Assert.Equal(BackendFailure.Conflict, staleSkills.Failure);
+            var levelDown = await server.SetProgressAsync(id, new ProgressRequest(5, 0, 5, branch.Value.Version));
+            Assert.Equal(BackendFailure.Rejected, levelDown.Failure);
+            var cleared = await server.SetSkillsAsync(id, new SkillStateRequest(null, [lunge], [], branch.Value.Version));
+            Assert.True(cleared.IsOk, $"clear branch: {cleared}");
+            var levelDownAfter = await server.SetProgressAsync(id, new ProgressRequest(5, 0, 5, cleared.Value!.Version));
+            Assert.True(levelDownAfter.IsOk, $"level down after clearing: {levelDownAfter}");
+            var badSkill = await server.SetSkillsAsync(id, new SkillStateRequest(null, [new LearnedSkillState("Not An Id", 1, [])], [], levelDownAfter.Value!.Version));
+            Assert.Equal(BackendFailure.Invalid, badSkill.Failure);
+
+            var playerSkillWrite = await Send(raw, HttpMethod.Put, $"characters/{id}/skills", new { advancedClass = (string?)null, skills = Array.Empty<object>(), skillbar = Array.Empty<object>(), version = levelDownAfter.Value.Version }, bearer: token);
+            Assert.Equal(HttpStatusCode.Forbidden, playerSkillWrite.StatusCode);
         }
         finally
         {

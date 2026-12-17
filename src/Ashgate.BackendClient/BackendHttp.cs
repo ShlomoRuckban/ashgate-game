@@ -67,9 +67,15 @@ internal sealed class BackendHttp : IDisposable
             try
             {
                 var value = await answer.Content.ReadFromJsonAsync<T>(Json, ct).ConfigureAwait(false);
-                return value is null
-                    ? BackendResult<T>.From(BackendResult.Fail(BackendFailure.BadResponse, status, $"{op.Method} {op.PathTemplate}: the body is empty or null."))
-                    : BackendResult<T>.Ok(value, status);
+                if (value is null)
+                {
+                    return BackendResult<T>.From(BackendResult.Fail(BackendFailure.BadResponse, status, $"{op.Method} {op.PathTemplate}: the body is empty or null."));
+                }
+                if (NullElements.FindIn(value) is { } where)
+                {
+                    return BackendResult<T>.From(BackendResult.Fail(BackendFailure.BadResponse, status, $"{op.Method} {op.PathTemplate}: a list holds a null ({where})."));
+                }
+                return BackendResult<T>.Ok(value, status);
             }
             catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException)
             {
@@ -146,6 +152,7 @@ internal sealed class BackendHttp : IDisposable
             403 => BackendFailure.Forbidden,
             404 => BackendFailure.NotFound,
             409 => BackendFailure.Conflict,
+            422 => BackendFailure.Rejected,
             _ => BackendFailure.UnexpectedStatus,
         };
         var problem = await ReadProblemAsync(answer, ct).ConfigureAwait(false);

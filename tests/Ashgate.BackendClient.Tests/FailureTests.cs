@@ -98,7 +98,7 @@ public sealed class FailureTests
 
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
-    [InlineData(HttpStatusCode.UnprocessableEntity)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
     [InlineData(HttpStatusCode.Created)]
     [InlineData(HttpStatusCode.NoContent)]
     [InlineData(HttpStatusCode.ServiceUnavailable)]
@@ -188,7 +188,8 @@ public sealed class FailureTests
         Assert.Equal(BackendFailure.UnexpectedStatus, result.Failure);
         Assert.Equal(307, result.Status);
         Assert.Contains(Samples.ServerKey, await backend.Received);
-        Assert.False(elsewhere.Received.Wait(TimeSpan.FromMilliseconds(300)), "the redirect's host got a request");
+        var first = await Task.WhenAny(elsewhere.Received, Task.Delay(300));
+        Assert.True(first != elsewhere.Received, "the redirect's host got a request");
     }
 
     [Fact]

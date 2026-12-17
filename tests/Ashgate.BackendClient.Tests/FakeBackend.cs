@@ -90,6 +90,8 @@ public static class Samples
 
     public const string Character = """{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","name":"Ember","class":"Warrior","advancedClass":null,"level":3,"xp":120,"currency":45,"createdAt":"2026-12-18T10:05:00.123456+00:00","version":7}""";
 
+    public const string Skills = """{"advancedClass":"BranchA","skills":[{"skillId":"warrior.lunge","rank":3,"modifiers":["reach"]},{"skillId":"warrior.whirl","rank":1,"modifiers":[]}],"skillbar":[{"slot":1,"skillId":"warrior.lunge"},{"slot":4,"skillId":"warrior.whirl"}],"version":12}""";
+
     public static PlayerBackendClient LoggedIn(FakeBackend fake)
     {
         var client = fake.Answer(HttpStatusCode.OK, Login).Player();

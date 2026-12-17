@@ -5,7 +5,7 @@ namespace Ashgate.BackendClient;
 /// <summary>
 /// The game client's side of the backend: dev login, logout, the logged-in account and its characters.
 /// Holds the session token after a login and sends it as <c>Authorization: Bearer</c>; never sends a game server key.
-/// Calls return a <see cref="BackendResult"/> instead of throwing; only the caller's own cancellation throws.
+/// Calls return a <see cref="BackendResult"/> instead of throwing; only the caller's own cancellation, or disposing the client during a call, throws.
 /// Not thread-safe: use one long-lived instance from one thread (the game's main thread), disposed at exit; each instance
 /// holds its own connections. A session the backend no longer accepts shows only as <see cref="BackendFailure.Unauthorized"/>
 /// on the next call (<see cref="IsLoggedIn"/> stays true): treat that as "log in again".
@@ -93,12 +93,6 @@ public sealed class PlayerBackendClient : IDisposable
         {
             return BackendResult<IReadOnlyList<CharacterResponse>>.From(result);
         }
-        // Element nulls aren't caught by the serializer's nullability checks, which cover properties only.
-        if (result.Value!.Any(c => c is null))
-        {
-            return BackendResult<IReadOnlyList<CharacterResponse>>.From(BackendResult.Fail(
-                BackendFailure.BadResponse, result.Status, "GET /characters: the list holds a null character."));
-        }
         return BackendResult<IReadOnlyList<CharacterResponse>>.Ok(result.Value!, result.Status!.Value);
     }
 
@@ -110,6 +104,16 @@ public sealed class PlayerBackendClient : IDisposable
             return BackendResult<CharacterResponse>.From(none);
         }
         return await _http.SendAsync<CharacterResponse>(BackendOperations.GetCharacter, id, null, Authorize, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>One of the account's characters' skill tree state (advanced class, learned skills, skillbar).</summary>
+    public async Task<BackendResult<SkillStateResponse>> GetSkillsAsync(Guid characterId, CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.GetSkills) is { } none)
+        {
+            return BackendResult<SkillStateResponse>.From(none);
+        }
+        return await _http.SendAsync<SkillStateResponse>(BackendOperations.GetSkills, characterId, null, Authorize, ct).ConfigureAwait(false);
     }
 
     private BackendResult? NotLoggedIn(BackendOperation op) => _token is null

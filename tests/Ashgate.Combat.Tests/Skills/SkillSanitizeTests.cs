@@ -235,6 +235,31 @@ public class SkillSanitizeTests
     }
 
     [Fact]
+    public void A_run_blast_never_launches_or_pulls_in_from_its_data_its_picks_or_its_effects()
+    {
+        var data = (Runner() with { RunBlast = Runner().RunBlast! with { Kind = AttackKind.Launcher, Mode = Ashgate.Combat.Damage.KnockbackMode.PullIn } }).Sanitized(out var problems);
+        Assert.Equal(AttackKind.Basic, data.RunBlast!.Kind);
+        Assert.Equal(Ashgate.Combat.Damage.KnockbackMode.Aside, data.RunBlast.Mode);
+        Assert.Equal(2, problems.Count(line => line.Contains(nameof(SkillData.RunBlast))));
+
+        var picked = (Runner() with
+        {
+            Ranks = [new(), new()],
+            Milestones = [new() { Rank = 3, Options = [new() { Id = "pull", PullIn = new PullInChange(1.5f, 3f) }, new() { Id = "wide", HitboxScale = 1.5f }] }],
+        }).Sanitized(out problems);
+        Assert.Empty(problems);
+        var blast = picked.Resolve(3, [new PullLaunchEffect()], "pull").RunBlast!.Hit;
+        Assert.Equal(AttackKind.Basic, blast.Kind);
+        Assert.Equal(Ashgate.Combat.Damage.KnockbackMode.Aside, blast.Mode);
+        Assert.Equal(2f, blast.KnockbackDistance);
+    }
+
+    private sealed record PullLaunchEffect : SkillEffect
+    {
+        public override SkillHit Hit(SkillData skill, SkillHit hit) => hit with { Kind = AttackKind.Launcher, Mode = Ashgate.Combat.Damage.KnockbackMode.PullIn };
+    }
+
+    [Fact]
     public void A_passive_drops_a_run_blast()
     {
         var s = new SkillData

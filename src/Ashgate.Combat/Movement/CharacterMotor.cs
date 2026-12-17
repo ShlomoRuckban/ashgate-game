@@ -560,6 +560,9 @@ public sealed class CharacterMotor
             _runTick = -1;
             State = MotorState.Grounded;
             events |= MotorEvents.AttackEnded;
+            // It carries at most the holstered sprint's speed, so it never jumps further than a sprint jump.
+            var carried = ClampLength(new Vector2(Velocity.X, Velocity.Z), Tuning.SprintSpeed);
+            Velocity = new Vector3(carried.X, Velocity.Y, carried.Y);
         }
 
         if (State == MotorState.Attacking)

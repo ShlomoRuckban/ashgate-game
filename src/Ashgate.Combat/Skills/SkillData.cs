@@ -444,7 +444,7 @@ public sealed record SkillData
         // The rank's hits come first, in the order AtRank gives their damage; a pick's extra hits keep their own damage.
         var definitions = Definitions().Where(d => d.Modifier is null ? d.Rank <= rank : mods.Contains(d.Modifier)).ToList();
         static int Rounded(double value) => (int)Math.Clamp(Math.Floor(value + 0.5), 0, SkillHit.MaxDamage);
-        SkillHit Resolved(SkillHit h, int damage)
+        SkillHit Resolved(SkillHit h, int damage, bool runBlast = false)
         {
             // Poise and break damage follow the rank's damage over the hit's own, then the picks' percent.
             var rankScale = h.Damage > 0 ? (double)damage / h.Damage : 1.0;
@@ -460,15 +460,16 @@ public sealed record SkillData
             };
             if (hit.Kind == AttackKind.Launcher && factorAdd != 0f)
                 hit = hit with { LaunchHeightFactor = AttackSpec.ClampLaunchHeightFactor(hit.LaunchHeightFactor + factorAdd) };
-            if (pull is not null)
+            // The free run never pulls enemies in.
+            if (pull is not null && !runBlast)
                 hit = hit with { Mode = KnockbackMode.PullIn, PullStopDistance = pull.StopDistance, KnockbackDistance = pull.Distance };
             var picked = hit;
             foreach (var effect in effects) hit = effect.Hit(this, hit);
             return Kept(hit, h, picked);
         }
         var hits = definitions.Select((d, i) => new ResolvedSkillHit(HitId(Id, d.Number), Resolved(d.Hit, i < rankDamage.Count ? rankDamage[i] : d.Hit.Damage))).ToList();
-        // The run blast keeps its own damage at every rank; the picks and effects apply to it as to every hit.
-        var blast = RunBlast is { } runBlast ? new ResolvedSkillHit(RunBlastId, Resolved(runBlast, runBlast.Damage)) : null;
+        // The run blast keeps its own damage at every rank, and its kind and push; otherwise the picks and effects apply to it as to every hit.
+        var blast = RunBlast is { } runBlast ? new ResolvedSkillHit(RunBlastId, Resolved(runBlast, runBlast.Damage, runBlast: true)) : null;
 
         var ultimate = Role == SkillRole.Ultimate;
         var mp = rankMp + mods.Sum(m => m.MpCost);
@@ -759,6 +760,17 @@ public sealed record SkillData
                 blastInterval = Range(RunBlastIntervalTicks, 1, MaxRunBlastIntervalTicks, d.RunBlastIntervalTicks, nameof(RunBlastIntervalTicks));
                 runBlast = blast.Sanitized("run blast", new TickWindow(0, blastInterval - 1), limits, out var blastProblems);
                 found.AddRange(blastProblems.Select(line => $"{id} {line}"));
+                // The run is free (no MP, no cooldown): its blasts never launch or pull enemies in.
+                if (runBlast.Kind == AttackKind.Launcher)
+                {
+                    Add($"{nameof(RunBlast)} can't be a {AttackKind.Launcher}; using {AttackKind.Basic}");
+                    runBlast = runBlast with { Kind = AttackKind.Basic };
+                }
+                if (runBlast.Mode == KnockbackMode.PullIn)
+                {
+                    Add($"{nameof(RunBlast)} can't pull in; using {KnockbackMode.Aside}");
+                    runBlast = runBlast with { Mode = KnockbackMode.Aside };
+                }
             }
         }
 

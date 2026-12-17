@@ -663,10 +663,15 @@ public static class SkillFeel
     private static int NextStartOffset(SkillData current, AttackData frames, string nextId, int? link)
     {
         var offset = !frames.CancelWindow.IsEmpty && current.CancelInto.Contains(nextId) && nextId != current.Id ? frames.CancelWindow.Start : frames.TotalTicks;
+        if (nextId != current.Id) offset = Math.Min(offset, RunExitAt(current, frames));
         // Through the chain window: a click starts step 1, and that step's skill cancel lets any skill follow. The link is the
         // shortest of L1's and R1's even for a skill allowing only one: conservative, the next skill can only start earlier.
         return link is { } l && HasChainLink(current, frames) ? Math.Min(offset, frames.ChainWindow.Start + l) : offset;
     }
+
+    // A skill with a run lets any other skill or the dodge start on the run's first tick, right after its last active tick.
+    private static int RunExitAt(SkillData skill, AttackData frames) =>
+        skill.HasRun ? Math.Min(frames.TotalTicks, frames.StartupTicks + frames.ActiveTicks) : frames.TotalTicks;
 
     // A click during an attack only starts a ground step on the floor, so an air-only skill's chain window leads nowhere.
     private static bool HasChainLink(SkillData skill, AttackData frames) =>
@@ -704,7 +709,8 @@ public static class SkillFeel
         if (current.Skill is null) return next.Skill?.Role == SkillRole.Movement ? current.MovementSkillAt : current.TotalTicks;
         var frames = current.Skill.Frames;
         if (next.Skill is null)
-            return !frames.CancelWindow.IsEmpty && frames.CancelledBy.HasFlag(AttackCancels.Dodge) ? frames.CancelWindow.Start : frames.TotalTicks;
+            return Math.Min(RunExitAt(current.Skill, frames),
+                !frames.CancelWindow.IsEmpty && frames.CancelledBy.HasFlag(AttackCancels.Dodge) ? frames.CancelWindow.Start : frames.TotalTicks);
         return NextStartOffset(current.Skill, frames, next.Id, link);
     }
 

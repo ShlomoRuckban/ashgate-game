@@ -260,6 +260,36 @@ public class MovementSkillRunTests
         Assert.False(r.Motor.Chain.IsAttacking);
     }
 
+    // Letting W go after take-off keeps the most speed (air deceleration is gentler than air control toward run speed).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_jump_out_of_the_run_goes_no_further_than_a_holstered_sprint_jump(bool holdW)
+    {
+        float JumpDistance(AttackSim sim)
+        {
+            var from = sim.Position;
+            sim.Tick(W, 0f, CommandKind.Jump);
+            for (var i = 0; i < 300 && sim.Motor.State == MotorState.Airborne; i++) sim.Tick(holdW ? W : default, 0f);
+            Assert.NotEqual(MotorState.Airborne, sim.Motor.State);
+            return new Vector2(sim.Position.X - from.X, sim.Position.Z - from.Z).Length();
+        }
+
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+        Assert.True(r.Motor.IsRunning);
+        var fromRun = JumpDistance(r.Sim);
+
+        var sprint = new AttackSim(AttackSim.Chain());
+        sprint.Tick(CommandKind.Holster);
+        Assert.True(sprint.Motor.Holstered);
+        for (var i = 0; i < 120; i++) sprint.Tick(W, 0f);
+        var fromSprint = JumpDistance(sprint);
+
+        Assert.True(fromRun <= fromSprint + 0.01f, $"run jump {fromRun:0.00} m, sprint jump {fromSprint:0.00} m");
+    }
+
     [Fact]
     public void The_guard_in_the_run_goes_up_at_once()
     {

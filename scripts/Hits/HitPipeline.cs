@@ -20,7 +20,7 @@ public partial class HitPipeline : Node
 
     public static HitPipeline? Instance { get; private set; }
 
-    private readonly HitResolver _resolver = new(StateOf, PoseOf);
+    private readonly HitResolver _resolver = new(StateOf, PoseOf, DamagePercentOf);
     private readonly List<(ulong Attacker, long Activation)> _ended = [];
     private long _nextActivationId = 1;
     private readonly LogThrottle _problemLog = new(ProblemLogIntervalTicks);
@@ -42,6 +42,9 @@ public partial class HitPipeline : Node
 
     /// <summary>Activations the resolver still tracks; should drop back once hitboxes go off.</summary>
     public int OpenActivations => _resolver.OpenActivations;
+
+    /// <summary>Claims submitted this tick and not yet resolved (resolved at <see cref="PhysicsPriority"/>).</summary>
+    public int PendingClaims => _resolver.PendingCount;
 
     public override void _EnterTree()
     {
@@ -117,6 +120,9 @@ public partial class HitPipeline : Node
         GodotObject.IsInstanceIdValid(id) ? GodotObject.InstanceFromId(id) as IHittable : null;
 
     private static TargetSnapshot? StateOf(ulong id) => Target(id)?.HitState;
+
+    private static int DamagePercentOf(ulong id) =>
+        GodotObject.IsInstanceIdValid(id) && GodotObject.InstanceFromId(id) is IDamageDealer dealer ? dealer.DamagePercent : 0;
 
     /// <summary>Where an attacker or target stands and faces, from the scene (the local simulation is the authority in solo).</summary>
     private static BodyPose? PoseOf(ulong id)

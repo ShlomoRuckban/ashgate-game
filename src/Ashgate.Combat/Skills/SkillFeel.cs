@@ -23,6 +23,12 @@ public sealed record SkillFeelTuning
     public double RotationTolerance { get; init; } = 0.5;
 
     /// <summary>
+    /// Most seconds a full pool may last at the sustained drain for a player at the level cap with every passive at max
+    /// rank (<see cref="FeelPool.Cap"/>): the level's and the passives' MP lengthen it past the starting band.
+    /// </summary>
+    public double MaxSustainedSecondsAtCap { get; init; } = 30.0;
+
+    /// <summary>
     /// Most skills the rotation plays besides those that fire without a slot (the basic set and the movement skill): the
     /// skillbar's slots. With more, the ones that drain MP fastest at rank 1 take part.
     /// </summary>
@@ -106,6 +112,7 @@ public sealed record SkillFeelTuning
         {
             RotationEmptySeconds = Range(RotationEmptySeconds, 0, 3600, d.RotationEmptySeconds, nameof(RotationEmptySeconds)),
             RotationTolerance = Range(RotationTolerance, 0, 1, d.RotationTolerance, nameof(RotationTolerance)),
+            MaxSustainedSecondsAtCap = Range(MaxSustainedSecondsAtCap, 0, 3600, d.MaxSustainedSecondsAtCap, nameof(MaxSustainedSecondsAtCap)),
             RotationSlots = slots,
             MinDamageShare = minShare,
             MaxDamageShare = maxShare,
@@ -116,6 +123,16 @@ public sealed record SkillFeelTuning
         problems = found;
         return found.Count == 0 ? this : result;
     }
+}
+
+/// <summary>Which player's MP pool the rotation check of <see cref="SkillFeel.Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool)"/> measures.</summary>
+public enum FeelPool
+{
+    /// <summary>A starting player's: the max MP given, no passives; held to <see cref="SkillFeelTuning.RotationEmptySeconds"/> ± its tolerance.</summary>
+    Start,
+
+    /// <summary>A player at the level cap: the max MP given plus the passives' at max rank; held to at most <see cref="SkillFeelTuning.MaxSustainedSecondsAtCap"/>.</summary>
+    Cap,
 }
 
 /// <summary>
@@ -400,11 +417,14 @@ public static class SkillFeel
     /// costing more than max MP;
     /// a rotation of <see cref="RotationSet"/> at rank 1 or at max rank (each skill with its fastest-draining picks) whose sustained
     /// drain empties a full pool (<see cref="RotationDrain.FullPoolSeconds"/>) outside <see cref="SkillFeelTuning.RotationEmptySeconds"/>
-    /// ± its tolerance, or never; a damaging skill, at any
+    /// ± its tolerance (<paramref name="pool"/> <see cref="FeelPool.Start"/>) or after <see cref="SkillFeelTuning.MaxSustainedSecondsAtCap"/>
+    /// (<see cref="FeelPool.Cap"/>), or never; a damaging skill, at any
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
     /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>);
     /// and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks in a row.
-    /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part in none of them (Wrath gates them). A skill's damage gets one line, for its rank
+    /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part in none of them (Wrath gates them),
+    /// and passives take part only through their effects at max rank (damage on skills and the chain alike, and max MP in the
+    /// <see cref="FeelPool.Cap"/> pool only). A skill's damage gets one line, for its rank
     /// and picks farthest outside the band; only a <see cref="SkillData.CancelInto"/> target that deals damage and isn't an
     /// ultimate ends its damage window early. <see cref="SkillData.CancelInto"/> ids not in the set are reported and
     /// ignored. The protected-ticks check chains the dodge in (<paramref name="dodge"/>, the defaults when null). A search
@@ -414,17 +434,17 @@ public static class SkillFeel
     /// <paramref name="skills"/> should be sanitized; <paramref name="mp"/> and <paramref name="tuning"/> are sanitized here (a line per fix).
     /// </summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains,
-        MpTuning mp, SkillFeelTuning tuning, DodgeTuning? dodge = null)
+        MpTuning mp, SkillFeelTuning tuning, DodgeTuning? dodge = null, FeelPool pool = FeelPool.Start)
     {
         mp = (mp ?? new MpTuning()).Sanitized(out var mpProblems);
         var problems = mpProblems.Select(line => $"mp: {line}").ToList();
-        problems.AddRange(Problems(skills, chains, mp.MaxMp, mp.RegenPerSecond, tuning, dodge));
+        problems.AddRange(Problems(skills, chains, mp.MaxMp, mp.RegenPerSecond, tuning, dodge, pool));
         return problems;
     }
 
-    /// <summary>The checks of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/> with the MP numbers given directly.</summary>
+    /// <summary>The checks of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool)"/> with the MP numbers given directly.</summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains,
-        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge = null)
+        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge = null, FeelPool pool = FeelPool.Start)
     {
         var problems = new List<string>();
         tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out var tuningProblems);
@@ -459,7 +479,7 @@ public static class SkillFeel
             .Select(b => (Name: b.Item2, Set: skills.Where(s => s.Section == SkillSection.Base || s.Section == b.Item1).ToList()))
             .ToList();
         if (branches.Count == 0) branches.Add(("", skills.ToList()));
-        var found = branches.Select(b => (b.Name, Lines: SetProblems(b.Set, chains, maxMp, regenPerSecond, tuning, dodge))).ToList();
+        var found = branches.Select(b => (b.Name, Lines: SetProblems(b.Set, chains, maxMp, regenPerSecond, tuning, dodge, pool))).ToList();
         foreach (var (name, lines) in found)
             foreach (var line in lines)
             {
@@ -471,16 +491,23 @@ public static class SkillFeel
     }
 
     private static List<string> SetProblems(List<SkillData> skills, AttackChainTuning chains,
-        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge)
+        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge, FeelPool pool)
     {
         var problems = new List<string>();
+        // Passives take part through their effects at max rank: their damage on skills and basic attacks alike, and their MP
+        // only in the level cap's pool (a starting player owns none of them).
+        var passives = PassiveEffects.AtMaxRank(skills);
+        if (pool == FeelPool.Cap) maxMp += passives.MaxMp;
+        var effects = passives.SkillEffects;
+        chains = WithDamagePercent(chains, passives.DamagePercent);
+        skills = skills.Where(s => !s.IsPassive).ToList();
         // Only skills in the set can be cancelled into, so only they may end a skill early.
         var ids = skills.Select(s => s.Id).ToHashSet();
         var linked = skills.Select(s => s with { CancelInto = s.CancelInto.Where(ids.Contains).ToList() }).ToList();
         var normal = linked.Where(s => s.Role != SkillRole.Ultimate).ToList();
 
-        var low = tuning.RotationEmptySeconds * (1 - tuning.RotationTolerance);
-        var high = tuning.RotationEmptySeconds * (1 + tuning.RotationTolerance);
+        var low = pool == FeelPool.Cap ? 0 : tuning.RotationEmptySeconds * (1 - tuning.RotationTolerance);
+        var high = pool == FeelPool.Cap ? tuning.MaxSustainedSecondsAtCap : tuning.RotationEmptySeconds * (1 + tuning.RotationTolerance);
         foreach (var r in Drains(normal, maxMp, regenPerSecond, tuning.RotationSlots))
         {
             if (r.Skills == 0) continue;
@@ -492,7 +519,7 @@ public static class SkillFeel
         }
 
         // Only a follow-up that deals damage and isn't Wrath-gated ends a skill's damage window early.
-        var damaging = normal.Where(s => s.AllVariants().Any(v => v.TotalDamage > 0)).Select(s => s.Id).ToHashSet();
+        var damaging = normal.Where(s => s.AllVariants(effects).Any(v => v.TotalDamage > 0)).Select(s => s.Id).ToHashSet();
         var measured = normal.Select(s => s with { CancelInto = s.CancelInto.Where(damaging.Contains).ToList() }).ToList();
         var links = ChainLinks(chains);
         foreach (var withHitStop in new[] { false, true })
@@ -504,7 +531,7 @@ public static class SkillFeel
                 double Share(double perTick) => basic > 0 ? perTick / basic : double.PositiveInfinity;
                 var floor = skill.MinDamageShare >= 0 ? skill.MinDamageShare : tuning.MinDamageShare;
                 // One line per skill: the variant farthest outside the band (alone, or then a step 1 through its chain window), and how many are outside.
-                var outside = skill.AllVariants().Where(v => v.TotalDamage > 0)
+                var outside = skill.AllVariants(effects).Where(v => v.TotalDamage > 0)
                     .SelectMany(v => links.Where(l => HasChainLink(v.Data, v.Frames) && v.Data.CancelledByAttacks.Allows(l.Button))
                         .Select(l => (Variant: v, Name: $"{v.Name} then {l.Step.Id}", Share: Share(LinkedDamagePerTick(v, l.Step, l.SkillAt, withHitStop))))
                         .Prepend((Variant: v, Name: v.Name, Share: Share(DamagePerTick(v, withHitStop, tuning.MaxCountedRecoveryTicks)))))
@@ -525,6 +552,21 @@ public static class SkillFeel
         if (protectedRun.Ticks > tuning.MaxProtectedTicks)
             problems.Add($"chaining the skills and the dodge gives {protectedRun.Ticks} protected ticks in a row, more than {tuning.MaxProtectedTicks}{Bound(protectedRun)}");
         return problems;
+    }
+
+    /// <summary>The chains with every attack's damage raised by <paramref name="percent"/> (a damage passive, as basic attacks get it when they open).</summary>
+    private static AttackChainTuning WithDamagePercent(AttackChainTuning chains, int percent)
+    {
+        if (percent == 0) return chains;
+        AttackData Raised(AttackData a) => a with { Damage = DamageBonus.Apply(a.Damage, percent) };
+        return chains with
+        {
+            Left = chains.Left.Select(Raised).ToArray(),
+            Right = chains.Right.Select(Raised).ToArray(),
+            Air = chains.Air.Select(Raised).ToArray(),
+            DownAttack = Raised(chains.DownAttack),
+            Slam = Raised(chains.Slam),
+        };
     }
 
     /// <summary>
@@ -570,7 +612,8 @@ public static class SkillFeel
 
     public static List<SkillData> RotationSet(IReadOnlyList<SkillData> skills, int slots)
     {
-        var normal = skills.Where(s => s.Role != SkillRole.Ultimate).ToList();
+        // Passives never start, so they are never played; their max MP is the caller's to add to the pool.
+        var normal = skills.Where(s => s.Role != SkillRole.Ultimate && !s.IsPassive).ToList();
         static bool Slotless(SkillData s) => s.Sequence is not null || s.Role == SkillRole.Movement;
         var slotted = normal.Where(s => !Slotless(s))
             .Select(s => (Skill: s, Use: s.Resolve(1)))

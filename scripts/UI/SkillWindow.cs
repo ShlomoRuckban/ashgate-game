@@ -152,6 +152,7 @@ public partial class SkillWindow : GatedPanel
         Message.Text = p.Bar.Assign(slot, id) switch
         {
             SkillbarResult.Done => $"{NameOf(id)} is in slot {slot}.",
+            SkillbarResult.NotSlottable when p.Tree.SkillOf(id)?.IsPassive == true => $"{NameOf(id)} is a passive: it is always active and never goes on the skillbar.",
             SkillbarResult.NotSlottable => $"{NameOf(id)} can't go on the skillbar: it needs A or D held, so a key can't fire it.",
             SkillbarResult.NotLearned => $"{NameOf(id)} is not learned.",
             var refused => $"{NameOf(id)} can't go in slot {slot}: {refused}.",
@@ -178,6 +179,7 @@ public partial class SkillWindow : GatedPanel
         Message.Text = p.Tree.Reset(RunActive, out _) == SkillTreeResult.Done
             ? "Skills reset: every point is back."
             : "Skills can't be reset during a dungeon run.";
+        PlayerController.Local?.SyncPassives();
         if (Selected is { } id && !p.Tree.IsLearned(id)) Selected = null;
         Refresh();
     }
@@ -186,6 +188,7 @@ public partial class SkillWindow : GatedPanel
     {
         if (Progress is not { } p) return;
         var result = action(p);
+        PlayerController.Local?.SyncPassives();
         Message.Text = result == SkillTreeResult.Done ? $"{NameOf(skillId)} {done}." : $"{NameOf(skillId)}: {Refusal(result)}.";
         Refresh();
     }
@@ -461,12 +464,21 @@ public partial class SkillWindow : GatedPanel
                 if (row.RequiredLevel > 1) parts.Add($"level {row.RequiredLevel}");
                 if (row.Prerequisite is { } pre) parts.Add($"needs {SkillCatalog.Current.NameOf(pre.SkillId)} rank {pre.Rank}");
             }
-            parts.Add($"MP {row.MpCost}");
-            parts.Add(string.Create(c, $"cooldown {row.CooldownTicks / (float)GameTime.BaseTicksPerSecond:0.#} s"));
-            if (row.Damage > 0) parts.Add($"damage {row.Damage}");
-            if (row.Picks.Count > 0) parts.Add("picks: " + string.Join(", ", row.Picks.Select(SkillCatalog.NameFromId)));
-            if (!row.Slottable) parts.Add("not for the skillbar");
-            else if (row.Slot > 0) parts.Add($"slot {row.Slot}");
+            if (row.Passive is { } passive)
+            {
+                // A passive has no cost, cooldown or hits: its line lists what it does (rank 1's until learned) and the next rank's.
+                parts.Add("passive: " + SkillWindowView.Describe(passive));
+                if (row.NextPassive is { } next) parts.Add($"at rank {row.Rank + 1}: " + SkillWindowView.Describe(next));
+            }
+            else
+            {
+                parts.Add($"MP {row.MpCost}");
+                parts.Add(string.Create(c, $"cooldown {row.CooldownTicks / (float)GameTime.BaseTicksPerSecond:0.#} s"));
+                if (row.Damage > 0) parts.Add($"damage {row.Damage}");
+                if (row.Picks.Count > 0) parts.Add("picks: " + string.Join(", ", row.Picks.Select(SkillCatalog.NameFromId)));
+                if (!row.Slottable) parts.Add("not for the skillbar");
+                else if (row.Slot > 0) parts.Add($"slot {row.Slot}");
+            }
             Info.Text = string.Join(" · ", parts);
 
             UnlockButton.Visible = !row.Learned;
@@ -475,7 +487,8 @@ public partial class SkillWindow : GatedPanel
             RankUpButton.Visible = row.Learned;
             RankUpButton.Disabled = row.RankUp != SkillTreeResult.Done;
             RankUpButton.TooltipText = RankUpButton.Disabled ? Refusal(row.RankUp) : "";
-            SelectButton.Visible = row.Learned;
+            // A passive is always active and never goes on the skillbar, so there is nothing to select it for.
+            SelectButton.Visible = row.Learned && row.Passive is null;
             SelectButton.SetPressedNoSignal(selected);
             NameLabel.Modulate = sectionOpen ? Colors.White : new Color(0.55f, 0.55f, 0.6f);
 

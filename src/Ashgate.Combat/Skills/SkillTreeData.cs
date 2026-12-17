@@ -19,8 +19,8 @@ public sealed record SkillTreeEntry
 }
 
 /// <summary>
-/// A class's skill tree (design.md, Skill tree): skills only, never stat nodes. <see cref="Sanitized"/> checks
-/// the entries against the class's skill data.
+/// A class's skill tree (design.md, Skill tree): skills only. Stat bonuses are passive skills (<see cref="SkillRole.Passive"/>),
+/// learned and ranked like any skill, never bare stat nodes. <see cref="Sanitized"/> checks the entries against the class's skill data.
 /// </summary>
 public sealed record SkillTreeData
 {
@@ -38,7 +38,7 @@ public sealed record SkillTreeData
 
     /// <summary>
     /// A copy that fits <paramref name="skills"/> (already sanitized), with one line per fix. Dropped: an entry that
-    /// names no skill (the tree holds skills only, no stat nodes), a skill of another class, a repeated skill, and a
+    /// names no skill (the tree holds skills only; stat bonuses are passive skills), a skill of another class, a repeated skill, and a
     /// basic-set skill outside the base section (the basic set starts learned). A basic-set entry needs level 1 and
     /// no prerequisite. A prerequisite is dropped when it names itself, no entry of the tree, a branch skill for a
     /// base skill, the other branch, or closes a loop; its rank is kept within 1 to that skill's max rank. Also
@@ -81,7 +81,7 @@ public sealed record SkillTreeData
             }
             if (entry.SkillId is null || !byId.TryGetValue(entry.SkillId, out var skill))
             {
-                found.Add($"entry {i + 1} '{entry.SkillId}' is not a skill; dropped (the tree holds skills only, no stat nodes)");
+                found.Add($"entry {i + 1} '{entry.SkillId}' is not a skill; dropped (the tree holds skills only: stat bonuses are passive skills)");
                 continue;
             }
             if (skill.ClassId != classId)

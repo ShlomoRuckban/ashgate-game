@@ -96,8 +96,8 @@ public sealed class SkillTree
         skillId is not null && _learned.TryGetValue(skillId, out var learned) && MissingPickAt(_skills[skillId], learned) is not null;
 
     /// <summary>
-    /// The effects on the owner's skill numbers (equipped items, passive skills, running buffs), applied to every use
-    /// snapshot after the rank and picks. Empty until something provides them.
+    /// The effects on the owner's skill numbers from outside the tree (equipped items, running buffs), applied to every use
+    /// snapshot after the rank, the picks and the learned passives (<see cref="UseEffects"/>). Empty until something provides them.
     /// </summary>
     public IReadOnlyList<SkillEffect> Effects { get; private set; } = [];
 
@@ -106,20 +106,32 @@ public sealed class SkillTree
     {
         ArgumentNullException.ThrowIfNull(effects);
         Effects = effects.ToArray();
+        _useEffects = null;
         _resolved.Clear();
         Revision++;
     }
 
+    private PassiveEffects? _passives;
+    private IReadOnlyList<SkillEffect>? _useEffects;
+
+    /// <summary>The sum of every learned passive skill's effects at its rank; recomputed only after a change.</summary>
+    public PassiveEffects Passives => _passives ??= _learned.Values
+        .Select(l => _skills[l.SkillId].PassiveAt(l.Rank))
+        .Aggregate(PassiveEffects.None, (sum, p) => sum.Plus(p));
+
+    /// <summary>Every effect a use snapshot takes, in order: the learned passives' (<see cref="Passives"/>), then <see cref="Effects"/>.</summary>
+    public IReadOnlyList<SkillEffect> UseEffects => _useEffects ??= [.. Passives.SkillEffects, .. Effects];
+
     /// <summary>
-    /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="Effects"/>. The
-    /// same instance until the record or the effects change. False when the skill isn't learned.
+    /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="UseEffects"/>. The
+    /// same instance until the record or the effects change. False when the skill isn't learned, or is a passive (it never starts).
     /// </summary>
     public bool TryResolve(string skillId, out ResolvedSkill skill)
     {
         skill = null!;
         if (skillId is null) return false;
         if (_resolved.TryGetValue(skillId, out skill!)) return true;
-        if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], Effects, out skill, out _)) return false;
+        if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], UseEffects, out skill, out _)) return false;
         _resolved[skillId] = skill;
         return true;
     }
@@ -197,7 +209,7 @@ public sealed class SkillTree
         unlearned = _learned.Keys.Where(id => _skills[id].Role != SkillRole.BasicSet).Order(StringComparer.Ordinal).ToArray();
         foreach (var id in unlearned) _stamps.Remove(id);
         _learned.Clear();
-        _resolved.Clear();
+        PassivesChanged();
         PointsSpent = 0;
         LearnBasicSet();
         Revision++;
@@ -222,6 +234,7 @@ public sealed class SkillTree
         PointsSpent = Math.Max(0, PointsSpent - learned.Rank * Data.PointsPerRank);
         _learned.Remove(skillId);
         _resolved.Remove(skillId);
+        if (_skills[skillId].IsPassive) PassivesChanged();
         _stamps.Remove(skillId);
         Revision++;
         return SkillTreeResult.Done;
@@ -274,7 +287,16 @@ public sealed class SkillTree
     {
         Learn(learned);
         _resolved.Remove(learned.SkillId);
+        if (_skills[learned.SkillId].IsPassive) PassivesChanged();
         Revision++;
+    }
+
+    /// <summary>A passive was learned, ranked or dropped: every skill's next snapshot takes the new totals.</summary>
+    private void PassivesChanged()
+    {
+        _passives = null;
+        _useEffects = null;
+        _resolved.Clear();
     }
 
     private static SkillMilestone? MissingPickAt(SkillData skill, LearnedSkill learned)

@@ -27,7 +27,7 @@ namespace Ashgate.Characters;
 /// dealt or taken, holds the gameplay clock (motor, hitboxes and swing pose freeze).
 /// Tunables are the exported properties below.
 /// </summary>
-public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHittable
+public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHittable, IDamageDealer
 {
     /// <summary>Group the player is in, so tools (camera, dev console) can find it from any scene.</summary>
     public const string Group = IDevCheatTarget.PlayerGroup;
@@ -225,11 +225,43 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>
     /// The state the resolver decides hits by, with the raised guard or a skill's guard window (null when neither is up), the
-    /// posture (attacks pass over a floored, getting-up or dead player), the HP left (a hit takes at most that) and the running
-    /// skill's super armor.
+    /// posture (attacks pass over a floored, getting-up or dead player), the HP left (a hit takes at most that), the running
+    /// skill's super armor, and the learned passives' damage resistance with the fraction it carries.
     /// </summary>
     public TargetSnapshot HitState => new(IsInvulnerable, GodMode || ImmuneAfterRun, Team, _motor.Posture,
-        Guard: _motor.GuardFor(FreshGuardPressTick, SkillStartTick), HpLeft: Life.Hp, SuperArmor: _motor.SuperArmorResistance);
+        Guard: _motor.GuardFor(FreshGuardPressTick, SkillStartTick), HpLeft: Life.Hp, SuperArmor: _motor.SuperArmorResistance,
+        DamageResistance: Passives.DamageResistancePercent, DamageCarry: Life.DamageCarry);
+
+    /// <summary>The learned passives' damage percent, which the hit pipeline adds to every basic attack this player opens.</summary>
+    public int DamagePercent => Passives.DamagePercent;
+
+    private SkillTree? _passiveTree;
+    private int _passiveRevision = -1;
+
+    /// <summary>
+    /// The sum of this player's learned passive skills (<see cref="SkillTree.Passives"/>) as of the last <see cref="SyncPassives"/>.
+    /// Reading it changes nothing, so the HP a hit is resolved against and the HP it is taken from always agree.
+    /// </summary>
+    public PassiveEffects Passives { get; private set; } = PassiveEffects.None;
+
+    /// <summary>
+    /// Takes up passives learned, ranked, forgotten or reset since the last call: <see cref="Passives"/> and the max HP and MP
+    /// bonuses on <see cref="Life"/> and the MP pool. Called at the start of every tick and right after every tree change.
+    /// </summary>
+    public void SyncPassives()
+    {
+        if (_skillProgress?.Tree is not { } tree)
+        {
+            Passives = PassiveEffects.None;
+            return;
+        }
+        if (ReferenceEquals(tree, _passiveTree) && tree.Revision == _passiveRevision) return;
+        _passiveTree = tree;
+        _passiveRevision = tree.Revision;
+        Passives = tree.Passives;
+        Life.SetPassiveMaxHp(Passives.MaxHp);
+        _skillProgress.User.Mp.SetPassiveMax(Passives.MaxMp);
+    }
 
     /// <summary>Landed hits that started a flinch.</summary>
     public int Flinches { get; private set; }
@@ -412,6 +444,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         SkillDataProblems = problems;
         // No Wrath gauge and no movement skill exist in the game yet, so neither is passed.
         _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch);
+        SyncPassives();
     }
 
     private ResolvedSkill? ResolveSkill(string id) => _skillProgress is { } p && p.Tree.TryResolve(id, out var skill) ? skill : null;
@@ -566,6 +599,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         ApplyLevelGains();
         // Every world tick, hit-stop included: a freeze can't stretch the revive window.
         Life.Step();
+        // Picks up tree changes since the last tick that no caller synced, before any hit this tick reads the HP.
+        SyncPassives();
         UpdateReviveCue();
         // One motor step per gameplay tick: none while the clock is paused.
         if (input.Tick == _lastStepTick)
@@ -832,6 +867,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 FreshGuardPressTick = -1;
                 UpdateVisual();
             }
+            if (hit.DamageCarry is { } carry) Life.KeepDamageCarry(carry);
             var life = Life.TakeDamage(hit.Damage, hit.Tick, RunState.Current);
             if ((life & LifeEvents.DamageTaken) != 0) TookDamage?.Invoke(Life.LastDamageTaken);
             if ((life & LifeEvents.Died) != 0) OnDied((life & LifeEvents.Out) != 0);
@@ -895,7 +931,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var name = Name;
         Life = new PlayerLife(GetInstanceId(), tuning) { Warn = message => GD.PushWarning($"[player] {name}: {message}") };
         foreach (var p in Life.Problems) GD.PushWarning($"[player] {Name}: life {p}");
+        // A new life starts full, the level's and the learned passives' max HP included.
         ApplyLevelGains();
+        Life.SetPassiveMaxHp(Passives.MaxHp);
     }
 
     /// <summary>

@@ -93,6 +93,9 @@ public partial class SkillFile : Resource
 
     [Export] public SkillMilestoneData[] Milestones { get; set; } = [];
 
+    /// <summary>A passive skill's effects: entry i is rank i + 1's; a rank without an entry has the rank below's.</summary>
+    [Export] public SkillPassiveData[] Passive { get; set; } = [];
+
     /// <summary>The skill as engine-free data, not sanitized yet. A missing entry or a bad sequence gets a line in <paramref name="problems"/>.</summary>
     public SkillData ToData(List<string> problems)
     {
@@ -108,7 +111,8 @@ public partial class SkillFile : Resource
                 problems.Add($"{Id}: {nameof(Sequence)} '{Sequence}' can't be read ({e.Message}); no sequence");
             }
         }
-        if (Frames is null) problems.Add($"{Id}: no {nameof(Frames)} entry; using the default frames");
+        // A passive never starts, so it has no frames.
+        if (Frames is null && Role != SkillRole.Passive) problems.Add($"{Id}: no {nameof(Frames)} entry; using the default frames");
         return new SkillData
         {
             Id = Id,
@@ -151,6 +155,8 @@ public partial class SkillFile : Resource
                 problems.Add($"{Id}: milestone {i + 1} is missing; dropped");
                 return null;
             }).OfType<SkillMilestone>().ToArray(),
+            // A missing entry stays null: sanitizing gives it the rank below's effects, with a line.
+            Passive = (Passive ?? []).Select(p => p?.ToEffects()!).ToArray(),
         };
     }
 

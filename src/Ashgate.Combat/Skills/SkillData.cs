@@ -27,6 +27,12 @@ public enum SkillRole
 
     /// <summary>A branch's ultimate: powered by a full Wrath gauge, no MP and no cooldown of its own.</summary>
     Ultimate,
+
+    /// <summary>
+    /// A permanent buff that needs no trigger (design.md, Skill tree): no frames, hits, cost or cooldown, never on the skillbar,
+    /// always active once learned. What it does per rank is <see cref="SkillData.Passive"/>.
+    /// </summary>
+    Passive,
 }
 
 /// <summary>Where a skill can start: on the ground, in the air, or both.</summary>
@@ -194,6 +200,36 @@ public sealed record SkillData
     /// <summary>The milestone ranks, each offering two modifiers.</summary>
     public IReadOnlyList<SkillMilestone> Milestones { get; init; } = [];
 
+    /// <summary>
+    /// A <see cref="SkillRole.Passive"/> skill's effects: entry i is rank i + 1's (absolute values); a rank without an
+    /// entry has the rank below's. Only a passive has them.
+    /// </summary>
+    public IReadOnlyList<PassiveEffects> Passive { get; init; } = [];
+
+    public bool IsPassive => Role == SkillRole.Passive;
+
+    /// <summary>The passive's effects at <paramref name="rank"/> (none at rank 0, or for a skill that isn't passive).</summary>
+    public PassiveEffects PassiveAt(int rank)
+    {
+        var effects = PassiveEffects.None;
+        if (!IsPassive) return effects;
+        for (var r = 1; r <= Math.Min(rank, MaxRank); r++)
+            if (r - 1 < Passive.Count && Passive[r - 1] is { } row) effects = row;
+        return effects;
+    }
+
+    /// <summary>
+    /// The perfect-guard window after effects changed it to <paramref name="ticks"/>: 0 when the data has none (an effect
+    /// lengthens a window, never makes one), else kept from 1 tick up to the guard window's end and shorter than the
+    /// Guard (Q)'s reachable window, as <see cref="Sanitized"/> keeps the data's.
+    /// </summary>
+    public int PerfectGuardTicksWith(int ticks)
+    {
+        if (PerfectGuardTicks <= 0 || GuardWindow.IsEmpty) return 0;
+        var longest = Math.Min(GuardWindow.End + 1, GuardWindow.Start + Limits.GuardPerfectGuardTicks - 1);
+        return Math.Clamp(ticks, 1, Math.Max(PerfectGuardTicks, longest));
+    }
+
     /// <summary>The limits <see cref="Sanitized"/> applied; <see cref="Resolve"/> keeps scaled hits inside them.</summary>
     public SkillLimits Limits { get; init; } = new();
 
@@ -233,6 +269,11 @@ public sealed record SkillData
     public bool TryResolve(int rank, IReadOnlyCollection<string> modifiers, IReadOnlyList<SkillEffect>? effects, out ResolvedSkill skill, out string reason)
     {
         skill = null!;
+        if (IsPassive)
+        {
+            reason = $"{Id}: a passive skill never starts (its effects are {nameof(PassiveAt)})";
+            return false;
+        }
         if (rank < 1 || rank > MaxRank)
         {
             reason = $"{Id}: rank {rank} must be 1 to {MaxRank}";
@@ -299,14 +340,18 @@ public sealed record SkillData
                     yield return (++n, hit, m.Rank, o);
     }
 
-    /// <summary>Every rank with every allowed set of picks (none or one per reached milestone), with no effects.</summary>
-    public IEnumerable<ResolvedSkill> AllVariants()
+    /// <summary>Every rank with every allowed set of picks (none or one per reached milestone), with no effects; none for a passive.</summary>
+    public IEnumerable<ResolvedSkill> AllVariants() => AllVariants([]);
+
+    /// <summary>Every rank with every allowed set of picks, each with <paramref name="effects"/>; none for a passive.</summary>
+    public IEnumerable<ResolvedSkill> AllVariants(IReadOnlyList<SkillEffect> effects)
     {
+        if (IsPassive) yield break;
         for (var rank = 1; rank <= MaxRank; rank++)
         {
             var reached = Milestones.Where(m => m.Rank <= rank).OrderBy(m => m.Rank).ToList();
             foreach (var picks in Picks(reached, 0))
-                yield return Build(rank, picks, []);
+                yield return Build(rank, picks, effects ?? []);
         }
     }
 
@@ -398,8 +443,13 @@ public sealed record SkillData
         var floor = PerfectGuardTicks > 0 ? Math.Max(TotalTicks, Limits.GuardFreshPressTicks) : TotalTicks;
         cooldown = ultimate ? 0 : Math.Clamp(cooldown, floor, Math.Max(floor, MaxCooldownTicks));
         var lunge = Math.Clamp(Frames.LungeDistance + mods.Sum(m => m.LungeDistance), 0f, AttackData.MaxLungeDistance);
+        var perfectGuard = PerfectGuardTicks;
+        foreach (var effect in effects) perfectGuard = effect.PerfectGuardWindow(this, perfectGuard);
 
-        return new ResolvedSkill(this, rank, mods.Select(m => m.Id).ToList(), Frames with { LungeDistance = lunge }, hits, mp, cooldown);
+        return new ResolvedSkill(this, rank, mods.Select(m => m.Id).ToList(), Frames with { LungeDistance = lunge }, hits, mp, cooldown)
+        {
+            PerfectGuardTicks = PerfectGuardTicksWith(perfectGuard),
+        };
     }
 
     /// <summary>
@@ -471,6 +521,13 @@ public sealed record SkillData
         var classId = string.IsNullOrWhiteSpace(ClassId) ? d.ClassId : ClassId;
         if (classId != ClassId) Add($"{nameof(ClassId)} is empty; using '{classId}'");
         var role = Known(Role, d.Role, nameof(Role));
+        if (role == SkillRole.Passive)
+        {
+            var passive = SanitizedPassive(id, classId, Known(Section, d.Section, nameof(Section)), limits, Add);
+            problems = found;
+            return passive;
+        }
+        if (Passive is { Count: > 0 }) Add($"{nameof(Passive)} effects are only for a {SkillRole.Passive} skill; dropped");
 
         if (Frames is null) Add($"{nameof(Frames)} are missing; using the default frames");
         var frames = (Frames ?? DefaultFrames).Sanitized(out var frameProblems);
@@ -830,6 +887,76 @@ public sealed record SkillData
 
         problems = found;
         return result;
+    }
+
+    /// <summary>
+    /// A passive's copy: only its id, class, section, <see cref="MaxRank"/> and <see cref="Passive"/> effects count. Anything a
+    /// skill that starts would use (a sequence, MP, a cooldown, hits, ranks, milestones, windows, moves, cancels) gets one
+    /// line and is dropped; the frames are ignored and it is never slottable.
+    /// </summary>
+    private SkillData SanitizedPassive(string id, string classId, SkillSection section, SkillLimits limits, Action<string> add)
+    {
+        void Unused(bool present, string field)
+        {
+            if (present) add($"{field} is for a skill that starts, not a {SkillRole.Passive} one; dropped");
+        }
+
+        Unused(Sequence is not null, nameof(Sequence));
+        Unused(LongPress, nameof(LongPress));
+        Unused(MpCost != 0, nameof(MpCost));
+        Unused(CooldownTicks != 0, nameof(CooldownTicks));
+        Unused(Hits is { Count: > 0 }, nameof(Hits));
+        Unused(CancelInto is { Count: > 0 }, nameof(CancelInto));
+        Unused(CancelledByAttacks != SkillAttackCancels.None, nameof(CancelledByAttacks));
+        Unused(HoversInAir, nameof(HoversInAir));
+        Unused(GuardWindow is { IsEmpty: false }, nameof(GuardWindow));
+        Unused(PerfectGuardTicks != 0, nameof(PerfectGuardTicks));
+        Unused(SuperArmorWindow is { IsEmpty: false }, nameof(SuperArmorWindow));
+        Unused(InvulnerableWindow is { IsEmpty: false }, nameof(InvulnerableWindow));
+        Unused(Moves is { Count: > 0 }, nameof(Moves));
+        Unused(Ranks is { Count: > 0 }, $"{nameof(Ranks)} (a passive's ranks are {nameof(Passive)})");
+        Unused(Milestones is { Count: > 0 }, nameof(Milestones));
+
+        var maxRank = MaxRank;
+        if (maxRank < 1 || maxRank > RankCap)
+        {
+            maxRank = new SkillData().MaxRank;
+            add($"{nameof(MaxRank)} {MaxRank} must be 1 to {RankCap}; using {maxRank}");
+        }
+        var rows = Passive ?? [];
+        if (rows.Count > maxRank) add($"{nameof(Passive)} has {rows.Count} entries, more than ranks 1-{maxRank}; dropping the rest");
+        if (rows.Count > 0 && rows.Count < maxRank)
+            add(rows.Count + 1 == maxRank
+                ? $"rank {maxRank} has no {nameof(Passive)} entry; it repeats rank {rows.Count}'s"
+                : $"ranks {rows.Count + 1}-{maxRank} have no {nameof(Passive)} entry; they repeat rank {rows.Count}'s");
+        var passive = new List<PassiveEffects>();
+        for (var i = 0; i < Math.Min(rows.Count, maxRank); i++)
+        {
+            if (rows[i] is not { } row)
+            {
+                add($"rank {i + 1} {nameof(Passive)} effects are missing; using the rank below's");
+                passive.Add(i == 0 ? PassiveEffects.None : passive[i - 1]);
+                continue;
+            }
+            passive.Add(row.Sanitized($"rank {i + 1}", add));
+        }
+        while (passive.Count > 0 && passive.Count < maxRank) passive.Add(passive[^1]);
+        if (passive.All(p => p.IsNone)) add($"a {SkillRole.Passive} skill with no {nameof(Passive)} effects does nothing");
+
+        return new SkillData
+        {
+            Id = id,
+            ClassId = classId,
+            Section = section,
+            Role = SkillRole.Passive,
+            MpCost = 0,
+            CooldownTicks = 0,
+            Frames = DefaultFrames.Sanitized(out _) with { Id = id },
+            Slottable = false,
+            MaxRank = maxRank,
+            Passive = passive,
+            Limits = limits,
+        };
     }
 
     private static SkillModifier SanitizeModifier(SkillModifier o, string where, Action<string> add, Func<IReadOnlyList<SkillHit>?, string, IReadOnlyList<SkillHit>> hitList)

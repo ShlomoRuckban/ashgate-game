@@ -3,6 +3,7 @@ using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Skills;
 using Ashgate.Controls;
+using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.UI;
@@ -12,7 +13,8 @@ namespace Ashgate.UI;
 /// names), read from <see cref="PlayerController.Local"/>'s <see cref="Skillbar"/> every frame. A slot dims only while its
 /// skill cools down or MP is short; while it cools down, a light fill with a bright edge covers the part of the cooldown
 /// left. Cancel windows aren't shown. A "not ready" line shows over the bar for <see cref="NotReadySeconds"/> after a skill
-/// press is used up without firing. Hidden while there is no local player. Changes nothing. Placeholder look (PROVENANCE.md).
+/// press is used up without firing; for the movement skill (which usually has no slot) it names the skill and flashes its slot
+/// if it has one. Hidden while there is no local player. Changes nothing. Placeholder look (PROVENANCE.md).
 /// </summary>
 public partial class SkillbarHud : CanvasLayer
 {
@@ -91,9 +93,16 @@ public partial class SkillbarHud : CanvasLayer
     private PlayerController? _spentOf;
     private int _spentSeen;
     private double _notReadyLeft;
+    private int _flashSlot;
 
     /// <summary>Whether the "not ready" cue showed on the latest rendered frame.</summary>
     public bool NotReadyShown => IsShown && _notReady.Visible;
+
+    /// <summary>The "not ready" line's text on the latest rendered frame (shown or not).</summary>
+    public string NotReadyLine => _notReady.Text;
+
+    /// <summary>Whether <paramref name="slot"/> (1 to 9) flashed for a refused press on the latest rendered frame.</summary>
+    public bool IsFlashing(int slot) => IsShown && IsSlot(slot) && _slots[slot - 1].Flash.Visible;
 
     // A new player (a scene switch) starts its own count, so its first spent press is the one that shows.
     private void ShowNotReady(PlayerController player, double delta)
@@ -106,10 +115,17 @@ public partial class SkillbarHud : CanvasLayer
             _notReadyLeft = 0;
         }
         // A count that fell is a rebuilt skill set (a reload), not a press.
-        if (spent > _spentSeen) _notReadyLeft = NotReadySeconds;
+        if (spent > _spentSeen)
+        {
+            _notReadyLeft = NotReadySeconds;
+            var movement = player.LastSpentSkillId is { } id && id == player.MovementSkillId ? id : null;
+            _notReady.Text = movement is null ? NotReadyText : $"{NotReadyText}: {SkillCatalog.Current.NameOf(movement)}";
+            _flashSlot = movement is null ? 0 : player.SkillProgress?.Bar.SlotOf(movement) ?? 0;
+        }
         _spentSeen = spent;
         // The small margin keeps float steps from adding a frame (0.5 s is exactly 30 frames at 60 per second).
         _notReady.Visible = _notReadyLeft > 1e-6;
+        foreach (var slot in _slots) slot.Flash.Visible = _notReady.Visible && slot.Number == _flashSlot;
         _notReadyLeft = Mathf.Max(0.0, _notReadyLeft - delta);
     }
 
@@ -191,6 +207,11 @@ public partial class SkillbarHud : CanvasLayer
                 MouseFilter = Control.MouseFilterEnum.Ignore,
             };
             Box.AddChild(Edge);
+            Flash = new ColorRect
+            {
+                Name = "NotReadyFlash", Color = new Color(1f, 0.35f, 0.3f, 0.35f), Size = Box.Size, Visible = false, MouseFilter = Control.MouseFilterEnum.Ignore,
+            };
+            Box.AddChild(Flash);
         }
 
         public int Number { get; }
@@ -202,6 +223,8 @@ public partial class SkillbarHud : CanvasLayer
         public ColorRect Fill { get; }
 
         public ColorRect Edge { get; }
+
+        public ColorRect Flash { get; }
 
         public Label Key { get; }
 

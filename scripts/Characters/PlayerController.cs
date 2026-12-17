@@ -298,6 +298,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Skill presses used up without firing (cooldown or MP short) since this player's skills were built; the HUD's "not ready" cue.</summary>
     public int SpentSkillPresses => _skillActions?.SpentPresses ?? 0;
 
+    /// <summary>The skill of the latest spent press, or null before the first.</summary>
+    public string? LastSpentSkillId => _skillActions?.LastSpentSkillId;
+
+    /// <summary>The learned movement skill a long W+Shift becomes, or null.</summary>
+    public string? MovementSkillId => _skillActions?.MovementSkillId;
+
     /// <summary>The skill input timing in use, after the long-press check against this player's L1 and dodge.</summary>
     public SkillInputTuning SkillInputTuning => _skillActions?.Input.Tuning ?? new SkillInputTuning();
 
@@ -365,7 +371,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _ExitTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
-        EndPassThrough();
+        // Not EndPassThrough: siblings may already be out of the tree, so their positions can't be read.
+        foreach (var pushed in _pushedByMovementSkill) DropCollisionException(pushed.Body);
+        _pushedByMovementSkill.Clear();
         foreach (var body in _separatingFromMovementSkill) DropCollisionException(body);
         _separatingFromMovementSkill.Clear();
         if (Local == this) Local = null;
@@ -950,12 +958,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         body.RemoveCollisionExceptionWith(this);
     }
 
-    /// <summary>Freed, dead, or off every collision layer: a corpse pins nothing and blocks nothing.</summary>
+    /// <summary>Freed, out of the tree, dead, or off every collision layer: a corpse pins nothing and blocks nothing.</summary>
     private static bool IsGone(PhysicsBody3D body) =>
-        !IsInstanceValid(body) || body.CollisionLayer == 0 || body is Enemy { IsDead: true } || DriveOf(body) is { State: TargetState.Dead };
+        !IsInstanceValid(body) || !body.IsInsideTree() || body.CollisionLayer == 0 || body is Enemy { IsDead: true } || DriveOf(body) is { State: TargetState.Dead };
 
     private bool Overlaps(PhysicsBody3D body) =>
-        IsInstanceValid(body) && BodyContacts.Flat(body.GlobalPosition - GlobalPosition).Length() < BodyContacts.FlatRadius(this) + BodyContacts.FlatRadius(body);
+        !IsGone(body) && BodyContacts.Flat(body.GlobalPosition - GlobalPosition).Length() < OwnFlatRadius + BodyContacts.FlatRadius(body);
+
+    // The player's own collision shapes don't change at runtime, so their radius is read once.
+    private float OwnFlatRadius => _ownFlatRadius ??= BodyContacts.FlatRadius(this);
+    private float? _ownFlatRadius;
 
     private static TargetStateMachine? DriveOf(GodotObject body) => body switch
     {

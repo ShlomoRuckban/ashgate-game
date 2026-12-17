@@ -12,6 +12,7 @@ using Ashgate.Enemies;
 using Ashgate.Hits;
 using Ashgate.Skills;
 using Ashgate.Testing;
+using Ashgate.UI;
 using Godot;
 
 namespace Ashgate.Scenarios;
@@ -1474,8 +1475,13 @@ public abstract class ShieldChargeLongPressCueScenario : Scenario
     private int _chargesSeen;
     private bool _wasCharging;
     private int _cueFrame = -1;
+    private string _cueText = "";
+    private readonly List<int> _flashing = [];
 
     public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    /// <summary>The skillbar slot the charge is bound to, 0 for none (usual: a long W+Shift needs no slot).</summary>
+    protected virtual int Slot => 0;
 
     protected abstract bool Learned { get; }
     protected abstract int MpAtStart { get; }
@@ -1489,6 +1495,7 @@ public abstract class ShieldChargeLongPressCueScenario : Scenario
             {
                 ChargeLane.Place(ctx);
                 if (Learned) ChargeWatch.Learn(ctx);
+                if (Slot > 0) ChargeWatch.Bind(ctx, Slot);
                 if (MpAtStart >= 0) SkillBench.Progress(ctx).User.Mp.Set(MpAtStart);
                 _lastSpent = DodgeSetup.Player(ctx).SpentSkillPresses;
             }, $"player in the open lane, the charge {(Learned ? "learned" : "not learned")}, MP {(MpAtStart >= 0 ? MpAtStart.ToString() : "full")}");
@@ -1507,11 +1514,18 @@ public abstract class ShieldChargeLongPressCueScenario : Scenario
                 var spent = player.SpentSkillPresses;
                 for (var i = _lastSpent; i < spent; i++) _spentAt.Add(ctx.Frame);
                 _lastSpent = spent;
-                if (_cueFrame < 0 && SkillbarBench.Hud(ctx).NotReadyShown) _cueFrame = ctx.Frame;
+                var hud = SkillbarBench.Hud(ctx);
+                if (_cueFrame < 0 && hud.NotReadyShown)
+                {
+                    _cueFrame = ctx.Frame;
+                    _cueText = hud.NotReadyLine;
+                    for (var slot = 1; slot <= Skillbar.SlotCount; slot++)
+                        if (hud.IsFlashing(slot)) _flashing.Add(slot);
+                }
             }, "watch dodges, charges, spent presses and the cue");
         s.Check(Last, "setup: the expected dodges ran", ctx =>
             {
-                ctx.Log($"dodges at {string.Join(", ", _dodgeStarts)}; charges {_chargesSeen}; spent presses at {string.Join(", ", _spentAt)}; cue first shown {_cueFrame}");
+                ctx.Log($"dodges at {string.Join(", ", _dodgeStarts)}; charges {_chargesSeen}; spent presses at {string.Join(", ", _spentAt)}; cue first shown {_cueFrame} as '{_cueText}', flashing slots [{string.Join(", ", _flashing)}]");
                 return _dodgeStarts.Count == ChargesBefore + 1 && _chargesSeen == ChargesBefore;
             });
         Expect(s, Last);
@@ -1521,7 +1535,9 @@ public abstract class ShieldChargeLongPressCueScenario : Scenario
     protected virtual void Expect(ScenarioScript s, int last) => s
         .Check(last, "the refused long press counted one spent press, exactly on the threshold tick (the last dodge's tick 17)", _ =>
             _spentAt.Count == 1 && _spentAt[0] == _dodgeStarts[^1] + 17)
-        .Check(last, "the not-ready cue showed on that same frame (the HUD draws after the tick)", _ => _spentAt.Count == 1 && _cueFrame == _spentAt[0]);
+        .Check(last, "the not-ready cue showed on that same frame (the HUD draws after the tick)", _ => _spentAt.Count == 1 && _cueFrame == _spentAt[0])
+        .Check(last, $"the cue names the skill ('{SkillbarHud.NotReadyText}: Shield Charge') and flashes only its slot ({(Slot > 0 ? Slot.ToString() : "none")})", _ =>
+            _cueText == $"{SkillbarHud.NotReadyText}: Shield Charge" && _flashing.SequenceEqual(Slot > 0 ? [Slot] : []));
 
     protected bool NothingSpent => _spentAt.Count == 0 && _cueFrame < 0;
 }
@@ -1549,6 +1565,16 @@ public sealed class ShieldChargeLongPressShortMpCueScenario : ShieldChargeLongPr
     protected override bool Learned => true;
     protected override int MpAtStart => 0;
     protected override int ChargesBefore => 0;
+}
+
+/// <summary>MP 0 with the charge on skillbar key 4: the cue names it and its slot flashes.</summary>
+public sealed class ShieldChargeLongPressSlottedCueScenario : ShieldChargeLongPressCueScenario
+{
+    public override string Name => "shield_charge_long_press_slotted_cue";
+    protected override bool Learned => true;
+    protected override int MpAtStart => 0;
+    protected override int ChargesBefore => 0;
+    protected override int Slot => 4;
 }
 
 /// <summary>Control: unlearned, a long W+Shift is a plain dodge and counts no spent press.</summary>
@@ -1610,6 +1636,49 @@ public sealed class ShieldChargeHolsteredLongDodgeScenario : Scenario
                 _w.ChargeFrame < 0 && !_drawn && SkillBench.Mp(ctx) >= _mp)
             .Release(Last, InputActions.MoveForward)
             .Release(Last, InputActions.Dodge)
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// The charge from a key at a grunt 1 m ahead (AI off), and the scenario ends while the grunt is still being pushed aside,
+/// so the scene is freed mid pass-through: the teardown logs no engine error (the runner fails on any).
+/// </summary>
+public sealed class ShieldChargeEndsMidPassThroughScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 80;
+    private const int Last = Key + 4;
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _grunt;
+
+    public override string Name => "shield_charge_ends_mid_pass_through";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PinnedGruntSetup.PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = PinnedGruntSetup.Spawn(ctx, 1f, wall: false);
+            }, "player facing -Z, a grunt 1 m ahead on the line with its AI off, the charge on key 4")
+            .At(Key - 1, ctx =>
+            {
+                var g = _grunt!;
+                if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: the grunt is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+            }, "the grunt is past its spawn grace")
+            .Tap(Key, InputActions.Skill(Slot));
+        for (var f = 1; f <= Last; f++) s.At(f, ctx => _w.Watch(ctx), "watch");
+        s.Check(Last, "setup: on the last frame the charge runs, has hit the grunt once, and the grunt is still being pushed", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; grunt drive ticks left {_grunt!.State.DriveTicksLeft}, pushed {_grunt.State.LastHitPushed}");
+                return _w.ChargeFrame > 0 && _w.ChargeEndFrame < 0 && _w.Hits.Count == 1 && _grunt.State.DriveTicksLeft > 0 && _grunt.State.LastHitPushed;
+            })
+            .At(Last, _ => _w.Stop(), "stop listening; the scene is freed right after")
             .End(Last);
     }
 }

@@ -59,6 +59,9 @@ public partial class SkillFile : Resource
     /// <summary>The basic attacks (L1, R1) that may cut the skill short inside its frames' chain window; none: it finishes.</summary>
     [Export(PropertyHint.Flags, "Left,Right")] public int CancelledByAttacks { get; set; } = (int)Defaults.CancelledByAttacks;
 
+    /// <summary>Lowest damage share of the plain LMB chain the feel check allows this skill; negative: the feel tuning's.</summary>
+    [Export(PropertyHint.Range, "-1,10,0.05")] public double MinDamageShare { get; set; } = Defaults.MinDamageShare;
+
     /// <summary>In the air, the skill holds the user's height over its active ticks.</summary>
     [Export] public bool HoversInAir { get; set; } = Defaults.HoversInAir;
 
@@ -121,6 +124,7 @@ public partial class SkillFile : Resource
             Hits = ReadHits(Hits, problems, $"{Id}: hit"),
             CancelInto = (CancelInto ?? []).ToArray(),
             CancelledByAttacks = (SkillAttackCancels)CancelledByAttacks,
+            MinDamageShare = MinDamageShare,
             HoversInAir = HoversInAir,
             GuardWindow = new TickWindow(GuardWindowStart, GuardWindowEnd),
             PerfectGuardTicks = PerfectGuardTicks,

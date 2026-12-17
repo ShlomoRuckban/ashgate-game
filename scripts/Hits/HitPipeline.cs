@@ -43,6 +43,9 @@ public partial class HitPipeline : Node
     /// <summary>Activations the resolver still tracks; should drop back once hitboxes go off.</summary>
     public int OpenActivations => _resolver.OpenActivations;
 
+    /// <summary>Claims submitted this tick and not yet resolved (resolved at <see cref="PhysicsPriority"/>).</summary>
+    public int PendingClaims => _resolver.PendingCount;
+
     public override void _EnterTree()
     {
         Instance = this;

@@ -174,6 +174,58 @@ public class PassiveSkillTests
     }
 
     [Fact]
+    public void A_passive_resistance_carries_its_leftover_fraction_from_hit_to_hit_and_within_a_batch()
+    {
+        // 12 damage at 2% is 11.76 a hit: rounded alone, every hit would deal 12 and the passive would save nothing.
+        var world = new Dictionary<ulong, TargetSnapshot> { [100] = new(false, false, Team.Players, HpLeft: 1000, DamageResistance: 2) };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null);
+        resolver.RegisterAttack(new AttackSpec("swing", 12));
+        var dealt = new List<int>();
+        for (var i = 0; i < 10; i++)
+        {
+            Assert.True(resolver.BeginActivation(1, "swing", i, Team.Enemies));
+            resolver.Submit(new HitClaim(1, 100, "swing", i, 10 + i, world[100]));
+            var hit = Assert.Single(resolver.Resolve());
+            dealt.Add(hit.Damage);
+            // The target keeps the carry the hit left, as the player's life does.
+            world[100] = world[100] with { DamageCarry = hit.DamageCarry!.Value };
+        }
+        Assert.Equal([11, 12, 12, 12, 11, 12, 12, 12, 11, 12], dealt);
+        Assert.Equal(60, world[100].DamageCarry);
+
+        // Two hits in one batch: the second uses the first's carry before the target has applied either.
+        world[100] = world[100] with { DamageCarry = 0 };
+        Assert.True(resolver.BeginActivation(1, "swing", 20, Team.Enemies));
+        Assert.True(resolver.BeginActivation(1, "swing", 21, Team.Enemies));
+        resolver.Submit(new HitClaim(1, 100, "swing", 20, 40, world[100]));
+        resolver.Submit(new HitClaim(1, 100, "swing", 21, 40, world[100]));
+        var batch = resolver.Resolve();
+        Assert.Equal([(11, 76), (12, 52)], batch.Select(h => (h.Damage, h.DamageCarry!.Value)));
+
+        // A target without a lasting resistance gets no carry to keep.
+        world[200] = new(false, false, Team.Players, HpLeft: 1000);
+        Assert.True(resolver.BeginActivation(1, "swing", 22, Team.Enemies));
+        resolver.Submit(new HitClaim(1, 200, "swing", 22, 41, world[200]));
+        var plain = Assert.Single(resolver.Resolve());
+        Assert.Equal((12, (int?)null), (plain.Damage, plain.DamageCarry));
+    }
+
+    [Fact]
+    public void A_players_damage_carry_is_kept_in_range_and_starts_again_on_a_revive_and_a_new_life()
+    {
+        var life = new PlayerLife(1, new PlayerLifeTuning());
+        life.KeepDamageCarry(150);
+        Assert.Equal(99, life.DamageCarry);
+        life.KeepDamageCarry(-3);
+        Assert.Equal(0, life.DamageCarry);
+        life.KeepDamageCarry(40);
+        life.TakeDamage(life.Hp, 1, null);
+        Assert.Equal(LifeEvents.Revived, life.Revive(2, null));
+        Assert.Equal(0, life.DamageCarry);
+        Assert.Equal(0, new PlayerLife(1, new PlayerLifeTuning()).DamageCarry);
+    }
+
+    [Fact]
     public void A_damage_passive_raises_a_basic_attacks_damage_when_it_opens_and_not_a_skill_snapshots_twice()
     {
         var percent = new Dictionary<ulong, int> { [1] = 20 };
@@ -321,9 +373,10 @@ public class PassiveSkillTests
         var after = Row();
         Assert.Equal(4, after.Passive!.DamageResistancePercent);
         Assert.Equal(6, after.NextPassive!.DamageResistancePercent);
-        Assert.Equal("damage taken -4%, perfect-guard Wrath roll 0 to +100", SkillWindowView.Describe(after.Passive));
+        Assert.Equal("damage taken -4%, Wrath roll max +100", SkillWindowView.Describe(after.Passive));
         Assert.Equal("max HP +10", SkillWindowView.Describe(SkillSamples.Toughness.PassiveAt(1)));
         Assert.Equal("no effect", SkillWindowView.Describe(PassiveEffects.None));
+        Assert.Equal("Wrath roll min -10, Wrath roll max +20", SkillWindowView.Describe(new PassiveEffects { WrathRollMinAdd = -10, WrathRollMaxAdd = 20 }));
         Assert.Null(SkillWindowView.Build(bar, Lots, Lots).SelectMany(s => s.Rows).Single(r => r.SkillId == "warrior.rise").Passive);
     }
 

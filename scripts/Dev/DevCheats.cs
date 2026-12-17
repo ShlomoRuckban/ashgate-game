@@ -187,6 +187,7 @@ public static class DevCheats
             if (rank < 1 || rank > skill.MaxRank) throw new CommandArgException($"Rank must be from 1 to {skill.MaxRank}.");
             if (rank < current) return CommandResult.Error($"{id} is already rank {current}. Forget it first to go lower.");
             var refused = Learn(skills.Tree, id, rank);
+            PlayerController.Local?.SyncPassives();
             var now = skills.Tree.Find(id)?.Rank ?? 0;
             return refused is null
                 ? CommandResult.Success($"{id} is rank {now}.")
@@ -198,6 +199,7 @@ public static class DevCheats
             args.ExpectCount(1);
             if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
             var result = skills.Tree.Forget(args[0]);
+            PlayerController.Local?.SyncPassives();
             return result == SkillTreeResult.Done
                 ? CommandResult.Success(skills.Tree.Find(args[0]) is { } kept ? $"{args[0]} is back to rank {kept.Rank}." : $"Forgot {args[0]}.")
                 : CommandResult.Error($"Cannot forget {args[0]}: {result}.");

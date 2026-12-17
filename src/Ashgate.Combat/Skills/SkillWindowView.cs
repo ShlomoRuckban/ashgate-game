@@ -90,8 +90,8 @@ public static class SkillWindowView
         if (effects.MaxMp != 0) parts.Add(string.Create(c, $"max MP {Signed(effects.MaxMp)}"));
         if (effects.DamagePercent != 0) parts.Add(string.Create(c, $"damage {Signed(effects.DamagePercent)}%"));
         if (effects.DamageResistancePercent != 0) parts.Add(string.Create(c, $"damage taken {Signed(-effects.DamageResistancePercent)}%"));
-        if (effects.WrathRollMinAdd != 0 || effects.WrathRollMaxAdd != 0)
-            parts.Add(string.Create(c, $"perfect-guard Wrath roll {Signed(effects.WrathRollMinAdd)} to {Signed(effects.WrathRollMaxAdd)}"));
+        if (effects.WrathRollMinAdd != 0) parts.Add(string.Create(c, $"Wrath roll min {Signed(effects.WrathRollMinAdd)}"));
+        if (effects.WrathRollMaxAdd != 0) parts.Add(string.Create(c, $"Wrath roll max {Signed(effects.WrathRollMaxAdd)}"));
         if (effects.PerfectGuardTicks != 0) parts.Add(string.Create(c, $"skill perfect guard {Signed(effects.PerfectGuardTicks)} ticks"));
         return parts.Count == 0 ? "no effect" : string.Join(", ", parts);
     }

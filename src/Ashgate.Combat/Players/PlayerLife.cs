@@ -82,6 +82,15 @@ public sealed class PlayerLife
         Hp = Math.Clamp(Hp + Math.Max(0, change), 1, MaxHp);
     }
 
+    /// <summary>
+    /// The hundredths of a point the player's damage resistance left over from earlier hits (0 to 99), which the hit resolver
+    /// adds to the next resisted hit (<see cref="Damage.DamageBonus.Resisted(int, int, int, out int)"/>). A new life and a revive start at 0.
+    /// </summary>
+    public int DamageCarry { get; private set; }
+
+    /// <summary>Keeps the carry a resolved hit left (<see cref="Damage.HitEvent.DamageCarry"/>), kept to 0 to 99.</summary>
+    public void KeepDamageCarry(int carry) => DamageCarry = Math.Clamp(carry, 0, Damage.DamageBonus.CarryScale - 1);
+
     public LifeState State { get; private set; } = LifeState.Living;
 
     /// <summary>The flag targeting, room sealing and the run outcome read.</summary>
@@ -141,6 +150,7 @@ public sealed class PlayerLife
         run?.RecordRevive(PlayerId, worldTick);
         State = LifeState.Living;
         Hp = MaxHp;
+        DamageCarry = 0;
         ReviveInvulnerableTicksLeft = Tuning.ReviveInvulnerableTicks;
         _reviveStepPending = ReviveInvulnerableTicksLeft > 0;
         return LifeEvents.Revived;

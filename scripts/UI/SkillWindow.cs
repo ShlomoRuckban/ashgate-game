@@ -179,6 +179,7 @@ public partial class SkillWindow : GatedPanel
         Message.Text = p.Tree.Reset(RunActive, out _) == SkillTreeResult.Done
             ? "Skills reset: every point is back."
             : "Skills can't be reset during a dungeon run.";
+        PlayerController.Local?.SyncPassives();
         if (Selected is { } id && !p.Tree.IsLearned(id)) Selected = null;
         Refresh();
     }
@@ -187,6 +188,7 @@ public partial class SkillWindow : GatedPanel
     {
         if (Progress is not { } p) return;
         var result = action(p);
+        PlayerController.Local?.SyncPassives();
         Message.Text = result == SkillTreeResult.Done ? $"{NameOf(skillId)} {done}." : $"{NameOf(skillId)}: {Refusal(result)}.";
         Refresh();
     }

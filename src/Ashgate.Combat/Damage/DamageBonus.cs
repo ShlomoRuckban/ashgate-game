@@ -29,6 +29,33 @@ public static class DamageBonus
         };
     }
 
+    /// <summary>The hundredths of a point a lasting resistance may carry from one hit to the next: 0 to <c>CarryScale - 1</c>.</summary>
+    public const int CarryScale = 100;
+
+    /// <summary>
+    /// <paramref name="damage"/> less a lasting resistance of <paramref name="resistancePercent"/> (kept to 0 to 100), with the
+    /// hundredths of a point left over by earlier hits (<paramref name="carry"/>, kept to 0 to 99): the hit deals
+    /// floor((damage × kept% + carry) / 100) and <paramref name="carryAfter"/> is the remainder, so a small resistance adds up
+    /// over many hits instead of rounding away. At least 1 when the hit had damage and the resistance is under 100 (the carry
+    /// then starts again from 0); 0 at 100, with the carry unchanged.
+    /// </summary>
+    public static int Resisted(int damage, int resistancePercent, int carry, out int carryAfter)
+    {
+        var kept = 100 - Math.Clamp(resistancePercent, 0, 100);
+        carry = Math.Clamp(carry, 0, CarryScale - 1);
+        if (damage <= 0)
+        {
+            carryAfter = carry;
+            return Math.Max(0, damage);
+        }
+        var total = (long)damage * kept + carry;
+        var dealt = (int)(total / CarryScale);
+        carryAfter = (int)(total - (long)dealt * CarryScale);
+        if (dealt > 0 || kept == 0) return dealt;
+        carryAfter = 0;
+        return 1;
+    }
+
     /// <summary>
     /// <paramref name="damage"/> after every resistance in <paramref name="resistancePercents"/> (each kept to 0 to 100), which
     /// multiply: 30% and 30% leave 49%. Rounded to the nearest point, halves away from zero; at least 1 when the hit had damage

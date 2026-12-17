@@ -18,7 +18,8 @@ namespace Ashgate.Combat.Damage;
 /// all from the resolver's own view. A skill's guard window (<see cref="GuardSnapshot.HoldsGuardBreak"/>) also blocks
 /// guard-breaking attacks. A landed hit on a target in super armor (<see cref="TargetSnapshot.SuperArmor"/>) deals damage reduced
 /// by its resistance and has no effect on the target (<see cref="HitEvent.SuperArmored"/>). A target's lasting damage resistance
-/// (<see cref="TargetSnapshot.DamageResistance"/>) is taken off every landed hit too, multiplied with the super armor's.
+/// (<see cref="TargetSnapshot.DamageResistance"/>) is taken off every landed hit first, carrying the leftover fraction from hit
+/// to hit (<see cref="HitEvent.DamageCarry"/>), then the super armor's.
 /// In solo this runs on the client; in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
@@ -32,6 +33,7 @@ public sealed class HitResolver
     private readonly List<HitEvent> _events = [];
     private readonly List<ClaimProblem> _problems = [];
     private readonly Dictionary<ulong, int> _dealtThisBatch = [];
+    private readonly Dictionary<ulong, int> _carryThisBatch = [];
 
     /// <param name="targetState">The target's current state by id, or null when it no longer exists.</param>
     /// <param name="poseOf">
@@ -132,6 +134,7 @@ public sealed class HitResolver
         _events.Clear();
         _problems.Clear();
         _dealtThisBatch.Clear();
+        _carryThisBatch.Clear();
         _pending.Sort(static (a, b) =>
         {
             var c = a.Tick.CompareTo(b.Tick);
@@ -202,8 +205,16 @@ public sealed class HitResolver
             var landed = outcome.Lands();
             var armored = landed && state.SuperArmor is not null;
             var damage = landed ? attack.Damage : 0;
-            if (armored) damage = DamageBonus.Resisted(damage, state.SuperArmor!.Value, state.DamageResistance);
-            else if (state.DamageResistance > 0) damage = DamageBonus.Resisted(damage, state.DamageResistance);
+            int? carryAfter = null;
+            if (damage > 0 && state.DamageResistance > 0)
+            {
+                // Events are applied after the batch, so an earlier claim's carry on this target comes from here.
+                var carry = _carryThisBatch.TryGetValue(claim.TargetId, out var c) ? c : state.DamageCarry;
+                damage = DamageBonus.Resisted(damage, state.DamageResistance, carry, out var after);
+                _carryThisBatch[claim.TargetId] = after;
+                carryAfter = after;
+            }
+            if (armored) damage = DamageBonus.Resisted(damage, state.SuperArmor!.Value);
             if (hpLeft is { } left)
             {
                 damage = Math.Clamp(damage, 0, left);
@@ -226,7 +237,7 @@ public sealed class HitResolver
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick,
                 reaction, landed && firstLanded && attack.FreezesAttacker, attack.Kind, away, landed ? attack.PoiseDamageDealt : 0,
                 landed && attack.BreakDamage is not null ? attack.BreakDamageDealt : null, push, landed && !armored ? attack.LaunchHeightFactor : 1f,
-                armored));
+                armored) { DamageCarry = carryAfter });
         }
         _pending.Clear();
         return _events;

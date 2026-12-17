@@ -132,6 +132,52 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         // Both kinds: a little damage resistance (a stat) and a wider perfect-guard Wrath roll (a rule).
         Assert.Equal([2, 4, 6, 8, 10], Enumerable.Range(1, 5).Select(r => resolve.PassiveAt(r).DamageResistancePercent));
         Assert.Equal([50, 100, 150, 200, 250], Enumerable.Range(1, 5).Select(r => resolve.PassiveAt(r).WrathRollMaxAdd));
+        // The Wrath half has nothing to read it before the branch (level 10), so the passive waits for it.
+        int Level(string id) => tree.Data.Entries.Single(e => e.SkillId == id).RequiredLevel;
+        Assert.Equal((2, ShippedSkills.Tree().AdvancedLevel), (Level(toughness.Id), Level(resolve.Id)));
+    }
+
+    // Estimates, unmeasured: all of a class's passives at max rank add at most this much damage and resistance, so passives
+    // stay a small edge next to skill choice and gear.
+    private const int MaxSummedPassiveDamagePercent = 20;
+    private const int MaxSummedPassiveResistancePercent = 25;
+
+    [Fact]
+    public void Every_classes_passives_at_max_rank_stay_inside_the_summed_damage_and_resistance_caps()
+    {
+        var byClass = ShippedSkills.Load(out _).Where(s => s.IsPassive).GroupBy(s => s.ClassId).ToList();
+        Assert.NotEmpty(byClass);
+        foreach (var skills in byClass)
+        {
+            var sum = PassiveEffects.AtMaxRank(skills);
+            output.WriteLine($"{skills.Key}: damage +{sum.DamagePercent}%, resistance {sum.DamageResistancePercent}%");
+            Assert.True(sum.DamagePercent <= MaxSummedPassiveDamagePercent,
+                $"{skills.Key}'s passives add {sum.DamagePercent}% damage at max rank, over {MaxSummedPassiveDamagePercent}%");
+            Assert.True(sum.DamageResistancePercent <= MaxSummedPassiveResistancePercent,
+                $"{skills.Key}'s passives add {sum.DamageResistancePercent}% resistance at max rank, over {MaxSummedPassiveResistancePercent}%");
+        }
+    }
+
+    [Fact]
+    public void Every_shipped_resistance_rank_saves_its_share_over_100_hits_of_every_shipped_enemy_hit()
+    {
+        var damages = Directory.GetFiles(Path.Combine(ShippedSkills.ConfigDir, "enemies"), "*.tres")
+            .SelectMany(f => Tres.Read(f).Sections.Values)
+            .Select(f => Tres.Int(f, "Damage", 0)).Where(d => d > 0).Distinct().Order().ToList();
+        Assert.Contains(12, damages); // the grunt's swing: the read finds the enemy hits
+        var resistances = ShippedSkills.Load(out _).Where(s => s.IsPassive)
+            .SelectMany(s => Enumerable.Range(1, s.MaxRank).Select(r => s.PassiveAt(r).DamageResistancePercent))
+            .Where(r => r > 0).Distinct().Order().ToList();
+        Assert.NotEmpty(resistances);
+        foreach (var resistance in resistances)
+        foreach (var damage in damages)
+        {
+            var carry = 0;
+            var lost = 0;
+            for (var i = 0; i < 100; i++) lost += DamageBonus.Resisted(damage, resistance, carry, out carry);
+            var expected = 100m * damage * (100 - resistance) / 100m;
+            Assert.True(Math.Abs(lost - expected) <= 1, $"{resistance}% on {damage}-damage hits: 100 hits took {lost}, expected {expected} within 1");
+        }
     }
 
     [Fact]

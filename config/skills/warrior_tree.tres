@@ -26,7 +26,7 @@ RequiredLevel = 2
 [sub_resource type="Resource" id="Resource_steady_resolve"]
 script = ExtResource("1_entry")
 SkillId = "warrior.steady_resolve"
-RequiredLevel = 4
+RequiredLevel = 10
 
 [resource]
 script = ExtResource("2_tree")

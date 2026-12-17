@@ -1,9 +1,14 @@
+using System;
 using System.Linq;
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
 using Ashgate.Controls;
+using Ashgate.Enemies;
 using Ashgate.Hits;
+using Ashgate.Run;
 using Ashgate.Testing;
+using Godot;
 
 namespace Ashgate.Scenarios;
 
@@ -45,12 +50,12 @@ public sealed class PassiveMaxHpInWindowScenario : Scenario
             return SkillWindowBench.Window(ctx).IsOpen && row.Info.Text.Contains("passive: max HP +10") && !row.Info.Text.Contains("MP ")
                 && !row.Info.Text.Contains("cooldown") && row.UnlockButton is { Visible: true, Disabled: false } && !row.SelectButton.Visible;
         })
-        .Check(3, "the both-kinds passive is listed too, locked behind level 4", ctx =>
+        .Check(3, "the both-kinds passive is listed too, locked behind level 10, when Wrath unlocks", ctx =>
         {
             var row = SkillWindowBench.Row(ctx, PassiveBench.ResolveId);
             ctx.Log($"'{row.Info.Text}' tooltip '{row.UnlockButton.TooltipText}'");
-            return row.Info.Text.Contains("passive: damage taken -2%, perfect-guard Wrath roll 0 to +50") && row.UnlockButton.Disabled
-                && row.Info.Text.Contains("level 4");
+            return row.Info.Text.Contains("passive: damage taken -2%, Wrath roll max +50") && row.UnlockButton.Disabled
+                && row.Info.Text.Contains("level 10");
         })
         .At(4, ctx => SkillWindowBench.Press(SkillWindowBench.Row(ctx, PassiveBench.ToughnessId).UnlockButton), "press Unlock on the stat passive")
         .Check(6, "max HP and HP rose by 10, and the HP bar shows the new maximum", ctx =>
@@ -167,4 +172,173 @@ public sealed class PassiveResistanceSparringScenario : Scenario
         SparringSetup.Post(ctx).CycleEnabled = false;
         ctx.Screenshot("resisted_hit");
     }
+}
+
+/// <summary>
+/// The both-kinds passive at rank 1 (2% resistance) against the grunt's 12-damage swing. Rounded alone, every hit would still
+/// deal 12; the leftover fraction carries from hit to hit, so 10 landed hits take at most 118 HP instead of 120, and the HP
+/// drops by exactly what the hits dealt.
+/// </summary>
+public sealed class SteadyResolveRank1GruntScenario : Scenario
+{
+    private const int Hits = 10;
+    private const int Last = 1600;
+    private readonly GruntBench _g = new();
+    private Enemy? _grunt;
+    private int _hpBefore = -1;
+    private int _hpAtTenth = -1;
+
+    public override string Name => "steady_resolve_rank1_grunt";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _g.Start(ctx, GruntBench.PlayerSpot);
+                var player = GruntBench.Player(ctx);
+                player.UseLifeTuning(player.Life.Tuning with { MaxHp = 400 });
+                var p = player.SkillProgress ?? throw new ScenarioFailure("the player has no skill progress");
+                p.Level.SetLevel(10, 0);
+                if (p.Tree.Unlock(PassiveBench.ResolveId, 10, p.Level.SkillPointsEarned) != SkillTreeResult.Done) throw new ScenarioFailure("unlock the passive");
+                player.SyncPassives();
+                _hpBefore = player.Life.Hp;
+            }, "level 10; the both-kinds passive at rank 1; 400 HP so ten grunt hits can't kill")
+            .Check(1, "the player is at 400 HP with 2% resistance in its hit state", ctx =>
+            {
+                var player = GruntBench.Player(ctx);
+                ctx.Log($"HP {player.Life.Hp}/{player.Life.MaxHp}, resistance {player.HitState.DamageResistance}");
+                return _hpBefore == 400 && player.HitState.DamageResistance == 2;
+            })
+            .At(1, ctx => _grunt = GruntBench.Spawn(ctx, GruntBench.PlayerSpot + new Vector3(0, 0, -3), "Grunt"), "a grunt 3 m north");
+        _g.EveryFrame(s, 2, Last, ctx =>
+        {
+            if (_hpAtTenth < 0 && Landed().Count >= Hits) _hpAtTenth = GruntBench.Player(ctx).Life.Hp;
+        }, "watch the grunt's hits");
+        s.Check(Last, "ten 12-damage grunt hits landed and took at most 118 HP, exactly the HP lost", ctx =>
+            {
+                var raw = GruntBench.Swing(_grunt!).Damage;
+                var first = Landed().Take(Hits).Select(h => h.Hit.Damage).ToList();
+                ctx.Log($"raw {raw}, dealt {string.Join(" ", first)} = {first.Sum()}; HP {_hpBefore} -> {_hpAtTenth}; hits {_g.HitsText()}");
+                return raw == 12 && first.Count == Hits && first.Sum() <= 118 && _hpBefore - _hpAtTenth == first.Sum();
+            })
+            .At(Last, _ => _g.Stop(), "stop listening")
+            .End(Last);
+    }
+
+    private System.Collections.Generic.List<(int Frame, HitEvent Hit)> Landed() => _g.PlayerHits.Where(h => h.Hit.Outcome == HitOutcome.Hit).ToList();
+}
+
+/// <summary>
+/// The stat passive learned in the middle of the tick a sparring post's 10-damage hit lands on a 5-HP player (after the
+/// player's own step, before the hit pipeline resolves). The hit is resolved against the 5 HP the player had: it deals 5
+/// and kills, the same as without the learn. The learn shows from the next tick (max HP 15, HP still 0), never as a lethal
+/// hit survived on HP the passive added after the hit read it.
+/// </summary>
+public sealed class PassiveLearnOnHitTickScenario : Scenario
+{
+    private const int Last = 400;
+    // Between the hitboxes' claims (100) and the pipeline resolving them (200).
+    private const int ProbePriority = 150;
+
+    private long _learnTick = -1;
+    private long _hitTick = -1;
+    private HitEvent _hit;
+    private string _after = "";
+    private Action<HitEvent>? _listener;
+
+    public override string Name => "passive_learn_on_hit_tick";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            SkillBench.Progress(ctx).Level.SetLevel(3, 0);
+            player.UseLifeTuning(player.Life.Tuning with { MaxHp = 5 });
+            if (player.Life.Hp != 5) throw new ScenarioFailure($"setup: HP {player.Life.Hp}, wanted 5");
+            SparringSetup.Quiet(ctx);
+        }, "level 3; max HP 5; the post quiet")
+        .At(1, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            var id = player.GetInstanceId();
+            _listener = hit =>
+            {
+                if (hit.TargetId != id || _hitTick >= 0) return;
+                _hitTick = (long)Engine.GetPhysicsFrames();
+                _hit = hit;
+                _after = $"HP {player.Life.Hp}/{player.Life.MaxHp} {player.Life.State}";
+            };
+            HitPipeline.Instance!.HitResolved += _listener;
+            var p = SkillBench.Progress(ctx);
+            var probe = new MidTickProbe { Name = "LearnProbe", ProcessPhysicsPriority = ProbePriority };
+            probe.Step = () =>
+            {
+                if (HitPipeline.Instance!.PendingClaims == 0) return false;
+                if (p.Tree.Unlock(PassiveBench.ToughnessId, 3, p.Level.SkillPointsEarned) != SkillTreeResult.Done) ScenarioContext.Fail("unlock the stat passive");
+                _learnTick = (long)Engine.GetPhysicsFrames();
+                return true;
+            };
+            ctx.Scene.AddChild(probe);
+            SparringSetup.Face(ctx);
+            SparringSetup.Post(ctx).CycleEnabled = true;
+        }, "in front of the post, its cycle on; learn the stat passive on the tick its hit resolves")
+        .Check(Last, "the passive was learned on the tick the hit resolved; the hit dealt the 5 HP the player had and killed", ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            ctx.Log($"learned tick {_learnTick}, hit tick {_hitTick}: {_hit.AttackId} {_hit.Outcome} {_hit.Damage}; right after: {_after}; " +
+                    $"now HP {player.Life.Hp}/{player.Life.MaxHp} {player.Life.State}");
+            return _learnTick > 0 && _hitTick == _learnTick && _hit.Outcome == HitOutcome.Hit && _hit.Damage == 5
+                && _after == $"HP 0/5 {LifeState.Dead}";
+        })
+        .Check(Last, "the next tick took the passive up: max HP 15, the dead player still at 0", ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            return player.Life.MaxHp == 15 && player.Life.Hp == 0 && !player.Life.IsLiving;
+        })
+        .At(Last, _ =>
+        {
+            if (_listener is not null && HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= _listener;
+        }, "stop listening")
+        .End(Last);
+}
+
+/// <summary>
+/// Today's rule, pinned: during a run, a max HP passive's rise also raises the current HP, so points spent mid-run heal.
+/// At 20 HP in a run, learning the stat passive to rank 5 in code leaves 70 HP and a max 50 above the base.
+/// </summary>
+public sealed class PassiveRankUpInRunHealScenario : Scenario
+{
+    private int _baseMax = -1;
+
+    public override string Name => "passive_rank_up_in_run_heal";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            RunState.Start(ctx.Tree, LifeBench.Tick);
+            SkillBench.Progress(ctx).Level.SetLevel(10, 0);
+            _baseMax = player.Life.MaxHp;
+            player.Life.TakeDamage(player.Life.Hp - 20, 0, null);
+        }, "a run started; level 10; the player at 20 HP")
+        .Check(1, "in a run at 20 HP", ctx => RunState.Current is not null && LaunchWatch.Player(ctx).Life.Hp == 20)
+        .At(2, ctx =>
+        {
+            var p = SkillBench.Progress(ctx);
+            var earned = p.Level.SkillPointsEarned;
+            if (p.Tree.Unlock(PassiveBench.ToughnessId, 10, earned) != SkillTreeResult.Done) throw new ScenarioFailure("unlock the stat passive");
+            for (var r = 2; r <= 5; r++)
+                if (p.Tree.RankUp(PassiveBench.ToughnessId, 10, earned) != SkillTreeResult.Done) throw new ScenarioFailure($"rank {r}");
+        }, "learn the stat passive to rank 5 in code")
+        .Check(3, "HP 70 and max HP 50 above the base", ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            ctx.Log($"HP {player.Life.Hp}/{player.Life.MaxHp} (base {_baseMax})");
+            return player.Life.Hp == 70 && player.Life.MaxHp == _baseMax + 50;
+        })
+        .At(4, _ => RunState.Leave(), "leave the run")
+        .End(4);
 }

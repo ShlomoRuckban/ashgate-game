@@ -259,8 +259,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _passiveTree = tree;
         _passiveRevision = tree.Revision;
         Passives = tree.Passives;
-        Life.SetBonusMaxHp(Passives.MaxHp);
-        _skillProgress.User.Mp.SetBonusMax(Passives.MaxMp);
+        Life.SetPassiveMaxHp(Passives.MaxHp);
+        _skillProgress.User.Mp.SetPassiveMax(Passives.MaxMp);
     }
 
     /// <summary>Landed hits that started a flinch.</summary>
@@ -412,6 +412,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         input.HoldsPressAge = () => _motor.IsReacting;
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
         BuildSkills(attacks, dodge);
+        ApplyLevelGains();
         // A sequence's last click stays unconsumed for the skill buffer, though it waits as a basic attack only for the click buffer.
         _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks, _skillActions!.Input.Tuning.BufferTicks);
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
@@ -458,6 +459,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         CancelHitboxes();
         BuildSkills(_motor.Chain.Tuning, _motor.Dodge);
         BuildSkillHitboxes();
+        ApplyLevelGains();
     }
 
     /// <summary>
@@ -594,6 +596,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var frame = input.Frame;
         // A Q press made while the clock is paused (hit-stop) is kept for the next step, with the world tick it was made on.
         if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = (long)Engine.GetPhysicsFrames();
+        ApplyLevelGains();
         // Every world tick, hit-stop included: a freeze can't stretch the revive window.
         Life.Step();
         // Picks up tree changes since the last tick that no caller synced, before any hit this tick reads the HP.
@@ -645,6 +648,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
             && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
+        // The movement skill pushes enemies aside and halts on its own; every other attack stops at an enemy.
+        if (_motor.State == MotorState.Attacking && _motor.Chain.Skill?.Data.Role != SkillRole.Movement && EnemyAhead(_motor.Velocity, (float)delta))
+            _motor.StopAttackMotion();
         // A block's pushback never carries the guard off a ledge.
         var push = _motor.PushbackVelocity;
         if (StandsOnFloor && push != System.Numerics.Vector2.Zero && !FloorAhead(new System.Numerics.Vector3(push.X, 0, push.Y), (float)delta))
@@ -679,6 +685,24 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var ahead = GlobalPosition + step / length * (length + LedgeProbeMargin);
         using var query = PhysicsRayQueryParameters3D.Create(ahead + Vector3.Up * LedgeProbeDepth, ahead + Vector3.Down * LedgeProbeDepth, LedgeProbeMask);
         return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
+    }
+
+    private const int EnemyProbeContacts = 4;
+
+    /// <summary>
+    /// Whether this tick's horizontal <paramref name="velocity"/> would run the body into an enemy, so an attack's lunge
+    /// or drift ends at the enemy instead of sliding around it and past its own hitbox.
+    /// </summary>
+    private bool EnemyAhead(System.Numerics.Vector3 velocity, float delta)
+    {
+        var step = new Vector3(velocity.X, 0, velocity.Z) * delta;
+        if (step.LengthSquared() < 1e-10f) return false;
+        using var collision = new KinematicCollision3D();
+        // Several contacts, so a wall or ally touched on the same tick can't hide the enemy.
+        if (!TestMove(GlobalTransform, step, collision, maxCollisions: EnemyProbeContacts)) return false;
+        for (var i = 0; i < collision.GetCollisionCount(); i++)
+            if (collision.GetCollider(i) is CollisionObject3D body && (body.CollisionLayer & TrainingDummy.EnemiesLayer) != 0) return true;
+        return false;
     }
 
     /// <summary>
@@ -907,8 +931,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var name = Name;
         Life = new PlayerLife(GetInstanceId(), tuning) { Warn = message => GD.PushWarning($"[player] {name}: {message}") };
         foreach (var p in Life.Problems) GD.PushWarning($"[player] {Name}: life {p}");
-        // A new life starts full, the learned passives' max HP included.
-        Life.SetBonusMaxHp(Passives.MaxHp);
+        // A new life starts full, the level's and the learned passives' max HP included.
+        ApplyLevelGains();
+        Life.SetPassiveMaxHp(Passives.MaxHp);
+    }
+
+    /// <summary>
+    /// Brings max HP and MP in line with the level in this player's session record (<see cref="PlayerSkills.Level"/>); HP and
+    /// MP move by the same amount as their max. Runs every tick, so a level from anywhere (kills, a run's EXP, the console) applies.
+    /// </summary>
+    public void ApplyLevelGains()
+    {
+        if (_skillProgress is not { } progress) return;
+        if (Life.MaxHpBonus != progress.Level.MaxHpBonus) Life.SetMaxHpBonus(progress.Level.MaxHpBonus);
+        progress.User.Mp.SetMaxBonus(progress.Level.MaxMpBonus);
     }
 
     /// <summary>

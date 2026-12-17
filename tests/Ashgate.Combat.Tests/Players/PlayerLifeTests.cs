@@ -404,4 +404,51 @@ public class PlayerLifeTests
         Assert.Single(life.Problems);
         Assert.Equal(new PlayerLifeTuning().MaxHp, life.MaxHp);
     }
+
+    [Fact]
+    public void A_max_hp_bonus_raises_max_and_hp_by_the_same_amount()
+    {
+        var life = Life();
+        life.TakeDamage(30, 200, null);
+        life.SetMaxHpBonus(10);
+        Assert.Equal(110, life.MaxHp);
+        Assert.Equal(80, life.Hp);
+        life.SetMaxHpBonus(10);
+        Assert.Equal(80, life.Hp);
+    }
+
+    [Fact]
+    public void A_smaller_bonus_lowers_hp_but_never_kills()
+    {
+        var life = Life();
+        life.SetMaxHpBonus(50);
+        life.TakeDamage(140, 200, null);
+        Assert.Equal(10, life.Hp);
+        life.SetMaxHpBonus(0);
+        Assert.Equal(100, life.MaxHp);
+        Assert.Equal(1, life.Hp);
+        Assert.True(life.IsLiving);
+    }
+
+    [Fact]
+    public void A_dead_players_hp_stays_at_0_and_a_revive_fills_the_raised_max()
+    {
+        var life = Life();
+        Kill(life, 200, null);
+        life.SetMaxHpBonus(20);
+        Assert.Equal(0, life.Hp);
+        Assert.Equal(120, life.MaxHp);
+        life.Revive(210, null);
+        Assert.Equal(120, life.Hp);
+    }
+
+    [Fact]
+    public void Damage_taken_in_a_run_counts_against_the_raised_max()
+    {
+        var run = Run();
+        var life = Life();
+        life.SetMaxHpBonus(100);
+        life.TakeDamage(50, Start + 1, run);
+        Assert.Equal(0.25, run.StatsOf(P1)!.DamageTaken, 9);
+    }
 }

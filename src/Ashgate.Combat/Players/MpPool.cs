@@ -25,25 +25,48 @@ public sealed class MpPool
     /// <summary>What sanitizing fixed in the tuning it was given.</summary>
     public IReadOnlyList<string> Problems { get; }
 
-    /// <summary>The data's max MP plus <see cref="BonusMax"/>.</summary>
-    public int Max => Tuning.MaxMp + BonusMax;
+    /// <summary>
+    /// The tuning's max MP plus <see cref="MaxBonus"/> (level) and <see cref="PassiveMax"/> (passives), the two bonuses together
+    /// at most <see cref="MaxMaxBonus"/>.
+    /// </summary>
+    public int Max => Tuning.MaxMp + Math.Min(MaxBonus + PassiveMax, MaxMaxBonus);
 
-    /// <summary>Max MP added on top of the data's (learned passive skills).</summary>
-    public int BonusMax { get; private set; }
+    /// <summary>Max MP added on top of the tuning's (the player's level).</summary>
+    public int MaxBonus { get; private set; }
 
     /// <summary>
-    /// Sets <see cref="BonusMax"/> (0 to <see cref="MpTuning.MaxMaxMp"/>). MP rises by what the max rises and stays within the
-    /// new max when it falls.
+    /// Sets the max MP added to the tuning's (negative counts as 0). MP moves by the same amount as the max, kept to 0 to the
+    /// new max; at the new max the partial point is dropped.
     /// </summary>
-    public void SetBonusMax(int bonus)
+    public void SetMaxBonus(int bonus)
     {
-        bonus = Math.Clamp(bonus, 0, MpTuning.MaxMaxMp);
-        var change = bonus - BonusMax;
-        if (change == 0) return;
-        BonusMax = bonus;
-        Current = Math.Clamp(Current + Math.Max(0, change), 0, Max);
+        bonus = Math.Clamp(bonus, 0, MaxMaxBonus);
+        if (bonus == MaxBonus) return;
+        var before = Max;
+        MaxBonus = bonus;
+        Current = Math.Clamp(Current + Max - before, 0, Max);
         if (Current >= Max) _units = 0;
     }
+
+    /// <summary>Max MP added on top of the tuning's by learned passive skills, beside the level's <see cref="MaxBonus"/>.</summary>
+    public int PassiveMax { get; private set; }
+
+    /// <summary>
+    /// Sets <see cref="PassiveMax"/> (0 to <see cref="MaxMaxBonus"/>). MP rises by what the max rises and stays within the new
+    /// max when it falls (a skill reset).
+    /// </summary>
+    public void SetPassiveMax(int bonus)
+    {
+        bonus = Math.Clamp(bonus, 0, MaxMaxBonus);
+        if (bonus == PassiveMax) return;
+        var before = Max;
+        PassiveMax = bonus;
+        Current = Math.Clamp(Current + Math.Max(0, Max - before), 0, Max);
+        if (Current >= Max) _units = 0;
+    }
+
+    /// <summary>Largest <see cref="MaxBonus"/>, <see cref="PassiveMax"/> and their sum; keeps the sums far from overflow.</summary>
+    public const int MaxMaxBonus = 1_000_000;
 
     public int Current { get; private set; }
 

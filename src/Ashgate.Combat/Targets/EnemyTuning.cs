@@ -28,6 +28,12 @@ public sealed record EnemyTuning
 
     public TargetTuning Target { get; init; } = new();
 
+    /// <summary>EXP each player in the run gets when it dies during a run (design.md, Leveling). 0 = none.</summary>
+    public int KillExp { get; init; }
+
+    /// <summary>Most <see cref="KillExp"/> sanitizing allows.</summary>
+    public const int MaxKillExp = 1_000_000;
+
     /// <summary>The enemy's health (sanitized): <see cref="MaxHp"/>, dying at 0. Sanitizes on every read: cache it.</summary>
     public HealthTuning Health => new() { MaxHp = Sanitized(out _).MaxHp, AtZero = HealthAtZero.Die };
 
@@ -72,6 +78,11 @@ public sealed record EnemyTuning
         {
             problems.Add($"{nameof(DeathKnockbackMultiplier)} {DeathKnockbackMultiplier} must be 0 to {MaxDeathKnockbackMultiplier}; using {defaults.DeathKnockbackMultiplier}");
             result = result with { DeathKnockbackMultiplier = defaults.DeathKnockbackMultiplier };
+        }
+        if (KillExp < 0 || KillExp > MaxKillExp)
+        {
+            problems.Add($"{nameof(KillExp)} {KillExp} must be 0 to {MaxKillExp}; using {defaults.KillExp}");
+            result = result with { KillExp = defaults.KillExp };
         }
         // Data loaders can leave a non-nullable record property null.
         if (Target is null)

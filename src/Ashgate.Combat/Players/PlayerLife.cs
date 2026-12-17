@@ -62,24 +62,39 @@ public sealed class PlayerLife
 
     public int Hp { get; private set; }
 
-    /// <summary>The data's max HP plus <see cref="BonusMaxHp"/>.</summary>
-    public int MaxHp => Tuning.MaxHp + BonusMaxHp;
+    /// <summary>
+    /// The tuning's max HP plus <see cref="MaxHpBonus"/> (level) and <see cref="PassiveMaxHp"/> (passives), the two bonuses
+    /// together at most <see cref="PlayerLifeTuning.MaxMaxHp"/>.
+    /// </summary>
+    public int MaxHp => Tuning.MaxHp + Math.Min(MaxHpBonus + PassiveMaxHp, PlayerLifeTuning.MaxMaxHp);
 
-    /// <summary>Max HP added on top of the data's (learned passive skills).</summary>
-    public int BonusMaxHp { get; private set; }
+    /// <summary>Max HP added on top of the tuning's (the player's level).</summary>
+    public int MaxHpBonus { get; private set; }
 
     /// <summary>
-    /// Sets <see cref="BonusMaxHp"/> (0 to <see cref="PlayerLifeTuning.MaxMaxHp"/>). A living player's HP rises by what the
-    /// max rises and stays within the new max when it falls; a dead player stays at 0.
+    /// Sets the max HP added to the tuning's (negative counts as 0). A living player's HP moves by the same amount as the max,
+    /// kept to 1 to the new max; a dead or out player's stays at 0 (a revive fills the new max).
     /// </summary>
-    public void SetBonusMaxHp(int bonus)
+    public void SetMaxHpBonus(int bonus)
     {
-        bonus = Math.Clamp(bonus, 0, PlayerLifeTuning.MaxMaxHp);
-        var change = bonus - BonusMaxHp;
-        if (change == 0) return;
-        BonusMaxHp = bonus;
+        var before = MaxHp;
+        MaxHpBonus = Math.Clamp(bonus, 0, PlayerLifeTuning.MaxMaxHp);
+        if (State == LifeState.Living) Hp = Math.Clamp(Hp + MaxHp - before, 1, MaxHp);
+    }
+
+    /// <summary>Max HP added on top of the tuning's by learned passive skills, beside the level's <see cref="MaxHpBonus"/>.</summary>
+    public int PassiveMaxHp { get; private set; }
+
+    /// <summary>
+    /// Sets <see cref="PassiveMaxHp"/> (0 to <see cref="PlayerLifeTuning.MaxMaxHp"/>). A living player's HP rises by what the
+    /// max rises and stays within the new max when it falls (a skill reset); a dead player stays at 0.
+    /// </summary>
+    public void SetPassiveMaxHp(int bonus)
+    {
+        var before = MaxHp;
+        PassiveMaxHp = Math.Clamp(bonus, 0, PlayerLifeTuning.MaxMaxHp);
         if (State != LifeState.Living) return;
-        Hp = Math.Clamp(Hp + Math.Max(0, change), 1, MaxHp);
+        Hp = Math.Clamp(Hp + Math.Max(0, MaxHp - before), 1, MaxHp);
     }
 
     /// <summary>

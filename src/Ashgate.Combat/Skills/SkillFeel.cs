@@ -12,13 +12,26 @@ namespace Ashgate.Combat.Skills;
 /// </summary>
 public sealed record SkillFeelTuning
 {
-    /// <summary>Seconds a full rotation of the skills takes to empty a full MP pool at the regen rate.</summary>
+    /// <summary>
+    /// Seconds a full MP pool lasts at a rotation's sustained drain after its opening (<see cref="SkillFeel.RotationDrain.FullPoolSeconds"/>:
+    /// every played skill's cost over its cooldown, less regen). Not the time to empty the pool from the start: when the
+    /// opening burst (every played skill's cost once) is above max MP, that ends in the opening whatever the costs.
+    /// </summary>
     public double RotationEmptySeconds { get; init; } = 20.0;
 
     /// <summary>How far the rotation's time may stray from <see cref="RotationEmptySeconds"/>, as a share of it.</summary>
     public double RotationTolerance { get; init; } = 0.5;
 
-    /// <summary>Lowest damage per tick a damaging skill may deal, as a share of the plain LMB chain's.</summary>
+    /// <summary>
+    /// Most skills the rotation plays besides those that fire without a slot (the basic set and the movement skill): the
+    /// skillbar's slots. With more, the ones that drain MP fastest at rank 1 take part.
+    /// </summary>
+    public int RotationSlots { get; init; } = Skillbar.SlotCount;
+
+    /// <summary>
+    /// Lowest damage per tick a damaging skill may deal, as a share of the plain LMB chain's, unless the skill sets its own
+    /// (<see cref="SkillData.MinDamageShare"/>).
+    /// </summary>
     public double MinDamageShare { get; init; } = 0.5;
 
     /// <summary>Highest damage per tick a skill may deal, as a share of the plain LMB chain's.</summary>
@@ -54,6 +67,8 @@ public sealed record SkillFeelTuning
 
     public const int MaxCountedRecoveryCap = 600;
 
+    public const int MaxRotationSlots = 100;
+
     /// <summary>A copy where every invalid value is back at its default, with one line per fix.</summary>
     public SkillFeelTuning Sanitized(out List<string> problems)
     {
@@ -85,11 +100,13 @@ public sealed record SkillFeelTuning
         var protectedTicks = Count(MaxProtectedTicks, 1, MaxProtectedCap, d.MaxProtectedTicks, nameof(MaxProtectedTicks));
         var recovery = Count(MaxCountedRecoveryTicks, 0, MaxCountedRecoveryCap, d.MaxCountedRecoveryTicks, nameof(MaxCountedRecoveryTicks));
         var states = Count(MaxSearchStates, 1, MaxSearchStatesCap, d.MaxSearchStates, nameof(MaxSearchStates));
+        var slots = Count(RotationSlots, 0, MaxRotationSlots, d.RotationSlots, nameof(RotationSlots));
 
         var result = new SkillFeelTuning
         {
             RotationEmptySeconds = Range(RotationEmptySeconds, 0, 3600, d.RotationEmptySeconds, nameof(RotationEmptySeconds)),
             RotationTolerance = Range(RotationTolerance, 0, 1, d.RotationTolerance, nameof(RotationTolerance)),
+            RotationSlots = slots,
             MinDamageShare = minShare,
             MaxDamageShare = maxShare,
             MaxProtectedTicks = protectedTicks,
@@ -379,9 +396,11 @@ public static class SkillFeel
     }
 
     /// <summary>
-    /// What is wrong with a class's skills, one line per problem (empty when they pass):
-    /// a rotation at rank 1 or at max rank (each skill with its fastest-draining picks) that empties max MP
-    /// outside <see cref="SkillFeelTuning.RotationEmptySeconds"/> ± its tolerance, or never; a damaging skill, at any
+    /// What is wrong with a class's skills, one line per problem (empty when they pass): a skill with a rank and picks
+    /// costing more than max MP;
+    /// a rotation of <see cref="RotationSet"/> at rank 1 or at max rank (each skill with its fastest-draining picks) whose sustained
+    /// drain empties a full pool (<see cref="RotationDrain.FullPoolSeconds"/>) outside <see cref="SkillFeelTuning.RotationEmptySeconds"/>
+    /// ± its tolerance, or never; a damaging skill, at any
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
     /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>);
     /// and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks in a row.
@@ -418,6 +437,13 @@ public static class SkillFeel
             var unknown = s.CancelInto.Where(c => !ids.Contains(c)).ToList();
             if (unknown.Count > 0)
                 problems.Add($"{s.Id} {nameof(SkillData.CancelInto)} lists {string.Join(", ", unknown.Select(c => $"'{c}'"))}, not in the set; ignored");
+        }
+
+        foreach (var s in skills.Where(s => s.Role != SkillRole.Ultimate))
+        {
+            var dearest = s.AllVariants().MaxBy(v => v.MpCost);
+            if (dearest is not null && dearest.MpCost > maxMp)
+                problems.Add($"{dearest.Name} costs {dearest.MpCost} MP, more than max MP {maxMp}: it can never fire");
         }
 
         // Cancelling one perfect-guard skill into another would chain fresh perfect windows past each skill's cooldown.
@@ -462,21 +488,14 @@ public static class SkillFeel
 
         var low = tuning.RotationEmptySeconds * (1 - tuning.RotationTolerance);
         var high = tuning.RotationEmptySeconds * (1 + tuning.RotationTolerance);
-        var horizon = (int)Math.Ceiling(high * TicksPerSecond * 2);
-        var rotations = new (string Name, List<ResolvedSkill> Skills)[]
+        foreach (var r in Drains(normal, maxMp, regenPerSecond, tuning.RotationSlots))
         {
-            ("rank 1", normal.Select(s => s.Resolve(1, effects)).ToList()),
-            ("max rank", normal.Select(s => s.AllVariants(effects).Where(v => v.Rank == s.MaxRank)
-                .OrderByDescending(v => (double)v.MpCost / Math.Max(1, v.CooldownTicks)).First()).ToList()),
-        };
-        foreach (var (name, rotation) in rotations)
-        {
-            if (rotation.Count == 0) continue;
-            var seconds = RotationEmptySeconds(rotation, maxMp, regenPerSecond, horizon, chains);
-            if (seconds is not { } s)
-                problems.Add($"rotation at {name} never empties {maxMp} MP at {regenPerSecond}/s within {horizon / TicksPerSecond:F0} s");
-            else if (s < low || s > high)
-                problems.Add($"rotation at {name} empties {maxMp} MP in {s:F1} s, outside {low:F1}-{high:F1} s");
+            if (r.Skills == 0) continue;
+            if (double.IsPositiveInfinity(r.FullPoolSeconds))
+                problems.Add($"rotation at {r.Name} never empties {maxMp} MP: its sustained drain {r.DrainPerSecond:F1} MP/s is within regen {regenPerSecond}/s");
+            else if (r.FullPoolSeconds < low || r.FullPoolSeconds > high)
+                problems.Add($"rotation at {r.Name}: a full pool of {maxMp} MP lasts {r.FullPoolSeconds:F1} s at the sustained drain "
+                    + $"({r.DrainPerSecond:F1} MP/s - regen {regenPerSecond}/s), outside {low:F1}-{high:F1} s");
         }
 
         // Only a follow-up that deals damage and isn't Wrath-gated ends a skill's damage window early.
@@ -490,18 +509,19 @@ public static class SkillFeel
             foreach (var skill in measured)
             {
                 double Share(double perTick) => basic > 0 ? perTick / basic : double.PositiveInfinity;
+                var floor = skill.MinDamageShare >= 0 ? skill.MinDamageShare : tuning.MinDamageShare;
                 // One line per skill: the variant farthest outside the band (alone, or then a step 1 through its chain window), and how many are outside.
                 var outside = skill.AllVariants(effects).Where(v => v.TotalDamage > 0)
                     .SelectMany(v => links.Where(l => HasChainLink(v.Data, v.Frames) && v.Data.CancelledByAttacks.Allows(l.Button))
                         .Select(l => (Variant: v, Name: $"{v.Name} then {l.Step.Id}", Share: Share(LinkedDamagePerTick(v, l.Step, l.SkillAt, withHitStop))))
                         .Prepend((Variant: v, Name: v.Name, Share: Share(DamagePerTick(v, withHitStop, tuning.MaxCountedRecoveryTicks)))))
-                    .Where(x => x.Share < tuning.MinDamageShare || x.Share > tuning.MaxDamageShare)
+                    .Where(x => x.Share < floor || x.Share > tuning.MaxDamageShare)
                     .ToList();
                 if (outside.Count == 0) continue;
-                var worst = outside.MaxBy(x => Math.Max(x.Share / tuning.MaxDamageShare, tuning.MinDamageShare / Math.Max(x.Share, double.Epsilon)));
+                var worst = outside.MaxBy(x => Math.Max(x.Share / tuning.MaxDamageShare, floor / Math.Max(x.Share, double.Epsilon)));
                 var sets = outside.Select(x => x.Variant).Distinct().Count();
                 var others = sets > 1 ? $" ({sets} rank and pick sets of {skill.Id} are outside)" : "";
-                problems.Add($"{worst.Name} deals {worst.Share:F2} times the plain LMB chain's damage per tick{suffix}, outside {tuning.MinDamageShare}-{tuning.MaxDamageShare}{others}");
+                problems.Add($"{worst.Name} deals {worst.Share:F2} times the plain LMB chain's damage per tick{suffix}, outside {floor}-{tuning.MaxDamageShare}{others}");
             }
         }
 
@@ -527,6 +547,62 @@ public static class SkillFeel
             DownAttack = Raised(chains.DownAttack),
             Slam = Raised(chains.Slam),
         };
+    }
+
+    /// <summary>
+    /// The skills a rotation plays: every one that fires without a slot (a sequence, or the movement skill), plus at most
+    /// <paramref name="slots"/> others, those draining the most MP per tick at rank 1 first (then by id). Ultimates take no part.
+    /// </summary>
+    private static (string Name, List<ResolvedSkill> Skills)[] Rotations(IReadOnlyList<SkillData> skills, int slots)
+    {
+        var played = RotationSet(skills, slots);
+        return
+        [
+            ("rank 1", played.Select(s => s.Resolve(1)).ToList()),
+            ("max rank", played.Select(s => s.AllVariants().Where(v => v.Rank == s.MaxRank)
+                .OrderByDescending(v => (double)v.MpCost / Math.Max(1, v.CooldownTicks)).First()).ToList()),
+        ];
+    }
+
+    /// <summary>
+    /// A rotation's MP use: <see cref="BurstMp"/> is every skill's cost once (the opening, all off cooldown);
+    /// <see cref="DrainPerSecond"/> is every skill's cost over its cooldown, and <see cref="NetPerSecond"/> that less regen;
+    /// <see cref="FullPoolSeconds"/> is how long a full pool lasts at the net drain (infinity when regen keeps up).
+    /// </summary>
+    public readonly record struct RotationDrain(string Name, int Skills, int BurstMp, double DrainPerSecond, double NetPerSecond, double FullPoolSeconds);
+
+    /// <summary>
+    /// The MP use of the rank 1 and max rank rotations the rotation check plays and judges by <see cref="RotationDrain.FullPoolSeconds"/>
+    /// (<see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/>).
+    /// </summary>
+    public static List<RotationDrain> RotationDrains(IReadOnlyList<SkillData> skills, int maxMp, double regenPerSecond, SkillFeelTuning tuning)
+    {
+        tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out _);
+        return Drains(skills.Where(s => s.Role != SkillRole.Ultimate).ToList(), maxMp, regenPerSecond, tuning.RotationSlots);
+    }
+
+    private static List<RotationDrain> Drains(IReadOnlyList<SkillData> normal, int maxMp, double regenPerSecond, int slots) =>
+        Rotations(normal, slots).Select(r =>
+        {
+            var drain = r.Skills.Sum(s => s.MpCost * TicksPerSecond / Math.Max(1, s.CooldownTicks));
+            var net = drain - regenPerSecond;
+            return new RotationDrain(r.Name, r.Skills.Count, r.Skills.Sum(s => s.MpCost), drain, net,
+                net > 0 ? maxMp / net : double.PositiveInfinity);
+        }).ToList();
+
+    public static List<SkillData> RotationSet(IReadOnlyList<SkillData> skills, int slots)
+    {
+        // Passives never start, so they are never played; their max MP is the caller's to add to the pool.
+        var normal = skills.Where(s => s.Role != SkillRole.Ultimate && !s.IsPassive).ToList();
+        static bool Slotless(SkillData s) => s.Sequence is not null || s.Role == SkillRole.Movement;
+        var slotted = normal.Where(s => !Slotless(s))
+            .Select(s => (Skill: s, Use: s.Resolve(1)))
+            .OrderByDescending(x => (double)x.Use.MpCost / Math.Max(1, x.Use.CooldownTicks))
+            .ThenBy(x => x.Skill.Id, StringComparer.Ordinal)
+            .Take(Math.Max(0, slots))
+            .Select(x => x.Skill)
+            .ToHashSet();
+        return normal.Where(s => Slotless(s) || slotted.Contains(s)).ToList();
     }
 
     private static int NextStartOffset(ResolvedSkill current, ResolvedSkill next, int? link) => NextStartOffset(current.Data, current.Frames, next.Id, link);

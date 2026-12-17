@@ -51,18 +51,18 @@ public class PassiveSkillTests
         Assert.Equal((170, 200), (life.Hp, life.MaxHp));
 
         Learn(tree, "warrior.toughness", 1);
-        life.SetBonusMaxHp(tree.Passives.MaxHp);
+        life.SetPassiveMaxHp(tree.Passives.MaxHp);
         Assert.Equal((180, 210), (life.Hp, life.MaxHp));
 
         Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.toughness", Lots, Lots));
         Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.toughness", Lots, Lots));
-        life.SetBonusMaxHp(tree.Passives.MaxHp);
+        life.SetPassiveMaxHp(tree.Passives.MaxHp);
         Assert.Equal((200, 230), (life.Hp, life.MaxHp));
 
         Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out var unlearned));
         Assert.Contains("warrior.toughness", unlearned);
         Assert.Equal(PassiveEffects.None, tree.Passives);
-        life.SetBonusMaxHp(tree.Passives.MaxHp);
+        life.SetPassiveMaxHp(tree.Passives.MaxHp);
         Assert.Equal((200, 200), (life.Hp, life.MaxHp));
     }
 
@@ -71,11 +71,63 @@ public class PassiveSkillTests
     {
         var mp = new MpPool(new MpTuning { MaxMp = 100 });
         Assert.True(mp.TrySpend(40));
-        mp.SetBonusMax(25);
+        mp.SetPassiveMax(25);
         Assert.Equal((85, 125), (mp.Current, mp.Max));
         mp.Refill();
-        mp.SetBonusMax(0);
+        mp.SetPassiveMax(0);
         Assert.Equal((100, 100), (mp.Current, mp.Max));
+    }
+
+    [Fact]
+    public void The_level_and_passive_max_hp_bonuses_add_up_and_each_setter_leaves_the_other_bonus()
+    {
+        var life = new PlayerLife(1, new PlayerLifeTuning { MaxHp = 200 });
+        life.TakeDamage(30, 1, null);
+        life.SetMaxHpBonus(90);
+        Assert.Equal((260, 290), (life.Hp, life.MaxHp));
+        life.SetPassiveMaxHp(50);
+        Assert.Equal((310, 340), (life.Hp, life.MaxHp));
+
+        // A level-up keeps the passive bonus; a passive reset keeps the level bonus and only clamps HP.
+        life.SetMaxHpBonus(100);
+        Assert.Equal((320, 350), (life.Hp, life.MaxHp));
+        Assert.Equal((100, 50), (life.MaxHpBonus, life.PassiveMaxHp));
+        life.SetPassiveMaxHp(0);
+        Assert.Equal((300, 300), (life.Hp, life.MaxHp));
+        Assert.Equal((100, 0), (life.MaxHpBonus, life.PassiveMaxHp));
+    }
+
+    [Fact]
+    public void The_level_and_passive_max_hp_bonuses_together_stay_within_the_largest_bonus()
+    {
+        var life = new PlayerLife(1, new PlayerLifeTuning { MaxHp = 200 });
+        life.SetMaxHpBonus(PlayerLifeTuning.MaxMaxHp - 10);
+        life.SetPassiveMaxHp(50);
+        Assert.Equal(200 + PlayerLifeTuning.MaxMaxHp, life.MaxHp);
+        Assert.Equal(life.MaxHp, life.Hp);
+    }
+
+    [Fact]
+    public void The_level_and_passive_max_mp_bonuses_add_up_and_each_setter_leaves_the_other_bonus()
+    {
+        var mp = new MpPool(new MpTuning { MaxMp = 100 });
+        Assert.True(mp.TrySpend(40));
+        mp.SetMaxBonus(18);
+        Assert.Equal((78, 118), (mp.Current, mp.Max));
+        mp.SetPassiveMax(25);
+        Assert.Equal((103, 143), (mp.Current, mp.Max));
+
+        mp.SetMaxBonus(20);
+        Assert.Equal((105, 145), (mp.Current, mp.Max));
+        Assert.Equal((20, 25), (mp.MaxBonus, mp.PassiveMax));
+        mp.Refill();
+        mp.SetPassiveMax(0);
+        Assert.Equal((120, 120), (mp.Current, mp.Max));
+        Assert.Equal((20, 0), (mp.MaxBonus, mp.PassiveMax));
+
+        mp.SetMaxBonus(MpPool.MaxMaxBonus - 10);
+        mp.SetPassiveMax(50);
+        Assert.Equal(100 + MpPool.MaxMaxBonus, mp.Max);
     }
 
     [Fact]
@@ -83,7 +135,7 @@ public class PassiveSkillTests
     {
         var life = new PlayerLife(1, new PlayerLifeTuning { MaxHp = 50 });
         life.TakeDamage(50, 1, null);
-        life.SetBonusMaxHp(20);
+        life.SetPassiveMaxHp(20);
         Assert.Equal((0, 70), (life.Hp, life.MaxHp));
         life.Revive(2, null);
         Assert.Equal(70, life.Hp);

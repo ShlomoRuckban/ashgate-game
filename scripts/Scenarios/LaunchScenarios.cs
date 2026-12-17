@@ -799,6 +799,15 @@ public sealed class LaunchDataScenario : Scenario
             foreach (var p in problems) ctx.Log(p);
             return problems.Count == 0;
         })
+        .Check(5, "every hit of the skillbar skills without a sequence reaches the dummy's feet at the launch height, at every rank and pick", ctx =>
+        {
+            var height = LaunchWatch.Dummy(ctx).State.Tuning.LaunchHeight;
+            var skills = Skills.SkillCatalog.Current.Skills.Where(k => k.Sequence is null && k.Role == Combat.Skills.SkillRole.Normal).ToList();
+            var problems = LaunchReach.SkillProblems(height, skills.SelectMany(k => k.AllVariants()));
+            ctx.Log($"{skills.Count} skills checked");
+            foreach (var p in problems) ctx.Log(p);
+            return skills.Count >= 4 && problems.Count == 0;
+        })
         .Check(5, "the dummy's hurtbox starts at its feet", ctx =>
         {
             var shape = LaunchWatch.Dummy(ctx).GetNode<CollisionShape3D>("Hurtbox/Shape");

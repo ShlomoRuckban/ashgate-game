@@ -582,6 +582,83 @@ public sealed class ShieldChargeRunStopsAtLedgeScenario : Scenario
 }
 
 /// <summary>
+/// The charge from key 4, the key held, along the 12 m platform of <see cref="ShieldChargeRunStopsAtLedgeScenario"/>, no direction
+/// held: Q pressed so the guard goes up about 1 m before the edge, after the run's frame 8. The guard keeps at most run speed out
+/// of the run and brakes, so the Warrior never leaves the platform (at the run's 15 m/s it would brake over about 1.75 m).
+/// </summary>
+public sealed class ShieldChargeRunGuardNearLedgeScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 20;
+    private const int Last = 150;
+    private const float Top = 0.75f;
+    private const float EdgeZ = -7f;
+    // Two frames from sending Q to the guard at 0.25 m a frame.
+    private const float SendAt = EdgeZ + 1f + 0.5f;
+    private readonly RunWatch _r = new();
+    private bool _sent;
+    private int _guardFrame = -1;
+    private int _guardRunTick = -1;
+    private float _guardToEdge = -1f;
+    private bool _dropped;
+
+    public override string Name => "shield_charge_run_guard_near_ledge";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DummySetup.MoveAside(ctx);
+                var platform = new StaticBody3D { Name = "RunPlatform" };
+                platform.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = new Vector3(2f, Top, 12f) }, Position = new Vector3(0f, Top / 2f, 0f) });
+                ctx.Scene.AddChild(platform);
+                platform.GlobalPosition = new Vector3(3f, 0f, -1f);
+                DodgeSetup.Player(ctx).Teleport(new Vector3(3f, Top + 0.05f, 4.5f), 0f);
+                PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-15));
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+            }, "a 12 m platform in the open lane, the player on it facing its far end, the charge on key 4")
+            .Check(Key - 1, "standing on the platform", ctx => DodgeSetup.Player(ctx).StandsOnFloor && Mathf.Abs(DodgeSetup.Player(ctx).GlobalPosition.Y - Top) < 0.05f)
+            .Press(Key, InputActions.Skill(Slot));
+        for (var f = Key; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _r.Watch(ctx);
+                var player = DodgeSetup.Player(ctx);
+                var motor = player.Motor;
+                var p = player.GlobalPosition;
+                if (p.Y < Top - 0.1f) _dropped = true;
+                if (!_sent && motor.IsRunning && motor.RunTick >= 6 && p.Z <= SendAt)
+                {
+                    ctx.SendNextFrame(InputActions.Guard, true);
+                    _sent = true;
+                }
+                if (_guardFrame < 0 && motor.IsGuarding)
+                {
+                    _guardFrame = ctx.Frame;
+                    _guardRunTick = ctx.Frame - _r.StartFrame;
+                    _guardToEdge = p.Z - EdgeZ;
+                }
+            }, "watch, the key held; Q sent to reach gameplay about 1 m before the edge");
+        s.Check(Last, "the guard went up out of the run after its frame 8, about 1 m before the edge", ctx =>
+            {
+                ctx.Log($"{_r.Text()}; guard on {_guardFrame}, the run's frame {_guardRunTick}, {_guardToEdge:0.00} m before the edge");
+                return _guardFrame > 0 && _r.EndFrame == _guardFrame && _guardRunTick >= 8 && _guardToEdge is > 0.7f and < 1.3f;
+            })
+            .Check(Last, "the Warrior never left the platform", ctx =>
+            {
+                var player = DodgeSetup.Player(ctx);
+                ctx.Log($"dropped {_dropped}, now {player.GlobalPosition}, guarding {player.Motor.IsGuarding}");
+                return !_dropped && player.GlobalPosition.Z >= EdgeZ && Mathf.Abs(player.GlobalPosition.Y - Top) < 0.05f;
+            })
+            .Release(Last, InputActions.Guard)
+            .Release(Last, InputActions.Skill(Slot))
+            .End(Last);
+    }
+}
+
+/// <summary>
 /// W and Shift held into the run, then Shift let go and LMB clicked on the same frame: L1 starts on the frame gameplay sees
 /// them, the run having covered the charge's recovery.
 /// </summary>

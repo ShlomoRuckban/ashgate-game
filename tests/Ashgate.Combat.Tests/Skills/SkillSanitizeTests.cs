@@ -258,6 +258,16 @@ public class SkillSanitizeTests
         Assert.Contains(problems, line => line.Contains("HitStopTicks"));
     }
 
+    /// <summary>The run holds the skill on its first recovery tick, so a skill without one can't run.</summary>
+    [Fact]
+    public void A_run_blast_is_dropped_from_a_skill_with_no_recovery()
+    {
+        var s = (Runner() with { Frames = Runner().Frames with { RecoveryTicks = 0 } }).Sanitized(out var problems);
+        Assert.Null(s.RunBlast);
+        Assert.False(s.HasRun);
+        Assert.Contains(problems, line => line.Contains(nameof(SkillData.RunBlast)) && line.Contains("recovery"));
+    }
+
     [Fact]
     public void A_run_blast_never_launches_or_pulls_in_from_its_data_its_picks_or_its_effects()
     {

@@ -768,6 +768,8 @@ public sealed record SkillData
                 Add($"{nameof(RunBlast)} is only for a {SkillRole.Movement} skill (its run); dropped");
             else if (!(runSpeed > 0f))
                 Add($"{nameof(RunBlast)} needs a forward move on the last active tick {lastActive} (the run goes at that speed); dropped");
+            else if (frames.RecoveryTicks < 1)
+                Add($"{nameof(RunBlast)} needs at least one recovery tick (the run holds the skill there); dropped");
             else
             {
                 blastInterval = Range(RunBlastIntervalTicks, 1, MaxRunBlastIntervalTicks, d.RunBlastIntervalTicks, nameof(RunBlastIntervalTicks));

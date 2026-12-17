@@ -123,6 +123,13 @@ public class ShieldChargeDataTests(ITestOutputHelper output)
     /// its start never follows the charge's armor without a gap: the longest stretch is that skill's 45 alone. The halt's kept
     /// super armor is off here: a halted charge has no run, and its kept armor alone reaches 28 + 45.
     /// </summary>
+    /// <summary>The blast's id follows the defined hits, so a hit added to the charge would move it; docs and the M5.6b Wrath decision name it.</summary>
+    [Fact]
+    public void The_shipped_run_blast_id_is_pinned()
+    {
+        Assert.Equal("warrior.shield_charge.h2", Charge().RunBlastId);
+    }
+
     [Fact]
     public void The_protected_ticks_search_finds_no_flow_through_the_run()
     {

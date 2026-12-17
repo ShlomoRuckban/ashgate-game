@@ -28,12 +28,18 @@ public class MovementSkillRunTests
     private const float ChargeSpeed = 5f / 20f * 60f;
 
     /// <summary>28 ticks, 5 m along the facing over ticks 0-19 with super armor, then the run (a blast every 10 ticks); cooldown 30.</summary>
-    private static SkillData Charge(bool run = true) => new SkillData
+    private static SkillData Charge(bool run = true, int recovery = RecoveryTicks, bool sanitize = true)
+    {
+        var data = ChargeData(run, recovery);
+        return sanitize ? data.Sanitized(out _) : data;
+    }
+
+    private static SkillData ChargeData(bool run, int recovery) => new SkillData
     {
         Id = ChargeId, Role = SkillRole.Movement, StartsOn = SkillStart.Ground, MpCost = 10, CooldownTicks = 30,
         Frames = new AttackData
         {
-            StartupTicks = 2, ActiveTicks = 18, RecoveryTicks = RecoveryTicks, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None,
+            StartupTicks = 2, ActiveTicks = 18, RecoveryTicks = recovery, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None,
             CancelledBy = AttackCancels.None, LungeDistance = 0f, MoveSpeedFactor = 0f, TurnSpeedFactor = 0f, Damage = 0,
         },
         Moves = [new SkillMove { Ticks = new(0, 19), Distance = 5f }],
@@ -41,15 +47,15 @@ public class MovementSkillRunTests
         KeepsSuperArmorWhenHalted = true,
         RunBlast = run ? new SkillHit { Window = new(0, 0), Damage = 2, KnockbackDistance = 2f, Mode = KnockbackMode.Aside } : null,
         RunBlastIntervalTicks = 10,
-    }.Sanitized(out _);
+    };
 
     private static SkillData Poke() => new SkillData { Id = PokeId, MpCost = 5, CooldownTicks = 60, Hits = [new SkillHit()] }.Sanitized(out _);
 
     private sealed class Rig
     {
-        public Rig(bool run = true)
+        public Rig(bool run = true, int recovery = RecoveryTicks, bool sanitize = true)
         {
-            var charge = Charge(run);
+            var charge = Charge(run, recovery, sanitize);
             var poke = Poke();
             User = new SkillUser(new MpTuning { MaxMp = 100, RegenPerSecond = 0 });
             Sim = new AttackSim(AttackSim.Chain(), skills: buffer => new BufferedSkillActions(buffer,
@@ -384,6 +390,13 @@ public class MovementSkillRunTests
         Assert.True(events.HasFlag(MotorEvents.GuardStarted));
         Assert.True(events.HasFlag(MotorEvents.AttackEnded));
         Assert.True(r.Motor.IsGuarding);
+        Assert.True(r.Ground.Length() <= r.Motor.Tuning.RunSpeed + 1e-3f, $"{r.Ground.Length()} m/s");
+
+        // A tapped Q hands back no more than that either.
+        r.Sim.GuardHeld = false;
+        r.Sim.Tick(W, 0f);
+        Assert.False(r.Motor.IsGuarding);
+        Assert.True(r.Ground.Length() <= r.Motor.Tuning.RunSpeed + 1e-3f, $"{r.Ground.Length()} m/s after the guard");
     }
 
     [Fact]
@@ -469,7 +482,20 @@ public class MovementSkillRunTests
     }
 
     [Fact]
-    public void A_body_in_the_way_never_stalls_the_run()
+    public void A_run_skill_with_no_recovery_ends_instead_of_running()
+    {
+        // Unsanitized: the sanitizer drops the blast of such a skill, so the motor must cope on its own.
+        var r = new Rig(recovery: 0, sanitize: false);
+        var start = r.LongDodgeCharge();
+        r.Until(start, 25, W);
+
+        Assert.False(r.InCharge);
+        Assert.False(r.Motor.IsRunning);
+        Assert.Equal(MotorState.Grounded, r.Motor.State);
+    }
+
+    [Fact]
+    public void Slow_ticks_without_a_block_never_stall_the_run()
     {
         var r = new Rig();
         var start = r.LongDodgeCharge();

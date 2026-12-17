@@ -172,7 +172,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     // Bodies whose pass-through ended while they still overlapped the player: their exceptions stay until the two separate.
     private readonly List<PhysicsBody3D> _separatingFromMovementSkill = [];
 
-    // In the run: the physics tick a run blast last reached each target (in sight), and the tick a blast last moved it (RunBlocked).
+    // In the run: the physics tick a run blast last sent a claim for each target, and the tick a blast last moved it (RunBlocked).
     private readonly Dictionary<ulong, long> _runBlastReached = [];
     private readonly Dictionary<ulong, long> _runBlastMoved = [];
 
@@ -601,6 +601,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             KnockbackDistance = spec.Reaction.KnockbackDistance,
             KnockbackTicks = spec.Reaction.KnockbackTicks,
             Reaches = runBlast ? InRunBlastSight : null,
+            Claimed = runBlast ? OnRunBlastClaimed : null,
         };
         AddChild(box);
         return box;
@@ -611,10 +612,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         var from = GetNodeOrNull<Hurtbox>("Hurtbox")?.Centre ?? GlobalPosition + Vector3.Up;
         using var query = PhysicsRayQueryParameters3D.Create(from, target.Centre, StaticWorldLayers);
-        if (GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0) return false;
-        _runBlastReached[target.TargetId] = (long)Engine.GetPhysicsFrames();
-        return true;
+        return GetWorld3D().DirectSpaceState.IntersectRay(query).Count == 0;
     }
+
+    private void OnRunBlastClaimed(Hurtbox target) => _runBlastReached[target.TargetId] = (long)Engine.GetPhysicsFrames();
 
     /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.h1</c>), or null when that hit has none.</summary>
     public Hitbox? SkillHitboxOf(string attackId) => _skillHitboxes.TryGetValue(attackId, out var slot) ? slot.Box : null;
@@ -997,10 +998,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
     }
 
+    // Ticks from a run blast's claim until its hit has resolved and any push has moved the body.
+    private const long RunBlastResolveTicks = 2;
+
     /// <summary>
     /// Whether this tick's <c>MoveAndSlide</c> in the run met something the blasts won't clear: a wall of static world geometry,
-    /// or a body a run blast reached (two or more ticks ago, so its hit has resolved) and hasn't moved since (a downed or
-    /// spawning enemy, an ally). A body no blast has reached yet doesn't count: the next blast pushes it.
+    /// or a body a run blast sent a claim for (<see cref="RunBlastResolveTicks"/> or more ticks ago) and hasn't moved since (a
+    /// downed or spawning enemy, an ally). A body no blast has reached yet doesn't count: the next blast pushes it.
     /// </summary>
     private bool RunBlocked()
     {
@@ -1023,8 +1027,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 continue;
             }
             var id = other.GetInstanceId();
-            if (_runBlastReached.TryGetValue(id, out var reached) && reached <= now - 2
-                && !(_runBlastMoved.TryGetValue(id, out var moved) && moved >= reached)) return true;
+            if (_runBlastReached.TryGetValue(id, out var reached) && reached <= now - RunBlastResolveTicks
+                &&!(_runBlastMoved.TryGetValue(id, out var moved) && moved >= reached)) return true;
         }
         return false;
     }

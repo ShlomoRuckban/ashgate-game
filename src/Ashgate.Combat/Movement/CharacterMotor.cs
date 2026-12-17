@@ -554,12 +554,15 @@ public sealed class CharacterMotor
 
         if (input.GuardHeld && State != MotorState.Guarding && CanGuard)
         {
+            var fromRun = IsRunning;
             if (State == MotorState.Attacking)
             {
                 Chain.Stop();
                 events |= MotorEvents.AttackEnded;
             }
             StartGuard();
+            // Out of a run, at most run speed, as an attack out of it.
+            if (fromRun) _guardMove = ClampLength(_guardMove, Tuning.RunSpeed);
             events |= MotorEvents.GuardStarted;
         }
 
@@ -1276,9 +1279,9 @@ public sealed class CharacterMotor
                 _runTick++;
                 return MotorEvents.None;
             }
-            // No floor: the run ends, and this tick is the first of the skill's whole recovery.
             var ranTicks = _runTick + 1;
             _runTick = -1;
+            // No floor: the run ends, and this tick is the first of the skill's whole recovery.
             if (!_onFloor) return MotorEvents.None;
             // Released keys: this tick stands where the next run tick would, and only the recovery the run hadn't covered is left.
             var released = false;
@@ -1291,16 +1294,23 @@ public sealed class CharacterMotor
             Velocity = new Vector3(carried.X, Velocity.Y, carried.Y);
             return MotorEvents.AttackEnded;
         }
+        var ended = false;
         if (Chain.Skill is { Data.HasRun: true } running && !SkillMovesHalted && _onFloor && Chain.Tick == running.Data.ActiveTicks.End && RunKeysHeld(input))
         {
-            // The run holds the chain on the recovery's first tick.
-            Chain.Advance();
-            _runTick = 0;
-            _runStalledTicks = 0;
-            return MotorEvents.None;
+            // The run holds the chain on the recovery's first tick; a skill with no recovery just ends.
+            ended = Chain.Advance();
+            if (!ended)
+            {
+                _runTick = 0;
+                _runStalledTicks = 0;
+                return MotorEvents.None;
+            }
         }
-        var ended = _onFloor && Chain.IsAerial;
-        if (ended) Chain.Stop();
+        else if (_onFloor && Chain.IsAerial)
+        {
+            ended = true;
+            Chain.Stop();
+        }
         else if ((_onFloor || input.OnEnemy) && Chain.IsSlam && Chain.Phase != AttackPhase.Recovery) ended = Chain.LandSlam();
         else ended = Chain.Advance();
         if (!ended) return MotorEvents.None;

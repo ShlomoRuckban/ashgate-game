@@ -82,6 +82,9 @@ public partial class SkillFile : Resource
 
     /// <summary>Percent of a landed hit's damage the super armor window takes away.</summary>
     [Export(PropertyHint.Range, "0,100,1,suffix:%")] public int SuperArmorResistance { get; set; } = Defaults.SuperArmorResistance;
+
+    /// <summary>A use halted inside its super armor window keeps the super armor until it ends.</summary>
+    [Export] public bool KeepsSuperArmorWhenHalted { get; set; } = Defaults.KeepsSuperArmorWhenHalted;
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int InvulnerableWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int InvulnerableWindowEnd { get; set; } = -1;
 
@@ -134,6 +137,7 @@ public partial class SkillFile : Resource
             PerfectGuardTicks = PerfectGuardTicks,
             SuperArmorWindow = new TickWindow(SuperArmorWindowStart, SuperArmorWindowEnd),
             SuperArmorResistance = SuperArmorResistance,
+            KeepsSuperArmorWhenHalted = KeepsSuperArmorWhenHalted,
             InvulnerableWindow = new TickWindow(InvulnerableWindowStart, InvulnerableWindowEnd),
             Slottable = Slottable,
             Moves = (Moves ?? []).Select((move, i) =>

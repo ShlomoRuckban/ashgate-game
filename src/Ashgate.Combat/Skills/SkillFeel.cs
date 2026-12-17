@@ -29,8 +29,8 @@ public sealed record SkillFeelTuning
     public double MaxSustainedSecondsAtCap { get; init; } = 30.0;
 
     /// <summary>
-    /// Most skills the rotation plays besides those that fire without a slot (the basic set and the movement skill): the
-    /// skillbar's slots. With more, the ones that drain MP fastest at rank 1 take part.
+    /// Most skills the rotation plays besides those that fire without a slot (the basic set): the
+    /// skillbar's slots. The movement skill and passives take no part. With more, the ones that drain MP fastest at rank 1 take part.
     /// </summary>
     public int RotationSlots { get; init; } = Skillbar.SlotCount;
 
@@ -125,7 +125,7 @@ public sealed record SkillFeelTuning
     }
 }
 
-/// <summary>Which player's MP pool the rotation check of <see cref="SkillFeel.Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool)"/> measures.</summary>
+/// <summary>Which player's MP pool the rotation check of <see cref="SkillFeel.Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool, int?)"/> measures.</summary>
 public enum FeelPool
 {
     /// <summary>A starting player's: the max MP given, no passives; held to <see cref="SkillFeelTuning.RotationEmptySeconds"/> ± its tolerance.</summary>
@@ -151,12 +151,13 @@ public static class SkillFeel
     /// and the user is free (of the skills that can start, the costliest first, then by id, so the list order doesn't
     /// matter), with MP regenerating every tick.
     /// It is empty on the first tick a skill could start but can't pay. Null when that doesn't happen within
-    /// <paramref name="horizonTicks"/>. Ultimates take no part. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
+    /// <paramref name="horizonTicks"/>. Ultimates and the movement skill take no part: Wrath gates the one, and the other is for
+    /// getting around, not for fighting. With <paramref name="chains"/>, a skill also leads into the next through its chain window.
     /// </summary>
     public static double? RotationEmptySeconds(IReadOnlyList<ResolvedSkill> skills, int maxMp, double regenPerSecond, int horizonTicks,
         AttackChainTuning? chains = null)
     {
-        var rotation = skills.Where(s => s.Data.Role != SkillRole.Ultimate).ToList();
+        var rotation = skills.Where(s => s.Data.Role is not (SkillRole.Ultimate or SkillRole.Movement)).ToList();
         if (rotation.Count == 0) return null;
         var link = LinkTicks(chains);
         var readyAt = new long[rotation.Count];
@@ -238,23 +239,25 @@ public static class SkillFeel
     /// shortest cooldown at any rank and picks, and the dodge's invulnerable ticks (<paramref name="dodge"/>, the defaults
     /// when null). Starting the next move ends the running one's windows. A skill whose cancel window lets a dodge
     /// cancel it can dodge from that window's first tick; after a dodge any skill can start, and a
-    /// <see cref="SkillRole.Movement"/> skill (the shield charge starts from a dodge) on any of its ticks.
-    /// Ultimates take no part. 0 when nothing protects. The chain window's way on through L1 doesn't count: a skill's
+    /// <see cref="SkillRole.Movement"/> skill (the shield charge starts from a long dodge) on its tick
+    /// <paramref name="longPressTicks"/> - 1 (the <see cref="SkillInputTuning"/> default when null). Super armor counts as
+    /// <see cref="SkillData.ProtectedSuperArmorWindow"/> (a halted use may keep it to its last tick). Ultimates take no part. 0 when nothing protects. The chain window's way on through L1 doesn't count: a skill's
     /// windows end when the step starts, and the step protects nothing until the next skill may cancel it.
     /// </summary>
     public static RunLength LongestProtected(IReadOnlyList<SkillData> skills, int horizonTicks, DodgeTuning? dodge = null,
-        int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth)
+        int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth, int? longPressTicks = null)
     {
         var uses = skills
             .Where(s => s.Role != SkillRole.Ultimate)
-            .Select(s => (Skill: s, Spans: Merged(new[] { s.InvulnerableWindow, s.SuperArmorWindow, s.GuardWindow })))
+            .Select(s => (Skill: s, Spans: Merged(new[] { s.InvulnerableWindow, s.ProtectedSuperArmorWindow, s.GuardWindow })))
             .Where(x => x.Spans.Count > 0)
             .Select(x => RunUse.Of(x.Skill, x.Skill.AllVariants().Min(v => v.CooldownTicks), x.Spans))
             .ToList();
         if (uses.Count == 0) return new RunLength(0, true);
         var d = (dodge ?? new DodgeTuning()).Sanitized(out _);
+        var movementAt = Math.Min(Math.Max(longPressTicks ?? new SkillInputTuning().LongPressTicks, SkillInputTuning.MinLongPressTicks) - 1, d.TotalTicks);
         if (d.InvulnerableTicks > 0)
-            uses.Add(new RunUse(null, DodgeId, d.TotalTicks, d.TotalTicks, [(d.StartupTicks, d.StartupTicks + d.InvulnerableTicks)]));
+            uses.Add(new RunUse(null, DodgeId, d.TotalTicks, d.TotalTicks, [(d.StartupTicks, d.StartupTicks + d.InvulnerableTicks)], movementAt));
         return LongestRun(uses, cutByNextStart: true, horizonTicks, maxStates, maxDepth, link: null);
     }
 
@@ -427,24 +430,25 @@ public static class SkillFeel
     /// <see cref="FeelPool.Cap"/> pool only). A skill's damage gets one line, for its rank
     /// and picks farthest outside the band; only a <see cref="SkillData.CancelInto"/> target that deals damage and isn't an
     /// ultimate ends its damage window early. <see cref="SkillData.CancelInto"/> ids not in the set are reported and
-    /// ignored. The protected-ticks check chains the dodge in (<paramref name="dodge"/>, the defaults when null). A search
+    /// ignored. The protected-ticks check chains the dodge in (<paramref name="dodge"/>, the defaults when null), turning into the
+    /// movement skill on its long-press tick (<paramref name="longPressTicks"/>, the default when null). A search
     /// past <see cref="SkillFeelTuning.MaxSearchStates"/> checks an upper bound instead, and its line says so.
     /// The branch choice is final, so with branch skills (<see cref="SkillData.Section"/>) the checks run on base +
     /// branch A and on base + branch B, never on both branches together; a line only one of them finds names it.
     /// <paramref name="skills"/> should be sanitized; <paramref name="mp"/> and <paramref name="tuning"/> are sanitized here (a line per fix).
     /// </summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains,
-        MpTuning mp, SkillFeelTuning tuning, DodgeTuning? dodge = null, FeelPool pool = FeelPool.Start)
+        MpTuning mp, SkillFeelTuning tuning, DodgeTuning? dodge = null, FeelPool pool = FeelPool.Start, int? longPressTicks = null)
     {
         mp = (mp ?? new MpTuning()).Sanitized(out var mpProblems);
         var problems = mpProblems.Select(line => $"mp: {line}").ToList();
-        problems.AddRange(Problems(skills, chains, mp.MaxMp, mp.RegenPerSecond, tuning, dodge, pool));
+        problems.AddRange(Problems(skills, chains, mp.MaxMp, mp.RegenPerSecond, tuning, dodge, pool, longPressTicks));
         return problems;
     }
 
-    /// <summary>The checks of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool)"/> with the MP numbers given directly.</summary>
+    /// <summary>The checks of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool, int?)"/> with the MP numbers given directly.</summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains,
-        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge = null, FeelPool pool = FeelPool.Start)
+        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge = null, FeelPool pool = FeelPool.Start, int? longPressTicks = null)
     {
         var problems = new List<string>();
         tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out var tuningProblems);
@@ -479,7 +483,7 @@ public static class SkillFeel
             .Select(b => (Name: b.Item2, Set: skills.Where(s => s.Section == SkillSection.Base || s.Section == b.Item1).ToList()))
             .ToList();
         if (branches.Count == 0) branches.Add(("", skills.ToList()));
-        var found = branches.Select(b => (b.Name, Lines: SetProblems(b.Set, chains, maxMp, regenPerSecond, tuning, dodge, pool))).ToList();
+        var found = branches.Select(b => (b.Name, Lines: SetProblems(b.Set, chains, maxMp, regenPerSecond, tuning, dodge, pool, longPressTicks))).ToList();
         foreach (var (name, lines) in found)
             foreach (var line in lines)
             {
@@ -491,7 +495,7 @@ public static class SkillFeel
     }
 
     private static List<string> SetProblems(List<SkillData> skills, AttackChainTuning chains,
-        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge, FeelPool pool)
+        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge, FeelPool pool, int? longPressTicks)
     {
         var problems = new List<string>();
         // Passives take part through their effects at max rank: their damage on skills and basic attacks alike, and their MP
@@ -548,7 +552,7 @@ public static class SkillFeel
         string Bound(RunLength run) => run.Exact ? "" :
             $" (an upper bound: the search stopped at {tuning.MaxSearchStates} states or {MaxSearchDepth} steps, so it can't show a gap)";
 
-        var protectedRun = LongestProtected(normal, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates);
+        var protectedRun = LongestProtected(normal, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates, longPressTicks: longPressTicks);
         if (protectedRun.Ticks > tuning.MaxProtectedTicks)
             problems.Add($"chaining the skills and the dodge gives {protectedRun.Ticks} protected ticks in a row, more than {tuning.MaxProtectedTicks}{Bound(protectedRun)}");
         return problems;
@@ -570,8 +574,8 @@ public static class SkillFeel
     }
 
     /// <summary>
-    /// The skills a rotation plays: every one that fires without a slot (a sequence, or the movement skill), plus at most
-    /// <paramref name="slots"/> others, those draining the most MP per tick at rank 1 first (then by id). Ultimates take no part.
+    /// The skills a rotation plays: every one that fires without a slot (a sequence), plus at most
+    /// <paramref name="slots"/> others, those draining the most MP per tick at rank 1 first (then by id). Ultimates and the movement skill take no part.
     /// </summary>
     private static (string Name, List<ResolvedSkill> Skills)[] Rotations(IReadOnlyList<SkillData> skills, int slots)
     {
@@ -613,8 +617,8 @@ public static class SkillFeel
     public static List<SkillData> RotationSet(IReadOnlyList<SkillData> skills, int slots)
     {
         // Passives never start, so they are never played; their max MP is the caller's to add to the pool.
-        var normal = skills.Where(s => s.Role != SkillRole.Ultimate && !s.IsPassive).ToList();
-        static bool Slotless(SkillData s) => s.Sequence is not null || s.Role == SkillRole.Movement;
+        var normal = skills.Where(s => s.Role is not (SkillRole.Ultimate or SkillRole.Movement) && !s.IsPassive).ToList();
+        static bool Slotless(SkillData s) => s.Sequence is not null;
         var slotted = normal.Where(s => !Slotless(s))
             .Select(s => (Skill: s, Use: s.Resolve(1)))
             .OrderByDescending(x => (double)x.Use.MpCost / Math.Max(1, x.Use.CooldownTicks))
@@ -668,7 +672,7 @@ public static class SkillFeel
 
     private static int NextStartOffset(RunUse current, RunUse next, int? link)
     {
-        if (current.Skill is null) return next.Skill?.Role == SkillRole.Movement ? 0 : current.TotalTicks;
+        if (current.Skill is null) return next.Skill?.Role == SkillRole.Movement ? current.MovementSkillAt : current.TotalTicks;
         var frames = current.Skill.Frames;
         if (next.Skill is null)
             return !frames.CancelWindow.IsEmpty && frames.CancelledBy.HasFlag(AttackCancels.Dodge) ? frames.CancelWindow.Start : frames.TotalTicks;
@@ -677,9 +681,11 @@ public static class SkillFeel
 
     /// <summary>
     /// A move in a run search (a skill, or the dodge when <see cref="Skill"/> is null): its length, its shortest
-    /// cooldown and its spans (start, exclusive end) in ticks from its start, by start.
+    /// cooldown and its spans (start, exclusive end) in ticks from its start, by start. The dodge's
+    /// <see cref="MovementSkillAt"/> is the tick it becomes the movement skill.
     /// </summary>
-    private sealed record RunUse(SkillData? Skill, string Id, int TotalTicks, int CooldownTicks, IReadOnlyList<(int Start, int End)> Spans)
+    private sealed record RunUse(SkillData? Skill, string Id, int TotalTicks, int CooldownTicks, IReadOnlyList<(int Start, int End)> Spans,
+        int MovementSkillAt = 0)
     {
         public static RunUse Of(SkillData skill, int cooldownTicks, IReadOnlyList<(int Start, int End)> spans) =>
             new(skill, skill.Id, skill.TotalTicks, cooldownTicks, spans);

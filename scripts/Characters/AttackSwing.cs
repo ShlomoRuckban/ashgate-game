@@ -87,6 +87,7 @@ public sealed class AttackSwing
         ["warrior.whirl"] = _ => SlashRightToLeft,
         ["warrior.hook"] = _ => SlashLeftToRight,
         ["warrior.rising_slash"] = _ => Uppercut,
+        ["warrior.shield_charge"] = _ => ShieldBash,
     };
 
     private static readonly Swing[] LeftSwings = [SlashRightToLeft, SlashLeftToRight, Overhead];

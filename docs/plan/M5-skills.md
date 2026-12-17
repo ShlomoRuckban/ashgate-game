@@ -6,7 +6,7 @@ Refined in task M5.0 against what M2 to M4 built (`docs/progress.md`, the M2.1 "
 - the outline's M5.1 into M5.1a/b/c (M5.1b is new: MP and cooldowns; M5.1c is new: the hit effects skills need, launch height, pull-in and knock-aside);
 - M5.2 into M5.2a/b/c/d (matching, the motor, the game, and long presses);
 - M5.3 into M5.3a/b, M5.4 into M5.4a/b, M5.5 into M5.5a/b, M5.6 into M5.6a/b, M5.7 into M5.7a/b;
-- M5.8 (per-class movement skill) stays one task.
+- M5.8 (per-class movement skill) stays one task; split during the run into M5.8 (the charge) and M5.8b (the run and its blasts).
 
 ## What M2 to M4 already built (checked in the code)
 
@@ -26,9 +26,9 @@ The M3 and M4 rule carries over (SR decided it for M3, M4 and M5). The `Gate: SR
 
 ## Chat split
 
-M5 has 25 tasks (M5.5d split from M5.5a during the run), so it runs in three orchestrator chats, one after another, never at the same time:
+M5 has 26 tasks (M5.5d split from M5.5a and M5.8b from M5.8 during the run), so it runs in three orchestrator chats, one after another, never at the same time:
 1. **First chat** (engine-free, except the M5.9 and M5.9b Godot fixes): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d, M5.9 and M5.9b. It stops when all twelve are merged and `dev` CI is green.
-2. **Second chat:** M5.2c and M5.3b (both merged), then M5.1d, M5.2e, M5.2f, M5.5a, M5.5d, M5.4b, M5.7b and M5.8.
+2. **Second chat:** M5.2c and M5.3b (both merged), then M5.1d, M5.2e, M5.2f, M5.5a, M5.5d, M5.4b, M5.7b, M5.8 and M5.8b.
 3. **Third chat:** M5.5b, M5.5c and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
 
 SR answered every M5 working assumption and question on 2026-12-13 (in chat and on #52); the answers are inline below. M5.1d, M5.2e, M5.2f and M5.5c were added for them.
@@ -151,6 +151,7 @@ M5.1d                          ──► M5.2e
 M5.2e                          ──► M5.2f
 M5.2f + M5.3b + M5.4a          ──► M5.5a
 M5.5a                          ──► M5.4b, M5.8, M5.5d
+M5.8                           ──► M5.8b
 M5.4b + M5.7a                  ──► M5.7b
 M5.4b + M5.7b                  ──► M5.5b
 M5.1d + M5.4b                  ──► M5.5c
@@ -166,7 +167,7 @@ How the graph runs:
 - M5.4a with M5.1b: both build on M5.1a's learned-skill record (the tree's ranks vs the can-fire check's "learned").
 - M5.4a with M5.2a, M5.3a and M5.6a, M5.7a: they run at the same time in the first chat but touch separate folders; only shared test helpers may overlap.
 - M5.2b and M5.2d: `CharacterMotor` and `MotorInput` (the skill state vs long presses). M5.2d starts after M5.2b, so it builds on it.
-- M5.5a, M5.5d and M5.8: the Warrior tree file and `config/skills/` (base skills vs the shield charge), and the data-check tests. M5.5d and M5.5b also share the feel checks' MP rotation budget (every class skill counts).
+- M5.5a, M5.5d and M5.8: the Warrior tree file and `config/skills/` (base skills vs the shield charge), and the data-check tests. M5.5d and M5.5b also share the feel checks' MP rotation budget (every class skill counts, the movement skill excepted).
 - M5.4b and M5.7b: the skill window (unlock and rank vs the points level-ups give).
 - M5.3b, M5.6b and M5.7b: the HUD (skillbar and MP bar vs the Wrath gauge vs the level and EXP bar).
 - M5.7b and M4.5c (if M4.5c is still open): `RunResultsPanel`, `DungeonRun` and the results scenarios.
@@ -566,6 +567,8 @@ Gate: none (judged at the release playtest)
 
 design.md, Combat and Classes: each class has its own movement skill; the Warrior's is the shield charge on a long W+Shift press, firing only once learned.
 
+Split during the task (2026-12-16, sizing rule): M5.8 is the charge phase (the shield charge as skill data, its tree entry, the long dodge and the key, super armor, the push aside, ledges and targets that don't move); the run that follows while the keys stay held, with its blasts, is **M5.8b** below. The acceptance lines that belong to the run moved there.
+
 - **Two phases (SR decision 2026-12-13, question 12, design.md Combat):** the **charge** is the start, with super armor (M5.2e) over its whole data distance; the **run** follows while W and Shift stay held (from a skillbar key: while that key or W stays held, SR answer to question 9), at the charge's speed and still knocking enemies aside, with no super armor and no extra MP or cooldown. SR (same day): the run pushes with a **blast per step**, a push pulse every data interval of ticks over a wide arc in front of the Warrior (a radius, not only straight ahead); each blast is its own activation and pushes every enemy in its arc once, so the next blast can push the same enemy again; each blast deals a little damage. Any landed hit on the Warrior from any side, melee or projectile, breaks the run, with the hit's own reaction (flinch, knockback or knockdown) applied as usual. Working assumptions (for #52): the blast is its own data hit (the charge's knock-aside, with its own small damage, interval and arc, all data; defaults estimates), a data check keeps the run's damage per second at most a data share of the LMB chain's (default 25%, estimate) so the free phase can't out-damage attacking, and the run ends on releasing W or Shift (or the key), on any attack, dodge, guard or jump, on any landed hit (SR, above), at a ledge, or at a target that doesn't move. The run has no time limit. The protected-ticks cap counts the charge only.
 - The shield charge as skill data: ground only, a fast charge over a data distance along the dodge's direction (from a key: the camera's forward), with super armor. Its hitbox reaches ahead of the body and uses M5.1c's knock-aside, so enemies in its path are pushed off its line instead of stopping it. A target that doesn't move (an armored heavy, a boss) stops the charge at its body. The charge stops at ledges, as attack lunges do. It has a cooldown and an MP cost, and is learned in the base section of the Warrior tree, from level 5 (SR answer to assumption 2: `RequiredLevel` 5).
 - Start-then-cancel from the forward dodge (M5.2d), counted from the dodge's first tick; W following Shift inside `DirectionLenienceTicks` qualifies. A W+D diagonal counts as W. Unlearned, a long W+Shift press is a normal forward dodge.
@@ -578,9 +581,22 @@ Acceptance:
 - Scenario: learned, holding W+Shift past the threshold turns the dodge into the charge on that tick; it covers its distance (within a tolerance), pushes a grunt in its path aside with one hit and isn't flinched by a sparring swing during it.
 - Scenario: a tap of W+Shift with the charge learned is a normal dodge; on cooldown, a long press is a normal dodge; in the air there is no charge.
 - Scenario: a charge toward a ledge stops at it.
-- Scenario: holding W+Shift past the charge's distance keeps the Warrior moving at the charge's speed with no MP spent; a grunt in front is pushed by each blast while it stays in the arc and loses the blast's damage each time; a grunt inside the arc but off the straight line is pushed too, and one behind the Warrior isn't; a sparring swing from the side and a ranged enemy's shot from behind each end the run, with their own reaction applied; releasing Shift ends it.
-- Scenario: the charge fired from a skillbar key goes along the camera's forward; releasing the key while holding W keeps the run going, and releasing both ends it.
+- Scenario: the charge fired from a skillbar key goes along the camera's forward.
+- Scenario: a target that doesn't move (an armored heavy) stops the charge at its body.
 - The `dodge_*` scenarios pass with their intent kept.
+
+## M5.8b: Shield charge run and blasts
+
+Depends on: M5.8  
+Gate: none (judged at the release playtest)
+
+Split from M5.8 on 2026-12-16 (sizing rule). The second phase of the shield charge (SR decision 2026-12-13, questions 9 and 12, design.md Combat; the M5.8 text above has the full rule and the working assumptions for #52): after the charge's distance, the run goes on while W and Shift stay held (from a skillbar key: while that key or W stays held), at the charge's speed, with no super armor and no extra MP or cooldown, and pushes with a blast every data interval of ticks over a wide arc in front (each blast its own data hit and activation, a little damage, knock-aside). It ends on releasing the keys, on any attack, dodge, guard or jump, on any landed hit (with the hit's own reaction), at a ledge, or at a target that doesn't move. No time limit. A data check keeps the run's damage per second at most a data share of the LMB chain's (default 25%, estimate). The protected-ticks cap counts the charge only.
+
+Acceptance:
+- Scenario: holding W+Shift past the charge's distance keeps the Warrior moving at the charge's speed with no MP spent; a grunt in front is pushed by each blast while it stays in the arc and loses the blast's damage each time; a grunt inside the arc but off the straight line is pushed too, and one behind the Warrior isn't; a sparring swing from the side and a ranged enemy's shot from behind each end the run, with their own reaction applied; releasing Shift ends it.
+- Scenario: the charge fired from a skillbar key: releasing the key while holding W keeps the run going, and releasing both ends it.
+- Unit test: the run's damage-share data check passes on the shipped data and fails on data shaped to break it.
+- The `dodge_*` and `shield_charge_*` scenarios pass with their intent kept.
 
 ## M5.5b: Advanced branches
 

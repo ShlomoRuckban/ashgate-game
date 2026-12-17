@@ -49,7 +49,8 @@ public sealed class BufferedSkillActions
 
     /// <summary>
     /// How many presses were used up without starting their skill (<see cref="SkillPressOutcome.Spent"/>: cooldown or short
-    /// MP), so a HUD can show a "not ready" cue when it goes up.
+    /// MP), plus a learned movement skill's long press refused for the same reasons (<see cref="CountRefusedLongPress"/>),
+    /// so a HUD can show a "not ready" cue when it goes up.
     /// </summary>
     public int SpentPresses { get; private set; }
 
@@ -76,6 +77,12 @@ public sealed class BufferedSkillActions
     {
         SkillInput.UseKey(_buffer, press);
         if (press.Outcome == SkillPressOutcome.Spent) CountSpent(press);
+    }
+
+    /// <summary>Counts a long press refused for its skill's cooldown or MP in <see cref="SpentPresses"/>; it uses nothing up.</summary>
+    public void CountRefusedLongPress(SkillPress press)
+    {
+        if (press.Refusal.DimsSlot()) CountSpent(press);
     }
 
     private void CountSpent(SkillPress press)

@@ -177,6 +177,17 @@ public sealed record SkillData
     /// <summary>How much of a landed hit's damage <see cref="SuperArmorWindow"/> takes away, in percent (0 to 100).</summary>
     public int SuperArmorResistance { get; init; } = DefaultSuperArmorResistance;
 
+    /// <summary>
+    /// A use halted inside <see cref="SuperArmorWindow"/> (the movement skill meeting a target that doesn't move) keeps its super
+    /// armor through the recovery it skips to, until it ends; the protected-ticks checks count it to the skill's last tick
+    /// (<see cref="ProtectedSuperArmorWindow"/>).
+    /// </summary>
+    public bool KeepsSuperArmorWhenHalted { get; init; }
+
+    /// <summary>The ticks super armor can cover: <see cref="SuperArmorWindow"/>, through the last tick with <see cref="KeepsSuperArmorWhenHalted"/>.</summary>
+    public TickWindow ProtectedSuperArmorWindow =>
+        KeepsSuperArmorWhenHalted && !SuperArmorWindow.IsEmpty ? new TickWindow(SuperArmorWindow.Start, Math.Max(SuperArmorWindow.End, TotalTicks - 1)) : SuperArmorWindow;
+
     /// <summary>Ticks hits don't touch the user.</summary>
     public TickWindow InvulnerableWindow { get; init; } = TickWindow.None;
 
@@ -864,6 +875,7 @@ public sealed record SkillData
             PerfectGuardTicks = perfectGuard,
             SuperArmorWindow = Window(SuperArmorWindow, nameof(SuperArmorWindow)),
             SuperArmorResistance = resistance,
+            KeepsSuperArmorWhenHalted = KeepsSuperArmorWhenHalted,
             InvulnerableWindow = Window(InvulnerableWindow, nameof(InvulnerableWindow)),
             Moves = moves,
             Slottable = slottable,

@@ -7,8 +7,10 @@ using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
+using Ashgate.Combat.Targets;
 using Ashgate.Controls;
 using Ashgate.Dev;
+using Ashgate.Enemies;
 using Ashgate.Hits;
 using Ashgate.Run;
 using Ashgate.Skills;
@@ -141,6 +143,18 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     [ExportGroup("Enemies")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
 
+    /// <summary>How head on a body contact must be to stop the movement skill: the least cosine between the contact's push and the facing.</summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float MovementSkillStopContactCos { get; set; } = 0.7f;
+
+    /// <summary>
+    /// A body the movement skill pushed counts as pinned (a wall on the push side) once it has covered less than this share of
+    /// the push's distance so far, from <see cref="MovementSkillPinnedAfterTicks"/> ticks into the push, and static world geometry
+    /// blocks it along the push: it stops being passed through. A body blocked only by another body stays passed through.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float MovementSkillPinnedShare { get; set; } = 0.5f;
+
+    [Export(PropertyHint.Range, "1,30,1,suffix:ticks")] public int MovementSkillPinnedAfterTicks { get; set; } = 1;
+
     private PlayerInput? _input;
     private Node3D? _visual;
     private CharacterMotor _motor = new(new MovementTuning());
@@ -151,6 +165,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedDownAttackActions? _downAttackActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private readonly Dictionary<string, SkillHitbox> _skillHitboxes = [];
+    // Targets the running movement skill hit that its push didn't move; cleared when a skill starts.
+    private readonly HashSet<ulong> _unmovedByMovementSkill = [];
+    // Bodies the running movement skill pushed aside: it passes through them until it ends, so their sideways push doesn't block it.
+    private readonly List<PushedBody> _pushedByMovementSkill = [];
+    // Bodies whose pass-through ended while they still overlapped the player: their exceptions stay until the two separate.
+    private readonly List<PhysicsBody3D> _separatingFromMovementSkill = [];
+
+    private sealed record PushedBody(PhysicsBody3D Body, Vector3 From, Vector3 Direction, float Distance, int Ticks);
+
+    // The world and the blockers layers: geometry that never moves, so a body pressed against it is pinned.
+    private const uint StaticWorldLayers = (1u << 0) | (1u << 2);
     private PlayerSkills? _skillProgress;
     private ResolvedSkill? _setUpSkill;
     private Direction _setUpSide;
@@ -305,6 +330,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Skill presses used up without firing (cooldown or MP short) since this player's skills were built; the HUD's "not ready" cue.</summary>
     public int SpentSkillPresses => _skillActions?.SpentPresses ?? 0;
 
+    /// <summary>The skill of the latest spent press, or null before the first.</summary>
+    public string? LastSpentSkillId => _skillActions?.LastSpentSkillId;
+
+    /// <summary>The learned movement skill a long W+Shift becomes, or null.</summary>
+    public string? MovementSkillId => _skillActions?.MovementSkillId;
+
     /// <summary>The skill input timing in use, after the long-press check against this player's L1 and dodge.</summary>
     public SkillInputTuning SkillInputTuning => _skillActions?.Input.Tuning ?? new SkillInputTuning();
 
@@ -372,6 +403,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _ExitTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
+        // Not EndPassThrough: siblings may already be out of the tree, so their positions can't be read.
+        foreach (var pushed in _pushedByMovementSkill) DropCollisionException(pushed.Body);
+        _pushedByMovementSkill.Clear();
+        foreach (var body in _separatingFromMovementSkill) DropCollisionException(body);
+        _separatingFromMovementSkill.Clear();
         if (Local == this) Local = null;
         if (_input is not null) _input.BufferCleared -= DropPendingGuardPress;
     }
@@ -440,10 +476,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         problems.AddRange(progress.Problems);
         var launch = progress.Find(LaunchSkillId) is null ? null : LaunchSkillId;
         if (launch is null) problems.Add($"no skill '{LaunchSkillId}' to launch with; S+LMB on the ground is a plain click");
+        // The class's movement skill (the shield charge), which a long forward dodge becomes once it is learned.
+        var movement = progress.Skills.Where(s => s.Role == SkillRole.Movement).Select(s => s.Id).ToList();
+        if (movement.Count > 1) problems.Add($"more than one movement skill ({string.Join(", ", movement)}); a long dodge becomes '{movement[0]}'");
         foreach (var p in problems.Skip(catalog.Problems.Count)) GD.PushWarning($"[player] {Name}: {p}");
         SkillDataProblems = problems;
-        // No Wrath gauge and no movement skill exist in the game yet, so neither is passed.
-        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch);
+        // No Wrath gauge exists in the game yet, so none is passed.
+        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch, movementSkillId: movement.FirstOrDefault());
         SyncPassives();
     }
 
@@ -644,9 +683,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             downAttacks,
             skills);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
-        if ((LastEvents & MotorEvents.SkillStarted) != 0) SkillStartTick = (long)Engine.GetPhysicsFrames();
+        if ((LastEvents & MotorEvents.SkillStarted) != 0)
+        {
+            SkillStartTick = (long)Engine.GetPhysicsFrames();
+            _unmovedByMovementSkill.Clear();
+            EndPassThrough();
+        }
+        if (_pushedByMovementSkill.Count > 0 && (_motor.Chain.Skill?.Data.Role != SkillRole.Movement || _motor.SkillMovesHalted)) EndPassThrough();
         if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
             && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
+        DropPinnedFromPassThrough();
+        DropSeparatedExceptions();
+        // Before the ledge and enemy probes, so they test the velocity the move will actually use.
+        var guarded = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
+        if (guarded != ToGodot(_motor.Velocity)) _motor.SyncVelocity(new System.Numerics.Vector3(guarded.X, guarded.Y, guarded.Z));
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
         // The movement skill pushes enemies aside and halts on its own; every other attack stops at an enemy.
         if (_motor.State == MotorState.Attacking && _motor.Chain.Skill?.Data.Role != SkillRole.Movement && EnemyAhead(_motor.Velocity, (float)delta))
@@ -656,10 +706,17 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (StandsOnFloor && push != System.Numerics.Vector2.Zero && !FloorAhead(new System.Numerics.Vector3(push.X, 0, push.Y), (float)delta))
             _motor.CancelPushback();
 
-        Velocity = ToGodot(_motor.Velocity);
+        Velocity = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
         MoveAndSlide();
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
+        // Running head on into an enemy the movement skill already hit without moving it (an armored heavy, a boss) stops it there.
+        if (_motor.Chain.Skill?.Data.Role == SkillRole.Movement && !_motor.SkillMovesHalted && _unmovedByMovementSkill.Count > 0)
+        {
+            var facing = MoveMath.ToWorld(new System.Numerics.Vector2(0, 1), _motor.Yaw);
+            if (BodyContacts.RanInto(this, TrainingDummy.EnemiesLayer, new Vector3(facing.X, 0, facing.Y), MovementSkillStopContactCos, _unmovedByMovementSkill))
+                _motor.HaltSkillMoves();
+        }
         Rotation = new Vector3(0, _motor.Yaw, 0);
         StepHitboxes();
         UpdateVisual();
@@ -827,10 +884,151 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             DamageDealt += hit.Damage;
         }
         LastHitDealt = hit;
+        if (IsMovementSkillHit(hit))
+        {
+            if (!PushedBy(hit)) _unmovedByMovementSkill.Add(hit.TargetId);
+            else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body && !_pushedByMovementSkill.Any(p => p.Body == body))
+            {
+                _separatingFromMovementSkill.Remove(body);
+                _pushedByMovementSkill.Add(new PushedBody(body, body.GlobalPosition, new Vector3(hit.Push.X, 0f, hit.Push.Y), hit.Reaction.KnockbackDistance,
+                    Math.Max(1, hit.Reaction.KnockbackTicks)));
+                AddCollisionExceptionWith(body);
+                body.AddCollisionExceptionWith(this);
+            }
+        }
         // One swing freezes its attacker once, on its first landed hit; later targets only freeze themselves.
         if (hit.StopsAttacker) StartHitStop(hit);
         HitDealt?.Invoke(hit);
     }
+
+    /// <summary>Ends the pass-through; a body still overlapping the player keeps it until they separate (no depenetration pop).</summary>
+    private void EndPassThrough()
+    {
+        foreach (var pushed in _pushedByMovementSkill)
+        {
+            if (Overlaps(pushed.Body)) _separatingFromMovementSkill.Add(pushed.Body);
+            else DropCollisionException(pushed.Body);
+        }
+        _pushedByMovementSkill.Clear();
+    }
+
+    /// <summary>
+    /// A pushed body that has barely moved (pinned against a wall) is no longer passed through: it counts as unmoved, so running
+    /// head on into it halts the charge. One the player is already inside halts the charge at once and stays passable until they separate.
+    /// </summary>
+    private void DropPinnedFromPassThrough()
+    {
+        for (var i = _pushedByMovementSkill.Count - 1; i >= 0; i--)
+        {
+            var pushed = _pushedByMovementSkill[i];
+            if (IsGone(pushed.Body))
+            {
+                _pushedByMovementSkill.RemoveAt(i);
+                DropCollisionException(pushed.Body);
+                continue;
+            }
+            if (DriveOf(pushed.Body) is not { } state) continue;
+            var elapsed = Math.Min(pushed.Ticks, pushed.Ticks - state.DriveTicksLeft);
+            if (elapsed < MovementSkillPinnedAfterTicks) continue;
+            var moved = BodyContacts.Flat(pushed.Body.GlobalPosition - pushed.From).Length();
+            if (moved >= MovementSkillPinnedShare * pushed.Distance * elapsed / pushed.Ticks) continue;
+            if (!BlockedByStaticWorld(pushed)) continue;
+            _pushedByMovementSkill.RemoveAt(i);
+            _unmovedByMovementSkill.Add(pushed.Body.GetInstanceId());
+            if (!Overlaps(pushed.Body))
+            {
+                DropCollisionException(pushed.Body);
+                continue;
+            }
+            _separatingFromMovementSkill.Add(pushed.Body);
+            _motor.HaltSkillMoves();
+        }
+    }
+
+    /// <summary>Whether a short move of the pushed body along its push runs into static world geometry (not another body).</summary>
+    private static bool BlockedByStaticWorld(PushedBody pushed)
+    {
+        if (pushed.Body is not CharacterBody3D body || pushed.Direction.LengthSquared() < 1e-6f) return false;
+        var probe = pushed.Direction.Normalized() * Mathf.Max(0.1f, pushed.Distance / pushed.Ticks);
+        // Freed here, not by the GC (see BodyContacts.Probe).
+        using var hit = new KinematicCollision3D();
+        if (!body.TestMove(body.GlobalTransform, probe, hit, body.SafeMargin, false, 4)) return false;
+        var minWall = Mathf.Cos(body.FloorMaxAngle);
+        for (var i = 0; i < hit.GetCollisionCount(); i++)
+            if (hit.GetCollider(i) is CollisionObject3D and not CharacterBody3D and var other && (other.CollisionLayer & StaticWorldLayers) != 0
+                && hit.GetNormal(i).Dot(body.UpDirection) < minWall) return true;
+        return false;
+    }
+
+    private void DropSeparatedExceptions()
+    {
+        for (var i = _separatingFromMovementSkill.Count - 1; i >= 0; i--)
+        {
+            var body = _separatingFromMovementSkill[i];
+            if (!IsGone(body) && Overlaps(body)) continue;
+            _separatingFromMovementSkill.RemoveAt(i);
+            DropCollisionException(body);
+        }
+    }
+
+    /// <summary>The velocity without its part toward a body the player still overlaps, so it can only move out of it, never through.</summary>
+    private Vector3 NotDeeperIntoSeparating(Vector3 velocity)
+    {
+        foreach (var body in _separatingFromMovementSkill)
+        {
+            if (IsGone(body)) continue;
+            var toward = BodyContacts.Flat(body.GlobalPosition - GlobalPosition);
+            if (toward.LengthSquared() < 1e-8f) continue;
+            toward = toward.Normalized();
+            var along = velocity.Dot(toward);
+            if (along > 0f) velocity -= toward * along;
+        }
+        return velocity;
+    }
+
+    private void DropCollisionException(PhysicsBody3D body)
+    {
+        if (!IsInstanceValid(body)) return;
+        RemoveCollisionExceptionWith(body);
+        body.RemoveCollisionExceptionWith(this);
+    }
+
+    /// <summary>Freed, out of the tree, dead, or off every collision layer: a corpse pins nothing and blocks nothing.</summary>
+    private static bool IsGone(PhysicsBody3D body) =>
+        !IsInstanceValid(body) || !body.IsInsideTree() || body.CollisionLayer == 0 || body is Enemy { IsDead: true } || DriveOf(body) is { State: TargetState.Dead };
+
+    private bool Overlaps(PhysicsBody3D body) =>
+        !IsGone(body) && BodyContacts.Flat(body.GlobalPosition - GlobalPosition).Length() < OwnFlatRadius + BodyContacts.FlatRadius(body);
+
+    // The player's own collision shapes don't change at runtime, so their radius is read once.
+    private float OwnFlatRadius => _ownFlatRadius ??= BodyContacts.FlatRadius(this);
+    private float? _ownFlatRadius;
+
+    private static TargetStateMachine? DriveOf(GodotObject body) => body switch
+    {
+        Enemy enemy => enemy.State,
+        TrainingDummy dummy => dummy.State,
+        _ => null,
+    };
+
+    private bool IsMovementSkillHit(HitEvent hit)
+    {
+        if (_motor.Chain.Skill is not { Data.Role: SkillRole.Movement } skill) return false;
+        for (var i = 1; i <= skill.Hits.Count; i++)
+            if (hit.AttackId == SkillData.HitId(skill.Id, i)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// Whether this hit moved its target and started its knockback (the target applies the hit before this event), not an
+    /// older slide still running on a target that absorbed it.
+    /// </summary>
+    private static bool PushedBy(HitEvent hit) => InstanceFromId(hit.TargetId) switch
+    {
+        Enemy enemy => enemy.State.LastHitPushed,
+        TrainingDummy dummy => dummy.State.LastHitPushed,
+        _ => false,
+    };
 
     /// <summary>Freezes the player's gameplay clock for a landed hit's hit-stop (dealt or taken; overlaps take the max).</summary>
     private void StartHitStop(HitEvent hit)

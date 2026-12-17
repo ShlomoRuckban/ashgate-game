@@ -31,6 +31,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         Whirl,
         Hook,
         RisingSlash,
+        ShieldCharge,
         DownAttack,
         Hop,
         Jump,
@@ -51,6 +52,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         (Act.Whirl, "warrior.whirl"),
         (Act.Hook, "warrior.hook"),
         (Act.RisingSlash, "warrior.rising_slash"),
+        (Act.ShieldCharge, "warrior.shield_charge"),
     ];
 
     // Ticks an action may wait for its press to take effect before the string counts as impossible.
@@ -61,7 +63,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
 
     /// <param name="Skills">
     /// The skills one player fires from inputs (the launcher on <c>S+L</c>, the shield blast on <c>S+R</c>, the side swing on
-    /// A + long LMB, the others from skillbar keys 1 to 4), each at the rank and picks with the most hit-stop, with the shipped
+    /// A + long LMB, the others from skillbar keys 1 to 5), each at the rank and picks with the most hit-stop, with the shipped
     /// skill input tuning and full MP.
     /// </param>
     private sealed record Shipped(AttackChainTuning Attacks, DodgeTuning Dodge, GuardTuning Guard, IReadOnlyList<SkillData> SkillData,
@@ -238,7 +240,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     private static string? SlotSkill(int slot) => slot >= 1 && slot <= KeySkills.Length ? KeySkills[slot - 1].Id : null;
 
     private static bool Lands(Act act) => act is Act.Left or Act.Right or Act.Launcher or Act.ShieldBlast or Act.SideSwing
-        or Act.Lunge or Act.Whirl or Act.Hook or Act.RisingSlash;
+        or Act.Lunge or Act.Whirl or Act.Hook or Act.RisingSlash or Act.ShieldCharge;
 
     private static bool Do(AttackSim sim, Act act)
     {

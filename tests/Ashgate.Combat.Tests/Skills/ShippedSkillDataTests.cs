@@ -228,7 +228,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         {
             var mp = ShippedSkills.Mp();
             mp = mp with { MaxMp = mp.MaxMp + ShippedSkills.Levels().MaxMpBonusAt(level) };
-            problems.AddRange(SkillFeel.Problems(skills, ShippedSkills.Attacks(), mp, ShippedSkills.Feel(), ShippedSkills.Dodge(), feelPool)
+            problems.AddRange(SkillFeel.Problems(skills, ShippedSkills.Attacks(), mp, ShippedSkills.Feel(), ShippedSkills.Dodge(), feelPool, ShippedSkills.Input().LongPressTicks)
                 .Select(p => $"level {level}: {p}"));
             var pool = mp.MaxMp + (feelPool == FeelPool.Cap ? PassiveEffects.AtMaxRank(skills).MaxMp : 0);
             foreach (var r in SkillFeel.RotationDrains(skills, pool, mp.RegenPerSecond, ShippedSkills.Feel()))
@@ -237,6 +237,28 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         }
         foreach (var line in problems) output.WriteLine(line);
         Assert.Empty(problems);
+    }
+
+    /// <summary>
+    /// The longest protected chain of the shipped skills and dodge: a charge halted on its last move tick keeps its super armor
+    /// to tick 27 (28 ticks), then a buffered S+RMB's guard window (22) follows; the dodge only joins on its long-press tick.
+    /// A long press of 16 would join the charge to the dodge's invulnerability (12 + 28 + 22 = 62), over the cap.
+    /// </summary>
+    [Fact]
+    public void The_shipped_protected_chain_counts_the_halted_charge_and_the_real_long_press_tick()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var feel = ShippedSkills.Feel();
+        var run = SkillFeel.LongestProtected(skills, feel.MaxProtectedTicks * 2, ShippedSkills.Dodge(), feel.MaxSearchStates, longPressTicks: ShippedSkills.Input().LongPressTicks);
+        output.WriteLine($"shipped: {run}");
+        Assert.True(run.Ticks >= 50, $"{run}");
+        Assert.True(run.Ticks <= feel.MaxProtectedTicks, $"{run}");
+
+        var early = SkillFeel.LongestProtected(skills, feel.MaxProtectedTicks * 2, ShippedSkills.Dodge(), feel.MaxSearchStates, longPressTicks: 16);
+        output.WriteLine($"long press 16: {early}");
+        Assert.True(early.Ticks > feel.MaxProtectedTicks, $"{early}");
+        Assert.Contains(SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), feel, ShippedSkills.Dodge(), longPressTicks: 16),
+            line => line.StartsWith("chaining the skills and the dodge gives"));
     }
 
     [Fact]
@@ -314,7 +336,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         var cap = ShippedSkills.Feel().MaxProtectedTicks;
         foreach (var skill in ShippedSkills.Load(out _))
         {
-            var windows = new[] { skill.GuardWindow, skill.SuperArmorWindow, skill.InvulnerableWindow }.Where(w => !w.IsEmpty).ToList();
+            var windows = new[] { skill.GuardWindow, skill.ProtectedSuperArmorWindow, skill.InvulnerableWindow }.Where(w => !w.IsEmpty).ToList();
             if (!skill.SuperArmorWindow.IsEmpty) Assert.InRange(skill.SuperArmorResistance, 0, 50);
             if (windows.Count == 0) continue;
             // From the first protected tick to the last, gaps counted too: never shorter than the real run.
@@ -495,7 +517,9 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         var skills = ShippedSkills.Load(out _);
         var feel = ShippedSkills.Feel();
         Assert.Equal(Skillbar.SlotCount, feel.RotationSlots);
-        Assert.Equal(skills.Where(s => !s.IsPassive).Select(s => s.Id).Order(), SkillFeel.RotationSet(skills, feel.RotationSlots).Select(s => s.Id).Order());
+        // Every shipped skill but the movement skill and the passives, which take no part.
+        Assert.Contains(skills, s => s.Role == SkillRole.Movement);
+        Assert.Equal(skills.Where(s => s.Role != SkillRole.Movement && !s.IsPassive).Select(s => s.Id).Order(), SkillFeel.RotationSet(skills, feel.RotationSlots).Select(s => s.Id).Order());
         // With two slots: the basic set, then the two skills draining the most MP per tick at rank 1.
         var two = SkillFeel.RotationSet(skills, 2).Select(s => s.Id).ToList();
         Assert.Equal(5, two.Count);

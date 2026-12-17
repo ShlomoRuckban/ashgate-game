@@ -158,6 +158,12 @@ public sealed class CharacterMotor
     // The direction held on the press that started the running skill.
     private Direction _skillPressDirection;
 
+    // The running skill was halted (HaltSkillMoves); cleared when the next skill starts.
+    private bool _skillMovesHalted;
+
+    // The halt came inside the skill's super armor window, which then lasts until the skill ends.
+    private bool _haltedInSuperArmor;
+
     private enum LongPressFrom
     {
         None,
@@ -266,9 +272,10 @@ public sealed class CharacterMotor
 
     /// <summary>
     /// In a running skill's super armor window, as of the last <see cref="Step"/>: a landed hit has no effect here
-    /// (<see cref="TakeHit"/>), from any attack.
+    /// (<see cref="TakeHit"/>), from any attack. A skill with <see cref="SkillData.KeepsSuperArmorWhenHalted"/> halted inside
+    /// that window (<see cref="HaltSkillMoves"/>) keeps it through the recovery it skipped to, until it ends.
     /// </summary>
-    public bool HasSuperArmor => InSkillWindow(s => s.SuperArmorWindow);
+    public bool HasSuperArmor => InSkillWindow(s => s.SuperArmorWindow) || (_haltedInSuperArmor && SkillMovesHalted);
 
     /// <summary>The resolver's <see cref="TargetSnapshot.SuperArmor"/>: the running skill's damage resistance in its super armor window, else null.</summary>
     public int? SuperArmorResistance => HasSuperArmor ? Chain.Skill!.Data.SuperArmorResistance : null;
@@ -478,7 +485,8 @@ public sealed class CharacterMotor
             actions.DropHolster();
             StartDodge(input, press);
             events |= MotorEvents.DodgeStarted;
-            if (_onFloor && input.DodgeHeld && skills is not null && skills.TryFindMovementLongPress(press, out var charge))
+            // Holstered, a long W+Shift stays a plain dodge: the charge fires holstered only from its key.
+            if (_onFloor && !Holstered && input.DodgeHeld && skills is not null && skills.TryFindMovementLongPress(press, out var charge))
                 BeginLongPress(LongPressFrom.Dodge, charge);
         }
 
@@ -612,6 +620,24 @@ public sealed class CharacterMotor
         _attackDrift = Vector2.Zero;
         Velocity = new Vector3(0f, Velocity.Y, 0f);
     }
+
+    /// <summary>
+    /// The running skill moves no more and skips to its recovery (<see cref="AttackChain.SkipToRecovery"/>): its lunge, its
+    /// <see cref="SkillData.Moves"/> and the carried drift stop from this tick, and its windows end with this tick, except super
+    /// armor for a skill with <see cref="SkillData.KeepsSuperArmorWhenHalted"/>, which a halt inside it keeps until the skill ends
+    /// (the shield charge meeting a target that doesn't move, which may be winding up a swing). Call after <see cref="Step"/>; does nothing unless a skill runs. The next skill moves again.
+    /// </summary>
+    public void HaltSkillMoves()
+    {
+        if (State != MotorState.Attacking || !Chain.IsSkill) return;
+        _haltedInSuperArmor = HasSuperArmor && Chain.Skill!.Data.KeepsSuperArmorWhenHalted;
+        _skillMovesHalted = true;
+        StopAttackMotion();
+        Chain.SkipToRecovery();
+    }
+
+    /// <summary>The running skill was halted (<see cref="HaltSkillMoves"/>) and moves no more until it ends.</summary>
+    public bool SkillMovesHalted => _skillMovesHalted && State == MotorState.Attacking && Chain.IsSkill;
 
     /// <summary>
     /// A block: from the next <see cref="Step"/>, pushes the raised guard back along
@@ -1008,6 +1034,8 @@ public sealed class CharacterMotor
         if (!directionHeld) return false;
         var airborne = !_onFloor;
         var read = skills.ReadLongPress(candidate, airborne);
+        // A learned movement skill refused for its cooldown or MP shows the same cue as a refused key; the dodge goes on.
+        if (from == LongPressFrom.Dodge && read.Refusal.DimsSlot()) skills.CountRefusedLongPress(read);
         if (read.Outcome != SkillPressOutcome.Fire || !TryStartSkill(input, actions, attacks, skills, read.Skill!, candidate.Press, airborne, out started)) return false;
         skills.UseKeysFor(candidate.SkillId);
         // The movement skill goes along the dodge it cut short.
@@ -1054,6 +1082,15 @@ public sealed class CharacterMotor
         actions.DropHolster();
         attacks?.DropAttacks();
         EnterAttack(input, press);
+        // The movement skill goes along the camera's forward, a direction held or not; from a long dodge TryLongPress turns it to the dodge's.
+        // It carries no momentum either, so it covers exactly its data distance in a straight line.
+        if (skill.Data.Role == SkillRole.Movement)
+        {
+            Yaw = MoveMath.WrapAngle(input.CameraYaw);
+            _attackDrift = Vector2.Zero;
+        }
+        _skillMovesHalted = false;
+        _haltedInSuperArmor = false;
         _skillPressDirection = press.Direction;
         var launcher = skill.Id == skills.LaunchSkillId;
         Chain.StartSkill(skill, launcher);
@@ -1148,7 +1185,8 @@ public sealed class CharacterMotor
             ? target.LengthSquared() > 1e-6f ? t.AirAcceleration : t.AirDeceleration
             : hasInput ? t.GroundAcceleration : t.GroundDeceleration;
         _attackDrift = MoveMath.MoveToward(_attackDrift, target, rate * delta);
-        var along = (Chain.Phase is AttackPhase.Startup or AttackPhase.Active ? attack.LungePerTick : 0f) + SkillMovePerTick();
+        if (SkillMovesHalted) _attackDrift = Vector2.Zero;
+        var along = SkillMovesHalted ? 0f : (Chain.Phase is AttackPhase.Startup or AttackPhase.Active ? attack.LungePerTick : 0f) + SkillMovePerTick();
         var lunge = along != 0f ? MoveMath.ToWorld(new Vector2(0, 1), Yaw) * (along / delta) : Vector2.Zero;
         var horizontal = _attackDrift + lunge;
         // A slam that landed on an enemy slides off it during the recovery instead of standing there.

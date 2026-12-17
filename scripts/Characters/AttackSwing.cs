@@ -83,6 +83,10 @@ public sealed class AttackSwing
     {
         ["warrior.shield_blast"] = _ => ShieldBash,
         ["warrior.side_swing"] = side => side == Direction.Right ? SlashLeftToRight : SlashRightToLeft,
+        ["warrior.lunge"] = _ => Thrust,
+        ["warrior.whirl"] = _ => SlashRightToLeft,
+        ["warrior.hook"] = _ => SlashLeftToRight,
+        ["warrior.rising_slash"] = _ => Uppercut,
         ["warrior.shield_charge"] = _ => ShieldBash,
     };
 

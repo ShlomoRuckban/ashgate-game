@@ -73,14 +73,24 @@ public class SkillFeelTests
         Assert.Equal(23.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000, new AttackChainTuning()));
         Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000, NoSkillLink()));
         Assert.Equal(34.0 / 60, SkillFeel.RotationEmptySeconds([rise, bulwark], 20, 0, 6000));
+    }
 
-        // The same through the checks: 23 ticks is inside 0.21-0.39 s, 34 isn't.
-        var set = new[] { Rise with { Ranks = [], Milestones = [] }, Bulwark with { MpCost = 10, Ranks = [], Milestones = [] } }
-            .Select(s => s.Sanitized(out _)).ToList();
-        var mp = new MpTuning { MaxMp = 20, RegenPerSecond = 0 };
-        var tuning = new SkillFeelTuning { RotationEmptySeconds = 0.3, RotationTolerance = 0.3 };
-        Assert.DoesNotContain(SkillFeel.Problems(set, new AttackChainTuning(), mp, tuning), line => line.StartsWith("rotation"));
-        Assert.Contains(SkillFeel.Problems(set, NoSkillLink(), mp, tuning), line => line.StartsWith("rotation at rank 1 empties"));
+    [Fact]
+    public void The_rotation_check_judges_how_long_a_full_pool_lasts_at_the_sustained_drain()
+    {
+        // The sample set drains 10.25 MP/s against 5 regen: a full pool of 100 lasts 19.0 s, whatever the opening does.
+        Assert.DoesNotContain(Problems(SkillSamples.Set, new SkillFeelTuning { RotationEmptySeconds = 19, RotationTolerance = 0.05 }),
+            line => line.StartsWith("rotation at rank 1"));
+        Assert.Contains(Problems(SkillSamples.Set, new SkillFeelTuning { RotationEmptySeconds = 30, RotationTolerance = 0.3 }),
+            line => line.StartsWith("rotation at rank 1: a full pool of 100 MP lasts 19.0 s"));
+        // An opening burst (50 MP) above max MP (40) doesn't decide it: 40 MP last 7.6 s.
+        var small = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(),
+            new MpTuning { MaxMp = 40 }, new SkillFeelTuning { RotationEmptySeconds = 7.6, RotationTolerance = 0.05 });
+        Assert.DoesNotContain(small, line => line.StartsWith("rotation at rank 1"));
+        // Regen at or above the drain never empties the pool.
+        var slow = SkillFeel.Problems(SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList(), new AttackChainTuning(),
+            new MpTuning { RegenPerSecond = 20 }, new SkillFeelTuning());
+        Assert.Contains(slow, line => line.StartsWith("rotation at rank 1 never empties 100 MP"));
     }
 
     [Fact]
@@ -166,6 +176,34 @@ public class SkillFeelTests
         var skills = SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList();
         Assert.Contains(SkillFeel.Problems(skills, chains, new MpTuning(), tuning), line => line.StartsWith("warrior.rise.r1 then R1 deals"));
         Assert.DoesNotContain(SkillFeel.Problems(skills, NoSkillLink(), new MpTuning(), tuning), line => line.StartsWith("warrior.rise"));
+    }
+
+    [Fact]
+    public void A_skills_own_damage_share_floor_replaces_the_tunings_for_that_skill_only()
+    {
+        var chains = new AttackChainTuning();
+        var tuning = new SkillFeelTuning { MinDamageShare = 5, MaxDamageShare = 10, RotationTolerance = 1 };
+        List<string> RiseLines(SkillData rise) => SkillFeel.Problems(
+            SkillSamples.Set.Select(s => s.Id == Rise.Id ? rise : s).Select(s => s.Sanitized(out _)).ToList(), chains, new MpTuning(), tuning);
+
+        Assert.Contains(RiseLines(Rise), line => line.StartsWith("warrior.rise") && line.Contains("outside 5-10"));
+        var own = RiseLines(Rise with { MinDamageShare = 0.1 });
+        Assert.DoesNotContain(own, line => line.StartsWith("warrior.rise"));
+        // Every other damaging skill still answers to the tuning's floor.
+        Assert.Contains(own, line => line.StartsWith("warrior.lunge") && line.Contains("outside 5-10"));
+    }
+
+    [Fact]
+    public void A_skills_damage_share_floor_out_of_range_falls_back_to_the_tunings()
+    {
+        Assert.Equal(-1, (Rise with { MinDamageShare = -7 }).Sanitized(out var problems).MinDamageShare);
+        Assert.Empty(problems);
+        Assert.Equal(0.3, (Rise with { MinDamageShare = 0.3 }).Sanitized(out _).MinDamageShare);
+        foreach (var bad in new[] { double.NaN, SkillFeelTuning.MaxShare + 1 })
+        {
+            Assert.Equal(-1, (Rise with { MinDamageShare = bad }).Sanitized(out problems).MinDamageShare);
+            Assert.Contains(problems, line => line.Contains(nameof(SkillData.MinDamageShare)));
+        }
     }
 
     [Fact]
@@ -271,6 +309,47 @@ public class SkillFeelTests
         var noProtected = new SkillFeelTuning { MaxProtectedTicks = 0 }.Sanitized(out problems);
         Assert.Equal(d.MaxProtectedTicks, noProtected.MaxProtectedTicks);
         Assert.Single(problems);
+        var slots = new SkillFeelTuning { RotationSlots = -1 }.Sanitized(out problems);
+        Assert.Equal(d.RotationSlots, slots.RotationSlots);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void The_rotation_counts_only_the_slot_count_of_skills_that_need_a_slot()
+    {
+        // Rise and Bulwark have sequences; three lunges need a slot, the costliest per tick being "heavy", then "lunge", then "light".
+        var heavy = SkillSamples.Lunge with { Id = "warrior.heavy", MpCost = 40 };
+        var light = SkillSamples.Lunge with { Id = "warrior.light", MpCost = 5 };
+        SkillData[] set = [light, .. SkillSamples.Set, heavy];
+        Assert.Equal(set.Select(s => s.Id), SkillFeel.RotationSet(set, 100).Select(s => s.Id));
+        Assert.Equal(["warrior.lunge", "warrior.rise", "warrior.bulwark", "warrior.heavy"], SkillFeel.RotationSet(set, 2).Select(s => s.Id));
+        Assert.Equal(["warrior.rise", "warrior.bulwark", "warrior.heavy"], SkillFeel.RotationSet(set, 1).Select(s => s.Id));
+        Assert.Equal(["warrior.rise", "warrior.bulwark"], SkillFeel.RotationSet(set, 0).Select(s => s.Id));
+    }
+
+    [Fact]
+    public void The_rotation_drain_gives_the_opening_burst_and_the_sustained_net_drain_of_the_played_set()
+    {
+        var set = SkillSamples.Set.Select(s => s.Sanitized(out _)).ToList();
+        var rank1 = SkillFeel.RotationDrains(set, 100, 5, new SkillFeelTuning()).Single(r => r.Name == "rank 1");
+        // Lunge 20 MP / 300 ticks, Rise 15 / 240, Bulwark 15 / 360: 4 + 3.75 + 2.5 MP/s.
+        Assert.Equal((3, 50), (rank1.Skills, rank1.BurstMp));
+        Assert.Equal(10.25, rank1.DrainPerSecond, 9);
+        Assert.Equal(5.25, rank1.NetPerSecond, 9);
+        Assert.Equal(100 / 5.25, rank1.FullPoolSeconds, 9);
+        // Without a slot the lunge sits out; regen above the drain never empties the pool.
+        var slotless = SkillFeel.RotationDrains(set, 100, 7, new SkillFeelTuning { RotationSlots = 0 }).Single(r => r.Name == "rank 1");
+        Assert.Equal((2, 30), (slotless.Skills, slotless.BurstMp));
+        Assert.Equal(double.PositiveInfinity, slotless.FullPoolSeconds);
+    }
+
+    [Fact]
+    public void A_skill_costing_more_than_max_mp_is_reported()
+    {
+        Assert.DoesNotContain(Problems(SkillSamples.Set), line => line.Contains("more than max MP"));
+        var dear = SkillSamples.Lunge with { Id = "warrior.dear", MpCost = 101 };
+        Assert.Contains(Problems([.. SkillSamples.Set, dear], new SkillFeelTuning { RotationTolerance = 1 }),
+            line => line.StartsWith("warrior.dear.r1") && line.Contains("101 MP, more than max MP 100"));
     }
 
     [Fact]

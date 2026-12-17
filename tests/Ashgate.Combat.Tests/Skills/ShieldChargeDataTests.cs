@@ -94,15 +94,18 @@ public class ShieldChargeDataTests(ITestOutputHelper output)
     public void The_movement_skill_takes_no_part_in_the_mp_rotation()
     {
         var skills = ShippedSkills.Load(out _);
-        var fighting = skills.Where(s => s.Role != SkillRole.Movement).Select(s => s.Resolve(1)).ToList();
+        var feel = ShippedSkills.Feel();
         var mp = ShippedSkills.Mp();
-        var with = SkillFeel.RotationEmptySeconds([.. fighting, Charge().Resolve(1)], mp.MaxMp, mp.RegenPerSecond, 7200, ShippedSkills.Attacks());
-        var without = SkillFeel.RotationEmptySeconds(fighting, mp.MaxMp, mp.RegenPerSecond, 7200, ShippedSkills.Attacks());
-        // The same data as a plain skillbar skill drains MP sooner, so the role alone keeps it out.
-        var asNormal = SkillFeel.RotationEmptySeconds([.. fighting, (Charge() with { Role = SkillRole.Normal }).Resolve(1)], mp.MaxMp, mp.RegenPerSecond, 7200,
-            ShippedSkills.Attacks());
-        output.WriteLine($"rotation: {without} s without, {with} s with the charge, {asNormal} s with it as a normal skill");
+        var fighting = skills.Where(s => s.Role != SkillRole.Movement).ToList();
+        Assert.DoesNotContain(SkillFeel.RotationSet(skills, feel.RotationSlots), s => s.Id == ChargeId);
+        var with = SkillFeel.RotationDrains(skills, mp.MaxMp, mp.RegenPerSecond, feel);
+        var without = SkillFeel.RotationDrains(fighting, mp.MaxMp, mp.RegenPerSecond, feel);
+        // The same data as a plain skillbar skill drains MP faster, so the role alone keeps it out.
+        var asNormal = SkillFeel.RotationDrains([.. fighting, Charge() with { Role = SkillRole.Normal }], mp.MaxMp, mp.RegenPerSecond, feel);
+        output.WriteLine($"rank 1 drain: {without[0].DrainPerSecond:F2} MP/s without, {with[0].DrainPerSecond:F2} with the charge, {asNormal[0].DrainPerSecond:F2} with it as a normal skill");
         Assert.Equal(without, with);
-        Assert.True(asNormal < without);
+        Assert.All(asNormal.Zip(without), p => Assert.True(p.First.DrainPerSecond > p.Second.DrainPerSecond, p.First.Name));
+        Assert.Equal(SkillFeel.RotationEmptySeconds(fighting.Select(s => s.Resolve(1)).ToList(), mp.MaxMp, mp.RegenPerSecond, 7200, ShippedSkills.Attacks()),
+            SkillFeel.RotationEmptySeconds([.. fighting.Select(s => s.Resolve(1)), Charge().Resolve(1)], mp.MaxMp, mp.RegenPerSecond, 7200, ShippedSkills.Attacks()));
     }
 }

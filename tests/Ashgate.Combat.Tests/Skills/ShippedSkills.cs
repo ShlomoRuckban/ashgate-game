@@ -124,6 +124,7 @@ internal static partial class ShippedSkills
         {
             RotationEmptySeconds = Tres.Float(f, "RotationEmptySeconds", (float)d.RotationEmptySeconds),
             RotationTolerance = Tres.Float(f, "RotationTolerance", (float)d.RotationTolerance),
+            RotationSlots = Tres.Int(f, "RotationSlots", d.RotationSlots),
             MinDamageShare = Tres.Float(f, "MinDamageShare", (float)d.MinDamageShare),
             MaxDamageShare = Tres.Float(f, "MaxDamageShare", (float)d.MaxDamageShare),
             MaxProtectedTicks = Tres.Int(f, "MaxProtectedTicks", d.MaxProtectedTicks),
@@ -217,6 +218,7 @@ internal static partial class ShippedSkills
             Hits = file.Refs(f, "Hits").Select(ToHit).ToArray(),
             CancelInto = Tres.Strings(f, "CancelInto"),
             CancelledByAttacks = (SkillAttackCancels)Tres.Int(f, "CancelledByAttacks", (int)d.CancelledByAttacks),
+            MinDamageShare = Tres.Float(f, "MinDamageShare", (float)d.MinDamageShare),
             HoversInAir = Tres.Bool(f, "HoversInAir", d.HoversInAir),
             GuardWindow = Window(f, "GuardWindow"),
             PerfectGuardTicks = Tres.Int(f, "PerfectGuardTicks", d.PerfectGuardTicks),

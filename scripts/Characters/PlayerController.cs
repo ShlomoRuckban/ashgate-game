@@ -647,6 +647,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
             && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
+        // The movement skill pushes enemies aside and halts on its own; every other attack stops at an enemy.
+        if (_motor.State == MotorState.Attacking && _motor.Chain.Skill?.Data.Role != SkillRole.Movement && EnemyAhead(_motor.Velocity, (float)delta))
+            _motor.StopAttackMotion();
         // A block's pushback never carries the guard off a ledge.
         var push = _motor.PushbackVelocity;
         if (StandsOnFloor && push != System.Numerics.Vector2.Zero && !FloorAhead(new System.Numerics.Vector3(push.X, 0, push.Y), (float)delta))
@@ -690,6 +693,24 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var ahead = GlobalPosition + step / length * (length + LedgeProbeMargin);
         using var query = PhysicsRayQueryParameters3D.Create(ahead + Vector3.Up * LedgeProbeDepth, ahead + Vector3.Down * LedgeProbeDepth, LedgeProbeMask);
         return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
+    }
+
+    private const int EnemyProbeContacts = 4;
+
+    /// <summary>
+    /// Whether this tick's horizontal <paramref name="velocity"/> would run the body into an enemy, so an attack's lunge
+    /// or drift ends at the enemy instead of sliding around it and past its own hitbox.
+    /// </summary>
+    private bool EnemyAhead(System.Numerics.Vector3 velocity, float delta)
+    {
+        var step = new Vector3(velocity.X, 0, velocity.Z) * delta;
+        if (step.LengthSquared() < 1e-10f) return false;
+        using var collision = new KinematicCollision3D();
+        // Several contacts, so a wall or ally touched on the same tick can't hide the enemy.
+        if (!TestMove(GlobalTransform, step, collision, maxCollisions: EnemyProbeContacts)) return false;
+        for (var i = 0; i < collision.GetCollisionCount(); i++)
+            if (collision.GetCollider(i) is CollisionObject3D body && (body.CollisionLayer & TrainingDummy.EnemiesLayer) != 0) return true;
+        return false;
     }
 
     /// <summary>

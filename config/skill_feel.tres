@@ -4,8 +4,9 @@
 
 [resource]
 script = ExtResource("1_feel")
-RotationEmptySeconds = 20.0
-RotationTolerance = 0.5
+RotationEmptySeconds = 7.0
+RotationTolerance = 0.25
+RotationSlots = 9
 MinDamageShare = 0.5
 MaxDamageShare = 2.5
 MaxProtectedTicks = 60

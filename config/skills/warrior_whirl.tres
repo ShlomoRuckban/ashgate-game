@@ -1,0 +1,158 @@
+[gd_resource type="Resource" load_steps=22 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillRankData.cs" id="4_rank"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillMilestoneData.cs" id="5_milestone"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillModifierData.cs" id="6_modifier"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "Whirl"
+StartupTicks = 6
+ActiveTicks = 18
+RecoveryTicks = 14
+ChainWindowStart = 24
+ChainWindowEnd = 37
+CancelWindowStart = 24
+CancelWindowEnd = 37
+CancelledBy = 5
+Damage = 0
+LungeDistance = 0.0
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 6
+WindowEnd = 7
+Damage = 5
+HitboxOffset = Vector3(0, 1, 0)
+HitboxSize = Vector3(3.4, 1.6, 3.4)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit2"]
+script = ExtResource("2_hit")
+WindowStart = 10
+WindowEnd = 11
+Damage = 5
+HitboxOffset = Vector3(0, 1, 0)
+HitboxSize = Vector3(3.4, 1.6, 3.4)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit3"]
+script = ExtResource("2_hit")
+WindowStart = 14
+WindowEnd = 15
+Damage = 5
+HitboxOffset = Vector3(0, 1, 0)
+HitboxSize = Vector3(3.4, 1.6, 3.4)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit4"]
+script = ExtResource("2_hit")
+WindowStart = 18
+WindowEnd = 19
+Damage = 6
+HitboxOffset = Vector3(0, 1, 0)
+HitboxSize = Vector3(3.4, 1.6, 3.4)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit5"]
+script = ExtResource("2_hit")
+WindowStart = 22
+WindowEnd = 23
+Damage = 7
+HitboxOffset = Vector3(0, 1, 0)
+HitboxSize = Vector3(3.4, 1.6, 3.4)
+Kind = 0
+HitStopTicks = 3
+KnockbackDistance = 0.4
+KnockbackTicks = 6
+
+[sub_resource type="Resource" id="Resource_rank2"]
+script = ExtResource("4_rank")
+CooldownTicks = 700
+HitDamage = PackedInt32Array(6, 6, 6)
+
+[sub_resource type="Resource" id="Resource_rank3"]
+script = ExtResource("4_rank")
+MpCost = 19
+CooldownTicks = 680
+ExtraHits = [SubResource("Resource_hit4")]
+
+[sub_resource type="Resource" id="Resource_rank4"]
+script = ExtResource("4_rank")
+CooldownTicks = 660
+HitDamage = PackedInt32Array(7, 7, 7, 7)
+
+[sub_resource type="Resource" id="Resource_rank5"]
+script = ExtResource("4_rank")
+MpCost = 18
+CooldownTicks = 640
+ExtraHits = [SubResource("Resource_hit5")]
+
+[sub_resource type="Resource" id="Resource_pull"]
+script = ExtResource("6_modifier")
+Id = "pull"
+PullIn = true
+PullStopDistance = 1.0
+PullDistance = 1.0
+
+[sub_resource type="Resource" id="Resource_wide"]
+script = ExtResource("6_modifier")
+Id = "wide"
+HitboxScale = 1.3
+
+[sub_resource type="Resource" id="Resource_heavy"]
+script = ExtResource("6_modifier")
+Id = "heavy"
+DamagePercent = 25
+
+[sub_resource type="Resource" id="Resource_cheap"]
+script = ExtResource("6_modifier")
+Id = "cheap"
+MpCost = -5
+
+[sub_resource type="Resource" id="Resource_milestone3"]
+script = ExtResource("5_milestone")
+Rank = 3
+Options = [SubResource("Resource_pull"), SubResource("Resource_wide")]
+
+[sub_resource type="Resource" id="Resource_milestone5"]
+script = ExtResource("5_milestone")
+Rank = 5
+Options = [SubResource("Resource_heavy"), SubResource("Resource_cheap")]
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.whirl"
+DisplayName = "Blade Circle"
+Description = "A key skill: spin in place, hitting everything around you several times."
+ClassId = "warrior"
+Section = 0
+Role = 0
+StartsOn = 0
+MpCost = 20
+CooldownTicks = 720
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1"), SubResource("Resource_hit2"), SubResource("Resource_hit3")]
+CancelledByAttacks = 3
+MaxRank = 5
+Ranks = [SubResource("Resource_rank2"), SubResource("Resource_rank3"), SubResource("Resource_rank4"), SubResource("Resource_rank5")]
+Milestones = [SubResource("Resource_milestone3"), SubResource("Resource_milestone5")]

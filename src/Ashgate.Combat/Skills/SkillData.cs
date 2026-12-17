@@ -136,6 +136,12 @@ public sealed record SkillData
     public IReadOnlyList<string> CancelInto { get; init; } = [];
 
     /// <summary>
+    /// Lowest damage per tick the skill feel check allows this skill, as a share of the plain LMB chain's, in place of
+    /// <see cref="SkillFeelTuning.MinDamageShare"/>; negative: that one.
+    /// </summary>
+    public double MinDamageShare { get; init; } = -1;
+
+    /// <summary>
     /// The basic attacks that may cut the skill short inside its frames' <see cref="AttackData.ChainWindow"/>, on the floor
     /// (a click there starts that button's step 1); none: no basic attack cancels it, so it finishes.
     /// </summary>
@@ -547,6 +553,12 @@ public sealed record SkillData
             return clamped;
         }
         var resistance = Clamped(SuperArmorResistance, 0, 100, nameof(SuperArmorResistance));
+        var minShare = MinDamageShare < 0 ? -1 : MinDamageShare;
+        if (double.IsNaN(minShare) || minShare > SkillFeelTuning.MaxShare)
+        {
+            Add($"{nameof(MinDamageShare)} {MinDamageShare} must be 0 to {SkillFeelTuning.MaxShare} (negative: the feel tuning's); using the feel tuning's");
+            minShare = -1;
+        }
         var perfectGuard = Clamped(PerfectGuardTicks, 0, MaxPerfectGuardTicks, nameof(PerfectGuardTicks));
         var cooldown = Range(CooldownTicks, 0, MaxCooldownTicks, d.CooldownTicks, nameof(CooldownTicks));
         if (role == SkillRole.Ultimate)
@@ -800,6 +812,7 @@ public sealed record SkillData
             Hits = baseHits,
             CancelInto = cancelInto,
             CancelledByAttacks = attackCancels,
+            MinDamageShare = minShare,
             HoversInAir = hovers,
             GuardWindow = guardWindow,
             PerfectGuardTicks = perfectGuard,

@@ -26,6 +26,11 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         Launcher,
         ShieldBlast,
         SideSwing,
+        Lunge,
+        Whirl,
+        Hook,
+        RisingSlash,
+        ShieldCharge,
         DownAttack,
         Hop,
         Jump,
@@ -39,6 +44,16 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     private const string ShieldBlastId = "warrior.shield_blast";
     private const string SideSwingId = "warrior.side_swing";
 
+    /// <summary>The skills without a sequence, each fired from its own skillbar key (slot = index + 1).</summary>
+    private static readonly (Act Act, string Id)[] KeySkills =
+    [
+        (Act.Lunge, "warrior.lunge"),
+        (Act.Whirl, "warrior.whirl"),
+        (Act.Hook, "warrior.hook"),
+        (Act.RisingSlash, "warrior.rising_slash"),
+        (Act.ShieldCharge, "warrior.shield_charge"),
+    ];
+
     // Ticks an action may wait for its press to take effect before the string counts as impossible.
     private const int MaxWait = 40;
 
@@ -46,8 +61,9 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     private const int WindowStartLimit = 40;
 
     /// <param name="Skills">
-    /// The basic-set skills one player fires from inputs (the launcher on <c>S+L</c>, the shield blast on <c>S+R</c>, the side swing on
-    /// A + long LMB), each at the rank and picks with the most hit-stop, with the shipped skill input tuning and full MP.
+    /// The skills one player fires from inputs (the launcher on <c>S+L</c>, the shield blast on <c>S+R</c>, the side swing on
+    /// A + long LMB, the others from skillbar keys 1 to 5), each at the rank and picks with the most hit-stop, with the shipped
+    /// skill input tuning and full MP.
     /// </param>
     private sealed record Shipped(AttackChainTuning Attacks, DodgeTuning Dodge, GuardTuning Guard, IReadOnlyList<SkillData> SkillData,
         IReadOnlyDictionary<string, ResolvedSkill> Skills, string LauncherId, SkillInputTuning Input, MpTuning Mp);
@@ -59,28 +75,44 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     {
         var shipped = LoadShipped();
         var budget = ShippedBudget();
-        var best = (Frozen: -1, Script: new List<Act>(), Hits: new List<Hit>());
-        var strings = 0;
+        // A string goes on only while it is shorter than this in world ticks, and its next action waits at most MaxWait, so a skill
+        // whose cooldown is at least the sum can't start twice in one string: trying it again would only fail. Not the launcher's
+        // action: in the air the same S+LMB is the slam, which has no cooldown. The shortest cooldown of any rank and picks counts,
+        // not only the played variant's.
+        var once = Enum.GetValues<Act>().Where(a => a != Act.Launcher && SkillOf(shipped, a) is { } id
+                && shipped.SkillData.Single(s => s.Id == id).AllVariants().Min(v => v.CooldownTicks) >= WindowStartLimit + budget.WindowTicks + MaxWait)
+            .ToHashSet();
 
-        void Search(List<Act> script)
+        // Each first action's strings are searched on their own thread; the results merge in action order, so ties keep the first found.
+        var results = Enum.GetValues<Act>().AsParallel().AsOrdered().Select(first =>
         {
-            foreach (var act in Enum.GetValues<Act>())
-            {
-                // Moves that land nothing only help as a way into the next attack, so two never follow each other.
-                if (!Lands(act) && script.Count > 0 && !Lands(script[^1])) continue;
-                script.Add(act);
-                if (Evaluate(shipped, script) is { } result)
-                {
-                    strings++;
-                    var frozen = DensestWindow(result.Hits, budget.WindowTicks, WindowStartLimit);
-                    if (frozen > best.Frozen) best = (frozen, [.. script], result.Hits);
-                    if (result.WorldTicks < WindowStartLimit + budget.WindowTicks) Search(script);
-                }
-                script.RemoveAt(script.Count - 1);
-            }
-        }
+            var best = (Frozen: -1, Script: new List<Act>(), Hits: new List<Hit>());
+            var strings = 0;
 
-        Search([]);
+            void Search(List<Act> script)
+            {
+                foreach (var act in script.Count == 0 ? [first] : Enum.GetValues<Act>())
+                {
+                    // Moves that land nothing only help as a way into the next attack, so two never follow each other.
+                    if (!Lands(act) && script.Count > 0 && !Lands(script[^1])) continue;
+                    if (once.Contains(act) && script.Contains(act)) continue;
+                    script.Add(act);
+                    if (Evaluate(shipped, script) is { } result)
+                    {
+                        strings++;
+                        var frozen = DensestWindow(result.Hits, budget.WindowTicks, WindowStartLimit);
+                        if (frozen > best.Frozen) best = (frozen, [.. script], result.Hits);
+                        if (result.WorldTicks < WindowStartLimit + budget.WindowTicks) Search(script);
+                    }
+                    script.RemoveAt(script.Count - 1);
+                }
+            }
+
+            Search([]);
+            return (best, strings);
+        }).ToList();
+        var strings = results.Sum(r => r.strings);
+        var best = results.Select(r => r.best).Aggregate((a, b) => b.Frozen > a.Frozen ? b : a);
 
         var described = string.Join(" ", best.Hits.Select(h => $"{h.Attack}@{h.Tick}+{h.HitStop}"));
         output.WriteLine($"{strings} strings; densest: {best.Frozen} frozen ticks in {budget.WindowTicks} ({string.Join(",", best.Script)}: {described})");
@@ -155,6 +187,21 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         Assert.Equal(shipped.Skills[SideSwingId].Hits[0].Hit.HitStopTicks, swingHit.HitStop);
     }
 
+    [Fact]
+    public void Every_key_skill_is_in_the_search_with_each_hit_and_its_hit_stop()
+    {
+        var shipped = LoadShipped();
+        foreach (var (act, id) in KeySkills)
+        {
+            var result = Evaluate(shipped, [act]);
+            Assert.NotNull(result);
+            var expected = shipped.Skills[id].Hits.Select(h => (h.AttackId, h.Hit.HitStopTicks));
+            Assert.Equal(expected, result.Value.Hits.Select(h => (h.Attack, h.HitStop)));
+        }
+        // The multi-hit skill is played at its rank with the most hits.
+        Assert.Equal(5, shipped.Skills["warrior.whirl"].Hits.Count);
+    }
+
     /// <summary>
     /// Plays <paramref name="script"/> on a motor from rest, each action pressed on every tick until it
     /// takes effect (so at its earliest tick), then lets the last attack run out. Every attack but the
@@ -167,7 +214,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         {
             var input = new SkillInput(shipped.SkillData, id => shipped.Skills.GetValueOrDefault(id), shipped.Input);
             Assert.Empty(input.Problems);
-            return new BufferedSkillActions(buffer, input, new SkillUser(shipped.Mp), launchSkillId: shipped.LauncherId);
+            return new BufferedSkillActions(buffer, input, new SkillUser(shipped.Mp), SlotSkill, launchSkillId: shipped.LauncherId);
         });
         var start = sim.Now;
         foreach (var act in script)
@@ -180,12 +227,26 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         return (hits.Select(h => h with { Tick = h.Tick - start }).ToList(), lastActTick + hits.Sum(h => h.HitStop));
     }
 
-    private static bool Lands(Act act) => act is Act.Left or Act.Right or Act.Launcher or Act.ShieldBlast or Act.SideSwing;
+    /// <summary>The skill an action fires, or null for a basic move.</summary>
+    private static string? SkillOf(Shipped shipped, Act act) => act switch
+    {
+        Act.Launcher => shipped.LauncherId,
+        Act.ShieldBlast => ShieldBlastId,
+        Act.SideSwing => SideSwingId,
+        _ => Array.FindIndex(KeySkills, k => k.Act == act) is var i and >= 0 ? KeySkills[i].Id : null,
+    };
+
+    private static string? SlotSkill(int slot) => slot >= 1 && slot <= KeySkills.Length ? KeySkills[slot - 1].Id : null;
+
+    private static bool Lands(Act act) => act is Act.Left or Act.Right or Act.Launcher or Act.ShieldBlast or Act.SideSwing
+        or Act.Lunge or Act.Whirl or Act.Hook or Act.RisingSlash or Act.ShieldCharge;
 
     private static bool Do(AttackSim sim, Act act)
     {
         if (act == Act.Jump) sim.HoldJump = true;
         if (act == Act.SideSwing) return SideSwing(sim);
+        var key = Array.FindIndex(KeySkills, k => k.Act == act);
+        if (key >= 0) return KeySkill(sim, key + 1);
         for (var i = 0; i < MaxWait; i++)
         {
             var events = act switch
@@ -241,6 +302,18 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         }
 
         bool SwingStarted(MotorEvents events) => events.HasFlag(MotorEvents.SkillStarted) && sim.Motor.Chain.Skill?.Id == SideSwingId;
+    }
+
+    /// <summary>The key of <paramref name="slot"/> pressed on every tick until its skill starts; false if it never does.</summary>
+    private static bool KeySkill(AttackSim sim, int slot)
+    {
+        for (var i = 0; i < MaxWait; i++)
+        {
+            var events = sim.Key(slot);
+            if (events.HasFlag(MotorEvents.Landed)) sim.HoldJump = false;
+            if (events.HasFlag(MotorEvents.SkillStarted) && sim.Motor.Chain.Skill?.Id == SlotSkill(slot)) return true;
+        }
+        return false;
     }
 
     private static MotorEvents Guard(AttackSim sim)
@@ -339,10 +412,11 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         Assert.Empty(skillProblems);
         var launch = InputSequence.Parse(BufferedLaunchActions.Sequence);
         var launcher = Assert.Single(skills, s => launch.Equals(s.Sequence) && s.StartsOn != SkillStart.Air);
-        var basicSet = skills.Where(s => s.Id == launcher.Id || s.Id is ShieldBlastId or SideSwingId).ToList();
-        Assert.Equal(3, basicSet.Count);
-        var mostHitStop = basicSet.ToDictionary(s => s.Id, s => s.AllVariants().MaxBy(v => v.TotalHitStopTicks)!);
-        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), basicSet, mostHitStop, launcher.Id, ShippedSkills.Input(),
+        // Every shipped skill one player can fire must be played here: a new one needs its own action above.
+        var played = new HashSet<string>([launcher.Id, ShieldBlastId, SideSwingId, .. KeySkills.Select(k => k.Id)]);
+        Assert.Equal(played.Order(), skills.Where(s => s.Role != SkillRole.Ultimate).Select(s => s.Id).Order());
+        var mostHitStop = skills.ToDictionary(s => s.Id, s => s.AllVariants().MaxBy(v => v.TotalHitStopTicks)!);
+        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), skills, mostHitStop, launcher.Id, ShippedSkills.Input(),
             ShippedSkills.Mp());
     }
 

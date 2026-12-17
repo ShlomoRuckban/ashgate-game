@@ -29,29 +29,33 @@ public static class DamageBonus
         };
     }
 
-    /// <summary>The hundredths of a point a lasting resistance may carry from one hit to the next: 0 to <c>CarryScale - 1</c>.</summary>
-    public const int CarryScale = 100;
+    /// <summary>
+    /// The ten-thousandths of a point a lasting resistance may carry from one hit to the next (0 to <c>CarryScale - 1</c>):
+    /// one unit is one percent of one percent, so both resistances' kept shares multiply exactly.
+    /// </summary>
+    public const int CarryScale = 10_000;
 
     /// <summary>
-    /// <paramref name="damage"/> less a lasting resistance of <paramref name="resistancePercent"/> (kept to 0 to 100), with the
-    /// hundredths of a point left over by earlier hits (<paramref name="carry"/>, kept to 0 to 99): the hit deals
-    /// floor((damage × kept% + carry) / 100) and <paramref name="carryAfter"/> is the remainder, so a small resistance adds up
-    /// over many hits instead of rounding away. At least 1 when the hit had damage and the resistance is under 100 (the carry
-    /// then starts again from 0); 0 at 100, with the carry unchanged.
+    /// <paramref name="damage"/> less a lasting resistance of <paramref name="resistancePercent"/> and, multiplied with it, a
+    /// super armor's <paramref name="superArmorPercent"/> (0 without one; each kept to 0 to 100), with the ten-thousandths of
+    /// a point left over by earlier hits (<paramref name="carry"/>, kept to 0 to <c>CarryScale - 1</c>): the hit deals
+    /// floor((damage × kept% × kept% + carry) / 10000) and <paramref name="carryAfter"/> is the remainder, so small resistances
+    /// add up over many hits instead of rounding away. At least 1 when the hit had damage and nothing is 100 (the carry then
+    /// starts again from 0); 0 when either is 100, with the carry unchanged.
     /// </summary>
-    public static int Resisted(int damage, int resistancePercent, int carry, out int carryAfter)
+    public static int Resisted(int damage, int resistancePercent, int superArmorPercent, int carry, out int carryAfter)
     {
-        var kept = 100 - Math.Clamp(resistancePercent, 0, 100);
+        var kept = (100 - Math.Clamp(resistancePercent, 0, 100)) * (100 - Math.Clamp(superArmorPercent, 0, 100));
         carry = Math.Clamp(carry, 0, CarryScale - 1);
-        if (damage <= 0)
+        if (damage <= 0 || kept == 0)
         {
             carryAfter = carry;
-            return Math.Max(0, damage);
+            return 0;
         }
         var total = (long)damage * kept + carry;
         var dealt = (int)(total / CarryScale);
         carryAfter = (int)(total - (long)dealt * CarryScale);
-        if (dealt > 0 || kept == 0) return dealt;
+        if (dealt > 0) return dealt;
         carryAfter = 0;
         return 1;
     }

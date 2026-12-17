@@ -191,7 +191,7 @@ public class PassiveSkillTests
             world[100] = world[100] with { DamageCarry = hit.DamageCarry!.Value };
         }
         Assert.Equal([11, 12, 12, 12, 11, 12, 12, 12, 11, 12], dealt);
-        Assert.Equal(60, world[100].DamageCarry);
+        Assert.Equal(6000, world[100].DamageCarry);
 
         // Two hits in one batch: the second uses the first's carry before the target has applied either.
         world[100] = world[100] with { DamageCarry = 0 };
@@ -200,7 +200,7 @@ public class PassiveSkillTests
         resolver.Submit(new HitClaim(1, 100, "swing", 20, 40, world[100]));
         resolver.Submit(new HitClaim(1, 100, "swing", 21, 40, world[100]));
         var batch = resolver.Resolve();
-        Assert.Equal([(11, 76), (12, 52)], batch.Select(h => (h.Damage, h.DamageCarry!.Value)));
+        Assert.Equal([(11, 7600), (12, 5200)], batch.Select(h => (h.Damage, h.DamageCarry!.Value)));
 
         // A target without a lasting resistance gets no carry to keep.
         world[200] = new(false, false, Team.Players, HpLeft: 1000);
@@ -210,15 +210,91 @@ public class PassiveSkillTests
         Assert.Equal((12, (int?)null), (plain.Damage, plain.DamageCarry));
     }
 
+    /// <summary>12-damage swings by attacker 1, each its own activation and batch, on target 100; the target keeps each carry.</summary>
+    private static List<HitEvent> Swings(Dictionary<ulong, TargetSnapshot> world, HitResolver resolver, int count, int superArmor, ref long activation)
+    {
+        var hits = new List<HitEvent>();
+        for (var i = 0; i < count; i++)
+        {
+            world[100] = world[100] with { SuperArmor = superArmor > 0 ? superArmor : null };
+            Assert.True(resolver.BeginActivation(1, "swing", activation, Team.Enemies));
+            resolver.Submit(new HitClaim(1, 100, "swing", activation, activation, world[100]));
+            activation++;
+            var hit = Assert.Single(resolver.Resolve());
+            hits.Add(hit);
+            if (hit.DamageCarry is { } carry) world[100] = world[100] with { DamageCarry = carry };
+        }
+        return hits;
+    }
+
+    [Fact]
+    public void A_passive_resistance_and_super_armor_share_one_carried_share()
+    {
+        // 12 at 10% and 50% super armor is 5.4 a hit; rounding the armor's half after the passive's floor gave about 5.8.
+        var world = new Dictionary<ulong, TargetSnapshot> { [100] = new(false, false, Team.Players, HpLeft: 100_000, DamageResistance: 10) };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null);
+        resolver.RegisterAttack(new AttackSpec("swing", 12));
+        long activation = 1;
+        var lost = Swings(world, resolver, 100, 50, ref activation).Sum(h => h.Damage);
+        Assert.InRange(lost, 539, 541);
+    }
+
+    [Fact]
+    public void A_fully_armored_hit_leaves_the_carry_where_it_was()
+    {
+        var world = new Dictionary<ulong, TargetSnapshot> { [100] = new(false, false, Team.Players, HpLeft: 1000, DamageResistance: 10) };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null);
+        resolver.RegisterAttack(new AttackSpec("swing", 12));
+        long activation = 1;
+        var armored = Assert.Single(Swings(world, resolver, 1, 100, ref activation));
+        Assert.Equal((0, 0), (armored.Damage, world[100].DamageCarry));
+        // 12 at 10% from a carry of 0 is 10.8: 10, not the 11 a carry advanced by the armored hit would give.
+        var next = Assert.Single(Swings(world, resolver, 1, 0, ref activation));
+        Assert.Equal((10, 8000), (next.Damage, next.DamageCarry!.Value));
+    }
+
+    [Fact]
+    public void A_claim_that_saw_another_carry_is_no_state_mismatch()
+    {
+        var world = new Dictionary<ulong, TargetSnapshot> { [100] = new(false, false, Team.Players, HpLeft: 1000, DamageResistance: 10, DamageCarry: 4000) };
+        var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null);
+        resolver.RegisterAttack(new AttackSpec("swing", 12));
+        Assert.True(resolver.BeginActivation(1, "swing", 1, Team.Enemies));
+        resolver.Submit(new HitClaim(1, 100, "swing", 1, 10, world[100] with { DamageCarry = 0 }));
+        // The authority's own carry is used: 12 × 0.9 + 0.4 = 11.2.
+        Assert.Equal(11, Assert.Single(resolver.Resolve()).Damage);
+        Assert.DoesNotContain(resolver.Problems, p => p.Kind == ClaimProblemKind.StateMismatch);
+
+        // Any other difference is still reported.
+        Assert.True(resolver.BeginActivation(1, "swing", 2, Team.Enemies));
+        resolver.Submit(new HitClaim(1, 100, "swing", 2, 11, world[100] with { HpLeft = 999 }));
+        resolver.Resolve();
+        Assert.Contains(resolver.Problems, p => p.Kind == ClaimProblemKind.StateMismatch);
+    }
+
+    [Fact]
+    public void A_passives_wrath_roll_low_end_never_passes_its_high_end()
+    {
+        var lines = new List<string>();
+        var wrong = new PassiveEffects { WrathRollMinAdd = 80, WrathRollMaxAdd = 30 }.Sanitized("warrior.odd rank 1", lines.Add);
+        Assert.Equal((30, 30), (wrong.WrathRollMinAdd, wrong.WrathRollMaxAdd));
+        Assert.Contains(lines, l => l.Contains(nameof(PassiveEffects.WrathRollMinAdd)) && l.Contains("using 30"));
+        // A sum keeps it too, even of values no sanitize saw.
+        var sum = new PassiveEffects { WrathRollMinAdd = 50 }.Plus(new PassiveEffects { WrathRollMaxAdd = 20 });
+        Assert.Equal((20, 20), (sum.WrathRollMinAdd, sum.WrathRollMaxAdd));
+        var fine = new PassiveEffects { WrathRollMinAdd = -10, WrathRollMaxAdd = 40 };
+        Assert.Equal(fine, fine.Sanitized("warrior.fine rank 1", lines.Add));
+    }
+
     [Fact]
     public void A_players_damage_carry_is_kept_in_range_and_starts_again_on_a_revive_and_a_new_life()
     {
         var life = new PlayerLife(1, new PlayerLifeTuning());
-        life.KeepDamageCarry(150);
-        Assert.Equal(99, life.DamageCarry);
+        life.KeepDamageCarry(20_000);
+        Assert.Equal(DamageBonus.CarryScale - 1, life.DamageCarry);
         life.KeepDamageCarry(-3);
         Assert.Equal(0, life.DamageCarry);
-        life.KeepDamageCarry(40);
+        life.KeepDamageCarry(4000);
         life.TakeDamage(life.Hp, 1, null);
         Assert.Equal(LifeEvents.Revived, life.Revive(2, null));
         Assert.Equal(0, life.DamageCarry);

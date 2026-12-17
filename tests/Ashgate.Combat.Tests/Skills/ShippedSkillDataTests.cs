@@ -174,7 +174,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         {
             var carry = 0;
             var lost = 0;
-            for (var i = 0; i < 100; i++) lost += DamageBonus.Resisted(damage, resistance, carry, out carry);
+            for (var i = 0; i < 100; i++) lost += DamageBonus.Resisted(damage, resistance, 0, carry, out carry);
             var expected = 100m * damage * (100 - resistance) / 100m;
             Assert.True(Math.Abs(lost - expected) <= 1, $"{resistance}% on {damage}-damage hits: 100 hits took {lost}, expected {expected} within 1");
         }

@@ -46,18 +46,19 @@ public sealed record PassiveEffects
 
     public bool IsNone => this == None;
 
-    /// <summary>Both sets added together (the totals of several learned passives).</summary>
+    /// <summary>Both sets added together (the totals of several learned passives); the Wrath roll's low end never passes its high end.</summary>
     public PassiveEffects Plus(PassiveEffects other)
     {
         ArgumentNullException.ThrowIfNull(other);
+        var wrathMax = WrathRollMaxAdd + other.WrathRollMaxAdd;
         return new PassiveEffects
         {
             MaxHp = MaxHp + other.MaxHp,
             MaxMp = MaxMp + other.MaxMp,
             DamagePercent = Math.Min(SkillData.MaxDamagePercent, DamagePercent + other.DamagePercent),
             DamageResistancePercent = Math.Min(MaxPercent, DamageResistancePercent + other.DamageResistancePercent),
-            WrathRollMinAdd = WrathRollMinAdd + other.WrathRollMinAdd,
-            WrathRollMaxAdd = WrathRollMaxAdd + other.WrathRollMaxAdd,
+            WrathRollMinAdd = Math.Min(WrathRollMinAdd + other.WrathRollMinAdd, wrathMax),
+            WrathRollMaxAdd = wrathMax,
             PerfectGuardTicks = PerfectGuardTicks + other.PerfectGuardTicks,
         };
     }
@@ -73,7 +74,10 @@ public sealed record PassiveEffects
     public static PassiveEffects AtMaxRank(IEnumerable<SkillData> skills) =>
         (skills ?? []).Where(s => s is { Role: SkillRole.Passive }).Aggregate(None, (sum, s) => sum.Plus(s.PassiveAt(s.MaxRank)));
 
-    /// <summary>A copy with every value inside its range, with one line per fix in <paramref name="add"/> (prefixed by <paramref name="name"/>).</summary>
+    /// <summary>
+    /// A copy with every value inside its range and <see cref="WrathRollMinAdd"/> at most <see cref="WrathRollMaxAdd"/>, with
+    /// one line per fix in <paramref name="add"/> (prefixed by <paramref name="name"/>).
+    /// </summary>
     public PassiveEffects Sanitized(string name, Action<string> add)
     {
         int Range(int value, int min, int max, string field)
@@ -83,14 +87,15 @@ public sealed record PassiveEffects
             return clamped;
         }
 
+        var wrathMax = Range(WrathRollMaxAdd, -MaxWrathRollAdd, MaxWrathRollAdd, nameof(WrathRollMaxAdd));
         return new PassiveEffects
         {
             MaxHp = Range(MaxHp, 0, MaxStat, nameof(MaxHp)),
             MaxMp = Range(MaxMp, 0, MaxStat, nameof(MaxMp)),
             DamagePercent = Range(DamagePercent, 0, SkillData.MaxDamagePercent, nameof(DamagePercent)),
             DamageResistancePercent = Range(DamageResistancePercent, 0, MaxPercent, nameof(DamageResistancePercent)),
-            WrathRollMinAdd = Range(WrathRollMinAdd, -MaxWrathRollAdd, MaxWrathRollAdd, nameof(WrathRollMinAdd)),
-            WrathRollMaxAdd = Range(WrathRollMaxAdd, -MaxWrathRollAdd, MaxWrathRollAdd, nameof(WrathRollMaxAdd)),
+            WrathRollMinAdd = Range(WrathRollMinAdd, -MaxWrathRollAdd, wrathMax, nameof(WrathRollMinAdd)),
+            WrathRollMaxAdd = wrathMax,
             PerfectGuardTicks = Range(PerfectGuardTicks, 0, SkillData.MaxPerfectGuardTicks, nameof(PerfectGuardTicks)),
         };
     }

@@ -139,7 +139,8 @@ public enum Team
 /// <see cref="SuperArmor"/> is the damage resistance in percent (0 to 100) while the target's super armor window is open on
 /// that tick, or null without super armor. <see cref="DamageResistance"/> is the target's lasting damage resistance in percent
 /// (a player's learned passives), taken off every landed hit; it multiplies with the super armor's. <see cref="DamageCarry"/> is
-/// the hundredths of a point that resistance left over from earlier hits (0 to 99; <see cref="DamageBonus.Resisted(int, int, int, out int)"/>).
+/// the ten-thousandths of a point that resistance left over from earlier hits (<see cref="DamageBonus.Resisted(int, int, int, int, out int)"/>);
+/// only the authority needs it, so a claim's seen state isn't compared on it.
 /// </summary>
 public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null, int? HpLeft = null,
     int? SuperArmor = null, int DamageResistance = 0, int DamageCarry = 0);

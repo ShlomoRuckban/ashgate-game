@@ -83,12 +83,12 @@ public sealed class PlayerLife
     }
 
     /// <summary>
-    /// The hundredths of a point the player's damage resistance left over from earlier hits (0 to 99), which the hit resolver
-    /// adds to the next resisted hit (<see cref="Damage.DamageBonus.Resisted(int, int, int, out int)"/>). A new life and a revive start at 0.
+    /// The ten-thousandths of a point the player's damage resistance left over from earlier hits, which the hit resolver adds
+    /// to the next resisted hit (<see cref="Damage.DamageBonus.Resisted(int, int, int, int, out int)"/>). A new life and a revive start at 0.
     /// </summary>
     public int DamageCarry { get; private set; }
 
-    /// <summary>Keeps the carry a resolved hit left (<see cref="Damage.HitEvent.DamageCarry"/>), kept to 0 to 99.</summary>
+    /// <summary>Keeps the carry a resolved hit left (<see cref="Damage.HitEvent.DamageCarry"/>), kept to 0 to <see cref="Damage.DamageBonus.CarryScale"/> - 1.</summary>
     public void KeepDamageCarry(int carry) => DamageCarry = Math.Clamp(carry, 0, Damage.DamageBonus.CarryScale - 1);
 
     public LifeState State { get; private set; } = LifeState.Living;

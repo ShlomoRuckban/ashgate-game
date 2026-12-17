@@ -18,8 +18,8 @@ namespace Ashgate.Combat.Damage;
 /// all from the resolver's own view. A skill's guard window (<see cref="GuardSnapshot.HoldsGuardBreak"/>) also blocks
 /// guard-breaking attacks. A landed hit on a target in super armor (<see cref="TargetSnapshot.SuperArmor"/>) deals damage reduced
 /// by its resistance and has no effect on the target (<see cref="HitEvent.SuperArmored"/>). A target's lasting damage resistance
-/// (<see cref="TargetSnapshot.DamageResistance"/>) is taken off every landed hit first, carrying the leftover fraction from hit
-/// to hit (<see cref="HitEvent.DamageCarry"/>), then the super armor's.
+/// (<see cref="TargetSnapshot.DamageResistance"/>) is taken off every landed hit, multiplied with the super armor's in one share
+/// that carries its leftover fraction from hit to hit (<see cref="HitEvent.DamageCarry"/>).
 /// In solo this runs on the client; in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
@@ -173,7 +173,8 @@ public sealed class HitResolver
                 _problems.Add(new ClaimProblem(claim, ClaimProblemKind.SameTeam, state));
                 continue;
             }
-            if (state != claim.SeenState) _problems.Add(new ClaimProblem(claim, ClaimProblemKind.StateMismatch, state));
+            // The carry is the authority's own bookkeeping, never something a client has to have seen.
+            if (state with { DamageCarry = 0 } != claim.SeenState with { DamageCarry = 0 }) _problems.Add(new ClaimProblem(claim, ClaimProblemKind.StateMismatch, state));
             // A passed-over target isn't used up, so the same swing can still hit it once its posture allows.
             if (!CanHit(attack.Kind, state.Posture))
             {
@@ -210,11 +211,11 @@ public sealed class HitResolver
             {
                 // Events are applied after the batch, so an earlier claim's carry on this target comes from here.
                 var carry = _carryThisBatch.TryGetValue(claim.TargetId, out var c) ? c : state.DamageCarry;
-                damage = DamageBonus.Resisted(damage, state.DamageResistance, carry, out var after);
+                damage = DamageBonus.Resisted(damage, state.DamageResistance, armored ? state.SuperArmor!.Value : 0, carry, out var after);
                 _carryThisBatch[claim.TargetId] = after;
                 carryAfter = after;
             }
-            if (armored) damage = DamageBonus.Resisted(damage, state.SuperArmor!.Value);
+            else if (armored) damage = DamageBonus.Resisted(damage, state.SuperArmor!.Value);
             if (hpLeft is { } left)
             {
                 damage = Math.Clamp(damage, 0, left);

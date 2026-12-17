@@ -344,6 +344,15 @@ public class SkillFeelTests
     }
 
     [Fact]
+    public void A_skill_costing_more_than_max_mp_is_reported()
+    {
+        Assert.DoesNotContain(Problems(SkillSamples.Set), line => line.Contains("more than max MP"));
+        var dear = SkillSamples.Lunge with { Id = "warrior.dear", MpCost = 101 };
+        Assert.Contains(Problems([.. SkillSamples.Set, dear], new SkillFeelTuning { RotationTolerance = 1 }),
+            line => line.StartsWith("warrior.dear.r1") && line.Contains("101 MP, more than max MP 100"));
+    }
+
+    [Fact]
     public void A_long_recovery_doesnt_dilute_a_skills_damage()
     {
         // 127 damage on ticks 6-8, then 60 recovery ticks: only the hits and 30 recovery ticks count (39), not 69.

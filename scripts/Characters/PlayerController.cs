@@ -649,6 +649,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
     }
 
+    private const int EnemyProbeContacts = 4;
+
     /// <summary>
     /// Whether this tick's horizontal <paramref name="velocity"/> would run the body into an enemy, so an attack's lunge
     /// or drift ends at the enemy instead of sliding around it and past its own hitbox.
@@ -658,7 +660,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var step = new Vector3(velocity.X, 0, velocity.Z) * delta;
         if (step.LengthSquared() < 1e-10f) return false;
         using var collision = new KinematicCollision3D();
-        if (!TestMove(GlobalTransform, step, collision)) return false;
+        // Several contacts, so a wall or ally touched on the same tick can't hide the enemy.
+        if (!TestMove(GlobalTransform, step, collision, maxCollisions: EnemyProbeContacts)) return false;
         for (var i = 0; i < collision.GetCollisionCount(); i++)
             if (collision.GetCollider(i) is CollisionObject3D body && (body.CollisionLayer & TrainingDummy.EnemiesLayer) != 0) return true;
         return false;

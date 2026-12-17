@@ -185,6 +185,50 @@ public sealed class LungeCloseSideTargetScenario : KeySkillOnDummyScenario
         Hits.Count(h => h.AttackId == "warrior.lunge.h1" && h.Outcome == HitOutcome.Hit && h.Damage == 5) == 1);
 }
 
+/// <summary>
+/// The dummy stands against the north wall and the lunge runs into the wall at 45 degrees beside it: touching the wall
+/// must not hide the dummy from the enemy stop, so the player never slides along the wall past the dummy.
+/// </summary>
+public sealed class LungeIntoCorneredDummyScenario : Scenario
+{
+    private const int Press = 10;
+    private const int Last = 120;
+    private static readonly Vector3 DummyAt = new(0f, 0f, -14.6f);
+
+    private readonly LaunchWatch _w = new();
+    private float _maxX = float.MinValue;
+    private bool _lunged;
+
+    public override string Name => "lunge_into_cornered_dummy";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    private static readonly Vector3 Start = new(-2.2f, 0f, -13.0f);
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                LaunchWatch.Dummy(ctx).Teleport(DummyAt);
+                _w.Setup(ctx, Start, -Mathf.Pi / 4);
+                KeySkills.Learn(ctx, KeySkills.LungeId, 3);
+            }, "dummy against the north wall, player facing the wall at 45 degrees beside it, lunge on key 3")
+            .Tap(Press, InputActions.Skill(3));
+        LaunchWatch.EveryFrame(s, _w, 1, Last, ctx =>
+        {
+            _lunged |= LaunchWatch.Player(ctx).Motor.Chain.Skill?.Id == KeySkills.LungeId;
+            var p = LaunchWatch.Player(ctx).GlobalPosition;
+            _maxX = Mathf.Max(_maxX, p.X);
+        });
+        s.Check(Last, "the lunge ran and the player never got past the dummy's far side along the wall", ctx =>
+        {
+            var dummy = LaunchWatch.Dummy(ctx).GlobalPosition;
+            ctx.Log($"largest player x {_maxX:0.00}, dummy at {dummy}, hits {_w.Hits.Count}");
+            return _lunged ? _maxX < dummy.X + DummySetup.ContactDistance / 2 : throw new ScenarioFailure("the lunge never started");
+        })
+            .End(Last);
+    }
+}
+
 /// <summary>The whirl next to the dummy: all three of its rank 1 hits land, each its own attack.</summary>
 public sealed class WhirlHitsDummyScenario : KeySkillOnDummyScenario
 {

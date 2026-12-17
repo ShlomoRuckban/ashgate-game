@@ -396,7 +396,8 @@ public static class SkillFeel
     }
 
     /// <summary>
-    /// What is wrong with a class's skills, one line per problem (empty when they pass):
+    /// What is wrong with a class's skills, one line per problem (empty when they pass): a skill with a rank and picks
+    /// costing more than max MP;
     /// a rotation of <see cref="RotationSet"/> at rank 1 or at max rank (each skill with its fastest-draining picks) whose sustained
     /// drain empties a full pool (<see cref="RotationDrain.FullPoolSeconds"/>) outside <see cref="SkillFeelTuning.RotationEmptySeconds"/>
     /// ± its tolerance, or never; a damaging skill, at any
@@ -435,6 +436,13 @@ public static class SkillFeel
             var unknown = s.CancelInto.Where(c => !ids.Contains(c)).ToList();
             if (unknown.Count > 0)
                 problems.Add($"{s.Id} {nameof(SkillData.CancelInto)} lists {string.Join(", ", unknown.Select(c => $"'{c}'"))}, not in the set; ignored");
+        }
+
+        foreach (var s in skills.Where(s => s.Role != SkillRole.Ultimate))
+        {
+            var dearest = s.AllVariants().MaxBy(v => v.MpCost);
+            if (dearest is not null && dearest.MpCost > maxMp)
+                problems.Add($"{dearest.Name} costs {dearest.MpCost} MP, more than max MP {maxMp}: it can never fire");
         }
 
         // Cancelling one perfect-guard skill into another would chain fresh perfect windows past each skill's cooldown.

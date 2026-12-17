@@ -233,6 +233,45 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.True(lunge.Hits[0].Window.Start <= lunge.ActiveTicks.Start && lunge.Hits[0].Window.End == lunge.ActiveTicks.End);
     }
 
+    /// <summary>
+    /// The MP rotation check judges the kit's total drain, which the launcher dominates, so each skill's own cost and
+    /// cooldown per rank are pinned here: a change to one shows up even when the total stays in its band.
+    /// </summary>
+    private static readonly Dictionary<string, (int[] Mp, int[] Cooldown)> PinnedMpPace = new()
+    {
+        ["warrior.hook"] = ([15, 15, 14, 14, 13], [600, 588, 576, 564, 552]),
+        ["warrior.launcher"] = ([25, 24, 23, 22, 21], [150, 144, 138, 132, 126]),
+        ["warrior.lunge"] = ([25, 24, 23, 22, 20], [1800, 1740, 1680, 1620, 1560]),
+        ["warrior.rising_slash"] = ([20, 20, 19, 19, 18], [420, 408, 396, 384, 372]),
+        ["warrior.shield_blast"] = ([10, 10, 9, 9, 8], [480, 468, 456, 444, 432]),
+        ["warrior.side_swing"] = ([6, 6, 5, 5, 5], [360, 354, 348, 342, 336]),
+        ["warrior.whirl"] = ([20, 20, 19, 19, 18], [720, 700, 680, 660, 640]),
+    };
+
+    [Fact]
+    public void Every_rotation_skills_mp_cost_and_cooldown_per_rank_are_pinned()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var played = SkillFeel.RotationSet(skills, ShippedSkills.Feel().RotationSlots);
+        Assert.Equal(PinnedMpPace.Keys.Order(StringComparer.Ordinal), played.Select(s => s.Id).Order(StringComparer.Ordinal));
+        foreach (var skill in played)
+        {
+            var ranks = Enumerable.Range(1, skill.MaxRank).Select(r => skill.Resolve(r)).ToList();
+            var (mp, cooldown) = PinnedMpPace[skill.Id];
+            Assert.True(mp.SequenceEqual(ranks.Select(r => r.MpCost)), $"{skill.Id} MP per rank {string.Join(", ", ranks.Select(r => r.MpCost))}");
+            Assert.True(cooldown.SequenceEqual(ranks.Select(r => r.CooldownTicks)), $"{skill.Id} cooldown per rank {string.Join(", ", ranks.Select(r => r.CooldownTicks))}");
+        }
+    }
+
+    [Fact]
+    public void Only_the_lunge_and_the_hook_set_their_own_damage_share_floor()
+    {
+        var own = ShippedSkills.Load(out _).Where(s => s.MinDamageShare >= 0).ToDictionary(s => s.Id, s => s.MinDamageShare);
+        Assert.Equal(["warrior.hook", "warrior.lunge"], own.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(0.3, own["warrior.lunge"], 5);
+        Assert.Equal(0.4, own["warrior.hook"], 5);
+    }
+
     [Fact]
     public void The_whirl_gains_hits_with_rank_each_under_its_own_attack_id()
     {

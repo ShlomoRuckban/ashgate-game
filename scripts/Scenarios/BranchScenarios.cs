@@ -89,8 +89,26 @@ public sealed class BranchChoiceWindowScenario : Scenario
             var p = SkillBench.Progress(ctx);
             return p.Tree.Find(BranchSkills.SweepId)?.Rank == 1 && p.Tree.AvailablePoints(p.Level.SkillPointsEarned) == p.Level.SkillPointsEarned - 1;
         })
+        .At(11, ctx =>
+        {
+            // Scrolls the list so branch A's header is at the top, with its skills and branch B's locked header below it.
+            var scroll = Window(ctx).Scroll;
+            var header = Header(ctx, SkillSection.BranchA);
+            scroll.ScrollVertical = (int)(header.GlobalPosition.Y - scroll.GetChild<Control>(0).GlobalPosition.Y);
+        }, "scroll to the branch sections")
+        .Check(12, "both branch headers are inside the window's visible list, so the screenshot shows the branches", ctx =>
+        {
+            var view = Window(ctx).Scroll.GetGlobalRect();
+            var a = Header(ctx, SkillSection.BranchA).GetGlobalRect();
+            var b = Header(ctx, SkillSection.BranchB).GetGlobalRect();
+            ctx.Log($"list {view}, branch A header {a}, branch B header {b}");
+            return view.Encloses(a) && view.Encloses(b);
+        })
         .Screenshot(12, "branch_a_chosen")
         .End(13);
+
+    private static Label Header(ScenarioContext ctx, SkillSection section) =>
+        Window(ctx).SectionHeaderLabel(section) ?? throw new ScenarioFailure($"no header for {section}");
 }
 
 /// <summary>

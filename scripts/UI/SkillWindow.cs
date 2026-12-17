@@ -78,6 +78,15 @@ public partial class SkillWindow : GatedPanel
     /// <summary>The header text of <paramref name="section"/>, which says when it is locked.</summary>
     public string SectionHeader(SkillSection section) => _sectionNodes.TryGetValue(section, out var nodes) ? nodes.Header.Text : "";
 
+    /// <summary>The header label of <paramref name="section"/>, or null before the window is built.</summary>
+    public Label? SectionHeaderLabel(SkillSection section) => _sectionNodes.TryGetValue(section, out var nodes) ? nodes.Header : null;
+
+    /// <summary>The scrolling list of the tree's sections.</summary>
+    public ScrollContainer Scroll { get; } = new()
+    {
+        Name = "Scroll", SizeFlagsVertical = Control.SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+    };
+
     private static PlayerSkills? Progress => PlayerController.Local?.SkillProgress;
 
     private static bool RunActive => RunState.Current is not null;
@@ -381,14 +390,10 @@ public partial class SkillWindow : GatedPanel
         top.AddChild(PointsLabel);
         box.AddChild(top);
 
-        var scroll = new ScrollContainer
-        {
-            Name = "Scroll", SizeFlagsVertical = Control.SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-        };
         _sections.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _sections.AddThemeConstantOverride("separation", 10);
-        scroll.AddChild(_sections);
-        box.AddChild(scroll);
+        Scroll.AddChild(_sections);
+        box.AddChild(Scroll);
         foreach (var section in SkillWindowView.Sections)
         {
             var nodes = new SectionNodes(section);

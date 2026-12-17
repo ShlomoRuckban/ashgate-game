@@ -1,0 +1,109 @@
+[gd_resource type="Resource" load_steps=18 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillRankData.cs" id="4_rank"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillMilestoneData.cs" id="5_milestone"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillModifierData.cs" id="6_modifier"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "RisingSlash"
+StartupTicks = 10
+ActiveTicks = 4
+RecoveryTicks = 22
+ChainWindowStart = 16
+ChainWindowEnd = 35
+CancelWindowStart = 16
+CancelWindowEnd = 35
+CancelledBy = 5
+Damage = 0
+LungeDistance = 0.3
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 10
+WindowEnd = 13
+Damage = 16
+HitboxOffset = Vector3(0, 1.1, -0.85)
+HitboxSize = Vector3(1.8, 1.6, 1.1)
+Kind = 1
+HitStopTicks = 6
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_rank2"]
+script = ExtResource("4_rank")
+CooldownTicks = 408
+HitDamage = PackedInt32Array(17)
+
+[sub_resource type="Resource" id="Resource_rank3"]
+script = ExtResource("4_rank")
+MpCost = 19
+CooldownTicks = 396
+HitDamage = PackedInt32Array(18)
+
+[sub_resource type="Resource" id="Resource_rank4"]
+script = ExtResource("4_rank")
+CooldownTicks = 384
+HitDamage = PackedInt32Array(19)
+
+[sub_resource type="Resource" id="Resource_rank5"]
+script = ExtResource("4_rank")
+MpCost = 18
+CooldownTicks = 372
+HitDamage = PackedInt32Array(20)
+
+[sub_resource type="Resource" id="Resource_higher"]
+script = ExtResource("6_modifier")
+Id = "higher"
+LaunchHeightFactorAdd = 0.3
+
+[sub_resource type="Resource" id="Resource_pull"]
+script = ExtResource("6_modifier")
+Id = "pull"
+PullIn = true
+PullStopDistance = 1.0
+PullDistance = 1.5
+
+[sub_resource type="Resource" id="Resource_heavy"]
+script = ExtResource("6_modifier")
+Id = "heavy"
+DamagePercent = 25
+
+[sub_resource type="Resource" id="Resource_quick"]
+script = ExtResource("6_modifier")
+Id = "quick"
+CooldownTicks = -60
+
+[sub_resource type="Resource" id="Resource_milestone3"]
+script = ExtResource("5_milestone")
+Rank = 3
+Options = [SubResource("Resource_higher"), SubResource("Resource_pull")]
+
+[sub_resource type="Resource" id="Resource_milestone5"]
+script = ExtResource("5_milestone")
+Rank = 5
+Options = [SubResource("Resource_heavy"), SubResource("Resource_quick")]
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.rising_slash"
+DisplayName = "Rising Slash"
+Description = "A key skill: a heavy upward cut that throws the enemy into the air."
+ClassId = "warrior"
+Section = 0
+Role = 0
+StartsOn = 0
+MpCost = 20
+CooldownTicks = 420
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1")]
+CancelledByAttacks = 3
+MaxRank = 5
+Ranks = [SubResource("Resource_rank2"), SubResource("Resource_rank3"), SubResource("Resource_rank4"), SubResource("Resource_rank5")]
+Milestones = [SubResource("Resource_milestone3"), SubResource("Resource_milestone5")]

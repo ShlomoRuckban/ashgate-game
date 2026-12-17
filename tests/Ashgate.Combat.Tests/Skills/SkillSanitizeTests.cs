@@ -248,30 +248,14 @@ public class SkillSanitizeTests
         Assert.Single(problems);
     }
 
-    [Theory]
-    [InlineData(-1, 12)]
-    [InlineData(61, 12)]
-    [InlineData(2, -1)]
-    [InlineData(2, 61)]
-    public void A_runs_exit_windows_fall_back_outside_their_limits(int grace, int repress)
-    {
-        var s = (Runner() with { RunReleaseGraceTicks = grace, RunDodgeRepressTicks = repress }).Sanitized(out var problems);
-        Assert.Equal(grace is >= 0 and <= 60 ? grace : new SkillData().RunReleaseGraceTicks, s.RunReleaseGraceTicks);
-        Assert.Equal(repress is >= 0 and <= 60 ? repress : new SkillData().RunDodgeRepressTicks, s.RunDodgeRepressTicks);
-        Assert.Single(problems);
-    }
-
-    /// <summary>The run blast's spec keeps its hits out of the combo, as registered and in every use; the charge's own hit counts.</summary>
+    /// <summary>The freeze density search doesn't see the run's blasts, so a blast never freezes anyone: its hit-stop is forced to 0.</summary>
     [Fact]
-    public void A_run_blasts_hits_never_count_for_the_combo()
+    public void A_run_blast_has_no_hit_stop()
     {
-        var s = (Runner() with { Hits = [new SkillHit { Window = new(0, 19) }] }).Sanitized(out var problems);
-        Assert.Empty(problems);
-        var definitions = s.HitDefinitions();
-        Assert.Equal([true, false], definitions.Select(h => h.Spec.CountsForCombo));
-        var use = s.Resolve(1);
-        Assert.False(use.RunBlast!.Spec.CountsForCombo);
-        Assert.All(use.Hits, h => Assert.True(h.Spec.CountsForCombo));
+        var s = (Runner() with { RunBlast = Runner().RunBlast! with { HitStopTicks = 4 } }).Sanitized(out var problems);
+        Assert.Equal(0, s.RunBlast!.HitStopTicks);
+        Assert.Equal(0, s.Resolve(1).RunBlast!.Hit.HitStopTicks);
+        Assert.Contains(problems, line => line.Contains("HitStopTicks"));
     }
 
     [Fact]

@@ -104,7 +104,7 @@ internal sealed class RunWatch
 
 /// <summary>
 /// W and Shift held past the charge's distance: the run follows on the charge's next tick at its 15 m/s straight on, with no super
-/// armor and no MP spent; releasing Shift ends it, then the charge's 8 recovery ticks standing still.
+/// armor and no MP spent; releasing Shift after that long a run frees the Warrior at once (the charge's recovery is behind it).
 /// </summary>
 public sealed class ShieldChargeRunHeldScenario : Scenario
 {
@@ -144,10 +144,10 @@ public sealed class ShieldChargeRunHeldScenario : Scenario
             })
             .Check(Last, "in the run the body kept the charge's 15 m/s (0.25 m a frame) straight along -Z, with no super armor and no MP spent", _ =>
                 _r.MinStep > 0.24f && _r.MaxStep < 0.26f && _r.MaxSideways < 0.01f && _r.AtEnd.Z < _r.AtStart.Z - 7f && !_r.Armor && !_r.MpDropped)
-            .Check(Last, "releasing Shift ended the run when gameplay saw it, then 8 recovery ticks standing still, then free", ctx =>
+            .Check(Last, "releasing Shift ended the run when gameplay saw it, and the Warrior was free on that frame (the run had covered the recovery)", ctx =>
             {
                 ctx.Log($"Shift let go on frame {_releaseFrame}");
-                return _r.EndFrame == _releaseFrame + 2 && _r.FreeFrame - _r.EndFrame == 8 && _r.StillInRecovery;
+                return _r.EndFrame == _releaseFrame + 2 && _r.FreeFrame == _r.EndFrame;
             })
             .Release(Last, InputActions.MoveForward)
             .Release(Last, InputActions.Dodge)
@@ -273,11 +273,11 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
                 ctx.Log($"blasts started {_blastStarts}, cue missing on {_cueMissed}, still showing 4 frames after {_cueLingered}, cue 10 frames after the run {_cueAfterRun}");
                 return _blastStarts >= 4 && _cueMissed == 0 && _cueLingered == 0 && !_cueAfterRun;
             })
-            .Check(Last, "the blasts that landed added nothing to the player's combo", ctx =>
+            .Check(Last, "each blast that landed added one to the player's combo", ctx =>
             {
                 var combo = ctx.Get<ComboTracker>("ComboTracker");
                 ctx.Log($"blasts landed {_r.Blasts.Count(b => b.Hit.Outcome == HitOutcome.Hit)}, combo {combo.Count}, max {combo.Max}");
-                return _r.Blasts.Count(b => b.Hit.Outcome == HitOutcome.Hit) >= 3 && combo.Max == 0;
+                return _r.Blasts.Count(b => b.Hit.Outcome == HitOutcome.Hit) is var landed && landed >= 3 && combo.Max == landed;
             })
             .At(Last, _ =>
             {
@@ -521,7 +521,7 @@ public sealed class ShieldChargeRunEndedByShotFromBehindScenario : Scenario
 
 /// <summary>
 /// The charge from key 4, the key held, along a 12 m platform 0.75 m high built in the open lane: the run reaches the platform's
-/// end and stops there with the key still held, stays on the platform, and stands through the recovery.
+/// end and stops there with the key still held, stays on the platform, and is free on the next frame (the run had covered the recovery).
 /// </summary>
 public sealed class ShieldChargeRunStopsAtLedgeScenario : Scenario
 {
@@ -569,11 +569,11 @@ public sealed class ShieldChargeRunStopsAtLedgeScenario : Scenario
                 return _w.ChargeFrame > 0 && _r.StartFrame == _w.ChargeFrame + 20 && _r.EndFrame > _r.StartFrame && _keyHeldAtEnd
                     && _r.AtEnd.Z >= EdgeZ && _r.AtEnd.Z < EdgeZ + 0.5f;
             })
-            .Check(Last, "it never dropped off, stood still through the recovery, and is free on the platform", ctx =>
+            .Check(Last, "it never dropped off, and was free on the frame after the run ended (as a release there), still on the platform", ctx =>
             {
                 var player = DodgeSetup.Player(ctx);
                 ctx.Log($"dropped {_dropped}, recovery frames {_r.FreeFrame - _r.EndFrame}, now {player.GlobalPosition}, state {player.Motor.State}");
-                return !_dropped && _r.StillInRecovery && _r.FreeFrame - _r.EndFrame >= 8 && player.Motor.State == MotorState.Grounded
+                return !_dropped && _r.FreeFrame - _r.EndFrame == 1 && player.Motor.State == MotorState.Grounded
                     && Mathf.Abs(player.GlobalPosition.Y - Top) < 0.05f;
             })
             .Release(Last, InputActions.Skill(Slot))
@@ -583,7 +583,7 @@ public sealed class ShieldChargeRunStopsAtLedgeScenario : Scenario
 
 /// <summary>
 /// W and Shift held into the run, then Shift let go and LMB clicked on the same frame: L1 starts on the frame gameplay sees
-/// them, as a click with the keys held would, instead of after the charge's 8 recovery ticks.
+/// them, the run having covered the charge's recovery.
 /// </summary>
 public sealed class ShieldChargeRunReleaseAndClickSameFrameScenario : Scenario
 {
@@ -874,7 +874,7 @@ public sealed class ShieldChargeRunStopsAtHeavyScenario : Scenario
 
 /// <summary>
 /// The charge from key 4, the key held, with W held too: letting the key go while W stays held keeps the run going; letting W
-/// go as well ends it, then the charge's 8 recovery ticks standing still.
+/// go as well ends it, and the Warrior is free on that frame.
 /// </summary>
 public sealed class ShieldChargeRunFromKeyScenario : Scenario
 {
@@ -931,8 +931,8 @@ public sealed class ShieldChargeRunFromKeyScenario : Scenario
                 ctx.Log($"key up {_keyUpFrame}, W up {_wUpFrame}, running frames between {_runningFrames}");
                 return _runningFrames == _wUpFrame - (_keyUpFrame + 2) && _r.MinStep > 0.24f && _r.MaxStep < 0.26f && !_r.Armor;
             })
-            .Check(Last, "letting W go as well ended the run when gameplay saw it, then 8 recovery ticks standing still", _ =>
-                _r.EndFrame == _wUpFrame + 2 && _r.FreeFrame - _r.EndFrame == 8 && _r.StillInRecovery)
+            .Check(Last, "letting W go as well ended the run when gameplay saw it, and the Warrior was free on that frame", _ =>
+                _r.EndFrame == _wUpFrame + 2 && _r.FreeFrame == _r.EndFrame)
             .End(Last);
     }
 }
@@ -1018,7 +1018,7 @@ public abstract class ShieldChargeHoldKeepsRecoveryBase : Scenario
 
 /// <summary>
 /// W and Shift held into the run, then Shift let go and pressed again 5 frames later: the dodge starts on the frame gameplay sees
-/// the press, inside the charge's recovery, instead of after it.
+/// the press: letting go after a run that long left no recovery to wait through.
 /// </summary>
 public sealed class ShieldChargeRunShiftRepressDodgesScenario : Scenario
 {
@@ -1137,6 +1137,154 @@ public sealed class ShieldChargeRunBlastNeedsSightScenario : Scenario
                 return _r.On(_open!).Count >= 1 && _r.On(_walled!).Count == 0 && ChargeWatch.Flat(_walled!.GlobalPosition - WalledAt).Length() < 0.05f;
             })
             .At(Last, _ => _r.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// W and Shift held into the run, Shift let go on the run's frame 12 and LMB clicked 4 frames later: the run had covered the
+/// charge's recovery, so the Warrior is free on the release frame and L1 starts on the click's frame.
+/// </summary>
+public sealed class ShieldChargeRunLateReleaseClickScenario : Scenario
+{
+    private const int Press = 10;
+    private const int Last = 100;
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private int _l1Frame = -1;
+
+    public override string Name => "shield_charge_run_late_release_click";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                ChargeLane.Place(ctx);
+                ChargeWatch.Learn(ctx);
+            }, "player in the open lane, the charge learned")
+            .Press(Press, InputActions.MoveForward)
+            .Press(Press, InputActions.Dodge);
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                var r = _r.StartFrame;
+                if (r < 0) return;
+                var motor = DodgeSetup.Player(ctx).Motor;
+                if (_l1Frame < 0 && motor.State == MotorState.Attacking && !motor.Chain.IsSkill && motor.Chain.Step == new ChainStep(AttackButton.Left, 1))
+                    _l1Frame = ctx.Frame;
+                // A key sent on frame N is seen by gameplay on frame N + 2.
+                if (ctx.Frame == r + 10) ctx.SendNextFrame(InputActions.Dodge, false);
+                if (ctx.Frame == r + 14) ctx.SendNextFrame(InputActions.AttackLeft, true);
+                if (ctx.Frame == r + 15) ctx.SendNextFrame(InputActions.AttackLeft, false);
+            }, "watch; Shift let go for the run's frame 12, LMB clicked for its frame 16");
+        s.Check(Last, "the run ended on its frame 12 and the Warrior was free on that frame", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; {_r.Text()}");
+                return _r.StartFrame > 0 && _r.EndFrame == _r.StartFrame + 12 && _r.FreeFrame == _r.EndFrame;
+            })
+            .Check(Last, "L1 started on the click's frame, the run's frame 16", ctx =>
+            {
+                ctx.Log($"L1 on {_l1Frame}, the run's frame {_l1Frame - _r.StartFrame}");
+                return _l1Frame == _r.StartFrame + 16;
+            })
+            .Release(Last, InputActions.MoveForward)
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// In the enemy arena, the charge from key 4 held at a grunt (A) knocked down 6 m ahead on the line, with a second grunt (B)
+/// 1.5 m off the line just past it and a wall on B's far side, AI off. Blasts can't move the downed A, so pressing into its body
+/// ends the run like a wall: within <see cref="SkillData.RunStallTicks"/> + 1 frames of stopping, and B, pinned against the wall,
+/// takes at most 2 blasts.
+/// </summary>
+public sealed class ShieldChargeRunIntoDownedGruntScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Launch = 80;
+    private const int Last = 240;
+    private static readonly Vector3 PlayerAt = new(5f, 0f, 10f);
+    private static readonly Vector3 DownedAt = new(5f, 0f, 4f);
+    private static readonly Vector3 PinnedAt = new(6.5f, 0f, 3f);
+
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private Enemy? _downed;
+    private Enemy? _pinned;
+    private int _keyFrame = -1;
+    private int _stoppedFrame = -1;
+    private string _downedAtStop = "";
+    private Vector3 _last;
+    private bool _keyHeldAtEnd;
+
+    public override string Name => "shield_charge_run_into_downed_grunt";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _r.Listen(ctx);
+                _downed = GruntBench.Spawn(ctx, DownedAt, "Downed");
+                _pinned = GruntBench.Spawn(ctx, PinnedAt, "Pinned");
+                GruntBench.AI(_downed).ProcessMode = Node.ProcessModeEnum.Disabled;
+                GruntBench.AI(_pinned).ProcessMode = Node.ProcessModeEnum.Disabled;
+                var size = new Vector3(0.5f, 3f, 6f);
+                var wall = new StaticBody3D { Name = "PinWall", CollisionLayer = 1 };
+                wall.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = size }, Position = new Vector3(0f, size.Y / 2f, 0f) });
+                ctx.Scene.AddChild(wall);
+                wall.GlobalPosition = new Vector3(PinnedAt.X + PinnedGruntSetup.GruntRadius + size.X / 2f, 0f, PinnedAt.Z);
+            }, "player facing -Z; grunt A 6 m ahead on the line, grunt B 1.5 m off it with a wall on its far side, AI off; the charge on key 4")
+            .At(Launch, ctx =>
+            {
+                foreach (var g in new[] { _downed!, _pinned! })
+                    if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: {g.Name} is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+                _downed!.State.Launch();
+            }, "launch A so it lands downed");
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                var player = DodgeSetup.Player(ctx);
+                if (_keyFrame < 0 && ctx.Frame > Launch && _downed!.State.State == Ashgate.Combat.Targets.TargetState.Downed)
+                {
+                    _keyFrame = ctx.Frame;
+                    ctx.SendNextFrame(InputActions.Skill(Slot), true);
+                }
+                if (_stoppedFrame < 0 && player.Motor.IsRunning && _r.StartFrame >= 0 && ctx.Frame > _r.StartFrame
+                    && ChargeWatch.Flat(player.GlobalPosition - _last).Length() < 0.05f)
+                {
+                    _stoppedFrame = ctx.Frame;
+                    _downedAtStop = $"A {_downed!.State.State}, {PinnedGruntSetup.Distance(ctx, _downed):0.00} m away";
+                }
+                _last = player.GlobalPosition;
+                if (_r.EndFrame == ctx.Frame) _keyHeldAtEnd = Input.IsActionPressed(InputActions.Skill(Slot));
+            }, "hold key 4 once A lies downed; watch");
+        s.Check(Last, "setup: the run started and stopped at A's body while A was still down", ctx =>
+            {
+                ctx.Log($"key {_keyFrame}; stopped {_stoppedFrame}: {_downedAtStop}; {_w.Text()}; {_r.Text()}");
+                return _keyFrame > 0 && _r.StartFrame > 0 && _stoppedFrame > 0 && !_downedAtStop.StartsWith("A Standing");
+            })
+            .Check(Last, "the run ended within RunStallTicks + 1 frames of stopping, with the key still held", ctx =>
+            {
+                var limit = ChargeWatch.Data.RunStallTicks + 1;
+                ctx.Log($"stopped {_stoppedFrame}, run ended {_r.EndFrame} ({_r.EndFrame - _stoppedFrame} frames, limit {limit}), key held at the end {_keyHeldAtEnd}");
+                return _r.EndFrame > _stoppedFrame && _r.EndFrame - _stoppedFrame <= limit && _keyHeldAtEnd;
+            })
+            .Check(Last, "B, pinned against the wall, took at most 2 blasts", ctx =>
+            {
+                ctx.Log($"B blasts {_r.On(_pinned!).Count}, A blasts {_r.On(_downed!).Count}");
+                return _r.On(_pinned!).Count <= 2;
+            })
+            .At(Last, _ => _r.Stop(), "stop listening")
+            .Release(Last, InputActions.Skill(Slot))
             .End(Last);
     }
 }

@@ -32,9 +32,6 @@ public sealed record AttackSpec(string Id, int Damage, bool GuardBreak = false, 
 
     /// <summary>The break gauge a landed hit takes: <see cref="BreakDamage"/>, or the damage when it is unset; never below 0.</summary>
     public int BreakDamageDealt => Math.Max(0, BreakDamage ?? Damage);
-
-    /// <summary>A landed hit adds to the attacker's combo (<see cref="Combo.ComboCounter"/>); false for the movement skill's run blasts.</summary>
-    public bool CountsForCombo { get; init; } = true;
 }
 
 /// <summary>Where a guard has to face to block an attack, and where its knockback pushes from.</summary>
@@ -205,9 +202,6 @@ public readonly record struct HitEvent(
     /// go through the resistance share (lasting resistance or super armor), so the carry stays as it was.
     /// </summary>
     public int? DamageCarry { get; init; }
-
-    /// <summary>The attack's <see cref="AttackSpec.CountsForCombo"/>: false keeps the hit out of the attacker's combo.</summary>
-    public bool CountsForCombo { get; init; } = true;
 
     /// <summary>The break gauge this hit takes: 0 unless it lands, else <see cref="BreakDamage"/> or the damage.</summary>
     public int BreakDamageDealt => !Outcome.Lands() ? 0 : Math.Max(0, BreakDamage ?? Damage);

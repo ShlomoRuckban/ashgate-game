@@ -28,7 +28,7 @@ public class MovementSkillRunTests
     private const float ChargeSpeed = 5f / 20f * 60f;
 
     /// <summary>28 ticks, 5 m along the facing over ticks 0-19 with super armor, then the run (a blast every 10 ticks); cooldown 30.</summary>
-    private static SkillData Charge(bool run = true, int dodgeRepress = 12) => new SkillData
+    private static SkillData Charge(bool run = true) => new SkillData
     {
         Id = ChargeId, Role = SkillRole.Movement, StartsOn = SkillStart.Ground, MpCost = 10, CooldownTicks = 30,
         Frames = new AttackData
@@ -41,16 +41,15 @@ public class MovementSkillRunTests
         KeepsSuperArmorWhenHalted = true,
         RunBlast = run ? new SkillHit { Window = new(0, 0), Damage = 2, KnockbackDistance = 2f, Mode = KnockbackMode.Aside } : null,
         RunBlastIntervalTicks = 10,
-        RunDodgeRepressTicks = dodgeRepress,
     }.Sanitized(out _);
 
     private static SkillData Poke() => new SkillData { Id = PokeId, MpCost = 5, CooldownTicks = 60, Hits = [new SkillHit()] }.Sanitized(out _);
 
     private sealed class Rig
     {
-        public Rig(bool run = true, int dodgeRepress = 12)
+        public Rig(bool run = true)
         {
-            var charge = Charge(run, dodgeRepress);
+            var charge = Charge(run);
             var poke = Poke();
             User = new SkillUser(new MpTuning { MaxMp = 100, RegenPerSecond = 0 });
             Sim = new AttackSim(AttackSim.Chain(), skills: buffer => new BufferedSkillActions(buffer,
@@ -130,10 +129,11 @@ public class MovementSkillRunTests
         Assert.Single(r.Sim.SkillStarts());
     }
 
+    /// <summary>After a run as long as the recovery (here 10 ticks), letting go of Shift or W frees the Warrior on that tick, at run speed at most.</summary>
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public void Releasing_Shift_or_W_ends_the_run_into_the_whole_recovery(bool releaseShift)
+    public void Releasing_Shift_or_W_after_the_run_lasted_the_recovery_frees_at_once(bool releaseShift)
     {
         var r = new Rig();
         var start = r.LongDodgeCharge();
@@ -141,10 +141,89 @@ public class MovementSkillRunTests
         AssertRunning(r);
 
         if (releaseShift) r.Sim.HoldDodge = false;
-        var move = releaseShift ? W : Vector2.Zero;
-        r.Sim.Tick(move, 0f);
+        var events = r.Sim.Tick(releaseShift ? W : Vector2.Zero, 0f);
 
-        AssertWholeRecovery(r, move);
+        Assert.True(events.HasFlag(MotorEvents.AttackEnded), $"{events}");
+        Assert.False(r.InCharge);
+        Assert.True(r.Ground.Length() <= r.Motor.Tuning.RunSpeed + 1e-3f, $"{r.Ground.Length()} m/s");
+    }
+
+    /// <summary>
+    /// Released on the charge's tick 21, 23 or 26 (after 1, 3 or 6 run ticks): the Warrior stands in the recovery and is free on
+    /// the charge's tick 28, where the recovery would have ended without the run.
+    /// </summary>
+    [Theory]
+    [InlineData(21)]
+    [InlineData(23)]
+    [InlineData(26)]
+    public void Releasing_early_leaves_only_the_recovery_the_run_had_not_covered(int releaseOnChargeTick)
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, releaseOnChargeTick - 1, W);
+        r.Sim.HoldDodge = false;
+        while (r.Sim.Now < start + 27)
+        {
+            r.Sim.Tick(W, 0f);
+            Assert.True(r.InCharge && !r.Motor.IsRunning, $"in the recovery on the charge's tick {r.Sim.Now - start}");
+            Assert.Equal(Vector2.Zero, r.Ground);
+        }
+        r.Sim.Tick(W, 0f);
+        Assert.False(r.InCharge);
+    }
+
+    /// <summary>Shift let go on the run's tick 12, a click 4 ticks later starts L1 on its tick: the Warrior is free.</summary>
+    [Fact]
+    public void A_click_after_a_late_release_starts_L1_at_once()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 31, W);
+        r.Sim.HoldDodge = false;
+        r.Sim.Tick(W, 0f);
+        Assert.False(r.InCharge);
+        for (var i = 0; i < 3; i++) r.Sim.Tick(W, 0f);
+
+        var events = r.Sim.Tick(W, 0f, CommandKind.AttackLeft);
+
+        Assert.True(events.HasFlag(MotorEvents.AttackStarted));
+        Assert.Equal(new ChainStep(AttackButton.Left, 1), r.Motor.Chain.Step);
+    }
+
+    /// <summary>A ledge halt ends the run like a release: after a run as long as the recovery, free on the next tick (a jump goes).</summary>
+    [Fact]
+    public void A_ledge_halt_after_the_run_lasted_the_recovery_frees_on_the_next_tick()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+        r.Motor.HaltAtLedge();
+        Assert.Equal(Vector2.Zero, r.Ground);
+        Assert.True(r.InCharge && !r.Motor.IsRunning);
+
+        var events = r.Sim.Tick(W, 0f, CommandKind.Jump);
+
+        Assert.True(events.HasFlag(MotorEvents.Jumped), $"{events}");
+        Assert.False(r.InCharge);
+    }
+
+    /// <summary>A ledge halt on the run's tick 2 stands until the charge's tick 28, as a release there would.</summary>
+    [Fact]
+    public void An_early_ledge_halt_leaves_only_the_recovery_the_run_had_not_covered()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 22, W);
+        AssertRunning(r);
+        r.Motor.HaltAtLedge();
+        while (r.Sim.Now < start + 27)
+        {
+            r.Sim.Tick(W, 0f);
+            Assert.True(r.InCharge, $"in the recovery on the charge's tick {r.Sim.Now - start}");
+            Assert.Equal(Vector2.Zero, r.Ground);
+        }
+        r.Sim.Tick(W, 0f);
+        Assert.False(r.InCharge);
     }
 
     [Fact]
@@ -196,8 +275,9 @@ public class MovementSkillRunTests
             AssertRunning(r);
         }
 
-        r.Sim.Tick(Vector2.Zero, 0f);
-        AssertWholeRecovery(r, Vector2.Zero);
+        var events = r.Sim.Tick(Vector2.Zero, 0f);
+        Assert.True(events.HasFlag(MotorEvents.AttackEnded), $"{events}");
+        Assert.False(r.InCharge);
     }
 
     [Fact]
@@ -454,41 +534,6 @@ public class MovementSkillRunTests
         Assert.False(r.InCharge);
     }
 
-    /// <summary>The grace holds the release tick and the one after: Shift let go, then pressed again (a dodge) a tick later, dodges.</summary>
-    [Fact]
-    public void Releasing_shift_and_dodging_on_the_next_tick_dodges_at_once()
-    {
-        var r = new Rig();
-        var start = r.LongDodgeCharge();
-        r.Until(start, 30, W);
-
-        r.Sim.HoldDodge = false;
-        r.Sim.Tick(W, 0f);
-        Assert.True(r.InCharge && !r.Motor.IsRunning);
-        r.Sim.HoldDodge = true;
-        var events = r.Sim.Tick(W, 0f, CommandKind.Dodge);
-
-        Assert.True(events.HasFlag(MotorEvents.DodgeStarted));
-        Assert.Equal(MotorState.Dodging, r.Motor.State);
-    }
-
-    /// <summary>Two ticks after the release the grace is over: a click waits for the recovery's end.</summary>
-    [Fact]
-    public void A_click_two_ticks_after_the_release_waits_for_the_recovery()
-    {
-        var r = new Rig();
-        var start = r.LongDodgeCharge();
-        r.Until(start, 30, W);
-
-        r.Sim.HoldDodge = false;
-        r.Sim.Tick(W, 0f);
-        r.Sim.Tick(W, 0f);
-        var events = r.Sim.Tick(W, 0f, CommandKind.AttackLeft);
-
-        Assert.False(events.HasFlag(MotorEvents.AttackStarted));
-        Assert.True(r.InCharge);
-    }
-
     /// <summary>
     /// Holding past the charge never skips its recovery: a click, a jump, another skill's key or the guard made on the run's tick 2
     /// waits and starts on its tick 8 (the charge's tick 28), where the recovery would have ended without the run.
@@ -540,122 +585,6 @@ public class MovementSkillRunTests
         var events = r.Sim.Tick(W, 0f);
 
         Assert.True(events.HasFlag(MotorEvents.DodgeStarted), $"dodge on the charge's tick 28: {events}");
-    }
-
-    /// <summary>A release before the run lasted the recovery opens no grace: a click on the release tick waits, the whole recovery plays.</summary>
-    [Fact]
-    public void Releasing_before_the_run_lasted_the_recovery_keeps_the_whole_recovery()
-    {
-        var r = new Rig();
-        var start = r.LongDodgeCharge();
-        r.Until(start, 23, W);
-        AssertRunning(r);
-
-        r.Sim.HoldDodge = false;
-        var events = r.Sim.Tick(W, 0f, CommandKind.AttackLeft);
-
-        Assert.False(events.HasFlag(MotorEvents.AttackStarted));
-        Assert.True(r.InCharge);
-        r.Sim.HoldDodge = true;
-        events = r.Sim.Tick(W, 0f, CommandKind.Dodge);
-        Assert.False(events.HasFlag(MotorEvents.DodgeStarted));
-        Assert.True(r.InCharge);
-    }
-
-    /// <summary>
-    /// After a long-dodge run's Shift release, a Shift press within <see cref="SkillData.RunDodgeRepressTicks"/> of it dodges at
-    /// once: on the release tick + 5 with 12 (the shipped value) or 6, not with 5 (the recovery still runs).
-    /// </summary>
-    [Theory]
-    [InlineData(12, true)]
-    [InlineData(6, true)]
-    [InlineData(5, false)]
-    public void Shift_pressed_again_soon_after_a_long_dodge_runs_release_dodges_at_once(int window, bool dodges)
-    {
-        const int after = 5;
-        var r = new Rig(dodgeRepress: window);
-        var start = r.LongDodgeCharge();
-        r.Until(start, 30, W);
-        AssertRunning(r);
-
-        r.Sim.HoldDodge = false;
-        r.Sim.Tick(W, 0f);
-        var released = r.Sim.Now;
-        while (r.Sim.Now < released + after - 1) r.Sim.Tick(W, 0f);
-        Assert.True(r.InCharge);
-        r.Sim.HoldDodge = true;
-        var events = r.Sim.Tick(W, 0f, CommandKind.Dodge);
-
-        Assert.Equal(dodges, events.HasFlag(MotorEvents.DodgeStarted));
-    }
-
-    /// <summary>The re-press window is the long dodge's: after a key-fired run's release, a dodge 5 ticks later waits.</summary>
-    [Fact]
-    public void A_dodge_soon_after_a_key_fired_runs_release_waits()
-    {
-        var r = new Rig();
-        r.Sim.Key(Slot, Vector2.Zero, 0f);
-        var start = r.Sim.Now;
-        r.Until(start, 30, W);
-        AssertRunning(r);
-
-        r.Sim.Tick(Vector2.Zero, 0f);
-        var released = r.Sim.Now;
-        while (r.Sim.Now < released + 4) r.Sim.Tick(Vector2.Zero, 0f);
-        var events = r.Sim.Tick(W, 0f, CommandKind.Dodge);
-
-        Assert.False(events.HasFlag(MotorEvents.DodgeStarted));
-        Assert.True(r.InCharge);
-    }
-
-    /// <summary>A ledge halt keeps a jump open on the next tick, with the run's speed (capped like any run jump); not a click.</summary>
-    [Fact]
-    public void A_jump_a_tick_after_a_ledge_halt_still_jumps_with_the_runs_speed()
-    {
-        var r = new Rig();
-        var start = r.LongDodgeCharge();
-        r.Until(start, 30, W);
-        r.Motor.HaltAtLedge();
-        Assert.Equal(Vector2.Zero, r.Ground);
-
-        var events = r.Sim.Tick(W, 0f, CommandKind.Jump);
-
-        Assert.True(events.HasFlag(MotorEvents.Jumped), $"{events}");
-        Assert.True(r.Ground.Length() > r.Motor.Tuning.RunSpeed && r.Ground.Length() <= r.Motor.Tuning.SprintSpeed, $"{r.Ground.Length()} m/s");
-        Assert.True(Vector2.Dot(Vector2.Normalize(r.Ground), MoveMath.ToWorld(W, 0f)) > 0.999f, $"{r.Ground} goes forward");
-    }
-
-    [Fact]
-    public void A_click_a_tick_after_a_ledge_halt_waits()
-    {
-        var r = new Rig();
-        var start = r.LongDodgeCharge();
-        r.Until(start, 30, W);
-        r.Motor.HaltAtLedge();
-
-        var events = r.Sim.Tick(W, 0f, CommandKind.AttackLeft);
-
-        Assert.False(events.HasFlag(MotorEvents.AttackStarted));
-        Assert.True(r.InCharge);
-    }
-
-    /// <summary>Only a ledge keeps the jump: after any other halt (a wall, an unmoved target), or a ledge halt in the run's first recovery ticks, it waits.</summary>
-    [Theory]
-    [InlineData(false, 30)]
-    [InlineData(true, 22)]
-    public void A_jump_a_tick_after_another_halt_or_an_early_ledge_halt_waits(bool ledge, int chargeTick)
-    {
-        var r = new Rig();
-        var start = r.LongDodgeCharge();
-        r.Until(start, chargeTick, W);
-        AssertRunning(r);
-        if (ledge) r.Motor.HaltAtLedge();
-        else r.Motor.HaltSkillMoves();
-
-        var events = r.Sim.Tick(W, 0f, CommandKind.Jump);
-
-        Assert.False(events.HasFlag(MotorEvents.Jumped));
-        Assert.True(r.InCharge);
     }
 
     [Fact]

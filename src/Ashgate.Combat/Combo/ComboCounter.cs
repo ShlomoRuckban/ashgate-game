@@ -42,12 +42,12 @@ public sealed class ComboCounter(ulong ownerId, ComboTuning tuning)
 
     /// <summary>
     /// Counts a resolved hit at <paramref name="ownerTick"/> (the owner's tick
-    /// when the event arrived). Returns whether it added to the combo; a hit with <see cref="HitEvent.CountsForCombo"/> false never does.
+    /// when the event arrived). Returns whether it added to the combo.
     /// </summary>
     public bool Register(in HitEvent hit, long ownerTick)
     {
         Advance(ownerTick);
-        if (hit.Outcome != HitOutcome.Hit || !hit.CountsForCombo || hit.AttackerId != OwnerId || hit.TargetId == OwnerId) return false;
+        if (hit.Outcome != HitOutcome.Hit || hit.AttackerId != OwnerId || hit.TargetId == OwnerId) return false;
         Count++;
         if (Count > Max) Max = Count;
         LastHitTick = ownerTick;

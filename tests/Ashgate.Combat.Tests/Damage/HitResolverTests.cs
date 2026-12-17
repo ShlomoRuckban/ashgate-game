@@ -58,19 +58,6 @@ public class HitResolverTests
         Assert.Equal(new HitEvent(7, 200, "stab", 25, HitOutcome.Hit, 42, default, StopsAttacker: true, PoiseDamage: 25), e);
     }
 
-    /// <summary>An attack kept out of the combo (a run blast) says so on its events, also through a use spec; a use can't change it.</summary>
-    [Fact]
-    public void An_attack_kept_out_of_the_combo_carries_that_on_its_events()
-    {
-        var blast = new AttackSpec("blast", 1) { CountsForCombo = false };
-        _resolver.RegisterAttack(blast);
-        Assert.False(Assert.Single(Resolve(Claim(1, 100, attack: "blast"))).CountsForCombo);
-        Assert.True(_resolver.BeginActivation(1, "blast", 2, Team.Players, use: blast with { Damage = 2 }));
-        Assert.False(Assert.Single(Resolve(Raw(1, 100, activation: 2, attack: "blast"))).CountsForCombo);
-        Assert.False(_resolver.BeginActivation(1, "blast", 3, Team.Players, use: blast with { CountsForCombo = true }));
-        Assert.True(Assert.Single(Resolve(Claim(1, 100, activation: 4))).CountsForCombo);
-    }
-
     [Theory]
     [InlineData(false, false, true)]
     [InlineData(true, false, false)]

@@ -251,8 +251,6 @@ internal static partial class ShippedSkills
             RunBlastIntervalTicks = Tres.Int(f, "RunBlastIntervalTicks", d.RunBlastIntervalTicks),
             RunStallTicks = Tres.Int(f, "RunStallTicks", d.RunStallTicks),
             RunStallShare = Tres.Float(f, "RunStallShare", d.RunStallShare),
-            RunReleaseGraceTicks = Tres.Int(f, "RunReleaseGraceTicks", d.RunReleaseGraceTicks),
-            RunDodgeRepressTicks = Tres.Int(f, "RunDodgeRepressTicks", d.RunDodgeRepressTicks),
             MaxRank = Tres.Int(f, "MaxRank", d.MaxRank),
             // Mirrors SkillRankData.ToRank: below 0 keeps the rank below's.
             Ranks = file.Refs(f, "Ranks").Select(r => new SkillRank

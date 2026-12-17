@@ -84,12 +84,6 @@ public partial class SkillFile : Resource
 
     [Export(PropertyHint.Range, "0.01,1,0.01")] public float RunStallShare { get; set; } = Defaults.RunStallShare;
 
-    /// <summary>Ticks after the run's keys are released in which its exits still start at once.</summary>
-    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int RunReleaseGraceTicks { get; set; } = Defaults.RunReleaseGraceTicks;
-
-    /// <summary>For a run from a long dodge: ticks after the Shift release in which a dodge press starts the dodge at once.</summary>
-    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int RunDodgeRepressTicks { get; set; } = Defaults.RunDodgeRepressTicks;
-
     [ExportGroup("Self effects")]
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int GuardWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int GuardWindowEnd { get; set; } = -1;
@@ -169,8 +163,6 @@ public partial class SkillFile : Resource
             RunBlastIntervalTicks = RunBlastIntervalTicks,
             RunStallTicks = RunStallTicks,
             RunStallShare = RunStallShare,
-            RunReleaseGraceTicks = RunReleaseGraceTicks,
-            RunDodgeRepressTicks = RunDodgeRepressTicks,
             MaxRank = MaxRank,
             Ranks = (Ranks ?? []).Select((rank, i) =>
             {

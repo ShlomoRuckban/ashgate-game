@@ -36,17 +36,6 @@ public class ComboCounterTests
         Assert.Equal(2, c.Count);
     }
 
-    /// <summary>A hit kept out of the combo (the movement skill's run blast) neither adds nor keeps the combo alive.</summary>
-    [Fact]
-    public void Hits_kept_out_of_the_combo_do_not_add()
-    {
-        var c = Counter();
-        c.Register(Hit(), 0);
-        Assert.False(c.Register(Hit() with { CountsForCombo = false }, 1));
-        Assert.Equal(1, c.Count);
-        Assert.Equal(0, c.LastHitTick);
-    }
-
     [Theory]
     [InlineData(HitOutcome.Invulnerable)]
     [InlineData(HitOutcome.GodMode)]

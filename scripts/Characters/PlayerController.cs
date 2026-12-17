@@ -172,6 +172,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     // Bodies whose pass-through ended while they still overlapped the player: their exceptions stay until the two separate.
     private readonly List<PhysicsBody3D> _separatingFromMovementSkill = [];
 
+    // In the run: the physics tick a run blast last reached each target (in sight), and the tick a blast last moved it (RunBlocked).
+    private readonly Dictionary<ulong, long> _runBlastReached = [];
+    private readonly Dictionary<ulong, long> _runBlastMoved = [];
+
     private sealed record PushedBody(PhysicsBody3D Body, Vector3 From, Vector3 Direction, float Distance, int Ticks);
 
     // The world and the blockers layers: geometry that never moves, so a body pressed against it is pinned.
@@ -554,7 +558,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (_skillProgress is not { } progress) return;
         foreach (var skill in progress.Skills)
             foreach (var hit in skill.HitDefinitions())
-                if (!_skillHitboxes.ContainsKey(hit.AttackId)) _skillHitboxes[hit.AttackId] = new SkillHitbox(AddSkillHitbox(hit));
+                if (!_skillHitboxes.ContainsKey(hit.AttackId)) _skillHitboxes[hit.AttackId] = new SkillHitbox(AddSkillHitbox(hit, skill.HasRun && hit.AttackId == skill.RunBlastId));
     }
 
     /// <summary>
@@ -576,7 +580,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
     }
 
-    private Hitbox AddSkillHitbox(ResolvedSkillHit hit)
+    private Hitbox AddSkillHitbox(ResolvedSkillHit hit, bool runBlast)
     {
         var spec = hit.Spec;
         var size = ToGodot(hit.Hit.HitboxSize);
@@ -596,7 +600,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             HitStopTicks = spec.Reaction.HitStopTicks,
             KnockbackDistance = spec.Reaction.KnockbackDistance,
             KnockbackTicks = spec.Reaction.KnockbackTicks,
-            Reaches = hit.IsRunBlast ? InRunBlastSight : null,
+            Reaches = runBlast ? InRunBlastSight : null,
         };
         AddChild(box);
         return box;
@@ -607,7 +611,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         var from = GetNodeOrNull<Hurtbox>("Hurtbox")?.Centre ?? GlobalPosition + Vector3.Up;
         using var query = PhysicsRayQueryParameters3D.Create(from, target.Centre, StaticWorldLayers);
-        return GetWorld3D().DirectSpaceState.IntersectRay(query).Count == 0;
+        if (GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0) return false;
+        _runBlastReached[target.TargetId] = (long)Engine.GetPhysicsFrames();
+        return true;
     }
 
     /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.h1</c>), or null when that hit has none.</summary>
@@ -724,7 +730,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var before = GlobalPosition;
         MoveAndSlide();
         var facingNow = MoveMath.ToWorld(new System.Numerics.Vector2(0, 1), _motor.Yaw);
-        _motor.TrackRunProgress((GlobalPosition - before).Dot(new Vector3(facingNow.X, 0, facingNow.Y)), _motor.IsRunning && SlidIntoStaticWall());
+        _motor.TrackRunProgress((GlobalPosition - before).Dot(new Vector3(facingNow.X, 0, facingNow.Y)), RunBlocked());
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
         // Running head on into an enemy the movement skill already hit without moving it (an armored heavy, a boss) stops it there.
@@ -924,6 +930,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             {
                 // A later blast that moves it (its poise gave) means it no longer stops the run.
                 _unmovedByMovementSkill.Remove(hit.TargetId);
+                if (_motor.IsRunning) _runBlastMoved[hit.TargetId] = (long)Engine.GetPhysicsFrames();
                 var pushed = new PushedBody(body, body.GlobalPosition, new Vector3(hit.Push.X, 0f, hit.Push.Y), hit.Reaction.KnockbackDistance,
                     Math.Max(1, hit.Reaction.KnockbackTicks));
                 // A run blast pushing a body again is judged for pinning from where this push starts.
@@ -990,16 +997,34 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
     }
 
-    /// <summary>Whether this tick's <c>MoveAndSlide</c> met a wall of static world geometry (not a body, not the floor).</summary>
-    private bool SlidIntoStaticWall()
+    /// <summary>
+    /// Whether this tick's <c>MoveAndSlide</c> in the run met something the blasts won't clear: a wall of static world geometry,
+    /// or a body a run blast reached (two or more ticks ago, so its hit has resolved) and hasn't moved since (a downed or
+    /// spawning enemy, an ally). A body no blast has reached yet doesn't count: the next blast pushes it.
+    /// </summary>
+    private bool RunBlocked()
     {
+        if (!_motor.IsRunning)
+        {
+            _runBlastReached.Clear();
+            _runBlastMoved.Clear();
+            return false;
+        }
+        var now = (long)Engine.GetPhysicsFrames();
         var minWall = Mathf.Cos(FloorMaxAngle);
         for (var i = 0; i < GetSlideCollisionCount(); i++)
         {
             // Freed here, not by the GC (see BodyContacts.Probe).
             using var hit = GetSlideCollision(i);
-            if (hit.GetCollider() is CollisionObject3D and not CharacterBody3D and var other && (other.CollisionLayer & StaticWorldLayers) != 0
-                && hit.GetNormal().Dot(UpDirection) < minWall) return true;
+            if (hit.GetCollider() is not CollisionObject3D other || hit.GetNormal().Dot(UpDirection) >= minWall) continue;
+            if (other is not CharacterBody3D)
+            {
+                if ((other.CollisionLayer & StaticWorldLayers) != 0) return true;
+                continue;
+            }
+            var id = other.GetInstanceId();
+            if (_runBlastReached.TryGetValue(id, out var reached) && reached <= now - 2
+                && !(_runBlastMoved.TryGetValue(id, out var moved) && moved >= reached)) return true;
         }
         return false;
     }

@@ -17,19 +17,23 @@ namespace Ashgate.Combat.Damage;
 /// (<c>poseOf</c>) of the target and the attack's guard source (the attacker, or its projectile),
 /// all from the resolver's own view. A skill's guard window (<see cref="GuardSnapshot.HoldsGuardBreak"/>) also blocks
 /// guard-breaking attacks. A landed hit on a target in super armor (<see cref="TargetSnapshot.SuperArmor"/>) deals damage reduced
-/// by its resistance and has no effect on the target (<see cref="HitEvent.SuperArmored"/>).
+/// by its resistance and has no effect on the target (<see cref="HitEvent.SuperArmored"/>). A target's lasting damage resistance
+/// (<see cref="TargetSnapshot.DamageResistance"/>) is taken off every landed hit. Either one, or both multiplied, make one share
+/// that carries its leftover fraction from hit to hit (<see cref="HitEvent.DamageCarry"/>), so a target with either must keep it.
 /// In solo this runs on the client; in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
 {
     private readonly Func<ulong, TargetSnapshot?> _targetState;
     private readonly Func<ulong, BodyPose?>? _poseOf;
+    private readonly Func<ulong, int>? _damagePercentOf;
     private readonly Dictionary<string, AttackSpec> _attacks = new(StringComparer.Ordinal);
     private readonly Dictionary<(ulong Attacker, long Activation), (AttackSpec Attack, Team Team, HitActivation Hits, ulong? SourceId, BodyPose? FixedSource)> _activations = [];
     private readonly List<HitClaim> _pending = [];
     private readonly List<HitEvent> _events = [];
     private readonly List<ClaimProblem> _problems = [];
     private readonly Dictionary<ulong, int> _dealtThisBatch = [];
+    private readonly Dictionary<ulong, int> _carryThisBatch = [];
 
     /// <param name="targetState">The target's current state by id, or null when it no longer exists.</param>
     /// <param name="poseOf">
@@ -37,10 +41,16 @@ public sealed class HitResolver
     /// A guard measures from the attack's <see cref="GuardSource"/>: without the source's pose the hit counts as
     /// from the front (blocked), and <see cref="HitEvent.Away"/> is zero; without the target's pose the hit lands.
     /// </param>
-    public HitResolver(Func<ulong, TargetSnapshot?> targetState, Func<ulong, BodyPose?>? poseOf = null)
+    /// <param name="damagePercentOf">
+    /// The attacker's running damage effects in percent, by id, from the authority's own record (a player's learned passives);
+    /// 0 when it has none. <see cref="BeginActivation"/> applies them to an attack opened without a use snapshot (a basic
+    /// attack); a skill's snapshot already has them.
+    /// </param>
+    public HitResolver(Func<ulong, TargetSnapshot?> targetState, Func<ulong, BodyPose?>? poseOf = null, Func<ulong, int>? damagePercentOf = null)
     {
         _targetState = targetState;
         _poseOf = poseOf;
+        _damagePercentOf = damagePercentOf;
     }
 
     /// <summary>Claims waiting for the next <see cref="Resolve"/>.</summary>
@@ -89,13 +99,18 @@ public sealed class HitResolver
     /// damage and reactions instead of the registered spec's, kept inside the same fixed limits as any attack. It must
     /// name <paramref name="attackId"/> and keep the registered kind, guard source, guard breaking, knockdown,
     /// attacker freeze and knockback mode (or turn it into a pull-in), or nothing opens. Its numbers are only clamped, never checked: build it from the authority's
-    /// own data, never from a client's message.
+    /// own data, never from a client's message. Without <paramref name="use"/>, the attacker's damage effects (the
+    /// constructor's damage percent) raise the registered damage, and the poise and break damage it sets, for this activation.
     /// </summary>
     public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, ulong? sourceId = null, BodyPose? fixedSource = null,
         AttackSpec? use = null)
     {
         if (!_attacks.TryGetValue(attackId, out var spec)) return false;
-        if (use is not null)
+        if (use is null)
+        {
+            spec = DamageBonus.Apply(spec, Math.Max(0, _damagePercentOf?.Invoke(attackerId) ?? 0));
+        }
+        else
         {
             // The knockback mode may only become a pull: a pull-in pick turns a hit's push into a pull.
             if (!string.Equals(use.Id, attackId, StringComparison.Ordinal) || use.Kind != spec.Kind || use.Source != spec.Source
@@ -119,6 +134,7 @@ public sealed class HitResolver
         _events.Clear();
         _problems.Clear();
         _dealtThisBatch.Clear();
+        _carryThisBatch.Clear();
         _pending.Sort(static (a, b) =>
         {
             var c = a.Tick.CompareTo(b.Tick);
@@ -157,7 +173,8 @@ public sealed class HitResolver
                 _problems.Add(new ClaimProblem(claim, ClaimProblemKind.SameTeam, state));
                 continue;
             }
-            if (state != claim.SeenState) _problems.Add(new ClaimProblem(claim, ClaimProblemKind.StateMismatch, state));
+            // The carry is the authority's own bookkeeping, never something a client has to have seen.
+            if (state with { DamageCarry = 0 } != claim.SeenState with { DamageCarry = 0 }) _problems.Add(new ClaimProblem(claim, ClaimProblemKind.StateMismatch, state));
             // A passed-over target isn't used up, so the same swing can still hit it once its posture allows.
             if (!CanHit(attack.Kind, state.Posture))
             {
@@ -189,7 +206,17 @@ public sealed class HitResolver
             var landed = outcome.Lands();
             var armored = landed && state.SuperArmor is not null;
             var damage = landed ? attack.Damage : 0;
-            if (armored) damage = SuperArmorDamage(damage, state.SuperArmor!.Value);
+            int? carryAfter = null;
+            // Every resistance goes through the carried share, super armor alone too: switching rounding when a small passive
+            // joins it could deal more than without the passive.
+            if (damage > 0 && (state.DamageResistance > 0 || armored))
+            {
+                // Events are applied after the batch, so an earlier claim's carry on this target comes from here.
+                var carry = _carryThisBatch.TryGetValue(claim.TargetId, out var c) ? c : state.DamageCarry;
+                damage = DamageBonus.Resisted(damage, state.DamageResistance, armored ? state.SuperArmor!.Value : 0, carry, out var after);
+                _carryThisBatch[claim.TargetId] = after;
+                carryAfter = after;
+            }
             if (hpLeft is { } left)
             {
                 damage = Math.Clamp(damage, 0, left);
@@ -212,7 +239,7 @@ public sealed class HitResolver
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick,
                 reaction, landed && firstLanded && attack.FreezesAttacker, attack.Kind, away, landed ? attack.PoiseDamageDealt : 0,
                 landed && attack.BreakDamage is not null ? attack.BreakDamageDealt : null, push, landed && !armored ? attack.LaunchHeightFactor : 1f,
-                armored));
+                armored) { DamageCarry = carryAfter });
         }
         _pending.Clear();
         return _events;
@@ -220,16 +247,10 @@ public sealed class HitResolver
 
     /// <summary>
     /// <paramref name="damage"/> reduced by a super armor's <paramref name="resistancePercent"/> (kept to 0 to 100), rounded to the
-    /// nearest point: at least 1 when the hit had damage and the resistance is under 100, and 0 at 100.
+    /// nearest point: at least 1 when the hit had damage and the resistance is under 100, and 0 at 100. The resolver itself
+    /// carries the fraction from hit to hit instead (<see cref="DamageBonus.Resisted(int, int, int, int, out int)"/>).
     /// </summary>
-    public static int SuperArmorDamage(int damage, int resistancePercent)
-    {
-        if (damage <= 0) return Math.Max(0, damage);
-        var resistance = Math.Clamp(resistancePercent, 0, 100);
-        if (resistance == 100) return 0;
-        var reduced = (int)Math.Round(damage * (100 - resistance) / 100.0, MidpointRounding.AwayFromZero);
-        return Math.Max(1, reduced);
-    }
+    public static int SuperArmorDamage(int damage, int resistancePercent) => DamageBonus.Resisted(damage, resistancePercent);
 
     /// <summary>
     /// Where the guard arc measures from (null when the source's pose is unknown) and the push direction.

@@ -298,13 +298,13 @@ public sealed class CharacterMotor
     /// <summary>
     /// The guard the hit resolver sees (<see cref="TargetSnapshot.Guard"/>): the raised Guard with its perfect-guard window
     /// from <paramref name="freshPressTick"/>; a skill's guard window, which holds orange attacks, with the skill's perfect-guard
-    /// window from <paramref name="skillStartTick"/> (the world tick the running skill started, -1 for none; none for a use that
+    /// window (this use's, passives included) from <paramref name="skillStartTick"/> (the world tick the running skill started, -1 for none; none for a use that
     /// started without a fresh guard budget, <see cref="SkillPerfectGuard"/>); or null when
     /// neither is up. Both ticks are on the claims' clock.
     /// </summary>
     public GuardSnapshot? GuardFor(long freshPressTick, long skillStartTick = -1) =>
         IsGuarding ? new GuardSnapshot(freshPressTick, Guard.PerfectGuardTicks, Guard.ArcDegrees)
-        : InSkillGuard ? new GuardSnapshot(skillStartTick, SkillPerfectGuard ? Chain.Skill!.Data.PerfectGuardTicks : 0, Guard.ArcDegrees, HoldsGuardBreak: true)
+        : InSkillGuard ? new GuardSnapshot(skillStartTick, SkillPerfectGuard ? Chain.Skill!.PerfectGuardTicks : 0, Guard.ArcDegrees, HoldsGuardBreak: true)
         : null;
 
     /// <summary>World ground direction (X, Z) of the current or last dodge, unit length.</summary>

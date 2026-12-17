@@ -105,7 +105,9 @@ public class ShieldChargeDataTests(ITestOutputHelper output)
         output.WriteLine($"rank 1 drain: {without[0].DrainPerSecond:F2} MP/s without, {with[0].DrainPerSecond:F2} with the charge, {asNormal[0].DrainPerSecond:F2} with it as a normal skill");
         Assert.Equal(without, with);
         Assert.All(asNormal.Zip(without), p => Assert.True(p.First.DrainPerSecond > p.Second.DrainPerSecond, p.First.Name));
-        Assert.Equal(SkillFeel.RotationEmptySeconds(fighting.Select(s => s.Resolve(1)).ToList(), mp.MaxMp, mp.RegenPerSecond, 7200, ShippedSkills.Attacks()),
-            SkillFeel.RotationEmptySeconds([.. fighting.Select(s => s.Resolve(1)), Charge().Resolve(1)], mp.MaxMp, mp.RegenPerSecond, 7200, ShippedSkills.Attacks()));
+        // Passives never start, so only the active skills are resolved for the simulated rotation.
+        var active = fighting.Where(s => !s.IsPassive).Select(s => s.Resolve(1)).ToList();
+        Assert.Equal(SkillFeel.RotationEmptySeconds(active, mp.MaxMp, mp.RegenPerSecond, 7200, ShippedSkills.Attacks()),
+            SkillFeel.RotationEmptySeconds([.. active, Charge().Resolve(1)], mp.MaxMp, mp.RegenPerSecond, 7200, ShippedSkills.Attacks()));
     }
 }

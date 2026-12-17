@@ -188,6 +188,7 @@ public static class DevCheats
             if (rank < 1 || rank > skill.MaxRank) throw new CommandArgException($"Rank must be from 1 to {skill.MaxRank}.");
             if (rank < current) return CommandResult.Error($"{id} is already rank {current}. Forget it first to go lower.");
             var refused = Learn(skills.Tree, id, rank);
+            PlayerController.Local?.SyncPassives();
             var now = skills.Tree.Find(id)?.Rank ?? 0;
             var owed = OwedText(skills);
             return refused is null
@@ -218,6 +219,7 @@ public static class DevCheats
                 }
                 skills.Level.SetLevel(level, 0);
                 PlayerController.Local?.ApplyLevelGains();
+                PlayerController.Local?.SyncPassives();
             }
             return CommandResult.Success(LevelReport(skills) + reset + OwedText(skills));
         }));
@@ -239,6 +241,7 @@ public static class DevCheats
             args.ExpectCount(1);
             if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
             var result = skills.Tree.Forget(args[0]);
+            PlayerController.Local?.SyncPassives();
             return result == SkillTreeResult.Done
                 ? CommandResult.Success(skills.Tree.Find(args[0]) is { } kept ? $"{args[0]} is back to rank {kept.Rank}." : $"Forgot {args[0]}.")
                 : CommandResult.Error($"Cannot forget {args[0]}: {result}.");
@@ -265,6 +268,7 @@ public static class DevCheats
             {
                 SkillbarResult.Done => CommandResult.Success($"Slot {slot} is {id}."),
                 SkillbarResult.NotLearned => CommandResult.Error($"{id} is not learned. Learn it first."),
+                SkillbarResult.NotSlottable when skills.Find(id)!.IsPassive => CommandResult.Error($"{id} is a passive: it is always active and never goes on the skillbar."),
                 SkillbarResult.NotSlottable => CommandResult.Error($"{id} can't go on the skillbar: it needs A or D held, so a key can't fire it."),
                 var refused => CommandResult.Error($"Cannot bind {id} to slot {slot}: {refused}."),
             };

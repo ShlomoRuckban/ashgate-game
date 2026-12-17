@@ -5,6 +5,7 @@ using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Tests.Attacks;
 using Ashgate.Combat.Tests.Skills;
@@ -413,11 +414,14 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var launch = InputSequence.Parse(BufferedLaunchActions.Sequence);
         var launcher = Assert.Single(skills, s => launch.Equals(s.Sequence) && s.StartsOn != SkillStart.Air);
         // Every shipped skill one player can fire must be played here: a new one needs its own action above.
+        // Passives never start and add no hits; at max rank only their max MP matters, on top of the level-cap MP.
+        var active = skills.Where(s => !s.IsPassive).ToList();
         var played = new HashSet<string>([launcher.Id, ShieldBlastId, SideSwingId, .. KeySkills.Select(k => k.Id)]);
-        Assert.Equal(played.Order(), skills.Where(s => s.Role != SkillRole.Ultimate).Select(s => s.Id).Order());
-        var mostHitStop = skills.ToDictionary(s => s.Id, s => s.AllVariants().MaxBy(v => v.TotalHitStopTicks)!);
-        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), skills, mostHitStop, launcher.Id, ShippedSkills.Input(),
-            ShippedSkills.Mp());
+        Assert.Equal(played.Order(), active.Where(s => s.Role != SkillRole.Ultimate).Select(s => s.Id).Order());
+        var mostHitStop = active.ToDictionary(s => s.Id, s => s.AllVariants().MaxBy(v => v.TotalHitStopTicks)!);
+        var mp = ShippedSkills.Mp();
+        mp = mp with { MaxMp = mp.MaxMp + PassiveEffects.AtMaxRank(skills).MaxMp + ShippedSkills.Levels().MaxMpBonusAt(LevelTuning.LevelCap) };
+        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), active, mostHitStop, launcher.Id, ShippedSkills.Input(), mp);
     }
 
     private static AttackData ToAttack(Dictionary<string, string> f)

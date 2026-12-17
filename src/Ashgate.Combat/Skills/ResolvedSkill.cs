@@ -31,6 +31,15 @@ public sealed record ResolvedSkill(
 {
     public string Id => Data.Id;
 
+    private readonly int? _perfectGuardTicks;
+
+    /// <summary>This use's perfect-guard window in ticks from its start: the data's, with the user's effects (passives).</summary>
+    public int PerfectGuardTicks
+    {
+        get => _perfectGuardTicks ?? Data.PerfectGuardTicks;
+        init => _perfectGuardTicks = value;
+    }
+
     /// <summary>A label for logs, problem lines and the overlay: <c>{skill}.r{rank}[.{modifier}...]</c>. Not an attack id.</summary>
     public string Name => $"{Data.Id}.r{Rank}" + string.Concat(Modifiers.Select(m => "." + m));
 

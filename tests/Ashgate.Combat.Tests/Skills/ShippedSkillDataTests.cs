@@ -3,6 +3,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Targets;
 using Xunit.Abstractions;
@@ -77,7 +78,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     [Fact]
     public void Every_shipped_rank_above_1_changes_a_number_never_lowers_damage_or_raises_mp_or_cooldown()
     {
-        foreach (var skill in ShippedSkills.Load(out _))
+        foreach (var skill in ShippedSkills.Load(out _).Where(s => !s.IsPassive))
             for (var rank = 2; rank <= skill.MaxRank; rank++)
             {
                 var below = skill.Resolve(rank - 1);
@@ -95,16 +96,146 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void Every_shipped_passive_rank_raises_an_effect_and_lowers_none()
+    {
+        var passives = ShippedSkills.Load(out _).Where(s => s.IsPassive).ToList();
+        Assert.NotEmpty(passives);
+        foreach (var skill in passives)
+        {
+            Assert.False(skill.PassiveAt(1).IsNone, $"{skill.Id} rank 1 does nothing");
+            for (var rank = 2; rank <= skill.MaxRank; rank++)
+            {
+                var below = skill.PassiveAt(rank - 1);
+                var at = skill.PassiveAt(rank);
+                int[] Values(PassiveEffects p) => [p.MaxHp, p.MaxMp, p.DamagePercent, p.DamageResistancePercent, p.WrathRollMinAdd, p.WrathRollMaxAdd, p.PerfectGuardTicks];
+                Assert.True(at != below, $"{skill.Id} rank {rank} changes nothing");
+                Assert.All(Values(at).Zip(Values(below)), v => Assert.True(v.First >= v.Second, $"{skill.Id} rank {rank} lowers an effect: {at} after {below}"));
+            }
+        }
+    }
+
+    [Fact]
+    public void The_warrior_ships_a_stat_passive_and_one_of_both_kinds_in_the_base_section()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var tree = new SkillTree(ShippedSkills.Tree(), skills);
+        var toughness = skills.Single(s => s.Id == "warrior.toughness");
+        var resolve = skills.Single(s => s.Id == "warrior.steady_resolve");
+        Assert.All([toughness, resolve], s =>
+        {
+            Assert.Equal((SkillRole.Passive, SkillSection.Base, false), (s.Role, s.Section, s.Slottable));
+            Assert.Contains(tree.Data.Entries, e => e.SkillId == s.Id);
+            Assert.False(tree.IsLearned(s.Id));
+        });
+        // Stats only: max HP per rank.
+        Assert.Equal([10, 20, 30, 40, 50], Enumerable.Range(1, 5).Select(r => toughness.PassiveAt(r).MaxHp));
+        Assert.Equal(PassiveEffects.None, toughness.PassiveAt(5) with { MaxHp = 0 });
+        // Both kinds: a little damage resistance (a stat) and a wider perfect-guard Wrath roll (a rule).
+        Assert.Equal([2, 4, 6, 8, 10], Enumerable.Range(1, 5).Select(r => resolve.PassiveAt(r).DamageResistancePercent));
+        Assert.Equal([50, 100, 150, 200, 250], Enumerable.Range(1, 5).Select(r => resolve.PassiveAt(r).WrathRollMaxAdd));
+        // The Wrath half has nothing to read it before the branch (level 10), so the passive waits for it.
+        int Level(string id) => tree.Data.Entries.Single(e => e.SkillId == id).RequiredLevel;
+        Assert.Equal((2, ShippedSkills.Tree().AdvancedLevel), (Level(toughness.Id), Level(resolve.Id)));
+    }
+
+    // Estimates, unmeasured: all of a class's passives at max rank add at most this much damage and resistance, so passives
+    // stay a small edge next to skill choice and gear.
+    private const int MaxSummedPassiveDamagePercent = 20;
+    private const int MaxSummedPassiveResistancePercent = 25;
+
+    [Fact]
+    public void Every_classes_passives_at_max_rank_stay_inside_the_summed_damage_and_resistance_caps()
+    {
+        var byClass = ShippedSkills.Load(out _).Where(s => s.IsPassive).GroupBy(s => s.ClassId).ToList();
+        Assert.NotEmpty(byClass);
+        foreach (var skills in byClass)
+        {
+            var sum = PassiveEffects.AtMaxRank(skills);
+            output.WriteLine($"{skills.Key}: damage +{sum.DamagePercent}%, resistance {sum.DamageResistancePercent}%");
+            Assert.True(sum.DamagePercent <= MaxSummedPassiveDamagePercent,
+                $"{skills.Key}'s passives add {sum.DamagePercent}% damage at max rank, over {MaxSummedPassiveDamagePercent}%");
+            Assert.True(sum.DamageResistancePercent <= MaxSummedPassiveResistancePercent,
+                $"{skills.Key}'s passives add {sum.DamageResistancePercent}% resistance at max rank, over {MaxSummedPassiveResistancePercent}%");
+        }
+    }
+
+    [Fact]
+    public void Every_shipped_resistance_rank_saves_its_share_over_100_hits_of_every_shipped_enemy_hit()
+    {
+        var damages = EnemyHitDamages();
+        var resistances = ShippedSkills.Load(out _).Where(s => s.IsPassive)
+            .SelectMany(s => Enumerable.Range(1, s.MaxRank).Select(r => s.PassiveAt(r).DamageResistancePercent))
+            .Where(r => r > 0).Distinct().Order().ToList();
+        Assert.NotEmpty(resistances);
+        foreach (var resistance in resistances)
+        foreach (var damage in damages)
+        {
+            var carry = 0;
+            var lost = 0;
+            for (var i = 0; i < 100; i++) lost += DamageBonus.Resisted(damage, resistance, 0, carry, out carry);
+            var expected = 100m * damage * (100 - resistance) / 100m;
+            Assert.True(Math.Abs(lost - expected) <= 1, $"{resistance}% on {damage}-damage hits: 100 hits took {lost}, expected {expected} within 1");
+        }
+    }
+
+    /// <summary>Every distinct damage a shipped enemy attack deals (<c>config/enemies/*.tres</c>).</summary>
+    private static List<int> EnemyHitDamages()
+    {
+        var damages = Directory.GetFiles(Path.Combine(ShippedSkills.ConfigDir, "enemies"), "*.tres")
+            .SelectMany(f => Tres.Read(f).Sections.Values)
+            .Select(f => Tres.Int(f, "Damage", 0)).Where(d => d > 0).Distinct().Order().ToList();
+        Assert.Contains(12, damages); // the grunt's swing: the read finds the enemy hits
+        return damages;
+    }
+
+    [Fact]
+    public void More_resistance_under_super_armor_never_takes_more_over_100_hits_of_any_shipped_enemy_hit()
+    {
+        // A player in a skill's super armor (30%, the default) with lasting resistance r and r + 2, through the resolver.
+        int Lost(int damage, int resistance)
+        {
+            var target = new TargetSnapshot(false, false, Team.Players, HpLeft: 1_000_000, SuperArmor: 30, DamageResistance: resistance);
+            var resolver = new HitResolver(_ => target);
+            resolver.RegisterAttack(new AttackSpec("enemy", damage));
+            var lost = 0;
+            for (var i = 0; i < 100; i++)
+            {
+                Assert.True(resolver.BeginActivation(1, "enemy", i, Team.Enemies));
+                resolver.Submit(new HitClaim(1, 100, "enemy", i, i, target));
+                var hit = Assert.Single(resolver.Resolve());
+                lost += hit.Damage;
+                if (hit.DamageCarry is { } carry) target = target with { DamageCarry = carry };
+            }
+            return lost;
+        }
+
+        foreach (var damage in EnemyHitDamages())
+        for (var r = 0; r <= 24; r++)
+        {
+            var at = Lost(damage, r);
+            var more = Lost(damage, r + 2);
+            Assert.True(more <= at, $"{damage}-damage hits under 30% super armor: {r + 2}% resistance took {more} over 100 hits, {r}% took {at}");
+        }
+    }
+
+    [Fact]
     public void The_shipped_skills_pass_the_feel_checks()
     {
         var skills = ShippedSkills.Load(out _);
-        var problems = SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), ShippedSkills.Feel(), ShippedSkills.Dodge(),
-            ShippedSkills.Input().LongPressTicks);
+        var problems = new List<string>();
+        // Level 1 without passives is held to the band; the level cap with every passive at max rank only to the cap's bound.
+        foreach (var (level, feelPool) in new[] { (1, FeelPool.Start), (LevelTuning.LevelCap, FeelPool.Cap) })
+        {
+            var mp = ShippedSkills.Mp();
+            mp = mp with { MaxMp = mp.MaxMp + ShippedSkills.Levels().MaxMpBonusAt(level) };
+            problems.AddRange(SkillFeel.Problems(skills, ShippedSkills.Attacks(), mp, ShippedSkills.Feel(), ShippedSkills.Dodge(), feelPool, ShippedSkills.Input().LongPressTicks)
+                .Select(p => $"level {level}: {p}"));
+            var pool = mp.MaxMp + (feelPool == FeelPool.Cap ? PassiveEffects.AtMaxRank(skills).MaxMp : 0);
+            foreach (var r in SkillFeel.RotationDrains(skills, pool, mp.RegenPerSecond, ShippedSkills.Feel()))
+                output.WriteLine($"level {level} rotation at {r.Name}: {r.Skills} skills, opening burst {r.BurstMp} MP of {pool}, sustained drain "
+                    + $"{r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond} = net {r.NetPerSecond:F1} MP/s, a full pool lasts {r.FullPoolSeconds:F1} s after the burst");
+        }
         foreach (var line in problems) output.WriteLine(line);
-        var mp = ShippedSkills.Mp();
-        foreach (var r in SkillFeel.RotationDrains(skills, mp.MaxMp, mp.RegenPerSecond, ShippedSkills.Feel()))
-            output.WriteLine($"rotation at {r.Name}: {r.Skills} skills, opening burst {r.BurstMp} MP of {mp.MaxMp}, sustained drain "
-                + $"{r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond} = net {r.NetPerSecond:F1} MP/s, a full pool lasts {r.FullPoolSeconds:F1} s after the burst");
         Assert.Empty(problems);
     }
 
@@ -126,7 +257,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         var early = SkillFeel.LongestProtected(skills, feel.MaxProtectedTicks * 2, ShippedSkills.Dodge(), feel.MaxSearchStates, longPressTicks: 16);
         output.WriteLine($"long press 16: {early}");
         Assert.True(early.Ticks > feel.MaxProtectedTicks, $"{early}");
-        Assert.Contains(SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), feel, ShippedSkills.Dodge(), 16),
+        Assert.Contains(SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), feel, ShippedSkills.Dodge(), longPressTicks: 16),
             line => line.StartsWith("chaining the skills and the dodge gives"));
     }
 
@@ -386,9 +517,9 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         var skills = ShippedSkills.Load(out _);
         var feel = ShippedSkills.Feel();
         Assert.Equal(Skillbar.SlotCount, feel.RotationSlots);
-        // Every shipped skill but the movement skill, which takes no part.
+        // Every shipped skill but the movement skill and the passives, which take no part.
         Assert.Contains(skills, s => s.Role == SkillRole.Movement);
-        Assert.Equal(skills.Where(s => s.Role != SkillRole.Movement).Select(s => s.Id).Order(), SkillFeel.RotationSet(skills, feel.RotationSlots).Select(s => s.Id).Order());
+        Assert.Equal(skills.Where(s => s.Role != SkillRole.Movement && !s.IsPassive).Select(s => s.Id).Order(), SkillFeel.RotationSet(skills, feel.RotationSlots).Select(s => s.Id).Order());
         // With two slots: the basic set, then the two skills draining the most MP per tick at rank 1.
         var two = SkillFeel.RotationSet(skills, 2).Select(s => s.Id).ToList();
         Assert.Equal(5, two.Count);

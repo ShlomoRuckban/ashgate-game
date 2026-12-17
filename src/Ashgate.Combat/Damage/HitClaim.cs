@@ -137,10 +137,14 @@ public enum Team
 /// is the raised guard, or null when the target isn't guarding. <see cref="HpLeft"/> is the
 /// HP of a target that can die, or null for one that never dies (the training dummy).
 /// <see cref="SuperArmor"/> is the damage resistance in percent (0 to 100) while the target's super armor window is open on
-/// that tick, or null without super armor.
+/// that tick, or null without super armor. <see cref="DamageResistance"/> is the target's lasting damage resistance in percent
+/// (a player's learned passives), taken off every landed hit; it multiplies with the super armor's. <see cref="DamageCarry"/> is
+/// the ten-thousandths of a point the resistance share (lasting resistance or super armor, or both) left over from earlier hits
+/// (<see cref="DamageBonus.Resisted(int, int, int, int, out int)"/>); only the authority needs it, so a claim's seen state isn't
+/// compared on it.
 /// </summary>
 public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null, int? HpLeft = null,
-    int? SuperArmor = null);
+    int? SuperArmor = null, int DamageResistance = 0, int DamageCarry = 0);
 
 /// <summary>
 /// A client's report that a hitbox touched a target: the attacker, the target,
@@ -192,6 +196,12 @@ public readonly record struct HitEvent(
 {
     /// <summary>The ground direction a landed hit's knockback drives the target: <see cref="PushDirection"/>, else <see cref="Away"/>.</summary>
     public System.Numerics.Vector2 Push => PushDirection ?? Away;
+
+    /// <summary>
+    /// The target's <see cref="TargetSnapshot.DamageCarry"/> after this hit, for the target to keep; null when the hit didn't
+    /// go through the resistance share (lasting resistance or super armor), so the carry stays as it was.
+    /// </summary>
+    public int? DamageCarry { get; init; }
 
     /// <summary>The break gauge this hit takes: 0 unless it lands, else <see cref="BreakDamage"/> or the damage.</summary>
     public int BreakDamageDealt => !Outcome.Lands() ? 0 : Math.Max(0, BreakDamage ?? Damage);

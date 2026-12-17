@@ -6,6 +6,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 
 namespace Ashgate.Combat.Tests.Skills;
@@ -109,6 +110,20 @@ internal static partial class ShippedSkills
         };
     }
 
+    public static LevelTuning Levels()
+    {
+        var f = Tres.Read(Path.Combine(ConfigDir, "levels.tres")).Main;
+        var d = new LevelTuning();
+        IReadOnlyList<int> Or(int[] read, IReadOnlyList<int> fallback) => read.Length > 0 ? read : fallback;
+        return new LevelTuning
+        {
+            ExpPerLevel = Or(Tres.Ints(f, "ExpPerLevel"), d.ExpPerLevel),
+            MaxHpPerLevel = Or(Tres.Ints(f, "MaxHpPerLevel"), d.MaxHpPerLevel),
+            MaxMpPerLevel = Or(Tres.Ints(f, "MaxMpPerLevel"), d.MaxMpPerLevel),
+            SkillPointsPerLevel = Tres.Int(f, "SkillPointsPerLevel", d.SkillPointsPerLevel),
+        }.Sanitized(out _);
+    }
+
     public static SkillInputTuning Input()
     {
         var f = Tres.Read(Path.Combine(ConfigDir, "skill_input.tres")).Main;
@@ -124,6 +139,7 @@ internal static partial class ShippedSkills
         {
             RotationEmptySeconds = Tres.Float(f, "RotationEmptySeconds", (float)d.RotationEmptySeconds),
             RotationTolerance = Tres.Float(f, "RotationTolerance", (float)d.RotationTolerance),
+            MaxSustainedSecondsAtCap = Tres.Float(f, "MaxSustainedSecondsAtCap", (float)d.MaxSustainedSecondsAtCap),
             RotationSlots = Tres.Int(f, "RotationSlots", d.RotationSlots),
             MinDamageShare = Tres.Float(f, "MinDamageShare", (float)d.MinDamageShare),
             MaxDamageShare = Tres.Float(f, "MaxDamageShare", (float)d.MaxDamageShare),
@@ -202,13 +218,14 @@ internal static partial class ShippedSkills
             }
         }
         var frames = file.Refs(f, "Frames").Select(ToFrames).FirstOrDefault();
-        if (frames is null) problems.Add($"{id}: no Frames entry; using the default frames");
+        var role = (SkillRole)Tres.Int(f, "Role", (int)d.Role);
+        if (frames is null && role != SkillRole.Passive) problems.Add($"{id}: no Frames entry; using the default frames");
         return new SkillData
         {
             Id = id,
             ClassId = Tres.Str(f, "ClassId", d.ClassId),
             Section = (SkillSection)Tres.Int(f, "Section", (int)d.Section),
-            Role = (SkillRole)Tres.Int(f, "Role", (int)d.Role),
+            Role = role,
             Sequence = sequence,
             LongPress = Tres.Bool(f, "LongPress", false),
             StartsOn = (SkillStart)Tres.Int(f, "StartsOn", (int)d.StartsOn),
@@ -242,6 +259,17 @@ internal static partial class ShippedSkills
             {
                 Rank = Tres.Int(m, "Rank", new SkillMilestone().Rank),
                 Options = file.Refs(m, "Options").Select(o => ToModifier(file, o)).ToArray(),
+            }).ToArray(),
+            // Mirrors SkillPassiveData.ToEffects.
+            Passive = file.Refs(f, "Passive").Select(p => new PassiveEffects
+            {
+                MaxHp = Tres.Int(p, "MaxHp", 0),
+                MaxMp = Tres.Int(p, "MaxMp", 0),
+                DamagePercent = Tres.Int(p, "DamagePercent", 0),
+                DamageResistancePercent = Tres.Int(p, "DamageResistancePercent", 0),
+                WrathRollMinAdd = Tres.Int(p, "WrathRollMinAdd", 0),
+                WrathRollMaxAdd = Tres.Int(p, "WrathRollMaxAdd", 0),
+                PerfectGuardTicks = Tres.Int(p, "PerfectGuardTicks", 0),
             }).ToArray(),
         };
     }

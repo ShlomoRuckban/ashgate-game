@@ -212,6 +212,90 @@ public sealed class HeavingStompLaunchesDummyScenario : KeySkillOnDummyScenario
 }
 
 /// <summary>
+/// The heaving stomp with the dummy behind the player (the player faces away from it): it starts on the key's tick, and the
+/// dummy is launched when it stands within the stomp's reach behind and untouched when it stands beyond it.
+/// </summary>
+public abstract class HeavingStompBehindScenario : Scenario
+{
+    private const int Press = 10;
+    private const int Last = 120;
+
+    private readonly LaunchWatch _watch = new();
+    private bool _started;
+
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    /// <summary>How far behind the player the dummy stands, centre to centre.</summary>
+    protected abstract float Behind { get; }
+
+    /// <summary>Whether the stomp should reach the dummy there.</summary>
+    protected abstract bool Reaches { get; }
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                // The dummy stands at z = -3 and the player faces -Z, so standing at -3 - Behind puts the dummy behind.
+                _watch.Setup(ctx, new Vector3(0, 0, -3f - Behind));
+                KeySkills.Learn(ctx, BranchSkills.StompId, 3);
+            }, $"dummy {Behind} m behind the player, the stomp learned on key 3")
+            .Tap(Press, InputActions.Skill(3));
+        LaunchWatch.EveryFrame(s, _watch, 1, Last, ctx => _started |= LaunchWatch.Player(ctx).Motor.Chain.Skill?.Id == BranchSkills.StompId);
+        s.Check(Last, Reaches ? "the stomp started and launched the dummy behind" : "the stomp started and didn't touch the dummy", ctx =>
+            {
+                ctx.Log($"started {_started}, hits {_watch.Hits.Count}, launch tick {_watch.LaunchOwnTick}, states {string.Join(" ", _watch.Changes.Select(c => c.State))}");
+                if (!_started) ScenarioContext.Fail("setup: the stomp never started");
+                return Reaches
+                    ? _watch.LaunchOwnTick is not null && _watch.Changes.Any(c => c.State == TargetState.Airborne)
+                    : _watch.Hits.Count == 0 && _watch.Changes.Count == 0;
+            })
+            .End(Last);
+    }
+}
+
+public sealed class HeavingStompLaunchesBehindScenario : HeavingStompBehindScenario
+{
+    public override string Name => "heaving_stomp_launches_behind";
+    protected override float Behind => 1.2f;
+    protected override bool Reaches => true;
+}
+
+public sealed class HeavingStompMissesFarBehindScenario : HeavingStompBehindScenario
+{
+    public override string Name => "heaving_stomp_misses_far_behind";
+    protected override float Behind => 2.2f;
+    protected override bool Reaches => false;
+}
+
+/// <summary>The shield sweep with the dummy off to the side and ahead, at (2.3, 0, -1.0) from the player: it is pulled in to about 1.2 m and ends up in front.</summary>
+public sealed class ShieldSweepPullsFlankScenario : KeySkillOnDummyScenario
+{
+    private float _before = float.NaN;
+    private float _after = float.NaN;
+
+    public override string Name => "shield_sweep_pulls_flank";
+    protected override string SkillId => BranchSkills.SweepId;
+    // The dummy stands at (0, 0, -3).
+    protected override Vector3 Start => new(-2.3f, 0, -2f);
+
+    protected override void Each(ScenarioContext ctx)
+    {
+        var d = LaunchWatch.Dummy(ctx).GlobalPosition - LaunchWatch.Player(ctx).GlobalPosition;
+        var gap = new Vector2(d.X, d.Z).Length();
+        if (ctx.Frame == Press) _before = gap;
+        if (ctx.Frame == Last - 1) _after = gap;
+    }
+
+    protected override void CheckEffect(ScenarioScript s) => s.Check(Last, "the flank dummy was pulled from 2.5 m to about 1.2 m, in front of the player", ctx =>
+    {
+        var dummy = LaunchWatch.Dummy(ctx).GlobalPosition;
+        var player = LaunchWatch.Player(ctx).GlobalPosition;
+        ctx.Log($"gap before {_before:0.00} m, after {_after:0.00} m; dummy at {dummy}, player at {player}");
+        return Mathf.Abs(_before - 2.51f) < 0.05f && _after is > 1.0f and < 1.5f && dummy.Z < player.Z;
+    });
+}
+
+/// <summary>
 /// The shield's resting place follows the chosen branch's data: with branch A (sword and shield) it stays in hand, with
 /// branch B (shield on the back) it moves to the back on the next tick, and an L1 swing still puts it back there when it ends.
 /// </summary>

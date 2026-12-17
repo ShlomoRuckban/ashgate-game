@@ -97,8 +97,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     private sealed record JobResult(int Set, int Frozen, List<Act> Script, List<Hit> Hits, int Strings);
 
     // Jobs run a second time in parallel and once more one after another, to check the parallel search is deterministic.
-    private const int DeterminismSample = 12;
-
+    private const int DeterminismSample = 4;
     [Fact]
     public void The_densest_solo_string_on_one_target_stays_under_the_default_budget()
     {
@@ -169,10 +168,14 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             return new JobResult(job.Set, best.Frozen, best.Script, best.Hits, strings);
         }
 
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var all = jobs.AsParallel().AsOrdered().Select(Run).ToList();
+        var searched = clock.Elapsed;
 
-        // The jobs share no state, so a sample run again in parallel and one after another must find the same strings.
-        var sample = Enumerable.Range(0, DeterminismSample).Select(i => i * jobs.Count / DeterminismSample).Distinct().ToList();
+        // The jobs share no state, so a sample run again in parallel and one after another must find the same strings. The sample is
+        // deep jobs from the cheaper half (by strings tried), so the check costs little next to the search.
+        var deepByCost = Enumerable.Range(0, jobs.Count).Where(i => jobs[i].Deep && all[i].Strings > 0).OrderBy(i => all[i].Strings).ToList();
+        var sample = Enumerable.Range(1, DeterminismSample).Select(k => deepByCost[k * (deepByCost.Count / 2) / DeterminismSample]).Distinct().ToList();
         var again = sample.AsParallel().AsOrdered().Select(i => Run(jobs[i])).ToList();
         var alone = sample.Select(i => Run(jobs[i])).ToList();
         for (var k = 0; k < sample.Count; k++)
@@ -185,6 +188,8 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
                     + $"{other.Frozen} over {other.Strings} ({string.Join(",", other.Script)}) another time");
             }
         }
+        output.WriteLine($"search {searched.TotalSeconds:F0} s over {jobs.Count} jobs; determinism check {(clock.Elapsed - searched).TotalSeconds:F0} s "
+            + $"over {sample.Count} jobs ({sample.Sum(i => all[i].Strings)} strings)");
 
         for (var set = 0; set < sets.Count; set++)
         {

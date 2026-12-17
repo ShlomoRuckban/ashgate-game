@@ -20,6 +20,24 @@ public sealed class OptionsTests
         Assert.Contains("BaseUrl", server.Message);
     }
 
+    [Theory]
+    [InlineData("http://user:pw@backend.test/")]
+    [InlineData("http://backend.test/?q=1")]
+    [InlineData("http://backend.test/#frag")]
+    public void A_base_url_with_user_info_a_query_or_a_fragment_fails_at_construction(string url)
+    {
+        var e = Assert.Throws<ArgumentException>(() => new PlayerBackendClient(new BackendClientOptions { BaseUrl = new Uri(url) }));
+        Assert.Contains("BaseUrl", e.Message);
+        Assert.DoesNotContain("pw", e.Message);
+    }
+
+    [Fact]
+    public void A_timeout_too_long_for_http_fails_at_construction_naming_it()
+    {
+        var e = Assert.Throws<ArgumentException>(() => new PlayerBackendClient(new BackendClientOptions { BaseUrl = FakeBackend.BaseUrl, Timeout = TimeSpan.FromDays(30) }));
+        Assert.Contains("Timeout", e.Message);
+    }
+
     [Fact]
     public void Null_options_fail_at_construction()
     {
@@ -30,7 +48,7 @@ public sealed class OptionsTests
     [InlineData("http://backend.test/api", "http://backend.test/api/characters")]
     [InlineData("http://backend.test/api/", "http://backend.test/api/characters")]
     [InlineData("https://backend.test", "https://backend.test/characters")]
-    [InlineData("http://backend.test:5080/?q=1#frag", "http://backend.test:5080/characters")]
+    [InlineData("http://backend.test:5080", "http://backend.test:5080/characters")]
     public async Task A_base_url_path_is_kept(string baseUrl, string expected)
     {
         var fake = new FakeBackend().Answer(HttpStatusCode.OK, Samples.Login).Answer(HttpStatusCode.OK, "[]");

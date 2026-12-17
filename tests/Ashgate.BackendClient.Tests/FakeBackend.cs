@@ -29,6 +29,17 @@ public sealed class FakeBackend : HttpMessageHandler
         return this;
     }
 
+    /// <summary>Answers with <paramref name="status"/> only once <paramref name="release"/> completes.</summary>
+    public FakeBackend Gate(Task release, HttpStatusCode status)
+    {
+        _answers.Enqueue(async (_, ct) =>
+        {
+            await release.WaitAsync(ct);
+            return new HttpResponseMessage(status);
+        });
+        return this;
+    }
+
     public FakeBackend Throw(Exception e)
     {
         _answers.Enqueue((_, _) => Task.FromException<HttpResponseMessage>(e));

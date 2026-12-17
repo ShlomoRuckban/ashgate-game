@@ -7,8 +7,14 @@ internal enum Caller
 }
 
 /// <summary>One contract operation as the client calls it. The clients build their requests from these entries, and the conformance test checks the same entries against the contract.</summary>
-internal sealed record BackendOperation(string Method, string PathTemplate, int SuccessStatus, Caller Caller, Type? RequestBody, Type? ResponseBody)
+internal sealed record BackendOperation(
+    string Method, string PathTemplate, int SuccessStatus, Caller Caller, Type? RequestBody, Type? ResponseBody, bool Anonymous = false)
 {
+    /// <summary>The security scheme the client sends: none for an anonymous call, otherwise the caller's.</summary>
+    public string? Scheme => Anonymous ? null : Caller == Caller.GameServer ? "GameServer" : "Session";
+
+    public bool IsWrite => Method != "GET";
+
     /// <summary>The path relative to the base address, with <c>{id}</c> filled in.</summary>
     public string RelativePath(Guid? id = null)
     {
@@ -27,7 +33,7 @@ internal sealed record BackendOperation(string Method, string PathTemplate, int 
 
 internal static class BackendOperations
 {
-    public static readonly BackendOperation DevLogin = new("POST", "/auth/dev-login", 200, Caller.Player, typeof(DevLoginRequest), typeof(LoginResponse));
+    public static readonly BackendOperation DevLogin = new("POST", "/auth/dev-login", 200, Caller.Player, typeof(DevLoginRequest), typeof(LoginResponse), Anonymous: true);
     public static readonly BackendOperation Logout = new("POST", "/auth/logout", 204, Caller.Player, null, null);
     public static readonly BackendOperation Me = new("GET", "/accounts/me", 200, Caller.Player, null, typeof(AccountResponse));
     public static readonly BackendOperation ListCharacters = new("GET", "/characters", 200, Caller.Player, null, typeof(CharacterResponse[]));

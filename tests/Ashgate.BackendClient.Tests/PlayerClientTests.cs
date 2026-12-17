@@ -208,6 +208,25 @@ public sealed class PlayerClientTests
     }
 
     [Fact]
+    public async Task A_logout_that_ends_after_a_newer_login_keeps_the_new_session()
+    {
+        var fake = new FakeBackend();
+        using var client = Samples.LoggedIn(fake);
+        var release = new TaskCompletionSource();
+        fake.Gate(release.Task, HttpStatusCode.NoContent)
+            .Answer(HttpStatusCode.OK, Samples.Login.Replace(Samples.Token, "second-token").Replace("Rowan", "Wren"));
+
+        var logout = client.LogoutAsync();
+        var login = await client.DevLoginAsync("Wren");
+        release.SetResult();
+        var loggedOut = await logout;
+
+        Assert.True(login.IsOk && loggedOut.IsOk, $"{login} / {loggedOut}");
+        Assert.True(client.IsLoggedIn);
+        Assert.Equal("Wren", client.Account!.Name);
+    }
+
+    [Fact]
     public async Task A_second_login_replaces_the_session()
     {
         var fake = new FakeBackend();

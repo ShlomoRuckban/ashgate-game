@@ -19,7 +19,8 @@ A client for the backend's contract `v1` (`ashgate-backend/contract/openapi.json
   - Game-server client (game-server code): `GET /characters/{id}` (any character) and `PUT /characters/{id}/progress` with the `version` it read. Sends `X-Game-Server-Key`, never a session. The key is passed in by the caller (the M8 server reads it from its own configuration); it is never committed, logged, or put in an error message.
 - **Not in M7.4:** creating and deleting characters (M8.2 adds them with character select), the Admin account endpoints (`GET /accounts`, `PUT /accounts/{id}/role`), Steam login (M8.9), and any game code that saves progress (only game servers write progress; they arrive in M8).
 - **Outcomes, not exceptions:** every call returns either the result or one failure kind: unauthorized (401, or no session yet), forbidden (403), not found (404, also a disabled dev login), conflict (409, a stale character version), invalid (400, with the field errors), unreachable (connection error or timeout), bad response (a body that doesn't fit the contract: malformed JSON, a missing required field, an unknown enum value) or unexpected status. Only the caller's own cancellation throws.
-- **Configuration:** the base URL (absolute `http` or `https`; may carry a path) and the timeout (default 10 s) come from the caller. A missing or bad base URL fails at construction with a message naming it.
+- **No redirects, strict reading:** the client never follows a redirect (.NET would forward the server key to the new host); a 3xx is an unexpected status. Enum names, property names and date-time offsets are read exactly as the contract writes them.
+- **Configuration:** the base URL (absolute `http` or `https`; may carry a path, but no user info, query or fragment) and the timeout (default 10 s) come from the caller. A missing or bad base URL fails at construction with a message naming it.
 
 ### Acceptance
 

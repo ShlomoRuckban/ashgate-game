@@ -21,6 +21,13 @@ public sealed class GameServerBackendClient : IDisposable
         {
             throw new ArgumentException("A game server key is required (the backend's GameServers:Keys).", nameof(serverKey));
         }
+        // Checked here so a bad key can't make every call throw or look like a network fault. The message never echoes it.
+        if (serverKey.Any(c => c is < '!' or > '~'))
+        {
+            throw new ArgumentException(
+                "The game server key must be printable ASCII with no spaces or line breaks (check for a trailing newline in its config).",
+                nameof(serverKey));
+        }
         _serverKey = serverKey;
         _http = new BackendHttp(options, handler);
     }
@@ -32,7 +39,9 @@ public sealed class GameServerBackendClient : IDisposable
     /// <summary>
     /// Sets a character's level, XP and currency. <paramref name="progress"/> carries the <see cref="CharacterResponse.Version"/>
     /// read before; if the character changed since, the result is <see cref="BackendFailure.Conflict"/> and nothing is stored:
-    /// read it again and retry. On success the result holds the stored character with its new version.
+    /// read it again and retry. The values are absolute, so a retry must start from the fresh read, not from totals held
+    /// before it. On success the result holds the stored character with its new version. <see cref="BackendFailure.Unreachable"/>
+    /// doesn't mean nothing was stored: the write may have landed before the answer was lost (a retry then gets a conflict).
     /// </summary>
     public Task<BackendResult<CharacterResponse>> SetProgressAsync(Guid id, ProgressRequest progress, CancellationToken ct = default)
     {

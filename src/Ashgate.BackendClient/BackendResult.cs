@@ -13,19 +13,19 @@ public enum BackendFailure
     /// <summary>404: no such resource, another account's character, or the dev login is turned off.</summary>
     NotFound,
 
-    /// <summary>409: the character changed since its version was read.</summary>
+    /// <summary>409: for a progress write, the character changed since its version was read.</summary>
     Conflict,
 
     /// <summary>400: the backend refused a value; see <see cref="BackendResult.Errors"/>.</summary>
     Invalid,
 
-    /// <summary>No answer: the connection failed or the call timed out.</summary>
+    /// <summary>No answer: the connection failed or the call timed out. For a write, the backend may still have stored it.</summary>
     Unreachable,
 
     /// <summary>The answer doesn't fit the contract: malformed JSON, a missing or null required field, an unknown enum value.</summary>
     BadResponse,
 
-    /// <summary>A status the contract doesn't list for this call.</summary>
+    /// <summary>A status the client doesn't expect for this call, redirects included (they are never followed).</summary>
     UnexpectedStatus,
 }
 

@@ -13,27 +13,42 @@ internal sealed class BackendHttp : IDisposable
     public static readonly JsonSerializerOptions Json = CreateJsonOptions();
 
     private readonly HttpClient _http;
+    private volatile bool _disposed;
 
     public BackendHttp(BackendClientOptions options, HttpMessageHandler? handler)
     {
         ArgumentNullException.ThrowIfNull(options);
-        _http = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: false);
-        _http.BaseAddress = options.NormalizedBaseUrl();
-        _http.Timeout = options.EffectiveTimeout;
+        var baseUrl = options.NormalizedBaseUrl();
+        var timeout = options.EffectiveTimeout;
+        _http = handler is null ? new HttpClient(OwnHandler()) : new HttpClient(handler, disposeHandler: false);
+        _http.BaseAddress = baseUrl;
+        _http.Timeout = timeout;
     }
 
+    // No redirects: .NET forwards custom headers such as the server key to the redirect's host, and the answer from there
+    // would read as the backend's. A 3xx is an UnexpectedStatus instead. A bounded connection lifetime lets a long-running
+    // server pick up a moved backend.
+    private static SocketsHttpHandler OwnHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+    };
+
     // Strict: a missing required field, a null where the contract has none, a number in a string or an unknown enum name
-    // is a BadResponse instead of a default value.
+    // is a BadResponse instead of a default value. So are a property name in another case and a repeated property.
     private static JsonSerializerOptions CreateJsonOptions()
     {
         var options = new JsonSerializerOptions(JsonSerializerDefaults.Web)
         {
+            PropertyNameCaseInsensitive = false,
+            AllowDuplicateProperties = false,
             NumberHandling = JsonNumberHandling.Strict,
             RespectNullableAnnotations = true,
             RespectRequiredConstructorParameters = true,
             TypeInfoResolver = new DefaultJsonTypeInfoResolver(),
         };
-        options.Converters.Add(new JsonStringEnumConverter(namingPolicy: null, allowIntegerValues: false));
+        options.Converters.Add(new ExactEnumConverterFactory());
+        options.Converters.Add(new OffsetDateTimeConverter());
         options.MakeReadOnly();
         return options;
     }
@@ -100,7 +115,7 @@ internal sealed class BackendHttp : IDisposable
             // The default completion buffers the body, so the timeout covers the whole answer.
             answer = await _http.SendAsync(request, ct).ConfigureAwait(false);
         }
-        catch (Exception e) when (IsNoAnswer(e, ct))
+        catch (Exception e) when (IsNoAnswer(e, ct) && !_disposed)
         {
             var reason = e is TaskCanceledException ? $"timed out after {_http.Timeout.TotalSeconds:0.#} s" : $"no connection ({e.Message})";
             return (null, BackendResult.Fail(BackendFailure.Unreachable, null, $"{op.Method} {op.PathTemplate}: {reason}."));
@@ -180,7 +195,12 @@ internal sealed class BackendHttp : IDisposable
     private static string? StringOrNull(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
 
-    public void Dispose() => _http.Dispose();
+    // A call still out when the client is disposed throws (cancelled) instead of reporting a timeout.
+    public void Dispose()
+    {
+        _disposed = true;
+        _http.Dispose();
+    }
 
     private sealed record Problem(string? Title, string? Detail, IReadOnlyDictionary<string, string[]> Errors);
 }

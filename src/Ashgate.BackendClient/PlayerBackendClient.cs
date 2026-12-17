@@ -6,7 +6,9 @@ namespace Ashgate.BackendClient;
 /// The game client's side of the backend: dev login, logout, the logged-in account and its characters.
 /// Holds the session token after a login and sends it as <c>Authorization: Bearer</c>; never sends a game server key.
 /// Calls return a <see cref="BackendResult"/> instead of throwing; only the caller's own cancellation throws.
-/// Not thread-safe: use one instance from one thread (the game's main thread).
+/// Not thread-safe: use one long-lived instance from one thread (the game's main thread), disposed at exit; each instance
+/// holds its own connections. A session the backend no longer accepts shows only as <see cref="BackendFailure.Unauthorized"/>
+/// on the next call (<see cref="IsLoggedIn"/> stays true): treat that as "log in again".
 /// </summary>
 public sealed class PlayerBackendClient : IDisposable
 {
@@ -58,8 +60,10 @@ public sealed class PlayerBackendClient : IDisposable
         {
             return none;
         }
+        var sent = _token;
         var result = await _http.SendAsync(BackendOperations.Logout, null, null, Authorize, ct).ConfigureAwait(false);
-        if (result.IsOk || result.Failure == BackendFailure.Unauthorized)
+        // A login that finished while this logout was out keeps its own session.
+        if ((result.IsOk || result.Failure == BackendFailure.Unauthorized) && _token == sent)
         {
             ClearSession();
         }

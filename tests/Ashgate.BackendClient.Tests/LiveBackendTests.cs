@@ -47,7 +47,7 @@ public sealed class LiveBackendTests
         Assert.Equal(login.Value! with { CreatedAt = default }, me.Value! with { CreatedAt = default });
         Assert.True((login.Value!.CreatedAt - me.Value!.CreatedAt).Duration() < TimeSpan.FromMicroseconds(1), $"createdAt: {login.Value.CreatedAt:O} vs {me.Value.CreatedAt:O}");
 
-        // The player client doesn't create characters (M8.2 adds that), so the test makes one with the session directly.
+        // The player client doesn't create characters yet, so the test makes one with the session directly.
         var token = player.SessionToken!;
         var created = await Send(raw, HttpMethod.Post, "characters", new { name = $"c{suffix}", @class = "Warrior" }, bearer: token);
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);

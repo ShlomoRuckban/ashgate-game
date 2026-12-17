@@ -104,6 +104,18 @@ public sealed class GameServerClientTests
         Assert.Contains("game server key", e.Message);
     }
 
+    [Theory]
+    [InlineData("server-key-0123456789abcdefghijklmnopqrstu\n")]
+    [InlineData("server-key-0123456789abcdefghijklmnopqrstu\r\n")]
+    [InlineData("server-key-0123456789abcdéfghijklmnopqrstu")]
+    [InlineData(" server-key-0123456789abcdefghijklmnopqrstu ")]
+    [InlineData("server key 0123456789abcdefghijklmnopqrstu")]
+    public void A_key_that_cant_go_in_a_header_fails_at_construction_without_echoing_it(string key)
+    {
+        var e = Assert.Throws<ArgumentException>(() => new GameServerBackendClient(new BackendClientOptions { BaseUrl = FakeBackend.BaseUrl }, key));
+        Assert.DoesNotContain("0123456789", e.Message);
+    }
+
     [Fact]
     public async Task The_key_never_shows_in_a_result()
     {

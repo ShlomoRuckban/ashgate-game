@@ -18,7 +18,46 @@ public sealed class FailureTests
         { "number in a string", Samples.Character.Replace("\"level\":3", "\"level\":\"3\"") },
         { "negative version", Samples.Character.Replace("\"version\":7", "\"version\":-1") },
         { "bad id", Samples.Character.Replace("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "not-a-guid") },
+        { "enum in another case", Samples.Character.Replace("\"Warrior\"", "\"warrior\"") },
+        { "enum with spaces", Samples.Character.Replace("\"Warrior\"", "\" Warrior\"") },
+        { "enum flags", Samples.Character.Replace("\"Warrior\"", "\"Warrior, Warrior\"") },
+        { "date-time without offset", Samples.Character.Replace("2026-12-18T10:05:00.123456+00:00", "2026-12-18T10:05:00.123456") },
+        { "date only", Samples.Character.Replace("2026-12-18T10:05:00.123456+00:00", "2026-12-18") },
+        { "property in another case", Samples.Character.Replace("\"name\"", "\"NAME\"") },
+        { "repeated property", Samples.Character.Replace("\"version\":7", "\"version\":7,\"version\":9") },
     };
+
+    [Theory]
+    [InlineData("Player, Admin")]
+    [InlineData("player")]
+    [InlineData("Admin ")]
+    [InlineData("3")]
+    public async Task A_role_that_isnt_an_exact_name_is_a_bad_response(string role)
+    {
+        var fake = new FakeBackend();
+        using var client = Samples.LoggedIn(fake);
+        fake.Answer(HttpStatusCode.OK, Samples.Account.Replace("\"Player\"", $"\"{role}\""));
+
+        var result = await client.GetMeAsync();
+
+        Assert.True(result.Failure == BackendFailure.BadResponse, $"{role}: {result}");
+    }
+
+    [Theory]
+    [InlineData("2026-12-18T10:05:00Z")]
+    [InlineData("2026-12-18T12:05:00+02:00")]
+    [InlineData("2026-12-18T10:05:00.1234567+00:00")]
+    public async Task Date_times_with_an_offset_are_read_exactly(string createdAt)
+    {
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, Samples.Character.Replace("2026-12-18T10:05:00.123456+00:00", createdAt));
+        using var client = fake.Server();
+
+        var result = await client.GetCharacterAsync(Samples.CharacterId);
+
+        Assert.True(result.IsOk, result.ToString());
+        Assert.Equal(DateTimeOffset.Parse(createdAt, System.Globalization.CultureInfo.InvariantCulture), result.Value!.CreatedAt);
+        Assert.Equal(DateTimeOffset.Parse(createdAt, System.Globalization.CultureInfo.InvariantCulture).Offset, result.Value!.CreatedAt.Offset);
+    }
 
     [Theory]
     [MemberData(nameof(BadCharacterBodies))]
@@ -137,6 +176,35 @@ public sealed class FailureTests
     }
 
     [Fact]
+    public async Task A_redirect_is_not_followed_and_the_key_stays_home()
+    {
+        // Real sockets: the default handler is the one that would follow redirects.
+        using var elsewhere = new OneShotServer("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        using var backend = new OneShotServer($"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{elsewhere.Port}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        using var client = new GameServerBackendClient(new BackendClientOptions { BaseUrl = new Uri($"http://127.0.0.1:{backend.Port}/") }, Samples.ServerKey);
+
+        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(2, 0, 0, 1));
+
+        Assert.Equal(BackendFailure.UnexpectedStatus, result.Failure);
+        Assert.Equal(307, result.Status);
+        Assert.Contains(Samples.ServerKey, await backend.Received);
+        Assert.False(elsewhere.Received.Wait(TimeSpan.FromMilliseconds(300)), "the redirect's host got a request");
+    }
+
+    [Fact]
+    public async Task Disposing_the_client_during_a_call_throws_instead_of_reporting_a_timeout()
+    {
+        var fake = new FakeBackend().Hang();
+        var client = fake.Server(timeout: TimeSpan.FromMinutes(5));
+
+        var call = client.GetCharacterAsync(Samples.CharacterId);
+        await Task.Delay(50);
+        client.Dispose();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call);
+    }
+
+    [Fact]
     public async Task A_cancelled_token_throws_before_sending()
     {
         var fake = new FakeBackend().Answer(HttpStatusCode.OK, Samples.Character);
@@ -144,4 +212,46 @@ public sealed class FailureTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => client.GetCharacterAsync(Samples.CharacterId, new CancellationToken(true)));
     }
+}
+
+/// <summary>A loopback socket that reads one request, answers with a fixed raw response and closes.</summary>
+public sealed class OneShotServer : IDisposable
+{
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+
+    public OneShotServer(string rawResponse)
+    {
+        _listener.Start();
+        Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
+        Received = Task.Run(async () =>
+        {
+            using var socket = await _listener.AcceptTcpClientAsync();
+            var stream = socket.GetStream();
+            var buffer = new byte[8192];
+            var text = new System.Text.StringBuilder();
+            // Headers, then the body the Content-Length names (bodies here are small).
+            while (true)
+            {
+                var n = await stream.ReadAsync(buffer);
+                if (n == 0) break;
+                text.Append(System.Text.Encoding.UTF8.GetString(buffer, 0, n));
+                var all = text.ToString();
+                var end = all.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                if (end < 0) continue;
+                var lengthLine = all[..end].Split("\r\n").FirstOrDefault(l => l.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase));
+                var length = lengthLine is null ? 0 : int.Parse(lengthLine["Content-Length:".Length..].Trim());
+                if (all.Length - end - 4 >= length) break;
+            }
+            var bytes = System.Text.Encoding.UTF8.GetBytes(rawResponse);
+            await stream.WriteAsync(bytes);
+            return text.ToString();
+        });
+    }
+
+    public int Port { get; }
+
+    /// <summary>The raw request, once one arrives.</summary>
+    public Task<string> Received { get; }
+
+    public void Dispose() => _listener.Stop();
 }

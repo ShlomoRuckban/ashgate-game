@@ -19,7 +19,7 @@ public enum CharacterClass
 public sealed record AccountResponse(Guid Id, string Name, AccountRole Role, DateTimeOffset CreatedAt);
 
 /// <summary>The dev login's answer. The token stays inside <see cref="PlayerBackendClient"/>.</summary>
-public sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, AccountResponse Account);
+internal sealed record LoginResponse(string Token, DateTimeOffset ExpiresAt, AccountResponse Account);
 
 /// <summary>
 /// A character as the backend stores it. <see cref="Xp"/> is passed through as the backend has it.

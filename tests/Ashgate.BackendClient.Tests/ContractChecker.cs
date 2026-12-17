@@ -34,18 +34,46 @@ public static class ContractChecker
             return;
         }
 
-        var schemes = (spec["security"] as JsonArray ?? [])
-            .OfType<JsonObject>()
-            .SelectMany(o => o.Select(kv => kv.Key))
-            .ToHashSet();
-        switch (op.Caller)
+        // Each entry of `security` is one way in; the schemes inside an entry are all required together.
+        var ways = spec["security"] is JsonArray security
+            ? security.OfType<JsonObject>().Select(o => o.Select(kv => kv.Key).ToHashSet()).ToList()
+            : [];
+        var anonymous = ways.Count == 0 || ways.Any(w => w.Count == 0);
+        var shown = ways.Count == 0 ? "none" : string.Join(" | ", ways.Select(w => w.Count == 0 ? "{}" : string.Join("+", w.Order())));
+        if (op.Scheme is null)
         {
-            case Caller.Player when schemes.Count > 0 && !schemes.Contains("Session"):
-                problems.Add($"{name}: a player session can't call it (security: {string.Join(", ", schemes)}).");
-                break;
-            case Caller.GameServer when !schemes.Contains("GameServer"):
-                problems.Add($"{name}: a game server key can't call it (security: {string.Join(", ", schemes)}).");
-                break;
+            if (!anonymous)
+            {
+                problems.Add($"{name}: the client calls it anonymously, the contract needs {shown}.");
+            }
+        }
+        else
+        {
+            if (!ways.Any(w => w.Count == 1 && w.Contains(op.Scheme)))
+            {
+                problems.Add($"{name}: the client sends {op.Scheme} alone, the contract takes {shown}.");
+            }
+            if (anonymous)
+            {
+                problems.Add($"{name}: the contract lets anyone call it (security: {shown}).");
+            }
+            // Clients never write progress: a game-server write must take nothing but the server key.
+            if (op.Caller == Caller.GameServer && op.IsWrite && ways.Any(w => w.Count != 1 || !w.Contains("GameServer")))
+            {
+                problems.Add($"{name}: a server-only write takes more than the server key (security: {shown}).");
+            }
+        }
+
+        var parameters = (contract["paths"]![op.PathTemplate]!["parameters"] as JsonArray ?? [])
+            .Concat(spec["parameters"] as JsonArray ?? [])
+            .OfType<JsonObject>();
+        foreach (var p in parameters)
+        {
+            var isId = (string?)p["name"] == "id" && (string?)p["in"] == "path";
+            if (!isId && (bool?)p["required"] == true)
+            {
+                problems.Add($"{name}: the contract requires {(string?)p["in"]} parameter '{(string?)p["name"]}', which the client doesn't send.");
+            }
         }
 
         if (op.PathTemplate.Contains("{id}", StringComparison.Ordinal))
@@ -81,6 +109,14 @@ public static class ContractChecker
             problems.Add($"{name}: the contract doesn't list the status {op.SuccessStatus} the client expects.");
             return;
         }
+        var otherSuccesses = (spec["responses"] as JsonObject ?? [])
+            .Select(kv => kv.Key)
+            .Where(k => k.Length == 3 && k[0] is ('2' or '3') && k != op.SuccessStatus.ToString());
+        foreach (var status in otherSuccesses)
+        {
+            problems.Add($"{name}: the contract may answer {status}, which the client reports as an unexpected status.");
+        }
+
         var responseSchema = success["content"]?["application/json"]?["schema"];
         if (op.ResponseBody is null && success["content"] is not null)
         {

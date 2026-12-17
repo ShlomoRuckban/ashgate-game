@@ -53,7 +53,7 @@ Godot (not on PATH): `D:\Dev\Tools\Godot\4.8\Godot_v4.8-stable_mono_win64\Godot_
 
 ```bash
 dotnet build Ashgate.sln                       # build everything
-dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat)
+dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ashgate.BackendClient)
 "$GODOT" --headless --path . --import          # import assets after adding or changing them
 "$GODOT" --headless --path . --quit-after 30   # smoke run; prints "Ashgate boot OK"
 ```

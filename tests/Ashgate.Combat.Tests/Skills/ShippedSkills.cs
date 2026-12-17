@@ -42,16 +42,21 @@ internal static partial class ShippedSkills
 
     /// <summary>
     /// The skill sets one player can own, as the feel checks split them (the branch choice is final): base + branch A and
-    /// base + branch B, for each branch with skills; all of <paramref name="skills"/> when no branch has any.
+    /// base + branch B, for each branch with a non-ultimate skill (an ultimate alone doesn't make a set, as in the freeze search);
+    /// all of <paramref name="skills"/> when no branch has any.
     /// </summary>
     public static List<List<SkillData>> BranchSets(IReadOnlyList<SkillData> skills)
     {
         var sets = new[] { SkillSection.BranchA, SkillSection.BranchB }
-            .Where(b => skills.Any(s => s.Section == b))
+            .Where(b => HasBranchSkills(skills, b))
             .Select(b => skills.Where(s => s.Section == SkillSection.Base || s.Section == b).ToList())
             .ToList();
         return sets.Count > 0 ? sets : [skills.ToList()];
     }
+
+    /// <summary>Whether <paramref name="branch"/> has a skill other than its ultimate: the rule for searching or checking it as its own set.</summary>
+    public static bool HasBranchSkills(IEnumerable<SkillData> skills, SkillSection branch) =>
+        skills.Any(s => s.Section == branch && s.Role != SkillRole.Ultimate);
 
     /// <summary>The skill files of <paramref name="dir"/> as data, not sanitized.</summary>
     public static List<SkillData> LoadRaw(List<string> problems, string? dir = null)
@@ -164,6 +169,7 @@ internal static partial class ShippedSkills
             RotationSlots = Tres.Int(f, "RotationSlots", d.RotationSlots),
             MinDamageShare = Tres.Float(f, "MinDamageShare", (float)d.MinDamageShare),
             MaxDamageShare = Tres.Float(f, "MaxDamageShare", (float)d.MaxDamageShare),
+            MaxRunDamageShare = Tres.Float(f, "MaxRunDamageShare", (float)d.MaxRunDamageShare),
             MaxProtectedTicks = Tres.Int(f, "MaxProtectedTicks", d.MaxProtectedTicks),
             MaxCountedRecoveryTicks = Tres.Int(f, "MaxCountedRecoveryTicks", d.MaxCountedRecoveryTicks),
             MaxSearchStates = Tres.Int(f, "MaxSearchStates", d.MaxSearchStates),
@@ -267,6 +273,10 @@ internal static partial class ShippedSkills
             Slottable = Tres.Bool(f, "Slottable", d.Slottable),
             // Mirrors SkillMoveData.ToMove.
             Moves = file.Refs(f, "Moves").Select(m => new SkillMove { Ticks = Window(m, "Ticks"), Distance = Tres.Float(m, "Distance", 0f) }).ToArray(),
+            RunBlast = file.Refs(f, "RunBlast").Select(ToHit).FirstOrDefault(),
+            RunBlastIntervalTicks = Tres.Int(f, "RunBlastIntervalTicks", d.RunBlastIntervalTicks),
+            RunStallTicks = Tres.Int(f, "RunStallTicks", d.RunStallTicks),
+            RunStallShare = Tres.Float(f, "RunStallShare", d.RunStallShare),
             MaxRank = Tres.Int(f, "MaxRank", d.MaxRank),
             // Mirrors SkillRankData.ToRank: below 0 keeps the rank below's.
             Ranks = file.Refs(f, "Ranks").Select(r => new SkillRank

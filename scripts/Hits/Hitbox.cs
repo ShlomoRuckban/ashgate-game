@@ -76,6 +76,12 @@ public partial class Hitbox : Area3D
     /// </summary>
     public AttackSpec? UseSpec { get; private set; }
 
+    /// <summary>Sends no claim for a hurtbox in its box this returns false for (one behind a wall, say); null: every one.</summary>
+    public System.Func<Hurtbox, bool>? Reaches { get; set; }
+
+    /// <summary>Told of each hurtbox right after a claim for it is sent; null: nobody.</summary>
+    public System.Action<Hurtbox>? Claimed { get; set; }
+
     /// <summary>Whose attack this is; claims carry its id. Defaults to the hitbox itself.</summary>
     public Node? Attacker { get; set; }
 
@@ -277,8 +283,9 @@ public partial class Hitbox : Area3D
         foreach (var hit in hits)
         {
             if (hit["collider"].AsGodotObject() is not Hurtbox { Target: { } target } hurtbox) continue;
-            if (hurtbox.TargetId == attacker) continue;
+            if (hurtbox.TargetId == attacker || (Reaches is { } reaches && !reaches(hurtbox))) continue;
             _pipeline!.Submit(new HitClaim(attacker, hurtbox.TargetId, AttackId, _lifetime.ActivationId, tick, target.HitState));
+            Claimed?.Invoke(hurtbox);
         }
     }
 

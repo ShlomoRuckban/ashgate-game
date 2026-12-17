@@ -42,6 +42,17 @@ public partial class Hurtbox : Area3D
     /// <summary>Every hurtbox in the tree (telegraph zones test each one against their shape).</summary>
     public static IReadOnlyList<Hurtbox> All => InTree;
 
+    /// <summary>The centre of its first enabled shape, else its own position.</summary>
+    public Vector3 Centre
+    {
+        get
+        {
+            foreach (var child in GetChildren())
+                if (child is CollisionShape3D { Disabled: false } node) return node.GlobalPosition;
+            return GlobalPosition;
+        }
+    }
+
     /// <summary>
     /// Where its first enabled shape stands on the ground: the shape's centre (X, Z), its bottom height
     /// and its radius (a box counts as a disc of half its larger side). For upright capsules,

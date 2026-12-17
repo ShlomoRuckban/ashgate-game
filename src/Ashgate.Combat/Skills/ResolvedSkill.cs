@@ -40,6 +40,9 @@ public sealed record ResolvedSkill(
         init => _perfectGuardTicks = value;
     }
 
+    /// <summary>This use's run blast (<see cref="SkillData.RunBlast"/>) under its attack id, or null without a run. Not one of <see cref="Hits"/>.</summary>
+    public ResolvedSkillHit? RunBlast { get; init; }
+
     /// <summary>A label for logs, problem lines and the overlay: <c>{skill}.r{rank}[.{modifier}...]</c>. Not an attack id.</summary>
     public string Name => $"{Data.Id}.r{Rank}" + string.Concat(Modifiers.Select(m => "." + m));
 

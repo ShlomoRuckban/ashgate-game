@@ -165,12 +165,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedDownAttackActions? _downAttackActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private readonly Dictionary<string, SkillHitbox> _skillHitboxes = [];
-    // Targets the running movement skill hit that its push didn't move; cleared when a skill starts.
+    // Targets the running movement skill hit that its push didn't move; cleared when a skill starts, and per target when a later hit moves it.
     private readonly HashSet<ulong> _unmovedByMovementSkill = [];
     // Bodies the running movement skill pushed aside: it passes through them until it ends, so their sideways push doesn't block it.
     private readonly List<PushedBody> _pushedByMovementSkill = [];
     // Bodies whose pass-through ended while they still overlapped the player: their exceptions stay until the two separate.
     private readonly List<PhysicsBody3D> _separatingFromMovementSkill = [];
+
+    // In the run: the physics tick a run blast last sent a claim for each target, and the tick a blast last moved it (RunBlocked).
+    private readonly Dictionary<ulong, long> _runBlastReached = [];
+    private readonly Dictionary<ulong, long> _runBlastMoved = [];
 
     private sealed record PushedBody(PhysicsBody3D Body, Vector3 From, Vector3 Direction, float Distance, int Ticks);
 
@@ -558,7 +562,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (_skillProgress is not { } progress) return;
         foreach (var skill in progress.Skills)
             foreach (var hit in skill.HitDefinitions())
-                if (!_skillHitboxes.ContainsKey(hit.AttackId)) _skillHitboxes[hit.AttackId] = new SkillHitbox(AddSkillHitbox(hit));
+                if (!_skillHitboxes.ContainsKey(hit.AttackId)) _skillHitboxes[hit.AttackId] = new SkillHitbox(AddSkillHitbox(hit, skill.HasRun && hit.AttackId == skill.RunBlastId));
     }
 
     /// <summary>
@@ -569,7 +573,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         var dataSide = use.Data.Sequence?.Steps[^1].Direction;
         var mirror = side is Direction.Left or Direction.Right && dataSide is Direction.Left or Direction.Right && side != dataSide;
-        foreach (var hit in use.Hits)
+        foreach (var hit in use.RunBlast is { } blast ? use.Hits.Append(blast) : use.Hits)
         {
             if (!_skillHitboxes.TryGetValue(hit.AttackId, out var slot)) continue;
             var size = ToGodot(hit.Hit.HitboxSize);
@@ -580,7 +584,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
     }
 
-    private Hitbox AddSkillHitbox(ResolvedSkillHit hit)
+    private Hitbox AddSkillHitbox(ResolvedSkillHit hit, bool runBlast)
     {
         var spec = hit.Spec;
         var size = ToGodot(hit.Hit.HitboxSize);
@@ -600,9 +604,27 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             HitStopTicks = spec.Reaction.HitStopTicks,
             KnockbackDistance = spec.Reaction.KnockbackDistance,
             KnockbackTicks = spec.Reaction.KnockbackTicks,
+            Reaches = runBlast ? InRunBlastSight : null,
+            Claimed = runBlast ? OnRunBlastClaimed : null,
         };
         AddChild(box);
         return box;
+    }
+
+    /// <summary>A run blast skips a target with static world (a wall, a pillar) between the player's centre and the target's.</summary>
+    private bool InRunBlastSight(Hurtbox target)
+    {
+        var from = GetNodeOrNull<Hurtbox>("Hurtbox")?.Centre ?? GlobalPosition + Vector3.Up;
+        using var query = PhysicsRayQueryParameters3D.Create(from, target.Centre, StaticWorldLayers);
+        return GetWorld3D().DirectSpaceState.IntersectRay(query).Count == 0;
+    }
+
+    // Keeps the first claim until a blast moves the body, so later blasts on an unmovable one don't restart its stall count.
+    private void OnRunBlastClaimed(Hurtbox target)
+    {
+        var id = target.TargetId;
+        if (_runBlastReached.TryGetValue(id, out var first) && !(_runBlastMoved.TryGetValue(id, out var moved) && moved >= first)) return;
+        _runBlastReached[id] = (long)Engine.GetPhysicsFrames();
     }
 
     /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.h1</c>), or null when that hit has none.</summary>
@@ -678,7 +700,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var enemyPush = onEnemy ? new System.Numerics.Vector2(away.X, away.Z) * SlideOffEnemySpeed : System.Numerics.Vector2.Zero;
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance,
-                onEnemy, enemyPush, frame.IsHeld(HeldButtons.AttackLeft), frame.IsHeld(HeldButtons.Dodge)),
+                onEnemy, enemyPush, frame.IsHeld(HeldButtons.AttackLeft), frame.IsHeld(HeldButtons.Dodge), frame.HeldSkillSlots),
             StandsOnFloor,
             actions,
             (float)delta,
@@ -701,7 +723,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         // Before the ledge and enemy probes, so they test the velocity the move will actually use.
         var guarded = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
         if (guarded != ToGodot(_motor.Velocity)) _motor.SyncVelocity(new System.Numerics.Vector3(guarded.X, guarded.Y, guarded.Z));
-        if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
+        if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta))
+        {
+            // The movement skill's run ends at a ledge; any other attack motion only stops for this tick.
+            if (_motor.IsRunning) _motor.HaltAtLedge();
+            else _motor.StopAttackMotion();
+        }
         // The movement skill pushes enemies aside and halts on its own; every other attack stops at an enemy.
         if (_motor.State == MotorState.Attacking && _motor.Chain.Skill?.Data.Role != SkillRole.Movement && EnemyAhead(_motor.Velocity, (float)delta))
             _motor.StopAttackMotion();
@@ -711,7 +738,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             _motor.CancelPushback();
 
         Velocity = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
+        var before = GlobalPosition;
         MoveAndSlide();
+        var facingNow = MoveMath.ToWorld(new System.Numerics.Vector2(0, 1), _motor.Yaw);
+        _motor.TrackRunProgress((GlobalPosition - before).Dot(new Vector3(facingNow.X, 0, facingNow.Y)), RunBlocked());
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
         // Running head on into an enemy the movement skill already hit without moving it (an armored heavy, a boss) stops it there.
@@ -855,6 +885,22 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 if (live) slot.Box.Step();
                 else slot.Box.Cancel();
             }
+            // Each run blast is a new activation (the motor says when), live for its window counted from the blast's start.
+            if (_motor.IsRunning && skill.RunBlast is { } blast && _skillHitboxes.TryGetValue(blast.AttackId, out var blastSlot))
+            {
+                var live = _motor.IsRunBlastLive;
+                if (_motor.RunBlastStartsNow)
+                {
+                    blastSlot.Box.Activate(blast.Hit.Window.End - blast.Hit.Window.Start + 1);
+                    ShowRunBlastCue(blast.Hit);
+                }
+                if (blastSlot.Box.IsActive)
+                {
+                    blastSlot.SteppedTick = tick;
+                    if (live) blastSlot.Box.Step();
+                    else blastSlot.Box.Cancel();
+                }
+            }
         }
         foreach (var slot in _skillHitboxes.Values)
             if (slot.SteppedTick != tick && slot.Box.IsActive) slot.Box.Cancel();
@@ -891,13 +937,26 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (IsMovementSkillHit(hit))
         {
             if (!PushedBy(hit)) _unmovedByMovementSkill.Add(hit.TargetId);
-            else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body && !_pushedByMovementSkill.Any(p => p.Body == body))
+            else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body)
             {
-                _separatingFromMovementSkill.Remove(body);
-                _pushedByMovementSkill.Add(new PushedBody(body, body.GlobalPosition, new Vector3(hit.Push.X, 0f, hit.Push.Y), hit.Reaction.KnockbackDistance,
-                    Math.Max(1, hit.Reaction.KnockbackTicks)));
-                AddCollisionExceptionWith(body);
-                body.AddCollisionExceptionWith(this);
+                // A later blast that moves it (its poise gave) means it no longer stops the run.
+                _unmovedByMovementSkill.Remove(hit.TargetId);
+                if (_motor.IsRunning) _runBlastMoved[hit.TargetId] = (long)Engine.GetPhysicsFrames();
+                var pushed = new PushedBody(body, body.GlobalPosition, new Vector3(hit.Push.X, 0f, hit.Push.Y), hit.Reaction.KnockbackDistance,
+                    Math.Max(1, hit.Reaction.KnockbackTicks));
+                // A run blast pushing a body again is judged for pinning from where this push starts.
+                var known = _pushedByMovementSkill.FindIndex(p => p.Body == body);
+                if (known >= 0)
+                {
+                    _pushedByMovementSkill[known] = pushed;
+                }
+                else
+                {
+                    _separatingFromMovementSkill.Remove(body);
+                    _pushedByMovementSkill.Add(pushed);
+                    AddCollisionExceptionWith(body);
+                    body.AddCollisionExceptionWith(this);
+                }
             }
         }
         // One swing freezes its attacker once, on its first landed hit; later targets only freeze themselves.
@@ -947,6 +1006,41 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             _separatingFromMovementSkill.Add(pushed.Body);
             _motor.HaltSkillMoves();
         }
+    }
+
+    // Ticks from a run blast's claim until its hit has resolved and any push has moved the body.
+    private const long RunBlastResolveTicks = 2;
+
+    /// <summary>
+    /// Whether this tick's <c>MoveAndSlide</c> in the run met something the blasts won't clear: a wall of static world geometry,
+    /// or a body a run blast sent a claim for (<see cref="RunBlastResolveTicks"/> or more ticks ago) and hasn't moved since (a
+    /// downed or spawning enemy, an ally). A body no blast has reached yet doesn't count: the next blast pushes it.
+    /// </summary>
+    private bool RunBlocked()
+    {
+        if (!_motor.IsRunning)
+        {
+            _runBlastReached.Clear();
+            _runBlastMoved.Clear();
+            return false;
+        }
+        var now = (long)Engine.GetPhysicsFrames();
+        var minWall = Mathf.Cos(FloorMaxAngle);
+        for (var i = 0; i < GetSlideCollisionCount(); i++)
+        {
+            // Freed here, not by the GC (see BodyContacts.Probe).
+            using var hit = GetSlideCollision(i);
+            if (hit.GetCollider() is not CollisionObject3D other || hit.GetNormal().Dot(UpDirection) >= minWall) continue;
+            if (other is not CharacterBody3D)
+            {
+                if ((other.CollisionLayer & StaticWorldLayers) != 0) return true;
+                continue;
+            }
+            var id = other.GetInstanceId();
+            if (_runBlastReached.TryGetValue(id, out var reached) && reached <= now - RunBlastResolveTicks
+                &&!(_runBlastMoved.TryGetValue(id, out var moved) && moved >= reached)) return true;
+        }
+        return false;
     }
 
     /// <summary>Whether a short move of the pushed body along its push runs into static world geometry (not another body).</summary>
@@ -1018,9 +1112,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private bool IsMovementSkillHit(HitEvent hit)
     {
         if (_motor.Chain.Skill is not { Data.Role: SkillRole.Movement } skill) return false;
-        for (var i = 1; i <= skill.Hits.Count; i++)
-            if (hit.AttackId == SkillData.HitId(skill.Id, i)) return true;
-        return false;
+        foreach (var own in skill.Hits)
+            if (hit.AttackId == own.AttackId) return true;
+        return hit.AttackId == skill.RunBlast?.AttackId;
     }
 
     /// <summary>
@@ -1248,9 +1342,43 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _holsterPose?.Reapply();
     }
 
+    private MeshInstance3D? _runBlastCue;
+    private long _runBlastCueUntilTick = long.MinValue;
+
+    /// <summary>Ticks the placeholder run blast cue (a flat translucent slab over the blast's box) shows after each blast.</summary>
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int RunBlastCueTicks { get; set; } = 3;
+
+    /// <summary>The placeholder run blast cue is showing: a run blast went off within the last <see cref="RunBlastCueTicks"/> ticks.</summary>
+    public bool RunBlastCueShown => _runBlastCue?.Visible == true;
+
+    private void ShowRunBlastCue(SkillHit blast)
+    {
+        if (RunBlastCueTicks <= 0) return;
+        var size = ToGodot(blast.HitboxSize);
+        var centre = ToGodot(blast.HitboxOffset);
+        _runBlastCue ??= new MeshInstance3D
+        {
+            Name = "RunBlastCue",
+            Mesh = new BoxMesh(),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.95f, 0.9f, 0.7f, 0.35f),
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        if (_runBlastCue.GetParent() is null) AddChild(_runBlastCue);
+        ((BoxMesh)_runBlastCue.Mesh).Size = new Vector3(Mathf.Abs(size.X), 0.04f, Mathf.Abs(size.Z));
+        _runBlastCue.Position = new Vector3(centre.X, 0.05f, centre.Z);
+        _runBlastCue.Visible = true;
+        _runBlastCueUntilTick = _lastStepTick + RunBlastCueTicks;
+    }
+
     private void UpdateVisual()
     {
         SyncShieldPlace();
+        if (_runBlastCue is not null) _runBlastCue.Visible = _lastStepTick < _runBlastCueUntilTick;
         // Stow first: on the tick an attack press draws, the swing's pose must win.
         // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.
         _holsterPose?.Apply(_motor.Holstered);

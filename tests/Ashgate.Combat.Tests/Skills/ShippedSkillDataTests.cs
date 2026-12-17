@@ -542,6 +542,21 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     private static readonly string[] BranchASkills = ["warrior.shield_sweep", "warrior.bulwark_bash", "warrior.heaving_stomp"];
 
     [Fact]
+    public void A_branch_with_only_its_ultimate_makes_no_set_of_its_own()
+    {
+        var skills = ShippedSkills.Load(out _)
+            .Where(s => s.Section != SkillSection.BranchB)
+            .Append(new SkillData { Id = "warrior.test_ultimate", Section = SkillSection.BranchB, Role = SkillRole.Ultimate })
+            .ToList();
+
+        var sets = ShippedSkills.BranchSets(skills);
+
+        Assert.DoesNotContain(sets, set => set.Any(s => s.Section == SkillSection.BranchB));
+        Assert.False(ShippedSkills.HasBranchSkills(skills, SkillSection.BranchB));
+        Assert.Equal(new[] { SkillSection.BranchA, SkillSection.BranchB }.Count(b => ShippedSkills.HasBranchSkills(skills, b)), sets.Count);
+    }
+
+    [Fact]
     public void The_tree_names_both_branches_and_only_branch_b_carries_the_shield_on_the_back()
     {
         var data = new SkillTree(ShippedSkills.Tree(), ShippedSkills.Load(out _)).Data;

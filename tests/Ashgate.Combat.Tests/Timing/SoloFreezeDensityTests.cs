@@ -215,7 +215,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     private static List<Shipped> ShippedSets()
     {
         var skills = ShippedSkills.Load(out _);
-        var branches = new[] { SkillSection.BranchA, SkillSection.BranchB }.Where(b => skills.Any(s => s.Section == b && s.Role != SkillRole.Ultimate)).ToList();
+        var branches = new[] { SkillSection.BranchA, SkillSection.BranchB }.Where(b => ShippedSkills.HasBranchSkills(skills, b)).ToList();
         return branches.Count == 0 ? [LoadShipped()] : branches.Select(b => LoadShipped(branch: b)).ToList();
     }
 

@@ -44,6 +44,12 @@ public sealed record SkillFeelTuning
     public double MaxDamageShare { get; init; } = 2.5;
 
     /// <summary>
+    /// Highest damage per tick a movement skill's run may deal with its blasts (<see cref="SkillData.RunBlast"/>), as a share of the
+    /// plain LMB chain's, so the free run can't out-damage attacking.
+    /// </summary>
+    public double MaxRunDamageShare { get; init; } = 0.25;
+
+    /// <summary>
     /// Longest run of protected ticks (invulnerable, super armor or a skill's guard window) chaining the skills by their cancels may give,
     /// in ticks of the user's clock (plan assumption 17).
     /// </summary>
@@ -116,6 +122,7 @@ public sealed record SkillFeelTuning
             RotationSlots = slots,
             MinDamageShare = minShare,
             MaxDamageShare = maxShare,
+            MaxRunDamageShare = Range(MaxRunDamageShare, 0, MaxShare, d.MaxRunDamageShare, nameof(MaxRunDamageShare)),
             MaxProtectedTicks = protectedTicks,
             MaxCountedRecoveryTicks = recovery,
             MaxSearchStates = states,
@@ -225,6 +232,17 @@ public static class SkillFeel
         var ticks = stepStart + Math.Max(0, skillAt)
             + (withHitStop ? skill.TotalHitStopTicks + step.HitStopTicks : 0);
         return ticks == 0 ? 0 : (double)(skill.TotalDamage + step.Damage) / ticks;
+    }
+
+    /// <summary>
+    /// Damage per tick of the run's blasts on one target, every blast landing (one per <see cref="SkillData.RunBlastIntervalTicks"/>);
+    /// with hit-stop, each blast's freeze lengthens it. 0 without a run.
+    /// </summary>
+    public static double RunDamagePerTick(ResolvedSkill skill, bool withHitStop)
+    {
+        if (skill.RunBlast is not { } blast) return 0;
+        var ticks = skill.Data.RunBlastIntervalTicks + (withHitStop ? blast.Hit.HitStopTicks : 0);
+        return ticks <= 0 ? 0 : (double)blast.Hit.Damage / ticks;
     }
 
     /// <summary>
@@ -546,6 +564,17 @@ public static class SkillFeel
                 var sets = outside.Select(x => x.Variant).Distinct().Count();
                 var others = sets > 1 ? $" ({sets} rank and pick sets of {skill.Id} are outside)" : "";
                 problems.Add($"{worst.Name} deals {worst.Share:F2} times the plain LMB chain's damage per tick{suffix}, outside {floor}-{tuning.MaxDamageShare}{others}");
+            }
+            foreach (var skill in normal.Where(s => s.HasRun))
+            {
+                var over = skill.AllVariants(effects)
+                    .Select(v => (Variant: v, Share: basic > 0 ? RunDamagePerTick(v, withHitStop) / basic : double.PositiveInfinity))
+                    .Where(x => x.Share > tuning.MaxRunDamageShare)
+                    .ToList();
+                if (over.Count == 0) continue;
+                var worst = over.MaxBy(x => x.Share);
+                var others = over.Count > 1 ? $" ({over.Count} rank and pick sets of {skill.Id} are above)" : "";
+                problems.Add($"{worst.Variant.Name}'s run deals {worst.Share:F2} times the plain LMB chain's damage per tick{suffix} with its blasts, above {tuning.MaxRunDamageShare}{others}");
             }
         }
 

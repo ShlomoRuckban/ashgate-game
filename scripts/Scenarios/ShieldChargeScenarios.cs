@@ -407,6 +407,81 @@ public sealed class ShieldChargeStopsAtLedgeScenario : Scenario
 }
 
 /// <summary>
+/// The charge from a held W+Shift (a long dodge) across the sparring post's zone: the red swing lands on the charging player
+/// inside the super armor for 7 of its 10, with no flinch, knockback or received freeze, and the charge runs its full 5 m.
+/// </summary>
+public sealed class ShieldChargeLongPressSuperArmorScenario : Scenario
+{
+    private const int Last = 200;
+    // 2.5 m west of the key version's start: the 4 m dodge comes first, and the swing lands 8 ticks (2 m) into the charge.
+    private static readonly Vector3 From = new(-8f, 0f, 0.9f);
+
+    private readonly ChargeWatch _w = new();
+    private readonly ReactionSetup.HitLog _log = new();
+    private SparringPost? _post;
+    private int _pressFrame = -1;
+    private bool _released;
+    private int _hpBefore = -1;
+    private bool _frozen;
+
+    public override string Name => "shield_charge_long_press_super_armor";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                ChargeWatch.Learn(ctx);
+                SparringSetup.Face(ctx);
+                _post = SparringSetup.Post(ctx);
+                DodgeSetup.Player(ctx).Teleport(From, -Mathf.Pi / 2);
+                PlayerMovementScenario.Camera(ctx).SetLook(-Mathf.Pi / 2, Mathf.DegToRad(-15));
+                _log.Start(ctx, _post);
+                _hpBefore = DodgeSetup.Player(ctx).Life.Hp;
+            }, "the post's zone ahead on the right line, the charge learned, no key bound");
+        for (var f = 1; f <= Last; f++) s.At(f, Watch, "hold W+Shift in the red warning so the swing lands mid-charge; watch");
+        s.Check(Last, "the long dodge became the charge on its tick 17, and the red swing landed on it inside its super armor for 7 of 10", ctx =>
+            {
+                var hits = string.Join(", ", _log.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Outcome} {h.Hit.Damage} armored {h.Hit.SuperArmored} @{h.Frame}"));
+                ctx.Log($"W+Shift {_pressFrame}, {_w.Text()}; post hits: {hits}");
+                return _w.DodgeFrame > 0 && _w.ChargeFrame == _w.DodgeFrame + 17 && _log.Hits.Count == 1
+                    && _log.Hits[0].Hit is { Outcome: HitOutcome.Hit, Damage: 7, SuperArmored: true }
+                    && _log.Hits[0].Frame > _w.ChargeFrame && _log.Hits[0].Frame <= _w.ChargeFrame + 20;
+            })
+            .Check(Last, "no flinch, knockdown or received freeze; HP down by 7; the charge ran its full 5 m", ctx =>
+            {
+                var player = DodgeSetup.Player(ctx);
+                ctx.Log($"flinches {player.Flinches}, knockdowns {player.Knockdowns}, frozen {_frozen}, HP {_hpBefore} -> {player.Life.Hp}");
+                return player is { Flinches: 0, Knockdowns: 0 } && !_frozen && player.Life.Hp == _hpBefore - 7
+                    && Mathf.Abs(_w.ChargeDistance - 5f) < 0.1f && !_w.Halted;
+            })
+            .At(Last, _ => _log.Stop(), "stop listening")
+            .End(Last);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        _log.Seen(ctx);
+        _w.Watch(ctx);
+        var player = DodgeSetup.Player(ctx);
+        if (_w.ChargeFrame > 0 && _w.ChargeEndFrame < 0) _frozen |= player.InHitStop;
+        // The red swing lands 27 ticks after this; the dodge starts 2 ticks after the press and the charge 17 after that, so 8 ticks in.
+        if (_pressFrame < 0 && _post!.Cycle is { Phase: SparringPhase.Warning, PhaseTicksLeft: 27 } c && c.Swing.Colour == WarningColour.Red)
+        {
+            _pressFrame = ctx.Frame;
+            ctx.SendNextFrame(InputActions.MoveForward, true);
+            ctx.SendNextFrame(InputActions.Dodge, true);
+        }
+        if (!_released && _w.ChargeEndFrame > 0)
+        {
+            _released = true;
+            ctx.SendNextFrame(InputActions.MoveForward, false);
+            ctx.SendNextFrame(InputActions.Dodge, false);
+        }
+    }
+}
+
+/// <summary>
 /// The charge from key 4 across the sparring post's zone: the red swing lands on the charging player inside the super
 /// armor for 7 of its 10 (30% resistance), with no flinch, knockback or received freeze, and the charge runs its full 5 m.
 /// </summary>

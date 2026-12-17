@@ -206,6 +206,30 @@ public class MovementSkillMotorTests
         Assert.Equal([(dodge + 17, ChargeId)], r.Sim.SkillStarts());
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(15)]
+    [InlineData(16)]
+    public void A_long_dodge_released_before_the_threshold_covers_exactly_the_dodge_distance(int heldTicks)
+    {
+        var r = new Rig();
+        r.Sim.HoldDodge = true;
+        r.Sim.Tick(W, 0f, CommandKind.Dodge);
+        var dodge = r.Sim.Now;
+        var from = r.Sim.Position;
+        while (r.Motor.State == MotorState.Dodging && r.Sim.Now < dodge + 40)
+        {
+            r.Sim.HoldDodge = r.Sim.Now < dodge + heldTicks;
+            r.Sim.Tick(W, 0f);
+        }
+
+        Assert.Empty(r.Sim.SkillStarts());
+        Assert.NotEqual(MotorState.Dodging, r.Motor.State);
+        // The tick the dodge ended already walks with W held: measure up to the tick before.
+        var walked = new Vector2(r.Motor.Velocity.X, r.Motor.Velocity.Z).Length() / 60f;
+        Assert.Equal(new DodgeTuning().Distance, Vector3.Distance(from, r.Sim.Position) - walked, 3);
+    }
+
     [Fact]
     public void A_movement_skill_fired_from_a_run_carries_no_momentum()
     {

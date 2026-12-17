@@ -31,6 +31,8 @@ internal sealed class ChargeWatch
     public int DodgeTickAtCharge = -1;
     public Vector3 AtDodge;
     public Vector3 AtDodgeEnd;
+    // Where the body was on the dodge's last frame.
+    public Vector3 AtDodgeLast;
     public Vector3 AtCharge;
     public Vector3 AtChargeEnd;
     public float YawAtCharge;
@@ -82,6 +84,7 @@ internal sealed class ChargeWatch
         var player = DodgeSetup.Player(ctx);
         var motor = player.Motor;
         var dodging = motor.State == MotorState.Dodging;
+        if (dodging) AtDodgeLast = player.GlobalPosition;
         if (DodgeFrame < 0 && dodging)
         {
             DodgeFrame = ctx.Frame;
@@ -313,7 +316,7 @@ public sealed class ShieldChargeTapCooldownAirScenario : Scenario
                 }
                 if ((events & MotorEvents.DodgeEnded) != 0) _dodgeEnds++;
             }, "count dodges and skills");
-        // A skillbar key pressed in the air may still fire on landing (it waits its 18 ticks, M5.2b); only the air counts here.
+        // A skillbar key pressed in the air may still fire on landing (it waits its 18 ticks in the buffer); only the air counts here.
         s.Check(Last, "two full dodges (the tap and the long press on cooldown) with no skill; in the air no dodge and no skill", ctx =>
             {
                 ctx.Log($"dodges {_dodges}, ended {_dodgeEnds}, air dodge {_airDodge}, airborne at the key {_airborneAtKey}, landed {_landFrame}, skills {string.Join(", ", _skills)}, MP {_mp} -> {_mpAtLanding} at landing");
@@ -1166,6 +1169,173 @@ public sealed class ShieldChargeIntoDownedGruntScenario : Scenario
                 _w.Hits.Count == 0 && !_w.Halted && _w.ChargeDistance < 1.5f && _w.ChargeEndFrame - _w.ChargeFrame == 28
                 && Mathf.Abs(_distanceAtEnd - (PinnedGruntSetup.GruntRadius + PinnedGruntSetup.PlayerRadius)) < 0.05f)
             .At(Last, _ => _w.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// In the enemy arena, the charge from a key at a grunt <see cref="Gap"/> m ahead on its line (centre to centre) with a wall
+/// flush on its right: the hit pushes it into the wall, so the charge halts at it and never passes it.
+/// </summary>
+public abstract class ShieldChargePointBlankPinnedGruntScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 80;
+    private const int Last = 140;
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _grunt;
+    private float _minAhead = float.PositiveInfinity;
+
+    protected abstract float Gap { get; }
+
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PinnedGruntSetup.PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = PinnedGruntSetup.Spawn(ctx, Gap, wall: true);
+            }, $"player facing -Z, a grunt {Gap} m ahead on the line with its AI off and a wall on its right, the charge on key 4")
+            .At(Key - 1, ctx =>
+            {
+                var g = _grunt!;
+                if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: the grunt is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+            }, "the grunt is past its spawn grace")
+            .Tap(Key, InputActions.Skill(Slot));
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                if (ctx.Frame >= Key) _minAhead = Mathf.Min(_minAhead, DodgeSetup.Player(ctx).GlobalPosition.Z - _grunt!.GlobalPosition.Z);
+            }, "watch");
+        s.Check(Last, "setup: the charge hit the grunt once", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} push {h.Push}"))}");
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1;
+            })
+            .Check(Last, "the charge halted, and the player stayed in front of the grunt (its Z greater) throughout", ctx =>
+            {
+                ctx.Log($"least player Z minus grunt Z {_minAhead:0.000} m, halted on frame {_w.HaltFrame}");
+                return _w.Halted && _minAhead > 0f;
+            })
+            .At(Last, _ => _w.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+public sealed class ShieldChargePointBlankPinnedGruntScenario10 : ShieldChargePointBlankPinnedGruntScenario
+{
+    public override string Name => "shield_charge_point_blank_pinned_grunt_10";
+    protected override float Gap => 1.0f;
+}
+
+public sealed class ShieldChargePointBlankPinnedGruntScenario12 : ShieldChargePointBlankPinnedGruntScenario
+{
+    public override string Name => "shield_charge_point_blank_pinned_grunt_12";
+    protected override float Gap => 1.2f;
+}
+
+public sealed class ShieldChargePointBlankPinnedGruntScenario14 : ShieldChargePointBlankPinnedGruntScenario
+{
+    public override string Name => "shield_charge_point_blank_pinned_grunt_14";
+    protected override float Gap => 1.4f;
+}
+
+/// <summary>
+/// In the enemy arena, W and Shift held at a grunt 3.5 m ahead with a wall flush on its right: the dodge stops at its body,
+/// the charge follows from there, and its hit pushes the grunt into the wall, so the charge halts and never passes it.
+/// </summary>
+public sealed class ShieldChargeFromDodgeIntoPinnedGruntScenario : Scenario
+{
+    private const int Press = 80;
+    private const int Last = 150;
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _grunt;
+    private float _minAhead = float.PositiveInfinity;
+
+    public override string Name => "shield_charge_from_dodge_into_pinned_grunt";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PinnedGruntSetup.PlayerAt);
+                ChargeWatch.Learn(ctx);
+                _w.Listen(ctx);
+                _grunt = PinnedGruntSetup.Spawn(ctx, 3.5f, wall: true);
+            }, "player facing -Z, a grunt 3.5 m ahead on the line with its AI off and a wall on its right, the charge learned")
+            .At(Press - 1, ctx =>
+            {
+                var g = _grunt!;
+                if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: the grunt is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+            }, "the grunt is past its spawn grace")
+            .Press(Press, InputActions.MoveForward)
+            .Press(Press, InputActions.Dodge);
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                if (ctx.Frame >= Press) _minAhead = Mathf.Min(_minAhead, DodgeSetup.Player(ctx).GlobalPosition.Z - _grunt!.GlobalPosition.Z);
+            }, "watch");
+        s.Check(Last, "setup: the dodge turned into the charge, which hit the grunt once", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} push {h.Push}"))}");
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1;
+            })
+            .Check(Last, "the charge halted, and the player never passed the grunt (its Z stayed greater)", ctx =>
+            {
+                ctx.Log($"least player Z minus grunt Z {_minAhead:0.000} m, halted on frame {_w.HaltFrame}");
+                return _w.Halted && _minAhead > 0f;
+            })
+            .At(Last, _ => _w.Stop(), "stop listening")
+            .Release(Last, InputActions.MoveForward)
+            .Release(Last, InputActions.Dodge)
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// The charge learned and ready, W and Shift pressed together and Shift let go one tick short of the long press: a plain
+/// forward dodge of its normal 4 m (within 0.05 m), no charge and no MP spent.
+/// </summary>
+public sealed class DodgeLengthConstantWithChargeLearnedScenario : Scenario
+{
+    private const int Press = 50;
+    private const int Let = 67;
+    private const int Last = 110;
+    private readonly ChargeWatch _w = new();
+    private int _mp = -1;
+
+    public override string Name => "dodge_length_constant_with_charge_learned";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                ChargeLane.Place(ctx);
+                ChargeWatch.Learn(ctx);
+                _mp = SkillBench.Mp(ctx);
+            }, "player in the open lane, the charge learned and ready")
+            .Press(Press, InputActions.MoveForward)
+            .Press(Press, InputActions.Dodge)
+            .Release(Let, InputActions.Dodge);
+        for (var f = 1; f <= Last; f++) s.At(f, _w.Watch, "watch");
+        s.Check(Last, "a plain forward dodge of 4 m (within 0.05 m) on its last frame; no charge, no MP spent", ctx =>
+            {
+                var moved = ChargeWatch.Flat(_w.AtDodgeLast - _w.AtDodge);
+                ctx.Log($"{_w.Text()}, dodge moved {moved.Length():0.000} m ({moved}), MP {_mp} -> {SkillBench.Mp(ctx)}");
+                return _w.DodgeFrame > 0 && _w.DodgeEndFrame > 0 && _w.ChargeFrame < 0 && Mathf.Abs(moved.Length() - 4f) <= 0.05f
+                    && SkillBench.Mp(ctx) == _mp;
+            })
+            .Release(Last, InputActions.MoveForward)
             .End(Last);
     }
 }

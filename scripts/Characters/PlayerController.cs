@@ -152,7 +152,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     [Export(PropertyHint.Range, "0,1,0.05")] public float MovementSkillPinnedShare { get; set; } = 0.5f;
 
-    [Export(PropertyHint.Range, "1,30,1,suffix:ticks")] public int MovementSkillPinnedAfterTicks { get; set; } = 3;
+    [Export(PropertyHint.Range, "1,30,1,suffix:ticks")] public int MovementSkillPinnedAfterTicks { get; set; } = 1;
 
     private PlayerInput? _input;
     private Node3D? _visual;
@@ -650,7 +650,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
         DropPinnedFromPassThrough();
         DropSeparatedExceptions();
-        Velocity = ToGodot(_motor.Velocity);
+        Velocity = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
         MoveAndSlide();
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
@@ -839,7 +839,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>
     /// A pushed body that has barely moved (pinned against a wall) is no longer passed through: it counts as unmoved, so running
-    /// head on into it halts the charge. One already overlapping the player stays passed through.
+    /// head on into it halts the charge. One the player is already inside halts the charge at once and stays passable until they separate.
     /// </summary>
     private void DropPinnedFromPassThrough()
     {
@@ -850,10 +850,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             var elapsed = Math.Min(pushed.Ticks, pushed.Ticks - state.DriveTicksLeft);
             if (elapsed < MovementSkillPinnedAfterTicks) continue;
             var moved = BodyContacts.Flat(pushed.Body.GlobalPosition - pushed.From).Length();
-            if (moved >= MovementSkillPinnedShare * pushed.Distance * elapsed / pushed.Ticks || Overlaps(pushed.Body)) continue;
+            if (moved >= MovementSkillPinnedShare * pushed.Distance * elapsed / pushed.Ticks) continue;
             _pushedByMovementSkill.RemoveAt(i);
-            DropCollisionException(pushed.Body);
             _unmovedByMovementSkill.Add(pushed.Body.GetInstanceId());
+            if (!Overlaps(pushed.Body))
+            {
+                DropCollisionException(pushed.Body);
+                continue;
+            }
+            _separatingFromMovementSkill.Add(pushed.Body);
+            _motor.HaltSkillMoves();
         }
     }
 
@@ -866,6 +872,21 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             _separatingFromMovementSkill.RemoveAt(i);
             DropCollisionException(body);
         }
+    }
+
+    /// <summary>The velocity without its part toward a body the player still overlaps, so it can only move out of it, never through.</summary>
+    private Vector3 NotDeeperIntoSeparating(Vector3 velocity)
+    {
+        foreach (var body in _separatingFromMovementSkill)
+        {
+            if (!IsInstanceValid(body)) continue;
+            var toward = BodyContacts.Flat(body.GlobalPosition - GlobalPosition);
+            if (toward.LengthSquared() < 1e-8f) continue;
+            toward = toward.Normalized();
+            var along = velocity.Dot(toward);
+            if (along > 0f) velocity -= toward * along;
+        }
+        return velocity;
     }
 
     private void DropCollisionException(PhysicsBody3D body)

@@ -155,6 +155,11 @@ public sealed class CharacterMotor
     // The camera-relative direction the current dodge was given (on its press, or within the direction lenience).
     private Direction _dodgeHeld;
 
+    // A forward dodge that can become the movement skill spreads its distance up to the tick before the long-press threshold
+    // (-1: no spread), so it runs into the skill without stopping and is never longer when it doesn't.
+    private int _dodgeSpreadEnd = -1;
+    private float _dodgeCovered;
+
     // The direction held on the press that started the running skill.
     private Direction _skillPressDirection;
 
@@ -486,7 +491,11 @@ public sealed class CharacterMotor
             StartDodge(input, press);
             events |= MotorEvents.DodgeStarted;
             if (_onFloor && input.DodgeHeld && skills is not null && skills.TryFindMovementLongPress(press, out var charge))
+            {
                 BeginLongPress(LongPressFrom.Dodge, charge);
+                if (skills.ReadLongPress(charge, airborne: false).Outcome == SkillPressOutcome.Fire)
+                    _dodgeSpreadEnd = Math.Clamp(skills.Input.Tuning.LongPressTicks - 2, Dodge.StartupTicks + Dodge.InvulnerableTicks - 1, Dodge.TotalTicks - 1);
+            }
         }
 
         if (State == MotorState.Dodging)
@@ -497,7 +506,7 @@ public sealed class CharacterMotor
                 StepAttack(input, delta);
                 return events | MotorEvents.DodgeEnded | chargeEvents;
             }
-            StepDodge(input, delta, CarriesIntoMovementSkill(input, skills));
+            StepDodge(input, delta);
             return events;
         }
 
@@ -914,6 +923,8 @@ public sealed class CharacterMotor
         State = MotorState.Dodging;
         LandingTicksLeft = 0;
         DodgeTick = 0;
+        _dodgeSpreadEnd = -1;
+        _dodgeCovered = 0f;
     }
 
     private MotorEvents AdvanceDodge()
@@ -926,16 +937,7 @@ public sealed class CharacterMotor
         return MotorEvents.DodgeEnded;
     }
 
-    /// <summary>
-    /// A long forward dodge still counting toward the movement skill, which could fire now: its recovery keeps the dodge's
-    /// speed until the threshold, so the dodge runs into the skill without stopping.
-    /// </summary>
-    private bool CarriesIntoMovementSkill(MotorInput input, BufferedSkillActions? skills) =>
-        _longPressFrom == LongPressFrom.Dodge && skills is not null && _onFloor && input.DodgeHeld
-        && _dodgeHeld == Direction.Forward && Directions.FromMove(input.Move) == Direction.Forward
-        && skills.ReadLongPress(_longPress, airborne: false).Outcome == SkillPressOutcome.Fire;
-
-    private void StepDodge(MotorInput input, float delta, bool carry)
+    private void StepDodge(MotorInput input, float delta)
     {
         if (DodgeIsBackstep && DodgeTick >= 1 && DodgeTick <= Dodge.DirectionLenienceTicks)
         {
@@ -949,11 +951,16 @@ public sealed class CharacterMotor
         }
 
         var current = new Vector2(Velocity.X, Velocity.Z);
+        var invulnerableEnd = Dodge.StartupTicks + Dodge.InvulnerableTicks - 1;
+        // The spread holds once decided, held keys or not: the dodge covers its distance whether or not the skill follows.
+        var moveEnd = _dodgeSpreadEnd >= 0 && _dodgeHeld == Direction.Forward ? _dodgeSpreadEnd : invulnerableEnd;
+        var moving = DodgeTick <= moveEnd && (DodgePhase == DodgePhase.Invulnerable || (DodgePhase == DodgePhase.Recovery && _onFloor));
+        var step = moveEnd == invulnerableEnd ? Dodge.DistancePerTick : Math.Max(0f, Dodge.Distance - _dodgeCovered) / (moveEnd - DodgeTick + 1);
+        if (moving) _dodgeCovered += step;
         var horizontal = DodgePhase switch
         {
             DodgePhase.Startup => MoveMath.MoveToward(current, Vector2.Zero, Tuning.GroundDeceleration * delta),
-            DodgePhase.Invulnerable => DodgeDirection * (Dodge.DistancePerTick / delta),
-            _ when carry => DodgeDirection * (Dodge.DistancePerTick / delta),
+            _ when moving => DodgeDirection * (step / delta),
             // Off a ledge the recovery doesn't stop dead in mid-air; momentum decays like air braking.
             _ => _onFloor ? Vector2.Zero : MoveMath.MoveToward(current, Vector2.Zero, Tuning.AirDeceleration * delta),
         };

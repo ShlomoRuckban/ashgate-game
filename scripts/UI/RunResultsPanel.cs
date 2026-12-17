@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using Ashgate.Characters;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Run;
 using Ashgate.Dungeon;
 using Godot;
@@ -9,9 +10,10 @@ namespace Ashgate.UI;
 
 /// <summary>
 /// The results screen: opens when the run ends (the final room cleared) and shows the local player's grades from the run's
-/// tracker (<see cref="DungeonRun.FinalGrade"/>): each category with its value, the overall grade, the EXP multiplier and
-/// the chest count. EXP and chests are only shown; nothing is given yet. It reads the grades again every physics frame while
-/// open, so the finishing blow's combo, which may come in a tick after the clear, is shown. Placeholder text (PROVENANCE.md).
+/// tracker (<see cref="DungeonRun.FinalGrade"/>): each category with its value, the overall grade, the EXP the run gave
+/// (with the grade's multiplier) and the chest count, then the player's level. Chests are only shown; nothing is given yet.
+/// It reads everything again every physics frame while open, so the finishing blow's combo, which may come in a tick after
+/// the clear, is shown. Placeholder text (PROVENANCE.md).
 /// </summary>
 public partial class RunResultsPanel : RunEndPanel
 {
@@ -25,6 +27,9 @@ public partial class RunResultsPanel : RunEndPanel
     public Label OverallLabel { get; } = new() { Name = "Overall", HorizontalAlignment = HorizontalAlignment.Center };
 
     public Label RewardLabel { get; } = new() { Name = "Reward", HorizontalAlignment = HorizontalAlignment.Center };
+
+    /// <summary>The local player's level now, and the level the run started at when it rose.</summary>
+    public Label LevelLabel { get; } = new() { Name = "Level", HorizontalAlignment = HorizontalAlignment.Center };
 
     /// <summary>The report shown, or null (no report: the run wasn't cleared or the local player isn't in it).</summary>
     public GradeReport? Report { get; private set; }
@@ -45,7 +50,8 @@ public partial class RunResultsPanel : RunEndPanel
 
     protected override void Refresh()
     {
-        Report = Run is not null && PlayerController.Local is { } player ? Run.FinalGrade(player) : null;
+        var player = PlayerController.Local;
+        Report = Run is not null && player is not null ? Run.FinalGrade(player) : null;
         foreach (var category in Categories)
         {
             var (value, grade) = _rows[category];
@@ -53,7 +59,11 @@ public partial class RunResultsPanel : RunEndPanel
             grade.Text = Report is null ? "-" : Report.For(category).ToString();
         }
         OverallLabel.Text = Report is null ? "No grade" : OverallText(Report.Overall);
-        RewardLabel.Text = Report is null ? "" : RewardText(Report.Reward);
+        var atCapNow = player?.SkillProgress?.Level.AtCap ?? false;
+        RewardLabel.Text = Report is null || player is null ? ""
+            : RewardText(Report.Reward, Run?.RunExpOf(player), Run?.KillExpOf(player) ?? 0,
+                CappedAtStart(Run?.LevelAtStart(player), atCapNow), atCapNow);
+        LevelLabel.Text = player?.SkillProgress is { } progress ? LevelText(progress.Level.Level, Run?.LevelAtStart(player!)) : "";
     }
 
     /// <summary>A category's label (placeholder, see PROVENANCE.md).</summary>
@@ -98,8 +108,30 @@ public partial class RunResultsPanel : RunEndPanel
 
     public static string OverallText(Grade overall) => $"Overall grade: {overall}";
 
-    public static string RewardText(GradeReward reward) =>
-        $"EXP x{reward.ExpMultiplier.ToString("0.##", CultureInfo.InvariantCulture)}   Reward chests: {reward.Chests}";
+    /// <summary>
+    /// The reward line: the clear's EXP with the grade's multiplier and the run's kill EXP ("EXP +270 (x0.9) + 100 from kills"),
+    /// the multiplier alone before the clear's EXP is given (<paramref name="runExp"/> null), with " (max level)" when the
+    /// player is at the level cap now (<paramref name="atCapNow"/>); "EXP max" instead, as the HUD says, when the player was
+    /// already at the cap when the run started (<paramref name="cappedAtStart"/>). Then the chest count.
+    /// </summary>
+    public static string RewardText(GradeReward reward, int? runExp, int killExp, bool cappedAtStart, bool atCapNow)
+    {
+        var multiplier = $"x{reward.ExpMultiplier.ToString("0.##", CultureInfo.InvariantCulture)}";
+        var kills = killExp > 0 ? $" + {killExp.ToString(CultureInfo.InvariantCulture)} from kills" : "";
+        var max = atCapNow ? " (max level)" : "";
+        var gained = cappedAtStart ? LevelHud.MaxText
+            : runExp is { } e ? $"EXP +{e.ToString(CultureInfo.InvariantCulture)} ({multiplier}){kills}{max}"
+            : $"EXP {multiplier}{kills}{max}";
+        return $"{gained}   Reward chests: {reward.Chests}";
+    }
+
+    /// <summary>Whether the player was at the level cap when the run started; with no start level known, whether they are now.</summary>
+    public static bool CappedAtStart(int? levelAtStart, bool atCapNow) =>
+        levelAtStart is { } start ? start >= LevelTuning.LevelCap : atCapNow;
+
+    /// <summary>"Level 3", or "Level 3 (up from 1)" when it rose since <paramref name="atStart"/>.</summary>
+    public static string LevelText(int level, int? atStart) =>
+        atStart is { } start && level > start ? $"Level {level} (up from {start})" : $"Level {level}";
 
     private void BuildRows()
     {
@@ -121,5 +153,6 @@ public partial class RunResultsPanel : RunEndPanel
         OverallLabel.AddThemeFontSizeOverride("font_size", 26);
         Body.AddChild(OverallLabel);
         Body.AddChild(RewardLabel);
+        Body.AddChild(LevelLabel);
     }
 }

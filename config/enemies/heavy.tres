@@ -56,6 +56,7 @@ KnocksDown = false
 [resource]
 script = ExtResource("1_kind")
 MaxHp = 360
+KillExp = 15
 MaxPoise = 50
 PoiseRecoverDelayTicks = 90
 PoiseBrokenTicks = 150

@@ -13,8 +13,9 @@ namespace Ashgate.Skills;
 /// </summary>
 public sealed class PlayerSkills
 {
-    public PlayerSkills(IReadOnlyList<SkillData> skills, SkillTreeData tree, MpTuning mp)
+    public PlayerSkills(IReadOnlyList<SkillData> skills, SkillTreeData tree, MpTuning mp, LevelTuning levels)
     {
+        Level = new LevelProgress(levels);
         Skills = skills;
         Tree = new SkillTree(tree, skills);
         Bar = new Skillbar(Tree);
@@ -22,10 +23,10 @@ public sealed class PlayerSkills
     }
 
     /// <summary>
-    /// The player's level and EXP, from which the skill window reads the level and the skill points earned. Level 1 with
-    /// the default curve; nothing in the game gives EXP yet, so only code (scenarios) raises it.
+    /// The player's level and EXP (starts at level 1): the skill window reads the level and the skill points earned from it,
+    /// and the player its max HP and MP gains. Kills and cleared runs in a dungeon raise it (<c>DungeonRun</c>).
     /// </summary>
-    public LevelProgress Level { get; } = new(new LevelTuning());
+    public LevelProgress Level { get; }
 
     /// <summary>The class's sanitized skills.</summary>
     public IReadOnlyList<SkillData> Skills { get; }
@@ -44,7 +45,7 @@ public sealed class PlayerSkills
 }
 
 /// <summary>
-/// Skill progress per player id for the session (progress lasts until the game quits; nothing is saved yet). It lives outside the
+/// Skill and level progress per player id for the session (progress lasts until the game quits; nothing is saved yet). It lives outside the
 /// player node, which each scene builds anew, so progress, MP and cooldowns survive the switch between the test room
 /// and the dungeon. Starts empty when the game starts; each player's record starts at the defaults (the basic set at
 /// rank 1, an empty skillbar, full MP). The scenario runner resets it before each scenario.
@@ -61,7 +62,7 @@ public static class SkillSession
     {
         if (Players.TryGetValue(playerId, out var found)) return found;
         var data = SkillCatalog.Current;
-        return Players[playerId] = new PlayerSkills(data.SkillsOf(DefaultClass), data.TreeOf(DefaultClass), data.Mp);
+        return Players[playerId] = new PlayerSkills(data.SkillsOf(DefaultClass), data.TreeOf(DefaultClass), data.Mp, data.Levels);
     }
 
     /// <summary>
@@ -72,7 +73,7 @@ public static class SkillSession
     public static PlayerSkills Replace(long playerId, IReadOnlyList<SkillData> skills, SkillTreeData? tree = null)
     {
         var data = SkillCatalog.Current;
-        return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), data.Mp);
+        return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), data.Mp, data.Levels);
     }
 
     /// <summary>Forgets every player's progress (the defaults again on next use).</summary>

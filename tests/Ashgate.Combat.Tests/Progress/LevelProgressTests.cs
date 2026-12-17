@@ -194,4 +194,42 @@ public class LevelProgressTests
         p.AddExp(long.MaxValue);
         Assert.Equal(19, p.SkillPointsEarned);
     }
+
+    [Fact]
+    public void Exp_crossing_two_levels_gives_two_points_and_two_levels_of_gains()
+    {
+        var p = new LevelProgress(new LevelTuning());
+        Assert.Equal(2, p.AddExp(260));
+        Assert.Equal(3, p.Level);
+        Assert.Equal(10, p.Exp);
+        Assert.Equal(2, p.SkillPointsEarned);
+        Assert.Equal(20, p.MaxHpBonus);
+        Assert.Equal(4, p.MaxMpBonus);
+    }
+
+    [Fact]
+    public void Total_exp_counts_every_level_reached_plus_the_remainder()
+    {
+        var p = new LevelProgress(Tuning);
+        Assert.Equal(0, p.TotalExp);
+        p.AddExp(35);
+        Assert.Equal(35, p.TotalExp);
+        p.SetLevel(7, 4);
+        Assert.Equal(TotalTo(7) + 4, p.TotalExp);
+        p.AddExp(long.MaxValue);
+        Assert.Equal(TotalTo(LevelTuning.LevelCap), p.TotalExp);
+    }
+
+    [Fact]
+    public void Gains_follow_the_level_both_ways()
+    {
+        var p = new LevelProgress(new LevelTuning());
+        Assert.Equal(0, p.MaxHpBonus);
+        p.SetLevel(10, 0);
+        Assert.Equal(90, p.MaxHpBonus);
+        Assert.Equal(18, p.MaxMpBonus);
+        p.SetLevel(1, 0);
+        Assert.Equal(0, p.MaxHpBonus);
+        Assert.Equal(0, p.MaxMpBonus);
+    }
 }

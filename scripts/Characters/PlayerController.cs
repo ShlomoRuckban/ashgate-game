@@ -615,7 +615,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         return GetWorld3D().DirectSpaceState.IntersectRay(query).Count == 0;
     }
 
-    private void OnRunBlastClaimed(Hurtbox target) => _runBlastReached[target.TargetId] = (long)Engine.GetPhysicsFrames();
+    // Keeps the first claim until a blast moves the body, so later blasts on an unmovable one don't restart its stall count.
+    private void OnRunBlastClaimed(Hurtbox target)
+    {
+        var id = target.TargetId;
+        if (_runBlastReached.TryGetValue(id, out var first) && !(_runBlastMoved.TryGetValue(id, out var moved) && moved >= first)) return;
+        _runBlastReached[id] = (long)Engine.GetPhysicsFrames();
+    }
 
     /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.h1</c>), or null when that hit has none.</summary>
     public Hitbox? SkillHitboxOf(string attackId) => _skillHitboxes.TryGetValue(attackId, out var slot) ? slot.Box : null;

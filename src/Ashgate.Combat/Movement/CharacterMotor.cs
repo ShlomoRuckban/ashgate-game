@@ -522,6 +522,7 @@ public sealed class CharacterMotor
 
         if (CanDodge && actions.TryTakeDodge(out var press))
         {
+            var dodgeFromRun = IsRunning;
             if (State == MotorState.Attacking)
             {
                 Chain.Stop();
@@ -534,6 +535,12 @@ public sealed class CharacterMotor
             downAttacks?.DropDownAttacks();
             actions.DropHolster();
             StartDodge(input, press);
+            if (dodgeFromRun)
+            {
+                // Out of a run, at most run speed into the dodge's startup, as the guard and an attack.
+                var carried = ClampLength(new Vector2(Velocity.X, Velocity.Z), Tuning.RunSpeed);
+                Velocity = new Vector3(carried.X, Velocity.Y, carried.Y);
+            }
             events |= MotorEvents.DodgeStarted;
             // Holstered, a long W+Shift stays a plain dodge: the charge fires holstered only from its key.
             if (_onFloor && !Holstered && input.DodgeHeld && skills is not null && skills.TryFindMovementLongPress(press, out var charge))

@@ -11,6 +11,7 @@ using Ashgate.Combat.Targets;
 using Ashgate.Controls;
 using Ashgate.Enemies;
 using Ashgate.Hits;
+using Ashgate.Skills;
 using Ashgate.Testing;
 using Godot;
 
@@ -185,6 +186,8 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
     private int _lastBlastFrame = -1;
     private int _cueLingered;
     private bool _cueAfterRun = true;
+    private readonly List<int> _onLineInBox = [];
+    private readonly List<string> _boxLog = [];
 
     public override string Name => "shield_charge_run_blasts";
     public override string ScenePath => GruntBench.Arena;
@@ -233,6 +236,7 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
                     _blastStarts++;
                     _lastBlastFrame = ctx.Frame;
                     if (!player.RunBlastCueShown) _cueMissed++;
+                    if (InBlastBox(player, _grunts["OnLine"])) _onLineInBox.Add(ctx.Frame);
                 }
                 if (_lastBlastFrame > 0 && ctx.Frame == _lastBlastFrame + 4 && player.RunBlastCueShown) _cueLingered++;
                 if (_r.EndFrame > 0 && ctx.Frame == _r.EndFrame + 10) _cueAfterRun = player.RunBlastCueShown;
@@ -245,6 +249,12 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
             {
                 ctx.Log($"{_w.Text()}; {_r.Text()}");
                 return _w.ChargeFrame > 0 && _r.StartFrame == _w.ChargeFrame + 20 && _w.Hits.Count == 0 && _r.EndFrame > _r.StartFrame;
+            })
+            .Check(Last, "every blast that started with the grunt on the line inside its box landed on it", ctx =>
+            {
+                var landed = _r.On(_grunts["OnLine"]).Select(b => b.Frame).ToHashSet();
+                ctx.Log($"its place in the box at each blast start: {string.Join(", ", _boxLog)}; starts with it inside: {string.Join(", ", _onLineInBox)}; its blasts resolved on {string.Join(", ", landed)}");
+                return _onLineInBox.Count >= 1 && _onLineInBox.All(landed.Contains);
             })
             .Check(Last, "the grunt on the line took two or more blasts, 8 or more frames apart, each 1 HP and a push aside to +X", ctx =>
             {
@@ -294,6 +304,18 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
         "OffLine" => OffLineAt,
         _ => BehindAt,
     };
+
+    // Kept in from the box's sides by more than a run tick's 0.25 m, so the blast's query a tick later sees it inside too.
+    private const float BoxMargin = 0.3f;
+
+    /// <summary>Whether the grunt's centre stands inside the run blast's box (by <see cref="BoxMargin"/>), flat.</summary>
+    private bool InBlastBox(PlayerController player, Enemy grunt)
+    {
+        var box = player.SkillHitboxOf(RunWatch.BlastId) ?? throw new ScenarioFailure("the player has no run blast hitbox");
+        var local = box.ToLocal(grunt.GlobalPosition) - (box.Offset + new Vector3(0f, box.Size.Y / 2f, 0f));
+        _boxLog.Add($"({local.X:0.00}, {local.Z:0.00})");
+        return Mathf.Abs(local.X) <= box.Size.X / 2f - BoxMargin && Mathf.Abs(local.Z) <= box.Size.Z / 2f - BoxMargin;
+    }
 
     private static string Blasts(List<(int Frame, HitEvent Hit)> blasts) =>
         string.Join(", ", blasts.Select(b => $"{b.Hit.Outcome} {b.Hit.Damage} push {b.Hit.Push} @{b.Frame}"));
@@ -441,8 +463,24 @@ public abstract class ShieldChargeRunSideSwingBase : Scenario
 /// In the enemy arena, the charge from key 4, the key held into the run: a ranged enemy's bolt fired from 1 m behind the running
 /// player along the run catches up and lands unarmored, ending the run with its own reaction (a flinch and its push, along the run).
 /// </summary>
-public sealed class ShieldChargeRunEndedByShotFromBehindScenario : Scenario
+public sealed class ShieldChargeRunEndedByShotFromBehindScenario : ShieldChargeRunShotFromBehindBase
 {
+    public override string Name => "shield_charge_run_ended_by_shot_from_behind";
+}
+
+/// <summary>The same from a long W+Shift (the dodge, the charge, then the run, W and Shift held).</summary>
+public sealed class ShieldChargeRunFromLongDodgeEndedByShotFromBehindScenario : ShieldChargeRunShotFromBehindBase
+{
+    public override string Name => "shield_charge_run_from_long_dodge_ended_by_shot_from_behind";
+    protected override bool LongDodge => true;
+}
+
+/// <summary>The bolt from behind ending the run, started from a skillbar key or a long W+Shift.</summary>
+public abstract class ShieldChargeRunShotFromBehindBase : Scenario
+{
+    /// <summary>W and Shift held (a long dodge) instead of key 4.</summary>
+    protected virtual bool LongDodge => false;
+
     private const int Slot = 4;
     private const int Key = 80;
     private const int FireAtRunTick = 4;
@@ -458,7 +496,6 @@ public sealed class ShieldChargeRunEndedByShotFromBehindScenario : Scenario
     private bool _runningOnHit = true;
     private int _hpBefore = -1;
 
-    public override string Name => "shield_charge_run_ended_by_shot_from_behind";
     public override string ScenePath => GruntBench.Arena;
 
     public override void Build(ScenarioScript s)
@@ -468,7 +505,7 @@ public sealed class ShieldChargeRunEndedByShotFromBehindScenario : Scenario
                 DodgeSetup.Place(ctx, PlayerAt);
                 PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-15));
                 ChargeWatch.Learn(ctx);
-                ChargeWatch.Bind(ctx, Slot);
+                if (!LongDodge) ChargeWatch.Bind(ctx, Slot);
                 if (SceneCache.Load(RangedBench.RangedScene)?.Instantiate() is not Enemy archer) throw new ScenarioFailure($"{RangedBench.RangedScene} is not an Enemy scene");
                 archer.Name = "Archer";
                 ctx.Scene.AddChild(archer);
@@ -476,9 +513,10 @@ public sealed class ShieldChargeRunEndedByShotFromBehindScenario : Scenario
                 RangedBench.AI(archer).ProcessMode = Node.ProcessModeEnum.Disabled;
                 _archer = archer;
                 _log.Start(ctx, archer);
-            }, "player in the lane facing -Z, an archer behind and aside with its AI off, the charge on key 4")
-            .Check(Key - 1, "the archer has spawned", _ => !_archer!.IsSpawning)
-            .Press(Key, InputActions.Skill(Slot));
+            }, "player in the lane facing -Z, an archer behind and aside with its AI off, the charge learned (on key 4 for the key variant)")
+            .Check(Key - 1, "the archer has spawned", _ => !_archer!.IsSpawning);
+        if (LongDodge) s.Press(Key, InputActions.MoveForward).Press(Key, InputActions.Dodge);
+        else s.Press(Key, InputActions.Skill(Slot));
         for (var f = Key; f <= Last; f++) s.At(f, Watch, "watch; fire the archer's bolt from 1 m behind the player 4 ticks into the run");
         s.Check(Last, "the bolt landed from behind while the player ran, unarmored, for its full damage", ctx =>
             {
@@ -487,7 +525,8 @@ public sealed class ShieldChargeRunEndedByShotFromBehindScenario : Scenario
                 if (_log.Hits.Count != 1) return false;
                 var hit = _log.Hits[0].Hit;
                 // From behind: its push goes along the run (-Z).
-                return _fireFrame > _r.StartFrame && hit is { AttackId: RangedBench.BoltId, Outcome: HitOutcome.Hit, SuperArmored: false } && hit.Damage > 0 && hit.Push.Y < -0.9f;
+                return _fireFrame > _r.StartFrame && hit is { AttackId: RangedBench.BoltId, Outcome: HitOutcome.Hit, SuperArmored: false } && hit.Damage > 0 && hit.Push.Y < -0.9f
+                    && (_w.DodgeFrame > 0) == LongDodge;
             })
             .Check(Last, "the bolt ended the run on its frame with its reaction: one flinch and HP down by its damage", ctx =>
             {
@@ -498,6 +537,8 @@ public sealed class ShieldChargeRunEndedByShotFromBehindScenario : Scenario
             })
             .At(Last, _ => _log.Stop(), "stop listening")
             .Release(Last, InputActions.Skill(Slot))
+            .Release(Last, InputActions.MoveForward)
+            .Release(Last, InputActions.Dodge)
             .End(Last);
     }
 
@@ -1278,7 +1319,22 @@ public sealed class ShieldChargeRunLateReleaseClickScenario : Scenario
 /// ends the run like a wall: within <see cref="SkillData.RunStallTicks"/> + 1 frames of stopping, and B, pinned against the wall,
 /// takes at most 2 blasts.
 /// </summary>
-public sealed class ShieldChargeRunIntoDownedGruntScenario : Scenario
+public sealed class ShieldChargeRunIntoDownedGruntScenario : ShieldChargeRunIntoDownedGruntBase
+{
+    public override string Name => "shield_charge_run_into_downed_grunt";
+}
+
+/// <summary>
+/// <see cref="ShieldChargeRunIntoDownedGruntScenario"/> with the charge's stall count at 10 ticks, longer than its 8-tick blast
+/// interval, so a blast reaches the downed body inside every stall count: the run still ends within the stall ticks + 1 frames of stopping.
+/// </summary>
+public sealed class ShieldChargeRunIntoDownedGruntLongStallScenario : ShieldChargeRunIntoDownedGruntBase
+{
+    public override string Name => "shield_charge_run_into_downed_grunt_long_stall";
+    protected override int? StallTicks => 10;
+}
+
+public abstract class ShieldChargeRunIntoDownedGruntBase : Scenario
 {
     private const int Slot = 4;
     private const int Launch = 80;
@@ -1297,7 +1353,11 @@ public sealed class ShieldChargeRunIntoDownedGruntScenario : Scenario
     private Vector3 _last;
     private bool _keyHeldAtEnd;
 
-    public override string Name => "shield_charge_run_into_downed_grunt";
+    /// <summary>The charge's stall ticks for this run; null: the shipped ones.</summary>
+    protected virtual int? StallTicks => null;
+
+    private int Stall => StallTicks ?? ChargeWatch.Data.RunStallTicks;
+
     public override string ScenePath => GruntBench.Arena;
 
     public override void Build(ScenarioScript s)
@@ -1305,8 +1365,21 @@ public sealed class ShieldChargeRunIntoDownedGruntScenario : Scenario
         s.At(0, ctx =>
             {
                 DodgeSetup.Place(ctx, PlayerAt);
+                if (StallTicks is { } stall)
+                {
+                    var player = DodgeSetup.Player(ctx);
+                    var charge = (ChargeWatch.Data with { RunStallTicks = stall }).Sanitized(out var problems);
+                    if (problems.Count > 0 || charge.RunStallTicks != stall) throw new ScenarioFailure($"setup: the charge with {stall} stall ticks: {string.Join(" | ", problems)}");
+                    var skills = SkillCatalog.Current.SkillsOf(SkillSession.DefaultClass).Select(k => k.Id == ChargeWatch.ChargeId ? charge : k).ToList();
+                    var record = SkillSession.Replace(player.PlayerId, skills);
+                    if (record.Problems.Any()) throw new ScenarioFailure($"setup: test record: {string.Join(" | ", record.Problems)}");
+                    player.ReloadSkills();
+                    if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"setup: reload: {string.Join(" | ", player.SkillDataProblems)}");
+                }
                 ChargeWatch.Learn(ctx);
                 ChargeWatch.Bind(ctx, Slot);
+                var used = SkillBench.Progress(ctx).Find(ChargeWatch.ChargeId)?.RunStallTicks;
+                if (used != Stall) throw new ScenarioFailure($"setup: the player's charge stalls after {used} ticks");
                 _r.Listen(ctx);
                 _downed = GruntBench.Spawn(ctx, DownedAt, "Downed");
                 _pinned = GruntBench.Spawn(ctx, PinnedAt, "Pinned");
@@ -1351,7 +1424,7 @@ public sealed class ShieldChargeRunIntoDownedGruntScenario : Scenario
             })
             .Check(Last, "the run ended within RunStallTicks + 1 frames of stopping, with the key still held", ctx =>
             {
-                var limit = ChargeWatch.Data.RunStallTicks + 1;
+                var limit = Stall + 1;
                 ctx.Log($"stopped {_stoppedFrame}, run ended {_r.EndFrame} ({_r.EndFrame - _stoppedFrame} frames, limit {limit}), key held at the end {_keyHeldAtEnd}");
                 return _r.EndFrame > _stoppedFrame && _r.EndFrame - _stoppedFrame <= limit && _keyHeldAtEnd;
             })

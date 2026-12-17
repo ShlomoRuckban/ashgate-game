@@ -413,6 +413,8 @@ public class MovementSkillRunTests
         Assert.True(events.HasFlag(MotorEvents.DodgeStarted));
         Assert.True(events.HasFlag(MotorEvents.AttackEnded));
         Assert.Equal(MotorState.Dodging, r.Motor.State);
+        // Its startup brakes from at most run speed, as the guard and an attack out of the run.
+        Assert.True(r.Ground.Length() <= r.Motor.Tuning.RunSpeed + 1e-3f, $"{r.Ground.Length()} m/s");
     }
 
     [Fact]

@@ -197,7 +197,7 @@ public static class DevCheats
 
         registry.Register(new ConsoleCommand("level", "[level]",
             $"Sets the player's level (1 to {LevelTuning.LevelCap}) with no EXP toward the next. A lower level also resets the skills " +
-            "(every point back, as the skill window's reset; not during a dungeon run). No argument shows level and EXP.", args =>
+            "(every point back, as the skill window's reset; not during a dungeon run) and below the advanced level clears the branch. No argument shows level and EXP.", args =>
         {
             args.ExpectAtMost(1);
             if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
@@ -213,6 +213,8 @@ public static class DevCheats
                     reset = unlearned.Count == 0
                         ? " Skills reset: every point is back."
                         : $" Skills reset: every point is back; unlearned {string.Join(", ", unlearned)} (and taken off the skillbar).";
+                    if (skills.Tree.KeepBranchFor(level))
+                        reset += $" Advanced branch cleared (kept only from level {skills.Tree.Data.AdvancedLevel}).";
                 }
                 skills.Level.SetLevel(level, 0);
                 PlayerController.Local?.ApplyLevelGains();

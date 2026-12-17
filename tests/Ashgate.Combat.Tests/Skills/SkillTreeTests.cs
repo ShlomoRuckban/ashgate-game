@@ -165,6 +165,35 @@ public class SkillTreeTests
     }
 
     [Fact]
+    public void Dropping_below_level_10_clears_the_branch_and_refunds_its_skills()
+    {
+        var tree = NewTree();
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchA, 10));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.wall", 10, Lots));
+        Assert.True(tree.PointsSpent > 0);
+        var revision = tree.Revision;
+        Assert.True(tree.KeepBranchFor(9));
+        Assert.Null(tree.Branch);
+        Assert.False(tree.IsLearned("warrior.wall"));
+        Assert.Equal(0, tree.PointsSpent);
+        Assert.True(tree.Revision > revision);
+        Assert.False(tree.KeepBranchFor(9));
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchB, 10));
+    }
+
+    [Fact]
+    public void Dropping_to_level_10_or_above_keeps_the_branch()
+    {
+        var tree = NewTree();
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchA, 12));
+        var revision = tree.Revision;
+        Assert.False(tree.KeepBranchFor(10));
+        Assert.Equal(SkillSection.BranchA, tree.Branch);
+        Assert.Equal(revision, tree.Revision);
+        Assert.False(NewTree().KeepBranchFor(1));
+    }
+
+    [Fact]
     public void The_branch_can_be_chosen_once_and_only_from_level_10()
     {
         var tree = NewTree();

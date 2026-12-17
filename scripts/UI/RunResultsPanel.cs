@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using Ashgate.Characters;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Run;
 using Ashgate.Dungeon;
 using Godot;
@@ -58,8 +59,10 @@ public partial class RunResultsPanel : RunEndPanel
             grade.Text = Report is null ? "-" : Report.For(category).ToString();
         }
         OverallLabel.Text = Report is null ? "No grade" : OverallText(Report.Overall);
+        var atCapNow = player?.SkillProgress?.Level.AtCap ?? false;
         RewardLabel.Text = Report is null || player is null ? ""
-            : RewardText(Report.Reward, Run?.RunExpOf(player), Run?.KillExpOf(player) ?? 0, player.SkillProgress?.Level.AtCap ?? false);
+            : RewardText(Report.Reward, Run?.RunExpOf(player), Run?.KillExpOf(player) ?? 0,
+                CappedAtStart(Run?.LevelAtStart(player), atCapNow), atCapNow);
         LevelLabel.Text = player?.SkillProgress is { } progress ? LevelText(progress.Level.Level, Run?.LevelAtStart(player!)) : "";
     }
 
@@ -107,18 +110,24 @@ public partial class RunResultsPanel : RunEndPanel
 
     /// <summary>
     /// The reward line: the clear's EXP with the grade's multiplier and the run's kill EXP ("EXP +270 (x0.9) + 100 from kills"),
-    /// the multiplier alone before the clear's EXP is given (<paramref name="runExp"/> null), or "EXP max" at the level cap
-    /// (<paramref name="atCap"/>), as the HUD says; then the chest count.
+    /// the multiplier alone before the clear's EXP is given (<paramref name="runExp"/> null), with " (max level)" when the
+    /// player is at the level cap now (<paramref name="atCapNow"/>); "EXP max" instead, as the HUD says, when the player was
+    /// already at the cap when the run started (<paramref name="cappedAtStart"/>). Then the chest count.
     /// </summary>
-    public static string RewardText(GradeReward reward, int? runExp, int killExp, bool atCap)
+    public static string RewardText(GradeReward reward, int? runExp, int killExp, bool cappedAtStart, bool atCapNow)
     {
         var multiplier = $"x{reward.ExpMultiplier.ToString("0.##", CultureInfo.InvariantCulture)}";
         var kills = killExp > 0 ? $" + {killExp.ToString(CultureInfo.InvariantCulture)} from kills" : "";
-        var gained = atCap ? LevelHud.MaxText
-            : runExp is { } e ? $"EXP +{e.ToString(CultureInfo.InvariantCulture)} ({multiplier}){kills}"
-            : $"EXP {multiplier}{kills}";
+        var max = atCapNow ? " (max level)" : "";
+        var gained = cappedAtStart ? LevelHud.MaxText
+            : runExp is { } e ? $"EXP +{e.ToString(CultureInfo.InvariantCulture)} ({multiplier}){kills}{max}"
+            : $"EXP {multiplier}{kills}{max}";
         return $"{gained}   Reward chests: {reward.Chests}";
     }
+
+    /// <summary>Whether the player was at the level cap when the run started; with no start level known, whether they are now.</summary>
+    public static bool CappedAtStart(int? levelAtStart, bool atCapNow) =>
+        levelAtStart is { } start ? start >= LevelTuning.LevelCap : atCapNow;
 
     /// <summary>"Level 3", or "Level 3 (up from 1)" when it rose since <paramref name="atStart"/>.</summary>
     public static string LevelText(int level, int? atStart) =>

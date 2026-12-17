@@ -131,7 +131,7 @@ public sealed class RunExpOnFinalGradeScenario : Scenario
                 var grade = run.FinalGrade(player);
                 _expectedText = grade is null
                     ? "no grade"
-                    : $"{RunResultsPanel.RewardText(grade.Reward, RunExp.Amount(run.Grades.BaseExp, grade.Reward.ExpMultiplier), _boss!.KillExp, false)} | {RunResultsPanel.LevelText(level.Level, 1)}";
+                    : $"{RunResultsPanel.RewardText(grade.Reward, RunExp.Amount(run.Grades.BaseExp, grade.Reward.ExpMultiplier), _boss!.KillExp, false, false)} | {RunResultsPanel.LevelText(level.Level, 1)}";
                 // The kill EXP named literally, so the line can't drop it and still match a text built the same way.
                 if (!results.RewardLabel.Text.Contains($"+ {_boss!.KillExp} from kills")) _shownText += " (kill EXP not named)";
             }
@@ -328,11 +328,16 @@ public sealed class LevelConsoleScenario : Scenario
             return _afterLevel == _expectedAfterLevel && SkillWindowBench.Window(ctx).IsOpen;
         })
         .Screenshot(8, "level_10_window")
-        .Check(9, "at the level cap the results screen's reward line says EXP max, as the HUD does", ctx =>
+        .Check(9, "the reward line says EXP max only when the run started at the cap; reaching it shows the gain and (max level)", ctx =>
         {
-            var line = RunResultsPanel.RewardText(new Combat.Run.GradeReward(1.5, 3), 450, 100, atCap: true);
-            ctx.Log(line);
-            return line == $"{LevelHud.MaxText}   Reward chests: 3";
+            var reward = new Combat.Run.GradeReward(1.5, 3);
+            var capped = RunResultsPanel.RewardText(reward, 450, 100, RunResultsPanel.CappedAtStart(LevelTuning.LevelCap, true), true);
+            var reached = RunResultsPanel.RewardText(reward, 450, 100, RunResultsPanel.CappedAtStart(LevelTuning.LevelCap - 1, true), true);
+            var below = RunResultsPanel.RewardText(reward, 450, 100, RunResultsPanel.CappedAtStart(3, false), false);
+            ctx.Log($"{capped} | {reached} | {below}");
+            return capped == $"{LevelHud.MaxText}   Reward chests: 3"
+                && reached == "EXP +450 (x1.5) + 100 from kills (max level)   Reward chests: 3"
+                && below == "EXP +450 (x1.5) + 100 from kills   Reward chests: 3";
         })
         .End(10);
 
@@ -352,6 +357,7 @@ public sealed class LevelDownResetsSkillsScenario : Scenario
     private string? _before;
     private string? _inRun;
     private string? _after;
+    private string? _branch;
 
     public override string Name => "level_down_resets_skills";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -393,6 +399,22 @@ public sealed class LevelDownResetsSkillsScenario : Scenario
             ctx.Log(_after ?? "");
             return _after == "ok True, level 1, warrior.test_cleave False, launcher 1, spent 0, available 0, slot 4 empty"
                 && _replies[^1].Contains("Skills reset") && _replies[^1].Contains(SkillWindowBench.TestId);
+        })
+        .At(4, ctx =>
+        {
+            var tree = SkillBench.Progress(ctx).Tree;
+            Submit(ctx, "level 12");
+            var chose = tree.ChooseBranch(Ashgate.Combat.Skills.SkillSection.BranchA, 12);
+            Submit(ctx, "level 10");
+            var at10 = tree.Branch;
+            Submit(ctx, "level 9");
+            _branch = $"chose {chose}, level 10 {at10}, level 9 {tree.Branch?.ToString() ?? "none"}";
+        }, "level 12, choose branch A, then level 10 and level 9")
+        .Check(4, "the branch is kept at level 10 and cleared at level 9", ctx =>
+        {
+            ctx.Log(_branch ?? "");
+            return _branch == "chose Done, level 10 BranchA, level 9 none"
+                && !_replies[^2].Contains("Advanced branch cleared") && _replies[^1].Contains("Advanced branch cleared");
         })
         .End(5);
 

@@ -244,6 +244,20 @@ public sealed class SkillTree
         return result;
     }
 
+    /// <summary>
+    /// The level went down to <paramref name="level"/>: the branch is kept only at the advanced level or above, so below it
+    /// the branch is cleared and any of its skills still learned are forgotten with their points refunded. Returns whether
+    /// it cleared a branch.
+    /// </summary>
+    public bool KeepBranchFor(int level)
+    {
+        if (Branch is not { } branch || level >= Data.AdvancedLevel) return false;
+        foreach (var id in _learned.Keys.Where(id => _skills[id].Section == branch).ToArray()) Forget(id);
+        Branch = null;
+        Revision++;
+        return true;
+    }
+
     private void LearnBasicSet()
     {
         foreach (var entry in Data.Entries)

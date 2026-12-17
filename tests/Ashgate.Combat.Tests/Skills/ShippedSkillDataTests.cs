@@ -241,8 +241,8 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
 
     /// <summary>
     /// The longest protected chain of the shipped skills and dodge: a charge halted on its last move tick keeps its super armor
-    /// to tick 27 (28 ticks), then a buffered S+RMB's guard window (22) follows; the dodge only joins on its long-press tick.
-    /// A long press of 16 would join the charge to the dodge's invulnerability (12 + 28 + 22 = 62), over the cap.
+    /// to tick 27 (28 ticks), then branch B's ultimate's super armor (30, once a run) follows; the dodge only joins on its
+    /// long-press tick. A long press of 16 would join the dodge's invulnerability to the charge, over the cap.
     /// </summary>
     [Fact]
     public void The_shipped_protected_chain_counts_the_halted_charge_and_the_real_long_press_tick()
@@ -258,7 +258,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         output.WriteLine($"long press 16: {early}");
         Assert.True(early.Ticks > feel.MaxProtectedTicks, $"{early}");
         Assert.Contains(SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), feel, ShippedSkills.Dodge(), longPressTicks: 16),
-            line => line.StartsWith("chaining the skills and the dodge gives"));
+            line => line.Contains("chaining the skills and the dodge gives", StringComparison.Ordinal));
     }
 
     [Fact]

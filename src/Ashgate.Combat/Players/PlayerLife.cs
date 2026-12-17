@@ -98,8 +98,8 @@ public sealed class PlayerLife
     }
 
     /// <summary>
-    /// The ten-thousandths of a point the player's damage resistance left over from earlier hits, which the hit resolver adds
-    /// to the next resisted hit (<see cref="Damage.DamageBonus.Resisted(int, int, int, int, out int)"/>). A new life and a revive start at 0.
+    /// The millionths of a point the player's damage resistance left over from earlier hits, which the hit resolver adds
+    /// to the next resisted hit (<see cref="Damage.DamageBonus.Resisted(int, int, int, int, out int, int)"/>). A new life and a revive start at 0.
     /// </summary>
     public int DamageCarry { get; private set; }
 

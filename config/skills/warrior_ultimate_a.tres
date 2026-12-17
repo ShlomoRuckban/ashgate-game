@@ -1,0 +1,74 @@
+[gd_resource type="Resource" load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillBuffData.cs" id="4_buff"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "BastionQuake"
+StartupTicks = 24
+ActiveTicks = 12
+RecoveryTicks = 24
+ChainWindowStart = 40
+ChainWindowEnd = 59
+CancelWindowStart = 40
+CancelWindowEnd = 59
+CancelledBy = 5
+Damage = 0
+LungeDistance = 0.0
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 24
+WindowEnd = 26
+Damage = 25
+HitboxOffset = Vector3(0, 1, 0)
+HitboxSize = Vector3(8, 1.6, 8)
+Kind = 0
+HitStopTicks = 4
+KnockbackDistance = 3.0
+KnockbackTicks = 10
+Mode = 1
+PullStopDistance = 1.2
+
+[sub_resource type="Resource" id="Resource_hit2"]
+script = ExtResource("2_hit")
+WindowStart = 32
+WindowEnd = 34
+Damage = 60
+HitboxOffset = Vector3(0, 1, -0.4)
+HitboxSize = Vector3(5, 1.6, 5)
+Kind = 1
+HitStopTicks = 8
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_buff"]
+script = ExtResource("4_buff")
+DamagePercent = 0
+DamageResistancePercent = 30
+DurationTicks = 480
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.ultimate_a"
+DisplayName = "Bastion Quake"
+Description = "The Holdfast ultimate (needs a full Wrath gauge): slam the shield down to drag every enemy around you in, then throw them all into the air. For 8 seconds after, you take 30% less damage."
+ClassId = "warrior"
+Section = 1
+Role = 3
+StartsOn = 0
+MpCost = 0
+CooldownTicks = 0
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1"), SubResource("Resource_hit2")]
+CancelledByAttacks = 3
+SuperArmorWindowStart = 24
+SuperArmorWindowEnd = 35
+MaxRank = 1
+Buff = SubResource("Resource_buff")

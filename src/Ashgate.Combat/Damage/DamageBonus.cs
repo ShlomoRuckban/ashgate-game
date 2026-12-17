@@ -1,7 +1,7 @@
 namespace Ashgate.Combat.Damage;
 
 /// <summary>
-/// The attacker's damage effects (passive skills now, running buffs later) on an attack's numbers, and the target's
+/// The attacker's damage effects (passive skills and running buffs) on an attack's numbers, and the target's
 /// damage resistances on a landed hit (ADR 0004: the authority applies both from its own records).
 /// </summary>
 public static class DamageBonus
@@ -30,29 +30,31 @@ public static class DamageBonus
     }
 
     /// <summary>
-    /// The ten-thousandths of a point a lasting resistance may carry from one hit to the next (0 to <c>CarryScale - 1</c>):
-    /// one unit is one percent of one percent, so both resistances' kept shares multiply exactly.
+    /// The millionths of a point a lasting resistance may carry from one hit to the next (0 to <c>CarryScale - 1</c>): one
+    /// unit is one percent of one percent of one percent, so the three resistances' kept shares multiply exactly.
     /// </summary>
-    public const int CarryScale = 10_000;
+    public const int CarryScale = 1_000_000;
 
     /// <summary>
     /// <paramref name="damage"/> less a lasting resistance of <paramref name="resistancePercent"/> and, multiplied with it, a
-    /// super armor's <paramref name="superArmorPercent"/> (0 without one; each kept to 0 to 100), with the ten-thousandths of
-    /// a point left over by earlier hits (<paramref name="carry"/>, kept to 0 to <c>CarryScale - 1</c>): the hit deals
-    /// floor((damage × kept% × kept% + carry) / 10000) and <paramref name="carryAfter"/> is the remainder, so small resistances
-    /// add up over many hits instead of rounding away. At least 1 when the hit had damage and nothing is 100 (the carry then
-    /// starts again from 0); 0 when either is 100, with the carry unchanged.
+    /// super armor's <paramref name="superArmorPercent"/> and a running buff's <paramref name="buffPercent"/> (0 without one;
+    /// each kept to 0 to 100), with the millionths of a point left over by earlier hits (<paramref name="carry"/>, kept to 0
+    /// to <c>CarryScale - 1</c>): the hit deals floor((damage × kept% × kept% × kept% + carry) / 1000000) and
+    /// <paramref name="carryAfter"/> is the remainder, so small resistances add up over many hits instead of rounding away.
+    /// At least 1 when the hit had damage and nothing is 100 (the carry then starts again from 0); 0 when any is 100, with
+    /// the carry unchanged.
     /// </summary>
-    public static int Resisted(int damage, int resistancePercent, int superArmorPercent, int carry, out int carryAfter)
+    public static int Resisted(int damage, int resistancePercent, int superArmorPercent, int carry, out int carryAfter, int buffPercent = 0)
     {
-        var kept = (100 - Math.Clamp(resistancePercent, 0, 100)) * (100 - Math.Clamp(superArmorPercent, 0, 100));
+        var kept = (long)(100 - Math.Clamp(resistancePercent, 0, 100)) * (100 - Math.Clamp(superArmorPercent, 0, 100))
+            * (100 - Math.Clamp(buffPercent, 0, 100));
         carry = Math.Clamp(carry, 0, CarryScale - 1);
         if (damage <= 0 || kept == 0)
         {
             carryAfter = carry;
             return 0;
         }
-        var total = (long)damage * kept + carry;
+        var total = damage * kept + carry;
         var dealt = (int)(total / CarryScale);
         carryAfter = (int)(total - (long)dealt * CarryScale);
         if (dealt > 0) return dealt;

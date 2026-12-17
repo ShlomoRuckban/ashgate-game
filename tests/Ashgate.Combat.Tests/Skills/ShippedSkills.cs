@@ -157,6 +157,24 @@ internal static partial class ShippedSkills
         return new SkillInputTuning { BufferTicks = Tres.Int(f, "BufferTicks", d.BufferTicks), LongPressTicks = Tres.Int(f, "LongPressTicks", d.LongPressTicks) };
     }
 
+    public static WrathTuning Wrath()
+    {
+        var f = Tres.Read(Path.Combine(ConfigDir, "wrath.tres")).Main;
+        var d = new WrathTuning();
+        return new WrathTuning
+        {
+            Max = Tres.Int(f, "Max", d.Max),
+            DealtPerHp = Tres.Int(f, "DealtPerHp", d.DealtPerHp),
+            TakenPerHp = Tres.Int(f, "TakenPerHp", d.TakenPerHp),
+            PerfectGuardRollMin = Tres.Int(f, "PerfectGuardRollMin", d.PerfectGuardRollMin),
+            PerfectGuardRollMax = Tres.Int(f, "PerfectGuardRollMax", d.PerfectGuardRollMax),
+            RoomsPerFill = Tres.Float(f, "RoomsPerFill", (float)d.RoomsPerFill),
+            FeelPerfectGuardsPerKiloHp = Tres.Float(f, "FeelPerfectGuardsPerKiloHp", (float)d.FeelPerfectGuardsPerKiloHp),
+            FeelHpLostPerKiloHp = Tres.Float(f, "FeelHpLostPerKiloHp", (float)d.FeelHpLostPerKiloHp),
+            DamageOnlyMinRoomsPerFill = Tres.Float(f, "DamageOnlyMinRoomsPerFill", (float)d.DamageOnlyMinRoomsPerFill),
+        };
+    }
+
     public static SkillFeelTuning Feel()
     {
         var f = Tres.Read(Path.Combine(ConfigDir, "skill_feel.tres")).Main;
@@ -277,6 +295,13 @@ internal static partial class ShippedSkills
             RunBlastIntervalTicks = Tres.Int(f, "RunBlastIntervalTicks", d.RunBlastIntervalTicks),
             RunStallTicks = Tres.Int(f, "RunStallTicks", d.RunStallTicks),
             RunStallShare = Tres.Float(f, "RunStallShare", d.RunStallShare),
+            // Mirrors SkillBuffData.ToBuff.
+            Buff = file.Refs(f, "Buff").Select(b => new UltimateBuff
+            {
+                DamagePercent = Tres.Int(b, "DamagePercent", 0),
+                DamageResistancePercent = Tres.Int(b, "DamageResistancePercent", 0),
+                DurationTicks = Tres.Int(b, "DurationTicks", new UltimateBuff().DurationTicks),
+            }).FirstOrDefault(),
             MaxRank = Tres.Int(f, "MaxRank", d.MaxRank),
             // Mirrors SkillRankData.ToRank: below 0 keeps the rank below's.
             Ranks = file.Refs(f, "Ranks").Select(r => new SkillRank

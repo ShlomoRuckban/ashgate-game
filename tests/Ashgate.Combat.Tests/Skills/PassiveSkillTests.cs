@@ -243,7 +243,7 @@ public class PassiveSkillTests
             world[100] = world[100] with { DamageCarry = hit.DamageCarry!.Value };
         }
         Assert.Equal([11, 12, 12, 12, 11, 12, 12, 12, 11, 12], dealt);
-        Assert.Equal(6000, world[100].DamageCarry);
+        Assert.Equal(600_000, world[100].DamageCarry);
 
         // Two hits in one batch: the second uses the first's carry before the target has applied either.
         world[100] = world[100] with { DamageCarry = 0 };
@@ -252,7 +252,7 @@ public class PassiveSkillTests
         resolver.Submit(new HitClaim(1, 100, "swing", 20, 40, world[100]));
         resolver.Submit(new HitClaim(1, 100, "swing", 21, 40, world[100]));
         var batch = resolver.Resolve();
-        Assert.Equal([(11, 7600), (12, 5200)], batch.Select(h => (h.Damage, h.DamageCarry!.Value)));
+        Assert.Equal([(11, 760_000), (12, 520_000)], batch.Select(h => (h.Damage, h.DamageCarry!.Value)));
 
         // A target without a lasting resistance gets no carry to keep.
         world[200] = new(false, false, Team.Players, HpLeft: 1000);
@@ -302,13 +302,13 @@ public class PassiveSkillTests
         Assert.Equal((0, 0), (armored.Damage, world[100].DamageCarry));
         // 12 at 10% from a carry of 0 is 10.8: 10, not the 11 a carry advanced by the armored hit would give.
         var next = Assert.Single(Swings(world, resolver, 1, 0, ref activation));
-        Assert.Equal((10, 8000), (next.Damage, next.DamageCarry!.Value));
+        Assert.Equal((10, 800_000), (next.Damage, next.DamageCarry!.Value));
     }
 
     [Fact]
     public void A_claim_that_saw_another_carry_is_no_state_mismatch()
     {
-        var world = new Dictionary<ulong, TargetSnapshot> { [100] = new(false, false, Team.Players, HpLeft: 1000, DamageResistance: 10, DamageCarry: 4000) };
+        var world = new Dictionary<ulong, TargetSnapshot> { [100] = new(false, false, Team.Players, HpLeft: 1000, DamageResistance: 10, DamageCarry: 400_000) };
         var resolver = new HitResolver(id => world.TryGetValue(id, out var s) ? s : null);
         resolver.RegisterAttack(new AttackSpec("swing", 12));
         Assert.True(resolver.BeginActivation(1, "swing", 1, Team.Enemies));
@@ -342,11 +342,11 @@ public class PassiveSkillTests
     public void A_players_damage_carry_is_kept_in_range_and_starts_again_on_a_revive_and_a_new_life()
     {
         var life = new PlayerLife(1, new PlayerLifeTuning());
-        life.KeepDamageCarry(20_000);
+        life.KeepDamageCarry(2_000_000);
         Assert.Equal(DamageBonus.CarryScale - 1, life.DamageCarry);
         life.KeepDamageCarry(-3);
         Assert.Equal(0, life.DamageCarry);
-        life.KeepDamageCarry(4000);
+        life.KeepDamageCarry(400_000);
         life.TakeDamage(life.Hp, 1, null);
         Assert.Equal(LifeEvents.Revived, life.Revive(2, null));
         Assert.Equal(0, life.DamageCarry);
@@ -507,10 +507,10 @@ public class PassiveSkillTests
         var after = Row();
         Assert.Equal(4, after.Passive!.DamageResistancePercent);
         Assert.Equal(6, after.NextPassive!.DamageResistancePercent);
-        Assert.Equal("damage taken -4%, Wrath roll max +100", SkillWindowView.Describe(after.Passive));
-        Assert.Equal("max HP +10", SkillWindowView.Describe(SkillSamples.Toughness.PassiveAt(1)));
-        Assert.Equal("no effect", SkillWindowView.Describe(PassiveEffects.None));
-        Assert.Equal("Wrath roll min -10, Wrath roll max +20", SkillWindowView.Describe(new PassiveEffects { WrathRollMinAdd = -10, WrathRollMaxAdd = 20 }));
+        Assert.Equal("damage taken -4%, Wrath roll max +1%", SkillWindowView.Describe(after.Passive, 10_000));
+        Assert.Equal("max HP +10", SkillWindowView.Describe(SkillSamples.Toughness.PassiveAt(1), 10_000));
+        Assert.Equal("no effect", SkillWindowView.Describe(PassiveEffects.None, 10_000));
+        Assert.Equal("Wrath roll min -0.1%, Wrath roll max +0.2%", SkillWindowView.Describe(new PassiveEffects { WrathRollMinAdd = -10, WrathRollMaxAdd = 20 }, 10_000));
         Assert.Null(SkillWindowView.Build(bar, Lots, Lots).SelectMany(s => s.Rows).Single(r => r.SkillId == "warrior.rise").Passive);
     }
 

@@ -11,7 +11,7 @@ namespace Ashgate.UI;
 /// <summary>
 /// Autoload. The local player's skillbar, bottom centre: nine slots, each with its key and no skill name (SR: slots show no
 /// names), read from <see cref="PlayerController.Local"/>'s <see cref="Skillbar"/> every frame. A slot dims only while its
-/// skill cools down or MP is short; while it cools down, a light fill with a bright edge covers the part of the cooldown
+/// skill cools down or MP is short, or (an ultimate) while the Wrath gauge isn't full; while it cools down, a light fill with a bright edge covers the part of the cooldown
 /// left. Cancel windows aren't shown. A "not ready" line shows over the bar for <see cref="NotReadySeconds"/> after a skill
 /// press is used up without firing; for the movement skill (which usually has no slot) it names the skill and flashes its slot
 /// if it has one. Hidden while there is no local player. Changes nothing. Placeholder look (PROVENANCE.md).
@@ -74,7 +74,8 @@ public partial class SkillbarHud : CanvasLayer
         _hasBar = progress is not null;
         _root.Visible = _hasBar;
         if (progress is null) return;
-        foreach (var slot in _slots) slot.Show(progress.Bar.View(slot.Number, progress.User));
+        var wrathFull = progress.Wrath.Gauge.IsFull;
+        foreach (var slot in _slots) slot.Show(progress.Bar.View(slot.Number, progress.User, wrathFull));
         ShowNotReady(player!, delta);
     }
 

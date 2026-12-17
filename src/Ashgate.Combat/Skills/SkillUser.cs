@@ -31,7 +31,8 @@ public enum SkillRefusal
 public static class SkillRefusalExtensions
 {
     /// <summary>
-    /// Cooldown and short MP dim the skill's slot; nothing else does. Whether the input is used up is
+    /// Cooldown and short MP dim the skill's slot (and, for an ultimate, a Wrath gauge not full: <see cref="Skillbar.View"/>),
+    /// and count a refused press as "not ready". Whether the input is used up is
     /// <see cref="SkillUser.UsesUpPress"/>: it also needs the place and the airtime to allow the skill.
     /// </summary>
     public static bool DimsSlot(this SkillRefusal refusal) => refusal is SkillRefusal.Cooldown or SkillRefusal.ShortMp;

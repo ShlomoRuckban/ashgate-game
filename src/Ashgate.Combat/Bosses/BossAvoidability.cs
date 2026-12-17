@@ -68,7 +68,7 @@ public sealed record BossAvoidabilityRules
     /// Rules from the player's loaded data and the boss's body radius. The dealt hit-stop is the longest of any attack in
     /// <paramref name="attacks"/> and of any hit of <paramref name="skills"/> at any rank and picks, and the commit lock the
     /// longest <see cref="CommitLock(AttackData)"/> of its ground attacks and <see cref="CommitLock(ResolvedSkill)"/> of the
-    /// skills that can start on the ground.
+    /// skills that can start on the ground, ultimates left out.
     /// </summary>
     public static BossAvoidabilityRules FromPlayer(DodgeTuning dodge, MovementTuning movement, ReactionTuning reactions,
         AttackChainTuning attacks, float bodyRadius, float casterBodyRadius = 0.35f, int reactionTicks = 15, IEnumerable<SkillData>? skills = null)
@@ -78,7 +78,9 @@ public sealed record BossAvoidabilityRules
         var ground = attacks.Left.Concat(attacks.Right).Append(attacks.DownAttack);
         var variants = (skills ?? []).Where(s => s is not null).SelectMany(s => s.AllVariants()).ToList();
         var skillHitStop = variants.SelectMany(v => v.Hits).Select(h => h.Hit.HitStopTicks).DefaultIfEmpty(0).Max();
-        var skillLock = variants.Where(v => v.Data.StartsOn != SkillStart.Air).Select(CommitLock).DefaultIfEmpty(0).Max();
+        // An ultimate is a rare commitment the player picks (a full Wrath gauge), so bosses aren't tuned around its length.
+        var skillLock = variants.Where(v => v.Data.StartsOn != SkillStart.Air && v.Data.Role != SkillRole.Ultimate)
+            .Select(CommitLock).DefaultIfEmpty(0).Max();
         return new BossAvoidabilityRules
         {
             ReactionTicks = reactionTicks,

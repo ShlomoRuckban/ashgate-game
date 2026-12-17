@@ -55,7 +55,7 @@ public sealed class PassiveMaxHpInWindowScenario : Scenario
         {
             var row = SkillWindowBench.Row(ctx, PassiveBench.ResolveId);
             ctx.Log($"'{row.Info.Text}' tooltip '{row.UnlockButton.TooltipText}'");
-            return row.Info.Text.Contains("passive: damage taken -2%, Wrath roll max +50") && row.UnlockButton.Disabled
+            return row.Info.Text.Contains("passive: damage taken -2%, Wrath roll max +0.5%") && row.UnlockButton.Disabled
                 && row.Info.Text.Contains("level 10");
         })
         .At(4, ctx => SkillWindowBench.Press(SkillWindowBench.Row(ctx, PassiveBench.ToughnessId).UnlockButton), "press Unlock on the stat passive")

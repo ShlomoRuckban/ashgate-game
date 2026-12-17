@@ -3,6 +3,7 @@ using System.Linq;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
+using Godot;
 
 namespace Ashgate.Skills;
 
@@ -13,13 +14,16 @@ namespace Ashgate.Skills;
 /// </summary>
 public sealed class PlayerSkills
 {
-    public PlayerSkills(IReadOnlyList<SkillData> skills, SkillTreeData tree, MpTuning mp, LevelTuning levels)
+    public PlayerSkills(IReadOnlyList<SkillData> skills, SkillTreeData tree, MpTuning mp, LevelTuning levels, WrathTuning wrath)
     {
         Level = new LevelProgress(levels);
         Skills = skills;
         Tree = new SkillTree(tree, skills);
         Bar = new Skillbar(Tree);
         User = new SkillUser(mp);
+        // The perfect-guard rolls come from the seeded global RNG (the scenario runner seeds it), so a run repeats.
+        Wrath = new PlayerWrath(wrath, static (min, max) => (int)GD.RandRange(min, max));
+        NonFillingAttackIds = WrathFill.NonFillingAttackIds(skills);
     }
 
     /// <summary>
@@ -36,6 +40,12 @@ public sealed class PlayerSkills
     public Skillbar Bar { get; }
 
     public SkillUser User { get; }
+
+    /// <summary>The Wrath gauge and the ultimate's buff (locked until a branch is chosen).</summary>
+    public PlayerWrath Wrath { get; }
+
+    /// <summary>The attack ids whose hits never fill Wrath: the ultimates' and the free run's blasts (<see cref="WrathFill"/>).</summary>
+    public IReadOnlySet<string> NonFillingAttackIds { get; }
 
     /// <summary>The skill with <paramref name="id"/>, or null.</summary>
     public SkillData? Find(string id) => Skills.FirstOrDefault(s => s.Id == id);
@@ -62,7 +72,7 @@ public static class SkillSession
     {
         if (Players.TryGetValue(playerId, out var found)) return found;
         var data = SkillCatalog.Current;
-        return Players[playerId] = new PlayerSkills(data.SkillsOf(DefaultClass), data.TreeOf(DefaultClass), data.Mp, data.Levels);
+        return Players[playerId] = new PlayerSkills(data.SkillsOf(DefaultClass), data.TreeOf(DefaultClass), data.Mp, data.Levels, data.Wrath);
     }
 
     /// <summary>
@@ -73,7 +83,7 @@ public static class SkillSession
     public static PlayerSkills Replace(long playerId, IReadOnlyList<SkillData> skills, SkillTreeData? tree = null)
     {
         var data = SkillCatalog.Current;
-        return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), data.Mp, data.Levels);
+        return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), data.Mp, data.Levels, data.Wrath);
     }
 
     /// <summary>Forgets every player's progress (the defaults again on next use).</summary>

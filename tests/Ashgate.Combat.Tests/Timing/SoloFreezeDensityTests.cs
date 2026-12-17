@@ -87,6 +87,18 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
 
     private readonly record struct Hit(long Tick, int HitStop, string Attack);
 
+    /// <summary>
+    /// One part of the search: a one-action string (<see cref="Opening"/> is its result, null when it can't be played), or with
+    /// <see cref="Deep"/> every string that starts with <see cref="Prefix"/> then <see cref="Root"/>.
+    /// </summary>
+    private sealed record Job(int Set, Shipped Shipped, HashSet<Act> Once, List<Act> Prefix, Act Root, bool Deep,
+        (List<Hit> Hits, long WorldTicks)? Opening);
+
+    private sealed record JobResult(int Set, int Frozen, List<Act> Script, List<Hit> Hits, int Strings);
+
+    // Jobs run a second time in parallel and once more one after another, to check the parallel search is deterministic.
+    private const int DeterminismSample = 12;
+
     [Fact]
     public void The_densest_solo_string_on_one_target_stays_under_the_default_budget()
     {
@@ -104,24 +116,32 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         // Each one-action string is a job, and each two-action string that can go on is a job that searches everything after it, so
         // the strings spread over the threads. The jobs keep the depth-first order and the results merge in it, so ties keep the first found.
         bool GoesOn((List<Hit> Hits, long WorldTicks) result) => result.WorldTicks < WindowStartLimit + budget.WindowTicks;
-        var jobs = new List<(int Set, Shipped Shipped, HashSet<Act> Once, List<Act> Prefix, Act Root, bool Deep)>();
+        var jobs = new List<Job>();
         for (var set = 0; set < sets.Count; set++)
         {
             var shipped = sets[set];
             var once = Once(shipped);
             foreach (var first in shipped.Acts)
             {
-                jobs.Add((set, shipped, once, [], first, false));
-                if (Evaluate(shipped, [first]) is not { } opening || !GoesOn(opening)) continue;
-                jobs.AddRange(shipped.Acts.Select(second => (set, shipped, once, new List<Act> { first }, second, true)));
+                var opening = Evaluate(shipped, [first]);
+                jobs.Add(new Job(set, shipped, once, [], first, false, opening));
+                if (opening is null || !GoesOn(opening.Value)) continue;
+                jobs.AddRange(shipped.Acts.Select(second => new Job(set, shipped, once, [first], second, true, null)));
             }
         }
-        var all = jobs.AsParallel().AsOrdered().Select(job =>
+
+        JobResult Run(Job job)
         {
-            var (_, shipped, once, prefix, root, deep) = job;
-            var acts = shipped.Acts;
+            var acts = job.Shipped.Acts;
             var best = (Frozen: -1, Script: new List<Act>(), Hits: new List<Hit>());
             var strings = 0;
+
+            void Count(List<Act> script, (List<Hit> Hits, long WorldTicks) result)
+            {
+                strings++;
+                var frozen = DensestWindow(result.Hits, budget.WindowTicks, WindowStartLimit);
+                if (frozen > best.Frozen) best = (frozen, [.. script], result.Hits);
+            }
 
             void Search(List<Act> script, IReadOnlyList<Act> next)
             {
@@ -129,28 +149,48 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
                 {
                     // Moves that land nothing only help as a way into the next attack, so two never follow each other.
                     if (!Lands(act) && script.Count > 0 && !Lands(script[^1])) continue;
-                    if (once.Contains(act) && script.Contains(act)) continue;
+                    if (job.Once.Contains(act) && script.Contains(act)) continue;
                     script.Add(act);
-                    if (Evaluate(shipped, script) is { } result)
+                    if (Evaluate(job.Shipped, script) is { } result)
                     {
-                        strings++;
-                        var frozen = DensestWindow(result.Hits, budget.WindowTicks, WindowStartLimit);
-                        if (frozen > best.Frozen) best = (frozen, [.. script], result.Hits);
-                        if (deep && GoesOn(result)) Search(script, acts);
+                        Count(script, result);
+                        if (job.Deep && GoesOn(result)) Search(script, acts);
                     }
                     script.RemoveAt(script.Count - 1);
                 }
             }
 
-            Search([.. prefix], [root]);
-            return (job.Set, best, strings);
-        }).ToList();
+            // A one-action job's string was already played to decide on the deeper jobs.
+            if (!job.Deep)
+            {
+                if (job.Opening is { } opening) Count([job.Root], opening);
+            }
+            else Search([.. job.Prefix], [job.Root]);
+            return new JobResult(job.Set, best.Frozen, best.Script, best.Hits, strings);
+        }
+
+        var all = jobs.AsParallel().AsOrdered().Select(Run).ToList();
+
+        // The jobs share no state, so a sample run again in parallel and one after another must find the same strings.
+        var sample = Enumerable.Range(0, DeterminismSample).Select(i => i * jobs.Count / DeterminismSample).Distinct().ToList();
+        var again = sample.AsParallel().AsOrdered().Select(i => Run(jobs[i])).ToList();
+        var alone = sample.Select(i => Run(jobs[i])).ToList();
+        for (var k = 0; k < sample.Count; k++)
+        {
+            var first = all[sample[k]];
+            foreach (var other in new[] { again[k], alone[k] })
+            {
+                Assert.True(first.Frozen == other.Frozen && first.Strings == other.Strings && first.Script.SequenceEqual(other.Script),
+                    $"job {sample[k]} found {first.Frozen} over {first.Strings} strings ({string.Join(",", first.Script)}) once and "
+                    + $"{other.Frozen} over {other.Strings} ({string.Join(",", other.Script)}) another time");
+            }
+        }
 
         for (var set = 0; set < sets.Count; set++)
         {
             var results = all.Where(r => r.Set == set).ToList();
-            var strings = results.Sum(r => r.strings);
-            var best = results.Select(r => r.best).Aggregate((a, b) => b.Frozen > a.Frozen ? b : a);
+            var strings = results.Sum(r => r.Strings);
+            var best = results.Aggregate((a, b) => b.Frozen > a.Frozen ? b : a);
             var name = sets[set].Branch.Count == 0 ? "base" : $"base + {string.Join(", ", sets[set].Branch)}";
 
             var described = string.Join(" ", best.Hits.Select(h => $"{h.Attack}@{h.Tick}+{h.HitStop}"));

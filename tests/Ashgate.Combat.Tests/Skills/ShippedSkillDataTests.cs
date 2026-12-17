@@ -396,7 +396,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     {
         ["warrior.bulwark_bash"] = ([25, 25, 24, 24, 23], [1200, 1170, 1140, 1110, 1080],
             new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
-        ["warrior.ground_breaker"] = ([20, 20, 19, 19, 18], [1080, 1050, 1020, 990, 960],
+        ["warrior.heaving_stomp"] =([20, 20, 19, 19, 18], [1080, 1050, 1020, 990, 960],
             new() { [(3, "higher")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
         ["warrior.shield_sweep"] = ([15, 15, 14, 14, 13], [900, 885, 870, 855, 840],
             new() { [(3, "reel")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-4, 0) }),
@@ -539,7 +539,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.Contains("warrior.whirl", two);
     }
 
-    private static readonly string[] BranchASkills = ["warrior.shield_sweep", "warrior.bulwark_bash", "warrior.ground_breaker"];
+    private static readonly string[] BranchASkills = ["warrior.shield_sweep", "warrior.bulwark_bash", "warrior.heaving_stomp"];
 
     [Fact]
     public void The_tree_names_both_branches_and_only_branch_b_carries_the_shield_on_the_back()
@@ -578,7 +578,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         var bash = skills.Single(s => s.Id == "warrior.bulwark_bash");
         Assert.Equal(new TickWindow(0, bash.Hits[0].Window.End), bash.SuperArmorWindow);
         Assert.All(skills.Single(s => s.Id == "warrior.shield_sweep").AllVariants().SelectMany(v => v.Hits), h => Assert.Equal(KnockbackMode.PullIn, h.Hit.Mode));
-        Assert.All(skills.Single(s => s.Id == "warrior.ground_breaker").AllVariants(), v => Assert.True(v.Launches, v.Name));
+        Assert.All(skills.Single(s => s.Id == "warrior.heaving_stomp").AllVariants(), v => Assert.True(v.Launches, v.Name));
     }
 
     [Fact]
@@ -591,9 +591,9 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.shield_sweep", 10, 19));
         Assert.Equal(SkillTreeResult.LevelTooLow, tree.CanUnlock("warrior.bulwark_bash", 10, 19));
         Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.bulwark_bash", 11, 19));
-        Assert.Equal(SkillTreeResult.PrerequisiteMissing, tree.CanUnlock("warrior.ground_breaker", 20, 19));
+        Assert.Equal(SkillTreeResult.PrerequisiteMissing, tree.CanUnlock("warrior.heaving_stomp", 20, 19));
         Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.shield_sweep", 13, 19));
-        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.ground_breaker", 13, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.heaving_stomp", 13, 19));
         // A reset keeps the branch.
         Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out _));
         Assert.Equal(SkillSection.BranchA, tree.Branch);

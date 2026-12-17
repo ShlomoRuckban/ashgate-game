@@ -225,7 +225,7 @@ public static class DevCheats
         }));
 
         registry.Register(new ConsoleCommand("branch", "[a|b|none]",
-            $"Sets the advanced branch for testing (from level {new SkillTreeData().AdvancedLevel}; not during a dungeon run), forgetting the old " +
+            "Sets the advanced branch for testing (from the tree's advanced level; not during a dungeon run), forgetting the old " +
             "branch's skills with their points back. In the game the choice is final. No argument shows the branch.", args =>
         {
             args.ExpectAtMost(1);

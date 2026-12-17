@@ -13,7 +13,7 @@ internal static class BranchSkills
 {
     public const string SweepId = "warrior.shield_sweep";
     public const string BashId = "warrior.bulwark_bash";
-    public const string BreakerId = "warrior.ground_breaker";
+    public const string StompId = "warrior.heaving_stomp";
 }
 
 /// <summary>
@@ -197,11 +197,11 @@ public sealed class BulwarkBashHitsDummyScenario : KeySkillOnDummyScenario
         });
 }
 
-/// <summary>The ground breaker 1 m from the dummy: its launcher hit launches the dummy.</summary>
-public sealed class GroundBreakerLaunchesDummyScenario : KeySkillOnDummyScenario
+/// <summary>The heaving stomp 1 m from the dummy: its launcher hit launches the dummy.</summary>
+public sealed class HeavingStompLaunchesDummyScenario : KeySkillOnDummyScenario
 {
-    public override string Name => "ground_breaker_launches_dummy";
-    protected override string SkillId => BranchSkills.BreakerId;
+    public override string Name => "heaving_stomp_launches_dummy";
+    protected override string SkillId => BranchSkills.StompId;
     protected override Vector3 Start => LaunchWatch.Start;
 
     protected override void CheckEffect(ScenarioScript s) => s.Check(Last, "the dummy was launched by the hit and rose more than 1 m", ctx =>
@@ -291,7 +291,7 @@ public sealed class BranchConsoleScenario : Scenario
         {
             var p = SkillBench.Progress(ctx);
             return _ok.Skip(1).All(ok => ok) && p.Tree.Branch == SkillSection.BranchA && p.Tree.IsLearned(BranchSkills.SweepId)
-                && p.Bar.SkillAt(6) == BranchSkills.SweepId && p.Tree.PointsSpent == 1 && _replies[^3].Contains("Shieldwall");
+                && p.Bar.SkillAt(6) == BranchSkills.SweepId && p.Tree.PointsSpent == 1 && _replies[^3].Contains("Holdfast");
         })
         .At(3, ctx => Submit(ctx, "branch b"), "branch b")
         .Check(3, "branch B is set, the sweep is forgotten with its point back and off slot 6, and the reply says so", ctx =>

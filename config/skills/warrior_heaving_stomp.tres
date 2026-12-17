@@ -9,7 +9,7 @@
 
 [sub_resource type="Resource" id="Resource_frames"]
 script = ExtResource("1_frame")
-Id = "GroundBreaker"
+Id = "HeavingStomp"
 StartupTicks = 16
 ActiveTicks = 3
 RecoveryTicks = 20
@@ -90,8 +90,8 @@ Options = [SubResource("Resource_heavy"), SubResource("Resource_quick")]
 
 [resource]
 script = ExtResource("3_skill")
-Id = "warrior.ground_breaker"
-DisplayName = "Ground Breaker"
+Id = "warrior.heaving_stomp"
+DisplayName = "Heaving Stomp"
 Description = "A branch skill: drive the shield into the ground and throw every enemy around you into the air."
 ClassId = "warrior"
 Section = 1

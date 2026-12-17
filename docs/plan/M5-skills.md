@@ -162,7 +162,7 @@ M5.5b + M5.5c + M5.6a          ──► M5.6b
 How the graph runs:
 - The first chat is engine-free. M5.1c, M5.6a and M5.7a start together. M5.1a needs M5.1c's hit effects in its data; M5.1b's can-fire check reads M5.1a's skill types; M5.2a fires through M5.1b's can-fire check. M5.4a follows M5.1a, and M5.3a follows M5.1b. The motor work (M5.2b, then M5.2d) needs the data, MP and cooldowns, the hit effects and the matcher.
 - The second chat starts with M5.2c, which puts skills into the game and moves the launcher into skill data; it also needs the skillbar model (M5.3a) for the session progress holder and the tree's rank-swap rule (M5.4a). The skillbar (M5.3b) follows. SR's answers then add three rule tasks before real skills: skill numbers per rank (M5.1d), super armor and skill guards (M5.2e), and no fallback, attack cancels and air hover (M5.2f), one after another since all touch the skill data and the motor. Then the Warrior's base skills (M5.5a), which write the first real tree. The skill window (M5.4b) and the shield charge (M5.8) build on that tree; M5.4b needs M5.5a's not-slottable rule and tree file, not M5.5d's skills (its unlock and milestone scenario can use a test skill until they exist). The sequence-less base skills (M5.5d) follow M5.5a and can run next to M5.4b and M5.8. EXP in the game (M5.7b) needs the window to show the points it gives.
-- The third chat: the branches (M5.5b) need level 10 and the window; passive skills (M5.5c) need the snapshot and the window; Wrath in the game (M5.6b) needs a branch and the passives' Wrath range.
+- The third chat: the branches (M5.5b) need level 10 and the window; branch B's skills (M5.5e) need M5.5b's branch data and per-branch checks; passive skills (M5.5c) need the snapshot and the window; Wrath in the game (M5.6b) needs a branch and the passives' Wrath range.
 
 **Known merge overlaps** (the task that merges second merges `origin/dev` and combines):
 - M5.4a with M5.1b: both build on M5.1a's learned-skill record (the tree's ranks vs the can-fire check's "learned").
@@ -174,6 +174,7 @@ How the graph runs:
 - M5.7b and M4.5c (if M4.5c is still open): `RunResultsPanel`, `DungeonRun` and the results scenarios.
 - M5.2c and M4.5c (if M4.5c is still open): `PlayerController`, the player scene and `MidBossDataTests.cs`.
 - M5.5b and M5.5c: the Warrior tree file, `config/skills/` and the skill window (branch skills vs passives).
+- M5.5e and M5.6b: section 2 of `warrior_tree.tres`, `config/skills/` and `SoloFreezeDensityTests` (branch B's skills vs the ultimates).
 - M5.5c and M5.6b: the use snapshot's effects and the resolver's resistances (passives vs the ultimate's buff), and the Wrath roll range.
 
 ## M5.1c: Hit effects for skills (engine-free)

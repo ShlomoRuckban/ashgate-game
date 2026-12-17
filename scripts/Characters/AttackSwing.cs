@@ -104,7 +104,7 @@ public sealed class AttackSwing
         ["warrior.shield_charge"] = _ => ShieldBash,
         ["warrior.bulwark_bash"] = _ => ShieldBash,
         ["warrior.shield_sweep"] = _ => ShieldSweep,
-        ["warrior.ground_breaker"] = _ => ShieldDrive,
+        ["warrior.heaving_stomp"] = _ => ShieldDrive,
     };
 
     private static readonly Swing[] LeftSwings = [SlashRightToLeft, SlashLeftToRight, Overhead];

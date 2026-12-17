@@ -67,9 +67,9 @@ script = ExtResource("1_entry")
 SkillId = "warrior.bulwark_bash"
 RequiredLevel = 11
 
-[sub_resource type="Resource" id="Resource_ground_breaker"]
+[sub_resource type="Resource" id="Resource_heaving_stomp"]
 script = ExtResource("1_entry")
-SkillId = "warrior.ground_breaker"
+SkillId = "warrior.heaving_stomp"
 RequiredLevel = 13
 PrerequisiteSkillId = "warrior.shield_sweep"
 PrerequisiteRank = 2
@@ -77,7 +77,7 @@ PrerequisiteRank = 2
 [sub_resource type="Resource" id="Resource_branch_a"]
 script = ExtResource("3_branch")
 Section = 1
-Name = "Shieldwall"
+Name = "Holdfast"
 Description = "Guard and control: keep sword and shield, hold the line and pull enemies where you want them."
 ShieldOnBack = false
 
@@ -93,5 +93,5 @@ script = ExtResource("2_tree")
 ClassId = "warrior"
 AdvancedLevel = 10
 PointsPerRank = 1
-Entries = [SubResource("Resource_launcher"), SubResource("Resource_shield_blast"), SubResource("Resource_side_swing"), SubResource("Resource_lunge"), SubResource("Resource_hook"), SubResource("Resource_whirl"), SubResource("Resource_rising_slash"), SubResource("Resource_toughness"), SubResource("Resource_steady_resolve"), SubResource("Resource_shield_charge"), SubResource("Resource_shield_sweep"), SubResource("Resource_bulwark_bash"), SubResource("Resource_ground_breaker")]
+Entries = [SubResource("Resource_launcher"), SubResource("Resource_shield_blast"), SubResource("Resource_side_swing"), SubResource("Resource_lunge"), SubResource("Resource_hook"), SubResource("Resource_whirl"), SubResource("Resource_rising_slash"), SubResource("Resource_toughness"), SubResource("Resource_steady_resolve"), SubResource("Resource_shield_charge"), SubResource("Resource_shield_sweep"), SubResource("Resource_bulwark_bash"), SubResource("Resource_heaving_stomp")]
 Branches = [SubResource("Resource_branch_a"), SubResource("Resource_branch_b")]

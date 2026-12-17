@@ -62,7 +62,23 @@ public sealed class PlayerLife
 
     public int Hp { get; private set; }
 
-    public int MaxHp => Tuning.MaxHp;
+    /// <summary>The tuning's max HP plus <see cref="MaxHpBonus"/>.</summary>
+    public int MaxHp => Tuning.MaxHp + MaxHpBonus;
+
+    /// <summary>Max HP added on top of the tuning's (the player's level).</summary>
+    public int MaxHpBonus { get; private set; }
+
+    /// <summary>
+    /// Sets the max HP added to the tuning's (negative counts as 0). A living player's HP moves by the same amount as the max,
+    /// kept to 1 to the new max; a dead or out player's stays at 0 (a revive fills the new max).
+    /// </summary>
+    public void SetMaxHpBonus(int bonus)
+    {
+        bonus = Math.Clamp(bonus, 0, PlayerLifeTuning.MaxMaxHp);
+        var change = bonus - MaxHpBonus;
+        MaxHpBonus = bonus;
+        if (State == LifeState.Living) Hp = Math.Clamp(Hp + change, 1, MaxHp);
+    }
 
     public LifeState State { get; private set; } = LifeState.Living;
 

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Commands;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 using Ashgate.Enemies;
 using Ashgate.Skills;
@@ -188,9 +189,49 @@ public static class DevCheats
             if (rank < current) return CommandResult.Error($"{id} is already rank {current}. Forget it first to go lower.");
             var refused = Learn(skills.Tree, id, rank);
             var now = skills.Tree.Find(id)?.Rank ?? 0;
+            var owed = OwedText(skills);
             return refused is null
-                ? CommandResult.Success($"{id} is rank {now}.")
-                : CommandResult.Error($"{id} stopped at rank {now}: {refused}.");
+                ? CommandResult.Success($"{id} is rank {now}.{owed}")
+                : CommandResult.Error($"{id} stopped at rank {now}: {refused}.{owed}");
+        }));
+
+        registry.Register(new ConsoleCommand("level", "[level]",
+            $"Sets the player's level (1 to {LevelTuning.LevelCap}) with no EXP toward the next. A lower level also resets the skills " +
+            "(every point back, as the skill window's reset; not during a dungeon run) and below the advanced level clears the branch. No argument shows level and EXP.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var reset = "";
+            if (args.Count == 1)
+            {
+                var level = WholeNumber(args, 0);
+                if (level < 1 || level > LevelTuning.LevelCap) throw new CommandArgException($"Level must be from 1 to {LevelTuning.LevelCap}.");
+                if (level < skills.Level.Level)
+                {
+                    if (skills.Tree.Reset(Run.RunState.Current is not null, out var unlearned) != SkillTreeResult.Done)
+                        return CommandResult.Error("Can't lower the level during a dungeon run: it resets the skills.");
+                    reset = unlearned.Count == 0
+                        ? " Skills reset: every point is back."
+                        : $" Skills reset: every point is back; unlearned {string.Join(", ", unlearned)} (and taken off the skillbar).";
+                    if (skills.Tree.KeepBranchFor(level))
+                        reset += $" Advanced branch cleared (kept only from level {skills.Tree.Data.AdvancedLevel}).";
+                }
+                skills.Level.SetLevel(level, 0);
+                PlayerController.Local?.ApplyLevelGains();
+            }
+            return CommandResult.Success(LevelReport(skills) + reset + OwedText(skills));
+        }));
+
+        registry.Register(new ConsoleCommand("exp", "<amount>", "Gives the player EXP, levelling up as it covers (nothing past the level cap).", args =>
+        {
+            args.ExpectCount(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var amount = WholeNumber(args, 0);
+            if (amount < 1) throw new CommandArgException("Amount must be 1 or more.");
+            var gained = skills.Level.AddExp(amount);
+            PlayerController.Local?.ApplyLevelGains();
+            var up = gained switch { 0 => "", 1 => " 1 level up.", _ => $" {gained} levels up." };
+            return CommandResult.Success($"+{amount} EXP.{up} {LevelReport(skills)}");
         }));
 
         registry.Register(new ConsoleCommand("forget", "<skill>", "Unlearns a skill and refunds its points (basic-set skills go back to rank 1).", args =>
@@ -262,6 +303,23 @@ public static class DevCheats
     }
 
     private static PlayerSkills? LocalSkills() => PlayerController.Local?.SkillProgress;
+
+    private static string LevelReport(PlayerSkills skills)
+    {
+        var level = skills.Level;
+        var exp = level.AtCap ? "EXP max" : $"EXP {level.Exp} / {level.ExpToNext}";
+        return $"Level {level.Level}, {exp}, {level.SkillPointsEarned} skill points earned.";
+    }
+
+    /// <summary>
+    /// A note when more points are spent than the level earned (<c>learn</c> ignores points): the window shows 0 available
+    /// and later levels pay the rest back first. Empty otherwise.
+    /// </summary>
+    public static string OwedText(PlayerSkills skills)
+    {
+        var owed = skills.Tree.PointsSpent - skills.Level.SkillPointsEarned;
+        return owed <= 0 ? "" : $" {owed} skill point{(owed == 1 ? "" : "s")} spent past what level {skills.Level.Level} earned; the next levels pay {(owed == 1 ? "it" : "them")} back first.";
+    }
 
     private static int WholeNumber(CommandArgs args, int index)
     {

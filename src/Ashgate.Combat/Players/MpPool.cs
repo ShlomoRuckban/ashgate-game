@@ -25,7 +25,28 @@ public sealed class MpPool
     /// <summary>What sanitizing fixed in the tuning it was given.</summary>
     public IReadOnlyList<string> Problems { get; }
 
-    public int Max => Tuning.MaxMp;
+    /// <summary>The tuning's max MP plus <see cref="MaxBonus"/>.</summary>
+    public int Max => Tuning.MaxMp + MaxBonus;
+
+    /// <summary>Max MP added on top of the tuning's (the player's level).</summary>
+    public int MaxBonus { get; private set; }
+
+    /// <summary>
+    /// Sets the max MP added to the tuning's (negative counts as 0). MP moves by the same amount as the max, kept to 0 to the
+    /// new max; at the new max the partial point is dropped.
+    /// </summary>
+    public void SetMaxBonus(int bonus)
+    {
+        bonus = Math.Clamp(bonus, 0, MaxMaxBonus);
+        var change = bonus - MaxBonus;
+        if (change == 0) return;
+        MaxBonus = bonus;
+        Current = Math.Clamp(Current + change, 0, Max);
+        if (Current >= Max) _units = 0;
+    }
+
+    /// <summary>Largest <see cref="MaxBonus"/>; keeps the sums far from overflow.</summary>
+    public const int MaxMaxBonus = 1_000_000;
 
     public int Current { get; private set; }
 

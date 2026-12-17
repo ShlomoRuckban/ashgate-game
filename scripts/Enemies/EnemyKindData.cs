@@ -40,6 +40,9 @@ public partial class EnemyKindData : Resource
     /// <summary>How long a perfect guard staggers it (below 0: the default, with a warning).</summary>
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int StaggerTicks { get; set; } = new TargetTuning().StaggerTicks;
 
+    /// <summary>EXP every player in the run gets when one dies during a run (0: none).</summary>
+    [Export(PropertyHint.Range, "0,1000000,1")] public int KillExp { get; set; }
+
     [ExportGroup("Movement")]
     [Export(PropertyHint.Range, "0,20,0.1,suffix:m/s")] public float MoveSpeed { get; set; } = 3.5f;
 

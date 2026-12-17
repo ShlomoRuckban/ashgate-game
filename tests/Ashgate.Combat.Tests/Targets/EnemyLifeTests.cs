@@ -366,6 +366,19 @@ public class EnemyLifeTests
         Assert.Equal(0f, new EnemyTuning { DeathKnockbackMultiplier = 0f }.Sanitized(out _).DeathKnockbackMultiplier);
     }
 
+    [Theory]
+    [InlineData(-1, 0, 1)]
+    [InlineData(EnemyTuning.MaxKillExp + 1, 0, 1)]
+    [InlineData(0, 0, 0)]
+    [InlineData(25, 25, 0)]
+    [InlineData(EnemyTuning.MaxKillExp, EnemyTuning.MaxKillExp, 0)]
+    public void Kill_exp_outside_its_range_falls_back_to_none(int exp, int kept, int problemCount)
+    {
+        var t = new EnemyTuning { KillExp = exp }.Sanitized(out var problems);
+        Assert.Equal(kept, t.KillExp);
+        Assert.Equal(problemCount, problems.Count);
+    }
+
     [Fact]
     public void The_factories_sanitize_so_an_enemy_can_always_be_killed()
     {

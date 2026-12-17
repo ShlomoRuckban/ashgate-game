@@ -165,4 +165,52 @@ public class MpPoolTests
         Assert.Equal(5.0, pool.Tuning.RegenPerSecond);
         Assert.Equal(2, pool.Problems.Count);
     }
+
+    [Fact]
+    public void A_max_bonus_raises_max_and_current_by_the_same_amount()
+    {
+        var pool = new MpPool(new MpTuning());
+        Assert.True(pool.TrySpend(50));
+        pool.SetMaxBonus(4);
+        Assert.Equal(104, pool.Max);
+        Assert.Equal(54, pool.Current);
+        Assert.Equal(4, pool.MaxBonus);
+        pool.SetMaxBonus(4);
+        Assert.Equal(54, pool.Current);
+    }
+
+    [Fact]
+    public void A_full_pool_stays_full_when_the_bonus_grows()
+    {
+        var pool = new MpPool(new MpTuning());
+        pool.SetMaxBonus(18);
+        Assert.Equal(118, pool.Current);
+        Assert.Equal(118, pool.Max);
+    }
+
+    [Fact]
+    public void A_smaller_bonus_lowers_max_and_current_but_not_below_0()
+    {
+        var pool = new MpPool(new MpTuning());
+        pool.SetMaxBonus(30);
+        Assert.True(pool.TrySpend(110));
+        Assert.Equal(20, pool.Current);
+        pool.SetMaxBonus(0);
+        Assert.Equal(100, pool.Max);
+        Assert.Equal(0, pool.Current);
+        pool.SetMaxBonus(-5);
+        Assert.Equal(0, pool.MaxBonus);
+    }
+
+    [Fact]
+    public void Regen_fills_up_to_the_raised_max()
+    {
+        var pool = new MpPool(new MpTuning());
+        pool.SetMaxBonus(2);
+        Assert.True(pool.TrySpend(1));
+        Tick(pool, 12);
+        Assert.Equal(102, pool.Current);
+        Tick(pool, 120);
+        Assert.Equal(102, pool.Current);
+    }
 }

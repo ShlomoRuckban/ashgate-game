@@ -40,6 +40,7 @@ ApproachDistance = 11.0
 [resource]
 script = ExtResource("1_kind")
 MaxHp = 60
+KillExp = 6
 MaxPoise = 0
 Launch = 0
 FlinchTicks = 12

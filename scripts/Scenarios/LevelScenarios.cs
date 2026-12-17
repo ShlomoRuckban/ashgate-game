@@ -33,7 +33,7 @@ internal static class LevelBench
 /// A cleared run gives its EXP once the grade is final: the player walks into the dungeon, goes to the final room, takes the
 /// boss to its last phase with scripted hits and kills it with a player finisher. The boss's kill EXP comes on the clear's
 /// tick; the run's EXP (the dungeon's base EXP times the final overall grade's multiplier) comes once, two ticks after the
-/// clear. The results screen shows that EXP with the multiplier, and the new level. The screen stays open for 300 more
+/// clear. The results screen shows that EXP with the multiplier, the kill EXP and the new level. The screen stays open for 300 more
 /// frames without any further EXP.
 /// </summary>
 public sealed class RunExpOnFinalGradeScenario : Scenario

@@ -238,19 +238,19 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     /// cooldown are pinned here per rank, and each pick's change to them: a change to one shows up even when the total
     /// stays in its band.
     /// </summary>
-    private static readonly Dictionary<string, (int[] Mp, int[] Cooldown, Dictionary<string, (int Mp, int Cooldown)> Picks)> PinnedMpPace = new()
+    private static readonly Dictionary<string, (int[] Mp, int[] Cooldown, Dictionary<(int Rank, string Id), (int Mp, int Cooldown)> Picks)> PinnedMpPace = new()
     {
         ["warrior.hook"] = ([15, 15, 14, 14, 13], [600, 588, 576, 564, 552],
-            new() { ["reel"] = (0, 0), ["wide"] = (0, 0), ["heavy"] = (0, 0), ["quick"] = (0, -120) }),
+            new() { [(3, "reel")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
         ["warrior.launcher"] = ([25, 24, 23, 22, 21], [150, 144, 138, 132, 126], []),
         ["warrior.lunge"] = ([25, 24, 23, 22, 20], [1800, 1740, 1680, 1620, 1560],
-            new() { ["pull"] = (0, 0), ["far"] = (0, 0), ["heavy"] = (0, 0), ["quick"] = (0, -300) }),
+            new() { [(3, "pull")] = (0, 0), [(3, "far")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -300) }),
         ["warrior.rising_slash"] = ([20, 20, 19, 19, 18], [420, 408, 396, 384, 372],
-            new() { ["higher"] = (0, 0), ["pull"] = (0, 0), ["heavy"] = (0, 0), ["quick"] = (0, -60) }),
+            new() { [(3, "higher")] = (0, 0), [(3, "pull")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -60) }),
         ["warrior.shield_blast"] = ([10, 10, 9, 9, 8], [480, 468, 456, 444, 432], []),
         ["warrior.side_swing"] = ([6, 6, 5, 5, 5], [360, 354, 348, 342, 336], []),
         ["warrior.whirl"] = ([20, 20, 19, 19, 18], [720, 700, 680, 660, 640],
-            new() { ["pull"] = (0, 0), ["wide"] = (0, 0), ["heavy"] = (0, 0), ["cheap"] = (-5, 0) }),
+            new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-5, 0) }),
     };
 
     [Fact]
@@ -262,12 +262,14 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         foreach (var skill in played)
         {
             var (mp, cooldown, picks) = PinnedMpPace[skill.Id];
-            Assert.Equal(picks.Keys.Order(StringComparer.Ordinal), skill.Milestones.SelectMany(m => m.Options).Select(o => o.Id).Order(StringComparer.Ordinal));
+            var offered = skill.Milestones.SelectMany(m => m.Options.Select(o => (m.Rank, o.Id))).ToList();
+            Assert.True(picks.Keys.ToHashSet().SetEquals(offered), $"{skill.Id} picks {string.Join(", ", offered)}");
+            var rankOf = offered.ToDictionary(o => o.Id, o => o.Rank);
             var variants = skill.AllVariants().ToList();
             Assert.Equal(skill.MaxRank, variants.Count(v => v.Modifiers.Count == 0));
             foreach (var v in variants)
             {
-                var want = (Mp: mp[v.Rank - 1] + v.Modifiers.Sum(m => picks[m].Mp), Cooldown: cooldown[v.Rank - 1] + v.Modifiers.Sum(m => picks[m].Cooldown));
+                var want = (Mp: mp[v.Rank - 1] + v.Modifiers.Sum(m => picks[(rankOf[m], m)].Mp), Cooldown: cooldown[v.Rank - 1] + v.Modifiers.Sum(m => picks[(rankOf[m], m)].Cooldown));
                 Assert.True(want == (v.MpCost, v.CooldownTicks), $"{v.Name}: MP {v.MpCost}, cooldown {v.CooldownTicks}; pinned {want.Mp}, {want.Cooldown}");
             }
         }

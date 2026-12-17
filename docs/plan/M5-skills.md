@@ -167,7 +167,7 @@ How the graph runs:
 - M5.4a with M5.1b: both build on M5.1a's learned-skill record (the tree's ranks vs the can-fire check's "learned").
 - M5.4a with M5.2a, M5.3a and M5.6a, M5.7a: they run at the same time in the first chat but touch separate folders; only shared test helpers may overlap.
 - M5.2b and M5.2d: `CharacterMotor` and `MotorInput` (the skill state vs long presses). M5.2d starts after M5.2b, so it builds on it.
-- M5.5a, M5.5d and M5.8: the Warrior tree file and `config/skills/` (base skills vs the shield charge), and the data-check tests. M5.5d and M5.5b also share the feel checks' MP rotation budget (every class skill counts).
+- M5.5a, M5.5d and M5.8: the Warrior tree file and `config/skills/` (base skills vs the shield charge), and the data-check tests. M5.5d and M5.5b also share the feel checks' MP rotation budget (every class skill counts, the movement skill excepted).
 - M5.4b and M5.7b: the skill window (unlock and rank vs the points level-ups give).
 - M5.3b, M5.6b and M5.7b: the HUD (skillbar and MP bar vs the Wrath gauge vs the level and EXP bar).
 - M5.7b and M4.5c (if M4.5c is still open): `RunResultsPanel`, `DungeonRun` and the results scenarios.

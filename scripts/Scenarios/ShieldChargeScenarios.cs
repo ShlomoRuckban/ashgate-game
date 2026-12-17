@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
@@ -963,9 +964,9 @@ internal static class PinnedGruntSetup
     public const float GruntRadius = 0.35f;
     public const float PlayerRadius = 0.35f;
 
-    public static Enemy Spawn(ScenarioContext ctx, float gap, bool wall)
+    public static Enemy Spawn(ScenarioContext ctx, float gap, bool wall, Action<Enemy>? configure = null)
     {
-        var grunt = GruntBench.Spawn(ctx, PlayerAt + new Vector3(0f, 0f, -gap), "Grunt");
+        var grunt = GruntBench.Spawn(ctx, PlayerAt + new Vector3(0f, 0f, -gap), "Grunt", configure);
         GruntBench.AI(grunt).ProcessMode = Node.ProcessModeEnum.Disabled;
         if (!wall) return grunt;
         var size = new Vector3(0.5f, 3f, 3f);
@@ -1386,6 +1387,72 @@ public sealed class ShieldChargeGruntPushedIntoGruntScenario : Scenario
                 return !_w.Halted && Mathf.Abs(_w.ChargeDistance - 5f) <= 0.1f;
             })
             .At(Last, _ => _w.Stop(), "stop listening")
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// In the enemy arena, the charge from a key at a 1 HP grunt 1 m ahead on its line with a wall flush on its right: the hit kills
+/// it, and a corpse pins nothing, so the charge runs its full 5 m past it and W then walks on from the first tick.
+/// </summary>
+public sealed class ShieldChargeKillsPinnedGruntScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 80;
+    private const int Last = 150;
+
+    private readonly ChargeWatch _w = new();
+    private Enemy? _grunt;
+    private float _zAfterEnd;
+    private float _walked = -1f;
+
+    public override string Name => "shield_charge_kills_pinned_grunt";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PinnedGruntSetup.PlayerAt);
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _grunt = PinnedGruntSetup.Spawn(ctx, 1f, wall: true, g => GruntBench.WithKind(g, k => k.MaxHp = 1));
+            }, "player facing -Z, a 1 HP grunt 1 m ahead on the line with its AI off and a wall on its right, the charge on key 4")
+            .At(Key - 1, ctx =>
+            {
+                var g = _grunt!;
+                if (g.IsSpawning || g.SpawnGraceTicksLeft > 0) throw new ScenarioFailure($"setup: the grunt is still spawning or in its grace ({g.SpawnGraceTicksLeft})");
+                if (g.Health.MaxHp != 1) throw new ScenarioFailure($"setup: the grunt has {g.Health.MaxHp} max HP, not 1");
+            }, "the grunt is past its spawn grace with 1 HP")
+            .Tap(Key, InputActions.Skill(Slot));
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                if (_w.ChargeEndFrame <= 0) return;
+                var z = DodgeSetup.Player(ctx).GlobalPosition.Z;
+                // W is pressed on the charge's end frame: the first tick after it must already move the player forward (-Z).
+                if (ctx.Frame == _w.ChargeEndFrame) { _zAfterEnd = z; ctx.SendNextFrame(InputActions.MoveForward, true); }
+                if (ctx.Frame == _w.ChargeEndFrame + 3) _walked = _zAfterEnd - z;
+            }, "watch, then hold W after the charge");
+        s.Check(Last, "setup: the charge hit the grunt once and killed it", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; grunt dead {_grunt!.IsDead}; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} push {h.Push}"))}");
+                return _w.ChargeFrame > 0 && _w.ChargeEndFrame > 0 && _w.Hits.Count == 1 && _grunt.IsDead;
+            })
+            .Check(Last, "the charge wasn't halted, ran its full 5 m (within 0.1 m) and ended past the corpse", ctx =>
+            {
+                var corpseZ = GodotObject.IsInstanceValid(_grunt) ? _grunt!.GlobalPosition.Z : float.NaN;
+                ctx.Log($"halted {_w.Halted} at frame {_w.HaltFrame}, charge distance {_w.ChargeDistance:0.000} m, player Z at the end {_w.AtChargeEnd.Z:0.000}, corpse Z {corpseZ:0.000}");
+                return !_w.Halted && Mathf.Abs(_w.ChargeDistance - 5f) <= 0.1f && _w.AtChargeEnd.Z < corpseZ;
+            })
+            .Check(Last, "with W held after the charge, the player starts moving forward at once (more than 0.01 m within 3 frames; blocked, it moves 0)", ctx =>
+            {
+                ctx.Log($"walked {_walked:0.000} m forward in the first ticks after the charge");
+                return _walked > 0.01f;
+            })
+            .At(Last, ctx => { _w.Stop(); ctx.SendNextFrame(InputActions.MoveForward, false); }, "stop listening, release W")
             .End(Last);
     }
 }

@@ -646,6 +646,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (_pushedByMovementSkill.Count > 0 && (_motor.Chain.Skill?.Data.Role != SkillRole.Movement || _motor.SkillMovesHalted)) EndPassThrough();
         if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
             && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
+        DropPinnedFromPassThrough();
+        DropSeparatedExceptions();
+        // Before the ledge and enemy probes, so they test the velocity the move will actually use.
+        var guarded = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
+        if (guarded != ToGodot(_motor.Velocity)) _motor.SyncVelocity(new System.Numerics.Vector3(guarded.X, guarded.Y, guarded.Z));
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
         // The movement skill pushes enemies aside and halts on its own; every other attack stops at an enemy.
         if (_motor.State == MotorState.Attacking && _motor.Chain.Skill?.Data.Role != SkillRole.Movement && EnemyAhead(_motor.Velocity, (float)delta))
@@ -655,8 +660,6 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (StandsOnFloor && push != System.Numerics.Vector2.Zero && !FloorAhead(new System.Numerics.Vector3(push.X, 0, push.Y), (float)delta))
             _motor.CancelPushback();
 
-        DropPinnedFromPassThrough();
-        DropSeparatedExceptions();
         Velocity = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
         MoveAndSlide();
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
@@ -872,7 +875,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         for (var i = _pushedByMovementSkill.Count - 1; i >= 0; i--)
         {
             var pushed = _pushedByMovementSkill[i];
-            if (!IsInstanceValid(pushed.Body) || DriveOf(pushed.Body) is not { } state) continue;
+            if (IsGone(pushed.Body))
+            {
+                _pushedByMovementSkill.RemoveAt(i);
+                DropCollisionException(pushed.Body);
+                continue;
+            }
+            if (DriveOf(pushed.Body) is not { } state) continue;
             var elapsed = Math.Min(pushed.Ticks, pushed.Ticks - state.DriveTicksLeft);
             if (elapsed < MovementSkillPinnedAfterTicks) continue;
             var moved = BodyContacts.Flat(pushed.Body.GlobalPosition - pushed.From).Length();
@@ -910,7 +919,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         for (var i = _separatingFromMovementSkill.Count - 1; i >= 0; i--)
         {
             var body = _separatingFromMovementSkill[i];
-            if (IsInstanceValid(body) && Overlaps(body)) continue;
+            if (!IsGone(body) && Overlaps(body)) continue;
             _separatingFromMovementSkill.RemoveAt(i);
             DropCollisionException(body);
         }
@@ -921,7 +930,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         foreach (var body in _separatingFromMovementSkill)
         {
-            if (!IsInstanceValid(body)) continue;
+            if (IsGone(body)) continue;
             var toward = BodyContacts.Flat(body.GlobalPosition - GlobalPosition);
             if (toward.LengthSquared() < 1e-8f) continue;
             toward = toward.Normalized();
@@ -937,6 +946,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         RemoveCollisionExceptionWith(body);
         body.RemoveCollisionExceptionWith(this);
     }
+
+    /// <summary>Freed, dead, or off every collision layer: a corpse pins nothing and blocks nothing.</summary>
+    private static bool IsGone(PhysicsBody3D body) =>
+        !IsInstanceValid(body) || body.CollisionLayer == 0 || body is Enemy { IsDead: true } || DriveOf(body) is { State: TargetState.Dead };
 
     private bool Overlaps(PhysicsBody3D body) =>
         IsInstanceValid(body) && BodyContacts.Flat(body.GlobalPosition - GlobalPosition).Length() < BodyContacts.FlatRadius(this) + BodyContacts.FlatRadius(body);

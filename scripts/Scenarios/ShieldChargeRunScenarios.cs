@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Movement;
@@ -179,6 +180,9 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
     private readonly List<HitEvent> _anyOnBehind = [];
     private ulong _player;
     private bool _released;
+    private int _blastStarts;
+    private int _cueMissed;
+    private bool _cueAfterRun = true;
 
     public override string Name => "shield_charge_run_blasts";
     public override string ScenePath => GruntBench.Arena;
@@ -221,6 +225,13 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
                 foreach (var (name, g) in _grunts)
                     _offLine[name] = Mathf.Max(_offLine[name], ChargeWatch.Flat(g.GlobalPosition - Home(name)).Length());
                 if (_r.On(_grunts["OnLine"]).Count == 1 && ctx.Frame == _r.On(_grunts["OnLine"])[0].Frame + 2) ctx.Screenshot("shield_charge_run_blast");
+                var player = DodgeSetup.Player(ctx);
+                if (player.Motor.RunBlastStartsNow)
+                {
+                    _blastStarts++;
+                    if (!player.RunBlastCueShown) _cueMissed++;
+                }
+                if (_r.EndFrame > 0 && ctx.Frame == _r.EndFrame + 10) _cueAfterRun = player.RunBlastCueShown;
                 if (_released || _r.StartFrame < 0 || ctx.Frame != _r.StartFrame + RunFor) return;
                 _released = true;
                 ctx.SendNextFrame(InputActions.MoveForward, false);
@@ -253,6 +264,11 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
                 ctx.Log($"behind: hits {_anyOnBehind.Count}, moved {_offLine["Behind"]:0.000} m");
                 return _anyOnBehind.Count == 0 && _offLine["Behind"] < 0.05f;
             })
+            .Check(Last, "the placeholder blast cue showed on every blast's frame and was gone 10 frames after the run", ctx =>
+            {
+                ctx.Log($"blasts started {_blastStarts}, cue missing on {_cueMissed}, cue 10 frames after the run {_cueAfterRun}");
+                return _blastStarts >= 4 && _cueMissed == 0 && !_cueAfterRun;
+            })
             .At(Last, _ =>
             {
                 _w.Stop();
@@ -282,12 +298,51 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
 /// The charge from key 4, the key held, across the sparring post's zone: the red swing lands from the side on the run (no
 /// super armor), for its full damage, and ends the run with its own reaction (a flinch).
 /// </summary>
-public sealed class ShieldChargeRunEndedBySideSwingScenario : Scenario
+public sealed class ShieldChargeRunEndedBySideSwingScenario : ShieldChargeRunSideSwingBase
+{
+    public override string Name => "shield_charge_run_ended_by_side_swing";
+
+    // The charge starts 2 ticks after the key is sent and the run 20 after that: the swing lands 6 ticks into the run.
+    protected override int SendBeforeLanding => 28;
+
+    // Where the charge's 5 m and 6 run ticks reach the swing's landing spot.
+    protected override Vector3 From => new(-8.5f, 0f, 0.9f);
+
+    protected override bool LongDodge => false;
+}
+
+/// <summary>
+/// The same from a long W+Shift (the dodge, then the charge, then the run, W and Shift held): the red swing lands from the side
+/// on the run, unarmored, and ends it with its flinch.
+/// </summary>
+public sealed class ShieldChargeRunFromLongDodgeEndedBySideSwingScenario : ShieldChargeRunSideSwingBase
+{
+    public override string Name => "shield_charge_run_from_long_dodge_ended_by_side_swing";
+
+    // The dodge starts 2 ticks after W and Shift are sent, the charge 17 later, the run 20 after that: 6 into the run.
+    protected override int SendBeforeLanding => 45;
+
+    // 4 m further west: the dodge's 4 m come before the charge.
+    protected override Vector3 From => new(-12.5f, 0f, 0.9f);
+
+    protected override bool LongDodge => true;
+}
+
+/// <summary>The side swing ending the run, started from a skillbar key or a long W+Shift.</summary>
+public abstract class ShieldChargeRunSideSwingBase : Scenario
 {
     private const int Slot = 4;
+    // Before the next (orange) swing lands.
     private const int Last = 220;
-    // 6.5 m west of where the super armor scenario's swing lands: the swing lands 26 ticks into the charge, 6 into the run.
-    private static readonly Vector3 From = new(-8.5f, 0f, 0.9f);
+
+    /// <summary>Ticks before the red swing lands at which the keys are sent, so it lands 6 ticks into the run.</summary>
+    protected abstract int SendBeforeLanding { get; }
+
+    /// <summary>Start, facing +X across the post's zone.</summary>
+    protected abstract Vector3 From { get; }
+
+    /// <summary>W and Shift held (a long dodge) instead of key 4.</summary>
+    protected abstract bool LongDodge { get; }
 
     private readonly ChargeWatch _w = new();
     private readonly RunWatch _r = new();
@@ -298,7 +353,6 @@ public sealed class ShieldChargeRunEndedBySideSwingScenario : Scenario
     private bool _runningOnHit = true;
     private int _hpBefore = -1;
 
-    public override string Name => "shield_charge_run_ended_by_side_swing";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
@@ -306,7 +360,7 @@ public sealed class ShieldChargeRunEndedBySideSwingScenario : Scenario
         s.At(0, ctx =>
             {
                 ChargeWatch.Learn(ctx);
-                ChargeWatch.Bind(ctx, Slot);
+                if (!LongDodge) ChargeWatch.Bind(ctx, Slot);
                 SparringSetup.Face(ctx);
                 _post = SparringSetup.Post(ctx);
                 // West of the post's zone, facing +X across it, the camera too; the post stands to the run's left.
@@ -314,17 +368,17 @@ public sealed class ShieldChargeRunEndedBySideSwingScenario : Scenario
                 PlayerMovementScenario.Camera(ctx).SetLook(-Mathf.Pi / 2, Mathf.DegToRad(-15));
                 _log.Start(ctx, _post);
                 _hpBefore = DodgeSetup.Player(ctx).Life.Hp;
-            }, "the post's zone ahead on the run's line, the charge on key 4");
-        for (var f = 1; f <= Last; f++) s.At(f, Watch, "hold key 4 from the red warning so the swing lands on the run; watch");
+            }, "the post's zone ahead on the run's line, the charge learned (on key 4 for the key variant)");
+        for (var f = 1; f <= Last; f++) s.At(f, Watch, "hold the keys from before the red swing so it lands on the run; watch");
         s.Check(Last, "the red swing landed from the side while the player ran, unarmored, for its full 10", ctx =>
             {
                 var hits = string.Join(", ", _log.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Outcome} {h.Hit.Damage} armored {h.Hit.SuperArmored} away {h.Hit.Away} @{h.Frame}"));
-                ctx.Log($"key {_keyFrame}, {_w.Text()}; {_r.Text()}; post hits: {hits}; running before the hit {_runningBeforeHit}");
+                ctx.Log($"keys sent {_keyFrame}, {_w.Text()}; {_r.Text()}; post hits: {hits}; running before the hit {_runningBeforeHit}");
                 if (_log.Hits.Count == 0) return false;
                 var (frame, hit) = _log.Hits[0];
                 // Side on: the run goes +X and the push off the post goes across it (along Z), not along it.
                 return _r.StartFrame > 0 && frame > _r.StartFrame && _runningBeforeHit && hit is { Outcome: HitOutcome.Hit, Damage: 10, SuperArmored: false }
-                    && Mathf.Abs(hit.Away.X) < 0.5f;
+                    && Mathf.Abs(hit.Away.X) < 0.5f && (_w.DodgeFrame > 0) == LongDodge;
             })
             .Check(Last, "the hit ended the run on its frame with the swing's reaction: one flinch, HP down by 10", ctx =>
             {
@@ -334,8 +388,18 @@ public sealed class ShieldChargeRunEndedBySideSwingScenario : Scenario
             })
             .At(Last, _ => _log.Stop(), "stop listening")
             .Release(Last, InputActions.Skill(Slot))
+            .Release(Last, InputActions.MoveForward)
+            .Release(Last, InputActions.Dodge)
             .End(Last);
     }
+
+    // Ticks until the coming swing lands, or -1: in its warning, the warning's ticks left; in the rest before it, the rest's plus its lead.
+    private static int TicksToLanding(SparringCycle c) => c.Phase switch
+    {
+        SparringPhase.Warning => c.PhaseTicksLeft,
+        SparringPhase.Rest => c.PhaseTicksLeft + c.Swing.LeadTicks,
+        _ => -1,
+    };
 
     private void Watch(ScenarioContext ctx)
     {
@@ -346,11 +410,18 @@ public sealed class ShieldChargeRunEndedBySideSwingScenario : Scenario
         var motor = DodgeSetup.Player(ctx).Motor;
         if (hitsBefore == 0 && _log.Hits.Count == 0) _runningBeforeHit = motor.IsRunning;
         if (_log.Hits.Count > 0 && ctx.Frame == _log.Hits[0].Frame) _runningOnHit = motor.IsRunning;
-        // The red swing lands 28 ticks after this; the charge starts 2 ticks after the key, so 26 ticks in: 6 into the run.
-        if (_keyFrame < 0 && _post!.Cycle is { Phase: SparringPhase.Warning, PhaseTicksLeft: 28 } c && c.Swing.Colour == WarningColour.Red)
+        if (_keyFrame < 0 && _post!.Cycle is { } c && c.Swing.Colour == WarningColour.Red && TicksToLanding(c) == SendBeforeLanding)
         {
             _keyFrame = ctx.Frame;
-            ctx.SendNextFrame(InputActions.Skill(Slot), true);
+            if (LongDodge)
+            {
+                ctx.SendNextFrame(InputActions.MoveForward, true);
+                ctx.SendNextFrame(InputActions.Dodge, true);
+            }
+            else
+            {
+                ctx.SendNextFrame(InputActions.Skill(Slot), true);
+            }
         }
         if (_log.Hits.Count > 0 && ctx.Frame == _log.Hits[0].Frame) ctx.Screenshot("shield_charge_run_side_swing");
     }
@@ -496,6 +567,143 @@ public sealed class ShieldChargeRunStopsAtLedgeScenario : Scenario
                     && Mathf.Abs(player.GlobalPosition.Y - Top) < 0.05f;
             })
             .Release(Last, InputActions.Skill(Slot))
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// W and Shift held into the run, then Shift let go and LMB clicked on the same frame: L1 starts on the frame gameplay sees
+/// them, as a click with the keys held would, instead of after the charge's 8 recovery ticks.
+/// </summary>
+public sealed class ShieldChargeRunReleaseAndClickSameFrameScenario : Scenario
+{
+    private const int Press = 10;
+    private const int Last = 120;
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private int _sendFrame = -1;
+    private int _l1Frame = -1;
+
+    public override string Name => "shield_charge_run_release_and_click_same_frame";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                ChargeLane.Place(ctx);
+                ChargeWatch.Learn(ctx);
+            }, "player in the open lane, the charge learned")
+            .Press(Press, InputActions.MoveForward)
+            .Press(Press, InputActions.Dodge);
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                var motor = DodgeSetup.Player(ctx).Motor;
+                if (_l1Frame < 0 && _sendFrame > 0 && motor.State == MotorState.Attacking && !motor.Chain.IsSkill
+                    && motor.Chain.Step == new ChainStep(AttackButton.Left, 1))
+                {
+                    _l1Frame = ctx.Frame;
+                    ctx.SendNextFrame(InputActions.AttackLeft, false);
+                }
+                if (_sendFrame >= 0 || _r.StartFrame < 0 || ctx.Frame != _r.StartFrame + 10) return;
+                _sendFrame = ctx.Frame;
+                ctx.SendNextFrame(InputActions.Dodge, false);
+                ctx.SendNextFrame(InputActions.AttackLeft, true);
+            }, "watch; 10 frames into the run let Shift go and click on the same frame");
+        s.Check(Last, "the run ended and L1 started on the frame gameplay saw the release and the click", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; {_r.Text()}; sent {_sendFrame}, L1 on {_l1Frame}");
+                return _r.StartFrame > 0 && _sendFrame > 0 && _l1Frame == _sendFrame + 2 && _r.EndFrame == _sendFrame + 2;
+            })
+            .Release(Last, InputActions.MoveForward)
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// In the enemy arena, the charge from key 4 with the key held: one frame after a run blast, a grunt (AI off) steps into the
+/// run's path touching the Warrior's front. The body in the way blocks the run but doesn't end it; the next blast pushes the
+/// grunt aside and the run goes on.
+/// </summary>
+public sealed class ShieldChargeRunGruntStepsInAfterBlastScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 80;
+    private const int StepInAtRunTick = 9;
+    private const int ReleaseAtRunTick = 30;
+    private const int Last = 200;
+    private static readonly Vector3 PlayerAt = new(5f, 0f, 10f);
+    private static readonly Vector3 Parked = new(-8f, 0f, 8f);
+
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private Enemy? _grunt;
+    private Vector3 _last;
+    private int _stepInFrame = -1;
+    private Vector3 _stepInAt;
+    private float _minStepAfter = float.MaxValue;
+    private bool _runningAfterStall;
+    private bool _released;
+
+    public override string Name => "shield_charge_run_grunt_steps_in_after_blast";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PlayerAt);
+                PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-15));
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _r.Listen(ctx);
+                _grunt = GruntBench.Spawn(ctx, Parked, "StepsIn");
+                GruntBench.AI(_grunt).ProcessMode = Node.ProcessModeEnum.Disabled;
+            }, "player in the lane facing -Z, a grunt with its AI off parked out of the way, the charge on key 4")
+            .Check(Key - 1, "the grunt has spawned", _ => !_grunt!.IsSpawning && _grunt.SpawnGraceTicksLeft == 0)
+            .Press(Key, InputActions.Skill(Slot));
+        for (var f = Key; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                var player = DodgeSetup.Player(ctx);
+                var p = player.GlobalPosition;
+                if (_stepInFrame > 0 && _r.EndFrame < 0 && ctx.Frame > _stepInFrame) _minStepAfter = Mathf.Min(_minStepAfter, ChargeWatch.Flat(p - _last).Length());
+                // Past the 6 ticks a wall would need, before the next blast.
+                if (_stepInFrame > 0 && ctx.Frame == _stepInFrame + 7) _runningAfterStall = player.Motor.IsRunning;
+                if (_stepInFrame < 0 && player.Motor.RunTick == StepInAtRunTick)
+                {
+                    // Touching the Warrior's front, on the line.
+                    _stepInAt = p + new Vector3(0f, 0f, -0.8f);
+                    _grunt!.Teleport(_stepInAt);
+                    _stepInFrame = ctx.Frame;
+                }
+                if (!_released && player.Motor.RunTick == ReleaseAtRunTick)
+                {
+                    _released = true;
+                    ctx.SendNextFrame(InputActions.Skill(Slot), false);
+                }
+                _last = p;
+            }, "watch; put the grunt in the path one tick after a blast; let the key go 30 ticks into the run");
+        s.Check(Last, "the grunt blocked the run, the run went on past 6 blocked ticks, and the next blast pushed the grunt aside", ctx =>
+            {
+                var blasts = _r.On(_grunt!);
+                ctx.Log($"{_w.Text()}; {_r.Text()}; stepped in on {_stepInFrame} at {_stepInAt}; slowest step after {_minStepAfter:0.000} m; running 7 frames later {_runningAfterStall}; "
+                    + $"blasts on the grunt {string.Join(", ", blasts.Select(b => $"{b.Hit.Outcome} @{b.Frame}"))}; grunt now {_grunt!.GlobalPosition}");
+                return _stepInFrame > 0 && _minStepAfter < 0.05f && _runningAfterStall && blasts.Count >= 1 && blasts[0].Frame > _stepInFrame
+                    && Mathf.Abs(_grunt.GlobalPosition.X - _stepInAt.X) >= 1f;
+            })
+            .Check(Last, "the run lasted until the key was let go", _ => _released && _r.EndFrame > 0 && _r.StartFrame >= 0 && _r.EndFrame - _r.StartFrame >= ReleaseAtRunTick)
+            .At(Last, _ =>
+            {
+                _w.Stop();
+                _r.Stop();
+            }, "stop listening")
             .End(Last);
     }
 }

@@ -165,7 +165,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedDownAttackActions? _downAttackActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private readonly Dictionary<string, SkillHitbox> _skillHitboxes = [];
-    // Targets the running movement skill hit that its push didn't move; cleared when a skill starts.
+    // Targets the running movement skill hit that its push didn't move; cleared when a skill starts, and per target when a later hit moves it.
     private readonly HashSet<ulong> _unmovedByMovementSkill = [];
     // Bodies the running movement skill pushed aside: it passes through them until it ends, so their sideways push doesn't block it.
     private readonly List<PushedBody> _pushedByMovementSkill = [];
@@ -715,7 +715,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var before = GlobalPosition;
         MoveAndSlide();
         var facingNow = MoveMath.ToWorld(new System.Numerics.Vector2(0, 1), _motor.Yaw);
-        _motor.TrackRunProgress((GlobalPosition - before).Dot(new Vector3(facingNow.X, 0, facingNow.Y)));
+        _motor.TrackRunProgress((GlobalPosition - before).Dot(new Vector3(facingNow.X, 0, facingNow.Y)), _motor.IsRunning && SlidIntoStaticWall());
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
         // Running head on into an enemy the movement skill already hit without moving it (an armored heavy, a boss) stops it there.
@@ -859,13 +859,15 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 if (live) slot.Box.Step();
                 else slot.Box.Cancel();
             }
-            // Each run blast is a new activation, live for its window counted from the blast's start.
-            if (_motor.RunTick >= 0 && skill.RunBlast is { } blast && _skillHitboxes.TryGetValue(blast.AttackId, out var blastSlot))
+            // Each run blast is a new activation (the motor says when), live for its window counted from the blast's start.
+            if (_motor.IsRunning && skill.RunBlast is { } blast && _skillHitboxes.TryGetValue(blast.AttackId, out var blastSlot))
             {
-                var window = blast.Hit.Window;
-                var at = _motor.RunTick % Math.Max(1, skill.Data.RunBlastIntervalTicks);
-                var live = window.Contains(at);
-                if (live && at == window.Start) blastSlot.Box.Activate(window.End - window.Start + 1);
+                var live = _motor.IsRunBlastLive;
+                if (_motor.RunBlastStartsNow)
+                {
+                    blastSlot.Box.Activate(blast.Hit.Window.End - blast.Hit.Window.Start + 1);
+                    ShowRunBlastCue(blast.Hit);
+                }
                 if (blastSlot.Box.IsActive)
                 {
                     blastSlot.SteppedTick = tick;
@@ -911,6 +913,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             if (!PushedBy(hit)) _unmovedByMovementSkill.Add(hit.TargetId);
             else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body)
             {
+                // A later blast that moves it (its poise gave) means it no longer stops the run.
+                _unmovedByMovementSkill.Remove(hit.TargetId);
                 var pushed = new PushedBody(body, body.GlobalPosition, new Vector3(hit.Push.X, 0f, hit.Push.Y), hit.Reaction.KnockbackDistance,
                     Math.Max(1, hit.Reaction.KnockbackTicks));
                 // A run blast pushing a body again is judged for pinning from where this push starts.
@@ -975,6 +979,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             _separatingFromMovementSkill.Add(pushed.Body);
             _motor.HaltSkillMoves();
         }
+    }
+
+    /// <summary>Whether this tick's <c>MoveAndSlide</c> met a wall of static world geometry (not a body, not the floor).</summary>
+    private bool SlidIntoStaticWall()
+    {
+        var minWall = Mathf.Cos(FloorMaxAngle);
+        for (var i = 0; i < GetSlideCollisionCount(); i++)
+        {
+            // Freed here, not by the GC (see BodyContacts.Probe).
+            using var hit = GetSlideCollision(i);
+            if (hit.GetCollider() is CollisionObject3D and not CharacterBody3D and var other && (other.CollisionLayer & StaticWorldLayers) != 0
+                && hit.GetNormal().Dot(UpDirection) < minWall) return true;
+        }
+        return false;
     }
 
     /// <summary>Whether a short move of the pushed body along its push runs into static world geometry (not another body).</summary>
@@ -1258,8 +1276,42 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         AddChild(_superArmorCue);
     }
 
+    private MeshInstance3D? _runBlastCue;
+    private long _runBlastCueUntilTick = long.MinValue;
+
+    /// <summary>Ticks the placeholder run blast cue (a flat translucent slab over the blast's box) shows after each blast.</summary>
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int RunBlastCueTicks { get; set; } = 6;
+
+    /// <summary>The placeholder run blast cue is showing: a run blast went off within the last <see cref="RunBlastCueTicks"/> ticks.</summary>
+    public bool RunBlastCueShown => _runBlastCue?.Visible == true;
+
+    private void ShowRunBlastCue(SkillHit blast)
+    {
+        if (RunBlastCueTicks <= 0) return;
+        var size = ToGodot(blast.HitboxSize);
+        var centre = ToGodot(blast.HitboxOffset);
+        _runBlastCue ??= new MeshInstance3D
+        {
+            Name = "RunBlastCue",
+            Mesh = new BoxMesh(),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.95f, 0.9f, 0.7f, 0.35f),
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        if (_runBlastCue.GetParent() is null) AddChild(_runBlastCue);
+        ((BoxMesh)_runBlastCue.Mesh).Size = new Vector3(Mathf.Abs(size.X), 0.04f, Mathf.Abs(size.Z));
+        _runBlastCue.Position = new Vector3(centre.X, 0.05f, centre.Z);
+        _runBlastCue.Visible = true;
+        _runBlastCueUntilTick = _lastStepTick + RunBlastCueTicks;
+    }
+
     private void UpdateVisual()
     {
+        if (_runBlastCue is not null) _runBlastCue.Visible = _lastStepTick < _runBlastCueUntilTick;
         // Stow first: on the tick an attack press draws, the swing's pose must win.
         // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.
         _holsterPose?.Apply(_motor.Holstered);

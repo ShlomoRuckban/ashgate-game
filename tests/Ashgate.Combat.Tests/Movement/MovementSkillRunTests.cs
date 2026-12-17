@@ -355,7 +355,7 @@ public class MovementSkillRunTests
     }
 
     [Fact]
-    public void Six_run_ticks_in_a_row_under_half_the_run_speed_end_it_into_the_whole_recovery()
+    public void Six_run_ticks_in_a_row_against_a_wall_under_half_the_run_speed_end_it_into_the_whole_recovery()
     {
         var r = new Rig();
         var start = r.LongDodgeCharge();
@@ -366,25 +366,126 @@ public class MovementSkillRunTests
         for (var i = 0; i < 5; i++)
         {
             r.Sim.Tick(W, 0f);
-            r.Motor.TrackRunProgress(step * 0.49f);
+            r.Motor.TrackRunProgress(step * 0.49f, true);
         }
         r.Sim.Tick(W, 0f);
-        r.Motor.TrackRunProgress(step * 0.5f);
+        r.Motor.TrackRunProgress(step * 0.5f, true);
         for (var i = 0; i < 5; i++)
         {
             r.Sim.Tick(W, 0f);
-            r.Motor.TrackRunProgress(0f);
+            r.Motor.TrackRunProgress(0f, true);
         }
         AssertRunning(r);
 
         r.Sim.Tick(W, 0f);
-        r.Motor.TrackRunProgress(0f);
+        r.Motor.TrackRunProgress(0f, true);
 
         Assert.False(r.Motor.IsRunning);
         Assert.True(r.InCharge);
         Assert.Equal(Vector2.Zero, r.Ground);
         r.Sim.Tick(W, 0f);
         AssertWholeRecovery(r, W);
+    }
+
+    [Fact]
+    public void A_body_in_the_way_never_stalls_the_run()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+
+        for (var i = 0; i < 30; i++)
+        {
+            r.Sim.Tick(W, 0f);
+            r.Motor.TrackRunProgress(0f, false);
+        }
+
+        AssertRunning(r);
+    }
+
+    /// <summary>The blast (window 0-0, every 10 ticks) starts and is live on run ticks 0, 10 and 20 only, and never outside the run.</summary>
+    [Fact]
+    public void The_run_blast_is_live_and_starts_on_its_window_every_interval()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 19, W);
+        Assert.False(r.Motor.IsRunBlastLive);
+        Assert.False(r.Motor.RunBlastStartsNow);
+
+        var starts = new List<int>();
+        for (var i = 0; i < 30; i++)
+        {
+            r.Sim.Tick(W, 0f);
+            Assert.True(r.Motor.IsRunning);
+            Assert.Equal(r.Motor.RunBlastStartsNow, r.Motor.IsRunBlastLive);
+            if (r.Motor.RunBlastStartsNow) starts.Add(r.Motor.RunTick);
+        }
+        Assert.Equal([0, 10, 20], starts);
+
+        r.Sim.HoldDodge = false;
+        r.Sim.Tick(W, 0f);
+        Assert.False(r.Motor.IsRunBlastLive);
+    }
+
+    [Fact]
+    public void A_skill_without_a_blast_has_no_live_blast()
+    {
+        var r = new Rig(run: false);
+        Assert.False(r.Motor.IsRunBlastLive);
+        Assert.False(r.Motor.RunBlastStartsNow);
+    }
+
+    /// <summary>Letting go of the keys and clicking on the same tick starts L1 on that tick, as a click with the keys held does.</summary>
+    [Fact]
+    public void Releasing_shift_and_clicking_on_the_same_tick_starts_L1_at_once()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+        AssertRunning(r);
+
+        r.Sim.HoldDodge = false;
+        var events = r.Sim.Tick(W, 0f, CommandKind.AttackLeft);
+
+        Assert.True(events.HasFlag(MotorEvents.AttackStarted));
+        Assert.Equal(new ChainStep(AttackButton.Left, 1), r.Motor.Chain.Step);
+        Assert.False(r.InCharge);
+    }
+
+    /// <summary>The grace holds the release tick and the one after: Shift let go, then pressed again (a dodge) a tick later, dodges.</summary>
+    [Fact]
+    public void Releasing_shift_and_dodging_on_the_next_tick_dodges_at_once()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+
+        r.Sim.HoldDodge = false;
+        r.Sim.Tick(W, 0f);
+        Assert.True(r.InCharge && !r.Motor.IsRunning);
+        r.Sim.HoldDodge = true;
+        var events = r.Sim.Tick(W, 0f, CommandKind.Dodge);
+
+        Assert.True(events.HasFlag(MotorEvents.DodgeStarted));
+        Assert.Equal(MotorState.Dodging, r.Motor.State);
+    }
+
+    /// <summary>Two ticks after the release the grace is over: a click waits for the recovery's end.</summary>
+    [Fact]
+    public void A_click_two_ticks_after_the_release_waits_for_the_recovery()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+
+        r.Sim.HoldDodge = false;
+        r.Sim.Tick(W, 0f);
+        r.Sim.Tick(W, 0f);
+        var events = r.Sim.Tick(W, 0f, CommandKind.AttackLeft);
+
+        Assert.False(events.HasFlag(MotorEvents.AttackStarted));
+        Assert.True(r.InCharge);
     }
 
     [Fact]

@@ -485,7 +485,8 @@ public sealed class CharacterMotor
             actions.DropHolster();
             StartDodge(input, press);
             events |= MotorEvents.DodgeStarted;
-            if (_onFloor && input.DodgeHeld && skills is not null && skills.TryFindMovementLongPress(press, out var charge))
+            // Holstered, a long W+Shift stays a plain dodge: the charge fires holstered only from its key.
+            if (_onFloor && !Holstered && input.DodgeHeld && skills is not null && skills.TryFindMovementLongPress(press, out var charge))
                 BeginLongPress(LongPressFrom.Dodge, charge);
         }
 
@@ -1033,6 +1034,8 @@ public sealed class CharacterMotor
         if (!directionHeld) return false;
         var airborne = !_onFloor;
         var read = skills.ReadLongPress(candidate, airborne);
+        // A learned movement skill refused for its cooldown or MP shows the same cue as a refused key; the dodge goes on.
+        if (from == LongPressFrom.Dodge && read.Refusal.DimsSlot()) skills.CountRefusedLongPress(read);
         if (read.Outcome != SkillPressOutcome.Fire || !TryStartSkill(input, actions, attacks, skills, read.Skill!, candidate.Press, airborne, out started)) return false;
         skills.UseKeysFor(candidate.SkillId);
         // The movement skill goes along the dodge it cut short.

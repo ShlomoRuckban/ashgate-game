@@ -293,6 +293,58 @@ public class MovementSkillMotorTests
         Assert.Empty(r.Sim.SkillStarts());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_long_dodge_refused_for_cooldown_or_mp_counts_one_spent_press_on_the_threshold_and_the_dodge_goes_on(bool cooldown)
+    {
+        var r = new Rig();
+        if (cooldown) r.User.Cooldowns.Start(ChargeId, 100);
+        else r.User.Mp.Set(0);
+        r.Sim.HoldDodge = true;
+        r.Sim.Tick(W, 0f, CommandKind.Dodge);
+        var dodge = r.Sim.Now;
+        var spent = new List<(long Tick, int Count)>();
+        while (r.Sim.Now < dodge + 30)
+        {
+            r.Sim.Tick(W, 0f);
+            spent.Add((r.Sim.Now, r.Sim.Skills!.SpentPresses));
+        }
+        Assert.Equal(dodge + 17, spent.First(x => x.Count > 0).Tick);
+        Assert.Equal(1, spent[^1].Count);
+        Assert.Equal(ChargeId, r.Sim.Skills!.LastSpentSkillId);
+        Assert.Empty(r.Sim.SkillStarts());
+    }
+
+    [Fact]
+    public void Unlearned_a_long_dodge_counts_no_spent_press()
+    {
+        var r = new Rig(learned: false);
+        r.User.Mp.Set(0);
+        r.Sim.HoldDodge = true;
+        r.Sim.Tick(W, 0f, CommandKind.Dodge);
+        var dodge = r.Sim.Now;
+        while (r.Sim.Now < dodge + 30) r.Sim.Tick(W, 0f);
+        Assert.Equal(0, r.Sim.Skills!.SpentPresses);
+    }
+
+    [Fact]
+    public void Holstered_a_long_dodge_stays_a_dodge_with_no_spent_press_and_the_weapons_stowed()
+    {
+        var r = new Rig();
+        r.Sim.Tick(CommandKind.Holster);
+        Assert.True(r.Motor.Holstered);
+        var mp = r.User.Mp.Current;
+        r.Sim.HoldDodge = true;
+        r.Sim.Tick(W, 0f, CommandKind.Dodge);
+        var dodge = r.Sim.Now;
+        while (r.Sim.Now < dodge + 30) r.Sim.Tick(W, 0f);
+        Assert.Empty(r.Sim.SkillStarts());
+        Assert.True(r.Motor.Holstered);
+        Assert.Equal(mp, r.User.Mp.Current);
+        Assert.Equal(0, r.Sim.Skills!.SpentPresses);
+    }
+
     [Fact]
     public void A_halt_outside_a_skill_does_nothing()
     {

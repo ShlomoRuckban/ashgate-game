@@ -1456,3 +1456,160 @@ public sealed class ShieldChargeKillsPinnedGruntScenario : Scenario
             .End(Last);
     }
 }
+
+/// <summary>
+/// A long W+Shift with the charge learned but refused (on cooldown, or short of MP) stays a normal dodge and counts as a spent
+/// press on the threshold tick, so the skillbar shows its "not ready" cue; unlearned, a long W+Shift counts nothing.
+/// </summary>
+public abstract class ShieldChargeLongPressCueScenario : Scenario
+{
+    protected const int Press = 10;
+    // Long enough for the threshold of the last dodge in every variant; the lane may end at a wall, which doesn't matter here.
+    private const int Last = 170;
+
+    private readonly List<int> _dodgeStarts = [];
+    private readonly List<int> _spentAt = [];
+    private bool _wasDodging;
+    private int _lastSpent;
+    private int _chargesSeen;
+    private bool _wasCharging;
+    private int _cueFrame = -1;
+
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    protected abstract bool Learned { get; }
+    protected abstract int MpAtStart { get; }
+    /// <summary>Charges a long press fires before the refused one (the first long press fires it, starting its cooldown).</summary>
+    protected abstract int ChargesBefore { get; }
+    protected virtual void Presses(ScenarioScript s) => s.Press(Press, InputActions.MoveForward).Press(Press, InputActions.Dodge);
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                ChargeLane.Place(ctx);
+                if (Learned) ChargeWatch.Learn(ctx);
+                if (MpAtStart >= 0) SkillBench.Progress(ctx).User.Mp.Set(MpAtStart);
+                _lastSpent = DodgeSetup.Player(ctx).SpentSkillPresses;
+            }, $"player in the open lane, the charge {(Learned ? "learned" : "not learned")}, MP {(MpAtStart >= 0 ? MpAtStart.ToString() : "full")}");
+        Presses(s);
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                var player = DodgeSetup.Player(ctx);
+                var motor = player.Motor;
+                var dodging = motor.State == MotorState.Dodging;
+                if (dodging && !_wasDodging) _dodgeStarts.Add(ctx.Frame);
+                _wasDodging = dodging;
+                var charging = motor.State == MotorState.Attacking && motor.Chain.Skill?.Id == ChargeWatch.ChargeId;
+                if (charging && !_wasCharging) _chargesSeen++;
+                _wasCharging = charging;
+                var spent = player.SpentSkillPresses;
+                for (var i = _lastSpent; i < spent; i++) _spentAt.Add(ctx.Frame);
+                _lastSpent = spent;
+                if (_cueFrame < 0 && SkillbarBench.Hud(ctx).NotReadyShown) _cueFrame = ctx.Frame;
+            }, "watch dodges, charges, spent presses and the cue");
+        s.Check(Last, "setup: the expected dodges ran", ctx =>
+            {
+                ctx.Log($"dodges at {string.Join(", ", _dodgeStarts)}; charges {_chargesSeen}; spent presses at {string.Join(", ", _spentAt)}; cue first shown {_cueFrame}");
+                return _dodgeStarts.Count == ChargesBefore + 1 && _chargesSeen == ChargesBefore;
+            });
+        Expect(s, Last);
+        s.Release(Last, InputActions.MoveForward).Release(Last, InputActions.Dodge).End(Last);
+    }
+
+    protected virtual void Expect(ScenarioScript s, int last) => s
+        .Check(last, "the refused long press counted one spent press, exactly on the threshold tick (the last dodge's tick 17)", _ =>
+            _spentAt.Count == 1 && _spentAt[0] == _dodgeStarts[^1] + 17)
+        .Check(last, "the not-ready cue showed on that same frame (the HUD draws after the tick)", _ => _spentAt.Count == 1 && _cueFrame == _spentAt[0]);
+
+    protected bool NothingSpent => _spentAt.Count == 0 && _cueFrame < 0;
+}
+
+/// <summary>The first long W+Shift fires the charge; after it ends, a second one (W still held) is refused for the cooldown.</summary>
+public sealed class ShieldChargeLongPressNotReadyCueScenario : ShieldChargeLongPressCueScenario
+{
+    private const int Again = 80;
+
+    public override string Name => "shield_charge_long_press_not_ready_cue";
+    protected override bool Learned => true;
+    protected override int MpAtStart => -1;
+    protected override int ChargesBefore => 1;
+
+    protected override void Presses(ScenarioScript s) => s
+        .Press(Press, InputActions.MoveForward).Press(Press, InputActions.Dodge)
+        .Release(Again - 10, InputActions.Dodge)
+        .Press(Again, InputActions.Dodge);
+}
+
+/// <summary>MP 0 with the charge's cooldown ready: the long W+Shift is refused for MP.</summary>
+public sealed class ShieldChargeLongPressShortMpCueScenario : ShieldChargeLongPressCueScenario
+{
+    public override string Name => "shield_charge_long_press_short_mp_cue";
+    protected override bool Learned => true;
+    protected override int MpAtStart => 0;
+    protected override int ChargesBefore => 0;
+}
+
+/// <summary>Control: unlearned, a long W+Shift is a plain dodge and counts no spent press.</summary>
+public sealed class ShieldChargeLongPressUnlearnedNoCueScenario : ShieldChargeLongPressCueScenario
+{
+    public override string Name => "shield_charge_long_press_unlearned_no_cue";
+    protected override bool Learned => false;
+    protected override int MpAtStart => -1;
+    protected override int ChargesBefore => 0;
+
+    protected override void Expect(ScenarioScript s, int last) =>
+        s.Check(last, "no spent press and no cue", _ => NothingSpent);
+}
+
+/// <summary>
+/// Holstered with the charge learned and ready, W and Shift held 30 frames: a plain dodge, the weapons stay stowed and no MP
+/// is spent; the charge fires holstered only from its key.
+/// </summary>
+public sealed class ShieldChargeHolsteredLongDodgeScenario : Scenario
+{
+    private const int Holster = 5;
+    private const int Press = 15;
+    private const int Last = 60;
+
+    private readonly ChargeWatch _w = new();
+    private int _mp = -1;
+    private bool _drawn;
+
+    public override string Name => "shield_charge_holstered_long_dodge";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                ChargeLane.Place(ctx);
+                ChargeWatch.Learn(ctx);
+            }, "player in the open lane, the charge learned")
+            .Tap(Holster, InputActions.Holster)
+            .At(Press - 1, ctx =>
+            {
+                if (!DodgeSetup.Player(ctx).Motor.Holstered) throw new ScenarioFailure("setup: the player didn't holster");
+                _mp = SkillBench.Mp(ctx);
+            }, "holstered, MP noted")
+            .Press(Press, InputActions.MoveForward)
+            .Press(Press, InputActions.Dodge);
+        for (var f = Press; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _drawn |= !DodgeSetup.Player(ctx).Motor.Holstered;
+            }, "watch");
+        s.Check(Last, "setup: the dodge ran", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; drawn at some frame {_drawn}; MP {_mp} -> {SkillBench.Mp(ctx)}");
+                return _w.DodgeFrame > 0 && _w.DodgeEndFrame > 0;
+            })
+            .Check(Last, "no charge, still holstered throughout, MP not spent", ctx =>
+                _w.ChargeFrame < 0 && !_drawn && SkillBench.Mp(ctx) >= _mp)
+            .Release(Last, InputActions.MoveForward)
+            .Release(Last, InputActions.Dodge)
+            .End(Last);
+    }
+}

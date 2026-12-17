@@ -196,18 +196,28 @@ public static class DevCheats
         }));
 
         registry.Register(new ConsoleCommand("level", "[level]",
-            $"Sets the player's level (1 to {LevelTuning.LevelCap}) with no EXP toward the next. No argument shows level and EXP.", args =>
+            $"Sets the player's level (1 to {LevelTuning.LevelCap}) with no EXP toward the next. A lower level also resets the skills " +
+            "(every point back, as the skill window's reset; not during a dungeon run). No argument shows level and EXP.", args =>
         {
             args.ExpectAtMost(1);
             if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var reset = "";
             if (args.Count == 1)
             {
                 var level = WholeNumber(args, 0);
                 if (level < 1 || level > LevelTuning.LevelCap) throw new CommandArgException($"Level must be from 1 to {LevelTuning.LevelCap}.");
+                if (level < skills.Level.Level)
+                {
+                    if (skills.Tree.Reset(Run.RunState.Current is not null, out var unlearned) != SkillTreeResult.Done)
+                        return CommandResult.Error("Can't lower the level during a dungeon run: it resets the skills.");
+                    reset = unlearned.Count == 0
+                        ? " Skills reset: every point is back."
+                        : $" Skills reset: every point is back; unlearned {string.Join(", ", unlearned)} (and taken off the skillbar).";
+                }
                 skills.Level.SetLevel(level, 0);
                 PlayerController.Local?.ApplyLevelGains();
             }
-            return CommandResult.Success(LevelReport(skills) + OwedText(skills));
+            return CommandResult.Success(LevelReport(skills) + reset + OwedText(skills));
         }));
 
         registry.Register(new ConsoleCommand("exp", "<amount>", "Gives the player EXP, levelling up as it covers (nothing past the level cap).", args =>

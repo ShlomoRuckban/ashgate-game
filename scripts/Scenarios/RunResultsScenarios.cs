@@ -315,10 +315,11 @@ public sealed class RunGradeBadgeResultsScenario : Scenario
             _rowsExpected = string.Join("; ", new[] { GradeCategory.ClearTime, GradeCategory.MaxCombo, GradeCategory.DamageTaken, GradeCategory.RevivesUsed }
                     .Select(c => $"{RunResultsPanel.ValueText(c, expected.Values)} | {expected.For(c)}"))
                 + $"; {RunResultsPanel.OverallText(expected.Overall)}"
-                + $"; {RunResultsPanel.RewardText(expected.Reward, RunExp.Amount(Limits.Sanitized(out _).BaseExp, expected.Reward.ExpMultiplier))}";
-            // The literal text for three rows, so a formatter mistake can't hide behind comparing it with itself.
+                + $"; {RunResultsPanel.RewardText(expected.Reward, RunExp.Amount(Limits.Sanitized(out _).BaseExp, expected.Reward.ExpMultiplier), run.KillExpOf(player), false)}";
+            // The literal text for three rows, so a formatter mistake can't hide behind comparing it with itself (the scripted
+            // kill of the final boss gives its 100 kill EXP).
             if (results.RowText(GradeCategory.DamageTaken) != "15% of max HP | D" || results.RowText(GradeCategory.RevivesUsed) != "0 | S"
-                || results.RewardLabel.Text != "EXP +270 (x0.9)   Reward chests: 1")
+                || results.RewardLabel.Text != "EXP +270 (x0.9) + 100 from kills   Reward chests: 1")
                 _rowsSeen += " (literal rows differ)";
         }
         if (after == results.ButtonDelayFrames - 1)
@@ -716,13 +717,15 @@ public sealed class ResultsLastHitComboScenario : Scenario
 /// used (recorded in the run's tracker), the player's out and the final room's last enemy dying land on one tick, the out
 /// first: a scripted landed hit kills the player before the hit pipeline runs, which then resolves the player's finisher on
 /// the boss, taken to its last phase first by scripted hits. The finisher's combo (1) still counts, though the player went out on that tick. The run ends as cleared: the results screen opens with the player's grades (3 revives used), the run failed panel
-/// never opens, and the revive panel under it says "No revives left".
+/// never opens, and the revive panel under it says "No revives left". The boss's kill EXP counts though the player went out
+/// on that tick, and the clear's EXP is paid too.
 /// </summary>
 public sealed class ResultsClearOnLastOutTickScenario : Scenario
 {
     private const int Last = 800;
 
     private readonly ResultsBench _b = new();
+    private Enemy? _boss;
     private Hitbox? _finisher;
     private int _strikeFrame = -1;
     private int _outFrame = -1;
@@ -763,6 +766,15 @@ public sealed class ResultsClearOnLastOutTickScenario : Scenario
                 return _b.FailFrame < 0 && !_failedEverOpen
                     && _atEnd == $"results True, report True, revives row '3 | C', combo row '1 | D', tracker combo 1, outcome Cleared, life Out, revive panel open True, shown False, '{RevivePanel.DetailText(false, null)}'";
             })
+            .Check(Last, "the boss's kill EXP counted though the player went out on its tick, and the clear's EXP was paid", ctx =>
+            {
+                var run = DungeonBench.Run(ctx);
+                var player = ResultsBench.Player(run);
+                var total = Skills.SkillSession.For(player.PlayerId).Level.TotalExp;
+                ctx.Log($"total EXP {total}, boss kill EXP {_boss?.KillExp}, kills {run.KillExpOf(player)}, run EXP {run.RunExpOf(player)}");
+                return _boss is { KillExp: > 0 } boss && run.RunExpOf(player) is > 0 and var paid
+                    && run.KillExpOf(player) == boss.KillExp && total == boss.KillExp + paid;
+            })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);
     }
@@ -786,6 +798,7 @@ public sealed class ResultsClearOnLastOutTickScenario : Scenario
         if (_strikeFrame < 0 && ctx.Frame > _b.StartFrame + 2 && ResultsBench.Standing(run.Rooms[ResultsBench.FinalRoom]) is { } boss
             && ResultsBench.InLastPhase(ctx, boss, ref _met))
         {
+            _boss = boss;
             player.GodMode = false;
             player.ApplyHit(new HitEvent(0, player.GetInstanceId(), "scenario_tie_kill", player.Life.Hp, HitOutcome.Hit, ResultsBench.Tick, new HitReaction(0, 0f, 1)));
             ResultsBench.StrikeNow(_finisher!, boss);

@@ -32,13 +32,14 @@ public sealed class RunExp
 
     /// <summary>
     /// The EXP <paramref name="playerId"/> gets for an enemy killed during <paramref name="run"/>: the enemy kind's
-    /// <paramref name="killExp"/> while the run is still running and the player is in it (out players too), else 0.
-    /// The final room's last kill comes before the clear that ends the run, so it counts.
+    /// <paramref name="killExp"/> when the player is in the run (out players too) and the run still counts the kill's
+    /// <paramref name="worldTick"/> (<see cref="RunTracker.CountsAt"/>: running, or ended on or after that tick), else 0.
+    /// So a kill on the tick the run ends counts, whichever came first: the final clear, or the last player going out.
     /// </summary>
-    public static int ForKill(RunTracker? run, ulong playerId, int killExp)
+    public static int ForKill(RunTracker? run, ulong playerId, int killExp, long worldTick)
     {
-        if (run is not { Outcome: RunOutcome.Running } || killExp <= 0) return 0;
-        return run.StatsOf(playerId) is null ? 0 : killExp;
+        if (run is null || killExp <= 0) return 0;
+        return run.CountsAt(playerId, worldTick) ? killExp : 0;
     }
 
     public bool HasClaimed(ulong playerId) => _claimed.ContainsKey(playerId);

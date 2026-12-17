@@ -215,6 +215,12 @@ public sealed class RunTracker
         EndTick = _players.Max(p => p.OutTick);
     }
 
+    /// <summary>
+    /// Whether the run still counts <paramref name="playerId"/>'s events on <paramref name="worldTick"/>: the player is in
+    /// it and the run is running, or it ended on or after that tick (the same rule as the run's other records).
+    /// </summary>
+    public bool CountsAt(ulong playerId, long worldTick) => Accepts(playerId, worldTick, out _);
+
     private bool AcceptsLifeEvent(ulong playerId, long worldTick, [NotNullWhen(true)] out PlayerRunStats? stats) =>
         Accepts(playerId, worldTick, out stats) && !stats.IsOut && worldTick >= stats.LastLifeTick;
 

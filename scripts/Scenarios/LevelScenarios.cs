@@ -131,7 +131,9 @@ public sealed class RunExpOnFinalGradeScenario : Scenario
                 var grade = run.FinalGrade(player);
                 _expectedText = grade is null
                     ? "no grade"
-                    : $"{RunResultsPanel.RewardText(grade.Reward, RunExp.Amount(run.Grades.BaseExp, grade.Reward.ExpMultiplier))} | {RunResultsPanel.LevelText(level.Level, 1)}";
+                    : $"{RunResultsPanel.RewardText(grade.Reward, RunExp.Amount(run.Grades.BaseExp, grade.Reward.ExpMultiplier), _boss!.KillExp, false)} | {RunResultsPanel.LevelText(level.Level, 1)}";
+                // The kill EXP named literally, so the line can't drop it and still match a text built the same way.
+                if (!results.RewardLabel.Text.Contains($"+ {_boss!.KillExp} from kills")) _shownText += " (kill EXP not named)";
             }
             if (ctx.Frame == _shownFrame + WaitAfterShown || ctx.Frame == Last)
             {
@@ -326,9 +328,87 @@ public sealed class LevelConsoleScenario : Scenario
             return _afterLevel == _expectedAfterLevel && SkillWindowBench.Window(ctx).IsOpen;
         })
         .Screenshot(8, "level_10_window")
+        .Check(9, "at the level cap the results screen's reward line says EXP max, as the HUD does", ctx =>
+        {
+            var line = RunResultsPanel.RewardText(new Combat.Run.GradeReward(1.5, 3), 450, 100, atCap: true);
+            ctx.Log(line);
+            return line == $"{LevelHud.MaxText}   Reward chests: 3";
+        })
         .End(10);
 
-    private static Dev.DevConsole Console(ScenarioContext ctx) =>
+    internal static Dev.DevConsole Console(ScenarioContext ctx) =>
         ctx.Tree.Root.GetNodeOrNull<Dev.DevConsole>("DevTools/DevConsole") ?? throw new ScenarioFailure("no DevTools/DevConsole under the root");
+}
+
+/// <summary>
+/// The console's level-down resets the skills like the skill window's reset (M5.4a working assumption 8): at level 5 a test
+/// skill is learned and put in slot 4 and the launcher raised to rank 2; <c>level 1</c> unlearns the test skill, puts the
+/// launcher back at rank 1, refunds every point (0 spent, level 1's 0 available) and empties slot 4, and the reply says so.
+/// During a dungeon run the level-down is refused and nothing changes.
+/// </summary>
+public sealed class LevelDownResetsSkillsScenario : Scenario
+{
+    private readonly List<string> _replies = [];
+    private string? _before;
+    private string? _inRun;
+    private string? _after;
+
+    public override string Name => "level_down_resets_skills";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, ctx =>
+        {
+            SkillWindowBench.AddTestSkill(ctx, level: 5);
+            Submit(ctx, $"learn {SkillWindowBench.TestId}");
+            Submit(ctx, $"bind 4 {SkillWindowBench.TestId}");
+            Submit(ctx, "learn warrior.launcher 2");
+            _before = State(ctx);
+        }, "level 5: learn the test skill, bind it to slot 4, launcher to rank 2")
+        .Check(1, "set up: the test skill learned in slot 4, launcher rank 2, 2 points spent", ctx =>
+        {
+            ctx.Log(_before ?? "");
+            return _before == $"level 5, {SkillWindowBench.TestId} True, launcher 2, spent 2, available 2, slot 4 {SkillWindowBench.TestId}";
+        })
+        .At(2, ctx =>
+        {
+            var player = DodgeSetup.Player(ctx);
+            Run.RunState.Start(ResultsBench.Tick, [player.GetInstanceId()], 3);
+            var ok = Submit(ctx, "level 1");
+            _inRun = $"ok {ok}, {State(ctx)}";
+            Run.RunState.Leave();
+        }, "a scripted run going: level 1")
+        .Check(2, "during a run the level-down is refused and nothing changes", ctx =>
+        {
+            ctx.Log(_inRun ?? "");
+            return _inRun == $"ok False, {_before}";
+        })
+        .At(3, ctx =>
+        {
+            var ok = Submit(ctx, "level 1");
+            _after = $"ok {ok}, {State(ctx)}";
+        }, "outside a run: level 1")
+        .Check(3, "level 1 reset the skills: the test skill unlearned and off slot 4, launcher rank 1, every point back", ctx =>
+        {
+            ctx.Log(_after ?? "");
+            return _after == "ok True, level 1, warrior.test_cleave False, launcher 1, spent 0, available 0, slot 4 empty"
+                && _replies[^1].Contains("Skills reset") && _replies[^1].Contains(SkillWindowBench.TestId);
+        })
+        .End(5);
+
+    private bool Submit(ScenarioContext ctx, string line)
+    {
+        var result = LevelConsoleScenario.Console(ctx).Submit(line);
+        _replies.Add(result.Message);
+        ctx.Log($"'{line}' -> {(result.Ok ? "ok" : "error")}: {result.Message}");
+        return result.Ok;
+    }
+
+    private static string State(ScenarioContext ctx)
+    {
+        var p = SkillBench.Progress(ctx);
+        return $"level {p.Level.Level}, {SkillWindowBench.TestId} {p.Tree.IsLearned(SkillWindowBench.TestId)}, launcher {p.Tree.Find("warrior.launcher")?.Rank}, "
+            + $"spent {p.Tree.PointsSpent}, available {p.Tree.AvailablePoints(p.Level.SkillPointsEarned)}, slot 4 {p.Bar.SkillAt(4) ?? "empty"}";
+    }
 }
 #endif

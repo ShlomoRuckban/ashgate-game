@@ -58,7 +58,8 @@ public partial class RunResultsPanel : RunEndPanel
             grade.Text = Report is null ? "-" : Report.For(category).ToString();
         }
         OverallLabel.Text = Report is null ? "No grade" : OverallText(Report.Overall);
-        RewardLabel.Text = Report is null ? "" : RewardText(Report.Reward, player is null ? null : Run?.RunExpOf(player));
+        RewardLabel.Text = Report is null || player is null ? ""
+            : RewardText(Report.Reward, Run?.RunExpOf(player), Run?.KillExpOf(player) ?? 0, player.SkillProgress?.Level.AtCap ?? false);
         LevelLabel.Text = player?.SkillProgress is { } progress ? LevelText(progress.Level.Level, Run?.LevelAtStart(player!)) : "";
     }
 
@@ -105,13 +106,17 @@ public partial class RunResultsPanel : RunEndPanel
     public static string OverallText(Grade overall) => $"Overall grade: {overall}";
 
     /// <summary>
-    /// The reward line: the run's EXP with the grade's multiplier ("EXP +270 (x0.9)"), or the multiplier alone before the EXP
-    /// is given (<paramref name="exp"/> null), and the chest count.
+    /// The reward line: the clear's EXP with the grade's multiplier and the run's kill EXP ("EXP +270 (x0.9) + 100 from kills"),
+    /// the multiplier alone before the clear's EXP is given (<paramref name="runExp"/> null), or "EXP max" at the level cap
+    /// (<paramref name="atCap"/>), as the HUD says; then the chest count.
     /// </summary>
-    public static string RewardText(GradeReward reward, int? exp)
+    public static string RewardText(GradeReward reward, int? runExp, int killExp, bool atCap)
     {
         var multiplier = $"x{reward.ExpMultiplier.ToString("0.##", CultureInfo.InvariantCulture)}";
-        var gained = exp is { } e ? $"EXP +{e.ToString(CultureInfo.InvariantCulture)} ({multiplier})" : $"EXP {multiplier}";
+        var kills = killExp > 0 ? $" + {killExp.ToString(CultureInfo.InvariantCulture)} from kills" : "";
+        var gained = atCap ? LevelHud.MaxText
+            : runExp is { } e ? $"EXP +{e.ToString(CultureInfo.InvariantCulture)} ({multiplier}){kills}"
+            : $"EXP {multiplier}{kills}";
         return $"{gained}   Reward chests: {reward.Chests}";
     }
 

@@ -56,7 +56,10 @@ public partial class DungeonRun : Node3D
     private readonly List<string> _problems = [];
     private readonly List<(Room Room, Action<RoomEvent> Handler)> _hooks = [];
     private readonly List<(Room Room, Action<Enemy, long> Handler)> _killHooks = [];
-    private readonly Dictionary<ulong, int> _levelAtStart = [];
+    // Keyed by session record (PlayerController.PlayerId), where the EXP goes; the run's roster uses node instance ids.
+    private readonly Dictionary<long, int> _levelAtStart = [];
+    private readonly Dictionary<long, int> _killExp = [];
+    private readonly Dictionary<long, int> _runExpPaid = [];
     private RunExp? _runExp;
     private DungeonRunFlow _flow = new(new DungeonRunData());
     private Area3D? _start;
@@ -104,10 +107,13 @@ public partial class DungeonRun : Node3D
     public event Action<PlayerController, int, bool, long>? ExpGranted;
 
     /// <summary>The run's EXP <paramref name="player"/> got once the grade was final, or null before (or with no clear).</summary>
-    public int? RunExpOf(PlayerController player) => _runExp?.ClaimedExp(player.GetInstanceId());
+    public int? RunExpOf(PlayerController player) => _runExpPaid.TryGetValue(player.PlayerId, out var exp) ? exp : null;
+
+    /// <summary>The kill EXP <paramref name="player"/> got in this run so far.</summary>
+    public int KillExpOf(PlayerController player) => _killExp.GetValueOrDefault(player.PlayerId);
 
     /// <summary><paramref name="player"/>'s level when the run started, or null (not in the run).</summary>
-    public int? LevelAtStart(PlayerController player) => _levelAtStart.TryGetValue(player.GetInstanceId(), out var level) ? level : null;
+    public int? LevelAtStart(PlayerController player) => _levelAtStart.TryGetValue(player.PlayerId, out var level) ? level : null;
 
     /// <summary>Raised on the world tick a boss room first seals with the player inside.</summary>
     public event Action<Room, long>? EnteredBossRoom;
@@ -175,13 +181,16 @@ public partial class DungeonRun : Node3D
         if (_returnTick >= 0 && tick >= _returnTick && ReturnWhenEnded) ReturnToTestRoom();
     }
 
-    private IEnumerable<PlayerController> Players() => GetTree().GetNodesInGroup(PlayerController.Group).OfType<PlayerController>();
+    /// <summary>One player node per session record, so two nodes sharing a <see cref="PlayerController.PlayerId"/> never get EXP twice.</summary>
+    private IEnumerable<PlayerController> Players() =>
+        GetTree().GetNodesInGroup(PlayerController.Group).OfType<PlayerController>().GroupBy(p => p.PlayerId).Select(g => g.First());
 
     /// <summary>Gives <paramref name="player"/> <paramref name="exp"/> in their session record and applies the level's gains at once.</summary>
     private void Grant(PlayerController player, int exp, bool fromRun, long tick)
     {
         if (exp <= 0) return;
         SkillSession.For(player.PlayerId).Level.AddExp(exp);
+        if (!fromRun) _killExp[player.PlayerId] = _killExp.GetValueOrDefault(player.PlayerId) + exp;
         player.ApplyLevelGains();
         ExpGranted?.Invoke(player, exp, fromRun, tick);
     }
@@ -189,7 +198,7 @@ public partial class DungeonRun : Node3D
     private void OnEnemyKilled(Enemy enemy, long tick)
     {
         foreach (var player in Players())
-            Grant(player, RunExp.ForKill(_run, player.GetInstanceId(), enemy.KillExp), false, tick);
+            Grant(player, RunExp.ForKill(_run, player.GetInstanceId(), enemy.KillExp, tick), false, tick);
     }
 
     /// <summary>Each player's run EXP, once the grade is final; <see cref="RunExp"/> pays each player once.</summary>
@@ -197,7 +206,14 @@ public partial class DungeonRun : Node3D
     {
         if (_runExp is null || _run is null || !_run.IsGradeFinal(tick)) return;
         foreach (var player in Players())
-            if (!_runExp.HasClaimed(player.GetInstanceId())) Grant(player, _runExp.Claim(player.GetInstanceId(), tick), true, tick);
+        {
+            var id = player.GetInstanceId();
+            if (_runExp.HasClaimed(id)) continue;
+            var exp = _runExp.Claim(id, tick);
+            if (!_runExp.HasClaimed(id)) continue;
+            _runExpPaid[player.PlayerId] = exp;
+            Grant(player, exp, true, tick);
+        }
     }
 
     /// <summary>Swaps the grade rules (sanitized; problems are reported as warnings). Scenarios use it for small limits.</summary>
@@ -275,7 +291,9 @@ public partial class DungeonRun : Node3D
                     _run = RunState.Start(GetTree(), e.Tick);
                     _runExp = null;
                     _levelAtStart.Clear();
-                    foreach (var player in Players()) _levelAtStart[player.GetInstanceId()] = SkillSession.For(player.PlayerId).Level.Level;
+                    _killExp.Clear();
+                    _runExpPaid.Clear();
+                    foreach (var player in Players()) _levelAtStart[player.PlayerId] = SkillSession.For(player.PlayerId).Level.Level;
                     RunStarted?.Invoke(e.Tick);
                     break;
                 case RunEventKind.EnteredBossRoom:

@@ -71,6 +71,14 @@ public partial class SkillFile : Resource
     /// <summary>Movement along the facing over stretches of the skill's ticks (below 0: backward), on top of the frames' lunge.</summary>
     [Export] public SkillMoveData[] Moves { get; set; } = [];
 
+    /// <summary>
+    /// A movement skill's run: held past its last active tick, it goes on at that tick's move speed and fires this hit every
+    /// <see cref="RunBlastIntervalTicks"/> (its window counts from each blast's start). Empty: no run.
+    /// </summary>
+    [Export] public SkillHitData? RunBlast { get; set; }
+
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int RunBlastIntervalTicks { get; set; } = Defaults.RunBlastIntervalTicks;
+
     [ExportGroup("Self effects")]
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int GuardWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int GuardWindowEnd { get; set; } = -1;
@@ -146,6 +154,8 @@ public partial class SkillFile : Resource
                 problems.Add($"{Id}: move {i + 1} is missing; dropped");
                 return null;
             }).OfType<SkillMove>().ToArray(),
+            RunBlast = RunBlast?.ToHit(),
+            RunBlastIntervalTicks = RunBlastIntervalTicks,
             MaxRank = MaxRank,
             Ranks = (Ranks ?? []).Select((rank, i) =>
             {

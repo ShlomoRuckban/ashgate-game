@@ -190,6 +190,62 @@ public class SkillSanitizeTests
         Assert.Equal(-0.12f, s.Moves[0].PerTick, 5);
     }
 
+    private static SkillData Runner(SkillRole role = SkillRole.Movement, float distance = 5f) => new()
+    {
+        Id = "warrior.charge", Role = role, MpCost = 10, CooldownTicks = 60,
+        Frames = new AttackData { StartupTicks = 0, ActiveTicks = 20, RecoveryTicks = 8, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None },
+        Moves = [new SkillMove { Ticks = new(0, 19), Distance = distance }],
+        RunBlast = new SkillHit { Window = new(0, 0), Damage = 1, KnockbackDistance = 2f, Mode = Ashgate.Combat.Damage.KnockbackMode.Aside },
+        RunBlastIntervalTicks = 8,
+    };
+
+    [Fact]
+    public void A_movement_skill_keeps_its_run_blast_with_the_last_active_ticks_speed()
+    {
+        var s = Runner().Sanitized(out var problems);
+        Assert.Empty(problems);
+        Assert.True(s.HasRun);
+        Assert.Equal(0.25f, s.RunPerTick, 5);
+        Assert.Equal(8, s.RunBlastIntervalTicks);
+    }
+
+    [Theory]
+    [InlineData(SkillRole.Normal, 5f)]
+    [InlineData(SkillRole.Movement, 0f)]
+    [InlineData(SkillRole.Movement, -2f)]
+    public void A_run_blast_is_dropped_off_a_movement_skill_or_without_a_forward_move_on_the_last_active_tick(SkillRole role, float distance)
+    {
+        var s = Runner(role, distance).Sanitized(out var problems);
+        Assert.False(s.HasRun);
+        Assert.Null(s.Resolve(1).RunBlast);
+        Assert.Single(problems, line => line.Contains(nameof(SkillData.RunBlast)));
+    }
+
+    [Fact]
+    public void A_run_blasts_interval_and_window_are_kept_inside_their_limits()
+    {
+        var s = (Runner() with { RunBlastIntervalTicks = 0 }).Sanitized(out var problems);
+        Assert.Equal(new SkillData().RunBlastIntervalTicks, s.RunBlastIntervalTicks);
+        Assert.Single(problems);
+
+        // The blast's window counts from each blast's start, so it must end before the next one.
+        s = (Runner() with { RunBlastIntervalTicks = 4, RunBlast = Runner().RunBlast! with { Window = new(2, 9) } }).Sanitized(out problems);
+        Assert.Equal(new TickWindow(2, 3), s.RunBlast!.Window);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void A_passive_drops_a_run_blast()
+    {
+        var s = new SkillData
+        {
+            Id = "warrior.toughness", Role = SkillRole.Passive, MpCost = 0, CooldownTicks = 0, RunBlast = new SkillHit(),
+            Passive = [new PassiveEffects { MaxHp = 10 }],
+        }.Sanitized(out var problems);
+        Assert.Null(s.RunBlast);
+        Assert.Single(problems, line => line.Contains(nameof(SkillData.RunBlast)));
+    }
+
     [Fact]
     public void An_ultimate_costs_no_mp_and_has_no_cooldown()
     {

@@ -1,0 +1,342 @@
+using System.Numerics;
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
+using Ashgate.Combat.Players;
+using Ashgate.Combat.Skills;
+using Ashgate.Combat.Tests.Attacks;
+
+namespace Ashgate.Combat.Tests.Movement;
+
+/// <summary>
+/// The movement skill's run (the shield charge's second phase): held past the charge's last active tick it goes on at the
+/// charge's speed with no super armor and no more MP, until the keys are released, an action starts, a hit lands, a halt or
+/// the floor ends; from a skillbar key, that key or W keeps it going.
+/// </summary>
+public class MovementSkillRunTests
+{
+    private const string ChargeId = "warrior.charge";
+    private const string PokeId = "warrior.poke";
+    private const int Slot = 3;
+    private const int PokeSlot = 4;
+    private const int RecoveryTicks = 8;
+
+    private static readonly Vector2 W = new(0, 1);
+
+    // 5 m over ticks 0-19 is 15 m/s.
+    private const float ChargeSpeed = 5f / 20f * 60f;
+
+    /// <summary>28 ticks, 5 m along the facing over ticks 0-19 with super armor, then the run (a blast every 10 ticks); cooldown 30.</summary>
+    private static SkillData Charge(bool run = true) => new SkillData
+    {
+        Id = ChargeId, Role = SkillRole.Movement, StartsOn = SkillStart.Ground, MpCost = 10, CooldownTicks = 30,
+        Frames = new AttackData
+        {
+            StartupTicks = 2, ActiveTicks = 18, RecoveryTicks = RecoveryTicks, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None,
+            CancelledBy = AttackCancels.None, LungeDistance = 0f, MoveSpeedFactor = 0f, TurnSpeedFactor = 0f, Damage = 0,
+        },
+        Moves = [new SkillMove { Ticks = new(0, 19), Distance = 5f }],
+        SuperArmorWindow = new(0, 19),
+        KeepsSuperArmorWhenHalted = true,
+        RunBlast = run ? new SkillHit { Window = new(0, 0), Damage = 2, KnockbackDistance = 2f, Mode = KnockbackMode.Aside } : null,
+        RunBlastIntervalTicks = 10,
+    }.Sanitized(out _);
+
+    private static SkillData Poke() => new SkillData { Id = PokeId, MpCost = 5, CooldownTicks = 60, Hits = [new SkillHit()] }.Sanitized(out _);
+
+    private sealed class Rig
+    {
+        public Rig(bool run = true)
+        {
+            var charge = Charge(run);
+            var poke = Poke();
+            User = new SkillUser(new MpTuning { MaxMp = 100, RegenPerSecond = 0 });
+            Sim = new AttackSim(AttackSim.Chain(), skills: buffer => new BufferedSkillActions(buffer,
+                new SkillInput([charge, poke], id => id == ChargeId ? charge.Resolve(1) : id == PokeId ? poke.Resolve(1) : null, new SkillInputTuning()),
+                User, slot => slot switch { Slot => ChargeId, PokeSlot => PokeId, _ => null }, movementSkillId: ChargeId));
+        }
+
+        public SkillUser User { get; }
+
+        public AttackSim Sim { get; }
+
+        public CharacterMotor Motor => Sim.Motor;
+
+        public Vector2 Ground => new(Motor.Velocity.X, Motor.Velocity.Z);
+
+        public bool InCharge => Motor.State == MotorState.Attacking && Motor.Chain.Skill?.Id == ChargeId;
+
+        /// <summary>W and Shift held from a dodge press: the charge starts on the dodge's tick 17. Returns the charge's first tick.</summary>
+        public long LongDodgeCharge()
+        {
+            Sim.HoldDodge = true;
+            Sim.Tick(W, 0f, CommandKind.Dodge);
+            var dodge = Sim.Now;
+            while (Sim.Now < dodge + 17) Sim.Tick(W, 0f);
+            Assert.Equal([(dodge + 17, ChargeId)], Sim.SkillStarts());
+            return dodge + 17;
+        }
+
+        /// <summary>Ticks with <paramref name="move"/> held until the charge's tick <paramref name="chargeTick"/> (from <paramref name="start"/>).</summary>
+        public void Until(long start, int chargeTick, Vector2 move)
+        {
+            while (Sim.Now < start + chargeTick) Sim.Tick(move, 0f);
+        }
+    }
+
+    private static void AssertRunning(Rig r)
+    {
+        Assert.True(r.Motor.IsRunning, $"running on {r.Sim.Now}: state {r.Motor.State}, tick {r.Motor.Chain.Tick}");
+        Assert.False(r.Motor.HasSuperArmor);
+        Assert.Equal(ChargeSpeed, r.Ground.Length(), 3);
+        Assert.True(Vector2.Dot(Vector2.Normalize(r.Ground), MoveMath.ToWorld(W, 0f)) > 0.9999f, $"{r.Ground} goes forward");
+    }
+
+    /// <summary>After the run's last tick: <see cref="RecoveryTicks"/> ticks standing still in the skill's recovery, then free.</summary>
+    private static void AssertWholeRecovery(Rig r, Vector2 move)
+    {
+        for (var i = 0; i < RecoveryTicks; i++)
+        {
+            Assert.True(r.InCharge && !r.Motor.IsRunning, $"recovery tick {i}: state {r.Motor.State}, running {r.Motor.IsRunning}");
+            Assert.Equal(AttackPhase.Recovery, r.Motor.Chain.Phase);
+            Assert.Equal(Vector2.Zero, r.Ground);
+            r.Sim.Tick(move, 0f);
+        }
+        Assert.False(r.InCharge);
+    }
+
+    [Fact]
+    public void Held_W_and_Shift_past_the_charge_keep_it_running_at_the_charge_speed_with_no_super_armor_and_no_more_mp()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        var mp = r.User.Mp.Current;
+        Assert.Equal(90, mp);
+        r.Until(start, 19, W);
+        Assert.True(r.Motor.HasSuperArmor);
+        Assert.False(r.Motor.IsRunning);
+
+        for (var i = 0; i < 120; i++)
+        {
+            r.Sim.Tick(W, 0f);
+            AssertRunning(r);
+            Assert.Equal(i, r.Motor.RunTick);
+            // The chain holds on the first recovery tick, past the hit's and the super armor's windows.
+            Assert.Equal(20, r.Motor.Chain.Tick);
+        }
+        Assert.Equal(mp, r.User.Mp.Current);
+        Assert.Single(r.Sim.SkillStarts());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Releasing_Shift_or_W_ends_the_run_into_the_whole_recovery(bool releaseShift)
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+        AssertRunning(r);
+
+        if (releaseShift) r.Sim.HoldDodge = false;
+        var move = releaseShift ? W : Vector2.Zero;
+        r.Sim.Tick(move, 0f);
+
+        AssertWholeRecovery(r, move);
+    }
+
+    [Fact]
+    public void Released_before_the_charge_ends_there_is_no_run_and_the_charge_runs_its_28_ticks()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 10, W);
+        r.Sim.HoldDodge = false;
+        while (r.Sim.Now < start + 27)
+        {
+            r.Sim.Tick(W, 0f);
+            Assert.False(r.Motor.IsRunning);
+        }
+        Assert.True(r.InCharge);
+        r.Sim.Tick(W, 0f);
+        Assert.False(r.InCharge);
+    }
+
+    [Fact]
+    public void A_skill_without_a_run_blast_never_runs()
+    {
+        var r = new Rig(run: false);
+        var start = r.LongDodgeCharge();
+        while (r.Sim.Now < start + 27)
+        {
+            r.Sim.Tick(W, 0f);
+            Assert.False(r.Motor.IsRunning);
+        }
+        r.Sim.Tick(W, 0f);
+        Assert.False(r.InCharge);
+    }
+
+    [Fact]
+    public void From_a_key_the_key_or_W_keeps_the_run_going_and_releasing_both_ends_it()
+    {
+        var r = new Rig();
+        r.Sim.HoldSlots = RawInput.SkillBit(Slot);
+        r.Sim.Key(Slot, Vector2.Zero, 0f);
+        var start = r.Sim.Now;
+        r.Until(start, 25, Vector2.Zero);
+        AssertRunning(r);
+
+        // The key let go with W held: still running.
+        r.Sim.HoldSlots = 0;
+        for (var i = 0; i < 30; i++)
+        {
+            r.Sim.Tick(W, 0f);
+            AssertRunning(r);
+        }
+
+        r.Sim.Tick(Vector2.Zero, 0f);
+        AssertWholeRecovery(r, Vector2.Zero);
+    }
+
+    [Fact]
+    public void From_a_key_tapped_with_nothing_held_there_is_no_run()
+    {
+        var r = new Rig();
+        r.Sim.Key(Slot, Vector2.Zero, 0f);
+        var start = r.Sim.Now;
+        while (r.Sim.Now < start + 27)
+        {
+            r.Sim.Tick(Vector2.Zero, 0f);
+            Assert.False(r.Motor.IsRunning);
+        }
+        r.Sim.Tick(Vector2.Zero, 0f);
+        Assert.False(r.InCharge);
+    }
+
+    [Fact]
+    public void A_click_in_the_run_starts_L1_at_once_carrying_run_speed()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+
+        var events = r.Sim.Tick(W, 0f, CommandKind.AttackLeft);
+
+        Assert.True(events.HasFlag(MotorEvents.AttackStarted));
+        Assert.Equal(new ChainStep(AttackButton.Left, 1), r.Motor.Chain.Step);
+        Assert.False(r.Motor.IsRunning);
+        // Like an attack out of a run: at most run-speed momentum, braking.
+        Assert.InRange(r.Ground.Length(), 0.1f, r.Motor.Tuning.RunSpeed);
+    }
+
+    [Fact]
+    public void Another_skill_key_in_the_run_starts_that_skill_at_once()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+
+        r.Sim.Key(PokeSlot, W);
+
+        Assert.Equal(PokeId, r.Sim.SkillStarts()[^1].Skill);
+        Assert.Equal(r.Sim.Now, r.Sim.SkillStarts()[^1].Tick);
+        Assert.False(r.Motor.IsRunning);
+    }
+
+    [Fact]
+    public void A_jump_in_the_run_goes_up_at_once()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+
+        var events = r.Sim.Tick(W, 0f, CommandKind.Jump);
+
+        Assert.True(events.HasFlag(MotorEvents.Jumped));
+        Assert.True(events.HasFlag(MotorEvents.AttackEnded));
+        Assert.Equal(MotorState.Airborne, r.Motor.State);
+        Assert.True(r.Motor.Velocity.Y > 0f);
+        Assert.False(r.Motor.Chain.IsAttacking);
+    }
+
+    [Fact]
+    public void The_guard_in_the_run_goes_up_at_once()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+
+        r.Sim.GuardHeld = true;
+        var events = r.Sim.Tick(W, 0f, CommandKind.Guard);
+
+        Assert.True(events.HasFlag(MotorEvents.GuardStarted));
+        Assert.True(events.HasFlag(MotorEvents.AttackEnded));
+        Assert.True(r.Motor.IsGuarding);
+    }
+
+    [Fact]
+    public void A_dodge_in_a_key_fired_run_starts_at_once()
+    {
+        var r = new Rig();
+        r.Sim.Key(Slot, Vector2.Zero, 0f);
+        var start = r.Sim.Now;
+        r.Until(start, 30, W);
+        AssertRunning(r);
+
+        var events = r.Sim.Tick(W, 0f, CommandKind.Dodge);
+
+        Assert.True(events.HasFlag(MotorEvents.DodgeStarted));
+        Assert.True(events.HasFlag(MotorEvents.AttackEnded));
+        Assert.Equal(MotorState.Dodging, r.Motor.State);
+    }
+
+    [Fact]
+    public void A_landed_hit_in_the_run_ends_it_with_its_reaction()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+
+        var reaction = r.Motor.TakeHit(HitOutcome.Hit, new Vector2(1, 0), new HitReaction(0, 0.5f, 8), 1f / 60f);
+
+        Assert.Equal(MotorEvents.Flinched | MotorEvents.AttackEnded, reaction);
+        Assert.Equal(MotorState.Flinching, r.Motor.State);
+        Assert.False(r.Motor.IsRunning);
+        r.Sim.Tick(W, 0f);
+        // The knockback pushes the body sideways (+X), not along the run.
+        Assert.True(r.Motor.Velocity.X > 1f && MathF.Abs(r.Motor.Velocity.Z) < 1e-4f, $"{r.Motor.Velocity}");
+    }
+
+    [Fact]
+    public void A_halt_in_the_run_ends_it_into_the_whole_recovery_with_no_super_armor()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+
+        r.Motor.HaltSkillMoves();
+
+        Assert.False(r.Motor.IsRunning);
+        Assert.Equal(Vector2.Zero, r.Ground);
+        Assert.False(r.Motor.HasSuperArmor);
+        r.Sim.Tick(W, 0f);
+        AssertWholeRecovery(r, W);
+    }
+
+    [Fact]
+    public void Running_off_the_floor_ends_the_run()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+        AssertRunning(r);
+        // The floor ends just ahead (the run goes -Z).
+        r.Sim.FloorEndsAtZ = r.Sim.Position.Z - 0.1f;
+
+        r.Sim.Tick(W, 0f);
+        r.Sim.Tick(W, 0f);
+
+        Assert.False(r.Motor.IsRunning);
+    }
+}

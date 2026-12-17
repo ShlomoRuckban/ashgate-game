@@ -195,6 +195,30 @@ public sealed record SkillData
     public IReadOnlyList<SkillMove> Moves { get; init; } = [];
 
     /// <summary>
+    /// A <see cref="SkillRole.Movement"/> skill's run (the shield charge's second phase, design.md Combat): while its keys stay held
+    /// past its last active tick, the user goes on at <see cref="RunPerTick"/>, with no super armor and no more MP or cooldown, and
+    /// this hit goes off every <see cref="RunBlastIntervalTicks"/> ticks from the run's first tick, each time a new activation; its
+    /// <see cref="SkillHit.Window"/> counts from the blast's start. Null: no run.
+    /// </summary>
+    public SkillHit? RunBlast { get; init; }
+
+    /// <summary>Ticks from one run blast to the next.</summary>
+    public int RunBlastIntervalTicks { get; init; } = 12;
+
+    public const int MaxRunBlastIntervalTicks = 600;
+
+    /// <summary>The skill has a run (<see cref="RunBlast"/>).</summary>
+    public bool HasRun => RunBlast is not null;
+
+    /// <summary>Metres per tick the run goes: what <see cref="Moves"/> cover on the last active tick (the charge's speed).</summary>
+    public float RunPerTick => MovePerTickAt(ActiveTicks.End);
+
+    private float MovePerTickAt(int tick) => Moves.Where(m => m.Ticks.Contains(tick)).Sum(m => m.PerTick);
+
+    /// <summary>The run blast's attack id: the hit number after every other hit the data defines (<see cref="HitDefinitions"/>).</summary>
+    public string RunBlastId => HitId(Id, Definitions().Count() + 1);
+
+    /// <summary>
     /// Whether the skill may sit in a skillbar slot. A skill whose long-press step needs A or D held (the side swing) may not
     /// (design.md, Skills): a key can't say which side.
     /// </summary>
@@ -333,10 +357,14 @@ public sealed record SkillData
     /// <summary>
     /// Every hit the data defines, each under its own attack id, in the fixed order the ids count in: the skill's
     /// hits, then each rank's extra hits (rank 2 up), then each milestone's modifiers' extra hits (by milestone rank,
-    /// then option order). Each comes with its data as written; one use's numbers come from <see cref="Resolve(int, string[])"/>.
+    /// then option order), then the <see cref="RunBlast"/>. Each comes with its data as written; one use's numbers come from <see cref="Resolve(int, string[])"/>.
     /// </summary>
-    public IReadOnlyList<ResolvedSkillHit> HitDefinitions() =>
-        Definitions().Select(d => new ResolvedSkillHit(HitId(Id, d.Number), d.Hit)).ToList();
+    public IReadOnlyList<ResolvedSkillHit> HitDefinitions()
+    {
+        var hits = Definitions().Select(d => new ResolvedSkillHit(HitId(Id, d.Number), d.Hit)).ToList();
+        if (RunBlast is { } blast) hits.Add(new ResolvedSkillHit(HitId(Id, hits.Count + 1), blast));
+        return hits;
+    }
 
     private IEnumerable<(int Number, SkillHit Hit, int Rank, SkillModifier? Modifier)> Definitions()
     {
@@ -416,10 +444,8 @@ public sealed record SkillData
         // The rank's hits come first, in the order AtRank gives their damage; a pick's extra hits keep their own damage.
         var definitions = Definitions().Where(d => d.Modifier is null ? d.Rank <= rank : mods.Contains(d.Modifier)).ToList();
         static int Rounded(double value) => (int)Math.Clamp(Math.Floor(value + 0.5), 0, SkillHit.MaxDamage);
-        var hits = definitions.Select((d, i) =>
+        SkillHit Resolved(SkillHit h, int damage)
         {
-            var h = d.Hit;
-            var damage = i < rankDamage.Count ? rankDamage[i] : h.Damage;
             // Poise and break damage follow the rank's damage over the hit's own, then the picks' percent.
             var rankScale = h.Damage > 0 ? (double)damage / h.Damage : 1.0;
             var pickScale = (100.0 + damagePercent) / 100.0;
@@ -438,8 +464,11 @@ public sealed record SkillData
                 hit = hit with { Mode = KnockbackMode.PullIn, PullStopDistance = pull.StopDistance, KnockbackDistance = pull.Distance };
             var picked = hit;
             foreach (var effect in effects) hit = effect.Hit(this, hit);
-            return new ResolvedSkillHit(HitId(Id, d.Number), Kept(hit, h, picked));
-        }).ToList();
+            return Kept(hit, h, picked);
+        }
+        var hits = definitions.Select((d, i) => new ResolvedSkillHit(HitId(Id, d.Number), Resolved(d.Hit, i < rankDamage.Count ? rankDamage[i] : d.Hit.Damage))).ToList();
+        // The run blast keeps its own damage at every rank; the picks and effects apply to it as to every hit.
+        var blast = RunBlast is { } runBlast ? new ResolvedSkillHit(RunBlastId, Resolved(runBlast, runBlast.Damage)) : null;
 
         var ultimate = Role == SkillRole.Ultimate;
         var mp = rankMp + mods.Sum(m => m.MpCost);
@@ -460,6 +489,7 @@ public sealed record SkillData
         return new ResolvedSkill(this, rank, mods.Select(m => m.Id).ToList(), Frames with { LungeDistance = lunge }, hits, mp, cooldown)
         {
             PerfectGuardTicks = PerfectGuardTicksWith(perfectGuard),
+            RunBlast = blast,
         };
     }
 
@@ -714,6 +744,24 @@ public sealed record SkillData
             moves.Add(new SkillMove { Ticks = ticks, Distance = distance });
         }
 
+        SkillHit? runBlast = null;
+        var blastInterval = d.RunBlastIntervalTicks;
+        if (RunBlast is { } blast)
+        {
+            var lastActive = frames.StartupTicks + frames.ActiveTicks - 1;
+            var runSpeed = moves.Where(m => m.Ticks.Contains(lastActive)).Sum(m => m.PerTick);
+            if (role != SkillRole.Movement)
+                Add($"{nameof(RunBlast)} is only for a {SkillRole.Movement} skill (its run); dropped");
+            else if (!(runSpeed > 0f))
+                Add($"{nameof(RunBlast)} needs a forward move on the last active tick {lastActive} (the run goes at that speed); dropped");
+            else
+            {
+                blastInterval = Range(RunBlastIntervalTicks, 1, MaxRunBlastIntervalTicks, d.RunBlastIntervalTicks, nameof(RunBlastIntervalTicks));
+                runBlast = blast.Sanitized("run blast", new TickWindow(0, blastInterval - 1), limits, out var blastProblems);
+                found.AddRange(blastProblems.Select(line => $"{id} {line}"));
+            }
+        }
+
         var cancelInto = new List<string>();
         foreach (var target in CancelInto ?? [])
         {
@@ -878,6 +926,8 @@ public sealed record SkillData
             KeepsSuperArmorWhenHalted = KeepsSuperArmorWhenHalted,
             InvulnerableWindow = Window(InvulnerableWindow, nameof(InvulnerableWindow)),
             Moves = moves,
+            RunBlast = runBlast,
+            RunBlastIntervalTicks = blastInterval,
             Slottable = slottable,
             MaxRank = maxRank,
             Ranks = ranks,
@@ -926,6 +976,7 @@ public sealed record SkillData
         Unused(SuperArmorWindow is { IsEmpty: false }, nameof(SuperArmorWindow));
         Unused(InvulnerableWindow is { IsEmpty: false }, nameof(InvulnerableWindow));
         Unused(Moves is { Count: > 0 }, nameof(Moves));
+        Unused(RunBlast is not null, nameof(RunBlast));
         Unused(Ranks is { Count: > 0 }, $"{nameof(Ranks)} (a passive's ranks are {nameof(Passive)})");
         Unused(Milestones is { Count: > 0 }, nameof(Milestones));
 

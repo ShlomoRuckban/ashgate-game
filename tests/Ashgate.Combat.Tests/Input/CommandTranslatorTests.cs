@@ -130,4 +130,15 @@ public class CommandTranslatorTests
         Assert.Equal(2, frame.Presses.Count);
         Assert.All(frame.Presses, c => Assert.Equal(1.25f, c.CameraYaw));
     }
+
+    [Fact]
+    public void Held_skill_keys_reach_the_frame_without_making_presses()
+    {
+        var raw = new RawInput(Vector2.Zero, HeldButtons.None, HeldButtons.None, SkillSlotsHeld: RawInput.SkillBit(4) | RawInput.SkillBit(9));
+
+        var frame = CommandTranslator.Translate(3, raw);
+
+        Assert.Equal(RawInput.SkillBit(4) | RawInput.SkillBit(9), frame.HeldSkillSlots);
+        Assert.Empty(frame.Presses);
+    }
 }

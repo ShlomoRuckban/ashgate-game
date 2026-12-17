@@ -91,6 +91,56 @@ public class ShieldChargeDataTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void The_run_goes_at_the_charge_speed_and_blasts_aside_over_a_wide_front_with_no_hit_stop_at_every_rank()
+    {
+        var charge = Charge();
+        Assert.True(charge.HasRun);
+        Assert.Equal(charge.Moves[0].PerTick, charge.RunPerTick);
+        var blast = charge.RunBlast!;
+        output.WriteLine($"blast {blast.Damage} every {charge.RunBlastIntervalTicks} ticks, box {blast.HitboxSize} at {blast.HitboxOffset}, live {blast.Window.Start}-{blast.Window.End}");
+        Assert.Equal(KnockbackMode.Aside, blast.Reaction.Mode);
+        Assert.True(blast.Reaction.HasKnockback);
+        Assert.False(blast.Reaction.KnocksDown);
+        Assert.True(blast.Damage > 0);
+        Assert.InRange(charge.RunBlastIntervalTicks, 1, 60);
+        // Wider than the charge's own box and in front of the body only: an enemy off the line is pushed, one behind isn't.
+        Assert.True(blast.HitboxSize.X / 2f >= 1.5f, $"half width {blast.HitboxSize.X / 2f} m");
+        Assert.True(blast.HitboxSize.X > charge.Hits[0].HitboxSize.X);
+        Assert.True(blast.HitboxOffset.Z + blast.HitboxSize.Z / 2f <= 0f, "the box doesn't reach behind the body's centre");
+        // Its own attack id, after the charge's hits, and never one of a use's hits.
+        Assert.Equal(SkillData.HitId(ChargeId, 2), charge.RunBlastId);
+        Assert.Contains(charge.RunBlastId, charge.HitDefinitions().Select(h => h.AttackId));
+        Assert.All(charge.AllVariants(), v =>
+        {
+            Assert.Equal(charge.RunBlastId, v.RunBlast?.AttackId);
+            Assert.Equal(0, v.RunBlast!.Hit.HitStopTicks);
+            Assert.DoesNotContain(v.Hits, h => h.AttackId == charge.RunBlastId);
+        });
+    }
+
+    [Fact]
+    public void The_runs_damage_share_check_passes_on_the_shipped_data_and_fails_on_a_blast_that_out_damages_its_share()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var feel = ShippedSkills.Feel();
+        var mp = ShippedSkills.Mp();
+        var chains = ShippedSkills.Attacks();
+        var basic = AttackChainBalance.DamagePerTick(chains, AttackChainBalance.Plain(chains, AttackButton.Left), withHitStop: false);
+        var worst = Charge().AllVariants().Max(v => SkillFeel.RunDamagePerTick(v, withHitStop: false));
+        output.WriteLine($"run {worst * 60:F2}/s vs the LMB chain's {basic * 60:F2}/s: share {worst / basic:F3}, cap {feel.MaxRunDamageShare}");
+        Assert.Equal(0.25, feel.MaxRunDamageShare);
+        Assert.DoesNotContain(SkillFeel.Problems(skills, chains, mp, feel, ShippedSkills.Dodge()), line => line.Contains("'s run deals"));
+
+        // Every blast landing for a damage per tick just above the cap.
+        var charge = Charge();
+        var damage = (int)Math.Floor(feel.MaxRunDamageShare * basic * charge.RunBlastIntervalTicks) + 1;
+        var broken = skills.Select(s => s.Id == ChargeId ? s with { RunBlast = s.RunBlast! with { Damage = damage } } : s).ToList();
+        var lines = SkillFeel.Problems(broken, chains, mp, feel, ShippedSkills.Dodge()).Where(line => line.Contains("'s run deals")).ToList();
+        output.WriteLine(string.Join("\n", lines));
+        Assert.Contains(lines, line => line.StartsWith($"{ChargeId}.r1's run deals", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void The_movement_skill_takes_no_part_in_the_mp_rotation()
     {
         var skills = ShippedSkills.Load(out _);

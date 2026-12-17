@@ -229,8 +229,13 @@ public partial class PlayerInput : Node
             if (Input.IsActionPressed(action)) held |= button;
         }
         var skills = 0;
+        var skillsHeld = 0;
         for (var slot = 1; slot <= SkillActions.Length; slot++)
-            if (!_dropped.Contains(SkillActions[slot - 1]) && Input.IsActionJustPressed(SkillActions[slot - 1])) skills |= RawInput.SkillBit(slot);
-        return new RawInput(new System.Numerics.Vector2(move.X, move.Y), justPressed, held, skills, cameraYaw);
+        {
+            if (_dropped.Contains(SkillActions[slot - 1])) continue;
+            if (Input.IsActionJustPressed(SkillActions[slot - 1])) skills |= RawInput.SkillBit(slot);
+            if (Input.IsActionPressed(SkillActions[slot - 1])) skillsHeld |= RawInput.SkillBit(slot);
+        }
+        return new RawInput(new System.Numerics.Vector2(move.X, move.Y), justPressed, held, skills, cameraYaw, skillsHeld);
     }
 }

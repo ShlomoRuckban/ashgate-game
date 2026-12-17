@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
@@ -114,7 +115,9 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
 
         // Each one-action string is a job, and each two-action string that can go on is a job that searches everything after it, so
         // the strings spread over the threads. The jobs keep the depth-first order and the results merge in it, so ties keep the first found.
-        bool GoesOn((List<Hit> Hits, long WorldTicks) result) => result.WorldTicks < WindowStartLimit + budget.WindowTicks;
+        // No window reaches the cut-off, so the run-out after a string stops there (see Evaluate).
+        long cutOff = WindowStartLimit + budget.WindowTicks;
+        bool GoesOn((List<Hit> Hits, long WorldTicks) result) => result.WorldTicks < cutOff;
         var jobs = new List<Job>();
         for (var set = 0; set < sets.Count; set++)
         {
@@ -122,7 +125,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             var once = Once(shipped);
             foreach (var first in shipped.Acts)
             {
-                var opening = Evaluate(shipped, [first]);
+                var opening = Evaluate(shipped, [first], cutOff);
                 jobs.Add(new Job(set, shipped, once, [], first, false, opening));
                 if (opening is null || !GoesOn(opening.Value)) continue;
                 jobs.AddRange(shipped.Acts.Select(second => new Job(set, shipped, once, [first], second, true, null)));
@@ -150,7 +153,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
                     if (!Lands(act) && script.Count > 0 && !Lands(script[^1])) continue;
                     if (job.Once.Contains(act) && script.Contains(act)) continue;
                     script.Add(act);
-                    if (Evaluate(job.Shipped, script) is { } result)
+                    if (Evaluate(job.Shipped, script, cutOff) is { } result)
                     {
                         Count(script, result);
                         if (job.Deep && GoesOn(result)) Search(script, acts);
@@ -169,7 +172,8 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         }
 
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        var all = jobs.AsParallel().AsOrdered().Select(Run).ToList();
+        // Handed out one job at a time: the jobs' costs differ a lot and the costly ones sit together in the list.
+        var all = Partitioner.Create(jobs, loadBalance: true).AsParallel().AsOrdered().Select(Run).ToList();
         var searched = clock.Elapsed;
 
         // The jobs share no state, so a sample run again in parallel and one after another must find the same strings. The sample is
@@ -319,12 +323,67 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// The search's shortcuts must not change what it finds: for every string of up to three actions of each searched set, the
+    /// run-out cut at the window's end gives the same densest window and the same "goes on" as the full run-out, and the
+    /// densest window counted from running totals equals counting every window tick by tick.
+    /// </summary>
+    [Fact]
+    public void The_cut_off_run_out_and_the_window_count_find_what_the_full_run_out_finds()
+    {
+        var budget = ShippedBudget();
+        long cutOff = WindowStartLimit + budget.WindowTicks;
+        var compared = 0;
+        foreach (var shipped in ShippedSets())
+        {
+            var acts = shipped.Acts;
+            foreach (var a in acts)
+            foreach (var b in acts.Prepend((Act)(-1)))
+            foreach (var c in acts.Prepend((Act)(-1)))
+            {
+                if ((int)b < 0 && (int)c >= 0) continue;
+                List<Act> script = [a, .. new[] { b, c }.Where(x => (int)x >= 0)];
+                var full = Evaluate(shipped, script);
+                var cut = Evaluate(shipped, script, cutOff);
+                Assert.Equal(full is null, cut is null);
+                if (full is not { } f || cut is not { } k) continue;
+                compared++;
+                var name = string.Join(",", script);
+                Assert.True(f.WorldTicks < cutOff == k.WorldTicks < cutOff, $"{name}: {f.WorldTicks} world ticks in full, {k.WorldTicks} cut");
+                Assert.True(DensestWindow(f.Hits, budget.WindowTicks, WindowStartLimit) == DensestWindow(k.Hits, budget.WindowTicks, WindowStartLimit), name);
+                Assert.True(DensestWindow(f.Hits, budget.WindowTicks, WindowStartLimit) == DensestWindowTickByTick(f.Hits, budget.WindowTicks, WindowStartLimit), name);
+            }
+        }
+        output.WriteLine($"{compared} strings compared");
+        Assert.True(compared > 1000, $"only {compared} strings could be played");
+    }
+
+    /// <summary>The densest window as the search first counted it: every frozen tick in a set, every window counted tick by tick.</summary>
+    private static int DensestWindowTickByTick(List<Hit> hits, int window, int startLimit)
+    {
+        var frozen = new HashSet<long>();
+        foreach (var (tick, hitStop, _) in WorldHits(hits))
+        {
+            for (var t = tick + 1; t <= tick + hitStop; t++) frozen.Add(t);
+        }
+        var best = 0;
+        for (long first = 0; first <= startLimit; first++)
+        {
+            best = Math.Max(best, frozen.Count(t => t >= first && t < first + window));
+        }
+        return best;
+    }
+
+    /// <summary>
     /// Plays <paramref name="script"/> on a motor from rest, each action pressed on every tick until it
     /// takes effect (so at its earliest tick), then lets the last attack run out. Every attack but the
     /// down attack (which hits only a downed target, and a downed target takes no hit-stop) lands on its
     /// first active tick. Null when an action can't take effect.
     /// </summary>
-    private static (List<Hit> Hits, long WorldTicks)? Evaluate(Shipped shipped, List<Act> script)
+    /// <param name="cutOff">
+    /// When given, the run-out stops once the string's world ticks (last action's tick plus the hit-stops so far) reach it: every
+    /// later hit lands at or after it, and the world ticks only grow, so the hits before it and whether the string is shorter stay exact.
+    /// </param>
+    private static (List<Hit> Hits, long WorldTicks)? Evaluate(Shipped shipped, List<Act> script, long? cutOff = null)
     {
         var sim = new AttackSim(shipped.Attacks, shipped.Dodge, guard: shipped.Guard, downAttack: true, skills: buffer =>
         {
@@ -332,15 +391,23 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             Assert.Empty(input.Problems);
             return new BufferedSkillActions(buffer, input, new SkillUser(shipped.Mp), shipped.SlotSkill, launchSkillId: shipped.LauncherId);
         });
+        // Cleared after each action (TakeHits), so one array of this size is enough for nearly every string.
+        sim.Log.Capacity = 2 * MaxWait;
         var start = sim.Now;
+        var hits = new List<Hit>();
+        var hitStops = 0;
         foreach (var act in script)
         {
             if (!Do(sim, shipped, act)) return null;
+            hitStops += TakeHits(hits, sim, start, shipped.Attacks, shipped.Skills);
         }
-        for (var i = 0; i < MaxWait; i++) Step(sim, default);
-        var hits = Hits(sim, shipped.Attacks, shipped.Skills);
-        var lastActTick = sim.Now - MaxWait - start;
-        return (hits.Select(h => h with { Tick = h.Tick - start }).ToList(), lastActTick + hits.Sum(h => h.HitStop));
+        var lastActTick = sim.Now - start;
+        for (var i = 0; i < MaxWait && !(lastActTick + hitStops >= cutOff); i++)
+        {
+            Step(sim, default);
+            hitStops += TakeHits(hits, sim, start, shipped.Attacks, shipped.Skills);
+        }
+        return (hits, lastActTick + hitStops);
     }
 
     /// <summary>The skill an action fires, or null for a basic move.</summary>
@@ -452,25 +519,37 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         return events;
     }
 
-    /// <summary>Each attack's first active tick and each skill hit's first live tick (gameplay ticks), with its hit-stop; the down attack is left out.</summary>
-    private static List<Hit> Hits(AttackSim sim, AttackChainTuning chains, IReadOnlyDictionary<string, ResolvedSkill> skills)
+    /// <summary>
+    /// Adds the hits of the sim's log, then clears it (so the log's array is reused, not grown): each attack's first active tick and
+    /// each skill hit's first live tick (gameplay ticks after <paramref name="start"/>), with its hit-stop; the down attack is left
+    /// out. Returns their hit-stops' sum.
+    /// </summary>
+    private static int TakeHits(List<Hit> hits, AttackSim sim, long start, AttackChainTuning chains, IReadOnlyDictionary<string, ResolvedSkill> skills)
     {
-        var hits = new List<Hit>();
+        var hitStops = 0;
         foreach (var r in sim.Log)
         {
             if (r.Skill is { } id)
             {
-                foreach (var h in skills[id].Hits)
-                    if (r.AttackTick == h.Hit.Window.Start) hits.Add(new Hit(r.Tick, h.Hit.HitStopTicks, h.AttackId));
+                var skillHits = skills[id].Hits;
+                for (var k = 0; k < skillHits.Count; k++)
+                {
+                    var h = skillHits[k];
+                    if (r.AttackTick != h.Hit.Window.Start) continue;
+                    hits.Add(new Hit(r.Tick - start, h.Hit.HitStopTicks, h.AttackId));
+                    hitStops += h.Hit.HitStopTicks;
+                }
                 continue;
             }
             AttackData? attack = r.Slam ? chains.Slam
                 : r.AirStep is { } a ? chains.Air[a - 1]
                 : r.Step is { } s ? chains[s] : null;
             if (attack is null || r.Phase != AttackPhase.Active || r.AttackTick != attack.StartupTicks) continue;
-            hits.Add(new Hit(r.Tick, attack.HitStopTicks, attack.Id));
+            hits.Add(new Hit(r.Tick - start, attack.HitStopTicks, attack.Id));
+            hitStops += attack.HitStopTicks;
         }
-        return hits;
+        sim.Log.Clear();
+        return hitStops;
     }
 
     /// <summary>
@@ -492,15 +571,19 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     /// <summary>Most target-frozen world ticks in any window of <paramref name="window"/> ticks starting by <paramref name="startLimit"/>.</summary>
     private static int DensestWindow(List<Hit> hits, int window, int startLimit)
     {
-        var frozen = new HashSet<long>();
+        // frozenBefore[t]: frozen world ticks below t, over the ticks any window can reach.
+        var end = startLimit + window;
+        var frozen = new bool[end];
         foreach (var (tick, hitStop, _) in WorldHits(hits))
         {
-            for (var t = tick + 1; t <= tick + hitStop; t++) frozen.Add(t);
+            for (var t = Math.Max(tick + 1, 0); t <= tick + hitStop && t < end; t++) frozen[t] = true;
         }
+        var frozenBefore = new int[end + 1];
+        for (var t = 0; t < end; t++) frozenBefore[t + 1] = frozenBefore[t] + (frozen[t] ? 1 : 0);
         var best = 0;
-        for (long first = 0; first <= startLimit; first++)
+        for (var first = 0; first <= startLimit; first++)
         {
-            best = Math.Max(best, frozen.Count(t => t >= first && t < first + window));
+            best = Math.Max(best, frozenBefore[first + window] - frozenBefore[first]);
         }
         return best;
     }

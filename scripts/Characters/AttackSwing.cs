@@ -92,6 +92,22 @@ public sealed class AttackSwing
         new Pose(new Vector3(-0.05f, 1.75f, -0.2f), new Vector3(-60, 0, 0)),
         new Pose(new Vector3(-0.05f, 0.35f, -0.7f), new Vector3(20, 0, 0)));
 
+    // Branch B's two-handed grip: the sword held in front of the chest's middle, the shield left at rest (on the back).
+    private static readonly Swing TwoHandSlash = new(
+        new Pose(new Vector3(0.35f, 1.35f, -0.1f), new Vector3(-90, -60, 0)),
+        new Pose(new Vector3(-0.25f, 1.2f, -0.6f), new Vector3(-95, 70, 0)),
+        null, null);
+
+    private static readonly Swing TwoHandCross = new(
+        new Pose(new Vector3(0.3f, 1.6f, 0f), new Vector3(-30, -40, 0)),
+        new Pose(new Vector3(-0.2f, 0.9f, -0.6f), new Vector3(-140, 40, 0)),
+        null, null);
+
+    private static readonly Swing TwoHandThrust = new(
+        new Pose(new Vector3(0.15f, 1.2f, 0.25f), new Vector3(-90, 0, 0)),
+        new Pose(new Vector3(0f, 1.15f, -0.85f), new Vector3(-90, 0, 0)),
+        null, null);
+
     // Skills by id; the side swing sweeps toward the held side (D mirrors A).
     private static readonly Dictionary<string, Func<Direction, Swing>> SkillSwings = new()
     {
@@ -105,6 +121,9 @@ public sealed class AttackSwing
         ["warrior.bulwark_bash"] = _ => ShieldBash,
         ["warrior.shield_sweep"] = _ => ShieldSweep,
         ["warrior.heaving_stomp"] = _ => ShieldDrive,
+        ["warrior.rapid_cuts"] = _ => TwoHandSlash,
+        ["warrior.twin_cross"] = _ => TwoHandCross,
+        ["warrior.dash_cut"] = _ => TwoHandThrust,
     };
 
     private static readonly Swing[] LeftSwings = [SlashRightToLeft, SlashLeftToRight, Overhead];

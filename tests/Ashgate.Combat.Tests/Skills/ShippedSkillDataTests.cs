@@ -394,6 +394,8 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     /// </summary>
     private static readonly Dictionary<string, (int[] Mp, int[] Cooldown, Dictionary<(int Rank, string Id), (int Mp, int Cooldown)> Picks)> PinnedMpPace = new()
     {
+        ["warrior.dash_cut"] = ([22, 22, 21, 21, 20], [1140, 1110, 1080, 1050, 1020],
+            new() { [(3, "far")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-4, 0) }),
         ["warrior.bulwark_bash"] = ([25, 25, 24, 24, 23], [1200, 1170, 1140, 1110, 1080],
             new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
         ["warrior.heaving_stomp"] =([20, 20, 19, 19, 18], [1080, 1050, 1020, 990, 960],
@@ -405,10 +407,14 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         ["warrior.launcher"] = ([25, 24, 23, 22, 21], [150, 144, 138, 132, 126], []),
         ["warrior.lunge"] = ([25, 24, 23, 22, 20], [1800, 1740, 1680, 1620, 1560],
             new() { [(3, "pull")] = (0, 0), [(3, "far")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -300) }),
+        ["warrior.rapid_cuts"] = ([15, 15, 14, 14, 13], [840, 825, 810, 795, 780],
+            new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-4, 0) }),
         ["warrior.rising_slash"] = ([20, 20, 19, 19, 18], [420, 408, 396, 384, 372],
             new() { [(3, "higher")] = (0, 0), [(3, "pull")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -60) }),
         ["warrior.shield_blast"] = ([10, 10, 9, 9, 8], [480, 468, 456, 444, 432], []),
         ["warrior.side_swing"] = ([6, 6, 5, 5, 5], [360, 354, 348, 342, 336], []),
+        ["warrior.twin_cross"] = ([18, 18, 17, 17, 16], [960, 940, 920, 900, 880],
+            new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
         ["warrior.whirl"] = ([20, 20, 19, 19, 18], [720, 700, 680, 660, 640],
             new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-5, 0) }),
     };
@@ -613,6 +619,51 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out _));
         Assert.Equal(SkillSection.BranchA, tree.Branch);
         Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.shield_sweep", 10, 19));
+    }
+
+    private static readonly string[] BranchBSkills = ["warrior.rapid_cuts", "warrior.twin_cross", "warrior.dash_cut"];
+
+    [Fact]
+    public void Branch_b_ships_three_sword_only_multi_hit_skillbar_skills_with_ranks_and_two_milestone_pairs()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var data = ShippedSkills.Tree();
+        Assert.Equal(BranchBSkills.Order(), skills.Where(s => s.Section == SkillSection.BranchB && s.Role != SkillRole.Ultimate).Select(s => s.Id).Order());
+        foreach (var id in BranchBSkills)
+        {
+            var s = skills.Single(k => k.Id == id);
+            Assert.Equal((SkillRole.Normal, SkillStart.Ground), (s.Role, s.StartsOn));
+            Assert.Null(s.Sequence);
+            Assert.True(s.Slottable, id);
+            Assert.Equal(5, s.MaxRank);
+            Assert.Equal([3, 5], s.Milestones.Select(m => m.Rank));
+            Assert.All(s.Milestones, m => Assert.Equal(2, m.Options.Count));
+            Assert.InRange(data.Entries.Single(e => e.SkillId == id).RequiredLevel, data.AdvancedLevel, LevelTuning.LevelCap);
+            // Fast blade, sword only: no skill guard (nor its perfect guard), and more than one hit at every rank and pick.
+            Assert.True(s.GuardWindow.IsEmpty && s.PerfectGuardTicks == 0, $"{id} has a guard window");
+            Assert.All(s.AllVariants(), v => Assert.True(v.Hits.Count >= 2, $"{v.Name} has {v.Hits.Count} hit"));
+        }
+    }
+
+    [Fact]
+    public void Branch_b_skills_need_branch_b_the_advanced_level_and_their_prerequisite()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var other = new SkillTree(ShippedSkills.Tree(), skills);
+        Assert.Equal(SkillTreeResult.Done, other.ChooseBranch(SkillSection.BranchA, 10));
+        Assert.All(BranchBSkills, id => Assert.Equal(SkillTreeResult.BranchLocked, other.CanUnlock(id, 20, 19)));
+
+        var tree = new SkillTree(ShippedSkills.Tree(), skills);
+        Assert.Equal(SkillTreeResult.BranchLocked, tree.CanUnlock("warrior.rapid_cuts", 20, 19));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.ChooseBranch(SkillSection.BranchB, 9));
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchB, 10));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.rapid_cuts", 10, 19));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.CanUnlock("warrior.twin_cross", 10, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.twin_cross", 11, 19));
+        Assert.Equal(SkillTreeResult.PrerequisiteMissing, tree.CanUnlock("warrior.dash_cut", 20, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rapid_cuts", 13, 19));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.CanUnlock("warrior.dash_cut", 12, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.dash_cut", 13, 19));
     }
 
     [Fact]

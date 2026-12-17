@@ -258,6 +258,26 @@ public sealed class SkillTree
     }
 
     /// <summary>
+    /// For the dev console only (in the game the choice is final): sets <paramref name="branch"/> as the chosen branch, or
+    /// clears it when null. Skills of a branch no longer chosen are forgotten with their points refunded (<paramref name="forgotten"/>,
+    /// for the skillbar to clear). Setting one needs the advanced level, as the choice does; refused during a run, as a reset is.
+    /// </summary>
+    public SkillTreeResult ChangeBranch(SkillSection? branch, int level, bool runActive, out IReadOnlyList<string> forgotten)
+    {
+        forgotten = [];
+        if (branch is { } b && b is not (SkillSection.BranchA or SkillSection.BranchB)) return SkillTreeResult.NotABranch;
+        if (branch is not null && level < Data.AdvancedLevel) return SkillTreeResult.LevelTooLow;
+        if (runActive) return SkillTreeResult.RunActive;
+        if (Branch == branch) return SkillTreeResult.Done;
+        var old = Branch;
+        forgotten = _learned.Keys.Where(id => old is not null && _skills[id].Section == old).Order(StringComparer.Ordinal).ToArray();
+        foreach (var id in forgotten) Forget(id);
+        Branch = branch;
+        Revision++;
+        return SkillTreeResult.Done;
+    }
+
+    /// <summary>
     /// The level went down to <paramref name="level"/>: the branch is kept only at the advanced level or above, so below it
     /// the branch is cleared and any of its skills still learned are forgotten with their points refunded. Returns whether
     /// it cleared a branch.

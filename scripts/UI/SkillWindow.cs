@@ -13,7 +13,8 @@ namespace Ashgate.UI;
 /// <summary>
 /// Autoload. The skill window on K (<see cref="InputActions.Skills"/>): the local player's class tree by section, each skill
 /// with its rank, point cost, MP, cooldown, damage and description, the points available, and unlock, rank-up, modifier pick
-/// and reset buttons. Selecting a learned skill and pressing 1 to 9 puts it in that skillbar slot; each slot has a clear
+/// and reset buttons. From the advanced level each branch section offers its choose button, confirmed in a second step since
+/// the choice is final; the chosen section opens and the other stays locked. Selecting a learned skill and pressing 1 to 9 puts it in that skillbar slot; each slot has a clear
 /// button. It is a <see cref="GatedPanel"/>: while open the cursor shows and gameplay reads no input. K or Esc closes it
 /// (Esc never opens the menu in the same press). Every change goes through the player's <see cref="SkillTree"/> and
 /// <see cref="Skillbar"/>, which the skillbar HUD and the next skill start read at once. Placeholder look and text
@@ -32,7 +33,7 @@ public partial class SkillWindow : GatedPanel
     private readonly Dictionary<string, SkillRow> _rows = [];
     private readonly SlotNodes[] _slots = new SlotNodes[Skillbar.SlotCount];
     private PlayerSkills? _builtFor;
-    private (PlayerSkills?, int, int, int, int, bool, string?) _shownState;
+    private (PlayerSkills?, int, int, int, int, bool, string?, SkillSection?) _shownState;
 
     /// <summary>Level and points available, for example "Level 1 · Skill points: 0".</summary>
     public Label PointsLabel { get; } = new() { Name = "Points" };
@@ -46,6 +47,21 @@ public partial class SkillWindow : GatedPanel
 
     /// <summary>The selected learned skill that 1 to 9 put on the skillbar, or null.</summary>
     public string? Selected { get; private set; }
+
+    /// <summary>The branch whose choose button was pressed and waits for <see cref="ConfirmBranchButton"/>, or null.</summary>
+    public SkillSection? PendingBranch { get; private set; }
+
+    /// <summary>Shown while a branch choice waits: the question, confirm and cancel.</summary>
+    public HBoxContainer BranchConfirm { get; } = new() { Name = "BranchConfirm", Visible = false };
+
+    public Label BranchQuestion { get; } = new() { Name = "Question", AutowrapMode = TextServer.AutowrapMode.WordSmart, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+
+    public Button ConfirmBranchButton { get; } = new() { Name = "Confirm", Text = "Confirm", FocusMode = Control.FocusModeEnum.None };
+
+    public Button CancelBranchButton { get; } = new() { Name = "Cancel", Text = "Cancel", FocusMode = Control.FocusModeEnum.None };
+
+    /// <summary>The choose button of <paramref name="branch"/>'s section, or null for the base section.</summary>
+    public Button? ChooseButton(SkillSection branch) => _sectionNodes.TryGetValue(branch, out var nodes) ? nodes.Choose : null;
 
     /// <summary>True when a skill window in <paramref name="tree"/> is open.</summary>
     public static bool IsOpenIn(SceneTree tree) => tree.GetFirstNodeInGroup(Group) is SkillWindow { IsOpen: true };
@@ -61,6 +77,15 @@ public partial class SkillWindow : GatedPanel
 
     /// <summary>The header text of <paramref name="section"/>, which says when it is locked.</summary>
     public string SectionHeader(SkillSection section) => _sectionNodes.TryGetValue(section, out var nodes) ? nodes.Header.Text : "";
+
+    /// <summary>The header label of <paramref name="section"/>, or null before the window is built.</summary>
+    public Label? SectionHeaderLabel(SkillSection section) => _sectionNodes.TryGetValue(section, out var nodes) ? nodes.Header : null;
+
+    /// <summary>The scrolling list of the tree's sections.</summary>
+    public ScrollContainer Scroll { get; } = new()
+    {
+        Name = "Scroll", SizeFlagsVertical = Control.SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+    };
 
     private static PlayerSkills? Progress => PlayerController.Local?.SkillProgress;
 
@@ -121,6 +146,7 @@ public partial class SkillWindow : GatedPanel
         _root.Visible = shown;
         if (!shown) return;
         Selected = null;
+        PendingBranch = null;
         Message.Text = "";
         Refresh();
     }
@@ -166,6 +192,44 @@ public partial class SkillWindow : GatedPanel
 
     private void Pick(string skillId, string modifierId) => Act(skillId, p => p.Tree.Pick(skillId, modifierId), $"takes {SkillCatalog.NameFromId(modifierId)}");
 
+    /// <summary>First step of the branch choice: asks for confirmation, since the choice is final.</summary>
+    private void AskBranch(SkillSection branch)
+    {
+        if (Progress is not { } p) return;
+        var result = p.Tree.CanChooseBranch(branch, p.Level.Level);
+        if (result != SkillTreeResult.Done)
+        {
+            PendingBranch = null;
+            Message.Text = $"{BranchName(p, branch)}: {Refusal(result)}.";
+        }
+        else
+        {
+            PendingBranch = branch;
+            Message.Text = "";
+        }
+        Refresh();
+    }
+
+    /// <summary>Chooses the branch that waits for confirmation; its section opens and the other one stays locked.</summary>
+    private void ConfirmBranch()
+    {
+        if (Progress is not { } p || PendingBranch is not { } branch) return;
+        PendingBranch = null;
+        Message.Text = p.Tree.ChooseBranch(branch, p.Level.Level) == SkillTreeResult.Done
+            ? $"{BranchName(p, branch)} chosen: its skills can be learned now."
+            : $"{BranchName(p, branch)}: {Refusal(p.Tree.CanChooseBranch(branch, p.Level.Level))}.";
+        Refresh();
+    }
+
+    private void CancelBranch()
+    {
+        PendingBranch = null;
+        Message.Text = "";
+        Refresh();
+    }
+
+    private static string BranchName(PlayerSkills p, SkillSection branch) => p.Tree.Data.BranchInfo(branch).Name;
+
     private void ClearSlot(int slot)
     {
         if (Progress is not { } p) return;
@@ -206,6 +270,7 @@ public partial class SkillWindow : GatedPanel
         SkillTreeResult.NotLearned => "not learned",
         SkillTreeResult.AlreadyPicked => "a modifier is already picked",
         SkillTreeResult.RunActive => "not during a dungeon run",
+        SkillTreeResult.BranchAlreadyChosen => "the advanced branch is already chosen",
         var other => other.ToString(),
     };
 
@@ -215,7 +280,9 @@ public partial class SkillWindow : GatedPanel
     private void Refresh()
     {
         if (Progress is not { } p) return;
-        var state = (p, p.Tree.Revision, p.Bar.Revision, p.Level.Level, p.Level.SkillPointsEarned, RunActive, Selected);
+        // A pending choice the tree no longer allows (a level change, a branch chosen elsewhere) is dropped.
+        if (PendingBranch is { } pending && p.Tree.CanChooseBranch(pending, p.Level.Level) != SkillTreeResult.Done) PendingBranch = null;
+        var state = (p, p.Tree.Revision, p.Bar.Revision, p.Level.Level, p.Level.SkillPointsEarned, RunActive, Selected, PendingBranch);
         if (state == _shownState) return;
         _shownState = state;
         if (!ReferenceEquals(_builtFor, p)) BuildRows(p);
@@ -223,14 +290,29 @@ public partial class SkillWindow : GatedPanel
         var earned = p.Level.SkillPointsEarned;
         PointsLabel.Text = $"Level {p.Level.Level} · Skill points: {p.Tree.AvailablePoints(earned)}";
         var view = SkillWindowView.Build(p.Bar, p.Level.Level, earned);
+        var advanced = p.Tree.Data.AdvancedLevel;
         foreach (var section in view)
         {
             var nodes = _sectionNodes[section.Section];
-            nodes.Header.Text = section.Open ? SectionName(section.Section)
-                : $"{SectionName(section.Section)} (locked: opens with the advanced class at level {p.Tree.Data.AdvancedLevel})";
+            nodes.Header.Text = SectionHeaderText(section, p.Tree.Branch is not null, advanced);
+            nodes.Description.Text = section.Info?.Description ?? "";
+            nodes.Description.Visible = nodes.Description.Text.Length > 0;
+            // The choice is offered until a branch is chosen: disabled below the advanced level, with the reason.
+            nodes.Choose.Visible = section.Info is not null && p.Tree.Branch is null;
+            nodes.Choose.Text = section.Info is { } info ? $"Choose {info.Name}" : "";
+            nodes.Choose.Disabled = section.Choose != SkillTreeResult.Done;
+            nodes.Choose.TooltipText = section.Choose switch
+            {
+                SkillTreeResult.Done => "Final: the other branch stays locked for this character",
+                SkillTreeResult.LevelTooLow => $"Opens at level {advanced}",
+                var other => Refusal(other),
+            };
             nodes.Empty.Visible = section.Rows.Count == 0;
             foreach (var row in section.Rows) _rows[row.SkillId].Show(row, Selected == row.SkillId, section.Open);
         }
+        BranchConfirm.Visible = PendingBranch is not null;
+        if (PendingBranch is { } asked)
+            BranchQuestion.Text = $"Choose {BranchName(p, asked)}? The choice is final: the other branch stays locked for this character.";
         for (var slot = 1; slot <= Skillbar.SlotCount; slot++)
         {
             var id = p.Bar.SkillAt(slot);
@@ -241,12 +323,20 @@ public partial class SkillWindow : GatedPanel
         ResetButton.TooltipText = ResetButton.Disabled ? "Not during a dungeon run" : "Refunds every point and clears the picks";
     }
 
-    private static string SectionName(SkillSection section) => section switch
+    /// <summary>
+    /// "Base skills", or a branch's "Branch A: name" with its state: chosen, locked until the advanced level, open to choose,
+    /// or locked for good once the other branch is chosen. Placeholder text (PROVENANCE.md).
+    /// </summary>
+    private static string SectionHeaderText(SkillWindowSection section, bool anyChosen, int advancedLevel)
     {
-        SkillSection.Base => "Base skills",
-        SkillSection.BranchA => "Branch A",
-        _ => "Branch B",
-    };
+        if (section.Info is not { } info) return "Base skills";
+        var title = $"{SkillBranchInfo.DefaultName(section.Section)}: {info.Name}";
+        if (section.Chosen) return $"{title} (chosen)";
+        if (anyChosen) return $"{title} (locked: the other branch is chosen)";
+        return section.Choose == SkillTreeResult.LevelTooLow
+            ? $"{title} (locked: opens with the advanced class at level {advancedLevel})"
+            : $"{title} (locked: choose one branch, final)";
+    }
 
     private void BuildRows(PlayerSkills progress)
     {
@@ -300,20 +390,24 @@ public partial class SkillWindow : GatedPanel
         top.AddChild(PointsLabel);
         box.AddChild(top);
 
-        var scroll = new ScrollContainer
-        {
-            Name = "Scroll", SizeFlagsVertical = Control.SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
-        };
         _sections.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _sections.AddThemeConstantOverride("separation", 10);
-        scroll.AddChild(_sections);
-        box.AddChild(scroll);
+        Scroll.AddChild(_sections);
+        box.AddChild(Scroll);
         foreach (var section in SkillWindowView.Sections)
         {
             var nodes = new SectionNodes(section);
+            if (section != SkillSection.Base) nodes.Choose.Pressed += () => AskBranch(section);
             _sections.AddChild(nodes.Box);
             _sectionNodes[section] = nodes;
         }
+
+        BranchConfirm.AddChild(BranchQuestion);
+        ConfirmBranchButton.Pressed += ConfirmBranch;
+        BranchConfirm.AddChild(ConfirmBranchButton);
+        CancelBranchButton.Pressed += CancelBranch;
+        BranchConfirm.AddChild(CancelBranchButton);
+        box.AddChild(BranchConfirm);
 
         box.AddChild(new Label
         {
@@ -347,9 +441,19 @@ public partial class SkillWindow : GatedPanel
         public SectionNodes(SkillSection section)
         {
             Box = new VBoxContainer { Name = section.ToString() };
-            Header = new Label { Name = "Header" };
+            var top = new HBoxContainer { Name = "Top" };
+            Header = new Label { Name = "Header", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             Header.AddThemeColorOverride("font_color", new Color(0.85f, 0.8f, 0.6f));
-            Box.AddChild(Header);
+            top.AddChild(Header);
+            Choose = new Button { Name = "Choose", Visible = false, FocusMode = Control.FocusModeEnum.None };
+            top.AddChild(Choose);
+            Box.AddChild(top);
+            Description = new Label
+            {
+                Name = "Description", Visible = false, Modulate = new Color(0.7f, 0.7f, 0.75f), AutowrapMode = TextServer.AutowrapMode.WordSmart,
+            };
+            Description.AddThemeFontSizeOverride("font_size", 12);
+            Box.AddChild(Description);
             Rows = new VBoxContainer { Name = "Rows" };
             Rows.AddThemeConstantOverride("separation", 6);
             Box.AddChild(Rows);
@@ -360,6 +464,12 @@ public partial class SkillWindow : GatedPanel
         public VBoxContainer Box { get; }
 
         public Label Header { get; }
+
+        /// <summary>A branch's one-line description; hidden for the base section.</summary>
+        public Label Description { get; }
+
+        /// <summary>A branch's choose button, shown until a branch is chosen.</summary>
+        public Button Choose { get; }
 
         public VBoxContainer Rows { get; }
 

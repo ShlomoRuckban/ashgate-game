@@ -78,6 +78,20 @@ public sealed class AttackSwing
         new Pose(new Vector3(0.1f, 0.5f, -0.6f), new Vector3(-165, 0, 0)),
         null, null);
 
+    // A wide shield sweep from the right to the left, the sword held back.
+    private static readonly Swing ShieldSweep = new(
+        new Pose(new Vector3(0.45f, 1.1f, 0.2f), new Vector3(-20, 0, 0)),
+        null,
+        new Pose(new Vector3(0.45f, 1.05f, -0.45f), new Vector3(0, -60, 0)),
+        new Pose(new Vector3(-0.6f, 1.05f, -0.4f), new Vector3(0, 60, 0)));
+
+    // The shield raised overhead, then driven edge first into the ground in front.
+    private static readonly Swing ShieldDrive = new(
+        new Pose(new Vector3(0.45f, 1.1f, 0.2f), new Vector3(-20, 0, 0)),
+        null,
+        new Pose(new Vector3(-0.05f, 1.75f, -0.2f), new Vector3(-60, 0, 0)),
+        new Pose(new Vector3(-0.05f, 0.35f, -0.7f), new Vector3(20, 0, 0)));
+
     // Skills by id; the side swing sweeps toward the held side (D mirrors A).
     private static readonly Dictionary<string, Func<Direction, Swing>> SkillSwings = new()
     {
@@ -88,6 +102,9 @@ public sealed class AttackSwing
         ["warrior.hook"] = _ => SlashLeftToRight,
         ["warrior.rising_slash"] = _ => Uppercut,
         ["warrior.shield_charge"] = _ => ShieldBash,
+        ["warrior.bulwark_bash"] = _ => ShieldBash,
+        ["warrior.shield_sweep"] = _ => ShieldSweep,
+        ["warrior.heaving_stomp"] = _ => ShieldDrive,
     };
 
     private static readonly Swing[] LeftSwings = [SlashRightToLeft, SlashLeftToRight, Overhead];
@@ -97,8 +114,15 @@ public sealed class AttackSwing
     private readonly Node3D? _sword;
     private readonly Node3D? _shield;
     private readonly Pose _swordRest;
-    private readonly Pose _shieldRest;
+    private Pose _shieldRest;
     private bool _attacking;
+
+    /// <summary>Where the shield rests between swings (in hand, or on the back for a branch that carries it there).</summary>
+    public void SetShieldRest(Transform3D rest)
+    {
+        var degrees = rest.Basis.GetEuler();
+        _shieldRest = new Pose(rest.Origin, new Vector3(Mathf.RadToDeg(degrees.X), Mathf.RadToDeg(degrees.Y), Mathf.RadToDeg(degrees.Z)));
+    }
 
     public AttackSwing(Node3D? sword, Node3D? shield)
     {

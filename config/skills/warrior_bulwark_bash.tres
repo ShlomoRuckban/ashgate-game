@@ -1,0 +1,123 @@
+[gd_resource type="Resource" load_steps=19 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillRankData.cs" id="4_rank"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillMilestoneData.cs" id="5_milestone"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillModifierData.cs" id="6_modifier"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillMoveData.cs" id="7_move"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "BulwarkBash"
+StartupTicks = 14
+ActiveTicks = 4
+RecoveryTicks = 18
+ChainWindowStart = 22
+ChainWindowEnd = 35
+CancelWindowStart = 22
+CancelWindowEnd = 35
+CancelledBy = 5
+Damage = 0
+LungeDistance = 0.0
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 14
+WindowEnd = 17
+Damage = 22
+HitboxOffset = Vector3(0, 1, -1.2)
+HitboxSize = Vector3(2.2, 1.6, 1.8)
+Kind = 0
+HitStopTicks = 6
+KnockbackDistance = 2.0
+KnockbackTicks = 10
+PoiseDamage = 40
+BreakDamage = 30
+
+[sub_resource type="Resource" id="Resource_step"]
+script = ExtResource("7_move")
+TicksStart = 6
+TicksEnd = 13
+Distance = 0.8
+
+[sub_resource type="Resource" id="Resource_rank2"]
+script = ExtResource("4_rank")
+CooldownTicks = 1170
+HitDamage = PackedInt32Array(24)
+
+[sub_resource type="Resource" id="Resource_rank3"]
+script = ExtResource("4_rank")
+MpCost = 24
+CooldownTicks = 1140
+HitDamage = PackedInt32Array(26)
+
+[sub_resource type="Resource" id="Resource_rank4"]
+script = ExtResource("4_rank")
+CooldownTicks = 1110
+HitDamage = PackedInt32Array(28)
+
+[sub_resource type="Resource" id="Resource_rank5"]
+script = ExtResource("4_rank")
+MpCost = 23
+CooldownTicks = 1080
+HitDamage = PackedInt32Array(30)
+
+[sub_resource type="Resource" id="Resource_pull"]
+script = ExtResource("6_modifier")
+Id = "pull"
+PullIn = true
+PullStopDistance = 1.0
+PullDistance = 1.5
+
+[sub_resource type="Resource" id="Resource_wide"]
+script = ExtResource("6_modifier")
+Id = "wide"
+HitboxScale = 1.3
+
+[sub_resource type="Resource" id="Resource_heavy"]
+script = ExtResource("6_modifier")
+Id = "heavy"
+DamagePercent = 20
+
+[sub_resource type="Resource" id="Resource_quick"]
+script = ExtResource("6_modifier")
+Id = "quick"
+CooldownTicks = -120
+
+[sub_resource type="Resource" id="Resource_milestone3"]
+script = ExtResource("5_milestone")
+Rank = 3
+Options = [SubResource("Resource_pull"), SubResource("Resource_wide")]
+
+[sub_resource type="Resource" id="Resource_milestone5"]
+script = ExtResource("5_milestone")
+Rank = 5
+Options = [SubResource("Resource_heavy"), SubResource("Resource_quick")]
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.bulwark_bash"
+DisplayName = "Bulwark Bash"
+Description = "A branch skill: brace behind the shield, step in and smash it forward. Nothing staggers you until the blow lands."
+ClassId = "warrior"
+Section = 1
+Role = 0
+StartsOn = 0
+MpCost = 25
+CooldownTicks = 1200
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1")]
+CancelledByAttacks = 3
+Moves = [SubResource("Resource_step")]
+SuperArmorWindowStart = 0
+SuperArmorWindowEnd = 17
+SuperArmorResistance = 30
+MaxRank = 5
+Ranks = [SubResource("Resource_rank2"), SubResource("Resource_rank3"), SubResource("Resource_rank4"), SubResource("Resource_rank5")]
+Milestones = [SubResource("Resource_milestone3"), SubResource("Resource_milestone5")]

@@ -189,6 +189,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private AttackSwing? _swing;
     private GuardPose? _guardPose;
     private HolsterPose? _holsterPose;
+    private Node3D? _shieldSocket;
+    private Transform3D _shieldInHand;
     private long _lastStepTick = long.MinValue;
     private long _pendingGuardPressTick = -1;
 
@@ -384,6 +386,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
         var sword = GetNodeOrNull<Node3D>(WeaponSocketPath);
         var shield = GetNodeOrNull<Node3D>(ShieldSocketPath);
+        _shieldSocket = shield;
+        _shieldInHand = shield?.Transform ?? Transform3D.Identity;
         _swing = new AttackSwing(sword, shield);
         _guardPose = new GuardPose(shield);
         _holsterPose = new HolsterPose(sword, shield);
@@ -1320,6 +1324,24 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         AddChild(_superArmorCue);
     }
 
+    /// <summary>True while the chosen advanced branch carries the shield on the back (its data's <see cref="SkillBranchInfo.ShieldOnBack"/>).</summary>
+    public bool ShieldOnBack { get; private set; }
+
+    /// <summary>The shield's resting place follows the chosen branch: in hand, or on the back (greybox; real models wait).</summary>
+    private void SyncShieldPlace()
+    {
+        var tree = _skillProgress?.Tree;
+        var onBack = tree?.Branch is { } branch && tree.Data.BranchInfo(branch).ShieldOnBack;
+        if (onBack == ShieldOnBack || _shieldSocket is null) return;
+        ShieldOnBack = onBack;
+        var rest = onBack ? HolsterPose.ShieldStowed : _shieldInHand;
+        _swing?.SetShieldRest(rest);
+        _guardPose?.SetShieldRest(rest);
+        _holsterPose?.SetShieldRest(rest);
+        // The swing and guard poses run after this and win on this tick when they hold the shield.
+        _holsterPose?.Reapply();
+    }
+
     private MeshInstance3D? _runBlastCue;
     private long _runBlastCueUntilTick = long.MinValue;
 
@@ -1355,6 +1377,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     private void UpdateVisual()
     {
+        SyncShieldPlace();
         if (_runBlastCue is not null) _runBlastCue.Visible = _lastStepTick < _runBlastCueUntilTick;
         // Stow first: on the tick an attack press draws, the swing's pose must win.
         // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.

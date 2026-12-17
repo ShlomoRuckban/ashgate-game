@@ -1,0 +1,107 @@
+[gd_resource type="Resource" load_steps=18 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillRankData.cs" id="4_rank"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillMilestoneData.cs" id="5_milestone"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillModifierData.cs" id="6_modifier"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "HeavingStomp"
+StartupTicks = 16
+ActiveTicks = 3
+RecoveryTicks = 20
+ChainWindowStart = 26
+ChainWindowEnd = 38
+CancelWindowStart = 26
+CancelWindowEnd = 38
+CancelledBy = 5
+Damage = 0
+LungeDistance = 0.0
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 16
+WindowEnd = 18
+Damage = 18
+HitboxOffset = Vector3(0, 1, -0.4)
+HitboxSize = Vector3(4, 1.6, 4)
+Kind = 1
+HitStopTicks = 6
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_rank2"]
+script = ExtResource("4_rank")
+CooldownTicks = 1050
+HitDamage = PackedInt32Array(20)
+
+[sub_resource type="Resource" id="Resource_rank3"]
+script = ExtResource("4_rank")
+MpCost = 19
+CooldownTicks = 1020
+HitDamage = PackedInt32Array(22)
+
+[sub_resource type="Resource" id="Resource_rank4"]
+script = ExtResource("4_rank")
+CooldownTicks = 990
+HitDamage = PackedInt32Array(24)
+
+[sub_resource type="Resource" id="Resource_rank5"]
+script = ExtResource("4_rank")
+MpCost = 18
+CooldownTicks = 960
+HitDamage = PackedInt32Array(27)
+
+[sub_resource type="Resource" id="Resource_higher"]
+script = ExtResource("6_modifier")
+Id = "higher"
+LaunchHeightFactorAdd = 0.3
+
+[sub_resource type="Resource" id="Resource_wide"]
+script = ExtResource("6_modifier")
+Id = "wide"
+HitboxScale = 1.3
+
+[sub_resource type="Resource" id="Resource_heavy"]
+script = ExtResource("6_modifier")
+Id = "heavy"
+DamagePercent = 25
+
+[sub_resource type="Resource" id="Resource_quick"]
+script = ExtResource("6_modifier")
+Id = "quick"
+CooldownTicks = -120
+
+[sub_resource type="Resource" id="Resource_milestone3"]
+script = ExtResource("5_milestone")
+Rank = 3
+Options = [SubResource("Resource_higher"), SubResource("Resource_wide")]
+
+[sub_resource type="Resource" id="Resource_milestone5"]
+script = ExtResource("5_milestone")
+Rank = 5
+Options = [SubResource("Resource_heavy"), SubResource("Resource_quick")]
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.heaving_stomp"
+DisplayName = "Heaving Stomp"
+Description = "A branch skill: drive the shield into the ground and throw the enemies around you into the air, reaching farther in front than behind."
+ClassId = "warrior"
+Section = 1
+Role = 0
+StartsOn = 0
+MpCost = 20
+CooldownTicks = 1080
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1")]
+CancelledByAttacks = 3
+MaxRank = 5
+Ranks = [SubResource("Resource_rank2"), SubResource("Resource_rank3"), SubResource("Resource_rank4"), SubResource("Resource_rank5")]
+Milestones = [SubResource("Resource_milestone3"), SubResource("Resource_milestone5")]

@@ -19,6 +19,27 @@ public sealed record SkillTreeEntry
 }
 
 /// <summary>
+/// An advanced branch's placeholder name, its one-line description and its look (design.md, Classes), as data, so another
+/// identity is a data change. The branch's skills are the skills whose <see cref="SkillData.Section"/> is <see cref="Section"/>.
+/// </summary>
+public sealed record SkillBranchInfo
+{
+    public const int MaxNameLength = 40;
+
+    public SkillSection Section { get; init; } = SkillSection.BranchA;
+
+    public string Name { get; init; } = "";
+
+    public string Description { get; init; } = "";
+
+    /// <summary>Once this branch is chosen the character carries the shield on its back (greybox; real models wait).</summary>
+    public bool ShieldOnBack { get; init; }
+
+    /// <summary>The name a branch shows when the data gives none: "Branch A" or "Branch B".</summary>
+    public static string DefaultName(SkillSection section) => section == SkillSection.BranchB ? "Branch B" : "Branch A";
+}
+
+/// <summary>
 /// A class's skill tree (design.md, Skill tree): skills only. Stat bonuses are passive skills (<see cref="SkillRole.Passive"/>),
 /// learned and ranked like any skill, never bare stat nodes. <see cref="Sanitized"/> checks the entries against the class's skill data.
 /// </summary>
@@ -35,6 +56,13 @@ public sealed record SkillTreeData
     public int PointsPerRank { get; init; } = 1;
 
     public IReadOnlyList<SkillTreeEntry> Entries { get; init; } = [];
+
+    /// <summary>The two advanced branches' names and looks; a branch missing here gets <see cref="SkillBranchInfo.DefaultName"/>.</summary>
+    public IReadOnlyList<SkillBranchInfo> Branches { get; init; } = [];
+
+    /// <summary>The info of <paramref name="branch"/>: its entry in <see cref="Branches"/>, else a default one with the default name.</summary>
+    public SkillBranchInfo BranchInfo(SkillSection branch) =>
+        Branches.FirstOrDefault(b => b?.Section == branch) ?? new SkillBranchInfo { Section = branch, Name = SkillBranchInfo.DefaultName(branch) };
 
     /// <summary>
     /// A copy that fits <paramref name="skills"/> (already sanitized), with one line per fix. Dropped: an entry that
@@ -158,11 +186,50 @@ public sealed record SkillTreeData
             prerequisites[skill.Id] = pre.SkillId;
         }
 
+        var branches = SanitizedBranches(found);
         problems = found;
         return this with
         {
-            ClassId = classId, AdvancedLevel = advancedLevel, PointsPerRank = pointsPerRank, Entries = kept.ToArray(),
+            ClassId = classId, AdvancedLevel = advancedLevel, PointsPerRank = pointsPerRank, Entries = kept.ToArray(), Branches = branches,
         };
+    }
+
+    /// <summary>
+    /// The branch infos with an empty entry, a base-section entry and a second entry for the same branch dropped, and an empty
+    /// or too long name replaced; one line each.
+    /// </summary>
+    private SkillBranchInfo[] SanitizedBranches(List<string> found)
+    {
+        var kept = new List<SkillBranchInfo>();
+        var list = Branches ?? [];
+        for (var i = 0; i < list.Count; i++)
+        {
+            var info = list[i];
+            if (info is null)
+            {
+                found.Add($"branch {i + 1} is empty; dropped");
+                continue;
+            }
+            if (info.Section is not (SkillSection.BranchA or SkillSection.BranchB))
+            {
+                found.Add($"branch {i + 1} names section {info.Section}, not an advanced branch; dropped");
+                continue;
+            }
+            if (kept.Any(k => k.Section == info.Section))
+            {
+                found.Add($"{info.Section} is described twice; the second entry is dropped");
+                continue;
+            }
+            var name = info.Name?.Trim() ?? "";
+            if (name.Length == 0 || name.Length > SkillBranchInfo.MaxNameLength)
+            {
+                var fallback = SkillBranchInfo.DefaultName(info.Section);
+                found.Add($"{info.Section} name '{info.Name}' must be 1 to {SkillBranchInfo.MaxNameLength} characters; using '{fallback}'");
+                name = fallback;
+            }
+            kept.Add(info with { Name = name, Description = info.Description ?? "" });
+        }
+        return kept.ToArray();
     }
 
     private static string? PrerequisiteProblem(

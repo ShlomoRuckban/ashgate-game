@@ -182,6 +182,36 @@ public class SkillTreeTests
     }
 
     [Fact]
+    public void The_console_branch_change_forgets_the_old_branchs_skills_and_needs_the_advanced_level_outside_a_run()
+    {
+        var tree = NewTree();
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.ChangeBranch(SkillSection.BranchA, 9, runActive: false, out _));
+        Assert.Equal(SkillTreeResult.NotABranch, tree.ChangeBranch(SkillSection.Base, 10, runActive: false, out _));
+        Assert.Equal(SkillTreeResult.RunActive, tree.ChangeBranch(SkillSection.BranchA, 10, runActive: true, out _));
+        Assert.Null(tree.Branch);
+
+        Assert.Equal(SkillTreeResult.Done, tree.ChangeBranch(SkillSection.BranchA, 10, runActive: false, out var none));
+        Assert.Empty(none);
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.wall", 10, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.stomp", 10, Lots));
+        var revision = tree.Revision;
+        Assert.Equal(SkillTreeResult.Done, tree.ChangeBranch(SkillSection.BranchB, 10, runActive: false, out var forgotten));
+        Assert.Equal(["warrior.wall"], forgotten);
+        Assert.Equal(SkillSection.BranchB, tree.Branch);
+        Assert.False(tree.IsLearned("warrior.wall"));
+        Assert.True(tree.IsLearned("warrior.stomp"));
+        Assert.Equal(1, tree.PointsSpent);
+        Assert.True(tree.Revision > revision);
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.flurry", 10, Lots));
+
+        // Clearing it needs no level; the game's own choice is then open again.
+        Assert.Equal(SkillTreeResult.Done, tree.ChangeBranch(null, 1, runActive: false, out forgotten));
+        Assert.Equal(["warrior.flurry"], forgotten);
+        Assert.Null(tree.Branch);
+        Assert.Equal(SkillTreeResult.Done, tree.CanChooseBranch(SkillSection.BranchA, 10));
+    }
+
+    [Fact]
     public void Dropping_to_level_10_or_above_keeps_the_branch()
     {
         var tree = NewTree();

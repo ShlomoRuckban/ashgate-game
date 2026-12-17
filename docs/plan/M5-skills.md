@@ -26,10 +26,10 @@ The M3 and M4 rule carries over (SR decided it for M3, M4 and M5). The `Gate: SR
 
 ## Chat split
 
-M5 has 26 tasks (M5.5d split from M5.5a and M5.8b from M5.8 during the run), so it runs in three orchestrator chats, one after another, never at the same time:
+M5 has 27 tasks (M5.5d split from M5.5a, M5.8b from M5.8 and M5.5e from M5.5b during the run), so it runs in three orchestrator chats, one after another, never at the same time:
 1. **First chat** (engine-free, except the M5.9 and M5.9b Godot fixes): M5.1c, M5.1a, M5.1b, M5.2a, M5.3a, M5.4a, M5.6a, M5.7a, M5.2b, M5.2d, M5.9 and M5.9b. It stops when all twelve are merged and `dev` CI is green.
 2. **Second chat:** M5.2c and M5.3b (both merged), then M5.1d, M5.2e, M5.2f, M5.5a, M5.5d, M5.4b, M5.7b, M5.8 and M5.8b.
-3. **Third chat:** M5.5b, M5.5c and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
+3. **Third chat:** M5.5b, M5.5c, M5.5e and M5.6b, then the milestone summary docs PR and the release PR `Release M5: Skills`.
 
 SR answered every M5 working assumption and question on 2026-12-13 (in chat and on #52); the answers are inline below. M5.1d, M5.2e, M5.2f and M5.5c were added for them.
 
@@ -68,7 +68,7 @@ design.md didn't decide these. SR's answers are inline; where an answer changed 
     - ~~Each rank-and-modifier combination is its own attack id (for example `warrior.lunge.r3.pull`).~~ **SR decision, 2026-12-13** (answer on #52 and in chat): each skill has base data per rank (damage, MP cost, cooldown); when the skill starts, the rank's data, the modifier picks and the equipped items' effects give that use's numbers (the use snapshot, ADR 0004). Attack ids name the skill and hit only. Built in M5.1d; M5.1a, M5.2b and M5.2c built the earlier per-combination ids.
     - A rank-up or pick made while that skill is running takes effect once the skill ends; its running cooldown is kept.
 11. **Skill points and reset.** Skill points per level are data (default 1 per level from level 2, so 19 at level 20). Resetting the tree is free and allowed any time outside a run, in the skill window. It refunds every point, clears modifier choices, keeps the basic set at rank 1, and takes skills no longer learned off the skillbar. It doesn't undo the advanced branch. **SR answer (2026-12-13): yes for now.** The reset stays free in M5; whether it costs something is decided once the economy exists (M6).
-12. **Advanced branches.** At level 10 the skill window offers the two Warrior branches. The choice is final for the character (the dev console can change it for testing). The identities are placeholders until SR decides (design.md: "names and identities to be decided"): branch A, guard and control (shield skills, pull-ins, super armor); branch B, fast blade (quick multi-hit sword skills). ~~Both keep sword and shield in M5.~~ (SR: branch B carries the shield on its back, below; real models and animations for the style still wait.) Each branch adds 3 skills and 1 ultimate to the tree. Branch skills and ultimates are plain skill data in the tree file, so other identities mean new data, not new code. **SR answers (2026-12-13):** the choice is final (question 6). Identities (question 3, #52): branch A guard and control, keeping sword and shield; branch B fast blade, with the shield carried on the back and the one-handed sword wielded with both hands (not a greatsword; design.md, Classes). M5.5b builds branch B's skills for that style.
+12. **Advanced branches.** At level 10 the skill window offers the two Warrior branches. The choice is final for the character (the dev console can change it for testing). The identities are placeholders until SR decides (design.md: "names and identities to be decided"): branch A, guard and control (shield skills, pull-ins, super armor); branch B, fast blade (quick multi-hit sword skills). ~~Both keep sword and shield in M5.~~ (SR: branch B carries the shield on its back, below; real models and animations for the style still wait.) Each branch adds 3 skills and 1 ultimate to the tree. Branch skills and ultimates are plain skill data in the tree file, so other identities mean new data, not new code. **SR answers (2026-12-13):** the choice is final (question 6). Identities (question 3, #52): branch A guard and control, keeping sword and shield; branch B fast blade, with the shield carried on the back and the one-handed sword wielded with both hands (not a greatsword; design.md, Classes). M5.5e builds branch B's skills for that style (split from M5.5b, which moves the shield to the back).
 13. **Wrath.**
     - Before the advanced class, the gauge is hidden and doesn't fill (design.md: "Wrath unlocks with the advanced class").
     - ~~It fills by damage dealt and damage taken, each at a data rate per point. A perfect guard fills per HP of the hit it stopped, at most once per fresh guard press (M5.6a).~~ **SR answers (2026-12-13, questions 11 and assumption 13):** perfect guards fill the most: each enemy hit a perfect guard catches adds a random amount from a range (one roll per caught hit, so a guard that catches 3 hits rolls 3 times); equipment (M6) and passive skills (M5.5c) can change the range. Dealing damage and taking hits fill only a little. Working assumptions: dealt and taken keep scaling with the HP removed, at small data rates; the roll is made by the authority with the seeded game RNG. Built in M5.6b. Only HP actually removed counts: no overkill past 0, and nothing a boss's phase floor held back. A block fills nothing. Hits of the ultimate itself fill nothing, and neither do hits the player takes while their own ultimate runs. The killing blow fills nothing: death empties the gauge.
@@ -116,7 +116,7 @@ Posted on #52 with the assumptions, each phrased so "yes" accepts what the plan 
 - **Co-op ready.** Progress, MP, cooldowns and Wrath are per player. Code that picks or counts players takes a list of players.
 - **Skill presses drop with clicks.** Wherever clicks are dropped today (floored or dead, guarding, a dodge starting, the input gate), skill presses (keys and long-press candidates) are dropped too. None survives a knockdown.
 - **Same-tick priority:** dodge, then guard, then jump, then skills (a sequence skill first, then a skillbar key), then the down attack, then the slam, then a click. A skill that fires uses up the attack clicks pressed on or before its tick, as a fired sequence does today.
-- **Skill data feeds the data checks.** Every task that adds skill data (M5.2c, M5.5a, M5.5b, M5.5c, M5.6b, M5.8) keeps it inside `SoloFreezeDensityTests` and `MidBossDataTests`, which read `config/skills/*.tres` from M5.2c on, and inside the protected-ticks cap (assumption 17) and the feel checks (M5.1a).
+- **Skill data feeds the data checks.** Every task that adds skill data (M5.2c, M5.5a, M5.5b, M5.5c, M5.5e, M5.6b, M5.8) keeps it inside `SoloFreezeDensityTests` and `MidBossDataTests`, which read `config/skills/*.tres` from M5.2c on, and inside the protected-ticks cap (assumption 17) and the feel checks (M5.1a).
 - **The launcher keeps working.** M5.2b and M5.2c move it into the skill data. Every `launcher_*`, `launch_*` and slam scenario keeps its intent; a changed number (MP cost, the 18-tick buffer) is stated in the PR.
 - **Test room stays.** The training dummy, sparring post, practice strip and dungeon archway keep working, and their scenarios keep their intent.
 
@@ -154,6 +154,7 @@ M5.5a                          ──► M5.4b, M5.8, M5.5d
 M5.8                           ──► M5.8b
 M5.4b + M5.7a                  ──► M5.7b
 M5.4b + M5.7b                  ──► M5.5b
+M5.5b                          ──► M5.5e
 M5.1d + M5.4b                  ──► M5.5c
 M5.5b + M5.5c + M5.6a          ──► M5.6b
 ```
@@ -161,7 +162,7 @@ M5.5b + M5.5c + M5.6a          ──► M5.6b
 How the graph runs:
 - The first chat is engine-free. M5.1c, M5.6a and M5.7a start together. M5.1a needs M5.1c's hit effects in its data; M5.1b's can-fire check reads M5.1a's skill types; M5.2a fires through M5.1b's can-fire check. M5.4a follows M5.1a, and M5.3a follows M5.1b. The motor work (M5.2b, then M5.2d) needs the data, MP and cooldowns, the hit effects and the matcher.
 - The second chat starts with M5.2c, which puts skills into the game and moves the launcher into skill data; it also needs the skillbar model (M5.3a) for the session progress holder and the tree's rank-swap rule (M5.4a). The skillbar (M5.3b) follows. SR's answers then add three rule tasks before real skills: skill numbers per rank (M5.1d), super armor and skill guards (M5.2e), and no fallback, attack cancels and air hover (M5.2f), one after another since all touch the skill data and the motor. Then the Warrior's base skills (M5.5a), which write the first real tree. The skill window (M5.4b) and the shield charge (M5.8) build on that tree; M5.4b needs M5.5a's not-slottable rule and tree file, not M5.5d's skills (its unlock and milestone scenario can use a test skill until they exist). The sequence-less base skills (M5.5d) follow M5.5a and can run next to M5.4b and M5.8. EXP in the game (M5.7b) needs the window to show the points it gives.
-- The third chat: the branches (M5.5b) need level 10 and the window; passive skills (M5.5c) need the snapshot and the window; Wrath in the game (M5.6b) needs a branch and the passives' Wrath range.
+- The third chat: the branches (M5.5b) need level 10 and the window; branch B's skills (M5.5e) need M5.5b's branch data and per-branch checks; passive skills (M5.5c) need the snapshot and the window; Wrath in the game (M5.6b) needs a branch and the passives' Wrath range.
 
 **Known merge overlaps** (the task that merges second merges `origin/dev` and combines):
 - M5.4a with M5.1b: both build on M5.1a's learned-skill record (the tree's ranks vs the can-fire check's "learned").
@@ -173,6 +174,7 @@ How the graph runs:
 - M5.7b and M4.5c (if M4.5c is still open): `RunResultsPanel`, `DungeonRun` and the results scenarios.
 - M5.2c and M4.5c (if M4.5c is still open): `PlayerController`, the player scene and `MidBossDataTests.cs`.
 - M5.5b and M5.5c: the Warrior tree file, `config/skills/` and the skill window (branch skills vs passives).
+- M5.5e and M5.6b: section 2 of `warrior_tree.tres`, `config/skills/` and `SoloFreezeDensityTests` (branch B's skills vs the ultimates).
 - M5.5c and M5.6b: the use snapshot's effects and the resolver's resistances (passives vs the ultimate's buff), and the Wrath roll range.
 
 ## M5.1c: Hit effects for skills (engine-free)
@@ -603,15 +605,33 @@ Acceptance:
 Depends on: M5.4b, M5.7b  
 Gate: none (judged at the release playtest)
 
+Split during the task (2026-12-17, sizing rule): M5.5b is the branch choice, the branch names and the shield's place as data, the data checks made per branch, and branch A's three skills; branch B's three skills are **M5.5e** below.
+
 - At level 10 the skill window offers the two Warrior branches (assumption 12, placeholder names): A, guard and control, with sword and shield; B, fast blade, with the shield carried on the back and the one-handed sword wielded with both hands (SR answer to question 3). Working assumptions: branch B's skills are sword-only (no shield skills, no skill guard windows), and the greybox shield moves to the character's back for branch B (primitives); real models wait. The choice is confirmed in the window and is final (dev console `branch <a|b>` changes it in debug builds).
-- Each branch adds 3 skills to the tree, with ranks and modifier pairs, required levels from 10. Their ultimates are M5.6b's.
+- Each branch's name, description and whether it carries the shield on the back are data in the tree file, so another identity is a data change.
+- Branch A adds 3 skills to the tree, with ranks and modifier pairs, required levels from 10. Its ultimate is M5.6b's.
+- The data checks treat the branches as exclusive (the choice is final): the freeze density search, the MP rotation and its pins run on base + one branch at a time.
 - The data passes every check (rules for every task).
 
 Acceptance:
 - Scenario: below level 10 the branch choice is disabled; at level 10 choosing branch A unlocks its section, and branch B's stays locked.
-- Scenario per branch skill on the training dummy, as in M5.5a.
+- Scenario per branch A skill on the training dummy, as in M5.5a.
 - Scenario: a tree reset keeps the branch.
 - Screenshot of the window with a branch chosen.
+
+## M5.5e: Branch B skills
+
+Depends on: M5.5b  
+Gate: none (judged at the release playtest)
+
+Split from M5.5b on 2026-12-17 (sizing rule). Branch B (fast blade, placeholder name in the tree file) adds 3 skills to the tree, as data in `config/skills/` and entries in `warrior_tree.tres` (placeholder names, `PROVENANCE.md`), with ranks and modifier pairs and required levels from 10: quick multi-hit sword skills, sword-only (no shield skills, no skill guard windows; working assumption from M5.5b), with poses for the two-handed grip (procedural placeholders). The greybox shield on the back for branch B is built in M5.5b.
+
+- The data passes every check (rules for every task); the freeze density search and the rotation checks already run base + branch B on its own once branch B has skills (M5.5b).
+
+Acceptance:
+- Scenario per branch B skill on the training dummy, as in M5.5a.
+- Unit test (shipped data): branch B's three skills have no guard windows, ranks and two milestone pairs, and need branch B and level 10.
+- The freeze density search's cost is cut (pruning strings that can't change the result, or a faster simulation) so that with both branches searched, CI's `dotnet test` step stays well under CI's 30-minute job limit; the PR states the measured CI time before and after.
 
 ## M5.5c: Passive skills
 
@@ -637,7 +657,7 @@ Acceptance:
 Depends on: M5.5b, M5.5c, M5.6a  
 Gate: SR playtest (at the release; the PR merges on approval, see "How gates work in M5")
 
-- **Wrath gauge** in the game (assumption 13): hidden before the branch, then shown on the HUD (placeholder look) as the ultimate's readiness, emptied on death and at run start.
+- **Wrath gauge** in the game (assumption 13): hidden before the branch, then shown on the HUD (placeholder look) as the ultimate's readiness, emptied on death and at run start. A branch chosen mid-run (M5.5b allows it) shows the gauge empty from that tick; nothing from before the choice counts (working assumption, depends on SR's answer on #52; scenario `branch_chosen_mid_run_wrath_starts_empty`).
 - **Filling** (SR answers on question 11 and assumption 13): each enemy hit a perfect guard catches (the Guard (Q) or a skill's guard, M5.2e) adds one random roll from a range (data; equipment changes it in M6, passives in M5.5c); M5.6a's "once per fresh guard press" rule goes. Dealt and taken damage fill a little, by HP removed at small data rates (working assumption). M5.6a's feel check (a normal room's damage fills the gauge about once per 2 rooms) is rebuilt for the new sources: perfect guards are the main source, and dealt and taken damage alone fill clearly slower (thresholds are data, estimates). The roll is made by the authority with the seeded game RNG, so scenarios repeat.
 - **Run blasts** (M5.8b hand-off): decide explicitly whether the shield charge's run blasts (`warrior.shield_charge.h2`) fill Wrath. Working assumption: they don't, since the run is free (no MP, no cooldown) and unlimited; with a unit test or scenario either way.
 - **One ultimate per branch** (placeholder names): a big skill the player puts in a skillbar slot; it needs a full gauge and empties it on its first active tick. Branch A: a wide area hit that pulls enemies in and launches them. Branch B: a long multi-hit flurry with super armor. Its slot dims while the gauge isn't full (SR decision, question 1): `Skillbar`'s slot state (M5.3a, `src/Ashgate.Combat/Skills/Skillbar.cs`) dims an ultimate on a Wrath refusal too.

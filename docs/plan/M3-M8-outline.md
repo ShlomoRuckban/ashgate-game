@@ -54,7 +54,7 @@ Refined in M5.0: the tasks, acceptance criteria and dependencies are in [`M5-ski
 - M7.1: Accounts with a dev login; Steam login designed but not wired.
 - M7.2: Roles: Admin, Dev, Moderator, Player.
 - M7.3: Characters, inventory, equipment, runes and progress in PostgreSQL, behind an OpenAPI contract.
-- M7.4: The game talks to the backend through a generated or hand-written client that matches the contract.
+- M7.4: The game talks to the backend through a generated or hand-written client that matches the contract. Refined in [`M7-backend.md`](M7-backend.md); the rest of M7 is planned in `ashgate-backend/docs/plan/M7-backend.md`.
 - M7.5: Server-authoritative saving: only game servers can write progress.
 
 ## M8: Online

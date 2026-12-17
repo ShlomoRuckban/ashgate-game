@@ -1,0 +1,123 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json;
+
+namespace Ashgate.BackendClient.Tests;
+
+/// <summary>Runs only when ASHGATE_BACKEND_URL is set; otherwise it shows as skipped, never as passed.</summary>
+public sealed class LiveBackendFactAttribute : FactAttribute
+{
+    public const string UrlVariable = "ASHGATE_BACKEND_URL";
+    public const string KeyVariable = "ASHGATE_BACKEND_SERVER_KEY";
+
+    public LiveBackendFactAttribute()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(UrlVariable)))
+        {
+            Skip = $"Live backend check: set {UrlVariable} (and {KeyVariable}) to run it against a local backend.";
+        }
+    }
+}
+
+/// <summary>
+/// The client against a running backend (local PostgreSQL, dev login on, a game server key). Each run uses a new account
+/// and character and deletes the character afterwards; the backend has no account delete, so the account stays.
+/// </summary>
+public sealed class LiveBackendTests
+{
+    [LiveBackendFact]
+    public async Task The_client_works_against_a_local_backend()
+    {
+        var url = new Uri(Environment.GetEnvironmentVariable(LiveBackendFactAttribute.UrlVariable)!);
+        var key = Environment.GetEnvironmentVariable(LiveBackendFactAttribute.KeyVariable);
+        Assert.False(string.IsNullOrWhiteSpace(key), $"setup: {LiveBackendFactAttribute.KeyVariable} is required with {LiveBackendFactAttribute.UrlVariable}.");
+        var options = new BackendClientOptions { BaseUrl = url };
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+
+        using var player = new PlayerBackendClient(options);
+        using var server = new GameServerBackendClient(options, key!);
+        using var raw = new HttpClient { BaseAddress = options.NormalizedBaseUrl() };
+
+        var login = await player.DevLoginAsync($"live_{suffix}");
+        Assert.True(login.IsOk, $"dev login: {login}");
+        var me = await player.GetMeAsync();
+        Assert.True(me.IsOk, $"me: {me}");
+        // A first login answers createdAt to 100 ns; PostgreSQL stores microseconds, so later reads can differ by under 1 µs.
+        Assert.Equal(login.Value! with { CreatedAt = default }, me.Value! with { CreatedAt = default });
+        Assert.True((login.Value!.CreatedAt - me.Value!.CreatedAt).Duration() < TimeSpan.FromMicroseconds(1), $"createdAt: {login.Value.CreatedAt:O} vs {me.Value.CreatedAt:O}");
+
+        // The player client doesn't create characters (M8.2 adds that), so the test makes one with the session directly.
+        var token = player.SessionToken!;
+        var created = await Send(raw, HttpMethod.Post, "characters", new { name = $"c{suffix}", @class = "Warrior" }, bearer: token);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        try
+        {
+            var list = await player.ListCharactersAsync();
+            Assert.True(list.IsOk, $"list: {list}");
+            var listed = Assert.Single(list.Value!);
+            Assert.Equal(id, listed.Id);
+            Assert.Equal(1, listed.Level);
+
+            var read = await player.GetCharacterAsync(id);
+            Assert.True(read.IsOk, $"player read: {read}");
+            Assert.Equal(listed, read.Value);
+
+            var serverRead = await server.GetCharacterAsync(id);
+            Assert.True(serverRead.IsOk, $"server read: {serverRead}");
+            Assert.Equal(listed, serverRead.Value);
+
+            var write = await server.SetProgressAsync(id, new ProgressRequest(2, 10, 5, serverRead.Value!.Version));
+            Assert.True(write.IsOk, $"progress write: {write}");
+            Assert.NotEqual(serverRead.Value.Version, write.Value!.Version);
+            var stored = await player.GetCharacterAsync(id);
+            Assert.Equal((2, 10L, 5L), (stored.Value!.Level, stored.Value.Xp, stored.Value.Currency));
+
+            var stale = await server.SetProgressAsync(id, new ProgressRequest(3, 0, 0, serverRead.Value.Version));
+            Assert.Equal(BackendFailure.Conflict, stale.Failure);
+
+            var invalid = await server.SetProgressAsync(id, new ProgressRequest(21, 0, 0, write.Value.Version));
+            Assert.Equal(BackendFailure.Invalid, invalid.Failure);
+            Assert.True(invalid.Errors.ContainsKey("level"), invalid.ToString());
+
+            var missing = await server.GetCharacterAsync(Guid.NewGuid());
+            Assert.Equal(BackendFailure.NotFound, missing.Failure);
+
+            var playerWrite = await Send(raw, HttpMethod.Put, $"characters/{id}/progress", new { level = 4, xp = 0, currency = 0, version = write.Value.Version }, bearer: token);
+            Assert.Equal(HttpStatusCode.Forbidden, playerWrite.StatusCode);
+            var keyOnMe = await Send(raw, HttpMethod.Get, "accounts/me", null, serverKey: key);
+            Assert.Equal(HttpStatusCode.Unauthorized, keyOnMe.StatusCode);
+
+            using var wrongKey = new GameServerBackendClient(options, "wrong-" + key);
+            Assert.Equal(BackendFailure.Unauthorized, (await wrongKey.GetCharacterAsync(id)).Failure);
+        }
+        finally
+        {
+            await Send(raw, HttpMethod.Delete, $"characters/{id}", null, bearer: token);
+        }
+
+        var logout = await player.LogoutAsync();
+        Assert.True(logout.IsOk, $"logout: {logout}");
+        var revoked = await Send(raw, HttpMethod.Get, "accounts/me", null, bearer: token);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    private static async Task<HttpResponseMessage> Send(HttpClient raw, HttpMethod method, string path, object? body, string? bearer = null, string? serverKey = null)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (bearer is not null)
+        {
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
+        }
+        if (serverKey is not null)
+        {
+            request.Headers.Add(GameServerBackendClient.KeyHeader, serverKey);
+        }
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body);
+        }
+        return await raw.SendAsync(request);
+    }
+}

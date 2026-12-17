@@ -1,0 +1,97 @@
+using System.Text.Json.Nodes;
+
+namespace Ashgate.BackendClient.Tests;
+
+/// <summary>
+/// The client against the committed copy of the backend contract (contract/backend-openapi-v1.json). The mutation cases
+/// change the copy in memory and prove each kind of drift is reported.
+/// </summary>
+public sealed class ContractConformanceTests
+{
+    [Fact]
+    public void The_client_matches_the_committed_contract()
+    {
+        var contract = ContractChecker.LoadCommitted();
+
+        Assert.Equal("1.0.0", (string?)contract["info"]?["version"]);
+        Assert.Contains("v1", (string?)contract["info"]?["title"]);
+        Assert.Empty(ContractChecker.Check(contract));
+    }
+
+    [Fact]
+    public void Every_operation_is_checked()
+    {
+        Assert.Equal(7, BackendOperations.All.Count);
+        Assert.Equal(BackendOperations.All.Count, BackendOperations.All.Distinct().Count());
+    }
+
+    public static TheoryData<string, string, string> Drifts => new()
+    {
+        { "renamed path", "/paths/~1characters~1{id}~1progress=>rename:/characters/{id}/progression", "PUT /characters/{id}/progress (GameServer): not in the contract." },
+        { "removed method", "/paths/~1accounts~1me/get=>remove", "GET /accounts/me (Player): not in the contract." },
+        { "dropped server scheme", "/paths/~1characters~1{id}~1progress/put/security=>json:[{\"Session\":[]}]", "PUT /characters/{id}/progress (GameServer): a game server key can't call it (security: Session)." },
+        { "server-only read", "/paths/~1characters~1{id}/get/security=>json:[{\"GameServer\":[]}]", "GET /characters/{id} (Player): a player session can't call it (security: GameServer)." },
+        { "other success status", "/paths/~1auth~1logout/post/responses/204=>rename:200", "POST /auth/logout (Player): the contract doesn't list the status 204 the client expects." },
+        { "removed response property", "/components/schemas/CharacterResponse/properties/version=>remove", "GET /characters/{id} (Player) response.version: not in the contract's CharacterResponse." },
+        { "added response property", "/components/schemas/AccountResponse/properties/email=>json:{\"type\":\"string\"}", "GET /accounts/me (Player) response.email: in the contract's AccountResponse but not in the client's." },
+        { "optional response property", "/components/schemas/CharacterResponse/required=>json:[\"id\",\"name\",\"class\",\"advancedClass\",\"level\",\"xp\",\"currency\",\"createdAt\"]", "GET /characters/{id} (Player) response.version: the client requires it but the contract has it optional." },
+        { "now nullable", "/components/schemas/CharacterResponse/properties/name/type=>json:[\"null\",\"string\"]", "GET /characters/{id} (Player) response.name: the client refuses null, the contract allows it." },
+        { "no longer nullable", "/components/schemas/CharacterResponse/properties/advancedClass/type=>json:\"string\"", "GET /characters/{id} (Player) response.advancedClass: the client allows null, the contract refuses it." },
+        { "wider number", "/components/schemas/CharacterResponse/properties/level/format=>json:\"int64\"", "GET /characters/{id} (Player) response.level: the client has Int32 (integer/int32), the contract integer/int64." },
+        { "new enum value", "/components/schemas/CharacterClass/enum=>json:[\"Warrior\",\"Mage\"]", "GET /characters/{id} (Player) response.class: the client's CharacterClass is [Warrior], the contract's [Warrior, Mage] (string)." },
+        { "renamed component", "/components/schemas/AccountRole=>rename:Role", "POST /auth/dev-login (Player) response.account.role: #/components/schemas/AccountRole is missing from the contract's components." },
+        { "request field renamed", "/components/schemas/ProgressRequest/properties/xp=>rename:exp", "PUT /characters/{id}/progress (GameServer) request.xp: not in the contract's ProgressRequest." },
+        { "request field optional", "/components/schemas/ProgressRequest/required=>json:[\"level\",\"xp\",\"currency\"]", "PUT /characters/{id}/progress (GameServer) request.version: the client always sends it but the contract has it optional." },
+        { "request body dropped", "/paths/~1characters~1{id}~1progress/put/requestBody=>remove", "PUT /characters/{id}/progress (GameServer): the client sends a body the contract doesn't take as application/json." },
+        { "list became object", "/paths/~1characters/get/responses/200/content/application~1json/schema=>json:{\"$ref\":\"#/components/schemas/CharacterResponse\"}", "GET /characters (Player) response: the contract has CharacterResponse, the client CharacterResponse[]." },
+        { "id not a uuid", "/paths/~1characters~1{id}/get/parameters/0/schema/format=>json:\"int32\"", "GET /characters/{id} (Player): no uuid path parameter 'id'." },
+    };
+
+    [Theory]
+    [MemberData(nameof(Drifts))]
+    public void Drift_in_the_contract_is_reported(string what, string mutation, string expected)
+    {
+        var contract = ContractChecker.LoadCommitted();
+        Mutate(contract, mutation);
+
+        var problems = ContractChecker.Check(contract);
+
+        Assert.True(problems.Contains(expected), $"{what}: expected \"{expected}\" in:\n{string.Join("\n", problems)}");
+    }
+
+    // "<json pointer>=>remove", "=>rename:<new key>" or "=>json:<value>" (sets or adds the key).
+    private static void Mutate(JsonObject root, string mutation)
+    {
+        var parts = mutation.Split("=>", 2);
+        var segments = parts[0].Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Select(s => s.Replace("~1", "/").Replace("~0", "~"))
+            .ToArray();
+        JsonNode parent = root;
+        foreach (var s in segments[..^1])
+        {
+            parent = (parent is JsonArray a ? a[int.Parse(s)] : parent[s])
+                ?? throw new InvalidOperationException($"setup: no '{s}' in {parts[0]}");
+        }
+        var key = segments[^1];
+        var parentObject = parent.AsObject();
+        var action = parts[1];
+        if (action == "remove")
+        {
+            Assert.True(parentObject.Remove(key), $"setup: nothing to remove at {parts[0]}");
+        }
+        else if (action.StartsWith("rename:", StringComparison.Ordinal))
+        {
+            var node = parentObject[key] ?? throw new InvalidOperationException($"setup: nothing to rename at {parts[0]}");
+            parentObject.Remove(key);
+            parentObject[action["rename:".Length..]] = node;
+        }
+        else if (action.StartsWith("json:", StringComparison.Ordinal))
+        {
+            parentObject[key] = JsonNode.Parse(action["json:".Length..]);
+        }
+        else
+        {
+            throw new InvalidOperationException($"setup: unknown mutation {action}");
+        }
+    }
+}

@@ -1,0 +1,125 @@
+using System.Net.Http.Headers;
+
+namespace Ashgate.BackendClient;
+
+/// <summary>
+/// The game client's side of the backend: dev login, logout, the logged-in account and its characters.
+/// Holds the session token after a login and sends it as <c>Authorization: Bearer</c>; never sends a game server key.
+/// Calls return a <see cref="BackendResult"/> instead of throwing; only the caller's own cancellation throws.
+/// Not thread-safe: use one instance from one thread (the game's main thread).
+/// </summary>
+public sealed class PlayerBackendClient : IDisposable
+{
+    private readonly BackendHttp _http;
+    private string? _token;
+
+    /// <param name="options">The backend's address and timeout.</param>
+    /// <param name="handler">A handler to send through (tests); the client doesn't dispose it. Null: the client makes and owns its own.</param>
+    public PlayerBackendClient(BackendClientOptions options, HttpMessageHandler? handler = null)
+    {
+        _http = new BackendHttp(options, handler);
+    }
+
+    public bool IsLoggedIn => _token is not null;
+
+    /// <summary>For the live check's raw calls only; never logged.</summary>
+    internal string? SessionToken => _token;
+
+    /// <summary>The account of the current session, as the login returned it.</summary>
+    public AccountResponse? Account { get; private set; }
+
+    /// <summary>When the current session expires, as the login returned it.</summary>
+    public DateTimeOffset? SessionExpiresAt { get; private set; }
+
+    /// <summary>
+    /// Logs in by name (dev login): the first login creates the account. On success the session replaces any earlier one.
+    /// <see cref="BackendFailure.NotFound"/> means the backend has dev login turned off; <see cref="BackendFailure.Invalid"/> a name the backend refuses.
+    /// </summary>
+    public async Task<BackendResult<AccountResponse>> DevLoginAsync(string name, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var result = await _http.SendAsync<LoginResponse>(BackendOperations.DevLogin, null, new DevLoginRequest(name), _ => { }, ct)
+            .ConfigureAwait(false);
+        if (!result.IsOk)
+        {
+            return BackendResult<AccountResponse>.From(result);
+        }
+        var login = result.Value!;
+        _token = login.Token;
+        Account = login.Account;
+        SessionExpiresAt = login.ExpiresAt;
+        return BackendResult<AccountResponse>.Ok(login.Account, result.Status!.Value);
+    }
+
+    /// <summary>Ends the session on the backend. The local session is dropped when the backend confirms or no longer knows it (401).</summary>
+    public async Task<BackendResult> LogoutAsync(CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.Logout) is { } none)
+        {
+            return none;
+        }
+        var result = await _http.SendAsync(BackendOperations.Logout, null, null, Authorize, ct).ConfigureAwait(false);
+        if (result.IsOk || result.Failure == BackendFailure.Unauthorized)
+        {
+            ClearSession();
+        }
+        return result;
+    }
+
+    /// <summary>The logged-in account, read from the backend.</summary>
+    public async Task<BackendResult<AccountResponse>> GetMeAsync(CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.Me) is { } none)
+        {
+            return BackendResult<AccountResponse>.From(none);
+        }
+        return await _http.SendAsync<AccountResponse>(BackendOperations.Me, null, null, Authorize, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>The account's characters, oldest first.</summary>
+    public async Task<BackendResult<IReadOnlyList<CharacterResponse>>> ListCharactersAsync(CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.ListCharacters) is { } none)
+        {
+            return BackendResult<IReadOnlyList<CharacterResponse>>.From(none);
+        }
+        var result = await _http.SendAsync<CharacterResponse[]>(BackendOperations.ListCharacters, null, null, Authorize, ct)
+            .ConfigureAwait(false);
+        if (!result.IsOk)
+        {
+            return BackendResult<IReadOnlyList<CharacterResponse>>.From(result);
+        }
+        // Element nulls aren't caught by the serializer's nullability checks, which cover properties only.
+        if (result.Value!.Any(c => c is null))
+        {
+            return BackendResult<IReadOnlyList<CharacterResponse>>.From(BackendResult.Fail(
+                BackendFailure.BadResponse, result.Status, "GET /characters: the list holds a null character."));
+        }
+        return BackendResult<IReadOnlyList<CharacterResponse>>.Ok(result.Value!, result.Status!.Value);
+    }
+
+    /// <summary>One of the account's characters. Another account's character is <see cref="BackendFailure.NotFound"/>, like a missing one.</summary>
+    public async Task<BackendResult<CharacterResponse>> GetCharacterAsync(Guid id, CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.GetCharacter) is { } none)
+        {
+            return BackendResult<CharacterResponse>.From(none);
+        }
+        return await _http.SendAsync<CharacterResponse>(BackendOperations.GetCharacter, id, null, Authorize, ct).ConfigureAwait(false);
+    }
+
+    private BackendResult? NotLoggedIn(BackendOperation op) => _token is null
+        ? BackendResult.Fail(BackendFailure.Unauthorized, null, $"{op.Method} {op.PathTemplate}: not logged in.")
+        : null;
+
+    private void Authorize(HttpRequestHeaders headers) => headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
+
+    private void ClearSession()
+    {
+        _token = null;
+        Account = null;
+        SessionExpiresAt = null;
+    }
+
+    public void Dispose() => _http.Dispose();
+}

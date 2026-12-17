@@ -60,6 +60,17 @@ dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat)
 
 Scenario tests: see "Scenarios" below.
 
+## Backend client
+
+`src/Ashgate.BackendClient` talks to `ashgate-backend` through its contract `v1` (plan: `docs/plan/M7-backend.md`). `contract/backend-openapi-v1.json` is a copy of the backend's `contract/openapi.json`; `ContractConformanceTests` holds the client to it. Never edit the copy by hand, and never change the backend contract from this repo: ask on the backend repo instead.
+
+```bash
+tools/sync-backend-contract.sh            # refresh the copy from ashgate-backend dev (or pass a ref); commit both contract/ files
+ASHGATE_BACKEND_URL=http://127.0.0.1:5290 ASHGATE_BACKEND_SERVER_KEY=<key> dotnet test tests/Ashgate.BackendClient.Tests   # live check
+```
+
+- The live check (`LiveBackendTests`) is skipped unless `ASHGATE_BACKEND_URL` is set. It needs a running backend with dev login on and `<key>` in its `GameServers:Keys` (backend `CLAUDE.md`, "Local setup"). Each run leaves one `live_<hex>` account behind (the backend has no account delete).
+
 ## Scenarios
 
 Scenarios are scripted gameplay tests that run in the real game, headless. The runner is the `ScenarioRunner` autoload (`scripts/Testing/`); it does nothing in a normal run.

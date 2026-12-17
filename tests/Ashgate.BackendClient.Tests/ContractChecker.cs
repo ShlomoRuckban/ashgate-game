@@ -1,0 +1,243 @@
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
+
+namespace Ashgate.BackendClient.Tests;
+
+/// <summary>
+/// Compares the client's operations and body types with an OpenAPI document and lists every difference.
+/// Types are read through the client's own serializer settings, so the check sees what actually goes over the wire.
+/// </summary>
+public static class ContractChecker
+{
+    public static JsonObject LoadCommitted()
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "contract", "backend-openapi-v1.json");
+        return JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+    }
+
+    public static List<string> Check(JsonObject contract)
+    {
+        var problems = new List<string>();
+        foreach (var op in BackendOperations.All)
+        {
+            CheckOperation(contract, op, problems);
+        }
+        return problems;
+    }
+
+    private static void CheckOperation(JsonObject contract, BackendOperation op, List<string> problems)
+    {
+        var name = $"{op.Method} {op.PathTemplate} ({op.Caller})";
+        if (contract["paths"]?[op.PathTemplate]?[op.Method.ToLowerInvariant()] is not JsonObject spec)
+        {
+            problems.Add($"{name}: not in the contract.");
+            return;
+        }
+
+        var schemes = (spec["security"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .SelectMany(o => o.Select(kv => kv.Key))
+            .ToHashSet();
+        switch (op.Caller)
+        {
+            case Caller.Player when schemes.Count > 0 && !schemes.Contains("Session"):
+                problems.Add($"{name}: a player session can't call it (security: {string.Join(", ", schemes)}).");
+                break;
+            case Caller.GameServer when !schemes.Contains("GameServer"):
+                problems.Add($"{name}: a game server key can't call it (security: {string.Join(", ", schemes)}).");
+                break;
+        }
+
+        if (op.PathTemplate.Contains("{id}", StringComparison.Ordinal))
+        {
+            var id = (spec["parameters"] as JsonArray ?? []).OfType<JsonObject>()
+                .FirstOrDefault(p => (string?)p["name"] == "id" && (string?)p["in"] == "path");
+            if (id is null || (string?)id["schema"]?["type"] != "string" || (string?)id["schema"]?["format"] != "uuid")
+            {
+                problems.Add($"{name}: no uuid path parameter 'id'.");
+            }
+        }
+
+        var requestSchema = spec["requestBody"]?["content"]?["application/json"]?["schema"];
+        if (op.RequestBody is null && spec["requestBody"] is not null)
+        {
+            problems.Add($"{name}: the contract takes a body the client doesn't send.");
+        }
+        else if (op.RequestBody is not null)
+        {
+            if (requestSchema is null)
+            {
+                problems.Add($"{name}: the client sends a body the contract doesn't take as application/json.");
+            }
+            else
+            {
+                CheckType(contract, op.RequestBody, requestSchema, request: true, $"{name} request", problems);
+            }
+        }
+
+        var success = spec["responses"]?[op.SuccessStatus.ToString()];
+        if (success is null)
+        {
+            problems.Add($"{name}: the contract doesn't list the status {op.SuccessStatus} the client expects.");
+            return;
+        }
+        var responseSchema = success["content"]?["application/json"]?["schema"];
+        if (op.ResponseBody is null && success["content"] is not null)
+        {
+            problems.Add($"{name}: the contract answers {op.SuccessStatus} with a body the client doesn't read.");
+        }
+        else if (op.ResponseBody is not null)
+        {
+            if (responseSchema is null)
+            {
+                problems.Add($"{name}: the client reads a body the contract's {op.SuccessStatus} doesn't have as application/json.");
+            }
+            else
+            {
+                CheckType(contract, op.ResponseBody, responseSchema, request: false, $"{name} response", problems);
+            }
+        }
+    }
+
+    private static void CheckType(JsonObject contract, Type type, JsonNode schema, bool request, string where, List<string> problems)
+    {
+        if ((string?)schema["$ref"] is { } reference)
+        {
+            var component = reference.Split('/')[^1];
+            if (component != type.Name)
+            {
+                problems.Add($"{where}: the contract has {component}, the client {type.Name}.");
+                return;
+            }
+            if (contract["components"]?["schemas"]?[component] is not JsonNode resolved)
+            {
+                problems.Add($"{where}: {reference} is missing from the contract's components.");
+                return;
+            }
+            schema = resolved;
+        }
+
+        var (jsonType, _) = TypeOf(schema);
+        if (type.IsArray)
+        {
+            if (jsonType != "array" || schema["items"] is not JsonNode items)
+            {
+                problems.Add($"{where}: the client reads an array, the contract has '{jsonType}'.");
+                return;
+            }
+            CheckType(contract, type.GetElementType()!, items, request, $"{where}[]", problems);
+            return;
+        }
+
+        if (type.IsEnum)
+        {
+            CheckEnum(type, schema, where, problems);
+            return;
+        }
+
+        if (jsonType != "object")
+        {
+            problems.Add($"{where}: the client has object {type.Name}, the contract '{jsonType}'.");
+            return;
+        }
+
+        var info = BackendHttp.Json.GetTypeInfo(type);
+        var properties = schema["properties"] as JsonObject ?? [];
+        var required = (schema["required"] as JsonArray ?? []).Select(n => (string)n!).ToHashSet();
+
+        foreach (var prop in info.Properties)
+        {
+            var at = $"{where}.{prop.Name}";
+            if (properties[prop.Name] is not JsonNode propSchema)
+            {
+                problems.Add($"{at}: not in the contract's {type.Name}.");
+                continue;
+            }
+            // Every field the client sends is always sent; every field it reads it requires.
+            if (!required.Contains(prop.Name))
+            {
+                problems.Add(request
+                    ? $"{at}: the client always sends it but the contract has it optional."
+                    : $"{at}: the client requires it but the contract has it optional.");
+            }
+            CheckProperty(contract, prop, propSchema, request, at, problems);
+        }
+        foreach (var (key, _) in properties)
+        {
+            if (info.Properties.All(p => p.Name != key))
+            {
+                problems.Add($"{where}.{key}: in the contract's {type.Name} but not in the client's.");
+            }
+        }
+        foreach (var key in required.Where(k => properties[k] is null))
+        {
+            problems.Add($"{where}.{key}: required by the contract but has no schema.");
+        }
+        if (!request)
+        {
+            foreach (var prop in info.Properties.Where(p => !IsRequiredOnRead(p)))
+            {
+                problems.Add($"{where}.{prop.Name}: the client would read a missing value as a default instead of refusing it.");
+            }
+        }
+    }
+
+    private static bool IsRequiredOnRead(JsonPropertyInfo prop) =>
+        prop.IsRequired || prop.AssociatedParameter is { HasDefaultValue: false };
+
+    private static void CheckProperty(JsonObject contract, JsonPropertyInfo prop, JsonNode schema, bool request, string at, List<string> problems)
+    {
+        var clientNullable = request ? prop.IsGetNullable : prop.IsSetNullable;
+        var underlying = Nullable.GetUnderlyingType(prop.PropertyType) ?? prop.PropertyType;
+        var (_, contractNullable) = TypeOf(schema);
+
+        // Reading: the client must accept null exactly where the contract allows it. Sending: never null where the contract forbids it.
+        if (request ? clientNullable && !contractNullable : clientNullable != contractNullable)
+        {
+            problems.Add($"{at}: the client {(clientNullable ? "allows" : "refuses")} null, the contract {(contractNullable ? "allows" : "refuses")} it.");
+        }
+
+        if (schema["$ref"] is not null || underlying.IsEnum || underlying.IsArray || !Primitives.ContainsKey(underlying))
+        {
+            CheckType(contract, underlying, schema, request, at, problems);
+            return;
+        }
+
+        var (jsonType, _) = TypeOf(schema);
+        var format = (string?)schema["format"];
+        var (expectedType, expectedFormat) = Primitives[underlying];
+        if (jsonType != expectedType || format != expectedFormat)
+        {
+            problems.Add($"{at}: the client has {underlying.Name} ({expectedType}/{expectedFormat ?? "-"}), the contract {jsonType}/{format ?? "-"}.");
+        }
+    }
+
+    private static void CheckEnum(Type type, JsonNode schema, string where, List<string> problems)
+    {
+        var (jsonType, _) = TypeOf(schema);
+        var values = (schema["enum"] as JsonArray ?? []).Select(n => (string?)n).ToHashSet();
+        var names = Enum.GetNames(type).Select(n => (string?)n).ToHashSet();
+        if (jsonType != "string" || !values.SetEquals(names))
+        {
+            problems.Add($"{where}: the client's {type.Name} is [{string.Join(", ", names)}], the contract's [{string.Join(", ", values)}] ({jsonType}).");
+        }
+    }
+
+    // OpenAPI 3.1 writes a nullable type as ["null", "x"].
+    private static (string? Type, bool Nullable) TypeOf(JsonNode schema) => schema["type"] switch
+    {
+        JsonValue v => ((string?)v, false),
+        JsonArray a => (a.Select(n => (string?)n).FirstOrDefault(t => t != "null"), a.Any(n => (string?)n == "null")),
+        _ => (null, false),
+    };
+
+    private static readonly Dictionary<Type, (string Type, string? Format)> Primitives = new()
+    {
+        [typeof(string)] = ("string", null),
+        [typeof(Guid)] = ("string", "uuid"),
+        [typeof(DateTimeOffset)] = ("string", "date-time"),
+        [typeof(int)] = ("integer", "int32"),
+        [typeof(long)] = ("integer", "int64"),
+        [typeof(uint)] = ("integer", "uint32"),
+    };
+}

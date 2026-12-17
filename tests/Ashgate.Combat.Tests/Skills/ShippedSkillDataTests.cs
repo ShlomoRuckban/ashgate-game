@@ -235,31 +235,41 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
 
     /// <summary>
     /// The MP rotation check judges the kit's total drain, which the launcher dominates, so each skill's own cost and
-    /// cooldown per rank are pinned here: a change to one shows up even when the total stays in its band.
+    /// cooldown are pinned here per rank, and each pick's change to them: a change to one shows up even when the total
+    /// stays in its band.
     /// </summary>
-    private static readonly Dictionary<string, (int[] Mp, int[] Cooldown)> PinnedMpPace = new()
+    private static readonly Dictionary<string, (int[] Mp, int[] Cooldown, Dictionary<string, (int Mp, int Cooldown)> Picks)> PinnedMpPace = new()
     {
-        ["warrior.hook"] = ([15, 15, 14, 14, 13], [600, 588, 576, 564, 552]),
-        ["warrior.launcher"] = ([25, 24, 23, 22, 21], [150, 144, 138, 132, 126]),
-        ["warrior.lunge"] = ([25, 24, 23, 22, 20], [1800, 1740, 1680, 1620, 1560]),
-        ["warrior.rising_slash"] = ([20, 20, 19, 19, 18], [420, 408, 396, 384, 372]),
-        ["warrior.shield_blast"] = ([10, 10, 9, 9, 8], [480, 468, 456, 444, 432]),
-        ["warrior.side_swing"] = ([6, 6, 5, 5, 5], [360, 354, 348, 342, 336]),
-        ["warrior.whirl"] = ([20, 20, 19, 19, 18], [720, 700, 680, 660, 640]),
+        ["warrior.hook"] = ([15, 15, 14, 14, 13], [600, 588, 576, 564, 552],
+            new() { ["reel"] = (0, 0), ["wide"] = (0, 0), ["heavy"] = (0, 0), ["quick"] = (0, -120) }),
+        ["warrior.launcher"] = ([25, 24, 23, 22, 21], [150, 144, 138, 132, 126], []),
+        ["warrior.lunge"] = ([25, 24, 23, 22, 20], [1800, 1740, 1680, 1620, 1560],
+            new() { ["pull"] = (0, 0), ["far"] = (0, 0), ["heavy"] = (0, 0), ["quick"] = (0, -300) }),
+        ["warrior.rising_slash"] = ([20, 20, 19, 19, 18], [420, 408, 396, 384, 372],
+            new() { ["higher"] = (0, 0), ["pull"] = (0, 0), ["heavy"] = (0, 0), ["quick"] = (0, -60) }),
+        ["warrior.shield_blast"] = ([10, 10, 9, 9, 8], [480, 468, 456, 444, 432], []),
+        ["warrior.side_swing"] = ([6, 6, 5, 5, 5], [360, 354, 348, 342, 336], []),
+        ["warrior.whirl"] = ([20, 20, 19, 19, 18], [720, 700, 680, 660, 640],
+            new() { ["pull"] = (0, 0), ["wide"] = (0, 0), ["heavy"] = (0, 0), ["cheap"] = (-5, 0) }),
     };
 
     [Fact]
-    public void Every_rotation_skills_mp_cost_and_cooldown_per_rank_are_pinned()
+    public void Every_rotation_skills_mp_cost_and_cooldown_are_pinned_at_every_rank_and_pick()
     {
         var skills = ShippedSkills.Load(out _);
         var played = SkillFeel.RotationSet(skills, ShippedSkills.Feel().RotationSlots);
         Assert.Equal(PinnedMpPace.Keys.Order(StringComparer.Ordinal), played.Select(s => s.Id).Order(StringComparer.Ordinal));
         foreach (var skill in played)
         {
-            var ranks = Enumerable.Range(1, skill.MaxRank).Select(r => skill.Resolve(r)).ToList();
-            var (mp, cooldown) = PinnedMpPace[skill.Id];
-            Assert.True(mp.SequenceEqual(ranks.Select(r => r.MpCost)), $"{skill.Id} MP per rank {string.Join(", ", ranks.Select(r => r.MpCost))}");
-            Assert.True(cooldown.SequenceEqual(ranks.Select(r => r.CooldownTicks)), $"{skill.Id} cooldown per rank {string.Join(", ", ranks.Select(r => r.CooldownTicks))}");
+            var (mp, cooldown, picks) = PinnedMpPace[skill.Id];
+            Assert.Equal(picks.Keys.Order(StringComparer.Ordinal), skill.Milestones.SelectMany(m => m.Options).Select(o => o.Id).Order(StringComparer.Ordinal));
+            var variants = skill.AllVariants().ToList();
+            Assert.Equal(skill.MaxRank, variants.Count(v => v.Modifiers.Count == 0));
+            foreach (var v in variants)
+            {
+                var want = (Mp: mp[v.Rank - 1] + v.Modifiers.Sum(m => picks[m].Mp), Cooldown: cooldown[v.Rank - 1] + v.Modifiers.Sum(m => picks[m].Cooldown));
+                Assert.True(want == (v.MpCost, v.CooldownTicks), $"{v.Name}: MP {v.MpCost}, cooldown {v.CooldownTicks}; pinned {want.Mp}, {want.Cooldown}");
+            }
         }
     }
 

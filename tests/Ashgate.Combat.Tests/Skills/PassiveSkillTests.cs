@@ -154,10 +154,10 @@ public class PassiveSkillTests
     }
 
     [Theory]
-    [InlineData(10, 0, 30, 7)] // super armor alone, as before
+    [InlineData(10, 0, 30, 7)] // super armor alone
     [InlineData(10, 10, 0, 9)]
     [InlineData(100, 30, 30, 49)] // they multiply: 30% and 30% leave 49%
-    [InlineData(5, 0, 30, 4)] // 3.5 rounds away from zero
+    [InlineData(5, 0, 30, 3)] // 3.5 from no carry: 3, and the half is carried to the next hit
     [InlineData(1, 99, 0, 1)]
     [InlineData(10, 100, 30, 0)]
     public void A_passive_resistance_multiplies_with_super_armor(int damage, int passive, int superArmor, int dealt)

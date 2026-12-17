@@ -18,8 +18,8 @@ namespace Ashgate.Combat.Damage;
 /// all from the resolver's own view. A skill's guard window (<see cref="GuardSnapshot.HoldsGuardBreak"/>) also blocks
 /// guard-breaking attacks. A landed hit on a target in super armor (<see cref="TargetSnapshot.SuperArmor"/>) deals damage reduced
 /// by its resistance and has no effect on the target (<see cref="HitEvent.SuperArmored"/>). A target's lasting damage resistance
-/// (<see cref="TargetSnapshot.DamageResistance"/>) is taken off every landed hit, multiplied with the super armor's in one share
-/// that carries its leftover fraction from hit to hit (<see cref="HitEvent.DamageCarry"/>).
+/// (<see cref="TargetSnapshot.DamageResistance"/>) is taken off every landed hit. Either one, or both multiplied, make one share
+/// that carries its leftover fraction from hit to hit (<see cref="HitEvent.DamageCarry"/>), so a target with either must keep it.
 /// In solo this runs on the client; in M8 the dungeon server runs the same code.
 /// </summary>
 public sealed class HitResolver
@@ -207,7 +207,9 @@ public sealed class HitResolver
             var armored = landed && state.SuperArmor is not null;
             var damage = landed ? attack.Damage : 0;
             int? carryAfter = null;
-            if (damage > 0 && state.DamageResistance > 0)
+            // Every resistance goes through the carried share, super armor alone too: switching rounding when a small passive
+            // joins it could deal more than without the passive.
+            if (damage > 0 && (state.DamageResistance > 0 || armored))
             {
                 // Events are applied after the batch, so an earlier claim's carry on this target comes from here.
                 var carry = _carryThisBatch.TryGetValue(claim.TargetId, out var c) ? c : state.DamageCarry;
@@ -215,7 +217,6 @@ public sealed class HitResolver
                 _carryThisBatch[claim.TargetId] = after;
                 carryAfter = after;
             }
-            else if (armored) damage = DamageBonus.Resisted(damage, state.SuperArmor!.Value);
             if (hpLeft is { } left)
             {
                 damage = Math.Clamp(damage, 0, left);
@@ -246,7 +247,8 @@ public sealed class HitResolver
 
     /// <summary>
     /// <paramref name="damage"/> reduced by a super armor's <paramref name="resistancePercent"/> (kept to 0 to 100), rounded to the
-    /// nearest point: at least 1 when the hit had damage and the resistance is under 100, and 0 at 100.
+    /// nearest point: at least 1 when the hit had damage and the resistance is under 100, and 0 at 100. The resolver itself
+    /// carries the fraction from hit to hit instead (<see cref="DamageBonus.Resisted(int, int, int, int, out int)"/>).
     /// </summary>
     public static int SuperArmorDamage(int damage, int resistancePercent) => DamageBonus.Resisted(damage, resistancePercent);
 

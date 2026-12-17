@@ -161,10 +161,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     [Fact]
     public void Every_shipped_resistance_rank_saves_its_share_over_100_hits_of_every_shipped_enemy_hit()
     {
-        var damages = Directory.GetFiles(Path.Combine(ShippedSkills.ConfigDir, "enemies"), "*.tres")
-            .SelectMany(f => Tres.Read(f).Sections.Values)
-            .Select(f => Tres.Int(f, "Damage", 0)).Where(d => d > 0).Distinct().Order().ToList();
-        Assert.Contains(12, damages); // the grunt's swing: the read finds the enemy hits
+        var damages = EnemyHitDamages();
         var resistances = ShippedSkills.Load(out _).Where(s => s.IsPassive)
             .SelectMany(s => Enumerable.Range(1, s.MaxRank).Select(r => s.PassiveAt(r).DamageResistancePercent))
             .Where(r => r > 0).Distinct().Order().ToList();
@@ -177,6 +174,46 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
             for (var i = 0; i < 100; i++) lost += DamageBonus.Resisted(damage, resistance, 0, carry, out carry);
             var expected = 100m * damage * (100 - resistance) / 100m;
             Assert.True(Math.Abs(lost - expected) <= 1, $"{resistance}% on {damage}-damage hits: 100 hits took {lost}, expected {expected} within 1");
+        }
+    }
+
+    /// <summary>Every distinct damage a shipped enemy attack deals (<c>config/enemies/*.tres</c>).</summary>
+    private static List<int> EnemyHitDamages()
+    {
+        var damages = Directory.GetFiles(Path.Combine(ShippedSkills.ConfigDir, "enemies"), "*.tres")
+            .SelectMany(f => Tres.Read(f).Sections.Values)
+            .Select(f => Tres.Int(f, "Damage", 0)).Where(d => d > 0).Distinct().Order().ToList();
+        Assert.Contains(12, damages); // the grunt's swing: the read finds the enemy hits
+        return damages;
+    }
+
+    [Fact]
+    public void More_resistance_under_super_armor_never_takes_more_over_100_hits_of_any_shipped_enemy_hit()
+    {
+        // A player in a skill's super armor (30%, the default) with lasting resistance r and r + 2, through the resolver.
+        int Lost(int damage, int resistance)
+        {
+            var target = new TargetSnapshot(false, false, Team.Players, HpLeft: 1_000_000, SuperArmor: 30, DamageResistance: resistance);
+            var resolver = new HitResolver(_ => target);
+            resolver.RegisterAttack(new AttackSpec("enemy", damage));
+            var lost = 0;
+            for (var i = 0; i < 100; i++)
+            {
+                Assert.True(resolver.BeginActivation(1, "enemy", i, Team.Enemies));
+                resolver.Submit(new HitClaim(1, 100, "enemy", i, i, target));
+                var hit = Assert.Single(resolver.Resolve());
+                lost += hit.Damage;
+                if (hit.DamageCarry is { } carry) target = target with { DamageCarry = carry };
+            }
+            return lost;
+        }
+
+        foreach (var damage in EnemyHitDamages())
+        for (var r = 0; r <= 24; r++)
+        {
+            var at = Lost(damage, r);
+            var more = Lost(damage, r + 2);
+            Assert.True(more <= at, $"{damage}-damage hits under 30% super armor: {r + 2}% resistance took {more} over 100 hits, {r}% took {at}");
         }
     }
 

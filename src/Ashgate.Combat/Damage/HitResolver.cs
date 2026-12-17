@@ -97,7 +97,7 @@ public sealed class HitResolver
     /// <paramref name="use"/> is one use's numbers for the attack (a skill's use snapshot, which the authority built from
     /// its own skill data and its own record of the attacker's ranks, picks and items): the activation's hits deal its
     /// damage and reactions instead of the registered spec's, kept inside the same fixed limits as any attack. It must
-    /// name <paramref name="attackId"/> and keep the registered kind, guard source, guard breaking, knockdown,
+    /// name <paramref name="attackId"/> and keep the registered kind, guard source, guard breaking, combo counting, knockdown,
     /// attacker freeze and knockback mode (or turn it into a pull-in), or nothing opens. Its numbers are only clamped, never checked: build it from the authority's
     /// own data, never from a client's message. Without <paramref name="use"/>, the attacker's damage effects (the
     /// constructor's damage percent) raise the registered damage, and the poise and break damage it sets, for this activation.
@@ -114,7 +114,7 @@ public sealed class HitResolver
         {
             // The knockback mode may only become a pull: a pull-in pick turns a hit's push into a pull.
             if (!string.Equals(use.Id, attackId, StringComparison.Ordinal) || use.Kind != spec.Kind || use.Source != spec.Source
-                || use.GuardBreak != spec.GuardBreak || use.FreezesAttacker != spec.FreezesAttacker
+                || use.GuardBreak != spec.GuardBreak || use.FreezesAttacker != spec.FreezesAttacker || use.CountsForCombo != spec.CountsForCombo
                 || use.Reaction.KnocksDown != spec.Reaction.KnocksDown
                 || (use.Reaction.Mode != spec.Reaction.Mode && use.Reaction.Mode != KnockbackMode.PullIn)) return false;
             spec = Limited(use);
@@ -239,7 +239,7 @@ public sealed class HitResolver
             _events.Add(new HitEvent(claim.AttackerId, claim.TargetId, claim.AttackId, damage, outcome, claim.Tick,
                 reaction, landed && firstLanded && attack.FreezesAttacker, attack.Kind, away, landed ? attack.PoiseDamageDealt : 0,
                 landed && attack.BreakDamage is not null ? attack.BreakDamageDealt : null, push, landed && !armored ? attack.LaunchHeightFactor : 1f,
-                armored) { DamageCarry = carryAfter });
+                armored) { DamageCarry = carryAfter, CountsForCombo = attack.CountsForCombo });
         }
         _pending.Clear();
         return _events;

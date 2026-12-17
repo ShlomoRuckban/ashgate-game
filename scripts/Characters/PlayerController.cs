@@ -596,9 +596,18 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             HitStopTicks = spec.Reaction.HitStopTicks,
             KnockbackDistance = spec.Reaction.KnockbackDistance,
             KnockbackTicks = spec.Reaction.KnockbackTicks,
+            Reaches = hit.IsRunBlast ? InRunBlastSight : null,
         };
         AddChild(box);
         return box;
+    }
+
+    /// <summary>A run blast skips a target with static world (a wall, a pillar) between the player's centre and the target's.</summary>
+    private bool InRunBlastSight(Hurtbox target)
+    {
+        var from = GetNodeOrNull<Hurtbox>("Hurtbox")?.Centre ?? GlobalPosition + Vector3.Up;
+        using var query = PhysicsRayQueryParameters3D.Create(from, target.Centre, StaticWorldLayers);
+        return GetWorld3D().DirectSpaceState.IntersectRay(query).Count == 0;
     }
 
     /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.h1</c>), or null when that hit has none.</summary>
@@ -700,7 +709,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta))
         {
             // The movement skill's run ends at a ledge; any other attack motion only stops for this tick.
-            if (_motor.IsRunning) _motor.HaltSkillMoves();
+            if (_motor.IsRunning) _motor.HaltAtLedge();
             else _motor.StopAttackMotion();
         }
         // The movement skill pushes enemies aside and halts on its own; every other attack stops at an enemy.
@@ -1280,7 +1289,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private long _runBlastCueUntilTick = long.MinValue;
 
     /// <summary>Ticks the placeholder run blast cue (a flat translucent slab over the blast's box) shows after each blast.</summary>
-    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int RunBlastCueTicks { get; set; } = 6;
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int RunBlastCueTicks { get; set; } = 3;
 
     /// <summary>The placeholder run blast cue is showing: a run blast went off within the last <see cref="RunBlastCueTicks"/> ticks.</summary>
     public bool RunBlastCueShown => _runBlastCue?.Visible == true;

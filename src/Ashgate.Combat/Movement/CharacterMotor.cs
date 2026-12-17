@@ -175,8 +175,12 @@ public sealed class CharacterMotor
     // Run ticks in a row that covered too little ground (SkillData.RunStallTicks).
     private int _runStalledTicks;
 
-    // Ticks left in which the run's exits still start at once after the keys were released (RunExitOpen).
+    // Ticks left in which the run's exits still start at once after the keys were released (RunExitOpen), a jump after a ledge
+    // halted it (with the run's velocity then), and a dodge after the Shift of a long-dodge run was released (RunDodgeOpen).
     private int _runReleaseGrace;
+    private int _runJumpGrace;
+    private Vector3 _runJumpVelocity;
+    private int _runDodgeRepress;
 
     private enum LongPressFrom
     {
@@ -313,7 +317,8 @@ public sealed class CharacterMotor
     /// In the movement skill's run (<see cref="SkillData.RunBlast"/>), as of the last <see cref="Step"/>: past its last active tick
     /// with its keys still held (from a long dodge W and Shift, from a skillbar key that key or W), on the ground, going on at
     /// <see cref="SkillData.RunPerTick"/> with no super armor. The chain holds on the skill's first recovery tick meanwhile.
-    /// An attack, a skill, the down attack, a dodge, the guard or a jump ends it and starts at once; releasing the keys, a halt
+    /// From its tick <see cref="AttackData.RecoveryTicks"/> on (<see cref="RunExitOpen"/>) an attack, a skill, the down attack, a dodge,
+    /// the guard or a jump ends it and starts at once, so holding never skips the recovery; releasing the keys, a halt
     /// (<see cref="HaltSkillMoves"/>, also from a wall: <see cref="TrackRunProgress"/>) or losing the floor ends it into the skill's whole recovery; a landed hit ends it with its reaction.
     /// </summary>
     public bool IsRunning => _runTick >= 0 && State == MotorState.Attacking && Chain.Skill is { Data.HasRun: true };
@@ -322,15 +327,33 @@ public sealed class CharacterMotor
     public int RunTick => IsRunning ? _runTick : -1;
 
     /// <summary>
-    /// The run's exits (an attack, a skill, the down attack, a dodge, the guard, a jump) start at once: in the run, and on the
-    /// tick the keys were released and the one after (<see cref="RunReleaseGraceTicks"/>), so letting go and acting together
-    /// doesn't sit through the whole recovery.
+    /// The run's exits (an attack, a skill, the down attack, a dodge, the guard, a jump) start at once: in the run from its tick
+    /// <see cref="AttackData.RecoveryTicks"/> on, when the skill's recovery would have ended (a press before then waits), and for
+    /// <see cref="SkillData.RunReleaseGraceTicks"/> from the tick the keys were released after a run that long, so letting go and
+    /// acting together doesn't sit through the whole recovery.
     /// </summary>
-    private bool RunExitOpen => IsRunning
-        || (_runReleaseGrace > 0 && _onFloor && State == MotorState.Attacking && Chain.Skill is { Data.HasRun: true });
+    private bool RunExitOpen => (IsRunning && RanThroughRecovery(_runTick)) || (_runReleaseGrace > 0 && InRunSkillOnFloor);
 
-    /// <summary>Ticks from the release tick on in which the run's exits still start at once (<see cref="RunExitOpen"/>).</summary>
-    public const int RunReleaseGraceTicks = 2;
+    /// <summary>A jump starts at once: <see cref="RunExitOpen"/>, or just after a ledge halted a run (<see cref="HaltAtLedge"/>).</summary>
+    private bool RunJumpOpen => RunExitOpen || (_runJumpGrace > 0 && InRunSkillOnFloor);
+
+    /// <summary>
+    /// A dodge starts at once: <see cref="RunExitOpen"/>, or Shift pressed again soon after a long-dodge run's release
+    /// (<see cref="SkillData.RunDodgeRepressTicks"/>).
+    /// </summary>
+    private bool RunDodgeOpen => RunExitOpen || (_runDodgeRepress > 0 && InRunSkillOnFloor);
+
+    private bool InRunSkillOnFloor => _onFloor && State == MotorState.Attacking && Chain.Skill is { Data.HasRun: true };
+
+    // Run tick runTick is at or past where the skill's recovery would have ended without the run.
+    private bool RanThroughRecovery(int runTick) => runTick >= Chain.Skill!.Frames.RecoveryTicks;
+
+    private void ClearRunExits()
+    {
+        _runReleaseGrace = 0;
+        _runJumpGrace = 0;
+        _runDodgeRepress = 0;
+    }
 
     /// <summary>
     /// Whether a run blast (<see cref="ResolvedSkill.RunBlast"/>) is live this tick: its window, counted from each blast's start
@@ -385,7 +408,7 @@ public sealed class CharacterMotor
     /// </summary>
     public bool CanDodge => State is MotorState.Grounded or MotorState.Landing
         || (State == MotorState.Guarding && _blockStunTicks == 0)
-        || (State == MotorState.Attacking && _onFloor && (Chain.CanCancel(AttackCancels.Dodge) || RunExitOpen));
+        || (State == MotorState.Attacking && _onFloor && (Chain.CanCancel(AttackCancels.Dodge) || RunDodgeOpen));
 
     /// <summary>On the ground (or landing) and free, on the ground inside an attack's guard cancel window, or in the movement skill's run.</summary>
     public bool CanGuard => State is MotorState.Grounded or MotorState.Landing
@@ -581,16 +604,18 @@ public sealed class CharacterMotor
         }
 
         // A jump ends the movement skill's run and goes up as from a run (dodge and guard came first, skills and attacks come after).
-        var runJump = RunExitOpen && actions.TryTakeJump();
+        var ledgeJump = !RunExitOpen && RunJumpOpen;
+        var runJump = RunJumpOpen && actions.TryTakeJump();
         if (runJump)
         {
             Chain.Stop();
             _runTick = -1;
-            _runReleaseGrace = 0;
+            var from = ledgeJump ? _runJumpVelocity : Velocity;
+            ClearRunExits();
             State = MotorState.Grounded;
             events |= MotorEvents.AttackEnded;
             // It carries at most the holstered sprint's speed, so it never jumps further than a sprint jump.
-            var carried = ClampLength(new Vector2(Velocity.X, Velocity.Z), Tuning.SprintSpeed);
+            var carried = ClampLength(new Vector2(from.X, from.Z), Tuning.SprintSpeed);
             Velocity = new Vector3(carried.X, Velocity.Y, carried.Y);
         }
 
@@ -701,7 +726,7 @@ public sealed class CharacterMotor
     public void HaltSkillMoves()
     {
         _runStalledTicks = 0;
-        _runReleaseGrace = 0;
+        ClearRunExits();
         if (State != MotorState.Attacking || !Chain.IsSkill) return;
         if (IsRunning)
         {
@@ -712,6 +737,20 @@ public sealed class CharacterMotor
         _skillMovesHalted = true;
         StopAttackMotion();
         Chain.SkipToRecovery();
+    }
+
+    /// <summary>
+    /// <see cref="HaltSkillMoves"/> because there is no floor ahead. After a run that had lasted the skill's recovery, a jump stays
+    /// open for <see cref="SkillData.RunReleaseGraceTicks"/> from this tick with the run's velocity, so a jump a tick late still
+    /// leaves the ledge. Call after <see cref="Step"/>.
+    /// </summary>
+    public void HaltAtLedge()
+    {
+        var jumpGrace = IsRunning && RanThroughRecovery(_runTick + 1) ? Chain.Skill!.Data.RunReleaseGraceTicks : 0;
+        var velocity = Velocity;
+        HaltSkillMoves();
+        _runJumpGrace = jumpGrace;
+        _runJumpVelocity = velocity;
     }
 
     /// <summary>
@@ -1194,7 +1233,7 @@ public sealed class CharacterMotor
         _skillMovesHalted = false;
         _haltedInSuperArmor = false;
         _runTick = -1;
-        _runReleaseGrace = 0;
+        ClearRunExits();
         _holdRecoveryStart = false;
         _runSlot = press.Kind == CommandKind.Skill ? press.Slot : 0;
         _skillPressDirection = press.Direction;
@@ -1237,7 +1276,7 @@ public sealed class CharacterMotor
         // Out of the movement skill's run as out of a run: at most run-speed momentum.
         if (State != MotorState.Attacking || RunExitOpen) _attackDrift = ClampLength(new Vector2(Velocity.X, Velocity.Z), Tuning.RunSpeed);
         _runTick = -1;
-        _runReleaseGrace = 0;
+        ClearRunExits();
         _holdRecoveryStart = false;
         if (Directions.FromMove(input.Move) != Direction.None || click.Direction != Direction.None)
             Yaw = MoveMath.WrapAngle(input.CameraYaw);
@@ -1258,6 +1297,8 @@ public sealed class CharacterMotor
     {
         if (_runTick >= 0 && !IsRunning) _runTick = -1;
         if (_runReleaseGrace > 0) _runReleaseGrace--;
+        if (_runJumpGrace > 0) _runJumpGrace--;
+        if (_runDodgeRepress > 0) _runDodgeRepress--;
         if (State != MotorState.Attacking) return MotorEvents.None;
         if (_holdRecoveryStart)
         {
@@ -1270,8 +1311,13 @@ public sealed class CharacterMotor
             if (_onFloor && RunKeysHeld(input)) _runTick++;
             else
             {
+                // The release tick stands where run tick _runTick + 1 would; a shorter run leaves no grace, so the recovery is kept.
+                if (_onFloor && RanThroughRecovery(_runTick + 1))
+                {
+                    _runReleaseGrace = Chain.Skill!.Data.RunReleaseGraceTicks;
+                    if (_runSlot is < 1 or > CommandTranslator.SkillSlots) _runDodgeRepress = Chain.Skill.Data.RunDodgeRepressTicks;
+                }
                 _runTick = -1;
-                if (_onFloor) _runReleaseGrace = RunReleaseGraceTicks;
             }
             return MotorEvents.None;
         }

@@ -218,6 +218,20 @@ public sealed record SkillData
     /// <summary>The share of <see cref="RunPerTick"/> a run tick must cover to count as progress (<see cref="RunStallTicks"/>).</summary>
     public float RunStallShare { get; init; } = 0.5f;
 
+    /// <summary>
+    /// Ticks from the release tick on in which the run's exits still start at once after its keys were released (or, for a jump
+    /// only, after a ledge halted it), when the run lasted at least the skill's recovery. 0: none.
+    /// </summary>
+    public int RunReleaseGraceTicks { get; init; } = 2;
+
+    /// <summary>
+    /// For a run started from a long dodge: ticks from the Shift release on in which a dodge press starts the dodge at once, when the
+    /// run lasted at least the skill's recovery. 0: none.
+    /// </summary>
+    public int RunDodgeRepressTicks { get; init; } = 12;
+
+    public const int MaxRunExitTicks = 60;
+
     /// <summary>The skill has a run (<see cref="RunBlast"/>).</summary>
     public bool HasRun => RunBlast is not null;
 
@@ -373,7 +387,7 @@ public sealed record SkillData
     public IReadOnlyList<ResolvedSkillHit> HitDefinitions()
     {
         var hits = Definitions().Select(d => new ResolvedSkillHit(HitId(Id, d.Number), d.Hit)).ToList();
-        if (RunBlast is { } blast) hits.Add(new ResolvedSkillHit(HitId(Id, hits.Count + 1), blast));
+        if (RunBlast is { } blast) hits.Add(new ResolvedSkillHit(HitId(Id, hits.Count + 1), blast, IsRunBlast: true));
         return hits;
     }
 
@@ -480,7 +494,7 @@ public sealed record SkillData
         }
         var hits = definitions.Select((d, i) => new ResolvedSkillHit(HitId(Id, d.Number), Resolved(d.Hit, i < rankDamage.Count ? rankDamage[i] : d.Hit.Damage))).ToList();
         // The run blast keeps its own damage at every rank, and its kind and push; otherwise the picks and effects apply to it as to every hit.
-        var blast = RunBlast is { } runBlast ? new ResolvedSkillHit(RunBlastId, Resolved(runBlast, runBlast.Damage, runBlast: true)) : null;
+        var blast = RunBlast is { } runBlast ? new ResolvedSkillHit(RunBlastId, Resolved(runBlast, runBlast.Damage, runBlast: true), IsRunBlast: true) : null;
 
         var ultimate = Role == SkillRole.Ultimate;
         var mp = rankMp + mods.Sum(m => m.MpCost);
@@ -760,6 +774,8 @@ public sealed record SkillData
         var blastInterval = d.RunBlastIntervalTicks;
         var stallTicks = d.RunStallTicks;
         var stallShare = d.RunStallShare;
+        var releaseGrace = d.RunReleaseGraceTicks;
+        var dodgeRepress = d.RunDodgeRepressTicks;
         if (RunBlast is { } blast)
         {
             var lastActive = frames.StartupTicks + frames.ActiveTicks - 1;
@@ -774,6 +790,8 @@ public sealed record SkillData
                 stallTicks = Range(RunStallTicks, 1, MaxRunStallTicks, d.RunStallTicks, nameof(RunStallTicks));
                 if (float.IsFinite(RunStallShare) && RunStallShare is > 0f and <= 1f) stallShare = RunStallShare;
                 else Add($"{nameof(RunStallShare)} {RunStallShare} must be above 0 and at most 1; using {d.RunStallShare}");
+                releaseGrace = Range(RunReleaseGraceTicks, 0, MaxRunExitTicks, d.RunReleaseGraceTicks, nameof(RunReleaseGraceTicks));
+                dodgeRepress = Range(RunDodgeRepressTicks, 0, MaxRunExitTicks, d.RunDodgeRepressTicks, nameof(RunDodgeRepressTicks));
                 runBlast = blast.Sanitized("run blast", new TickWindow(0, blastInterval - 1), limits, out var blastProblems);
                 found.AddRange(blastProblems.Select(line => $"{id} {line}"));
                 // The run is free (no MP, no cooldown): its blasts never launch or pull enemies in.
@@ -958,6 +976,8 @@ public sealed record SkillData
             RunBlastIntervalTicks = blastInterval,
             RunStallTicks = stallTicks,
             RunStallShare = stallShare,
+            RunReleaseGraceTicks = releaseGrace,
+            RunDodgeRepressTicks = dodgeRepress,
             Slottable = slottable,
             MaxRank = maxRank,
             Ranks = ranks,

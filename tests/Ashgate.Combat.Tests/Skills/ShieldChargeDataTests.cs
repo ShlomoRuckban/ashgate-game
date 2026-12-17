@@ -119,17 +119,17 @@ public class ShieldChargeDataTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The run lets another skill start on its first tick, right after the charge's 20 armored ticks, so a skill with 45 armored
-    /// ticks from its start (and no cancel of its own) follows the armor without a gap: 65 ticks, not the 45 of one skill alone.
-    /// The halt's kept super armor is off here: a halted charge has no run, and its kept armor alone reaches 28 + 45.
+    /// The run's exits wait for the charge's recovery (8 ticks after its 20 armored ones), so a skill with 45 armored ticks from
+    /// its start never follows the charge's armor without a gap: the longest stretch is that skill's 45 alone. The halt's kept
+    /// super armor is off here: a halted charge has no run, and its kept armor alone reaches 28 + 45.
     /// </summary>
     [Fact]
-    public void The_protected_ticks_search_starts_the_next_move_on_the_runs_first_tick()
+    public void The_protected_ticks_search_finds_no_flow_through_the_run()
     {
         var armored = (SkillSamples.Plain("armored", 6, 3, 41, 600, 10, SkillSamples.Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 44) }).Sanitized(out _);
         var run = SkillFeel.LongestProtected([Charge() with { KeepsSuperArmorWhenHalted = false }, armored], 3600);
         output.WriteLine($"{run}");
-        Assert.True(run.Ticks >= 65, $"{run}");
+        Assert.Equal(45, run.Ticks);
     }
 
     [Fact]

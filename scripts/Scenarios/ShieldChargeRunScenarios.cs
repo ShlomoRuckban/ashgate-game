@@ -182,6 +182,8 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
     private bool _released;
     private int _blastStarts;
     private int _cueMissed;
+    private int _lastBlastFrame = -1;
+    private int _cueLingered;
     private bool _cueAfterRun = true;
 
     public override string Name => "shield_charge_run_blasts";
@@ -229,8 +231,10 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
                 if (player.Motor.RunBlastStartsNow)
                 {
                     _blastStarts++;
+                    _lastBlastFrame = ctx.Frame;
                     if (!player.RunBlastCueShown) _cueMissed++;
                 }
+                if (_lastBlastFrame > 0 && ctx.Frame == _lastBlastFrame + 4 && player.RunBlastCueShown) _cueLingered++;
                 if (_r.EndFrame > 0 && ctx.Frame == _r.EndFrame + 10) _cueAfterRun = player.RunBlastCueShown;
                 if (_released || _r.StartFrame < 0 || ctx.Frame != _r.StartFrame + RunFor) return;
                 _released = true;
@@ -264,10 +268,16 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
                 ctx.Log($"behind: hits {_anyOnBehind.Count}, moved {_offLine["Behind"]:0.000} m");
                 return _anyOnBehind.Count == 0 && _offLine["Behind"] < 0.05f;
             })
-            .Check(Last, "the placeholder blast cue showed on every blast's frame and was gone 10 frames after the run", ctx =>
+            .Check(Last, "the placeholder blast cue showed on every blast's frame, was gone 4 frames after each, and 10 frames after the run", ctx =>
             {
-                ctx.Log($"blasts started {_blastStarts}, cue missing on {_cueMissed}, cue 10 frames after the run {_cueAfterRun}");
-                return _blastStarts >= 4 && _cueMissed == 0 && !_cueAfterRun;
+                ctx.Log($"blasts started {_blastStarts}, cue missing on {_cueMissed}, still showing 4 frames after {_cueLingered}, cue 10 frames after the run {_cueAfterRun}");
+                return _blastStarts >= 4 && _cueMissed == 0 && _cueLingered == 0 && !_cueAfterRun;
+            })
+            .Check(Last, "the blasts that landed added nothing to the player's combo", ctx =>
+            {
+                var combo = ctx.Get<ComboTracker>("ComboTracker");
+                ctx.Log($"blasts landed {_r.Blasts.Count(b => b.Hit.Outcome == HitOutcome.Hit)}, combo {combo.Count}, max {combo.Max}");
+                return _r.Blasts.Count(b => b.Hit.Outcome == HitOutcome.Hit) >= 3 && combo.Max == 0;
             })
             .At(Last, _ =>
             {
@@ -923,6 +933,210 @@ public sealed class ShieldChargeRunFromKeyScenario : Scenario
             })
             .Check(Last, "letting W go as well ended the run when gameplay saw it, then 8 recovery ticks standing still", _ =>
                 _r.EndFrame == _wUpFrame + 2 && _r.FreeFrame - _r.EndFrame == 8 && _r.StillInRecovery)
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// W and Shift held through the charge into the run, with an LMB tap gameplay sees on the charge's frame 15: holding never skips
+/// the charge's 8 recovery ticks, so nothing starts before frame 28, where the recovery would have ended. A second tap on frame
+/// 22 waits and starts L1 on frame 28.
+/// </summary>
+public sealed class ShieldChargeHoldKeepsRecoveryScenario : ShieldChargeHoldKeepsRecoveryBase
+{
+    public override string Name => "shield_charge_hold_keeps_recovery";
+
+    protected override bool Guard => false;
+}
+
+/// <summary>The same with Q pressed and held from the charge's frame 15: the guard goes up on frame 28, not on the run's first.</summary>
+public sealed class ShieldChargeHoldKeepsRecoveryGuardScenario : ShieldChargeHoldKeepsRecoveryBase
+{
+    public override string Name => "shield_charge_hold_keeps_recovery_guard";
+
+    protected override bool Guard => true;
+}
+
+/// <summary>An exit pressed during a held charge waits until the charge's recovery would have ended.</summary>
+public abstract class ShieldChargeHoldKeepsRecoveryBase : Scenario
+{
+    private const int Press = 10;
+    private const int Last = 100;
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private int _exitFrame = -1;
+    private bool _runningBefore;
+
+    /// <summary>Q held instead of LMB taps.</summary>
+    protected abstract bool Guard { get; }
+
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                ChargeLane.Place(ctx);
+                ChargeWatch.Learn(ctx);
+            }, "player in the open lane, the charge learned")
+            .Press(Press, InputActions.MoveForward)
+            .Press(Press, InputActions.Dodge);
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                var c = _w.ChargeFrame;
+                if (c < 0) return;
+                var motor = DodgeSetup.Player(ctx).Motor;
+                var exited = Guard ? motor.IsGuarding
+                    : motor.State == MotorState.Attacking && !motor.Chain.IsSkill && motor.Chain.Step == new ChainStep(AttackButton.Left, 1);
+                if (_exitFrame < 0 && exited) _exitFrame = ctx.Frame;
+                if (ctx.Frame == c + 27) _runningBefore = motor.IsRunning;
+                // A key sent on frame N is seen by gameplay on frame N + 2.
+                if (ctx.Frame == c + 13) ctx.SendNextFrame(Guard ? InputActions.Guard : InputActions.AttackLeft, true);
+                if (Guard) return;
+                if (ctx.Frame == c + 14 || ctx.Frame == c + 21) ctx.SendNextFrame(InputActions.AttackLeft, false);
+                if (ctx.Frame == c + 20) ctx.SendNextFrame(InputActions.AttackLeft, true);
+            }, Guard ? "watch; Q pressed for the charge's frame 15 and held" : "watch; LMB tapped for the charge's frames 15 and 22");
+        s.Check(Last, "the run followed the charge and was still going on frame 27", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; {_r.Text()}; running on frame 27 {_runningBefore}");
+                return _w.ChargeFrame > 0 && _r.StartFrame == _w.ChargeFrame + 20 && _runningBefore;
+            })
+            .Check(Last, Guard ? "the guard went up on the charge's frame 28" : "L1 started on the charge's frame 28, from the second tap", ctx =>
+            {
+                ctx.Log($"exit on {_exitFrame}, the charge's frame {_exitFrame - _w.ChargeFrame}, run ended {_r.EndFrame}");
+                return _exitFrame == _w.ChargeFrame + 28 && _r.EndFrame == _exitFrame;
+            })
+            .Release(Last, InputActions.MoveForward)
+            .Release(Last, InputActions.Dodge)
+            .Release(Last, InputActions.Guard)
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// W and Shift held into the run, then Shift let go and pressed again 5 frames later: the dodge starts on the frame gameplay sees
+/// the press, inside the charge's recovery, instead of after it.
+/// </summary>
+public sealed class ShieldChargeRunShiftRepressDodgesScenario : Scenario
+{
+    private const int Press = 10;
+    private const int Last = 100;
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private int _releaseSent = -1;
+    private int _dodgeFrame = -1;
+
+    public override string Name => "shield_charge_run_shift_repress_dodges";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                ChargeLane.Place(ctx);
+                ChargeWatch.Learn(ctx);
+            }, "player in the open lane, the charge learned")
+            .Press(Press, InputActions.MoveForward)
+            .Press(Press, InputActions.Dodge);
+        for (var f = 1; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                if (_releaseSent > 0 && _dodgeFrame < 0 && DodgeSetup.Player(ctx).Motor.State == MotorState.Dodging) _dodgeFrame = ctx.Frame;
+                if (_r.StartFrame < 0) return;
+                if (ctx.Frame == _r.StartFrame + 10)
+                {
+                    _releaseSent = ctx.Frame;
+                    ctx.SendNextFrame(InputActions.Dodge, false);
+                }
+                if (_releaseSent > 0 && ctx.Frame == _releaseSent + 5) ctx.SendNextFrame(InputActions.Dodge, true);
+            }, "watch; 10 frames into the run let Shift go, and press it again 5 frames later");
+        s.Check(Last, "the release ended the run when gameplay saw it, and the dodge started 5 frames later", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; {_r.Text()}; release sent {_releaseSent}, dodge on {_dodgeFrame}");
+                return _r.StartFrame > 0 && _r.EndFrame == _releaseSent + 2 && _dodgeFrame == _r.EndFrame + 5;
+            })
+            .Release(Last, InputActions.MoveForward)
+            .Release(Last, InputActions.Dodge)
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// In the enemy arena, W and Shift held into the run past two grunts (AI off) 1.5 m off the run's line on either side, one of
+/// them behind a thin wall built along the line: the open one takes a blast, the walled one, inside the blast's box but out of
+/// the Warrior's sight, none.
+/// </summary>
+public sealed class ShieldChargeRunBlastNeedsSightScenario : Scenario
+{
+    private const int Press = 80;
+    private const int RunFor = 36;
+    private const int Last = 200;
+    private static readonly Vector3 PlayerAt = new(5f, 0f, 10f);
+    private static readonly Vector3 OpenAt = new(3.5f, 0f, -4f);
+    private static readonly Vector3 WalledAt = new(6.6f, 0f, -4f);
+    // A 0.1 m thick, 2.5 m high wall along the run's line at x 5.75, from z 0.5 to -9.
+    private static readonly Vector3 WallAt = new(5.75f, 0f, -4.25f);
+    private static readonly Vector3 WallSize = new(0.1f, 2.5f, 9.5f);
+
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private Enemy? _open;
+    private Enemy? _walled;
+    private bool _released;
+
+    public override string Name => "shield_charge_run_blast_needs_sight";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PlayerAt);
+                ChargeWatch.Learn(ctx);
+                _r.Listen(ctx);
+                var wall = new StaticBody3D { Name = "SightWall" };
+                wall.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = WallSize }, Position = new Vector3(0f, WallSize.Y / 2f, 0f) });
+                ctx.Scene.AddChild(wall);
+                wall.GlobalPosition = WallAt;
+                _open = GruntBench.Spawn(ctx, OpenAt, "Open");
+                _walled = GruntBench.Spawn(ctx, WalledAt, "Walled");
+                GruntBench.AI(_open).ProcessMode = Node.ProcessModeEnum.Disabled;
+                GruntBench.AI(_walled).ProcessMode = Node.ProcessModeEnum.Disabled;
+            }, "player in the lane, a wall along the run's line, a grunt on each side of the line (one behind the wall), AI off")
+            .Check(Press - 1, "the grunts are past their spawn grace and stand where they were put", ctx =>
+            {
+                ctx.Log($"open at {_open!.GlobalPosition}, walled at {_walled!.GlobalPosition}");
+                return !_open.IsSpawning && _open.SpawnGraceTicksLeft == 0 && !_walled.IsSpawning && _walled.SpawnGraceTicksLeft == 0
+                    && ChargeWatch.Flat(_open.GlobalPosition - OpenAt).Length() < 0.05f && ChargeWatch.Flat(_walled.GlobalPosition - WalledAt).Length() < 0.05f;
+            })
+            .Press(Press, InputActions.MoveForward)
+            .Press(Press, InputActions.Dodge);
+        for (var f = Press; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                if (_released || _r.StartFrame < 0 || ctx.Frame != _r.StartFrame + RunFor) return;
+                _released = true;
+                ctx.SendNextFrame(InputActions.MoveForward, false);
+                ctx.SendNextFrame(InputActions.Dodge, false);
+            }, "watch; let W and Shift go 36 frames into the run");
+        s.Check(Last, "the run followed the charge and passed both grunts", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; {_r.Text()}; run end at {_r.AtEnd}");
+                return _w.ChargeFrame > 0 && _r.StartFrame == _w.ChargeFrame + 20 && _r.AtEnd.Z < OpenAt.Z - 1f;
+            })
+            .Check(Last, "the open grunt took a blast; the one behind the wall took none and never moved", ctx =>
+            {
+                ctx.Log($"open: {_r.On(_open!).Count} blasts, now {_open!.GlobalPosition}; walled: {_r.On(_walled!).Count} blasts, now {_walled!.GlobalPosition}");
+                return _r.On(_open!).Count >= 1 && _r.On(_walled!).Count == 0 && ChargeWatch.Flat(_walled!.GlobalPosition - WalledAt).Length() < 0.05f;
+            })
+            .At(Last, _ => _r.Stop(), "stop listening")
             .End(Last);
     }
 }

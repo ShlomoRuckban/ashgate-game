@@ -8,10 +8,10 @@ namespace Ashgate.Combat.Skills;
 /// every rank and pick. In <see cref="SkillData.HitDefinitions"/> it carries the hit as the data defines it (what the
 /// resolver registers under the id, ADR 0004); in a <see cref="ResolvedSkill"/>, that use's numbers.
 /// </summary>
-public sealed record ResolvedSkillHit(string AttackId, SkillHit Hit)
+public sealed record ResolvedSkillHit(string AttackId, SkillHit Hit, bool IsRunBlast = false)
 {
-    /// <summary>The hit as an <see cref="AttackSpec"/> under <see cref="AttackId"/>.</summary>
-    public AttackSpec Spec => Hit.ToSpec(AttackId);
+    /// <summary>The hit as an <see cref="AttackSpec"/> under <see cref="AttackId"/>; a run blast's never adds to the combo.</summary>
+    public AttackSpec Spec => Hit.ToSpec(AttackId) with { CountsForCombo = !IsRunBlast };
 }
 
 /// <summary>

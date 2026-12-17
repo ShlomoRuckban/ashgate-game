@@ -125,7 +125,7 @@ public sealed record SkillFeelTuning
     }
 }
 
-/// <summary>Which player's MP pool the rotation check of <see cref="SkillFeel.Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool)"/> measures.</summary>
+/// <summary>Which player's MP pool the rotation check of <see cref="SkillFeel.Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool, int?)"/> measures.</summary>
 public enum FeelPool
 {
     /// <summary>A starting player's: the max MP given, no passives; held to <see cref="SkillFeelTuning.RotationEmptySeconds"/> ± its tolerance.</summary>

@@ -24,6 +24,9 @@ public partial class SkillFeelData : Resource
 
     [Export(PropertyHint.Range, "0,10,0.05")] public double MaxDamageShare { get; set; } = Defaults.MaxDamageShare;
 
+    /// <summary>Highest damage share of the plain LMB chain a movement skill's run may deal with its blasts.</summary>
+    [Export(PropertyHint.Range, "0,10,0.05")] public double MaxRunDamageShare { get; set; } = Defaults.MaxRunDamageShare;
+
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int MaxProtectedTicks { get; set; } = Defaults.MaxProtectedTicks;
 
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int MaxCountedRecoveryTicks { get; set; } = Defaults.MaxCountedRecoveryTicks;
@@ -38,6 +41,7 @@ public partial class SkillFeelData : Resource
         RotationSlots = RotationSlots,
         MinDamageShare = MinDamageShare,
         MaxDamageShare = MaxDamageShare,
+        MaxRunDamageShare = MaxRunDamageShare,
         MaxProtectedTicks = MaxProtectedTicks,
         MaxCountedRecoveryTicks = MaxCountedRecoveryTicks,
         MaxSearchStates = MaxSearchStates,

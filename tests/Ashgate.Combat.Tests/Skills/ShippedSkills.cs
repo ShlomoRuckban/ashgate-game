@@ -143,6 +143,7 @@ internal static partial class ShippedSkills
             RotationSlots = Tres.Int(f, "RotationSlots", d.RotationSlots),
             MinDamageShare = Tres.Float(f, "MinDamageShare", (float)d.MinDamageShare),
             MaxDamageShare = Tres.Float(f, "MaxDamageShare", (float)d.MaxDamageShare),
+            MaxRunDamageShare = Tres.Float(f, "MaxRunDamageShare", (float)d.MaxRunDamageShare),
             MaxProtectedTicks = Tres.Int(f, "MaxProtectedTicks", d.MaxProtectedTicks),
             MaxCountedRecoveryTicks = Tres.Int(f, "MaxCountedRecoveryTicks", d.MaxCountedRecoveryTicks),
             MaxSearchStates = Tres.Int(f, "MaxSearchStates", d.MaxSearchStates),
@@ -246,6 +247,10 @@ internal static partial class ShippedSkills
             Slottable = Tres.Bool(f, "Slottable", d.Slottable),
             // Mirrors SkillMoveData.ToMove.
             Moves = file.Refs(f, "Moves").Select(m => new SkillMove { Ticks = Window(m, "Ticks"), Distance = Tres.Float(m, "Distance", 0f) }).ToArray(),
+            RunBlast = file.Refs(f, "RunBlast").Select(ToHit).FirstOrDefault(),
+            RunBlastIntervalTicks = Tres.Int(f, "RunBlastIntervalTicks", d.RunBlastIntervalTicks),
+            RunStallTicks = Tres.Int(f, "RunStallTicks", d.RunStallTicks),
+            RunStallShare = Tres.Float(f, "RunStallShare", d.RunStallShare),
             MaxRank = Tres.Int(f, "MaxRank", d.MaxRank),
             // Mirrors SkillRankData.ToRank: below 0 keeps the rank below's.
             Ranks = file.Refs(f, "Ranks").Select(r => new SkillRank

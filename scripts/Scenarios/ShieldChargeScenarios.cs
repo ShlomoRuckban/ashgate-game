@@ -119,6 +119,14 @@ internal sealed class ChargeWatch
         _lastPosition = player.GlobalPosition;
     }
 
+    /// <summary>Five frames into a charge from a long dodge, lets W and Shift go, so the charge runs alone with no run after it.</summary>
+    public static void LetGoDuringCharge(ScenarioContext ctx, ChargeWatch w)
+    {
+        if (w.ChargeFrame < 0 || ctx.Frame != w.ChargeFrame + 5) return;
+        ctx.SendNextFrame(InputActions.MoveForward, false);
+        ctx.SendNextFrame(InputActions.Dodge, false);
+    }
+
     /// <summary>Metres the body moved on the ground from the charge's first frame to its last.</summary>
     public float ChargeDistance => Flat(AtChargeEnd - AtCharge).Length();
 
@@ -206,8 +214,9 @@ public sealed class ShieldChargeFromLongDodgeScenario : Scenario
             s.At(f, ctx =>
             {
                 _w.Watch(ctx);
+                ChargeWatch.LetGoDuringCharge(ctx, _w);
                 if (ctx.Frame == _w.ChargeFrame + 10) ctx.Screenshot("shield_charge");
-            }, "watch");
+            }, "watch; let W and Shift go during the charge, so no run follows");
         s.Check(Last, "the dodge became the charge on its tick 17, facing along the dodge (-Z)", ctx =>
             {
                 ctx.Log(_w.Text());
@@ -472,7 +481,8 @@ public sealed class ShieldChargeLongPressSuperArmorScenario : Scenario
             ctx.SendNextFrame(InputActions.MoveForward, true);
             ctx.SendNextFrame(InputActions.Dodge, true);
         }
-        if (!_released && _w.ChargeEndFrame > 0)
+        // Let go during the charge, so no run follows it.
+        if (!_released && _w.ChargeFrame > 0 && ctx.Frame == _w.ChargeFrame + 5)
         {
             _released = true;
             ctx.SendNextFrame(InputActions.MoveForward, false);
@@ -592,10 +602,11 @@ public sealed class ShieldChargePushesGruntAsideScenario : Scenario
             s.At(f, ctx =>
             {
                 _w.Watch(ctx);
+                ChargeWatch.LetGoDuringCharge(ctx, _w);
                 if (ctx.Frame == _w.ChargeFrame) _gruntAtCharge = _grunt!.GlobalPosition;
                 if (_w.ChargeFrame > 0) _gruntMaxX = Mathf.Max(_gruntMaxX, _grunt!.GlobalPosition.X);
                 if (_w.Hits.Count == 1 && ctx.Frame == _w.ChargeFrame + 8) ctx.Screenshot("shield_charge_grunt_aside");
-            }, "watch");
+            }, "watch; let W and Shift go during the charge, so no run follows");
         s.Check(Last, "one charge hit landed on the grunt and pushed it aside, to the right of the line (+X), by at least 1.5 m", ctx =>
             {
                 ctx.Log($"{_w.Text()}; grunt at the charge {_gruntAtCharge}, farthest x {_gruntMaxX:0.00}; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} {h.Damage} push {h.Push}"))}");

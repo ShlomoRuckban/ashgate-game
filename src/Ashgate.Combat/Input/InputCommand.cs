@@ -54,9 +54,10 @@ public enum HeldButtons
 /// is camera-relative intent: X right, Y forward, length at most 1, relative to
 /// <see cref="CameraYaw"/> (radians, see <c>Movement.MoveMath</c>).
 /// <see cref="Presses"/> are the commands pressed this tick, in a fixed order
-/// (see <see cref="CommandTranslator"/>).
+/// (see <see cref="CommandTranslator"/>). <see cref="HeldSkillSlots"/> are the skillbar keys held (<see cref="RawInput.SkillBit"/> bits).
 /// </summary>
-public sealed record InputFrame(long Tick, Vector2 Move, Direction Direction, HeldButtons Held, IReadOnlyList<InputCommand> Presses, float CameraYaw = 0f)
+public sealed record InputFrame(long Tick, Vector2 Move, Direction Direction, HeldButtons Held, IReadOnlyList<InputCommand> Presses, float CameraYaw = 0f,
+    int HeldSkillSlots = 0)
 {
     public static InputFrame Empty(long tick) => new(tick, Vector2.Zero, Direction.None, HeldButtons.None, []);
 

@@ -300,9 +300,10 @@ public class SkillFeelTests
     public void Bad_feel_tuning_falls_back()
     {
         var d = new SkillFeelTuning();
-        var s = new SkillFeelTuning { RotationEmptySeconds = 0, RotationTolerance = double.NaN, MinDamageShare = -1, MaxDamageShare = 99 }.Sanitized(out var problems);
+        var s = new SkillFeelTuning { RotationEmptySeconds = 0, RotationTolerance = double.NaN, MinDamageShare = -1, MaxDamageShare = 99, MaxRunDamageShare = 0 }
+            .Sanitized(out var problems);
         Assert.Equal(d, s);
-        Assert.Equal(4, problems.Count);
+        Assert.Equal(5, problems.Count);
         var swapped = new SkillFeelTuning { MinDamageShare = 3, MaxDamageShare = 2 }.Sanitized(out problems);
         Assert.Equal((d.MinDamageShare, d.MaxDamageShare), (swapped.MinDamageShare, swapped.MaxDamageShare));
         Assert.Single(problems);

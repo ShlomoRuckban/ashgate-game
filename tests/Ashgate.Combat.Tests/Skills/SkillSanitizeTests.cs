@@ -190,6 +190,121 @@ public class SkillSanitizeTests
         Assert.Equal(-0.12f, s.Moves[0].PerTick, 5);
     }
 
+    private static SkillData Runner(SkillRole role = SkillRole.Movement, float distance = 5f) => new()
+    {
+        Id = "warrior.charge", Role = role, MpCost = 10, CooldownTicks = 60,
+        Frames = new AttackData { StartupTicks = 0, ActiveTicks = 20, RecoveryTicks = 8, ChainWindow = TickWindow.None, CancelWindow = TickWindow.None },
+        Moves = [new SkillMove { Ticks = new(0, 19), Distance = distance }],
+        RunBlast = new SkillHit { Window = new(0, 0), Damage = 1, KnockbackDistance = 2f, Mode = Ashgate.Combat.Damage.KnockbackMode.Aside },
+        RunBlastIntervalTicks = 8,
+    };
+
+    [Fact]
+    public void A_movement_skill_keeps_its_run_blast_with_the_last_active_ticks_speed()
+    {
+        var s = Runner().Sanitized(out var problems);
+        Assert.Empty(problems);
+        Assert.True(s.HasRun);
+        Assert.Equal(0.25f, s.RunPerTick, 5);
+        Assert.Equal(8, s.RunBlastIntervalTicks);
+    }
+
+    [Theory]
+    [InlineData(SkillRole.Normal, 5f)]
+    [InlineData(SkillRole.Movement, 0f)]
+    [InlineData(SkillRole.Movement, -2f)]
+    public void A_run_blast_is_dropped_off_a_movement_skill_or_without_a_forward_move_on_the_last_active_tick(SkillRole role, float distance)
+    {
+        var s = Runner(role, distance).Sanitized(out var problems);
+        Assert.False(s.HasRun);
+        Assert.Null(s.Resolve(1).RunBlast);
+        Assert.Single(problems, line => line.Contains(nameof(SkillData.RunBlast)));
+    }
+
+    [Fact]
+    public void A_run_blasts_interval_and_window_are_kept_inside_their_limits()
+    {
+        var s = (Runner() with { RunBlastIntervalTicks = 0 }).Sanitized(out var problems);
+        Assert.Equal(new SkillData().RunBlastIntervalTicks, s.RunBlastIntervalTicks);
+        Assert.Single(problems);
+
+        // The blast's window counts from each blast's start, so it must end before the next one.
+        s = (Runner() with { RunBlastIntervalTicks = 4, RunBlast = Runner().RunBlast! with { Window = new(2, 9) } }).Sanitized(out problems);
+        Assert.Equal(new TickWindow(2, 3), s.RunBlast!.Window);
+        Assert.Single(problems);
+    }
+
+    [Theory]
+    [InlineData(0, 0.5f)]
+    [InlineData(601, 0.5f)]
+    [InlineData(6, 0f)]
+    [InlineData(6, 1.5f)]
+    [InlineData(6, float.NaN)]
+    public void A_runs_stall_rule_falls_back_outside_its_limits(int ticks, float share)
+    {
+        var s = (Runner() with { RunStallTicks = ticks, RunStallShare = share }).Sanitized(out var problems);
+        Assert.Equal(ticks is >= 1 and <= 600 ? ticks : new SkillData().RunStallTicks, s.RunStallTicks);
+        Assert.Equal(share is > 0f and <= 1f ? share : new SkillData().RunStallShare, s.RunStallShare);
+        Assert.Single(problems);
+    }
+
+    /// <summary>The freeze density search doesn't see the run's blasts, so a blast never freezes anyone: its hit-stop is forced to 0.</summary>
+    [Fact]
+    public void A_run_blast_has_no_hit_stop()
+    {
+        var s = (Runner() with { RunBlast = Runner().RunBlast! with { HitStopTicks = 4 } }).Sanitized(out var problems);
+        Assert.Equal(0, s.RunBlast!.HitStopTicks);
+        Assert.Equal(0, s.Resolve(1).RunBlast!.Hit.HitStopTicks);
+        Assert.Contains(problems, line => line.Contains("HitStopTicks"));
+    }
+
+    /// <summary>The run holds the skill on its first recovery tick, so a skill without one can't run.</summary>
+    [Fact]
+    public void A_run_blast_is_dropped_from_a_skill_with_no_recovery()
+    {
+        var s = (Runner() with { Frames = Runner().Frames with { RecoveryTicks = 0 } }).Sanitized(out var problems);
+        Assert.Null(s.RunBlast);
+        Assert.False(s.HasRun);
+        Assert.Contains(problems, line => line.Contains(nameof(SkillData.RunBlast)) && line.Contains("recovery"));
+    }
+
+    [Fact]
+    public void A_run_blast_never_launches_or_pulls_in_from_its_data_its_picks_or_its_effects()
+    {
+        var data = (Runner() with { RunBlast = Runner().RunBlast! with { Kind = AttackKind.Launcher, Mode = Ashgate.Combat.Damage.KnockbackMode.PullIn } }).Sanitized(out var problems);
+        Assert.Equal(AttackKind.Basic, data.RunBlast!.Kind);
+        Assert.Equal(Ashgate.Combat.Damage.KnockbackMode.Aside, data.RunBlast.Mode);
+        Assert.Equal(2, problems.Count(line => line.Contains(nameof(SkillData.RunBlast))));
+
+        var picked = (Runner() with
+        {
+            Ranks = [new(), new()],
+            Milestones = [new() { Rank = 3, Options = [new() { Id = "pull", PullIn = new PullInChange(1.5f, 3f) }, new() { Id = "wide", HitboxScale = 1.5f }] }],
+        }).Sanitized(out problems);
+        Assert.Empty(problems);
+        var blast = picked.Resolve(3, [new PullLaunchEffect()], "pull").RunBlast!.Hit;
+        Assert.Equal(AttackKind.Basic, blast.Kind);
+        Assert.Equal(Ashgate.Combat.Damage.KnockbackMode.Aside, blast.Mode);
+        Assert.Equal(2f, blast.KnockbackDistance);
+    }
+
+    private sealed record PullLaunchEffect : SkillEffect
+    {
+        public override SkillHit Hit(SkillData skill, SkillHit hit) => hit with { Kind = AttackKind.Launcher, Mode = Ashgate.Combat.Damage.KnockbackMode.PullIn };
+    }
+
+    [Fact]
+    public void A_passive_drops_a_run_blast()
+    {
+        var s = new SkillData
+        {
+            Id = "warrior.toughness", Role = SkillRole.Passive, MpCost = 0, CooldownTicks = 0, RunBlast = new SkillHit(),
+            Passive = [new PassiveEffects { MaxHp = 10 }],
+        }.Sanitized(out var problems);
+        Assert.Null(s.RunBlast);
+        Assert.Single(problems, line => line.Contains(nameof(SkillData.RunBlast)));
+    }
+
     [Fact]
     public void An_ultimate_costs_no_mp_and_has_no_cooldown()
     {

@@ -10,6 +10,7 @@ MaxSustainedSecondsAtCap = 10.5
 RotationSlots = 9
 MinDamageShare = 0.5
 MaxDamageShare = 2.5
+MaxRunDamageShare = 0.25
 MaxProtectedTicks = 60
 MaxCountedRecoveryTicks = 30
 MaxSearchStates = 200000

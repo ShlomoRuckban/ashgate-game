@@ -6,6 +6,7 @@ using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Sparring;
+using Ashgate.Combat.Targets;
 using Ashgate.Controls;
 using Ashgate.Enemies;
 using Ashgate.Hits;
@@ -321,7 +322,7 @@ public sealed class ShieldChargeRunEndedBySideSwingScenario : Scenario
                 ctx.Log($"key {_keyFrame}, {_w.Text()}; {_r.Text()}; post hits: {hits}; running before the hit {_runningBeforeHit}");
                 if (_log.Hits.Count == 0) return false;
                 var (frame, hit) = _log.Hits[0];
-                // Side on: the push off the post is across the run (+X), not along it.
+                // Side on: the run goes +X and the push off the post goes across it (along Z), not along it.
                 return _r.StartFrame > 0 && frame > _r.StartFrame && _runningBeforeHit && hit is { Outcome: HitOutcome.Hit, Damage: 10, SuperArmored: false }
                     && Mathf.Abs(hit.Away.X) < 0.5f;
             })
@@ -494,6 +495,160 @@ public sealed class ShieldChargeRunStopsAtLedgeScenario : Scenario
                 return !_dropped && _r.StillInRecovery && _r.FreeFrame - _r.EndFrame >= 8 && player.Motor.State == MotorState.Grounded
                     && Mathf.Abs(player.GlobalPosition.Y - Top) < 0.05f;
             })
+            .Release(Last, InputActions.Skill(Slot))
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// In the enemy arena's north-east corner, the charge from key 4 with the key and W held, straight at the north wall, a grunt
+/// (AI on) in the corner beside the wall's end of the run, pinned against the east wall inside the blast box: pressing into the
+/// wall ends the run soon after it stops making ground, so the blasts stop and the grunt gets out of its flinch.
+/// </summary>
+public sealed class ShieldChargeRunWallNoLockScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 60;
+    private const int Last = 220;
+    // The walls' inner faces are at 12 m; the charge's 5 m and 3 m of run reach the north wall.
+    private static readonly Vector3 PlayerAt = new(10f, 0f, -3.65f);
+    // Beside the run's end at the wall and a little ahead of it, against the east wall: inside the blast box there.
+    private static readonly Vector3 GruntAt = new(11.5f, 0f, -11.5f);
+
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private Enemy? _grunt;
+    private Vector3 _last;
+    private int _wallFrame = -1;
+    private bool _keyHeldAtEnd;
+    private int _outOfFlinchFrame = -1;
+
+    public override string Name => "shield_charge_run_wall_no_lock";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PlayerAt);
+                PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-15));
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _r.Listen(ctx);
+                _grunt = GruntBench.Spawn(ctx, GruntAt, "Cornered");
+                // Off until the run starts, so the grunt waits in the corner; then on, so it fights back when it can.
+                GruntBench.AI(_grunt).ProcessMode = Node.ProcessModeEnum.Disabled;
+            }, "player facing the north wall 8 m off it, a grunt in the north-east corner with its AI off, the charge on key 4")
+            .Check(Key - 1, "the grunt has spawned in the corner", _ => !_grunt!.IsSpawning && ChargeWatch.Flat(_grunt.GlobalPosition - GruntAt).Length() < 0.05f)
+            .Press(Key, InputActions.Skill(Slot))
+            .Press(Key, InputActions.MoveForward);
+        for (var f = Key; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                var p = DodgeSetup.Player(ctx).GlobalPosition;
+                // The first run frame that covered under half the run's 0.25 m: the body met the wall.
+                if (_wallFrame < 0 && _r.StartFrame >= 0 && ctx.Frame > _r.StartFrame && _r.EndFrame < 0 && ChargeWatch.Flat(p - _last).Length() < 0.125f)
+                    _wallFrame = ctx.Frame;
+                if (_r.EndFrame == ctx.Frame)
+                    _keyHeldAtEnd = Input.IsActionPressed(InputActions.Skill(Slot)) && Input.IsActionPressed(InputActions.MoveForward);
+                if (ctx.Frame == _r.StartFrame) GruntBench.AI(_grunt!).ProcessMode = Node.ProcessModeEnum.Inherit;
+                if (_wallFrame >= 0 && _outOfFlinchFrame < 0 && _grunt!.State.State != TargetState.Flinch) _outOfFlinchFrame = ctx.Frame;
+                _last = p;
+            }, "watch, the key and W held throughout");
+        s.Check(Last, "the run met the north wall, then ended into the recovery within 30 frames with the key and W still held", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; {_r.Text()}; at the wall on frame {_wallFrame}, key and W held at the end {_keyHeldAtEnd}, run end {_r.AtEnd}");
+                return _r.StartFrame > 0 && _wallFrame > _r.StartFrame && _r.AtEnd.Z < -11f && _r.EndFrame > _wallFrame && _r.EndFrame - _wallFrame <= 30
+                    && _keyHeldAtEnd && _r.FreeFrame > _r.EndFrame;
+            })
+            .Check(Last, "the grunt in the corner was blasted, then was out of its flinch within 60 frames of the wall and no blast came after the run", ctx =>
+            {
+                var blasts = _r.On(_grunt!);
+                ctx.Log($"blasts on the grunt at {string.Join(", ", blasts.Select(b => b.Frame))}; out of flinch on frame {_outOfFlinchFrame}; grunt now {_grunt!.GlobalPosition}, {_grunt.State.State}, HP {_grunt.Health.Hp}");
+                return blasts.Count >= 1 && _outOfFlinchFrame > 0 && _outOfFlinchFrame - _wallFrame <= 60 && blasts.All(b => b.Frame <= _r.EndFrame + 1);
+            })
+            .At(Last, _ => _r.Stop(), "stop listening")
+            .Release(Last, InputActions.Skill(Slot))
+            .Release(Last, InputActions.MoveForward)
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// In the enemy arena, the charge from key 4 with the key held, at a heavy (AI off) standing on the line past the charge's 5 m:
+/// the run's blast hits it without moving it, and the run ends into the recovery as the Warrior runs into its body, well before
+/// the wall rule would.
+/// </summary>
+public sealed class ShieldChargeRunStopsAtHeavyScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 60;
+    private const int Last = 160;
+    private static readonly Vector3 PlayerAt = new(5f, 0f, 10f);
+    private static readonly Vector3 HeavyAt = new(5f, 0f, -2f);
+
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private Enemy? _heavy;
+    private Vector3 _last;
+    private int _stoppedFrame = -1;
+    private float _heavyMoved;
+    private bool _keyHeldAtEnd;
+
+    public override string Name => "shield_charge_run_stops_at_heavy";
+    public override string ScenePath => GruntBench.Arena;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DodgeSetup.Place(ctx, PlayerAt);
+                PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-15));
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+                _w.Listen(ctx);
+                _r.Listen(ctx);
+                if (SceneCache.Load(HeavyBench.HeavyScene)?.Instantiate() is not Enemy heavy) throw new ScenarioFailure($"{HeavyBench.HeavyScene} is not an Enemy scene");
+                heavy.Name = "Heavy";
+                ctx.Scene.AddChild(heavy);
+                heavy.Teleport(HeavyAt);
+                GruntBench.AI(heavy).ProcessMode = Node.ProcessModeEnum.Disabled;
+                _heavy = heavy;
+            }, "player in the lane, a heavy with its AI off 12 m ahead on the line, the charge on key 4")
+            .Check(Key - 1, "the heavy has spawned where it was put", ctx => !_heavy!.IsSpawning && ChargeWatch.Flat(_heavy.GlobalPosition - HeavyAt).Length() < 0.05f)
+            .Press(Key, InputActions.Skill(Slot));
+        for (var f = Key; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                var p = DodgeSetup.Player(ctx).GlobalPosition;
+                if (_stoppedFrame < 0 && _r.StartFrame >= 0 && ctx.Frame > _r.StartFrame && ChargeWatch.Flat(p - _last).Length() < 0.125f) _stoppedFrame = ctx.Frame;
+                if (_r.EndFrame == ctx.Frame) _keyHeldAtEnd = Input.IsActionPressed(InputActions.Skill(Slot));
+                _heavyMoved = Mathf.Max(_heavyMoved, ChargeWatch.Flat(_heavy!.GlobalPosition - HeavyAt).Length());
+                _last = p;
+            }, "watch, the key held throughout");
+        s.Check(Last, "the run's blast hit the heavy without moving it; no charge hit reached it", ctx =>
+            {
+                var blasts = _r.On(_heavy!);
+                ctx.Log($"{_w.Text()}; {_r.Text()}; blasts on the heavy {string.Join(", ", blasts.Select(b => $"{b.Hit.Outcome} @{b.Frame}"))}; heavy moved {_heavyMoved:0.000} m");
+                return _r.StartFrame > 0 && blasts.Count >= 1 && _w.Hits.Count == 0 && _heavyMoved < 0.05f;
+            })
+            .Check(Last, "the run ended at the heavy's body within 2 frames of stopping, with the key held, into the whole recovery", ctx =>
+            {
+                var gap = ChargeWatch.Flat(HeavyAt - _r.AtEnd).Length();
+                ctx.Log($"stopped on frame {_stoppedFrame}, run ended {_r.EndFrame}, free {_r.FreeFrame}, gap to the heavy {gap:0.00} m, key held at the end {_keyHeldAtEnd}");
+                // In the recovery the body only slides off the heavy it pressed into (enemy contact), so stillness isn't checked here.
+                return _r.EndFrame > _r.StartFrame && _r.EndFrame - _stoppedFrame is >= 0 and <= 2 && gap < 1.5f && _keyHeldAtEnd
+                    && _r.FreeFrame - _r.EndFrame >= 8;
+            })
+            .At(Last, _ =>
+            {
+                _w.Stop();
+                _r.Stop();
+            }, "stop listening")
             .Release(Last, InputActions.Skill(Slot))
             .End(Last);
     }

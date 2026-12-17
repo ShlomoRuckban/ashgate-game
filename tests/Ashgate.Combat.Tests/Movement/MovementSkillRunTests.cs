@@ -355,6 +355,39 @@ public class MovementSkillRunTests
     }
 
     [Fact]
+    public void Six_run_ticks_in_a_row_under_half_the_run_speed_end_it_into_the_whole_recovery()
+    {
+        var r = new Rig();
+        var start = r.LongDodgeCharge();
+        r.Until(start, 30, W);
+        const float step = 5f / 20f;
+
+        // A good tick between stalls starts the count again.
+        for (var i = 0; i < 5; i++)
+        {
+            r.Sim.Tick(W, 0f);
+            r.Motor.TrackRunProgress(step * 0.49f);
+        }
+        r.Sim.Tick(W, 0f);
+        r.Motor.TrackRunProgress(step * 0.5f);
+        for (var i = 0; i < 5; i++)
+        {
+            r.Sim.Tick(W, 0f);
+            r.Motor.TrackRunProgress(0f);
+        }
+        AssertRunning(r);
+
+        r.Sim.Tick(W, 0f);
+        r.Motor.TrackRunProgress(0f);
+
+        Assert.False(r.Motor.IsRunning);
+        Assert.True(r.InCharge);
+        Assert.Equal(Vector2.Zero, r.Ground);
+        r.Sim.Tick(W, 0f);
+        AssertWholeRecovery(r, W);
+    }
+
+    [Fact]
     public void Running_off_the_floor_ends_the_run()
     {
         var r = new Rig();

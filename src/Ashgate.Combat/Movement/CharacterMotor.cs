@@ -172,6 +172,9 @@ public sealed class CharacterMotor
     // A run that ended after a step (a halt) holds the recovery's first tick once more, so the whole recovery still plays.
     private bool _holdRecoveryStart;
 
+    // Run ticks in a row that covered too little ground (SkillData.RunStallTicks).
+    private int _runStalledTicks;
+
     private enum LongPressFrom
     {
         None,
@@ -308,7 +311,7 @@ public sealed class CharacterMotor
     /// with its keys still held (from a long dodge W and Shift, from a skillbar key that key or W), on the ground, going on at
     /// <see cref="SkillData.RunPerTick"/> with no super armor. The chain holds on the skill's first recovery tick meanwhile.
     /// An attack, a skill, the down attack, a dodge, the guard or a jump ends it and starts at once; releasing the keys, a halt
-    /// (<see cref="HaltSkillMoves"/>) or losing the floor ends it into the skill's whole recovery; a landed hit ends it with its reaction.
+    /// (<see cref="HaltSkillMoves"/>, also from a wall: <see cref="TrackRunProgress"/>) or losing the floor ends it into the skill's whole recovery; a landed hit ends it with its reaction.
     /// </summary>
     public bool IsRunning => _runTick >= 0 && State == MotorState.Attacking && Chain.Skill is { Data.HasRun: true };
 
@@ -671,6 +674,7 @@ public sealed class CharacterMotor
     /// </summary>
     public void HaltSkillMoves()
     {
+        _runStalledTicks = 0;
         if (State != MotorState.Attacking || !Chain.IsSkill) return;
         if (IsRunning)
         {
@@ -681,6 +685,27 @@ public sealed class CharacterMotor
         _skillMovesHalted = true;
         StopAttackMotion();
         Chain.SkipToRecovery();
+    }
+
+    /// <summary>
+    /// Ground the body covered this tick along its facing (<paramref name="movedAlong"/>, metres), after it moved. In the run,
+    /// <see cref="SkillData.RunStallTicks"/> ticks in a row under <see cref="SkillData.RunStallShare"/> of
+    /// <see cref="SkillData.RunPerTick"/> (pressing into a wall) halt it (<see cref="HaltSkillMoves"/>). Does nothing otherwise.
+    /// </summary>
+    public void TrackRunProgress(float movedAlong)
+    {
+        if (!IsRunning)
+        {
+            _runStalledTicks = 0;
+            return;
+        }
+        var data = Chain.Skill!.Data;
+        if (movedAlong >= data.RunPerTick * data.RunStallShare)
+        {
+            _runStalledTicks = 0;
+            return;
+        }
+        if (++_runStalledTicks >= data.RunStallTicks) HaltSkillMoves();
     }
 
     /// <summary>The running skill was halted (<see cref="HaltSkillMoves"/>) and moves no more until it ends.</summary>
@@ -1219,6 +1244,7 @@ public sealed class CharacterMotor
             // The run holds the chain on the recovery's first tick.
             Chain.Advance();
             _runTick = 0;
+            _runStalledTicks = 0;
             return MotorEvents.None;
         }
         var ended = _onFloor && Chain.IsAerial;

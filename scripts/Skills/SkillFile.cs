@@ -79,6 +79,11 @@ public partial class SkillFile : Resource
 
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int RunBlastIntervalTicks { get; set; } = Defaults.RunBlastIntervalTicks;
 
+    /// <summary>The run ends after this many ticks in a row covering under <see cref="RunStallShare"/> of its speed (a wall).</summary>
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int RunStallTicks { get; set; } = Defaults.RunStallTicks;
+
+    [Export(PropertyHint.Range, "0.01,1,0.01")] public float RunStallShare { get; set; } = Defaults.RunStallShare;
+
     [ExportGroup("Self effects")]
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int GuardWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int GuardWindowEnd { get; set; } = -1;
@@ -156,6 +161,8 @@ public partial class SkillFile : Resource
             }).OfType<SkillMove>().ToArray(),
             RunBlast = RunBlast?.ToHit(),
             RunBlastIntervalTicks = RunBlastIntervalTicks,
+            RunStallTicks = RunStallTicks,
+            RunStallShare = RunStallShare,
             MaxRank = MaxRank,
             Ranks = (Ranks ?? []).Select((rank, i) =>
             {

@@ -207,6 +207,17 @@ public sealed record SkillData
 
     public const int MaxRunBlastIntervalTicks = 600;
 
+    /// <summary>
+    /// The run ends into the recovery (like a halt) after this many ticks in a row covering under <see cref="RunStallShare"/> of
+    /// <see cref="RunPerTick"/> along the facing: pressing into a wall would otherwise blast whatever is pinned there for free.
+    /// </summary>
+    public int RunStallTicks { get; init; } = 6;
+
+    public const int MaxRunStallTicks = 600;
+
+    /// <summary>The share of <see cref="RunPerTick"/> a run tick must cover to count as progress (<see cref="RunStallTicks"/>).</summary>
+    public float RunStallShare { get; init; } = 0.5f;
+
     /// <summary>The skill has a run (<see cref="RunBlast"/>).</summary>
     public bool HasRun => RunBlast is not null;
 
@@ -747,6 +758,8 @@ public sealed record SkillData
 
         SkillHit? runBlast = null;
         var blastInterval = d.RunBlastIntervalTicks;
+        var stallTicks = d.RunStallTicks;
+        var stallShare = d.RunStallShare;
         if (RunBlast is { } blast)
         {
             var lastActive = frames.StartupTicks + frames.ActiveTicks - 1;
@@ -758,6 +771,9 @@ public sealed record SkillData
             else
             {
                 blastInterval = Range(RunBlastIntervalTicks, 1, MaxRunBlastIntervalTicks, d.RunBlastIntervalTicks, nameof(RunBlastIntervalTicks));
+                stallTicks = Range(RunStallTicks, 1, MaxRunStallTicks, d.RunStallTicks, nameof(RunStallTicks));
+                if (float.IsFinite(RunStallShare) && RunStallShare is > 0f and <= 1f) stallShare = RunStallShare;
+                else Add($"{nameof(RunStallShare)} {RunStallShare} must be above 0 and at most 1; using {d.RunStallShare}");
                 runBlast = blast.Sanitized("run blast", new TickWindow(0, blastInterval - 1), limits, out var blastProblems);
                 found.AddRange(blastProblems.Select(line => $"{id} {line}"));
                 // The run is free (no MP, no cooldown): its blasts never launch or pull enemies in.
@@ -940,6 +956,8 @@ public sealed record SkillData
             Moves = moves,
             RunBlast = runBlast,
             RunBlastIntervalTicks = blastInterval,
+            RunStallTicks = stallTicks,
+            RunStallShare = stallShare,
             Slottable = slottable,
             MaxRank = maxRank,
             Ranks = ranks,

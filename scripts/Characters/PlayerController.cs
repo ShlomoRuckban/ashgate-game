@@ -712,7 +712,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             _motor.CancelPushback();
 
         Velocity = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
+        var before = GlobalPosition;
         MoveAndSlide();
+        var facingNow = MoveMath.ToWorld(new System.Numerics.Vector2(0, 1), _motor.Yaw);
+        _motor.TrackRunProgress((GlobalPosition - before).Dot(new Vector3(facingNow.X, 0, facingNow.Y)));
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
         // Running head on into an enemy the movement skill already hit without moving it (an armored heavy, a boss) stops it there.

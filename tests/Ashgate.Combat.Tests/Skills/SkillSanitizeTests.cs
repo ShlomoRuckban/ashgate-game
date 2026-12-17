@@ -234,6 +234,20 @@ public class SkillSanitizeTests
         Assert.Single(problems);
     }
 
+    [Theory]
+    [InlineData(0, 0.5f)]
+    [InlineData(601, 0.5f)]
+    [InlineData(6, 0f)]
+    [InlineData(6, 1.5f)]
+    [InlineData(6, float.NaN)]
+    public void A_runs_stall_rule_falls_back_outside_its_limits(int ticks, float share)
+    {
+        var s = (Runner() with { RunStallTicks = ticks, RunStallShare = share }).Sanitized(out var problems);
+        Assert.Equal(ticks is >= 1 and <= 600 ? ticks : new SkillData().RunStallTicks, s.RunStallTicks);
+        Assert.Equal(share is > 0f and <= 1f ? share : new SkillData().RunStallShare, s.RunStallShare);
+        Assert.Single(problems);
+    }
+
     [Fact]
     public void A_run_blast_never_launches_or_pulls_in_from_its_data_its_picks_or_its_effects()
     {

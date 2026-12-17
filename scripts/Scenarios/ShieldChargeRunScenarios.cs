@@ -438,6 +438,68 @@ public sealed class ShieldChargeRunEndedByShotFromBehindScenario : Scenario
 }
 
 /// <summary>
+/// The charge from key 4, the key held, along a 12 m platform 0.75 m high built in the open lane: the run reaches the platform's
+/// end and stops there with the key still held, stays on the platform, and stands through the recovery.
+/// </summary>
+public sealed class ShieldChargeRunStopsAtLedgeScenario : Scenario
+{
+    private const int Slot = 4;
+    private const int Key = 20;
+    private const int Last = 120;
+    private const float Top = 0.75f;
+    // The platform spans z -7 to 5 along x 3; the run goes -Z, so its end at z -7 is the edge.
+    private const float EdgeZ = -7f;
+    private readonly ChargeWatch _w = new();
+    private readonly RunWatch _r = new();
+    private bool _dropped;
+    private bool _keyHeldAtEnd;
+
+    public override string Name => "shield_charge_run_stops_at_ledge";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DummySetup.MoveAside(ctx);
+                var platform = new StaticBody3D { Name = "RunPlatform" };
+                platform.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = new Vector3(2f, Top, 12f) }, Position = new Vector3(0f, Top / 2f, 0f) });
+                ctx.Scene.AddChild(platform);
+                platform.GlobalPosition = new Vector3(3f, 0f, -1f);
+                DodgeSetup.Player(ctx).Teleport(new Vector3(3f, Top + 0.05f, 4.5f), 0f);
+                PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-15));
+                ChargeWatch.Learn(ctx);
+                ChargeWatch.Bind(ctx, Slot);
+            }, "a 12 m platform in the open lane, the player on it facing its far end, the charge on key 4")
+            .Check(Key - 1, "standing on the platform", ctx => DodgeSetup.Player(ctx).StandsOnFloor && Mathf.Abs(DodgeSetup.Player(ctx).GlobalPosition.Y - Top) < 0.05f)
+            .Press(Key, InputActions.Skill(Slot));
+        for (var f = Key; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _w.Watch(ctx);
+                _r.Watch(ctx);
+                if (DodgeSetup.Player(ctx).GlobalPosition.Y < Top - 0.1f) _dropped = true;
+                if (_r.EndFrame == ctx.Frame) _keyHeldAtEnd = Input.IsActionPressed(InputActions.Skill(Slot));
+            }, "watch, the key held throughout");
+        s.Check(Last, "the run followed the charge and ended at the platform's end with the key still held", ctx =>
+            {
+                ctx.Log($"{_w.Text()}; {_r.Text()}; run end at {_r.AtEnd}, key held at the end {_keyHeldAtEnd}");
+                return _w.ChargeFrame > 0 && _r.StartFrame == _w.ChargeFrame + 20 && _r.EndFrame > _r.StartFrame && _keyHeldAtEnd
+                    && _r.AtEnd.Z >= EdgeZ && _r.AtEnd.Z < EdgeZ + 0.5f;
+            })
+            .Check(Last, "it never dropped off, stood still through the recovery, and is free on the platform", ctx =>
+            {
+                var player = DodgeSetup.Player(ctx);
+                ctx.Log($"dropped {_dropped}, recovery frames {_r.FreeFrame - _r.EndFrame}, now {player.GlobalPosition}, state {player.Motor.State}");
+                return !_dropped && _r.StillInRecovery && _r.FreeFrame - _r.EndFrame >= 8 && player.Motor.State == MotorState.Grounded
+                    && Mathf.Abs(player.GlobalPosition.Y - Top) < 0.05f;
+            })
+            .Release(Last, InputActions.Skill(Slot))
+            .End(Last);
+    }
+}
+
+/// <summary>
 /// The charge from key 4, the key held, with W held too: letting the key go while W stays held keeps the run going; letting W
 /// go as well ends it, then the charge's 8 recovery ticks standing still.
 /// </summary>

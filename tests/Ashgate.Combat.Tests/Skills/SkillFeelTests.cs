@@ -306,6 +306,9 @@ public class SkillFeelTests
         var swapped = new SkillFeelTuning { MinDamageShare = 3, MaxDamageShare = 2 }.Sanitized(out problems);
         Assert.Equal((d.MinDamageShare, d.MaxDamageShare), (swapped.MinDamageShare, swapped.MaxDamageShare));
         Assert.Single(problems);
+        var noCap = new SkillFeelTuning { MaxSustainedSecondsAtCap = double.PositiveInfinity }.Sanitized(out problems);
+        Assert.Equal(d.MaxSustainedSecondsAtCap, noCap.MaxSustainedSecondsAtCap);
+        Assert.Single(problems);
         var noProtected = new SkillFeelTuning { MaxProtectedTicks = 0 }.Sanitized(out problems);
         Assert.Equal(d.MaxProtectedTicks, noProtected.MaxProtectedTicks);
         Assert.Single(problems);

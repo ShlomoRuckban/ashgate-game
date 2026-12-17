@@ -309,6 +309,58 @@ public sealed class PassiveLearnOnHitTickScenario : Scenario
         .End(Last);
 }
 
+#if DEBUG
+/// <summary>
+/// The console's level-down resets the skills and syncs the passives in the same call, as <c>learn</c> and <c>forget</c>
+/// do: right after <c>level 1</c> the stat passive's bonus and the level's are both gone from max HP.
+/// </summary>
+public sealed class LevelDownSyncsPassivesScenario : Scenario
+{
+    private string _before = "";
+    private string _after = "";
+
+    public override string Name => "level_down_syncs_passives";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, ctx =>
+        {
+            Submit(ctx, "level 5");
+            Submit(ctx, $"learn {PassiveBench.ToughnessId} 3");
+            _before = State(ctx);
+        }, "level 5; the stat passive learned to rank 3 from the console")
+        .Check(1, "set up: max HP is the data's + level 5's 40 + the passive's 30", ctx =>
+        {
+            ctx.Log(_before);
+            return _before == $"max {LaunchWatch.Player(ctx).Life.Tuning.MaxHp + 70}, passive max HP 30";
+        })
+        .At(2, ctx =>
+        {
+            Submit(ctx, "level 1");
+            _after = State(ctx);
+        }, "level 1 (resets the skills), read in the same call")
+        .Check(2, "right after the command both bonuses are gone", ctx =>
+        {
+            ctx.Log(_after);
+            return _after == $"max {LaunchWatch.Player(ctx).Life.Tuning.MaxHp}, passive max HP 0";
+        })
+        .End(3);
+
+    private static string State(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        return $"max {player.Life.MaxHp}, passive max HP {player.Passives.MaxHp}";
+    }
+
+    private static void Submit(ScenarioContext ctx, string line)
+    {
+        var result = LevelConsoleScenario.Console(ctx).Submit(line);
+        ctx.Log($"'{line}' -> {(result.Ok ? "ok" : "error")}: {result.Message}");
+        if (!result.Ok) throw new ScenarioFailure($"'{line}' failed: {result.Message}");
+    }
+}
+#endif
+
 /// <summary>
 /// Today's rule, pinned: during a run, a max HP passive's rise also raises the current HP, so points spent mid-run heal.
 /// At level 10 and 20 HP in a run, learning the stat passive to rank 5 in code leaves 70 HP; the max (and the HP bar's) is

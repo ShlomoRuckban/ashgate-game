@@ -219,6 +219,7 @@ public static class DevCheats
                 }
                 skills.Level.SetLevel(level, 0);
                 PlayerController.Local?.ApplyLevelGains();
+                PlayerController.Local?.SyncPassives();
             }
             return CommandResult.Success(LevelReport(skills) + reset + OwedText(skills));
         }));

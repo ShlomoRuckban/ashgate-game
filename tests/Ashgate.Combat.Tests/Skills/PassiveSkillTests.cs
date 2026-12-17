@@ -520,16 +520,29 @@ public class PassiveSkillTests
     }
 
     [Fact]
-    public void The_feel_checks_count_a_max_mp_passive_at_max_rank()
+    public void The_level_cap_feel_check_counts_a_max_mp_passive_at_max_rank()
     {
         // The sample set's rotation empties 100 MP inside the window; a passive giving 2000 MP at max rank (400 at rank 1) keeps it from emptying in time.
         var skills = SkillSamples.Set.Select(Clean).ToList();
         var chains = new AttackChainTuning();
         var tuning = new SkillFeelTuning();
-        Assert.Empty(SkillFeel.Problems(skills, chains, 100, 5, tuning));
+        Assert.Empty(SkillFeel.Problems(skills, chains, 100, 5, tuning, pool: FeelPool.Cap));
         var deep = Clean(SkillSamples.Passive("warrior.deep", Enumerable.Range(1, 5).Select(r => new PassiveEffects { MaxMp = 400 * r }).ToArray()));
-        var withPassive = SkillFeel.Problems([.. skills, deep], chains, 100, 5, tuning);
+        var withPassive = SkillFeel.Problems([.. skills, deep], chains, 100, 5, tuning, pool: FeelPool.Cap);
         Assert.Contains(withPassive, p => p.Contains("rotation") && p.Contains("2100 MP"));
+    }
+
+    [Fact]
+    public void Feel_band_level1_ignores_max_rank_mp_passive()
+    {
+        // Rank 1 is 6 MP, rank 5 is 30: no starting player owns it, so the level 1 band must not see it.
+        var skills = SkillSamples.Set.Select(Clean).ToList();
+        var chains = new AttackChainTuning();
+        var tuning = new SkillFeelTuning { RotationEmptySeconds = 19, RotationTolerance = 0.05 };
+        var plain = SkillFeel.Problems(skills, chains, 100, 5, tuning);
+        var well = Clean(SkillSamples.Passive("warrior.well", Enumerable.Range(1, 5).Select(r => new PassiveEffects { MaxMp = 6 * r }).ToArray()));
+        Assert.Equal(plain, SkillFeel.Problems([.. skills, well], chains, 100, 5, tuning));
+        Assert.Equal(plain, SkillFeel.Problems([.. skills, well], chains, 100, 5, tuning, pool: FeelPool.Start));
     }
 
     [Fact]

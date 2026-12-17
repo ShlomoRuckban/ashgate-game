@@ -23,6 +23,12 @@ public sealed record SkillFeelTuning
     public double RotationTolerance { get; init; } = 0.5;
 
     /// <summary>
+    /// Most seconds a full pool may last at the sustained drain for a player at the level cap with every passive at max
+    /// rank (<see cref="FeelPool.Cap"/>): the level's and the passives' MP lengthen it past the starting band.
+    /// </summary>
+    public double MaxSustainedSecondsAtCap { get; init; } = 30.0;
+
+    /// <summary>
     /// Most skills the rotation plays besides those that fire without a slot (the basic set and the movement skill): the
     /// skillbar's slots. With more, the ones that drain MP fastest at rank 1 take part.
     /// </summary>
@@ -106,6 +112,7 @@ public sealed record SkillFeelTuning
         {
             RotationEmptySeconds = Range(RotationEmptySeconds, 0, 3600, d.RotationEmptySeconds, nameof(RotationEmptySeconds)),
             RotationTolerance = Range(RotationTolerance, 0, 1, d.RotationTolerance, nameof(RotationTolerance)),
+            MaxSustainedSecondsAtCap = Range(MaxSustainedSecondsAtCap, 0, 3600, d.MaxSustainedSecondsAtCap, nameof(MaxSustainedSecondsAtCap)),
             RotationSlots = slots,
             MinDamageShare = minShare,
             MaxDamageShare = maxShare,
@@ -116,6 +123,16 @@ public sealed record SkillFeelTuning
         problems = found;
         return found.Count == 0 ? this : result;
     }
+}
+
+/// <summary>Which player's MP pool the rotation check of <see cref="SkillFeel.Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool)"/> measures.</summary>
+public enum FeelPool
+{
+    /// <summary>A starting player's: the max MP given, no passives; held to <see cref="SkillFeelTuning.RotationEmptySeconds"/> ± its tolerance.</summary>
+    Start,
+
+    /// <summary>A player at the level cap: the max MP given plus the passives' at max rank; held to at most <see cref="SkillFeelTuning.MaxSustainedSecondsAtCap"/>.</summary>
+    Cap,
 }
 
 /// <summary>
@@ -400,12 +417,14 @@ public static class SkillFeel
     /// costing more than max MP;
     /// a rotation of <see cref="RotationSet"/> at rank 1 or at max rank (each skill with its fastest-draining picks) whose sustained
     /// drain empties a full pool (<see cref="RotationDrain.FullPoolSeconds"/>) outside <see cref="SkillFeelTuning.RotationEmptySeconds"/>
-    /// ± its tolerance, or never; a damaging skill, at any
+    /// ± its tolerance (<paramref name="pool"/> <see cref="FeelPool.Start"/>) or after <see cref="SkillFeelTuning.MaxSustainedSecondsAtCap"/>
+    /// (<see cref="FeelPool.Cap"/>), or never; a damaging skill, at any
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
     /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>);
     /// and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks in a row.
     /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part in none of them (Wrath gates them),
-    /// and passives take part only through their effects at max rank (max MP, and damage on skills and the chain alike). A skill's damage gets one line, for its rank
+    /// and passives take part only through their effects at max rank (damage on skills and the chain alike, and max MP in the
+    /// <see cref="FeelPool.Cap"/> pool only). A skill's damage gets one line, for its rank
     /// and picks farthest outside the band; only a <see cref="SkillData.CancelInto"/> target that deals damage and isn't an
     /// ultimate ends its damage window early. <see cref="SkillData.CancelInto"/> ids not in the set are reported and
     /// ignored. The protected-ticks check chains the dodge in (<paramref name="dodge"/>, the defaults when null). A search
@@ -415,17 +434,17 @@ public static class SkillFeel
     /// <paramref name="skills"/> should be sanitized; <paramref name="mp"/> and <paramref name="tuning"/> are sanitized here (a line per fix).
     /// </summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains,
-        MpTuning mp, SkillFeelTuning tuning, DodgeTuning? dodge = null)
+        MpTuning mp, SkillFeelTuning tuning, DodgeTuning? dodge = null, FeelPool pool = FeelPool.Start)
     {
         mp = (mp ?? new MpTuning()).Sanitized(out var mpProblems);
         var problems = mpProblems.Select(line => $"mp: {line}").ToList();
-        problems.AddRange(Problems(skills, chains, mp.MaxMp, mp.RegenPerSecond, tuning, dodge));
+        problems.AddRange(Problems(skills, chains, mp.MaxMp, mp.RegenPerSecond, tuning, dodge, pool));
         return problems;
     }
 
-    /// <summary>The checks of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/> with the MP numbers given directly.</summary>
+    /// <summary>The checks of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool)"/> with the MP numbers given directly.</summary>
     public static List<string> Problems(IReadOnlyList<SkillData> skills, AttackChainTuning chains,
-        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge = null)
+        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge = null, FeelPool pool = FeelPool.Start)
     {
         var problems = new List<string>();
         tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out var tuningProblems);
@@ -460,7 +479,7 @@ public static class SkillFeel
             .Select(b => (Name: b.Item2, Set: skills.Where(s => s.Section == SkillSection.Base || s.Section == b.Item1).ToList()))
             .ToList();
         if (branches.Count == 0) branches.Add(("", skills.ToList()));
-        var found = branches.Select(b => (b.Name, Lines: SetProblems(b.Set, chains, maxMp, regenPerSecond, tuning, dodge))).ToList();
+        var found = branches.Select(b => (b.Name, Lines: SetProblems(b.Set, chains, maxMp, regenPerSecond, tuning, dodge, pool))).ToList();
         foreach (var (name, lines) in found)
             foreach (var line in lines)
             {
@@ -472,12 +491,13 @@ public static class SkillFeel
     }
 
     private static List<string> SetProblems(List<SkillData> skills, AttackChainTuning chains,
-        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge)
+        int maxMp, double regenPerSecond, SkillFeelTuning tuning, DodgeTuning? dodge, FeelPool pool)
     {
         var problems = new List<string>();
-        // Passives take part through their effects at max rank: more MP to empty, and their damage on skills and basic attacks alike.
+        // Passives take part through their effects at max rank: their damage on skills and basic attacks alike, and their MP
+        // only in the level cap's pool (a starting player owns none of them).
         var passives = PassiveEffects.AtMaxRank(skills);
-        maxMp += passives.MaxMp;
+        if (pool == FeelPool.Cap) maxMp += passives.MaxMp;
         var effects = passives.SkillEffects;
         chains = WithDamagePercent(chains, passives.DamagePercent);
         skills = skills.Where(s => !s.IsPassive).ToList();
@@ -486,8 +506,8 @@ public static class SkillFeel
         var linked = skills.Select(s => s with { CancelInto = s.CancelInto.Where(ids.Contains).ToList() }).ToList();
         var normal = linked.Where(s => s.Role != SkillRole.Ultimate).ToList();
 
-        var low = tuning.RotationEmptySeconds * (1 - tuning.RotationTolerance);
-        var high = tuning.RotationEmptySeconds * (1 + tuning.RotationTolerance);
+        var low = pool == FeelPool.Cap ? 0 : tuning.RotationEmptySeconds * (1 - tuning.RotationTolerance);
+        var high = pool == FeelPool.Cap ? tuning.MaxSustainedSecondsAtCap : tuning.RotationEmptySeconds * (1 + tuning.RotationTolerance);
         foreach (var r in Drains(normal, maxMp, regenPerSecond, tuning.RotationSlots))
         {
             if (r.Skills == 0) continue;

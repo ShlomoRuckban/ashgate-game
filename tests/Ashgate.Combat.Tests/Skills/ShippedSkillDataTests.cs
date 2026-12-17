@@ -223,16 +223,14 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     {
         var skills = ShippedSkills.Load(out _);
         var problems = new List<string>();
-        // The checks add the passives' max MP themselves. Only level 1's pool is held to the band: the level cap's MP lasts
-        // longer than it, so its lines are printed, not asserted.
-        foreach (var level in new[] { 1, LevelTuning.LevelCap })
+        // Level 1 without passives is held to the band; the level cap with every passive at max rank only to the cap's bound.
+        foreach (var (level, feelPool) in new[] { (1, FeelPool.Start), (LevelTuning.LevelCap, FeelPool.Cap) })
         {
             var mp = ShippedSkills.Mp();
             mp = mp with { MaxMp = mp.MaxMp + ShippedSkills.Levels().MaxMpBonusAt(level) };
-            var found = SkillFeel.Problems(skills, ShippedSkills.Attacks(), mp, ShippedSkills.Feel(), ShippedSkills.Dodge());
-            if (level == 1) problems.AddRange(found);
-            else foreach (var line in found) output.WriteLine($"level {level} (not asserted): {line}");
-            var pool = mp.MaxMp + PassiveEffects.AtMaxRank(skills).MaxMp;
+            problems.AddRange(SkillFeel.Problems(skills, ShippedSkills.Attacks(), mp, ShippedSkills.Feel(), ShippedSkills.Dodge(), feelPool)
+                .Select(p => $"level {level}: {p}"));
+            var pool = mp.MaxMp + (feelPool == FeelPool.Cap ? PassiveEffects.AtMaxRank(skills).MaxMp : 0);
             foreach (var r in SkillFeel.RotationDrains(skills, pool, mp.RegenPerSecond, ShippedSkills.Feel()))
                 output.WriteLine($"level {level} rotation at {r.Name}: {r.Skills} skills, opening burst {r.BurstMp} MP of {pool}, sustained drain "
                     + $"{r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond} = net {r.NetPerSecond:F1} MP/s, a full pool lasts {r.FullPoolSeconds:F1} s after the burst");

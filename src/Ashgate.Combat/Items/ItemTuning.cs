@@ -5,7 +5,7 @@ using Ashgate.Combat.Skills;
 namespace Ashgate.Combat.Items;
 
 /// <summary>
-/// Item rules shared by every item: the equipment slots and the caps on what items add (design.md, Gear and loot). The
+/// Item rules shared by every item: the equipment slots, the inventory size and the caps on what items add (design.md, Gear and loot). The
 /// caps are per source and per kind of skill percent (damage, MP cost cut, cooldown cut): gear up to
 /// <see cref="GearPercentCap"/>, runes and set bonuses together up to <see cref="RunePercentCap"/>; gear's summed max MP as a
 /// share of the base pool; and the Wrath roll's summed ends as shares of <see cref="WrathTuning.Max"/>. The defaults are estimates, unmeasured; <see cref="Sanitized"/>
@@ -16,10 +16,16 @@ public sealed partial record ItemTuning
     /// <summary>Highest <see cref="GearMaxMpCapPercent"/>.</summary>
     public const int MaxMpCapPercent = 1000;
 
+    /// <summary>Highest <see cref="InventorySlots"/>.</summary>
+    public const int MaxInventorySlots = 500;
+
     public static readonly IReadOnlyList<string> DefaultEquipmentSlots = ["weapon", "off_hand", "head", "body", "hands", "feet"];
 
     /// <summary>Equipment slot ids, one item each: lower case letters, digits and underscores, unique.</summary>
     public IReadOnlyList<string> EquipmentSlots { get; init; } = DefaultEquipmentSlots;
+
+    /// <summary>Slots in each player's inventory, one item or stack each (equipped gear takes none).</summary>
+    public int InventorySlots { get; init; } = 40;
 
     /// <summary>Most every equipped item together adds to each kind of skill percent.</summary>
     public int GearPercentCap { get; init; } = 20;
@@ -113,6 +119,7 @@ public sealed partial record ItemTuning
         var result = new ItemTuning
         {
             EquipmentSlots = slots,
+            InventorySlots = Range(InventorySlots, 1, MaxInventorySlots, d.InventorySlots, nameof(InventorySlots)),
             GearPercentCap = Range(GearPercentCap, 0, ItemStats.MaxPercent, d.GearPercentCap, nameof(GearPercentCap)),
             RunePercentCap = Range(RunePercentCap, 0, ItemStats.MaxPercent, d.RunePercentCap, nameof(RunePercentCap)),
             GearMaxMpCapPercent = Range(GearMaxMpCapPercent, 0, MaxMpCapPercent, d.GearMaxMpCapPercent, nameof(GearMaxMpCapPercent)),

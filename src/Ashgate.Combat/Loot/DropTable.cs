@@ -39,7 +39,7 @@ public sealed record DropTable
     /// Weight of each rarity for gear and runes, entry i for <see cref="Rarity"/> i, lowest first; a missing entry is 0.
     /// The default (Common only, one weight per tier) lets a new, empty table roll to nothing without sanitizing.
     /// </summary>
-    public IReadOnlyList<int> RarityWeights { get; init; } = [1, 0, 0, 0, 0];
+    public IReadOnlyList<int> RarityWeights { get; init; } = CommonOnly();
 
     /// <summary>True when no roll can drop anything (no rolls, or no entry with a weight).</summary>
     public bool DropsNothing => Rolls <= 0 || !(Entries ?? []).Any(e => e is { Weight: > 0 });
@@ -179,6 +179,13 @@ public sealed record DropTable
             }
         }
         return drops;
+    }
+
+    private static int[] CommonOnly()
+    {
+        var weights = new int[Rarities.Count];
+        weights[(int)Rarity.Common] = 1;
+        return weights;
     }
 
     /// <summary>

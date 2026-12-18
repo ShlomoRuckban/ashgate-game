@@ -1,0 +1,50 @@
+namespace Ashgate.BackendClient;
+
+internal enum Caller
+{
+    Player,
+    GameServer,
+}
+
+/// <summary>One contract operation as the client calls it. The clients build their requests from these entries, and the conformance test checks the same entries against the contract.</summary>
+internal sealed record BackendOperation(
+    string Method, string PathTemplate, int SuccessStatus, Caller Caller, Type? RequestBody, Type? ResponseBody, bool Anonymous = false)
+{
+    /// <summary>The security scheme the client sends: none for an anonymous call, otherwise the caller's.</summary>
+    public string? Scheme => Anonymous ? null : Caller == Caller.GameServer ? "GameServer" : "Session";
+
+    public bool IsWrite => Method != "GET";
+
+    /// <summary>The path relative to the base address, with <c>{id}</c> filled in.</summary>
+    public string RelativePath(Guid? id = null)
+    {
+        var path = PathTemplate.TrimStart('/');
+        if (path.Contains("{id}", StringComparison.Ordinal))
+        {
+            if (id is null)
+            {
+                throw new ArgumentException($"{Method} {PathTemplate} needs an id.");
+            }
+            path = path.Replace("{id}", id.Value.ToString("D"), StringComparison.Ordinal);
+        }
+        return path;
+    }
+}
+
+internal static class BackendOperations
+{
+    public static readonly BackendOperation DevLogin = new("POST", "/auth/dev-login", 200, Caller.Player, typeof(DevLoginRequest), typeof(LoginResponse), Anonymous: true);
+    public static readonly BackendOperation Logout = new("POST", "/auth/logout", 204, Caller.Player, null, null);
+    public static readonly BackendOperation Me = new("GET", "/accounts/me", 200, Caller.Player, null, typeof(AccountResponse));
+    public static readonly BackendOperation ListCharacters = new("GET", "/characters", 200, Caller.Player, null, typeof(CharacterResponse[]));
+    public static readonly BackendOperation GetCharacter = new("GET", "/characters/{id}", 200, Caller.Player, null, typeof(CharacterResponse));
+    public static readonly BackendOperation GetSkills = new("GET", "/characters/{id}/skills", 200, Caller.Player, null, typeof(SkillStateResponse));
+
+    public static readonly BackendOperation ServerGetCharacter = new("GET", "/characters/{id}", 200, Caller.GameServer, null, typeof(CharacterResponse));
+    public static readonly BackendOperation SetProgress = new("PUT", "/characters/{id}/progress", 200, Caller.GameServer, typeof(ProgressRequest), typeof(CharacterResponse));
+    public static readonly BackendOperation ServerGetSkills = new("GET", "/characters/{id}/skills", 200, Caller.GameServer, null, typeof(SkillStateResponse));
+    public static readonly BackendOperation SetSkills = new("PUT", "/characters/{id}/skills", 200, Caller.GameServer, typeof(SkillStateRequest), typeof(SkillStateResponse));
+
+    public static IReadOnlyList<BackendOperation> All { get; } =
+        [DevLogin, Logout, Me, ListCharacters, GetCharacter, GetSkills, ServerGetCharacter, SetProgress, ServerGetSkills, SetSkills];
+}

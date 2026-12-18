@@ -209,9 +209,10 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             Assert.True(best.Frozen < budget.FrozenTicks,
                 $"{name}: densest solo string freezes the target {best.Frozen} ticks in {budget.WindowTicks}, reaching the budget {budget.FrozenTicks}: {described}");
 
-            // Fed through the budget, every hit of that string freezes for its full hit-stop.
+            // Fed through the budget, every hit of that string freezes for its full hit-stop, the run-out's hits past the cut-off too.
+            var full = Assert.NotNull(Evaluate(sets[set], best.Script)).Hits;
             var stop = new HitStop { Budget = budget };
-            foreach (var (tick, hitStop, _) in WorldHits(best.Hits)) Assert.Equal(hitStop, stop.StartReceived(tick, hitStop));
+            foreach (var (tick, hitStop, _) in WorldHits(full)) Assert.Equal(hitStop, stop.StartReceived(tick, hitStop));
         }
     }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
+using Ashgate.Combat.Skills;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -12,7 +13,8 @@ namespace Ashgate.Characters;
 /// and per skill listed in <see cref="SkillSwings"/> (a skill not listed keeps the sockets at rest). The first part of startup eases into
 /// a wind-up pose and the rest sweeps to the strike pose, which it reaches on
 /// the first active tick (the tick a hit lands, and the one hit-stop freezes).
-/// The active ticks follow through past it and recovery eases back to rest.
+/// The active ticks follow through past it and recovery eases back to rest. A multi-hit skill swings back and forth, once per
+/// hit, reaching each cut's pose on that hit's first live tick.
 /// Set on the player's gameplay tick, so a paused clock freezes the pose.
 /// It owns the sockets only during an attack: it puts them back to rest on the
 /// tick the attack ends and doesn't write them otherwise, so another pose
@@ -176,8 +178,9 @@ public sealed class AttackSwing
         }
         _attacking = true;
         ShieldStriking = swing.ShieldStrike is not null && chain.Phase == AttackPhase.Active;
-        Set(_sword, PoseAt(attack, chain.Tick, _swordRest, swing.SwordWindup, swing.SwordStrike));
-        Set(_shield, PoseAt(attack, chain.Tick, _shieldRest, swing.ShieldWindup, swing.ShieldStrike));
+        var hits = chain.Skill?.Hits;
+        Set(_sword, PoseAt(attack, chain.Tick, _swordRest, swing.SwordWindup, swing.SwordStrike, hits));
+        Set(_shield, PoseAt(attack, chain.Tick, _shieldRest, swing.ShieldWindup, swing.ShieldStrike, hits));
         return false;
     }
 
@@ -193,19 +196,56 @@ public sealed class AttackSwing
         return swings[(step.Step - 1) % swings.Length];
     }
 
-    private static Pose PoseAt(AttackData a, int tick, Pose rest, Pose? windupPose, Pose? strikePose)
+    /// <summary>
+    /// The socket's pose on <paramref name="tick"/>. A skill whose <paramref name="hits"/> start on more than one active tick swings
+    /// once per cut: from each later hit's start on, it sweeps back the other way and reaches that cut's pose (strike, wind-up,
+    /// strike, ...) on the hit's first live tick, then the last cut follows through.
+    /// </summary>
+    private static Pose PoseAt(AttackData a, int tick, Pose rest, Pose? windupPose, Pose? strikePose, IReadOnlyList<ResolvedSkillHit>? hits)
     {
         var windup = windupPose ?? rest;
         var strike = strikePose ?? windup;
-        var follow = Pose.Lerp(windup, strike, 1f + FollowThrough);
         var activeEnd = a.StartupTicks + a.ActiveTicks;
         // Wind-up over the first part of startup, then the sweep, landing on the strike pose on the first active tick.
         var windupTicks = (int)(a.StartupTicks * WindupShare);
         if (tick < windupTicks) return Pose.Lerp(rest, windup, EaseOut((tick + 1f) / windupTicks));
         if (tick <= a.StartupTicks) return Pose.Lerp(windup, strike, (tick - windupTicks + 1f) / (a.StartupTicks - windupTicks + 1f));
-        if (tick < activeEnd) return Pose.Lerp(strike, follow, (tick - a.StartupTicks) / (float)a.ActiveTicks);
+
+        // Cuts after the first: hit starts inside the active ticks after the first active tick, in order (no allocation).
+        var cuts = 0;
+        int lastStart = a.StartupTicks, nextStart = -1;
+        for (var s = NextStart(hits, a.StartupTicks, activeEnd); s >= 0; s = NextStart(hits, s, activeEnd))
+        {
+            if (s > tick)
+            {
+                nextStart = s;
+                break;
+            }
+            cuts++;
+            lastStart = s;
+        }
+        Pose CutPose(int cut) => cut % 2 == 0 ? strike : windup;
+        var reached = CutPose(cuts);
+        var from = cuts == 0 ? windup : CutPose(cuts - 1);
+        if (tick < activeEnd && nextStart >= 0)
+            return Pose.Lerp(reached, CutPose(cuts + 1), (tick - lastStart) / (float)(nextStart - lastStart));
+        var follow = Pose.Lerp(from, reached, 1f + FollowThrough);
+        if (tick < activeEnd) return Pose.Lerp(reached, follow, (tick - lastStart) / (float)(activeEnd - lastStart));
         var t = a.RecoveryTicks > 0 ? (tick - activeEnd + 1f) / a.RecoveryTicks : 1f;
         return Pose.Lerp(follow, rest, EaseInOut(t));
+    }
+
+    /// <summary>The earliest hit start after <paramref name="after"/> and before <paramref name="end"/>, or -1.</summary>
+    private static int NextStart(IReadOnlyList<ResolvedSkillHit>? hits, int after, int end)
+    {
+        var next = -1;
+        if (hits is null) return next;
+        for (var i = 0; i < hits.Count; i++)
+        {
+            var s = hits[i].Hit.Window.Start;
+            if (s > after && s < end && (next < 0 || s < next)) next = s;
+        }
+        return next;
     }
 
     /// <summary>Share of startup spent winding up; the rest is the sweep into the strike.</summary>

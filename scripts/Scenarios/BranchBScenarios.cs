@@ -87,6 +87,40 @@ public sealed class RapidCutsRank5HitsDummyScenario : SwordOnlyBranchSkillScenar
     });
 }
 
+/// <summary>
+/// Rapid cuts at rank 5 on the dummy: the sword swings once per cut. On each cut's first live tick the sword socket's yaw differs
+/// from the one before by at least 60 degrees (the cuts sweep back and forth).
+/// </summary>
+public sealed class RapidCutsRank5SwingsPerCutScenario : SwordOnlyBranchSkillScenario
+{
+    private readonly SortedDictionary<int, float> _yawAt = [];
+
+    public override string Name => "rapid_cuts_rank5_swings_per_cut";
+    protected override string SkillId => BranchBSkills.RapidCutsId;
+    protected override Vector3 Start => LaunchWatch.Start;
+
+    protected override void Prepare(ScenarioContext ctx) => KeySkills.RankTo(ctx, SkillId, 5, "wide", "heavy");
+
+    protected override void EachFrame(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        if (player.Motor.Chain.Skill is not { } use || use.Id != SkillId) return;
+        var tick = player.Motor.Chain.Tick;
+        if (_yawAt.ContainsKey(tick) || !use.Hits.Any(h => h.Hit.Window.Start == tick)) return;
+        var sword = player.GetNodeOrNull<Node3D>(player.WeaponSocketPath) ?? throw new ScenarioFailure("no sword socket");
+        // The blade lies along the socket's +Y; its heading in the character's ground plane (Euler angles lock at the -90 pitch).
+        var blade = sword.Transform.Basis.Y;
+        _yawAt[tick] = Mathf.RadToDeg(Mathf.Atan2(blade.X, -blade.Z));
+    }
+
+    protected override void CheckSkillEffect(ScenarioScript s) => s.Check(Last, "five cuts, each swinging at least 60 degrees from the one before", ctx =>
+    {
+        var yaws = _yawAt.ToList();
+        ctx.Log($"blade heading at each cut's first live tick: {string.Join(", ", yaws.Select(y => $"{y.Key}: {y.Value:0}"))}");
+        return yaws.Count == 5 && yaws.Zip(yaws.Skip(1), (a, b) => Mathf.Abs(Mathf.Wrap(b.Value - a.Value, -180f, 180f))).All(d => d >= 60f);
+    });
+}
+
 /// <summary>Twin cross from 2 m: both cuts land, and the second knocks the dummy back at least 1 m.</summary>
 public sealed class TwinCrossHitsDummyScenario : SwordOnlyBranchSkillScenario
 {
@@ -293,6 +327,32 @@ public sealed class DashCutFarCoversItsDistanceScenario : DashCutOpenSpaceScenar
     public override string Name => "dash_cut_far_covers_its_distance";
     protected override float Distance => 4f;
     protected override void Prepare(ScenarioContext ctx) => KeySkills.RankTo(ctx, BranchBSkills.DashCutId, 3, "far");
+}
+
+/// <summary>Twin cross at rank 3 with the pull pick, from 2 m: both cuts land, and the dummy ends nearer the player instead of knocked back.</summary>
+public sealed class TwinCrossPullDrawsDummyInScenario : SwordOnlyBranchSkillScenario
+{
+    private float _gapAtPress = float.NaN;
+
+    public override string Name => "twin_cross_pull_draws_dummy_in";
+    protected override string SkillId => BranchBSkills.TwinCrossId;
+    protected override Vector3 Start => new(0, 0, -1f);
+
+    protected override void Prepare(ScenarioContext ctx) => KeySkills.RankTo(ctx, SkillId, 3, "pull");
+
+    private static float Gap(ScenarioContext ctx) => LaunchWatch.Player(ctx).GlobalPosition.DistanceTo(LaunchWatch.Dummy(ctx).GlobalPosition);
+
+    protected override void EachFrame(ScenarioContext ctx)
+    {
+        if (ctx.Frame == Press) _gapAtPress = Gap(ctx);
+    }
+
+    protected override void CheckSkillEffect(ScenarioScript s) => s.Check(Last, "the pull pick drew the dummy at least 0.5 m nearer", ctx =>
+    {
+        var gap = Gap(ctx);
+        ctx.Log($"use {KeySkills.Use(ctx, SkillId).Name}; gap {_gapAtPress:0.00} -> {gap:0.00} m");
+        return _gapAtPress - gap >= 0.5f;
+    });
 }
 
 /// <summary>Dash cut from 2 m: the dash carries the player toward the dummy, and its three cuts land on the way.</summary>

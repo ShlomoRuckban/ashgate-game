@@ -396,6 +396,31 @@ public class SkillMotorTests
     }
 
     [Fact]
+    public void A_cancel_window_written_inside_the_active_ticks_is_reported_and_opens_after_them()
+    {
+        // Shipped Rapid Cuts is active on ticks 4-17; a window written from 17 is moved to 18, and the data check reports it.
+        var shipped = ShippedSkills.Load(out _);
+        var rapid = shipped.Single(s => s.Id == "warrior.rapid_cuts");
+        var dash = shipped.Single(s => s.Id == "warrior.dash_cut");
+        var early = (rapid with { Frames = rapid.Frames with { CancelWindow = new(17, 27) } }).Sanitized(out var problems);
+        Assert.Contains(problems, p => p.Contains("CancelWindow 17-27 must lie within ticks 18-27 (after the active ticks)", StringComparison.Ordinal));
+        Assert.Equal(new TickWindow(18, 27), early.Frames.CancelWindow);
+
+        var r = new Rig([early, dash]);
+        r.Slots.Clear();
+        r.Slots[1] = early.Id;
+        r.Slots[2] = dash.Id;
+        r.Sim.Key(1);
+        var start = r.Sim.Now;
+        r.Sim.IdleUntil(start + 15);
+        r.Sim.Key(2);
+        Assert.Equal(start + 16, r.Sim.Now);
+        r.Sim.IdleUntil(start + 30);
+
+        Assert.Equal([(start, early.Id), (start + 18, dash.Id)], r.Sim.SkillStarts());
+    }
+
+    [Fact]
     public void A_skill_does_not_cancel_into_a_skill_it_does_not_list()
     {
         var r = new Rig();

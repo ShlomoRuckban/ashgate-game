@@ -85,7 +85,7 @@ public sealed class GameServerBackendClient : IDisposable
     /// The backend accepts a write that clears the advanced class (needed before such a level-down, a dev or admin edit:
     /// the design makes the choice final). An answer that doesn't hold what was sent, or keeps the old version, is a
     /// <see cref="BackendFailure.BadResponse"/>. Which failures mean nothing was stored: as for <see cref="SetProgressAsync"/>;
-    /// after any other, compare a fresh read with what was sent.
+    /// after any other, resend the exact same request until the outcome is clear.
     /// </summary>
     public async Task<BackendResult<SkillStateResponse>> SetSkillsAsync(Guid id, SkillStateRequest state, CancellationToken ct = default)
     {

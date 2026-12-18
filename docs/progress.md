@@ -4,7 +4,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## Next up
 
-- **M7.4 game-side backend client (#38)** is built (its entry below; plan in `plan/M7-backend.md`). The rest of M7 runs in `ashgate-backend`.
+- **M7.4 game-side backend client (#38)** is built, PR #212 (its entry below; plan in `plan/M7-backend.md`). The rest of M7 runs in `ashgate-backend`.
 - **Release M3: Combat core** (#96) is merged into `main` and tagged `v0.3.0`. The M3 playtest follow-ups M3.9 to M3.12 are merged into `dev` (#100, #103, #104, #105); SR judges their feel with the next playtest.
 - 48 M3 working assumptions are posted on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
 - **M5: Skills** is planned in `plan/M5-skills.md` (M5.0, #23): 27 tasks (M5.9, M5.9b, M5.1d, M5.2e, M5.2f, M5.5c, M5.5d, M5.8b and M5.5e added during the run) in three orchestrator chats (see its "Chat split"). Gates work as in M3 and M4: M5.6b (Wrath, the one gate) merges on approval and SR playtests at the release. No M5 task depends on M4.5c (#114).

@@ -24,6 +24,8 @@ public class ItemEffectTests
 
     private static ResolvedSkill Use(ItemStats stats) => Strike.Resolve(1, stats.SkillEffects);
 
+    private static Dictionary<string, ItemStats> Runes(ItemStats strikeRune) => new() { ["test.strike"] = strikeRune };
+
     [Fact]
     public void The_snapshot_effect_lowers_mp_cost_and_cooldown_by_its_percent_and_raises_damage()
     {
@@ -79,7 +81,7 @@ public class ItemEffectTests
         var tuning = new ItemTuning();
         var a = new ItemStats { SkillCooldownCutPercent = 25, SkillMpCostCutPercent = 30, SkillDamagePercent = 20 };
         var b = new ItemStats { SkillCooldownCutPercent = 25, SkillMpCostCutPercent = 20, SkillDamagePercent = 30 };
-        var total = tuning.Capped(a.Plus(b), ItemStats.None, 100);
+        var total = tuning.Capped(a.Plus(b), ItemStats.None, null, 100).Stats;
         Assert.Equal(new ItemStats { SkillCooldownCutPercent = 20, SkillMpCostCutPercent = 20, SkillDamagePercent = 20 }, total);
         Assert.Equal(800, Use(total).CooldownTicks);
     }
@@ -90,14 +92,22 @@ public class ItemEffectTests
         var tuning = new ItemTuning();
         var gear = new ItemStats { SkillCooldownCutPercent = 50, SkillMpCostCutPercent = 50, SkillDamagePercent = 50 };
 
-        var withRune = tuning.Capped(gear, new ItemStats { SkillCooldownCutPercent = 10, SkillMpCostCutPercent = 10, SkillDamagePercent = 10 }, 100);
-        Assert.Equal(new ItemStats { SkillCooldownCutPercent = 30, SkillMpCostCutPercent = 30, SkillDamagePercent = 30 }, withRune);
-        Assert.Equal(700, Use(withRune).CooldownTicks);
-        Assert.True(Use(withRune).CooldownTicks < Use(tuning.Capped(gear, ItemStats.None, 100)).CooldownTicks);
+        var ten = new ItemStats { SkillCooldownCutPercent = 10, SkillMpCostCutPercent = 10, SkillDamagePercent = 10 };
+        var forty = new ItemStats { SkillCooldownCutPercent = 40, SkillMpCostCutPercent = 40, SkillDamagePercent = 40 };
 
-        var withRunes = tuning.Capped(gear, new ItemStats { SkillCooldownCutPercent = 40, SkillMpCostCutPercent = 40, SkillDamagePercent = 40 }, 100);
-        Assert.Equal(new ItemStats { SkillCooldownCutPercent = 35, SkillMpCostCutPercent = 35, SkillDamagePercent = 35 }, withRunes);
-        Assert.Equal(650, Use(withRunes).CooldownTicks);
+        // As a set bonus (every skill) and as the skill's own rune.
+        foreach (var withRune in new[] { tuning.Capped(gear, ten, null, 100).For(Strike.Id), tuning.Capped(gear, ItemStats.None, Runes(ten), 100).For(Strike.Id) })
+        {
+            Assert.Equal(new ItemStats { SkillCooldownCutPercent = 30, SkillMpCostCutPercent = 30, SkillDamagePercent = 30 }, withRune);
+            Assert.Equal(700, Use(withRune).CooldownTicks);
+            Assert.True(Use(withRune).CooldownTicks < Use(tuning.Capped(gear, ItemStats.None, null, 100).Stats).CooldownTicks);
+        }
+
+        foreach (var withRunes in new[] { tuning.Capped(gear, forty, null, 100).For(Strike.Id), tuning.Capped(gear, ten, Runes(ten with { SkillCooldownCutPercent = 30 }), 100).For(Strike.Id) })
+        {
+            Assert.Equal(35, withRunes.SkillCooldownCutPercent);
+            Assert.Equal(650, Use(withRunes).CooldownTicks);
+        }
     }
 
     [Fact]
@@ -105,19 +115,22 @@ public class ItemEffectTests
     {
         var gear = new ItemStats { MaxMp = 40, WrathRollMinAdd = 300, WrathRollMaxAdd = 400 };
         var runes = new ItemStats { MaxMp = 10, WrathRollMinAdd = 100 };
-        Assert.Equal(new ItemStats { MaxMp = 50, WrathRollMinAdd = 400, WrathRollMaxAdd = 400 }, new ItemTuning().Capped(gear, runes, 100));
+        Assert.Equal(new ItemStats { MaxMp = 50, WrathRollMinAdd = 400, WrathRollMaxAdd = 400 }, new ItemTuning().Capped(gear, runes, null, 100).Stats);
     }
 
     [Fact]
-    public void Gear_max_mp_is_capped_at_its_share_of_the_base_pool_and_runes_are_not()
+    public void Gear_and_set_max_mp_are_each_capped_at_their_share_of_the_base_pool()
     {
         var tuning = new ItemTuning();
-        Assert.Equal(50, tuning.GearMaxMpCapPercent);
+        Assert.Equal((50, 25), (tuning.GearMaxMpCapPercent, tuning.SetMaxMpCapPercent));
         var gear = new ItemStats { MaxMp = 80 };
-        Assert.Equal(50, tuning.Capped(gear, ItemStats.None, 100).MaxMp);
-        Assert.Equal(80, tuning.Capped(gear, ItemStats.None, 200).MaxMp);
-        Assert.Equal(60, tuning.Capped(gear, new ItemStats { MaxMp = 10 }, 100).MaxMp);
-        Assert.Equal(0, tuning.Capped(gear, ItemStats.None, -5).MaxMp);
+        Assert.Equal(50, tuning.Capped(gear, ItemStats.None, null, 100).Stats.MaxMp);
+        Assert.Equal(80, tuning.Capped(gear, ItemStats.None, null, 200).Stats.MaxMp);
+        Assert.Equal(60, tuning.Capped(gear, new ItemStats { MaxMp = 10 }, null, 100).Stats.MaxMp);
+        Assert.Equal(0, tuning.Capped(gear, ItemStats.None, null, -5).Stats.MaxMp);
+        // The sets' own cap: 40 from sets is cut to 25, on top of gear's capped 50.
+        Assert.Equal(75, tuning.Capped(gear, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
+        Assert.Equal(25, tuning.Capped(ItemStats.None, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
     }
 
     [Theory]
@@ -172,14 +185,14 @@ public class ItemEffectTests
         Assert.Equal(800, use.CooldownTicks);
         Assert.Equal(16, use.MpCost);
         Assert.Equal(DamageBonus.Apply(13, 10), use.Hits[0].Hit.Damage);
-        Assert.Single(tree.UseEffects.OfType<ItemSkillEffect>());
+        Assert.Single(tree.UseEffectsFor("test.strike").OfType<ItemSkillEffect>());
     }
 
     [Fact]
     public void Two_ten_percent_cuts_apply_as_one_twenty_percent_cut()
     {
         var item = new ItemStats { SkillCooldownCutPercent = 10 };
-        var total = new ItemTuning().Capped(item.Plus(item), ItemStats.None, 100);
+        var total = new ItemTuning().Capped(item.Plus(item), ItemStats.None, null, 100).Stats;
         Assert.Equal(20, total.SkillCooldownCutPercent);
         // One after the other would give 1000 * 0.9 * 0.9 = 810.
         Assert.Equal(800, Use(total).CooldownTicks);
@@ -248,6 +261,8 @@ public class ItemEffectTests
         { new ItemTuning { GearPercentCap = -1 }, "GearPercentCap -1 must be 0 to 100; using 20" },
         { new ItemTuning { RunePercentCap = 101 }, "RunePercentCap 101 must be 0 to 100; using 15" },
         { new ItemTuning { GearMaxMpCapPercent = -1 }, "GearMaxMpCapPercent -1 must be 0 to 1000; using 50" },
+        { new ItemTuning { SetMaxMpCapPercent = 1001 }, "SetMaxMpCapPercent 1001 must be 0 to 1000; using 25" },
+        { new ItemTuning { RuneBoardSlots = 0 }, "RuneBoardSlots 0 must be 1 to 100; using 9" },
         { new ItemTuning { WrathRollLowCapPercent = 101 }, "WrathRollLowCapPercent 101 must be 0 to 100; using 20" },
         { new ItemTuning { WrathRollLowCapPercent = 30 }, "WrathRollHighCapPercent 25 must be 30 to 100; using 30" },
         { new ItemTuning { EquipmentSlots = ["weapon", "Head"] }, "EquipmentSlots 'Head' must be lower case letters, digits and _; dropped" },

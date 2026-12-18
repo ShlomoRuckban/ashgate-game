@@ -95,22 +95,28 @@ public sealed record ItemStats
 
 /// <summary>
 /// The items' part of a use snapshot: <see cref="DamagePercent"/> on every hit's damage, poise and break damage, and the
-/// MP cost and cooldown cut by their percents (<see cref="Cut"/>). The skill's limits apply afterwards (MP at least 0, the
-/// cooldown at least the skill's length). <see cref="SkillTree.UseEffects"/> merges every item effect into one and moves
-/// its damage percent into the passives' effect, so passives, a running buff and items round once.
+/// MP cost and cooldown cut by their percents (<see cref="Cut"/>), for every skill or only for <see cref="SkillId"/>'s
+/// (a rune's). The skill's limits apply afterwards (MP at least 0, the cooldown at least the skill's length).
+/// <see cref="SkillTree.UseEffectsFor"/> merges every item effect for a skill into one and moves its damage percent into the
+/// passives' effect, so passives, a running buff and items round once.
 /// </summary>
 public sealed record ItemSkillEffect(int DamagePercent, int MpCostCutPercent, int CooldownCutPercent) : SkillEffect
 {
-    public override SkillHit Hit(SkillData skill, SkillHit hit) => DamagePercent == 0 ? hit : hit with
+    /// <summary>The one skill this effect changes; null for every skill.</summary>
+    public string? SkillId { get; init; }
+
+    public bool AppliesTo(string? skillId) => SkillId is null || SkillId == skillId;
+
+    public override SkillHit Hit(SkillData skill, SkillHit hit) => DamagePercent <= 0 || !AppliesTo(skill?.Id) ? hit : hit with
     {
         Damage = DamageBonus.Apply(hit.Damage, DamagePercent),
         PoiseDamage = hit.PoiseDamage is { } poise ? DamageBonus.Apply(poise, DamagePercent) : null,
         BreakDamage = hit.BreakDamage is { } breakDamage ? DamageBonus.Apply(breakDamage, DamagePercent) : null,
     };
 
-    public override int MpCost(SkillData skill, int mpCost) => Cut(mpCost, MpCostCutPercent);
+    public override int MpCost(SkillData skill, int mpCost) => AppliesTo(skill?.Id) ? Cut(mpCost, MpCostCutPercent) : mpCost;
 
-    public override int CooldownTicks(SkillData skill, int cooldownTicks) => Cut(cooldownTicks, CooldownCutPercent);
+    public override int CooldownTicks(SkillData skill, int cooldownTicks) => AppliesTo(skill?.Id) ? Cut(cooldownTicks, CooldownCutPercent) : cooldownTicks;
 
     /// <summary>
     /// <paramref name="value"/> lowered by <paramref name="percent"/> (0 to 100), rounded up, so the cut never takes off more

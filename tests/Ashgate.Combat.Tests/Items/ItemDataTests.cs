@@ -20,7 +20,11 @@ public class ItemDataTests
 
     internal static ItemData Ore => new() { Id = "material.test_ore", Name = "Test Ore", Kind = ItemKind.Material, Rarity = Rarity.Uncommon };
 
-    internal static ItemData Rune => new() { Id = "rune.test_rune", Name = "Test Rune", Kind = ItemKind.Rune, RequiredLevel = 5 };
+    internal static ItemData Rune => new()
+    {
+        Id = "rune.test_rune", Name = "Test Rune", Kind = ItemKind.Rune, RequiredLevel = 5,
+        Rune = new RuneData { SkillId = "test.strike", SetId = "set.test", Stats = [new ItemStats { SkillCooldownCutPercent = 5 }] },
+    };
 
     private static ItemData Clean(ItemData raw)
     {

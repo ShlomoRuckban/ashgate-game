@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Skills;
@@ -134,6 +135,13 @@ public sealed class AttackSwing
         ["warrior.twin_cross"] = _ => TwoHandCross,
         ["warrior.dash_cut"] = _ => TwoHandThrust,
     };
+
+    /// <summary>
+    /// Skills whose swing cuts once per hit. The per-cut pose assumes the first hit starts on the first active tick, so each of
+    /// their uses must start its earliest hit on <c>StartupTicks</c> (checked by a scenario).
+    /// </summary>
+    public static IEnumerable<string> PerCutSkillIds =>
+        SkillSwings.Where(s => s.Value(Direction.Left).SwordReturn is not null || s.Value(Direction.Right).SwordReturn is not null).Select(s => s.Key);
 
     private static readonly Swing[] LeftSwings = [SlashRightToLeft, SlashLeftToRight, Overhead];
     private static readonly Swing[] AirSwings = [SlashRightToLeft, SlashLeftToRight];

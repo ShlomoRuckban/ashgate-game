@@ -121,6 +121,36 @@ public sealed class RapidCutsRank5SwingsPerCutScenario : SwordOnlyBranchSkillSce
     });
 }
 
+/// <summary>
+/// Data check for the per-cut swing: every skill whose swing cuts once per hit starts its earliest hit on its first active tick
+/// (<c>StartupTicks</c>) at every rank and pick, since the swing reaches its first strike pose there.
+/// </summary>
+public sealed class PerCutSwingsStartOnStartupScenario : Scenario
+{
+    public override string Name => "per_cut_swings_start_on_startup";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s.Check(1, "each per-cut skill's every use starts its first hit on StartupTicks", ctx =>
+    {
+        var tree = SkillBench.Progress(ctx).Tree;
+        var ids = Characters.AttackSwing.PerCutSkillIds.ToList();
+        var bad = new List<string>();
+        var uses = 0;
+        foreach (var id in ids)
+        {
+            var data = tree.SkillOf(id) ?? throw new ScenarioFailure($"'{id}' is not in the tree");
+            foreach (var use in data.AllVariants())
+            {
+                uses++;
+                var first = use.Hits.Min(h => h.Hit.Window.Start);
+                if (first != use.Frames.StartupTicks) bad.Add($"{use.Name}: first hit {first}, startup {use.Frames.StartupTicks}");
+            }
+        }
+        ctx.Log($"per-cut skills {string.Join(", ", ids)}; {uses} uses; wrong: {(bad.Count == 0 ? "none" : string.Join("; ", bad))}");
+        return ids.Count > 0 && uses > 0 && bad.Count == 0;
+    });
+}
+
 /// <summary>A branch B skill on the dummy, with the sword socket's pose (in the character's space) kept at each hit's first live tick.</summary>
 public abstract class SwordAtEachCutScenario : SwordOnlyBranchSkillScenario
 {
@@ -253,13 +283,21 @@ public sealed class RapidCutsCancelsIntoDashCutScenario : Scenario
 }
 
 /// <summary>
-/// The branch's chain on the dummy from 1 m: rapid cuts, twin cross pressed during it, dash cut pressed during twin cross. Each
-/// next skill cuts the one before short (its cancels), and all of dash cut's cuts land after twin cross's knockback.
+/// The branch's chain on the dummy: rapid cuts, twin cross pressed during it, dash cut pressed during twin cross. Each next skill
+/// cuts the one before short (its cancels), and at least <see cref="MinDashHits"/> of dash cut's cuts land after twin cross's
+/// knockback.
 /// </summary>
-public sealed class BranchBChainScenario : Scenario
+public abstract class BranchBChainScenarioBase : Scenario
 {
     private const int Last = 160;
-    private const int SendAtTick = 12;
+
+    /// <summary>Where the player starts (the dummy stands at z = -3).</summary>
+    protected abstract Vector3 Start { get; }
+
+    /// <summary>The skill tick, as observed, on which the next key is sent (gameplay sees it 2 ticks later).</summary>
+    protected virtual int SendAtTick(string skillId) => 12;
+
+    protected abstract int MinDashHits { get; }
 
     private readonly LaunchWatch _watch = new();
     private readonly List<string> _order = [];
@@ -268,21 +306,20 @@ public sealed class BranchBChainScenario : Scenario
     private int _releaseFrame = -1;
     private int _releaseSlot;
 
-    public override string Name => "branch_b_chain_hits_dummy";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
     {
         s.At(0, ctx =>
             {
-                _watch.Setup(ctx, LaunchWatch.Start);
+                _watch.Setup(ctx, Start);
                 KeySkills.Learn(ctx, BranchBSkills.RapidCutsId, 1);
                 KeySkills.Learn(ctx, BranchBSkills.TwinCrossId, 2);
                 KeySkills.Learn(ctx, BranchBSkills.DashCutId, 3);
-            }, "player 1 m in front of the dummy; rapid cuts, twin cross, dash cut on keys 1 to 3")
+            }, "player in front of the dummy; rapid cuts, twin cross, dash cut on keys 1 to 3")
             .Tap(10, InputActions.Skill(1));
         LaunchWatch.EveryFrame(s, _watch, 1, Last, Watch);
-        s.Check(Last, "the three skills ran in order, each cut short by the next, and all of dash cut's cuts landed", ctx =>
+        s.Check(Last, $"the three skills ran in order, each cut short by the next, and at least {MinDashHits} of dash cut's cuts landed", ctx =>
         {
             var rapid = KeySkills.Use(ctx, BranchBSkills.RapidCutsId);
             var twin = KeySkills.Use(ctx, BranchBSkills.TwinCrossId);
@@ -293,7 +330,7 @@ public sealed class BranchBChainScenario : Scenario
                 + $"hits: {string.Join(", ", _watch.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Outcome}"))}");
             return _order.SequenceEqual([BranchBSkills.RapidCutsId, BranchBSkills.TwinCrossId, BranchBSkills.DashCutId])
                 && _lastTick[BranchBSkills.RapidCutsId] + 1 < rapid.TotalTicks && _lastTick[BranchBSkills.TwinCrossId] + 1 < twin.TotalTicks
-                && dashHits == dash.Hits.Count;
+                && dashHits >= MinDashHits;
         });
         s.End(Last);
     }
@@ -306,13 +343,41 @@ public sealed class BranchBChainScenario : Scenario
         if (_order.Count == 0 || _order[^1] != id) _order.Add(id);
         _lastTick[id] = chain.Tick;
         var next = id == BranchBSkills.RapidCutsId ? 2 : id == BranchBSkills.TwinCrossId ? 3 : 0;
-        if (next > 0 && chain.Tick == SendAtTick && _sentFrom.Add(id))
+        if (next > 0 && chain.Tick == SendAtTick(id) && _sentFrom.Add(id))
         {
             ctx.SendNextFrame(InputActions.Skill(next), true);
             _releaseFrame = ctx.Frame + 1;
             _releaseSlot = next;
         }
     }
+}
+
+/// <summary>The chain from 1 m, each next key sent on the observed tick 12: all 3 of dash cut's cuts land.</summary>
+public sealed class BranchBChainScenario : BranchBChainScenarioBase
+{
+    public override string Name => "branch_b_chain_hits_dummy";
+    protected override Vector3 Start => LaunchWatch.Start;
+    protected override int MinDashHits => 3;
+}
+
+/// <summary>The chain from 2 m (rapid cuts' reach): at least 2 of dash cut's 3 cuts land.</summary>
+public sealed class BranchBChainFrom2mScenario : BranchBChainScenarioBase
+{
+    public override string Name => "branch_b_chain_from_2m";
+    protected override Vector3 Start => new(0, 0, -1f);
+    protected override int MinDashHits => 2;
+}
+
+/// <summary>
+/// The chain from 1 m with dash cut's key reaching gameplay late in twin cross's cancel window (its tick 24 of 15 to 29), after
+/// the knockback has carried the dummy away: at least 2 of dash cut's 3 cuts land.
+/// </summary>
+public sealed class BranchBChainLateDashScenario : BranchBChainScenarioBase
+{
+    public override string Name => "branch_b_chain_late_dash";
+    protected override Vector3 Start => LaunchWatch.Start;
+    protected override int SendAtTick(string skillId) => skillId == BranchBSkills.TwinCrossId ? 22 : 12;
+    protected override int MinDashHits => 2;
 }
 
 /// <summary>

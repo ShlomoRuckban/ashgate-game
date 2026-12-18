@@ -3,8 +3,9 @@ namespace Ashgate.BackendClient;
 /// <summary>
 /// The game servers' side of the backend: read any character and its skill state, and write its progress and skill state.
 /// Sends the server key as <c>X-Game-Server-Key</c>; never a session. Game clients never hold a server key, so they never
-/// make one of these. Safe to call from several tasks at once (the key never changes): keep one long-lived instance per
-/// process, since each instance opens its own connections.
+/// make one of these. Safe to call from several tasks at once (the key never changes), but keep at most one write in
+/// flight per character (see <see cref="SetProgressAsync"/>). Keep one long-lived instance per process, since each
+/// instance opens its own connections.
 /// Calls return a <see cref="BackendResult"/> instead of throwing; only a bad argument (null, or a skill write with null
 /// entries or an undefined class), the caller's own cancellation, or disposing the client during or before a call throws.
 /// </summary>
@@ -55,10 +56,13 @@ public sealed class GameServerBackendClient : IDisposable
     /// Only <see cref="BackendFailure.Invalid"/>, <see cref="BackendFailure.Unauthorized"/>, <see cref="BackendFailure.Forbidden"/>,
     /// <see cref="BackendFailure.NotFound"/>, <see cref="BackendFailure.Conflict"/> and <see cref="BackendFailure.Rejected"/> mean
     /// nothing was stored by this call. Any other failure, or cancelling the call, may have stored the write, possibly later
-    /// than a fresh read shows. So after such a failure, send the exact same request again (same values and version) until
-    /// the outcome is clear: the version lets at most one of them be stored, and with one writer per character a
-    /// Conflict on the resend means the first one landed. Never fold new gains into a write while an earlier one's outcome
-    /// is unknown. The values are absolute, so a new write starts from the last stored state, never from older totals.
+    /// than a fresh read shows. So after such a failure, send the exact same request again (same values and version, with a
+    /// delay between tries) until an Ok or a Conflict settles it: the version lets at most one of them be stored, and a
+    /// Conflict on the resend means the first one landed only if nothing else wrote the character meanwhile. Progress and
+    /// skill writes share the version, so keep at most one write in flight per character across both. Any other answer to a
+    /// resend says nothing about the first try: stop writing that character until the fault is fixed. Never fold new gains
+    /// into a write while an earlier one is unsettled. The values are absolute, so a new write starts from the last stored
+    /// state, never from older totals.
     /// </summary>
     public async Task<BackendResult<CharacterResponse>> SetProgressAsync(Guid id, ProgressRequest progress, CancellationToken ct = default)
     {

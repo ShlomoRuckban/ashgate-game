@@ -3,10 +3,11 @@ using System.Net.Http.Headers;
 namespace Ashgate.BackendClient;
 
 /// <summary>
-/// The game client's side of the backend: dev login, logout, the logged-in account and its characters.
+/// The game client's side of the backend: dev login, logout, the logged-in account, its characters and their skill state.
 /// Holds the session token after a login and sends it as <c>Authorization: Bearer</c>; never sends a game server key.
 /// Calls return a <see cref="BackendResult"/> instead of throwing; only a null argument, the caller's own cancellation, or
-/// disposing the client during or before a call throws.
+/// disposing the client during or before a call throws (a call made while logged out returns Unauthorized without
+/// sending anything, so it doesn't throw for those).
 /// Not thread-safe: use one long-lived instance from one thread (the game's main thread), disposed at exit; each instance
 /// holds its own connections. A session the backend no longer accepts shows only as <see cref="BackendFailure.Unauthorized"/>
 /// on the next call (<see cref="IsLoggedIn"/> stays true): treat that as "log in again".

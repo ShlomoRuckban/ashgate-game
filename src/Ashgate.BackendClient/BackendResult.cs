@@ -22,10 +22,14 @@ public enum BackendFailure
     /// <summary>422: a well-formed write that breaks a stored rule (an advanced class below level 10); see <see cref="BackendResult.Message"/>.</summary>
     Rejected,
 
-    /// <summary>No answer: the connection failed or the call timed out. For a write, the backend may still have stored it.</summary>
+    /// <summary>No usable answer: the connection failed, the call timed out, or the answer was cut off (over 1 MB). For a write, the backend may still have stored it.</summary>
     Unreachable,
 
-    /// <summary>The answer doesn't fit the contract: malformed JSON, a missing or null required field, an unknown enum value.</summary>
+    /// <summary>
+    /// The answer doesn't fit the contract (malformed JSON, a missing or null required field, an unknown enum value), or it
+    /// is for another character or account than asked, or a write answer doesn't hold what was sent. For a write, the
+    /// backend may still have stored it.
+    /// </summary>
     BadResponse,
 
     /// <summary>A status the client doesn't expect for this call, redirects included (they are never followed).</summary>

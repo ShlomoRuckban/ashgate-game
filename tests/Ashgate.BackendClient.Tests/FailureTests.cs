@@ -74,6 +74,19 @@ public sealed class FailureTests
         Assert.Null(result.Value);
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.Conflict, BackendFailure.Conflict)]
+    [InlineData(HttpStatusCode.InternalServerError, BackendFailure.UnexpectedStatus)]
+    public async Task A_failure_answer_in_an_unknown_charset_keeps_its_kind(HttpStatusCode status, BackendFailure expected)
+    {
+        var fake = new FakeBackend().Answer(status, """{"title":"stale"}""", "application/problem+json; charset=utf-7");
+        using var client = fake.Server();
+
+        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(1, 0, 0, 1));
+
+        Assert.Equal(expected, result.Failure);
+    }
+
     [Fact]
     public async Task A_bad_login_body_leaves_no_session()
     {

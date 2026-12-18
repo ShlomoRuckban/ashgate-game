@@ -22,7 +22,10 @@ public sealed class FakeBackend : HttpMessageHandler
             var answer = new HttpResponseMessage(status);
             if (json is not null)
             {
-                answer.Content = new StringContent(json, Encoding.UTF8, contentType);
+                // Set as a header, so a test can send any parameters (a charset) the backend might.
+                answer.Content = new StringContent(json, Encoding.UTF8);
+                answer.Content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(
+                    contentType.Contains(';', StringComparison.Ordinal) ? contentType : contentType + "; charset=utf-8");
             }
             return Task.FromResult(answer);
         });

@@ -3,7 +3,8 @@ namespace Ashgate.BackendClient;
 /// <summary>
 /// The game servers' side of the backend: read any character and its skill state, and write its progress and skill state.
 /// Sends the server key as <c>X-Game-Server-Key</c>; never a session. Game clients never hold a server key, so they never
-/// make one of these. Safe to call from several tasks at once (the key never changes).
+/// make one of these. Safe to call from several tasks at once (the key never changes): keep one long-lived instance per
+/// process, since each instance opens its own connections.
 /// Calls return a <see cref="BackendResult"/> instead of throwing; only a bad argument (null, or a skill write with null
 /// entries or an undefined class), the caller's own cancellation, or disposing the client during or before a call throws.
 /// </summary>
@@ -88,21 +89,25 @@ public sealed class GameServerBackendClient : IDisposable
     public async Task<BackendResult<SkillStateResponse>> SetSkillsAsync(Guid id, SkillStateRequest state, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(state);
-        if (state.Skills is null || state.Skillbar is null || state.Skills.Any(s => s?.Modifiers is null || s.SkillId is null)
-            || state.Skillbar.Any(s => s?.SkillId is null) || state.Skills.Any(s => s.Modifiers.Any(m => m is null)))
+        if (state.Skills is null || state.Skillbar is null)
         {
             throw new ArgumentException("A skill write needs its lists, with no null entries.", nameof(state));
         }
-        if (state.AdvancedClass is { } branch && !Enum.IsDefined(branch))
+        // A copy, checked and then sent and compared, so a caller changing its lists meanwhile changes nothing here.
+        var sent = state with
+        {
+            Skills = state.Skills.Select(s => s is null ? null! : s with { Modifiers = s.Modifiers?.ToArray()! }).ToArray(),
+            Skillbar = state.Skillbar.ToArray(),
+        };
+        if (sent.Skills.Any(s => s?.Modifiers is null || s.SkillId is null || s.Modifiers.Any(m => m is null))
+            || sent.Skillbar.Any(s => s?.SkillId is null))
+        {
+            throw new ArgumentException("A skill write needs its lists, with no null entries.", nameof(state));
+        }
+        if (sent.AdvancedClass is { } branch && !Enum.IsDefined(branch))
         {
             throw new ArgumentException($"Not an advanced class: {(int)branch}.", nameof(state));
         }
-        // A copy, so a caller changing its lists while the write is out can't change what is sent or compared.
-        var sent = state with
-        {
-            Skills = state.Skills.Select(s => s with { Modifiers = s.Modifiers.ToArray() }).ToArray(),
-            Skillbar = state.Skillbar.ToArray(),
-        };
         var result = await _http.SendAsync<SkillStateResponse>(BackendOperations.SetSkills, id, sent, Authorize, ct).ConfigureAwait(false);
         if (result.IsOk && result.Value is { } stored && !SameSkills(stored, sent))
         {

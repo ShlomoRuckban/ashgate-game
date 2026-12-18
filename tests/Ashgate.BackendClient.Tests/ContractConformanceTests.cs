@@ -93,6 +93,10 @@ public sealed class ContractConformanceTests
         { "parameter by reference", "/paths/~1characters~1{id}~1progress/put/parameters=>json:[{\"name\":\"id\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}},{\"$ref\":\"#/components/parameters/Idem\"}]", "PUT /characters/{id}/progress (GameServer): a parameter by reference (#/components/parameters/Idem), which the check doesn't follow." },
         { "operation servers", "/paths/~1characters~1{id}~1progress/put/servers=>json:[{\"url\":\"/v2\"}]", "PUT /characters/{id}/progress: the operation has its own servers, which the client doesn't follow." },
         { "path item servers", "/paths/~1characters~1{id}/servers=>json:[{\"url\":\"/v2\"}]", "/characters/{id}: the path item has its own servers, which the client doesn't follow." },
+        { "409 dropped from a write", "/paths/~1characters~1{id}~1progress/put/responses/409=>remove", "PUT /characters/{id}/progress (GameServer): the contract no longer answers 409, which the client's retry rules rely on." },
+        { "422 dropped from a write", "/paths/~1characters~1{id}~1skills/put/responses/422=>remove", "PUT /characters/{id}/skills (GameServer): the contract no longer answers 422, which the client's retry rules rely on." },
+        { "document servers moved", "/servers=>json:[{\"url\":\"http://localhost/api/v2/\"}]", "servers: 'http://localhost/api/v2/' isn't a host root; the client calls paths from its base URL." },
+        { "reviewed read made anonymous", "/paths/~1accounts/get/security=>json:[{}]", "GET /accounts: a read anyone may make." },
         { "path-level argument", "/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
     };
 

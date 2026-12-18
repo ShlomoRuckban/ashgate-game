@@ -19,6 +19,13 @@ public static class ContractChecker
     {
         var problems = new List<string>();
         CheckSchemes(contract, problems);
+        foreach (var server in contract["servers"] as JsonArray ?? [])
+        {
+            if (!Uri.TryCreate((string?)server?["url"], UriKind.Absolute, out var url) || url.AbsolutePath != "/")
+            {
+                problems.Add($"servers: '{(string?)server?["url"]}' isn't a host root; the client calls paths from its base URL.");
+            }
+        }
         foreach (var op in BackendOperations.All)
         {
             CheckOperation(contract, op, problems);
@@ -111,6 +118,10 @@ public static class ContractChecker
                     if (!serverOnly && !PlayerReads.Contains(name))
                     {
                         problems.Add($"{name}: a read a player may make that isn't reviewed.");
+                    }
+                    if (name != "GET /health" && (readWays.Count == 0 || readWays.Any(w => w.Count == 0)))
+                    {
+                        problems.Add($"{name}: a read anyone may make.");
                     }
                     var parameters = (item["parameters"] as JsonArray ?? []).Concat(spec["parameters"] as JsonArray ?? []);
                     if (!serverOnly && parameters.Any(p => !(p?["in"]?.GetValue<string>() == "path" && p?["name"]?.GetValue<string>() == "id")))
@@ -336,6 +347,14 @@ public static class ContractChecker
         foreach (var key in oddKeys)
         {
             problems.Add($"{name}: the contract has a response \"{key}\", which is no status the client can map.");
+        }
+        // The versioned writes' retry rules rest on these: a stale version is 409, a broken stored rule 422.
+        if (op.RequestBody is { } request && request.GetProperty("Version") is not null)
+        {
+            foreach (var status in new[] { "409", "422" }.Where(s => spec["responses"]?[s] is null))
+            {
+                problems.Add($"{name}: the contract no longer answers {status}, which the client's retry rules rely on.");
+            }
         }
         var unmapped = (spec["responses"] as JsonObject ?? [])
             .Select(kv => kv.Key)

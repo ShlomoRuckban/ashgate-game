@@ -98,8 +98,8 @@ public sealed class SkillTree
         skillId is not null && _learned.TryGetValue(skillId, out var learned) && MissingPickAt(_skills[skillId], learned) is not null;
 
     /// <summary>
-    /// The effects on the owner's skill numbers from outside the tree (equipped items; a buff's damage is <see cref="BuffDamagePercent"/>), applied to every use
-    /// snapshot after the rank, the picks and the learned passives (<see cref="UseEffects"/>). Empty until something provides them.
+    /// The effects on the owner's skill numbers from outside the tree (equipped items and runes, <see cref="ItemTotals.SkillEffects"/>; a buff's damage is <see cref="BuffDamagePercent"/>), applied to every use
+    /// snapshot after the rank, the picks and the learned passives (<see cref="UseEffectsFor"/>). Empty until something provides them.
     /// </summary>
     public IReadOnlyList<SkillEffect> Effects { get; private set; } = [];
 
@@ -108,13 +108,13 @@ public sealed class SkillTree
     {
         ArgumentNullException.ThrowIfNull(effects);
         Effects = effects.ToArray();
-        _useEffects = null;
+        _useEffects.Clear();
         _resolved.Clear();
         Revision++;
     }
 
     private PassiveEffects? _passives;
-    private IReadOnlyList<SkillEffect>? _useEffects;
+    private readonly Dictionary<string, IReadOnlyList<SkillEffect>> _useEffects = new(StringComparer.Ordinal);
 
     /// <summary>The sum of every learned passive skill's effects at its rank; recomputed only after a change.</summary>
     public PassiveEffects Passives => _passives ??= _learned.Values
@@ -133,32 +133,38 @@ public sealed class SkillTree
         percent = Math.Clamp(percent, 0, SkillData.MaxDamagePercent);
         if (percent == BuffDamagePercent) return;
         BuffDamagePercent = percent;
-        _useEffects = null;
+        _useEffects.Clear();
         _resolved.Clear();
         Revision++;
     }
 
     /// <summary>
-    /// Every effect a use snapshot takes, in order: the learned passives' (<see cref="Passives"/>) with the running buffs'
-    /// and the items' damage percents (<see cref="ItemSkillEffect"/>) added to theirs, so they all round once, then
-    /// <see cref="Effects"/> with every item effect merged into one (each cut summed, at most 100%, applied once) in the
-    /// first one's place, without damage. The caller caps the items' totals first (<see cref="ItemTuning.Capped"/>).
+    /// Every effect a use snapshot of <paramref name="skillId"/> takes, in order: the learned passives' (<see cref="Passives"/>)
+    /// with the running buffs' and the items' damage percents added to theirs, so they all round once, then
+    /// <see cref="Effects"/> with every item effect for this skill (<see cref="ItemSkillEffect.AppliesTo"/>: every skill's and
+    /// its rune's) merged into one in the first one's place, without damage: each cut summed, at most 100%, and applied once.
+    /// Each part of an item effect counts as at least 0. The caller caps the items' totals first (<see cref="ItemTuning.Capped(ItemStats, ItemStats, IReadOnlyDictionary{string, ItemStats}?, int)"/>).
     /// </summary>
-    public IReadOnlyList<SkillEffect> UseEffects => _useEffects ??= BuildUseEffects();
-
-    private IReadOnlyList<SkillEffect> BuildUseEffects()
+    public IReadOnlyList<SkillEffect> UseEffectsFor(string skillId)
     {
-        var items = Effects.OfType<ItemSkillEffect>().ToList();
-        var damage = (long)Passives.DamagePercent + BuffDamagePercent + items.Sum(e => (long)e.DamagePercent);
-        static int Total(IEnumerable<int> cuts) => (int)Math.Clamp(cuts.Sum(c => (long)c), 0, ItemStats.MaxPercent);
+        ArgumentNullException.ThrowIfNull(skillId);
+        if (!_useEffects.TryGetValue(skillId, out var effects)) _useEffects[skillId] = effects = BuildUseEffects(skillId);
+        return effects;
+    }
+
+    private IReadOnlyList<SkillEffect> BuildUseEffects(string skillId)
+    {
+        var items = Effects.OfType<ItemSkillEffect>().Where(e => e.AppliesTo(skillId)).ToList();
+        var damage = (long)Passives.DamagePercent + BuffDamagePercent + items.Sum(e => (long)Math.Max(0, e.DamagePercent));
+        static int Total(IEnumerable<int> cuts) => (int)Math.Clamp(cuts.Sum(c => (long)Math.Max(0, c)), 0, ItemStats.MaxPercent);
         var merged = new ItemSkillEffect(0, Total(items.Select(e => e.MpCostCutPercent)), Total(items.Select(e => e.CooldownCutPercent)));
         var effects = new List<SkillEffect>(Passives.SkillEffects.Count + Effects.Count + 1);
         effects.AddRange((Passives with { DamagePercent = (int)Math.Clamp(damage, 0, SkillData.MaxDamagePercent) }).SkillEffects);
         var mergedAdded = false;
         foreach (var effect in Effects)
         {
-            if (effect is not ItemSkillEffect) effects.Add(effect);
-            else if (!mergedAdded)
+            if (effect is not ItemSkillEffect item) effects.Add(effect);
+            else if (!mergedAdded && item.AppliesTo(skillId))
             {
                 effects.Add(merged);
                 mergedAdded = true;
@@ -168,7 +174,7 @@ public sealed class SkillTree
     }
 
     /// <summary>
-    /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="UseEffects"/>. The
+    /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="UseEffectsFor"/>. The
     /// same instance until the record or the effects change. False when the skill isn't learned, or is a passive (it never starts).
     /// </summary>
     public bool TryResolve(string skillId, out ResolvedSkill skill)
@@ -176,7 +182,7 @@ public sealed class SkillTree
         skill = null!;
         if (skillId is null) return false;
         if (_resolved.TryGetValue(skillId, out skill!)) return true;
-        if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], UseEffects, out skill, out _)) return false;
+        if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], UseEffectsFor(skillId), out skill, out _)) return false;
         _resolved[skillId] = skill;
         return true;
     }
@@ -360,7 +366,7 @@ public sealed class SkillTree
     private void PassivesChanged()
     {
         _passives = null;
-        _useEffects = null;
+        _useEffects.Clear();
         _resolved.Clear();
     }
 

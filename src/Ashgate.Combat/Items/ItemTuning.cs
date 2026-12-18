@@ -5,10 +5,10 @@ using Ashgate.Combat.Skills;
 namespace Ashgate.Combat.Items;
 
 /// <summary>
-/// Item rules shared by every item: the equipment slots, the inventory size and the caps on what items add (design.md, Gear and loot). The
+/// Item rules shared by every item: the equipment slots, the inventory and rune board sizes and the caps on what items add (design.md, Gear and loot). The
 /// caps are per source and per kind of skill percent (damage, MP cost cut, cooldown cut): gear up to
-/// <see cref="GearPercentCap"/>, runes and set bonuses together up to <see cref="RunePercentCap"/>; gear's summed max MP as a
-/// share of the base pool; and the Wrath roll's summed ends as shares of <see cref="WrathTuning.Max"/>. The defaults are estimates, unmeasured; <see cref="Sanitized"/>
+/// <see cref="GearPercentCap"/>, runes and set bonuses together up to <see cref="RunePercentCap"/>; gear's and the set
+/// bonuses' summed max MP as shares of the base pool; and the Wrath roll's summed ends as shares of <see cref="WrathTuning.Max"/>. The defaults are estimates, unmeasured; <see cref="Sanitized"/>
 /// replaces bad values.
 /// </summary>
 public sealed partial record ItemTuning
@@ -18,6 +18,9 @@ public sealed partial record ItemTuning
 
     /// <summary>Highest <see cref="InventorySlots"/>.</summary>
     public const int MaxInventorySlots = 500;
+
+    /// <summary>Highest <see cref="RuneBoardSlots"/>.</summary>
+    public const int MaxRuneBoardSlots = 100;
 
     public static readonly IReadOnlyList<string> DefaultEquipmentSlots = ["weapon", "off_hand", "head", "body", "hands", "feet"];
 
@@ -36,6 +39,12 @@ public sealed partial record ItemTuning
     /// <summary>Most every equipped item together adds to max MP, in percent of the base pool (<see cref="MpTuning.MaxMp"/>).</summary>
     public int GearMaxMpCapPercent { get; init; } = 50;
 
+    /// <summary>Most the reached set bonuses together add to max MP, in percent of the base pool, on top of gear's.</summary>
+    public int SetMaxMpCapPercent { get; init; } = 25;
+
+    /// <summary>Slots on each player's rune board, one rune each (placed runes take no inventory slot).</summary>
+    public int RuneBoardSlots { get; init; } = 9;
+
     /// <summary>Highest low end of the perfect-guard Wrath roll, from every source together, in percent of the gauge.</summary>
     public int WrathRollLowCapPercent { get; init; } = 20;
 
@@ -48,24 +57,52 @@ public sealed partial record ItemTuning
     public bool HasSlot(string? slot) => slot is not null && EquipmentSlots.Contains(slot);
 
     /// <summary>
-    /// The item stats a use and the player take from <paramref name="gear"/> (every equipped item's sum) and
-    /// <paramref name="runes"/> (runes and set bonuses together): each kind of skill percent capped per source, then the two
-    /// added, so they apply once. Gear's max MP is capped at <see cref="GearMaxMpCapPercent"/> of
-    /// <paramref name="baseMaxMp"/>. The Wrath ends add up uncapped here (the Wrath roll caps them, <see cref="PerfectGuardRoll"/>).
+    /// What the player and each skill use take from <paramref name="gear"/> (every equipped item's sum),
+    /// <paramref name="sets"/> (every reached set bonus) and <paramref name="runes"/> (each counted rune's stats, by its skill
+    /// id). Each kind of skill percent is capped per source: gear at <see cref="GearPercentCap"/>, and for each skill its
+    /// rune and the set bonuses together at <see cref="RunePercentCap"/>; the sources then add, so each kind applies once per
+    /// use. Max MP: gear's capped at <see cref="GearMaxMpCapPercent"/> and the sets' at <see cref="SetMaxMpCapPercent"/> of
+    /// <paramref name="baseMaxMp"/> (runes add none). The Wrath ends add up uncapped here (<see cref="PerfectGuardRoll"/> caps them).
     /// </summary>
-    public ItemStats Capped(ItemStats gear, ItemStats runes, int baseMaxMp)
+    public ItemTotals Capped(ItemStats gear, ItemStats sets, IReadOnlyDictionary<string, ItemStats>? runes, int baseMaxMp)
     {
         ArgumentNullException.ThrowIfNull(gear);
-        ArgumentNullException.ThrowIfNull(runes);
-        var mpCap = (int)Math.Clamp((long)Math.Max(0, baseMaxMp) * Math.Clamp(GearMaxMpCapPercent, 0, MaxMpCapPercent) / 100, 0, int.MaxValue);
-        gear = gear with { MaxMp = Math.Min(gear.MaxMp, mpCap) };
+        ArgumentNullException.ThrowIfNull(sets);
+        int MpCap(int percent) => (int)Math.Clamp((long)Math.Max(0, baseMaxMp) * Math.Clamp(percent, 0, MaxMpCapPercent) / 100, 0, int.MaxValue);
         static ItemStats Cap(ItemStats stats, int cap) => stats with
         {
             SkillDamagePercent = Math.Min(stats.SkillDamagePercent, cap),
             SkillMpCostCutPercent = Math.Min(stats.SkillMpCostCutPercent, cap),
             SkillCooldownCutPercent = Math.Min(stats.SkillCooldownCutPercent, cap),
         };
-        return Cap(gear, GearPercentCap).Plus(Cap(runes, RunePercentCap));
+        var cappedGear = Cap(gear with { MaxMp = Math.Min(gear.MaxMp, MpCap(GearMaxMpCapPercent)) }, GearPercentCap);
+        var total = cappedGear.Plus(Cap(sets with { MaxMp = Math.Min(sets.MaxMp, MpCap(SetMaxMpCapPercent)) }, RunePercentCap));
+        var perSkill = new Dictionary<string, ItemStats>(StringComparer.Ordinal);
+        foreach (var (skillId, rune) in runes ?? new Dictionary<string, ItemStats>())
+        {
+            if (skillId is null || rune is null) continue;
+            var skillOnly = ItemStats.None with
+            {
+                SkillDamagePercent = rune.SkillDamagePercent,
+                SkillMpCostCutPercent = rune.SkillMpCostCutPercent,
+                SkillCooldownCutPercent = rune.SkillCooldownCutPercent,
+            };
+            var withRune = cappedGear.Plus(Cap(sets.Plus(skillOnly), RunePercentCap));
+            perSkill[skillId] = total with
+            {
+                SkillDamagePercent = withRune.SkillDamagePercent,
+                SkillMpCostCutPercent = withRune.SkillMpCostCutPercent,
+                SkillCooldownCutPercent = withRune.SkillCooldownCutPercent,
+            };
+        }
+        return new ItemTotals(total, perSkill);
+    }
+
+    /// <summary><see cref="Capped(ItemStats, ItemStats, IReadOnlyDictionary{string, ItemStats}?, int)"/> with the rune board's sets and runes.</summary>
+    public ItemTotals Capped(ItemStats gear, RuneBoardEffects board, int baseMaxMp)
+    {
+        ArgumentNullException.ThrowIfNull(board);
+        return Capped(gear, board.Sets, board.Runes, baseMaxMp);
     }
 
     /// <summary>
@@ -123,6 +160,8 @@ public sealed partial record ItemTuning
             GearPercentCap = Range(GearPercentCap, 0, ItemStats.MaxPercent, d.GearPercentCap, nameof(GearPercentCap)),
             RunePercentCap = Range(RunePercentCap, 0, ItemStats.MaxPercent, d.RunePercentCap, nameof(RunePercentCap)),
             GearMaxMpCapPercent = Range(GearMaxMpCapPercent, 0, MaxMpCapPercent, d.GearMaxMpCapPercent, nameof(GearMaxMpCapPercent)),
+            SetMaxMpCapPercent = Range(SetMaxMpCapPercent, 0, MaxMpCapPercent, d.SetMaxMpCapPercent, nameof(SetMaxMpCapPercent)),
+            RuneBoardSlots = Range(RuneBoardSlots, 1, MaxRuneBoardSlots, d.RuneBoardSlots, nameof(RuneBoardSlots)),
             WrathRollLowCapPercent = lowCap,
             WrathRollHighCapPercent = Range(WrathRollHighCapPercent, lowCap, 100, Math.Max(lowCap, d.WrathRollHighCapPercent), nameof(WrathRollHighCapPercent)),
         };

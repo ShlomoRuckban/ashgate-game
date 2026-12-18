@@ -230,10 +230,15 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
             mp = mp with { MaxMp = mp.MaxMp + ShippedSkills.Levels().MaxMpBonusAt(level) };
             problems.AddRange(SkillFeel.Problems(skills, ShippedSkills.Attacks(), mp, ShippedSkills.Feel(), ShippedSkills.Dodge(), feelPool, ShippedSkills.Input().LongPressTicks)
                 .Select(p => $"level {level}: {p}"));
-            var pool = mp.MaxMp + (feelPool == FeelPool.Cap ? PassiveEffects.AtMaxRank(skills).MaxMp : 0);
-            foreach (var r in SkillFeel.RotationDrains(skills, pool, mp.RegenPerSecond, ShippedSkills.Feel()))
-                output.WriteLine($"level {level} rotation at {r.Name}: {r.Skills} skills, opening burst {r.BurstMp} MP of {pool}, sustained drain "
-                    + $"{r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond} = net {r.NetPerSecond:F1} MP/s, a full pool lasts {r.FullPoolSeconds:F1} s after the burst");
+            // Logged per skill set, as the feel checks judge them.
+            foreach (var set in ShippedSkills.BranchSets(skills))
+            {
+                var name = set.Any(s => s.Section == SkillSection.BranchA) ? "base + branch A" : set.Any(s => s.Section == SkillSection.BranchB) ? "base + branch B" : "base";
+                var pool = mp.MaxMp + (feelPool == FeelPool.Cap ? PassiveEffects.AtMaxRank(set).MaxMp : 0);
+                foreach (var r in SkillFeel.RotationDrains(set, pool, mp.RegenPerSecond, ShippedSkills.Feel()))
+                    output.WriteLine($"level {level} {name} rotation at {r.Name}: {r.Skills} skills, opening burst {r.BurstMp} MP of {pool}, sustained drain "
+                        + $"{r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond} = net {r.NetPerSecond:F1} MP/s, a full pool lasts {r.FullPoolSeconds:F1} s after the burst");
+            }
         }
         foreach (var line in problems) output.WriteLine(line);
         Assert.Empty(problems);
@@ -407,8 +412,8 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         ["warrior.launcher"] = ([25, 24, 23, 22, 21], [150, 144, 138, 132, 126], []),
         ["warrior.lunge"] = ([25, 24, 23, 22, 20], [1800, 1740, 1680, 1620, 1560],
             new() { [(3, "pull")] = (0, 0), [(3, "far")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -300) }),
-        ["warrior.rapid_cuts"] = ([15, 15, 14, 14, 13], [840, 825, 810, 795, 780],
-            new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-4, 0) }),
+        ["warrior.rapid_cuts"] = ([12, 12, 11, 11, 10], [560, 540, 520, 500, 460],
+            new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-3, 0) }),
         ["warrior.rising_slash"] = ([20, 20, 19, 19, 18], [420, 408, 396, 384, 372],
             new() { [(3, "higher")] = (0, 0), [(3, "pull")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -60) }),
         ["warrior.shield_blast"] = ([10, 10, 9, 9, 8], [480, 468, 456, 444, 432], []),
@@ -622,6 +627,24 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     }
 
     private static readonly string[] BranchBSkills = ["warrior.rapid_cuts", "warrior.twin_cross", "warrior.dash_cut"];
+
+    [Theory]
+    [InlineData("warrior.rapid_cuts", "warrior.whirl")]
+    [InlineData("warrior.twin_cross", "warrior.hook")]
+    [InlineData("warrior.dash_cut", "warrior.lunge")]
+    public void A_branch_b_skill_deals_more_damage_per_cooldown_second_than_its_nearest_base_skill_at_every_rank(string branchId, string baseId)
+    {
+        // Branch B's edge is speed: a branch B player still has the base skill, so its branch twin must pay off more often.
+        var skills = ShippedSkills.Load(out _);
+        var branch = skills.Single(s => s.Id == branchId);
+        var basic = skills.Single(s => s.Id == baseId);
+        for (var rank = 1; rank <= Math.Min(branch.MaxRank, basic.MaxRank); rank++)
+        {
+            var (b, s) = (branch.Resolve(rank), basic.Resolve(rank));
+            Assert.True((long)b.TotalDamage * s.CooldownTicks > (long)s.TotalDamage * b.CooldownTicks,
+                $"rank {rank}: {branchId} deals {b.TotalDamage} per {b.CooldownTicks} cooldown ticks, {baseId} {s.TotalDamage} per {s.CooldownTicks}");
+        }
+    }
 
     [Fact]
     public void Branch_b_ships_three_sword_only_multi_hit_skillbar_skills_with_ranks_and_two_milestone_pairs()

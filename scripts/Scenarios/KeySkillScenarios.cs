@@ -45,6 +45,29 @@ internal static class KeySkills
         }
     }
 
+    /// <summary>
+    /// Raises the learned <paramref name="id"/> to <paramref name="rank"/>, taking <paramref name="picks"/> in order at each
+    /// milestone that needs one (points and level out of the way).
+    /// </summary>
+    public static void RankTo(ScenarioContext ctx, string id, int rank, params string[] picks)
+    {
+        var tree = SkillBench.Progress(ctx).Tree;
+        var left = new Queue<string>(picks);
+        while (true)
+        {
+            if (tree.NeedsPick(id) && left.Count > 0)
+            {
+                var pick = left.Dequeue();
+                if (tree.Pick(id, pick) is var picked and not SkillTreeResult.Done) throw new ScenarioFailure($"picking '{pick}' for '{id}': {picked}");
+                continue;
+            }
+            if ((tree.Find(id)?.Rank ?? 0) >= rank) break;
+            var up = tree.RankUp(id, int.MaxValue, tree.PointsSpent + tree.Data.PointsPerRank);
+            if (up != SkillTreeResult.Done) throw new ScenarioFailure($"raising '{id}' to rank {rank}: {up}");
+        }
+        if (left.Count > 0) throw new ScenarioFailure($"'{id}' at rank {rank} had no milestone left for {string.Join(", ", left)}");
+    }
+
     /// <summary>The use the player's tree resolves for <paramref name="id"/> now (its rank and picks).</summary>
     public static ResolvedSkill Use(ScenarioContext ctx, string id) =>
         SkillBench.Progress(ctx).Tree.TryResolve(id, out var use) ? use : throw new ScenarioFailure($"'{id}' doesn't resolve");
@@ -77,6 +100,9 @@ public abstract class KeySkillOnDummyScenario : Scenario
     /// <summary>Called on every frame after the watch has observed it.</summary>
     protected virtual void Each(ScenarioContext ctx) { }
 
+    /// <summary>Called on frame 0 after the skill is learned at rank 1 and bound, to raise its rank or pick modifiers.</summary>
+    protected virtual void Prepare(ScenarioContext ctx) { }
+
     /// <summary>The checks that the skill's own effect showed, on the last frame.</summary>
     protected abstract void CheckEffect(ScenarioScript s);
 
@@ -89,6 +115,7 @@ public abstract class KeySkillOnDummyScenario : Scenario
             {
                 Watch.Setup(ctx, Start);
                 KeySkills.Learn(ctx, SkillId, Slot);
+                Prepare(ctx);
             }, $"player in front of the dummy, {SkillId} learned on key {Slot}")
             .Tap(Press, InputActions.Skill(Slot));
         LaunchWatch.EveryFrame(s, Watch, 1, Last, ctx =>

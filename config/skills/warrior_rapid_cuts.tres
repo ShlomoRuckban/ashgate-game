@@ -10,13 +10,13 @@
 [sub_resource type="Resource" id="Resource_frames"]
 script = ExtResource("1_frame")
 Id = "RapidCuts"
-StartupTicks = 5
-ActiveTicks = 16
-RecoveryTicks = 12
-ChainWindowStart = 21
-ChainWindowEnd = 32
-CancelWindowStart = 21
-CancelWindowEnd = 32
+StartupTicks = 4
+ActiveTicks = 14
+RecoveryTicks = 10
+ChainWindowStart = 18
+ChainWindowEnd = 27
+CancelWindowStart = 18
+CancelWindowEnd = 27
 CancelledBy = 5
 Damage = 0
 LungeDistance = 0.0
@@ -27,8 +27,8 @@ KnockbackDistance = 0.0
 
 [sub_resource type="Resource" id="Resource_hit1"]
 script = ExtResource("2_hit")
-WindowStart = 5
-WindowEnd = 6
+WindowStart = 4
+WindowEnd = 5
 Damage = 4
 HitboxOffset = Vector3(0, 1, -1.1)
 HitboxSize = Vector3(2.4, 1.6, 2.2)
@@ -39,8 +39,8 @@ KnockbackTicks = 4
 
 [sub_resource type="Resource" id="Resource_hit2"]
 script = ExtResource("2_hit")
-WindowStart = 9
-WindowEnd = 10
+WindowStart = 7
+WindowEnd = 8
 Damage = 4
 HitboxOffset = Vector3(0, 1, -1.1)
 HitboxSize = Vector3(2.4, 1.6, 2.2)
@@ -51,8 +51,8 @@ KnockbackTicks = 4
 
 [sub_resource type="Resource" id="Resource_hit3"]
 script = ExtResource("2_hit")
-WindowStart = 13
-WindowEnd = 14
+WindowStart = 10
+WindowEnd = 11
 Damage = 4
 HitboxOffset = Vector3(0, 1, -1.1)
 HitboxSize = Vector3(2.4, 1.6, 2.2)
@@ -63,8 +63,8 @@ KnockbackTicks = 4
 
 [sub_resource type="Resource" id="Resource_hit4"]
 script = ExtResource("2_hit")
-WindowStart = 17
-WindowEnd = 18
+WindowStart = 13
+WindowEnd = 14
 Damage = 5
 HitboxOffset = Vector3(0, 1, -1.1)
 HitboxSize = Vector3(2.4, 1.6, 2.2)
@@ -75,36 +75,36 @@ KnockbackTicks = 4
 
 [sub_resource type="Resource" id="Resource_hit5"]
 script = ExtResource("2_hit")
-WindowStart = 20
-WindowEnd = 20
-Damage = 5
+WindowStart = 16
+WindowEnd = 17
+Damage = 4
 HitboxOffset = Vector3(0, 1, -1.1)
 HitboxSize = Vector3(2.4, 1.6, 2.2)
 Kind = 0
-HitStopTicks = 2
+HitStopTicks = 1
 KnockbackDistance = 0.6
 KnockbackTicks = 6
 
 [sub_resource type="Resource" id="Resource_rank2"]
 script = ExtResource("4_rank")
-CooldownTicks = 825
+CooldownTicks = 540
 HitDamage = PackedInt32Array(5, 5, 5)
 
 [sub_resource type="Resource" id="Resource_rank3"]
 script = ExtResource("4_rank")
-MpCost = 14
-CooldownTicks = 810
+MpCost = 11
+CooldownTicks = 520
 ExtraHits = [SubResource("Resource_hit4")]
 
 [sub_resource type="Resource" id="Resource_rank4"]
 script = ExtResource("4_rank")
-CooldownTicks = 795
-HitDamage = PackedInt32Array(5, 5, 5, 5)
+CooldownTicks = 500
+HitDamage = PackedInt32Array(5, 5, 6, 6)
 
 [sub_resource type="Resource" id="Resource_rank5"]
 script = ExtResource("4_rank")
-MpCost = 13
-CooldownTicks = 780
+MpCost = 10
+CooldownTicks = 460
 ExtraHits = [SubResource("Resource_hit5")]
 
 [sub_resource type="Resource" id="Resource_pull"]
@@ -127,7 +127,7 @@ DamagePercent = 25
 [sub_resource type="Resource" id="Resource_cheap"]
 script = ExtResource("6_modifier")
 Id = "cheap"
-MpCost = -4
+MpCost = -3
 
 [sub_resource type="Resource" id="Resource_milestone3"]
 script = ExtResource("5_milestone")
@@ -148,8 +148,8 @@ ClassId = "warrior"
 Section = 2
 Role = 0
 StartsOn = 0
-MpCost = 15
-CooldownTicks = 840
+MpCost = 12
+CooldownTicks = 560
 Frames = SubResource("Resource_frames")
 Hits = [SubResource("Resource_hit1"), SubResource("Resource_hit2"), SubResource("Resource_hit3")]
 CancelInto = PackedStringArray("warrior.twin_cross", "warrior.dash_cut")

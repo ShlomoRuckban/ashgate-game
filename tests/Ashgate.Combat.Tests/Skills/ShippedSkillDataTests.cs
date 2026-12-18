@@ -230,10 +230,15 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
             mp = mp with { MaxMp = mp.MaxMp + ShippedSkills.Levels().MaxMpBonusAt(level) };
             problems.AddRange(SkillFeel.Problems(skills, ShippedSkills.Attacks(), mp, ShippedSkills.Feel(), ShippedSkills.Dodge(), feelPool, ShippedSkills.Input().LongPressTicks)
                 .Select(p => $"level {level}: {p}"));
-            var pool = mp.MaxMp + (feelPool == FeelPool.Cap ? PassiveEffects.AtMaxRank(skills).MaxMp : 0);
-            foreach (var r in SkillFeel.RotationDrains(skills, pool, mp.RegenPerSecond, ShippedSkills.Feel()))
-                output.WriteLine($"level {level} rotation at {r.Name}: {r.Skills} skills, opening burst {r.BurstMp} MP of {pool}, sustained drain "
-                    + $"{r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond} = net {r.NetPerSecond:F1} MP/s, a full pool lasts {r.FullPoolSeconds:F1} s after the burst");
+            // Logged per skill set, as the feel checks judge them.
+            foreach (var set in ShippedSkills.BranchSets(skills))
+            {
+                var name = set.Any(s => s.Section == SkillSection.BranchA) ? "base + branch A" : set.Any(s => s.Section == SkillSection.BranchB) ? "base + branch B" : "base";
+                var pool = mp.MaxMp + (feelPool == FeelPool.Cap ? PassiveEffects.AtMaxRank(set).MaxMp : 0);
+                foreach (var r in SkillFeel.RotationDrains(set, pool, mp.RegenPerSecond, ShippedSkills.Feel()))
+                    output.WriteLine($"level {level} {name} rotation at {r.Name}: {r.Skills} skills, opening burst {r.BurstMp} MP of {pool}, sustained drain "
+                        + $"{r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond} = net {r.NetPerSecond:F1} MP/s, a full pool lasts {r.FullPoolSeconds:F1} s after the burst");
+            }
         }
         foreach (var line in problems) output.WriteLine(line);
         Assert.Empty(problems);
@@ -395,6 +400,8 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     /// </summary>
     private static readonly Dictionary<string, (int[] Mp, int[] Cooldown, Dictionary<(int Rank, string Id), (int Mp, int Cooldown)> Picks)> PinnedMpPace = new()
     {
+        ["warrior.dash_cut"] = ([22, 22, 21, 21, 20], [1140, 1110, 1080, 1050, 1020],
+            new() { [(3, "far")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-4, 0) }),
         ["warrior.bulwark_bash"] = ([25, 25, 24, 24, 23], [1200, 1170, 1140, 1110, 1080],
             new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
         ["warrior.heaving_stomp"] =([20, 20, 19, 19, 18], [1080, 1050, 1020, 990, 960],
@@ -406,10 +413,14 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         ["warrior.launcher"] = ([25, 24, 23, 22, 21], [150, 144, 138, 132, 126], []),
         ["warrior.lunge"] = ([25, 24, 23, 22, 20], [1800, 1740, 1680, 1620, 1560],
             new() { [(3, "pull")] = (0, 0), [(3, "far")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -300) }),
+        ["warrior.rapid_cuts"] = ([12, 12, 11, 11, 10], [560, 540, 500, 470, 460],
+            new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-3, 0) }),
         ["warrior.rising_slash"] = ([20, 20, 19, 19, 18], [420, 408, 396, 384, 372],
             new() { [(3, "higher")] = (0, 0), [(3, "pull")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -60) }),
         ["warrior.shield_blast"] = ([10, 10, 9, 9, 8], [480, 468, 456, 444, 432], []),
         ["warrior.side_swing"] = ([6, 6, 5, 5, 5], [360, 354, 348, 342, 336], []),
+        ["warrior.twin_cross"] = ([18, 18, 17, 17, 16], [960, 940, 920, 900, 880],
+            new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "quick")] = (0, -120) }),
         ["warrior.whirl"] = ([20, 20, 19, 19, 18], [720, 700, 680, 660, 640],
             new() { [(3, "pull")] = (0, 0), [(3, "wide")] = (0, 0), [(5, "heavy")] = (0, 0), [(5, "cheap")] = (-5, 0) }),
     };
@@ -614,6 +625,69 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         Assert.Equal(SkillTreeResult.Done, tree.Reset(runActive: false, out _));
         Assert.Equal(SkillSection.BranchA, tree.Branch);
         Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.shield_sweep", 10, 19));
+    }
+
+    private static readonly string[] BranchBSkills = ["warrior.rapid_cuts", "warrior.twin_cross", "warrior.dash_cut"];
+
+    [Theory]
+    [InlineData("warrior.rapid_cuts", "warrior.whirl")]
+    [InlineData("warrior.twin_cross", "warrior.hook")]
+    [InlineData("warrior.dash_cut", "warrior.lunge")]
+    public void A_branch_b_skill_deals_more_damage_per_cooldown_second_than_its_nearest_base_skill_at_every_rank(string branchId, string baseId)
+    {
+        // Branch B's edge is speed: a branch B player still has the base skill, so its branch twin must pay off more often.
+        var skills = ShippedSkills.Load(out _);
+        var branch = skills.Single(s => s.Id == branchId);
+        var basic = skills.Single(s => s.Id == baseId);
+        for (var rank = 1; rank <= Math.Min(branch.MaxRank, basic.MaxRank); rank++)
+        {
+            var (b, s) = (branch.Resolve(rank), basic.Resolve(rank));
+            Assert.True((long)b.TotalDamage * s.CooldownTicks > (long)s.TotalDamage * b.CooldownTicks,
+                $"rank {rank}: {branchId} deals {b.TotalDamage} per {b.CooldownTicks} cooldown ticks, {baseId} {s.TotalDamage} per {s.CooldownTicks}");
+        }
+    }
+
+    [Fact]
+    public void Branch_b_ships_three_sword_only_multi_hit_skillbar_skills_with_ranks_and_two_milestone_pairs()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var data = ShippedSkills.Tree();
+        Assert.Equal(BranchBSkills.Order(), skills.Where(s => s.Section == SkillSection.BranchB && s.Role != SkillRole.Ultimate).Select(s => s.Id).Order());
+        foreach (var id in BranchBSkills)
+        {
+            var s = skills.Single(k => k.Id == id);
+            Assert.Equal((SkillRole.Normal, SkillStart.Ground), (s.Role, s.StartsOn));
+            Assert.Null(s.Sequence);
+            Assert.True(s.Slottable, id);
+            Assert.Equal(5, s.MaxRank);
+            Assert.Equal([3, 5], s.Milestones.Select(m => m.Rank));
+            Assert.All(s.Milestones, m => Assert.Equal(2, m.Options.Count));
+            Assert.InRange(data.Entries.Single(e => e.SkillId == id).RequiredLevel, data.AdvancedLevel, LevelTuning.LevelCap);
+            // Fast blade, sword only: no skill guard (nor its perfect guard), and more than one hit at every rank and pick.
+            Assert.True(s.GuardWindow.IsEmpty && s.PerfectGuardTicks == 0, $"{id} has a guard window");
+            Assert.All(s.AllVariants(), v => Assert.True(v.Hits.Count >= 2, $"{v.Name} has {v.Hits.Count} hit"));
+        }
+    }
+
+    [Fact]
+    public void Branch_b_skills_need_branch_b_the_advanced_level_and_their_prerequisite()
+    {
+        var skills = ShippedSkills.Load(out _);
+        var other = new SkillTree(ShippedSkills.Tree(), skills);
+        Assert.Equal(SkillTreeResult.Done, other.ChooseBranch(SkillSection.BranchA, 10));
+        Assert.All(BranchBSkills, id => Assert.Equal(SkillTreeResult.BranchLocked, other.CanUnlock(id, 20, 19)));
+
+        var tree = new SkillTree(ShippedSkills.Tree(), skills);
+        Assert.Equal(SkillTreeResult.BranchLocked, tree.CanUnlock("warrior.rapid_cuts", 20, 19));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.ChooseBranch(SkillSection.BranchB, 9));
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchB, 10));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.rapid_cuts", 10, 19));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.CanUnlock("warrior.twin_cross", 10, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.twin_cross", 11, 19));
+        Assert.Equal(SkillTreeResult.PrerequisiteMissing, tree.CanUnlock("warrior.dash_cut", 20, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rapid_cuts", 13, 19));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.CanUnlock("warrior.dash_cut", 12, 19));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.dash_cut", 13, 19));
     }
 
     [Fact]

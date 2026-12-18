@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=21 format=3]
+[gd_resource type="Resource" load_steps=24 format=3]
 
 [ext_resource type="Script" path="res://scripts/Skills/SkillTreeEntryData.cs" id="1_entry"]
 [ext_resource type="Script" path="res://scripts/Skills/SkillTreeFile.cs" id="2_tree"]
@@ -74,6 +74,23 @@ RequiredLevel = 13
 PrerequisiteSkillId = "warrior.shield_sweep"
 PrerequisiteRank = 2
 
+[sub_resource type="Resource" id="Resource_rapid_cuts"]
+script = ExtResource("1_entry")
+SkillId = "warrior.rapid_cuts"
+RequiredLevel = 10
+
+[sub_resource type="Resource" id="Resource_twin_cross"]
+script = ExtResource("1_entry")
+SkillId = "warrior.twin_cross"
+RequiredLevel = 11
+
+[sub_resource type="Resource" id="Resource_dash_cut"]
+script = ExtResource("1_entry")
+SkillId = "warrior.dash_cut"
+RequiredLevel = 13
+PrerequisiteSkillId = "warrior.rapid_cuts"
+PrerequisiteRank = 2
+
 [sub_resource type="Resource" id="Resource_ultimate_a"]
 script = ExtResource("1_entry")
 SkillId = "warrior.ultimate_a"
@@ -103,5 +120,5 @@ script = ExtResource("2_tree")
 ClassId = "warrior"
 AdvancedLevel = 10
 PointsPerRank = 1
-Entries = [SubResource("Resource_launcher"), SubResource("Resource_shield_blast"), SubResource("Resource_side_swing"), SubResource("Resource_lunge"), SubResource("Resource_hook"), SubResource("Resource_whirl"), SubResource("Resource_rising_slash"), SubResource("Resource_toughness"), SubResource("Resource_steady_resolve"), SubResource("Resource_shield_charge"), SubResource("Resource_shield_sweep"), SubResource("Resource_bulwark_bash"), SubResource("Resource_heaving_stomp"), SubResource("Resource_ultimate_a"), SubResource("Resource_ultimate_b")]
+Entries = [SubResource("Resource_launcher"), SubResource("Resource_shield_blast"), SubResource("Resource_side_swing"), SubResource("Resource_lunge"), SubResource("Resource_hook"), SubResource("Resource_whirl"), SubResource("Resource_rising_slash"), SubResource("Resource_toughness"), SubResource("Resource_steady_resolve"), SubResource("Resource_shield_charge"), SubResource("Resource_shield_sweep"), SubResource("Resource_bulwark_bash"), SubResource("Resource_heaving_stomp"), SubResource("Resource_rapid_cuts"), SubResource("Resource_twin_cross"), SubResource("Resource_dash_cut"), SubResource("Resource_ultimate_a"), SubResource("Resource_ultimate_b")]
 Branches = [SubResource("Resource_branch_a"), SubResource("Resource_branch_b")]

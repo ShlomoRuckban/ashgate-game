@@ -35,21 +35,14 @@ public sealed class BufferedAttackActions(InputBuffer buffer, int bufferTicks, i
 
     public long Now { get; set; }
 
-    public bool TryPeekAttack(out InputCommand press)
-    {
-        var now = Now;
-        return buffer.TryPeekNewest(now, c => IsWaiting(c, now), out press);
-    }
+    // The motor asks these every tick, so the predicates are static and take their data as an argument: nothing is allocated.
+    public bool TryPeekAttack(out InputCommand press) =>
+        buffer.TryPeekNewest(Now, (Now, BufferTicks: bufferTicks), static (c, s) => AttackButtons.IsAttackClick(c) && s.Now - c.Tick <= s.BufferTicks, out press);
 
     public void DropAttacks() => buffer.ConsumeAll(AttackButtons.IsAttackClick);
 
-    public void ExpireAttacks()
-    {
-        var now = Now;
-        buffer.ConsumeAll(c => AttackButtons.IsAttackClick(c) && now - c.Tick > _keepTicks);
-    }
-
-    private bool IsWaiting(InputCommand c, long now) => AttackButtons.IsAttackClick(c) && now - c.Tick <= bufferTicks;
+    public void ExpireAttacks() =>
+        buffer.ConsumeAll((Now, KeepTicks: _keepTicks), static (c, s) => AttackButtons.IsAttackClick(c) && s.Now - c.Tick > s.KeepTicks);
 }
 
 /// <summary>Where <see cref="Movement.CharacterMotor"/> gets down attack (F) presses from.</summary>
@@ -70,11 +63,8 @@ public sealed class BufferedDownAttackActions(InputBuffer buffer, int bufferTick
 {
     public long Now { get; set; }
 
-    public bool TryTakeDownAttack(out InputCommand press)
-    {
-        var now = Now;
-        return buffer.TryConsume(now, c => c.Kind == CommandKind.DownAttack && now - c.Tick <= bufferTicks, out press);
-    }
+    public bool TryTakeDownAttack(out InputCommand press) =>
+        buffer.TryConsume(Now, (Now, BufferTicks: bufferTicks), static (c, s) => c.Kind == CommandKind.DownAttack && s.Now - c.Tick <= s.BufferTicks, out press);
 
     public void DropDownAttacks() => buffer.ConsumeAll(c => c.Kind == CommandKind.DownAttack);
 }

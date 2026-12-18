@@ -45,6 +45,29 @@ internal static class KeySkills
         }
     }
 
+    /// <summary>
+    /// Raises the learned <paramref name="id"/> to <paramref name="rank"/>, taking <paramref name="picks"/> in order at each
+    /// milestone that needs one (points and level out of the way).
+    /// </summary>
+    public static void RankTo(ScenarioContext ctx, string id, int rank, params string[] picks)
+    {
+        var tree = SkillBench.Progress(ctx).Tree;
+        var left = new Queue<string>(picks);
+        while (true)
+        {
+            if (tree.NeedsPick(id) && left.Count > 0)
+            {
+                var pick = left.Dequeue();
+                if (tree.Pick(id, pick) is var picked and not SkillTreeResult.Done) throw new ScenarioFailure($"picking '{pick}' for '{id}': {picked}");
+                continue;
+            }
+            if ((tree.Find(id)?.Rank ?? 0) >= rank) break;
+            var up = tree.RankUp(id, int.MaxValue, tree.PointsSpent + tree.Data.PointsPerRank);
+            if (up != SkillTreeResult.Done) throw new ScenarioFailure($"raising '{id}' to rank {rank}: {up}");
+        }
+        if (left.Count > 0) throw new ScenarioFailure($"'{id}' at rank {rank} had no milestone left for {string.Join(", ", left)}");
+    }
+
     /// <summary>The use the player's tree resolves for <paramref name="id"/> now (its rank and picks).</summary>
     public static ResolvedSkill Use(ScenarioContext ctx, string id) =>
         SkillBench.Progress(ctx).Tree.TryResolve(id, out var use) ? use : throw new ScenarioFailure($"'{id}' doesn't resolve");
@@ -77,6 +100,9 @@ public abstract class KeySkillOnDummyScenario : Scenario
     /// <summary>Called on every frame after the watch has observed it.</summary>
     protected virtual void Each(ScenarioContext ctx) { }
 
+    /// <summary>Called on frame 0 after the skill is learned at rank 1 and bound, to raise its rank or pick modifiers.</summary>
+    protected virtual void Prepare(ScenarioContext ctx) { }
+
     /// <summary>The checks that the skill's own effect showed, on the last frame.</summary>
     protected abstract void CheckEffect(ScenarioScript s);
 
@@ -89,6 +115,7 @@ public abstract class KeySkillOnDummyScenario : Scenario
             {
                 Watch.Setup(ctx, Start);
                 KeySkills.Learn(ctx, SkillId, Slot);
+                Prepare(ctx);
             }, $"player in front of the dummy, {SkillId} learned on key {Slot}")
             .Tap(Press, InputActions.Skill(Slot));
         LaunchWatch.EveryFrame(s, Watch, 1, Last, ctx =>
@@ -200,6 +227,39 @@ public sealed class WhirlHitsDummyScenario : KeySkillOnDummyScenario
         var landed = Hits.Where(h => h.Outcome == HitOutcome.Hit).ToList();
         ctx.Log($"landed {landed.Count}, ids {landed.Select(h => h.AttackId).Distinct().Count()}");
         return landed.Count == 3 && landed.Select(h => h.AttackId).Distinct().Count() == 3;
+    });
+}
+
+/// <summary>
+/// The whirl keeps one sweep across its hits (no cut per hit): on each hit's first live tick the blade's heading has turned further
+/// the same way than on the hit before.
+/// </summary>
+public sealed class WhirlSweepsOnceScenario : KeySkillOnDummyScenario
+{
+    private readonly SortedDictionary<int, float> _headingAt = [];
+
+    public override string Name => "whirl_sweeps_once";
+    protected override string SkillId => KeySkills.WhirlId;
+    protected override Vector3 Start => LaunchWatch.Start;
+
+    protected override void Each(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        if (player.Motor.Chain.Skill is not { } use || use.Id != SkillId) return;
+        var tick = player.Motor.Chain.Tick;
+        if (_headingAt.ContainsKey(tick) || !use.Hits.Any(h => h.Hit.Window.Start == tick)) return;
+        var sword = player.GetNodeOrNull<Node3D>(player.WeaponSocketPath) ?? throw new ScenarioFailure("no sword socket");
+        // The blade lies along the socket's +Y; its heading in the character's ground plane.
+        var blade = sword.Transform.Basis.Y;
+        _headingAt[tick] = Mathf.RadToDeg(Mathf.Atan2(blade.X, -blade.Z));
+    }
+
+    protected override void CheckEffect(ScenarioScript s) => s.Check(Last, "three hits, the blade turning the same way at each", ctx =>
+    {
+        var headings = _headingAt.ToList();
+        ctx.Log($"blade heading at each hit's first live tick: {string.Join(", ", headings.Select(h => $"{h.Key}: {h.Value:0}"))}");
+        var turns = headings.Zip(headings.Skip(1), (a, b) => Mathf.Wrap(b.Value - a.Value, -180f, 180f)).ToList();
+        return headings.Count == 3 && (turns.All(t => t > 0f) || turns.All(t => t < 0f));
     });
 }
 

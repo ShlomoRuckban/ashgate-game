@@ -1486,7 +1486,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         },
     };
 
-    /// <summary>The flash's radius in metres: the ultimate's farthest hitbox edge on the ground plane, 2.2 m without hits.</summary>
+    /// <summary>The flash's radius in metres: the ultimate's farthest hitbox corner on the ground plane, 2.2 m without hits.</summary>
     public float UltimateFlashRadius { get; private set; }
 
     private static float FlashReach(ResolvedSkill? skill)
@@ -1496,7 +1496,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             var o = h.Hit.HitboxOffset;
             var s = h.Hit.HitboxSize;
-            return MathF.Sqrt(o.X * o.X + o.Z * o.Z) + MathF.Max(MathF.Abs(s.X), MathF.Abs(s.Z)) / 2f;
+            return MathF.Sqrt(o.X * o.X + o.Z * o.Z) + MathF.Sqrt(s.X * s.X + s.Z * s.Z) / 2f;
         });
     }
 

@@ -299,8 +299,8 @@ public class SkillFeelTests
         Assert.Contains(lines, l => l.Contains("protects 46 ticks", StringComparison.Ordinal));
         Assert.Contains(lines, l => l.Contains("21-tick recovery", StringComparison.Ordinal));
         Assert.DoesNotContain(lines, l => l.Contains("startup", StringComparison.Ordinal));
-        Assert.Empty(SkillFeel.Problems([ultimate], new AttackChainTuning(), new MpTuning(),
-            feel with { MaxUltimateProtectedTicks = 46, MaxUltimateRecoveryTicks = 21 }).Where(l => l.Contains("warrior.wrath")));
+        Assert.DoesNotContain(SkillFeel.Problems([ultimate], new AttackChainTuning(), new MpTuning(),
+            feel with { MaxUltimateProtectedTicks = 46, MaxUltimateRecoveryTicks = 21 }), l => l.Contains("warrior.wrath", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -292,11 +292,11 @@ public sealed class UltimateNeedsFullWrathScenario : Scenario
             })
             .Check(Last, "the flash showed and the ultimate hit the dummy", _ =>
                 _flashSeen && _w.Hits.Any(h => h.Hit.AttackId.StartsWith(WrathBench.UltimateA)))
-            .Check(Last, "the flash is as wide as the ultimate's widest hitbox", ctx =>
+            .Check(Last, "the flash reaches the corners of the ultimate's widest hitbox", ctx =>
             {
-                var widest = WrathBench.Resolve(ctx, WrathBench.UltimateA).Hits.Max(h => System.MathF.Max(h.Hit.HitboxSize.X, h.Hit.HitboxSize.Z) / 2f);
+                var widest = WrathBench.Resolve(ctx, WrathBench.UltimateA).Hits.Max(h => System.MathF.Sqrt(h.Hit.HitboxSize.X * h.Hit.HitboxSize.X + h.Hit.HitboxSize.Z * h.Hit.HitboxSize.Z) / 2f);
                 var radius = WrathBench.Player(ctx).UltimateFlashRadius;
-                ctx.Log($"flash radius {radius:0.##} m, widest hitbox half-width {widest:0.##} m");
+                ctx.Log($"flash radius {radius:0.##} m, widest hitbox half-diagonal {widest:0.##} m");
                 return radius >= widest - 0.01f;
             })
             .End(Last);
@@ -350,7 +350,25 @@ public sealed class UltimateDoesNotRefillScenario : Scenario
 /// Branch A's ultimate fired with a full gauge just before a sparring swing lands: the hit stops it in the startup's opening
 /// ticks, before its super armor starts, and the gauge stays full; nothing fired.
 /// </summary>
-public sealed class UltimateInterruptedKeepsWrathScenario : Scenario
+public sealed class UltimateInterruptedKeepsWrathScenario : UltimateInterruptedScenario
+{
+    public override string Name => "ultimate_interrupted_keeps_wrath";
+    protected override SkillSection Section => SkillSection.BranchA;
+    protected override string UltimateId => WrathBench.UltimateA;
+    protected override int LeadTicks => 12;
+}
+
+/// <summary>Branch B's flurry, the same way: the swing lands before its first cut, where its super armor starts.</summary>
+public sealed class UltimateBInterruptedKeepsWrathScenario : UltimateInterruptedScenario
+{
+    public override string Name => "ultimate_b_interrupted_keeps_wrath";
+    protected override SkillSection Section => SkillSection.BranchB;
+    protected override string UltimateId => WrathBench.UltimateB;
+    protected override int LeadTicks => 8;
+}
+
+/// <summary>An ultimate fired <see cref="LeadTicks"/> ticks of the warning before a red sparring swing: the swing stops it in its unarmored startup.</summary>
+public abstract class UltimateInterruptedScenario : Scenario
 {
     private const int Last = 300;
     private readonly ReactionSetup.HitLog _log = new();
@@ -361,24 +379,29 @@ public sealed class UltimateInterruptedKeepsWrathScenario : Scenario
     private int _tickAtHit = -1;
     private bool _inUltimateAtHit;
 
-    public override string Name => "ultimate_interrupted_keeps_wrath";
+    protected abstract SkillSection Section { get; }
+    protected abstract string UltimateId { get; }
+
+    /// <summary>The warning's ticks left when the key is sent.</summary>
+    protected abstract int LeadTicks { get; }
+
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
     {
         s.At(0, ctx =>
         {
-            WrathBench.Branch(ctx, SkillSection.BranchA);
+            WrathBench.Branch(ctx, Section);
             WrathBench.Fill(ctx);
             SparringSetup.Face(ctx);
             var post = SparringSetup.Post(ctx);
             post.CycleEnabled = true;
             _log.Start(ctx, post);
-        }, "branch A, its ultimate on key 9, the gauge full; the player in front of the post, its cycle on");
-        for (var f = 1; f < Last; f++) s.At(f, Watch, "fire the ultimate 12 ticks before the red swing, watch the hit");
+        }, "the branch, its ultimate on key 9, the gauge full; the player in front of the post, its cycle on");
+        for (var f = 1; f < Last; f++) s.At(f, Watch, "fire the ultimate shortly before the red swing, watch the hit");
         s.Check(Last, "the swing landed in the ultimate's startup and stopped it", ctx =>
             {
-                var ult = WrathBench.Resolve(ctx, WrathBench.UltimateA);
+                var ult = WrathBench.Resolve(ctx, UltimateId);
                 ctx.Log($"hit frame {_hitFrame}: {(_log.Hits.Count > 0 ? $"{_log.Hits[0].Hit.Outcome} {_log.Hits[0].Hit.Damage}" : "none")}, " +
                         $"in the ultimate {_inUltimateAtHit} at tick {_tickAtHit} (super armor from {ult.Data.SuperArmorWindow.Start}), ended frame {_u.EndFrame}");
                 return _pressed && _log.Hits.Count >= 1 && _log.Hits[0].Hit.Outcome == HitOutcome.Hit && _inUltimateAtHit
@@ -396,7 +419,7 @@ public sealed class UltimateInterruptedKeepsWrathScenario : Scenario
         _u.Observe(ctx);
         var post = SparringSetup.Post(ctx);
         if (ctx.Frame == _releaseFrame) ctx.SendNextFrame(WrathBench.Key, false);
-        if (!_pressed && post.Cycle is { Phase: SparringPhase.Warning, PhaseTicksLeft: 12 } c && c.Swing.Colour == WarningColour.Red)
+        if (!_pressed && post.Cycle is { Phase: SparringPhase.Warning } c && c.PhaseTicksLeft == LeadTicks && c.Swing.Colour == WarningColour.Red)
         {
             _pressed = true;
             _releaseFrame = ctx.Frame + 1;

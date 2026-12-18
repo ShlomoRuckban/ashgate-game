@@ -12,11 +12,11 @@ using Xunit.Abstractions;
 namespace Ashgate.Combat.Tests.Timing;
 
 /// <summary>
-/// The solo freeze search leaves ultimates out (Wrath gates them). This checks the tail a string can carry into one: every
-/// string of up to two actions on the ground (clicks, S+LMB, S+RMB and every key skill of the base and the
-/// branch), then the branch's ultimate pressed until it starts, all landing on one target, must freeze that target for each
-/// hit's full hit-stop through the shipped budget. The ultimate's freezes come late in its own ticks, so only the last
-/// actions before it share a window with them.
+/// The solo freeze search leaves ultimates out (Wrath gates them). This checks the strings around one: up to two ground
+/// actions (clicks, S+LMB, S+RMB and every key skill of the base and the branch), then the branch's ultimate pressed until it
+/// starts, then up to two more pressed from its first cancel tick (<see cref="ResolvedSkill.ExitTicks"/>), three actions at
+/// most besides the ultimate; all landing on one target, they must freeze that target for each hit's full hit-stop through
+/// the shipped budget.
 /// </summary>
 public sealed class UltimateFreezeBudgetTests(ITestOutputHelper output)
 {
@@ -54,13 +54,15 @@ public sealed class UltimateFreezeBudgetTests(ITestOutputHelper output)
         foreach (var set in sets)
         {
             var tried = 0;
+            var after = 0;
             var worst = (Frozen: -1, Script: "", Hits: new List<Hit>());
             var clipped = new List<string>();
-            foreach (var script in Strings(set.Acts))
+            foreach (var (before, follow) in Scripts(set.Acts))
             {
-                if (Play(set, script) is not { } hits) continue;
+                if (Play(set, before, follow) is not { } hits) continue;
                 tried++;
-                var name = string.Join(",", script) + ",ultimate";
+                if (follow.Count > 0) after++;
+                var name = string.Join(",", [.. before.Select(a => a.ToString()), "ultimate", .. follow.Select(a => a.ToString())]);
                 var stop = new HitStop { Budget = budget };
                 var world = WorldHits(hits);
                 foreach (var h in world)
@@ -71,9 +73,10 @@ public sealed class UltimateFreezeBudgetTests(ITestOutputHelper output)
                 var frozen = DensestWindow(world, budget.WindowTicks);
                 if (frozen > worst.Frozen) worst = (frozen, name, world);
             }
-            output.WriteLine($"{set.Branch}: {tried} strings; densest {worst.Frozen} in {budget.WindowTicks} ({worst.Script}: "
+            output.WriteLine($"{set.Branch}: {tried} strings ({after} with actions after the ultimate); densest {worst.Frozen} in {budget.WindowTicks} ({worst.Script}: "
                 + string.Join(" ", worst.Hits.Select(h => $"{h.Attack}@{h.Tick}+{h.HitStop}")) + ")");
             Assert.True(tried > 50, $"{set.Branch}: only {tried} strings could be played");
+            Assert.True(after > 50, $"{set.Branch}: only {after} strings with actions after the ultimate could be played");
             Assert.True(clipped.Count == 0, $"{set.Branch}: " + string.Join("; ", clipped.Take(5)));
         }
     }
@@ -83,7 +86,7 @@ public sealed class UltimateFreezeBudgetTests(ITestOutputHelper output)
     {
         // The same strings with the budget lowered to just under the ultimates' own freezes must report clipped hits.
         var set = Sets()[0];
-        var hits = Play(set, [new Act(Kind.Left)]);
+        var hits = Play(set, [new Act(Kind.Left)], []);
         Assert.NotNull(hits);
         var world = WorldHits(hits);
         Assert.Contains(world, h => h.Attack.StartsWith(set.Ultimate, StringComparison.Ordinal));
@@ -99,6 +102,15 @@ public sealed class UltimateFreezeBudgetTests(ITestOutputHelper output)
             yield return [a];
             foreach (var b in acts) yield return [a, b];
         }
+    }
+
+    /// <summary>Up to two actions before the ultimate and up to two after it, three at most in all.</summary>
+    private static IEnumerable<(List<Act> Before, List<Act> After)> Scripts(List<Act> acts)
+    {
+        var strings = Strings(acts).ToList();
+        foreach (var before in strings)
+            foreach (var after in strings)
+                if (before.Count + after.Count <= 3) yield return (before, after);
     }
 
     /// <summary>Each base-plus-branch set with its ultimate, its key skills on keys 1 to 8 and the ultimate on key 9.</summary>
@@ -128,20 +140,30 @@ public sealed class UltimateFreezeBudgetTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Plays the script from rest, each action pressed on every tick until it starts, then key 9 until the ultimate starts, then
-    /// lets it run out. Every hit lands on its first live tick (gameplay ticks). Null when an action or the ultimate can't start.
+    /// Plays <paramref name="before"/> from rest, each action pressed on every tick until it starts, then key 9 until the
+    /// ultimate starts; then idles to the ultimate's first cancel tick and plays <paramref name="after"/> the same way, and
+    /// lets everything run out. Every hit lands on its first live tick (gameplay ticks). Null when an action or the ultimate
+    /// can't start.
     /// </summary>
-    private static List<Hit>? Play(Set set, List<Act> script)
+    private static List<Hit>? Play(Set set, List<Act> before, List<Act> after)
     {
         var sim = new AttackSim(set.Attacks, set.Dodge, skills: buffer =>
         {
             var input = new SkillInput(set.Data, id => set.Skills.GetValueOrDefault(id), set.Input);
             return new BufferedSkillActions(buffer, input, new SkillUser(set.Mp), set.SlotSkill, launchSkillId: set.Launcher, wrathFull: () => true);
         });
-        foreach (var act in script)
+        foreach (var act in before)
             if (!Do(sim, set, act)) return null;
         if (!Key(sim, set, UltimateSlot)) return null;
-        for (var i = 0; i < set.Skills[set.Ultimate].Frames.TotalTicks + MaxWait; i++) sim.Tick();
+        var ultimate = set.Skills[set.Ultimate];
+        if (after.Count > 0)
+        {
+            while (sim.Motor.Chain.Skill == ultimate && sim.Motor.Chain.Tick < ultimate.ExitTicks - 1) sim.Tick();
+            foreach (var act in after)
+                if (!Do(sim, set, act)) return null;
+        }
+        // Long enough for the ultimate or the last action after it to run out.
+        for (var i = 0; i < Math.Max(ultimate.Frames.TotalTicks, set.Skills.Values.Max(s => s.TotalTicks)) + MaxWait; i++) sim.Tick();
         var hits = new List<Hit>();
         foreach (var r in sim.Log)
         {

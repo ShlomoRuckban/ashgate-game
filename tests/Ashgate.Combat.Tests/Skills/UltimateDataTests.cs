@@ -61,14 +61,17 @@ public class UltimateDataTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Branch_b_is_a_long_multi_hit_flurry_super_armored_from_its_start_through_its_finisher()
+    public void Branch_b_is_a_long_multi_hit_flurry_super_armored_from_its_first_cut_through_its_finisher()
     {
         var skills = Skills();
         var b = skills.Single(s => s.Id == UltimateB);
         Assert.True(b.Hits.Count >= 8, $"{b.Hits.Count} hits");
         Assert.False(b.SuperArmorWindow.IsEmpty);
-        Assert.Equal(0, b.SuperArmorWindow.Start);
-        // Its text says nothing staggers it: no hit may cut the flurry short and waste the spent gauge.
+        // Like A, its startup can be interrupted (no panic button; the gauge is kept), and the armor starts with the first cut.
+        foreach (var w in new[] { b.GuardWindow, b.InvulnerableWindow })
+            Assert.True(w.IsEmpty || w.Start >= b.ActiveTicks.Start, $"{w} protects the startup (first active tick {b.ActiveTicks.Start})");
+        Assert.Equal(b.ActiveTicks.Start, b.SuperArmorWindow.Start);
+        // Its text says nothing staggers it once the first cut lands: no hit may cut the flurry short and waste the spent gauge.
         Assert.True(b.SuperArmorWindow.End >= b.Hits.Max(h => h.Window.End), $"the super armor {b.SuperArmorWindow} ends before the last hit");
         // A hits everything around it; B hits only in front, so on one target it deals more.
         var a = skills.Single(s => s.Id == UltimateA);

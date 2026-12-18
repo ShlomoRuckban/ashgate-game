@@ -12,7 +12,7 @@ public partial class SkillBuffData : Resource
     [Export(PropertyHint.Range, "0,100,1,suffix:%")] public int DamagePercent { get; set; } = Defaults.DamagePercent;
 
     /// <summary>Percent taken off every landed hit on the user while it runs.</summary>
-    [Export(PropertyHint.Range, "0,100,1,suffix:%")] public int DamageResistancePercent { get; set; } = Defaults.DamageResistancePercent;
+    [Export(PropertyHint.Range, "0,75,1,suffix:%")] public int DamageResistancePercent { get; set; } = Defaults.DamageResistancePercent;
 
     [Export(PropertyHint.Range, "1,36000,1,suffix:ticks")] public int DurationTicks { get; set; } = Defaults.DurationTicks;
 

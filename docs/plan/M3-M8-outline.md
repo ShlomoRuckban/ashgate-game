@@ -41,6 +41,8 @@ Refined in M5.0: the tasks, acceptance criteria and dependencies are in [`M5-ski
 
 ## M6: Loot and progression
 
+Refined in M6.0: the tasks, acceptance criteria and dependencies are in [`M6-loot.md`](M6-loot.md), which replaces this outline for M6 (M6.1 is split into `a`/`b`/`c`, M6.3 and M6.5 into `a`/`b`/`c`, M6.2, M6.4 and M6.6 into `a`/`b`, each with an engine-free part first). The skill tree reset stays free in M6 as a working assumption (question 1 there, on #52). The original outline:
+
 - M6.1: Item and rarity data; drop tables (chances tuned later).
 - M6.2: Shared ground drops, R to pick up, rarity beams.
 - M6.3: Inventory and equipment UI.

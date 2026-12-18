@@ -75,8 +75,8 @@ public sealed class PlayerBackendClient : IDisposable
         {
             return none;
         }
-        var sent = _session;
-        var result = await _http.SendAsync(BackendOperations.Logout, null, null, Authorize, ct).ConfigureAwait(false);
+        var sent = _session!;
+        var result = await _http.SendAsync(BackendOperations.Logout, null, null, h => Bearer(h, sent.Token), ct).ConfigureAwait(false);
         // A login that finished while this logout was out keeps its own session.
         if (result.IsOk || result.Failure == BackendFailure.Unauthorized)
         {
@@ -143,7 +143,9 @@ public sealed class PlayerBackendClient : IDisposable
         ? BackendResult.Fail(BackendFailure.Unauthorized, null, $"{op.Method} {op.PathTemplate}: not logged in.")
         : null;
 
-    private void Authorize(HttpRequestHeaders headers) => headers.Authorization = new AuthenticationHeaderValue("Bearer", _session?.Token);
+    private void Authorize(HttpRequestHeaders headers) => Bearer(headers, _session?.Token);
+
+    private static void Bearer(HttpRequestHeaders headers, string? token) => headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
 
     public void Dispose() => _http.Dispose();
 

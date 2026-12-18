@@ -221,6 +221,21 @@ public sealed class FailureTests
     }
 
     [Fact]
+    public async Task A_cookie_from_an_answer_is_never_sent_back()
+    {
+        var character = Samples.Character;
+        var ok = $"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {character.Length}\r\nConnection: close\r\n";
+        using var backend = new OneShotServer(ok + "Set-Cookie: sid=from-backend; Path=/\r\n\r\n" + character, ok + "\r\n" + character);
+        using var client = new GameServerBackendClient(new BackendClientOptions { BaseUrl = new Uri($"http://127.0.0.1:{backend.Port}/") }, Samples.ServerKey);
+
+        Assert.True((await client.GetCharacterAsync(Samples.CharacterId)).IsOk);
+        Assert.True((await client.GetCharacterAsync(Samples.CharacterId)).IsOk);
+
+        var requests = await backend.Requests;
+        Assert.DoesNotContain("sid=from-backend", requests[1]);
+    }
+
+    [Fact]
     public async Task A_garbled_answer_reaches_the_message_as_one_bounded_line()
     {
         // .NET quotes the bad status line in its exception message.
@@ -262,11 +277,25 @@ public sealed class OneShotServer : IDisposable
 {
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
 
-    public OneShotServer(string rawResponse)
+    /// <summary>Answers one connection per raw response, in order.</summary>
+    public OneShotServer(params string[] rawResponses)
     {
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-        Received = Task.Run(async () =>
+        Requests = Task.Run(async () =>
+        {
+            var requests = new List<string>();
+            foreach (var rawResponse in rawResponses)
+            {
+                requests.Add(await AnswerOneAsync(rawResponse));
+            }
+            return requests;
+        });
+        Received = Requests.ContinueWith(t => t.Result[0], TaskScheduler.Default);
+    }
+
+    private async Task<string> AnswerOneAsync(string rawResponse)
+    {
         {
             using var socket = await _listener.AcceptTcpClientAsync();
             var stream = socket.GetStream();
@@ -288,13 +317,16 @@ public sealed class OneShotServer : IDisposable
             var bytes = System.Text.Encoding.UTF8.GetBytes(rawResponse);
             await stream.WriteAsync(bytes);
             return text.ToString();
-        });
+        }
     }
 
     public int Port { get; }
 
-    /// <summary>The raw request, once one arrives.</summary>
+    /// <summary>The first raw request, once it arrives.</summary>
     public Task<string> Received { get; }
+
+    /// <summary>Every raw request, once all have arrived.</summary>
+    public Task<List<string>> Requests { get; }
 
     public void Dispose() => _listener.Stop();
 }

@@ -59,7 +59,7 @@ public class BackendResult
     /// <summary>What went wrong, for logs: the backend's problem title and detail, or the client's reason. Never holds a token or key.</summary>
     public string? Message { get; }
 
-    /// <summary>Field errors of an <see cref="BackendFailure.Invalid"/> answer, by field name.</summary>
+    /// <summary>Field errors from the failure answer's problem body, by field name (mostly an <see cref="BackendFailure.Invalid"/> answer's).</summary>
     public IReadOnlyDictionary<string, string[]> Errors { get; }
 
     internal static BackendResult Ok(int status) => new(BackendFailure.None, status, null, null);

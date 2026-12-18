@@ -30,10 +30,12 @@ internal sealed class BackendHttp : IDisposable
     // No redirects: .NET forwards custom headers such as the server key to the redirect's host, and the answer from there
     // would read as the backend's. A 3xx is an UnexpectedStatus instead. A bounded connection lifetime lets a long-running
     // server pick up a moved backend. No system proxy: the server key would pass through it, in clear text over http.
+    // No cookies: the contract has none, and one kept from an answer would ride along after a logout.
     private static SocketsHttpHandler OwnHandler() => new()
     {
         AllowAutoRedirect = false,
         UseProxy = false,
+        UseCookies = false,
         PooledConnectionLifetime = TimeSpan.FromMinutes(5),
     };
 

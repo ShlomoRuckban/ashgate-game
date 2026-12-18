@@ -8,7 +8,7 @@ public sealed record BackendClientOptions
     /// <summary>The backend's absolute http or https address; may carry a path (<c>https://host/api/</c>).</summary>
     public Uri? BaseUrl { get; init; }
 
-    /// <summary>How long one call may take before it counts as <see cref="BackendFailure.Unreachable"/>. Null or not positive: <see cref="DefaultTimeout"/>.</summary>
+    /// <summary>How long one call may take before it counts as <see cref="BackendFailure.Unreachable"/>. Null or not positive: <see cref="DefaultTimeout"/>. Over <see cref="MaxTimeout"/>: the client's constructor throws.</summary>
     public TimeSpan? Timeout { get; init; }
 
     /// <summary>The longest timeout <see cref="HttpClient"/> takes.</summary>

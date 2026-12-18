@@ -57,10 +57,13 @@ public sealed class GameServerBackendClient : IDisposable
     /// <see cref="BackendFailure.NotFound"/>, <see cref="BackendFailure.Conflict"/> and <see cref="BackendFailure.Rejected"/> mean
     /// nothing was stored by this call. Any other failure, or cancelling the call, may have stored the write, possibly later
     /// than a fresh read shows. So after such a failure, send the exact same request again (same values and version, with a
-    /// delay between tries) until an Ok or a Conflict settles it: the version lets at most one of them be stored, and a
-    /// Conflict on the resend means the first one landed only if nothing else wrote the character meanwhile. Progress and
-    /// skill writes share the version, so keep at most one write in flight per character across both. Any other answer to a
-    /// resend says nothing about the first try: stop writing that character until the fault is fixed. Never fold new gains
+    /// delay between tries) while the answer is <see cref="BackendFailure.Unreachable"/> or <see cref="BackendFailure.UnexpectedStatus"/>
+    /// (a 5xx). The version lets at most one of them be stored. Ok settles it as stored. A Conflict on a resend means the
+    /// stored version moved past the one sent, so the first try can no longer land: read the character, and if it holds what
+    /// was sent the write landed; otherwise something else wrote it, so log that loudly and redo the write from the fresh
+    /// read. Progress and skill writes share the version, so keep at most one write in flight per character across both.
+    /// Any other answer to a resend says nothing about the first try: stop writing that character until the fault is fixed.
+    /// The client reads every 409 as a stale version. Never fold new gains
     /// into a write while an earlier one is unsettled. The values are absolute, so a new write starts from the last stored
     /// state, never from older totals.
     /// </summary>

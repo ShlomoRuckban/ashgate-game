@@ -122,6 +122,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
 
     public int HitsTaken { get; private set; }
 
+    /// <summary>The HP landed hits took off it (not their damage once it is empty).</summary>
     public int DamageTaken { get; private set; }
 
     public HitEvent? LastHit { get; private set; }
@@ -135,7 +136,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     /// <summary>Where the dummy goes back to after falling out: where it was at <c>_Ready</c> or last <see cref="Teleport"/>.</summary>
     public Vector3 SpawnPoint => _spawnPoint;
 
-    /// <summary>Raised for every resolved hit on this dummy.</summary>
+    /// <summary>Raised for every resolved hit on this dummy, with its damage before the cut to the HP it lost (use <see cref="HitPipeline.HitResolved"/> for that).</summary>
     public event Action<HitEvent>? HitReceived;
 
     public override void _Ready()
@@ -285,13 +286,26 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     /// <summary>The text over the dummy (placeholder, see PROVENANCE.md).</summary>
     public static string HpText(TargetHealth health) => $"HP {health.Hp} / {health.MaxHp}";
 
+    /// <summary>
+    /// The HP the latest applied hit took off (no overkill: the HP it had left, since the dummy refills instead of dying), so
+    /// the hit pipeline reports that as the hit's damage; 0 for a landed one that took none, null for one that didn't land.
+    /// </summary>
+    public int? LastHitHpLost { get; private set; }
+
+    /// <summary>The latest applied hit landed while the dummy was at 0 HP, waiting to refill (it shows no number).</summary>
+    public bool LastHitFoundNoHp { get; private set; }
+
     public void ApplyHit(HitEvent hit)
     {
-        if (hit.Outcome == HitOutcome.Hit)
+        LastHitHpLost = null;
+        LastHitFoundNoHp = false;
+        if (hit.Outcome.Lands())
         {
             HitsTaken++;
-            DamageTaken += hit.Damage;
-            Health.TakeDamage(hit.Damage, hit.Tick);
+            LastHitFoundNoHp = Health.Hp == 0;
+            LastHitHpLost = Health.TakeDamage(hit.Damage, hit.Tick);
+            // The HP it lost, like the attacker's DamageDealt and an enemy's DamageTaken.
+            DamageTaken += LastHitHpLost.Value;
         }
         LastHit = hit;
         LastHitOwnTick = _state.Tick;

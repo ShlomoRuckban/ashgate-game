@@ -112,6 +112,10 @@ public partial class SkillFile : Resource
     /// <summary>A passive skill's effects: entry i is rank i + 1's; a rank without an entry has the rank below's.</summary>
     [Export] public SkillPassiveData[] Passive { get; set; } = [];
 
+    /// <summary>An ultimate's timed buff on its user, from its first active tick; none when null.</summary>
+    [ExportGroup("Ultimate")]
+    [Export] public SkillBuffData? Buff { get; set; }
+
     /// <summary>The skill as engine-free data, not sanitized yet. A missing entry or a bad sequence gets a line in <paramref name="problems"/>.</summary>
     public SkillData ToData(List<string> problems)
     {
@@ -163,6 +167,7 @@ public partial class SkillFile : Resource
             RunBlastIntervalTicks = RunBlastIntervalTicks,
             RunStallTicks = RunStallTicks,
             RunStallShare = RunStallShare,
+            Buff = Buff?.ToBuff(),
             MaxRank = MaxRank,
             Ranks = (Ranks ?? []).Select((rank, i) =>
             {

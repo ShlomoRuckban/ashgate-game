@@ -140,6 +140,13 @@ public class BossAvoidabilityTests
         Assert.Equal(34 + 6, BossAvoidabilityRules.CommitLock(stuck.Resolve(1)));
         var air = stuck with { Sequence = null, Role = Ashgate.Combat.Skills.SkillRole.Normal, StartsOn = Ashgate.Combat.Skills.SkillStart.Air };
         Assert.Equal(34, BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), chain, Body, skills: [air]).CommitLockTicks);
+        // An ultimate is left out of the lock: a full Wrath gauge makes it a rare commitment the player picks.
+        var ultimate = (stuck with
+        {
+            Id = "warrior.ult", Sequence = null, Role = Ashgate.Combat.Skills.SkillRole.Ultimate, Section = Ashgate.Combat.Skills.SkillSection.BranchA,
+            MpCost = 0, CooldownTicks = 0,
+        }).Sanitized(out _);
+        Assert.Equal(34, BossAvoidabilityRules.FromPlayer(new DodgeTuning(), new MovementTuning(), new ReactionTuning(), chain, Body, skills: [ultimate]).CommitLockTicks);
     }
 
     [Fact]

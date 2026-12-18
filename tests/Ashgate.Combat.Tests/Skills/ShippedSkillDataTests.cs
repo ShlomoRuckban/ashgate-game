@@ -328,7 +328,8 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     /// <summary>
     /// Protected windows (guard, super armor, invulnerable) run on the skill's own ticks, so the user's own hit-stop stretches
     /// them in real time: each shipped skill's protected run plus the hit-stop of every hit live inside it stays inside the
-    /// cap, at every rank and pick. Super armor keeps a resistance well under 100% (at most 50, a working assumption).
+    /// cap, at every rank and pick. Ultimates are left out of the cap (a full Wrath gauge gates them). Super armor keeps a
+    /// resistance well under 100% (at most 50, a working assumption).
     /// </summary>
     [Fact]
     public void Every_shipped_protected_run_stays_under_the_cap_in_world_ticks_and_super_armor_well_under_100()
@@ -338,7 +339,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         {
             var windows = new[] { skill.GuardWindow, skill.ProtectedSuperArmorWindow, skill.InvulnerableWindow }.Where(w => !w.IsEmpty).ToList();
             if (!skill.SuperArmorWindow.IsEmpty) Assert.InRange(skill.SuperArmorResistance, 0, 50);
-            if (windows.Count == 0) continue;
+            if (windows.Count == 0 || skill.Role == SkillRole.Ultimate) continue;
             // From the first protected tick to the last, gaps counted too: never shorter than the real run.
             var span = new TickWindow(windows.Min(w => w.Start), windows.Max(w => w.End));
             foreach (var use in skill.AllVariants())

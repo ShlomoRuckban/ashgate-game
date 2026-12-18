@@ -70,6 +70,14 @@ public class SkillUserTests
     }
 
     [Fact]
+    public void An_ultimates_press_without_a_full_gauge_is_used_up_so_a_later_fill_cant_fire_it()
+    {
+        var user = NewUser();
+        Assert.True(user.UsesUpPress(Ultimate, airborne: false, wrathFull: false));
+        Assert.False(user.UsesUpPress(Ultimate, airborne: false, wrathFull: true));
+    }
+
+    [Fact]
     public void Refused_in_the_wrong_place()
     {
         var user = NewUser();
@@ -266,7 +274,6 @@ public class SkillUserTests
         var user = NewUser();
         Assert.False(user.UsesUpPress(Lunge1, false, false));
         Assert.False(user.UsesUpPress(null, false, false));
-        Assert.False(user.UsesUpPress(Ultimate, false, wrathFull: false));
         Assert.False(user.UsesUpPress(Lunge1, true, false));
     }
 

@@ -218,6 +218,8 @@ public partial class SkillWindow : GatedPanel
         Message.Text = p.Tree.ChooseBranch(branch, p.Level.Level) == SkillTreeResult.Done
             ? $"{BranchName(p, branch)} chosen: its skills can be learned now."
             : $"{BranchName(p, branch)}: {Refusal(p.Tree.CanChooseBranch(branch, p.Level.Level))}.";
+        // The Wrath gauge shows, empty, from the tick the branch is chosen.
+        PlayerController.Local?.SyncWrath();
         Refresh();
     }
 
@@ -577,8 +579,9 @@ public partial class SkillWindow : GatedPanel
             if (row.Passive is { } passive)
             {
                 // A passive has no cost, cooldown or hits: its line lists what it does (rank 1's until learned) and the next rank's.
-                parts.Add("passive: " + SkillWindowView.Describe(passive));
-                if (row.NextPassive is { } next) parts.Add($"at rank {row.Rank + 1}: " + SkillWindowView.Describe(next));
+                var wrathMax = Progress?.Wrath.Gauge.Max ?? SkillCatalog.Current.Wrath.Max;
+                parts.Add("passive: " + SkillWindowView.Describe(passive, wrathMax));
+                if (row.NextPassive is { } next) parts.Add($"at rank {row.Rank + 1}: " + SkillWindowView.Describe(next, wrathMax));
             }
             else
             {

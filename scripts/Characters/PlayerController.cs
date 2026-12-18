@@ -257,14 +257,61 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>
     /// The state the resolver decides hits by, with the raised guard or a skill's guard window (null when neither is up), the
     /// posture (attacks pass over a floored, getting-up or dead player), the HP left (a hit takes at most that), the running
-    /// skill's super armor, and the learned passives' damage resistance with the fraction it carries.
+    /// skill's super armor, the learned passives' damage resistance with the fraction it carries, and a running ultimate buff's.
     /// </summary>
     public TargetSnapshot HitState => new(IsInvulnerable, GodMode || ImmuneAfterRun, Team, _motor.Posture,
         Guard: _motor.GuardFor(FreshGuardPressTick, SkillStartTick), HpLeft: Life.Hp, SuperArmor: _motor.SuperArmorResistance,
-        DamageResistance: Passives.DamageResistancePercent, DamageCarry: Life.DamageCarry);
+        DamageResistance: Passives.DamageResistancePercent, DamageCarry: Life.DamageCarry, BuffResistance: _skillProgress?.Wrath.DamageResistancePercent ?? 0);
 
-    /// <summary>The learned passives' damage percent, which the hit pipeline adds to every basic attack this player opens.</summary>
-    public int DamagePercent => Passives.DamagePercent;
+    /// <summary>
+    /// The learned passives' damage percent plus a running ultimate buff's, which the hit pipeline adds to every basic attack
+    /// this player opens (skills take the same sum in their use snapshot).
+    /// </summary>
+    public int DamagePercent => Math.Min(SkillData.MaxDamagePercent, Passives.DamagePercent + (_skillProgress?.Wrath.DamagePercent ?? 0));
+
+    /// <summary>This player's Wrath gauge and ultimate buff (session progress), or null before the motor is built.</summary>
+    public PlayerWrath? Wrath => _skillProgress?.Wrath;
+
+    /// <summary>
+    /// Keeps the Wrath record in step with the tree: the gauge unlocks, empty, once a branch is chosen (and locks without one),
+    /// and a running buff's damage joins the skills' use snapshots. Called every tick and right after a tree change.
+    /// </summary>
+    public void SyncWrath()
+    {
+        if (_skillProgress is not { } progress) return;
+        progress.Wrath.SyncBranch(progress.Tree.Branch is not null);
+        progress.Tree.SetBuffDamagePercent(progress.Wrath.DamagePercent);
+    }
+
+    /// <summary>World (physics) tick of the latest ultimate's first active tick (the gauge emptied), or -1.</summary>
+    public long LastUltimateTick { get; private set; } = -1;
+
+    /// <summary>Ultimates that reached their first active tick with a full gauge since this body was built.</summary>
+    public int UltimatesFired { get; private set; }
+
+    // The player's own presses that end a running skill: an ultimate cut short by one in its startup spends the gauge.
+    private const MotorEvents OwnActions = MotorEvents.AttackStarted | MotorEvents.DodgeStarted | MotorEvents.GuardStarted | MotorEvents.Jumped;
+
+    /// <summary>One gameplay tick of the Wrath record, after the motor's step: the ultimate's first active tick and the buff's count.</summary>
+    private void StepWrath()
+    {
+        if (_skillProgress is not { } progress) return;
+        var events = progress.Wrath.Step(_motor.Chain.Skill, _motor.Chain.Tick, (LastEvents & OwnActions) != 0,
+            started: (LastEvents & MotorEvents.SkillStarted) != 0);
+        if ((events & WrathEvents.UltimateRefused) != 0)
+        {
+            // Before the hitboxes step: the refused ultimate opens none.
+            LastEvents |= _motor.EndSkill();
+            CancelHitboxes();
+        }
+        if ((events & WrathEvents.UltimateFired) != 0)
+        {
+            UltimatesFired++;
+            LastUltimateTick = (long)Engine.GetPhysicsFrames();
+            ShowUltimateFlash(_motor.Chain.Skill);
+        }
+        SyncWrath();
+    }
 
     private SkillTree? _passiveTree;
     private int _passiveRevision = -1;
@@ -400,6 +447,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _EnterTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
+        RunState.Started += OnRunStarted;
         // On first entry _Ready sets it (the input is found there); this restores it when the player re-enters the tree.
         if (_input is not null)
         {
@@ -411,6 +459,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _ExitTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
+        RunState.Started -= OnRunStarted;
         // Not EndPassThrough: siblings may already be out of the tree, so their positions can't be read.
         foreach (var pushed in _pushedByMovementSkill) DropCollisionException(pushed.Body);
         _pushedByMovementSkill.Clear();
@@ -422,6 +471,14 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>A Q press kept through hit-stop is a buffered press too: clearing the input buffer drops it.</summary>
     private void DropPendingGuardPress() => _pendingGuardPressTick = -1;
+
+    /// <summary>A run this player takes part in starts: the Wrath gauge starts empty and any buff ends.</summary>
+    private void OnRunStarted(Ashgate.Combat.Run.RunTracker run)
+    {
+        if (run.StatsOf(GetInstanceId()) is null || _skillProgress is not { } progress) return;
+        progress.Wrath.OnRunStart();
+        SyncWrath();
+    }
 
     private void BuildMotor()
     {
@@ -489,9 +546,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (movement.Count > 1) problems.Add($"more than one movement skill ({string.Join(", ", movement)}); a long dodge becomes '{movement[0]}'");
         foreach (var p in problems.Skip(catalog.Problems.Count)) GD.PushWarning($"[player] {Name}: {p}");
         SkillDataProblems = problems;
-        // No Wrath gauge exists in the game yet, so none is passed.
-        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch, movementSkillId: movement.FirstOrDefault());
+        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch,
+            wrathFull: () => progress.Wrath.Gauge.IsFull, movementSkillId: movement.FirstOrDefault());
+        progress.Wrath.OnNewBody();
         SyncPassives();
+        SyncWrath();
     }
 
     private ResolvedSkill? ResolveSkill(string id) => _skillProgress is { } p && p.Tree.TryResolve(id, out var skill) ? skill : null;
@@ -666,6 +725,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         Life.Step();
         // Picks up tree changes since the last tick that no caller synced, before any hit this tick reads the HP.
         SyncPassives();
+        SyncWrath();
         UpdateReviveCue();
         // One motor step per gameplay tick: none while the clock is paused.
         if (input.Tick == _lastStepTick)
@@ -709,6 +769,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             downAttacks,
             skills);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
+        StepWrath();
         if ((LastEvents & MotorEvents.SkillStarted) != 0)
         {
             SkillStartTick = (long)Engine.GetPhysicsFrames();
@@ -932,6 +993,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             HitsDealt++;
             DamageDealt += hit.Damage;
+            // The pipeline has already cut the event's damage to the HP the target lost (IHittable.LastHitHpLost).
+            if (_skillProgress is { } progress) progress.Wrath.OnHitDealt(hit.Damage, !progress.NonFillingAttackIds.Contains(hit.AttackId));
         }
         LastHitDealt = hit;
         if (IsMovementSkillHit(hit))
@@ -1144,6 +1207,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     public void ApplyHit(HitEvent hit)
     {
+        // Read before the hit's reaction can cut the ultimate short: hits taken while it runs fill nothing.
+        var duringOwnUltimate = _motor.Chain.Skill?.Data.Role == SkillRole.Ultimate;
+        var hpLost = 0;
+        var killed = false;
         if (hit.Outcome.Lands())
         {
             HitsTaken++;
@@ -1165,12 +1232,21 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             }
             if (hit.DamageCarry is { } carry) Life.KeepDamageCarry(carry);
             var life = Life.TakeDamage(hit.Damage, hit.Tick, RunState.Current);
-            if ((life & LifeEvents.DamageTaken) != 0) TookDamage?.Invoke(Life.LastDamageTaken);
-            if ((life & LifeEvents.Died) != 0) OnDied((life & LifeEvents.Out) != 0);
+            if ((life & LifeEvents.DamageTaken) != 0)
+            {
+                hpLost = Life.LastDamageTaken;
+                TookDamage?.Invoke(Life.LastDamageTaken);
+            }
+            killed = (life & LifeEvents.Died) != 0;
+            // Before OnDied, which empties the gauge for every death.
+            _skillProgress?.Wrath.OnHitTaken(hit.Outcome, hpLost, killed, duringOwnUltimate, Passives);
+            if (killed) OnDied((life & LifeEvents.Out) != 0);
         }
         else
         {
             HitsAvoided++;
+            // One roll per enemy hit a perfect guard catches (the authority's seeded RNG).
+            _skillProgress?.Wrath.OnHitTaken(hit.Outcome, 0, killed: false, duringOwnUltimate, Passives);
         }
         if (hit.Outcome is HitOutcome.Blocked or HitOutcome.PerfectGuard) HitsGuarded++;
         if (hit.Outcome == HitOutcome.PerfectGuard) PerfectGuards++;
@@ -1189,6 +1265,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         _motor.Die();
         Deaths++;
+        // Death empties the Wrath gauge and ends a running buff.
+        _skillProgress?.Wrath.OnDeath();
+        SyncWrath();
         CancelHitboxes();
         FreshGuardPressTick = -1;
         _input?.ClearBuffer();
@@ -1375,9 +1454,90 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _runBlastCueUntilTick = _lastStepTick + RunBlastCueTicks;
     }
 
+    /// <summary>Ticks the placeholder ultimate flash (a bright sphere around the body) shows from the ultimate's first active tick.</summary>
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int UltimateFlashTicks { get; set; } = 8;
+
+    private MeshInstance3D? _ultimateFlash;
+    private long _ultimateFlashUntilTick = long.MinValue;
+    private MeshInstance3D? _buffAura;
+
+    /// <summary>The placeholder ultimate flash is showing.</summary>
+    public bool UltimateFlashShown => _ultimateFlash?.Visible == true;
+
+    /// <summary>The placeholder buff aura (a coloured column around the body) is showing: an ultimate's buff runs.</summary>
+    public bool BuffAuraShown => _buffAura?.Visible == true;
+
+    private static MeshInstance3D CueMesh(string name, Mesh mesh, Color colour) => new()
+    {
+        Name = name,
+        Mesh = mesh,
+        CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        Visible = false,
+        MaterialOverride = new StandardMaterial3D
+        {
+            AlbedoColor = colour,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        },
+    };
+
+    /// <summary>The flash's radius in metres: the ultimate's farthest hitbox corner on the ground plane, 2.2 m without hits.</summary>
+    public float UltimateFlashRadius { get; private set; }
+
+    private static float FlashReach(ResolvedSkill? skill)
+    {
+        if (skill is null || skill.Hits.Count == 0) return 2.2f;
+        return skill.Hits.Max(h =>
+        {
+            var o = h.Hit.HitboxOffset;
+            var s = h.Hit.HitboxSize;
+            return MathF.Sqrt(o.X * o.X + o.Z * o.Z) + MathF.Sqrt(s.X * s.X + s.Z * s.Z) / 2f;
+        });
+    }
+
+    private void ShowUltimateFlash(ResolvedSkill? skill)
+    {
+        if (UltimateFlashTicks <= 0) return;
+        if (_ultimateFlash is null)
+        {
+            _ultimateFlash = CueMesh("UltimateFlash", new SphereMesh { Radius = 1f, Height = 2f }, new Color(1f, 0.95f, 0.8f, 0.45f));
+            _ultimateFlash.Position = new Vector3(0, 1f, 0);
+            AddChild(_ultimateFlash);
+        }
+        UltimateFlashRadius = FlashReach(skill);
+        _ultimateFlash.Scale = Vector3.One * UltimateFlashRadius;
+        _ultimateFlash.Visible = true;
+        _ultimateFlashUntilTick = _lastStepTick + UltimateFlashTicks;
+    }
+
+    /// <summary>The aura's colour per buff kind: red for damage, steel blue for resistance (placeholder).</summary>
+    private static Color AuraColour(UltimateBuff buff) =>
+        buff.DamagePercent >= buff.DamageResistancePercent ? new Color(0.95f, 0.25f, 0.15f, 0.3f) : new Color(0.35f, 0.6f, 0.95f, 0.3f);
+
+    private void UpdateWrathCues()
+    {
+        if (_ultimateFlash is not null) _ultimateFlash.Visible = _lastStepTick < _ultimateFlashUntilTick;
+        var buff = _skillProgress?.Wrath.Buff;
+        if (buff is null)
+        {
+            if (_buffAura is not null) _buffAura.Visible = false;
+            return;
+        }
+        if (_buffAura is null)
+        {
+            _buffAura = CueMesh("BuffAura", new CylinderMesh { TopRadius = 0.75f, BottomRadius = 0.75f, Height = 2.1f }, AuraColour(buff));
+            _buffAura.Position = new Vector3(0, 1.05f, 0);
+            AddChild(_buffAura);
+        }
+        ((StandardMaterial3D)_buffAura.MaterialOverride).AlbedoColor = AuraColour(buff);
+        _buffAura.Visible = true;
+    }
+
     private void UpdateVisual()
     {
         SyncShieldPlace();
+        UpdateWrathCues();
         if (_runBlastCue is not null) _runBlastCue.Visible = _lastStepTick < _runBlastCueUntilTick;
         // Stow first: on the tick an attack press draws, the swing's pose must win.
         // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.

@@ -12,7 +12,8 @@ namespace Ashgate.Skills;
 /// <summary>
 /// The skill data the game loads once per session: every <see cref="SkillFile"/> and <see cref="SkillTreeFile"/> in
 /// <c>config/skills/</c> (sanitized with <c>config/skill_limits.tres</c>), the skill input timing
-/// (<c>config/skill_input.tres</c>), the MP numbers (<c>config/player_mp.tres</c>) and the levels (<c>config/levels.tres</c>). A missing or broken file falls
+/// (<c>config/skill_input.tres</c>), the MP numbers (<c>config/player_mp.tres</c>), the levels (<c>config/levels.tres</c>) and the Wrath gauge
+/// (<c>config/wrath.tres</c>). A missing or broken file falls
 /// back to the defaults with a line in <see cref="Data.Problems"/>, also pushed as a warning.
 /// </summary>
 public static class SkillCatalog
@@ -22,6 +23,7 @@ public static class SkillCatalog
     public const string MpPath = "res://config/player_mp.tres";
     public const string LimitsPath = "res://config/skill_limits.tres";
     public const string LevelsPath = "res://config/levels.tres";
+    public const string WrathPath = "res://config/wrath.tres";
 
     /// <summary>The Guard (Q)'s data, which the player loads too; a skill's perfect-guard window must be shorter than the Guard's.</summary>
     public const string GuardPath = "res://config/guard.tres";
@@ -32,9 +34,10 @@ public static class SkillCatalog
     /// <param name="Names">Each skill's window name by skill id, from its file (<see cref="SkillFile.DisplayName"/>).</param>
     /// <param name="Descriptions">Each skill's window description by skill id, from its file (<see cref="SkillFile.Description"/>).</param>
     /// <param name="Levels">The level curve, skill points and level gains (<c>config/levels.tres</c>), sanitized.</param>
+    /// <param name="Wrath">The Wrath gauge's numbers (<c>config/wrath.tres</c>), sanitized.</param>
     public sealed record Data(IReadOnlyList<SkillData> Skills, IReadOnlyDictionary<string, SkillTreeData> Trees, SkillInputTuning Input, MpTuning Mp,
         SkillLimits Limits, IReadOnlyList<string> Problems, IReadOnlyDictionary<string, string> Names, IReadOnlyDictionary<string, string> Descriptions,
-        LevelTuning Levels)
+        LevelTuning Levels, WrathTuning Wrath)
     {
         /// <summary>The window name of <paramref name="skillId"/>: its file's, else made from the id (<see cref="NameFromId"/>).</summary>
         public string NameOf(string skillId) => Names.TryGetValue(skillId, out var name) ? name : NameFromId(skillId);
@@ -70,6 +73,8 @@ public static class SkillCatalog
         problems.AddRange(mpProblems.Select(p => $"mp: {p}"));
         var levels = (Read<LevelData>(LevelsPath, problems)?.ToTuning() ?? new LevelTuning()).Sanitized(out var levelProblems);
         problems.AddRange(levelProblems.Select(p => $"levels: {p}"));
+        var wrath = (Read<WrathData>(WrathPath, problems)?.ToTuning() ?? new WrathTuning()).Sanitized(out var wrathProblems);
+        problems.AddRange(wrathProblems.Select(p => $"wrath: {p}"));
 
         var skills = new List<SkillData>();
         var trees = new Dictionary<string, SkillTreeData>();
@@ -106,7 +111,7 @@ public static class SkillCatalog
             }
         }
         foreach (var line in problems) GD.PushWarning($"[skills] {line}");
-        return new Data(skills, trees, input, mp, limits, problems, names, descriptions, levels);
+        return new Data(skills, trees, input, mp, limits, problems, names, descriptions, levels, wrath);
     }
 
     /// <summary>A skill name made from a skill id: its last segment, first letter upper case (<c>warrior.launcher</c> is "Launcher").</summary>

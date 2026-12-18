@@ -25,7 +25,14 @@ public interface IHittable
 
     /// <summary>
     /// The HP the latest <see cref="ApplyHit"/> took off, when that can be less than the event's damage (a boss's phase
-    /// floor); null: the event's damage is what it lost.
+    /// floor, the training dummy's HP left); null: the event's damage is what it lost.
     /// </summary>
     int? LastHitHpLost => null;
+
+    /// <summary>
+    /// The latest <see cref="ApplyHit"/> landed while the target had no HP to lose (the emptied, refilling dummy). Valid
+    /// only right after that <see cref="ApplyHit"/>: the pipeline stamps it on the event (<c>HitEvent.TargetHadNoHp</c>)
+    /// before <c>HitResolved</c>, and feedback reads the event. A boss held at a phase floor still has HP: false.
+    /// </summary>
+    bool LastHitFoundNoHp => false;
 }

@@ -87,10 +87,11 @@ public static class SkillWindowView
     }
 
     /// <summary>
-    /// A short placeholder line for what a passive does, for example <c>max HP +20, damage taken -4%</c> (PROVENANCE.md).
+    /// A short placeholder line for what a passive does, for example <c>max HP +20, damage taken -4%</c> (PROVENANCE.md). A Wrath
+    /// roll change shows as a share of a full gauge of <paramref name="wrathMax"/> points (<c>Wrath roll max +2.5%</c>).
     /// "no effect" when it does nothing.
     /// </summary>
-    public static string Describe(PassiveEffects effects)
+    public static string Describe(PassiveEffects effects, int wrathMax)
     {
         ArgumentNullException.ThrowIfNull(effects);
         var c = CultureInfo.InvariantCulture;
@@ -99,8 +100,9 @@ public static class SkillWindowView
         if (effects.MaxMp != 0) parts.Add(string.Create(c, $"max MP {Signed(effects.MaxMp)}"));
         if (effects.DamagePercent != 0) parts.Add(string.Create(c, $"damage {Signed(effects.DamagePercent)}%"));
         if (effects.DamageResistancePercent != 0) parts.Add(string.Create(c, $"damage taken {Signed(-effects.DamageResistancePercent)}%"));
-        if (effects.WrathRollMinAdd != 0) parts.Add(string.Create(c, $"Wrath roll min {Signed(effects.WrathRollMinAdd)}"));
-        if (effects.WrathRollMaxAdd != 0) parts.Add(string.Create(c, $"Wrath roll max {Signed(effects.WrathRollMaxAdd)}"));
+        float Share(int points) => wrathMax > 0 ? points * 100f / wrathMax : 0f;
+        if (effects.WrathRollMinAdd != 0) parts.Add(string.Create(c, $"Wrath roll min {Signed(Share(effects.WrathRollMinAdd))}%"));
+        if (effects.WrathRollMaxAdd != 0) parts.Add(string.Create(c, $"Wrath roll max {Signed(Share(effects.WrathRollMaxAdd))}%"));
         if (effects.PerfectGuardTicks != 0) parts.Add(string.Create(c, $"skill perfect guard {Signed(effects.PerfectGuardTicks)} ticks"));
         return parts.Count == 0 ? "no effect" : string.Join(", ", parts);
     }

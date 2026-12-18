@@ -993,12 +993,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             HitsDealt++;
             DamageDealt += hit.Damage;
-            // Only the HP the target lost counts: the event's damage is capped at an enemy's HP left, but the dummy never dies.
-            if (_skillProgress is { } progress)
-            {
-                var removed = InstanceFromId(hit.TargetId) is TrainingDummy dummy ? dummy.LastHpRemoved : hit.Damage;
-                progress.Wrath.OnHitDealt(removed, !progress.NonFillingAttackIds.Contains(hit.AttackId));
-            }
+            // The pipeline has already cut the event's damage to the HP the target lost (IHittable.LastHitHpLost).
+            if (_skillProgress is { } progress) progress.Wrath.OnHitDealt(hit.Damage, !progress.NonFillingAttackIds.Contains(hit.AttackId));
         }
         LastHitDealt = hit;
         if (IsMovementSkillHit(hit))

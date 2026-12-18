@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
@@ -99,12 +100,13 @@ internal sealed class UltimateWatch
 
 /// <summary>
 /// Before a branch the gauge is hidden and L1 on the dummy fills nothing. With branch A chosen the gauge shows
-/// empty; L1 on the dummy fills it by the data's points per HP removed, and the sparring post's first landed swing fills it by
+/// empty; L1 on the dummy, brought down to 3 HP first, fills it by the data's points per HP removed (3, not L1's damage), and the sparring post's first landed swing fills it by
 /// the data's points per HP lost. The HUD bar follows and stays clear of the level and HP HUDs (screenshot <c>wrath_filling</c>).
 /// </summary>
 public sealed class WrathFillsFromHitsScenario : Scenario
 {
     private const int Last = 520;
+    private const int DummyHpLeft = 3;
     private readonly LaunchWatch _w = new();
     private readonly ReactionSetup.HitLog _log = new();
     private int _hitsBefore;
@@ -138,14 +140,19 @@ public sealed class WrathFillsFromHitsScenario : Scenario
             }, "branch A chosen in code")
             .Check(63, "the gauge shows, empty", ctx =>
                 WrathBench.Hud(ctx) is { IsShown: true } hud && hud.Shown == (0, 10_000, 0) && WrathBench.Wrath(ctx).Gauge.Current == 0)
+            .At(63, ctx =>
+            {
+                var health = LaunchWatch.Dummy(ctx).Health;
+                health.TakeDamage(health.Hp - DummyHpLeft, 0);
+            }, $"the dummy down to {DummyHpLeft} HP, less than L1's damage")
             .Tap(64, InputActions.AttackLeft)
-            .Check(120, "L1 hit the dummy and filled the data's points per HP it removed", ctx =>
+            .Check(120, "L1 hit the dummy and filled the data's points per HP it removed, not its damage", ctx =>
             {
                 var hits = _w.Hits.Skip(_hitsBefore).Where(h => h.Hit.Outcome == HitOutcome.Hit).ToList();
                 _afterDummy = WrathBench.Wrath(ctx).Gauge.Current;
-                var removed = hits.Sum(h => h.Hit.Damage);
-                ctx.Log($"hits {string.Join(", ", hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Damage}"))}, gauge {_afterDummy}");
-                return hits.Count >= 1 && removed > 0 && _afterDummy == removed * WrathBench.Wrath(ctx).Gauge.Tuning.DealtPerHp;
+                var l1 = WrathBench.Player(ctx).Attacks!.ToTuning([])[new ChainStep(AttackButton.Left, 1)].Damage;
+                ctx.Log($"hits {string.Join(", ", hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Damage}"))}, L1 damage {l1}, gauge {_afterDummy}");
+                return hits.Count >= 1 && l1 > DummyHpLeft && _afterDummy == DummyHpLeft * WrathBench.Wrath(ctx).Gauge.Tuning.DealtPerHp;
             })
             .Check(121, "the HUD bar shows the share", ctx =>
                 Mathf.IsEqualApprox(WrathBench.Hud(ctx).FillRatio, _afterDummy / 10_000f) && !WrathBench.Hud(ctx).ShowsFull)

@@ -285,17 +285,20 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     /// <summary>The text over the dummy (placeholder, see PROVENANCE.md).</summary>
     public static string HpText(TargetHealth health) => $"HP {health.Hp} / {health.MaxHp}";
 
-    /// <summary>The HP the latest applied hit took off (no overkill: the HP it had left), 0 for a hit that didn't land.</summary>
-    public int LastHpRemoved { get; private set; }
+    /// <summary>
+    /// The HP the latest applied hit took off (no overkill: the HP it had left, since the dummy refills instead of dying), so
+    /// the hit pipeline reports that as the hit's damage; 0 for one that took none.
+    /// </summary>
+    public int? LastHitHpLost { get; private set; }
 
     public void ApplyHit(HitEvent hit)
     {
-        LastHpRemoved = 0;
+        LastHitHpLost = 0;
         if (hit.Outcome == HitOutcome.Hit)
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
-            LastHpRemoved = Health.TakeDamage(hit.Damage, hit.Tick);
+            LastHitHpLost = Health.TakeDamage(hit.Damage, hit.Tick);
         }
         LastHit = hit;
         LastHitOwnTick = _state.Tick;

@@ -1,3 +1,5 @@
+using Ashgate.Combat.Items;
+
 namespace Ashgate.Combat.Skills;
 
 /// <summary>What a skill tree action did, or why it was refused.</summary>
@@ -138,13 +140,32 @@ public sealed class SkillTree
 
     /// <summary>
     /// Every effect a use snapshot takes, in order: the learned passives' (<see cref="Passives"/>) with the running buffs'
-    /// damage percent added to theirs, so the two round once as a basic attack's do, then <see cref="Effects"/>.
+    /// and the items' damage percents (<see cref="ItemSkillEffect"/>) added to theirs, so they all round once, then
+    /// <see cref="Effects"/> with every item effect merged into one (each cut summed, at most 100%, applied once) in the
+    /// first one's place, without damage. The caller caps the items' totals first (<see cref="ItemTuning.Capped"/>).
     /// </summary>
-    public IReadOnlyList<SkillEffect> UseEffects => _useEffects ??=
-    [
-        .. (Passives with { DamagePercent = Math.Min(SkillData.MaxDamagePercent, Passives.DamagePercent + BuffDamagePercent) }).SkillEffects,
-        .. Effects,
-    ];
+    public IReadOnlyList<SkillEffect> UseEffects => _useEffects ??= BuildUseEffects();
+
+    private IReadOnlyList<SkillEffect> BuildUseEffects()
+    {
+        var items = Effects.OfType<ItemSkillEffect>().ToList();
+        var damage = (long)Passives.DamagePercent + BuffDamagePercent + items.Sum(e => (long)e.DamagePercent);
+        static int Total(IEnumerable<int> cuts) => (int)Math.Clamp(cuts.Sum(c => (long)c), 0, ItemStats.MaxPercent);
+        var merged = new ItemSkillEffect(0, Total(items.Select(e => e.MpCostCutPercent)), Total(items.Select(e => e.CooldownCutPercent)));
+        var effects = new List<SkillEffect>(Passives.SkillEffects.Count + Effects.Count + 1);
+        effects.AddRange((Passives with { DamagePercent = (int)Math.Clamp(damage, 0, SkillData.MaxDamagePercent) }).SkillEffects);
+        var mergedAdded = false;
+        foreach (var effect in Effects)
+        {
+            if (effect is not ItemSkillEffect) effects.Add(effect);
+            else if (!mergedAdded)
+            {
+                effects.Add(merged);
+                mergedAdded = true;
+            }
+        }
+        return effects;
+    }
 
     /// <summary>
     /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="UseEffects"/>. The

@@ -54,7 +54,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `dungeon_spawns_reachable` failed once in the full run at frame 5 ("every spawn point is reachable from its room's entry trigger": the MidBoss, Heavy and FinalBoss spawn points "off the mesh" at 84, 122 and 165 m), then passed 3 of 3 alone. Nothing since 417b322 (432 of 432) touches Godot code, and it matches M5's recorded intermittent dungeon-load failures under load (other Godot work on this PC). Left as it is; if it shows up again, keep the full `tools/run-scenarios.sh` log and note what else was running.
   - Nits: the default rarity weights are now built from the tier count (Common 1, the rest 0) instead of a five-number literal; the other plan-reviewer nit was not passed on to this session. Hand-off for M6.3b added above (player ids below 1 refused; 0 is reserved for shared ground loot).
   - Merged `origin/dev` (M6.3a, #227) into the branch; the only conflict was this file (both entries kept, newest on top, "Next up" updated).
-  - Checks after the merge (under the scenario lock): CHECKS4_PENDING
+  - Checks after the merge (under the scenario lock): `dotnet build` 0 warnings, 0 errors; `dotnet test` 2728 Combat tests (2686 here plus M6.3a's) and 220 backend-client tests passed (1 live-backend test skipped), 5 m 33 s for the Combat tests. The scenarios were not run again after the merge: the merge and the default-weights change touch no Godot code.
 
 ## 2026-12-18: M6.3a Inventory and equipment rules (engine-free)
 

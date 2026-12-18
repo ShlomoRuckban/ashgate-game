@@ -25,6 +25,9 @@ public class DropTableTests
         RarityWeights = [50, 25, 15, 7, 3],
     };
 
+    /// <summary>The test table with <paramref name="entry"/> in place of its entry for the same item.</summary>
+    private static DropTable Replacing(DropEntry entry) => Table with { Entries = [.. Table.Entries.Where(e => e!.ItemId != entry.ItemId), entry] };
+
     private static DropTable Clean(DropTable raw)
     {
         var table = raw.Sanitized(Catalog, "test", out var problems);
@@ -156,16 +159,17 @@ public class DropTableTests
         { "rolls below 0", Table with { Rolls = -1 }, "Rolls -1 must be 0 to 100; using 0" },
         { "rolls above the max", Table with { Rolls = 101 }, "Rolls 101 must be 0 to 100; using 100" },
         { "nothing weight below 0", Table with { NothingWeight = -3 }, "NothingWeight -3 must be at least 0; using 0" },
-        { "entry weight below 0", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "material.test_dust", Weight = -2 }] }, "entry material.test_dust Weight -2 must be at least 0; using 0" },
-        { "unknown item", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "gear.missing" }] }, "entry 'gear.missing' names no known item; dropped" },
+        { "entry weight below 0", Replacing(new DropEntry { ItemId = "material.test_dust", Weight = -2 }), "entry material.test_dust Weight -2 must be at least 0; using 0" },
+        { "unknown item", Replacing(new DropEntry { ItemId = "gear.missing" }), "entry 'gear.missing' names no known item; dropped" },
         { "empty entry", Table with { Entries = [.. Table.Entries, null] }, "has an empty entry; dropped" },
-        { "reversed count range", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "material.test_ore", MinCount = 4, MaxCount = 2 }] }, "entry material.test_ore count range 4 to 2 is reversed; using 2 to 4" },
-        { "count below 1", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "material.test_ore", MinCount = 0, MaxCount = 2 }] }, "entry material.test_ore count range 0 to 2 must be 1 to its stack of 99; using 1 to 2" },
-        { "count above the stack", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "material.test_dust", MinCount = 2, MaxCount = 9 }] }, "entry material.test_dust count range 2 to 9 must be 1 to its stack of 5; using 2 to 5" },
-        { "count on gear", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "gear.test_sword", MaxCount = 2 }] }, "entry gear.test_sword count range 1 to 2 must be 1 for Gear; using 1" },
+        { "reversed count range", Replacing(new DropEntry { ItemId = "material.test_ore", MinCount = 4, MaxCount = 2 }), "entry material.test_ore count range 4 to 2 is reversed; using 2 to 4" },
+        { "count below 1", Replacing(new DropEntry { ItemId = "material.test_ore", MinCount = 0, MaxCount = 2 }), "entry material.test_ore count range 0 to 2 must be 1 to its stack of 99; using 1 to 2" },
+        { "count above the stack", Replacing(new DropEntry { ItemId = "material.test_dust", MinCount = 2, MaxCount = 9 }), "entry material.test_dust count range 2 to 9 must be 1 to its stack of 5; using 2 to 5" },
+        { "count on gear", Replacing(new DropEntry { ItemId = "gear.test_sword", MaxCount = 2 }), "entry gear.test_sword count range 1 to 2 must be 1 for Gear; using 1" },
         { "too many rarity weights", Table with { RarityWeights = [1, 1, 1, 1, 1, 1] }, "RarityWeights has 6 entries, one per rarity at most (5); the rest are dropped" },
         { "rarity weight below 0", Table with { RarityWeights = [1, -1] }, "RarityWeights Uncommon -1 must be at least 0; using 0" },
         { "no rarity weight with gear", Table with { RarityWeights = [] }, "RarityWeights has no weight but gear or runes can drop; using Common only" },
+        { "item listed twice", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "gear.test_sword", Weight = 5 }] }, "lists gear.test_sword twice; the second entry is dropped" },
         { "no weighted entry", new DropTable { NothingWeight = 1, Entries = [new DropEntry { ItemId = "gear.test_sword", Weight = 0 }] }, "has no entry with a weight, so it drops nothing" },
     };
 
@@ -178,6 +182,35 @@ public class DropTableTests
         table.Sanitized(Catalog, "test", out var again);
         // Only the warning that a table drops nothing comes back; every fixed value stays fixed.
         Assert.All(again, a => Assert.Equal("test has no entry with a weight, so it drops nothing", a));
+    }
+
+    [Fact]
+    public void Rolling_a_table_that_was_not_sanitized_throws()
+    {
+        var rng = new LootRng(1);
+        DropTable[] unsanitized =
+        [
+            Table with { RarityWeights = [1] },                       // rarity weights are not one per tier yet
+            Table with { Entries = null! },
+            Table with { RarityWeights = null! },
+            Table with { RarityWeights = [1, 1, 1, 1, 1, 1] },
+            Clean(Table) with { Rolls = DropTable.MaxRolls + 1 },
+            Clean(Table) with { NothingWeight = -1 },
+            Clean(Table) with { RarityWeights = [1, -1, 0, 0, 0] },
+            Clean(Table) with { Entries = [new DropEntry { ItemId = "material.test_ore", MinCount = 3, MaxCount = 1 }] },
+            Clean(Table) with { Entries = [new DropEntry { ItemId = "material.test_ore", MinCount = 0 }] },
+            Clean(Table) with { Entries = [new DropEntry { ItemId = "material.test_ore", Weight = -1 }] },
+            Clean(Table) with { Entries = [null] },
+        ];
+        foreach (var table in unsanitized) Assert.Throws<InvalidOperationException>(() => table.Roll(rng, Catalog));
+        Assert.NotNull(Clean(Table).Roll(rng, Catalog));
+    }
+
+    [Fact]
+    public void Of_two_entries_for_one_item_the_first_is_kept()
+    {
+        var table = (Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "gear.test_sword", Weight = 5 }] }).Sanitized(Catalog, "test", out _);
+        Assert.Equal(30, Assert.Single(table.Entries, e => e!.ItemId == "gear.test_sword")!.Weight);
     }
 
     [Fact]

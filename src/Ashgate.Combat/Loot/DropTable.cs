@@ -39,12 +39,12 @@ public sealed record DropTable
     public IReadOnlyList<int> RarityWeights { get; init; } = [1];
 
     /// <summary>True when no roll can drop anything (no rolls, or no entry with a weight).</summary>
-    public bool DropsNothing => Rolls <= 0 || !Entries.Any(e => e is { Weight: > 0 });
+    public bool DropsNothing => Rolls <= 0 || !(Entries ?? []).Any(e => e is { Weight: > 0 });
 
     /// <summary>
     /// A clean copy checked against <paramref name="catalog"/>, with one line per fix in <paramref name="problems"/>: weights
     /// below 0 become 0; entries naming unknown items are dropped; count ranges are ordered, at least 1 and at most the
-    /// material's stack (gear and runes: 1); rolls stay 0 to <see cref="MaxRolls"/>; rarity weights get one entry per rarity
+    /// material's stack (gear and runes: 1); a second entry for one item is dropped; rolls stay 0 to <see cref="MaxRolls"/>; rarity weights get one entry per rarity
     /// and, when gear or runes can drop but no rarity has a weight, Common only. A table with no entry that has a weight drops
     /// nothing, with a line.
     /// </summary>
@@ -81,6 +81,11 @@ public sealed record DropTable
             if (!catalog.TryGet(raw.ItemId, out var item))
             {
                 Add($"entry '{raw.ItemId}' names no known item; dropped");
+                continue;
+            }
+            if (entries.Any(e => e!.ItemId == item.Id))
+            {
+                Add($"lists {item.Id} twice; the second entry is dropped");
                 continue;
             }
             var weight = raw.Weight;
@@ -128,13 +133,15 @@ public sealed record DropTable
     }
 
     /// <summary>
-    /// The drops of one use of this table (sanitize it first). Each roll draws the pick, then a gear or rune drop's rarity,
+    /// The drops of one use of this table. Throws when the table isn't sanitized (<see cref="Sanitized"/>), since its weights
+    /// and ranges would be read wrong. Each roll draws the pick, then a gear or rune drop's rarity,
     /// or a material's count (also when its range is one value), in that order, so a seed always gives the same drops.
     /// </summary>
     public IReadOnlyList<LootDrop> Roll(LootRng rng, ItemCatalog catalog)
     {
         ArgumentNullException.ThrowIfNull(rng);
         ArgumentNullException.ThrowIfNull(catalog);
+        if (!LooksSanitized()) throw new InvalidOperationException("roll a drop table only after sanitizing it");
         var drops = new List<LootDrop>();
         if (DropsNothing) return drops;
         var weights = new int[Entries.Count + 1];
@@ -160,4 +167,9 @@ public sealed record DropTable
         }
         return drops;
     }
+
+    private bool LooksSanitized() =>
+        Rolls is >= 0 and <= MaxRolls && NothingWeight >= 0
+        && RarityWeights is { } rarity && rarity.Count == Rarities.Count && rarity.All(w => w >= 0)
+        && Entries is { } entries && entries.All(e => e is { Weight: >= 0, MinCount: >= 1 } && e.MinCount <= e.MaxCount);
 }

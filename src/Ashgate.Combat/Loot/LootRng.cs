@@ -1,4 +1,14 @@
+using System.Diagnostics.CodeAnalysis;
+
 namespace Ashgate.Combat.Loot;
+
+/// <summary>What a derived seed is for, so one seed and player give separate streams for each use.</summary>
+public enum LootStream
+{
+    GroundLoot,
+    Chest,
+    Enhancement,
+}
 
 /// <summary>A <see cref="LootRng"/>'s whole state: a plain value a server can save and load (never all zero).</summary>
 public readonly record struct LootRngState(ulong S0, ulong S1, ulong S2, ulong S3)
@@ -26,16 +36,31 @@ public sealed class LootRng
         _s3 = Mix(x + Gamma);
     }
 
-    /// <summary>Continues from a saved state; an all-zero state (which would only give zeros) starts from seed 0 instead.</summary>
-    public LootRng(LootRngState state) : this(0)
+    private LootRng(LootRngState state) => (_s0, _s1, _s2, _s3) = (state.S0, state.S1, state.S2, state.S3);
+
+    /// <summary>
+    /// A generator that continues from a saved <paramref name="state"/>. False for an all-zero state (it would only give
+    /// zeros, and is what a missing save field reads as): the caller then seeds a new generator instead.
+    /// </summary>
+    public static bool TryRestore(LootRngState state, [NotNullWhen(true)] out LootRng? rng)
     {
-        if (!state.IsZero) (_s0, _s1, _s2, _s3) = (state.S0, state.S1, state.S2, state.S3);
+        rng = state.IsZero ? null : new LootRng(state);
+        return rng is not null;
     }
 
     public LootRngState State => new(_s0, _s1, _s2, _s3);
 
     /// <summary>A generator that continues exactly as this one would, without moving this one.</summary>
     public LootRng Copy() => new(State);
+
+    /// <summary>Fixed salt per stream, part of the algorithm: changing one changes every derived seed of that stream.</summary>
+    public static ulong Salt(LootStream stream) => stream switch
+    {
+        LootStream.GroundLoot => 0x47524F554E44_0001,
+        LootStream.Chest => 0x434845535400_0002,
+        LootStream.Enhancement => 0x454E48414E43_0003,
+        _ => throw new ArgumentOutOfRangeException(nameof(stream), stream, "unknown loot stream"),
+    };
 
     /// <summary>One SplitMix64 step from state <paramref name="x"/>: add the golden gamma, then mix the bits.</summary>
     public static ulong Mix(ulong x)
@@ -55,6 +80,12 @@ public sealed class LootRng
     /// <c>GetHashCode</c> for this: .NET seeds them per process.
     /// </summary>
     public static ulong Derive(ulong seed, long playerId) => unchecked(Mix(Mix(seed) + (ulong)playerId));
+
+    /// <summary>
+    /// A seed for one use (<paramref name="stream"/>) and a player: <c>Derive(seed ^ Salt(stream), playerId)</c>, so a
+    /// player's chest, enhancement and ground loot rolls never share a stream even when they start from one seed.
+    /// </summary>
+    public static ulong Derive(ulong seed, long playerId, LootStream stream) => Derive(seed ^ Salt(stream), playerId);
 
     public ulong NextUInt64()
     {

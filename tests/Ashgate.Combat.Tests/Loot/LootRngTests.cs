@@ -30,18 +30,19 @@ public class LootRngTests
         for (var i = 0; i < 10; i++) rng.NextUInt64();
         var saved = rng.State;
         var copy = rng.Copy();
-        var loaded = new LootRng(saved);
+        Assert.True(LootRng.TryRestore(saved, out var loaded));
         var expected = Enumerable.Range(0, 20).Select(_ => rng.NextUInt64()).ToArray();
         Assert.Equal(expected, Enumerable.Range(0, 20).Select(_ => copy.NextUInt64()));
         Assert.Equal(expected, Enumerable.Range(0, 20).Select(_ => loaded.NextUInt64()));
     }
 
     [Fact]
-    public void An_all_zero_saved_state_starts_from_seed_zero()
+    public void An_all_zero_saved_state_is_refused_so_the_caller_reseeds()
     {
-        var rng = new LootRng(default(LootRngState));
-        Assert.Equal(new LootRng(0).State, rng.State);
-        Assert.NotEqual(0UL, rng.NextUInt64());
+        Assert.False(LootRng.TryRestore(default, out var rng));
+        Assert.Null(rng);
+        Assert.True(LootRng.TryRestore(new LootRngState(0, 0, 0, 1), out var one));
+        Assert.Equal(new LootRngState(0, 0, 0, 1), one.State);
     }
 
     [Theory]
@@ -127,6 +128,34 @@ public class LootRngTests
         var a = Enumerable.Range(0, 8).Select(_ => one.NextUInt64()).ToArray();
         var b = Enumerable.Range(0, 8).Select(_ => two.NextUInt64()).ToArray();
         Assert.Empty(a.Intersect(b));
+    }
+
+    [Fact]
+    public void One_seed_and_player_give_a_separate_stream_for_each_use()
+    {
+        var streams = Enum.GetValues<LootStream>();
+        var seeds = streams.Select(stream => LootRng.Derive(1, 1, stream)).ToArray();
+        Assert.Equal(streams.Length, seeds.Distinct().Count());
+        Assert.DoesNotContain(LootRng.Derive(1, 1), seeds);
+        var firsts = seeds.Select(seed =>
+        {
+            var rng = new LootRng(seed);
+            return Enumerable.Range(0, 8).Select(_ => rng.NextUInt64()).ToArray();
+        }).ToArray();
+        for (var a = 0; a < firsts.Length; a++)
+            for (var b = a + 1; b < firsts.Length; b++)
+                Assert.Empty(firsts[a].Intersect(firsts[b]));
+        Assert.NotEqual(LootRng.Derive(1, 1, LootStream.Chest), LootRng.Derive(1, 1, LootStream.Enhancement));
+        // The stream and the player stay apart too: player 2's chest seed is not player 1's under another stream.
+        Assert.DoesNotContain(LootRng.Derive(1, 2, LootStream.Chest), seeds);
+    }
+
+    [Fact]
+    public void Stream_seeds_are_pinned()
+    {
+        Assert.Equal(0x2583EA2F29C3EE56UL, LootRng.Derive(1, 1, LootStream.GroundLoot));
+        Assert.Equal(0xF569C07D9AD5AE16UL, LootRng.Derive(1, 1, LootStream.Chest));
+        Assert.Equal(0x3853ADEDEA889AD8UL, LootRng.Derive(1, 1, LootStream.Enhancement));
     }
 
     [Fact]

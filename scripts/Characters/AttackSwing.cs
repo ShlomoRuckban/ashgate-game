@@ -13,8 +13,8 @@ namespace Ashgate.Characters;
 /// and per skill listed in <see cref="SkillSwings"/> (a skill not listed keeps the sockets at rest). The first part of startup eases into
 /// a wind-up pose and the rest sweeps to the strike pose, which it reaches on
 /// the first active tick (the tick a hit lands, and the one hit-stop freezes).
-/// The active ticks follow through past it and recovery eases back to rest. A multi-hit skill swings back and forth, once per
-/// hit, reaching each cut's pose on that hit's first live tick.
+/// The active ticks follow through past it and recovery eases back to rest. A multi-hit skill whose swing has a return cut
+/// swings once per hit, alternating strike and return cut, reaching each cut's pose on that hit's first live tick.
 /// Set on the player's gameplay tick, so a paused clock freezes the pose.
 /// It owns the sockets only during an attack: it puts them back to rest on the
 /// tick the attack ends and doesn't write them otherwise, so another pose
@@ -31,8 +31,11 @@ public sealed class AttackSwing
         public static Pose Lerp(Pose a, Pose b, float t) => new(a.Position.Lerp(b.Position, t), a.Degrees.Lerp(b.Degrees, t));
     }
 
-    /// <summary>Wind-up and strike poses of both sockets; null keeps a socket at rest.</summary>
-    private sealed record Swing(Pose? SwordWindup, Pose? SwordStrike, Pose? ShieldWindup, Pose? ShieldStrike);
+    /// <summary>
+    /// Wind-up and strike poses of both sockets; null keeps a socket at rest. With <paramref name="SwordReturn"/> set, a multi-hit
+    /// skill's sword cuts once per hit, alternating strike and return cut; without it the swing ignores the hits (one sweep).
+    /// </summary>
+    private sealed record Swing(Pose? SwordWindup, Pose? SwordStrike, Pose? ShieldWindup, Pose? ShieldStrike, Pose? SwordReturn = null);
 
     // The blade lies along the sword's +Y. Pitch -90 points it forward; yaw then sweeps it sideways.
     private static readonly Swing SlashRightToLeft = new(
@@ -95,20 +98,24 @@ public sealed class AttackSwing
         new Pose(new Vector3(-0.05f, 0.35f, -0.7f), new Vector3(20, 0, 0)));
 
     // Branch B's two-handed grip: the sword held in front of the chest's middle, the shield left at rest (on the back).
+    // Their return cuts: a backhand sweep, the other diagonal, and a second thrust slightly off-line.
     private static readonly Swing TwoHandSlash = new(
         new Pose(new Vector3(0.35f, 1.35f, -0.1f), new Vector3(-90, -60, 0)),
         new Pose(new Vector3(-0.25f, 1.2f, -0.6f), new Vector3(-95, 70, 0)),
-        null, null);
+        null, null,
+        new Pose(new Vector3(0.4f, 1.25f, -0.5f), new Vector3(-90, -65, 0)));
 
     private static readonly Swing TwoHandCross = new(
         new Pose(new Vector3(0.3f, 1.6f, 0f), new Vector3(-30, -40, 0)),
         new Pose(new Vector3(-0.2f, 0.9f, -0.6f), new Vector3(-140, 40, 0)),
-        null, null);
+        null, null,
+        new Pose(new Vector3(0.3f, 0.9f, -0.6f), new Vector3(-140, -40, 0)));
 
     private static readonly Swing TwoHandThrust = new(
         new Pose(new Vector3(0.15f, 1.2f, 0.25f), new Vector3(-90, 0, 0)),
         new Pose(new Vector3(0f, 1.15f, -0.85f), new Vector3(-90, 0, 0)),
-        null, null);
+        null, null,
+        new Pose(new Vector3(0.12f, 1.2f, -0.8f), new Vector3(-90, -10, 0)));
 
     // Skills by id; the side swing sweeps toward the held side (D mirrors A).
     private static readonly Dictionary<string, Func<Direction, Swing>> SkillSwings = new()
@@ -178,9 +185,9 @@ public sealed class AttackSwing
         }
         _attacking = true;
         ShieldStriking = swing.ShieldStrike is not null && chain.Phase == AttackPhase.Active;
-        var hits = chain.Skill?.Hits;
-        Set(_sword, PoseAt(attack, chain.Tick, _swordRest, swing.SwordWindup, swing.SwordStrike, hits));
-        Set(_shield, PoseAt(attack, chain.Tick, _shieldRest, swing.ShieldWindup, swing.ShieldStrike, hits));
+        var cuts = swing.SwordReturn is null ? null : chain.Skill?.Hits;
+        Set(_sword, PoseAt(attack, chain.Tick, _swordRest, swing.SwordWindup, swing.SwordStrike, cuts, swing.SwordReturn));
+        Set(_shield, PoseAt(attack, chain.Tick, _shieldRest, swing.ShieldWindup, swing.ShieldStrike, null, null));
         return false;
     }
 
@@ -198,10 +205,11 @@ public sealed class AttackSwing
 
     /// <summary>
     /// The socket's pose on <paramref name="tick"/>. A skill whose <paramref name="hits"/> start on more than one active tick swings
-    /// once per cut: from each later hit's start on, it sweeps back the other way and reaches that cut's pose (strike, wind-up,
+    /// once per cut: from each later hit's start on, it sweeps back the other way and reaches that cut's pose (strike, return cut,
     /// strike, ...) on the hit's first live tick, then the last cut follows through.
     /// </summary>
-    private static Pose PoseAt(AttackData a, int tick, Pose rest, Pose? windupPose, Pose? strikePose, IReadOnlyList<ResolvedSkillHit>? hits)
+    private static Pose PoseAt(AttackData a, int tick, Pose rest, Pose? windupPose, Pose? strikePose, IReadOnlyList<ResolvedSkillHit>? hits,
+        Pose? returnPose)
     {
         var windup = windupPose ?? rest;
         var strike = strikePose ?? windup;
@@ -224,7 +232,8 @@ public sealed class AttackSwing
             cuts++;
             lastStart = s;
         }
-        Pose CutPose(int cut) => cut % 2 == 0 ? strike : windup;
+        var returnCut = returnPose ?? windup;
+        Pose CutPose(int cut) => cut % 2 == 0 ? strike : returnCut;
         var reached = CutPose(cuts);
         var from = cuts == 0 ? windup : CutPose(cuts - 1);
         if (tick < activeEnd && nextStart >= 0)

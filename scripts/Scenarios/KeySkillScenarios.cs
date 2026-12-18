@@ -230,6 +230,39 @@ public sealed class WhirlHitsDummyScenario : KeySkillOnDummyScenario
     });
 }
 
+/// <summary>
+/// The whirl keeps one sweep across its hits (no cut per hit): on each hit's first live tick the blade's heading has turned further
+/// the same way than on the hit before.
+/// </summary>
+public sealed class WhirlSweepsOnceScenario : KeySkillOnDummyScenario
+{
+    private readonly SortedDictionary<int, float> _headingAt = [];
+
+    public override string Name => "whirl_sweeps_once";
+    protected override string SkillId => KeySkills.WhirlId;
+    protected override Vector3 Start => LaunchWatch.Start;
+
+    protected override void Each(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        if (player.Motor.Chain.Skill is not { } use || use.Id != SkillId) return;
+        var tick = player.Motor.Chain.Tick;
+        if (_headingAt.ContainsKey(tick) || !use.Hits.Any(h => h.Hit.Window.Start == tick)) return;
+        var sword = player.GetNodeOrNull<Node3D>(player.WeaponSocketPath) ?? throw new ScenarioFailure("no sword socket");
+        // The blade lies along the socket's +Y; its heading in the character's ground plane.
+        var blade = sword.Transform.Basis.Y;
+        _headingAt[tick] = Mathf.RadToDeg(Mathf.Atan2(blade.X, -blade.Z));
+    }
+
+    protected override void CheckEffect(ScenarioScript s) => s.Check(Last, "three hits, the blade turning the same way at each", ctx =>
+    {
+        var headings = _headingAt.ToList();
+        ctx.Log($"blade heading at each hit's first live tick: {string.Join(", ", headings.Select(h => $"{h.Key}: {h.Value:0}"))}");
+        var turns = headings.Zip(headings.Skip(1), (a, b) => Mathf.Wrap(b.Value - a.Value, -180f, 180f)).ToList();
+        return headings.Count == 3 && (turns.All(t => t > 0f) || turns.All(t => t < 0f));
+    });
+}
+
 /// <summary>The hook from 3 m away: its hit pulls the dummy in to about its 1 m stop distance in front of the player.</summary>
 public sealed class HookPullsDummyScenario : KeySkillOnDummyScenario
 {

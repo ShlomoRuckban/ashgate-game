@@ -318,7 +318,8 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             {
                 var result = Evaluate(set, [BranchActs[i]]);
                 Assert.NotNull(result);
-                var expected = set.Skills[set.Branch[i]].Hits.Select(h => (h.AttackId, h.Hit.HitStopTicks));
+                // In landing order: a rank's extra cut may land between the skill's own hits (Rapid Cuts).
+                var expected = set.Skills[set.Branch[i]].Hits.OrderBy(h => h.Hit.Window.Start).Select(h => (h.AttackId, h.Hit.HitStopTicks));
                 Assert.Equal(expected, result.Value.Hits.Select(h => (h.Attack, h.HitStop)));
             }
     }

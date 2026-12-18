@@ -121,6 +121,55 @@ public sealed class RapidCutsRank5SwingsPerCutScenario : SwordOnlyBranchSkillSce
     });
 }
 
+/// <summary>A branch B skill on the dummy, with the sword socket's pose (in the character's space) kept at each hit's first live tick.</summary>
+public abstract class SwordAtEachCutScenario : SwordOnlyBranchSkillScenario
+{
+    protected readonly SortedDictionary<int, Transform3D> SwordAt = [];
+
+    protected override void EachFrame(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        if (player.Motor.Chain.Skill is not { } use || use.Id != SkillId) return;
+        var tick = player.Motor.Chain.Tick;
+        if (SwordAt.ContainsKey(tick) || !use.Hits.Any(h => h.Hit.Window.Start == tick)) return;
+        var sword = player.GetNodeOrNull<Node3D>(player.WeaponSocketPath) ?? throw new ScenarioFailure("no sword socket");
+        SwordAt[tick] = sword.Transform;
+    }
+
+    protected string Describe() => string.Join(", ", SwordAt.Select(p => $"{p.Key}: at {p.Value.Origin.ToString("0.00")}, blade {p.Value.Basis.Y.ToString("0.00")}"));
+}
+
+/// <summary>Dash cut from 2 m: every one of its three cuts is a thrust, the sword socket in front of the body (z &lt; -0.5) on each hit's first live tick.</summary>
+public sealed class DashCutSwingsPerCutScenario : SwordAtEachCutScenario
+{
+    public override string Name => "dash_cut_swings_per_cut";
+    protected override string SkillId => BranchBSkills.DashCutId;
+    protected override Vector3 Start => new(0, 0, -1f);
+
+    protected override void CheckSkillEffect(ScenarioScript s) => s.Check(Last, "three cuts, the sword in front of the body on each", ctx =>
+    {
+        ctx.Log($"sword at each cut's first live tick: {Describe()}");
+        return SwordAt.Count == 3 && SwordAt.Values.All(t => t.Origin.Z < -0.5f);
+    });
+}
+
+/// <summary>Twin cross from 2 m: its second (heavy) cut lands with the blade pointing forward and down, the other diagonal, not raised.</summary>
+public sealed class TwinCrossSwingsPerCutScenario : SwordAtEachCutScenario
+{
+    public override string Name => "twin_cross_swings_per_cut";
+    protected override string SkillId => BranchBSkills.TwinCrossId;
+    protected override Vector3 Start => new(0, 0, -1f);
+
+    protected override void CheckSkillEffect(ScenarioScript s) => s.Check(Last, "two cuts; on the second the blade points forward and down", ctx =>
+    {
+        ctx.Log($"sword at each cut's first live tick: {Describe()}");
+        if (SwordAt.Count != 2) return false;
+        // The blade lies along the socket's +Y; forward is -Z.
+        var blade = SwordAt.Values.Last().Basis.Y;
+        return blade.Z < -0.3f && blade.Y < -0.3f;
+    });
+}
+
 /// <summary>Twin cross from 2 m: both cuts land, and the second knocks the dummy back at least 1 m.</summary>
 public sealed class TwinCrossHitsDummyScenario : SwordOnlyBranchSkillScenario
 {

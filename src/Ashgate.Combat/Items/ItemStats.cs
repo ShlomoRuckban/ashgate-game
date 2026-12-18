@@ -95,9 +95,9 @@ public sealed record ItemStats
 
 /// <summary>
 /// The items' part of a use snapshot: <see cref="DamagePercent"/> on every hit's damage, poise and break damage, and the
-/// MP cost and cooldown cut by their percents (rounded, halves up). The skill's limits apply afterwards (MP at least 0, the
-/// cooldown at least the skill's length). <see cref="SkillTree.UseEffects"/> moves the damage percent into the passives'
-/// effect, so passives, a running buff and items round once.
+/// MP cost and cooldown cut by their percents (<see cref="Cut"/>). The skill's limits apply afterwards (MP at least 0, the
+/// cooldown at least the skill's length). <see cref="SkillTree.UseEffects"/> merges every item effect into one and moves
+/// its damage percent into the passives' effect, so passives, a running buff and items round once.
 /// </summary>
 public sealed record ItemSkillEffect(int DamagePercent, int MpCostCutPercent, int CooldownCutPercent) : SkillEffect
 {
@@ -108,7 +108,18 @@ public sealed record ItemSkillEffect(int DamagePercent, int MpCostCutPercent, in
         BreakDamage = hit.BreakDamage is { } breakDamage ? DamageBonus.Apply(breakDamage, DamagePercent) : null,
     };
 
-    public override int MpCost(SkillData skill, int mpCost) => DamageBonus.Apply(mpCost, -MpCostCutPercent);
+    public override int MpCost(SkillData skill, int mpCost) => Cut(mpCost, MpCostCutPercent);
 
-    public override int CooldownTicks(SkillData skill, int cooldownTicks) => DamageBonus.Apply(cooldownTicks, -CooldownCutPercent);
+    public override int CooldownTicks(SkillData skill, int cooldownTicks) => Cut(cooldownTicks, CooldownCutPercent);
+
+    /// <summary>
+    /// <paramref name="value"/> lowered by <paramref name="percent"/> (0 to 100), rounded up, so the cut never takes off more
+    /// than its percent (20% off 4 stays 4, never 3). A value of 0 or less is returned as it is.
+    /// </summary>
+    public static int Cut(int value, int percent)
+    {
+        if (value <= 0) return value;
+        var kept = 100 - Math.Clamp(percent, 0, ItemStats.MaxPercent);
+        return (int)(((long)value * kept + 99) / 100);
+    }
 }

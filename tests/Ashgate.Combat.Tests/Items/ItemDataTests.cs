@@ -78,8 +78,11 @@ public class ItemDataTests
         { "rune stack", Rune with { MaxStack = 2 }, "MaxStack 2 must be 1 for Rune; using 1" },
         { "unknown rarity", Ore with { Rarity = (Rarity)7 }, "Rarity 7 is unknown; using Common" },
         { "material slot", Ore with { Slot = "head" }, "Slot 'head' is only for gear; dropped" },
+        { "gear rarity", Sword with { Rarity = Rarity.Epic }, "Rarity Epic is only for materials (Gear gets its rarity per item); using Common" },
+        { "rune rarity", Rune with { Rarity = Rarity.Rare }, "Rarity Rare is only for materials (Rune gets its rarity per item); using Common" },
+        { "material level", Ore with { RequiredLevel = 3 }, "RequiredLevel 3 means nothing for a material; using 1" },
         { "rune slot", Rune with { Slot = "head" }, "Slot 'head' is only for gear; dropped" },
-        { "negative stat", Sword with { Stats = [new ItemStats { MaxMp = -1 }] }, "Common stats MaxMp -1 must be 0 to 10000; using 0" },
+        { "negative stat", Sword with { Stats = [new ItemStats { MaxMp = -1, SkillDamagePercent = 1 }] }, "Common stats MaxMp -1 must be 0 to 10000; using 0" },
         { "percent above 100", Sword with { Stats = [new ItemStats { SkillCooldownCutPercent = 101 }] }, "Common stats SkillCooldownCutPercent 101 must be 0 to 100; using 100" },
         { "too many rarities", Sword with { Stats = [.. Sword.Stats, null, new ItemStats { MaxMp = 99 }] }, "Stats has 6 entries, one per rarity at most (5); the rest are dropped" },
     };
@@ -133,6 +136,25 @@ public class ItemDataTests
         Assert.True((Ore with { Stats = [null, ItemStats.None] }).TrySanitize(null, out var ore, out var problems));
         Assert.Empty(problems);
         Assert.Empty(ore.Stats);
+    }
+
+    [Fact]
+    public void Gear_with_no_stats_at_any_rarity_is_kept_with_one_line()
+    {
+        Assert.True((Sword with { Stats = [] }).TrySanitize(null, out var item, out var problems));
+        Assert.Equal("gear.test_sword gear has no Stats at any rarity, so it changes nothing", Assert.Single(problems));
+        Assert.Equal(ItemStats.None, item.StatsAt(Rarity.Mythic));
+    }
+
+    [Fact]
+    public void An_unknown_rarity_reads_as_common()
+    {
+        var sword = Clean(Sword);
+        foreach (var unknown in new[] { (Rarity)99, (Rarity)(-1), (Rarity)5 })
+        {
+            Assert.Equal(sword.StatsAt(Rarity.Common), sword.StatsAt(unknown));
+            Assert.Equal(sword.StatsAt(Rarity.Common), new ItemInstance(1, sword.Id, unknown).Stats(sword));
+        }
     }
 
     [Fact]

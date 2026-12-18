@@ -23,10 +23,10 @@ public sealed partial record ItemData
 
     public ItemKind Kind { get; init; } = ItemKind.Material;
 
-    /// <summary>A material's own rarity (every stack of it has this one). Gear and runes get theirs per instance, when they drop.</summary>
+    /// <summary>A material's own rarity (every stack of it has this one). Gear and runes get theirs per instance, when they drop, so theirs stays Common.</summary>
     public Rarity Rarity { get; init; } = Rarity.Common;
 
-    /// <summary>Level needed to equip gear or place a rune, 1 to <see cref="LevelTuning.LevelCap"/>.</summary>
+    /// <summary>Level needed to equip gear or place a rune, 1 to <see cref="LevelTuning.LevelCap"/>; always 1 for materials.</summary>
     public int RequiredLevel { get; init; } = 1;
 
     /// <summary>Most items in one stack: a material's, 1 to <see cref="MaxStackLimit"/> (null: <see cref="DefaultMaxStack"/>); gear and runes always 1.</summary>
@@ -46,9 +46,10 @@ public sealed partial record ItemData
 
     public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
 
-    /// <summary>The stats of an instance of this item at <paramref name="rarity"/> (none for materials and runes).</summary>
+    /// <summary>The stats of an instance of this item at <paramref name="rarity"/> (none for materials and runes); an unknown rarity reads as Common.</summary>
     public ItemStats StatsAt(Rarity rarity)
     {
+        if (!Enum.IsDefined(rarity)) rarity = Rarity.Common;
         var stats = ItemStats.None;
         for (var r = 0; r <= (int)rarity && r < Stats.Count; r++)
             if (Stats[r] is { } row) stats = row;
@@ -92,7 +93,12 @@ public sealed partial record ItemData
         }
 
         var level = RequiredLevel;
-        if (level < 1 || level > LevelTuning.LevelCap)
+        if (Kind == ItemKind.Material && level != d.RequiredLevel)
+        {
+            level = d.RequiredLevel;
+            Add($"{nameof(RequiredLevel)} {RequiredLevel} means nothing for a material; using {level}");
+        }
+        else if (level < 1 || level > LevelTuning.LevelCap)
         {
             level = d.RequiredLevel;
             Add($"{nameof(RequiredLevel)} {RequiredLevel} must be 1 to {LevelTuning.LevelCap}; using {level}");
@@ -103,6 +109,11 @@ public sealed partial record ItemData
         {
             rarity = d.Rarity;
             Add($"{nameof(Rarity)} {Rarity} is unknown; using {rarity}");
+        }
+        else if (Kind != ItemKind.Material && rarity != d.Rarity)
+        {
+            rarity = d.Rarity;
+            Add($"{nameof(Rarity)} {Rarity} is only for materials ({Kind} gets its rarity per item); using {rarity}");
         }
 
         var stats = Stats ?? [];
@@ -148,6 +159,7 @@ public sealed partial record ItemData
                 below = clean;
             }
             stats = filled;
+            if (filled.All(s => s!.IsNone)) Add($"gear has no {nameof(Stats)} at any rarity, so it changes nothing");
         }
 
         item = this with

@@ -7,12 +7,15 @@ namespace Ashgate.Combat.Items;
 /// <summary>
 /// Item rules shared by every item: the equipment slots and the caps on what items add (design.md, Gear and loot). The
 /// caps are per source and per kind of skill percent (damage, MP cost cut, cooldown cut): gear up to
-/// <see cref="GearPercentCap"/>, runes and set bonuses together up to <see cref="RunePercentCap"/>; and the Wrath roll's
-/// summed ends as shares of <see cref="WrathTuning.Max"/>. The defaults are estimates, unmeasured; <see cref="Sanitized"/>
+/// <see cref="GearPercentCap"/>, runes and set bonuses together up to <see cref="RunePercentCap"/>; gear's summed max MP as a
+/// share of the base pool; and the Wrath roll's summed ends as shares of <see cref="WrathTuning.Max"/>. The defaults are estimates, unmeasured; <see cref="Sanitized"/>
 /// replaces bad values.
 /// </summary>
 public sealed partial record ItemTuning
 {
+    /// <summary>Highest <see cref="GearMaxMpCapPercent"/>.</summary>
+    public const int MaxMpCapPercent = 1000;
+
     public static readonly IReadOnlyList<string> DefaultEquipmentSlots = ["weapon", "off_hand", "head", "body", "hands", "feet"];
 
     /// <summary>Equipment slot ids, one item each: lower case letters, digits and underscores, unique.</summary>
@@ -23,6 +26,9 @@ public sealed partial record ItemTuning
 
     /// <summary>Most runes and set bonuses together add to each kind of skill percent, on top of gear's.</summary>
     public int RunePercentCap { get; init; } = 15;
+
+    /// <summary>Most every equipped item together adds to max MP, in percent of the base pool (<see cref="MpTuning.MaxMp"/>).</summary>
+    public int GearMaxMpCapPercent { get; init; } = 50;
 
     /// <summary>Highest low end of the perfect-guard Wrath roll, from every source together, in percent of the gauge.</summary>
     public int WrathRollLowCapPercent { get; init; } = 20;
@@ -38,13 +44,15 @@ public sealed partial record ItemTuning
     /// <summary>
     /// The item stats a use and the player take from <paramref name="gear"/> (every equipped item's sum) and
     /// <paramref name="runes"/> (runes and set bonuses together): each kind of skill percent capped per source, then the two
-    /// added, so they apply once. Max MP and the Wrath ends add up uncapped here (the Wrath roll caps them,
-    /// <see cref="PerfectGuardRoll"/>).
+    /// added, so they apply once. Gear's max MP is capped at <see cref="GearMaxMpCapPercent"/> of
+    /// <paramref name="baseMaxMp"/>. The Wrath ends add up uncapped here (the Wrath roll caps them, <see cref="PerfectGuardRoll"/>).
     /// </summary>
-    public ItemStats Capped(ItemStats gear, ItemStats runes)
+    public ItemStats Capped(ItemStats gear, ItemStats runes, int baseMaxMp)
     {
         ArgumentNullException.ThrowIfNull(gear);
         ArgumentNullException.ThrowIfNull(runes);
+        var mpCap = (int)Math.Clamp((long)Math.Max(0, baseMaxMp) * Math.Clamp(GearMaxMpCapPercent, 0, MaxMpCapPercent) / 100, 0, int.MaxValue);
+        gear = gear with { MaxMp = Math.Min(gear.MaxMp, mpCap) };
         static ItemStats Cap(ItemStats stats, int cap) => stats with
         {
             SkillDamagePercent = Math.Min(stats.SkillDamagePercent, cap),
@@ -55,20 +63,24 @@ public sealed partial record ItemTuning
     }
 
     /// <summary>
-    /// The perfect-guard roll's range with the passives' and the items' changes to each end (<see cref="WrathTuning.PerfectGuardRoll(int, int)"/>),
-    /// then the low end at most <see cref="WrathRollLowCapPercent"/> of the gauge and the high end at most
-    /// <see cref="WrathRollHighCapPercent"/>, never under the low end.
+    /// The perfect-guard roll's range with the passives' and the items' changes to each end: the summed low end kept to 0 to
+    /// <see cref="WrathRollLowCapPercent"/> of the gauge first, then the summed high end kept between that low end and
+    /// <see cref="WrathRollHighCapPercent"/> of the gauge. An unsanitized tuning with the low cap above the high cap uses the
+    /// high cap for both.
     /// </summary>
     public (int Min, int Max) PerfectGuardRoll(WrathTuning wrath, PassiveEffects passives, ItemStats items)
     {
         ArgumentNullException.ThrowIfNull(wrath);
         ArgumentNullException.ThrowIfNull(passives);
         ArgumentNullException.ThrowIfNull(items);
-        var (low, high) = wrath.PerfectGuardRoll(passives.WrathRollMinAdd + items.WrathRollMinAdd, passives.WrathRollMaxAdd + items.WrathRollMaxAdd);
-        var lowCap = (int)((long)wrath.Max * WrathRollLowCapPercent / 100);
-        var highCap = (int)((long)wrath.Max * WrathRollHighCapPercent / 100);
-        low = Math.Min(low, lowCap);
-        return (low, Math.Max(low, Math.Min(high, highCap)));
+        var highPercent = Math.Clamp(WrathRollHighCapPercent, 0, 100);
+        var lowPercent = Math.Clamp(WrathRollLowCapPercent, 0, highPercent);
+        var gauge = Math.Max(0, wrath.Max);
+        var lowCap = (int)((long)gauge * lowPercent / 100);
+        var highCap = (int)((long)gauge * highPercent / 100);
+        var low = (int)Math.Clamp((long)wrath.PerfectGuardRollMin + passives.WrathRollMinAdd + items.WrathRollMinAdd, 0, lowCap);
+        var high = (int)Math.Clamp((long)wrath.PerfectGuardRollMax + passives.WrathRollMaxAdd + items.WrathRollMaxAdd, low, highCap);
+        return (low, high);
     }
 
     /// <summary>A copy where every invalid value is back at its default, with one line per fix.</summary>
@@ -103,6 +115,7 @@ public sealed partial record ItemTuning
             EquipmentSlots = slots,
             GearPercentCap = Range(GearPercentCap, 0, ItemStats.MaxPercent, d.GearPercentCap, nameof(GearPercentCap)),
             RunePercentCap = Range(RunePercentCap, 0, ItemStats.MaxPercent, d.RunePercentCap, nameof(RunePercentCap)),
+            GearMaxMpCapPercent = Range(GearMaxMpCapPercent, 0, MaxMpCapPercent, d.GearMaxMpCapPercent, nameof(GearMaxMpCapPercent)),
             WrathRollLowCapPercent = lowCap,
             WrathRollHighCapPercent = Range(WrathRollHighCapPercent, lowCap, 100, Math.Max(lowCap, d.WrathRollHighCapPercent), nameof(WrathRollHighCapPercent)),
         };

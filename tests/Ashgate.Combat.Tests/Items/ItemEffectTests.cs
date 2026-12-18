@@ -79,7 +79,7 @@ public class ItemEffectTests
         var tuning = new ItemTuning();
         var a = new ItemStats { SkillCooldownCutPercent = 25, SkillMpCostCutPercent = 30, SkillDamagePercent = 20 };
         var b = new ItemStats { SkillCooldownCutPercent = 25, SkillMpCostCutPercent = 20, SkillDamagePercent = 30 };
-        var total = tuning.Capped(a.Plus(b), ItemStats.None);
+        var total = tuning.Capped(a.Plus(b), ItemStats.None, 100);
         Assert.Equal(new ItemStats { SkillCooldownCutPercent = 20, SkillMpCostCutPercent = 20, SkillDamagePercent = 20 }, total);
         Assert.Equal(800, Use(total).CooldownTicks);
     }
@@ -90,29 +90,96 @@ public class ItemEffectTests
         var tuning = new ItemTuning();
         var gear = new ItemStats { SkillCooldownCutPercent = 50, SkillMpCostCutPercent = 50, SkillDamagePercent = 50 };
 
-        var withRune = tuning.Capped(gear, new ItemStats { SkillCooldownCutPercent = 10, SkillMpCostCutPercent = 10, SkillDamagePercent = 10 });
+        var withRune = tuning.Capped(gear, new ItemStats { SkillCooldownCutPercent = 10, SkillMpCostCutPercent = 10, SkillDamagePercent = 10 }, 100);
         Assert.Equal(new ItemStats { SkillCooldownCutPercent = 30, SkillMpCostCutPercent = 30, SkillDamagePercent = 30 }, withRune);
         Assert.Equal(700, Use(withRune).CooldownTicks);
-        Assert.True(Use(withRune).CooldownTicks < Use(tuning.Capped(gear, ItemStats.None)).CooldownTicks);
+        Assert.True(Use(withRune).CooldownTicks < Use(tuning.Capped(gear, ItemStats.None, 100)).CooldownTicks);
 
-        var withRunes = tuning.Capped(gear, new ItemStats { SkillCooldownCutPercent = 40, SkillMpCostCutPercent = 40, SkillDamagePercent = 40 });
+        var withRunes = tuning.Capped(gear, new ItemStats { SkillCooldownCutPercent = 40, SkillMpCostCutPercent = 40, SkillDamagePercent = 40 }, 100);
         Assert.Equal(new ItemStats { SkillCooldownCutPercent = 35, SkillMpCostCutPercent = 35, SkillDamagePercent = 35 }, withRunes);
         Assert.Equal(650, Use(withRunes).CooldownTicks);
     }
 
     [Fact]
-    public void The_caps_leave_max_mp_and_wrath_ends_alone()
+    public void The_caps_leave_wrath_ends_alone_and_max_mp_under_its_cap()
     {
         var gear = new ItemStats { MaxMp = 40, WrathRollMinAdd = 300, WrathRollMaxAdd = 400 };
         var runes = new ItemStats { MaxMp = 10, WrathRollMinAdd = 100 };
-        Assert.Equal(new ItemStats { MaxMp = 50, WrathRollMinAdd = 400, WrathRollMaxAdd = 400 }, new ItemTuning().Capped(gear, runes));
+        Assert.Equal(new ItemStats { MaxMp = 50, WrathRollMinAdd = 400, WrathRollMaxAdd = 400 }, new ItemTuning().Capped(gear, runes, 100));
+    }
+
+    [Fact]
+    public void Gear_max_mp_is_capped_at_its_share_of_the_base_pool_and_runes_are_not()
+    {
+        var tuning = new ItemTuning();
+        Assert.Equal(50, tuning.GearMaxMpCapPercent);
+        var gear = new ItemStats { MaxMp = 80 };
+        Assert.Equal(50, tuning.Capped(gear, ItemStats.None, 100).MaxMp);
+        Assert.Equal(80, tuning.Capped(gear, ItemStats.None, 200).MaxMp);
+        Assert.Equal(60, tuning.Capped(gear, new ItemStats { MaxMp = 10 }, 100).MaxMp);
+        Assert.Equal(0, tuning.Capped(gear, ItemStats.None, -5).MaxMp);
+    }
+
+    [Theory]
+    [InlineData(4, 20, 4)]
+    [InlineData(5, 35, 4)]
+    [InlineData(30, 25, 23)]
+    [InlineData(20, 25, 15)]
+    [InlineData(1000, 20, 800)]
+    [InlineData(1, 99, 1)]
+    [InlineData(7, 100, 0)]
+    [InlineData(0, 50, 0)]
+    public void A_cut_rounds_up_so_it_never_takes_off_more_than_its_percent(int value, int percent, int expected)
+    {
+        Assert.Equal(expected, ItemSkillEffect.Cut(value, percent));
+    }
+
+    [Fact]
+    public void No_cut_takes_off_more_than_its_percent_and_each_is_the_lowest_such_value()
+    {
+        for (var value = 1; value <= 300; value++)
+            for (var percent = 0; percent <= 100; percent++)
+            {
+                var cut = ItemSkillEffect.Cut(value, percent);
+                Assert.True(cut * 100L >= value * (100L - percent), $"{percent}% off {value} gave {cut}");
+                Assert.True(cut == 0 || (cut - 1) * 100L < value * (100L - percent), $"{percent}% off {value} gave {cut}, not the lowest");
+            }
+    }
+
+    [Fact]
+    public void A_twenty_percent_mp_cut_on_a_cost_of_four_keeps_four()
+    {
+        var cheap = SkillSamples.Plain("test.cheap", 6, 4, 20, 100, 4, SkillSamples.Hit(6, 9, 5)).Sanitized(out var problems);
+        Assert.Empty(problems);
+        Assert.Equal(4, cheap.Resolve(1, new ItemStats { SkillMpCostCutPercent = 20 }.SkillEffects).MpCost);
+        var five = cheap with { MpCost = 5 };
+        Assert.Equal(4, five.Resolve(1, new ItemStats { SkillMpCostCutPercent = 35 }.SkillEffects).MpCost);
+    }
+
+    [Fact]
+    public void Two_item_effects_in_the_tree_merge_into_one_and_apply_once()
+    {
+        var might = SkillSamples.Might.Sanitized(out var problems);
+        Assert.Empty(problems);
+        var data = new SkillTreeData { Entries = [new() { SkillId = "test.strike" }, new() { SkillId = "warrior.might" }] };
+        var tree = new SkillTree(data, [Strike, might]);
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("test.strike", Lots, Lots));
+        var item = new ItemStats { SkillCooldownCutPercent = 10, SkillMpCostCutPercent = 10, SkillDamagePercent = 5 };
+        tree.SetEffects([.. item.SkillEffects, .. item.SkillEffects]);
+
+        Assert.True(tree.TryResolve("test.strike", out var use));
+        // One after the other: 1000 * 0.9 * 0.9 = 810 and 20 * 0.9 * 0.9 = 16.2, rounded up 17; merged: 800 and 16.
+        Assert.Equal(800, use.CooldownTicks);
+        Assert.Equal(16, use.MpCost);
+        Assert.Equal(DamageBonus.Apply(13, 10), use.Hits[0].Hit.Damage);
+        Assert.Single(tree.UseEffects.OfType<ItemSkillEffect>());
     }
 
     [Fact]
     public void Two_ten_percent_cuts_apply_as_one_twenty_percent_cut()
     {
         var item = new ItemStats { SkillCooldownCutPercent = 10 };
-        var total = new ItemTuning().Capped(item.Plus(item), ItemStats.None);
+        var total = new ItemTuning().Capped(item.Plus(item), ItemStats.None, 100);
         Assert.Equal(20, total.SkillCooldownCutPercent);
         // One after the other would give 1000 * 0.9 * 0.9 = 810.
         Assert.Equal(800, Use(total).CooldownTicks);
@@ -151,6 +218,24 @@ public class ItemEffectTests
     }
 
     [Fact]
+    public void The_low_end_is_capped_before_the_high_end_is_kept_above_it()
+    {
+        var wrath = new WrathTuning();
+        var passives = new PassiveEffects { WrathRollMaxAdd = 250 };
+        // Low 800 + 1500 = 2300, capped to 2000; high 1400 + 250 = 1650, lifted only to the capped low end.
+        Assert.Equal((2000, 2000), new ItemTuning().PerfectGuardRoll(wrath, passives, new ItemStats { WrathRollMinAdd = 1500 }));
+    }
+
+    [Fact]
+    public void An_unsanitized_tuning_with_the_low_cap_above_the_high_cap_never_passes_the_high_cap()
+    {
+        var wrath = new WrathTuning();
+        var tuning = new ItemTuning { WrathRollLowCapPercent = 30, WrathRollHighCapPercent = 20 };
+        var (low, high) = tuning.PerfectGuardRoll(wrath, PassiveEffects.None, new ItemStats { WrathRollMinAdd = 5000, WrathRollMaxAdd = 5000 });
+        Assert.Equal((2000, 2000), (low, high));
+    }
+
+    [Fact]
     public void Default_tuning_is_clean()
     {
         var tuning = new ItemTuning();
@@ -162,6 +247,7 @@ public class ItemEffectTests
     {
         { new ItemTuning { GearPercentCap = -1 }, "GearPercentCap -1 must be 0 to 100; using 20" },
         { new ItemTuning { RunePercentCap = 101 }, "RunePercentCap 101 must be 0 to 100; using 15" },
+        { new ItemTuning { GearMaxMpCapPercent = -1 }, "GearMaxMpCapPercent -1 must be 0 to 1000; using 50" },
         { new ItemTuning { WrathRollLowCapPercent = 101 }, "WrathRollLowCapPercent 101 must be 0 to 100; using 20" },
         { new ItemTuning { WrathRollLowCapPercent = 30 }, "WrathRollHighCapPercent 25 must be 30 to 100; using 30" },
         { new ItemTuning { EquipmentSlots = ["weapon", "Head"] }, "EquipmentSlots 'Head' must be lower case letters, digits and _; dropped" },

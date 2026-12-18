@@ -7,6 +7,8 @@ using Ashgate.Combat.Skills;
 using Ashgate.Combat.Sparring;
 using Ashgate.Combat.Telegraphs;
 using Ashgate.Controls;
+using Ashgate.Combat.Targets;
+using Ashgate.Enemies;
 using Ashgate.Hits;
 using Ashgate.Run;
 using Ashgate.Skills;
@@ -290,6 +292,13 @@ public sealed class UltimateNeedsFullWrathScenario : Scenario
             })
             .Check(Last, "the flash showed and the ultimate hit the dummy", _ =>
                 _flashSeen && _w.Hits.Any(h => h.Hit.AttackId.StartsWith(WrathBench.UltimateA)))
+            .Check(Last, "the flash is as wide as the ultimate's widest hitbox", ctx =>
+            {
+                var widest = WrathBench.Resolve(ctx, WrathBench.UltimateA).Hits.Max(h => System.MathF.Max(h.Hit.HitboxSize.X, h.Hit.HitboxSize.Z) / 2f);
+                var radius = WrathBench.Player(ctx).UltimateFlashRadius;
+                ctx.Log($"flash radius {radius:0.##} m, widest hitbox half-width {widest:0.##} m");
+                return radius >= widest - 0.01f;
+            })
             .End(Last);
     }
 }
@@ -338,8 +347,8 @@ public sealed class UltimateDoesNotRefillScenario : Scenario
 }
 
 /// <summary>
-/// Branch A's ultimate fired with a full gauge just before a sparring swing lands: the hit stops it in its startup (no super
-/// armor there), and the gauge stays full; nothing fired.
+/// Branch A's ultimate fired with a full gauge just before a sparring swing lands: the hit stops it in the startup's opening
+/// ticks, before its super armor starts, and the gauge stays full; nothing fired.
 /// </summary>
 public sealed class UltimateInterruptedKeepsWrathScenario : Scenario
 {
@@ -371,9 +380,9 @@ public sealed class UltimateInterruptedKeepsWrathScenario : Scenario
             {
                 var ult = WrathBench.Resolve(ctx, WrathBench.UltimateA);
                 ctx.Log($"hit frame {_hitFrame}: {(_log.Hits.Count > 0 ? $"{_log.Hits[0].Hit.Outcome} {_log.Hits[0].Hit.Damage}" : "none")}, " +
-                        $"in the ultimate {_inUltimateAtHit} at tick {_tickAtHit} (first active {ult.Data.ActiveTicks.Start}), ended frame {_u.EndFrame}");
+                        $"in the ultimate {_inUltimateAtHit} at tick {_tickAtHit} (super armor from {ult.Data.SuperArmorWindow.Start}), ended frame {_u.EndFrame}");
                 return _pressed && _log.Hits.Count >= 1 && _log.Hits[0].Hit.Outcome == HitOutcome.Hit && _inUltimateAtHit
-                    && _tickAtHit < ult.Data.ActiveTicks.Start && _u.EndFrame == _hitFrame;
+                    && _tickAtHit < ult.Data.SuperArmorWindow.Start && _u.EndFrame == _hitFrame;
             })
             .Check(Last, "the gauge is still full and no ultimate fired", ctx =>
                 WrathBench.Wrath(ctx).Gauge.IsFull && WrathBench.Player(ctx).UltimatesFired == 0 && WrathBench.Wrath(ctx).Buff is null)
@@ -796,6 +805,75 @@ public sealed class UltimateBSuperArmorCoversFlurryScenario : Scenario
         _hitsAtStart = _w.Hits.Count;
         _releaseFrame = ctx.Frame + 1;
         ctx.SendNextFrame(WrathBench.Key, true);
+    }
+}
+
+/// <summary>
+/// Branch A's ultimate on eight basic enemies (no poise) at the pull box's corners and edge midpoints, 3.6 m out: the pull
+/// hits all eight, and each is launched by the second hit and airborne on the frame after it.
+/// </summary>
+public sealed class UltimateALaunchesWhatItPullsScenario : Scenario
+{
+    private const int Last = 150;
+    private const float Out = 3.6f;
+    private static readonly Vector3 Centre = EnemySetup.Spot;
+    private readonly List<Enemy> _enemies = [];
+    private readonly Dictionary<ulong, int> _launchFrame = [];
+    private readonly HashSet<ulong> _pulled = [];
+    private readonly HashSet<ulong> _airborneAfter = [];
+    private int _frame;
+
+    public override string Name => "ultimate_a_launches_what_it_pulls";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                EnemySetup.ClearRoom(ctx, Centre);
+                WrathBench.Player(ctx).Teleport(Centre);
+                WrathBench.Branch(ctx, SkillSection.BranchA);
+                WrathBench.Fill(ctx);
+                var i = 0;
+                foreach (var x in new[] { -Out, 0f, Out })
+                    foreach (var z in new[] { -Out, 0f, Out })
+                    {
+                        if (x == 0f && z == 0f) continue;
+                        _enemies.Add(EnemySetup.Spawn(ctx, Centre + new Vector3(x, 0f, z), $"Pulled{i++}", e =>
+                        {
+                            e.SpawnInTicks = 0;
+                            e.SpawnGraceTicks = 0;
+                            e.MaxHp = 10_000;
+                        }));
+                    }
+                HitPipeline.Instance!.HitResolved += OnHit;
+            }, "branch A, the gauge full; eight enemies at the corners and edge midpoints of the 8 x 8 m pull box")
+            .Tap(3, WrathBench.Key);
+        for (var f = 1; f < Last; f++)
+            s.At(f, ctx =>
+            {
+                _frame = ctx.Frame + 1;
+                foreach (var (id, frame) in _launchFrame)
+                    if (ctx.Frame == frame + 1 && _enemies.First(e => e.GetInstanceId() == id).State.State == TargetState.Airborne) _airborneAfter.Add(id);
+            }, "watch the pull and the launch");
+        s.Check(Last, "the pull hit all eight, and every pulled enemy was launched and airborne on the frame after", ctx =>
+            {
+                ctx.Log(string.Join("; ", _enemies.Select(e =>
+                {
+                    var id = e.GetInstanceId();
+                    return $"{e.Name} pulled {_pulled.Contains(id)} launched at {(_launchFrame.TryGetValue(id, out var f) ? f : -1)} airborne after {_airborneAfter.Contains(id)}";
+                })));
+                return _pulled.Count == _enemies.Count && _pulled.All(_airborneAfter.Contains);
+            })
+            .At(Last, _ => HitPipeline.Instance!.HitResolved -= OnHit, "stop listening")
+            .End(Last);
+    }
+
+    private void OnHit(HitEvent hit)
+    {
+        if (hit.Outcome != HitOutcome.Hit) return;
+        if (hit.AttackId == WrathBench.UltimateA + ".h1") _pulled.Add(hit.TargetId);
+        if (hit.AttackId == WrathBench.UltimateA + ".h2") _launchFrame.TryAdd(hit.TargetId, _frame);
     }
 }
 

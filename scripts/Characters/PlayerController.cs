@@ -296,7 +296,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private void StepWrath()
     {
         if (_skillProgress is not { } progress) return;
-        var events = progress.Wrath.Step(_motor.Chain.Skill, _motor.Chain.Tick, (LastEvents & OwnActions) != 0);
+        var events = progress.Wrath.Step(_motor.Chain.Skill, _motor.Chain.Tick, (LastEvents & OwnActions) != 0,
+            started: (LastEvents & MotorEvents.SkillStarted) != 0);
         if ((events & WrathEvents.UltimateRefused) != 0)
         {
             // Before the hitboxes step: the refused ultimate opens none.
@@ -307,7 +308,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             UltimatesFired++;
             LastUltimateTick = (long)Engine.GetPhysicsFrames();
-            ShowUltimateFlash();
+            ShowUltimateFlash(_motor.Chain.Skill);
         }
         SyncWrath();
     }
@@ -1485,15 +1486,31 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         },
     };
 
-    private void ShowUltimateFlash()
+    /// <summary>The flash's radius in metres: the ultimate's farthest hitbox edge on the ground plane, 2.2 m without hits.</summary>
+    public float UltimateFlashRadius { get; private set; }
+
+    private static float FlashReach(ResolvedSkill? skill)
+    {
+        if (skill is null || skill.Hits.Count == 0) return 2.2f;
+        return skill.Hits.Max(h =>
+        {
+            var o = h.Hit.HitboxOffset;
+            var s = h.Hit.HitboxSize;
+            return MathF.Sqrt(o.X * o.X + o.Z * o.Z) + MathF.Max(MathF.Abs(s.X), MathF.Abs(s.Z)) / 2f;
+        });
+    }
+
+    private void ShowUltimateFlash(ResolvedSkill? skill)
     {
         if (UltimateFlashTicks <= 0) return;
         if (_ultimateFlash is null)
         {
-            _ultimateFlash = CueMesh("UltimateFlash", new SphereMesh { Radius = 2.2f, Height = 4.4f }, new Color(1f, 0.95f, 0.8f, 0.45f));
+            _ultimateFlash = CueMesh("UltimateFlash", new SphereMesh { Radius = 1f, Height = 2f }, new Color(1f, 0.95f, 0.8f, 0.45f));
             _ultimateFlash.Position = new Vector3(0, 1f, 0);
             AddChild(_ultimateFlash);
         }
+        UltimateFlashRadius = FlashReach(skill);
+        _ultimateFlash.Scale = Vector3.One * UltimateFlashRadius;
         _ultimateFlash.Visible = true;
         _ultimateFlashUntilTick = _lastStepTick + UltimateFlashTicks;
     }

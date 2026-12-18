@@ -113,12 +113,13 @@ public sealed class PlayerWrath
     /// <summary>
     /// One gameplay tick, after the motor's step. <paramref name="running"/> is the skill the motor runs now (null when none)
     /// on its tick <paramref name="skillTick"/>; <paramref name="ownAction"/> is true when the player's own press started an
-    /// attack, skill, dodge, guard or jump on this step. The buff counts down. An ultimate reaching its first active tick
+    /// attack, skill, dodge, guard or jump on this step, and <paramref name="started"/> true when the motor started
+    /// <paramref name="running"/> on this step (a new use, even of the same resolved skill). The buff counts down. An ultimate reaching its first active tick
     /// empties a full gauge and starts its buff. An ultimate that stopped in its startup because of <paramref name="ownAction"/>
     /// empties the gauge; one a hit or death stopped keeps it. One that reaches its first active tick without a full gauge
     /// reports <see cref="WrathEvents.UltimateRefused"/> and fires nothing.
     /// </summary>
-    public WrathEvents Step(ResolvedSkill? running, int skillTick, bool ownAction)
+    public WrathEvents Step(ResolvedSkill? running, int skillTick, bool ownAction, bool started = false)
     {
         var events = WrathEvents.None;
         if (Buff is not null && --BuffTicksLeft <= 0)
@@ -126,7 +127,8 @@ public sealed class PlayerWrath
             EndBuff();
             events |= WrathEvents.BuffEnded;
         }
-        if (!ReferenceEquals(running, _fired)) _fired = null;
+        // The tree caches resolved skills, so a new use can be the same object: the start, not the reference, makes it new.
+        if (started || !ReferenceEquals(running, _fired)) _fired = null;
         if (_startup is not null && !ReferenceEquals(running, _startup))
         {
             if (ownAction)

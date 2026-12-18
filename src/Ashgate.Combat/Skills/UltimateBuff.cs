@@ -8,6 +8,9 @@ public sealed record UltimateBuff
 {
     public const int MaxPercent = 100;
 
+    /// <summary>Below 100 so a buff never makes its user immune to hits.</summary>
+    public const int MaxResistancePercent = 75;
+
     /// <summary>Ten minutes.</summary>
     public const int MaxDurationTicks = 36_000;
 

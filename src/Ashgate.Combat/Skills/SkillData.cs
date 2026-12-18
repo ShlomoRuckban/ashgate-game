@@ -824,7 +824,7 @@ public sealed record SkillData
             buff = buff with
             {
                 DamagePercent = Clamped(buff.DamagePercent, 0, UltimateBuff.MaxPercent, $"{nameof(Buff)} {nameof(UltimateBuff.DamagePercent)}"),
-                DamageResistancePercent = Clamped(buff.DamageResistancePercent, 0, UltimateBuff.MaxPercent,
+                DamageResistancePercent = Clamped(buff.DamageResistancePercent, 0, UltimateBuff.MaxResistancePercent,
                     $"{nameof(Buff)} {nameof(UltimateBuff.DamageResistancePercent)}"),
                 DurationTicks = Clamped(buff.DurationTicks, 1, UltimateBuff.MaxDurationTicks, $"{nameof(Buff)} {nameof(UltimateBuff.DurationTicks)}"),
             };

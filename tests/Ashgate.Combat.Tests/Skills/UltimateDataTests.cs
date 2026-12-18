@@ -51,10 +51,13 @@ public class UltimateDataTests(ITestOutputHelper output)
         Assert.True(a.Hits.Count >= 2);
         Assert.Equal(KnockbackMode.PullIn, a.Hits[0].Mode);
         Assert.Equal(AttackKind.Launcher, a.Hits[^1].Kind);
-        // Nothing protects the startup, so a hit can interrupt it (the gauge is kept, see PlayerWrath).
+        // The startup opens unprotected, so an early hit can interrupt it (the gauge is kept, see PlayerWrath); super armor
+        // covers the rest of it, in the crowds the control branch is made for.
         var first = a.ActiveTicks.Start;
-        foreach (var w in new[] { a.SuperArmorWindow, a.GuardWindow, a.InvulnerableWindow })
+        foreach (var w in new[] { a.GuardWindow, a.InvulnerableWindow })
             Assert.True(w.IsEmpty || w.Start >= first, $"{w} protects the startup (first active tick {first})");
+        Assert.InRange(a.SuperArmorWindow.Start, 8, first - 1);
+        Assert.True(a.SuperArmorWindow.End >= a.Hits.Max(h => h.Window.End), $"the super armor {a.SuperArmorWindow} ends before the last hit");
     }
 
     [Fact]

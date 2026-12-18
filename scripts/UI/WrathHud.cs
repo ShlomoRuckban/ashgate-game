@@ -88,7 +88,7 @@ public partial class WrathHud : CanvasLayer
         _root.Visible = wrath is { Gauge.IsUnlocked: true };
         if (wrath is null || !_root.Visible) return;
         var gauge = wrath.Gauge;
-        var seconds = wrath.Buff is null ? 0 : (int)System.Math.Ceiling(wrath.BuffTicksLeft / 60.0);
+        var seconds = wrath.Buff is null ? 0 : (int)System.Math.Ceiling(wrath.BuffTicksLeft / (double)Engine.PhysicsTicksPerSecond);
         var now = (gauge.Current, gauge.Max, seconds);
         if (_shown == now) return;
         _shown = now;

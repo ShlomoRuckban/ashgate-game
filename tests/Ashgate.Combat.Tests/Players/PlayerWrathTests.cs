@@ -200,6 +200,20 @@ public class PlayerWrathTests
     }
 
     [Fact]
+    public void A_second_use_of_the_same_resolved_ultimate_started_back_to_back_fires_again()
+    {
+        var wrath = FullWrath();
+        var ult = Ultimate();
+        Assert.Equal(WrathEvents.UltimateFired | WrathEvents.BuffStarted, Run(wrath, ult, 12) & (WrathEvents.UltimateFired | WrathEvents.BuffStarted));
+        wrath.Gauge.DevSet(wrath.Gauge.Max);
+        // The same object starts again with no step in between where nothing ran.
+        var events = wrath.Step(ult, 0, ownAction: true, started: true);
+        for (var t = 1; t <= 10; t++) events |= wrath.Step(ult, t, ownAction: false);
+        Assert.True(events.HasFlag(WrathEvents.UltimateFired), $"{events}");
+        Assert.Equal(0, wrath.Gauge.Current);
+    }
+
+    [Fact]
     public void A_new_body_forgets_the_old_bodys_ultimate_startup()
     {
         var wrath = FullWrath();
@@ -397,6 +411,10 @@ public class PlayerWrathTests
         Assert.Equal(3, problems.Count);
 
         Assert.Null(Clean(new UltimateBuff(), out problems));
+        Assert.Single(problems);
+
+        var immune = Clean(new UltimateBuff { DamageResistancePercent = 100, DurationTicks = 480 }, out problems);
+        Assert.Equal(UltimateBuff.MaxResistancePercent, immune?.DamageResistancePercent);
         Assert.Single(problems);
 
         var fine = new UltimateBuff { DamagePercent = 20, DurationTicks = 480 };

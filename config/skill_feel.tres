@@ -14,3 +14,6 @@ MaxRunDamageShare = 0.25
 MaxProtectedTicks = 60
 MaxCountedRecoveryTicks = 30
 MaxSearchStates = 200000
+MaxUltimateProtectedTicks = 90
+MaxUltimateStartupTicks = 30
+MaxUltimateRecoveryTicks = 30

@@ -8,15 +8,16 @@ using Xunit.Abstractions;
 namespace Ashgate.Combat.Tests.Bosses;
 
 /// <summary>
-/// Ultimates are left out of the bosses' commit lock, so each must keep its player safe on its own: started one tick before
-/// any shipped boss zone appears, the player is super armored when it lands or could have dodged it.
+/// Ultimates are left out of the bosses' commit lock, so each must keep its player safe on its own: whenever a shipped boss
+/// zone appears while it runs (from its tick 1 to its end, hit-stops included), the player is super armored when it lands or
+/// could have dodged it.
 /// </summary>
 public class UltimateBossSafetyTests(ITestOutputHelper output)
 {
     private static readonly string[] BossFiles = ["midboss.tres", "boss.tres"];
 
     [Fact]
-    public void An_ultimate_started_a_tick_before_a_boss_zone_leaves_the_player_armored_or_able_to_dodge()
+    public void A_boss_zone_appearing_during_an_ultimate_leaves_the_player_armored_or_able_to_dodge()
     {
         var ultimates = ShippedSkills.Load(out _).Where(s => s.Role == SkillRole.Ultimate).ToList();
         Assert.Equal(2, ultimates.Count);
@@ -29,15 +30,16 @@ public class UltimateBossSafetyTests(ITestOutputHelper output)
             foreach (var attack in tuning.Sanitized(rules, out _).Brain.Attacks)
                 foreach (var ultimate in ultimates.SelectMany(u => u.AllVariants()))
                     foreach (var hitsLand in new[] { true, false })
-                    {
-                        checkedCases++;
-                        if (!rules.SafeDuringSkill(ultimate, zoneAt: 1, landAt: 1 + attack.WindupTicks, hitsLand))
-                            unsafeCases.Add($"{ultimate.Name} vs {file} {attack.Id} (windup {attack.WindupTicks}, hits {(hitsLand ? "land" : "miss")})");
-                    }
+                        for (var zoneAt = 1; zoneAt <= ultimate.Frames.TotalTicks + ultimate.TotalHitStopTicks; zoneAt++)
+                        {
+                            checkedCases++;
+                            if (!rules.SafeDuringSkill(ultimate, zoneAt, zoneAt + attack.WindupTicks, hitsLand))
+                                unsafeCases.Add($"{ultimate.Name} vs {file} {attack.Id} (zone on {zoneAt}, windup {attack.WindupTicks}, hits {(hitsLand ? "land" : "miss")})");
+                        }
         }
         output.WriteLine($"{checkedCases} cases");
-        Assert.True(checkedCases >= 4 * BossFiles.Length, $"only {checkedCases} cases");
-        Assert.True(unsafeCases.Count == 0, string.Join("; ", unsafeCases));
+        Assert.True(checkedCases >= 400 * BossFiles.Length, $"only {checkedCases} cases");
+        Assert.True(unsafeCases.Count == 0, $"{unsafeCases.Count} unsafe: " + string.Join("; ", unsafeCases.Take(8)));
     }
 
     /// <summary>An 8 + 40 + 18 tick ultimate, dodge-cancellable from <paramref name="cancelStart"/>, with one hit.</summary>

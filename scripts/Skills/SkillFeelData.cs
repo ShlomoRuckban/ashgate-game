@@ -33,6 +33,12 @@ public partial class SkillFeelData : Resource
 
     [Export(PropertyHint.Range, "1,2000000,1")] public int MaxSearchStates { get; set; } = Defaults.MaxSearchStates;
 
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int MaxUltimateProtectedTicks { get; set; } = Defaults.MaxUltimateProtectedTicks;
+
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int MaxUltimateStartupTicks { get; set; } = Defaults.MaxUltimateStartupTicks;
+
+    [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int MaxUltimateRecoveryTicks { get; set; } = Defaults.MaxUltimateRecoveryTicks;
+
     public SkillFeelTuning ToTuning() => new()
     {
         RotationEmptySeconds = RotationEmptySeconds,
@@ -45,5 +51,8 @@ public partial class SkillFeelData : Resource
         MaxProtectedTicks = MaxProtectedTicks,
         MaxCountedRecoveryTicks = MaxCountedRecoveryTicks,
         MaxSearchStates = MaxSearchStates,
+        MaxUltimateProtectedTicks = MaxUltimateProtectedTicks,
+        MaxUltimateStartupTicks = MaxUltimateStartupTicks,
+        MaxUltimateRecoveryTicks = MaxUltimateRecoveryTicks,
     };
 }

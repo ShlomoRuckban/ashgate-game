@@ -192,6 +192,9 @@ internal static partial class ShippedSkills
             MaxProtectedTicks = Tres.Int(f, "MaxProtectedTicks", d.MaxProtectedTicks),
             MaxCountedRecoveryTicks = Tres.Int(f, "MaxCountedRecoveryTicks", d.MaxCountedRecoveryTicks),
             MaxSearchStates = Tres.Int(f, "MaxSearchStates", d.MaxSearchStates),
+            MaxUltimateProtectedTicks = Tres.Int(f, "MaxUltimateProtectedTicks", d.MaxUltimateProtectedTicks),
+            MaxUltimateStartupTicks = Tres.Int(f, "MaxUltimateStartupTicks", d.MaxUltimateStartupTicks),
+            MaxUltimateRecoveryTicks = Tres.Int(f, "MaxUltimateRecoveryTicks", d.MaxUltimateRecoveryTicks),
         };
     }
 

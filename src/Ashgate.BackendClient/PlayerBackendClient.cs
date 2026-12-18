@@ -5,7 +5,8 @@ namespace Ashgate.BackendClient;
 /// <summary>
 /// The game client's side of the backend: dev login, logout, the logged-in account and its characters.
 /// Holds the session token after a login and sends it as <c>Authorization: Bearer</c>; never sends a game server key.
-/// Calls return a <see cref="BackendResult"/> instead of throwing; only the caller's own cancellation, or disposing the client during a call, throws.
+/// Calls return a <see cref="BackendResult"/> instead of throwing; only a null argument, the caller's own cancellation, or
+/// disposing the client during a call throws.
 /// Not thread-safe: use one long-lived instance from one thread (the game's main thread), disposed at exit; each instance
 /// holds its own connections. A session the backend no longer accepts shows only as <see cref="BackendFailure.Unauthorized"/>
 /// on the next call (<see cref="IsLoggedIn"/> stays true): treat that as "log in again".
@@ -63,7 +64,10 @@ public sealed class PlayerBackendClient : IDisposable
         return BackendResult<AccountResponse>.Ok(login.Account, result.Status!.Value);
     }
 
-    /// <summary>Ends the session on the backend. The local session is dropped when the backend confirms or no longer knows it (401).</summary>
+    /// <summary>
+    /// Ends the session on the backend. The local session is dropped when the backend confirms (Ok) or no longer knows it
+    /// (<see cref="BackendFailure.Unauthorized"/>): after either the player is logged out, so check <see cref="IsLoggedIn"/>, not the result.
+    /// </summary>
     public async Task<BackendResult> LogoutAsync(CancellationToken ct = default)
     {
         if (NotLoggedIn(BackendOperations.Logout) is { } none)

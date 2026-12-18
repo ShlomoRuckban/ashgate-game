@@ -111,6 +111,7 @@ public sealed class SkillStateTests
             new SkillStateRequest(null, [lunge], [null!], 1),
             new SkillStateRequest(null, [lunge with { Modifiers = null! }], [], 1),
             new SkillStateRequest(null, [lunge with { Modifiers = [null!] }], [], 1),
+            new SkillStateRequest((AdvancedBranch)7, [], [], 1),
         })
         {
             await Assert.ThrowsAsync<ArgumentException>(() => client.SetSkillsAsync(Samples.CharacterId, bad));

@@ -43,9 +43,22 @@ public static class ContractChecker
         }
     }
 
-    // Clients never write progress: any write in the whole contract whose body carries progress or skill state must take
-    // the server key only, whether or not this client calls it.
-    private static readonly HashSet<string> ProgressFields = ["level", "xp", "currency", "skills", "skillbar", "advancedClass"];
+    // Clients never write progress. Across the whole contract, not only what this client calls, a write a player session
+    // (or anyone) may make must be one of these reviewed account writes, and even those may not carry progress or skill
+    // state. Every other write must take the server key only. A new player write fails here until it is reviewed and listed.
+    private static readonly HashSet<string> PlayerWrites =
+    [
+        "POST /auth/dev-login",
+        "POST /auth/logout",
+        "POST /characters",
+        "DELETE /characters/{id}",
+        "PUT /accounts/{id}/role",
+    ];
+
+    private static readonly HashSet<string> ProgressFields =
+        ["level", "xp", "currency", "skills", "skillbar", "advancedClass", "skillId", "rank", "modifiers", "slot"];
+
+    private static readonly HashSet<string> ProgressSchemas = ["ProgressRequest", "SkillStateRequest", "LearnedSkillState", "SkillbarSlot"];
 
     private static void CheckProgressWrites(JsonObject contract, List<string> problems)
     {
@@ -53,22 +66,70 @@ public static class ContractChecker
         {
             foreach (var (method, node) in item as JsonObject ?? [])
             {
-                if (method is "get" or "parameters" || node is not JsonObject spec
-                    || spec["requestBody"]?["content"]?["application/json"]?["schema"] is not JsonNode schema)
+                if (method is "get" or "head" or "options" or "parameters" or "summary" or "description" or "servers" || node is not JsonObject spec)
                 {
                     continue;
                 }
-                if ((string?)schema["$ref"] is { } reference)
-                {
-                    schema = contract["components"]?["schemas"]?[reference.Split('/')[^1]] ?? schema;
-                }
-                var fields = (schema["properties"] as JsonObject ?? []).Select(kv => kv.Key).Where(ProgressFields.Contains).ToList();
+                var name = $"{method.ToUpperInvariant()} {path}";
                 var ways = Ways(contract, spec);
-                if (fields.Count > 0 && (ways.Count == 0 || ways.Any(w => w.Count != 1 || !w.Contains("GameServer"))))
+                var serverOnly = ways.Count > 0 && ways.All(w => w.Count == 1 && w.Contains("GameServer"));
+                if (serverOnly)
                 {
-                    problems.Add($"{method.ToUpperInvariant()} {path}: writes {string.Join(", ", fields)} but takes more than the server key.");
+                    continue;
+                }
+                if (!PlayerWrites.Contains(name))
+                {
+                    problems.Add($"{name}: a write that takes more than the server key and isn't a reviewed player write.");
+                    continue;
+                }
+                var found = new SortedSet<string>(StringComparer.Ordinal);
+                foreach (var (_, media) in spec["requestBody"]?["content"] as JsonObject ?? [])
+                {
+                    FindProgress(contract, media?["schema"], found, []);
+                }
+                if (found.Count > 0)
+                {
+                    problems.Add($"{name}: a player write carries progress or skill state ({string.Join(", ", found)}).");
                 }
             }
+        }
+    }
+
+    // Walks a request schema through references, combinators, items and nested properties.
+    private static void FindProgress(JsonObject contract, JsonNode? schema, SortedSet<string> found, HashSet<string> seen)
+    {
+        if (schema is not JsonObject obj)
+        {
+            return;
+        }
+        if ((string?)obj["$ref"] is { } reference)
+        {
+            var component = reference.Split('/')[^1];
+            if (ProgressSchemas.Contains(component))
+            {
+                found.Add(component);
+            }
+            if (seen.Add(component))
+            {
+                FindProgress(contract, contract["components"]?["schemas"]?[component], found, seen);
+            }
+        }
+        foreach (var key in new[] { "oneOf", "anyOf", "allOf" })
+        {
+            foreach (var part in obj[key] as JsonArray ?? [])
+            {
+                FindProgress(contract, part, found, seen);
+            }
+        }
+        FindProgress(contract, obj["items"], found, seen);
+        FindProgress(contract, obj["additionalProperties"], found, seen);
+        foreach (var (field, sub) in obj["properties"] as JsonObject ?? [])
+        {
+            if (ProgressFields.Contains(field))
+            {
+                found.Add(field);
+            }
+            FindProgress(contract, sub, found, seen);
         }
     }
 

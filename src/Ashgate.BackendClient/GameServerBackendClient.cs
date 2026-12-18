@@ -1,9 +1,11 @@
 namespace Ashgate.BackendClient;
 
 /// <summary>
-/// The game servers' side of the backend: read any character and write its progress. Sends the server key as
-/// <c>X-Game-Server-Key</c>; never a session. Game clients never hold a server key, so they never make one of these.
-/// Calls return a <see cref="BackendResult"/> instead of throwing; only the caller's own cancellation, or disposing the client during a call, throws.
+/// The game servers' side of the backend: read any character and its skill state, and write its progress and skill state.
+/// Sends the server key as <c>X-Game-Server-Key</c>; never a session. Game clients never hold a server key, so they never
+/// make one of these. Safe to call from several tasks at once (the key never changes).
+/// Calls return a <see cref="BackendResult"/> instead of throwing; only a bad argument (null, or a skill write with null
+/// entries or an undefined class), the caller's own cancellation, or disposing the client during a call throws.
 /// </summary>
 public sealed class GameServerBackendClient : IDisposable
 {
@@ -72,6 +74,10 @@ public sealed class GameServerBackendClient : IDisposable
             || state.Skillbar.Any(s => s?.SkillId is null) || state.Skills.Any(s => s.Modifiers.Any(m => m is null)))
         {
             throw new ArgumentException("A skill write needs its lists, with no null entries.", nameof(state));
+        }
+        if (state.AdvancedClass is { } branch && !Enum.IsDefined(branch))
+        {
+            throw new ArgumentException($"Not an advanced class: {(int)branch}.", nameof(state));
         }
         return _http.SendAsync<SkillStateResponse>(BackendOperations.SetSkills, id, state, Authorize, ct);
     }

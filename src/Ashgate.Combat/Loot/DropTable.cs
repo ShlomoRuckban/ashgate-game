@@ -35,8 +35,11 @@ public sealed record DropTable
 
     public IReadOnlyList<DropEntry?> Entries { get; init; } = [];
 
-    /// <summary>Weight of each rarity for gear and runes, entry i for <see cref="Rarity"/> i, lowest first; a missing entry is 0.</summary>
-    public IReadOnlyList<int> RarityWeights { get; init; } = [1];
+    /// <summary>
+    /// Weight of each rarity for gear and runes, entry i for <see cref="Rarity"/> i, lowest first; a missing entry is 0.
+    /// The default (Common only, one weight per tier) lets a new, empty table roll to nothing without sanitizing.
+    /// </summary>
+    public IReadOnlyList<int> RarityWeights { get; init; } = [1, 0, 0, 0, 0];
 
     /// <summary>True when no roll can drop anything (no rolls, or no entry with a weight).</summary>
     public bool DropsNothing => Rolls <= 0 || !(Entries ?? []).Any(e => e is { Weight: > 0 });
@@ -44,7 +47,7 @@ public sealed record DropTable
     /// <summary>
     /// A clean copy checked against <paramref name="catalog"/>, with one line per fix in <paramref name="problems"/>: weights
     /// below 0 become 0; entries naming unknown items are dropped; count ranges are ordered, at least 1 and at most the
-    /// material's stack (gear and runes: 1); a second entry for one item is dropped; rolls stay 0 to <see cref="MaxRolls"/>; rarity weights get one entry per rarity
+    /// material's stack (gear and runes: 1); of two entries for one item the first with a weight is kept; rolls stay 0 to <see cref="MaxRolls"/>; rarity weights get one entry per rarity
     /// and, when gear or runes can drop but no rarity has a weight, Common only. A table with no entry that has a weight drops
     /// nothing, with a line.
     /// </summary>
@@ -83,10 +86,20 @@ public sealed record DropTable
                 Add($"entry '{raw.ItemId}' names no known item; dropped");
                 continue;
             }
-            if (entries.Any(e => e!.ItemId == item.Id))
+            var earlier = entries.FindIndex(e => e!.ItemId == item.Id);
+            if (earlier >= 0)
             {
-                Add($"lists {item.Id} twice; the second entry is dropped");
-                continue;
+                // A weightless first entry must not hide a weighted second one.
+                if (entries[earlier]!.Weight == 0 && raw.Weight > 0)
+                {
+                    Add($"lists {item.Id} twice; the earlier entry has no weight and is dropped");
+                    entries.RemoveAt(earlier);
+                }
+                else
+                {
+                    Add($"lists {item.Id} twice; the second entry is dropped");
+                    continue;
+                }
             }
             var weight = raw.Weight;
             if (weight < 0)
@@ -168,6 +181,10 @@ public sealed record DropTable
         return drops;
     }
 
+    /// <summary>
+    /// The shape <see cref="Roll"/> relies on: rolls and weights in range, one rarity weight per tier, and entries present
+    /// with counts of at least 1 in order. Item ids, duplicates and stack sizes are only checked by <see cref="Sanitized"/>.
+    /// </summary>
     private bool LooksSanitized() =>
         Rolls is >= 0 and <= MaxRolls && NothingWeight >= 0
         && RarityWeights is { } rarity && rarity.Count == Rarities.Count && rarity.All(w => w >= 0)

@@ -37,12 +37,14 @@ public class LootRngTests
     }
 
     [Fact]
-    public void An_all_zero_saved_state_is_refused_so_the_caller_reseeds()
+    public void A_saved_state_with_fewer_than_two_words_set_is_refused_so_the_caller_reseeds()
     {
         Assert.False(LootRng.TryRestore(default, out var rng));
         Assert.Null(rng);
-        Assert.True(LootRng.TryRestore(new LootRngState(0, 0, 0, 1), out var one));
-        Assert.Equal(new LootRngState(0, 0, 0, 1), one.State);
+        Assert.False(LootRng.TryRestore(new LootRngState(0, 0, 0, 1), out _));
+        Assert.False(LootRng.TryRestore(new LootRngState(5, 0, 0, 0), out _));
+        Assert.True(LootRng.TryRestore(new LootRngState(0, 0, 1, 1), out var two));
+        Assert.Equal(new LootRngState(0, 0, 1, 1), two.State);
     }
 
     [Theory]
@@ -156,6 +158,16 @@ public class LootRngTests
         Assert.Equal(0x2583EA2F29C3EE56UL, LootRng.Derive(1, 1, LootStream.GroundLoot));
         Assert.Equal(0xF569C07D9AD5AE16UL, LootRng.Derive(1, 1, LootStream.Chest));
         Assert.Equal(0x3853ADEDEA889AD8UL, LootRng.Derive(1, 1, LootStream.Enhancement));
+        Assert.Equal(0x693559DC25964CDFUL, LootRng.Derive(1, 1, LootStream.Session));
+    }
+
+    [Fact]
+    public void Shared_ground_loot_uses_player_id_zero_and_differs_from_every_player()
+    {
+        var shared = LootRng.Derive(1, LootRng.SharedPlayerId, LootStream.GroundLoot);
+        Assert.Equal(0xAC6BCB842FC7ADE0UL, shared);
+        for (long player = 1; player <= 4; player++) Assert.NotEqual(shared, LootRng.Derive(1, player, LootStream.GroundLoot));
+        Assert.NotEqual(shared, LootRng.Derive(1, LootRng.SharedPlayerId, LootStream.Session));
     }
 
     [Fact]

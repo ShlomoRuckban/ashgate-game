@@ -170,6 +170,7 @@ public class DropTableTests
         { "rarity weight below 0", Table with { RarityWeights = [1, -1] }, "RarityWeights Uncommon -1 must be at least 0; using 0" },
         { "no rarity weight with gear", Table with { RarityWeights = [] }, "RarityWeights has no weight but gear or runes can drop; using Common only" },
         { "item listed twice", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "gear.test_sword", Weight = 5 }] }, "lists gear.test_sword twice; the second entry is dropped" },
+        { "weightless entry before a weighted one", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "material.test_dust", Weight = 3 }] }, "lists material.test_dust twice; the earlier entry has no weight and is dropped" },
         { "no weighted entry", new DropTable { NothingWeight = 1, Entries = [new DropEntry { ItemId = "gear.test_sword", Weight = 0 }] }, "has no entry with a weight, so it drops nothing" },
     };
 
@@ -207,10 +208,20 @@ public class DropTableTests
     }
 
     [Fact]
-    public void Of_two_entries_for_one_item_the_first_is_kept()
+    public void Of_two_entries_for_one_item_the_first_with_a_weight_is_kept()
     {
         var table = (Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "gear.test_sword", Weight = 5 }] }).Sanitized(Catalog, "test", out _);
         Assert.Equal(30, Assert.Single(table.Entries, e => e!.ItemId == "gear.test_sword")!.Weight);
+        var dust = (Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "material.test_dust", Weight = 3 }] }).Sanitized(Catalog, "test", out _);
+        Assert.Equal(3, Assert.Single(dust.Entries, e => e!.ItemId == "material.test_dust")!.Weight);
+    }
+
+    [Fact]
+    public void A_new_empty_table_rolls_to_nothing_with_or_without_sanitizing()
+    {
+        var rng = new LootRng(1);
+        Assert.Empty(new DropTable().Roll(rng, Catalog));
+        Assert.Empty(new DropTable().Sanitized(Catalog, "test", out _).Roll(rng, Catalog));
     }
 
     [Fact]

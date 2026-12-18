@@ -5,15 +5,22 @@ namespace Ashgate.Combat.Loot;
 /// <summary>What a derived seed is for, so one seed and player give separate streams for each use.</summary>
 public enum LootStream
 {
+    /// <summary>A dungeon run's ground drops (shared by the party: <see cref="LootRng.SharedPlayerId"/>).</summary>
     GroundLoot,
     Chest,
     Enhancement,
+
+    /// <summary>The session's ground drops outside a run (test room), apart from any run's.</summary>
+    Session,
 }
 
 /// <summary>A <see cref="LootRng"/>'s whole state: a plain value a server can save and load (never all zero).</summary>
 public readonly record struct LootRngState(ulong S0, ulong S1, ulong S2, ulong S3)
 {
     public bool IsZero => (S0 | S1 | S2 | S3) == 0;
+
+    /// <summary>How many of the four words are not zero.</summary>
+    public int NonZeroWords => (S0 != 0 ? 1 : 0) + (S1 != 0 ? 1 : 0) + (S2 != 0 ? 1 : 0) + (S3 != 0 ? 1 : 0);
 }
 
 /// <summary>
@@ -24,6 +31,9 @@ public readonly record struct LootRngState(ulong S0, ulong S1, ulong S2, ulong S
 public sealed class LootRng
 {
     private const ulong Gamma = 0x9E3779B97F4A7C15;
+
+    /// <summary>The player id that drops shared by the whole party (ground loot) derive their seed with; real ids start at 1.</summary>
+    public const long SharedPlayerId = 0;
 
     private ulong _s0, _s1, _s2, _s3;
 
@@ -39,12 +49,13 @@ public sealed class LootRng
     private LootRng(LootRngState state) => (_s0, _s1, _s2, _s3) = (state.S0, state.S1, state.S2, state.S3);
 
     /// <summary>
-    /// A generator that continues from a saved <paramref name="state"/>. False for an all-zero state (it would only give
-    /// zeros, and is what a missing save field reads as): the caller then seeds a new generator instead.
+    /// A generator that continues from a saved <paramref name="state"/>. False when fewer than two of its words are not
+    /// zero: all zero only gives zeros and is what a missing save field reads as, and a real state with one word left is
+    /// far likelier a partly missing save. The caller then seeds a new generator instead.
     /// </summary>
     public static bool TryRestore(LootRngState state, [NotNullWhen(true)] out LootRng? rng)
     {
-        rng = state.IsZero ? null : new LootRng(state);
+        rng = state.NonZeroWords < 2 ? null : new LootRng(state);
         return rng is not null;
     }
 
@@ -59,6 +70,7 @@ public sealed class LootRng
         LootStream.GroundLoot => 0x47524F554E44_0001,
         LootStream.Chest => 0x434845535400_0002,
         LootStream.Enhancement => 0x454E48414E43_0003,
+        LootStream.Session => 0x53455353494F_0004,
         _ => throw new ArgumentOutOfRangeException(nameof(stream), stream, "unknown loot stream"),
     };
 
@@ -83,7 +95,8 @@ public sealed class LootRng
 
     /// <summary>
     /// A seed for one use (<paramref name="stream"/>) and a player: <c>Derive(seed ^ Salt(stream), playerId)</c>, so a
-    /// player's chest, enhancement and ground loot rolls never share a stream even when they start from one seed.
+    /// player's chest, enhancement and ground loot rolls, and the session's and a run's ground loot, never share a stream
+    /// even when they start from one seed.
     /// </summary>
     public static ulong Derive(ulong seed, long playerId, LootStream stream) => Derive(seed ^ Salt(stream), playerId);
 

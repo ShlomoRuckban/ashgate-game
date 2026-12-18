@@ -100,8 +100,7 @@ public partial class HitFeedback : Node
             Seconds = SparkSeconds,
         });
 
-        var targetWasEmpty = GodotObject.IsInstanceIdValid(hit.TargetId) && GodotObject.InstanceFromId(hit.TargetId) is IHittable { LastHitFoundNoHp: true };
-        if (!HitFeedbackRules.ShowsNumber(hit, localPlayer, targetWasEmpty)) return;
+        if (!HitFeedbackRules.ShowsNumber(hit, localPlayer)) return;
         var baseY = bounds.End.Y + NumberHeight;
         var (y, stack) = NextNumberSpot(hit.TargetId, baseY);
         var right = PlayerCamera()?.GlobalBasis.X ?? Vector3.Right;

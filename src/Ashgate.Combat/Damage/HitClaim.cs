@@ -204,6 +204,12 @@ public readonly record struct HitEvent(
     /// </summary>
     public int? DamageCarry { get; init; }
 
+    /// <summary>
+    /// A landed hit found its target with no HP to lose (the emptied, refilling dummy), so it shows no damage number; set by
+    /// the authority after applying the hit. A boss held at a phase floor still has HP: false, and its 0 shows.
+    /// </summary>
+    public bool TargetHadNoHp { get; init; }
+
     /// <summary>The break gauge this hit takes: 0 unless it lands, else <see cref="BreakDamage"/> or the damage.</summary>
     public int BreakDamageDealt => !Outcome.Lands() ? 0 : Math.Max(0, BreakDamage ?? Damage);
 }

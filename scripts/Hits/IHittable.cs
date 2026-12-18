@@ -30,8 +30,9 @@ public interface IHittable
     int? LastHitHpLost => null;
 
     /// <summary>
-    /// The latest <see cref="ApplyHit"/> landed while the target had no HP to lose (the emptied, refilling dummy), so its
-    /// number isn't shown. A boss held at a phase floor still has HP: false.
+    /// The latest <see cref="ApplyHit"/> landed while the target had no HP to lose (the emptied, refilling dummy). Valid
+    /// only right after that <see cref="ApplyHit"/>: the pipeline stamps it on the event (<c>HitEvent.TargetHadNoHp</c>)
+    /// before <c>HitResolved</c>, and feedback reads the event. A boss held at a phase floor still has HP: false.
     /// </summary>
     bool LastHitFoundNoHp => false;
 }

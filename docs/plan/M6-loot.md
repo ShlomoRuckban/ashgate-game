@@ -12,14 +12,16 @@ Refined in task M6.0 against what M2 to M5 built (`docs/progress.md`, the M5 han
 
 - **Use snapshot (M5.1d, M5.5c, M5.6b):** `SkillData.TryResolve(rank, picks, effects)` builds one use of a skill from its rank's base data, then the modifier picks, then a list of `SkillEffect`s. `SkillTree.Effects` / `SkillTree.SetEffects` (`src/Ashgate.Combat/Skills/SkillTree.cs`) is the slot meant for equipped items; it is empty today. `SkillTree.UseEffects` puts the learned passives first (with the running ultimate buff's damage percent added to theirs, so the two round once), then `Effects`. A `ResolvedSkill` is immutable: a change applies from the next start, and a running skill keeps its numbers (M5.6b: a shield-charge run started during branch B's buff keeps the +20% on its run blasts).
 - **What a `SkillEffect` may change** (`SkillUpgrades.cs`): numbers only: a hit's damage (and poise and break damage), the MP cost, the cooldown and the perfect-guard window. The hit list, live ticks, kinds, guard breaking and knockback mode, and so the attack ids, stay what the data and the picks made them. Changes to the hit list (extra hits, launch height, pull-in, hitbox size, lunge) exist only as `SkillModifier` fields, applied in `Build` before the effects. So a rune that adds a hit can't be a `SkillEffect`; it has to enter where the picks do (M6.5b).
-- **Max MP** (`MpPool.Max`): the tuning's max plus the level bonus (`SetMaxBonus`, from `ApplyLevelGains`) and the passives' (`SetPassiveMax`, from `PlayerController.SyncPassives`), capped. There is no channel for items yet. Max HP (`PlayerLife`) has the same two channels.
+- **Max MP** (`MpPool.Max`): the tuning's max plus the level bonus (`SetMaxBonus`, from `ApplyLevelGains`) and the passives' (`SetPassiveMax`, from `PlayerController.SyncPassives`), capped. There is no channel for items yet. The two channels move current MP differently: `SetMaxBonus` moves it by the same amount as the max, both ways; `SetPassiveMax` raises it when the max rises but only clamps it when the max falls, so an item channel copied from it would refill MP on every unequip and equip. Max HP (`PlayerLife`) has the same two channels.
 - **Wrath roll:** `WrathTuning.PerfectGuardRoll(minAdd, maxAdd)` takes changes to both ends and clamps them (low end 0 to max, high end at least the low end); the `PassiveEffects` overload feeds it the learned passives. `PlayerWrath.OnHitTaken` takes `PassiveEffects` today. The roll itself comes from `GD.RandRange` through the global RNG, which the scenario runner seeds (`ScenarioRunner.RandomSeed`, 1).
 - **No engine-free RNG exists** in `Ashgate.Combat` (no `Random` or seed in its code).
 - **Basic attacks' damage** gets `PlayerController.DamagePercent` (passives plus the Wrath buff) when the attack opens (`DamageBonus.Apply`, rounded per hit).
-- **Grades and chests:** `GradeReward(ExpMultiplier, Chests)` per grade in `config/dungeon_grades.tres` (`GradeData.cs`; defaults S 4, A 3, B 2, C 1, D 1 chests, at most `GradeTuning.MaxChests` 20). `RunResultsPanel` shows the chest count only: "Chests are only shown; nothing is given yet." `RunExp` pays each player's run EXP once, when `RunTracker.IsGradeFinal` (two ticks after the clear); a failed run pays none. `RunExp` keys players by node instance id (`GetInstanceId`), `SkillSession` by `PlayerController.PlayerId`.
+- **Grades and chests:** `GradeReward(ExpMultiplier, Chests)` per grade in `config/dungeon_grades.tres` (`GradeData.cs`; defaults S 4, A 3, B 2, C 1, D 1 chests, at most `GradeTuning.MaxChests` 20). `RunResultsPanel` shows the chest count only: "Chests are only shown; nothing is given yet." `RunExp` pays each player's run EXP once, when `RunTracker.IsGradeFinal` (two ticks after the clear); a failed run pays none. The grade is per player (`RunTracker.FinalGrade(playerId, tuning)`). `RunTracker` and `RunExp` key players by node instance id (`GetInstanceId`), which changes with every scene; `SkillSession` keys them by the stable `PlayerController.PlayerId`.
+- **Run end:** `RunEndPanel` (a `GatedPanel`, so it takes the input gate) shows `ShowDelayTicks` (90) after the clear, and its Return button (`DungeonRun.ReturnToTestRoom`) changes the scene, which frees everything on the floor.
+- **Data checks on the player's numbers:** `SoloFreezeDensityTests` (the freeze budget's densest solo string); `SkillFeelTests` (`SkillFeel`: MP rotation, each skill's damage per tick within `SkillFeelTuning.MaxDamageShare`, 2.5 times the plain LMB chain's); the protected-ticks cap (`SkillFeel.LongestProtected`, in `ShippedSkillDataTests`); `MidBossDataTests` and `FinalBossDataTests` (every boss attack can be dodged even by a player committed to a swing; dealt hit-stop); `UltimateBossSafetyTests` (a boss zone during an ultimate); `WrathFeelDataTests` (how fast rooms and bosses fill the gauge, perfect guards filling it most).
 - **Kills:** `Room.EnemyKilled` reaches `DungeonRun.OnEnemyKilled`, which grants kill EXP to every player (`Players()`). `Enemy.Died` fires once per death. Per-kind data is `EnemyKindData` (`KillExp` and the rest), one `.tres` per kind in `config/enemies/` (grunt, ranged, heavy, midboss, boss). The training dummy and sparring post are not enemies.
-- **Session holders:** `RunState` (static, the current `RunTracker`) and `SkillSession` (one `PlayerSkills` per player id: level, tree, skillbar, MP and cooldowns, Wrath), reset by the scenario runner before each scenario. The player node is rebuilt on every scene switch.
-- **Input:** `InputActions.PickUp` (R), `Inventory` (I) and `Character` (P) exist and are bound in `config/input_bindings.json`, but nothing reads them (only `InputScenarios` checks the bindings).
+- **Session holders:** `RunState` (static, the current `RunTracker`; `DungeonRun._ExitTree` clears it when the dungeon scene goes) and `SkillSession` (one `PlayerSkills` per player id: level, tree, skillbar, MP and cooldowns, Wrath; the scenario runner calls `SkillSession.Reset()` before each scenario). The player node is rebuilt on every scene switch. The scenario runner seeds the global RNG once per scenario (`GD.Seed(RandomSeed)`).
+- **Input:** `InputActions.PickUp` (R), `Inventory` (I) and `Character` (P) exist and are bound in `config/input_bindings.json`, but nothing reads them (only `InputScenarios` checks the bindings). `InputBuffer.IsChainLink` treats every command except a skillbar key as a sequence link, so a new command kind joins sequences unless it is kept out.
 - **UI:** panels derive from `GatedPanel` (stacked input gate). The skill window (K) has a reset that is refused during a run (`SkillWindowView.CanReset`) and is free. HUD: `HpHud`, `SkillbarHud`, `WrathHud`, `LevelHud`, `GradeBadge`.
 - **Dev console** (debug builds only, `DevCheats.cs`): `teleport`, `god`, `timescale`, `spawn_dummy`, `spawn_enemy`, `kill_all`, `hitboxes`, `learn`, `level`, `branch`, `wrath`, `exp`, `forget`, `mp`, `bind`, `unbind`.
 - **Backend:** contract `v1` has no items. `ashgate-backend/docs/backend.md` lists "inventory, equipment and enhancement levels, rune board, currency" as character data; the M7.3c outline stores inventory, equipped gear and enhancement levels and the rune board, with server-only writes and basic invariants ("no negative counts, items exist"), shapes from game M6. M7.3b's precedent: what can be derived (skill points) isn't stored.
@@ -31,7 +33,7 @@ The M3 to M5 rule carries over, confirmed by SR for M6 on 2026-12-18. The `Gate:
 ## Chat split
 
 M6 has 15 tasks, so it runs in two orchestrator chats, one after another, never at the same time:
-1. **First chat** (engine-free, then the data): M6.1a, M6.1b, M6.3a, M6.2a, M6.4a, M6.5a, M6.6a, M6.5b, M6.1c. It stops when all nine are merged and `dev` CI is green.
+1. **First chat** (engine-free, then the data): M6.1a, M6.1b, M6.3a, M6.2a, M6.4a, M6.5a, M6.6a, M6.1c, M6.5b. It stops when all nine are merged and `dev` CI is green.
 2. **Second chat** (the game): M6.3b, M6.2b, M6.3c, M6.4b, M6.5c, M6.6b, then the milestone summary docs PR and the release PR `Release M6: Loot`.
 
 No task of the second chat is needed by a task of the first.
@@ -40,20 +42,27 @@ No task of the second chat is needed by a task of the first.
 
 design.md doesn't decide these. Each is posted on #52 (prefix "M6 plan:"), phrased so "yes" accepts it; a "no" becomes a follow-up task. Numbers marked "estimate" are unmeasured; the data checks and the release playtest settle them.
 
-1. **Session only.** Inventory, equipment, enhancement levels, the rune board and unopened chests live in memory until the game quits, in a session holder keyed by player id like `SkillSession` (saving is M7.3c and M8: "clients never write progress"). Every scenario starts with an empty inventory and sets what it needs through code.
+1. **Session only.** Inventory, equipment, enhancement levels, the rune board and unopened chests live in memory until the game quits, in a session holder keyed by the stable `PlayerController.PlayerId` like `SkillSession` (never by node instance id, which changes with each scene; saving is M7.3c and M8: "clients never write progress"). Every scenario starts with an empty inventory and sets what it needs through code.
 2. **Rarity:** five tiers shared by gear, runes and materials: Common, Uncommon, Rare, Epic, Mythic (placeholder names; design.md names only Mythic, for runes). Each tier's beam colour and beam height are data (placeholder colours).
-3. **Items:** each item has a definition in data (id, kind: gear, material or rune; placeholder name; required level; for gear its equipment slot and its stats per rarity) and each owned item is an instance (instance id, definition id, rarity, and an enhancement level for gear or a count for materials). No random stat rolls: an instance's stats come from its definition, rarity and enhancement level only. Materials stack (data, default 99 per stack); gear and runes don't.
+3. **Items:** each item has a definition in data (id, kind: gear, material or rune; placeholder name; required level; for gear its equipment slot and its stats per rarity) and each owned item is an instance (instance id, definition id, rarity, and an enhancement level for gear or a count for materials). No random stat rolls: an instance's stats come from its definition, rarity and enhancement level only. A gear item's stats never fall as its rarity rises (sanitizing). Materials stack (data, default 99 per stack); gear and runes don't. Instance ids are unique per authority (one session counter for every player in M6, the server's in M8), never per player, and an item keeps its id when it moves between players through the floor.
 4. **Equipment slots:** weapon (sword), off-hand (shield), head, body, hands, feet, as a data list. Branch B still equips the shield it carries on its back. Equipping needs the item's required level.
-5. **What gear changes** (design.md: "raise max MP and change skill numbers when a skill is used"; SR on #52: equipment changes the Wrath roll range): a closed set of item stats: max MP; skill damage percent; skill MP cost percent and cooldown percent (each lowers its number); the perfect-guard Wrath roll's low and high ends. Max MP enters `MpPool` as a third bonus next to level and passives; skill numbers enter the use snapshot through `SkillTree.SetEffects`; the Wrath ends add to the passives' in `PerfectGuardRoll(minAdd, maxAdd)`. Gear adds no max HP, no damage resistance and no basic-attack damage, since design.md names only MP and skill numbers.
-6. **When gear changes:** equipping and unequipping are allowed any time, in a run too; the next start of each skill takes the new numbers, and a running skill keeps its snapshot (M5.1d rule). Max MP changes at once; current MP stays inside the new max.
+5. **What gear changes** (design.md: "raise max MP and change skill numbers when a skill is used"; SR on #52: equipment changes the Wrath roll range): a closed set of item stats: max MP; skill damage percent; skill MP cost percent and cooldown percent (each lowers its number); the perfect-guard Wrath roll's low and high ends. Gear adds no max HP, no damage resistance and no basic-attack damage, since design.md names only MP and skill numbers.
+   - **Max MP** enters `MpPool` as a third bonus next to level and passives, and moves current MP by the same amount as the max, both ways (like `SetMaxBonus`, not `SetPassiveMax`), so unequipping and re-equipping an MP item never gives MP.
+   - **Skill numbers** enter the use snapshot through `SkillTree.SetEffects`. Every percent from gear, runes (stat tiers) and set bonuses is summed per kind and applied once per use. The summed MP cost cut and cooldown cut are each capped by data (estimate 30%); the summed skill damage percent from gear, runes and sets is capped by data (estimate 30%) too. `SkillFeelTuning.MaxDamageShare` (2.5 times the LMB chain) stays a check on the skills' own data, without gear, and the damage cap bounds what gear adds on top.
+   - **Wrath ends** add to the passives' in `PerfectGuardRoll(minAdd, maxAdd)`. The summed low end (base, passives, gear, runes, sets) is capped at a data share of `WrathTuning.Max` (estimate 20%). They do nothing while the gauge is locked (before the advanced branch).
+6. **When gear changes:** equipping and unequipping are allowed any time, in a run too; the next start of each skill takes the new numbers, and a running skill keeps its snapshot (M5.1d rule). Max MP changes at once (assumption 5).
 7. **Drop tables:** one per enemy kind, on its kind data: a number of rolls, a "nothing" weight, entries (item id, weight, count range for materials), and rarity weights. The mid-boss and boss tables give more. All chances are placeholders, tuned at the playtest (outline: "chances tuned later"). The training dummy and sparring post drop nothing; enemies spawned with the dev console drop from their kind's table.
-8. **Loot randomness:** every roll (what drops, its rarity, where it lands, enhancement success, chest contents) comes from an engine-free seeded generator in `Ashgate.Combat` with its own algorithm (not `System.Random` or `GD.Rand*`), so the same seed gives the same results on every .NET version, on the client and the server. A dungeon run takes its loot seed from the global RNG when it starts (the scenario runner seeds that); outside a run (test room) a session loot generator is used; each player's enhancement rolls come from that player's own generator. In M8 the server owns the seeds.
-9. **Ground drops:** they land scattered around the death point (seeded), inside the room, and stay until picked up or the scene changes. Every drop shows its rarity's beam. R takes the nearest drop within pickup range (data, default 2 m, estimate), one drop per press, in any state but dead or floored, without interrupting the current action; R is dropped like other presses while a panel holds the input gate. If the inventory has no room, the drop stays and a short "Inventory full" cue shows (placeholder text). Claims on the same tick go to the nearest player, then the lowest player id.
+8. **Loot randomness:** every roll (what drops, its rarity, where it lands, enhancement success, chest contents) comes from an engine-free seeded generator in `Ashgate.Combat` with its own algorithm (not `System.Random` or `GD.Rand*`), so the same seed gives the same results on every .NET version, on the client and the server. A dungeon run takes its loot seed from the global RNG when it starts; outside a run (test room) a session loot generator is used; each player's enhancement rolls come from that player's own generator. Scenarios and the dev console set these seeds directly: the loot session holder has a test hook that sets the session seed, each player's enhancement seed, and the seed the next run starts with (instead of drawing it from the global RNG), and the dev console has `loot_seed <n>`; the global RNG is seeded only once per scenario, so a scenario that compares two runs sets the run seed before each. In M8 the server owns the seeds.
+9. **Ground drops:** they land scattered around the death point (seeded), inside the room's bounds (the dungeon rooms' bounds; the test room gets a bounds rectangle in its data), and settle on the floor below (a kill in the air drops to the floor). They stay until picked up or the scene changes. Every drop shows its rarity's beam.
+   - **Pick up:** R takes the nearest drop within pickup range, measured horizontally (data, default 2 m, estimate) with a data height limit (default 1.5 m, estimate), one drop per press, in any state but dead or floored, without interrupting the current action. R is not buffered and not a sequence link (kept out of `InputBuffer.IsChainLink`): it is decided on the tick it is pressed. R is dropped like other presses while a panel holds the input gate.
+   - **Claims on one tick** settle in order: nearest player first, then the lowest player id. Each claim takes the nearest drop in range that is still unclaimed and fits. A drop that doesn't fit the winner passes to the next claim. A material stack that fits only in part is taken in part: the player takes what fits and the rest stays on the ground as a smaller drop.
+   - If nothing in range fits, the drop stays and a short "Inventory full" cue shows (placeholder text).
 10. **Inventory:** 40 slots (data, estimate). The player can drop an item from the inventory to the floor, where it becomes a ground drop anyone may pick up (design.md: chest loot "never drops to the floor, unless the player drops it"). Equipped gear and placed runes don't take inventory slots.
-11. **Enhancement:** levels +0 to +10 (data). Each attempt costs a data amount of one enhancement material (one material in M6, placeholder name, dropped by enemies and found in chests) and succeeds with a chance per target level that falls (data, estimate: 100% for +1 down to 25% for +10). Each level adds a data percent to the item's stats (estimate 10% per level). A failure always uses up the materials; from a data level on (default an attempt at +6 or higher, estimate) it also drops the item one level. An item is never destroyed and never goes below +0. Enhancing is allowed outside a run only, like the tree reset.
-12. **Runes:** a rune is an item with a skill id, a set id and a rarity; its effect per rarity is rune data (design.md: low tiers add stats, middle tiers add effects, Mythic changes the skill in a major way): Common and Uncommon change its skill's damage, cooldown or MP cost; Rare and Epic add an effect from what the engine already has (an extra hit, a higher launch, a pull-in, a larger hitbox); Mythic swaps in a variant of the skill held in the rune data. "Shock" and "extra projectiles" (design.md's other examples) aren't in M6: the engine has no shock effect and the Warrior has no projectiles. Only some Warrior skills get runes (placeholders), in two placeholder sets.
-13. **Rune board:** 9 slots (data). At most one rune per skill on the board. A rune for a skill not learned can be placed and does nothing until the skill is learned. A set's count is its runes on the board; its bonuses at 3, 4, 5 and 6 pieces add up (each reached threshold's bonus applies), from the item stat set (assumption 5). Once the first rune of a set is placed, the board shows that set's four bonuses with the reached ones marked (the preview). The board is a second tab of the skill window (K), since design.md's controls have no rune key, and changes to it are allowed outside a run only, like the tree reset.
-14. **Reward chests:** a cleared run gives each player the final grade's chest count (`GradeReward.Chests`); a failed run gives none. Each chest's contents are rolled from the dungeon's chest table when the grade is final (seeded from the run seed and the player), and shown when the player opens the chest on the results panel. The loot goes straight into the inventory; a chest whose loot doesn't fit stays unopened with the player (session) and can be opened from the inventory window once there is room.
+11. **Enhancement:** levels +0 to +10 (data). Each attempt costs a data amount of one enhancement material (one material in M6, placeholder name, dropped by enemies and found in chests) and succeeds with a chance per target level that falls (data, estimate: 100% for +1 down to 25% for +10). Each level adds a data percent to the item's stats (estimate 10% per level). design.md says "a failure costs materials or a level"; this plan reads it per level: the materials are paid on every attempt, so a failure for a target level of +1 to +5 costs the materials only, and a failure for a target level of +6 or higher (the level the attempt tries to reach; data, estimate) costs the materials **and** drops the item one level. So above +5 a failure costs both, which is stricter than "or". An item is never destroyed and never goes below +0. Enhancing is allowed outside a run only, like the tree reset. With these estimates, reaching +10 takes about 112 attempts on average (designer's estimate, unmeasured); since items last for the session only, the release playtest reaches high levels with the dev console's `enhance` command.
+12. **Runes:** a rune is an item with a skill id, a set id, a required level and a rarity; its effect per rarity is rune data (design.md: low tiers add stats, middle tiers add effects, Mythic changes the skill in a major way): Common and Uncommon change its skill's damage, cooldown or MP cost; Rare and Epic add an effect from what the engine already has (an extra hit, a higher launch, a pull-in, a larger hitbox); Mythic swaps in a variant of the skill held in the rune data. A higher tier keeps the lower tiers' stat change. A Mythic variant keeps the base skill's sequence, whether it may sit in a skillbar slot, and whether it needs a held direction. "Shock" and "extra projectiles" (design.md's other examples) aren't in M6: the engine has no shock effect and the Warrior has no projectiles. Only some Warrior skills get runes (placeholders), in two placeholder sets; at least one set covers 6 or more skills that one character can learn (base plus one branch), so every set bonus can be reached with shipped data.
+13. **Rune board:** 9 slots (data). At most one rune per skill on the board. A rune for a skill not learned (including a skill of the other branch) can be placed but does nothing and doesn't count toward its set until the skill is learned. A set's count is its counted runes on the board; its bonuses at 3, 4, 5 and 6 pieces add up (each reached threshold's bonus applies), from the item stat set (assumption 5, its caps included). Once the first rune of a set is placed, the board shows that set's four bonuses with the reached ones marked (the preview). The board is a second tab of the skill window (K), since design.md's controls have no rune key, and changes to it are allowed outside a run only, like the tree reset.
+14. **Reward chests:** a cleared run gives each player the chest count of that player's own final grade (`RunTracker.FinalGrade` for that player, then `GradeReward.Chests`), also a player who was out of revives at the clear; a failed run gives none. Each chest's contents are rolled from the dungeon's chest table when the grade is final (seeded from the run seed and the player's `PlayerId`), and shown when the player opens the chest on the results panel. A chest table's rolls are capped at the inventory size or less (sanitizing). The loot goes straight into the inventory. A chest whose loot doesn't fit, and every chest still unopened when the scene changes (also when Return is pressed at once), stays with the player (session) as a pending chest, openable from the inventory window once there is room.
+   - **Results panel after a clear:** so the final boss's drops can still be raced for, the results panel doesn't take the input gate on its own: after the clear it shows as a small banner that leaves the game playable, and opens fully (taking the gate, with chests and Return) when no ground drops are left in the room, or when the player clicks the banner (Ctrl shows the cursor), whichever comes first.
 15. **No currency in M6:** no gold, shops or selling; the only economy is the enhancement material. (`ashgate-backend/docs/backend.md` lists "currency" as character data; nothing in design.md defines one.)
 16. **Placeholders only.** Item, material, rune and set names and descriptions, rarity names and colours, and UI labels are placeholder text, recorded in `PROVENANCE.md`. Drops, beams and chests are Godot primitives. Gear doesn't change how the character looks in M6.
 
@@ -61,6 +70,10 @@ design.md doesn't decide these. Each is posted on #52 (prefix "M6 plan:"), phras
 
 Posted on #52, phrased so "yes" accepts what the plan does. Non-blocking: M6 runs with the recommended option meanwhile.
 1. **Skill tree reset cost** (outline, M5 assumption 11): the reset stays free in M6, outside a run only, as in M5. Options: (a) free (recommended: design.md has no currency, and a material cost would compete with enhancement, the only sink for materials); (b) a material cost per reset; (c) a new currency, which needs a design.md change. A "no" picks (b) or (c) as a follow-up task.
+2. **Runes for unlearned skills** (assumption 13, designer review): a rune for a skill the character hasn't learned, including a skill of the other branch, doesn't count toward its set. Recommended: otherwise any character reaches every set bonus by filling the board with runes it can't use.
+3. **Caps on gear** (assumption 5, designer review): the summed cooldown cut, MP cost cut and skill damage percent from gear, runes and set bonuses are each capped at 30% (data, estimate), and the perfect-guard roll's low end at 20% of the gauge. Recommended: without caps, stacking gear would break the juggle, freeze-budget and protected-ticks checks, which must hold.
+4. **Chests for a player out of revives** (assumption 14, designer review): a player out of revives when the party clears still gets chests at their own grade. Recommended: the grade already counts the revives against them.
+5. **Results panel waits** (assumption 14, designer review): after a clear, the results panel stays a banner that doesn't take input until the room's drops are gone or the player clicks it. Recommended: today it takes the input gate 90 ticks after the clear and its Return button frees the floor, so the final boss's drops couldn't be picked up.
 
 ## Rules for every M6 task
 
@@ -69,15 +82,15 @@ Posted on #52, phrased so "yes" accepts what the plan does. Non-blocking: M6 run
 - **The server decides loot** (design.md, Architecture). Every roll takes an explicit seeded generator (assumption 8), never `GD.Rand*`, `System.Random` or the clock. The same seed and the same inputs give the same results; unit tests pin a seed's results. Client-side UI only asks (equip, enhance, place a rune, pick up, open a chest); the engine-free rules decide and say why a request is refused.
 - **Co-op ready.** Inventory, equipment, rune board and chests are per player. Code that picks or counts players takes a list of players.
 - **Skill numbers only through the snapshot.** Gear, enhancement and runes change skill numbers only through the use snapshot (`SkillTree.SetEffects` for number changes, the resolve step for rune hit changes), so a running skill keeps its numbers and the resolver keeps reading the numbers a use carries (ADR 0004).
-- **Data checks count gear and runes.** Every data check that sums player numbers (`SoloFreezeDensityTests`, `MidBossDataTests`, the feel checks, the protected-ticks cap) counts the shipped gear and runes at their strongest (Mythic, +10, the best board), as M5.5c counts passives at max rank. A check that can't hold with them states the new bound in the PR as a working assumption.
+- **Data checks count gear and runes.** Every data check on the player's numbers (`SoloFreezeDensityTests`, `SkillFeelTests` and the protected-ticks cap, `MidBossDataTests` and `FinalBossDataTests` with their committed-to-a-swing dodge checks, `UltimateBossSafetyTests`, `WrathFeelDataTests`) counts the shipped gear at its strongest (Mythic, +10, up to the caps of assumption 5) and the passives at max rank, as M5.5c does. For runes, the checks try each rarity's version of each runed skill (a Rare extra hit and a Mythic variant are different skills, so no single "strongest" board stands for them all), with the set bonuses at their caps. The checks' bounds don't move for gear: when a check fails with gear or runes, the gear or rune data changes.
 - **Placeholders** for every player-facing text, recorded in `PROVENANCE.md`.
 - **Test room stays.** The training dummy, sparring post, practice strip and dungeon archway keep working, and their scenarios keep their intent.
 
 ## Stored shape (for backend M7.3c)
 
 What M6 holds per character, so M7.3c can store it without reshaping (the backend plan refines M7.3c after M6.1a, M6.3a, M6.4a and M6.5a merge):
-- **Items:** one list of owned item instances: instance id, item definition id (the game's id rules), rarity (one of the five tiers, exact case), enhancement level (gear: 0 to the data max) or count (materials: 1 to the stack max; gear and runes: 1), and where it is: an inventory slot, an equipment slot name, or a rune board slot (1 to 9). Each item is in exactly one place, and each place holds at most one item.
-- **Unopened chests:** a list of rolled chest contents (item definition id, rarity, count), if M7.3c stores them.
+- **Items:** one list of owned item instances: instance id (issued by the authority, unique across every character, and kept when an item moves to another character through the floor or, later, a trade), item definition id (the game's id rules), rarity (one of the five tiers, exact case), enhancement level (gear: 0 to the data max) or count (materials: 1 to the stack max; gear and runes: 1), and where it is: an inventory slot, an equipment slot name, or a rune board slot (1 to 9). Each item is in exactly one place, and each place holds at most one item.
+- **Pending chests:** the unopened chests (assumption 14), each a list of rolled contents (item definition id, rarity, count). They are owned rewards, so M7.3c stores them with the items.
 - **Derived, not stored:** item stats, set bonuses and the rune board's effects (game data, like skill points in M7.3b).
 - No currency (assumption 15).
 
@@ -101,10 +114,10 @@ The game server checks the game rules (level requirements, one rune per skill, e
 Start:            M6.1a
 
 M6.1a                  ──► M6.1b, M6.3a
-M6.3a                  ──► M6.2a, M6.4a, M6.5a
-M6.1b + M6.3a          ──► M6.6a
-M6.5a                  ──► M6.5b
+M6.1b + M6.3a          ──► M6.2a, M6.4a, M6.6a
+M6.3a                  ──► M6.5a
 M6.1a + M6.1b          ──► M6.1c
+M6.1c + M6.5a          ──► M6.5b
 M6.1c + M6.3a          ──► M6.3b
 M6.2a + M6.3b          ──► M6.2b
 M6.2b + M6.3b          ──► M6.3c
@@ -114,7 +127,7 @@ M6.3c + M6.6a          ──► M6.6b
 ```
 
 How the graph runs:
-- The first chat is engine-free, then data. M6.1a comes first: everything else names items and rarity. M6.1b (drop tables, the generator) and M6.3a (inventory and equipment) then run together; M6.2a, M6.4a and M6.5a need the inventory, and M6.6a needs both the tables and the inventory. M6.5b follows M6.5a. M6.1c puts the item and drop data into Godot resources once the tables exist.
+- The first chat is engine-free, then data. M6.1a comes first: everything else names items and rarity. M6.1b (drop tables, the generator) and M6.3a (inventory and equipment) then run together; M6.2a (scatter), M6.4a (enhancement rolls) and M6.6a (chest rolls) need both the generator and the inventory, M6.5a only the inventory. M6.1c puts the item and drop data into Godot resources once the tables exist; M6.5b follows M6.5a and M6.1c, since its shipped runes are items read by M6.1c's loader.
 - The second chat starts with M6.3b (the session holder and equipment wired into the player), then M6.2b (drops in the game, the gate). The inventory window (M6.3c) needs pickups to show and drops to drop to; enhancement (M6.4b) and chests' "open later" (M6.6b) live in that window. The rune board (M6.5c) needs the session holder and the rune effects.
 
 **Known merge overlaps** (the task that merges second merges `origin/dev` and combines):
@@ -123,7 +136,8 @@ How the graph runs:
 - M6.3b, M6.5c: `SkillTree.SetEffects` and the player's effect sum (gear vs runes).
 - M6.3c, M6.4b, M6.6b: the inventory window.
 - M6.5c and the skill window (`SkillWindow`, `SkillWindowView`).
-- M6.6b and `RunResultsPanel`, `DungeonRun`.
+- M6.2b and M6.6b: `RunEndPanel`, `RunResultsPanel`, `DungeonRun` (the banner after the clear vs the chests).
+- M6.2a and M6.6a with M6.4a: M6.1b's generator calls.
 
 ## M6.1a: Items and rarity (engine-free)
 
@@ -131,15 +145,20 @@ Depends on: none
 Gate: none
 
 - **Rarity** (assumption 2): the five tiers in order, comparable.
-- **`ItemData`** (assumption 3): id (lower case, digits, dots and underscores, like skill ids), kind (gear, material, rune), required level, max stack (materials), for gear the equipment slot and the stats per rarity. Sanitizing like `SkillData`: bad values back to defaults with one line each; gear without a slot, a material with stats, and duplicate ids are refused.
-- **`ItemStats`** (assumption 5): the closed set (max MP, skill damage percent, skill MP cost percent, skill cooldown percent, Wrath roll low and high ends), with `Plus` for sums and `Sanitized` limits like `PassiveEffects`; `SkillEffects` gives the snapshot effect (a `SkillEffect` that changes damage, MP cost and cooldown only). Working assumption: an item damage percent joins the passives' and the buff's so they round once, as `SkillTree.UseEffects` does for the buff.
+- **`ItemData`** (assumption 3): id (lower case, digits, dots and underscores, like skill ids), kind (gear, material, rune), required level, max stack (materials), for gear the equipment slot and the stats per rarity. Sanitizing like `SkillData`: bad values back to defaults with one line each; gear without a slot, a material with stats, duplicate ids, and gear stats that fall as the rarity rises are refused.
+- **`ItemStats`** (assumption 5): the closed set (max MP, skill damage percent, skill MP cost percent, skill cooldown percent, Wrath roll low and high ends), with `Plus` for sums and `Sanitized` limits like `PassiveEffects`.
+- **Caps** (assumption 5), in a tuning record with sanitizing: the summed skill damage percent, MP cost cut and cooldown cut (estimate 30% each), and the summed Wrath low end as a share of `WrathTuning.Max` (estimate 20%). The caps apply to the sum of everything outside the tree (gear, and from M6.5a runes and set bonuses), each kind summed and applied once per use.
+- **Snapshot effect:** `ItemStats` gives one `SkillEffect` (damage, MP cost and cooldown only). Working assumption: an item damage percent joins the passives' and the buff's so they round once, as `SkillTree.UseEffects` does for the buff.
+- **Damage share:** `SkillFeelTuning.MaxDamageShare` stays a check on the skills' own data; the damage cap bounds what gear adds (assumption 5).
 - **`ItemInstance`:** instance id, definition id, rarity, enhancement level or count. Its stats are the definition's at its rarity (enhancement scaling is M6.4a's; until then level 0).
 
 Acceptance (unit tests):
 - Sanitizing: each bad value fixed with one line; the refused shapes refused.
 - An instance's stats are its definition's at its rarity; two items' stats add; the sum stays inside the limits.
 - The snapshot effect lowers MP cost and cooldown by its percent (never below the limits the snapshot already keeps) and raises damage; with passives and a buff the damage percent rounds once (a case where rounding twice gives a different number).
-- The Wrath ends from items and passives together keep low ≤ high after `PerfectGuardRoll`.
+- Each cap holds: items whose cooldown cuts add up to 50% cut by the cap (30%), the same for MP cost and damage; two 20% cuts are applied as one 30% cut, not one after the other.
+- The Wrath ends from items and passives together keep low ≤ high after `PerfectGuardRoll`, and the low end stays at or under its cap.
+- Item damage stays in the skill snapshot: the snapshot effect is the only damage output of `ItemStats` (M6.3b checks in the game that basic attacks don't get it).
 
 ## M6.1b: Drop tables and the loot generator (engine-free)
 
@@ -152,7 +171,7 @@ Gate: none
 
 Acceptance (unit tests):
 - The generator: the same seed gives the same sequence (a pinned sequence for one seed); a copied state continues identically; ranges are inclusive and never leave their bounds over many draws.
-- A table rolled 100,000 times from one seed gives each entry and rarity within 1% of its weight share; an entry with weight 0 never drops; "nothing" works.
+- A table rolled 100,000 times from one seed gives each entry and rarity within 1 percentage point (absolute) of its weight share; an entry with weight 0 never drops; "nothing" works.
 - The same seed and table give the same drops twice.
 
 ## M6.3a: Inventory and equipment rules (engine-free)
@@ -163,56 +182,62 @@ Gate: none
 - **Inventory** (assumptions 3 and 10): a data number of slots; add (materials fill existing stacks first), remove, move, split a stack; "has room for" a list of items, so pickups and chests can ask before they take.
 - **Equipment** (assumptions 4 to 6): one item per slot; equip (needs the slot's kind and the required level; a filled slot swaps its item back into the inventory), unequip (needs a free inventory slot). Each refusal has a reason.
 - **Effects:** the equipped items' `ItemStats` sum, recomputed only after a change, with a revision number the player can watch (as `SkillTree.Revision`).
-- Instance ids: assigned by the authority from a per-holder counter (M8: the server's).
+- **Instance ids** (assumption 3): issued by one authority counter shared by every player's holder (M8: the server's), never a counter per holder; an item keeps its id when it changes hands.
 
 Acceptance (unit tests):
 - Adding into full and partial stacks, a full inventory refusing, "has room for" agreeing with what an add would do.
+- Remove (a whole item and part of a stack), move (to an empty slot and onto a slot that swaps), and split a stack (into a free slot; refused with no free slot or a split of 0 or the whole stack).
+- Instance ids: two holders created from one authority never issue the same id; when player A's item goes to player B (removed from A, added to B), B holds two distinct items with their own ids.
 - Equip and unequip with each refusal reason; a swap; a level drop below an equipped item's requirement keeps it equipped but adds nothing until the level is reached again (working assumption, as M5.4a's `KeepBranchFor` keeps state on a level-down).
 - The effect sum changes only after an equip change and matches the items' stats.
 
 ## M6.2a: Ground loot rules (engine-free)
 
-Depends on: M6.3a  
+Depends on: M6.1b, M6.3a  
 Gate: none
 
-- **Ground drops** (assumption 9): each with an id, the item it holds, its place and the tick it landed. Drops from one death are scattered by the generator around the death point, inside the bounds the caller gives (the room).
-- **Claims:** a pickup claim names the player, their place and the tick; the rule picks the nearest drop in range. Claims on one tick are settled in order: nearest player, then lowest player id; a drop goes to one player only. A player with no room gets a "full" outcome and the drop stays.
-- **Dropping from the inventory:** an item removed from a player's inventory becomes a ground drop at their feet.
+- **Ground drops** (assumption 9): each with an id, the item it holds, its place and the tick it landed. Drops from one death are scattered by M6.1b's generator around the death point, inside the bounds the caller gives (the room); the caller settles them onto the floor.
+- **Range:** horizontal distance up to the pickup range, and a height difference up to the data limit.
+- **Claims** (assumption 9): a claim names the player, their place and the tick. Claims on one tick settle in order: nearest player first, then the lowest player id. Each claim takes the nearest drop in range that is still unclaimed and fits that player's inventory; a drop that doesn't fit passes to the next claim. A material stack that fits only in part is taken in part, and the rest stays as a smaller drop with the same place. A claim with nothing in range that fits gets a "full" outcome (when something was in range) or "nothing".
+- **Dropping from the inventory:** an item removed from a player's inventory becomes a ground drop at their feet, keeping its instance id.
 
 Acceptance (unit tests):
-- Two players claiming one drop on the same tick: the nearer gets it; at equal distance, the lower id; the other's claim gets nothing.
-- A claim out of range takes nothing; one in range of two drops takes the nearest.
-- A full inventory leaves the drop on the ground; a material that fits an existing stack is taken.
+- Two players claiming one drop on the same tick: the nearer gets it; at equal distance, the lower id.
+- Two drops in range of both: the winner takes the nearer, and the loser takes the second drop.
+- A winner whose inventory is full passes the drop to the next claim.
+- A partial stack: with room for 5 of a 12-stack, the player takes 5 and a 7-stack stays.
+- A claim out of range (horizontally, or above the height limit) takes nothing; one in range of two drops takes the nearest.
 - Scattered drops all lie inside the bounds, and the same seed gives the same places.
 
 ## M6.4a: Enhancement rules (engine-free)
 
-Depends on: M6.3a  
+Depends on: M6.1b, M6.3a  
 Gate: none
 
-- **`EnhancementTuning`** (assumption 11): max level, the chance per target level, the materials per attempt per level, the stat percent per level, the level from which a failure drops a level. Sanitizing keeps the chances falling (each at most the one below) and between 0 and 100%.
-- **Attempt:** takes the item, the player's inventory and generator; refuses without enough materials, at max level, or during a run (reason); otherwise uses up the materials and rolls. Success raises the level; a failure drops one level only from the data level on, never below +0, and never removes the item.
+- **`EnhancementTuning`** (assumption 11): max level, the chance per target level, the materials per attempt per level, the stat percent per level, and the target level from which a failure also drops a level (default +6). Sanitizing keeps the chances falling (each at most the one below) and between 0 and 100%.
+- **Attempt:** takes the item, the player's inventory and M6.1b's generator; refuses without enough materials, at max level, or during a run (reason); otherwise uses up the materials and rolls. Success raises the level; a failure for a target level below the data level costs the materials only, and from it on also drops one level, never below +0, and never removes the item.
 - **Scaling:** an instance's stats at enhancement level L are its rarity's stats plus L times the data percent (rounded per stat).
 
 Acceptance (unit tests):
-- One seed's sequence of attempts gives pinned results; a 100,000-attempt run at each level succeeds within 1% of its chance.
-- Each refusal reason; materials are used up on success and failure; a failure below the data level keeps the level, at or above it drops one; nothing ever destroys or removes the item.
-- Stats scale with the level; an equipped item's enhancement changes the equipment's effect sum.
+- One seed's sequence of attempts gives pinned results; a 100,000-attempt run at each level succeeds within 1 percentage point (absolute) of its chance.
+- Each refusal reason; materials are used up on success and failure; a failed attempt at +5 (from +4) keeps +4, a failed attempt at +6 (from +5) drops to +4; nothing ever destroys or removes the item.
+- Stats scale with the level; an equipped item's enhancement changes the equipment's effect sum, still inside the caps (M6.1a).
 
 ## M6.5a: Rune board and set bonuses (engine-free)
 
 Depends on: M6.3a  
 Gate: none
 
-- **`RuneData`** (assumption 12): the skill id, the set id, and per rarity its effect: for this task the number changes only (damage, cooldown and MP cost percent for its skill, as a `SkillEffect` that only touches that skill).
+- **`RuneData`** (assumption 12): the skill id, the set id, the required level, and per rarity its effect: for this task the number changes only (damage, cooldown and MP cost percent for its skill, as a `SkillEffect` that only touches that skill). A higher tier keeps the lower tiers' stat change (sanitizing). Runes are items (M6.1a's `ItemData` with kind rune); the rune fields sit on the item definition, so there is one item format.
 - **`RuneSetData`:** id, placeholder name, bonuses at 3, 4, 5 and 6 pieces from the item stat set.
-- **Board** (assumption 13): a data number of slots (default 9); place a rune from the inventory, remove it back; refused: a second rune for the same skill, a full board, no inventory room on removal, or a change during a run. The board's effects: each rune's for its skill plus every reached set bonus.
+- **Board** (assumption 13): a data number of slots (default 9); place a rune from the inventory, remove it back; refused: a second rune for the same skill, a full board, the rune's required level not reached, no inventory room on removal, or a change during a run. The board's effects: each counted rune's for its skill plus every reached set bonus; the percents join gear's under M6.1a's caps, summed and applied once.
+- **Counting:** a rune for a skill the character hasn't learned (another branch's included) changes nothing and doesn't count toward its set.
 - **Preview:** for each set with at least one rune on the board, its four bonuses with the reached ones marked.
 
 Acceptance (unit tests):
 - Each refusal reason; place and remove keep the inventory and the board consistent.
-- Set counts and the reached bonuses at 2, 3, 4, 5 and 6 runes; two sets mixed; bonuses add up.
-- A rune's effect changes only its own skill's snapshot; a rune for a skill the player hasn't learned changes nothing.
+- Set counts and the reached bonuses at 2, 3, 4, 5 and 6 runes; two sets mixed; bonuses add up; gear and board cooldown cuts together stop at the cap.
+- A rune's effect changes only its own skill's snapshot; a rune for a skill the player hasn't learned changes nothing and doesn't count: three runes of a set, one for an unlearned skill, don't reach the 3-piece bonus; learning that skill reaches it.
 - The preview lists exactly the sets on the board, with the right bonuses marked.
 
 ## M6.6a: Reward chest rules (engine-free)
@@ -220,42 +245,48 @@ Acceptance (unit tests):
 Depends on: M6.1b, M6.3a  
 Gate: none
 
-- **`RunChests`** (assumption 14): when the grade is final (`RunTracker.IsGradeFinal`), each player of a cleared run gets the grade's chest count, each chest's contents rolled from the dungeon's chest table with a generator seeded from the run seed and the player; claimed once per player, like `RunExp`. A failed run gives none.
-- **Opening:** puts a chest's contents into that player's inventory if they all fit, else refuses and the chest stays unopened.
+- **`RunChests`** (assumption 14): when the grade is final (`RunTracker.IsGradeFinal`), each player of a cleared run gets the chest count of their own final grade (`RunTracker.FinalGrade` for that player, then `GradeReward.Chests`), also a player out of revives at the clear; each chest's contents are rolled from the dungeon's chest table with a generator seeded from the run seed and the player's `PlayerController.PlayerId`. Claimed once per player, like `RunExp`. A failed run gives none.
+- **Keys:** the chests, the claim record and the pending chests are keyed by the stable `PlayerId`, not the node instance id `RunTracker` and `RunExp` use (it changes with every scene); the caller maps one to the other while the run lasts.
+- **Chest table:** M6.1b's `DropTable`, with its rolls capped at the inventory size or less (sanitizing), so an empty inventory always fits one chest.
+- **Opening:** puts a chest's contents into that player's inventory if they all fit, else refuses and the chest stays unopened. Every chest not opened is pending: it stays with the player and can be opened later.
 
 Acceptance (unit tests):
-- Each grade gives its chest count; a failed run gives none; claiming twice gives nothing more.
-- The same seed gives each player the same contents twice; two players' chests are rolled independently (one player's opening order doesn't change the other's).
-- Opening with no room refuses and keeps the chest; with room, the inventory holds exactly the contents.
+- Each grade gives its chest count; two players with different grades get their own counts; a failed run gives none; claiming twice gives nothing more.
+- The same seed gives each player the same contents twice; two players' chests are rolled independently (one player's opening order doesn't change the other's); the same `PlayerId` gives the same contents whatever its node instance id.
+- Opening with no room refuses and keeps the chest pending; with room, the inventory holds exactly the contents.
+- A chest table with more rolls than the inventory size is cut to it, with one sanitizing line.
 
 ## M6.5b: Rune effects that change a skill (engine-free, data)
 
-Depends on: M6.5a  
+Depends on: M6.1c, M6.5a  
 Gate: none
 
 - **Middle tiers** (assumption 12): a Rare or Epic rune's effect may add hits, raise the launch height, add a pull-in or scale the hitboxes (the `SkillModifier` fields). They apply in `SkillData.TryResolve` after the picks and before the effects, for the rune's skill only.
-- **Mythic:** the rune data holds a variant of its skill (its own frames and hits, same id and role, kept inside the skill's sanitizing); while the rune is on the board, that skill resolves from the variant.
+- **Mythic:** the rune data holds a variant of its skill (its own frames and hits, same id and role, kept inside the skill's sanitizing); while the rune is on the board, that skill resolves from the variant. The variant keeps the base skill's sequence, whether it may sit in a skillbar slot, and whether it needs a held direction (sanitizing refuses a variant that changes them).
 - **Attack ids** (ADR 0004: one id stands for one set of data): a hit a rune adds, or a Mythic variant's hits, get ids naming the skill, the hit and the rune; ADR 0004 gets a line for it.
-- **Shipped data:** placeholder runes for at least four Warrior skills, in two placeholder sets, each rune with an effect at every rarity, and one Mythic variant (`PROVENANCE.md`).
-- The shipped runes pass every data check at their strongest (rules for every task).
+- **Shipped data** (`PROVENANCE.md`): rune items in `config/items/` read by M6.1c's item loader (no second item format), and the set data next to them. Placeholder runes in two placeholder sets, each rune with an effect at every rarity, and one Mythic variant. At least one set covers 6 or more skills one character can learn (base plus one branch), so its 3, 4, 5 and 6-piece bonuses can all be reached with shipped data.
+- The shipped runes pass every data check (rules for every task): each rarity's version of each runed skill, with the set bonuses and gear at their caps.
 
 Acceptance (unit tests):
 - A Rare rune with an extra hit adds exactly that hit with its own id; the other skills are unchanged.
-- A Mythic rune's skill resolves from its variant; removing the rune restores the skill.
+- A Mythic rune's skill resolves from its variant; removing the rune restores the skill; a variant with another sequence is refused.
 - Ids are unique and stable across ranks, picks and runes.
-- The data checks pass with the shipped runes; each fails on rune data shaped to break it (a hit that breaks the freeze budget).
+- Shipped data: a set reaches its 6-piece bonus with six runes for skills of base plus one branch.
+- The data checks (`SoloFreezeDensityTests`, `SkillFeelTests` and the protected-ticks cap, `MidBossDataTests`, `FinalBossDataTests`, `UltimateBossSafetyTests`, `WrathFeelDataTests`) pass with every rarity of every shipped rune; each fails on rune data shaped to break it (an extra hit that breaks the freeze budget).
 
 ## M6.1c: Item and drop data in the game
 
 Depends on: M6.1a, M6.1b  
 Gate: none
 
-- Godot resources for items (`config/items/*.tres`) and drop tables, read into the engine-free records with sanitizing lines logged, like `SkillFile`. Drop tables sit on `EnemyKindData` (one per kind) and a chest table per dungeon.
+- Godot resources for items (`config/items/*.tres`, one item format for gear, materials and, from M6.5b, runes) and drop tables, read into the engine-free records with sanitizing lines logged, like `SkillFile`. Drop tables sit on `EnemyKindData` (one per kind) and a chest table per dungeon. The tuning with M6.1a's caps is a data file too.
 - **Shipped data** (placeholders, `PROVENANCE.md`): at least one gear item per equipment slot with stats per rarity, the enhancement material, and a drop table per enemy kind (assumption 7; the bosses give more).
 - A load-time check: every item a table names exists.
+- **Data checks count gear** (rules for every task): the data checks run with the shipped gear at Mythic, summed up to the caps (M6.4b adds +10).
 
 Acceptance:
 - Unit test (shipped data): every item and table loads without sanitizing lines; every table names known items; every gear slot has at least one item.
+- Unit test: `SoloFreezeDensityTests`, `SkillFeelTests` and the protected-ticks cap, `MidBossDataTests`, `FinalBossDataTests`, `UltimateBossSafetyTests` and `WrathFeelDataTests` pass with the shipped gear at its strongest (each item at Mythic, the sums at their caps), and the Wrath check with the gear's Wrath ends added.
 - Scenario: the game boots with the data and logs no errors (`boot` and the dungeon scenarios keep passing).
 
 ## M6.3b: Equipment in the game
@@ -263,13 +294,15 @@ Acceptance:
 Depends on: M6.1c, M6.3a  
 Gate: none
 
-- **Session holder** (assumption 1): one inventory and equipment per player id, kept outside the player node, reset by the scenario runner before each scenario.
-- **Wiring:** the equipped items' sum feeds `SkillTree.SetEffects` (skill numbers), a new item channel in `MpPool` (max MP), and the Wrath roll (`PlayerWrath.OnHitTaken` takes the passives and items together). The player picks up changes by revision, as `SyncPassives` does.
-- **Dev console** (debug only): `give <item> [rarity] [count]`, `equip <item>`, `unequip <slot>`, `items` (lists inventory and equipment).
+- **Session holder** (assumption 1): one inventory and equipment per `PlayerController.PlayerId`, kept outside the player node, with the one instance id counter for all players (assumption 3) and the loot generators (assumption 8), reset by the scenario runner before each scenario (next to `SkillSession.Reset()`). Its test hook sets the session seed, each player's enhancement seed and the next run's loot seed.
+- **Wiring:** the equipped items' sum feeds `SkillTree.SetEffects` (skill numbers), a new item channel in `MpPool` (max MP) that moves current MP by the same amount as the max both ways, like `SetMaxBonus` (assumption 5), and the Wrath roll (`PlayerWrath.OnHitTaken` takes the passives and items together, under the low-end cap). The player picks up changes by revision, as `SyncPassives` does. Basic attacks don't get item damage (`PlayerController.DamagePercent` stays passives plus the buff).
+- **Dev console** (debug only): `give <item> [rarity] [count]`, `equip <item>`, `unequip <slot>`, `items` (lists inventory and equipment), `loot_seed <n>`.
 
 Acceptance:
 - Scenario: equipping an item with +X% skill damage makes the next launcher hit on the dummy deal the expected damage; a skill started before the change keeps its numbers.
+- Scenario: with the same item, an L1 on the dummy deals the same damage as without it.
 - Scenario: an item's max MP shows in the MP bar at once; unequipping takes it off and keeps current MP inside the max.
+- Scenario `mp_item_toggle_gives_no_mp`: with MP spent below max, unequipping and re-equipping an MP item (several times, on consecutive ticks with regen paused) leaves current MP where it started.
 - Scenario: with an item widening the Wrath roll, a perfect guard's roll lies in the new range (`PlayerWrath.LastRoll`).
 - Scenario: inventory and equipment survive the switch from the test room into the dungeon.
 
@@ -278,15 +311,19 @@ Acceptance:
 Depends on: M6.2a, M6.3b  
 Gate: SR playtest
 
-- On an enemy's death, its kind's table is rolled (assumption 8: the run's loot generator in a dungeon, the session's in the test room) and the drops land scattered inside the room as small primitive objects with a rarity beam (colour and height from data).
-- R becomes a pick-up command (`CommandTranslator`), dropped by the input gate like other presses; the engine-free claim rule decides; the item goes into the inventory; "Inventory full" (placeholder) shows when it doesn't fit.
+- On an enemy's death, its kind's table is rolled (assumption 8: the run's loot generator in a dungeon, the session's in the test room) and the drops land scattered inside the room and settle on the floor below, as small primitive objects with a rarity beam (colour and height from data). The test room gets a bounds rectangle in its data for the scatter.
+- R becomes a pick-up command (`CommandTranslator`), dropped by the input gate like other presses, but kept out of the input buffer's sequences (`InputBuffer.IsChainLink`) and not buffered: it is decided on its tick. The engine-free claim rule decides; the item goes into the inventory; "Inventory full" (placeholder) shows when it doesn't fit.
 - A short HUD line names what was picked up (placeholder text).
+- **After the final clear** (assumption 14): the results panel (`RunEndPanel`) shows as a banner that doesn't take the input gate until no ground drops are left in the room or the player clicks it, so the final boss's drops can be picked up before Return changes the scene.
 
 Acceptance:
-- Scenario: killing a grunt with a seeded table that always drops leaves a drop with a beam of its rarity's colour inside the room; pressing R in range puts it into the inventory and removes it from the ground; out of range nothing happens.
+- Scenario: killing a grunt with a seeded table that always drops leaves a drop with a beam of its rarity's colour inside the room, on the floor; pressing R in range puts it into the inventory and removes it from the ground; out of range nothing happens.
+- Scenario: a grunt killed in the air (launched) leaves its drops on the floor below.
 - Scenario: with a full inventory, R leaves the drop and shows the cue.
 - Scenario: two drops in range: R takes the nearer.
 - Scenario: R while attacking doesn't cut the attack short.
+- Scenario `pickup_press_keeps_sequences`: an R press between the S and the LMB of `S+LMB` still fires the launcher.
+- Scenario `boss_drops_claimable_after_clear`: after the final boss dies with a table that always drops, the player walks to the drops and picks them all up with R; the results panel takes the input gate only after the last one is picked up.
 - Screenshot of drops of several rarities with their beams.
 
 ## M6.3c: Inventory window
@@ -309,12 +346,14 @@ Depends on: M6.3c, M6.4a
 Gate: none
 
 - The inventory window gets an enhance action for the selected gear: it shows the current level, the chance, the materials needed and what a failure costs, and the result after the attempt (placeholder text). Disabled during a run, with the reason as its tooltip (like the tree reset).
-- The player's enhancement generator is seeded per session (assumption 8).
-- Dev console: `enhance <slot> [level]` sets an equipped item's level directly.
+- The player's enhancement generator is seeded per session (assumption 8); scenarios set its seed through the loot session's test hook.
+- Dev console: `enhance <slot> [level]` sets an equipped item's level directly (the release playtest's way to high levels, assumption 11).
+- The data checks' gear (M6.1c) now runs at Mythic and the max enhancement level.
 
 Acceptance:
+- Unit test: the data checks named in M6.1c pass with the shipped gear at Mythic and +10, the sums at their caps.
 - Scenario: with the session's generator seeded, an attempt at +1 succeeds, uses up the materials and raises the shown stats; an equipped item's change reaches the next skill's numbers.
-- Scenario: a failed attempt at or above the data level drops one level and keeps the item; below it, keeps the level.
+- Scenario: a failed attempt for a target level of +6 drops the item from +5 to +4 and keeps it; a failed attempt for +5 keeps +4.
 - Scenario: the action is disabled during a run.
 
 ## M6.5c: Rune board in the game
@@ -338,12 +377,13 @@ Acceptance:
 Depends on: M6.3c, M6.6a  
 Gate: none
 
-- The results panel shows the player's chests (count from the grade) with an open action each; opening shows the contents and puts them into the inventory. A chest that doesn't fit stays unopened and moves to the inventory window's pending chests, which can be opened there once there is room.
-- Rolled when the grade is final (two ticks after the clear), with the run's loot seed.
+- The results panel shows the player's chests (count from the player's own grade) with an open action each; opening shows the contents and puts them into the inventory. A chest that doesn't fit stays unopened and moves to the inventory window's pending chests, which can be opened there once there is room. Every chest still unopened when the scene changes (also when Return is pressed at once) becomes pending.
+- Rolled when the grade is final (two ticks after the clear), with the run's loot seed, keyed by `PlayerController.PlayerId` (M6.6a).
 
 Acceptance:
 - Scenario: a cleared run whose grade the scenario sets to S offers the S chest count; opening each puts its contents into the inventory and none on the floor.
 - Scenario: a failed run offers no chests.
 - Scenario: with a full inventory, a chest stays unopened, is listed in the inventory window, and opens there after space is made.
-- Scenario: the same seed gives the same chest contents in two runs.
+- Scenario: pressing Return as soon as it is enabled, with no chest opened, leaves every chest pending in the test room's inventory window.
+- Scenario: the same seed gives the same chest contents in two runs; the scenario sets the run seed through the loot session's test hook before each run (the global RNG is seeded once per scenario).
 - Screenshot of the results panel with opened chests.

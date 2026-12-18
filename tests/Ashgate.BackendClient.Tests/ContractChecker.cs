@@ -56,6 +56,12 @@ public static class ContractChecker
         ["PUT /accounts/{id}/role"] = ["role"],
     };
 
+    // Reads a player session (or anyone) may make. A new one fails the check until reviewed: a read can change state too.
+    private static readonly HashSet<string> PlayerReads =
+    [
+        "GET /health", "GET /accounts/me", "GET /accounts", "GET /characters", "GET /characters/{id}", "GET /characters/{id}/skills",
+    ];
+
     private static readonly HashSet<string> KnownKeywords =
     [
         "type", "properties", "required", "enum", "const", "format", "items", "$ref", "oneOf", "anyOf", "allOf",
@@ -74,6 +80,10 @@ public static class ContractChecker
                 problems.Add($"{path}: a path item by reference, which the check doesn't follow.");
                 continue;
             }
+            if (item["servers"] is not null)
+            {
+                problems.Add($"{path}: the path item has its own servers, which the client doesn't follow.");
+            }
             foreach (var (method, node) in item)
             {
                 if (PathItemKeys.Contains(method))
@@ -86,6 +96,10 @@ public static class ContractChecker
                     problems.Add($"{name}: not an operation object.");
                     continue;
                 }
+                if (spec["servers"] is not null)
+                {
+                    problems.Add($"{name}: the operation has its own servers, which the client doesn't follow.");
+                }
                 if (method.ToLowerInvariant() is "get" or "head" or "options")
                 {
                     if (spec["requestBody"] is not null)
@@ -94,6 +108,10 @@ public static class ContractChecker
                     }
                     var readWays = Ways(contract, spec);
                     var serverOnly = readWays.Count > 0 && readWays.All(w => w.Count == 1 && w.Contains("GameServer"));
+                    if (!serverOnly && !PlayerReads.Contains(name))
+                    {
+                        problems.Add($"{name}: a read a player may make that isn't reviewed.");
+                    }
                     var parameters = (item["parameters"] as JsonArray ?? []).Concat(spec["parameters"] as JsonArray ?? []);
                     if (!serverOnly && parameters.Any(p => !(p?["in"]?.GetValue<string>() == "path" && p?["name"]?.GetValue<string>() == "id")))
                     {
@@ -110,6 +128,10 @@ public static class ContractChecker
                 {
                     problems.Add($"{name}: a write that takes more than the server key and isn't a reviewed player write.");
                     continue;
+                }
+                if (name != "POST /auth/dev-login" && (ways.Count == 0 || ways.Any(w => w.Count == 0)))
+                {
+                    problems.Add($"{name}: a reviewed player write that anyone may call.");
                 }
                 CheckPlayerWrite(contract, name, item, spec, allowed, problems);
             }
@@ -257,6 +279,10 @@ public static class ContractChecker
             .OfType<JsonObject>();
         foreach (var p in parameters)
         {
+            if (p["$ref"] is not null)
+            {
+                problems.Add($"{name}: a parameter by reference ({(string?)p["$ref"]}), which the check doesn't follow.");
+            }
             var isId = (string?)p["name"] == "id" && (string?)p["in"] == "path";
             if (!isId && (bool?)p["required"] == true)
             {

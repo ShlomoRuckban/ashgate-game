@@ -13,6 +13,7 @@ public sealed class ContractConformanceTests
     {
         var contract = ContractChecker.LoadCommitted();
 
+        Assert.StartsWith("3.1", (string?)contract["openapi"]);
         Assert.Equal("1.0.0", (string?)contract["info"]?["version"]);
         Assert.Contains("v1", (string?)contract["info"]?["title"]);
         Assert.Empty(ContractChecker.Check(contract));
@@ -85,6 +86,13 @@ public sealed class ContractConformanceTests
         { "list became object", "/paths/~1characters/get/responses/200/content/application~1json/schema=>json:{\"$ref\":\"#/components/schemas/CharacterResponse\"}", "GET /characters (Player) response: the contract has CharacterResponse, the client CharacterResponse[]." },
         { "id not a uuid", "/paths/~1characters~1{id}/get/parameters/0/schema/format=>json:\"int32\"", "GET /characters/{id} (Player): no uuid path parameter 'id'." },
         { "player read with arguments", "/paths/~1characters~1{id}/get/parameters=>json:[{\"name\":\"id\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}},{\"name\":\"xp\",\"in\":\"query\",\"schema\":{\"type\":\"integer\"}}]", "GET /characters/{id}: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
+        { "unreviewed player read", "/paths/~1characters~1{id}~1claim-reward=>json:{\"get\":{\"security\":[{\"Session\":[]}],\"responses\":{\"200\":{\"description\":\"OK\"}}}}", "GET /characters/{id}/claim-reward: a read a player may make that isn't reviewed." },
+        { "anonymous read", "/paths/~1status=>json:{\"get\":{\"security\":[],\"responses\":{\"200\":{\"description\":\"OK\"}}}}", "GET /status: a read a player may make that isn't reviewed." },
+        { "reviewed write made anonymous", "/paths/~1characters~1{id}/delete/security=>json:[]", "DELETE /characters/{id}: a reviewed player write that anyone may call." },
+        { "reviewed write with an empty way", "/paths/~1accounts~1{id}~1role/put/security=>json:[{\"Session\":[]},{}]", "PUT /accounts/{id}/role: a reviewed player write that anyone may call." },
+        { "parameter by reference", "/paths/~1characters~1{id}~1progress/put/parameters=>json:[{\"name\":\"id\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}},{\"$ref\":\"#/components/parameters/Idem\"}]", "PUT /characters/{id}/progress (GameServer): a parameter by reference (#/components/parameters/Idem), which the check doesn't follow." },
+        { "operation servers", "/paths/~1characters~1{id}~1progress/put/servers=>json:[{\"url\":\"/v2\"}]", "PUT /characters/{id}/progress: the operation has its own servers, which the client doesn't follow." },
+        { "path item servers", "/paths/~1characters~1{id}/servers=>json:[{\"url\":\"/v2\"}]", "/characters/{id}: the path item has its own servers, which the client doesn't follow." },
         { "path-level argument", "/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
     };
 

@@ -30,12 +30,17 @@ public sealed class FakeBackend : HttpMessageHandler
     }
 
     /// <summary>Answers with <paramref name="status"/> only once <paramref name="release"/> completes.</summary>
-    public FakeBackend Gate(Task release, HttpStatusCode status)
+    public FakeBackend Gate(Task release, HttpStatusCode status, string? json = null)
     {
         _answers.Enqueue(async (_, ct) =>
         {
             await release.WaitAsync(ct);
-            return new HttpResponseMessage(status);
+            var answer = new HttpResponseMessage(status);
+            if (json is not null)
+            {
+                answer.Content = new StringContent(json, Encoding.UTF8, "application/json");
+            }
+            return answer;
         });
         return this;
     }

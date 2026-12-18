@@ -97,8 +97,14 @@ public sealed class GameServerBackendClient : IDisposable
         {
             throw new ArgumentException($"Not an advanced class: {(int)branch}.", nameof(state));
         }
-        var result = await _http.SendAsync<SkillStateResponse>(BackendOperations.SetSkills, id, state, Authorize, ct).ConfigureAwait(false);
-        if (result.IsOk && result.Value is { } stored && !SameSkills(stored, state))
+        // A copy, so a caller changing its lists while the write is out can't change what is sent or compared.
+        var sent = state with
+        {
+            Skills = state.Skills.Select(s => s with { Modifiers = s.Modifiers.ToArray() }).ToArray(),
+            Skillbar = state.Skillbar.ToArray(),
+        };
+        var result = await _http.SendAsync<SkillStateResponse>(BackendOperations.SetSkills, id, sent, Authorize, ct).ConfigureAwait(false);
+        if (result.IsOk && result.Value is { } stored && !SameSkills(stored, sent))
         {
             return BackendHttp.NotWhatWasSent<SkillStateResponse>(result, BackendOperations.SetSkills);
         }
@@ -108,14 +114,26 @@ public sealed class GameServerBackendClient : IDisposable
     private static bool SameSkills(SkillStateResponse stored, SkillStateRequest sent) =>
         stored.Version != sent.Version
         && stored.AdvancedClass == sent.AdvancedClass
-        && Keys(stored.Skills).SequenceEqual(Keys(sent.Skills))
-        && stored.Skillbar.Select(s => $"{s.Slot} {s.SkillId}").Order(StringComparer.Ordinal)
-            .SequenceEqual(sent.Skillbar.Select(s => $"{s.Slot} {s.SkillId}").Order(StringComparer.Ordinal), StringComparer.Ordinal);
+        && Sorted(stored.Skills).SequenceEqual(Sorted(sent.Skills), SkillComparer.Instance)
+        && SortedSlots(stored.Skillbar).SequenceEqual(SortedSlots(sent.Skillbar));
 
-    // One ordinal key per learned skill: id, rank and its modifiers in any order.
-    private static IEnumerable<string> Keys(IEnumerable<LearnedSkillState> skills) => skills
-        .Select(s => $"{s.SkillId} {s.Rank} {string.Join(" ", s.Modifiers.Order(StringComparer.Ordinal))}")
-        .Order(StringComparer.Ordinal);
+    private static IEnumerable<LearnedSkillState> Sorted(IEnumerable<LearnedSkillState> skills) =>
+        skills.OrderBy(s => s.SkillId, StringComparer.Ordinal).ThenBy(s => s.Rank);
+
+    private static IEnumerable<SkillbarSlot> SortedSlots(IEnumerable<SkillbarSlot> slots) =>
+        slots.OrderBy(s => s.Slot).ThenBy(s => s.SkillId, StringComparer.Ordinal);
+
+    // Same id and rank, and the same modifiers in any order; compared field by field, never through joined strings.
+    private sealed class SkillComparer : IEqualityComparer<LearnedSkillState>
+    {
+        public static readonly SkillComparer Instance = new();
+
+        public bool Equals(LearnedSkillState? a, LearnedSkillState? b) =>
+            a is not null && b is not null && string.Equals(a.SkillId, b.SkillId, StringComparison.Ordinal) && a.Rank == b.Rank
+            && a.Modifiers.Order(StringComparer.Ordinal).SequenceEqual(b.Modifiers.Order(StringComparer.Ordinal), StringComparer.Ordinal);
+
+        public int GetHashCode(LearnedSkillState s) => s.Rank;
+    }
 
     private void Authorize(System.Net.Http.Headers.HttpRequestHeaders headers) => headers.Add(KeyHeader, _serverKey);
 

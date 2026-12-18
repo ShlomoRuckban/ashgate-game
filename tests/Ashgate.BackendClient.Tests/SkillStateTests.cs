@@ -107,6 +107,35 @@ public sealed class SkillStateTests
     }
 
     [Fact]
+    public async Task A_modifier_split_in_two_is_a_bad_response()
+    {
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, """{"advancedClass":null,"skills":[{"skillId":"s","rank":1,"modifiers":["a","b"]}],"skillbar":[],"version":13}""");
+        using var client = fake.Server();
+
+        var result = await client.SetSkillsAsync(Samples.CharacterId, new SkillStateRequest(null, [new LearnedSkillState("s", 1, ["a b"])], [], 12));
+
+        Assert.Equal(BackendFailure.BadResponse, result.Failure);
+    }
+
+    [Fact]
+    public async Task Changing_the_lists_while_the_write_is_out_changes_nothing()
+    {
+        var release = new TaskCompletionSource();
+        var fake = new FakeBackend().Gate(release.Task, HttpStatusCode.OK, Echo);
+        using var client = fake.Server();
+        var skills = new List<LearnedSkillState> { new("warrior.lunge", 2, ["reach"]) };
+        var skillbar = new List<SkillbarSlot> { new(1, "warrior.lunge") };
+
+        var write = client.SetSkillsAsync(Samples.CharacterId, new SkillStateRequest(null, skills, skillbar, 12));
+        skills.Add(new LearnedSkillState("warrior.whirl", 1, []));
+        skillbar.Clear();
+        release.SetResult();
+        var result = await write;
+
+        Assert.True(result.IsOk, result.ToString());
+    }
+
+    [Fact]
     public async Task A_skill_answer_in_another_order_is_ok()
     {
         var answer = """{"advancedClass":"BranchA","skills":[{"skillId":"warrior.whirl","rank":1,"modifiers":[]},{"skillId":"warrior.lunge","rank":3,"modifiers":["wide","reach"]}],"skillbar":[{"slot":4,"skillId":"warrior.whirl"},{"slot":1,"skillId":"warrior.lunge"}],"version":13}""";

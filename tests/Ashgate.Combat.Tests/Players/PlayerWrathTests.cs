@@ -200,6 +200,31 @@ public class PlayerWrathTests
     }
 
     [Fact]
+    public void A_new_body_forgets_the_old_bodys_ultimate_startup()
+    {
+        var wrath = FullWrath();
+        Run(wrath, Ultimate(), 5);
+        wrath.OnNewBody();
+        // The new body's first own action ends no startup: the gauge stays full.
+        Assert.Equal(WrathEvents.None, wrath.Step(null, 0, ownAction: true));
+        Assert.True(wrath.Gauge.IsFull);
+    }
+
+    [Fact]
+    public void An_ultimate_reaching_its_first_active_tick_without_a_full_gauge_is_refused_once()
+    {
+        var wrath = FullWrath();
+        var ult = Ultimate();
+        Run(wrath, ult, 5);
+        wrath.Gauge.DevSet(9);
+        Assert.Equal(WrathEvents.None, wrath.Step(ult, 6, ownAction: false));
+        Assert.Equal(WrathEvents.UltimateRefused, wrath.Step(ult, 10, ownAction: false));
+        Assert.Equal(WrathEvents.None, wrath.Step(ult, 11, ownAction: false));
+        Assert.Equal(9, wrath.Gauge.Current);
+        Assert.Null(wrath.Buff);
+    }
+
+    [Fact]
     public void An_ultimate_that_ends_after_firing_is_no_startup_cancel()
     {
         var wrath = FullWrath();

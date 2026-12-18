@@ -20,7 +20,7 @@ public class WrathTuningTests
         {
             Max = 1, DealtPerHp = 0, TakenPerHp = WrathTuning.MaxPerHp, PerfectGuardRollMin = 0, PerfectGuardRollMax = 1,
             RoomsPerFill = 0.5, FeelPerfectGuardsPerKiloHp = 0, FeelHpLostPerKiloHp = WrathTuning.MaxFeelPerKiloHp,
-            DamageOnlyMinRoomsPerFill = WrathTuning.MaxRoomsPerFill,
+            DamageOnlyMinRoomsPerFill = WrathTuning.MaxRoomsPerFill, FeelMaxDamageShare = 1,
         };
         Assert.Same(t, t.Sanitized(out var problems));
         Assert.Empty(problems);
@@ -63,7 +63,7 @@ public class WrathTuningTests
     {
         var s = new WrathTuning { PerfectGuardRollMin = 800, PerfectGuardRollMax = 700 }.Sanitized(out var problems);
         Assert.Equal(800, s.PerfectGuardRollMin);
-        Assert.Equal(1000, s.PerfectGuardRollMax);
+        Assert.Equal(new WrathTuning().PerfectGuardRollMax, s.PerfectGuardRollMax);
         Assert.Single(problems);
     }
 
@@ -104,10 +104,21 @@ public class WrathTuningTests
         Assert.Equal(2, problems.Count);
     }
 
+    [Theory]
+    [InlineData(-0.01)]
+    [InlineData(1.01)]
+    [InlineData(double.NaN)]
+    public void A_bad_damage_share_falls_back(double share)
+    {
+        var s = new WrathTuning { FeelMaxDamageShare = share }.Sanitized(out var problems);
+        Assert.Equal(new WrathTuning().FeelMaxDamageShare, s.FeelMaxDamageShare);
+        Assert.Single(problems);
+    }
+
     [Fact]
     public void The_roll_range_takes_passive_changes()
     {
-        var t = new WrathTuning();
+        var t = new WrathTuning { PerfectGuardRollMin = 500, PerfectGuardRollMax = 1000 };
         Assert.Equal((500, 1000), t.PerfectGuardRoll());
         Assert.Equal((500, 1250), t.PerfectGuardRoll(new PassiveEffects { WrathRollMaxAdd = 250 }));
         Assert.Equal((600, 1000), t.PerfectGuardRoll(new PassiveEffects { WrathRollMinAdd = 100 }));
@@ -116,7 +127,7 @@ public class WrathTuningTests
     [Fact]
     public void The_roll_range_never_goes_below_zero_or_past_the_gauge()
     {
-        var t = new WrathTuning();
+        var t = new WrathTuning { PerfectGuardRollMin = 500, PerfectGuardRollMax = 1000 };
         Assert.Equal((0, 1000), t.PerfectGuardRoll(minAdd: -5000));
         Assert.Equal((0, 0), t.PerfectGuardRoll(minAdd: -5000, maxAdd: -5000));
         Assert.Equal((t.Max, t.Max), t.PerfectGuardRoll(minAdd: int.MaxValue, maxAdd: int.MaxValue));

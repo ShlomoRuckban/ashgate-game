@@ -5,11 +5,12 @@
 [resource]
 script = ExtResource("1_wrath")
 Max = 10000
-DealtPerHp = 3
+DealtPerHp = 1
 TakenPerHp = 5
-PerfectGuardRollMin = 500
-PerfectGuardRollMax = 1000
+PerfectGuardRollMin = 800
+PerfectGuardRollMax = 1400
 RoomsPerFill = 2.0
 FeelPerfectGuardsPerKiloHp = 5.0
 FeelHpLostPerKiloHp = 50.0
 DamageOnlyMinRoomsPerFill = 3.5
+FeelMaxDamageShare = 0.25

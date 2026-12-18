@@ -58,13 +58,18 @@ public class UltimateDataTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void Branch_b_is_a_long_multi_hit_flurry_with_super_armor_from_its_start()
+    public void Branch_b_is_a_long_multi_hit_flurry_super_armored_from_its_start_through_its_finisher()
     {
-        var b = Skills().Single(s => s.Id == UltimateB);
+        var skills = Skills();
+        var b = skills.Single(s => s.Id == UltimateB);
         Assert.True(b.Hits.Count >= 8, $"{b.Hits.Count} hits");
         Assert.False(b.SuperArmorWindow.IsEmpty);
         Assert.Equal(0, b.SuperArmorWindow.Start);
-        Assert.True(b.SuperArmorWindow.End >= b.ActiveTicks.Start, "the super armor covers the startup and the first hits");
+        // Its text says nothing staggers it: no hit may cut the flurry short and waste the spent gauge.
+        Assert.True(b.SuperArmorWindow.End >= b.Hits.Max(h => h.Window.End), $"the super armor {b.SuperArmorWindow} ends before the last hit");
+        // A hits everything around it; B hits only in front, so on one target it deals more.
+        var a = skills.Single(s => s.Id == UltimateA);
+        Assert.True(b.Resolve(1).TotalDamage > a.Resolve(1).TotalDamage, $"B {b.Resolve(1).TotalDamage}, A {a.Resolve(1).TotalDamage}");
     }
 
     [Fact]

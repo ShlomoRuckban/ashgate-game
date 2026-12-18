@@ -275,21 +275,14 @@ public class SkillFeelTests
     }
 
     [Fact]
-    public void Ultimates_take_no_part_in_the_damage_checks()
+    public void Ultimates_take_no_part_in_the_checks()
     {
         var ultimate = Rise with { Id = "warrior.wrath", Role = SkillRole.Ultimate, Sequence = null, MpCost = 0, CooldownTicks = 0, Hits = [Hit(8, 11, 400, AttackKind.Launcher)] };
         Assert.Empty(Problems([.. SkillSamples.Set, ultimate]));
-    }
-
-    [Fact]
-    public void An_ultimates_super_armor_counts_once_in_the_protected_ticks()
-    {
-        // No cooldown: counted like a skill, it would chain into itself forever.
-        var ultimate = (Plain("u", 6, 3, 31, 0, 0, Hit(6, 8, 20)) with { Role = SkillRole.Ultimate, SuperArmorWindow = new(0, 39) })
-            .Sanitized(out _);
-        Assert.Equal(40, SkillFeel.LongestProtectedTicks([ultimate], 3600));
-        var armor = (Plain("a", 6, 3, 31, 600, 10, Hit(6, 8, 20)) with { SuperArmorWindow = new(0, 29) }).Sanitized(out _);
-        Assert.Equal(70, SkillFeel.LongestProtectedTicks([ultimate, armor], 3600));
+        // Not even the protected-ticks cap: a full Wrath gauge gates an ultimate's super armor.
+        var armored = (ultimate with { SuperArmorWindow = new(0, 200) }).Sanitized(out _);
+        Assert.Equal(0, SkillFeel.LongestProtectedTicks([armored], 3600));
+        Assert.Empty(Problems([.. SkillSamples.Set, armored]));
     }
 
     [Fact]

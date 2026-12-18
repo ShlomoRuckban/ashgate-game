@@ -172,6 +172,7 @@ internal static partial class ShippedSkills
             FeelPerfectGuardsPerKiloHp = Tres.Float(f, "FeelPerfectGuardsPerKiloHp", (float)d.FeelPerfectGuardsPerKiloHp),
             FeelHpLostPerKiloHp = Tres.Float(f, "FeelHpLostPerKiloHp", (float)d.FeelHpLostPerKiloHp),
             DamageOnlyMinRoomsPerFill = Tres.Float(f, "DamageOnlyMinRoomsPerFill", (float)d.DamageOnlyMinRoomsPerFill),
+            FeelMaxDamageShare = Tres.Float(f, "FeelMaxDamageShare", (float)d.FeelMaxDamageShare),
         };
     }
 

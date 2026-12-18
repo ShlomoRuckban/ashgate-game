@@ -20,6 +20,9 @@ public enum WrathEvents
 
     /// <summary>The player's own action (an attack, skill, dodge, guard or jump) cut the ultimate's startup short: the gauge emptied.</summary>
     StartupCancelled = 1 << 3,
+
+    /// <summary>An ultimate reached its first active tick without a full gauge (it emptied during the startup): the owner stops it.</summary>
+    UltimateRefused = 1 << 4,
 }
 
 /// <summary>
@@ -112,7 +115,8 @@ public sealed class PlayerWrath
     /// on its tick <paramref name="skillTick"/>; <paramref name="ownAction"/> is true when the player's own press started an
     /// attack, skill, dodge, guard or jump on this step. The buff counts down. An ultimate reaching its first active tick
     /// empties a full gauge and starts its buff. An ultimate that stopped in its startup because of <paramref name="ownAction"/>
-    /// empties the gauge; one a hit or death stopped keeps it.
+    /// empties the gauge; one a hit or death stopped keeps it. One that reaches its first active tick without a full gauge
+    /// reports <see cref="WrathEvents.UltimateRefused"/> and fires nothing.
     /// </summary>
     public WrathEvents Step(ResolvedSkill? running, int skillTick, bool ownAction)
     {
@@ -140,7 +144,7 @@ public sealed class PlayerWrath
         }
         _startup = null;
         _fired = ultimate;
-        if (!Gauge.TryUse()) return events;
+        if (!Gauge.TryUse()) return events | WrathEvents.UltimateRefused;
         events |= WrathEvents.UltimateFired;
         if (ultimate.Data.Buff is { } buff)
         {
@@ -158,6 +162,16 @@ public sealed class PlayerWrath
         Gauge.Empty();
         EndBuff();
         _startup = null;
+    }
+
+    /// <summary>
+    /// The player got a new body (a scene change): the ultimate the old body ran is gone, so nothing carries over to the new
+    /// body's first steps. The gauge and the buff stay.
+    /// </summary>
+    public void OnNewBody()
+    {
+        _startup = null;
+        _fired = null;
     }
 
     /// <summary>A run starts: the gauge starts empty and any buff ends.</summary>

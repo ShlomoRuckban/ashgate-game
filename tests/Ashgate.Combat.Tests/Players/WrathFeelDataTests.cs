@@ -11,7 +11,8 @@ namespace Ashgate.Combat.Tests.Players;
 /// room's enemy HP, loses <see cref="WrathTuning.FeelHpLostPerKiloHp"/> and catches
 /// <see cref="WrathTuning.FeelPerfectGuardsPerKiloHp"/> hits with perfect guards (each at the middle of the roll range) per
 /// 1000 enemy HP. Together they fill the gauge about once per <see cref="WrathTuning.RoomsPerFill"/> rooms, perfect guards
-/// fill it the most, and damage alone is clearly slower (design.md, Combat: resources).
+/// fill it the most, damage gives at most <see cref="WrathTuning.FeelMaxDamageShare"/> of it, and damage alone is clearly
+/// slower (design.md, Combat: resources: dealing damage and taking hits fill it "only a little").
 /// </summary>
 public class WrathFeelDataTests(ITestOutputHelper output)
 {
@@ -48,7 +49,7 @@ public class WrathFeelDataTests(ITestOutputHelper output)
     {
         var t = Shipped();
         Assert.Equal(10_000, t.Max);
-        Assert.Equal((500, 1000), t.PerfectGuardRoll());
+        Assert.Equal((800, 1400), t.PerfectGuardRoll());
     }
 
     [Fact]
@@ -74,6 +75,16 @@ public class WrathFeelDataTests(ITestOutputHelper output)
         var averageHp = RoomEnemyHp(boss: false).Values.Average();
         Assert.True(Guards(t, averageHp) > Dealt(t, averageHp) + Taken(t, averageHp),
             $"perfect guards {Guards(t, averageHp):F0} points a room, damage {Dealt(t, averageHp) + Taken(t, averageHp):F0}");
+    }
+
+    [Fact]
+    public void Dealt_and_taken_damage_give_only_a_small_share_of_a_rooms_fill()
+    {
+        var t = Shipped();
+        var averageHp = RoomEnemyHp(boss: false).Values.Average();
+        var share = (Dealt(t, averageHp) + Taken(t, averageHp)) / All(t, averageHp);
+        output.WriteLine($"damage gives {share:P1} of a room's fill (dealt {Dealt(t, averageHp) / All(t, averageHp):P1}), ceiling {t.FeelMaxDamageShare:P0}");
+        Assert.True(share <= t.FeelMaxDamageShare, $"damage gives {share:P1} of a room's fill, ceiling {t.FeelMaxDamageShare:P0}");
     }
 
     [Fact]

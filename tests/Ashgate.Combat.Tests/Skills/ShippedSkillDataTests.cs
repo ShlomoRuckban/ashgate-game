@@ -241,8 +241,8 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
 
     /// <summary>
     /// The longest protected chain of the shipped skills and dodge: a charge halted on its last move tick keeps its super armor
-    /// to tick 27 (28 ticks), then branch B's ultimate's super armor (30, once a run) follows; the dodge only joins on its
-    /// long-press tick. A long press of 16 would join the dodge's invulnerability to the charge, over the cap.
+    /// to tick 27 (28 ticks), then a buffered S+RMB's guard window (22) follows; the dodge only joins on its long-press tick.
+    /// A long press of 16 would join the charge to the dodge's invulnerability (12 + 28 + 22 = 62), over the cap.
     /// </summary>
     [Fact]
     public void The_shipped_protected_chain_counts_the_halted_charge_and_the_real_long_press_tick()
@@ -258,7 +258,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         output.WriteLine($"long press 16: {early}");
         Assert.True(early.Ticks > feel.MaxProtectedTicks, $"{early}");
         Assert.Contains(SkillFeel.Problems(skills, ShippedSkills.Attacks(), ShippedSkills.Mp(), feel, ShippedSkills.Dodge(), longPressTicks: 16),
-            line => line.Contains("chaining the skills and the dodge gives", StringComparison.Ordinal));
+            line => line.StartsWith("chaining the skills and the dodge gives"));
     }
 
     [Fact]
@@ -328,7 +328,8 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
     /// <summary>
     /// Protected windows (guard, super armor, invulnerable) run on the skill's own ticks, so the user's own hit-stop stretches
     /// them in real time: each shipped skill's protected run plus the hit-stop of every hit live inside it stays inside the
-    /// cap, at every rank and pick. Super armor keeps a resistance well under 100% (at most 50, a working assumption).
+    /// cap, at every rank and pick. Ultimates are left out of the cap (a full Wrath gauge gates them). Super armor keeps a
+    /// resistance well under 100% (at most 50, a working assumption).
     /// </summary>
     [Fact]
     public void Every_shipped_protected_run_stays_under_the_cap_in_world_ticks_and_super_armor_well_under_100()
@@ -338,7 +339,7 @@ public class ShippedSkillDataTests(ITestOutputHelper output)
         {
             var windows = new[] { skill.GuardWindow, skill.ProtectedSuperArmorWindow, skill.InvulnerableWindow }.Where(w => !w.IsEmpty).ToList();
             if (!skill.SuperArmorWindow.IsEmpty) Assert.InRange(skill.SuperArmorResistance, 0, 50);
-            if (windows.Count == 0) continue;
+            if (windows.Count == 0 || skill.Role == SkillRole.Ultimate) continue;
             // From the first protected tick to the last, gaps counted too: never shorter than the real run.
             var span = new TickWindow(windows.Min(w => w.Start), windows.Max(w => w.End));
             foreach (var use in skill.AllVariants())

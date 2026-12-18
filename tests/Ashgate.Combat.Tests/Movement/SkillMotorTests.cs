@@ -355,6 +355,30 @@ public class SkillMotorTests
     }
 
     [Fact]
+    public void An_ultimates_key_pressed_before_the_gauge_is_full_is_dropped_and_never_fires_later()
+    {
+        var r = new Rig { WrathFull = false };
+        var spent = r.Sim.Skills!.SpentPresses;
+        Assert.False(r.Sim.Key(6).HasFlag(MotorEvents.SkillStarted));
+        Assert.Equal(spent + 1, r.Sim.Skills.SpentPresses);
+        r.WrathFull = true;
+        for (var i = 0; i < 20; i++) Assert.False(r.Sim.Tick().HasFlag(MotorEvents.SkillStarted), $"tick {i}");
+        Assert.Empty(r.Sim.SkillStarts());
+    }
+
+    [Fact]
+    public void Ending_a_running_skill_frees_the_player_on_that_tick()
+    {
+        var r = new Rig { WrathFull = true };
+        Assert.True(r.Sim.Key(6).HasFlag(MotorEvents.SkillStarted));
+        r.Sim.Tick();
+        Assert.Equal(MotorEvents.AttackEnded, r.Motor.EndSkill());
+        Assert.Null(r.Motor.Chain.Skill);
+        Assert.NotEqual(MotorState.Attacking, r.Motor.State);
+        Assert.Equal(MotorEvents.None, r.Motor.EndSkill());
+    }
+
+    [Fact]
     public void A_spent_key_with_S_held_starts_nothing_and_never_fires_the_S_LMB_skill()
     {
         var r = new Rig();

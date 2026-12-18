@@ -89,12 +89,13 @@ public sealed class SkillUser
 
     /// <summary>
     /// True when a press for <paramref name="skill"/> is used up without starting anything (design.md: no fallback to basic
-    /// attacks): it is refused only for its cooldown or short MP, and the place and the airtime would allow it. A press for a
-    /// skill that couldn't start here anyway (a ground skill in the air, an air skill already used this airtime) is left
+    /// attacks): it is refused only for its cooldown, short MP or (an ultimate) a Wrath gauge not full, and the place and the
+    /// airtime would allow it, so an ultimate's press made before the gauge fills never fires it later from the buffer. A press
+    /// for a skill that couldn't start here anyway (a ground skill in the air, an air skill already used this airtime) is left
     /// alone, on cooldown or not, so <c>S+LMB</c> in the air stays the slam.
     /// </summary>
     public bool UsesUpPress(ResolvedSkill? skill, bool airborne, bool wrathFull) =>
-        CanFire(skill, airborne, wrathFull) is SkillRefusal.Cooldown or SkillRefusal.ShortMp
+        CanFire(skill, airborne, wrathFull) is SkillRefusal.Cooldown or SkillRefusal.ShortMp or SkillRefusal.WrathNotFull
         && PlaceRefusal(skill!, airborne) == SkillRefusal.None;
 
     private SkillRefusal PlaceRefusal(ResolvedSkill skill, bool airborne)

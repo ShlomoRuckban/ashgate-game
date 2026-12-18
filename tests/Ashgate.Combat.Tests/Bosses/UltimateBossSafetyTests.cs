@@ -1,0 +1,85 @@
+using Ashgate.Combat.Attacks;
+using Ashgate.Combat.Bosses;
+using Ashgate.Combat.Movement;
+using Ashgate.Combat.Skills;
+using Ashgate.Combat.Tests.Skills;
+using Xunit.Abstractions;
+
+namespace Ashgate.Combat.Tests.Bosses;
+
+/// <summary>
+/// Ultimates are left out of the bosses' commit lock, so each must keep its player safe on its own: started one tick before
+/// any shipped boss zone appears, the player is super armored when it lands or could have dodged it.
+/// </summary>
+public class UltimateBossSafetyTests(ITestOutputHelper output)
+{
+    private static readonly string[] BossFiles = ["midboss.tres", "boss.tres"];
+
+    [Fact]
+    public void An_ultimate_started_a_tick_before_a_boss_zone_leaves_the_player_armored_or_able_to_dodge()
+    {
+        var ultimates = ShippedSkills.Load(out _).Where(s => s.Role == SkillRole.Ultimate).ToList();
+        Assert.Equal(2, ultimates.Count);
+        var unsafeCases = new List<string>();
+        var checkedCases = 0;
+        foreach (var file in BossFiles)
+        {
+            var (tuning, radius) = ShippedBossData.LoadBoss(file);
+            var rules = ShippedBossData.Rules(radius).Sanitized(out _);
+            foreach (var attack in tuning.Sanitized(rules, out _).Brain.Attacks)
+                foreach (var ultimate in ultimates.SelectMany(u => u.AllVariants()))
+                    foreach (var hitsLand in new[] { true, false })
+                    {
+                        checkedCases++;
+                        if (!rules.SafeDuringSkill(ultimate, zoneAt: 1, landAt: 1 + attack.WindupTicks, hitsLand))
+                            unsafeCases.Add($"{ultimate.Name} vs {file} {attack.Id} (windup {attack.WindupTicks}, hits {(hitsLand ? "land" : "miss")})");
+                    }
+        }
+        output.WriteLine($"{checkedCases} cases");
+        Assert.True(checkedCases >= 4 * BossFiles.Length, $"only {checkedCases} cases");
+        Assert.True(unsafeCases.Count == 0, string.Join("; ", unsafeCases));
+    }
+
+    /// <summary>An 8 + 40 + 18 tick ultimate, dodge-cancellable from <paramref name="cancelStart"/>, with one hit.</summary>
+    private static ResolvedSkill Skill(TickWindow armor, int cancelStart, SkillHit hit)
+    {
+        var plain = SkillSamples.Plain("warrior.ult", 8, 40, 18, 0, 0, hit);
+        var data = (plain with
+        {
+            Role = SkillRole.Ultimate, Section = SkillSection.BranchA, SuperArmorWindow = armor,
+            Frames = plain.Frames with { CancelWindow = new TickWindow(cancelStart, 65) },
+        }).Sanitized(out var problems);
+        Assert.Empty(problems);
+        Assert.True(data.TryResolve(1, [], out var skill, out var reason), reason);
+        return skill;
+    }
+
+    private static ResolvedSkill Skill(TickWindow armor, int cancelStart) => Skill(armor, cancelStart, SkillSamples.Hit(8, 9, 10));
+
+    [Fact]
+    public void A_gap_between_the_armor_and_a_covering_dodge_is_unsafe()
+    {
+        var rules = new BossAvoidabilityRules();
+        // Dodge startup 3 by default: a dodge from tick 52 is invulnerable from 55.
+        var gap = Skill(new TickWindow(0, 47), 52);
+        Assert.True(rules.SafeDuringSkill(gap, 1, 47, hitsLand: false));
+        Assert.False(rules.SafeDuringSkill(gap, 1, 48, hitsLand: false));
+        Assert.False(rules.SafeDuringSkill(gap, 1, 54, hitsLand: false));
+        Assert.True(rules.SafeDuringSkill(gap, 1, 55, hitsLand: false));
+        var covered = Skill(new TickWindow(0, 54), 52);
+        Assert.All(Enumerable.Range(2, 80), land => Assert.True(rules.SafeDuringSkill(covered, 1, land, hitsLand: false), $"{land}"));
+    }
+
+    [Fact]
+    public void Landed_hits_freeze_the_skill_clock_and_move_the_armor_and_the_dodge_later()
+    {
+        var rules = new BossAvoidabilityRules();
+        var hit = SkillSamples.Hit(10, 11, 5) with { HitStopTicks = 6 };
+        var gap = Skill(new TickWindow(0, 47), 52, hit);
+        // Frozen 6 ticks after tick 10: the armor reaches world tick 53, the dodge frees on 58 and covers from 61.
+        Assert.True(rules.SafeDuringSkill(gap, 1, 53, hitsLand: true));
+        Assert.False(rules.SafeDuringSkill(gap, 1, 54, hitsLand: true));
+        Assert.True(rules.SafeDuringSkill(gap, 1, 61, hitsLand: true));
+        Assert.False(rules.SafeDuringSkill(gap, 1, 48, hitsLand: false));
+    }
+}

@@ -69,6 +69,6 @@ Frames = SubResource("Resource_frames")
 Hits = [SubResource("Resource_hit1"), SubResource("Resource_hit2")]
 CancelledByAttacks = 3
 SuperArmorWindowStart = 24
-SuperArmorWindowEnd = 35
+SuperArmorWindowEnd = 42
 MaxRank = 1
 Buff = SubResource("Resource_buff")

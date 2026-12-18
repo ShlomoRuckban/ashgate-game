@@ -14,16 +14,16 @@ public sealed record WrathTuning
     public int Max { get; init; } = 10_000;
 
     /// <summary>Points per HP the player's hits remove from a target.</summary>
-    public int DealtPerHp { get; init; } = 3;
+    public int DealtPerHp { get; init; } = 1;
 
     /// <summary>Points per HP the player loses.</summary>
     public int TakenPerHp { get; init; } = 5;
 
     /// <summary>Lowest roll, in points, for one enemy hit a perfect guard catches, before passives and items change the range.</summary>
-    public int PerfectGuardRollMin { get; init; } = 500;
+    public int PerfectGuardRollMin { get; init; } = 800;
 
     /// <summary>Highest roll, in points (inclusive), for one enemy hit a perfect guard catches, before passives and items change the range.</summary>
-    public int PerfectGuardRollMax { get; init; } = 1000;
+    public int PerfectGuardRollMax { get; init; } = 1400;
 
     /// <summary>
     /// The feel target: how many normal rooms fill the gauge once from every source together (dealt and taken damage and
@@ -42,6 +42,12 @@ public sealed record WrathTuning
     /// so they fill clearly slower than with perfect guards.
     /// </summary>
     public double DamageOnlyMinRoomsPerFill { get; init; } = 3.5;
+
+    /// <summary>
+    /// The feel check's ceiling for the share of a normal room's fill that dealt and taken damage give together (0 to 1), so
+    /// they fill it "only a little" next to perfect guards.
+    /// </summary>
+    public double FeelMaxDamageShare { get; init; } = 0.25;
 
     public const int MaxMax = 1_000_000;
 
@@ -104,6 +110,7 @@ public sealed record WrathTuning
             FeelHpLostPerKiloHp = Real(FeelHpLostPerKiloHp, 0, MaxFeelPerKiloHp, d.FeelHpLostPerKiloHp, nameof(FeelHpLostPerKiloHp)),
             DamageOnlyMinRoomsPerFill = Real(DamageOnlyMinRoomsPerFill, MinRoomsPerFill, MaxRoomsPerFill, d.DamageOnlyMinRoomsPerFill,
                 nameof(DamageOnlyMinRoomsPerFill)),
+            FeelMaxDamageShare = Real(FeelMaxDamageShare, 0, 1, d.FeelMaxDamageShare, nameof(FeelMaxDamageShare)),
         };
         problems = found;
         return found.Count == 0 ? this : result;

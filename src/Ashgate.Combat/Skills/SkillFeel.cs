@@ -259,21 +259,17 @@ public static class SkillFeel
     /// cancel it can dodge from that window's first tick; after a dodge any skill can start, and a
     /// <see cref="SkillRole.Movement"/> skill (the shield charge starts from a long dodge) on its tick
     /// <paramref name="longPressTicks"/> - 1 (the <see cref="SkillInputTuning"/> default when null). Super armor counts as
-    /// <see cref="SkillData.ProtectedSuperArmorWindow"/> (a halted use may keep it to its last tick). An ultimate starts at
-    /// most once in a run (it spends the full Wrath gauge it needs). 0 when nothing protects. The chain window's way on through L1 doesn't count: a skill's
+    /// <see cref="SkillData.ProtectedSuperArmorWindow"/> (a halted use may keep it to its last tick). Ultimates take no part. 0 when nothing protects. The chain window's way on through L1 doesn't count: a skill's
     /// windows end when the step starts, and the step protects nothing until the next skill may cancel it.
     /// </summary>
     public static RunLength LongestProtected(IReadOnlyList<SkillData> skills, int horizonTicks, DodgeTuning? dodge = null,
         int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth, int? longPressTicks = null)
     {
-        // An ultimate empties the Wrath gauge it needs full, so it starts at most once in a run of protected ticks.
         var uses = skills
-            .Where(s => !s.IsPassive)
+            .Where(s => s.Role != SkillRole.Ultimate)
             .Select(s => (Skill: s, Spans: Merged(new[] { s.InvulnerableWindow, s.ProtectedSuperArmorWindow, s.GuardWindow })))
             .Where(x => x.Spans.Count > 0)
-            .Select(x => RunUse.Of(x.Skill, x.Skill.Role == SkillRole.Ultimate
-                ? Math.Max(horizonTicks + 1, x.Skill.TotalTicks)
-                : x.Skill.AllVariants().Min(v => v.CooldownTicks), x.Spans))
+            .Select(x => RunUse.Of(x.Skill, x.Skill.AllVariants().Min(v => v.CooldownTicks), x.Spans))
             .ToList();
         if (uses.Count == 0) return new RunLength(0, true);
         var d = (dodge ?? new DodgeTuning()).Sanitized(out _);
@@ -447,7 +443,7 @@ public static class SkillFeel
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
     /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>);
     /// and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks in a row.
-    /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part only in the protected-ticks check, at most once per run (Wrath gates them),
+    /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part in none of them (Wrath gates them),
     /// and passives take part only through their effects at max rank (damage on skills and the chain alike, and max MP in the
     /// <see cref="FeelPool.Cap"/> pool only). A skill's damage gets one line, for its rank
     /// and picks farthest outside the band; only a <see cref="SkillData.CancelInto"/> target that deals damage and isn't an
@@ -585,7 +581,7 @@ public static class SkillFeel
         string Bound(RunLength run) => run.Exact ? "" :
             $" (an upper bound: the search stopped at {tuning.MaxSearchStates} states or {MaxSearchDepth} steps, so it can't show a gap)";
 
-        var protectedRun = LongestProtected(linked, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates, longPressTicks: longPressTicks);
+        var protectedRun = LongestProtected(normal, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates, longPressTicks: longPressTicks);
         if (protectedRun.Ticks > tuning.MaxProtectedTicks)
             problems.Add($"chaining the skills and the dodge gives {protectedRun.Ticks} protected ticks in a row, more than {tuning.MaxProtectedTicks}{Bound(protectedRun)}");
         return problems;

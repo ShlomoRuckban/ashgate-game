@@ -297,6 +297,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         if (_skillProgress is not { } progress) return;
         var events = progress.Wrath.Step(_motor.Chain.Skill, _motor.Chain.Tick, (LastEvents & OwnActions) != 0);
+        if ((events & WrathEvents.UltimateRefused) != 0)
+        {
+            // Before the hitboxes step: the refused ultimate opens none.
+            LastEvents |= _motor.EndSkill();
+            CancelHitboxes();
+        }
         if ((events & WrathEvents.UltimateFired) != 0)
         {
             UltimatesFired++;
@@ -541,6 +547,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         SkillDataProblems = problems;
         _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch,
             wrathFull: () => progress.Wrath.Gauge.IsFull, movementSkillId: movement.FirstOrDefault());
+        progress.Wrath.OnNewBody();
         SyncPassives();
         SyncWrath();
     }

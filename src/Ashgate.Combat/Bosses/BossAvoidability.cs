@@ -119,6 +119,41 @@ public sealed record BossAvoidabilityRules
         return free + skill.Hits.Where(h => h.Hit.Window.Start < free).Sum(h => h.Hit.HitStopTicks);
     }
 
+    /// <summary>
+    /// Whether a player who started <paramref name="skill"/> on world tick 0 is safe from a zone that appears on world tick
+    /// <paramref name="zoneAt"/> and lands on <paramref name="landAt"/>: super armored on that tick, or able to dodge early enough
+    /// (from the skill's first dodge-cancel tick, or its end, and not before the reaction time after the zone appeared) that the
+    /// dodge's invulnerability covers it. With <paramref name="hitsLand"/> every hit lands and freezes the skill's clock for its
+    /// hit-stop; without, none does. For skills left out of the commit lock (ultimates).
+    /// </summary>
+    public bool SafeDuringSkill(ResolvedSkill skill, int zoneAt, int landAt, bool hitsLand)
+    {
+        ArgumentNullException.ThrowIfNull(skill);
+        var frames = skill.Frames;
+        var freeFrom = frames.CancelledBy.HasFlag(AttackCancels.Dodge) && !frames.CancelWindow.IsEmpty ? frames.CancelWindow.Start : frames.TotalTicks;
+        var freezes = hitsLand
+            ? skill.Hits.GroupBy(h => h.Hit.Window.Start).ToDictionary(g => g.Key, g => g.Max(h => h.Hit.HitStopTicks))
+            : new Dictionary<int, int>();
+        var dodge = (Dodge ?? new DodgeTuning()).Sanitized(out _);
+        var tick = 0;
+        var frozen = freezes.GetValueOrDefault(0);
+        int? free = null;
+        for (var world = 0; world < landAt; world++)
+        {
+            if (free is null && tick >= freeFrom) free = world;
+            if (frozen > 0)
+            {
+                frozen--;
+                continue;
+            }
+            tick++;
+            frozen = freezes.GetValueOrDefault(tick);
+        }
+        if (free is null && tick >= freeFrom) free = landAt;
+        var armored = tick < frames.TotalTicks && skill.Data.ProtectedSuperArmorWindow.Contains(tick);
+        return armored || (free is { } f && Math.Max(f, zoneAt + ReactionTicks) + dodge.StartupTicks <= landAt);
+    }
+
     /// <summary>A copy with bad values fixed, one problem line each (the dodge and reactions sanitized too).</summary>
     public BossAvoidabilityRules Sanitized(out List<string> problems)
     {

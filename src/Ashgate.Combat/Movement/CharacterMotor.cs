@@ -695,6 +695,23 @@ public sealed class CharacterMotor
     }
 
     /// <summary>
+    /// Ends the running skill on this tick as if it had run out, standing or falling (the owner refused it: an ultimate that
+    /// reaches its first active tick without the full Wrath gauge it spends). Call after <see cref="Step"/>; returns
+    /// <see cref="MotorEvents.AttackEnded"/>, or nothing when no skill runs.
+    /// </summary>
+    public MotorEvents EndSkill()
+    {
+        if (State != MotorState.Attacking || !Chain.IsSkill) return MotorEvents.None;
+        Chain.Stop();
+        _runTick = -1;
+        _attackDrift = Vector2.Zero;
+        Velocity = new Vector3(0f, Velocity.Y, 0f);
+        State = _onFloor ? MotorState.Grounded : MotorState.Airborne;
+        _coyote = false;
+        return MotorEvents.AttackEnded;
+    }
+
+    /// <summary>
     /// The running skill moves no more and skips to its recovery (<see cref="AttackChain.SkipToRecovery"/>): its lunge, its
     /// <see cref="SkillData.Moves"/> and the carried drift stop from this tick, and its windows end with this tick, except super
     /// armor for a skill with <see cref="SkillData.KeepsSuperArmorWhenHalted"/>, which a halt inside it keeps until the skill ends

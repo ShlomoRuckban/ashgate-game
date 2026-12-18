@@ -31,6 +31,8 @@ public partial class WrathData : Resource
 
     [Export(PropertyHint.Range, "0.5,20,0.1")] public double DamageOnlyMinRoomsPerFill { get; set; } = Defaults.DamageOnlyMinRoomsPerFill;
 
+    [Export(PropertyHint.Range, "0,1,0.01")] public double FeelMaxDamageShare { get; set; } = Defaults.FeelMaxDamageShare;
+
     public WrathTuning ToTuning() => new()
     {
         Max = Max,
@@ -42,5 +44,6 @@ public partial class WrathData : Resource
         FeelPerfectGuardsPerKiloHp = FeelPerfectGuardsPerKiloHp,
         FeelHpLostPerKiloHp = FeelHpLostPerKiloHp,
         DamageOnlyMinRoomsPerFill = DamageOnlyMinRoomsPerFill,
+        FeelMaxDamageShare = FeelMaxDamageShare,
     };
 }

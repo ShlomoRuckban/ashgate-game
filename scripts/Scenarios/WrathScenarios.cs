@@ -9,6 +9,7 @@ using Ashgate.Combat.Telegraphs;
 using Ashgate.Controls;
 using Ashgate.Hits;
 using Ashgate.Run;
+using Ashgate.Skills;
 using Ashgate.Testing;
 using Ashgate.UI;
 using Godot;
@@ -96,8 +97,8 @@ internal sealed class UltimateWatch
 
 /// <summary>
 /// Before a branch the gauge is hidden and L1 on the dummy fills nothing. With branch A chosen the gauge shows
-/// empty; L1 on the dummy fills it by 3 points per HP removed, and the sparring post's first landed swing fills it by 5 per HP
-/// lost. The HUD bar follows and stays clear of the level and HP HUDs (screenshot <c>wrath_filling</c>).
+/// empty; L1 on the dummy fills it by the data's points per HP removed, and the sparring post's first landed swing fills it by
+/// the data's points per HP lost. The HUD bar follows and stays clear of the level and HP HUDs (screenshot <c>wrath_filling</c>).
 /// </summary>
 public sealed class WrathFillsFromHitsScenario : Scenario
 {
@@ -136,13 +137,13 @@ public sealed class WrathFillsFromHitsScenario : Scenario
             .Check(63, "the gauge shows, empty", ctx =>
                 WrathBench.Hud(ctx) is { IsShown: true } hud && hud.Shown == (0, 10_000, 0) && WrathBench.Wrath(ctx).Gauge.Current == 0)
             .Tap(64, InputActions.AttackLeft)
-            .Check(120, "L1 hit the dummy and filled 3 points per HP it removed", ctx =>
+            .Check(120, "L1 hit the dummy and filled the data's points per HP it removed", ctx =>
             {
                 var hits = _w.Hits.Skip(_hitsBefore).Where(h => h.Hit.Outcome == HitOutcome.Hit).ToList();
                 _afterDummy = WrathBench.Wrath(ctx).Gauge.Current;
                 var removed = hits.Sum(h => h.Hit.Damage);
                 ctx.Log($"hits {string.Join(", ", hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Damage}"))}, gauge {_afterDummy}");
-                return hits.Count >= 1 && _afterDummy == removed * 3;
+                return hits.Count >= 1 && removed > 0 && _afterDummy == removed * WrathBench.Wrath(ctx).Gauge.Tuning.DealtPerHp;
             })
             .Check(121, "the HUD bar shows the share", ctx =>
                 Mathf.IsEqualApprox(WrathBench.Hud(ctx).FillRatio, _afterDummy / 10_000f) && !WrathBench.Hud(ctx).ShowsFull)
@@ -173,12 +174,12 @@ public sealed class WrathFillsFromHitsScenario : Scenario
                 _gaugeAfterPost = WrathBench.Wrath(ctx).Gauge.Current;
                 SparringSetup.Post(ctx).CycleEnabled = false;
             }, "wait for the post's first landed swing");
-        s.Check(Last, "the post's swing landed and filled 5 points per HP lost", ctx =>
+        s.Check(Last, "the post's swing landed and filled the data's points per HP lost", ctx =>
             {
                 ctx.Log($"post hits {string.Join(", ", _log.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Outcome} {h.Hit.Damage}"))}, " +
                         $"HP lost {_hpLost}, gauge {_gaugeBeforePost} -> {_gaugeAfterPost}");
                 return _log.Hits.Count >= 1 && _log.Hits[0].Hit.Outcome == HitOutcome.Hit && _hpLost > 0
-                    && _gaugeAfterPost - _gaugeBeforePost == _hpLost * 5;
+                    && _gaugeAfterPost - _gaugeBeforePost == _hpLost * WrathBench.Wrath(ctx).Gauge.Tuning.TakenPerHp;
             })
             .At(Last, _ => _log.Stop(), "stop listening")
             .End(Last);
@@ -221,11 +222,11 @@ public sealed class BranchChosenMidRunWrathStartsEmptyScenario : Scenario
         .Tap(46, InputActions.Skills)
         .At(48, _ => _hitsBefore = _w.Hits.Count, "count the hits so far")
         .Tap(48, InputActions.AttackLeft)
-        .Check(90, "the next L1 filled the gauge from 0 by 3 points per HP it removed", ctx =>
+        .Check(90, "the next L1 filled the gauge from 0 by the data's points per HP it removed", ctx =>
         {
             var removed = _w.Hits.Skip(_hitsBefore).Where(h => h.Hit.Outcome == HitOutcome.Hit).Sum(h => h.Hit.Damage);
             ctx.Log($"removed {removed}, gauge {WrathBench.Wrath(ctx).Gauge.Current}");
-            return removed > 0 && WrathBench.Wrath(ctx).Gauge.Current == removed * 3;
+            return removed > 0 && WrathBench.Wrath(ctx).Gauge.Current == removed * WrathBench.Wrath(ctx).Gauge.Tuning.DealtPerHp;
         })
         .At(91, _ => RunState.Leave(), "leave the run")
         .End(91);
@@ -627,7 +628,7 @@ public sealed class WrathEmptiesOnDeathAndRunStartScenario : Scenario
 
 /// <summary>
 /// With branch A chosen, a perfect guard on the sparring post's red swing fills the gauge by one roll inside the data's range
-/// (500 to 1000 points); the HUD shows it.
+/// (800 to 1400 points); the HUD shows it.
 /// </summary>
 public sealed class WrathPerfectGuardRollScenario : Scenario
 {
@@ -650,12 +651,12 @@ public sealed class WrathPerfectGuardRollScenario : Scenario
             _log.Start(ctx);
         }, "branch A, the gauge empty; the player in front of the post, Q released");
         for (var f = 1; f <= Last; f++) s.At(f, Watch, "press Q 3 ticks before the red swing");
-        s.Check(Last, "the swing was perfect-guarded and filled the gauge by one roll from 500 to 1000", ctx =>
+        s.Check(Last, "the swing was perfect-guarded and filled the gauge by one roll from 800 to 1400", ctx =>
             {
                 var hit = _log.Hits.Count > 0 ? _log.Hits[0].Hit.Outcome.ToString() : "none";
                 ctx.Log($"first hit {hit}; at the hit: rolls {_atSeen.Rolls}, roll {_atSeen.Roll}, gauge {_atSeen.Gauge}; HUD {WrathBench.Hud(ctx).Shown}");
                 return _log.Hits.Count >= 1 && _log.Hits[0].Hit.Outcome == HitOutcome.PerfectGuard && _atSeen.Rolls == 1
-                    && _atSeen.Roll is >= 500 and <= 1000 && _atSeen.Gauge == _atSeen.Roll;
+                    && _atSeen.Roll is >= 800 and <= 1400 && _atSeen.Gauge == _atSeen.Roll;
             })
             .At(Last, _ => _log.Stop(), "stop listening")
             .End(Last);
@@ -675,6 +676,219 @@ public sealed class WrathPerfectGuardRollScenario : Scenario
         var wrath = WrathBench.Wrath(ctx);
         _atSeen = (wrath.Rolls, wrath.LastRoll, wrath.Gauge.Current);
         post.CycleEnabled = false;
+    }
+}
+
+/// <summary>
+/// Branch B's flurry is super armored through its finisher: three times, with the gauge refilled, the sparring post's swing
+/// lands on the player at a later flurry tick (about 32, 40 and 46, past where the armor used to end) while all 11 flurry hits
+/// land on the dummy in front. Each post hit lands super armored, and every flurry runs to its end with all 11 hits.
+/// </summary>
+public sealed class UltimateBSuperArmorCoversFlurryScenario : Scenario
+{
+    private const int Last = 900;
+
+    // Post ticks to its swing's first active tick at the key's observed frame, for a hit near each flurry tick (B's own
+    // hit-stops slow its clock: about 6, 8 and 10 world ticks by then).
+    private static readonly int[] PressAt = [40, 50, 58];
+
+    private readonly LaunchWatch _w = new();
+    private readonly List<(int Round, int Tick, bool InUltimate, bool SuperArmored, HitOutcome Outcome)> _postHits = [];
+    private readonly List<(int Hits, int LastTick)> _rounds = [];
+    private ulong _player;
+    private ulong _post;
+    private int _round;
+    private bool _armed;
+    private bool _running;
+    private int _releaseFrame = -1;
+    private int _hitsAtStart;
+    private int _lastTick = -1;
+
+    public override string Name => "ultimate_b_super_armor_covers_flurry";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            _w.Setup(ctx);
+            WrathBench.Branch(ctx, SkillSection.BranchB);
+            var player = WrathBench.Player(ctx);
+            player.UseLifeTuning(player.Life.Tuning with { MaxHp = 1000 });
+            _player = player.GetInstanceId();
+            _post = SparringSetup.Post(ctx).GetInstanceId();
+            HitPipeline.Instance!.HitResolved += OnHit;
+        }, "branch B, its ultimate on key 9, 1000 HP plus the level's; the post quiet");
+        for (var f = 1; f < Last; f++) s.At(f, Watch, "each round: place, run the post's cycle, fire the flurry to meet its swing");
+        s.Check(Last, "three post swings landed super armored inside the flurry, past tick 29", ctx =>
+            {
+                ctx.Log("post hits " + string.Join(", ", _postHits.Select(h => $"round {h.Round} tick {h.Tick} in ult {h.InUltimate} armored {h.SuperArmored} {h.Outcome}")));
+                var landed = _postHits.Where(h => h.Outcome.Lands()).ToList();
+                return landed.Count == PressAt.Length && landed.All(h => h.InUltimate && h.SuperArmored && h.Tick > 29)
+                    && landed.Select(h => h.Round).Distinct().Count() == PressAt.Length;
+            })
+            .Check(Last, "every flurry ran to its end and landed all 11 hits", ctx =>
+            {
+                var ult = WrathBench.Resolve(ctx, WrathBench.UltimateB);
+                ctx.Log("rounds " + string.Join(", ", _rounds.Select(r => $"{r.Hits} hits, last tick {r.LastTick}")));
+                return _rounds.Count == PressAt.Length && _rounds.All(r => r.Hits == ult.Hits.Count && r.LastTick == ult.Frames.TotalTicks - 1);
+            })
+            .At(Last, ctx =>
+            {
+                HitPipeline.Instance!.HitResolved -= OnHit;
+                SparringSetup.Quiet(ctx);
+            }, "stop listening")
+            .End(Last);
+    }
+
+    private void OnHit(HitEvent hit)
+    {
+        if (hit.TargetId != _player || hit.AttackerId != _post) return;
+        if (GodotObject.InstanceFromId(_player) is not PlayerController player) return;
+        var inUltimate = WrathBench.InUltimate(player);
+        _postHits.Add((_round, inUltimate ? player.Motor.Chain.Tick : -1, inUltimate, hit.SuperArmored, hit.Outcome));
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        if (_round >= PressAt.Length) return;
+        var player = WrathBench.Player(ctx);
+        var post = SparringSetup.Post(ctx);
+        if (ctx.Frame == _releaseFrame) ctx.SendNextFrame(WrathBench.Key, false);
+        if (_running)
+        {
+            if (WrathBench.InUltimate(player))
+            {
+                _lastTick = player.Motor.Chain.Tick;
+                return;
+            }
+            if (_lastTick < 0) return;
+            _rounds.Add((_w.Hits.Skip(_hitsAtStart).Count(h => h.Hit.AttackId.StartsWith(WrathBench.UltimateB) && h.Hit.Outcome == HitOutcome.Hit), _lastTick));
+            post.CycleEnabled = false;
+            _running = false;
+            _armed = false;
+            _round++;
+            return;
+        }
+        if (!_armed)
+        {
+            if (player.Motor.IsReacting || player.InHitStop) return;
+            // The dummy back on its spot, the player 1 m in front facing it, the post 1 m behind the player facing it.
+            var dummy = LaunchWatch.Dummy(ctx);
+            dummy.GlobalPosition = new Vector3(0, dummy.GlobalPosition.Y, -3f);
+            player.Teleport(LaunchWatch.Start);
+            post.GlobalTransform = new Transform3D(Basis.Identity, LaunchWatch.Start + new Vector3(0, 0, 1f));
+            WrathBench.Fill(ctx);
+            post.CycleEnabled = true;
+            _armed = true;
+            return;
+        }
+        var cycle = post.Cycle;
+        var toActive = cycle.Phase switch
+        {
+            SparringPhase.Rest => cycle.PhaseTicksLeft + cycle.Swing.LeadTicks,
+            SparringPhase.Warning => cycle.PhaseTicksLeft,
+            _ => -1,
+        };
+        if (toActive != PressAt[_round]) return;
+        _running = true;
+        _lastTick = -1;
+        _hitsAtStart = _w.Hits.Count;
+        _releaseFrame = ctx.Frame + 1;
+        ctx.SendNextFrame(WrathBench.Key, true);
+    }
+}
+
+/// <summary>
+/// The ultimate's key pressed one point short of a full gauge is dropped, not kept in the buffer: the "not ready" line names the
+/// ultimate and its slot flashes, and filling the gauge 3 ticks later (well inside the 18-tick skill buffer) fires nothing.
+/// </summary>
+public sealed class UltimatePressBeforeFullIsDroppedScenario : Scenario
+{
+    private const int Last = 60;
+    private readonly LaunchWatch _w = new();
+    private bool _started;
+    private bool _cueSeen;
+    private string _cueLine = "";
+    private bool _flashSeen;
+
+    public override string Name => "ultimate_press_before_full_is_dropped";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _w.Setup(ctx);
+                WrathBench.Branch(ctx, SkillSection.BranchA);
+                WrathBench.Wrath(ctx).Gauge.DevSet(9_999);
+            }, "branch A, its ultimate on key 9, the gauge one point short")
+            .Tap(3, WrathBench.Key)
+            .At(6, WrathBench.Fill, "fill the gauge 3 ticks after the press");
+        for (var f = 3; f <= Last; f++)
+            s.At(f, ctx =>
+            {
+                _started |= WrathBench.InUltimate(WrathBench.Player(ctx));
+                var hud = SkillbarBench.Hud(ctx);
+                if (!hud.NotReadyShown) return;
+                _cueSeen = true;
+                _cueLine = hud.NotReadyLine;
+                _flashSeen |= hud.IsFlashing(WrathBench.Slot);
+            }, "watch for an ultimate start and the not-ready cue");
+        s.Check(Last, "the press fired nothing, even once the gauge was full, and the gauge is still full", ctx =>
+            {
+                ctx.Log($"started {_started}, gauge {WrathBench.Wrath(ctx).Gauge.Current}, fired {WrathBench.Player(ctx).UltimatesFired}");
+                return !_started && WrathBench.Wrath(ctx).Gauge.IsFull && WrathBench.Player(ctx).UltimatesFired == 0;
+            })
+            .Check(Last, "the not-ready line named the ultimate and its slot flashed", ctx =>
+            {
+                var name = SkillCatalog.Current.NameOf(WrathBench.UltimateA);
+                ctx.Log($"cue {_cueSeen} '{_cueLine}', flash {_flashSeen}");
+                return _cueSeen && _cueLine == $"{SkillbarHud.NotReadyText}: {name}" && _flashSeen;
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// An ultimate whose gauge empties during its startup (the console here) is stopped on its first active tick: it fires
+/// nothing, lands no hit on the dummy, and the player is free again.
+/// </summary>
+public sealed class UltimateRefusedWithoutFullGaugeStopsScenario : Scenario
+{
+    private const int Last = 120;
+    private readonly LaunchWatch _w = new();
+    private readonly UltimateWatch _u = new();
+
+    public override string Name => "ultimate_refused_without_full_gauge_stops";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _w.Setup(ctx);
+                WrathBench.Branch(ctx, SkillSection.BranchA);
+                WrathBench.Fill(ctx);
+            }, "branch A, its ultimate on key 9, the gauge full; the player 1 m in front of the dummy")
+            .Tap(2, WrathBench.Key);
+        for (var f = 2; f < Last; f++) s.At(f, ctx => _u.Observe(ctx), "watch the ultimate");
+        s.At(10, ctx =>
+            {
+                if (!WrathBench.InUltimate(WrathBench.Player(ctx))) throw new ScenarioFailure("the ultimate isn't in its startup");
+                WrathBench.Wrath(ctx).Gauge.DevSet(5_000);
+            }, "empty half the gauge in the startup");
+        s.Check(Last, "the ultimate stopped on its first active tick: nothing fired, no hit, the gauge untouched, the player free", ctx =>
+            {
+                var ult = WrathBench.Resolve(ctx, WrathBench.UltimateA);
+                var player = WrathBench.Player(ctx);
+                var maxTick = _u.Seen.Count > 0 ? _u.Seen.Max(x => x.Tick) : -1;
+                ctx.Log($"ticks seen up to {maxTick} (first active {ult.Data.ActiveTicks.Start}), ended frame {_u.EndFrame}, fired {player.UltimatesFired}, " +
+                        $"hits {_w.Hits.Count}, gauge {WrathBench.Wrath(ctx).Gauge.Current}, state {player.Motor.State}");
+                return _u.EndFrame > 0 && maxTick < ult.Data.ActiveTicks.Start && player.UltimatesFired == 0 && _w.Hits.Count == 0
+                    && WrathBench.Wrath(ctx).Gauge.Current == 5_000 && player.Motor.State != Ashgate.Combat.Movement.MotorState.Attacking;
+            })
+            .End(Last);
     }
 }
 

@@ -11,6 +11,7 @@ using Ashgate.Combat.Telegraphs;
 using Ashgate.Controls;
 using Ashgate.Dungeon;
 using Ashgate.Enemies;
+using Ashgate.Feedback;
 using Ashgate.Hits;
 using Ashgate.Rooms;
 using Ashgate.Telegraphs;
@@ -301,7 +302,7 @@ public sealed class MidBossDataCheckedScenario : Scenario
 /// in order and loops. During the second thrust's windup a scripted hit takes HP past the phase 2 threshold: HP stops at
 /// the threshold, the thrust still lands its active ticks, and phase 2 starts after its recovery with the slam, then
 /// ring and cleave. A pipeline hit while HP is held at the threshold is reported with 0 damage (the HP it took) and
-/// leaves the break gauge alone. Every zone shows for exactly its windup, at least its colour's minimum lead.
+/// leaves the break gauge alone; its damage number shows 0. Every zone shows for exactly its windup, at least its colour's minimum lead.
 /// Screenshots: the first cleave's zone and phase 2's ring halfway through their windups.
 /// </summary>
 public sealed class MidBossPatternPhasesScenario : Scenario
@@ -316,6 +317,7 @@ public sealed class MidBossPatternPhasesScenario : Scenario
     private int _floorHitAt = -1;
     private (int Hp, int Gauge, int DamageTaken) _beforeFloorHit;
     private (int Hp, int Gauge, int DamageTaken) _afterFloorHit;
+    private bool _floorZeroShown;
 
     public override string Name => "midboss_pattern_phases";
     public override string ScenePath => DungeonRun.DungeonScene;
@@ -352,6 +354,8 @@ public sealed class MidBossPatternPhasesScenario : Scenario
             {
                 var core = _b.Core;
                 _afterFloorHit = (core.Life.Health.Hp, core.Gauge.Current, _b.Boss!.DamageTaken);
+                _floorZeroShown = ctx.Tree.GetNodesInGroup(DamageNumber.Group).OfType<DamageNumber>()
+                    .Any(n => n.TargetId == _b.Boss.GetInstanceId() && n.Damage == 0);
             }
         });
         s.Check(Last, "phase 1 played cleave, thrust, slam, cleave, thrust in order", ctx =>
@@ -385,6 +389,7 @@ public sealed class MidBossPatternPhasesScenario : Scenario
                     && _afterFloorHit.Hp == _beforeFloorHit.Hp && _afterFloorHit.Hp == _thresholdHp
                     && _afterFloorHit.DamageTaken == _beforeFloorHit.DamageTaken && _afterFloorHit.Gauge == _beforeFloorHit.Gauge;
             })
+            .Check(Last, "the floor-held hit showed a 0 over the boss, so the player knows to stop", _ => _floorZeroShown)
             .Check(Last, "every zone showed for exactly its windup, at least its colour's minimum lead", ctx =>
             {
                 var bad = _b.Starts.Where(st => st.ActiveFrame > 0)

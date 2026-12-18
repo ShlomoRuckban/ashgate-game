@@ -233,13 +233,15 @@ public class HitFeedbackRulesTests
     }
 
     [Fact]
-    public void A_landed_hit_that_removed_no_hp_shows_no_number_but_keeps_its_impact_and_shake()
+    public void A_landed_hit_on_a_target_with_no_hp_to_lose_shows_no_number_but_a_floor_held_zero_does()
     {
-        var empty = Event(Player, HitOutcome.Hit) with { Damage = 0 };
-        Assert.False(HitFeedbackRules.ShowsNumber(empty, Player));
-        Assert.True(HitFeedbackRules.ShowsImpact(empty));
-        Assert.Equal(0.05f, HitFeedbackRules.ShakeStrength(empty, Player, Tuning));
-        Assert.True(HitFeedbackRules.ShowsNumber(empty with { Damage = 1 }, Player));
+        var zero = Event(Player, HitOutcome.Hit) with { Damage = 0 };
+        // The emptied dummy: no number, but its spark and shake stay.
+        Assert.False(HitFeedbackRules.ShowsNumber(zero, Player, targetWasEmpty: true));
+        Assert.True(HitFeedbackRules.ShowsImpact(zero));
+        Assert.Equal(0.05f, HitFeedbackRules.ShakeStrength(zero, Player, Tuning));
+        // A boss held at a phase floor still has HP: its 0 shows, so the player knows to stop.
+        Assert.True(HitFeedbackRules.ShowsNumber(zero, Player, targetWasEmpty: false));
     }
 
     [Fact]

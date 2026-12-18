@@ -28,4 +28,10 @@ public interface IHittable
     /// floor, the training dummy's HP left); null: the event's damage is what it lost.
     /// </summary>
     int? LastHitHpLost => null;
+
+    /// <summary>
+    /// The latest <see cref="ApplyHit"/> landed while the target had no HP to lose (the emptied, refilling dummy), so its
+    /// number isn't shown. A boss held at a phase floor still has HP: false.
+    /// </summary>
+    bool LastHitFoundNoHp => false;
 }

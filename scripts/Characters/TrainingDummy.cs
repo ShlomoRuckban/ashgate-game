@@ -136,7 +136,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     /// <summary>Where the dummy goes back to after falling out: where it was at <c>_Ready</c> or last <see cref="Teleport"/>.</summary>
     public Vector3 SpawnPoint => _spawnPoint;
 
-    /// <summary>Raised for every resolved hit on this dummy.</summary>
+    /// <summary>Raised for every resolved hit on this dummy, with its damage before the cut to the HP it lost (use <see cref="HitPipeline.HitResolved"/> for that).</summary>
     public event Action<HitEvent>? HitReceived;
 
     public override void _Ready()
@@ -292,12 +292,17 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     /// </summary>
     public int? LastHitHpLost { get; private set; }
 
+    /// <summary>The latest applied hit landed while the dummy was at 0 HP, waiting to refill (it shows no number).</summary>
+    public bool LastHitFoundNoHp { get; private set; }
+
     public void ApplyHit(HitEvent hit)
     {
         LastHitHpLost = null;
+        LastHitFoundNoHp = false;
         if (hit.Outcome.Lands())
         {
             HitsTaken++;
+            LastHitFoundNoHp = Health.Hp == 0;
             LastHitHpLost = Health.TakeDamage(hit.Damage, hit.Tick);
             // The HP it lost, like the attacker's DamageDealt and an enemy's DamageTaken.
             DamageTaken += LastHitHpLost.Value;

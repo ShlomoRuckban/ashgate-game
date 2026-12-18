@@ -96,7 +96,7 @@ public sealed class SkillTree
         skillId is not null && _learned.TryGetValue(skillId, out var learned) && MissingPickAt(_skills[skillId], learned) is not null;
 
     /// <summary>
-    /// The effects on the owner's skill numbers from outside the tree (equipped items, running buffs), applied to every use
+    /// The effects on the owner's skill numbers from outside the tree (equipped items; a buff's damage is <see cref="BuffDamagePercent"/>), applied to every use
     /// snapshot after the rank, the picks and the learned passives (<see cref="UseEffects"/>). Empty until something provides them.
     /// </summary>
     public IReadOnlyList<SkillEffect> Effects { get; private set; } = [];
@@ -119,8 +119,32 @@ public sealed class SkillTree
         .Select(l => _skills[l.SkillId].PassiveAt(l.Rank))
         .Aggregate(PassiveEffects.None, (sum, p) => sum.Plus(p));
 
-    /// <summary>Every effect a use snapshot takes, in order: the learned passives' (<see cref="Passives"/>), then <see cref="Effects"/>.</summary>
-    public IReadOnlyList<SkillEffect> UseEffects => _useEffects ??= [.. Passives.SkillEffects, .. Effects];
+    /// <summary>The running buffs' damage percent (an ultimate's), added to the learned passives' in the use snapshot.</summary>
+    public int BuffDamagePercent { get; private set; }
+
+    /// <summary>
+    /// Sets <see cref="BuffDamagePercent"/> (kept to 0 to <see cref="SkillData.MaxDamagePercent"/>): skills started from now on
+    /// take it; a running one keeps its snapshot.
+    /// </summary>
+    public void SetBuffDamagePercent(int percent)
+    {
+        percent = Math.Clamp(percent, 0, SkillData.MaxDamagePercent);
+        if (percent == BuffDamagePercent) return;
+        BuffDamagePercent = percent;
+        _useEffects = null;
+        _resolved.Clear();
+        Revision++;
+    }
+
+    /// <summary>
+    /// Every effect a use snapshot takes, in order: the learned passives' (<see cref="Passives"/>) with the running buffs'
+    /// damage percent added to theirs, so the two round once as a basic attack's do, then <see cref="Effects"/>.
+    /// </summary>
+    public IReadOnlyList<SkillEffect> UseEffects => _useEffects ??=
+    [
+        .. (Passives with { DamagePercent = Math.Min(SkillData.MaxDamagePercent, Passives.DamagePercent + BuffDamagePercent) }).SkillEffects,
+        .. Effects,
+    ];
 
     /// <summary>
     /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="UseEffects"/>. The

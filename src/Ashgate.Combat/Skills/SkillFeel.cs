@@ -67,6 +67,19 @@ public sealed record SkillFeelTuning
     /// </summary>
     public int MaxSearchStates { get; init; } = DefaultMaxSearchStates;
 
+    /// <summary>
+    /// Most protected ticks one ultimate may give (<see cref="SkillFeel.UltimateProtectedTicks"/>): its protected span with the
+    /// hit-stop of the hits inside it, plus a following dodge's invulnerability. Ultimates skip <see cref="MaxProtectedTicks"/>
+    /// (a full Wrath gauge gates them), so this bounds them on their own.
+    /// </summary>
+    public int MaxUltimateProtectedTicks { get; init; } = 90;
+
+    /// <summary>Longest startup an ultimate may have, in ticks.</summary>
+    public int MaxUltimateStartupTicks { get; init; } = 30;
+
+    /// <summary>Longest recovery an ultimate may have, in ticks.</summary>
+    public int MaxUltimateRecoveryTicks { get; init; } = 30;
+
     public const int DefaultMaxCountedRecoveryTicks = 30;
 
     public const int DefaultMaxSearchStates = 200_000;
@@ -113,6 +126,9 @@ public sealed record SkillFeelTuning
         var recovery = Count(MaxCountedRecoveryTicks, 0, MaxCountedRecoveryCap, d.MaxCountedRecoveryTicks, nameof(MaxCountedRecoveryTicks));
         var states = Count(MaxSearchStates, 1, MaxSearchStatesCap, d.MaxSearchStates, nameof(MaxSearchStates));
         var slots = Count(RotationSlots, 0, MaxRotationSlots, d.RotationSlots, nameof(RotationSlots));
+        var ultimateProtected = Count(MaxUltimateProtectedTicks, 1, MaxProtectedCap, d.MaxUltimateProtectedTicks, nameof(MaxUltimateProtectedTicks));
+        var ultimateStartup = Count(MaxUltimateStartupTicks, 0, MaxProtectedCap, d.MaxUltimateStartupTicks, nameof(MaxUltimateStartupTicks));
+        var ultimateRecovery = Count(MaxUltimateRecoveryTicks, 0, MaxProtectedCap, d.MaxUltimateRecoveryTicks, nameof(MaxUltimateRecoveryTicks));
 
         var result = new SkillFeelTuning
         {
@@ -126,6 +142,9 @@ public sealed record SkillFeelTuning
             MaxProtectedTicks = protectedTicks,
             MaxCountedRecoveryTicks = recovery,
             MaxSearchStates = states,
+            MaxUltimateProtectedTicks = ultimateProtected,
+            MaxUltimateStartupTicks = ultimateStartup,
+            MaxUltimateRecoveryTicks = ultimateRecovery,
         };
         problems = found;
         return found.Count == 0 ? this : result;
@@ -443,7 +462,10 @@ public static class SkillFeel
     /// rank and picks, whose damage per tick is outside the band around the plain LMB chain's (on gameplay ticks and
     /// on world ticks with hit-stop), alone and followed by a step 1 through its chain window (<see cref="LinkedDamagePerTick"/>);
     /// and a chain of skills giving more than <see cref="SkillFeelTuning.MaxProtectedTicks"/> protected ticks in a row.
-    /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part in none of them (Wrath gates them),
+    /// How long launches keep a target up isn't checked: skills may juggle a target without limit (design.md). Ultimates take part in none of them (Wrath gates them);
+    /// instead each ultimate, at any rank and picks, must keep its startup and recovery within <see cref="SkillFeelTuning.MaxUltimateStartupTicks"/>
+    /// and <see cref="SkillFeelTuning.MaxUltimateRecoveryTicks"/> and its <see cref="UltimateProtectedTicks"/> within
+    /// <see cref="SkillFeelTuning.MaxUltimateProtectedTicks"/>,
     /// and passives take part only through their effects at max rank (damage on skills and the chain alike, and max MP in the
     /// <see cref="FeelPool.Cap"/> pool only). A skill's damage gets one line, for its rank
     /// and picks farthest outside the band; only a <see cref="SkillData.CancelInto"/> target that deals damage and isn't an
@@ -496,6 +518,19 @@ public static class SkillFeel
                 problems.Add($"{s.Id} has a perfect-guard window and {nameof(SkillData.CancelInto)} lists {string.Join(", ", chained.Select(c => $"'{c}'"))}, which has one too");
         }
 
+        var d = (dodge ?? new DodgeTuning()).Sanitized(out _);
+        foreach (var ultimate in skills.Where(s => s.Role == SkillRole.Ultimate).SelectMany(s => s.AllVariants()))
+        {
+            var f = ultimate.Frames;
+            if (f.StartupTicks > tuning.MaxUltimateStartupTicks)
+                problems.Add($"{ultimate.Name} has a {f.StartupTicks}-tick startup, more than {tuning.MaxUltimateStartupTicks}");
+            if (f.RecoveryTicks > tuning.MaxUltimateRecoveryTicks)
+                problems.Add($"{ultimate.Name} has a {f.RecoveryTicks}-tick recovery, more than {tuning.MaxUltimateRecoveryTicks}");
+            var guarded = UltimateProtectedTicks(ultimate, d);
+            if (guarded > tuning.MaxUltimateProtectedTicks)
+                problems.Add($"{ultimate.Name} protects {guarded} ticks with its hit-stop and a following dodge, more than {tuning.MaxUltimateProtectedTicks}");
+        }
+
         var branches = new[] { (SkillSection.BranchA, "base + branch A"), (SkillSection.BranchB, "base + branch B") }
             .Where(b => skills.Any(s => s.Section == b.Item1))
             .Select(b => (Name: b.Item2, Set: skills.Where(s => s.Section == SkillSection.Base || s.Section == b.Item1).ToList()))
@@ -510,6 +545,25 @@ public static class SkillFeel
                 if (!problems.Contains(text)) problems.Add(text);
             }
         return problems;
+    }
+
+    /// <summary>
+    /// An upper bound on the protected ticks one use of <paramref name="skill"/> gives: from its first protected tick
+    /// (invulnerable, super armor or guard) to its last, gaps counted, plus the hit-stop of every hit live inside that span,
+    /// plus <paramref name="dodge"/>'s invulnerable ticks when a dodge may cancel the skill (as if the dodge followed seamlessly).
+    /// 0 when nothing protects.
+    /// </summary>
+    public static int UltimateProtectedTicks(ResolvedSkill skill, DodgeTuning dodge)
+    {
+        ArgumentNullException.ThrowIfNull(skill);
+        var data = skill.Data;
+        var windows = new[] { data.GuardWindow, data.ProtectedSuperArmorWindow, data.InvulnerableWindow }.Where(w => !w.IsEmpty).ToList();
+        if (windows.Count == 0) return 0;
+        var start = windows.Min(w => w.Start);
+        var end = windows.Max(w => w.End);
+        var stretch = skill.Hits.Where(h => h.Hit.Window.Start <= end && h.Hit.Window.End >= start).Sum(h => h.Hit.HitStopTicks);
+        var dodges = skill.Frames.CancelledBy.HasFlag(AttackCancels.Dodge) && !skill.Frames.CancelWindow.IsEmpty;
+        return end - start + 1 + stretch + (dodges ? (dodge ?? new DodgeTuning()).InvulnerableTicks : 0);
     }
 
     private static List<string> SetProblems(List<SkillData> skills, AttackChainTuning chains,

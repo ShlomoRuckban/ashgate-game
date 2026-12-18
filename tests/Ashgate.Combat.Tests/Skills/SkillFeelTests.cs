@@ -279,6 +279,28 @@ public class SkillFeelTests
     {
         var ultimate = Rise with { Id = "warrior.wrath", Role = SkillRole.Ultimate, Sequence = null, MpCost = 0, CooldownTicks = 0, Hits = [Hit(8, 11, 400, AttackKind.Launcher)] };
         Assert.Empty(Problems([.. SkillSamples.Set, ultimate]));
+        // Not the chained protected-ticks cap either: a full Wrath gauge gates an ultimate's super armor. Its own cap bounds it.
+        var armored = (ultimate with { SuperArmorWindow = new(0, 200) }).Sanitized(out _);
+        Assert.Equal(0, SkillFeel.LongestProtectedTicks([armored], 3600));
+        Assert.DoesNotContain(Problems([.. SkillSamples.Set, armored]), line => line.StartsWith("chaining", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void An_ultimate_has_its_own_protection_cap_and_frame_bounds()
+    {
+        var feel = new SkillFeelTuning { MaxUltimateProtectedTicks = 40, MaxUltimateStartupTicks = 10, MaxUltimateRecoveryTicks = 20 };
+        // 30 armored ticks, one 4-tick hit-stop inside them, and the dodge's 12 invulnerable ticks after: 46.
+        var ultimate = (Plain("warrior.wrath", 6, 3, 21, 0, 0, Hit(6, 8, 20)) with
+        {
+            Role = SkillRole.Ultimate, Section = SkillSection.BranchA, SuperArmorWindow = new(0, 29),
+        }).Sanitized(out _);
+        Assert.Equal(30 + 4 + 12, SkillFeel.UltimateProtectedTicks(ultimate.Resolve(1), new DodgeTuning()));
+        var lines = SkillFeel.Problems([ultimate], new AttackChainTuning(), new MpTuning(), feel);
+        Assert.Contains(lines, l => l.Contains("protects 46 ticks", StringComparison.Ordinal));
+        Assert.Contains(lines, l => l.Contains("21-tick recovery", StringComparison.Ordinal));
+        Assert.DoesNotContain(lines, l => l.Contains("startup", StringComparison.Ordinal));
+        Assert.DoesNotContain(SkillFeel.Problems([ultimate], new AttackChainTuning(), new MpTuning(),
+            feel with { MaxUltimateProtectedTicks = 46, MaxUltimateRecoveryTicks = 21 }), l => l.Contains("warrior.wrath", StringComparison.Ordinal));
     }
 
     [Fact]

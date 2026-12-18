@@ -218,6 +218,12 @@ public sealed record SkillData
     /// <summary>The share of <see cref="RunPerTick"/> a run tick must cover to count as progress (<see cref="RunStallTicks"/>).</summary>
     public float RunStallShare { get; init; } = 0.5f;
 
+    /// <summary>
+    /// An <see cref="SkillRole.Ultimate"/>'s timed buff on its user, started on its first active tick (design.md, Combat:
+    /// resources). Null: none. Only an ultimate has one.
+    /// </summary>
+    public UltimateBuff? Buff { get; init; }
+
     /// <summary>The skill has a run (<see cref="RunBlast"/>).</summary>
     public bool HasRun => RunBlast is not null;
 
@@ -807,6 +813,28 @@ public sealed record SkillData
             else cancelInto.Add(target);
         }
 
+        var buff = Buff;
+        if (buff is not null && role != SkillRole.Ultimate)
+        {
+            Add($"{nameof(Buff)} is only for an {SkillRole.Ultimate}; dropped");
+            buff = null;
+        }
+        if (buff is not null)
+        {
+            buff = buff with
+            {
+                DamagePercent = Clamped(buff.DamagePercent, 0, UltimateBuff.MaxPercent, $"{nameof(Buff)} {nameof(UltimateBuff.DamagePercent)}"),
+                DamageResistancePercent = Clamped(buff.DamageResistancePercent, 0, UltimateBuff.MaxResistancePercent,
+                    $"{nameof(Buff)} {nameof(UltimateBuff.DamageResistancePercent)}"),
+                DurationTicks = Clamped(buff.DurationTicks, 1, UltimateBuff.MaxDurationTicks, $"{nameof(Buff)} {nameof(UltimateBuff.DurationTicks)}"),
+            };
+            if (buff.DamagePercent == 0 && buff.DamageResistancePercent == 0)
+            {
+                Add($"{nameof(Buff)} changes nothing; dropped");
+                buff = null;
+            }
+        }
+
         var maxRank = Range(MaxRank, 1, RankCap, d.MaxRank, nameof(MaxRank));
         var ranks = new List<SkillRank>();
         var rankList = Ranks ?? [];
@@ -966,6 +994,7 @@ public sealed record SkillData
             RunBlastIntervalTicks = blastInterval,
             RunStallTicks = stallTicks,
             RunStallShare = stallShare,
+            Buff = buff,
             Slottable = slottable,
             MaxRank = maxRank,
             Ranks = ranks,

@@ -192,7 +192,7 @@ public class SkillbarTests
 
         Assert.Null(bar.SkillAt(4));
         Assert.Equal(0, bar.SlotOf(Stomp));
-        Assert.Equal(SkillSlotStatus.Empty, bar.View(4, NewUser()).Status);
+        Assert.Equal(SkillSlotStatus.Empty, bar.View(4, NewUser(), wrathFull: false).Status);
         Assert.Equal(SkillbarResult.Done, bar.Assign(4, Stomp));
         Assert.Equal(Stomp, bar.SkillAt(4));
     }
@@ -250,7 +250,7 @@ public class SkillbarTests
     [Fact]
     public void An_empty_slot_shows_empty_and_doesnt_dim()
     {
-        var view = new Skillbar(NewTree()).View(4, NewUser());
+        var view = new Skillbar(NewTree()).View(4, NewUser(), wrathFull: false);
         Assert.Equal(new SkillSlotView(4, null, SkillSlotStatus.Empty, 0f), view);
         Assert.False(view.Dimmed);
     }
@@ -261,7 +261,7 @@ public class SkillbarTests
         var tree = Learned();
         var bar = new Skillbar(tree);
         bar.Assign(2, Lunge);
-        var view = bar.View(2, NewUser());
+        var view = bar.View(2, NewUser(), wrathFull: false);
         Assert.Equal(new SkillSlotView(2, Lunge, SkillSlotStatus.Ready, 0f), view);
         Assert.False(view.Dimmed);
     }
@@ -276,17 +276,17 @@ public class SkillbarTests
         Assert.True(tree.TryResolve(Lunge, out var lunge));
         Assert.True(user.TryStart(lunge, false, false, out _));
 
-        var view = bar.View(2, user);
+        var view = bar.View(2, user, wrathFull: false);
         Assert.Equal(SkillSlotStatus.CoolingDown, view.Status);
         Assert.True(view.Dimmed);
         Assert.Equal(1f, view.CooldownFraction);
 
         for (var i = 0; i < 150; i++) user.Tick();
-        Assert.Equal(0.5f, bar.View(2, user).CooldownFraction);
+        Assert.Equal(0.5f, bar.View(2, user, wrathFull: false).CooldownFraction);
         for (var i = 0; i < 149; i++) user.Tick();
-        Assert.Equal(SkillSlotStatus.CoolingDown, bar.View(2, user).Status);
+        Assert.Equal(SkillSlotStatus.CoolingDown, bar.View(2, user, wrathFull: false).Status);
         user.Tick();
-        Assert.Equal(new SkillSlotView(2, Lunge, SkillSlotStatus.Ready, 0f), bar.View(2, user));
+        Assert.Equal(new SkillSlotView(2, Lunge, SkillSlotStatus.Ready, 0f), bar.View(2, user, wrathFull: false));
     }
 
     [Fact]
@@ -298,13 +298,13 @@ public class SkillbarTests
         bar.Assign(2, Stomp);
         Assert.True(user.Mp.TrySpend(81));
 
-        var view = bar.View(2, user);
+        var view = bar.View(2, user, wrathFull: false);
         Assert.Equal(new SkillSlotView(2, Stomp, SkillSlotStatus.ShortMp, 0f), view);
         Assert.True(view.Dimmed);
 
         for (var i = 0; i < 12; i++) user.Tick();
         Assert.Equal(20, user.Mp.Current);
-        Assert.Equal(SkillSlotStatus.Ready, bar.View(2, user).Status);
+        Assert.Equal(SkillSlotStatus.Ready, bar.View(2, user, wrathFull: false).Status);
     }
 
     [Fact]
@@ -317,11 +317,11 @@ public class SkillbarTests
         Assert.True(tree.TryResolve(Lunge, out var lunge));
         Assert.True(user.TryStart(lunge, false, false, out _));
         user.Mp.TrySpend(user.Mp.Current);
-        Assert.Equal(SkillSlotStatus.CoolingDown, bar.View(2, user).Status);
+        Assert.Equal(SkillSlotStatus.CoolingDown, bar.View(2, user, wrathFull: false).Status);
     }
 
     [Fact]
-    public void An_ultimate_without_a_full_wrath_gauge_shows_ready_and_doesnt_dim()
+    public void An_ultimate_dims_until_the_wrath_gauge_is_full_and_lights_the_tick_it_fills()
     {
         var tree = NewTree();
         Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchA, 10));
@@ -329,11 +329,18 @@ public class SkillbarTests
         var bar = new Skillbar(tree);
         Assert.Equal(SkillbarResult.Done, bar.Assign(9, Ultimate));
         var user = NewUser();
-        user.Mp.TrySpend(user.Mp.Current);
+        var gauge = new WrathGauge(new WrathTuning { Max = 100, DealtPerHp = 1 });
+        gauge.Unlock();
 
-        var view = bar.View(9, user);
-        Assert.Equal(new SkillSlotView(9, Ultimate, SkillSlotStatus.Ready, 0f), view);
-        Assert.False(view.Dimmed);
+        gauge.OnHitDealt(99);
+        var dim = bar.View(9, user, gauge.IsFull);
+        Assert.Equal(new SkillSlotView(9, Ultimate, SkillSlotStatus.WrathNotFull, 0f), dim);
+        Assert.True(dim.Dimmed);
+
+        Assert.True(gauge.OnHitDealt(1));
+        var lit = bar.View(9, user, gauge.IsFull);
+        Assert.Equal(new SkillSlotView(9, Ultimate, SkillSlotStatus.Ready, 0f), lit);
+        Assert.False(lit.Dimmed);
     }
 
     [Fact]
@@ -345,7 +352,7 @@ public class SkillbarTests
         bar.Assign(2, Stomp);
         Assert.True(tree.TryResolve(Stomp, out var stomp));
         Assert.Equal(SkillRefusal.WrongPlace, user.CanFire(stomp, airborne: true, wrathFull: false));
-        Assert.Equal(SkillSlotStatus.Ready, bar.View(2, user).Status);
+        Assert.Equal(SkillSlotStatus.Ready, bar.View(2, user, wrathFull: false).Status);
     }
 
     [Fact]
@@ -355,10 +362,10 @@ public class SkillbarTests
         var bar = new Skillbar(tree);
         bar.Assign(2, Stomp);
         tree.Reset(false, out _);
-        Assert.Equal(new SkillSlotView(2, null, SkillSlotStatus.Empty, 0f), bar.View(2, NewUser()));
+        Assert.Equal(new SkillSlotView(2, null, SkillSlotStatus.Empty, 0f), bar.View(2, NewUser(), wrathFull: false));
     }
 
     [Fact]
     public void A_slot_outside_1_to_9_shows_empty() =>
-        Assert.Equal(SkillSlotStatus.Empty, new Skillbar(NewTree()).View(10, NewUser()).Status);
+        Assert.Equal(SkillSlotStatus.Empty, new Skillbar(NewTree()).View(10, NewUser(), wrathFull: false).Status);
 }

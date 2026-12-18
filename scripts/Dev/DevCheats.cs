@@ -220,6 +220,7 @@ public static class DevCheats
                 skills.Level.SetLevel(level, 0);
                 PlayerController.Local?.ApplyLevelGains();
                 PlayerController.Local?.SyncPassives();
+                PlayerController.Local?.SyncWrath();
             }
             return CommandResult.Success(LevelReport(skills) + reset + OwedText(skills));
         }));
@@ -245,8 +246,29 @@ public static class DevCheats
             if (result == SkillTreeResult.RunActive) return CommandResult.Error("Can't change the branch during a dungeon run.");
             if (result != SkillTreeResult.Done) return CommandResult.Error($"Can't set the branch: {result}.");
             PlayerController.Local?.SyncPassives();
+            PlayerController.Local?.SyncWrath();
             var dropped = forgotten.Count == 0 ? "" : $" Forgot {string.Join(", ", forgotten)} (points back, taken off the skillbar).";
             return CommandResult.Success(BranchReport(tree) + dropped);
+        }));
+
+        registry.Register(new ConsoleCommand("wrath", "[full|empty]",
+            "Fills or empties the Wrath gauge (it opens with the advanced branch). No argument shows it.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            PlayerController.Local?.SyncWrath();
+            var gauge = skills.Wrath.Gauge;
+            if (args.Count == 1)
+            {
+                var points = args[0].ToLowerInvariant() switch
+                {
+                    "full" => gauge.Max,
+                    "empty" => 0,
+                    _ => throw new CommandArgException("Wrath must be full or empty."),
+                };
+                if (!gauge.DevSet(points)) return CommandResult.Error("No Wrath gauge yet: it opens with the advanced branch (see branch).");
+            }
+            return CommandResult.Success(WrathReport(skills.Wrath));
         }));
 
         registry.Register(new ConsoleCommand("exp", "<amount>", "Gives the player EXP, levelling up as it covers (nothing past the level cap).", args =>
@@ -332,6 +354,14 @@ public static class DevCheats
     }
 
     private static PlayerSkills? LocalSkills() => PlayerController.Local?.SkillProgress;
+
+    private static string WrathReport(Ashgate.Combat.Players.PlayerWrath wrath)
+    {
+        var gauge = wrath.Gauge;
+        if (!gauge.IsUnlocked) return "No Wrath gauge yet: it opens with the advanced branch.";
+        var buff = wrath.Buff is null ? "" : $" Buff: {wrath.BuffTicksLeft} ticks left.";
+        return $"Wrath {gauge.Current} / {gauge.Max}{(gauge.IsFull ? " (full)" : "")}.{buff}";
+    }
 
     private static string BranchReport(SkillTree tree) =>
         tree.Branch is { } branch ? $"Branch {(branch == SkillSection.BranchA ? "a" : "b")}: {tree.Data.BranchInfo(branch).Name}." : "No advanced branch.";

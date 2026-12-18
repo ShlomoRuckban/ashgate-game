@@ -11,10 +11,10 @@ namespace Ashgate.UI;
 /// <summary>
 /// Autoload. The local player's skillbar, bottom centre: nine slots, each with its key and no skill name (SR: slots show no
 /// names), read from <see cref="PlayerController.Local"/>'s <see cref="Skillbar"/> every frame. A slot dims only while its
-/// skill cools down or MP is short; while it cools down, a light fill with a bright edge covers the part of the cooldown
+/// skill cools down or MP is short, or (an ultimate) while the Wrath gauge isn't full; while it cools down, a light fill with a bright edge covers the part of the cooldown
 /// left. Cancel windows aren't shown. A "not ready" line shows over the bar for <see cref="NotReadySeconds"/> after a skill
-/// press is used up without firing; for the movement skill (which usually has no slot) it names the skill and flashes its slot
-/// if it has one. Hidden while there is no local player. Changes nothing. Placeholder look (PROVENANCE.md).
+/// press is used up without firing; for the movement skill (which usually has no slot) and an ultimate pressed before the
+/// gauge is full it names the skill and flashes its slot if it has one. Hidden while there is no local player. Changes nothing. Placeholder look (PROVENANCE.md).
 /// </summary>
 public partial class SkillbarHud : CanvasLayer
 {
@@ -74,7 +74,8 @@ public partial class SkillbarHud : CanvasLayer
         _hasBar = progress is not null;
         _root.Visible = _hasBar;
         if (progress is null) return;
-        foreach (var slot in _slots) slot.Show(progress.Bar.View(slot.Number, progress.User));
+        var wrathFull = progress.Wrath.Gauge.IsFull;
+        foreach (var slot in _slots) slot.Show(progress.Bar.View(slot.Number, progress.User, wrathFull));
         ShowNotReady(player!, delta);
     }
 
@@ -118,9 +119,10 @@ public partial class SkillbarHud : CanvasLayer
         if (spent > _spentSeen)
         {
             _notReadyLeft = NotReadySeconds;
-            var movement = player.LastSpentSkillId is { } id && id == player.MovementSkillId ? id : null;
-            _notReady.Text = movement is null ? NotReadyText : $"{NotReadyText}: {SkillCatalog.Current.NameOf(movement)}";
-            _flashSlot = movement is null ? 0 : player.SkillProgress?.Bar.SlotOf(movement) ?? 0;
+            // The charge's long press and an ultimate's key (gauge not full) name their skill and flash its slot.
+            var named = player.LastSpentSkillId is { } id && (id == player.MovementSkillId || IsUltimate(player, id)) ? id : null;
+            _notReady.Text = named is null ? NotReadyText : $"{NotReadyText}: {SkillCatalog.Current.NameOf(named)}";
+            _flashSlot = named is null ? 0 : player.SkillProgress?.Bar.SlotOf(named) ?? 0;
         }
         _spentSeen = spent;
         // The small margin keeps float steps from adding a frame (0.5 s is exactly 30 frames at 60 per second).
@@ -128,6 +130,9 @@ public partial class SkillbarHud : CanvasLayer
         foreach (var slot in _slots) slot.Flash.Visible = _notReady.Visible && slot.Number == _flashSlot;
         _notReadyLeft = Mathf.Max(0.0, _notReadyLeft - delta);
     }
+
+    private static bool IsUltimate(PlayerController player, string id) =>
+        player.SkillProgress?.Tree.TryResolve(id, out var skill) == true && skill.Data.Role == SkillRole.Ultimate;
 
     /// <summary>What <paramref name="slot"/> (1 to 9) showed on the latest rendered frame, or null while hidden or for a bad slot.</summary>
     public SkillSlotView? Shown(int slot) => IsShown && IsSlot(slot) ? _slots[slot - 1].View : null;

@@ -299,6 +299,12 @@ public abstract class BranchBChainScenarioBase : Scenario
 
     protected abstract int MinDashHits { get; }
 
+    /// <summary>True when dash cut's key is sent late: twin cross must then run until the tick before the key reaches gameplay.</summary>
+    protected virtual bool LateDash => false;
+
+    private static readonly string[] EarlierCuts =
+        [.. Enumerable.Range(1, 3).Select(i => $"{BranchBSkills.RapidCutsId}.h{i}"), .. Enumerable.Range(1, 2).Select(i => $"{BranchBSkills.TwinCrossId}.h{i}")];
+
     private readonly LaunchWatch _watch = new();
     private readonly List<string> _order = [];
     private readonly Dictionary<string, int> _lastTick = [];
@@ -319,7 +325,7 @@ public abstract class BranchBChainScenarioBase : Scenario
             }, "player in front of the dummy; rapid cuts, twin cross, dash cut on keys 1 to 3")
             .Tap(10, InputActions.Skill(1));
         LaunchWatch.EveryFrame(s, _watch, 1, Last, Watch);
-        s.Check(Last, $"the three skills ran in order, each cut short by the next, and at least {MinDashHits} of dash cut's cuts landed", ctx =>
+        s.Check(Last, $"the three skills ran in order, each cut short by the next, every rapid cuts and twin cross cut landed, {(LateDash ? "twin cross ran until the late key, " : "")}and at least {MinDashHits} of dash cut's cuts landed", ctx =>
         {
             var rapid = KeySkills.Use(ctx, BranchBSkills.RapidCutsId);
             var twin = KeySkills.Use(ctx, BranchBSkills.TwinCrossId);
@@ -328,9 +334,13 @@ public abstract class BranchBChainScenarioBase : Scenario
             ctx.Log($"order {string.Join(" > ", _order)}; last ticks {string.Join(", ", _lastTick.Select(t => $"{t.Key} {t.Value}"))}; "
                 + $"rapid cuts {rapid.TotalTicks} ticks, twin cross {twin.TotalTicks}; dash cut hits {dashHits} of {dash.Hits.Count}; "
                 + $"hits: {string.Join(", ", _watch.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Outcome}"))}");
+            var missed = EarlierCuts.Where(id => !_watch.Hits.Any(h => h.Hit.Outcome == HitOutcome.Hit && h.Hit.AttackId == id)).ToList();
+            if (missed.Count > 0) ctx.Log($"cuts that didn't land: {string.Join(", ", missed)}");
+            var twinLast = _lastTick.GetValueOrDefault(BranchBSkills.TwinCrossId, -1);
             return _order.SequenceEqual([BranchBSkills.RapidCutsId, BranchBSkills.TwinCrossId, BranchBSkills.DashCutId])
-                && _lastTick[BranchBSkills.RapidCutsId] + 1 < rapid.TotalTicks && _lastTick[BranchBSkills.TwinCrossId] + 1 < twin.TotalTicks
-                && dashHits >= MinDashHits;
+                && _lastTick[BranchBSkills.RapidCutsId] + 1 < rapid.TotalTicks && twinLast + 1 < twin.TotalTicks
+                && (!LateDash || twinLast == SendAtTick(BranchBSkills.TwinCrossId) + 1)
+                && missed.Count == 0 && dashHits >= MinDashHits;
         });
         s.End(Last);
     }
@@ -360,7 +370,10 @@ public sealed class BranchBChainScenario : BranchBChainScenarioBase
     protected override int MinDashHits => 3;
 }
 
-/// <summary>The chain from 2 m (rapid cuts' reach): at least 2 of dash cut's 3 cuts land.</summary>
+/// <summary>
+/// The chain from 2 m (the dummy's centre 2 m away, well inside rapid cuts' box, which reaches 2.2 m plus the dummy's radius): at
+/// least 2 of dash cut's 3 cuts land.
+/// </summary>
 public sealed class BranchBChainFrom2mScenario : BranchBChainScenarioBase
 {
     public override string Name => "branch_b_chain_from_2m";
@@ -377,6 +390,17 @@ public sealed class BranchBChainLateDashScenario : BranchBChainScenarioBase
     public override string Name => "branch_b_chain_late_dash";
     protected override Vector3 Start => LaunchWatch.Start;
     protected override int SendAtTick(string skillId) => skillId == BranchBSkills.TwinCrossId ? 22 : 12;
+    protected override bool LateDash => true;
+    protected override int MinDashHits => 2;
+}
+
+/// <summary>The chain from 2 m with dash cut's key reaching gameplay on twin cross's tick 24: at least 2 of dash cut's 3 cuts land.</summary>
+public sealed class BranchBChainFrom2mLateDashScenario : BranchBChainScenarioBase
+{
+    public override string Name => "branch_b_chain_from_2m_late_dash";
+    protected override Vector3 Start => new(0, 0, -1f);
+    protected override int SendAtTick(string skillId) => skillId == BranchBSkills.TwinCrossId ? 22 : 12;
+    protected override bool LateDash => true;
     protected override int MinDashHits => 2;
 }
 

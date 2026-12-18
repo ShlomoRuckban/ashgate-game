@@ -68,7 +68,7 @@ public sealed record BossAvoidabilityRules
     /// Rules from the player's loaded data and the boss's body radius. The dealt hit-stop is the longest of any attack in
     /// <paramref name="attacks"/> and of any hit of <paramref name="skills"/> at any rank and picks, and the commit lock the
     /// longest <see cref="CommitLock(AttackData)"/> of its ground attacks and <see cref="CommitLock(ResolvedSkill)"/> of the
-    /// skills that can start on the ground.
+    /// skills that can start on the ground, ultimates left out.
     /// </summary>
     public static BossAvoidabilityRules FromPlayer(DodgeTuning dodge, MovementTuning movement, ReactionTuning reactions,
         AttackChainTuning attacks, float bodyRadius, float casterBodyRadius = 0.35f, int reactionTicks = 15, IEnumerable<SkillData>? skills = null)
@@ -78,7 +78,9 @@ public sealed record BossAvoidabilityRules
         var ground = attacks.Left.Concat(attacks.Right).Append(attacks.DownAttack);
         var variants = (skills ?? []).Where(s => s is not null).SelectMany(s => s.AllVariants()).ToList();
         var skillHitStop = variants.SelectMany(v => v.Hits).Select(h => h.Hit.HitStopTicks).DefaultIfEmpty(0).Max();
-        var skillLock = variants.Where(v => v.Data.StartsOn != SkillStart.Air).Select(CommitLock).DefaultIfEmpty(0).Max();
+        // An ultimate is a rare commitment the player picks (a full Wrath gauge), so bosses aren't tuned around its length.
+        var skillLock = variants.Where(v => v.Data.StartsOn != SkillStart.Air && v.Data.Role != SkillRole.Ultimate)
+            .Select(CommitLock).DefaultIfEmpty(0).Max();
         return new BossAvoidabilityRules
         {
             ReactionTicks = reactionTicks,
@@ -115,6 +117,41 @@ public sealed record BossAvoidabilityRules
         var frames = skill.Frames;
         var free = frames.CancelledBy.HasFlag(AttackCancels.Dodge) && !frames.CancelWindow.IsEmpty ? frames.CancelWindow.Start : frames.TotalTicks;
         return free + skill.Hits.Where(h => h.Hit.Window.Start < free).Sum(h => h.Hit.HitStopTicks);
+    }
+
+    /// <summary>
+    /// Whether a player who started <paramref name="skill"/> on world tick 0 is safe from a zone that appears on world tick
+    /// <paramref name="zoneAt"/> and lands on <paramref name="landAt"/>: super armored on that tick, or able to dodge early enough
+    /// (from the skill's first dodge-cancel tick, or its end, and not before the reaction time after the zone appeared) that the
+    /// dodge's invulnerability covers it. With <paramref name="hitsLand"/> every hit lands and freezes the skill's clock for its
+    /// hit-stop; without, none does. For skills left out of the commit lock (ultimates).
+    /// </summary>
+    public bool SafeDuringSkill(ResolvedSkill skill, int zoneAt, int landAt, bool hitsLand)
+    {
+        ArgumentNullException.ThrowIfNull(skill);
+        var frames = skill.Frames;
+        var freeFrom = frames.CancelledBy.HasFlag(AttackCancels.Dodge) && !frames.CancelWindow.IsEmpty ? frames.CancelWindow.Start : frames.TotalTicks;
+        var freezes = hitsLand
+            ? skill.Hits.GroupBy(h => h.Hit.Window.Start).ToDictionary(g => g.Key, g => g.Max(h => h.Hit.HitStopTicks))
+            : new Dictionary<int, int>();
+        var dodge = (Dodge ?? new DodgeTuning()).Sanitized(out _);
+        var tick = 0;
+        var frozen = freezes.GetValueOrDefault(0);
+        int? free = null;
+        for (var world = 0; world < landAt; world++)
+        {
+            if (free is null && tick >= freeFrom) free = world;
+            if (frozen > 0)
+            {
+                frozen--;
+                continue;
+            }
+            tick++;
+            frozen = freezes.GetValueOrDefault(tick);
+        }
+        if (free is null && tick >= freeFrom) free = landAt;
+        var armored = tick < frames.TotalTicks && skill.Data.ProtectedSuperArmorWindow.Contains(tick);
+        return armored || (free is { } f && Math.Max(f, zoneAt + ReactionTicks) + dodge.StartupTicks <= landAt);
     }
 
     /// <summary>A copy with bad values fixed, one problem line each (the dodge and reactions sanitized too).</summary>

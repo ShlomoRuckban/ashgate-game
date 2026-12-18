@@ -102,6 +102,7 @@ public sealed class Equipment
         var sum = ItemStats.None;
         foreach (var item in _worn.Values)
         {
+            // Never skips in practice: items are worn only from the inventory, which admits catalog items only, and the catalog doesn't change.
             if (item is null || !Inventory.Catalog.TryGet(item.DefinitionId, out var definition)) continue;
             if (definition.RequiredLevel <= Level) sum = sum.Plus(item.Stats(definition));
         }

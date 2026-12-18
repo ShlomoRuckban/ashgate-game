@@ -174,7 +174,7 @@ public class EquipmentTests
     /// <summary>
     /// The MP rule of a swap (M6 plan, assumption 5), with the caller setting the item channel once per equipment revision
     /// from <see cref="Equipment.Effects"/>. These are raw totals: <see cref="ItemTuning.Capped"/> (gear max MP at most 50% of
-    /// the base pool) is applied by the player's wiring in M6.3b, so a +60 item stands for the raw channel here.
+    /// the base pool) is applied by the player code that feeds the channel, not by the channel, so a +60 item stands for the raw channel here.
     /// </summary>
     [Theory]
     [InlineData("gear.helm_50", "gear.helm_50b", 150, 150, 150)]

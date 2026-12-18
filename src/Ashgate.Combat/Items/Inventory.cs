@@ -8,7 +8,10 @@ public enum ItemRefusal
     /// <summary>The item's definition isn't in the catalog.</summary>
     UnknownItem,
 
-    /// <summary>The item can't exist as it is (<see cref="ItemInstance.Problem"/>): a bad id, rarity, count or level.</summary>
+    /// <summary>
+    /// The item can't exist as it is (<see cref="ItemInstance.Problem"/>: a bad id, rarity, count or level), or its id is one the
+    /// <see cref="ItemIdAuthority"/> hasn't issued yet.
+    /// </summary>
     InvalidItem,
 
     /// <summary>This player already holds an item with that id (each item is in one place).</summary>
@@ -63,6 +66,7 @@ public sealed class Inventory
         Catalog = catalog;
         Ids = ids;
         _slots = new ItemInstance?[catalog.Tuning.InventorySlots];
+        Slots = Array.AsReadOnly(_slots);
     }
 
     public ItemCatalog Catalog { get; }
@@ -74,7 +78,7 @@ public sealed class Inventory
     public int Revision { get; private set; }
 
     /// <summary>Every slot in order; null is empty.</summary>
-    public IReadOnlyList<ItemInstance?> Slots => _slots;
+    public IReadOnlyList<ItemInstance?> Slots { get; }
 
     public int FreeSlots => _slots.Count(s => s is null);
 
@@ -100,6 +104,7 @@ public sealed class Inventory
         foreach (var (definitionId, rarity, count) in items)
         {
             if (!Catalog.TryGet(definitionId, out var definition)) return false;
+            // The rows have no ids yet: a stand-in id of 1 passes Problem's only id rule (above 0), so only the shape is checked.
             if (new ItemInstance(1, definitionId, rarity) { Count = count }.Problem(definition) is not null) return false;
             var plan = Plan(slots, definition, rarity, count);
             if (plan.Taken < count) return false;
@@ -244,7 +249,8 @@ public sealed class Inventory
     private ItemRefusal Check(ItemInstance item, out ItemData? definition)
     {
         if (!Catalog.TryGet(item.DefinitionId, out definition)) return ItemRefusal.UnknownItem;
-        if (item.Problem(definition) is not null) return ItemRefusal.InvalidItem;
+        // An id the authority hasn't issued yet would be issued again later, giving two items one id.
+        if (item.Problem(definition) is not null || item.Id >= Ids.Next) return ItemRefusal.InvalidItem;
         return Holds(item.Id) ? ItemRefusal.AlreadyHeld : ItemRefusal.None;
     }
 

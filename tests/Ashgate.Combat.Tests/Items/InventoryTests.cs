@@ -172,6 +172,35 @@ public class InventoryTests
     }
 
     [Fact]
+    public void Forged_id_above_counter_is_refused()
+    {
+        var inventory = New();
+        var forged = new ItemInstance(3, Ore.Id, Rarity.Uncommon) { Count = 10 };
+        Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAdd(forged).Refusal);
+        Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAddPart(forged).Refusal);
+        Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAddAll([forged]));
+        Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAdd(forged with { Id = inventory.Ids.Next }).Refusal);
+        Assert.Equal(0, inventory.Slots.Count(s => s is not null));
+
+        // With it refused, the split below can't hand out the forged id a second time.
+        var helm = inventory.Ids.Issue(Def(inventory, Helm.Id), Rarity.Common);
+        inventory.TryAdd(helm);
+        inventory.TryAdd(inventory.Ids.Issue(Def(inventory, Helm.Id), Rarity.Common));
+        Assert.True(inventory.TryAdd(NewOre(inventory, 10)).Done);
+        Assert.Equal(ItemRefusal.None, inventory.TrySplit(2, 4, out _));
+        AssertIdsUnique(inventory.Slots);
+    }
+
+    [Fact]
+    public void Slots_cannot_be_written_through_the_list_it_hands_out()
+    {
+        var inventory = New();
+        Assert.False(inventory.Slots is ItemInstance?[]);
+        Assert.Throws<NotSupportedException>(() => ((IList<ItemInstance?>)inventory.Slots)[0] = NewSword(inventory));
+        Assert.Same(inventory.Slots, inventory.Slots);
+    }
+
+    [Fact]
     public void Take_removes_a_whole_item_with_its_id_or_part_of_a_stack_with_a_new_id()
     {
         var inventory = New();

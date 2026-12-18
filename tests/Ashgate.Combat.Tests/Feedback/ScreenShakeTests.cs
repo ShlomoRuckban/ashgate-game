@@ -233,6 +233,16 @@ public class HitFeedbackRulesTests
     }
 
     [Fact]
+    public void A_landed_hit_that_removed_no_hp_shows_no_number_but_keeps_its_impact_and_shake()
+    {
+        var empty = Event(Player, HitOutcome.Hit) with { Damage = 0 };
+        Assert.False(HitFeedbackRules.ShowsNumber(empty, Player));
+        Assert.True(HitFeedbackRules.ShowsImpact(empty));
+        Assert.Equal(0.05f, HitFeedbackRules.ShakeStrength(empty, Player, Tuning));
+        Assert.True(HitFeedbackRules.ShowsNumber(empty with { Damage = 1 }, Player));
+    }
+
+    [Fact]
     public void Only_landed_hits_by_the_local_player_shake()
     {
         Assert.Equal(0.05f, HitFeedbackRules.ShakeStrength(Event(Player, HitOutcome.Hit), Player, Tuning));

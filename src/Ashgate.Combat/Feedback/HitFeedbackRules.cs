@@ -22,11 +22,12 @@ public static class HitFeedbackRules
     };
 
     /// <summary>
-    /// A landed hit gets a damage number, except on the local player: player HP
-    /// comes later, and its numbers must not look like damage dealt.
+    /// A landed hit gets a damage number, except on the local player (its numbers
+    /// must not look like damage dealt) and when it removed no HP (an empty, refilling
+    /// dummy): its spark, shake and combo count stay.
     /// </summary>
     public static bool ShowsNumber(in HitEvent hit, ulong? localPlayerId) =>
-        ShowsImpact(hit) && localPlayerId != hit.TargetId;
+        ShowsImpact(hit) && hit.Damage > 0 && localPlayerId != hit.TargetId;
 
     /// <summary>
     /// The shake strength for a hit as seen by <paramref name="localPlayerId"/>:

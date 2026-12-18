@@ -122,6 +122,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
 
     public int HitsTaken { get; private set; }
 
+    /// <summary>The HP landed hits took off it (not their damage once it is empty).</summary>
     public int DamageTaken { get; private set; }
 
     public HitEvent? LastHit { get; private set; }
@@ -287,18 +288,19 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
 
     /// <summary>
     /// The HP the latest applied hit took off (no overkill: the HP it had left, since the dummy refills instead of dying), so
-    /// the hit pipeline reports that as the hit's damage; 0 for one that took none.
+    /// the hit pipeline reports that as the hit's damage; 0 for a landed one that took none, null for one that didn't land.
     /// </summary>
     public int? LastHitHpLost { get; private set; }
 
     public void ApplyHit(HitEvent hit)
     {
-        LastHitHpLost = 0;
-        if (hit.Outcome == HitOutcome.Hit)
+        LastHitHpLost = null;
+        if (hit.Outcome.Lands())
         {
             HitsTaken++;
-            DamageTaken += hit.Damage;
             LastHitHpLost = Health.TakeDamage(hit.Damage, hit.Tick);
+            // The HP it lost, like the attacker's DamageDealt and an enemy's DamageTaken.
+            DamageTaken += LastHitHpLost.Value;
         }
         LastHit = hit;
         LastHitOwnTick = _state.Tick;

@@ -28,6 +28,9 @@ public enum EnhanceRefusal
     /// <summary>The item is already at the highest level.</summary>
     MaxLevel,
 
+    /// <summary>The data gives the next level a 0% chance, so an attempt could only cost materials.</summary>
+    NoChance,
+
     /// <summary>The enhancement material named by the tuning isn't a material in the catalog (a data problem).</summary>
     UnknownMaterial,
 
@@ -49,8 +52,8 @@ public sealed record EnhanceResult(EnhanceRefusal Refusal, bool Succeeded, int L
 
 /// <summary>
 /// Enhancement attempts (M6 plan, assumption 11) on gear in a player's inventory or worn by them, with the rules of the
-/// catalog's <see cref="ItemCatalog.Enhancement"/>. Each attempt uses up its materials, then draws exactly one value from the
-/// player's enhancement generator: success raises the level by one; a failure costs the materials only, or from
+/// catalog's <see cref="ItemCatalog.Enhancement"/>. Each attempt uses up its materials, then makes one roll
+/// (<c>NextBelow(100)</c>) on the player's enhancement generator: success raises the level by one; a failure costs the materials only, or from
 /// <see cref="EnhancementTuning.LevelLossFromTarget"/> on also one level, never below +0. The item is never destroyed or
 /// removed and keeps its id.
 /// </summary>
@@ -68,7 +71,7 @@ public static class Enhancement
     }
 
     /// <summary>
-    /// One roll from <paramref name="level"/> (below the max): one draw from <paramref name="rng"/>, a success when it lands
+    /// One roll from <paramref name="level"/> (below the max): one <c>NextBelow(100)</c> on <paramref name="rng"/>, a success when it lands
     /// under the target level's chance. Returns the level after it.
     /// </summary>
     public static (bool Succeeded, int Level) Roll(EnhancementTuning tuning, int level, LootRng rng)
@@ -88,7 +91,7 @@ public static class Enhancement
         if (runActive) return EnhanceResult.Refused(EnhanceRefusal.DuringRun);
         if (inventorySlot < 0 || inventorySlot >= inventory.Slots.Count) return EnhanceResult.Refused(EnhanceRefusal.NoSuchSlot);
         if (inventory.Slots[inventorySlot] is not { } item) return EnhanceResult.Refused(EnhanceRefusal.EmptySlot);
-        return Attempt(inventory, item, rng, enhanced => inventory.Replace(inventorySlot, enhanced));
+        return Attempt(inventory, item, rng, enhanced => inventory.Put(inventorySlot, enhanced));
     }
 
     /// <summary>
@@ -109,14 +112,17 @@ public static class Enhancement
     {
         var catalog = inventory.Catalog;
         var tuning = catalog.Enhancement;
+        // Never refused in practice: the inventory and equipment hold catalog items only, and the catalog doesn't change.
         if (!catalog.TryGet(item.DefinitionId, out var definition)) return EnhanceResult.Refused(EnhanceRefusal.UnknownItem, item);
         if (definition.Kind != ItemKind.Gear) return EnhanceResult.Refused(EnhanceRefusal.NotGear, item);
         if (item.Level >= tuning.MaxLevel) return EnhanceResult.Refused(EnhanceRefusal.MaxLevel, item);
+        if (tuning.ChanceFrom(item.Level) <= 0) return EnhanceResult.Refused(EnhanceRefusal.NoChance, item);
         if (!catalog.TryGet(tuning.MaterialId, out var material) || material.Kind != ItemKind.Material)
             return EnhanceResult.Refused(EnhanceRefusal.UnknownMaterial, item);
         var cost = tuning.MaterialsFrom(item.Level);
-        if (inventory.TryRemove(material.Id, cost) != ItemRefusal.None) return EnhanceResult.Refused(EnhanceRefusal.NotEnoughMaterials, item);
+        if (inventory.CountOf(material.Id) < cost) return EnhanceResult.Refused(EnhanceRefusal.NotEnoughMaterials, item);
 
+        inventory.RemoveMaterials(material.Id, cost);
         var (succeeded, level) = Roll(tuning, item.Level, rng);
         var after = item;
         if (level != item.Level)
@@ -124,6 +130,7 @@ public static class Enhancement
             after = item with { Level = level };
             store(after);
         }
+        inventory.Touch();
         return new EnhanceResult(EnhanceRefusal.None, succeeded, item.Level, level, cost, after);
     }
 }

@@ -90,6 +90,7 @@ public sealed class Equipment
         var worn = In(slot) ?? throw new InvalidOperationException($"nothing is worn in '{slot}'");
         if (worn.Id != item.Id || worn.DefinitionId != item.DefinitionId || worn.Rarity != item.Rarity)
             throw new ArgumentException($"item {item.Id} is not the item worn in '{slot}'", nameof(item));
+        if (worn == item) return;
         _worn[slot] = item;
         Changed();
     }

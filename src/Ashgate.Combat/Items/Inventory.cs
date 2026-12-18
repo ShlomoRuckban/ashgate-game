@@ -9,8 +9,8 @@ public enum ItemRefusal
     UnknownItem,
 
     /// <summary>
-    /// The item can't exist as it is (<see cref="ItemInstance.Problem"/>: a bad id, rarity, count or level), or its id is one the
-    /// <see cref="ItemIdAuthority"/> hasn't issued yet.
+    /// The item can't exist as it is (<see cref="ItemInstance.Problem"/>: a bad id, rarity, count or level), its enhancement
+    /// level is above <see cref="EnhancementTuning.MaxLevel"/>, or its id is one the <see cref="ItemIdAuthority"/> hasn't issued yet.
     /// </summary>
     InvalidItem,
 
@@ -31,6 +31,9 @@ public enum ItemRefusal
 
     /// <summary>The inventory holds fewer of that item than asked for.</summary>
     NotEnough,
+
+    /// <summary>Only materials are used up by kind.</summary>
+    NotMaterial,
 
     /// <summary>Only gear can be equipped.</summary>
     NotGear,
@@ -95,7 +98,8 @@ public sealed class Inventory
     public int RoomFor(ItemInstance item)
     {
         ArgumentNullException.ThrowIfNull(item);
-        if (!Catalog.TryGet(item.DefinitionId, out var definition) || item.Problem(definition) is not null) return 0;
+        if (!Catalog.TryGet(item.DefinitionId, out var definition) || item.Problem(definition) is not null
+            || item.Level > Catalog.Enhancement.MaxLevel) return 0;
         return Plan(Snapshot(), definition, item.Rarity, item.Count).Taken;
     }
 
@@ -215,14 +219,24 @@ public sealed class Inventory
         (int)Math.Min(int.MaxValue, _slots.Where(s => s is not null && s.DefinitionId == definitionId).Sum(s => (long)s!.Count));
 
     /// <summary>
-    /// Uses up <paramref name="count"/> items of <paramref name="definitionId"/> (a material's cost), from the smallest stacks
-    /// first so slots free up soonest, or nothing when the inventory holds fewer. A stack used up retires with its id; a stack
-    /// used in part keeps its id.
+    /// Uses up <paramref name="count"/> of the material <paramref name="definitionId"/> (a cost), from the smallest stacks first
+    /// so slots free up soonest, or nothing when the inventory holds fewer. A stack used up retires with its id; a stack used
+    /// in part keeps its id. Only materials are used up by kind.
     /// </summary>
     public ItemRefusal TryRemove(string definitionId, int count)
     {
+        if (!Catalog.TryGet(definitionId, out var definition)) return ItemRefusal.UnknownItem;
+        if (definition.Kind != ItemKind.Material) return ItemRefusal.NotMaterial;
         if (count < 1) return ItemRefusal.BadCount;
         if (CountOf(definitionId) < count) return ItemRefusal.NotEnough;
+        RemoveMaterials(definitionId, count);
+        Revision++;
+        return ItemRefusal.None;
+    }
+
+    /// <summary>The part of <see cref="TryRemove"/> after its checks, without the revision (the caller raises it once).</summary>
+    internal void RemoveMaterials(string definitionId, int count)
+    {
         var order = Enumerable.Range(0, _slots.Length)
             .Where(i => _slots[i]?.DefinitionId == definitionId)
             .OrderBy(i => _slots[i]!.Count)
@@ -237,9 +251,13 @@ public sealed class Inventory
             rest -= used;
             if (rest == 0) break;
         }
-        Revision++;
-        return ItemRefusal.None;
     }
+
+    /// <summary>Puts <paramref name="item"/> in <paramref name="slot"/> without raising the revision (the caller raises it once with <see cref="Touch"/>).</summary>
+    internal void Put(int slot, ItemInstance item) => _slots[slot] = item;
+
+    /// <summary>Raises the revision once for a change made in several steps.</summary>
+    internal void Touch() => Revision++;
 
     /// <summary>The first free slot, or -1.</summary>
     internal int FirstFree => Array.IndexOf(_slots, null);
@@ -285,6 +303,7 @@ public sealed class Inventory
         if (!Catalog.TryGet(item.DefinitionId, out definition)) return ItemRefusal.UnknownItem;
         // An id the authority hasn't issued yet would be issued again later, giving two items one id.
         if (item.Problem(definition) is not null || item.Id >= Ids.Next) return ItemRefusal.InvalidItem;
+        if (item.Level > Catalog.Enhancement.MaxLevel) return ItemRefusal.InvalidItem;
         return Holds(item.Id) ? ItemRefusal.AlreadyHeld : ItemRefusal.None;
     }
 

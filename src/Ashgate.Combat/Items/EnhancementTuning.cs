@@ -23,13 +23,20 @@ public sealed record EnhancementTuning
     /// <summary>Highest enhancement level.</summary>
     public int MaxLevel { get; init; } = 10;
 
-    /// <summary>The one enhancement material's definition id (a material in the catalog; placeholder).</summary>
+    /// <summary>
+    /// The one enhancement material's definition id (a material in the catalog; placeholder). Not checked against the catalog
+    /// here, so catalogs without it stay valid: an attempt refuses it (<see cref="EnhanceRefusal.UnknownMaterial"/>), and
+    /// shipped data checks it.
+    /// </summary>
     public string MaterialId { get; init; } = "material.enhancement_stone";
 
     /// <summary>Success chance in percent per target level: entry 0 is for +1, the last for <see cref="MaxLevel"/>. Never rises.</summary>
     public IReadOnlyList<int> ChancePercent { get; init; } = DefaultChancePercent;
 
-    /// <summary>Materials one attempt costs per target level, at least 1 each, like <see cref="ChancePercent"/>.</summary>
+    /// <summary>
+    /// Materials one attempt costs per target level, at least 1 each, like <see cref="ChancePercent"/>. A shorter list repeats
+    /// its last entry for the levels after it without a line (one entry: the same cost at every level).
+    /// </summary>
     public IReadOnlyList<int> MaterialsPerAttempt { get; init; } = [1];
 
     /// <summary>Percent each level adds to every one of the item's stats.</summary>

@@ -52,6 +52,9 @@ public class EnhancementTests
 
     private static LootRng Rng() => Enhancement.NewGenerator(42, 1);
 
+    /// <summary>A chance every attempt here fails: <see cref="Rng"/>'s first draws are 58 and 20 (0% is refused before paying).</summary>
+    private const int Fails = 1;
+
     [Fact]
     public void One_seed_gives_pinned_results_through_the_inventory()
     {
@@ -173,9 +176,62 @@ public class EnhancementTests
     }
 
     [Fact]
+    public void A_zero_chance_is_refused_before_anything_is_paid()
+    {
+        var catalog = new ItemCatalog([Helm, Ore], new ItemTuning(), Tuning() with { ChancePercent = [100, 0] });
+        Assert.Equal(0, catalog.Enhancement.ChanceFrom(1));
+        var inventory = new Inventory(catalog, new ItemIdAuthority());
+        var fresh = Give(inventory, Helm.Id);
+        var one = Give(inventory, Helm.Id, level: 1);
+        Give(inventory, Ore.Id, 5);
+        var rng = Rng();
+        var state = rng.State;
+        var revision = inventory.Revision;
+
+        var refused = Enhancement.TryEnhance(inventory, one, rng, false);
+        Assert.Equal(EnhanceRefusal.NoChance, refused.Refusal);
+        Assert.Equal((0, 5, 1), (refused.MaterialsUsed, inventory.CountOf(Ore.Id), inventory.Slots[one]!.Level));
+        Assert.Equal(state, rng.State);
+        Assert.Equal(revision, inventory.Revision);
+
+        Assert.True(Enhancement.TryEnhance(inventory, fresh, rng, false).Succeeded);
+    }
+
+    [Fact]
+    public void Each_attempt_raises_the_inventory_revision_once()
+    {
+        var equipment = New(Tuning(100));
+        var inventory = equipment.Inventory;
+        var loose = Give(inventory, Helm.Id);
+        Assert.Equal(ItemRefusal.None, equipment.TryEquip(Give(inventory, Helm.Id)));
+        Give(inventory, Ore.Id, 5);
+
+        var revision = inventory.Revision;
+        Assert.True(Enhancement.TryEnhance(inventory, loose, Rng(), false).Succeeded);
+        Assert.Equal(revision + 1, inventory.Revision);
+
+        var worn = equipment.Revision;
+        Assert.True(Enhancement.TryEnhanceWorn(equipment, "head", Rng(), false).Succeeded);
+        Assert.Equal(revision + 2, inventory.Revision);
+        Assert.Equal(worn + 1, equipment.Revision);
+    }
+
+    [Fact]
+    public void The_inventory_refuses_a_level_above_the_max()
+    {
+        var inventory = New().Inventory;
+        Assert.True(inventory.Catalog.TryGet(Helm.Id, out var helm));
+        var tooHigh = inventory.Ids.Issue(helm, Rarity.Common) with { Level = 11 };
+        Assert.Equal(0, inventory.RoomFor(tooHigh));
+        Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAdd(tooHigh).Refusal);
+        Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAddAll([tooHigh]));
+        Assert.True(inventory.TryAdd(tooHigh with { Level = 10 }).Done);
+    }
+
+    [Fact]
     public void Materials_are_used_up_on_success_and_on_failure()
     {
-        foreach (var chance in new[] { 100, 0 })
+        foreach (var chance in new[] { 100, Fails })
         {
             var inventory = New(Tuning(chance) with { MaterialsPerAttempt = [3] }).Inventory;
             var helm = Give(inventory, Helm.Id);
@@ -210,7 +266,7 @@ public class EnhancementTests
     [Fact]
     public void A_failure_below_the_loss_level_keeps_the_level_and_from_it_drops_one()
     {
-        var inventory = New(Tuning(0)).Inventory;
+        var inventory = New(Tuning(Fails)).Inventory;
         var fromFour = Give(inventory, Helm.Id, level: 4);
         var fromFive = Give(inventory, Helm.Id, level: 5);
         Give(inventory, Ore.Id, 20);
@@ -228,16 +284,16 @@ public class EnhancementTests
     [Fact]
     public void A_loss_level_above_the_max_never_costs_a_level()
     {
-        var inventory = New(Tuning(0) with { LevelLossFromTarget = 11 }).Inventory;
+        var inventory = New(Tuning(Fails) with { LevelLossFromTarget = 11 }).Inventory;
         var helm = Give(inventory, Helm.Id, level: 9);
         Give(inventory, Ore.Id, 5);
-        for (var i = 0; i < 5; i++) Assert.Equal(9, Enhancement.TryEnhance(inventory, helm, Rng(), false).LevelAfter);
+        for (var i = 0; i < 5; i++) Assert.Equal((true, 9), (Enhancement.TryEnhance(inventory, helm, Rng(), false) is var r ? (r.Attempted, r.LevelAfter) : default));
     }
 
     [Fact]
     public void Nothing_ever_destroys_or_removes_the_item_or_takes_it_below_zero()
     {
-        var always = New(Tuning(0) with { LevelLossFromTarget = 1 }).Inventory;
+        var always = New(Tuning(Fails) with { LevelLossFromTarget = 1 }).Inventory;
         var helm = Give(always, Helm.Id, level: 2);
         var id = always.Slots[helm]!.Id;
         Give(always, Ore.Id, 20);
@@ -317,7 +373,7 @@ public class EnhancementTests
     [Fact]
     public void A_failed_attempt_that_keeps_the_level_is_no_equipment_change()
     {
-        var equipment = New(Tuning(0));
+        var equipment = New(Tuning(Fails));
         Assert.Equal(ItemRefusal.None, equipment.TryEquip(Give(equipment.Inventory, Helm.Id, level: 3)));
         Give(equipment.Inventory, Ore.Id, 5);
         var revision = equipment.Revision;
@@ -382,7 +438,8 @@ public class EnhancementTests
 
         Assert.Equal(ItemRefusal.NotEnough, inventory.TryRemove(Ore.Id, 25));
         Assert.Equal(ItemRefusal.BadCount, inventory.TryRemove(Ore.Id, 0));
-        Assert.Equal(ItemRefusal.NotEnough, inventory.TryRemove("material.none", 1));
+        Assert.Equal(ItemRefusal.UnknownItem, inventory.TryRemove("material.none", 1));
+        Assert.Equal(ItemRefusal.NotMaterial, inventory.TryRemove(Helm.Id, 1));
         Assert.Equal(revision, inventory.Revision);
         Assert.Equal(24, inventory.CountOf(Ore.Id));
 

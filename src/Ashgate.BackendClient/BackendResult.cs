@@ -39,7 +39,7 @@ public enum BackendFailure
 /// <summary>The outcome of a backend call that returns no body.</summary>
 public class BackendResult
 {
-    private static readonly IReadOnlyDictionary<string, string[]> NoErrors = new Dictionary<string, string[]>();
+    private static readonly IReadOnlyDictionary<string, string[]> NoErrors = new System.Collections.ObjectModel.ReadOnlyDictionary<string, string[]>(new Dictionary<string, string[]>());
 
     protected BackendResult(BackendFailure failure, int? status, string? message, IReadOnlyDictionary<string, string[]>? errors)
     {

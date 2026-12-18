@@ -58,7 +58,7 @@ public sealed class GameServerBackendClient : IDisposable
     /// nothing was stored by this call. Any other failure, or cancelling the call, may have stored the write, possibly later
     /// than a fresh read shows. So after such a failure, send the exact same request again (same values and version, with a
     /// delay between tries) while the answer is <see cref="BackendFailure.Unreachable"/> or <see cref="BackendFailure.UnexpectedStatus"/>
-    /// (a 5xx). The version lets at most one of them be stored. Ok settles it as stored. A Conflict on a resend means the
+    /// (any status, such as a 5xx or a 429). The version lets at most one of them be stored. Ok settles it as stored. A Conflict on a resend means the
     /// stored version moved past the one sent, so the first try can no longer land: read the character, and if it holds what
     /// was sent the write landed; otherwise something else wrote it, so log that loudly and redo the write from the fresh
     /// read. Progress and skill writes share the version, so keep at most one write in flight per character across both.

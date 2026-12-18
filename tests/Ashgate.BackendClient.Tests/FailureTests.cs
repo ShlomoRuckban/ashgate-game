@@ -221,6 +221,22 @@ public sealed class FailureTests
     }
 
     [Fact]
+    public async Task No_errors_cant_be_changed_into_another_results_errors()
+    {
+        var fake = new FakeBackend().Answer(HttpStatusCode.NotFound).Answer(HttpStatusCode.NotFound);
+        using var client = fake.Server();
+        var first = await client.GetCharacterAsync(Samples.CharacterId);
+
+        if (first.Errors is IDictionary<string, string[]> writable)
+        {
+            Assert.Throws<NotSupportedException>(() => writable["poison"] = []);
+        }
+        var second = await client.GetCharacterAsync(Samples.CharacterId);
+
+        Assert.Empty(second.Errors);
+    }
+
+    [Fact]
     public async Task A_cookie_from_an_answer_is_never_sent_back()
     {
         var character = Samples.Character;

@@ -48,16 +48,27 @@ public sealed class GameServerBackendClient : IDisposable
 
     /// <summary>
     /// Sets a character's level, XP and currency. <paramref name="progress"/> carries the <see cref="CharacterResponse.Version"/>
-    /// read before; if the character changed since, the result is <see cref="BackendFailure.Conflict"/> and nothing is stored:
-    /// read it again and retry. The values are absolute, so a retry must start from the fresh read, not from totals held
-    /// before it. On success the result holds the stored character with its new version. <see cref="BackendFailure.Unreachable"/>
-    /// doesn't mean nothing was stored: the write may have landed before the answer was lost (a retry then gets a conflict).
+    /// read before; if the character changed since, the result is <see cref="BackendFailure.Conflict"/> and nothing is stored.
+    /// On success the result holds the stored character with its new version; an answer that doesn't hold the values sent,
+    /// or keeps the old version, is a <see cref="BackendFailure.BadResponse"/>.
+    /// Only <see cref="BackendFailure.Invalid"/>, <see cref="BackendFailure.Unauthorized"/>, <see cref="BackendFailure.Forbidden"/>,
+    /// <see cref="BackendFailure.NotFound"/>, <see cref="BackendFailure.Conflict"/> and <see cref="BackendFailure.Rejected"/> mean
+    /// nothing was stored. Any other failure, or cancelling the call, may have stored the write. Before applying a gain again,
+    /// read the character and compare it with what was sent: equal level, XP and currency means the write landed. The values
+    /// are absolute, so a new write starts from the fresh read, never from totals held before it.
     /// </summary>
     public async Task<BackendResult<CharacterResponse>> SetProgressAsync(Guid id, ProgressRequest progress, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(progress);
-        var result = await _http.SendAsync<CharacterResponse>(BackendOperations.SetProgress, id, progress, Authorize, ct).ConfigureAwait(false);
-        return BackendHttp.ForCharacter(result, id, BackendOperations.SetProgress);
+        var op = BackendOperations.SetProgress;
+        var result = BackendHttp.ForCharacter(
+            await _http.SendAsync<CharacterResponse>(op, id, progress, Authorize, ct).ConfigureAwait(false), id, op);
+        if (result.IsOk && result.Value is { } c
+            && (c.Level != progress.Level || c.Xp != progress.Xp || c.Currency != progress.Currency || c.Version == progress.Version))
+        {
+            return BackendHttp.NotWhatWasSent<CharacterResponse>(result, op);
+        }
+        return result;
     }
 
     /// <summary>Any character's skill tree state.</summary>
@@ -68,9 +79,12 @@ public sealed class GameServerBackendClient : IDisposable
     /// Replaces a character's skill tree state. Like <see cref="SetProgressAsync"/> it carries the version read and shares it
     /// with progress writes: a stale one is <see cref="BackendFailure.Conflict"/>, and the returned version is the one the
     /// next write (skills or progress) sends. An advanced class below level 10 is <see cref="BackendFailure.Rejected"/>.
-    /// To drop below level 10 with a class, write the skills without it first, then the progress with the version returned.
+    /// The backend accepts a write that clears the advanced class (needed before such a level-down, a dev or admin edit:
+    /// the design makes the choice final). An answer that doesn't hold what was sent, or keeps the old version, is a
+    /// <see cref="BackendFailure.BadResponse"/>. Which failures mean nothing was stored: as for <see cref="SetProgressAsync"/>;
+    /// after any other, compare a fresh read with what was sent.
     /// </summary>
-    public Task<BackendResult<SkillStateResponse>> SetSkillsAsync(Guid id, SkillStateRequest state, CancellationToken ct = default)
+    public async Task<BackendResult<SkillStateResponse>> SetSkillsAsync(Guid id, SkillStateRequest state, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(state);
         if (state.Skills is null || state.Skillbar is null || state.Skills.Any(s => s?.Modifiers is null || s.SkillId is null)
@@ -82,8 +96,19 @@ public sealed class GameServerBackendClient : IDisposable
         {
             throw new ArgumentException($"Not an advanced class: {(int)branch}.", nameof(state));
         }
-        return _http.SendAsync<SkillStateResponse>(BackendOperations.SetSkills, id, state, Authorize, ct);
+        var result = await _http.SendAsync<SkillStateResponse>(BackendOperations.SetSkills, id, state, Authorize, ct).ConfigureAwait(false);
+        if (result.IsOk && result.Value is { } stored && !SameSkills(stored, state))
+        {
+            return BackendHttp.NotWhatWasSent<SkillStateResponse>(result, BackendOperations.SetSkills);
+        }
+        return result;
     }
+
+    private static bool SameSkills(SkillStateResponse stored, SkillStateRequest sent) =>
+        stored.Version != sent.Version
+        && stored.AdvancedClass == sent.AdvancedClass
+        && stored.Skills.Select(s => (s.SkillId, s.Rank)).Order().SequenceEqual(sent.Skills.Select(s => (s.SkillId, s.Rank)).Order())
+        && stored.Skillbar.Select(s => (s.Slot, s.SkillId)).Order().SequenceEqual(sent.Skillbar.Select(s => (s.Slot, s.SkillId)).Order());
 
     private void Authorize(System.Net.Http.Headers.HttpRequestHeaders headers) => headers.Add(KeyHeader, _serverKey);
 

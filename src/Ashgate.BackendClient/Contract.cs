@@ -41,7 +41,8 @@ internal sealed record DevLoginRequest(string Name);
 /// <summary>
 /// A progress write: level 1 to 20, no negative XP or currency (the backend checks; a bad value is
 /// <see cref="BackendFailure.Invalid"/>), and the character <see cref="Version"/> the server read. A level below 10 while
-/// the character has an advanced class is <see cref="BackendFailure.Rejected"/>: clear the class with a skill write first.
+/// the character has an advanced class is <see cref="BackendFailure.Rejected"/> (the design makes the class final; a dev or
+/// admin level-down clears it with a skill write first).
 /// </summary>
 public sealed record ProgressRequest(int Level, long Xp, long Currency, uint Version);
 

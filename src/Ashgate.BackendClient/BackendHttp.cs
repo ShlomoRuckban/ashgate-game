@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -23,6 +24,7 @@ internal sealed class BackendHttp : IDisposable
         _http = handler is null ? new HttpClient(OwnHandler()) : new HttpClient(handler, disposeHandler: false);
         _http.BaseAddress = baseUrl;
         _http.Timeout = timeout;
+        _http.MaxResponseContentBufferSize = MaxAnswerBytes;
     }
 
     // No redirects: .NET forwards custom headers such as the server key to the redirect's host, and the answer from there
@@ -138,6 +140,9 @@ internal sealed class BackendHttp : IDisposable
         }
     }
 
+    // Far above any real answer; a bigger one is cut off (Unreachable) instead of filling memory.
+    internal const int MaxAnswerBytes = 1 << 20;
+
     // The caller's own cancellation is not a failure: it propagates. A timeout surfaces as a TaskCanceledException too,
     // but with the caller's token still live.
     private static bool IsNoAnswer(Exception e, CancellationToken ct) =>
@@ -180,13 +185,14 @@ internal sealed class BackendHttp : IDisposable
             var errors = new Dictionary<string, string[]>();
             if (root.TryGetProperty("errors", out var errs) && errs.ValueKind == JsonValueKind.Object)
             {
-                foreach (var field in errs.EnumerateObject())
+                foreach (var field in errs.EnumerateObject().Take(MaxErrorFields))
                 {
                     if (field.Value.ValueKind == JsonValueKind.Array)
                     {
-                        errors[field.Name] = field.Value.EnumerateArray()
+                        errors[Clean(field.Name)] = field.Value.EnumerateArray()
                             .Where(v => v.ValueKind == JsonValueKind.String)
-                            .Select(v => v.GetString()!)
+                            .Take(MaxErrorFields)
+                            .Select(v => Clean(v.GetString()!))
                             .ToArray();
                     }
                 }
@@ -202,19 +208,34 @@ internal sealed class BackendHttp : IDisposable
     }
 
     private const int MaxProblemText = 300;
+    private const int MaxErrorFields = 20;
 
     // The backend's words go into logs: one line, bounded, so an answer can't forge or flood log lines.
-    private static string Clean(string text)
+    internal static string Clean(string text)
     {
-        var line = new string(text.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
-        return line.Length <= MaxProblemText ? line : line[..MaxProblemText] + "...";
+        var line = new string(text.Select(c => IsLineBreaking(c) ? ' ' : c).ToArray());
+        if (line.Length <= MaxProblemText)
+        {
+            return line;
+        }
+        var cut = char.IsHighSurrogate(line[MaxProblemText - 1]) ? MaxProblemText - 1 : MaxProblemText;
+        return line[..cut] + "...";
     }
+
+    // Control characters, line and paragraph separators, and invisible format characters such as a right-to-left override.
+    private static bool IsLineBreaking(char c) => char.GetUnicodeCategory(c) is UnicodeCategory.Control
+        or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
 
     /// <summary>A character answer for another id than the one asked for is a <see cref="BackendFailure.BadResponse"/>.</summary>
     public static BackendResult<CharacterResponse> ForCharacter(BackendResult<CharacterResponse> result, Guid id, BackendOperation op) =>
         result.IsOk && result.Value!.Id != id
             ? BackendResult<CharacterResponse>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status, $"{op.Method} {op.PathTemplate}: the answer is for another character."))
             : result;
+
+    /// <summary>A write answer that doesn't hold what was sent: the write may or may not be stored.</summary>
+    public static BackendResult<T> NotWhatWasSent<T>(BackendResult<T> result, BackendOperation op) where T : class =>
+        BackendResult<T>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status,
+            $"{op.Method} {op.PathTemplate}: the answer doesn't hold what was written, or kept the old version."));
 
     private static string? StringOrNull(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

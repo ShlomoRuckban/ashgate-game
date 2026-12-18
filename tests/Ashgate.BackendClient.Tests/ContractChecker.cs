@@ -297,6 +297,13 @@ public static class ContractChecker
         {
             problems.Add($"{name}: the contract may answer {status}, which the client reports as an unexpected status.");
         }
+        var oddKeys = (spec["responses"] as JsonObject ?? [])
+            .Select(kv => kv.Key)
+            .Where(k => k.Length != 3 || k[0] is < '1' or > '5' || !(k[1..].All(char.IsAsciiDigit) || k[1..] == "XX"));
+        foreach (var key in oddKeys)
+        {
+            problems.Add($"{name}: the contract has a response \"{key}\", which is no status the client can map.");
+        }
         var unmapped = (spec["responses"] as JsonObject ?? [])
             .Select(kv => kv.Key)
             .Where(k => k.Length == 3 && k[0] is ('4' or '5') && !MappedFailures.Contains(k));

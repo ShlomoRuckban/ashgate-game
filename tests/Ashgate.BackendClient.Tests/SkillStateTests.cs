@@ -69,7 +69,7 @@ public sealed class SkillStateTests
     [Fact]
     public async Task A_skill_write_puts_the_whole_state_and_the_version_read()
     {
-        var fake = new FakeBackend().Answer(HttpStatusCode.OK, Samples.Skills.Replace("\"version\":12", "\"version\":13"));
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, Echo);
         using var client = fake.Server();
         var state = new SkillStateRequest(null, [new LearnedSkillState("warrior.lunge", 2, ["reach"])], [new SkillbarSlot(1, "warrior.lunge")], 12);
 
@@ -82,6 +82,26 @@ public sealed class SkillStateTests
         Assert.Equal("""{"advancedClass":null,"skills":[{"skillId":"warrior.lunge","rank":2,"modifiers":["reach"]}],"skillbar":[{"slot":1,"skillId":"warrior.lunge"}],"version":12}""", sent.Body);
         Assert.Equal(Samples.ServerKey, sent.Headers[GameServerBackendClient.KeyHeader]);
         Assert.False(sent.Headers.ContainsKey("Authorization"));
+    }
+
+    private const string Echo = """{"advancedClass":null,"skills":[{"skillId":"warrior.lunge","rank":2,"modifiers":["reach"]}],"skillbar":[{"slot":1,"skillId":"warrior.lunge"}],"version":13}""";
+
+    [Theory]
+    [InlineData("\"advancedClass\":null", "\"advancedClass\":\"BranchA\"", "another branch")]
+    [InlineData("\"rank\":2", "\"rank\":1", "another rank")]
+    [InlineData("\"skillId\":\"warrior.lunge\",\"rank\"", "\"skillId\":\"warrior.whirl\",\"rank\"", "another skill")]
+    [InlineData("\"slot\":1", "\"slot\":2", "another slot")]
+    [InlineData("\"version\":13", "\"version\":12", "the version sent")]
+    public async Task A_skill_answer_that_doesnt_hold_the_write_is_a_bad_response(string from, string to, string what)
+    {
+        Assert.Contains(from, Echo);
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, Echo.Replace(from, to));
+        using var client = fake.Server();
+        var state = new SkillStateRequest(null, [new LearnedSkillState("warrior.lunge", 2, ["reach"])], [new SkillbarSlot(1, "warrior.lunge")], 12);
+
+        var result = await client.SetSkillsAsync(Samples.CharacterId, state);
+
+        Assert.True(result.Failure == BackendFailure.BadResponse, $"{what}: {result}");
     }
 
     [Fact]

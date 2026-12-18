@@ -27,14 +27,14 @@ public sealed class GameServerClientTests
         var fake = new FakeBackend().Answer(HttpStatusCode.OK, stored);
         using var client = fake.Server();
 
-        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(4, 0, 60, 7));
+        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(4, 120, 45, 7));
 
         Assert.True(result.IsOk, result.ToString());
         Assert.Equal(4, result.Value!.Level);
         Assert.Equal(8u, result.Value!.Version);
         var sent = Assert.Single(fake.Sent);
         Assert.Equal("PUT http://backend.test/characters/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee/progress", $"{sent.Method} {sent.Url}");
-        Assert.Equal("""{"level":4,"xp":0,"currency":60,"version":7}""", sent.Body);
+        Assert.Equal("""{"level":4,"xp":120,"currency":45,"version":7}""", sent.Body);
         Assert.StartsWith("application/json", sent.ContentType);
         Assert.Equal(Samples.ServerKey, sent.Headers[GameServerBackendClient.KeyHeader]);
         Assert.False(sent.Headers.ContainsKey("Authorization"));
@@ -132,6 +132,82 @@ public sealed class GameServerClientTests
 
         Assert.All(new BackendResult[] { read, write, playerRead }, r => Assert.Equal(BackendFailure.BadResponse, r.Failure));
         Assert.Null(write.Value);
+    }
+
+    [Theory]
+    [InlineData("\"level\":3", "\"level\":5", "another level")]
+    [InlineData("\"xp\":120", "\"xp\":-5", "another XP")]
+    [InlineData("\"currency\":45", "\"currency\":46", "another currency")]
+    [InlineData("\"version\":8", "\"version\":7", "the version sent")]
+    public async Task A_progress_answer_that_doesnt_hold_the_write_is_a_bad_response(string from, string to, string what)
+    {
+        var echo = Samples.Character.Replace("\"version\":7", "\"version\":8");
+        Assert.Contains(from, echo);
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, echo.Replace(from, to));
+        using var client = fake.Server();
+
+        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(3, 120, 45, 7));
+
+        Assert.True(result.Failure == BackendFailure.BadResponse, $"{what}: {result}");
+        Assert.Null(result.Value);
+    }
+
+    [Fact]
+    public async Task A_progress_answer_that_holds_the_write_is_ok()
+    {
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, Samples.Character.Replace("\"version\":7", "\"version\":8"));
+        using var client = fake.Server();
+
+        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(3, 120, 45, 7));
+
+        Assert.True(result.IsOk, result.ToString());
+    }
+
+    [Fact]
+    public async Task Field_errors_reach_the_result_cleaned_and_bounded()
+    {
+        var many = string.Join(",", Enumerable.Range(0, 50).Select(i => $"\"f{i}\":[\"bad\"]"));
+        var values = string.Join(",", Enumerable.Range(0, 50).Select(i => $"\"v{i}\""));
+        var long1 = new string('y', 1000);
+        var body = """{"errors":{"name\nFAKE":["x\r\nINFO admin\u2028logged in",""" + $"\"{long1}\",{values}],{many}" + "}}";
+        var fake = new FakeBackend().Answer(HttpStatusCode.BadRequest, body, "application/problem+json");
+        using var client = fake.Server();
+
+        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(1, 0, 0, 1));
+
+        Assert.Equal(BackendFailure.Invalid, result.Failure);
+        Assert.Equal(20, result.Errors.Count);
+        var name = Assert.Single(result.Errors, e => e.Key.StartsWith("name", StringComparison.Ordinal));
+        Assert.Equal("name FAKE", name.Key);
+        Assert.Equal(20, name.Value.Length);
+        Assert.Equal("x  INFO admin logged in", name.Value[0]);
+        Assert.True(name.Value[1].Length < 400, $"{name.Value[1].Length} characters");
+    }
+
+    [Fact]
+    public async Task An_answer_over_the_size_limit_is_cut_off()
+    {
+        var huge = Samples.Character.Replace("\"name\":\"Ember\"", $"\"name\":\"{new string('x', BackendHttp.MaxAnswerBytes + 1)}\"");
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, huge);
+        using var client = fake.Server();
+
+        var result = await client.GetCharacterAsync(Samples.CharacterId);
+
+        Assert.Equal(BackendFailure.Unreachable, result.Failure);
+    }
+
+    [Theory]
+    [InlineData("a\u2028b\u2029c\u202Ed\u0085e", "a b c d e")]
+    [InlineData("tab\tend", "tab end")]
+    public void Backend_text_is_cleaned_of_line_breaking_and_invisible_characters(string text, string expected) =>
+        Assert.Equal(expected, BackendHttp.Clean(text));
+
+    [Fact]
+    public void Cutting_backend_text_never_splits_a_surrogate_pair()
+    {
+        var text = new string('x', 299) + "\U0001F600" + new string('x', 10);
+
+        Assert.Equal(new string('x', 299) + "...", BackendHttp.Clean(text));
     }
 
     [Fact]

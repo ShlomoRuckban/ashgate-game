@@ -28,13 +28,18 @@ public sealed record BackendClientOptions
         {
             throw new ArgumentException("BackendClientOptions.BaseUrl is required: the backend's absolute http or https address.");
         }
-        if (!BaseUrl.IsAbsoluteUri || (BaseUrl.Scheme != Uri.UriSchemeHttp && BaseUrl.Scheme != Uri.UriSchemeHttps))
+        // The address is never quoted back: a key put in this field by mistake would land in a log.
+        if (!BaseUrl.IsAbsoluteUri)
         {
-            throw new ArgumentException($"BackendClientOptions.BaseUrl must be an absolute http or https address, got '{BaseUrl}'.");
+            throw new ArgumentException("BackendClientOptions.BaseUrl must be an absolute http or https address, not a relative one.");
         }
         if (BaseUrl.UserInfo.Length > 0 || BaseUrl.Query.Length > 0 || BaseUrl.Fragment.Length > 0)
         {
             throw new ArgumentException("BackendClientOptions.BaseUrl must not carry user info, a query or a fragment.");
+        }
+        if (BaseUrl.Scheme != Uri.UriSchemeHttp && BaseUrl.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new ArgumentException("BackendClientOptions.BaseUrl must be an http or https address.");
         }
         var text = BaseUrl.GetLeftPart(UriPartial.Path);
         return new Uri(text.EndsWith('/') ? text : text + "/");

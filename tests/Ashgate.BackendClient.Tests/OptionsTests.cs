@@ -31,6 +31,18 @@ public sealed class OptionsTests
         Assert.DoesNotContain("pw", e.Message);
     }
 
+    [Theory]
+    [InlineData("s3cr3t-key-in-the-url-field")]
+    [InlineData("ftp://svc:s3cr3t-key-in-the-url-field@backend.test/")]
+    public void A_bad_base_url_is_never_quoted_back(string url)
+    {
+        var options = new BackendClientOptions { BaseUrl = new Uri(url, UriKind.RelativeOrAbsolute) };
+
+        var e = Assert.Throws<ArgumentException>(() => new GameServerBackendClient(options, "http://127.0.0.1:5290/"));
+
+        Assert.DoesNotContain("s3cr3t", e.Message);
+    }
+
     [Fact]
     public void A_timeout_too_long_for_http_fails_at_construction_naming_it()
     {

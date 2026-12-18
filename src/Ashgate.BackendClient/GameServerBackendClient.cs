@@ -54,10 +54,11 @@ public sealed class GameServerBackendClient : IDisposable
     /// or keeps the old version, is a <see cref="BackendFailure.BadResponse"/>.
     /// Only <see cref="BackendFailure.Invalid"/>, <see cref="BackendFailure.Unauthorized"/>, <see cref="BackendFailure.Forbidden"/>,
     /// <see cref="BackendFailure.NotFound"/>, <see cref="BackendFailure.Conflict"/> and <see cref="BackendFailure.Rejected"/> mean
-    /// nothing was stored by this call; after an earlier write that may have been stored, a Conflict may be that write
-    /// landing. Any other failure, or cancelling the call, may have stored the write. Before applying a gain again,
-    /// read the character and compare it with what was sent: equal level, XP and currency means the write landed. The values
-    /// are absolute, so a new write starts from the fresh read, never from totals held before it.
+    /// nothing was stored by this call. Any other failure, or cancelling the call, may have stored the write, possibly later
+    /// than a fresh read shows. So after such a failure, send the exact same request again (same values and version) until
+    /// the outcome is clear: the version lets at most one of them be stored, and with one writer per character a
+    /// Conflict on the resend means the first one landed. Never fold new gains into a write while an earlier one's outcome
+    /// is unknown. The values are absolute, so a new write starts from the last stored state, never from older totals.
     /// </summary>
     public async Task<BackendResult<CharacterResponse>> SetProgressAsync(Guid id, ProgressRequest progress, CancellationToken ct = default)
     {

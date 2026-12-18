@@ -117,6 +117,40 @@ public sealed class GameServerClientTests
     }
 
     [Fact]
+    public async Task A_character_answer_for_another_id_is_a_bad_response()
+    {
+        var other = Samples.Character.Replace("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", "bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee");
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, other).Answer(HttpStatusCode.OK, other);
+        using var client = fake.Server();
+        var player = new FakeBackend();
+        using var playerClient = Samples.LoggedIn(player);
+        player.Answer(HttpStatusCode.OK, other);
+
+        var read = await client.GetCharacterAsync(Samples.CharacterId);
+        var write = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(2, 0, 0, 7));
+        var playerRead = await playerClient.GetCharacterAsync(Samples.CharacterId);
+
+        Assert.All(new BackendResult[] { read, write, playerRead }, r => Assert.Equal(BackendFailure.BadResponse, r.Failure));
+        Assert.Null(write.Value);
+    }
+
+    [Fact]
+    public async Task Problem_text_reaches_the_message_as_one_bounded_line()
+    {
+        var title = @"Bad\nFAKE LOG LINE: forged\r\n" + new string('x', 1000);
+        var fake = new FakeBackend().Answer(HttpStatusCode.BadRequest, $$"""{"title":"{{title}}"}""", "application/problem+json");
+        using var client = fake.Server();
+
+        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(1, 0, 0, 1));
+
+        Assert.Equal(BackendFailure.Invalid, result.Failure);
+        Assert.DoesNotContain('\n', result.Message!);
+        Assert.DoesNotContain('\r', result.Message!);
+        Assert.Contains("Bad FAKE LOG LINE: forged", result.Message);
+        Assert.True(result.Message!.Length < 400, $"{result.Message.Length} characters");
+    }
+
+    [Fact]
     public async Task The_key_never_shows_in_a_result()
     {
         var fake = new FakeBackend()

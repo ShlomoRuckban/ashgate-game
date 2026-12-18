@@ -156,7 +156,7 @@ internal sealed class BackendHttp : IDisposable
             _ => BackendFailure.UnexpectedStatus,
         };
         var problem = await ReadProblemAsync(answer, ct).ConfigureAwait(false);
-        var text = problem is null ? null : string.Join(" ", new[] { problem.Title, problem.Detail }.Where(s => !string.IsNullOrWhiteSpace(s)));
+        var text = problem is null ? null : Clean(string.Join(" ", new[] { problem.Title, problem.Detail }.Where(s => !string.IsNullOrWhiteSpace(s))));
         var message = $"{op.Method} {op.PathTemplate}: {status}" + (string.IsNullOrEmpty(text) ? "." : $" {text}");
         return BackendResult.Fail(kind, status, message, problem?.Errors);
     }
@@ -200,6 +200,21 @@ internal sealed class BackendHttp : IDisposable
             return null;
         }
     }
+
+    private const int MaxProblemText = 300;
+
+    // The backend's words go into logs: one line, bounded, so an answer can't forge or flood log lines.
+    private static string Clean(string text)
+    {
+        var line = new string(text.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+        return line.Length <= MaxProblemText ? line : line[..MaxProblemText] + "...";
+    }
+
+    /// <summary>A character answer for another id than the one asked for is a <see cref="BackendFailure.BadResponse"/>.</summary>
+    public static BackendResult<CharacterResponse> ForCharacter(BackendResult<CharacterResponse> result, Guid id, BackendOperation op) =>
+        result.IsOk && result.Value!.Id != id
+            ? BackendResult<CharacterResponse>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status, $"{op.Method} {op.PathTemplate}: the answer is for another character."))
+            : result;
 
     private static string? StringOrNull(JsonElement obj, string name) =>
         obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

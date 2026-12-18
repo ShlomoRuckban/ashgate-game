@@ -5,7 +5,7 @@ namespace Ashgate.BackendClient;
 /// Sends the server key as <c>X-Game-Server-Key</c>; never a session. Game clients never hold a server key, so they never
 /// make one of these. Safe to call from several tasks at once (the key never changes).
 /// Calls return a <see cref="BackendResult"/> instead of throwing; only a bad argument (null, or a skill write with null
-/// entries or an undefined class), the caller's own cancellation, or disposing the client during a call throws.
+/// entries or an undefined class), the caller's own cancellation, or disposing the client during or before a call throws.
 /// </summary>
 public sealed class GameServerBackendClient : IDisposable
 {
@@ -41,8 +41,10 @@ public sealed class GameServerBackendClient : IDisposable
     }
 
     /// <summary>Any character, whichever account owns it.</summary>
-    public Task<BackendResult<CharacterResponse>> GetCharacterAsync(Guid id, CancellationToken ct = default) =>
-        _http.SendAsync<CharacterResponse>(BackendOperations.ServerGetCharacter, id, null, Authorize, ct);
+    public async Task<BackendResult<CharacterResponse>> GetCharacterAsync(Guid id, CancellationToken ct = default) =>
+        BackendHttp.ForCharacter(
+            await _http.SendAsync<CharacterResponse>(BackendOperations.ServerGetCharacter, id, null, Authorize, ct).ConfigureAwait(false),
+            id, BackendOperations.ServerGetCharacter);
 
     /// <summary>
     /// Sets a character's level, XP and currency. <paramref name="progress"/> carries the <see cref="CharacterResponse.Version"/>
@@ -51,10 +53,11 @@ public sealed class GameServerBackendClient : IDisposable
     /// before it. On success the result holds the stored character with its new version. <see cref="BackendFailure.Unreachable"/>
     /// doesn't mean nothing was stored: the write may have landed before the answer was lost (a retry then gets a conflict).
     /// </summary>
-    public Task<BackendResult<CharacterResponse>> SetProgressAsync(Guid id, ProgressRequest progress, CancellationToken ct = default)
+    public async Task<BackendResult<CharacterResponse>> SetProgressAsync(Guid id, ProgressRequest progress, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(progress);
-        return _http.SendAsync<CharacterResponse>(BackendOperations.SetProgress, id, progress, Authorize, ct);
+        var result = await _http.SendAsync<CharacterResponse>(BackendOperations.SetProgress, id, progress, Authorize, ct).ConfigureAwait(false);
+        return BackendHttp.ForCharacter(result, id, BackendOperations.SetProgress);
     }
 
     /// <summary>Any character's skill tree state.</summary>

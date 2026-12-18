@@ -116,6 +116,7 @@ MpCost = 18
 CooldownTicks = 960
 Frames = SubResource("Resource_frames")
 Hits = [SubResource("Resource_hit1"), SubResource("Resource_hit2")]
+CancelInto = PackedStringArray("warrior.dash_cut")
 CancelledByAttacks = 3
 MaxRank = 5
 Ranks = [SubResource("Resource_rank2"), SubResource("Resource_rank3"), SubResource("Resource_rank4"), SubResource("Resource_rank5")]

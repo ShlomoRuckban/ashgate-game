@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Combat.Damage;
 using Ashgate.Controls;
@@ -106,6 +107,129 @@ public sealed class TwinCrossHitsDummyScenario : SwordOnlyBranchSkillScenario
         ctx.Log($"dummy z {_dummyStartZ:0.00} -> {z:0.00}");
         return _dummyStartZ - z >= 1f;
     });
+}
+
+/// <summary>
+/// Rapid cuts on key 1, then dash cut's key 2 seen by gameplay on rapid cuts' tick 16, before its cancel window (18): the press
+/// waits, and dash cut cuts rapid cuts short on tick 18 exactly, before its end. The dummy stands aside.
+/// </summary>
+public sealed class RapidCutsCancelsIntoDashCutScenario : Scenario
+{
+    private const int Last = 100;
+    // A key sent while a step sees tick T reaches gameplay on tick T + 2.
+    private const int SendAtTick = 14;
+
+    private int _sentAtTick = -1;
+    private int _sentFrame = -1;
+    private int _lastRapidTick = -1;
+    private int _dashFrame = -1;
+
+    public override string Name => "rapid_cuts_cancels_into_dash_cut";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                DummySetup.MoveAside(ctx);
+                SparringSetup.Quiet(ctx);
+                DodgeSetup.Place(ctx, new Vector3(2f, 0, 2f));
+                KeySkills.Learn(ctx, BranchBSkills.RapidCutsId, 1);
+                KeySkills.Learn(ctx, BranchBSkills.DashCutId, 2);
+            }, "dummy aside; rapid cuts on key 1, dash cut on key 2")
+            .Tap(10, InputActions.Skill(1));
+        for (var f = 1; f <= Last; f++) s.At(f, Watch, "watch the chain");
+        s.Check(Last, "dash cut's key reached gameplay on rapid cuts tick 16, and dash cut started on tick 18, before rapid cuts' end", ctx =>
+        {
+            var rapid = KeySkills.Use(ctx, BranchBSkills.RapidCutsId);
+            var window = rapid.Frames.CancelWindow;
+            ctx.Log($"key sent at rapid cuts tick {_sentAtTick} (frame {_sentFrame}), last rapid cuts tick {_lastRapidTick}, dash cut from frame {_dashFrame}; "
+                + $"cancel window {window.Start}-{window.End}, rapid cuts {rapid.TotalTicks} ticks");
+            // The step on a frame sees the tick before the one the motor runs next: dash cut started on the tick after the last one seen.
+            return _sentAtTick == SendAtTick && window.Start == 18 && _dashFrame > 0 && _lastRapidTick + 1 == 18 && 18 < rapid.TotalTicks;
+        });
+        s.End(Last);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        var chain = LaunchWatch.Player(ctx).Motor.Chain;
+        if (_sentFrame >= 0 && ctx.Frame == _sentFrame + 1) ctx.SendNextFrame(InputActions.Skill(2), false);
+        if (chain.Skill?.Id == BranchBSkills.RapidCutsId)
+        {
+            _lastRapidTick = chain.Tick;
+            if (_sentFrame < 0 && chain.Tick == SendAtTick)
+            {
+                _sentFrame = ctx.Frame;
+                _sentAtTick = chain.Tick;
+                ctx.SendNextFrame(InputActions.Skill(2), true);
+            }
+        }
+        if (_dashFrame < 0 && chain.Skill?.Id == BranchBSkills.DashCutId) _dashFrame = ctx.Frame;
+    }
+}
+
+/// <summary>
+/// The branch's chain on the dummy from 1 m: rapid cuts, twin cross pressed during it, dash cut pressed during twin cross. Each
+/// next skill cuts the one before short (its cancels), and all of dash cut's cuts land after twin cross's knockback.
+/// </summary>
+public sealed class BranchBChainScenario : Scenario
+{
+    private const int Last = 160;
+    private const int SendAtTick = 12;
+
+    private readonly LaunchWatch _watch = new();
+    private readonly List<string> _order = [];
+    private readonly Dictionary<string, int> _lastTick = [];
+    private readonly HashSet<string> _sentFrom = [];
+    private int _releaseFrame = -1;
+    private int _releaseSlot;
+
+    public override string Name => "branch_b_chain_hits_dummy";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _watch.Setup(ctx, LaunchWatch.Start);
+                KeySkills.Learn(ctx, BranchBSkills.RapidCutsId, 1);
+                KeySkills.Learn(ctx, BranchBSkills.TwinCrossId, 2);
+                KeySkills.Learn(ctx, BranchBSkills.DashCutId, 3);
+            }, "player 1 m in front of the dummy; rapid cuts, twin cross, dash cut on keys 1 to 3")
+            .Tap(10, InputActions.Skill(1));
+        LaunchWatch.EveryFrame(s, _watch, 1, Last, Watch);
+        s.Check(Last, "the three skills ran in order, each cut short by the next, and all of dash cut's cuts landed", ctx =>
+        {
+            var rapid = KeySkills.Use(ctx, BranchBSkills.RapidCutsId);
+            var twin = KeySkills.Use(ctx, BranchBSkills.TwinCrossId);
+            var dash = KeySkills.Use(ctx, BranchBSkills.DashCutId);
+            var dashHits = _watch.Hits.Count(h => h.Hit.Outcome == HitOutcome.Hit && h.Hit.AttackId.StartsWith(BranchBSkills.DashCutId + ".", System.StringComparison.Ordinal));
+            ctx.Log($"order {string.Join(" > ", _order)}; last ticks {string.Join(", ", _lastTick.Select(t => $"{t.Key} {t.Value}"))}; "
+                + $"rapid cuts {rapid.TotalTicks} ticks, twin cross {twin.TotalTicks}; dash cut hits {dashHits} of {dash.Hits.Count}; "
+                + $"hits: {string.Join(", ", _watch.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Outcome}"))}");
+            return _order.SequenceEqual([BranchBSkills.RapidCutsId, BranchBSkills.TwinCrossId, BranchBSkills.DashCutId])
+                && _lastTick[BranchBSkills.RapidCutsId] + 1 < rapid.TotalTicks && _lastTick[BranchBSkills.TwinCrossId] + 1 < twin.TotalTicks
+                && dashHits == dash.Hits.Count;
+        });
+        s.End(Last);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        if (ctx.Frame == _releaseFrame) ctx.SendNextFrame(InputActions.Skill(_releaseSlot), false);
+        var chain = LaunchWatch.Player(ctx).Motor.Chain;
+        if (chain.Skill?.Id is not { } id) return;
+        if (_order.Count == 0 || _order[^1] != id) _order.Add(id);
+        _lastTick[id] = chain.Tick;
+        var next = id == BranchBSkills.RapidCutsId ? 2 : id == BranchBSkills.TwinCrossId ? 3 : 0;
+        if (next > 0 && chain.Tick == SendAtTick && _sentFrom.Add(id))
+        {
+            ctx.SendNextFrame(InputActions.Skill(next), true);
+            _releaseFrame = ctx.Frame + 1;
+            _releaseSlot = next;
+        }
+    }
 }
 
 /// <summary>

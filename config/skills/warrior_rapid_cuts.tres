@@ -65,7 +65,7 @@ KnockbackTicks = 4
 script = ExtResource("2_hit")
 WindowStart = 13
 WindowEnd = 14
-Damage = 5
+Damage = 4
 HitboxOffset = Vector3(0, 1, -1.1)
 HitboxSize = Vector3(2.4, 1.6, 2.2)
 Kind = 0
@@ -77,7 +77,7 @@ KnockbackTicks = 4
 script = ExtResource("2_hit")
 WindowStart = 16
 WindowEnd = 17
-Damage = 4
+Damage = 6
 HitboxOffset = Vector3(0, 1, -1.1)
 HitboxSize = Vector3(2.4, 1.6, 2.2)
 Kind = 0
@@ -88,18 +88,18 @@ KnockbackTicks = 6
 [sub_resource type="Resource" id="Resource_rank2"]
 script = ExtResource("4_rank")
 CooldownTicks = 540
-HitDamage = PackedInt32Array(5, 5, 5)
+HitDamage = PackedInt32Array(4, 5, 5)
 
 [sub_resource type="Resource" id="Resource_rank3"]
 script = ExtResource("4_rank")
 MpCost = 11
-CooldownTicks = 520
+CooldownTicks = 500
 ExtraHits = [SubResource("Resource_hit4")]
 
 [sub_resource type="Resource" id="Resource_rank4"]
 script = ExtResource("4_rank")
-CooldownTicks = 500
-HitDamage = PackedInt32Array(5, 5, 6, 6)
+CooldownTicks = 470
+HitDamage = PackedInt32Array(5, 5, 5, 5)
 
 [sub_resource type="Resource" id="Resource_rank5"]
 script = ExtResource("4_rank")

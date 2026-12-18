@@ -36,7 +36,7 @@ internal sealed class ExactEnumConverterFactory : JsonConverterFactory
 /// <summary>Date-times as the contract's date-time: a full date and time with an explicit offset, never read as local time.</summary>
 internal sealed partial class OffsetDateTimeConverter : JsonConverter<DateTimeOffset>
 {
-    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})$")]
+    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?(Z|[+-]\d{2}:\d{2})\z")]
     private static partial Regex Format();
 
     public override DateTimeOffset Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)

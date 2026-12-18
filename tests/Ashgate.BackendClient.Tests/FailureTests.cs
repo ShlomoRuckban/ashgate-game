@@ -24,6 +24,7 @@ public sealed class FailureTests
         { "date-time without offset", Samples.Character.Replace("2026-12-18T10:05:00.123456+00:00", "2026-12-18T10:05:00.123456") },
         { "date only", Samples.Character.Replace("2026-12-18T10:05:00.123456+00:00", "2026-12-18") },
         { "property in another case", Samples.Character.Replace("\"name\"", "\"NAME\"") },
+        { "date-time with a trailing line break", Samples.Character.Replace("2026-12-18T10:05:00.123456+00:00", "2026-12-18T10:05:00.123456+00:00\\n") },
         { "repeated property", Samples.Character.Replace("\"version\":7", "\"version\":7,\"version\":9") },
     };
 
@@ -134,6 +135,20 @@ public sealed class FailureTests
         Assert.Equal(BackendFailure.Invalid, oddErrors.Failure);
         Assert.Equal(["XP can't be negative."], oddErrors.Errors["xp"]);
         Assert.False(oddErrors.Errors.ContainsKey("level"));
+    }
+
+    [Theory]
+    [InlineData("""{"title":"\ud800bad"}""")]
+    [InlineData("""{"errors":{"name":["\udc00x"]}}""")]
+    [InlineData("""{"errors":{"\ud800":["x"]}}""")]
+    public async Task A_problem_body_with_a_broken_character_keeps_its_kind_without_throwing(string body)
+    {
+        var fake = new FakeBackend().Answer(HttpStatusCode.BadRequest, body, "application/problem+json");
+        using var client = fake.Server();
+
+        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(1, 0, 0, 1));
+
+        Assert.Equal(BackendFailure.Invalid, result.Failure);
     }
 
     [Fact]

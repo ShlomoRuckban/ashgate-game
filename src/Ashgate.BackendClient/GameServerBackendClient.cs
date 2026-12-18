@@ -14,15 +14,21 @@ public sealed class GameServerBackendClient : IDisposable
 
     /// <param name="options">The backend's address and timeout.</param>
     /// <param name="serverKey">One of the backend's <c>GameServers:Keys</c>, from the server's own configuration. Never logged.</param>
+    public GameServerBackendClient(BackendClientOptions options, string serverKey)
+        : this(options, serverKey, null)
+    {
+    }
+
+    // Internal: only the client's own handler is known to refuse redirects, which would carry the key to another host.
     /// <param name="handler">A handler to send through (tests); the client doesn't dispose it. Null: the client makes and owns its own.</param>
-    public GameServerBackendClient(BackendClientOptions options, string serverKey, HttpMessageHandler? handler = null)
+    internal GameServerBackendClient(BackendClientOptions options, string serverKey, HttpMessageHandler? handler)
     {
         if (string.IsNullOrWhiteSpace(serverKey))
         {
             throw new ArgumentException("A game server key is required (the backend's GameServers:Keys).", nameof(serverKey));
         }
         // Checked here so a bad key can't make every call throw or look like a network fault. The message never echoes it.
-        if (serverKey.Any(c => c is < '!' or > '~'))
+        if (!HeaderValue.IsSafe(serverKey))
         {
             throw new ArgumentException(
                 "The game server key must be printable ASCII with no spaces or line breaks (check for a trailing newline in its config).",

@@ -13,25 +13,32 @@ namespace Ashgate.BackendClient;
 public sealed class PlayerBackendClient : IDisposable
 {
     private readonly BackendHttp _http;
-    private string? _token;
+
+    // One reference, swapped whole, so a reader never sees a token from one login with the account of another.
+    private volatile Session? _session;
 
     /// <param name="options">The backend's address and timeout.</param>
+    public PlayerBackendClient(BackendClientOptions options)
+        : this(options, null)
+    {
+    }
+
     /// <param name="handler">A handler to send through (tests); the client doesn't dispose it. Null: the client makes and owns its own.</param>
-    public PlayerBackendClient(BackendClientOptions options, HttpMessageHandler? handler = null)
+    internal PlayerBackendClient(BackendClientOptions options, HttpMessageHandler? handler)
     {
         _http = new BackendHttp(options, handler);
     }
 
-    public bool IsLoggedIn => _token is not null;
+    public bool IsLoggedIn => _session is not null;
 
     /// <summary>For the live check's raw calls only; never logged.</summary>
-    internal string? SessionToken => _token;
+    internal string? SessionToken => _session?.Token;
 
     /// <summary>The account of the current session, as the login returned it.</summary>
-    public AccountResponse? Account { get; private set; }
+    public AccountResponse? Account => _session?.Account;
 
     /// <summary>When the current session expires, as the login returned it.</summary>
-    public DateTimeOffset? SessionExpiresAt { get; private set; }
+    public DateTimeOffset? SessionExpiresAt => _session?.ExpiresAt;
 
     /// <summary>
     /// Logs in by name (dev login): the first login creates the account. On success the session replaces any earlier one.
@@ -47,9 +54,12 @@ public sealed class PlayerBackendClient : IDisposable
             return BackendResult<AccountResponse>.From(result);
         }
         var login = result.Value!;
-        _token = login.Token;
-        Account = login.Account;
-        SessionExpiresAt = login.ExpiresAt;
+        if (!HeaderValue.IsSafe(login.Token))
+        {
+            return BackendResult<AccountResponse>.From(BackendResult.Fail(
+                BackendFailure.BadResponse, result.Status, "POST /auth/dev-login: the session token is empty or can't go in a header."));
+        }
+        _session = new Session(login.Token, login.Account, login.ExpiresAt);
         return BackendResult<AccountResponse>.Ok(login.Account, result.Status!.Value);
     }
 
@@ -60,12 +70,12 @@ public sealed class PlayerBackendClient : IDisposable
         {
             return none;
         }
-        var sent = _token;
+        var sent = _session;
         var result = await _http.SendAsync(BackendOperations.Logout, null, null, Authorize, ct).ConfigureAwait(false);
         // A login that finished while this logout was out keeps its own session.
-        if ((result.IsOk || result.Failure == BackendFailure.Unauthorized) && _token == sent)
+        if (result.IsOk || result.Failure == BackendFailure.Unauthorized)
         {
-            ClearSession();
+            Interlocked.CompareExchange(ref _session, null, sent);
         }
         return result;
     }
@@ -116,18 +126,13 @@ public sealed class PlayerBackendClient : IDisposable
         return await _http.SendAsync<SkillStateResponse>(BackendOperations.GetSkills, characterId, null, Authorize, ct).ConfigureAwait(false);
     }
 
-    private BackendResult? NotLoggedIn(BackendOperation op) => _token is null
+    private BackendResult? NotLoggedIn(BackendOperation op) => _session is null
         ? BackendResult.Fail(BackendFailure.Unauthorized, null, $"{op.Method} {op.PathTemplate}: not logged in.")
         : null;
 
-    private void Authorize(HttpRequestHeaders headers) => headers.Authorization = new AuthenticationHeaderValue("Bearer", _token);
-
-    private void ClearSession()
-    {
-        _token = null;
-        Account = null;
-        SessionExpiresAt = null;
-    }
+    private void Authorize(HttpRequestHeaders headers) => headers.Authorization = new AuthenticationHeaderValue("Bearer", _session?.Token);
 
     public void Dispose() => _http.Dispose();
+
+    private sealed record Session(string Token, AccountResponse Account, DateTimeOffset ExpiresAt);
 }

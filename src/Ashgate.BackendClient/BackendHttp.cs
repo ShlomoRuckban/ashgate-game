@@ -193,7 +193,9 @@ internal sealed class BackendHttp : IDisposable
             }
             return new Problem(StringOrNull(root, "title"), StringOrNull(root, "detail"), errors);
         }
-        catch (Exception e) when (e is JsonException or HttpRequestException or IOException || (e is TaskCanceledException && !ct.IsCancellationRequested))
+        // InvalidOperationException: a string with a broken UTF-16 character.
+        catch (Exception e) when (e is JsonException or HttpRequestException or IOException or InvalidOperationException
+            || (e is TaskCanceledException && !ct.IsCancellationRequested))
         {
             return null;
         }

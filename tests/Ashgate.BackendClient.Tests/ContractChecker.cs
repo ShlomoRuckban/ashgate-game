@@ -18,12 +18,66 @@ public static class ContractChecker
     public static List<string> Check(JsonObject contract)
     {
         var problems = new List<string>();
+        CheckSchemes(contract, problems);
         foreach (var op in BackendOperations.All)
         {
             CheckOperation(contract, op, problems);
         }
+        CheckProgressWrites(contract, problems);
         return problems;
     }
+
+    // How each credential is sent: the client puts the session in Authorization: Bearer and the key in its own header.
+    private static void CheckSchemes(JsonObject contract, List<string> problems)
+    {
+        var schemes = contract["components"]?["securitySchemes"];
+        var session = schemes?["Session"];
+        if ((string?)session?["type"] != "http" || !string.Equals((string?)session?["scheme"], "bearer", StringComparison.OrdinalIgnoreCase))
+        {
+            problems.Add("Session: the client sends it as Authorization: Bearer, the contract's scheme differs.");
+        }
+        var server = schemes?["GameServer"];
+        if ((string?)server?["type"] != "apiKey" || (string?)server?["in"] != "header" || (string?)server?["name"] != GameServerBackendClient.KeyHeader)
+        {
+            problems.Add($"GameServer: the client sends it as the header {GameServerBackendClient.KeyHeader}, the contract's scheme differs.");
+        }
+    }
+
+    // Clients never write progress: any write in the whole contract whose body carries progress or skill state must take
+    // the server key only, whether or not this client calls it.
+    private static readonly HashSet<string> ProgressFields = ["level", "xp", "currency", "skills", "skillbar", "advancedClass"];
+
+    private static void CheckProgressWrites(JsonObject contract, List<string> problems)
+    {
+        foreach (var (path, item) in contract["paths"] as JsonObject ?? [])
+        {
+            foreach (var (method, node) in item as JsonObject ?? [])
+            {
+                if (method is "get" or "parameters" || node is not JsonObject spec
+                    || spec["requestBody"]?["content"]?["application/json"]?["schema"] is not JsonNode schema)
+                {
+                    continue;
+                }
+                if ((string?)schema["$ref"] is { } reference)
+                {
+                    schema = contract["components"]?["schemas"]?[reference.Split('/')[^1]] ?? schema;
+                }
+                var fields = (schema["properties"] as JsonObject ?? []).Select(kv => kv.Key).Where(ProgressFields.Contains).ToList();
+                var ways = Ways(contract, spec);
+                if (fields.Count > 0 && (ways.Count == 0 || ways.Any(w => w.Count != 1 || !w.Contains("GameServer"))))
+                {
+                    problems.Add($"{method.ToUpperInvariant()} {path}: writes {string.Join(", ", fields)} but takes more than the server key.");
+                }
+            }
+        }
+    }
+
+    // Each entry of `security` is one way in; the schemes inside an entry are all required together. An operation
+    // without its own `security` takes the document's.
+    private static List<HashSet<string>> Ways(JsonObject contract, JsonObject spec) =>
+        (spec["security"] ?? contract["security"]) is JsonArray security
+            ? security.OfType<JsonObject>().Select(o => o.Select(kv => kv.Key).ToHashSet()).ToList()
+            : [];
 
     private static void CheckOperation(JsonObject contract, BackendOperation op, List<string> problems)
     {
@@ -34,10 +88,7 @@ public static class ContractChecker
             return;
         }
 
-        // Each entry of `security` is one way in; the schemes inside an entry are all required together.
-        var ways = spec["security"] is JsonArray security
-            ? security.OfType<JsonObject>().Select(o => o.Select(kv => kv.Key).ToHashSet()).ToList()
-            : [];
+        var ways = Ways(contract, spec);
         var anonymous = ways.Count == 0 || ways.Any(w => w.Count == 0);
         var shown = ways.Count == 0 ? "none" : string.Join(" | ", ways.Select(w => w.Count == 0 ? "{}" : string.Join("+", w.Order())));
         if (op.Scheme is null)
@@ -287,7 +338,8 @@ public static class ContractChecker
     private static (string? Type, bool Nullable) TypeOf(JsonNode schema) => schema["type"] switch
     {
         JsonValue v => ((string?)v, false),
-        JsonArray a => (a.Select(n => (string?)n).FirstOrDefault(t => t != "null"), a.Any(n => (string?)n == "null")),
+        // Two non-null types (["integer", "string"]) show joined, so they never match a single client type.
+        JsonArray a => (string.Join("|", a.Select(n => (string?)n).Where(t => t != "null")), a.Any(n => (string?)n == "null")),
         _ => (null, false),
     };
 

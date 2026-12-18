@@ -226,6 +226,26 @@ public sealed class PlayerClientTests
         Assert.Equal("Wren", client.Account!.Name);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("tok\\r\\nX: 1")]
+    [InlineData("tokén")]
+    [InlineData("tok en")]
+    public async Task A_login_token_that_cant_go_in_a_header_is_a_bad_response_and_keeps_the_old_session(string token)
+    {
+        var fake = new FakeBackend();
+        using var client = Samples.LoggedIn(fake);
+        fake.Answer(HttpStatusCode.OK, Samples.Login.Replace(Samples.Token, token).Replace("Rowan", "Wren"))
+            .Answer(HttpStatusCode.OK, Samples.Account);
+
+        var result = await client.DevLoginAsync("Wren");
+        await client.GetMeAsync();
+
+        Assert.Equal(BackendFailure.BadResponse, result.Failure);
+        Assert.Equal("Rowan", client.Account!.Name);
+        Assert.Equal($"Bearer {Samples.Token}", fake.Sent[1].Headers["Authorization"]);
+    }
+
     [Fact]
     public async Task A_second_login_replaces_the_session()
     {

@@ -1,3 +1,5 @@
+using Ashgate.Combat.Items;
+
 namespace Ashgate.Combat.Skills;
 
 /// <summary>What a skill tree action did, or why it was refused.</summary>
@@ -138,13 +140,20 @@ public sealed class SkillTree
 
     /// <summary>
     /// Every effect a use snapshot takes, in order: the learned passives' (<see cref="Passives"/>) with the running buffs'
-    /// damage percent added to theirs, so the two round once as a basic attack's do, then <see cref="Effects"/>.
+    /// and the items' damage percents (<see cref="ItemSkillEffect"/>) added to theirs, so they all round once, then
+    /// <see cref="Effects"/> with the items' damage taken out.
     /// </summary>
-    public IReadOnlyList<SkillEffect> UseEffects => _useEffects ??=
-    [
-        .. (Passives with { DamagePercent = Math.Min(SkillData.MaxDamagePercent, Passives.DamagePercent + BuffDamagePercent) }).SkillEffects,
-        .. Effects,
-    ];
+    public IReadOnlyList<SkillEffect> UseEffects => _useEffects ??= BuildUseEffects();
+
+    private IReadOnlyList<SkillEffect> BuildUseEffects()
+    {
+        var damage = (long)Passives.DamagePercent + BuffDamagePercent + Effects.OfType<ItemSkillEffect>().Sum(e => (long)e.DamagePercent);
+        return
+        [
+            .. (Passives with { DamagePercent = (int)Math.Clamp(damage, 0, SkillData.MaxDamagePercent) }).SkillEffects,
+            .. Effects.Select(e => e is ItemSkillEffect { DamagePercent: not 0 } item ? item with { DamagePercent = 0 } : e),
+        ];
+    }
 
     /// <summary>
     /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="UseEffects"/>. The

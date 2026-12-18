@@ -93,11 +93,40 @@ public sealed class PlayerClientTests
     }
 
     [Fact]
+    public async Task Me_for_another_account_is_a_bad_response()
+    {
+        var fake = new FakeBackend();
+        using var client = Samples.LoggedIn(fake);
+        fake.Answer(HttpStatusCode.OK, """{"id":"99999999-2222-3333-4444-555555555555","name":"Other","role":"Admin","createdAt":"2026-12-18T10:00:00+00:00"}""");
+
+        var result = await client.GetMeAsync();
+
+        Assert.Equal(BackendFailure.BadResponse, result.Failure);
+        Assert.Equal("Rowan", client.Account!.Name);
+    }
+
+    [Fact]
+    public async Task A_body_that_fails_to_parse_reaches_the_message_as_one_bounded_line()
+    {
+        var fake = new FakeBackend();
+        using var client = Samples.LoggedIn(fake);
+        var key = "evil\\nFORGED LOG LINE\\r\\n" + new string('x', 5000);
+        fake.Answer(HttpStatusCode.OK, "{\"" + key + "\": tru}");
+
+        var result = await client.GetMeAsync();
+
+        Assert.Equal(BackendFailure.BadResponse, result.Failure);
+        Assert.DoesNotContain('\n', result.Message!);
+        Assert.DoesNotContain('\r', result.Message!);
+        Assert.True(result.Message!.Length < 400, $"{result.Message.Length} characters");
+    }
+
+    [Fact]
     public async Task List_reads_every_character_in_order()
     {
         var fake = new FakeBackend();
         using var client = Samples.LoggedIn(fake);
-        var second = Samples.Character.Replace("Ember", "Cinder").Replace("aaaaaaaa", "bbbbbbbb").Replace("\"advancedClass\":null", "\"advancedClass\":\"Vanguard\"");
+        var second = Samples.Character.Replace("Ember", "Cinder").Replace("aaaaaaaa", "bbbbbbbb").Replace("\"advancedClass\":null", "\"advancedClass\":\"BranchA\"");
         fake.Answer(HttpStatusCode.OK, $"[{Samples.Character},{second}]");
 
         var result = await client.ListCharactersAsync();
@@ -107,7 +136,7 @@ public sealed class PlayerClientTests
         var first = result.Value![0];
         Assert.Equal(new CharacterResponse(Samples.CharacterId, "Ember", CharacterClass.Warrior, null, 3, 120, 45,
             new DateTimeOffset(2026, 12, 18, 10, 5, 0, TimeSpan.Zero).AddTicks(1234560), 7u), first);
-        Assert.Equal("Vanguard", result.Value![1].AdvancedClass);
+        Assert.Equal("BranchA", result.Value![1].AdvancedClass);
     }
 
     [Fact]

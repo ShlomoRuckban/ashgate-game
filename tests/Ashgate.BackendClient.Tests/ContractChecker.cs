@@ -92,6 +92,13 @@ public static class ContractChecker
                     {
                         problems.Add($"{name}: a read takes a body.");
                     }
+                    var readWays = Ways(contract, spec);
+                    var serverOnly = readWays.Count > 0 && readWays.All(w => w.Count == 1 && w.Contains("GameServer"));
+                    var parameters = (item["parameters"] as JsonArray ?? []).Concat(spec["parameters"] as JsonArray ?? []);
+                    if (!serverOnly && parameters.Any(p => !(p?["in"]?.GetValue<string>() == "path" && p?["name"]?.GetValue<string>() == "id")))
+                    {
+                        problems.Add($"{name}: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state).");
+                    }
                     continue;
                 }
                 var ways = Ways(contract, spec);

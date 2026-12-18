@@ -53,7 +53,8 @@ public sealed class GameServerBackendClient : IDisposable
     /// or keeps the old version, is a <see cref="BackendFailure.BadResponse"/>.
     /// Only <see cref="BackendFailure.Invalid"/>, <see cref="BackendFailure.Unauthorized"/>, <see cref="BackendFailure.Forbidden"/>,
     /// <see cref="BackendFailure.NotFound"/>, <see cref="BackendFailure.Conflict"/> and <see cref="BackendFailure.Rejected"/> mean
-    /// nothing was stored. Any other failure, or cancelling the call, may have stored the write. Before applying a gain again,
+    /// nothing was stored by this call; after an earlier write that may have been stored, a Conflict may be that write
+    /// landing. Any other failure, or cancelling the call, may have stored the write. Before applying a gain again,
     /// read the character and compare it with what was sent: equal level, XP and currency means the write landed. The values
     /// are absolute, so a new write starts from the fresh read, never from totals held before it.
     /// </summary>
@@ -107,8 +108,14 @@ public sealed class GameServerBackendClient : IDisposable
     private static bool SameSkills(SkillStateResponse stored, SkillStateRequest sent) =>
         stored.Version != sent.Version
         && stored.AdvancedClass == sent.AdvancedClass
-        && stored.Skills.Select(s => (s.SkillId, s.Rank)).Order().SequenceEqual(sent.Skills.Select(s => (s.SkillId, s.Rank)).Order())
-        && stored.Skillbar.Select(s => (s.Slot, s.SkillId)).Order().SequenceEqual(sent.Skillbar.Select(s => (s.Slot, s.SkillId)).Order());
+        && Keys(stored.Skills).SequenceEqual(Keys(sent.Skills))
+        && stored.Skillbar.Select(s => $"{s.Slot} {s.SkillId}").Order(StringComparer.Ordinal)
+            .SequenceEqual(sent.Skillbar.Select(s => $"{s.Slot} {s.SkillId}").Order(StringComparer.Ordinal), StringComparer.Ordinal);
+
+    // One ordinal key per learned skill: id, rank and its modifiers in any order.
+    private static IEnumerable<string> Keys(IEnumerable<LearnedSkillState> skills) => skills
+        .Select(s => $"{s.SkillId} {s.Rank} {string.Join(" ", s.Modifiers.Order(StringComparer.Ordinal))}")
+        .Order(StringComparer.Ordinal);
 
     private void Authorize(System.Net.Http.Headers.HttpRequestHeaders headers) => headers.Add(KeyHeader, _serverKey);
 

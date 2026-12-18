@@ -84,14 +84,21 @@ public sealed class PlayerBackendClient : IDisposable
         return result;
     }
 
-    /// <summary>The logged-in account, read from the backend.</summary>
+    /// <summary>The logged-in account, read from the backend. An answer for another account is a <see cref="BackendFailure.BadResponse"/>.</summary>
     public async Task<BackendResult<AccountResponse>> GetMeAsync(CancellationToken ct = default)
     {
         if (NotLoggedIn(BackendOperations.Me) is { } none)
         {
             return BackendResult<AccountResponse>.From(none);
         }
-        return await _http.SendAsync<AccountResponse>(BackendOperations.Me, null, null, Authorize, ct).ConfigureAwait(false);
+        var sent = _session!;
+        var result = await _http.SendAsync<AccountResponse>(BackendOperations.Me, null, null, Authorize, ct).ConfigureAwait(false);
+        if (result.IsOk && result.Value!.Id != sent.Account.Id)
+        {
+            return BackendResult<AccountResponse>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status,
+                $"{BackendOperations.Me.Method} {BackendOperations.Me.PathTemplate}: the answer is for another account."));
+        }
+        return result;
     }
 
     /// <summary>The account's characters, oldest first.</summary>

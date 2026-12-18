@@ -92,6 +92,8 @@ public sealed class SkillStateTests
     [InlineData("\"skillId\":\"warrior.lunge\",\"rank\"", "\"skillId\":\"warrior.whirl\",\"rank\"", "another skill")]
     [InlineData("\"slot\":1", "\"slot\":2", "another slot")]
     [InlineData("\"version\":13", "\"version\":12", "the version sent")]
+    [InlineData("\"modifiers\":[\"reach\"]", "\"modifiers\":[]", "a dropped modifier")]
+    [InlineData("\"modifiers\":[\"reach\"]", "\"modifiers\":[\"sweep\"]", "another modifier")]
     public async Task A_skill_answer_that_doesnt_hold_the_write_is_a_bad_response(string from, string to, string what)
     {
         Assert.Contains(from, Echo);
@@ -102,6 +104,21 @@ public sealed class SkillStateTests
         var result = await client.SetSkillsAsync(Samples.CharacterId, state);
 
         Assert.True(result.Failure == BackendFailure.BadResponse, $"{what}: {result}");
+    }
+
+    [Fact]
+    public async Task A_skill_answer_in_another_order_is_ok()
+    {
+        var answer = """{"advancedClass":"BranchA","skills":[{"skillId":"warrior.whirl","rank":1,"modifiers":[]},{"skillId":"warrior.lunge","rank":3,"modifiers":["wide","reach"]}],"skillbar":[{"slot":4,"skillId":"warrior.whirl"},{"slot":1,"skillId":"warrior.lunge"}],"version":13}""";
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, answer);
+        using var client = fake.Server();
+        var state = new SkillStateRequest(AdvancedBranch.BranchA,
+            [new LearnedSkillState("warrior.lunge", 3, ["reach", "wide"]), new LearnedSkillState("warrior.whirl", 1, [])],
+            [new SkillbarSlot(1, "warrior.lunge"), new SkillbarSlot(4, "warrior.whirl")], 12);
+
+        var result = await client.SetSkillsAsync(Samples.CharacterId, state);
+
+        Assert.True(result.IsOk, result.ToString());
     }
 
     [Fact]

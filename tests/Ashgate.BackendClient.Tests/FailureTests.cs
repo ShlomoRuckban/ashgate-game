@@ -208,6 +208,20 @@ public sealed class FailureTests
     }
 
     [Fact]
+    public async Task A_garbled_answer_reaches_the_message_as_one_bounded_line()
+    {
+        // .NET quotes the bad status line in its exception message.
+        using var backend = new OneShotServer("XTTP/1.1 200 OK\rFORGED LOG LINE " + new string('y', 20000) + "\r\n\r\n");
+        using var client = new GameServerBackendClient(new BackendClientOptions { BaseUrl = new Uri($"http://127.0.0.1:{backend.Port}/") }, Samples.ServerKey);
+
+        var result = await client.GetCharacterAsync(Samples.CharacterId);
+
+        Assert.Equal(BackendFailure.Unreachable, result.Failure);
+        Assert.DoesNotContain('\r', result.Message!);
+        Assert.True(result.Message!.Length < 400, $"{result.Message.Length} characters");
+    }
+
+    [Fact]
     public async Task Disposing_the_client_during_a_call_throws_instead_of_reporting_a_timeout()
     {
         var fake = new FakeBackend().Hang();

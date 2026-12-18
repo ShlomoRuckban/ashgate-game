@@ -84,6 +84,8 @@ public sealed class ContractConformanceTests
         { "request body dropped", "/paths/~1characters~1{id}~1progress/put/requestBody=>remove", "PUT /characters/{id}/progress (GameServer): the client sends a body the contract doesn't take as application/json." },
         { "list became object", "/paths/~1characters/get/responses/200/content/application~1json/schema=>json:{\"$ref\":\"#/components/schemas/CharacterResponse\"}", "GET /characters (Player) response: the contract has CharacterResponse, the client CharacterResponse[]." },
         { "id not a uuid", "/paths/~1characters~1{id}/get/parameters/0/schema/format=>json:\"int32\"", "GET /characters/{id} (Player): no uuid path parameter 'id'." },
+        { "player read with arguments", "/paths/~1characters~1{id}/get/parameters=>json:[{\"name\":\"id\",\"in\":\"path\",\"required\":true,\"schema\":{\"type\":\"string\",\"format\":\"uuid\"}},{\"name\":\"xp\",\"in\":\"query\",\"schema\":{\"type\":\"integer\"}}]", "GET /characters/{id}: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
+        { "path-level argument", "/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
     };
 
     [Theory]

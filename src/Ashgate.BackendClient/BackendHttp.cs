@@ -81,7 +81,7 @@ internal sealed class BackendHttp : IDisposable
             }
             catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException)
             {
-                return BackendResult<T>.From(BackendResult.Fail(BackendFailure.BadResponse, status, $"{op.Method} {op.PathTemplate}: the body doesn't fit the contract ({e.Message})."));
+                return BackendResult<T>.From(BackendResult.Fail(BackendFailure.BadResponse, status, $"{op.Method} {op.PathTemplate}: the body doesn't fit the contract ({Clean(e.Message)})."));
             }
             catch (Exception e) when (IsNoAnswer(e, ct))
             {
@@ -125,7 +125,7 @@ internal sealed class BackendHttp : IDisposable
         }
         catch (Exception e) when (IsNoAnswer(e, ct) && !_disposed)
         {
-            var reason = e is TaskCanceledException ? $"timed out after {_http.Timeout.TotalSeconds:0.#} s" : $"no connection ({e.Message})";
+            var reason = e is TaskCanceledException ? $"timed out after {_http.Timeout.TotalSeconds:0.#} s" : $"no connection ({Clean(e.Message)})";
             return (null, BackendResult.Fail(BackendFailure.Unreachable, null, $"{op.Method} {op.PathTemplate}: {reason}."));
         }
 

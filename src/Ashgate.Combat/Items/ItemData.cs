@@ -6,8 +6,8 @@ namespace Ashgate.Combat.Items;
 
 /// <summary>
 /// One item definition (design.md, Gear and loot). Owned items are <see cref="ItemInstance"/>s of it. Gear sits in one
-/// equipment slot and has stats per rarity; materials stack and have no stats; runes don't stack (their rune fields come
-/// with the rune board). No random stat rolls: an instance's stats come from its definition and rarity only.
+/// equipment slot and has stats per rarity; materials stack and have no stats; runes don't stack and carry their rune
+/// fields (<see cref="Rune"/>). No random stat rolls: an instance's stats come from its definition and rarity only.
 /// </summary>
 public sealed partial record ItemData
 {
@@ -41,6 +41,9 @@ public sealed partial record ItemData
     /// </summary>
     public IReadOnlyList<ItemStats?> Stats { get; init; } = [];
 
+    /// <summary>A rune's skill, set and effect per rarity; required for runes, null for gear and materials.</summary>
+    public RuneData? Rune { get; init; }
+
     [GeneratedRegex(@"^[a-z0-9_]+(\.[a-z0-9_]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
@@ -59,8 +62,8 @@ public sealed partial record ItemData
     /// <summary>
     /// A clean copy in <paramref name="item"/> (bad values back to their defaults, gear's stats filled in for every rarity),
     /// with one line per fix or refusal in <paramref name="problems"/>. False, and no item, for a shape that can't be fixed:
-    /// a bad id or unknown kind, gear without a known slot or with stats that fall as the rarity rises, and stats on a
-    /// material or a rune.
+    /// a bad id or unknown kind, gear without a known slot or with stats that fall as the rarity rises, stats on a
+    /// material or a rune, and a rune without rune data or with a bad skill or set id.
     /// </summary>
     public bool TrySanitize(ItemTuning? tuning, [NotNullWhen(true)] out ItemData? item, out List<string> problems)
     {
@@ -162,6 +165,18 @@ public sealed partial record ItemData
             if (filled.All(s => s!.IsNone)) Add($"gear has no {nameof(Stats)} at any rarity, so it changes nothing");
         }
 
+        var rune = Rune;
+        if (Kind == ItemKind.Rune)
+        {
+            if (rune is null) return Refuse($"a rune needs its {nameof(Rune)} data (skill, set and stats)");
+            if (!rune.TrySanitize(Id, found.Add, out rune)) return false;
+        }
+        else if (rune is not null)
+        {
+            Add($"{nameof(Rune)} data is only for runes; dropped");
+            rune = null;
+        }
+
         item = this with
         {
             Name = name,
@@ -170,6 +185,7 @@ public sealed partial record ItemData
             MaxStack = maxStack,
             Slot = slot,
             Stats = stats,
+            Rune = rune,
         };
         return true;
     }

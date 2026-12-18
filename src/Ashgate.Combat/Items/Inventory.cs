@@ -37,6 +37,18 @@ public enum ItemRefusal
 
     /// <summary>No equipment slot with that id.</summary>
     UnknownEquipmentSlot,
+
+    /// <summary>Only runes can be placed on the rune board.</summary>
+    NotRune,
+
+    /// <summary>The rune board already holds a rune for that skill (one rune per skill).</summary>
+    SkillOnBoard,
+
+    /// <summary>Every rune board slot is taken.</summary>
+    BoardFull,
+
+    /// <summary>The rune board can't change during a dungeon run.</summary>
+    RunActive,
 }
 
 /// <summary>
@@ -85,8 +97,11 @@ public sealed class Inventory
     /// <summary>This player's equipment, which holds the items taken out to be worn.</summary>
     internal Equipment? Equipment { get; set; }
 
-    /// <summary>True when an item with <paramref name="id"/> is in this inventory or this player's equipment.</summary>
-    public bool Holds(long id) => _slots.Any(s => s?.Id == id) || Equipment?.Holds(id) == true;
+    /// <summary>This player's rune board, which holds the runes taken out to be placed.</summary>
+    internal RuneBoard? RuneBoard { get; set; }
+
+    /// <summary>True when an item with <paramref name="id"/> is in this inventory, this player's equipment or rune board.</summary>
+    public bool Holds(long id) => _slots.Any(s => s?.Id == id) || Equipment?.Holds(id) == true || RuneBoard?.Holds(id) == true;
 
     /// <summary>How many of <paramref name="item"/> fit now (0 when it's refused for another reason).</summary>
     public int RoomFor(ItemInstance item)

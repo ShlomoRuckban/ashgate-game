@@ -74,7 +74,7 @@ public static class SkillWindowView
         var learned = tree.Find(skill.Id);
         ResolvedSkill? use = null;
         if (learned is not null) tree.TryResolve(skill.Id, out use);
-        else if (skill.TryResolve(1, [], tree.UseEffects, out var first, out _)) use = first;
+        else if (skill.TryResolve(1, [], tree.UseEffectsFor(skill.Id), out var first, out _)) use = first;
         var pick = learned is null ? null : skill.Milestones.FirstOrDefault(m => m.Rank == learned.Rank && tree.NeedsPick(skill.Id));
         return new SkillWindowRow(
             skill.Id, skill.Section, skill.Role, entry.RequiredLevel, entry.Prerequisite,

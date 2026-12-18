@@ -26,10 +26,10 @@ public sealed class MpPool
     public IReadOnlyList<string> Problems { get; }
 
     /// <summary>
-    /// The tuning's max MP plus <see cref="MaxBonus"/> (level) and <see cref="PassiveMax"/> (passives), the two bonuses together
-    /// at most <see cref="MaxMaxBonus"/>.
+    /// The tuning's max MP plus <see cref="MaxBonus"/> (level), <see cref="PassiveMax"/> (passives) and <see cref="ItemMax"/>
+    /// (equipped items), the bonuses together at most <see cref="MaxMaxBonus"/>.
     /// </summary>
-    public int Max => Tuning.MaxMp + Math.Min(MaxBonus + PassiveMax, MaxMaxBonus);
+    public int Max => Tuning.MaxMp + (int)Math.Min((long)MaxBonus + PassiveMax + ItemMax, MaxMaxBonus);
 
     /// <summary>Max MP added on top of the tuning's (the player's level).</summary>
     public int MaxBonus { get; private set; }
@@ -65,7 +65,23 @@ public sealed class MpPool
         if (Current >= Max) _units = 0;
     }
 
-    /// <summary>Largest <see cref="MaxBonus"/>, <see cref="PassiveMax"/> and their sum; keeps the sums far from overflow.</summary>
+    /// <summary>Max MP added on top of the tuning's by equipped items, beside <see cref="MaxBonus"/> and <see cref="PassiveMax"/>.</summary>
+    public int ItemMax { get; private set; }
+
+    /// <summary>
+    /// Sets <see cref="ItemMax"/> (0 to <see cref="MaxMaxBonus"/>) from the equipped items' total, once per equipment change.
+    /// MP never rises with it and only stays within the new max when it falls, so equipping and unequipping never create MP.
+    /// </summary>
+    public void SetItemMax(int bonus)
+    {
+        bonus = Math.Clamp(bonus, 0, MaxMaxBonus);
+        if (bonus == ItemMax) return;
+        ItemMax = bonus;
+        Current = Math.Min(Current, Max);
+        if (Current >= Max) _units = 0;
+    }
+
+    /// <summary>Largest <see cref="MaxBonus"/>, <see cref="PassiveMax"/>, <see cref="ItemMax"/> and their sum; keeps the sums far from overflow.</summary>
     public const int MaxMaxBonus = 1_000_000;
 
     public int Current { get; private set; }

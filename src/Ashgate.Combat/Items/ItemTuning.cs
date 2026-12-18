@@ -102,7 +102,7 @@ public sealed partial record ItemTuning
     public ItemTotals Capped(ItemStats gear, RuneBoardEffects board, int baseMaxMp)
     {
         ArgumentNullException.ThrowIfNull(board);
-        return Capped(gear, board.Sets, board.Runes, baseMaxMp);
+        return Capped(gear, board.Sets, board.RuneStats, baseMaxMp);
     }
 
     /// <summary>

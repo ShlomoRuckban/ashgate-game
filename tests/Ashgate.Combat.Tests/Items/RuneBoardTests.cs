@@ -316,10 +316,11 @@ public class RuneBoardTests
         var s = New();
         Assert.Empty(s.Board.Preview(s.Tree.IsLearned));
         s.Learn("test.s1", "test.s2", "test.s3", "test.s4");
-        foreach (var id in new[] { "rune.one_1", "rune.one_2", "rune.one_3", "rune.one_4", "rune.two_7", "rune.stray" }) s.Place(id);
+        // set.two's rune goes on first, so the board's order isn't the id order.
+        foreach (var id in new[] { "rune.two_7", "rune.one_1", "rune.one_2", "rune.one_3", "rune.one_4", "rune.stray" }) s.Place(id);
 
         var preview = s.Board.Preview(s.Tree.IsLearned);
-        // set.unknown has no data, so it isn't listed; set.two is, with its one rune not counted (s7 not learned).
+        // In set id order; set.unknown has no data, so it isn't listed; set.two is, with its one rune not counted (s7 not learned).
         Assert.Equal(["set.one", "set.two"], preview.Select(p => p.SetId));
         var one = preview[0];
         Assert.Equal(("Set One", 4), (one.Name, one.Count));
@@ -331,8 +332,79 @@ public class RuneBoardTests
         Assert.All(two.Bonuses, b => Assert.False(b.Reached));
         Assert.Equal([1, 2, 4, 8], two.Bonuses.Select(b => b.Bonus.MaxMp));
 
-        Assert.Equal(ItemRefusal.None, s.Board.TryRemove(4, false));
+        Assert.Equal(ItemRefusal.None, s.Board.TryRemove(0, false));
         Assert.Equal(["set.one"], s.Board.Preview(s.Tree.IsLearned).Select(p => p.SetId));
+    }
+
+    [Fact]
+    public void Each_slot_says_whether_its_rune_counts_or_why_not_as_the_effects_do()
+    {
+        var s = New(level: 15);
+        s.Learn("test.s1", "test.s5");
+        var counts = s.Place("rune.one_1");
+        var unlearned = s.Place("rune.one_2");
+        var high = s.Place("rune.high");
+        s.Place("rune.two_ghost");
+
+        RuneSlotStatus[] Statuses() => [.. Enumerable.Range(0, s.Board.Slots.Count).Select(i => s.Board.SlotStatus(i, s.Tree.IsLearned))];
+        Assert.Equal(
+            [RuneSlotStatus.Counts, RuneSlotStatus.SkillNotLearned, RuneSlotStatus.Counts, RuneSlotStatus.SkillNotLearned, .. Enumerable.Repeat(RuneSlotStatus.Empty, 5)],
+            Statuses());
+        Assert.Equal(RuneSlotStatus.Empty, s.Board.SlotStatus(-1, s.Tree.IsLearned));
+        Assert.Equal(RuneSlotStatus.Empty, s.Board.SlotStatus(9, s.Tree.IsLearned));
+
+        s.Board.SetLevel(14);
+        Assert.Equal(RuneSlotStatus.LevelTooLow, s.Board.SlotStatus(high, s.Tree.IsLearned));
+        Assert.Equal(RuneSlotStatus.Counts, s.Board.SlotStatus(counts, s.Tree.IsLearned));
+        s.Learn("test.s2");
+        Assert.Equal(RuneSlotStatus.Counts, s.Board.SlotStatus(unlearned, s.Tree.IsLearned));
+
+        // A slot counts exactly when its rune is in the effects.
+        var effects = s.Effects;
+        for (var i = 0; i < s.Board.Slots.Count; i++)
+            if (s.Board.Slots[i] is { } item)
+                Assert.Equal(s.Board.SlotStatus(i, s.Tree.IsLearned) == RuneSlotStatus.Counts, effects.Runes.Values.Any(r => r.Item == item));
+    }
+
+    [Fact]
+    public void The_effects_carry_each_counted_rune_with_its_item_and_rarity()
+    {
+        var s = New();
+        s.Learn("test.s1", "test.s2");
+        var slot = s.Place("rune.might", Rarity.Epic);
+        s.Place("rune.one_3");
+        var counted = Assert.Single(s.Effects.Runes);
+        Assert.Equal("test.s1", counted.Key);
+        Assert.Same(s.Board.Slots[slot], counted.Value.Item);
+        Assert.Equal(Rarity.Epic, counted.Value.Item.Rarity);
+        Assert.Equal("rune.might", counted.Value.Item.DefinitionId);
+        Assert.Equal(new ItemStats { SkillDamagePercent = 10 }, counted.Value.Stats);
+        Assert.Equal(counted.Value.Stats, s.Effects.RuneStats["test.s1"]);
+    }
+
+    [Fact]
+    public void Setting_the_same_effects_again_changes_nothing_so_a_revision_watcher_settles()
+    {
+        var s = New();
+        s.Learn(SkillIds);
+        s.Place("rune.one_1");
+        s.Apply(new ItemStats { SkillCooldownCutPercent = 10 });
+        var revision = s.Tree.Revision;
+        var use = s.Use("test.s1");
+
+        s.Apply(new ItemStats { SkillCooldownCutPercent = 10 });
+        Assert.Equal(revision, s.Tree.Revision);
+        Assert.Same(use, s.Use("test.s1"));
+
+        // A watcher that recomputes on every new tree revision stops after one round.
+        var rounds = 0;
+        for (var seen = -1; seen != s.Tree.Revision && rounds < 10; rounds++)
+        {
+            seen = s.Tree.Revision;
+            s.Apply(new ItemStats { SkillCooldownCutPercent = 15 });
+        }
+        Assert.Equal(2, rounds);
+        Assert.Equal(1000 - 150 - 50, s.Use("test.s1").CooldownTicks);
     }
 
     [Fact]

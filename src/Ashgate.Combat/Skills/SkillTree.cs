@@ -103,10 +103,15 @@ public sealed class SkillTree
     /// </summary>
     public IReadOnlyList<SkillEffect> Effects { get; private set; } = [];
 
-    /// <summary>Replaces <see cref="Effects"/>; the next start of each skill uses them, a running one keeps its snapshot.</summary>
+    /// <summary>
+    /// Replaces <see cref="Effects"/>; the next start of each skill uses them, a running one keeps its snapshot. Effects equal
+    /// to the current ones, in the same order, change nothing (no new <see cref="Revision"/>), so a caller that recomputes on a
+    /// new revision doesn't loop.
+    /// </summary>
     public void SetEffects(IReadOnlyList<SkillEffect> effects)
     {
         ArgumentNullException.ThrowIfNull(effects);
+        if (effects.SequenceEqual(Effects)) return;
         Effects = effects.ToArray();
         _useEffects.Clear();
         _resolved.Clear();

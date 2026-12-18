@@ -2,14 +2,38 @@ using Ashgate.Combat.Progress;
 
 namespace Ashgate.Combat.Items;
 
-/// <summary>
-/// What the rune board adds: <see cref="Runes"/>, each counted rune's stats by its skill id (one rune per skill), and
-/// <see cref="Sets"/>, every reached set bonus added up. <see cref="SetCounts"/> is the counted runes per set id. Uncapped:
-/// <see cref="ItemTuning.Capped(ItemStats, RuneBoardEffects, int)"/> caps them with gear's.
-/// </summary>
-public sealed record RuneBoardEffects(IReadOnlyDictionary<string, ItemStats> Runes, ItemStats Sets, IReadOnlyDictionary<string, int> SetCounts)
+/// <summary>A rune the board counts: the placed item (its rarity) and its definition's rune data.</summary>
+public sealed record CountedRune(ItemInstance Item, RuneData Rune)
 {
-    public static readonly RuneBoardEffects None = new(new Dictionary<string, ItemStats>(), ItemStats.None, new Dictionary<string, int>());
+    /// <summary>What this rune does to its skill at its rarity.</summary>
+    public ItemStats Stats => Rune.StatsAt(Item.Rarity);
+}
+
+/// <summary>
+/// What the rune board adds: <see cref="Runes"/>, each counted rune by its skill id (one rune per skill), and
+/// <see cref="Sets"/>, every reached set bonus added up. <see cref="SetCounts"/> is the counted runes per set id. Uncapped:
+/// <see cref="ItemTuning.Capped(ItemStats, RuneBoardEffects, int)"/> caps them with gear's. The only place that says which
+/// runes count: anything a rune does to its skill is read from here, never from <see cref="RuneBoard.Slots"/>.
+/// </summary>
+public sealed record RuneBoardEffects(IReadOnlyDictionary<string, CountedRune> Runes, ItemStats Sets, IReadOnlyDictionary<string, int> SetCounts)
+{
+    public static readonly RuneBoardEffects None = new(new Dictionary<string, CountedRune>(), ItemStats.None, new Dictionary<string, int>());
+
+    /// <summary>Each counted rune's stats by its skill id.</summary>
+    public IReadOnlyDictionary<string, ItemStats> RuneStats => Runes.ToDictionary(p => p.Key, p => p.Value.Stats, StringComparer.Ordinal);
+}
+
+/// <summary>Whether the rune in a board slot counts, or why not.</summary>
+public enum RuneSlotStatus
+{
+    Empty,
+    Counts,
+
+    /// <summary>The player's level is below the rune's required level (after a level drop).</summary>
+    LevelTooLow,
+
+    /// <summary>The rune's skill isn't learned (another branch's skill, or one the class doesn't have, never is).</summary>
+    SkillNotLearned,
 }
 
 /// <summary>One of a set's bonuses in the preview: reached once <see cref="Pieces"/> runes of the set count.</summary>
@@ -110,12 +134,12 @@ public sealed class RuneBoard
     public RuneBoardEffects Effects(Func<string, bool> isLearned)
     {
         ArgumentNullException.ThrowIfNull(isLearned);
-        var runes = new Dictionary<string, ItemStats>(StringComparer.Ordinal);
+        var runes = new Dictionary<string, CountedRune>(StringComparer.Ordinal);
         var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var (item, rune) in Counted(isLearned))
+        foreach (var counted in Counted(isLearned))
         {
-            runes[rune.SkillId] = rune.StatsAt(item.Rarity);
-            counts[rune.SetId] = counts.GetValueOrDefault(rune.SetId) + 1;
+            runes[counted.Rune.SkillId] = counted;
+            counts[counted.Rune.SetId] = counts.GetValueOrDefault(counted.Rune.SetId) + 1;
         }
         var sets = ItemStats.None;
         foreach (var (setId, count) in counts)
@@ -143,14 +167,27 @@ public sealed class RuneBoard
         return previews;
     }
 
-    private IEnumerable<(ItemInstance Item, RuneData Rune)> Counted(Func<string, bool> isLearned)
+    /// <summary>Whether the rune in <paramref name="boardSlot"/> counts now, or why not (<see cref="RuneSlotStatus.Empty"/> for an empty or unknown slot).</summary>
+    public RuneSlotStatus SlotStatus(int boardSlot, Func<string, bool> isLearned)
+    {
+        ArgumentNullException.ThrowIfNull(isLearned);
+        return boardSlot >= 0 && boardSlot < _slots.Length ? Status(_slots[boardSlot], isLearned, out _) : RuneSlotStatus.Empty;
+    }
+
+    private IEnumerable<CountedRune> Counted(Func<string, bool> isLearned)
     {
         foreach (var item in _slots)
-        {
-            // Placed runes passed CanPlace, so every one has a catalog definition with rune data.
-            if (item is null || !Inventory.Catalog.TryGet(item.DefinitionId, out var definition) || definition.Rune is not { } rune) continue;
-            if (definition.RequiredLevel <= Level && isLearned(rune.SkillId)) yield return (item, rune);
-        }
+            if (Status(item, isLearned, out var rune) == RuneSlotStatus.Counts) yield return new CountedRune(item!, rune!);
+    }
+
+    private RuneSlotStatus Status(ItemInstance? item, Func<string, bool> isLearned, out RuneData? rune)
+    {
+        rune = null;
+        // Placed runes passed CanPlace, so every one has a catalog definition with rune data.
+        if (item is null || !Inventory.Catalog.TryGet(item.DefinitionId, out var definition) || definition.Rune is null) return RuneSlotStatus.Empty;
+        rune = definition.Rune;
+        if (definition.RequiredLevel > Level) return RuneSlotStatus.LevelTooLow;
+        return isLearned(rune.SkillId) ? RuneSlotStatus.Counts : RuneSlotStatus.SkillNotLearned;
     }
 
     private RuneData? RuneOf(ItemInstance item) => Inventory.Catalog.TryGet(item.DefinitionId, out var definition) ? definition.Rune : null;

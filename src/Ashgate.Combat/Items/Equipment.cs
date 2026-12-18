@@ -80,6 +80,20 @@ public sealed class Equipment
         if (Sum() != Effects) Changed();
     }
 
+    /// <summary>
+    /// Puts <paramref name="item"/> in place of the same item worn in <paramref name="slot"/> (same id, definition and rarity:
+    /// only its level changed), as one change, without touching the inventory, so it works with a full inventory.
+    /// </summary>
+    internal void ReplaceWorn(string slot, ItemInstance item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var worn = In(slot) ?? throw new InvalidOperationException($"nothing is worn in '{slot}'");
+        if (worn.Id != item.Id || worn.DefinitionId != item.DefinitionId || worn.Rarity != item.Rarity)
+            throw new ArgumentException($"item {item.Id} is not the item worn in '{slot}'", nameof(item));
+        _worn[slot] = item;
+        Changed();
+    }
+
     private ItemRefusal CanEquip(int inventorySlot, out ItemData? definition)
     {
         definition = null;
@@ -104,7 +118,7 @@ public sealed class Equipment
         {
             // Never skips in practice: items are worn only from the inventory, which admits catalog items only, and the catalog doesn't change.
             if (item is null || !Inventory.Catalog.TryGet(item.DefinitionId, out var definition)) continue;
-            if (definition.RequiredLevel <= Level) sum = sum.Plus(item.Stats(definition));
+            if (definition.RequiredLevel <= Level) sum = sum.Plus(item.Stats(definition, Inventory.Catalog.Enhancement));
         }
         return sum;
     }

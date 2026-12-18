@@ -29,6 +29,9 @@ public enum ItemRefusal
     /// <summary>A count of 0 or less, or not less than the whole stack for a split.</summary>
     BadCount,
 
+    /// <summary>The inventory holds fewer of that item than asked for.</summary>
+    NotEnough,
+
     /// <summary>Only gear can be equipped.</summary>
     NotGear,
 
@@ -203,6 +206,37 @@ public sealed class Inventory
         _slots[free] = stack with { Id = Ids.Issue(), Count = count };
         _slots[slot] = stack with { Count = stack.Count - count };
         newSlot = free;
+        Revision++;
+        return ItemRefusal.None;
+    }
+
+    /// <summary>How many items of <paramref name="definitionId"/> the inventory holds, every stack added up.</summary>
+    public int CountOf(string definitionId) =>
+        (int)Math.Min(int.MaxValue, _slots.Where(s => s is not null && s.DefinitionId == definitionId).Sum(s => (long)s!.Count));
+
+    /// <summary>
+    /// Uses up <paramref name="count"/> items of <paramref name="definitionId"/> (a material's cost), from the smallest stacks
+    /// first so slots free up soonest, or nothing when the inventory holds fewer. A stack used up retires with its id; a stack
+    /// used in part keeps its id.
+    /// </summary>
+    public ItemRefusal TryRemove(string definitionId, int count)
+    {
+        if (count < 1) return ItemRefusal.BadCount;
+        if (CountOf(definitionId) < count) return ItemRefusal.NotEnough;
+        var order = Enumerable.Range(0, _slots.Length)
+            .Where(i => _slots[i]?.DefinitionId == definitionId)
+            .OrderBy(i => _slots[i]!.Count)
+            .ThenBy(i => i)
+            .ToList();
+        var rest = count;
+        foreach (var slot in order)
+        {
+            var stack = _slots[slot]!;
+            var used = Math.Min(rest, stack.Count);
+            _slots[slot] = used == stack.Count ? null : stack with { Count = stack.Count - used };
+            rest -= used;
+            if (rest == 0) break;
+        }
         Revision++;
         return ItemRefusal.None;
     }

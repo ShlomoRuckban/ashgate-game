@@ -107,6 +107,14 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
 
     // Jobs run a second time in parallel and once more one after another, to check the parallel search is deterministic.
     private const int DeterminismSample = 4;
+
+    // Every this many tries, the search also plays the string from rest.
+    private const int SpotCheckEvery = 1000;
+
+    // Jobs whose densest window is at most this many ticks under their set's best are searched again from rest. At 0 that is about
+    // 8 M strings (75 s in Release); at 2 it is 21 M strings and takes longer than the search itself.
+    private const int NearBest = 0;
+
     [Fact]
     public void The_densest_solo_string_on_one_target_stays_under_the_default_budget()
     {
@@ -147,12 +155,22 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             var acts = job.Shipped.Acts;
             var best = (Frozen: -1, Script: new List<Act>(), Hits: new List<Hit>());
             var strings = 0;
+            var tried = 0;
 
             void Count(List<Act> script, (List<Hit> Hits, long WorldTicks) result)
             {
                 strings++;
                 var frozen = DensestWindow(result.Hits, budget.WindowTicks, WindowStartLimit);
                 if (frozen > best.Frozen) best = (frozen, [.. script], result.Hits);
+            }
+
+            // Every so many tries, the string is also played from rest, and must play the same or fail the same.
+            void SpotCheck(List<Act> script, (List<Hit> Hits, long WorldTicks)? result)
+            {
+                if (++tried % SpotCheckEvery != 0) return;
+                var fresh = Evaluate(job.Shipped, script, cutOff);
+                Assert.True(fresh is null ? result is null : result is { } r && r.WorldTicks == fresh.Value.WorldTicks && r.Hits.SequenceEqual(fresh.Value.Hits),
+                    $"{string.Join(",", script)} played on from a copy differs from playing it from rest");
             }
 
             void Search(List<Act> script, IReadOnlyList<Act> next, Played before)
@@ -169,9 +187,11 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
                         // The run-out changes the sim, so a string that may go on runs out on a copy. Its world ticks only grow.
                         var mayGoOn = job.Deep && played.WorldTicks < cutOff;
                         var result = (mayGoOn ? job.Copier.Copy(played) : played).RunOut(job.Shipped, cutOff);
+                        SpotCheck(script, result);
                         Count(script, result);
                         if (mayGoOn && GoesOn(result)) Search(script, acts, played);
                     }
+                    else SpotCheck(script, null);
                     script.RemoveAt(script.Count - 1);
                 }
             }
@@ -259,9 +279,18 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var checkedByReplay = sample.Concat(perSet).Concat(empty).Distinct().ToList();
         var replayed = checkedByReplay.AsParallel().AsOrdered().Select(i => RunByReplay(jobs[i])).ToList();
         for (var k = 0; k < checkedByReplay.Count; k++) AssertSame(checkedByReplay[k], replayed[k]);
-        output.WriteLine($"search {searched.TotalSeconds:F0} s over {jobs.Count} jobs; determinism check {(clock.Elapsed - searched).TotalSeconds:F0} s "
-            + $"over {sample.Count} jobs ({sample.Sum(i => all[i].Strings)} strings), replayed {checkedByReplay.Count} jobs "
-            + $"({checkedByReplay.Sum(i => all[i].Strings)} strings, {empty.Count} that tried none)");
+        var checkedAt = clock.Elapsed;
+
+        // So must it on every job that comes within NearBest of its set's densest string, the one holding it among them.
+        var setBest = Enumerable.Range(0, sets.Count).Select(set => all.Where(r => r.Set == set).Max(r => r.Frozen)).ToList();
+        var nearBest = Enumerable.Range(0, jobs.Count).Where(i => all[i].Frozen >= setBest[jobs[i].Set] - NearBest).Except(checkedByReplay).ToList();
+        var nearReplayed = Partitioner.Create(nearBest.Select(i => jobs[i]).ToList(), loadBalance: true).AsParallel().AsOrdered().Select(RunByReplay).ToList();
+        for (var k = 0; k < nearBest.Count; k++) AssertSame(nearBest[k], nearReplayed[k]);
+        output.WriteLine($"search {searched.TotalSeconds:F0} s over {jobs.Count} jobs (server GC {System.Runtime.GCSettings.IsServerGC}); "
+            + $"determinism check and replay of {checkedByReplay.Count} jobs {(checkedAt - searched).TotalSeconds:F0} s "
+            + $"({sample.Count} sampled, {empty.Count} that tried none; {checkedByReplay.Sum(i => all[i].Strings)} strings); "
+            + $"replay of {nearBest.Count} more jobs within {NearBest} of their set's best {(clock.Elapsed - checkedAt).TotalSeconds:F0} s "
+            + $"({nearBest.Sum(i => all[i].Strings)} strings)");
 
         for (var set = 0; set < sets.Count; set++)
         {
@@ -276,6 +305,11 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             Assert.True(best.Frozen > 0, $"{name}: the search should find landed hits");
             Assert.True(best.Frozen < budget.FrozenTicks,
                 $"{name}: densest solo string freezes the target {best.Frozen} ticks in {budget.WindowTicks}, reaching the budget {budget.FrozenTicks}: {described}");
+
+            // Played from rest, the densest string lands what the search counted for it.
+            var cut = Assert.NotNull(Evaluate(sets[set], best.Script, cutOff));
+            Assert.True(cut.Hits.SequenceEqual(best.Hits) && DensestWindow(cut.Hits, budget.WindowTicks, WindowStartLimit) == best.Frozen,
+                $"{name}: {string.Join(",", best.Script)} played from rest differs from what the search counted");
 
             // Fed through the budget, every hit of that string freezes for its full hit-stop, the run-out's hits past the cut-off too.
             var full = Assert.NotNull(Evaluate(sets[set], best.Script)).Hits;
@@ -485,9 +519,8 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// The search's copies must play what playing from rest plays: for every string of up to three actions of each searched set,
-    /// each action played on a copy of the state the shorter string left gives the same hits and world ticks, and the copy
-    /// leaves the state it was taken from as it was.
+    /// Every string of up to three actions of each set, played on from copies, plays what it plays from rest, and the copies leave
+    /// the states they were taken from as they were.
     /// </summary>
     [Fact]
     public void A_string_played_on_from_a_copy_plays_what_it_plays_from_rest()
@@ -634,7 +667,18 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     }
 
     /// <summary>Copies a <see cref="Played"/> of <paramref name="shipped"/>, sharing what every sim built from it shares (the data).</summary>
-    private static StateCopy Copier(Shipped shipped) => StateCopy.SharedBetween(Played.New(shipped), Played.New(shipped));
+    private static StateCopy Copier(Shipped shipped)
+    {
+        // Each sim plays every action once first, so whatever the shared data makes on first use is in both and stays shared.
+        Played Warm()
+        {
+            var played = Played.New(shipped);
+            foreach (var act in shipped.Acts) played.Then(shipped, act);
+            played.RunOut(shipped, null);
+            return played;
+        }
+        return StateCopy.SharedBetween(Warm(), Warm());
+    }
 
     /// <summary>The skill an action fires, or null for a basic move.</summary>
     private static string? SkillOf(Shipped shipped, Act act) => act switch

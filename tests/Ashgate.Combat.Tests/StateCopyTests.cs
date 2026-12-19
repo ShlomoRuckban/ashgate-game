@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Concurrent;
 
 namespace Ashgate.Combat.Tests;
@@ -15,6 +16,19 @@ public class StateCopyTests
     }
 
     private sealed record Key(Node Node);
+
+    private sealed class NodeMap : Dictionary<Node, int>;
+
+    private sealed class NameMap : Dictionary<string, int>;
+
+    private sealed record Name(string Text);
+
+    private sealed class NamedMap : Dictionary<Name, int>;
+
+    private sealed class Data
+    {
+        public Node? Cache;
+    }
 
     private static readonly StateCopy Copier = new(new HashSet<object>(ReferenceEqualityComparer.Instance));
 
@@ -49,9 +63,66 @@ public class StateCopyTests
         Assert.Throws<NotSupportedException>(() => Copier.Copy(new HashSet<object>([node], ReferenceEqualityComparer.Instance)));
         Assert.Throws<NotSupportedException>(() => Copier.Copy(new Dictionary<Node, int> { [node] = 1 }));
         Assert.Throws<NotSupportedException>(() => Copier.Copy(new HashSet<Key> { new(node) }));
+        Assert.Throws<NotSupportedException>(() => Copier.Copy(new Dictionary<(Node, int), int> { [(node, 1)] = 1 }));
+        Assert.Throws<NotSupportedException>(() => Copier.Copy(new NodeMap { [node] = 1 }));
         // Keys that hash by value copy fine.
         var byValue = Copier.Copy(new Dictionary<(int, string), int> { [(1, "a")] = 1 });
         Assert.Equal(1, byValue[(1, "a")]);
+        Assert.Equal(1, Copier.Copy(new NameMap { ["a"] = 1 })["a"]);
+        Assert.Equal(1, Copier.Copy(new NamedMap { [new Name("a")] = 1 })[new Name("a")]);
+    }
+
+    [Fact]
+    public void Other_keyed_collections_whose_keys_hold_references_throw()
+    {
+        var node = new Node();
+        Assert.Throws<NotSupportedException>(() => Copier.Copy(new Hashtable { [node] = 1 }));
+        Assert.Throws<NotSupportedException>(() => Copier.Copy(new OrderedDictionary<Node, int> { [node] = 1 }));
+        Assert.Throws<NotSupportedException>(() => Copier.Copy(new[] { node }.ToLookup(n => n)));
+        Assert.Throws<NotSupportedException>(() => Copier.Copy(new SortedSet<Node>(Comparer<Node>.Create((a, b) => a.GetHashCode().CompareTo(b.GetHashCode()))) { node }));
+        // The same collections keyed by strings copy fine.
+        Assert.Equal(1, Copier.Copy(new OrderedDictionary<string, int> { ["a"] = 1 })["a"]);
+        Assert.Equal(["a"], Copier.Copy(new SortedSet<string>(StringComparer.Ordinal) { "a" }));
+    }
+
+    [Fact]
+    public void Runtime_types_random_and_lazy_copy_safely()
+    {
+        var withType = new Node { Anything = typeof(Node) };
+        Assert.True(StateCopy.Reach(withType).Count < 10, "Reach should stop at a Type, not walk into the runtime's own data");
+        Assert.Same(typeof(Node), Copier.Copy(withType).Anything);
+
+        // A copied generator goes on from the same point, and drawing from it leaves the original's sequence alone.
+        var random = new Random(42);
+        var expected = new Random(42);
+        random.Next();
+        expected.Next();
+        var other = (Random)Copier.Copy(new Node { Anything = random }).Anything!;
+        var second = expected.Next();
+        Assert.Equal(second, other.Next());
+        Assert.Equal(second, random.Next());
+
+        var inner = new Node { Value = 5 };
+        var holder = new Node { Next = inner };
+        holder.Anything = new Lazy<Node>(() => holder.Next!);
+        var lazyCopy = Copier.Copy(holder);
+        Assert.Same(lazyCopy.Next, ((Lazy<Node>)lazyCopy.Anything!).Value);
+        Assert.False(((Lazy<Node>)holder.Anything).IsValueCreated);
+    }
+
+    [Fact]
+    public void A_cache_made_in_shared_data_before_the_shared_set_is_taken_stays_shared()
+    {
+        // Each graph holds the cache it got from the shared data, which makes it on first use.
+        var data = new Data();
+        Node Build() => new() { Anything = data };
+        void Use(Node n) => n.Next = data.Cache ??= new Node();
+        var first = Build();
+        var second = Build();
+        Use(first);
+        Use(second);
+        var copier = StateCopy.SharedBetween(first, second);
+        Assert.Same(data.Cache, copier.Copy(first).Next);
     }
 
     [Fact]

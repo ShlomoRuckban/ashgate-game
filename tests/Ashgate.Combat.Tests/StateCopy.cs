@@ -8,8 +8,8 @@ using System.Runtime.InteropServices;
 namespace Ashgate.Combat.Tests;
 
 /// <summary>
-/// Deep copies of an object graph: each object is cloned whole, then every field that may hold a reference is pointed at its copy,
-/// so no field can be left out. <see cref="Shared"/> objects and strings are kept; what it can't copy safely throws.
+/// Deep copies of an object graph: each object is cloned whole, then every field that may hold a reference is pointed at its copy.
+/// <see cref="Shared"/> is fixed when it is made, so data cached lazily later in shared objects would be copied, not shared.
 /// </summary>
 internal sealed class StateCopy(IReadOnlySet<object> shared)
 {
@@ -51,7 +51,7 @@ internal sealed class StateCopy(IReadOnlySet<object> shared)
         while (stack.Count > 0)
         {
             var o = stack.Pop();
-            if (o is string || !seen.Add(o)) continue;
+            if (o is string || !seen.Add(o) || Kept(o)) continue;
             foreach (var child in Children(o)) stack.Push(child);
         }
         return seen;
@@ -124,19 +124,32 @@ internal sealed class StateCopy(IReadOnlySet<object> shared)
     });
 
     /// <summary>
-    /// For a <see cref="Dictionary{TKey,TValue}"/> or <see cref="HashSet{T}"/> whose keys may hash differently once copied (keys that
-    /// may hold a reference other than a string), a check that a key is still found: the copy keeps the original's buckets.
+    /// For a <see cref="Dictionary{TKey,TValue}"/> or <see cref="HashSet{T}"/> (or a subclass) whose keys may hash differently once
+    /// copied, a check that a key is still found: the copy keeps the original's buckets. Other keyed collections with such keys throw.
     /// </summary>
     private static Func<object, object, bool>? LookupOf(Type t)
     {
-        if (!t.IsGenericType) return null;
-        var g = t.GetGenericTypeDefinition();
-        if (g != typeof(Dictionary<,>) && g != typeof(HashSet<>)) return null;
-        var key = t.GetGenericArguments()[0];
-        if (key == typeof(string) || key.IsValueType && !NeedsVisit(key)) return null;
-        var contains = t.GetMethod(g == typeof(HashSet<>) ? "Contains" : "ContainsKey", [key])!;
-        return (collection, k) => (bool)contains.Invoke(collection, [k])!;
+        for (var tt = t; tt is not null; tt = tt.BaseType)
+        {
+            if (!tt.IsGenericType) continue;
+            var g = tt.GetGenericTypeDefinition();
+            if (g != typeof(Dictionary<,>) && g != typeof(HashSet<>)) continue;
+            var key = tt.GetGenericArguments()[0];
+            if (!KeyMayRehash(key)) return null;
+            var contains = tt.GetMethod(g == typeof(HashSet<>) ? "Contains" : "ContainsKey", [key])!;
+            return (collection, k) => (bool)contains.Invoke(collection, [k])!;
+        }
+        Type[] keyed = [typeof(IDictionary<,>), typeof(IReadOnlyDictionary<,>), typeof(ISet<>), typeof(IReadOnlySet<>), typeof(ILookup<,>)];
+        var keys = t.GetInterfaces().Where(i => i.IsGenericType && keyed.Contains(i.GetGenericTypeDefinition())).Select(i => i.GetGenericArguments()[0]).ToList();
+        if (keys.Count == 0 && typeof(IDictionary).IsAssignableFrom(t))
+            throw new NotSupportedException($"{t}: a non-generic keyed collection can't be copied");
+        if (keys.Any(KeyMayRehash))
+            throw new NotSupportedException($"{t}: a keyed collection whose keys may hash or order differently once copied can't be copied");
+        return null;
     }
+
+    /// <summary>Whether a key's hash or order may change when what it refers to is copied: it holds a reference other than a string.</summary>
+    private static bool KeyMayRehash(Type key) => key != typeof(string) && (!key.IsValueType || NeedsVisit(key));
 
     /// <summary>Each key of a copied hashed collection, for <see cref="Plan.Lookup"/>.</summary>
     private static IEnumerable Keys(object collection) => collection is IDictionary d ? d.Keys : (IEnumerable)collection;

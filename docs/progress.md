@@ -15,7 +15,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - M6.6b: take the roster from `DungeonRun.Players()` (private today, so M6.6b makes it accessible). `ChestTableOf` returns null for a missing or refused table. Roll chests through `ItemLibrary.Current.ChestTableOf`.
     - Later milestones: M7.3c sanitizes loaded pending chests by a rule decided there, which must keep every chest fitting an empty inventory (M6.6a entry). M8 warns when two nodes share a `PlayerId`.
   - Questions: the M6 working assumptions and questions are on #52 (91 comments whose body starts with "M6", bold or not, from 2026-12-18 13:32 UTC to 2026-12-19 07:29 UTC; the plan's under the prefix "M6 plan:"), each phrased so "yes" accepts what was built. None blocks a task.
-  - Proposed follow-up (not yet a task): speed up `SoloFreezeDensityTests`. It searches by brute force and takes 8 to 10 min in Debug on this PC and about 10 min in CI, where it now runs as its own `freeze-search` job (since M6.1c).
+  - Proposed follow-up (not yet a task): speed up `SoloFreezeDensityTests`. It searches by brute force and takes 8 to 10 min in Debug on this PC and 9 to 18 min in CI (the job times out at 45), where it now runs as its own `freeze-search` job (since M6.1c).
   - Run notes from the first chat: test-runner checks the worker's logs and the PR's CI (see `.claude/skills/run-milestone/SKILL.md`); every build, `dotnet test` and Godot run goes through `tools/run-locked.sh`; reviewers read a worker's worktree with `git diff` or `git show` and never check out a commit there (orchestrator note: a designer once moved a worker's worktree off its branch); data checks for gear and runes run at their strongest case (Mythic, +10, caps) and the worst mix, not only the best one.
 - **M5: Skills is done** (plan `plan/M5-skills.md`, all 27 tasks merged into `dev`, the last ones M5.6b Wrath and the ultimates, PR #211, and M5.5e branch B skills, PR #210). The release PR **Release M5: Skills** goes into `main` with the `needs-SR` label and the full M5 playtest checklist; it is also the playtest for the one gated task, M5.6b (Wrath). After SR merges it, tag `main` as `v0.5.0`.
   - What M5 delivered: skill data with numbers per rank worked out at each use, MP and cooldowns, and new hit effects (pull, launch, knock aside); skill input by key and by sequence, long presses, super armor and skill guards, attack cancels and air hover (no fallback to a basic attack); a 9-slot skillbar with cooldown fill, dimming and the "Not ready" cue; the skill tree and the skill window (K: unlock, rank up, modifier picks, reset); EXP and levels with a level HUD, kill and run EXP and skill points; the Warrior's base skills (Rising Strike, Shield Blast, Side Sweep, Lunge, Blade Circle, Hook, Rising Slash), the Shield Charge with its run and blasts, and two passives (Toughness, Steady Resolve); the advanced branches from level 10 (A: Shield Sweep, Bulwark Bash, Heaving Stomp; B, shield on the back: Rapid Cuts, Twin Cross, Dash Cut); the Wrath gauge, filled mostly by perfect guards, and one ultimate per branch (Bastion Quake, Edge Flurry) with an 8 s buff. Two engine fixes on the way (M5.9 shape RID leak at exit, M5.9b "Handle is not initialized" on scene changes). Names and numbers are placeholders. Screenshots: `docs/screenshots/m5.*.png`.
@@ -29,6 +29,30 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - What M4 delivered: enemy life, death, poise and reactions; telegraph zones (circle, ring, rectangle, cone; red guardable, orange not); the grunt, ranged and heavy enemies driven by an engine-free brain; rooms that seal and spawn waves; a five-room dungeon reached through the test room's archway; a mid-boss and a three-phase final boss with a load-time avoidability check; player HP, deaths and 3 revives per run; run grades with a badge and a results or run failed screen; a stacked input gate for UI panels. Screenshots: `docs/screenshots/m4.*.png`.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
+
+## 2026-12-19: M6 first chat checkpoint
+
+- This chat ran M6.0 and the first part of the M6 split: M6.1a (#225), M6.1b (#226), M6.3a (#227), M6.5a (#228), M6.4a (#229), M6.2a (#230), M6.6a (#231), M6.1c (#232) and M6.5b (#233, 7 review rounds). It stopped with no M6 task PR open. "Next up" says where the second chat starts and lists the review hand-offs for its tasks.
+- **Review flow (SR, 2026-12-19):** test-runner checks the worker's logs for the exact head plus the PR's CI, and builds and tests again only when the logs are missing, are for another head or show a failure. Engine-only tasks skip local scenarios, since CI runs them. Every build, `dotnet test` and Godot run goes through a shared lock. Written into `CLAUDE.md` ("Commands"), `.claude/skills/run-milestone/SKILL.md` (worker brief, review step 1) and `.claude/agents/test-runner.md`.
+  - Orchestrator choices on top, named as such in those files: the checks that spell out "the exact head" (the logs' lock lines name the commit and 0 uncommitted files; only `docs/` may change after it; full unit and scenario runs); "engine-only" read as files only under `src/`, `tests/`, `docs/` or `.claude/`, or `*.md`; CI starts before the review agents; each agent reports the head it reviewed; the worker doesn't push during a round.
+- **`tools/run-locked.sh`** (new): the shared lock at `D:\Dev\Ashgate\.scenario-lock`.
+  - It replaces the bare `mkdir` lock the M5 chats used, which a host restart left behind once and stalled every worker.
+  - The owner file holds the Windows PIDs of the script and of its command. A waiter clears the lock only when both are gone.
+  - A waiter stops with exit 75 after 60 min.
+  - TERM stops the whole command tree.
+  - Its start and end lines name the commit, which test-runner checks.
+- **CI:** the `freeze-search` job (split out in M6.1c) fails unless its main test passed by name, since `dotnet test` exits 0 when a filter matches nothing.
+- **Review of this checkpoint (PR #234):** test-runner, plan-reviewer and designer ran seven rounds. Most findings were in the lock script, each reproduced by the designer and fixed:
+  - two holders after a dead owner was cleared;
+  - the lock never released (a `local` in the trap);
+  - a killed owner's command still running;
+  - a lock wait outliving the tool's time limit;
+  - pipes hiding exit 75.
+
+  The rest were process text that said more than SR approved, and hand-off references. pr-reviewer round 1 asked for this entry and a review record in the PR body.
+- Run lessons:
+  - Data-check tasks (M6.1c, M6.5b) took the most rounds, because the designer kept finding a check that missed a plausible break: the best mix instead of the worst, the game loader not covered, a zero weight. Ask workers for the strongest form of a data check up front.
+  - Review agents must not see the worktree change under them. The orchestrator edited this checkpoint once during a review round, and a probe then ran a half-edited script.
 
 ## 2026-12-19: M6.5b Rune effects that change a skill (engine-free and data)
 

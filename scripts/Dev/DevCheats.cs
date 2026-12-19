@@ -399,7 +399,8 @@ public static class DevCheats
             args.ExpectAtMost(1);
             var session = LootSession.Current;
             if (args.Count == 0)
-                return CommandResult.Success($"Session seed {session.SessionSeed}; next run {(session.NextRunSeed is { } next ? next.ToString(CultureInfo.InvariantCulture) : "draws one")}.");
+                return CommandResult.Success($"Session seed {(session.SessionSeedIfSet is { } current ? current.ToString(CultureInfo.InvariantCulture) : "not drawn yet")}; "
+                    + $"next run {(session.NextRunSeed is { } next ? next.ToString(CultureInfo.InvariantCulture) : "draws one")}.");
             if (!ulong.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var seed))
                 throw new CommandArgException($"'{args[0]}' is not a whole number from 0 to {ulong.MaxValue}.");
             session.SetSeed(seed);

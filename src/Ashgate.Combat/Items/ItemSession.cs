@@ -66,6 +66,9 @@ public sealed class ItemSession
     /// <summary>The session's seed: set by <see cref="SetSeed"/>, or drawn on first use.</summary>
     public ulong SessionSeed => _sessionSeed ??= _drawSeed();
 
+    /// <summary>The session's seed if it is set or drawn already, else null; reading it never draws (for showing it).</summary>
+    public ulong? SessionSeedIfSet => _sessionSeed;
+
     /// <summary>The ground loot generator outside a run (the test room), from <see cref="SessionSeed"/>.</summary>
     public LootRng SessionLoot => _sessionLoot ??= new LootRng(LootRng.Derive(SessionSeed, LootRng.SharedPlayerId, LootStream.Session));
 

@@ -143,6 +143,18 @@ public class PlayerWrathTests
     }
 
     [Fact]
+    public void A_hit_taken_with_items_allocates_nothing()
+    {
+        var wrath = new PlayerWrath(Tuning with { Max = int.MaxValue / 2 }, static (min, _) => min);
+        wrath.SyncBranch(true);
+        var passives = new PassiveEffects { WrathRollMinAdd = 5 };
+        var items = new ItemStats { WrathRollMinAdd = 5 };
+        var tuning = new ItemTuning();
+        Assert.Equal(0, Allocations.PerRun(() => wrath.OnHitTaken(HitOutcome.Blocked, 0, false, false, passives, items, tuning)));
+        Assert.Equal(0, Allocations.PerRun(() => wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, false, false, passives, items, tuning)));
+    }
+
+    [Fact]
     public void The_item_overload_rolls_nothing_where_the_plain_one_rolls_nothing()
     {
         var rolled = 0;

@@ -395,7 +395,7 @@ public sealed class ItemWidensWrathRollScenario : Scenario
 /// into the dungeon. In the test room the +50 MP helm (test data) is put on at 30 MP; in the dungeon the helm and the
 /// inventory are the same items (same ids) and MP is still 30 of 150. A second player node (player id 2, at 0 MP) stands in
 /// the entrance hall away from the start; the first is put on the start trigger. On the run's start both are full, the
-/// second without having crossed the start.
+/// second without having crossed the start. A third player node (player id 3, at 0 MP) is dead at the start and stays below max.
 /// </summary>
 public sealed class RunStartRefillsMpScenario : Scenario
 {
@@ -408,6 +408,9 @@ public sealed class RunStartRefillsMpScenario : Scenario
     private int _phase;
     private string? _atStart;
     private bool _refilled;
+    private const string DeadName = "DeadPlayer";
+    private string? _deadAtStart;
+    private bool _deadKeptEmpty;
 
     public override string Name => "run_start_refills_mp";
     public override string ScenePath => DungeonBench.TestRoom;
@@ -440,6 +443,11 @@ public sealed class RunStartRefillsMpScenario : Scenario
                 ctx.Log(_atStart ?? "the run never started");
                 return _refilled;
             })
+            .Check(Last, "a dead player of the run gets no refill at its start", ctx =>
+            {
+                ctx.Log(_deadAtStart ?? "the run never started");
+                return _deadKeptEmpty;
+            })
             .End(Last);
     }
 
@@ -457,15 +465,8 @@ public sealed class RunStartRefillsMpScenario : Scenario
                 // MP regenerates a point every 12 ticks while the scene loads: 30 or a little more, never refilled.
                 _itemsKept = items.Equipment.In("head")?.Id == _helmId && items.Inventory.Slots.Count(i => i is not null) == 1
                     && items.Inventory.Holds(_spareId) && mp.Current is >= 30 and <= 32 && mp.ItemMax == GearBench.MpHelmMax;
-                var second = new PlayerController
-                {
-                    Name = SecondName, PlayerId = 2, CollisionLayer = player.CollisionLayer, CollisionMask = player.CollisionMask,
-                    DodgeFrames = player.DodgeFrames, Attacks = player.Attacks, GuardFrames = player.GuardFrames, Reactions = player.Reactions,
-                    ReceivedFreezeBudget = player.ReceivedFreezeBudget, LifeData = player.LifeData, GodMode = true,
-                };
-                second.AddChild(new CollisionShape3D { Name = "Collision", Shape = player.GetNode<CollisionShape3D>("Collision").Shape, Position = new Vector3(0, 0.9f, 0) });
-                run.AddChild(second);
-                second.Teleport(new Vector3(0, 0, 20));
+                AddPlayer(run, player, SecondName, 2, new Vector3(0, 0, 20));
+                AddPlayer(run, player, DeadName, 3, new Vector3(3, 0, 20));
                 player.GodMode = true;
                 _phase = 1;
                 break;
@@ -474,6 +475,9 @@ public sealed class RunStartRefillsMpScenario : Scenario
             {
                 var second = run.GetNode<PlayerController>(SecondName);
                 GearBench.Mp(second).Set(0);
+                var dead = run.GetNode<PlayerController>(DeadName);
+                GearBench.Mp(dead).Set(0);
+                dead.Life.TakeDamage(dead.Life.Hp, 0, null);
                 run.RunStarted += _ => OnStarted(run);
                 player.Teleport(run.GetNode<Node3D>("RunStart").GlobalPosition with { Y = 0 });
                 _phase = 2;
@@ -492,6 +496,23 @@ public sealed class RunStartRefillsMpScenario : Scenario
         var crossed = start.OverlapsBody(second);
         _atStart = $"first {mp1.Current}/{mp1.Max}, second {mp2.Current}/{mp2.Max} at {second.GlobalPosition}, both tracked {tracked}, second on the start {crossed}";
         _refilled = tracked && !crossed && mp1.ItemMax == GearBench.MpHelmMax && mp1.Current == mp1.Max && mp2.Current == mp2.Max && mp2.Max > 0;
+        var dead = run.GetNode<PlayerController>(DeadName);
+        var mp3 = GearBench.Mp(dead);
+        _deadAtStart = $"dead player living {dead.IsLiving}, tracked {run.Run?.StatsOf(dead.GetInstanceId()) is not null}, MP {mp3.Current}/{mp3.Max}";
+        _deadKeptEmpty = !dead.IsLiving && run.Run?.StatsOf(dead.GetInstanceId()) is not null && mp3.Current < mp3.Max;
+    }
+
+    private static void AddPlayer(DungeonRun run, PlayerController like, string name, int playerId, Vector3 at)
+    {
+        var player = new PlayerController
+        {
+            Name = name, PlayerId = playerId, CollisionLayer = like.CollisionLayer, CollisionMask = like.CollisionMask,
+            DodgeFrames = like.DodgeFrames, Attacks = like.Attacks, GuardFrames = like.GuardFrames, Reactions = like.Reactions,
+            ReceivedFreezeBudget = like.ReceivedFreezeBudget, LifeData = like.LifeData, GodMode = true,
+        };
+        player.AddChild(new CollisionShape3D { Name = "Collision", Shape = like.GetNode<CollisionShape3D>("Collision").Shape, Position = new Vector3(0, 0.9f, 0) });
+        run.AddChild(player);
+        player.Teleport(at);
     }
 }
 
@@ -501,12 +522,14 @@ public sealed class RunStartRefillsMpScenario : Scenario
 /// enhancement seed and the next run's. In the test room, with the grunt's table replaced through the hook (3 rolls,
 /// always the boots), a grunt killed after setting seed 4242 rolls the same drops as one killed after setting it again,
 /// and as one killed after <c>loot_seed 4242</c>; the drops are the replaced table's. Player 1's enhancement generator
-/// starts over from the seed. The next run starts with 4242; the run after it draws another seed from the global RNG.
+/// starts over from the seed. The next run starts with 4242; the run after it draws another seed from the global RNG; seed
+/// 777 set through the hook between runs is the third run's.
 /// </summary>
 public sealed class LootSeedScenario : Scenario
 {
     private const ulong Seed = 4242;
-    private const int Last = 400;
+    private const ulong HookSeed = 777;
+    private const int Last = 600;
     private const string Boots = "gear.leather_boots";
     private readonly List<IReadOnlyList<LootDrop>> _rolls = [];
     private readonly List<(ulong Seed, bool WasSet)> _runs = [];
@@ -555,7 +578,13 @@ public sealed class LootSeedScenario : Scenario
                 if (SceneCache.ChangeTo(ctx.Tree, DungeonRun.DungeonScene) != Error.Ok) throw new ScenarioFailure("load the dungeon");
             }, "into the dungeon");
         for (var f = 4; f <= Last; f++) s.At(f, Watch, "start a run, go back, start another");
-        s.Check(Last, "loot_seed answered ok", ctx =>
+        // First of the end checks, so a hook that sets nothing fails here (the scenario stops at its first failed check).
+        s.Check(Last, "seed 777 set through the hook between runs is the third run's", ctx =>
+            {
+                ctx.Log(string.Join(", ", _runs.Select(r => $"{r.Seed} (set {r.WasSet})")));
+                return _runs.Count == 3 && _runs[2] == (HookSeed, true);
+            })
+            .Check(Last, "loot_seed answered ok", ctx =>
             {
                 ctx.Log(_console);
                 return _console.StartsWith("True");
@@ -571,7 +600,7 @@ public sealed class LootSeedScenario : Scenario
             .Check(Last, "the next run took seed 4242; the run after it drew another one", ctx =>
             {
                 ctx.Log(string.Join(", ", _runs.Select(r => $"{r.Seed} (set {r.WasSet})")));
-                return _runs.Count == 2 && _runs[0] == (Seed, true) && !_runs[1].WasSet && _runs[1].Seed != Seed;
+                return _runs.Count == 3 && _runs[0] == (Seed, true) && !_runs[1].WasSet && _runs[1].Seed != Seed;
             })
             .End(Last);
     }
@@ -604,7 +633,7 @@ public sealed class LootSeedScenario : Scenario
             {
                 _runs.Add((seed, LootSession.Current.RunSeedWasSet));
                 _lastRun = run;
-                if (_runs.Count == 1) run.ReturnToTestRoom();
+                if (_runs.Count < 3) run.ReturnToTestRoom();
                 return;
             }
             var player = DungeonBench.PlayerIn(run)!;
@@ -612,11 +641,84 @@ public sealed class LootSeedScenario : Scenario
             player.Teleport(run.GetNode<Node3D>("RunStart").GlobalPosition with { Y = 0 });
             return;
         }
-        if (_runs.Count == 1 && _phase == 0 && scene.SceneFilePath == DungeonBench.TestRoom && scene != ctx.Scene)
+        if (_runs.Count == _phase + 1 && _phase < 2 && scene.SceneFilePath == DungeonBench.TestRoom && scene != ctx.Scene)
         {
-            _phase = 1;
+            _phase++;
+            if (_phase == 2) LootSession.SetSeed(HookSeed);
             if (SceneCache.ChangeTo(ctx.Tree, DungeonRun.DungeonScene) != Error.Ok) ScenarioContext.Fail("load the dungeon again");
         }
     }
 }
+
+/// <summary>
+/// <c>loot_seed</c> with no argument only shows the seeds: at the start of a session it says the session seed is not drawn
+/// yet and draws none, so the next run still draws its own; after seed 5 is set it shows 5 and changes neither seed.
+/// </summary>
+public sealed class LootSeedShowScenario : Scenario
+{
+    private string _first = "";
+    private bool _firstDrewNothing;
+    private string _second = "";
+    private bool _secondKept;
+
+    public override string Name => "loot_seed_show_draws_nothing";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var before = LootSession.Current.SessionSeedIfSet is null && LootSession.Current.NextRunSeed is null;
+            var result = LevelConsoleScenario.Console(ctx).Submit("loot_seed");
+            _first = $"{result.Ok}: {result.Message}";
+            _firstDrewNothing = before && result.Ok && LootSession.Current.SessionSeedIfSet is null && LootSession.Current.NextRunSeed is null;
+        }, "loot_seed with no argument at the start of the session")
+        .At(1, ctx =>
+        {
+            LootSession.SetSeed(5);
+            var result = LevelConsoleScenario.Console(ctx).Submit("loot_seed");
+            _second = $"{result.Ok}: {result.Message}";
+            _secondKept = result.Ok && LootSession.Current.SessionSeedIfSet == 5 && LootSession.Current.NextRunSeed == 5;
+        }, "seed 5 through the hook, then loot_seed with no argument")
+        .Check(2, "showing at the start drew no seed", ctx =>
+        {
+            ctx.Log(_first);
+            return _firstDrewNothing;
+        })
+        .Check(2, "showing after seed 5 kept 5 as the session and next run seed", ctx =>
+        {
+            ctx.Log(_second);
+            return _secondKept;
+        })
+        .End(2);
+}
 #endif
+
+/// <summary>
+/// The session's chest table hook: while a table is set through <see cref="LootSession.SetChestTable"/>, the dungeon's chest
+/// table is that one (checked as a chest table; here only the boots); null gives no chest table; <see cref="LootSession.Reset"/>
+/// brings back the loaded one.
+/// </summary>
+public sealed class ChestTableOverrideScenario : Scenario
+{
+    private const string Boots = "gear.leather_boots";
+
+    public override string Name => "chest_table_override";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s) => s
+        .Check(1, "set, cleared and reset, the dungeon's chest table follows the hook", ctx =>
+        {
+            if (ctx.Scene is not DungeonRun { ChestTable: { } data } || ItemLibrary.Current.ChestTableOf(data) is not { } loaded)
+                throw new ScenarioFailure("the dungeon has no loaded chest table");
+            LootSession.SetChestTable(loaded with { Entries = [new DropEntry { ItemId = Boots, Weight = 1 }] });
+            var set = LootSession.ChestTableOf(data);
+            LootSession.SetChestTable(null);
+            var cleared = LootSession.ChestTableOf(data);
+            LootSession.Reset();
+            var reset = LootSession.ChestTableOf(data);
+            ctx.Log($"set: {(set is null ? "none" : string.Join(", ", set.Entries.Select(e => e?.ItemId)))}; cleared: {(cleared is null ? "none" : "a table")}; "
+                + $"reset is the loaded one {ReferenceEquals(reset, loaded)}");
+            return set is { NothingWeight: 0 } && !ReferenceEquals(set, loaded) && set.Entries.Count == 1 && set.Entries[0]?.ItemId == Boots
+                && cleared is null && ReferenceEquals(reset, loaded);
+        });
+}

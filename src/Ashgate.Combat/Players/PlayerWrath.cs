@@ -96,8 +96,11 @@ public sealed class PlayerWrath
     /// <see cref="WrathTuning.PerfectGuardRoll(PassiveEffects)"/> gives with <paramref name="passives"/>; nothing is rolled while
     /// the gauge is locked or the hit can't fill it. A killing blow ends the buff too.
     /// </summary>
-    public bool OnHitTaken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, PassiveEffects? passives = null) =>
-        TakeHit(outcome, hp, killed, duringOwnUltimate, () => Gauge.Tuning.PerfectGuardRoll(passives ?? PassiveEffects.None));
+    public bool OnHitTaken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, PassiveEffects? passives = null)
+    {
+        var roll = RollsFor(outcome, killed, duringOwnUltimate) ? Roll(Gauge.Tuning.PerfectGuardRoll(passives ?? PassiveEffects.None)) : 0;
+        return Taken(outcome, hp, killed, duringOwnUltimate, roll);
+    }
 
     /// <summary>
     /// A hit on the player, with a perfect guard rolling in the range <see cref="ItemTuning.PerfectGuardRoll"/> gives with the
@@ -109,19 +112,23 @@ public sealed class PlayerWrath
         ArgumentNullException.ThrowIfNull(passives);
         ArgumentNullException.ThrowIfNull(items);
         ArgumentNullException.ThrowIfNull(itemTuning);
-        return TakeHit(outcome, hp, killed, duringOwnUltimate, () => itemTuning.PerfectGuardRoll(Gauge.Tuning, passives, items));
+        var roll = RollsFor(outcome, killed, duringOwnUltimate) ? Roll(itemTuning.PerfectGuardRoll(Gauge.Tuning, passives, items)) : 0;
+        return Taken(outcome, hp, killed, duringOwnUltimate, roll);
     }
 
-    private bool TakeHit(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, Func<(int Min, int Max)> range)
+    private bool RollsFor(HitOutcome outcome, bool killed, bool duringOwnUltimate) =>
+        outcome == HitOutcome.PerfectGuard && Gauge.IsUnlocked && !killed && !duringOwnUltimate;
+
+    private int Roll((int Min, int Max) range)
     {
-        var roll = 0;
-        if (outcome == HitOutcome.PerfectGuard && Gauge.IsUnlocked && !killed && !duringOwnUltimate)
-        {
-            var (min, max) = range();
-            roll = Math.Clamp(_roll(min, max), min, max);
-            LastRoll = roll;
-            Rolls++;
-        }
+        var roll = Math.Clamp(_roll(range.Min, range.Max), range.Min, range.Max);
+        LastRoll = roll;
+        Rolls++;
+        return roll;
+    }
+
+    private bool Taken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, int roll)
+    {
         var full = Gauge.OnHitTaken(outcome, hp, killed, duringOwnUltimate, roll);
         if (killed) OnDeath();
         return full;

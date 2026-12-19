@@ -532,7 +532,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>
     /// A run this player takes part in starts: the Wrath gauge starts empty and any buff ends, and MP is refilled when the MP
-    /// data says so (with the equipped items' max), so gear equipped just before doesn't start the run below max.
+    /// data says so (with the equipped items' max), so gear equipped just before doesn't start the run below max. A dead
+    /// player gets no refill, as in the boss-room refill.
     /// </summary>
     private void OnRunStarted(Ashgate.Combat.Run.RunTracker run)
     {
@@ -540,7 +541,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         progress.Wrath.OnRunStart();
         SyncWrath();
         SyncItems();
-        if (progress.User.Mp is { Tuning.RefillOnRunStart: true } mp) mp.Refill();
+        if (Life.IsLiving && progress.User.Mp is { Tuning.RefillOnRunStart: true } mp) mp.Refill();
     }
 
     private void BuildMotor()

@@ -72,7 +72,10 @@ public class ItemSessionTests
         var draws = new List<ulong>();
         var session = New(draws);
         Assert.Empty(draws);
+        Assert.Null(session.SessionSeedIfSet);
+        Assert.Empty(draws);
         Assert.Equal(1001UL, session.SessionSeed);
+        Assert.Equal(1001UL, session.SessionSeedIfSet);
         _ = session.SessionLoot.NextUInt64();
         _ = session.EnhancementOf(1).NextUInt64();
         Assert.Equal(1001UL, session.SessionSeed);

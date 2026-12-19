@@ -14,7 +14,7 @@ namespace Ashgate.Scenarios;
 /// every drop table load without a sanitizing line; the runes and sets load, pass the rune check and a Mythic rune has its
 /// variant; every equipment slot has gear; the enhancement material is a material; each enemy kind's table and the dungeon's
 /// chest table (<see cref="ItemLibrary.Data.ChestTableOf"/>) are the checked ones, and rolling them gives only known items; the
-/// boss, mid-boss and chest tables keep their own rune rarity weights; a chest table built in code is checked as a chest table,
+/// boss, mid-boss and chest tables load the rune rarity weights their files hold; a chest table built in code is checked as a chest table,
 /// and a missing or refused one gives none.
 /// </summary>
 public sealed class ItemDataLoadedScenario : Scenario
@@ -72,22 +72,23 @@ public sealed class ItemDataLoadedScenario : Scenario
             ctx.Log($"chest {chest.Rolls} rolls; 50 chest and boss rolls gave {drops.Count} drops of {drops.Select(d => d.DefinitionId).Distinct().Count()} items");
             return !chest.DropsNothing && drops.Count > 0 && drops.All(d => data.Catalog.TryGet(d.DefinitionId, out _));
         })
-        .Check(1, "the boss, mid-boss and chest tables carry their own rune rarity weights, with Mythic above 0 and at most 1%", ctx =>
+        .Check(1, "the boss, mid-boss and chest tables load the rune rarity weights their files hold, with Mythic above 0 and at most 1%", ctx =>
         {
             var data = ItemLibrary.Current;
             if (ctx.Scene is not DungeonRun { ChestTable: { } chestData } || data.ChestTableOf(chestData) is not { } chest) return false;
-            var tables = new[] { ("boss", data.DropsOf(GD.Load<EnemyKindData>($"{ItemLibrary.EnemiesDir}/boss.tres"))),
-                ("midboss", data.DropsOf(GD.Load<EnemyKindData>($"{ItemLibrary.EnemiesDir}/midboss.tres"))), ("dungeon_chests", chest) };
+            var boss = GD.Load<EnemyKindData>($"{ItemLibrary.EnemiesDir}/boss.tres");
+            var midboss = GD.Load<EnemyKindData>($"{ItemLibrary.EnemiesDir}/midboss.tres");
+            var tables = new[] { ("boss", data.DropsOf(boss), boss.Drops), ("midboss", data.DropsOf(midboss), midboss.Drops), ("dungeon_chests", chest, chestData) };
             var ok = true;
-            foreach (var (name, table) in tables)
+            foreach (var (name, table, raw) in tables)
             {
                 var weights = table.RuneRarityWeights;
+                // What the loader should give: the file's own values, sanitized like the rest of the loaded table.
+                var expected = (table with { RuneRarityWeights = [.. raw?.RuneRarityWeights ?? []] }).Sanitized(data.Catalog, name, out _).RuneRarityWeights;
                 var mythic = weights.Count == Rarities.Count ? weights[(int)Rarity.Mythic] : 0;
                 var share = weights.Count == Rarities.Count ? (double)mythic / weights.Sum() : 0;
-                // Gear weights copied into the rune field would only be caught by the share while gear Mythic is above 1%.
-                var ownWeights = !weights.SequenceEqual(table.RarityWeights);
-                ctx.Log($"{name}: rune rarity weights [{string.Join(", ", weights)}] (gear [{string.Join(", ", table.RarityWeights)}]), Mythic share {share:P1}");
-                ok &= weights.Count == Rarities.Count && mythic > 0 && share <= 0.01 && ownWeights;
+                ctx.Log($"{name}: rune rarity weights loaded [{string.Join(", ", weights)}], from the file [{string.Join(", ", expected)}], Mythic share {share:P1}");
+                ok &= weights.SequenceEqual(expected) && weights.Count == Rarities.Count && mythic > 0 && share <= 0.01;
             }
             return ok;
         })

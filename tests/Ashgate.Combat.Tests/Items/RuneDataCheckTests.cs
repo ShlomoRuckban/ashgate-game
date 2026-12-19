@@ -133,7 +133,7 @@ public class RuneDataCheckTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// M6.5a hand-off: a set's bonuses plus its strongest Common or Uncommon stat rune stay at or under the rune cap per kind, so
+    /// A set's bonuses plus its strongest Common or Uncommon stat rune stay at or under the rune cap per kind, so
     /// the rune still moves the number; and with its strongest rune at any rarity (a Mythic's 1 to 2 points above Epic included).
     /// </summary>
     [Fact]
@@ -174,8 +174,8 @@ public class RuneDataCheckTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Runes have their own rarity weights wherever they drop, with Mythic above 0 and at 1% or less (M6.1c hand-off and a
-    /// working assumption, on #52), and every rune drops somewhere.
+    /// Runes have their own rarity weights wherever they drop, with Mythic above 0 and at 1% or less, so Mythic runes stay very
+    /// rare (design.md) yet can drop wherever runes do; and every rune drops somewhere.
     /// </summary>
     [Fact]
     public void Runes_drop_with_their_own_rarity_weights_and_mythic_runes_stay_very_rare()

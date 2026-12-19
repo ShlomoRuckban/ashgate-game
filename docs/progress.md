@@ -68,6 +68,10 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   2. A loader copying the gear weights into the rune field was caught only because today's gear Mythic weights are above 1%. `item_data_loaded` also requires each checked table's rune weights to differ from its gear weights. Red first (log `build/m65b/r5-redfirst2.log`, diff `r5-redfirst2-diff.txt`): `ToTable` copying `RarityWeights` into `RuneRarityWeights`, with the gear Mythic weight 1 of 100 in all three tables so every share passes, failed the scenario; restored. A first try with only the boss's gear Mythic at 1 (of 96) also failed on the boss's share, so it didn't isolate the new clause.
   - The scenario summary comment is rewrapped.
   - Checks (on 827e7f3, under `run-locked.sh`, logs `build/m65b/r5*` with the head file): `dotnet build` 0 warnings, 0 errors; the Items unit tests 262 of 262; Godot import 0 errors; `tools/run-scenarios.sh` 433 of 433 as expected, `item_data_loaded` included.
+- **Review round 6**:
+  1. Round 5's "rune weights differ from gear weights" clause could reject valid data (a table giving runes the gear curve on purpose). Replaced by a direct loader check: each checked table's loaded rune weights equal the `.tres` resource's own `RuneRarityWeights`, sanitized like the rest of the loaded table. Red first (on bc186f2, log `build/m65b/r6-redfirst.log`): `ToTable` copying `RarityWeights` into `RuneRarityWeights` failed the scenario; also with the gear Mythic weight 1 of 100 in all three tables, so only the new comparison can fail (`r6-redfirst-isolated.log`); restored.
+  2. The "Checks with runes" line says "Mythic above 0 and at most 1%"; two task ids in `RuneDataCheckTests` doc comments replaced by the reason.
+  - Checks (on bc186f2, under `run-locked.sh`, logs `build/m65b/r6*` with the head file): `dotnet build` 0 warnings, 0 errors; the Items unit tests 262 of 262; Godot import 0 errors; `tools/run-scenarios.sh` 433 of 433 as expected, `item_data_loaded` included.
 
 ## 2026-12-19: M6.1c Item and drop data in the game
 

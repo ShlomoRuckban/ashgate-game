@@ -48,7 +48,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   7. (designer) M6.2b hand-off: in an open doorway, drops just inside the room can't be picked up from the doorway; judge it at the playtest or cover it with the doorway rectangles.
   - Red first (each reverted after; every one failed a new test): kill drops counted toward the throw cap; every player's throws counted together; a remainder forgetting its thrower; the throw cap checked before the slot; kill drops belonging to the scatter area instead of the room; fallback cells not distinct; scatter steps not capped; the throw cap not sanitized.
   - Checks after the fixes (through `run-locked.sh`): on 5a8ee05, `dotnet build` 0 warnings, 0 errors; `dotnet test` 2861 Combat tests (52 in `GroundLootTests`) and 220 backend-client tests passed (1 skipped), 5 m 48 s for the Combat tests.
-  - Merged `origin/dev` (M6.6a, #231, 8e914ef). Conflicts: `ItemRefusal` (both kept, `ThrowLimit` after `NoSuchChest`) and this file ("Next up" and the new entries, both kept). Checks after the merge: MERGE3_CHECKS
+  - Merged `origin/dev` (M6.6a, #231, 8e914ef). Conflicts: `ItemRefusal` (both kept, `ThrowLimit` after `NoSuchChest`) and this file ("Next up" and the new entries, both kept). Checks after the merge, on 5a72327 through `run-locked.sh`: `dotnet build` 0 warnings, 0 errors; `dotnet test` 2896 Combat and 220 backend-client tests passed (1 skipped), 6 m 3 s for the Combat tests (`m62a-logs/head.txt`, `build.log`, `test.log`). The commit after it changes only this file.
 
 ## 2026-12-19: M6.6a Reward chest rules (engine-free)
 

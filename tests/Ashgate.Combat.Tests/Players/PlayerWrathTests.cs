@@ -1,5 +1,6 @@
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Items;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
 using Ashgate.Combat.Tests.Skills;
@@ -121,6 +122,38 @@ public class PlayerWrathTests
         wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, false, false, new PassiveEffects { WrathRollMaxAdd = 50 });
         wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, false, false, new PassiveEffects { WrathRollMinAdd = -500 });
         Assert.Equal([(50, 150), (0, 100)], asked);
+    }
+
+    [Fact]
+    public void Items_add_to_the_passives_ends_under_both_item_caps()
+    {
+        // Gauge 1000: the item caps are 10% (100) for the low end and 18% (180) for the high end.
+        var caps = new ItemTuning { WrathRollLowCapPercent = 10, WrathRollHighCapPercent = 18 };
+        var asked = new List<(int Min, int Max)>();
+        var wrath = new PlayerWrath(Tuning, (min, max) => { asked.Add((min, max)); return max; });
+        wrath.SyncBranch(true);
+        var passives = new PassiveEffects { WrathRollMinAdd = 10, WrathRollMaxAdd = 20 };
+        wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, false, false, passives, new ItemStats { WrathRollMinAdd = 15, WrathRollMaxAdd = 30 }, caps);
+        wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, false, false, passives, new ItemStats { WrathRollMinAdd = 500, WrathRollMaxAdd = 500 }, caps);
+        wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, false, false, PassiveEffects.None, ItemStats.None, caps);
+        Assert.Equal([(75, 150), (100, 180), (50, 100)], asked);
+        Assert.Equal(180, wrath.LastRoll);
+        Assert.Equal(3, wrath.Rolls);
+        Assert.Equal(150 + 180 + 100, wrath.Gauge.Current);
+    }
+
+    [Fact]
+    public void The_item_overload_rolls_nothing_where_the_plain_one_rolls_nothing()
+    {
+        var rolled = 0;
+        var wrath = new PlayerWrath(Tuning, (min, _) => { rolled++; return min; });
+        var items = new ItemStats { WrathRollMinAdd = 20 };
+        wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, false, false, PassiveEffects.None, items, new ItemTuning());
+        wrath.SyncBranch(true);
+        wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, killed: true, duringOwnUltimate: false, PassiveEffects.None, items, new ItemTuning());
+        wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, killed: false, duringOwnUltimate: true, PassiveEffects.None, items, new ItemTuning());
+        wrath.OnHitTaken(HitOutcome.Blocked, 0, killed: false, duringOwnUltimate: false, PassiveEffects.None, items, new ItemTuning());
+        Assert.Equal((0, 0), (rolled, wrath.Rolls));
     }
 
     [Fact]

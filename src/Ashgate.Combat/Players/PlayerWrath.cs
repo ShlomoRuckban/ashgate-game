@@ -1,4 +1,5 @@
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Items;
 using Ashgate.Combat.Skills;
 
 namespace Ashgate.Combat.Players;
@@ -95,12 +96,28 @@ public sealed class PlayerWrath
     /// <see cref="WrathTuning.PerfectGuardRoll(PassiveEffects)"/> gives with <paramref name="passives"/>; nothing is rolled while
     /// the gauge is locked or the hit can't fill it. A killing blow ends the buff too.
     /// </summary>
-    public bool OnHitTaken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, PassiveEffects? passives = null)
+    public bool OnHitTaken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, PassiveEffects? passives = null) =>
+        TakeHit(outcome, hp, killed, duringOwnUltimate, () => Gauge.Tuning.PerfectGuardRoll(passives ?? PassiveEffects.None));
+
+    /// <summary>
+    /// A hit on the player, with a perfect guard rolling in the range <see cref="ItemTuning.PerfectGuardRoll"/> gives with the
+    /// learned <paramref name="passives"/> and the equipped <paramref name="items"/> (capped totals), under both of
+    /// <paramref name="itemTuning"/>'s end caps. Otherwise as the overload without items.
+    /// </summary>
+    public bool OnHitTaken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, PassiveEffects passives, ItemStats items, ItemTuning itemTuning)
+    {
+        ArgumentNullException.ThrowIfNull(passives);
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(itemTuning);
+        return TakeHit(outcome, hp, killed, duringOwnUltimate, () => itemTuning.PerfectGuardRoll(Gauge.Tuning, passives, items));
+    }
+
+    private bool TakeHit(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, Func<(int Min, int Max)> range)
     {
         var roll = 0;
         if (outcome == HitOutcome.PerfectGuard && Gauge.IsUnlocked && !killed && !duringOwnUltimate)
         {
-            var (min, max) = Gauge.Tuning.PerfectGuardRoll(passives ?? PassiveEffects.None);
+            var (min, max) = range();
             roll = Math.Clamp(_roll(min, max), min, max);
             LastRoll = roll;
             Rolls++;

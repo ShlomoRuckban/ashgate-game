@@ -409,7 +409,7 @@ Acceptance:
 Depends on: none  
 Gate: none
 
-- `SoloFreezeDensityTests` searches every string by brute force: 8 to 13 min in Debug on SR's PC, 9 to 18 min in CI (the `freeze-search` job). Make it much faster without changing what it proves.
+- `SoloFreezeDensityTests` searches every string by brute force: 8 to 10 min in Debug on SR's PC, 9 to 18 min in CI (the `freeze-search` job). Make it much faster without changing what it proves.
 - Search rules stay as they are: the action set, `MaxWait`, `WindowStartLimit`, the "once" rule, the "two non-landing moves" rule and the cut-off. No shipped data changes. The CI job stays unless a change is needed.
 - Prefer test-only changes. Engine code in `src/Ashgate.Combat` only if small and covered by its own xUnit tests, including a red-first test that a copy missing a field fails.
 

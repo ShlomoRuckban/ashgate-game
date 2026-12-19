@@ -1,13 +1,15 @@
+using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace Ashgate.Combat.Tests;
 
 /// <summary>
-/// Deep copies of an object graph, field by field, so no field can be left out: each object is cloned whole, then every field
-/// that may hold a reference is pointed at the copy of what it held. Objects in <see cref="Shared"/> (data the graph was built
-/// from, which it only reads) and strings are kept, not copied; a delegate whose target is copied is bound to the copy.
+/// Deep copies of an object graph: each object is cloned whole, then every field that may hold a reference is pointed at its copy,
+/// so no field can be left out. <see cref="Shared"/> objects and strings are kept; what it can't copy safely throws.
 /// </summary>
 internal sealed class StateCopy(IReadOnlySet<object> shared)
 {
@@ -18,8 +20,15 @@ internal sealed class StateCopy(IReadOnlySet<object> shared)
 
     private static readonly ConcurrentDictionary<Type, FieldInfo[]> DeepFields = new();
     private static readonly ConcurrentDictionary<Type, bool> HoldsReferences = new();
-    private static readonly ConcurrentDictionary<Type, Action<object, Copier>?> Fixers = new();
+    private static readonly ConcurrentDictionary<Type, Plan> Plans = new();
 
+    /// <summary>
+    /// How a copy of one type is finished: <see cref="Fix"/> points its fields at their copies (null when none may hold a reference),
+    /// <see cref="Lookup"/> says whether a hashed collection still finds one of its keys (null when its keys' hashes can't change).
+    /// </summary>
+    private sealed record Plan(Action<object, Copier>? Fix, Func<object, object, bool>? Lookup);
+
+    /// <summary>Objects the copies keep instead of copying: the data the graph was built from, which it only reads.</summary>
     public IReadOnlySet<object> Shared { get; } = shared;
 
     /// <summary>
@@ -48,7 +57,7 @@ internal sealed class StateCopy(IReadOnlySet<object> shared)
         return seen;
     }
 
-    public T Copy<T>(T root) where T : class => (T)new Copier(this).Copy(root)!;
+    public T Copy<T>(T root) where T : class => (T)new Copier(this).CopyGraph(root);
 
     private static IEnumerable<object> Children(object o)
     {
@@ -91,19 +100,52 @@ internal sealed class StateCopy(IReadOnlySet<object> shared)
             foreach (var f in tt.GetFields(Fields))
             {
                 var ft = f.FieldType;
+                if (ft == typeof(GCHandle)) throw new NotSupportedException($"{t}.{f.Name}: a GCHandle can't be copied");
                 if (ft == typeof(string) || ft.IsPrimitive || ft.IsEnum || ft.IsPointer) continue;
                 if (ft.IsValueType && !NeedsVisit(ft)) continue;
                 fields.Add(f);
             }
         }
+        // An inline array's elements are one field to reflection, so only the first would be fixed.
+        if (fields.Count > 0 && t.IsDefined(typeof(InlineArrayAttribute)))
+            throw new NotSupportedException($"{t}: an inline array of values that hold references can't be copied");
         return [.. fields];
     });
+
+    private static Plan PlanOf(Type type) => Plans.GetOrAdd(type, t =>
+    {
+        if (typeof(WeakReference).IsAssignableFrom(t) || typeof(SafeHandle).IsAssignableFrom(t)
+            || t.IsGenericType && t.GetGenericTypeDefinition() is var g
+                && (g == typeof(WeakReference<>) || g == typeof(ConditionalWeakTable<,>) || g == typeof(ConcurrentDictionary<,>)))
+        {
+            throw new NotSupportedException($"{t} can't be copied");
+        }
+        return new Plan(CompileFix(t), LookupOf(t));
+    });
+
+    /// <summary>
+    /// For a <see cref="Dictionary{TKey,TValue}"/> or <see cref="HashSet{T}"/> whose keys may hash differently once copied (keys that
+    /// may hold a reference other than a string), a check that a key is still found: the copy keeps the original's buckets.
+    /// </summary>
+    private static Func<object, object, bool>? LookupOf(Type t)
+    {
+        if (!t.IsGenericType) return null;
+        var g = t.GetGenericTypeDefinition();
+        if (g != typeof(Dictionary<,>) && g != typeof(HashSet<>)) return null;
+        var key = t.GetGenericArguments()[0];
+        if (key == typeof(string) || key.IsValueType && !NeedsVisit(key)) return null;
+        var contains = t.GetMethod(g == typeof(HashSet<>) ? "Contains" : "ContainsKey", [key])!;
+        return (collection, k) => (bool)contains.Invoke(collection, [k])!;
+    }
+
+    /// <summary>Each key of a copied hashed collection, for <see cref="Plan.Lookup"/>.</summary>
+    private static IEnumerable Keys(object collection) => collection is IDictionary d ? d.Keys : (IEnumerable)collection;
 
     /// <summary>
     /// A compiled method that points every field of a copy of <paramref name="type"/> (boxed for a struct) that may hold a
     /// reference at the copy of what it holds, through struct fields too; null when no field may.
     /// </summary>
-    private static Action<object, Copier>? FixerOf(Type type) => Fixers.GetOrAdd(type, t =>
+    private static Action<object, Copier>? CompileFix(Type t)
     {
         if (DeepFieldsOf(t).Length == 0) return null;
         // Skipping visibility checks lets the method set private and readonly fields, as a clone's constructor would.
@@ -116,7 +158,7 @@ internal sealed class StateCopy(IReadOnlySet<object> shared)
         EmitFix(il, t, [], self);
         il.Emit(OpCodes.Ret);
         return (Action<object, Copier>)method.CreateDelegate(typeof(Action<object, Copier>));
-    });
+    }
 
     private static readonly MethodInfo CopyMethod = typeof(Copier).GetMethod(nameof(Copier.Copy))!;
 
@@ -145,9 +187,30 @@ internal sealed class StateCopy(IReadOnlySet<object> shared)
         }
     }
 
+    /// <summary>One copy of a graph. <see cref="Copy"/> only clones; the clones' fields are fixed from a queue, so depth needs no stack.</summary>
     private sealed class Copier(StateCopy owner)
     {
         private readonly Dictionary<object, object> _copies = new(ReferenceEqualityComparer.Instance);
+        private readonly Queue<object> _toFix = new();
+        private List<(object Copy, Func<object, object, bool> Lookup)>? _hashed;
+
+        public object CopyGraph(object root)
+        {
+            var copy = Copy(root)!;
+            while (_toFix.TryDequeue(out var next)) Fix(next);
+            if (_hashed is not null)
+            {
+                foreach (var (collection, lookup) in _hashed)
+                {
+                    foreach (var key in Keys(collection))
+                    {
+                        if (!lookup(collection, key))
+                            throw new NotSupportedException($"{collection.GetType()}: a key hashes differently once copied, so the copy can't find it");
+                    }
+                }
+            }
+            return copy;
+        }
 
         public object? Copy(object? o)
         {
@@ -155,36 +218,43 @@ internal sealed class StateCopy(IReadOnlySet<object> shared)
             if (_copies.TryGetValue(o, out var done)) return done;
             if (o is Delegate d) return CopyDelegate(d);
 
+            if (o is Array { Rank: > 1 } grid && NeedsVisit(grid.GetType().GetElementType()!))
+                throw new NotSupportedException($"{o.GetType()}: a multi-dimensional array of values that hold references can't be copied");
             var copy = Shallow(o);
             _copies[o] = copy;
+            _toFix.Enqueue(copy);
+            return copy;
+        }
+
+        private void Fix(object copy)
+        {
             if (copy is Array array)
             {
                 var element = array.GetType().GetElementType()!;
-                if (!NeedsVisit(element)) return copy;
+                if (!NeedsVisit(element)) return;
                 if (!element.IsValueType)
                 {
                     var items = (object?[])array;
                     for (var i = 0; i < items.Length; i++) items[i] = Copy(items[i]);
-                    return copy;
+                    return;
                 }
                 for (var i = 0; i < array.Length; i++)
                 {
                     if (array.GetValue(i) is not { } boxed) continue;
-                    FixerOf(boxed.GetType())?.Invoke(boxed, this);
+                    PlanOf(boxed.GetType()).Fix?.Invoke(boxed, this);
                     array.SetValue(boxed, i);
                 }
-                return copy;
+                return;
             }
-            FixerOf(copy.GetType())?.Invoke(copy, this);
-            return copy;
+            var plan = PlanOf(copy.GetType());
+            plan.Fix?.Invoke(copy, this);
+            if (plan.Lookup is { } lookup) (_hashed ??= []).Add((copy, lookup));
         }
 
         private Delegate CopyDelegate(Delegate d)
         {
             if (d.GetInvocationList().Length != 1) throw new NotSupportedException($"multicast delegate {d.GetType()}");
             var target = Copy(d.Target);
-            // Copying the target may have copied this delegate already, through a field of the target.
-            if (_copies.TryGetValue(d, out var done)) return (Delegate)done;
             var copy = ReferenceEquals(target, d.Target) ? d : Delegate.CreateDelegate(d.GetType(), target, d.Method);
             _copies[d] = copy;
             return copy;

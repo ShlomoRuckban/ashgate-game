@@ -185,7 +185,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             return new JobResult(job.Set, best.Frozen, best.Script, best.Hits, strings);
         }
 
-        // The search as it was first written: every string played from rest. The check below holds the faster search to it.
+        // The first search's way: every string played from rest (through Played, as Evaluate is). The checks below hold Run to it.
         JobResult RunByReplay(Job job)
         {
             var acts = job.Shipped.Acts;
@@ -230,26 +230,38 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var all = Partitioner.Create(jobs, loadBalance: true).AsParallel().AsOrdered().Select(Run).ToList();
         var searched = clock.Elapsed;
 
-        // The jobs share no state, so a sample run again in parallel and one after another must find the same strings, and so must
-        // the search that plays every string from rest. The sample is deep jobs from the cheaper half (by strings tried), so the
-        // check costs little next to the search.
-        var deepByCost = Enumerable.Range(0, jobs.Count).Where(i => jobs[i].Deep && all[i].Strings > 0).OrderBy(i => all[i].Strings).ToList();
+        void AssertSame(int job, JobResult other)
+        {
+            var first = all[job];
+            Assert.True(first.Frozen == other.Frozen && first.Strings == other.Strings && first.Script.SequenceEqual(other.Script),
+                $"job {job} found {first.Frozen} over {first.Strings} strings ({string.Join(",", first.Script)}) once and "
+                + $"{other.Frozen} over {other.Strings} ({string.Join(",", other.Script)}) another time");
+        }
+
+        // The jobs share no state, so a sample (deep jobs from the cheaper half by strings tried) run again in parallel and one after
+        // another must find the same strings.
+        var deep = Enumerable.Range(0, jobs.Count).Where(i => jobs[i].Deep).ToList();
+        var deepByCost = deep.Where(i => all[i].Strings > 0).OrderBy(i => all[i].Strings).ToList();
         var sample = Enumerable.Range(1, DeterminismSample).Select(k => deepByCost[k * (deepByCost.Count / 2) / DeterminismSample]).Distinct().ToList();
         var again = sample.AsParallel().AsOrdered().Select(i => Run(jobs[i])).ToList();
         var alone = sample.Select(i => Run(jobs[i])).ToList();
-        var replayed = sample.AsParallel().AsOrdered().Select(i => RunByReplay(jobs[i])).ToList();
         for (var k = 0; k < sample.Count; k++)
         {
-            var first = all[sample[k]];
-            foreach (var other in new[] { again[k], alone[k], replayed[k] })
-            {
-                Assert.True(first.Frozen == other.Frozen && first.Strings == other.Strings && first.Script.SequenceEqual(other.Script),
-                    $"job {sample[k]} found {first.Frozen} over {first.Strings} strings ({string.Join(",", first.Script)}) once and "
-                    + $"{other.Frozen} over {other.Strings} ({string.Join(",", other.Script)}) another time");
-            }
+            AssertSame(sample[k], again[k]);
+            AssertSame(sample[k], alone[k]);
         }
+
+        // The search that plays every string from rest must find what the copies found: on that sample, on one job of each set, and on
+        // every deep job that tried no string (where a copy that broke the prefix would hide).
+        var perSet = Enumerable.Range(0, sets.Count).Select(set => deepByCost.Where(i => jobs[i].Set == set).ToList())
+            .Select(own => own[own.Count / 4]).ToList();
+        var empty = deep.Where(i => all[i].Strings == 0).ToList();
+        var checkedByReplay = sample.Concat(perSet).Concat(empty).Distinct().ToList();
+        var replayed = checkedByReplay.AsParallel().AsOrdered().Select(i => RunByReplay(jobs[i])).ToList();
+        for (var k = 0; k < checkedByReplay.Count; k++) AssertSame(checkedByReplay[k], replayed[k]);
         output.WriteLine($"search {searched.TotalSeconds:F0} s over {jobs.Count} jobs; determinism check {(clock.Elapsed - searched).TotalSeconds:F0} s "
-            + $"over {sample.Count} jobs ({sample.Sum(i => all[i].Strings)} strings)");
+            + $"over {sample.Count} jobs ({sample.Sum(i => all[i].Strings)} strings), replayed {checkedByReplay.Count} jobs "
+            + $"({checkedByReplay.Sum(i => all[i].Strings)} strings, {empty.Count} that tried none)");
 
         for (var set = 0; set < sets.Count; set++)
         {
@@ -489,11 +501,19 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             foreach (var a in acts)
             {
                 var one = copier.Copy(empty);
-                if (!one.Then(shipped, a)) continue;
+                if (!one.Then(shipped, a))
+                {
+                    Assert.Null(Evaluate(shipped, [a]));
+                    continue;
+                }
                 foreach (var b in acts)
                 {
                     var two = copier.Copy(one);
-                    if (!two.Then(shipped, b)) continue;
+                    if (!two.Then(shipped, b))
+                    {
+                        Assert.Null(Evaluate(shipped, [a, b]));
+                        continue;
+                    }
                     foreach (var c in acts)
                     {
                         var three = copier.Copy(two);
@@ -559,7 +579,6 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
 
         public AttackSim Sim { get; }
 
-        /// <summary>The sim's tick before the first action.</summary>
         public long Start { get; }
 
         public List<Hit> Hits { get; } = [];

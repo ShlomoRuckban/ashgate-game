@@ -25,6 +25,10 @@ public class GearDataCheckTests(ITestOutputHelper output)
         output.WriteLine($"strongest gear at +{ShippedItems.CheckedGearLevel}: {gear}");
         Assert.True(gear.MaxMp > 0 && gear.SkillDamagePercent > 0 && gear.SkillMpCostCutPercent > 0 && gear.SkillCooldownCutPercent > 0
             && gear.WrathRollMinAdd > 0 && gear.WrathRollMaxAdd > 0, $"{gear}");
+        var catalog = ShippedItems.Catalog();
+        var common = ShippedItems.StrongestGearSum(catalog, Rarity.Common);
+        var mythic = ShippedItems.StrongestGearSum(catalog, Rarity.Mythic);
+        Assert.True(mythic.IsAtLeast(common) && mythic != common, $"Mythic {mythic} should be above Common {common}");
         var launcher = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.launcher");
         var plain = launcher.Resolve(1);
         var geared = launcher.Resolve(1, ShippedItems.StrongestGearEffects());

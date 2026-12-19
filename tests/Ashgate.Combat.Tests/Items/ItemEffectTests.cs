@@ -114,23 +114,24 @@ public class ItemEffectTests
     public void The_caps_leave_wrath_ends_alone_and_max_mp_under_its_cap()
     {
         var gear = new ItemStats { MaxMp = 40, WrathRollMinAdd = 300, WrathRollMaxAdd = 400 };
-        var runes = new ItemStats { MaxMp = 10, WrathRollMinAdd = 100 };
-        Assert.Equal(new ItemStats { MaxMp = 50, WrathRollMinAdd = 400, WrathRollMaxAdd = 400 }, new ItemTuning().Capped(gear, runes, null, 100).Stats);
+        var runes = new ItemStats { MaxMp = 5, WrathRollMinAdd = 100 };
+        Assert.Equal(new ItemStats { MaxMp = 45, WrathRollMinAdd = 400, WrathRollMaxAdd = 400 }, new ItemTuning().Capped(gear, runes, null, 100).Stats);
     }
 
     [Fact]
     public void Gear_and_set_max_mp_are_each_capped_at_their_share_of_the_base_pool()
     {
         var tuning = new ItemTuning();
-        Assert.Equal((40, 25), (tuning.GearMaxMpCapPercent, tuning.SetMaxMpCapPercent));
+        Assert.Equal((40, 5), (tuning.GearMaxMpCapPercent, tuning.SetMaxMpCapPercent));
         var gear = new ItemStats { MaxMp = 80 };
         Assert.Equal(40, tuning.Capped(gear, ItemStats.None, null, 100).Stats.MaxMp);
         Assert.Equal(80, tuning.Capped(gear, ItemStats.None, null, 200).Stats.MaxMp);
-        Assert.Equal(50, tuning.Capped(gear, new ItemStats { MaxMp = 10 }, null, 100).Stats.MaxMp);
+        Assert.Equal(44, tuning.Capped(gear, new ItemStats { MaxMp = 4 }, null, 100).Stats.MaxMp);
         Assert.Equal(0, tuning.Capped(gear, ItemStats.None, null, -5).Stats.MaxMp);
-        // The sets' own cap: 40 from sets is cut to 25, on top of gear's capped 40.
-        Assert.Equal(65, tuning.Capped(gear, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
-        Assert.Equal(25, tuning.Capped(ItemStats.None, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
+        // The sets' own cap: 40 from sets is cut to 5, on top of gear's capped 40.
+        Assert.Equal(45, tuning.Capped(gear, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
+        Assert.Equal(5, tuning.Capped(ItemStats.None, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
+        Assert.Equal(10, tuning.Capped(ItemStats.None, new ItemStats { MaxMp = 40 }, null, 200).Stats.MaxMp);
     }
 
     [Theory]
@@ -262,7 +263,7 @@ public class ItemEffectTests
         { new ItemTuning { GearPercentCap = -1 }, "GearPercentCap -1 must be 0 to 100; using 20" },
         { new ItemTuning { RunePercentCap = 101 }, "RunePercentCap 101 must be 0 to 100; using 15" },
         { new ItemTuning { GearMaxMpCapPercent = -1 }, "GearMaxMpCapPercent -1 must be 0 to 1000; using 40" },
-        { new ItemTuning { SetMaxMpCapPercent = 1001 }, "SetMaxMpCapPercent 1001 must be 0 to 1000; using 25" },
+        { new ItemTuning { SetMaxMpCapPercent = 1001 }, "SetMaxMpCapPercent 1001 must be 0 to 1000; using 5" },
         { new ItemTuning { RuneBoardSlots = 0 }, "RuneBoardSlots 0 must be 1 to 100; using 9" },
         { new ItemTuning { WrathRollLowCapPercent = 101 }, "WrathRollLowCapPercent 101 must be 0 to 100; using 10" },
         { new ItemTuning { WrathRollLowCapPercent = 30 }, "WrathRollHighCapPercent 18 must be 30 to 100; using 30" },

@@ -1,11 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
+using Ashgate.Combat.Skills;
 
 namespace Ashgate.Combat.Items;
 
 /// <summary>
 /// A rune's own fields, on its <see cref="ItemData.Rune"/> (design.md, Runes): the one skill it upgrades, its set, and per
-/// rarity what it does to that skill. For now that is the skill's damage, MP cost and cooldown percents only (the three
-/// skill fields of <see cref="ItemStats"/>); a higher rarity keeps every stat change of the rarities below.
+/// rarity what it does to that skill: at every rarity the skill's damage, MP cost and cooldown percents (the three skill
+/// fields of <see cref="ItemStats"/>), a higher rarity keeping every stat change of the rarities below; at Rare and Epic also
+/// a change to its hits (<see cref="Changes"/>), and at Mythic a variant of the skill (<see cref="Variant"/>).
 /// </summary>
 public sealed record RuneData
 {
@@ -21,6 +23,19 @@ public sealed record RuneData
     /// </summary>
     public IReadOnlyList<ItemStats?> Stats { get; init; } = [];
 
+    /// <summary>
+    /// The middle tiers' change to the skill (plan assumption 12: an extra hit, a higher launch, a pull-in, larger hitboxes):
+    /// entry i is <see cref="Rarity"/> i's, and only Rare's and Epic's count. A missing or null Epic entry keeps Rare's.
+    /// Checked against the skill by <see cref="RuneSkills"/>.
+    /// </summary>
+    public IReadOnlyList<SkillModifier?> Changes { get; init; } = [];
+
+    /// <summary>
+    /// The Mythic tier's variant of the skill (its own frames and hits, same id and role); a Mythic rune without one keeps Epic's
+    /// change. Checked against the skill by <see cref="RuneSkills"/>.
+    /// </summary>
+    public SkillData? Variant { get; init; }
+
     /// <summary>What a rune of this rarity does to its skill; an unknown rarity reads as Common.</summary>
     public ItemStats StatsAt(Rarity rarity)
     {
@@ -29,6 +44,16 @@ public sealed record RuneData
         for (var r = 0; r <= (int)rarity && r < Stats.Count; r++)
             if (Stats[r] is { } row) stats = row;
         return stats;
+    }
+
+    /// <summary>The middle tiers' change a rune of this rarity makes (Epic's from Mythic up), or null below Rare and without one.</summary>
+    public SkillModifier? ChangeAt(Rarity rarity)
+    {
+        if (!Enum.IsDefined(rarity) || rarity < Rarity.Rare) return null;
+        SkillModifier? change = null;
+        for (var r = (int)Rarity.Rare; r <= Math.Min((int)rarity, (int)Rarity.Epic) && r < Changes.Count; r++)
+            if (Changes[r] is { } row) change = row;
+        return change;
     }
 
     /// <summary>
@@ -81,7 +106,20 @@ public sealed record RuneData
             below = clean;
         }
         if (filled.All(s => s!.IsNone)) add($"{itemId} rune has no {nameof(Stats)} at any rarity, so it changes nothing");
-        rune = this with { Stats = filled };
+
+        var changes = (Changes ?? []).ToList();
+        if (changes.Count > Rarities.Count)
+        {
+            add($"{itemId} rune {nameof(Changes)} has {changes.Count} entries, one per rarity at most ({Rarities.Count}); the rest are dropped");
+            changes = changes.Take(Rarities.Count).ToList();
+        }
+        for (var i = 0; i < changes.Count; i++)
+            if (changes[i] is not null && (Rarity)i is not (Rarity.Rare or Rarity.Epic))
+            {
+                add($"{itemId} rune {(Rarity)i} change: only {Rarity.Rare} and {Rarity.Epic} runes change the skill's hits ({Rarity.Mythic} swaps in its {nameof(Variant)}); dropped");
+                changes[i] = null;
+            }
+        rune = this with { Stats = filled, Changes = changes };
         return true;
     }
 }

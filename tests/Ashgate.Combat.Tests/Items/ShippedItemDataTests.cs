@@ -26,7 +26,8 @@ public class ShippedItemDataTests(ITestOutputHelper output)
         var raw = ShippedItems.LoadRaw();
         var catalog = ShippedItems.Catalog(out var problems);
         Assert.Empty(problems);
-        Assert.Equal(Directory.GetFiles(ShippedItems.ItemsDir, "*.tres").Length, raw.Count);
+        // Every file there is an item or a rune set (Mythic variants sit in a folder below).
+        Assert.Equal(Directory.GetFiles(ShippedItems.ItemsDir, "*.tres").Length, raw.Count + ShippedItems.LoadSetsRaw().Count);
         Assert.Equal(raw.Count, catalog.Items.Count);
         ShippedItems.Tuning().Sanitized(out var tuningProblems);
         Assert.Empty(tuningProblems);

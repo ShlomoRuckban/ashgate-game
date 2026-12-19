@@ -1,0 +1,29 @@
+[gd_resource type="Resource" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://scripts/Items/RuneSetFile.cs" id="1_set"]
+[ext_resource type="Script" path="res://scripts/Items/ItemStatsData.cs" id="2_stats"]
+
+[sub_resource type="Resource" id="Resource_bonus3"]
+script = ExtResource("2_stats")
+SkillDamagePercent = 2
+WrathRollMinAdd = 50
+WrathRollMaxAdd = 50
+
+[sub_resource type="Resource" id="Resource_bonus4"]
+script = ExtResource("2_stats")
+SkillCooldownCutPercent = 2
+
+[sub_resource type="Resource" id="Resource_bonus5"]
+script = ExtResource("2_stats")
+SkillDamagePercent = 2
+
+[sub_resource type="Resource" id="Resource_bonus6"]
+script = ExtResource("2_stats")
+SkillCooldownCutPercent = 2
+SkillMpCostCutPercent = 2
+
+[resource]
+script = ExtResource("1_set")
+Id = "set.ember_vow"
+DisplayName = "Ember Vow"
+Bonuses = [SubResource("Resource_bonus3"), SubResource("Resource_bonus4"), SubResource("Resource_bonus5"), SubResource("Resource_bonus6")]

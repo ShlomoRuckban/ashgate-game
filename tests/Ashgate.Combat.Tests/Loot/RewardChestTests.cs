@@ -73,8 +73,11 @@ public class RewardChestTests
     private static RunChests Chests(RunTracker run, ulong seed = Seed, ItemCatalog? catalog = null, Dictionary<ulong, long>? roster = null)
     {
         catalog ??= Catalog();
-        return new RunChests(run, Tuning, Table(catalog), catalog, seed, roster ?? Roster);
+        return new RunChests(run, Tuning, Table(catalog), catalog, seed, roster ?? RosterOf(run));
     }
+
+    /// <summary>The test roster's players that are in <paramref name="run"/>.</summary>
+    private static Dictionary<ulong, long> RosterOf(RunTracker run) => Roster.Where(r => run.StatsOf(r.Key) is not null).ToDictionary();
 
     private static PendingChests PendingFor(long playerId) => new(playerId, new ItemIdAuthority());
 
@@ -230,12 +233,25 @@ public class RewardChestTests
     }
 
     [Fact]
+    public void A_second_node_of_one_player_left_off_the_roster_doesn_t_stop_that_player_s_chests()
+    {
+        // Two player nodes with one PlayerId: the roster comes from the players merged by PlayerId, so it names one node.
+        var run = Cleared((10, 50), (11, 50));
+        var catalog = Catalog();
+        var chests = new RunChests(run, Tuning, Table(catalog), catalog, Seed, new Dictionary<ulong, long> { [10] = Player1 });
+        var given = chests.ClaimAll(Final, PendingFor);
+        Assert.Equal(4, given[Player1].Count);
+        Assert.Empty(chests.Claim(11, Final, PendingFor(Player1)));
+    }
+
+    [Fact]
     public void An_invalid_roster_is_refused()
     {
         var run = Cleared((Node1, 50), (Node2, 50));
         var catalog = Catalog();
         Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, Table(catalog), catalog, Seed, new Dictionary<ulong, long> { [Node1] = 1, [Node2] = 1 }));
         Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, Table(catalog), catalog, Seed, new Dictionary<ulong, long> { [Node1] = 0 }));
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, Table(catalog), catalog, Seed, new Dictionary<ulong, long> { [Node1] = 1, [99] = 2 }));
     }
 
     [Fact]
@@ -252,10 +268,14 @@ public class RewardChestTests
         var chests = Chests(run);
         var pending = PendingFor(Player1);
         Assert.Equal(4, chests.Claim(Node1, Final, pending).Count);
+        var report = chests.ClaimedReport(Player1)!;
         Assert.True(run.RecordDied(Node1, End));
         Assert.Equal(Grade.A, run.FinalGrade(Node1, Tuning)!.Overall);
 
         Assert.Equal(Grade.S, chests.ClaimedGrade(Player1));
+        Assert.Same(report, chests.ClaimedReport(Player1));
+        Assert.Equal((Grade.S, Grade.S, Grade.S, Grade.A, 1), (report.ClearTime, report.MaxCombo, report.DamageTaken, report.RevivesUsed, report.Values.RevivesUsed));
+        Assert.Equal(2, run.FinalGrade(Node1, Tuning)!.Values.RevivesUsed);
         Assert.Equal(4, chests.ClaimedChests(Player1)!.Count);
         Assert.Equal(4, pending.Chests.Count);
     }
@@ -348,7 +368,7 @@ public class RewardChestTests
         Assert.Equal(0, table.NothingWeight);
         Assert.Equal(1, table.Rolls);
         Assert.Equal(2, problems.Count);
-        Assert.Contains(problems, p => p.Contains("NothingWeight 5"));
+        Assert.Contains(problems, p => p.Contains("NothingWeight 5") && p.Contains("lower Rolls"));
         Assert.Contains(problems, p => p.Contains("Rolls 0"));
     }
 
@@ -368,7 +388,8 @@ public class RewardChestTests
         var table = Sanitize(RawTable(rolls: 0) with { NothingWeight = 1000 }, catalog, out _);
         for (ulong seed = 1; seed <= 200; seed++)
         {
-            var chests = Take(new RunChests(Cleared((Node1, 50)), Tuning, table, catalog, seed, Roster), Node1);
+            var run = Cleared((Node1, 50));
+            var chests = Take(new RunChests(run, Tuning, table, catalog, seed, RosterOf(run)), Node1);
             Assert.Equal(4, chests.Count);
             Assert.All(chests, c => Assert.NotEmpty(c.Contents));
         }
@@ -379,11 +400,12 @@ public class RewardChestTests
     {
         var catalog = Catalog(slots: 4);
         var run = Cleared((Node1, 50));
+        var roster = RosterOf(run);
         var clean = Table(catalog, rolls: 2);
-        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { Rolls = 9 }, catalog, Seed, Roster));
-        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { Rolls = 0 }, catalog, Seed, Roster));
-        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { NothingWeight = 1 }, catalog, Seed, Roster));
-        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { Entries = [] }, catalog, Seed, Roster));
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { Rolls = 9 }, catalog, Seed, roster));
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { Rolls = 0 }, catalog, Seed, roster));
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { NothingWeight = 1 }, catalog, Seed, roster));
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { Entries = [] }, catalog, Seed, roster));
     }
 
     [Fact]
@@ -395,7 +417,8 @@ public class RewardChestTests
         {
             var ids = new ItemIdAuthority();
             var pending = new PendingChests(Player1, ids);
-            new RunChests(Cleared((Node1, 50)), Tuning, table, catalog, seed, Roster).Claim(Node1, Final, pending);
+            var run = Cleared((Node1, 50));
+            new RunChests(run, Tuning, table, catalog, seed, RosterOf(run)).Claim(Node1, Final, pending);
             Assert.Equal(ItemRefusal.None, pending.TryOpen(0, new Inventory(catalog, ids), out _));
         }
     }

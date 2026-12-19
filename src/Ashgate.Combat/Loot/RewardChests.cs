@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Run;
@@ -26,7 +25,7 @@ public sealed class RunChests
     private readonly Dictionary<ulong, long> _roster;
     private readonly Dictionary<long, Claimed> _claimed = [];
 
-    private sealed record Claimed(Grade Grade, IReadOnlyList<RewardChest> Chests);
+    private sealed record Claimed(GradeReport Report, IReadOnlyList<RewardChest> Chests);
 
     /// <param name="tracker">The run's tracker; the grades are read from it.</param>
     /// <param name="tuning">The dungeon's sanitized grade tuning (the chest count per grade).</param>
@@ -34,8 +33,10 @@ public sealed class RunChests
     /// <param name="catalog">The item list the table was sanitized against.</param>
     /// <param name="runSeed">The run's loot seed.</param>
     /// <param name="roster">
-    /// Every player of the run: their id in the tracker (the node instance id, which changes with each scene) to their stable
-    /// <c>PlayerId</c> (1 or more, one per player). Fixed for the run, so a claim can't pair a run id with the wrong player.
+    /// The run's players by stable <c>PlayerId</c> (1 or more, one entry per player): each one's id in the tracker (the node
+    /// instance id, which changes with each scene) to that <c>PlayerId</c>. Every key must be a player of the tracker; a
+    /// tracker player left off the roster (a second node of one player) gets nothing. Fixed for the run, so a claim can't
+    /// pair a run id with the wrong player.
     /// </param>
     /// <exception cref="ArgumentException">The table isn't a chest table (<see cref="TrySanitizeTable"/>), or the roster is invalid.</exception>
     public RunChests(RunTracker tracker, GradeTuning tuning, DropTable chestTable, ItemCatalog catalog, ulong runSeed, IReadOnlyDictionary<ulong, long> roster)
@@ -49,6 +50,8 @@ public sealed class RunChests
             throw new ArgumentException($"not a chest table: {problem}; sanitize it with {nameof(TrySanitizeTable)}", nameof(chestTable));
         if (roster.Values.Any(id => id < 1)) throw new ArgumentException("every stable player id must be 1 or more", nameof(roster));
         if (roster.Values.Distinct().Count() != roster.Count) throw new ArgumentException("two run players share a stable player id", nameof(roster));
+        foreach (var runPlayerId in roster.Keys)
+            if (tracker.StatsOf(runPlayerId) is null) throw new ArgumentException($"run player {runPlayerId} on the roster isn't a player of the run", nameof(roster));
         _tracker = tracker;
         _tuning = tuning;
         _table = chestTable;
@@ -75,7 +78,7 @@ public sealed class RunChests
         }
         if (clean.NothingWeight > 0)
         {
-            problems.Add($"{name} {nameof(DropTable.NothingWeight)} {clean.NothingWeight}: a chest roll always gives an item; using 0");
+            problems.Add($"{name} {nameof(DropTable.NothingWeight)} {clean.NothingWeight}: a chest roll always gives an item, so lower {nameof(DropTable.Rolls)} for fewer items instead; using 0");
             clean = clean with { NothingWeight = 0 };
         }
         if (clean.Rolls < 1)
@@ -114,7 +117,10 @@ public sealed class RunChests
     /// The overall grade the player's chests were counted from, or null before they claimed. A late event can still change
     /// <see cref="RunTracker.FinalGrade"/>; the results panel shows this one so it agrees with the chest count.
     /// </summary>
-    public Grade? ClaimedGrade(long playerId) => _claimed.GetValueOrDefault(playerId)?.Grade;
+    public Grade? ClaimedGrade(long playerId) => ClaimedReport(playerId)?.Overall;
+
+    /// <summary>The whole grade report the player's chests were counted from (every category as it was at the claim), or null before they claimed.</summary>
+    public GradeReport? ClaimedReport(long playerId) => _claimed.GetValueOrDefault(playerId)?.Report;
 
     /// <summary>
     /// Claims the chests of the roster player <paramref name="runPlayerId"/> (the tracker's id; the stable id comes from the
@@ -134,7 +140,7 @@ public sealed class RunChests
         var rng = new LootRng(LootRng.Derive(_runSeed, playerId, LootStream.Chest));
         var chests = new RewardChest[Math.Max(0, grade.Reward.Chests)];
         for (var i = 0; i < chests.Length; i++) chests[i] = new RewardChest(_table.Roll(rng, _catalog));
-        _claimed.Add(playerId, new Claimed(grade.Overall, chests));
+        _claimed.Add(playerId, new Claimed(grade, chests));
         into.Add(chests);
         return chests;
     }
@@ -190,7 +196,8 @@ public sealed class PendingChests
 
     /// <summary>
     /// Adds the chests not already here or already opened from here (the same chest object), so handing one chest over
-    /// twice can't give its items twice. Returns how many were added.
+    /// twice can't give its items twice. Returns how many were added. Public because chests loaded from a save come in here
+    /// too, so this guard stays even though claims already deliver each chest once.
     /// </summary>
     public int Add(IEnumerable<RewardChest> chests)
     {
@@ -225,9 +232,8 @@ public sealed class PendingChests
         var issued = new ItemInstance[contents.Count];
         for (var i = 0; i < issued.Length; i++) issued[i] = _ids.Issue(definitions[i], contents[i].Rarity, contents[i].Count);
         // Check mirrors TryAddAll's refusals for fresh items, so this add can't fail; a new rule there must be mirrored here, or ids are burned.
-        var added = inventory.TryAddAll(issued);
-        Debug.Assert(added == ItemRefusal.None, $"a chest passed the open check but the add refused it: {added}");
-        if (added != ItemRefusal.None) return added;
+        if (inventory.TryAddAll(issued) is var added and not ItemRefusal.None)
+            throw new InvalidOperationException($"a chest passed the open check but the inventory refused it ({added}); the open check is out of step with TryAddAll");
         _chests.RemoveAt(index);
         Revision++;
         items = issued;

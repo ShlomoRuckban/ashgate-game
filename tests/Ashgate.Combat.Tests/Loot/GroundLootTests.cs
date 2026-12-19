@@ -35,7 +35,7 @@ public class GroundLootTests
             var carrier = NewInventory();
             Assert.True(Catalog.TryGet(definitionId, out var definition));
             Assert.True(carrier.TryAdd(Ids.Issue(definition, rarity, count)).Done);
-            Assert.Equal(ItemRefusal.None, Floor.DropFromInventory(carrier, 0, new Vector3(x, y, z), Room, 0, out var drop));
+            Assert.Equal(ItemRefusal.None, Floor.DropFromInventory(99, carrier, 0, new Vector3(x, y, z), Room, 0, out var drop));
             return drop!;
         }
 
@@ -266,7 +266,7 @@ public class GroundLootTests
         Assert.True(stranger.TryAdd(stranger.Ids.Issue(sword, Rarity.Common)).Done);
 
         Assert.Throws<ArgumentException>(() => w.Floor.Claim(5, [At(1, good, 0), At(2, stranger, 0.1f)]));
-        Assert.Throws<ArgumentException>(() => w.Floor.DropFromInventory(stranger, 0, Vector3.Zero, Room, 5, out _));
+        Assert.Throws<ArgumentException>(() => w.Floor.DropFromInventory(2, stranger, 0, Vector3.Zero, Room, 5, out _));
 
         Assert.Equal([drop], w.Floor.Drops);
         Assert.Equal(4, good.FreeSlots);
@@ -294,9 +294,9 @@ public class GroundLootTests
         Assert.True(owner.TryAdd(sword).Done);
         var feet = new Vector3(3, 0.25f, -2);
 
-        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(owner, 0, feet, Room, 40, out var drop));
+        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(1, owner, 0, feet, Room, 40, out var drop));
 
-        Assert.Equal(new GroundDrop(drop!.Id, sword, feet, 40, Room), drop);
+        Assert.Equal(new GroundDrop(drop!.Id, sword, feet, 40, Room, ThrownBy: 1), drop);
         Assert.Equal([drop], w.Floor.Drops);
         Assert.Null(owner.Slots[0]);
         w.Floor.Claim(41, [At(2, other, 3, -2, 0.25f)]);
@@ -312,14 +312,14 @@ public class GroundLootTests
         var stack = w.Ids.Issue(ore, Rarity.Common, 12);
         Assert.True(owner.TryAdd(stack).Done);
 
-        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(owner, 0, 5, Vector3.Zero, Room, 1, out var drop));
+        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(1, owner, 0, 5, Vector3.Zero, Room, 1, out var drop));
 
         Assert.Equal(stack with { Count = 7 }, owner.Slots[0]);
         Assert.Equal(5, drop!.Item.Count);
         Assert.NotEqual(stack.Id, drop.Item.Id);
-        Assert.Equal(ItemRefusal.EmptySlot, w.Floor.DropFromInventory(owner, 1, Vector3.Zero, Room, 1, out var none));
+        Assert.Equal(ItemRefusal.EmptySlot, w.Floor.DropFromInventory(1, owner, 1, Vector3.Zero, Room, 1, out var none));
         Assert.Null(none);
-        Assert.Equal(ItemRefusal.BadCount, w.Floor.DropFromInventory(owner, 0, 8, Vector3.Zero, Room, 1, out _));
+        Assert.Equal(ItemRefusal.BadCount, w.Floor.DropFromInventory(1, owner, 0, 8, Vector3.Zero, Room, 1, out _));
         Assert.Single(w.Floor.Drops);
     }
 
@@ -464,12 +464,23 @@ public class GroundLootTests
 
     [Theory]
     [InlineData(0)]
-    [InlineData(10_001)]
-    public void A_bad_floor_drop_cap_goes_back_to_its_default_with_one_line(int value)
+    [InlineData(1_001)]
+    public void A_bad_throw_cap_goes_back_to_its_default_with_one_line(int value)
     {
-        var floor = new GroundLoot(Catalog(), new ItemIdAuthority(), new GroundLootTuning { MaxFloorDrops = value });
-        Assert.Equal(64, floor.Tuning.MaxFloorDrops);
-        Assert.StartsWith(nameof(GroundLootTuning.MaxFloorDrops), Assert.Single(floor.TuningProblems));
+        var floor = new GroundLoot(Catalog(), new ItemIdAuthority(), new GroundLootTuning { MaxThrownDropsPerPlayer = value });
+        Assert.Equal(16, floor.Tuning.MaxThrownDropsPerPlayer);
+        Assert.StartsWith(nameof(GroundLootTuning.MaxThrownDropsPerPlayer), Assert.Single(floor.TuningProblems));
+    }
+
+    [Fact]
+    public void A_scatter_radius_of_more_than_two_hundred_steps_is_capped_with_one_line()
+    {
+        var floor = new GroundLoot(Catalog(), new ItemIdAuthority(), new GroundLootTuning { ScatterRadius = 20, ScatterStep = 0.01f });
+        Assert.Equal((float)(0.01f * 200.0), floor.Tuning.ScatterRadius);
+        Assert.Equal(0.01f, floor.Tuning.ScatterStep);
+        Assert.StartsWith(nameof(GroundLootTuning.ScatterRadius), Assert.Single(floor.TuningProblems));
+        new GroundLootTuning { ScatterRadius = 2, ScatterStep = 0.01f }.Sanitized(out var atCap);
+        Assert.Empty(atCap);
     }
 
     [Fact]
@@ -499,11 +510,11 @@ public class GroundLootTests
         Assert.True(owner.TryAdd(w.Ids.Issue(sword, Rarity.Common)).Done);
         var room = new GroundBounds(0, 0, 5, 5);
 
-        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(owner, 0, new Vector3(5.3f, 0, 2), room, 1, out var drop));
+        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(1, owner, 0, new Vector3(5.3f, 0, 2), room, 1, out var drop));
 
         Assert.Equal(new Vector3(5, 0, 2), drop!.Place);
         Assert.Equal(room, drop.Room);
-        Assert.Throws<ArgumentException>(() => w.Floor.DropFromInventory(owner, 0, Vector3.Zero, new GroundBounds(1, 0, 0, 1), 1, out _));
+        Assert.Throws<ArgumentException>(() => w.Floor.DropFromInventory(1, owner, 0, Vector3.Zero, new GroundBounds(1, 0, 0, 1), 1, out _));
         var other = w.NewInventory();
         Assert.Equal(ClaimResult.Nothing, w.Floor.Claim(2, [At(2, other, 5.5f, 2)])[0].Result);
         Assert.Equal(ClaimResult.Took, w.Floor.Claim(3, [At(2, other, 4.5f, 2)])[0].Result);
@@ -524,40 +535,121 @@ public class GroundLootTests
     }
 
     [Fact]
-    public void When_every_draw_is_blocked_a_drop_takes_the_free_cell_nearest_the_death_point_not_the_death_point()
+    public void When_every_draw_is_blocked_drops_take_distinct_free_cells_nearest_the_death_point_not_the_death_point()
     {
-        // The death point stands in a pillar that leaves one free cell inside the radius (29 whole steps of 0.05 m: 1.5 / 0.05f
-        // rounds down to 29), due west; random draws almost never hit it, so drops come from the fallback, which must still avoid
-        // the pillar.
+        // The death point stands in a pillar; three more rectangles leave four free cells inside the radius (29 whole steps of
+        // 0.05 m: 1.5 / 0.05f rounds down to 29), all due west: steps (-28, -1), (-28, 0), (-28, 1) and (-29, 0). Random draws
+        // almost never hit them, so drops come from the fallback, which must avoid the pillar and give each drop its own cell,
+        // nearest first (ties: the lower Z step).
         var w = new World();
-        var pillar = new GroundBounds(-1.42f, -10, 10, 10);
-        var drops = w.Floor.Scatter(new LootRng(4), SomeDrops(20), Vector3.Zero, Room, 0, [pillar]);
-        var freeCell = new Vector3((float)(-29 * (double)0.05f), 0, 0);
-        Assert.All(drops, d => Assert.Equal(freeCell, d.Place));
+        GroundBounds[] blocked = [new(-1.37f, -10, 10, 10), new(-10, -10, 10, -0.06f), new(-10, 0.06f, 10, 10)];
+        var drops = w.Floor.Scatter(new LootRng(4), SomeDrops(3), Vector3.Zero, Room, 0, blocked);
+        static Vector3 Cell(int dx, int dz) => new((float)(dx * (double)0.05f), 0, (float)(dz * (double)0.05f));
+        Assert.Equal([Cell(-28, 0), Cell(-28, -1), Cell(-28, 1)], drops.Select(d => d.Place));
+        Assert.All(drops, d => Assert.DoesNotContain(blocked, b => b.Contains(d.Place.X, d.Place.Z)));
+    }
+
+    private static Inventory OreCarrier(World w, int stacks = 5)
+    {
+        var owner = w.NewInventory();
+        Assert.True(w.Catalog.TryGet(Ore.Id, out var ore));
+        for (var i = 0; i < stacks; i++) Assert.True(owner.TryAdd(w.Ids.Issue(ore, Rarity.Common, 20)).Done);
+        return owner;
+    }
+
+    private static ItemRefusal ThrowOne(World w, long player, Inventory owner, long tick) =>
+        w.Floor.DropFromInventory(player, owner, Array.FindIndex([.. owner.Slots], s => s is not null), 1, Vector3.Zero, Room, tick, out _);
+
+    [Fact]
+    public void Throwing_one_ore_at_a_time_stops_at_the_players_throw_cap_with_a_refusal()
+    {
+        var w = new World(slots: 5);
+        var owner = OreCarrier(w);
+        Assert.Equal(16, w.Floor.Tuning.MaxThrownDropsPerPlayer);
+
+        var results = Enumerable.Range(0, 99).Select(i => ThrowOne(w, 1, owner, i)).ToList();
+
+        Assert.Equal(16, results.Count(r => r == ItemRefusal.None));
+        Assert.All(results.Skip(16), r => Assert.Equal(ItemRefusal.ThrowLimit, r));
+        Assert.Equal(16, w.Floor.Drops.Count);
+        Assert.All(w.Floor.Drops, d => Assert.Equal(1L, d.ThrownBy));
+        Assert.Equal(100 - 16, owner.Slots.Sum(s => s?.Count ?? 0));
     }
 
     [Fact]
-    public void Throwing_one_ore_at_a_time_stops_at_the_floor_cap_with_a_refusal_and_kill_drops_still_land()
+    public void Kill_drops_never_block_a_throw()
     {
         var w = new World(slots: 5);
-        var owner = w.NewInventory();
+        var landed = w.Floor.Scatter(new LootRng(1), SomeDrops(100), Vector3.Zero, Room, 0);
+        Assert.All(landed, d => Assert.Null(d.ThrownBy));
+        var owner = OreCarrier(w);
+
+        Assert.Equal(ItemRefusal.None, ThrowOne(w, 1, owner, 1));
+        Assert.Equal(101, w.Floor.Drops.Count);
+    }
+
+    [Fact]
+    public void One_players_throws_dont_block_another()
+    {
+        var w = new World(slots: 5);
+        var (one, two) = (OreCarrier(w), OreCarrier(w));
+        for (var i = 0; i < 16; i++) Assert.Equal(ItemRefusal.None, ThrowOne(w, 1, one, i));
+        Assert.Equal(ItemRefusal.ThrowLimit, ThrowOne(w, 1, one, 16));
+
+        Assert.Equal(ItemRefusal.None, ThrowOne(w, 2, two, 17));
+    }
+
+    [Fact]
+    public void A_pickup_frees_the_throwers_count_and_a_remainder_keeps_counting()
+    {
+        var w = new World(slots: 5);
+        var owner = OreCarrier(w);
+        for (var i = 0; i < 15; i++) Assert.Equal(ItemRefusal.None, ThrowOne(w, 1, owner, i));
+        // The 16th throw is a whole stack of 20; a picker with room for only part of it leaves a remainder that still counts.
+        var stackSlot = Array.FindLastIndex([.. owner.Slots], s => s is { Count: 20 });
+        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(1, owner, stackSlot, new Vector3(5, 0, 5), Room, 15, out var stack));
+        Assert.Equal(ItemRefusal.ThrowLimit, ThrowOne(w, 1, owner, 16));
+
+        var picker = w.NewInventory();
         Assert.True(w.Catalog.TryGet(Ore.Id, out var ore));
-        for (var i = 0; i < 5; i++) Assert.True(owner.TryAdd(w.Ids.Issue(ore, Rarity.Common, 20)).Done);
-        Assert.Equal(64, w.Floor.Tuning.MaxFloorDrops);
+        Assert.True(picker.TryAdd(w.Ids.Issue(ore, Rarity.Common, 15)).Done);
+        w.FillWithSwords(picker);
+        Assert.Equal(5, w.Floor.Claim(17, [At(2, picker, 5, 5)])[0].Taken);
+        var remainder = w.Floor.Drops.Single(d => d.Id == stack!.Id);
+        Assert.Equal((15, 1L), (remainder.Item.Count, remainder.ThrownBy!.Value));
+        Assert.Equal(ItemRefusal.ThrowLimit, ThrowOne(w, 1, owner, 18));
 
-        var results = new List<ItemRefusal>();
-        for (var i = 0; i < 99; i++)
-        {
-            var slot = Array.FindIndex([.. owner.Slots], s => s is not null);
-            results.Add(w.Floor.DropFromInventory(owner, slot, 1, Vector3.Zero, Room, i, out _));
-        }
+        var other = w.NewInventory();
+        Assert.Equal(ClaimResult.Took, w.Floor.Claim(19, [At(3, other, 0, 0)])[0].Result);
+        Assert.Equal(ItemRefusal.None, ThrowOne(w, 1, owner, 20));
+    }
 
-        Assert.Equal(64, results.Count(r => r == ItemRefusal.None));
-        Assert.All(results.Skip(64), r => Assert.Equal(ItemRefusal.FloorFull, r));
-        Assert.Equal(64, w.Floor.Drops.Count);
-        Assert.Equal(100 - 64, owner.Slots.Sum(s => s?.Count ?? 0));
-        Assert.Equal(3, w.Floor.Scatter(new LootRng(1), SomeDrops(3), Vector3.Zero, Room, 100).Count);
-        Assert.Equal(67, w.Floor.Drops.Count);
+    [Fact]
+    public void A_bad_slot_says_so_even_at_the_throw_cap()
+    {
+        var w = new World(slots: 5);
+        var owner = OreCarrier(w, stacks: 4);
+        for (var i = 0; i < 16; i++) Assert.Equal(ItemRefusal.None, ThrowOne(w, 1, owner, i));
+
+        Assert.Equal(ItemRefusal.NoSuchSlot, w.Floor.DropFromInventory(1, owner, 9, Vector3.Zero, Room, 20, out _));
+        Assert.Equal(ItemRefusal.EmptySlot, w.Floor.DropFromInventory(1, owner, 4, 1, Vector3.Zero, Room, 20, out _));
+        Assert.Equal(ItemRefusal.ThrowLimit, w.Floor.DropFromInventory(1, owner, 0, 1, Vector3.Zero, Room, 20, out _));
+    }
+
+    [Fact]
+    public void A_player_hugging_the_wall_picks_up_a_drop_scattered_in_the_inset_area()
+    {
+        // The scatter area is the room inset by 0.5 m; the drop still belongs to the full room, so a claim at z 9.65 (outside the
+        // inset, inside the room) reaches it.
+        var w = new World();
+        var area = new GroundBounds(-9.5f, -9.5f, 9.5f, 9.5f);
+        var drop = Assert.Single(w.Floor.Scatter(new LootRng(2), SomeDrops(1), new Vector3(0, 0, 9.5f), area, 0, room: Room));
+        Assert.Equal(Room, drop.Room);
+        Assert.True(area.Contains(drop.Place.X, drop.Place.Z));
+        var player = w.NewInventory();
+
+        Assert.Equal(ClaimResult.Took, w.Floor.Claim(1, [At(1, player, drop.Place.X, 9.65f)])[0].Result);
+        Assert.Throws<ArgumentException>(() => w.Floor.Scatter(new LootRng(2), SomeDrops(1), Vector3.Zero, area, 0, room: new GroundBounds(1, 0, 0, 1)));
     }
 
     [Fact]
@@ -567,7 +659,7 @@ public class GroundLootTests
         var owner = w.NewInventory();
         Assert.True(w.Catalog.TryGet(ItemDataTests.Sword.Id, out var sword));
         Assert.True(owner.TryAdd(w.Ids.Issue(sword, Rarity.Common)).Done);
-        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(owner, 0, new Vector3(1, 3, 1), Room, 1, out var drop));
+        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(1, owner, 0, new Vector3(1, 3, 1), Room, 1, out var drop));
         var picker = w.NewInventory();
         Assert.Equal(ClaimResult.Nothing, w.Floor.Claim(2, [At(2, picker, 1, 1)])[0].Result);
 
@@ -649,7 +741,7 @@ public class GroundLootTests
                 if (slot >= 0)
                 {
                     var count = dropper.Slots[slot]!.Count;
-                    Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(dropper, slot, Math.Max(1, count / 2), new Vector3(rng.Next(-30, 30) / 10f, 0, rng.Next(-30, 30) / 10f), bounds, tick, out _));
+                    Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(tick % 4 + 1, dropper, slot, Math.Max(1, count / 2), new Vector3(rng.Next(-30, 30) / 10f, 0, rng.Next(-30, 30) / 10f), bounds, tick, out _));
                 }
             }
             var claims = inventories.Select((inv, i) => At(i + 1, inv, rng.Next(-30, 30) / 10f, rng.Next(-30, 30) / 10f)).ToList();

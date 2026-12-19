@@ -225,6 +225,8 @@ public class EnhancementTests
         Assert.Equal(0, inventory.RoomFor(tooHigh));
         Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAdd(tooHigh).Refusal);
         Assert.Equal(ItemRefusal.InvalidItem, inventory.TryAddAll([tooHigh]));
+        Assert.False(inventory.HasRoomFor([tooHigh]));
+        Assert.True(inventory.HasRoomFor([tooHigh with { Level = 10 }]));
         Assert.True(inventory.TryAdd(tooHigh with { Level = 10 }).Done);
     }
 

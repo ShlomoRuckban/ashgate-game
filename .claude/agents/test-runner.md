@@ -10,20 +10,21 @@ Godot path (Git Bash): `GODOT=/d/Dev/Tools/Godot/4.8/Godot_v4.8-stable_mono_win6
 
 ## When a worker's logs exist (SR, 2026-12-19)
 
-When the brief names a worker's worktree, head commit and log folder (`build/<id>/`), check those first:
-- The logs ran on that head (the head file matches `git rev-parse HEAD`), and the working tree is clean.
-- They show the build, unit tests and the scenarios passing, with the counts.
-- The PR's CI for that head is green (`gh pr checks <n>`).
+When the brief names a worker's worktree, PR, head commit and log folder (`build/<id>/`), check those first:
+- The head in the brief, `git rev-parse HEAD` in the worktree and the PR's head (`gh pr view <n> --json headRefOid`) are the same commit, or the commits after the logged one change only docs.
+- Each log was written through `tools/run-locked.sh`: its `run-locked: start` and `run-locked: end` lines name the logged commit and `changed-files 0`. A log without them, or with changed files, doesn't count.
+- The logs show the build, the unit tests and the scenarios passing, with the counts. The scenario count is the full run's (the same number as in the PR's CI scenario log), not a run of a few scenarios.
+- The PR's CI for the head is green (`gh pr checks <n>`). While it is still running, report WAITING with the log results, not PASS.
 
-If all of these hold, report from them and don't run anything. Run the steps below only when the logs are missing, are for another head, or show a failure. A change with nothing under `scripts/`, `scenes/` or `config/` skips steps 3 to 5 locally, since CI runs the scenarios. Run every `dotnet test` and Godot command through `tools/run-locked.sh` (CLAUDE.md, "Commands").
+If all of these hold, report from them and don't run anything. Run the steps below only when the logs are missing, are for another commit, or show a failure. A change whose files (against `origin/dev`) are all under `src/`, `tests/`, `docs/`, `.claude/` or `.github/`, or are `*.md`, skips step 5 locally, since CI runs the scenarios. Run every `dotnet test` and Godot command through `tools/run-locked.sh` (CLAUDE.md, "Commands"); run long ones (the full unit tests, the scenarios) in the background, since a waiter can wait minutes for the lock.
 
 ## Steps (stop at the first failing step, and report it)
 
 1. **Build:** `dotnet build Ashgate.sln -c Debug -warnaserror:false 2>&1 | tail -30`. Report errors and new warnings with file:line.
-2. **Unit tests:** `dotnet test Ashgate.sln --no-build 2>&1 | tail -40`. Report failing tests with their assertion messages.
-3. **Import:** `"$GODOT" --headless --path . --import 2>&1 | tail -20`. Report any `ERROR` or `SCRIPT ERROR` lines.
-4. **Smoke run:** `timeout 90 "$GODOT" --headless --path . --quit-after 60 2>&1 | tail -30`. It must print `Ashgate boot OK` and no `ERROR` / `SCRIPT ERROR` / unhandled exception lines.
-5. **Scenarios:** `GODOT="$GODOT" tools/run-scenarios.sh 2>&1 | tail -40` (see "Scenarios" in CLAUDE.md). Report each scenario's name and pass/fail; for failures include the failed check and the log lines the script prints.
+2. **Unit tests:** `tools/run-locked.sh dotnet test Ashgate.sln --no-build 2>&1 | tail -40`. Report failing tests with their assertion messages.
+3. **Import:** `tools/run-locked.sh "$GODOT" --headless --path . --import 2>&1 | tail -20`. Report any `ERROR` or `SCRIPT ERROR` lines.
+4. **Smoke run:** `tools/run-locked.sh timeout 90 "$GODOT" --headless --path . --quit-after 60 2>&1 | tail -30`. It must print `Ashgate boot OK` and no `ERROR` / `SCRIPT ERROR` / unhandled exception lines.
+5. **Scenarios:** `GODOT="$GODOT" tools/run-locked.sh tools/run-scenarios.sh 2>&1 | tail -40` (see "Scenarios" in CLAUDE.md). Report each scenario's name and pass/fail; for failures include the failed check and the log lines the script prints.
 6. If the task is visual, capture the screenshots the task asks for with `"$GODOT" --path . --fixed-fps 60 -- --scenario <name> --screenshot <scratch dir>` (no `--headless`) and list their paths.
 
 ## Report

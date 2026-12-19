@@ -60,7 +60,7 @@ dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ash
 
 Scenario tests: see "Scenarios" below.
 
-Several worktrees on this PC share one machine. Run every `dotnet test` and Godot run as `tools/run-locked.sh <command...>`: it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it) and clears a lock whose owner process is gone.
+Several worktrees on this PC share one machine. Run every `dotnet test` and Godot run as `tools/run-locked.sh <command...>`: it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it) and clears a lock whose owner process is gone. Its `run-locked: start` and `end` lines name the commit and the count of uncommitted files, which `test-runner` checks in a worker's logs. Waiting can take minutes, so run long commands (full unit tests, scenarios) in the background.
 
 ## Backend client
 

@@ -855,3 +855,59 @@ public sealed class ChestTableOverrideScenario : Scenario
             return overridden && chestBack && dropsBack;
         });
 }
+
+/// <summary>
+/// A gear change made without calling <see cref="PlayerController.SyncItems"/> (as a pickup or the inventory window may)
+/// reaches the player on the next tick by itself: with MP regen at 0 and MP at 30, the +50 MP helm (test data) put on
+/// through <see cref="Equipment.TryEquip"/> alone shows in the MP item max one tick later with MP still 30, and taken off
+/// through <see cref="Equipment.TryUnequip"/> alone leaves the item max at 0 one tick later.
+/// </summary>
+public sealed class ItemChangePickedUpByTickScenario : Scenario
+{
+    private const int StartMp = 30;
+    private long _helmId;
+
+    public override string Name => "item_change_picked_up_by_tick";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            GearBench.UseTestItems();
+            var player = LaunchWatch.Player(ctx);
+            var progress = player.SkillProgress ?? throw new ScenarioFailure("no skill progress");
+            SkillSession.Replace(player.PlayerId, progress.Skills, mp: SkillCatalog.Current.Mp with { RegenPerSecond = 0 });
+            player.ReloadSkills();
+            player.SyncItems();
+            _helmId = GearBench.Give(GearBench.Items(player), GearBench.MpHelm).Id;
+            GearBench.Mp(player).Set(StartMp);
+        }, "MP regen at 0, MP 30; the +50 MP helm in the inventory")
+        .At(1, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            var mp = GearBench.Mp(player);
+            if (mp.ItemMax != 0 || mp.Current != StartMp || mp.Tuning.RegenPerSecond != 0)
+                throw new ScenarioFailure($"setup: item max {mp.ItemMax}, MP {mp.Current}, regen {mp.Tuning.RegenPerSecond}");
+            var items = GearBench.Items(player);
+            var slot = items.Inventory.Slots.ToList().FindIndex(i => i?.Id == _helmId);
+            if (items.Equipment.TryEquip(slot) is var refusal and not ItemRefusal.None) throw new ScenarioFailure($"equip: {refusal}");
+        }, "put the helm on through the equipment only")
+        .Check(2, "one tick later the helm's 50 is in the MP item max and MP is still 30", ctx =>
+        {
+            var mp = GearBench.Mp(LaunchWatch.Player(ctx));
+            ctx.Log($"item max {mp.ItemMax}, MP {mp.Current}/{mp.Max}");
+            return mp.ItemMax == GearBench.MpHelmMax && mp.Current == StartMp;
+        })
+        .At(2, ctx =>
+        {
+            if (GearBench.Items(LaunchWatch.Player(ctx)).Equipment.TryUnequip("head") is var refusal and not ItemRefusal.None)
+                throw new ScenarioFailure($"unequip: {refusal}");
+        }, "take the helm off through the equipment only")
+        .Check(3, "one tick later the MP item max is 0 again and MP is still 30", ctx =>
+        {
+            var mp = GearBench.Mp(LaunchWatch.Player(ctx));
+            ctx.Log($"item max {mp.ItemMax}, MP {mp.Current}/{mp.Max}");
+            return mp.ItemMax == 0 && mp.Current == StartMp;
+        })
+        .End(3);
+}

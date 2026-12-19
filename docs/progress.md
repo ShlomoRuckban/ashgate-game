@@ -56,7 +56,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   4. (designer, nit) The count range is checked next to the slot, before the cap, so a bad count says `BadCount` at the cap. `A_bad_slot_says_so_even_at_the_throw_cap` now covers counts 0 and 21.
   5. (designer, optional) `FreeByNearness` stays a full build and sort of the free cells. It is built only when a draw falls back, once per death, and bounded by the 200-step cap (up to about 160,000 cells, estimate, unmeasured); a comment says so.
   - Red first (each reverted after; every one failed a new test): the throw cap counted over the whole scene; the pickup room not checked to hold the area; player ids below 1 accepted; the count checked after the cap.
-  - Checks after the fixes: ROUND3_CHECKS
+  - Checks after the fixes, on c7c044e through `run-locked.sh`: `dotnet build` 0 warnings, 0 errors; `dotnet test` 2900 Combat tests (56 in `GroundLootTests`) and 220 backend-client tests passed (1 skipped), 5 m 46 s for the Combat tests (`m62a-logs/head.txt`, `build.log`, `test.log`, `round3-groundloot.log`, `round3-redfirst.log`). `origin/dev` hadn't moved (8e914ef). The commit after it changes only this file.
 
 ## 2026-12-19: M6.6a Reward chest rules (engine-free)
 

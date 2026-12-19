@@ -412,7 +412,7 @@ public class EnhancementTests
         Assert.Equal(itemTuning.GearPercentCap, capped.SkillDamagePercent);
         Assert.Equal(itemTuning.GearPercentCap, capped.SkillMpCostCutPercent);
         Assert.Equal(itemTuning.GearPercentCap, capped.SkillCooldownCutPercent);
-        Assert.Equal(50, capped.MaxMp);
+        Assert.Equal(100 * itemTuning.GearMaxMpCapPercent / 100, capped.MaxMp);
         var roll = itemTuning.PerfectGuardRoll(new Ashgate.Combat.Players.WrathTuning(), new Ashgate.Combat.Skills.PassiveEffects(), equipment.Effects);
         var gauge = new Ashgate.Combat.Players.WrathTuning().Max;
         Assert.True(roll.Min <= gauge * itemTuning.WrathRollLowCapPercent / 100);

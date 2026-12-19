@@ -45,13 +45,14 @@ public class ShippedItemDataTests(ITestOutputHelper output)
     public void The_code_defaults_are_the_shipped_tunings()
     {
         var tuning = ShippedItems.Tuning().Sanitized(out _);
-        var d = new ItemTuning();
+        var d = new ItemTuning().Sanitized(out _);
         Assert.Equal(d.EquipmentSlots, tuning.EquipmentSlots);
         // Records compare lists by reference, so the list fields are compared above and handed over here.
         Assert.Equal(d with { EquipmentSlots = tuning.EquipmentSlots }, tuning);
 
         var enhancement = ShippedItems.Enhancement().Sanitized(out _);
-        var e = new EnhancementTuning();
+        // Sanitizing fills per-level lists to one entry per level, on both sides.
+        var e = new EnhancementTuning().Sanitized(out _);
         Assert.Equal(e.ChancePercent, enhancement.ChancePercent);
         Assert.Equal(e.MaterialsPerAttempt, enhancement.MaterialsPerAttempt);
         Assert.Equal(e with { ChancePercent = enhancement.ChancePercent, MaterialsPerAttempt = enhancement.MaterialsPerAttempt }, enhancement);

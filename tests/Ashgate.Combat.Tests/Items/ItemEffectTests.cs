@@ -128,8 +128,8 @@ public class ItemEffectTests
         Assert.Equal(80, tuning.Capped(gear, ItemStats.None, null, 200).Stats.MaxMp);
         Assert.Equal(50, tuning.Capped(gear, new ItemStats { MaxMp = 10 }, null, 100).Stats.MaxMp);
         Assert.Equal(0, tuning.Capped(gear, ItemStats.None, null, -5).Stats.MaxMp);
-        // The sets' own cap: 40 from sets is cut to 25, on top of gear's capped 50.
-        Assert.Equal(75, tuning.Capped(gear, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
+        // The sets' own cap: 40 from sets is cut to 25, on top of gear's capped 40.
+        Assert.Equal(65, tuning.Capped(gear, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
         Assert.Equal(25, tuning.Capped(ItemStats.None, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
     }
 

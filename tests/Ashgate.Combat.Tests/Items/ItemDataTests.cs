@@ -157,7 +157,7 @@ public class ItemDataTests
         foreach (var unknown in new[] { (Rarity)99, (Rarity)(-1), (Rarity)5 })
         {
             Assert.Equal(sword.StatsAt(Rarity.Common), sword.StatsAt(unknown));
-            Assert.Equal(sword.StatsAt(Rarity.Common), new ItemInstance(1, sword.Id, unknown).Stats(sword));
+            Assert.Equal(sword.StatsAt(Rarity.Common), new ItemInstance(1, sword.Id, unknown).Stats(sword, new EnhancementTuning()));
         }
     }
 
@@ -185,9 +185,9 @@ public class ItemDataTests
     {
         var sword = Clean(Sword);
         foreach (var rarity in Rarities.All)
-            Assert.Equal(sword.StatsAt(rarity), new ItemInstance(1, sword.Id, rarity).Stats(sword));
-        Assert.Equal(new ItemStats { SkillDamagePercent = 8, MaxMp = 10, SkillCooldownCutPercent = 3 }, new ItemInstance(7, sword.Id, Rarity.Mythic).Stats(sword));
-        Assert.Throws<ArgumentException>(() => new ItemInstance(1, "gear.other", Rarity.Common).Stats(sword));
+            Assert.Equal(sword.StatsAt(rarity), new ItemInstance(1, sword.Id, rarity).Stats(sword, new EnhancementTuning()));
+        Assert.Equal(new ItemStats { SkillDamagePercent = 8, MaxMp = 10, SkillCooldownCutPercent = 3 }, new ItemInstance(7, sword.Id, Rarity.Mythic).Stats(sword, new EnhancementTuning()));
+        Assert.Throws<ArgumentException>(() => new ItemInstance(1, "gear.other", Rarity.Common).Stats(sword, new EnhancementTuning()));
     }
 
     [Fact]

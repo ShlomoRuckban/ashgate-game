@@ -49,6 +49,11 @@ public class ShippedItemDataTests(ITestOutputHelper output)
             Assert.All(table.Entries, e => Assert.True(e is not null && catalog.TryGet(e.ItemId, out _), $"{name}: entry '{e?.ItemId}' names no item"));
             table.Sanitized(catalog, name, out var lines);
             Assert.True(lines.Count == 0, string.Join("; ", lines));
+            if (name.StartsWith("loot/", StringComparison.Ordinal))
+            {
+                Assert.True(RunChests.TrySanitizeTable(table, catalog, name, out _, out var chestLines), string.Join("; ", chestLines));
+                Assert.True(chestLines.Count == 0, string.Join("; ", chestLines));
+            }
             Assert.False(table.DropsNothing, $"{name} drops nothing");
         }
     }

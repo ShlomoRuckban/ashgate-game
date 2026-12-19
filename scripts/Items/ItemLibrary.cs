@@ -11,7 +11,8 @@ namespace Ashgate.Items;
 /// The item data the game loads once per session: every <see cref="ItemFile"/> in <c>config/items/</c> into an
 /// <see cref="ItemCatalog"/> with the item tuning (<c>config/item_tuning.tres</c>) and the enhancement tuning
 /// (<c>config/enhancement.tres</c>), and every drop table checked against that catalog: each enemy kind's in
-/// <c>config/enemies/</c> (<see cref="EnemyKindData.Drops"/>) and each dungeon chest table in <c>config/loot/</c>. A missing or
+/// <c>config/enemies/</c> (<see cref="EnemyKindData.Drops"/>) and each dungeon chest table in <c>config/loot/</c> (as a chest table,
+/// <see cref="RunChests.TrySanitizeTable"/>). A missing or
 /// broken file falls back to the defaults, and every sanitizing line (a table naming an unknown item among them) goes to
 /// <see cref="Data.Problems"/>, also pushed as a warning.
 /// </summary>
@@ -82,8 +83,15 @@ public static class ItemLibrary
             if (Load($"{EnemiesDir}/{file}") is EnemyKindData { Drops: { } drops } kind) Check(drops, $"{KindName(kind)} drops");
         foreach (var file in ListTres(LootDir))
         {
-            if (Load($"{LootDir}/{file}") is DropTableData chest) Check(chest, $"{LootDir}/{file}");
-            else problems.Add($"{LootDir}/{file} is not a drop table; skipped");
+            if (Load($"{LootDir}/{file}") is not DropTableData chest)
+            {
+                problems.Add($"{LootDir}/{file} is not a drop table; skipped");
+                continue;
+            }
+            // A refused chest table (no weighted entry) stays out of the checked tables; its line says why.
+            if (RunChests.TrySanitizeTable(chest.ToTable(), catalog, $"{LootDir}/{file}", out var chestTable, out var lines))
+                data.Tables[chest] = chestTable;
+            problems.AddRange(lines);
         }
 
         foreach (var line in problems) GD.PushWarning($"[items] {line}");

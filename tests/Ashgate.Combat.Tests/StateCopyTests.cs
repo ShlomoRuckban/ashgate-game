@@ -91,6 +91,9 @@ public class StateCopyTests
         var withType = new Node { Anything = typeof(Node) };
         Assert.True(StateCopy.Reach(withType).Count < 10, "Reach should stop at a Type, not walk into the runtime's own data");
         Assert.Same(typeof(Node), Copier.Copy(withType).Anything);
+        var withMethod = new Node { Anything = typeof(Node).GetMethods()[0] };
+        Assert.True(StateCopy.Reach(withMethod).Count < 10, "Reach should stop at a method, not walk into the runtime's type cache");
+        Assert.Same(withMethod.Anything, Copier.Copy(withMethod).Anything);
 
         // A copied generator goes on from the same point, and drawing from it leaves the original's sequence alone.
         var random = new Random(42);

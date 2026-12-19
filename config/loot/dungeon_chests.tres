@@ -86,22 +86,22 @@ ItemId = "rune.cuts_flurry"
 Weight = 2
 
 [sub_resource type="Resource" id="Resource_drop_rune_sweep_arc"]
-script = ExtResource("drop_entry")
+script = ExtResource("2_entry")
 ItemId = "rune.sweep_arc"
 Weight = 2
 
 [sub_resource type="Resource" id="Resource_drop_rune_bash_quake"]
-script = ExtResource("drop_entry")
+script = ExtResource("2_entry")
 ItemId = "rune.bash_quake"
 Weight = 2
 
 [sub_resource type="Resource" id="Resource_drop_rune_cross_reach"]
-script = ExtResource("drop_entry")
+script = ExtResource("2_entry")
 ItemId = "rune.cross_reach"
 Weight = 2
 
 [sub_resource type="Resource" id="Resource_drop_rune_dash_edge"]
-script = ExtResource("drop_entry")
+script = ExtResource("2_entry")
 ItemId = "rune.dash_edge"
 Weight = 2
 

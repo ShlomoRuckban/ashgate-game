@@ -14,7 +14,8 @@ main() {
   ME="$self - $(date +%H:%M:%S) $PWD"
   local told="" started=$SECONDS
   trap release EXIT
-  trap 'stop_command; exit 130' INT TERM
+  trap 'stop_command; exit 130' INT
+  trap 'stop_command; exit 143' TERM
   while :; do
     if (( SECONDS - started > WAIT_MIN * 60 )); then
       echo "run-locked: ERROR: waited over $WAIT_MIN min for the lock held by: $(cat "$LOCK/owner" 2>/dev/null)" >&2
@@ -55,6 +56,7 @@ main() {
   echo "$updated" > "$LOCK/owner" && ME=$updated
   wait "$CHILD"
   local rc=$?
+  CHILDWIN=""
   echo "run-locked: end head $(git rev-parse HEAD 2>/dev/null) changed-files $(git status --porcelain 2>/dev/null | wc -l) exit $rc"
   return $rc
 }

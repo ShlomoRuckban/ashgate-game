@@ -33,11 +33,12 @@ public sealed record ItemInstance(long Id, string DefinitionId, Rarity Rarity)
         return null;
     }
 
-    /// <summary>This item's stats: its definition's at its rarity (the enhancement level doesn't scale them yet).</summary>
-    public ItemStats Stats(ItemData definition)
+    /// <summary>This item's stats: its definition's at its rarity, scaled by its enhancement <see cref="Level"/> (<see cref="EnhancementTuning.Scaled"/>).</summary>
+    public ItemStats Stats(ItemData definition, EnhancementTuning enhancement)
     {
         ArgumentNullException.ThrowIfNull(definition);
+        ArgumentNullException.ThrowIfNull(enhancement);
         if (definition.Id != DefinitionId) throw new ArgumentException($"item {Id} is a '{DefinitionId}', not a '{definition.Id}'", nameof(definition));
-        return definition.StatsAt(Rarity);
+        return enhancement.Scaled(definition.StatsAt(Rarity), Level);
     }
 }

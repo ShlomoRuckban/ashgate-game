@@ -6,6 +6,7 @@ using Ashgate.Combat.Rooms;
 using Ashgate.Combat.Run;
 using Ashgate.Enemies;
 using Ashgate.Hits;
+using Ashgate.Items;
 using Ashgate.Rooms;
 using Ashgate.Run;
 using Ashgate.Skills;
@@ -88,6 +89,12 @@ public partial class DungeonRun : Node3D
     /// <summary>The <see cref="RunState"/> run this dungeon started, or null before the start.</summary>
     public RunTracker? Run => _run;
 
+    /// <summary>
+    /// The run's loot seed (<see cref="Ashgate.Combat.Items.ItemSession.StartRun"/>: the one set for the next run, or drawn from
+    /// the global RNG when the run starts), or null before the start. The run's ground drops roll from it.
+    /// </summary>
+    public ulong? LootSeed { get; private set; }
+
     /// <summary>The dungeon's grade rules (from <see cref="GradeData"/>, sanitized).</summary>
     public GradeTuning Grades => _grades;
 
@@ -127,6 +134,7 @@ public partial class DungeonRun : Node3D
     {
         if (Current == this) Current = null;
         if (_run is not null && RunState.Current == _run) RunState.Leave();
+        if (LootSeed is { } seed && LootSession.Current.RunSeed == seed) LootSession.Current.EndRun();
         foreach (var (room, handler) in _hooks)
             if (IsInstanceValid(room)) room.FlowEvent -= handler;
         _hooks.Clear();
@@ -291,6 +299,8 @@ public partial class DungeonRun : Node3D
                 case RunEventKind.Started:
                     foreach (var node in GetTree().GetNodesInGroup(ComboTracker.Group))
                         if (node is ComboTracker combo) combo.Counter.ResetRun();
+                    // The run's loot generator first, so RunState.Started listeners already see it.
+                    LootSeed = LootSession.Current.StartRun();
                     _run = RunState.Start(GetTree(), e.Tick);
                     _runExp = null;
                     _levelAtStart.Clear();

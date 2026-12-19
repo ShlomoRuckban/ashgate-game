@@ -14,12 +14,22 @@ public class MpTuningTests
         Assert.Equal(5.0, t.RegenPerSecond);
         Assert.True(t.RefillOnRevive);
         Assert.True(t.RefillOnBossRoom);
+        Assert.True(t.RefillOnRunStart);
+    }
+
+    [Fact]
+    public void The_shipped_file_refills_on_run_start()
+    {
+        var shipped = Ashgate.Combat.Tests.Skills.ShippedSkills.Mp();
+        Assert.Same(shipped, shipped.Sanitized(out var problems));
+        Assert.Empty(problems);
+        Assert.True(shipped.RefillOnRunStart);
     }
 
     [Fact]
     public void Valid_custom_values_are_kept()
     {
-        var t = new MpTuning { MaxMp = MpTuning.MaxMaxMp, RegenPerSecond = 0, RefillOnRevive = false, RefillOnBossRoom = false };
+        var t = new MpTuning { MaxMp = MpTuning.MaxMaxMp, RegenPerSecond = 0, RefillOnRevive = false, RefillOnBossRoom = false, RefillOnRunStart = false };
         Assert.Same(t, t.Sanitized(out var problems));
         Assert.Empty(problems);
         var edge = t with { MaxMp = 1, RegenPerSecond = MpTuning.MaxRegenPerSecond };
@@ -33,9 +43,10 @@ public class MpTuningTests
     [InlineData(MpTuning.MaxMaxMp + 1)]
     public void A_bad_max_falls_back(int max)
     {
-        var s = new MpTuning { MaxMp = max, RefillOnRevive = false }.Sanitized(out var problems);
+        var s = new MpTuning { MaxMp = max, RefillOnRevive = false, RefillOnRunStart = false }.Sanitized(out var problems);
         Assert.Equal(100, s.MaxMp);
         Assert.False(s.RefillOnRevive);
+        Assert.False(s.RefillOnRunStart);
         Assert.Single(problems);
         Assert.Contains(nameof(MpTuning.MaxMp), problems[0]);
     }

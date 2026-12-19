@@ -18,11 +18,15 @@ public partial class MpData : Resource
     /// <summary>Entering a boss room refills a living player's MP.</summary>
     [Export] public bool RefillOnBossRoom { get; set; } = Defaults.RefillOnBossRoom;
 
+    /// <summary>A dungeon run's start refills the MP of every player in the run.</summary>
+    [Export] public bool RefillOnRunStart { get; set; } = Defaults.RefillOnRunStart;
+
     public MpTuning ToTuning() => new()
     {
         MaxMp = MaxMp,
         RegenPerSecond = RegenPerSecond,
         RefillOnRevive = RefillOnRevive,
         RefillOnBossRoom = RefillOnBossRoom,
+        RefillOnRunStart = RefillOnRunStart,
     };
 }

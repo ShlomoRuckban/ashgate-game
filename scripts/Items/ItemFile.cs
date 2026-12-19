@@ -82,7 +82,7 @@ public partial class ItemFile : Resource
         SkillId = RuneSkillId ?? "",
         SetId = RuneSetId ?? "",
         Stats = (RuneStats ?? []).Select(s => s?.ToStats()).ToList(),
-        Changes = (RuneChanges ?? []).Select((c, i) => c?.ToModifier(problems, $"{Id} rune {(i < Rarities.Count ? ((Rarity)i).ToString() : $"change {i + 1} (past {Rarity.Mythic})")} change")).ToList(),
+        Changes = (RuneChanges ?? []).Select((c, i) => c?.ToModifier(problems, $"{Id} rune {(i < Rarities.Count ? ((Rarity)i).ToString() : $"{i + 1} (past {Rarity.Mythic})")} change")).ToList(),
         Variant = RuneVariant?.ToData(problems),
     };
 }

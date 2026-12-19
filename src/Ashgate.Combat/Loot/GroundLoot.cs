@@ -98,7 +98,7 @@ public sealed class GroundLoot
     /// Lands <paramref name="drops"/> (one death's roll) around <paramref name="deathPoint"/> inside <paramref name="bounds"/> (the
     /// scatter area, for example the room inset by a drop's size) and outside every <paramref name="blocked"/> rectangle (pillars),
     /// each a new item from <see cref="Ids"/>, at the death point's height (the caller settles them with <see cref="Settle"/>).
-    /// Each drop belongs to <paramref name="room"/> (the full room box, which should hold the scatter area; default: the scatter
+    /// Each drop belongs to <paramref name="room"/> (the full room box, which must hold the scatter area; default: the scatter
     /// area), so a player hugging the wall still reaches it. Places come from <paramref name="rng"/> in list order: for each drop,
     /// whole grid steps (X, then Z) inside <see cref="GroundLootTuning.ScatterRadius"/> and the area, redrawn until one is inside
     /// both and not blocked; after <see cref="MaxScatterAttempts"/> draws, the free cell nearest the death point that no earlier
@@ -115,6 +115,8 @@ public sealed class GroundLoot
         if (!bounds.IsValid) throw new ArgumentException($"bounds {bounds} must be finite with each min at most its max", nameof(bounds));
         var pickupRoom = room ?? bounds;
         if (!pickupRoom.IsValid) throw new ArgumentException($"room {pickupRoom} must be finite with each min at most its max", nameof(room));
+        if (!pickupRoom.Contains(bounds.MinX, bounds.MinZ) || !pickupRoom.Contains(bounds.MaxX, bounds.MaxZ))
+            throw new ArgumentException($"room {pickupRoom} must hold the whole scatter area {bounds}", nameof(room));
         foreach (var b in blocked)
             if (!b.IsValid) throw new ArgumentException($"blocked area {b} must be finite with each min at most its max", nameof(blocked));
         if (!float.IsFinite(deathPoint.X) || !float.IsFinite(deathPoint.Y) || !float.IsFinite(deathPoint.Z))
@@ -159,18 +161,21 @@ public sealed class GroundLoot
     /// outside) as a drop anyone in that room may pick up. The caller settles it with <see cref="Settle"/>, as with kill drops,
     /// so an item thrown in the air doesn't hover. The whole stack keeps its instance id; a part gets a new id and the part left
     /// in the slot keeps the original (<see cref="Inventory.TryTake(int, int, out ItemInstance?)"/>). Refused with
-    /// <see cref="ItemRefusal.ThrowLimit"/> when this player's own thrown drops on the floor already number
-    /// <see cref="GroundLootTuning.MaxThrownDropsPerPlayer"/> (checked after the slot, so a bad slot says so).
+    /// <see cref="ItemRefusal.ThrowLimit"/> when this player's own thrown drops lying in <paramref name="room"/> already number
+    /// <see cref="GroundLootTuning.MaxThrownDropsPerPlayer"/> (checked after the slot and the count, so a bad one says so).
     /// </summary>
-    /// <exception cref="ArgumentException">The inventory uses another id counter than <see cref="Ids"/>, or <paramref name="feet"/> or <paramref name="room"/> isn't valid.</exception>
+    /// <exception cref="ArgumentException">The inventory uses another id counter than <see cref="Ids"/>, <paramref name="feet"/> or <paramref name="room"/> isn't valid, or <paramref name="playerId"/> is below 1.</exception>
     public ItemRefusal DropFromInventory(long playerId, Inventory inventory, int slot, int count, Vector3 feet, GroundBounds room, long tick, out GroundDrop? drop)
     {
         drop = null;
         CheckAuthority(inventory);
         if (!float.IsFinite(feet.X) || !float.IsFinite(feet.Y) || !float.IsFinite(feet.Z)) throw new ArgumentException($"place {feet} must be finite", nameof(feet));
         if (!room.IsValid) throw new ArgumentException($"room {room} must be finite with each min at most its max", nameof(room));
+        if (playerId < 1) throw new ArgumentOutOfRangeException(nameof(playerId), playerId, "player ids start at 1");
         if (inventory.SlotRefusal(slot) is var slotRefusal and not ItemRefusal.None) return slotRefusal;
-        if (_drops.Count(d => d.ThrownBy == playerId) >= Tuning.MaxThrownDropsPerPlayer) return ItemRefusal.ThrowLimit;
+        if (count < 1 || count > inventory.Slots[slot]!.Count) return ItemRefusal.BadCount;
+        // Per room: throwing is the only way to discard, so throws left behind in earlier rooms mustn't lock a player out here.
+        if (_drops.Count(d => d.ThrownBy == playerId && d.Room == room) >= Tuning.MaxThrownDropsPerPlayer) return ItemRefusal.ThrowLimit;
         var refusal = inventory.TryTake(slot, count, out var item);
         if (refusal != ItemRefusal.None) return refusal;
         var place = new Vector3(Math.Clamp(feet.X, room.MinX, room.MaxX), feet.Y, Math.Clamp(feet.Z, room.MinZ, room.MaxZ));
@@ -345,7 +350,11 @@ public sealed class GroundLoot
             return (x, z);
         }
 
-        /// <summary>Every free cell, nearest the centre first (ties: lower Z step, then lower X step).</summary>
+        /// <summary>
+        /// Every free cell, nearest the centre first (ties: lower Z step, then lower X step). Built once per death and only when a
+        /// draw falls back; at the 200-step cap that is up to 401 x 401 cells, about 160,000 (estimate, unmeasured), so the
+        /// sanitized radius keeps it bounded.
+        /// </summary>
         private List<(float X, float Z)> FreeByNearness()
         {
             var cells = new List<(long Distance, int Dz, int Dx, (float X, float Z) Place)>();

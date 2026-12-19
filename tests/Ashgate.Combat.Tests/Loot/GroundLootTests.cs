@@ -633,7 +633,44 @@ public class GroundLootTests
 
         Assert.Equal(ItemRefusal.NoSuchSlot, w.Floor.DropFromInventory(1, owner, 9, Vector3.Zero, Room, 20, out _));
         Assert.Equal(ItemRefusal.EmptySlot, w.Floor.DropFromInventory(1, owner, 4, 1, Vector3.Zero, Room, 20, out _));
+        Assert.Equal(ItemRefusal.BadCount, w.Floor.DropFromInventory(1, owner, 0, 0, Vector3.Zero, Room, 20, out _));
+        Assert.Equal(ItemRefusal.BadCount, w.Floor.DropFromInventory(1, owner, 0, 21, Vector3.Zero, Room, 20, out _));
         Assert.Equal(ItemRefusal.ThrowLimit, w.Floor.DropFromInventory(1, owner, 0, 1, Vector3.Zero, Room, 20, out _));
+    }
+
+    [Fact]
+    public void Throws_left_in_another_room_dont_count()
+    {
+        // Throwing is the only way to discard: discards left in earlier rooms mustn't lock a full-bag player out of later loot.
+        var w = new World(slots: 5);
+        var owner = OreCarrier(w);
+        var (roomA, roomB) = (new GroundBounds(-10, -10, 10, 10), new GroundBounds(20, -10, 40, 10));
+        for (var i = 0; i < 16; i++) Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(1, owner, 0, 1, Vector3.Zero, roomA, i, out _));
+
+        Assert.Equal(ItemRefusal.None, w.Floor.DropFromInventory(1, owner, 0, 1, new Vector3(30, 0, 0), roomB, 16, out _));
+        Assert.Equal(ItemRefusal.ThrowLimit, w.Floor.DropFromInventory(1, owner, 0, 1, Vector3.Zero, roomA, 17, out _));
+    }
+
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(-1L)]
+    public void A_throw_by_a_player_id_below_one_is_refused_before_anything_changes(long playerId)
+    {
+        var w = new World(slots: 5);
+        var owner = OreCarrier(w, stacks: 1);
+        Assert.Throws<ArgumentOutOfRangeException>(() => w.Floor.DropFromInventory(playerId, owner, 0, 1, Vector3.Zero, Room, 0, out _));
+        Assert.Empty(w.Floor.Drops);
+        Assert.Equal(20, owner.Slots[0]!.Count);
+    }
+
+    [Fact]
+    public void A_pickup_room_that_doesnt_hold_the_scatter_area_is_refused_before_any_id_is_issued()
+    {
+        var w = new World();
+        var next = w.Ids.Next;
+        Assert.Throws<ArgumentException>(() => w.Floor.Scatter(new LootRng(1), SomeDrops(2), Vector3.Zero, Room, 0, room: new GroundBounds(-9.75f, -9.75f, 9.75f, 9.75f)));
+        Assert.Equal(next, w.Ids.Next);
+        Assert.Empty(w.Floor.Drops);
     }
 
     [Fact]

@@ -472,12 +472,7 @@ public partial class SkillWindow : GatedPanel
         panel.AddChild(box);
 
         var top = new HBoxContainer { Name = "Top" };
-        top.AddChild(new Label { Name = "Title", Text = "Skills" });
-        SkillsTabButton.Pressed += ShowSkills;
-        top.AddChild(SkillsTabButton);
-        RunesTabButton.Pressed += ShowRunes;
-        top.AddChild(RunesTabButton);
-        top.AddChild(new Control { Name = "Gap", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+        top.AddChild(new Label { Name = "Title", Text = "Skills", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
         top.AddChild(PointsLabel);
         box.AddChild(top);
 
@@ -529,7 +524,13 @@ public partial class SkillWindow : GatedPanel
         Message.Modulate = new Color(1f, 0.85f, 0.55f);
         box.AddChild(Message);
 
-        var buttons = new HBoxContainer { Name = "Buttons", Alignment = BoxContainer.AlignmentMode.End };
+        // The tab buttons share the bottom row with Reset and Close, so the tree list keeps its height.
+        var buttons = new HBoxContainer { Name = "Buttons" };
+        SkillsTabButton.Pressed += ShowSkills;
+        buttons.AddChild(SkillsTabButton);
+        RunesTabButton.Pressed += ShowRunes;
+        buttons.AddChild(RunesTabButton);
+        buttons.AddChild(new Control { Name = "Gap", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
         ResetButton.Pressed += Reset;
         buttons.AddChild(ResetButton);
         CloseButton.Pressed += Close;

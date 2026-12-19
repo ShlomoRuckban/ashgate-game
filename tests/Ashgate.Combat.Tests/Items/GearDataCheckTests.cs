@@ -11,7 +11,8 @@ namespace Ashgate.Combat.Tests.Items;
 
 /// <summary>
 /// The hard limits and the feel targets' one-sided bounds with the shipped gear at its strongest
-/// (<see cref="ShippedItems.StrongestGear"/>: every slot's best at Mythic, summed, the caps applied) and the passives at max rank.
+/// (<see cref="ShippedItems.StrongestGear"/>: every slot's best at Mythic, summed, the caps applied) and the passives at max rank;
+/// MP sustain over every gear mix instead (<see cref="MpSustainSearch"/>), since the strongest gear isn't its worst case.
 /// The freeze budget's search (<c>SoloFreezeDensityTests</c>), the ultimate safety check (<c>UltimateBossSafetyTests</c>) and the
 /// Wrath bound (<c>WrathFeelDataTests</c>) run with gear in their own files. The feel targets themselves stay measured without gear.
 /// </summary>
@@ -100,29 +101,49 @@ public class GearDataCheckTests(ITestOutputHelper output)
 
     /// <summary>
     /// Gear raises max MP and cuts MP costs and cooldowns: at the level cap with every passive at max rank, a full pool still
-    /// empties within <see cref="SkillFeelTuning.MaxSustainedSecondsAtCap"/> at each rotation's sustained drain. The pool takes
-    /// the most max MP gear may ever add (<see cref="ItemTuning.GearMaxMpCapPercent"/>), so stronger gear can't break the bound.
+    /// empties within <see cref="SkillFeelTuning.MaxSustainedSecondsAtCap"/> at each rotation's sustained drain, whatever gear
+    /// is worn (<see cref="MpSustainSearch"/>: nothing or any item per slot, since a cooldown cut lowers the drain's time and
+    /// the strongest gear is not the worst case). The pool takes the most max MP gear may ever add
+    /// (<see cref="ItemTuning.GearMaxMpCapPercent"/>), so stronger gear can't break the bound.
     /// </summary>
     [Fact]
-    public void With_the_strongest_gear_a_full_pool_lasts_at_most_the_level_caps_bound()
+    public void Mp_sustain_any_gear_subset_lasts_at_most_the_level_caps_bound()
     {
         var skills = ShippedSkills.Load(out _);
         var feel = ShippedSkills.Feel();
-        var mp = ShippedSkills.Mp();
-        var gear = ShippedItems.StrongestGear();
-        var gearMpCap = mp.MaxMp * ShippedItems.Tuning().GearMaxMpCapPercent / 100;
-        Assert.True(gear.Stats.MaxMp <= gearMpCap, $"gear max MP +{gear.Stats.MaxMp} over its cap +{gearMpCap}");
+        var gearMpCap = ShippedSkills.Mp().MaxMp * ShippedItems.Tuning().GearMaxMpCapPercent / 100;
+        Assert.True(ShippedItems.StrongestGear().Stats.MaxMp <= gearMpCap, $"gear max MP over its cap +{gearMpCap}");
         foreach (var set in ShippedSkills.BranchSets(skills))
         {
-            var pool = mp.MaxMp + ShippedSkills.Levels().MaxMpBonusAt(LevelTuning.LevelCap) + PassiveEffects.AtMaxRank(set).MaxMp + gearMpCap;
-            foreach (var r in SkillFeel.RotationDrains(set, pool, mp.RegenPerSecond, feel, gear.SkillEffects))
-            {
-                output.WriteLine($"{Name(set)} with gear, rotation at {r.Name}: {r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond}, "
-                    + $"a full pool of {pool} lasts {r.FullPoolSeconds:F1} s (bound {feel.MaxSustainedSecondsAtCap} s)");
-                Assert.True(r.FullPoolSeconds <= feel.MaxSustainedSecondsAtCap,
-                    $"{Name(set)} with gear, rotation at {r.Name}: a full pool of {pool} MP lasts {r.FullPoolSeconds:F1} s, over {feel.MaxSustainedSecondsAtCap} s");
-            }
+            var worst = MpSustainSearch.Search(set, withRunes: false);
+            output.WriteLine($"{Name(set)}, {worst.Mixes} gear mixes; longest: {worst.Mix}, rotation at {worst.Drain.Name}: {worst.Drain.DrainPerSecond:F1} MP/s, "
+                + $"a full pool of {worst.Pool} lasts {worst.Drain.FullPoolSeconds:F2} s (bound {feel.MaxSustainedSecondsAtCap} s)");
+            Assert.True(worst.Drain.FullPoolSeconds <= feel.MaxSustainedSecondsAtCap,
+                $"{Name(set)} with {worst.Mix}, rotation at {worst.Drain.Name}: a full pool of {worst.Pool} MP lasts {worst.Drain.FullPoolSeconds:F2} s, over {feel.MaxSustainedSecondsAtCap} s");
         }
+    }
+
+    /// <summary>
+    /// The data rule that keeps MP sustain safe for any mix: no item at any rarity and no set at any piece count cuts MP costs more
+    /// than cooldowns, so items never make the pool last longer than it does without them (only max MP moves it).
+    /// </summary>
+    [Fact]
+    public void Every_item_and_set_step_cuts_mp_costs_no_more_than_cooldowns()
+    {
+        foreach (var item in ShippedItems.Catalog().Items.Where(i => i.Kind is ItemKind.Gear or ItemKind.Rune))
+            foreach (var rarity in Rarities.All)
+            {
+                var stats = item.Kind == ItemKind.Rune ? item.Rune!.StatsAt(rarity) : item.StatsAt(rarity);
+                Assert.True(stats.SkillMpCostCutPercent <= stats.SkillCooldownCutPercent,
+                    $"{item.Id} {rarity}: MP cut {stats.SkillMpCostCutPercent}% over cooldown cut {stats.SkillCooldownCutPercent}%");
+            }
+        foreach (var set in ShippedItems.Sets().Sets)
+            foreach (var pieces in RuneSetData.Pieces)
+            {
+                var bonus = set.BonusFor(pieces);
+                Assert.True(bonus.SkillMpCostCutPercent <= bonus.SkillCooldownCutPercent,
+                    $"{set.Id} at {pieces} pieces: MP cut {bonus.SkillMpCostCutPercent}% over cooldown cut {bonus.SkillCooldownCutPercent}%");
+            }
     }
 
     private static string Name(IEnumerable<SkillData> set) =>

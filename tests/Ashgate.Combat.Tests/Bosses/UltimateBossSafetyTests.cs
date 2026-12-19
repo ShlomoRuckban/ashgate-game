@@ -26,7 +26,10 @@ public class UltimateBossSafetyTests(ITestOutputHelper output)
         Check(ShippedSkills.Load(out _), withGear ? ShippedItems.StrongestGearEffects() : [], "");
     }
 
-    /// <summary>Runes change no ultimate, but their versions of the other skills and the items' caps change the rules' reaction time.</summary>
+    /// <summary>
+    /// Kept as a guard, though no rune shape can fail it: <see cref="BossAvoidabilityRules.SafeDuringSkill"/> reads only the ultimate,
+    /// the dodge and the base reaction time, and a rune on an ultimate is refused (<see cref="Ashgate.Combat.Items.RuneSkills"/>), so there is no break test.
+    /// </summary>
     [Fact]
     public void With_every_rune_at_each_rarity_and_the_caps_a_boss_zone_during_an_ultimate_leaves_the_player_safe()
     {

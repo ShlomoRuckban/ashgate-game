@@ -4,7 +4,8 @@ namespace Ashgate.Combat.Items;
 
 /// <summary>
 /// What each rune in a catalog does to its skill's hits, checked once against the class's sanitized skills (the load-time
-/// rune check): every rune's skill id names a skill of <c>skills</c> that starts (not a passive) and its set id a set of the
+/// rune check): every rune's skill id names a skill of <c>skills</c> that starts and is neither an ultimate nor the movement
+/// skill (a rune for one still gives its stats but changes no hits) and its set id a set of the
 /// set catalog, each Rare and Epic change is made safe for its skill (<see cref="SkillData.SanitizedRuneChange"/>) and a
 /// Mythic variant is checked against it (<see cref="SkillData.SanitizedVariant"/>). Each problem is one line in
 /// <see cref="Problems"/>; a refused change or variant is left out, so that rarity changes no hits.
@@ -35,6 +36,12 @@ public sealed class RuneSkills
             if (skill.IsPassive)
             {
                 found.Add($"{item.Id} rune skill '{rune.SkillId}' is a passive, which a rune can't change; it changes nothing");
+                continue;
+            }
+            // Ultimates sit outside the bosses' commit lock and the movement skill's run has its own checks: no rune changes them.
+            if (skill.Role is SkillRole.Ultimate or SkillRole.Movement)
+            {
+                found.Add($"{item.Id} rune skill '{rune.SkillId}' is the {skill.Role.ToString().ToLowerInvariant()} skill, which a rune can't change; it changes no hits");
                 continue;
             }
 

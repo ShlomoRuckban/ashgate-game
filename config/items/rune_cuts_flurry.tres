@@ -23,7 +23,7 @@ SkillDamagePercent = 6
 
 [sub_resource type="Resource" id="Resource_mythic"]
 script = ExtResource("2_stats")
-SkillDamagePercent = 6
+SkillDamagePercent = 8
 
 [sub_resource type="Resource" id="Resource_rare_change"]
 script = ExtResource("4_modifier")
@@ -46,6 +46,7 @@ KnockbackTicks = 4
 script = ExtResource("4_modifier")
 Id = "rune"
 ExtraHits = [SubResource("Resource_epic_change_hit")]
+HitboxScale = 1.3
 
 [resource]
 script = ExtResource("1_item")

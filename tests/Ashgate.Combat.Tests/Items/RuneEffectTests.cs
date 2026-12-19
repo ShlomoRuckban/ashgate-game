@@ -238,7 +238,20 @@ public class RuneEffectTests
         { "not slottable", RiseVariant with { Slottable = false }, "Slottable" },
         { "other picks", RiseVariant with { Milestones = [] }, "milestone picks" },
         { "another max rank", RiseVariant with { MaxRank = 4 }, "MaxRank" },
+        { "another MP cost", RiseVariant with { MpCost = 5 }, "MP costs and cooldowns" },
+        { "another cooldown at a rank", RiseVariant with { Ranks = [.. RiseVariant.Ranks, new SkillRank { CooldownTicks = 60 }] }, "MP costs and cooldowns" },
     };
+
+    /// <summary>Rise's S+LMB sequence keeps it on the ground, so the start is checked on a skill without a sequence.</summary>
+    [Fact]
+    public void A_variant_with_another_start_is_refused()
+    {
+        var skill = Rise with { Role = SkillRole.Normal, Sequence = null };
+        var lines = new List<string>();
+        Assert.NotNull(skill.SanitizedVariant(RiseVariant with { Role = SkillRole.Normal, Sequence = null }, "rune.x.mythic", "test", _ => { }));
+        Assert.Null(skill.SanitizedVariant(RiseVariant with { Role = SkillRole.Normal, Sequence = null, StartsOn = SkillStart.Air }, "rune.x.mythic", "test", lines.Add));
+        Assert.Contains(lines, l => l.Contains("starts") && l.EndsWith("refused"));
+    }
 
     [Theory]
     [MemberData(nameof(Refused))]
@@ -282,12 +295,20 @@ public class RuneEffectTests
             RuneItem("rune.ghost", "warrior.ghost"),
             RuneItem("rune.tough", "warrior.toughness") ,
             RuneItem("rune.stray", "warrior.lunge") with { Rune = RuneItem("rune.stray", "warrior.lunge").Rune! with { SetId = "set.none" } },
+            RuneItem("rune.ult", "warrior.ult", rare: ExtraHitChange),
+            RuneItem("rune.dash", "warrior.dash", rare: ExtraHitChange),
         ]);
+        var ultimate = Lunge with { Id = "warrior.ult", Role = SkillRole.Ultimate };
+        var movement = Lunge with { Id = "warrior.dash", Role = SkillRole.Movement };
         var runes = new RuneSkills(catalog, new RuneSetCatalog([new RuneSetData { Id = "set.test", Bonuses = [null, null, null, null] }]),
-            [Lunge, Clean(SkillSamples.Toughness)]);
+            [Lunge, Clean(SkillSamples.Toughness), ultimate, movement]);
         Assert.Contains(runes.Problems, l => l.StartsWith("rune.ghost") && l.Contains("names no skill"));
         Assert.Contains(runes.Problems, l => l.StartsWith("rune.tough") && l.Contains("passive"));
         Assert.Contains(runes.Problems, l => l.StartsWith("rune.stray") && l.Contains("names no rune set"));
+        Assert.Contains(runes.Problems, l => l.StartsWith("rune.ult") && l.Contains("ultimate skill"));
+        Assert.Contains(runes.Problems, l => l.StartsWith("rune.dash") && l.Contains("movement skill"));
+        Assert.Null(runes.SkillAt("rune.ult", Rarity.Rare));
+        Assert.Null(runes.SkillAt("rune.dash", Rarity.Rare));
     }
 
     [Fact]

@@ -200,7 +200,8 @@ internal static partial class ShippedItems
     /// <summary>
     /// The strongest gear the shipped items allow, raw (not capped): for each equipment slot, the highest value of each stat over
     /// the slot's items at <paramref name="rarity"/> and enhancement <paramref name="level"/> (default <see cref="CheckedGearLevel"/>), summed over the slots. Never weaker
-    /// than any set one player can wear (one item per slot), so a check that holds for it holds for every set.
+    /// than any set one player can wear (one item per slot), so a check that only gets harder as every stat grows holds for every
+    /// set. MP sustain isn't one (a cooldown cut can shorten how long a pool lasts): it searches every mix (<c>MpSustainSearch</c>).
     /// </summary>
     public static ItemStats StrongestGearSum(ItemCatalog catalog, Rarity rarity = Rarity.Mythic, int? level = null)
     {

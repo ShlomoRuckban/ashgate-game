@@ -112,29 +112,42 @@ public class WrathFeelDataTests(ITestOutputHelper output)
     /// The roll with gear, runes and sets at the items' caps: every source's ends far past what any item gives, cut by the caps.
     /// Shipped sets do raise the roll (one set bonus adds to both ends), so the caps are what bound it.
     /// </summary>
-    private static (int Min, int Max) CappedRoll(WrathTuning t) =>
-        ShippedItems.Catalog().Tuning.PerfectGuardRoll(t, PassiveEffects.AtMaxRank(ShippedSkills.Load(out _)),
-            new ItemStats { WrathRollMinAdd = t.Max, WrathRollMaxAdd = t.Max });
+    private static (int Min, int Max) CappedRoll(WrathTuning t, ItemTuning items) =>
+        items.PerfectGuardRoll(t, PassiveEffects.AtMaxRank(ShippedSkills.Load(out _)), new ItemStats { WrathRollMinAdd = t.Max, WrathRollMaxAdd = t.Max });
 
     [Fact]
     public void With_runes_sets_and_gear_at_the_caps_no_normal_room_fills_the_gauge_more_than_once_and_bosses_stay_bounded()
     {
         var t = Shipped();
-        var roll = CappedRoll(t);
-        Assert.Equal((1000, 1800), roll);
+        Assert.Equal((1000, 1800), CappedRoll(t, ShippedItems.Catalog().Tuning));
         Assert.Contains(ShippedItems.Sets().Sets, s => s.BonusFor(RuneSetData.Pieces[^1]).WrathRollMaxAdd > 0);
+        foreach (var line in CapProblems(t, ShippedItems.Catalog().Tuning, output.WriteLine)) Assert.Fail(line);
+    }
+
+    [Fact]
+    public void A_high_end_cap_of_a_quarter_gauge_fails_the_caps_check()
+    {
+        var items = ShippedItems.Catalog().Tuning with { WrathRollHighCapPercent = 25 };
+        Assert.NotEmpty(CapProblems(Shipped(), items, output.WriteLine));
+    }
+
+    private static List<string> CapProblems(WrathTuning t, ItemTuning items, Action<string> log)
+    {
+        var roll = CappedRoll(t, items);
+        var problems = new List<string>();
         foreach (var (room, hp) in RoomEnemyHp(boss: false))
         {
             var roomsPerFill = t.Max / (Dealt(t, hp) + Taken(t, hp) + Guards(t, hp, roll));
-            output.WriteLine($"{room} at the caps: roll {roll.Min} to {roll.Max}; one fill per {roomsPerFill:F2} rooms");
-            Assert.True(roomsPerFill >= MinRoomsPerFillWithGear, $"{room} at the caps: the gauge fills once per {roomsPerFill:F2} rooms, more than once per room");
+            log($"{room} at the caps: roll {roll.Min} to {roll.Max}; one fill per {roomsPerFill:F2} rooms");
+            if (roomsPerFill < MinRoomsPerFillWithGear) problems.Add($"{room} at the caps: the gauge fills once per {roomsPerFill:F2} rooms, more than once per room");
         }
         foreach (var (room, hp) in RoomEnemyHp(boss: true))
         {
             var fills = (Dealt(t, hp) + Taken(t, hp) + Guards(t, hp, roll)) / t.Max;
-            output.WriteLine($"{room} at the caps: {hp} enemy HP fills the gauge {fills:F2} times");
-            Assert.True(fills <= MaxBossFills, $"{room} at the caps: {hp} enemy HP fills the gauge {fills:F2} times, over {MaxBossFills}");
+            log($"{room} at the caps: {hp} enemy HP fills the gauge {fills:F2} times");
+            if (fills > MaxBossFills) problems.Add($"{room} at the caps: {hp} enemy HP fills the gauge {fills:F2} times, over {MaxBossFills}");
         }
+        return problems;
     }
 
     [Fact]

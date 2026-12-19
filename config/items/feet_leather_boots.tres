@@ -6,22 +6,27 @@
 [sub_resource type="Resource" id="Resource_common"]
 script = ExtResource("2_stats")
 SkillMpCostCutPercent = 5
+SkillCooldownCutPercent = 5
 
 [sub_resource type="Resource" id="Resource_uncommon"]
 script = ExtResource("2_stats")
 SkillMpCostCutPercent = 6
+SkillCooldownCutPercent = 6
 
 [sub_resource type="Resource" id="Resource_rare"]
 script = ExtResource("2_stats")
 SkillMpCostCutPercent = 7
+SkillCooldownCutPercent = 7
 
 [sub_resource type="Resource" id="Resource_epic"]
 script = ExtResource("2_stats")
 SkillMpCostCutPercent = 8
+SkillCooldownCutPercent = 8
 
 [sub_resource type="Resource" id="Resource_mythic"]
 script = ExtResource("2_stats")
 SkillMpCostCutPercent = 9
+SkillCooldownCutPercent = 9
 
 [resource]
 script = ExtResource("1_item")

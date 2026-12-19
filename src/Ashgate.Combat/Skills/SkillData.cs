@@ -1117,8 +1117,9 @@ public sealed record SkillData
     /// A Mythic rune's <paramref name="variant"/> of this (sanitized) skill, sanitized with this skill's limits and carrying the
     /// rune (<see cref="Rune"/>, tag <paramref name="tag"/>), with one line per fix in <paramref name="add"/>. Null, with a
     /// line, when it isn't a variant of this skill: another id, class, section or role, another sequence or long press, another
-    /// answer to whether it may sit in a skillbar slot or needs a held direction, or other ranks or milestone picks (the
-    /// player's picks must fit it). Never for a passive.
+    /// answer to whether it may sit in a skillbar slot or needs a held direction, other ranks or milestone picks (the
+    /// player's picks must fit it), another start (ground or air), or other MP costs or cooldowns at any rank or pick. Never
+    /// for a passive.
     /// </summary>
     public SkillData? SanitizedVariant(SkillData variant, string tag, string name, Action<string> add)
     {
@@ -1138,8 +1139,14 @@ public sealed record SkillData
             if (clean.Slottable != Slottable) return $"{nameof(Slottable)} {clean.Slottable} isn't {Slottable}";
             if (clean.HasDirectedSequence != HasDirectedSequence) return "it differs in needing a held direction";
             if (clean.MaxRank != MaxRank) return $"{nameof(MaxRank)} {clean.MaxRank} isn't {MaxRank}";
+            if (clean.StartsOn != StartsOn) return $"it starts {clean.StartsOn}, not {StartsOn}";
+            // MP and cooldowns stay the skill's at every rank and pick, so a variant can't change how often or cheaply it is used.
+            static string Costs(SkillData s) => $"{s.MpCost}/{s.CooldownTicks};"
+                + string.Join(";", s.Ranks.Select(r => $"{r.MpCost}/{r.CooldownTicks}")) + "|"
+                + string.Join(";", s.Milestones.OrderBy(m => m.Rank).SelectMany(m => m.Options).Select(o => $"{o.MpCost}/{o.CooldownTicks}"));
             static string Picks(SkillData s) => string.Join(";", s.Milestones.OrderBy(m => m.Rank).Select(m => $"{m.Rank}:{string.Join(",", m.Options.Select(o => o.Id))}"));
             if (Picks(clean) != Picks(this)) return $"its milestone picks ({Picks(clean)}) aren't the skill's ({Picks(this)})";
+            if (Costs(clean) != Costs(this)) return $"its MP costs and cooldowns ({Costs(clean)}) aren't the skill's ({Costs(this)})";
             return null;
         }
 

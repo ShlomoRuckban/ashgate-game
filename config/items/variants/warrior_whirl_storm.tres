@@ -31,13 +31,13 @@ WindowStart = 6
 WindowEnd = 7
 Damage = 5
 HitboxOffset = Vector3(0, 1, 0)
-HitboxSize = Vector3(4, 1.6, 4)
+HitboxSize = Vector3(4.6, 2.1, 4.6)
 Mode = 1
 PullStopDistance = 1.2
 Kind = 0
 HitStopTicks = 1
-KnockbackDistance = 0.1
-KnockbackTicks = 4
+KnockbackDistance = 0.8
+KnockbackTicks = 6
 
 [sub_resource type="Resource" id="Resource_hit2"]
 script = ExtResource("2_hit")
@@ -45,13 +45,13 @@ WindowStart = 10
 WindowEnd = 11
 Damage = 5
 HitboxOffset = Vector3(0, 1, 0)
-HitboxSize = Vector3(4, 1.6, 4)
+HitboxSize = Vector3(4.6, 2.1, 4.6)
 Mode = 1
 PullStopDistance = 1.2
 Kind = 0
 HitStopTicks = 1
-KnockbackDistance = 0.1
-KnockbackTicks = 4
+KnockbackDistance = 0.8
+KnockbackTicks = 6
 
 [sub_resource type="Resource" id="Resource_hit3"]
 script = ExtResource("2_hit")
@@ -59,13 +59,13 @@ WindowStart = 14
 WindowEnd = 15
 Damage = 5
 HitboxOffset = Vector3(0, 1, 0)
-HitboxSize = Vector3(4, 1.6, 4)
+HitboxSize = Vector3(4.6, 2.1, 4.6)
 Mode = 1
 PullStopDistance = 1.2
 Kind = 0
 HitStopTicks = 1
-KnockbackDistance = 0.1
-KnockbackTicks = 4
+KnockbackDistance = 0.8
+KnockbackTicks = 6
 
 [sub_resource type="Resource" id="Resource_hit4"]
 script = ExtResource("2_hit")
@@ -73,13 +73,13 @@ WindowStart = 18
 WindowEnd = 19
 Damage = 6
 HitboxOffset = Vector3(0, 1, 0)
-HitboxSize = Vector3(4, 1.6, 4)
+HitboxSize = Vector3(4.6, 2.1, 4.6)
 Mode = 1
 PullStopDistance = 1.2
 Kind = 0
 HitStopTicks = 1
-KnockbackDistance = 0.1
-KnockbackTicks = 4
+KnockbackDistance = 0.8
+KnockbackTicks = 6
 
 [sub_resource type="Resource" id="Resource_hit5"]
 script = ExtResource("2_hit")
@@ -87,13 +87,13 @@ WindowStart = 22
 WindowEnd = 23
 Damage = 7
 HitboxOffset = Vector3(0, 1, 0)
-HitboxSize = Vector3(4, 1.6, 4)
+HitboxSize = Vector3(4.6, 2.1, 4.6)
 Mode = 1
 PullStopDistance = 1.2
 Kind = 0
 HitStopTicks = 3
-KnockbackDistance = 0.4
-KnockbackTicks = 6
+KnockbackDistance = 1.0
+KnockbackTicks = 8
 
 [sub_resource type="Resource" id="Resource_rank2"]
 script = ExtResource("4_rank")

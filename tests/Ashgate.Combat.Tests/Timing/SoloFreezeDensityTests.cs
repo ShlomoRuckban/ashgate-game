@@ -101,7 +101,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     /// <see cref="Deep"/> every string that starts with <see cref="Prefix"/> then <see cref="Root"/>.
     /// </summary>
     private sealed record Job(int Set, Shipped Shipped, HashSet<Act> Once, List<Act> Prefix, Act Root, bool Deep,
-        (List<Hit> Hits, long WorldTicks)? Opening);
+        (List<Hit> Hits, long WorldTicks)? Opening, StateCopy Copier);
 
     private sealed record JobResult(int Set, int Frozen, List<Act> Script, List<Hit> Hits, int Strings);
 
@@ -131,16 +131,62 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         {
             var shipped = sets[set];
             var once = Once(shipped);
+            var copier = Copier(shipped);
             foreach (var first in shipped.Acts)
             {
                 var opening = Evaluate(shipped, [first], cutOff);
-                jobs.Add(new Job(set, shipped, once, [], first, false, opening));
+                jobs.Add(new Job(set, shipped, once, [], first, false, opening, copier));
                 if (opening is null || !GoesOn(opening.Value)) continue;
-                jobs.AddRange(shipped.Acts.Select(second => new Job(set, shipped, once, [first], second, true, null)));
+                jobs.AddRange(shipped.Acts.Select(second => new Job(set, shipped, once, [first], second, true, null, copier)));
             }
         }
 
+        // Each string goes on from a copy of the state its prefix left, instead of being played again from rest.
         JobResult Run(Job job)
+        {
+            var acts = job.Shipped.Acts;
+            var best = (Frozen: -1, Script: new List<Act>(), Hits: new List<Hit>());
+            var strings = 0;
+
+            void Count(List<Act> script, (List<Hit> Hits, long WorldTicks) result)
+            {
+                strings++;
+                var frozen = DensestWindow(result.Hits, budget.WindowTicks, WindowStartLimit);
+                if (frozen > best.Frozen) best = (frozen, [.. script], result.Hits);
+            }
+
+            void Search(List<Act> script, IReadOnlyList<Act> next, Played before)
+            {
+                foreach (var act in next)
+                {
+                    // Moves that land nothing only help as a way into the next attack, so two never follow each other.
+                    if (!Lands(act) && script.Count > 0 && !Lands(script[^1])) continue;
+                    if (job.Once.Contains(act) && script.Contains(act)) continue;
+                    script.Add(act);
+                    var played = job.Copier.Copy(before);
+                    if (played.Then(job.Shipped, act))
+                    {
+                        // The run-out changes the sim, so a string that may go on runs out on a copy. Its world ticks only grow.
+                        var mayGoOn = job.Deep && played.WorldTicks < cutOff;
+                        var result = (mayGoOn ? job.Copier.Copy(played) : played).RunOut(job.Shipped, cutOff);
+                        Count(script, result);
+                        if (mayGoOn && GoesOn(result)) Search(script, acts, played);
+                    }
+                    script.RemoveAt(script.Count - 1);
+                }
+            }
+
+            // A one-action job's string was already played to decide on the deeper jobs.
+            if (!job.Deep)
+            {
+                if (job.Opening is { } opening) Count([job.Root], opening);
+            }
+            else if (Played.Of(job.Shipped, job.Prefix) is { } prefix) Search([.. job.Prefix], [job.Root], prefix);
+            return new JobResult(job.Set, best.Frozen, best.Script, best.Hits, strings);
+        }
+
+        // The first search's way: every string played from rest (through Played, as Evaluate is). The checks below hold Run to it.
+        JobResult RunByReplay(Job job)
         {
             var acts = job.Shipped.Acts;
             var best = (Frozen: -1, Script: new List<Act>(), Hits: new List<Hit>());
@@ -184,24 +230,38 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var all = Partitioner.Create(jobs, loadBalance: true).AsParallel().AsOrdered().Select(Run).ToList();
         var searched = clock.Elapsed;
 
-        // The jobs share no state, so a sample run again in parallel and one after another must find the same strings. The sample is
-        // deep jobs from the cheaper half (by strings tried), so the check costs little next to the search.
-        var deepByCost = Enumerable.Range(0, jobs.Count).Where(i => jobs[i].Deep && all[i].Strings > 0).OrderBy(i => all[i].Strings).ToList();
+        void AssertSame(int job, JobResult other)
+        {
+            var first = all[job];
+            Assert.True(first.Frozen == other.Frozen && first.Strings == other.Strings && first.Script.SequenceEqual(other.Script),
+                $"job {job} found {first.Frozen} over {first.Strings} strings ({string.Join(",", first.Script)}) once and "
+                + $"{other.Frozen} over {other.Strings} ({string.Join(",", other.Script)}) another time");
+        }
+
+        // The jobs share no state, so a sample (deep jobs from the cheaper half by strings tried) run again in parallel and one after
+        // another must find the same strings.
+        var deep = Enumerable.Range(0, jobs.Count).Where(i => jobs[i].Deep).ToList();
+        var deepByCost = deep.Where(i => all[i].Strings > 0).OrderBy(i => all[i].Strings).ToList();
         var sample = Enumerable.Range(1, DeterminismSample).Select(k => deepByCost[k * (deepByCost.Count / 2) / DeterminismSample]).Distinct().ToList();
         var again = sample.AsParallel().AsOrdered().Select(i => Run(jobs[i])).ToList();
         var alone = sample.Select(i => Run(jobs[i])).ToList();
         for (var k = 0; k < sample.Count; k++)
         {
-            var first = all[sample[k]];
-            foreach (var other in new[] { again[k], alone[k] })
-            {
-                Assert.True(first.Frozen == other.Frozen && first.Strings == other.Strings && first.Script.SequenceEqual(other.Script),
-                    $"job {sample[k]} found {first.Frozen} over {first.Strings} strings ({string.Join(",", first.Script)}) once and "
-                    + $"{other.Frozen} over {other.Strings} ({string.Join(",", other.Script)}) another time");
-            }
+            AssertSame(sample[k], again[k]);
+            AssertSame(sample[k], alone[k]);
         }
+
+        // The search that plays every string from rest must find what the copies found: on that sample, on one job of each set, and on
+        // every deep job that tried no string (where a copy that broke the prefix would hide).
+        var perSet = Enumerable.Range(0, sets.Count).Select(set => deepByCost.Where(i => jobs[i].Set == set).ToList())
+            .Select(own => own[own.Count / 4]).ToList();
+        var empty = deep.Where(i => all[i].Strings == 0).ToList();
+        var checkedByReplay = sample.Concat(perSet).Concat(empty).Distinct().ToList();
+        var replayed = checkedByReplay.AsParallel().AsOrdered().Select(i => RunByReplay(jobs[i])).ToList();
+        for (var k = 0; k < checkedByReplay.Count; k++) AssertSame(checkedByReplay[k], replayed[k]);
         output.WriteLine($"search {searched.TotalSeconds:F0} s over {jobs.Count} jobs; determinism check {(clock.Elapsed - searched).TotalSeconds:F0} s "
-            + $"over {sample.Count} jobs ({sample.Sum(i => all[i].Strings)} strings)");
+            + $"over {sample.Count} jobs ({sample.Sum(i => all[i].Strings)} strings), replayed {checkedByReplay.Count} jobs "
+            + $"({checkedByReplay.Sum(i => all[i].Strings)} strings, {empty.Count} that tried none)");
 
         for (var set = 0; set < sets.Count; set++)
         {
@@ -424,6 +484,61 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         Assert.True(compared > 1000, $"only {compared} strings could be played");
     }
 
+    /// <summary>
+    /// The search's copies must play what playing from rest plays: for every string of up to three actions of each searched set,
+    /// each action played on a copy of the state the shorter string left gives the same hits and world ticks, and the copy
+    /// leaves the state it was taken from as it was.
+    /// </summary>
+    [Fact]
+    public void A_string_played_on_from_a_copy_plays_what_it_plays_from_rest()
+    {
+        var compared = 0;
+        foreach (var shipped in ShippedSets())
+        {
+            var copier = Copier(shipped);
+            var acts = shipped.Acts;
+            var empty = Played.New(shipped);
+            foreach (var a in acts)
+            {
+                var one = copier.Copy(empty);
+                if (!one.Then(shipped, a))
+                {
+                    Assert.Null(Evaluate(shipped, [a]));
+                    continue;
+                }
+                foreach (var b in acts)
+                {
+                    var two = copier.Copy(one);
+                    if (!two.Then(shipped, b))
+                    {
+                        Assert.Null(Evaluate(shipped, [a, b]));
+                        continue;
+                    }
+                    foreach (var c in acts)
+                    {
+                        var three = copier.Copy(two);
+                        var played = three.Then(shipped, c) ? copier.Copy(three).RunOut(shipped, null) : ((List<Hit>, long)?)null;
+                        var fresh = Evaluate(shipped, [a, b, c]);
+                        var name = $"{shipped.Name}: {a},{b},{c}";
+                        Assert.True(fresh is null == played is null, name);
+                        if (fresh is not { } f || played is not { } p) continue;
+                        compared++;
+                        Assert.True(f.WorldTicks == p.Item2 && f.Hits.SequenceEqual(p.Item1), $"{name}: {Describe(f.Hits)} from rest, {Describe(p.Item1)} from a copy");
+                    }
+                    Assert.Equal(Evaluate(shipped, [a, b]), two.RunOut(shipped, null), HitsEqual);
+                }
+                Assert.Equal(Evaluate(shipped, [a]), one.RunOut(shipped, null), HitsEqual);
+            }
+        }
+        output.WriteLine($"{compared} strings compared");
+        Assert.True(compared > 1000, $"only {compared} strings could be played");
+
+        static string Describe(List<Hit> hits) => string.Join(" ", hits.Select(h => $"{h.Attack}@{h.Tick}+{h.HitStop}"));
+    }
+
+    private static readonly IEqualityComparer<(List<Hit> Hits, long WorldTicks)?> HitsEqual = EqualityComparer<(List<Hit> Hits, long WorldTicks)?>.Create(
+        (x, y) => x is null ? y is null : y is not null && x.Value.WorldTicks == y.Value.WorldTicks && x.Value.Hits.SequenceEqual(y.Value.Hits));
+
     /// <summary>The densest window as the search first counted it: every frozen tick in a set, every window counted tick by tick.</summary>
     private static int DensestWindowTickByTick(List<Hit> hits, int window, int startLimit)
     {
@@ -450,32 +565,76 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     /// When given, the run-out stops once the string's world ticks (last action's tick plus the hit-stops so far) reach it: every
     /// later hit lands at or after it, and the world ticks only grow, so the hits before it and whether the string is shorter stay exact.
     /// </param>
-    private static (List<Hit> Hits, long WorldTicks)? Evaluate(Shipped shipped, List<Act> script, long? cutOff = null)
+    private static (List<Hit> Hits, long WorldTicks)? Evaluate(Shipped shipped, List<Act> script, long? cutOff = null) =>
+        Played.Of(shipped, script)?.RunOut(shipped, cutOff);
+
+    /// <summary>A string played so far on a motor from rest: its sim, and the hits and hit-stops its actions landed.</summary>
+    private sealed class Played
     {
-        var sim = new AttackSim(shipped.Attacks, shipped.Dodge, guard: shipped.Guard, downAttack: true, skills: buffer =>
+        private Played(AttackSim sim)
         {
-            var input = new SkillInput(shipped.SkillData, id => shipped.Skills.GetValueOrDefault(id), shipped.Input);
-            Assert.Empty(input.Problems);
-            return new BufferedSkillActions(buffer, input, new SkillUser(shipped.Mp), shipped.SlotSkill, launchSkillId: shipped.LauncherId);
-        });
-        // Cleared after each action (TakeHits), so one array of this size is enough for nearly every string.
-        sim.Log.Capacity = 2 * MaxWait;
-        var start = sim.Now;
-        var hits = new List<Hit>();
-        var hitStops = 0;
-        foreach (var act in script)
-        {
-            if (!Do(sim, shipped, act)) return null;
-            hitStops += TakeHits(hits, sim, start, shipped.Attacks, shipped.Skills);
+            Sim = sim;
+            Start = sim.Now;
         }
-        var lastActTick = sim.Now - start;
-        for (var i = 0; i < MaxWait && !(lastActTick + hitStops >= cutOff); i++)
+
+        public AttackSim Sim { get; }
+
+        public long Start { get; }
+
+        public List<Hit> Hits { get; } = [];
+
+        public int HitStops { get; private set; }
+
+        /// <summary>The last action's tick plus the hit-stops so far.</summary>
+        public long WorldTicks => Sim.Now - Start + HitStops;
+
+        public static Played New(Shipped shipped)
         {
-            Step(sim, default);
-            hitStops += TakeHits(hits, sim, start, shipped.Attacks, shipped.Skills);
+            var sim = new AttackSim(shipped.Attacks, shipped.Dodge, guard: shipped.Guard, downAttack: true, skills: buffer =>
+            {
+                var input = new SkillInput(shipped.SkillData, id => shipped.Skills.GetValueOrDefault(id), shipped.Input);
+                Assert.Empty(input.Problems);
+                return new BufferedSkillActions(buffer, input, new SkillUser(shipped.Mp), shipped.SlotSkill, launchSkillId: shipped.LauncherId);
+            });
+            // Cleared after each action (TakeHits), so one array of this size is enough for nearly every string.
+            sim.Log.Capacity = 2 * MaxWait;
+            return new Played(sim);
         }
-        return (hits, lastActTick + hitStops);
+
+        /// <summary><paramref name="script"/> played from rest, or null when an action can't take effect.</summary>
+        public static Played? Of(Shipped shipped, IEnumerable<Act> script)
+        {
+            var played = New(shipped);
+            foreach (var act in script)
+            {
+                if (!played.Then(shipped, act)) return null;
+            }
+            return played;
+        }
+
+        /// <summary>Plays <paramref name="act"/> next; false when it can't take effect.</summary>
+        public bool Then(Shipped shipped, Act act)
+        {
+            if (!Do(Sim, shipped, act)) return false;
+            HitStops += TakeHits(Hits, Sim, Start, shipped.Attacks, shipped.Skills);
+            return true;
+        }
+
+        /// <summary>Lets the last attack run out (see <see cref="Evaluate"/>); this changes the sim.</summary>
+        public (List<Hit> Hits, long WorldTicks) RunOut(Shipped shipped, long? cutOff)
+        {
+            var lastActTick = Sim.Now - Start;
+            for (var i = 0; i < MaxWait && !(lastActTick + HitStops >= cutOff); i++)
+            {
+                Step(Sim, default);
+                HitStops += TakeHits(Hits, Sim, Start, shipped.Attacks, shipped.Skills);
+            }
+            return (Hits, lastActTick + HitStops);
+        }
     }
+
+    /// <summary>Copies a <see cref="Played"/> of <paramref name="shipped"/>, sharing what every sim built from it shares (the data).</summary>
+    private static StateCopy Copier(Shipped shipped) => StateCopy.SharedBetween(Played.New(shipped), Played.New(shipped));
 
     /// <summary>The skill an action fires, or null for a basic move.</summary>
     private static string? SkillOf(Shipped shipped, Act act) => act switch

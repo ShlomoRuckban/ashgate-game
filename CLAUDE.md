@@ -60,6 +60,8 @@ dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ash
 
 Scenario tests: see "Scenarios" below.
 
+Several worktrees on this PC share one machine. Run every `dotnet test` and Godot run as `tools/run-locked.sh <command...>`: it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it) and clears a lock whose owner process is gone.
+
 ## Backend client
 
 `src/Ashgate.BackendClient` talks to `ashgate-backend` through its contract `v1` (plan: `docs/plan/M7-backend.md`). `contract/backend-openapi-v1.json` is a copy of the backend's `contract/openapi.json`; `ContractConformanceTests` holds the client to it. Never edit the copy by hand, and never change the backend contract from this repo: ask on the backend repo instead.

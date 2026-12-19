@@ -8,6 +8,15 @@ You build and test the Ashgate game repo and report results. You don't change co
 
 Godot path (Git Bash): `GODOT=/d/Dev/Tools/Godot/4.8/Godot_v4.8-stable_mono_win64/Godot_v4.8-stable_mono_win64_console.exe`
 
+## When a worker's logs exist (SR, 2026-12-19)
+
+When the brief names a worker's worktree, head commit and log folder (`build/<id>/`), check those first:
+- The logs ran on that head (the head file matches `git rev-parse HEAD`), and the working tree is clean.
+- They show the build, unit tests and the scenarios passing, with the counts.
+- The PR's CI for that head is green (`gh pr checks <n>`).
+
+If all of these hold, report from them and don't run anything. Run the steps below only when the logs are missing, are for another head, or show a failure. A change with nothing under `scripts/`, `scenes/` or `config/` skips steps 3 to 5 locally, since CI runs the scenarios. Run every `dotnet test` and Godot command through `tools/run-locked.sh` (CLAUDE.md, "Commands").
+
 ## Steps (stop at the first failing step, and report it)
 
 1. **Build:** `dotnet build Ashgate.sln -c Debug -warnaserror:false 2>&1 | tail -30`. Report errors and new warnings with file:line.

@@ -62,7 +62,49 @@ public sealed class PlayerLife
 
     public int Hp { get; private set; }
 
-    public int MaxHp => Tuning.MaxHp;
+    /// <summary>
+    /// The tuning's max HP plus <see cref="MaxHpBonus"/> (level) and <see cref="PassiveMaxHp"/> (passives), the two bonuses
+    /// together at most <see cref="PlayerLifeTuning.MaxMaxHp"/>.
+    /// </summary>
+    public int MaxHp => Tuning.MaxHp + Math.Min(MaxHpBonus + PassiveMaxHp, PlayerLifeTuning.MaxMaxHp);
+
+    /// <summary>Max HP added on top of the tuning's (the player's level).</summary>
+    public int MaxHpBonus { get; private set; }
+
+    /// <summary>
+    /// Sets the max HP added to the tuning's (negative counts as 0). A living player's HP moves by the same amount as the max,
+    /// kept to 1 to the new max; a dead or out player's stays at 0 (a revive fills the new max).
+    /// </summary>
+    public void SetMaxHpBonus(int bonus)
+    {
+        var before = MaxHp;
+        MaxHpBonus = Math.Clamp(bonus, 0, PlayerLifeTuning.MaxMaxHp);
+        if (State == LifeState.Living) Hp = Math.Clamp(Hp + MaxHp - before, 1, MaxHp);
+    }
+
+    /// <summary>Max HP added on top of the tuning's by learned passive skills, beside the level's <see cref="MaxHpBonus"/>.</summary>
+    public int PassiveMaxHp { get; private set; }
+
+    /// <summary>
+    /// Sets <see cref="PassiveMaxHp"/> (0 to <see cref="PlayerLifeTuning.MaxMaxHp"/>). A living player's HP rises by what the
+    /// max rises and stays within the new max when it falls (a skill reset); a dead player stays at 0.
+    /// </summary>
+    public void SetPassiveMaxHp(int bonus)
+    {
+        var before = MaxHp;
+        PassiveMaxHp = Math.Clamp(bonus, 0, PlayerLifeTuning.MaxMaxHp);
+        if (State != LifeState.Living) return;
+        Hp = Math.Clamp(Hp + Math.Max(0, MaxHp - before), 1, MaxHp);
+    }
+
+    /// <summary>
+    /// The millionths of a point the player's damage resistance left over from earlier hits, which the hit resolver adds
+    /// to the next resisted hit (<see cref="Damage.DamageBonus.Resisted(int, int, int, int, out int, int)"/>). A new life and a revive start at 0.
+    /// </summary>
+    public int DamageCarry { get; private set; }
+
+    /// <summary>Keeps the carry a resolved hit left (<see cref="Damage.HitEvent.DamageCarry"/>), kept to 0 to <see cref="Damage.DamageBonus.CarryScale"/> - 1.</summary>
+    public void KeepDamageCarry(int carry) => DamageCarry = Math.Clamp(carry, 0, Damage.DamageBonus.CarryScale - 1);
 
     public LifeState State { get; private set; } = LifeState.Living;
 
@@ -123,6 +165,7 @@ public sealed class PlayerLife
         run?.RecordRevive(PlayerId, worldTick);
         State = LifeState.Living;
         Hp = MaxHp;
+        DamageCarry = 0;
         ReviveInvulnerableTicksLeft = Tuning.ReviveInvulnerableTicks;
         _reviveStepPending = ReviveInvulnerableTicksLeft > 0;
         return LifeEvents.Revived;

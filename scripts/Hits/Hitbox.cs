@@ -70,6 +70,18 @@ public partial class Hitbox : Area3D
     /// </summary>
     public AttackSpec? Spec { get; set; }
 
+    /// <summary>
+    /// The numbers the next activations open with instead of the registered spec's (a skill hit's use snapshot, set with
+    /// <see cref="SetUse"/>); null: the registered spec's.
+    /// </summary>
+    public AttackSpec? UseSpec { get; private set; }
+
+    /// <summary>Sends no claim for a hurtbox in its box this returns false for (one behind a wall, say); null: every one.</summary>
+    public System.Func<Hurtbox, bool>? Reaches { get; set; }
+
+    /// <summary>Told of each hurtbox right after a claim for it is sent; null: nobody.</summary>
+    public System.Action<Hurtbox>? Claimed { get; set; }
+
     /// <summary>Whose attack this is; claims carry its id. Defaults to the hitbox itself.</summary>
     public Node? Attacker { get; set; }
 
@@ -84,6 +96,7 @@ public partial class Hitbox : Area3D
     private BoxShape3D? _shape;
     private CollisionShape3D? _shapeNode;
     private StandardMaterial3D? _material;
+    private MeshInstance3D? _visual;
     private HitPipeline? _pipeline;
     private long _openActivation = -1;
     private ulong _openAttacker;
@@ -133,14 +146,15 @@ public partial class Hitbox : Area3D
                 CullMode = BaseMaterial3D.CullModeEnum.Disabled,
                 AlbedoColor = IdleColor,
             };
-            AddChild(new MeshInstance3D
+            _visual = new MeshInstance3D
             {
                 Name = "Visual",
                 Mesh = new BoxMesh { Size = Size },
                 Position = _shapeNode.Position,
                 MaterialOverride = _material,
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
-            });
+            };
+            AddChild(_visual);
         }
 
         _pipeline = HitPipeline.Instance;
@@ -175,6 +189,27 @@ public partial class Hitbox : Area3D
         base.Dispose(disposing);
     }
 
+    /// <summary>
+    /// Sets the numbers and box for the next activations: <paramref name="use"/> (its id must be <see cref="AttackId"/>) and
+    /// a box of <paramref name="size"/> whose bottom centre sits at <paramref name="offset"/>. A live activation stops first.
+    /// Call after the hitbox is ready.
+    /// </summary>
+    public void SetUse(AttackSpec use, Vector3 size, Vector3 offset)
+    {
+        if (IsActive) Cancel();
+        UseSpec = use;
+        Size = size;
+        Offset = offset;
+        if (_shape is not null) _shape.Size = size;
+        var centre = offset + new Vector3(0, size.Y / 2, 0);
+        if (_shapeNode is not null) _shapeNode.Position = centre;
+        if (_visual is not null)
+        {
+            if (_visual.Mesh is BoxMesh mesh) mesh.Size = size;
+            _visual.Position = centre;
+        }
+    }
+
     /// <summary>Starts a new activation, live for the next <paramref name="ticks"/> steps of its owner.</summary>
     public void Activate(int ticks)
     {
@@ -182,7 +217,7 @@ public partial class Hitbox : Area3D
         EndOpenActivation();
         var id = _pipeline.NewActivationId();
         var attacker = AttackerId;
-        if (!_pipeline.BeginActivation(attacker, AttackId, id, AttackTeam)) return;
+        if (!_pipeline.BeginActivation(attacker, AttackId, id, AttackTeam, use: UseSpec)) return;
         _openActivation = id;
         _openAttacker = attacker;
         _lifetime.Activate(ticks, id);
@@ -248,8 +283,9 @@ public partial class Hitbox : Area3D
         foreach (var hit in hits)
         {
             if (hit["collider"].AsGodotObject() is not Hurtbox { Target: { } target } hurtbox) continue;
-            if (hurtbox.TargetId == attacker) continue;
+            if (hurtbox.TargetId == attacker || (Reaches is { } reaches && !reaches(hurtbox))) continue;
             _pipeline!.Submit(new HitClaim(attacker, hurtbox.TargetId, AttackId, _lifetime.ActivationId, tick, target.HitState));
+            Claimed?.Invoke(hurtbox);
         }
     }
 

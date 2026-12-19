@@ -1,0 +1,46 @@
+[gd_resource type="Resource" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/Items/ItemFile.cs" id="1_item"]
+[ext_resource type="Script" path="res://scripts/Items/ItemStatsData.cs" id="2_stats"]
+
+[sub_resource type="Resource" id="Resource_common"]
+script = ExtResource("2_stats")
+SkillCooldownCutPercent = 5
+WrathRollMinAdd = 4
+WrathRollMaxAdd = 4
+
+[sub_resource type="Resource" id="Resource_uncommon"]
+script = ExtResource("2_stats")
+SkillCooldownCutPercent = 6
+WrathRollMinAdd = 8
+WrathRollMaxAdd = 8
+
+[sub_resource type="Resource" id="Resource_rare"]
+script = ExtResource("2_stats")
+SkillDamagePercent = 1
+SkillCooldownCutPercent = 6
+WrathRollMinAdd = 12
+WrathRollMaxAdd = 12
+
+[sub_resource type="Resource" id="Resource_epic"]
+script = ExtResource("2_stats")
+SkillDamagePercent = 1
+SkillCooldownCutPercent = 7
+WrathRollMinAdd = 16
+WrathRollMaxAdd = 16
+
+[sub_resource type="Resource" id="Resource_mythic"]
+script = ExtResource("2_stats")
+SkillDamagePercent = 2
+SkillCooldownCutPercent = 7
+WrathRollMinAdd = 20
+WrathRollMaxAdd = 20
+
+[resource]
+script = ExtResource("1_item")
+Id = "gear.leather_gloves"
+DisplayName = "Leather Gloves"
+Kind = 0
+RequiredLevel = 1
+Slot = "hands"
+Stats = [SubResource("Resource_common"), SubResource("Resource_uncommon"), SubResource("Resource_rare"), SubResource("Resource_epic"), SubResource("Resource_mythic")]

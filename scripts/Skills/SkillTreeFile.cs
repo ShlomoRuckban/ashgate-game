@@ -22,6 +22,9 @@ public partial class SkillTreeFile : Resource
 
     [Export] public SkillTreeEntryData[] Entries { get; set; } = [];
 
+    /// <summary>The advanced branches' names and looks.</summary>
+    [Export] public SkillBranchData[] Branches { get; set; } = [];
+
     /// <summary>The tree as engine-free data, not sanitized yet; a missing entry is dropped with a line in <paramref name="problems"/>.</summary>
     public SkillTreeData ToData(List<string> problems) => new()
     {
@@ -34,5 +37,11 @@ public partial class SkillTreeFile : Resource
             problems.Add($"tree {ClassId}: entry {i + 1} is missing; dropped");
             return null;
         }).OfType<SkillTreeEntry>().ToArray(),
+        Branches = (Branches ?? []).Select((branch, i) =>
+        {
+            if (branch is not null) return branch.ToInfo();
+            problems.Add($"tree {ClassId}: branch {i + 1} is missing; dropped");
+            return null;
+        }).OfType<SkillBranchInfo>().ToArray(),
     };
 }

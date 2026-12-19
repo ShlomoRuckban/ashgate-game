@@ -136,8 +136,16 @@ public enum Team
 /// The parts of a target's state that decide a hit's outcome. <see cref="Guard"/>
 /// is the raised guard, or null when the target isn't guarding. <see cref="HpLeft"/> is the
 /// HP of a target that can die, or null for one that never dies (the training dummy).
+/// <see cref="SuperArmor"/> is the damage resistance in percent (0 to 100) while the target's super armor window is open on
+/// that tick, or null without super armor. <see cref="DamageResistance"/> is the target's lasting damage resistance in percent
+/// (a player's learned passives), taken off every landed hit; it multiplies with the super armor's and with <see cref="BuffResistance"/>,
+/// a running buff's resistance in percent (an ultimate's). <see cref="DamageCarry"/> is
+/// the millionths of a point the resistance share (lasting resistance, super armor or a buff, or several) left over from earlier hits
+/// (<see cref="DamageBonus.Resisted(int, int, int, int, out int, int)"/>); only the authority needs it, so a claim's seen state isn't
+/// compared on it.
 /// </summary>
-public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null, int? HpLeft = null);
+public readonly record struct TargetSnapshot(bool Invulnerable, bool GodMode, Team Team, TargetPosture Posture = TargetPosture.Upright, GuardSnapshot? Guard = null, int? HpLeft = null,
+    int? SuperArmor = null, int DamageResistance = 0, int DamageCarry = 0, int BuffResistance = 0);
 
 /// <summary>
 /// A client's report that a hitbox touched a target: the attacker, the target,
@@ -166,6 +174,9 @@ public readonly record struct HitClaim(
 /// means the hit's damage (<see cref="BreakDamageDealt"/>).
 /// <see cref="PushDirection"/> is a landed pull-in or knock-aside hit's knockback direction, null when the knockback goes along
 /// <see cref="Away"/>; drive the knockback along <see cref="Push"/>. <see cref="LaunchHeightFactor"/> is the attack's for a landed hit, else 1.
+/// <see cref="SuperArmored"/>: the hit landed on the target's super armor, so its damage is already reduced and it has no
+/// effect on the target (no received hit-stop, knockback, knockdown, launch or pull); <see cref="Reaction"/> keeps only the
+/// hit-stop, which the attacker's own freeze uses.
 /// </summary>
 public readonly record struct HitEvent(
     ulong AttackerId,
@@ -181,10 +192,23 @@ public readonly record struct HitEvent(
     int PoiseDamage = 0,
     int? BreakDamage = null,
     System.Numerics.Vector2? PushDirection = null,
-    float LaunchHeightFactor = 1f)
+    float LaunchHeightFactor = 1f,
+    bool SuperArmored = false)
 {
     /// <summary>The ground direction a landed hit's knockback drives the target: <see cref="PushDirection"/>, else <see cref="Away"/>.</summary>
     public System.Numerics.Vector2 Push => PushDirection ?? Away;
+
+    /// <summary>
+    /// The target's <see cref="TargetSnapshot.DamageCarry"/> after this hit, for the target to keep; null when the hit didn't
+    /// go through the resistance share (lasting resistance or super armor), so the carry stays as it was.
+    /// </summary>
+    public int? DamageCarry { get; init; }
+
+    /// <summary>
+    /// A landed hit found its target with no HP to lose (the emptied, refilling dummy), so it shows no damage number; set by
+    /// the authority after applying the hit. A boss held at a phase floor still has HP: false, and its 0 shows.
+    /// </summary>
+    public bool TargetHadNoHp { get; init; }
 
     /// <summary>The break gauge this hit takes: 0 unless it lands, else <see cref="BreakDamage"/> or the damage.</summary>
     public int BreakDamageDealt => !Outcome.Lands() ? 0 : Math.Max(0, BreakDamage ?? Damage);

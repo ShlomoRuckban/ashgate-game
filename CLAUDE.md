@@ -27,7 +27,7 @@ This hands-off setup is an experiment SR chose for this repo only (2026-12-11). 
 
 A chat may squash-merge its own task PR into `dev` with `gh pr merge <n> --squash` when all of these hold. The hook `.claude/hooks/guard-merge.py` checks them and blocks the merge otherwise; never work around it.
 - The PR targets `dev`. Releases (`dev` → `main`) and hotfixes into `main` are always merged by SR.
-- CI is green.
+- CI is green on the PR's head commit. CI runs when a PR opens and after each merge into `dev`, not on every push (one run per review round). After any later push, start it once the local review round is done and before `pr-reviewer`, by turning the PR into a draft and back: `gh pr ready <n> --undo && gh pr ready <n>`. A `gh workflow run` run isn't linked to the PR, so it doesn't count.
 - The latest `pr-reviewer` comment is APPROVE for the current head commit.
 - The PR has neither the `needs-SR` label (waiting for an SR decision) nor `sr-playtest` (the task is gated on SR's playtest; SR merges it or removes the label).
 - No commit on the PR has a `Co-Authored-By` trailer and the body has no AI attribution line (see "Git").
@@ -53,12 +53,25 @@ Godot (not on PATH): `D:\Dev\Tools\Godot\4.8\Godot_v4.8-stable_mono_win64\Godot_
 
 ```bash
 dotnet build Ashgate.sln                       # build everything
-dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat)
+dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ashgate.BackendClient)
 "$GODOT" --headless --path . --import          # import assets after adding or changing them
 "$GODOT" --headless --path . --quit-after 30   # smoke run; prints "Ashgate boot OK"
 ```
 
 Scenario tests: see "Scenarios" below.
+
+Several worktrees on this PC share one machine. Run every build, `dotnet test` and Godot run as `tools/run-locked.sh <command...>` (SR's shared lock, 2026-12-19; which commands use it is the orchestrator's choice): it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it), clears a lock once its owner and the owner's command are both gone, and stops with an error after 60 min of waiting (`ASHGATE_LOCK_WAIT_MIN`). Its `run-locked: start` and `end` lines name the commit and the count of uncommitted files, which `test-runner` checks in a worker's logs. Waiting can take up to 60 min, so run every locked command in the background with a timeout of 7200000 ms and `2>&1` (its error lines go to stderr). Exit 75 means the wait timed out, not a test failure.
+
+## Backend client
+
+`src/Ashgate.BackendClient` talks to `ashgate-backend` through its contract `v1` (plan: `docs/plan/M7-backend.md`). `contract/backend-openapi-v1.json` is a copy of the backend's `contract/openapi.json`; `ContractConformanceTests` holds the client to it. Never edit the copy by hand, and never change the backend contract from this repo: ask on the backend repo instead.
+
+```bash
+tools/sync-backend-contract.sh            # refresh the copy from ashgate-backend dev (or pass a ref); commit both contract/ files
+ASHGATE_BACKEND_URL=http://127.0.0.1:5290 ASHGATE_BACKEND_SERVER_KEY=<key> dotnet test tests/Ashgate.BackendClient.Tests   # live check
+```
+
+- The live check (`LiveBackendTests`) is skipped unless `ASHGATE_BACKEND_URL` is set. It needs a running backend with dev login on and `<key>` in its `GameServers:Keys` (backend `CLAUDE.md`, "Local setup"). Each run leaves one `live_<hex>` account behind (the backend has no account delete).
 
 ## Scenarios
 
@@ -114,7 +127,7 @@ build/windows/Ashgate.console.exe --headless --quit-after 30   # prints "Ashgate
 ```
 
 - Needs the official Godot 4.8 .NET export templates (free) in `%APPDATA%\Godot\export_templates\4.8.stable.mono\`: from `Godot_v4.8-stable_mono_export_templates.tpz` on the Godot GitHub release, `version.txt`, `windows_release_x86_64.exe` and `windows_release_x86_64_console.exe` are enough. `build/` is git-ignored.
-- CI: `.github/workflows/windows-build.yml` (`ubuntu-latest`) runs on PRs into `main` (release PRs), by hand (`gh workflow run windows-build.yml --ref <branch>`), and on `v0.*` tags. The build is the run's `Ashgate-<sha>-windows` artifact (kept 7 days); on a tag, `Ashgate-<tag>-windows.zip` is also attached to the GitHub Release. The job fails if the Godot import or export log has `ERROR:` or `SCRIPT ERROR`.
+- CI: `.github/workflows/windows-build.yml` (`ubuntu-latest`) runs on PRs into `main` (release PRs), by hand (`gh workflow run windows-build.yml --ref <branch>`), and on `v0.*` tags. The build is the run's `Ashgate-<sha>-windows` artifact (kept 1 day: artifact storage on a private repo has a 500 MB free quota, and a release week of 74 MB builds used it up); on a tag, `Ashgate-<tag>-windows.zip` is also attached to the GitHub Release. The job fails if the Godot import or export log has `ERROR:` or `SCRIPT ERROR`.
 - Cache scope: editor and templates are cached, but a cache saved on a PR (`refs/pull/N/merge`) or a tag can't be restored by other refs. Only caches saved on the default branch (`dev`) are shared, and unused caches go after 7 days. A cold run downloads the 1.2 GB templates again. Optional warm-up before a release: `gh workflow run windows-build.yml --ref dev`.
 - The exe is unsigned, so Windows SmartScreen warns on first start: "More info", then "Run anyway". Keep `data_Ashgate_windows_x86_64/` next to the exe.
 - Release exports build the `ExportRelease` configuration, where `DEBUG` is not defined. Put dev-only code (the M2.4 cheat console) under `#if DEBUG` so it is compiled out of the zip; the editor (`Debug`) still has it. The `ScenarioRunner` autoload stays in release builds on purpose (it does nothing without `-- --scenario`).
@@ -141,6 +154,7 @@ build/windows/Ashgate.console.exe --headless --quit-after 30   # prints "Ashgate
 - **Task PRs** target `dev` and are squash-merged (one commit per task on `dev`, titled with the PR title) by the chat under "Merging" above, or by SR for gated tasks. Branches are deleted on merge automatically. To catch up with `dev`, merge `origin/dev` into your branch; never rebase a pushed branch (force-push is denied).
 - **Releases:** when a milestone's tasks are all in `dev`, open a PR `dev` → `main` titled `Release M2: Movement`, merged with a merge commit (not squash). After SR merges it, tag `main` as `v0.<milestone>.0` (for example `v0.2.0`) with `git tag -a v0.2.0 -m "M2: Movement"` and push the tag.
 - **Hotfixes** (rare): branch `fix/...` from `main`, PR into `main`, then merge `main` back into `dev`.
+- **Worktrees** (SR, 2026-12-16): the chat that creates a worktree, itself or through an agent's `isolation: "worktree"`, keeps track of it and removes it when its work is done: once its PR is merged, or once a worktree with no PR (a throwaway build or check) is no longer needed. First check that nothing would be lost: `git status` shows no uncommitted work, and nothing is unpushed (with a merged PR, `HEAD` is the PR's head commit; with no PR, `git log origin/dev..HEAD` is empty). Then stop the agent if it is still running; if `git worktree list` shows the worktree `locked`, run `git worktree unlock <path>` (only for a worktree this chat or its agent created). Run `git worktree remove <path>`, then `git branch -D` the task branch and the agent's own `worktree-agent-<id>` branch, which `isolation: "worktree"` creates next to it (the latter only if `git log origin/dev..worktree-agent-<id>` is empty). Never touch a worktree another chat created, unless that chat handed it over in "Next up" in `docs/progress.md`. A worktree whose PR is still open, or with uncommitted or unpushed work, stays.
 - Never push to `main` or `dev` directly and never force-push. Never merge into `main`. GitHub Pro would enforce this but costs money, so the project settings deny these commands and the merge hook guards `gh pr merge` instead.
 - Commit messages: imperative and short (`Add dodge frame data`), with no `Co-Authored-By` or other AI attribution trailer. Commits authored as `SR` (set in this repo's local git config). Squash merges use the PR title with a blank message (repo setting), but GitHub still copies `Co-Authored-By` trailers from the PR's commits into the squash commit, so every commit on a branch must be free of them. PR bodies carry no AI attribution line either.
 - Binary assets go through Git LFS (see `.gitattributes`). Free quota is 10 GiB storage and 10 GiB bandwidth per month; don't commit large source files (`.blend` working files, raw recordings) unless needed. The test CI (`ci.yml`) checks out without LFS; the Windows build workflow pulls LFS files except `docs/`.

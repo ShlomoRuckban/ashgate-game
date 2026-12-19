@@ -20,7 +20,7 @@ public partial class HitPipeline : Node
 
     public static HitPipeline? Instance { get; private set; }
 
-    private readonly HitResolver _resolver = new(StateOf, PoseOf);
+    private readonly HitResolver _resolver = new(StateOf, PoseOf, DamagePercentOf);
     private readonly List<(ulong Attacker, long Activation)> _ended = [];
     private long _nextActivationId = 1;
     private readonly LogThrottle _problemLog = new(ProblemLogIntervalTicks);
@@ -42,6 +42,9 @@ public partial class HitPipeline : Node
 
     /// <summary>Activations the resolver still tracks; should drop back once hitboxes go off.</summary>
     public int OpenActivations => _resolver.OpenActivations;
+
+    /// <summary>Claims submitted this tick and not yet resolved (resolved at <see cref="PhysicsPriority"/>).</summary>
+    public int PendingClaims => _resolver.PendingCount;
 
     public override void _EnterTree()
     {
@@ -76,10 +79,12 @@ public partial class HitPipeline : Node
     /// <paramref name="fixedSource"/> is the pose its guard arc and push measure from instead of the
     /// attacker's live pose: a telegraph zone passes its caster's pose locked when the warning started.
     /// <paramref name="sourceId"/> is the projectile a <see cref="GuardSource.Projectile"/> attack measures from.
+    /// <paramref name="use"/> is a skill hit's numbers for this use (<see cref="HitResolver.BeginActivation"/>).
     /// </summary>
-    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, BodyPose? fixedSource = null, ulong? sourceId = null)
+    public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, BodyPose? fixedSource = null, ulong? sourceId = null,
+        AttackSpec? use = null)
     {
-        if (_resolver.BeginActivation(attackerId, attackId, activationId, team, sourceId, fixedSource)) return true;
+        if (_resolver.BeginActivation(attackerId, attackId, activationId, team, sourceId, fixedSource, use)) return true;
         GD.PushError($"[hits] can't open activation {activationId} of attack '{attackId}' for attacker {attackerId}");
         return false;
     }
@@ -101,8 +106,9 @@ public partial class HitPipeline : Node
                 if (Target(hit.TargetId) is { } target)
                 {
                     target.ApplyHit(hit);
-                    // Only while a boss's phase floor holds: the hit still lands, but numbers and counts get the HP it took.
+                    // A boss's phase floor or the dummy's HP left stopped it: the hit still lands, but numbers and counts get the HP it took.
                     if (hit.Outcome.Lands() && target.LastHitHpLost is { } lost && lost < hit.Damage) hit = hit with { Damage = Math.Max(lost, 0) };
+                    if (hit.Outcome.Lands() && target.LastHitFoundNoHp) hit = hit with { TargetHadNoHp = true };
                 }
                 HitResolved?.Invoke(hit);
             }
@@ -115,6 +121,9 @@ public partial class HitPipeline : Node
         GodotObject.IsInstanceIdValid(id) ? GodotObject.InstanceFromId(id) as IHittable : null;
 
     private static TargetSnapshot? StateOf(ulong id) => Target(id)?.HitState;
+
+    private static int DamagePercentOf(ulong id) =>
+        GodotObject.IsInstanceIdValid(id) && GodotObject.InstanceFromId(id) is IDamageDealer dealer ? dealer.DamagePercent : 0;
 
     /// <summary>Where an attacker or target stands and faces, from the scene (the local simulation is the authority in solo).</summary>
     private static BodyPose? PoseOf(ulong id)

@@ -20,8 +20,11 @@ public sealed class HolsterPose
     private readonly Node3D? _sword;
     private readonly Node3D? _shield;
     private readonly Transform3D _swordRest;
-    private readonly Transform3D _shieldRest;
+    private Transform3D _shieldRest;
     private bool _stowed;
+
+    /// <summary>Where the shield sits while drawn; call <see cref="Reapply"/> after it to move it there.</summary>
+    public void SetShieldRest(Transform3D rest) => _shieldRest = rest;
 
     public HolsterPose(Node3D? sword, Node3D? shield)
     {

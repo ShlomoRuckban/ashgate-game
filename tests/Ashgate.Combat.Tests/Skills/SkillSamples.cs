@@ -14,7 +14,10 @@ internal static class SkillSamples
         Window = new(start, end), Damage = damage, Kind = kind, HitStopTicks = 4, KnockbackDistance = 0.3f, KnockbackTicks = 6,
     };
 
-    /// <summary>A two-hit lunge: 34 ticks, rank changes at every rank, milestones at 3 and 5.</summary>
+    /// <summary>
+    /// A two-hit lunge: 34 ticks; rank 2 raises the damage, rank 3 lowers the cooldown, rank 4 adds a hit, rank 5 raises
+    /// the damage again; milestones at 3 and 5.
+    /// </summary>
     public static SkillData Lunge => new()
     {
         Id = "warrior.lunge", MpCost = 20, CooldownTicks = 300,
@@ -25,12 +28,13 @@ internal static class SkillSamples
         },
         Hits = [Hit(8, 10, 20), Hit(12, 13, 15)],
         CancelInto = ["warrior.rise"],
-        RankChanges =
+        CancelledByAttacks = SkillAttackCancels.Known,
+        Ranks =
         [
-            new() { DamagePercent = 10 },
-            new() { CooldownTicks = -30 },
+            new() { HitDamage = [22, 17] },
+            new() { CooldownTicks = 270 },
             new() { ExtraHits = [Hit(13, 13, 10)] },
-            new() { DamagePercent = 10 },
+            new() { HitDamage = [24, 18, 12] },
         ],
         Milestones =
         [
@@ -50,6 +54,7 @@ internal static class SkillSamples
         },
         Hits = [Hit(8, 11, 22, AttackKind.Launcher) with { HitboxOffset = new Vector3(0f, 1.1f, -0.8f), KnockbackDistance = 0f }],
         CancelInto = ["warrior.lunge"],
+        CancelledByAttacks = SkillAttackCancels.Known,
         Milestones =
         [
             new() { Rank = 3, Options = [new() { Id = "high", LaunchHeightFactorAdd = 0.3f }, new() { Id = "pull", PullIn = new PullInChange(1.2f, 2f) }] },
@@ -67,6 +72,21 @@ internal static class SkillSamples
     };
 
     public static IReadOnlyList<SkillData> Set => [Lunge, Rise, Bulwark];
+
+    /// <summary>A stat passive: max HP +10 per rank (10, 20, 30, 40, 50).</summary>
+    public static SkillData Toughness => Passive("warrior.toughness", Enumerable.Range(1, 5).Select(r => new PassiveEffects { MaxHp = 10 * r }).ToArray());
+
+    /// <summary>A passive of both kinds: damage resistance +2% per rank and the Wrath roll's high end +50 per rank.</summary>
+    public static SkillData Resolve => Passive("warrior.resolve",
+        Enumerable.Range(1, 5).Select(r => new PassiveEffects { DamageResistancePercent = 2 * r, WrathRollMaxAdd = 50 * r }).ToArray());
+
+    /// <summary>A damage passive: +10% damage per rank.</summary>
+    public static SkillData Might => Passive("warrior.might", Enumerable.Range(1, 5).Select(r => new PassiveEffects { DamagePercent = 10 * r }).ToArray());
+
+    public static SkillData Passive(string id, params PassiveEffects[] ranks) => new()
+    {
+        Id = id, Role = SkillRole.Passive, MpCost = 0, CooldownTicks = 0, Passive = ranks,
+    };
 
     /// <summary>A bare skill: dodge-cancellable for its whole recovery, no chain window, no ranks.</summary>
     public static SkillData Plain(string id, int startup, int active, int recovery, int cooldown, int mp, params SkillHit[] hits) => new()

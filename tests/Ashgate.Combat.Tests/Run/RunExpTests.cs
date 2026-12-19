@@ -167,4 +167,50 @@ public class RunExpTests
     [InlineData(int.MaxValue, 10, int.MaxValue)]
     public void Amount_rounds_to_the_nearest_point_and_never_goes_below_0(int baseExp, double multiplier, int exp) =>
         Assert.Equal(exp, RunExp.Amount(baseExp, multiplier));
+
+    [Fact]
+    public void A_kill_during_a_run_gives_every_player_in_it_the_kinds_exp()
+    {
+        var run = new RunTracker(Start, [P1, P2], 0);
+        Assert.Equal(12, RunExp.ForKill(run, P1, 12, Start + 5));
+        Assert.Equal(12, RunExp.ForKill(run, P2, 12, Start + 5));
+    }
+
+    [Fact]
+    public void A_player_out_of_a_running_run_still_gets_kill_exp()
+    {
+        var run = new RunTracker(Start, [P1, P2], 0);
+        Assert.True(run.RecordDied(P1, Start + 10));
+        Assert.True(run.StatsOf(P1)!.IsOut);
+        Assert.Equal(RunOutcome.Running, run.Outcome);
+        Assert.Equal(12, RunExp.ForKill(run, P1, 12, Start + 20));
+    }
+
+    [Fact]
+    public void A_kill_on_the_tick_the_last_player_goes_out_still_counts()
+    {
+        var run = new RunTracker(Start, [P1], 0);
+        Assert.True(run.RecordDied(P1, Start + 10));
+        Assert.Equal(RunOutcome.Failed, run.Outcome);
+        Assert.Equal(100, RunExp.ForKill(run, P1, 100, Start + 10));
+        Assert.True(run.RecordCleared(Start + 10));
+        Assert.Equal(100, RunExp.ForKill(run, P1, 100, Start + 10));
+        Assert.Equal(0, RunExp.ForKill(run, P1, 100, Start + 11));
+    }
+
+    [Fact]
+    public void A_kill_outside_the_run_or_by_a_stranger_gives_nothing()
+    {
+        Assert.Equal(0, RunExp.ForKill(null, P1, 12, Start + 5));
+        var running = new RunTracker(Start, [P1], 0);
+        Assert.Equal(0, RunExp.ForKill(running, 999, 12, Start + 5));
+        Assert.Equal(0, RunExp.ForKill(running, P1, 0, Start + 5));
+        Assert.Equal(0, RunExp.ForKill(running, P1, -5, Start + 5));
+        Assert.Equal(0, RunExp.ForKill(running, P1, 12, Start - 1));
+        var cleared = Cleared([P1], 0, Start + 500);
+        Assert.Equal(0, RunExp.ForKill(cleared, P1, 12, Start + 501));
+        var failed = new RunTracker(Start, [P1], 0);
+        Assert.True(failed.RecordDied(P1, Start + 10));
+        Assert.Equal(0, RunExp.ForKill(failed, P1, 12, Start + 11));
+    }
 }

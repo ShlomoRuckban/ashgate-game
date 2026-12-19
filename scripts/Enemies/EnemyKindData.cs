@@ -40,6 +40,9 @@ public partial class EnemyKindData : Resource
     /// <summary>How long a perfect guard staggers it (below 0: the default, with a warning).</summary>
     [Export(PropertyHint.Range, "0,600,1,suffix:ticks")] public int StaggerTicks { get; set; } = new TargetTuning().StaggerTicks;
 
+    /// <summary>EXP every player in the run gets when one dies during a run (0: none).</summary>
+    [Export(PropertyHint.Range, "0,1000000,1")] public int KillExp { get; set; }
+
     [ExportGroup("Movement")]
     [Export(PropertyHint.Range, "0,20,0.1,suffix:m/s")] public float MoveSpeed { get; set; } = 3.5f;
 
@@ -74,6 +77,10 @@ public partial class EnemyKindData : Resource
     /// <summary>Set: it keeps these distances from its target (<see cref="RangedTactics"/>); unset: it closes in (<see cref="MeleeTactics"/>).</summary>
     [ExportGroup("Tactics")]
     [Export] public RangedTacticsData? Ranged { get; set; }
+
+    /// <summary>What one of this kind drops when it dies (checked against the items by <c>ItemLibrary</c>); none: nothing.</summary>
+    [ExportGroup("Loot")]
+    [Export] public Items.DropTableData? Drops { get; set; }
 
     /// <summary>A new tactics instance for one enemy's brain (ranged tactics remember whether they are walking in or backing off).</summary>
     public IEnemyTactics CreateTactics(out IReadOnlyList<string> problems)

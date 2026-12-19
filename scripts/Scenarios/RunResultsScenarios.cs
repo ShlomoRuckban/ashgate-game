@@ -304,7 +304,8 @@ public sealed class RunGradeBadgeResultsScenario : Scenario
         {
             ctx.Screenshot("results");
             var stats = run.Run?.StatsOf(player.GetInstanceId());
-            var damage = (double)StrikeDamage / player.Life.MaxHp;
+            // Against the max HP when the hit landed (level 1); the run's EXP has raised it since.
+            var damage = (double)StrikeDamage / player.Life.Tuning.MaxHp;
             _stats = stats is not null && stats.MaxCombo == 0 && Math.Abs(stats.DamageTaken - damage) < 1e-9 && stats.RevivesUsed == 0
                 && run.Run!.Outcome == RunOutcome.Cleared && run.Run.EndTick == _b.EndTick
                 ? $"ok: combo 0, damage {stats.DamageTaken:0.###}, revives 0, clear time {_b.EndTick - _b.StartTick}"
@@ -313,9 +314,12 @@ public sealed class RunGradeBadgeResultsScenario : Scenario
             _rowsSeen = Rows(results);
             _rowsExpected = string.Join("; ", new[] { GradeCategory.ClearTime, GradeCategory.MaxCombo, GradeCategory.DamageTaken, GradeCategory.RevivesUsed }
                     .Select(c => $"{RunResultsPanel.ValueText(c, expected.Values)} | {expected.For(c)}"))
-                + $"; {RunResultsPanel.OverallText(expected.Overall)}; {RunResultsPanel.RewardText(expected.Reward)}";
-            // The literal text for two rows, so a formatter mistake can't hide behind comparing it with itself.
-            if (results.RowText(GradeCategory.DamageTaken) != "15% of max HP | D" || results.RowText(GradeCategory.RevivesUsed) != "0 | S")
+                + $"; {RunResultsPanel.OverallText(expected.Overall)}"
+                + $"; {RunResultsPanel.RewardText(expected.Reward, RunExp.Amount(Limits.Sanitized(out _).BaseExp, expected.Reward.ExpMultiplier), run.KillExpOf(player), false, false)}";
+            // The literal text for three rows, so a formatter mistake can't hide behind comparing it with itself (the scripted
+            // kill of the final boss gives its 100 kill EXP).
+            if (results.RowText(GradeCategory.DamageTaken) != "15% of max HP | D" || results.RowText(GradeCategory.RevivesUsed) != "0 | S"
+                || results.RewardLabel.Text != "EXP +270 (x0.9) + 100 from kills   Reward chests: 1")
                 _rowsSeen += " (literal rows differ)";
         }
         if (after == results.ButtonDelayFrames - 1)
@@ -713,13 +717,15 @@ public sealed class ResultsLastHitComboScenario : Scenario
 /// used (recorded in the run's tracker), the player's out and the final room's last enemy dying land on one tick, the out
 /// first: a scripted landed hit kills the player before the hit pipeline runs, which then resolves the player's finisher on
 /// the boss, taken to its last phase first by scripted hits. The finisher's combo (1) still counts, though the player went out on that tick. The run ends as cleared: the results screen opens with the player's grades (3 revives used), the run failed panel
-/// never opens, and the revive panel under it says "No revives left".
+/// never opens, and the revive panel under it says "No revives left". The boss's kill EXP counts though the player went out
+/// on that tick, and the clear's EXP is paid too.
 /// </summary>
 public sealed class ResultsClearOnLastOutTickScenario : Scenario
 {
     private const int Last = 800;
 
     private readonly ResultsBench _b = new();
+    private Enemy? _boss;
     private Hitbox? _finisher;
     private int _strikeFrame = -1;
     private int _outFrame = -1;
@@ -760,6 +766,15 @@ public sealed class ResultsClearOnLastOutTickScenario : Scenario
                 return _b.FailFrame < 0 && !_failedEverOpen
                     && _atEnd == $"results True, report True, revives row '3 | C', combo row '1 | D', tracker combo 1, outcome Cleared, life Out, revive panel open True, shown False, '{RevivePanel.DetailText(false, null)}'";
             })
+            .Check(Last, "the boss's kill EXP counted though the player went out on its tick, and the clear's EXP was paid", ctx =>
+            {
+                var run = DungeonBench.Run(ctx);
+                var player = ResultsBench.Player(run);
+                var total = Skills.SkillSession.For(player.PlayerId).Level.TotalExp;
+                ctx.Log($"total EXP {total}, boss kill EXP {_boss?.KillExp}, kills {run.KillExpOf(player)}, run EXP {run.RunExpOf(player)}");
+                return _boss is { KillExp: > 0 } boss && run.RunExpOf(player) is > 0 and var paid
+                    && run.KillExpOf(player) == boss.KillExp && total == boss.KillExp + paid;
+            })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);
     }
@@ -783,6 +798,7 @@ public sealed class ResultsClearOnLastOutTickScenario : Scenario
         if (_strikeFrame < 0 && ctx.Frame > _b.StartFrame + 2 && ResultsBench.Standing(run.Rooms[ResultsBench.FinalRoom]) is { } boss
             && ResultsBench.InLastPhase(ctx, boss, ref _met))
         {
+            _boss = boss;
             player.GodMode = false;
             player.ApplyHit(new HitEvent(0, player.GetInstanceId(), "scenario_tie_kill", player.Life.Hp, HitOutcome.Hit, ResultsBench.Tick, new HitReaction(0, 0f, 1)));
             ResultsBench.StrikeNow(_finisher!, boss);
@@ -938,9 +954,11 @@ public sealed class NoDamageAfterClearScenario : Scenario
             .Check(Last, "the bolt reached the player after the clear and took nothing; the player is alive, no revive panel", ctx =>
             {
                 var player = ResultsBench.Player(ctx.Scene);
-                ctx.Log($"bolt hits on the player: {string.Join(", ", _playerHits)}; HP {player.Life.Hp} (at the shot {_hpAtFire}), living {player.IsLiving}, revive panel opened {_reviveOpened}");
+                // The run's EXP can raise the level after the shot: max HP and HP rise by the same bonus, so that is taken off.
+                var hp = player.Life.Hp - player.Life.MaxHpBonus;
+                ctx.Log($"bolt hits on the player: {string.Join(", ", _playerHits)}; HP {player.Life.Hp} less level bonus {player.Life.MaxHpBonus} = {hp} (at the shot {_hpAtFire}), living {player.IsLiving}, revive panel opened {_reviveOpened}");
                 return _playerHits.Count == 1 && !_playerHits[0].StartsWith(nameof(HitOutcome.Hit) + "@", StringComparison.Ordinal)
-                    && player.Life.Hp == _hpAtFire && player.IsLiving && !_reviveOpened;
+                    && hp == _hpAtFire && player.IsLiving && !_reviveOpened;
             })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);
@@ -982,7 +1000,7 @@ public sealed class NoDamageAfterClearScenario : Scenario
 /// <summary>
 /// The run's tracker owns the outcome: when it already failed (every player out, recorded straight into it a tick earlier)
 /// and the final room is cleared after that, the clear is refused and the run counts as failed: the run failed panel
-/// shows, the results screen never does.
+/// shows, the results screen never does. The failed run gives no EXP, not even for the kill that came after the failure.
 /// </summary>
 public sealed class RunClearAfterFailureFailsScenario : Scenario
 {
@@ -992,6 +1010,7 @@ public sealed class RunClearAfterFailureFailsScenario : Scenario
     private int _scriptFrame = -1;
     private bool _resultsEverOpen;
     private int _failedShown = -1;
+    private int _grants;
 
     public override string Name => "run_clear_after_failure_fails";
     public override string ScenePath => DungeonRun.DungeonScene;
@@ -1001,6 +1020,7 @@ public sealed class RunClearAfterFailureFailsScenario : Scenario
         s.At(0, ctx =>
         {
             _b.Listen(ctx);
+            DungeonBench.Run(ctx).ExpGranted += (_, _, _, _) => _grants++;
             ResultsBench.Player(ctx.Scene).GodMode = true;
         }, "god mode on");
         s.Press(1, InputActions.MoveForward);
@@ -1015,6 +1035,14 @@ public sealed class RunClearAfterFailureFailsScenario : Scenario
             {
                 ctx.Log($"ended frame {_b.EndFrame}, failed frame {_b.FailFrame} (tick {_b.FailTick}), failed panel shown on frame {_failedShown}, results ever open {_resultsEverOpen}");
                 return _b.EndFrame < 0 && _b.FailFrame == _scriptFrame && _failedShown > 0 && !_resultsEverOpen;
+            })
+            .Check(Last, "the failed run gave no EXP: none for the run and none for the kill after the failure", ctx =>
+            {
+                var run = DungeonBench.Run(ctx);
+                var player = ResultsBench.Player(run);
+                var total = Skills.SkillSession.For(player.PlayerId).Level.TotalExp;
+                ctx.Log($"grants {_grants}, total EXP {total}, run EXP {run.RunExpOf(player)?.ToString() ?? "none"}");
+                return _grants == 0 && total == 0 && run.RunExpOf(player) is null;
             })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);

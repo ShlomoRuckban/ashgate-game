@@ -11,6 +11,9 @@ public enum SkillbarResult
 
     /// <summary>The player hasn't learned the skill.</summary>
     NotLearned,
+
+    /// <summary>The skill can't sit in a slot (<see cref="SkillData.Slottable"/>: the side swing).</summary>
+    NotSlottable,
 }
 
 /// <summary>What a skillbar slot shows on the HUD.</summary>
@@ -18,7 +21,7 @@ public enum SkillSlotStatus
 {
     Empty,
 
-    /// <summary>Lit. Also an ultimate whose Wrath gauge isn't full, and a skill that can't start where the player is.</summary>
+    /// <summary>Lit. Also a skill that can't start where the player is.</summary>
     Ready,
 
     /// <summary>Dimmed, with <see cref="SkillSlotView.CooldownFraction"/> for the fill.</summary>
@@ -26,6 +29,9 @@ public enum SkillSlotStatus
 
     /// <summary>Dimmed: not enough MP for its cost.</summary>
     ShortMp,
+
+    /// <summary>Dimmed: an ultimate while the Wrath gauge isn't full (design.md, Skills).</summary>
+    WrathNotFull,
 }
 
 /// <param name="Slot">1 to <see cref="Skillbar.SlotCount"/>.</param>
@@ -33,8 +39,8 @@ public enum SkillSlotStatus
 /// <param name="CooldownFraction">1 on the cooldown's start tick down to 0 when ready; 0 unless cooling down.</param>
 public readonly record struct SkillSlotView(int Slot, string? SkillId, SkillSlotStatus Status, float CooldownFraction)
 {
-    /// <summary>A slot dims only while its skill is cooling down or MP is short (design.md).</summary>
-    public bool Dimmed => Status is SkillSlotStatus.CoolingDown or SkillSlotStatus.ShortMp;
+    /// <summary>A slot dims only while its skill is cooling down or MP is short, or an ultimate's Wrath gauge isn't full (design.md).</summary>
+    public bool Dimmed => Status is SkillSlotStatus.CoolingDown or SkillSlotStatus.ShortMp or SkillSlotStatus.WrathNotFull;
 }
 
 /// <summary>
@@ -89,12 +95,14 @@ public sealed class Skillbar
 
     /// <summary>
     /// Puts the learned <paramref name="skillId"/> in <paramref name="slot"/>. It leaves the slot it was in, and the skill
-    /// that was in <paramref name="slot"/> leaves the bar.
+    /// that was in <paramref name="slot"/> leaves the bar. A skill that isn't <see cref="SkillData.Slottable"/> is refused
+    /// whether learned or not, and nothing changes.
     /// </summary>
     public SkillbarResult Assign(int slot, string skillId)
     {
         Sync();
         if (!IsSlot(slot)) return SkillbarResult.BadSlot;
+        if (Tree.SkillOf(skillId) is { Slottable: false }) return SkillbarResult.NotSlottable;
         if (!Tree.IsLearned(skillId)) return SkillbarResult.NotLearned;
         if (_slots[slot - 1] == skillId) return SkillbarResult.Done;
         var old = SlotOf(skillId);
@@ -115,19 +123,20 @@ public sealed class Skillbar
     }
 
     /// <summary>
-    /// What <paramref name="slot"/> shows: empty, ready, cooling down or MP short, from <see cref="SkillUser.CanFire"/>.
-    /// Only its cooldown and MP refusals dim, so the place and the Wrath gauge never do (an ultimate's slot stays lit
-    /// while the gauge fills).
+    /// What <paramref name="slot"/> shows: empty, ready, cooling down, MP short or (an ultimate) Wrath not full, from
+    /// <see cref="SkillUser.CanFire"/> with <paramref name="wrathFull"/> (<c>WrathGauge.IsFull</c>). Those refusals dim; the
+    /// place never does, so a slot shows the same on the ground and in the air.
     /// </summary>
-    public SkillSlotView View(int slot, SkillUser user)
+    public SkillSlotView View(int slot, SkillUser user, bool wrathFull)
     {
         ArgumentNullException.ThrowIfNull(user);
         var id = SkillAt(slot);
         if (id is null || !Tree.TryResolve(id, out var skill)) return new(slot, null, SkillSlotStatus.Empty, 0f);
-        return user.CanFire(skill, airborne: false, wrathFull: false) switch
+        return user.CanFire(skill, airborne: false, wrathFull) switch
         {
             SkillRefusal.Cooldown => new(slot, id, SkillSlotStatus.CoolingDown, user.Cooldowns.FractionLeft(id)),
             SkillRefusal.ShortMp => new(slot, id, SkillSlotStatus.ShortMp, 0f),
+            SkillRefusal.WrathNotFull => new(slot, id, SkillSlotStatus.WrathNotFull, 0f),
             _ => new(slot, id, SkillSlotStatus.Ready, 0f),
         };
     }

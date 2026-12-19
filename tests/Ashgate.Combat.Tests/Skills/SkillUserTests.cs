@@ -70,6 +70,14 @@ public class SkillUserTests
     }
 
     [Fact]
+    public void An_ultimates_press_without_a_full_gauge_is_used_up_so_a_later_fill_cant_fire_it()
+    {
+        var user = NewUser();
+        Assert.True(user.UsesUpPress(Ultimate, airborne: false, wrathFull: false));
+        Assert.False(user.UsesUpPress(Ultimate, airborne: false, wrathFull: true));
+    }
+
+    [Fact]
     public void Refused_in_the_wrong_place()
     {
         var user = NewUser();
@@ -227,16 +235,16 @@ public class SkillUserTests
         Assert.Equal(dims, refusal.DimsSlot());
 
     [Fact]
-    public void A_ground_skill_on_cooldown_falls_back_on_the_ground()
+    public void A_ground_skill_on_cooldown_uses_up_its_press_on_the_ground()
     {
         var user = NewUser();
         Assert.True(user.TryStart(Lunge1, false, false, out _));
-        Assert.True(user.FallsBack(Lunge1, airborne: false, wrathFull: false));
+        Assert.True(user.UsesUpPress(Lunge1, airborne: false, wrathFull: false));
     }
 
     [Fact]
-    public void A_ground_skill_short_of_mp_falls_back_on_the_ground() =>
-        Assert.True(NewUser(maxMp: 5).FallsBack(Lunge1, airborne: false, wrathFull: false));
+    public void A_ground_skill_short_of_mp_uses_up_its_press_on_the_ground() =>
+        Assert.True(NewUser(maxMp: 5).UsesUpPress(Lunge1, airborne: false, wrathFull: false));
 
     [Fact]
     public void A_ground_skill_on_cooldown_pressed_in_the_air_does_nothing()
@@ -245,8 +253,8 @@ public class SkillUserTests
         Assert.True(user.TryStart(Lunge1, false, false, out _));
         Assert.Equal(SkillRefusal.Cooldown, user.CanFire(Lunge1, airborne: true, wrathFull: false));
         Assert.True(user.CanFire(Lunge1, true, false).DimsSlot());
-        Assert.False(user.FallsBack(Lunge1, airborne: true, wrathFull: false));
-        Assert.False(NewUser(maxMp: 5).FallsBack(Lunge1, airborne: true, wrathFull: false));
+        Assert.False(user.UsesUpPress(Lunge1, airborne: true, wrathFull: false));
+        Assert.False(NewUser(maxMp: 5).UsesUpPress(Lunge1, airborne: true, wrathFull: false));
     }
 
     [Fact]
@@ -255,19 +263,18 @@ public class SkillUserTests
         var user = NewUser();
         Assert.True(user.TryStart(AirCut, airborne: true, false, out _));
         Assert.Equal(SkillRefusal.Cooldown, user.CanFire(AirCut, true, false));
-        Assert.False(user.FallsBack(AirCut, airborne: true, wrathFull: false));
+        Assert.False(user.UsesUpPress(AirCut, airborne: true, wrathFull: false));
         user.Land();
-        Assert.True(user.FallsBack(AirCut, airborne: true, wrathFull: false));
+        Assert.True(user.UsesUpPress(AirCut, airborne: true, wrathFull: false));
     }
 
     [Fact]
-    public void Nothing_falls_back_when_the_skill_can_fire_or_for_other_refusals()
+    public void No_press_is_used_up_when_the_skill_can_fire_or_for_other_refusals()
     {
         var user = NewUser();
-        Assert.False(user.FallsBack(Lunge1, false, false));
-        Assert.False(user.FallsBack(null, false, false));
-        Assert.False(user.FallsBack(Ultimate, false, wrathFull: false));
-        Assert.False(user.FallsBack(Lunge1, true, false));
+        Assert.False(user.UsesUpPress(Lunge1, false, false));
+        Assert.False(user.UsesUpPress(null, false, false));
+        Assert.False(user.UsesUpPress(Lunge1, true, false));
     }
 
     [Fact]

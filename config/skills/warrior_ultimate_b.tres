@@ -1,0 +1,181 @@
+[gd_resource type="Resource" load_steps=18 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillBuffData.cs" id="4_buff"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "EdgeFlurry"
+StartupTicks = 8
+ActiveTicks = 40
+RecoveryTicks = 18
+ChainWindowStart = 52
+ChainWindowEnd = 65
+CancelWindowStart = 52
+CancelWindowEnd = 65
+CancelledBy = 5
+Damage = 0
+LungeDistance = 0.0
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 8
+WindowEnd = 9
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit2"]
+script = ExtResource("2_hit")
+WindowStart = 12
+WindowEnd = 13
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit3"]
+script = ExtResource("2_hit")
+WindowStart = 16
+WindowEnd = 17
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit4"]
+script = ExtResource("2_hit")
+WindowStart = 20
+WindowEnd = 21
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit5"]
+script = ExtResource("2_hit")
+WindowStart = 24
+WindowEnd = 25
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit6"]
+script = ExtResource("2_hit")
+WindowStart = 28
+WindowEnd = 29
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit7"]
+script = ExtResource("2_hit")
+WindowStart = 32
+WindowEnd = 33
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit8"]
+script = ExtResource("2_hit")
+WindowStart = 36
+WindowEnd = 37
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit9"]
+script = ExtResource("2_hit")
+WindowStart = 40
+WindowEnd = 41
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit10"]
+script = ExtResource("2_hit")
+WindowStart = 44
+WindowEnd = 45
+Damage = 12
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(3.6, 1.6, 3)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.1
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit11"]
+script = ExtResource("2_hit")
+WindowStart = 46
+WindowEnd = 47
+Damage = 50
+HitboxOffset = Vector3(0, 1, -1.4)
+HitboxSize = Vector3(4, 1.6, 3)
+Kind = 0
+HitStopTicks = 6
+KnockbackDistance = 1.5
+KnockbackTicks = 8
+
+[sub_resource type="Resource" id="Resource_buff"]
+script = ExtResource("4_buff")
+DamagePercent = 20
+DamageResistancePercent = 0
+DurationTicks = 480
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.ultimate_b"
+DisplayName = "Edge Flurry"
+Description = "The Swift Blade ultimate (needs a full Wrath gauge): a long string of two-handed cuts in front of you that nothing can stagger from its first cut, ending in a heavy blow. For 8 seconds after, you deal 20% more damage."
+ClassId = "warrior"
+Section = 2
+Role = 3
+StartsOn = 0
+MpCost = 0
+CooldownTicks = 0
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1"), SubResource("Resource_hit2"), SubResource("Resource_hit3"), SubResource("Resource_hit4"), SubResource("Resource_hit5"), SubResource("Resource_hit6"), SubResource("Resource_hit7"), SubResource("Resource_hit8"), SubResource("Resource_hit9"), SubResource("Resource_hit10"), SubResource("Resource_hit11")]
+CancelledByAttacks = 3
+SuperArmorWindowStart = 8
+SuperArmorWindowEnd = 54
+MaxRank = 1
+Buff = SubResource("Resource_buff")

@@ -89,6 +89,9 @@ internal sealed class AttackSim
     /// <summary>A skillbar key for <paramref name="slot"/> pressed on the next tick, with any other presses (clicks before the key, as the translator orders them).</summary>
     public MotorEvents Key(int slot, Vector2 move = default, params CommandKind[] presses) => Tick(move, 0f, slot, [.. presses, CommandKind.Skill]);
 
+    /// <summary><see cref="Key"/> with the camera at <paramref name="cameraYaw"/> on that tick.</summary>
+    public MotorEvents Key(int slot, Vector2 move, float cameraYaw) => Tick(move, cameraYaw, slot, [CommandKind.Skill]);
+
     private MotorEvents Tick(Vector2 move, float cameraYaw, int slot, CommandKind[] presses)
     {
         Now++;
@@ -100,7 +103,7 @@ internal sealed class AttackSim
         if (Skills is not null) Skills.Now = Now;
         var floorDistance = _onFloor ? 0f : OverFloor ? Position.Y : float.PositiveInfinity;
         var input = new MotorInput(move, cameraYaw, presses.Contains(CommandKind.Jump) || HoldJump, GuardHeld, presses.Contains(CommandKind.Guard), floorDistance, OnEnemy || EnemyPush != Vector2.Zero, EnemyPush,
-            HoldAttack, HoldDodge);
+            HoldAttack, HoldDodge, HoldSlots);
         var events = Motor.Step(input, _onFloor, _actions, Dt, _attacks, _launches, _downAttacks, Skills);
         Position += Motor.Velocity * Dt;
         if (PushAfterMove != Vector2.Zero) Motor.SyncVelocity(Motor.Velocity + new Vector3(PushAfterMove.X, 0f, PushAfterMove.Y));
@@ -131,6 +134,9 @@ internal sealed class AttackSim
 
     /// <summary>Shift (Dodge) reads held on every tick while set.</summary>
     public bool HoldDodge;
+
+    /// <summary>The skillbar keys read held on every tick (<see cref="RawInput.SkillBit"/> bits).</summary>
+    public int HoldSlots;
 
     /// <summary>Reported to the motor as resting on an enemy (never floor) on every tick.</summary>
     public bool OnEnemy;

@@ -9,8 +9,9 @@ namespace Ashgate.Combat.Damage;
 /// A hit whose first touch lands 0 to <paramref name="PerfectGuardTicks"/> - 1
 /// ticks after it is a perfect guard. <paramref name="ArcDegrees"/> is the full
 /// width of the frontal arc that blocks, centred on the target's facing.
+/// <paramref name="HoldsGuardBreak"/>: a skill's guard window, which blocks guard-breaking (orange) attacks too; the Guard (Q) doesn't.
 /// </summary>
-public readonly record struct GuardSnapshot(long FreshPressTick, int PerfectGuardTicks, float ArcDegrees);
+public readonly record struct GuardSnapshot(long FreshPressTick, int PerfectGuardTicks, float ArcDegrees, bool HoldsGuardBreak = false);
 
 /// <summary>
 /// Where a body stands on the ground (X, Z) and which way it faces (yaw in

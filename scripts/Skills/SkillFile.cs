@@ -22,6 +22,12 @@ public partial class SkillFile : Resource
     /// <summary>Dot-separated lower case segments, for example <c>warrior.launcher</c>.</summary>
     [Export] public string Id { get; set; } = Defaults.Id;
 
+    /// <summary>The name the skill window shows (placeholder text); empty: made from the id's last segment.</summary>
+    [Export] public string DisplayName { get; set; } = "";
+
+    /// <summary>The skill window's description line (placeholder text); empty: none.</summary>
+    [Export(PropertyHint.MultilineText)] public string Description { get; set; } = "";
+
     [Export] public string ClassId { get; set; } = Defaults.ClassId;
 
     [Export] public SkillSection Section { get; set; } = Defaults.Section;
@@ -36,9 +42,10 @@ public partial class SkillFile : Resource
 
     [Export] public SkillStart StartsOn { get; set; } = Defaults.StartsOn;
 
+    /// <summary>MP cost at rank 1.</summary>
     [Export(PropertyHint.Range, "0,10000,1")] public int MpCost { get; set; } = Defaults.MpCost;
 
-    /// <summary>Gameplay ticks from one start until the next may start.</summary>
+    /// <summary>Gameplay ticks from one start until the next may start, at rank 1.</summary>
     [Export(PropertyHint.Range, "0,36000,1,suffix:ticks")] public int CooldownTicks { get; set; } = Defaults.CooldownTicks;
 
     /// <summary>Frame data (startup, active, recovery, chain and cancel windows, cancels, lunge, move and turn factors).</summary>
@@ -49,21 +56,65 @@ public partial class SkillFile : Resource
     /// <summary>Skills this one may cancel into inside its cancel window.</summary>
     [Export] public string[] CancelInto { get; set; } = [];
 
+    /// <summary>The basic attacks (L1, R1) that may cut the skill short inside its frames' chain window; none: it finishes.</summary>
+    [Export(PropertyHint.Flags, "Left,Right")] public int CancelledByAttacks { get; set; } = (int)Defaults.CancelledByAttacks;
+
+    /// <summary>Lowest damage share of the plain LMB chain the feel check allows this skill; negative: the feel tuning's.</summary>
+    [Export(PropertyHint.Range, "-1,10,0.05")] public double MinDamageShare { get; set; } = Defaults.MinDamageShare;
+
+    /// <summary>In the air, the skill holds the user's height over its active ticks.</summary>
+    [Export] public bool HoversInAir { get; set; } = Defaults.HoversInAir;
+
+    /// <summary>Whether the skill may sit in a skillbar slot (not the side swing).</summary>
+    [Export] public bool Slottable { get; set; } = Defaults.Slottable;
+
+    /// <summary>Movement along the facing over stretches of the skill's ticks (below 0: backward), on top of the frames' lunge.</summary>
+    [Export] public SkillMoveData[] Moves { get; set; } = [];
+
+    /// <summary>
+    /// A movement skill's run: held past its last active tick, it goes on at that tick's move speed and fires this hit every
+    /// <see cref="RunBlastIntervalTicks"/> (its window counts from each blast's start). Empty: no run.
+    /// </summary>
+    [Export] public SkillHitData? RunBlast { get; set; }
+
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int RunBlastIntervalTicks { get; set; } = Defaults.RunBlastIntervalTicks;
+
+    /// <summary>The run ends after this many ticks in a row covering under <see cref="RunStallShare"/> of its speed (a wall).</summary>
+    [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int RunStallTicks { get; set; } = Defaults.RunStallTicks;
+
+    [Export(PropertyHint.Range, "0.01,1,0.01")] public float RunStallShare { get; set; } = Defaults.RunStallShare;
+
     [ExportGroup("Self effects")]
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int GuardWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int GuardWindowEnd { get; set; } = -1;
+
+    /// <summary>Ticks from the skill's start in which a guarded frontal hit is a perfect guard; 0 = none.</summary>
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int PerfectGuardTicks { get; set; } = Defaults.PerfectGuardTicks;
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int SuperArmorWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int SuperArmorWindowEnd { get; set; } = -1;
+
+    /// <summary>Percent of a landed hit's damage the super armor window takes away.</summary>
+    [Export(PropertyHint.Range, "0,100,1,suffix:%")] public int SuperArmorResistance { get; set; } = Defaults.SuperArmorResistance;
+
+    /// <summary>A use halted inside its super armor window keeps the super armor until it ends.</summary>
+    [Export] public bool KeepsSuperArmorWhenHalted { get; set; } = Defaults.KeepsSuperArmorWhenHalted;
     [Export(PropertyHint.Range, "0,600,1,suffix:tick")] public int InvulnerableWindowStart { get; set; }
     [Export(PropertyHint.Range, "-1,600,1,suffix:tick")] public int InvulnerableWindowEnd { get; set; } = -1;
 
     [ExportGroup("Ranks")]
     [Export(PropertyHint.Range, "1,10,1")] public int MaxRank { get; set; } = Defaults.MaxRank;
 
-    /// <summary>Entry i is what reaching rank i + 2 changes.</summary>
-    [Export] public SkillRankData[] RankChanges { get; set; } = [];
+    /// <summary>Entry i is rank i + 2's base data; a rank without an entry has the rank below's numbers.</summary>
+    [Export] public SkillRankData[] Ranks { get; set; } = [];
 
     [Export] public SkillMilestoneData[] Milestones { get; set; } = [];
+
+    /// <summary>A passive skill's effects: entry i is rank i + 1's; a rank without an entry has the rank below's.</summary>
+    [Export] public SkillPassiveData[] Passive { get; set; } = [];
+
+    /// <summary>An ultimate's timed buff on its user, from its first active tick; none when null.</summary>
+    [ExportGroup("Ultimate")]
+    [Export] public SkillBuffData? Buff { get; set; }
 
     /// <summary>The skill as engine-free data, not sanitized yet. A missing entry or a bad sequence gets a line in <paramref name="problems"/>.</summary>
     public SkillData ToData(List<string> problems)
@@ -80,7 +131,8 @@ public partial class SkillFile : Resource
                 problems.Add($"{Id}: {nameof(Sequence)} '{Sequence}' can't be read ({e.Message}); no sequence");
             }
         }
-        if (Frames is null) problems.Add($"{Id}: no {nameof(Frames)} entry; using the default frames");
+        // A passive never starts, so it has no frames.
+        if (Frames is null && Role != SkillRole.Passive) problems.Add($"{Id}: no {nameof(Frames)} entry; using the default frames");
         return new SkillData
         {
             Id = Id,
@@ -95,15 +147,33 @@ public partial class SkillFile : Resource
             Frames = Frames?.ToData() ?? Defaults.Frames,
             Hits = ReadHits(Hits, problems, $"{Id}: hit"),
             CancelInto = (CancelInto ?? []).ToArray(),
+            CancelledByAttacks = (SkillAttackCancels)CancelledByAttacks,
+            MinDamageShare = MinDamageShare,
+            HoversInAir = HoversInAir,
             GuardWindow = new TickWindow(GuardWindowStart, GuardWindowEnd),
+            PerfectGuardTicks = PerfectGuardTicks,
             SuperArmorWindow = new TickWindow(SuperArmorWindowStart, SuperArmorWindowEnd),
+            SuperArmorResistance = SuperArmorResistance,
+            KeepsSuperArmorWhenHalted = KeepsSuperArmorWhenHalted,
             InvulnerableWindow = new TickWindow(InvulnerableWindowStart, InvulnerableWindowEnd),
-            MaxRank = MaxRank,
-            RankChanges = (RankChanges ?? []).Select((rank, i) =>
+            Slottable = Slottable,
+            Moves = (Moves ?? []).Select((move, i) =>
             {
-                if (rank is not null) return rank.ToChange(problems, $"{Id}: rank {i + 2}");
-                problems.Add($"{Id}: rank {i + 2} change is missing; using no change");
-                return new SkillRankChange();
+                if (move is not null) return move.ToMove();
+                problems.Add($"{Id}: move {i + 1} is missing; dropped");
+                return null;
+            }).OfType<SkillMove>().ToArray(),
+            RunBlast = RunBlast?.ToHit(),
+            RunBlastIntervalTicks = RunBlastIntervalTicks,
+            RunStallTicks = RunStallTicks,
+            RunStallShare = RunStallShare,
+            Buff = Buff?.ToBuff(),
+            MaxRank = MaxRank,
+            Ranks = (Ranks ?? []).Select((rank, i) =>
+            {
+                if (rank is not null) return rank.ToRank(problems, $"{Id}: rank {i + 2}");
+                problems.Add($"{Id}: rank {i + 2} is missing; using the rank below's numbers");
+                return new SkillRank();
             }).ToArray(),
             Milestones = (Milestones ?? []).Select((milestone, i) =>
             {
@@ -111,6 +181,8 @@ public partial class SkillFile : Resource
                 problems.Add($"{Id}: milestone {i + 1} is missing; dropped");
                 return null;
             }).OfType<SkillMilestone>().ToArray(),
+            // A missing entry stays null: sanitizing gives it the rank below's effects, with a line.
+            Passive = (Passive ?? []).Select(p => p?.ToEffects()!).ToArray(),
         };
     }
 

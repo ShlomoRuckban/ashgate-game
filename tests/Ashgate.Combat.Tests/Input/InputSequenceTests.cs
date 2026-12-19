@@ -258,13 +258,13 @@ public class InputSequenceTests
     private static InputCommand Dodge(long tick) => new(tick, CommandKind.Dodge, Direction.None);
 
     [Fact]
-    public void fallback_press_not_reused()
+    public void Press_taken_as_basic_attack_not_reused()
     {
         var buffer = new InputBuffer(18);
         var m = Matcher(("rising", "S+L"));
         buffer.Add(L(Direction.Back, tick: 0));
 
-        // The launcher is on cooldown, so the press falls back to a basic attack.
+        // The launcher can't fire, and the press is already taken as a basic attack.
         Assert.False(m.TryFire(buffer, 0, _ => false, out _));
         Assert.True(buffer.TryConsume(0, CommandKind.AttackLeft, out _));
 

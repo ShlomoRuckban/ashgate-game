@@ -41,6 +41,14 @@ public partial class HpHud : CanvasLayer
 
     public string ShownMpText => _mpLabel.Text;
 
+    /// <summary>Where the HP text, the MP text and the two bars are on the screen.</summary>
+    public Rect2[] ScreenRects()
+    {
+        var rects = new Rect2[_root.GetChildCount()];
+        for (var i = 0; i < rects.Length; i++) rects[i] = _root.GetChild<Control>(i).GetGlobalRect();
+        return rects;
+    }
+
     public override void _Ready()
     {
         Layer = 40;
@@ -70,7 +78,11 @@ public partial class HpHud : CanvasLayer
         _label.AddThemeConstantOverride("outline_size", 5);
         _root.AddChild(_label);
 
-        _mpLabel.Position = new Vector2(BarWidth + 8, MpBarTop - 6);
+        // On the HP text's line, right-aligned over the bars, inside the block's width; the skillbar clears the block
+        // only down to the minimum window size (Main.MinWindowSize).
+        _mpLabel.Position = new Vector2(0, 6);
+        _mpLabel.Size = new Vector2(BarWidth, 20);
+        _mpLabel.HorizontalAlignment = HorizontalAlignment.Right;
         _mpLabel.AddThemeFontSizeOverride("font_size", 14);
         _mpLabel.AddThemeColorOverride("font_outline_color", Colors.Black);
         _mpLabel.AddThemeConstantOverride("outline_size", 4);

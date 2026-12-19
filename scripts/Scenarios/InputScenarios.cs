@@ -156,27 +156,27 @@ public sealed class InputCommandsScenario : Scenario
             return gap == 18;
         })
 
-        // S + RMB: an attack command carrying the Back direction (S+LMB would fire the launcher and end the chain).
-        .Press(2, InputActions.MoveBack)
-        .Check(3, "holding S moves back", ctx => Pi(ctx).Frame is { Direction: Direction.Back, Presses.Count: 0 } f && f.Move.Y < -0.99f)
+        // W + RMB: an attack command carrying the Forward direction (S+LMB and S+RMB fire basic-set skills and use the presses).
+        .Press(2, InputActions.MoveForward)
+        .Check(3, "holding W moves forward", ctx => Pi(ctx).Frame is { Direction: Direction.Forward, Presses.Count: 0 } f && f.Move.Y > 0.99f)
         .Tap(4, InputActions.AttackRight)
-        .Check(5, "S+RMB is an AttackRight with Back at tick 4", ctx =>
-            Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackRight, Direction: Direction.Back } c] && c.Tick == TickOf(4))
+        .Check(5, "W+RMB is an AttackRight with Forward at tick 4", ctx =>
+            Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackRight, Direction: Direction.Forward } c] && c.Tick == TickOf(4))
         .Check(5, "RMB is held for chaining", ctx => Pi(ctx).Frame.IsHeld(HeldButtons.AttackRight))
-        .Release(6, InputActions.MoveBack)
+        .Release(6, InputActions.MoveForward)
 
-        // Then L and R within the window: the buffer chain completes "S+R L R".
+        // Then L and R within the window: the buffer chain completes "W+R L R".
         .Tap(8, InputActions.AttackLeft)
         .Check(9, "plain LMB has no direction", ctx =>
             Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft, Direction: Direction.None }])
         .Tap(12, InputActions.AttackRight)
-        .Check(13, "the buffer fires S+R L R", ctx =>
+        .Check(13, "the buffer fires W+R L R", ctx =>
         {
             var pi = Pi(ctx);
             var matcher = new SequenceMatcher<string>(
             [
                 KeyValuePair.Create("pair", InputSequence.Parse("L R")),
-                KeyValuePair.Create("triple", InputSequence.Parse("S+R L R")),
+                KeyValuePair.Create("triple", InputSequence.Parse("W+R L R")),
             ]);
             return matcher.TryFire(pi.Buffer, pi.Tick, _ => true, out var id) && id == "triple";
         })
@@ -380,16 +380,16 @@ public sealed class MouseClickDropsScenario : Scenario
     {
         s.At(2, _ =>
         {
-            InputMap.ActionAddEvent(InputActions.AttackLeft, new InputEventKey { PhysicalKeycode = Key.K });
+            InputMap.ActionAddEvent(InputActions.AttackLeft, new InputEventKey { PhysicalKeycode = Key.J });
             InputMap.ActionAddEvent(InputActions.Guard, new InputEventMouseButton { ButtonIndex = MouseButton.Right });
             InputMap.ActionAddEvent(InputActions.Skill(3), new InputEventMouseButton { ButtonIndex = MouseButton.Xbutton1 });
-        }, "bind K to attack_left, RMB also to guard, mouse button 4 to skill 3");
+        }, "bind J (unbound) to attack_left, RMB also to guard, mouse button 4 to skill 3");
 
         // Ctrl + a keyboard-bound attack is still an attack.
         s.Press(5, InputActions.ShowCursor)
-            .At(6, _ => KeyEvent(Key.K, true), "K down with Ctrl held")
-            .At(7, _ => KeyEvent(Key.K, false), "K up")
-            .Check(8, "Ctrl + K is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
+            .At(6, _ => KeyEvent(Key.J, true), "J down with Ctrl held")
+            .At(7, _ => KeyEvent(Key.J, false), "J up")
+            .Check(8, "Ctrl + J is an AttackLeft press", ctx => Pi(ctx).Frame.Presses is [{ Kind: CommandKind.AttackLeft }])
 
             // Ctrl + RMB, bound to attack_right and guard: neither.
             .At(9, _ => Mouse(MouseButton.Right, true), "RMB down with Ctrl held")

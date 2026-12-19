@@ -1,3 +1,5 @@
+using Ashgate.Combat.Items;
+
 namespace Ashgate.Combat.Skills;
 
 /// <summary>What a skill tree action did, or why it was refused.</summary>
@@ -79,6 +81,9 @@ public sealed class SkillTree
 
     public bool IsLearned(string skillId) => skillId is not null && _learned.ContainsKey(skillId);
 
+    /// <summary>The class skill with <paramref name="skillId"/>, learned or not; null when the class has none by that id.</summary>
+    public SkillData? SkillOf(string skillId) => skillId is null ? null : _skills.GetValueOrDefault(skillId);
+
     /// <summary>
     /// Stays the same while the skill stays learned (rank-ups and picks included) and changes each time it is learned
     /// anew after being unlearned; 0 while it isn't learned. The skillbar keeps it to drop skills unlearned since.
@@ -93,15 +98,124 @@ public sealed class SkillTree
         skillId is not null && _learned.TryGetValue(skillId, out var learned) && MissingPickAt(_skills[skillId], learned) is not null;
 
     /// <summary>
-    /// The learned skill resolved at its current rank and picks, for a skill starting now. The same instance until
-    /// the record changes. False when the skill isn't learned.
+    /// The effects on the owner's skill numbers from outside the tree (equipped items and runes, <see cref="ItemTotals.SkillEffects"/>; a buff's damage is <see cref="BuffDamagePercent"/>), applied to every use
+    /// snapshot after the rank, the picks and the learned passives (<see cref="UseEffectsFor"/>). Empty until something provides them.
+    /// </summary>
+    public IReadOnlyList<SkillEffect> Effects { get; private set; } = [];
+
+    /// <summary>
+    /// Replaces <see cref="Effects"/>; the next start of each skill uses them, a running one keeps its snapshot. Effects equal
+    /// to the current ones, in the same order, change nothing (no new <see cref="Revision"/>), so a caller that recomputes on a
+    /// new revision doesn't loop.
+    /// </summary>
+    public void SetEffects(IReadOnlyList<SkillEffect> effects)
+    {
+        ArgumentNullException.ThrowIfNull(effects);
+        if (effects.SequenceEqual(Effects)) return;
+        Effects = effects.ToArray();
+        _useEffects.Clear();
+        _resolved.Clear();
+        Revision++;
+    }
+
+    /// <summary>
+    /// The counted runes' changes to their skills, by skill id: each skill's data carrying its rune (<see cref="SkillData.Rune"/>,
+    /// from <see cref="RuneSkills.For"/>). A use of a skill listed here resolves from that data instead of the skill's own. Empty
+    /// until something provides them.
+    /// </summary>
+    public IReadOnlyDictionary<string, SkillData> Runes { get; private set; } = new Dictionary<string, SkillData>();
+
+    /// <summary>
+    /// Replaces <see cref="Runes"/>; the next start of each skill uses them, a running one keeps its snapshot. An entry whose data
+    /// isn't for a non-passive skill of this class with that id is left out. Runes equal to the current ones change nothing (no
+    /// new <see cref="Revision"/>).
+    /// </summary>
+    public void SetRunes(IReadOnlyDictionary<string, SkillData> runes)
+    {
+        ArgumentNullException.ThrowIfNull(runes);
+        var kept = new Dictionary<string, SkillData>(StringComparer.Ordinal);
+        foreach (var (skillId, data) in runes)
+            if (skillId is not null && data is not null && data.Id == skillId && _skills.TryGetValue(skillId, out var own) && !own.IsPassive)
+                kept[skillId] = data;
+        if (kept.Count == Runes.Count && kept.All(p => Runes.TryGetValue(p.Key, out var current) && Equals(current, p.Value))) return;
+        Runes = kept;
+        _useEffects.Clear();
+        _resolved.Clear();
+        Revision++;
+    }
+
+    private PassiveEffects? _passives;
+    private readonly Dictionary<string, IReadOnlyList<SkillEffect>> _useEffects = new(StringComparer.Ordinal);
+
+    /// <summary>The sum of every learned passive skill's effects at its rank; recomputed only after a change.</summary>
+    public PassiveEffects Passives => _passives ??= _learned.Values
+        .Select(l => _skills[l.SkillId].PassiveAt(l.Rank))
+        .Aggregate(PassiveEffects.None, (sum, p) => sum.Plus(p));
+
+    /// <summary>The running buffs' damage percent (an ultimate's), added to the learned passives' in the use snapshot.</summary>
+    public int BuffDamagePercent { get; private set; }
+
+    /// <summary>
+    /// Sets <see cref="BuffDamagePercent"/> (kept to 0 to <see cref="SkillData.MaxDamagePercent"/>): skills started from now on
+    /// take it; a running one keeps its snapshot.
+    /// </summary>
+    public void SetBuffDamagePercent(int percent)
+    {
+        percent = Math.Clamp(percent, 0, SkillData.MaxDamagePercent);
+        if (percent == BuffDamagePercent) return;
+        BuffDamagePercent = percent;
+        _useEffects.Clear();
+        _resolved.Clear();
+        Revision++;
+    }
+
+    /// <summary>
+    /// Every effect a use snapshot of <paramref name="skillId"/> takes, in order: the learned passives' (<see cref="Passives"/>)
+    /// with the running buffs' and the items' damage percents added to theirs, so they all round once, then
+    /// <see cref="Effects"/> with every item effect for this skill (<see cref="ItemSkillEffect.AppliesTo"/>: every skill's and
+    /// its rune's) merged into one in the first one's place, without damage: each cut summed, at most 100%, and applied once.
+    /// Each part of an item effect counts as at least 0. The caller caps the items' totals first (<see cref="ItemTuning.Capped(ItemStats, ItemStats, IReadOnlyDictionary{string, ItemStats}?, int)"/>).
+    /// </summary>
+    public IReadOnlyList<SkillEffect> UseEffectsFor(string skillId)
+    {
+        ArgumentNullException.ThrowIfNull(skillId);
+        if (!_useEffects.TryGetValue(skillId, out var effects)) _useEffects[skillId] = effects = BuildUseEffects(skillId);
+        return effects;
+    }
+
+    private IReadOnlyList<SkillEffect> BuildUseEffects(string skillId)
+    {
+        var items = Effects.OfType<ItemSkillEffect>().Where(e => e.AppliesTo(skillId)).ToList();
+        var damage = (long)Passives.DamagePercent + BuffDamagePercent + items.Sum(e => (long)Math.Max(0, e.DamagePercent));
+        static int Total(IEnumerable<int> cuts) => (int)Math.Clamp(cuts.Sum(c => (long)Math.Max(0, c)), 0, ItemStats.MaxPercent);
+        var merged = new ItemSkillEffect(0, Total(items.Select(e => e.MpCostCutPercent)), Total(items.Select(e => e.CooldownCutPercent)));
+        var effects = new List<SkillEffect>(Passives.SkillEffects.Count + Effects.Count + 1);
+        effects.AddRange((Passives with { DamagePercent = (int)Math.Clamp(damage, 0, SkillData.MaxDamagePercent) }).SkillEffects);
+        var mergedAdded = false;
+        foreach (var effect in Effects)
+        {
+            if (effect is not ItemSkillEffect item) effects.Add(effect);
+            else if (!mergedAdded && item.AppliesTo(skillId))
+            {
+                effects.Add(merged);
+                mergedAdded = true;
+            }
+        }
+        return effects;
+    }
+
+    /// <summary>
+    /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="UseEffectsFor"/>, from its
+    /// rune's data when <see cref="Runes"/> has one. The same instance until the record, the effects or the runes change. False
+    /// when the skill isn't learned, or is a passive (it never starts).
     /// </summary>
     public bool TryResolve(string skillId, out ResolvedSkill skill)
     {
         skill = null!;
         if (skillId is null) return false;
         if (_resolved.TryGetValue(skillId, out skill!)) return true;
-        if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], out skill, out _)) return false;
+        var data = Runes.GetValueOrDefault(skillId) ?? _skills.GetValueOrDefault(skillId);
+        if (data is null || !_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(data, UseEffectsFor(skillId), out skill, out _)) return false;
         _resolved[skillId] = skill;
         return true;
     }
@@ -179,7 +293,7 @@ public sealed class SkillTree
         unlearned = _learned.Keys.Where(id => _skills[id].Role != SkillRole.BasicSet).Order(StringComparer.Ordinal).ToArray();
         foreach (var id in unlearned) _stamps.Remove(id);
         _learned.Clear();
-        _resolved.Clear();
+        PassivesChanged();
         PointsSpent = 0;
         LearnBasicSet();
         Revision++;
@@ -204,6 +318,7 @@ public sealed class SkillTree
         PointsSpent = Math.Max(0, PointsSpent - learned.Rank * Data.PointsPerRank);
         _learned.Remove(skillId);
         _resolved.Remove(skillId);
+        if (_skills[skillId].IsPassive) PassivesChanged();
         _stamps.Remove(skillId);
         Revision++;
         return SkillTreeResult.Done;
@@ -226,6 +341,40 @@ public sealed class SkillTree
         return result;
     }
 
+    /// <summary>
+    /// For the dev console only (in the game the choice is final): sets <paramref name="branch"/> as the chosen branch, or
+    /// clears it when null. Skills of a branch no longer chosen are forgotten with their points refunded (<paramref name="forgotten"/>,
+    /// for the skillbar to clear). Setting one needs the advanced level, as the choice does; refused during a run, as a reset is.
+    /// </summary>
+    public SkillTreeResult ChangeBranch(SkillSection? branch, int level, bool runActive, out IReadOnlyList<string> forgotten)
+    {
+        forgotten = [];
+        if (branch is { } b && b is not (SkillSection.BranchA or SkillSection.BranchB)) return SkillTreeResult.NotABranch;
+        if (branch is not null && level < Data.AdvancedLevel) return SkillTreeResult.LevelTooLow;
+        if (runActive) return SkillTreeResult.RunActive;
+        if (Branch == branch) return SkillTreeResult.Done;
+        var old = Branch;
+        forgotten = _learned.Keys.Where(id => old is not null && _skills[id].Section == old).Order(StringComparer.Ordinal).ToArray();
+        foreach (var id in forgotten) Forget(id);
+        Branch = branch;
+        Revision++;
+        return SkillTreeResult.Done;
+    }
+
+    /// <summary>
+    /// The level went down to <paramref name="level"/>: the branch is kept only at the advanced level or above, so below it
+    /// the branch is cleared and any of its skills still learned are forgotten with their points refunded. Returns whether
+    /// it cleared a branch.
+    /// </summary>
+    public bool KeepBranchFor(int level)
+    {
+        if (Branch is not { } branch || level >= Data.AdvancedLevel) return false;
+        foreach (var id in _learned.Keys.Where(id => _skills[id].Section == branch).ToArray()) Forget(id);
+        Branch = null;
+        Revision++;
+        return true;
+    }
+
     private void LearnBasicSet()
     {
         foreach (var entry in Data.Entries)
@@ -242,7 +391,16 @@ public sealed class SkillTree
     {
         Learn(learned);
         _resolved.Remove(learned.SkillId);
+        if (_skills[learned.SkillId].IsPassive) PassivesChanged();
         Revision++;
+    }
+
+    /// <summary>A passive was learned, ranked or dropped: every skill's next snapshot takes the new totals.</summary>
+    private void PassivesChanged()
+    {
+        _passives = null;
+        _useEffects.Clear();
+        _resolved.Clear();
     }
 
     private static SkillMilestone? MissingPickAt(SkillData skill, LearnedSkill learned)

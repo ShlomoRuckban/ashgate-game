@@ -86,6 +86,12 @@ public partial class Room : Node3D, IAttackSlotsOwner
     /// <summary>Raised for every flow event, after the room acted on it.</summary>
     public event Action<RoomEvent>? FlowEvent;
 
+    /// <summary>
+    /// Raised once when one of the room's enemies dies, with the world tick, before the room counts the death (so before a
+    /// clear it causes).
+    /// </summary>
+    public event Action<Enemy, long>? EnemyKilled;
+
     /// <summary>The room's enemy nodes still alive (not dead, still in the tree), with their room ids.</summary>
     public IEnumerable<(int Id, Enemy Enemy)> LiveEnemies =>
         _enemies.Values.Where(t => !t.Reported && IsInstanceValid(t.Node) && t.Node.IsInsideTree() && !t.Node.IsQueuedForDeletion() && !t.Node.IsDead)
@@ -341,6 +347,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
     {
         if (tracked.Reported) return;
         tracked.Reported = true;
+        EnemyKilled?.Invoke(tracked.Node, worldTick);
         _flow.EnemyDied(tracked.Id, worldTick, _events);
         // Deaths come from the hit pipeline, after this room's tick; the next wave (and its spawns) start now.
         if (IsInsideTree()) Handle();

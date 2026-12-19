@@ -8,3 +8,4 @@ MaxMp = 100
 RegenPerSecond = 5.0
 RefillOnRevive = true
 RefillOnBossRoom = true
+RefillOnRunStart = true

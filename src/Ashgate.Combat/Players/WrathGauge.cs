@@ -4,9 +4,9 @@ namespace Ashgate.Combat.Players;
 
 /// <summary>
 /// One player's Wrath gauge. Locked (hidden, never fills) until the advanced class <see cref="Unlock"/>s it. Fills from
-/// the HP the player's hits remove, the HP the player loses and the HP a perfect guard stops, at <see cref="WrathTuning"/>'s
-/// rates; stops at <see cref="Max"/>. A full gauge enables the branch's ultimate, which empties it (<see cref="TryUse"/>)
-/// on its first active tick. Death and a run's start empty it (<see cref="Empty"/>).
+/// the HP the player's hits remove and the HP the player loses, at <see cref="WrathTuning"/>'s rates, and by one random roll
+/// per enemy hit a perfect guard catches; stops at <see cref="Max"/>. A full gauge enables the branch's ultimate, which
+/// empties it (<see cref="TryUse"/>) on its first active tick. Death and a run's start empty it (<see cref="Empty"/>).
 /// </summary>
 public sealed class WrathGauge
 {
@@ -31,10 +31,10 @@ public sealed class WrathGauge
     /// <summary>Unlocked and at <see cref="Max"/>: the ultimate can fire.</summary>
     public bool IsFull => IsUnlocked && Current >= Max;
 
-    // The guard press that last paid a perfect guard, so several hits stopped by one press pay once.
-    private long _paidGuardPressTick = -1;
+    /// <summary>How full it is, 0 to 1.</summary>
+    public float Fraction => Max > 0 ? (float)Current / Max : 0f;
 
-    /// <summary>Unlocks the gauge (the advanced class), empty. Final for the character; a second call changes nothing.</summary>
+    /// <summary>Unlocks the gauge (the advanced class), empty. A second call changes nothing.</summary>
     public void Unlock()
     {
         if (IsUnlocked) return;
@@ -43,25 +43,35 @@ public sealed class WrathGauge
     }
 
     /// <summary>
-    /// A player's hit removed <paramref name="hpRemoved"/> HP from a target: pass the HP the target reports it lost
-    /// (<c>EnemyHitResult.HpRemoved</c>, <c>TargetHealth.TakeDamage</c>), never the raw damage, so overkill and HP held at
-    /// a boss's phase floor don't count. Hits of the ultimate fill nothing. Returns true when this hit made the gauge full.
+    /// Locks it again, empty. Only for the dev console's branch change and a level set below the advanced level; in the
+    /// game the branch is final.
     /// </summary>
-    public bool OnHitDealt(int hpRemoved, bool byUltimate)
+    public void Lock()
     {
-        if (byUltimate) return false;
+        IsUnlocked = false;
+        Current = 0;
+    }
+
+    /// <summary>
+    /// A player's hit removed <paramref name="hpRemoved"/> HP from a target: pass the HP the target reports it lost, never the
+    /// raw damage, so overkill and HP held at a boss's phase floor don't count. Hits that don't fill (the ultimate's, the free
+    /// run's blasts) pass <paramref name="fills"/> false. Returns true when this hit made the gauge full.
+    /// </summary>
+    public bool OnHitDealt(int hpRemoved, bool fills = true)
+    {
+        if (!fills) return false;
         return Fill((long)Math.Max(0, hpRemoved) * Tuning.DealtPerHp);
     }
 
     /// <summary>
-    /// A hit on the player ended in <paramref name="outcome"/>. <paramref name="hp"/> is the HP the player lost for a landed
-    /// hit (<c>PlayerLife.LastDamageTaken</c>), or the hit's damage for a perfect guard. A landed hit fills per HP lost. A
-    /// perfect guard fills per HP stopped, once per fresh guard press (<paramref name="guardPressTick"/>, the press's world
-    /// tick; below 0 pays nothing). A block, a dodge or god mode fills nothing. A hit that <paramref name="killed"/> the
-    /// player fills nothing and empties the gauge (death). Hits taken while the player's own ultimate runs
-    /// (<paramref name="duringOwnUltimate"/>) fill nothing. Returns true when this hit made the gauge full.
+    /// A hit on the player ended in <paramref name="outcome"/>. A landed hit fills per HP lost (<paramref name="hp"/>,
+    /// <c>PlayerLife.LastDamageTaken</c>). A perfect guard fills <paramref name="perfectGuardRoll"/> points (one roll per
+    /// caught hit, made by the caller from <see cref="WrathTuning.PerfectGuardRoll(int, int)"/>). A block, a dodge or god mode
+    /// fills nothing. A hit that <paramref name="killed"/> the player fills nothing and empties the gauge (death). Hits taken
+    /// while the player's own ultimate runs (<paramref name="duringOwnUltimate"/>) fill nothing. Returns true when this hit
+    /// made the gauge full.
     /// </summary>
-    public bool OnHitTaken(HitOutcome outcome, int hp, long guardPressTick, bool killed, bool duringOwnUltimate)
+    public bool OnHitTaken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, int perfectGuardRoll = 0)
     {
         if (killed)
         {
@@ -69,12 +79,7 @@ public sealed class WrathGauge
             return false;
         }
         if (duringOwnUltimate) return false;
-        if (outcome == HitOutcome.PerfectGuard)
-        {
-            if (guardPressTick < 0 || guardPressTick == _paidGuardPressTick || !IsUnlocked) return false;
-            _paidGuardPressTick = guardPressTick;
-            return Fill((long)Math.Max(0, hp) * Tuning.PerfectGuardPerHp);
-        }
+        if (outcome == HitOutcome.PerfectGuard) return Fill(Math.Max(0, perfectGuardRoll));
         if (!outcome.Lands()) return false;
         return Fill((long)Math.Max(0, hp) * Tuning.TakenPerHp);
     }
@@ -87,12 +92,8 @@ public sealed class WrathGauge
         return true;
     }
 
-    /// <summary>Death or the start of a run: back to 0. It stays unlocked.</summary>
-    public void Empty()
-    {
-        Current = 0;
-        _paidGuardPressTick = -1;
-    }
+    /// <summary>Death, the start of a run, or an ultimate the player cancelled in its startup: back to 0. It stays unlocked.</summary>
+    public void Empty() => Current = 0;
 
     /// <summary>
     /// Dev console only (<c>wrath full|empty</c>): sets the gauge to <paramref name="points"/>, clamped to 0 to

@@ -26,4 +26,21 @@ public static class LaunchReach
         }
         return problems;
     }
+
+    /// <summary>
+    /// One line per hit of <paramref name="skills"/> (each use: a rank and picks) whose hitbox misses a target whose feet are
+    /// <paramref name="launchHeight"/> up, measured like <see cref="Problems(float, IEnumerable{AttackData})"/>.
+    /// </summary>
+    public static List<string> SkillProblems(float launchHeight, IEnumerable<Skills.ResolvedSkill> skills)
+    {
+        var problems = new List<string>();
+        foreach (var skill in skills)
+            foreach (var h in skill.Hits)
+            {
+                var top = h.Hit.HitboxOffset.Y + h.Hit.HitboxSize.Y / 2f;
+                if (top < launchHeight + MinOverlap)
+                    problems.Add($"{skill.Name} {h.AttackId} hitbox top {top:0.###} m is below the launch height {launchHeight:0.###} m plus {MinOverlap} m");
+            }
+        return problems;
+    }
 }

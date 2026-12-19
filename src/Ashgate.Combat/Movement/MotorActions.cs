@@ -44,9 +44,6 @@ public sealed class BufferedMotorActions(InputBuffer buffer, int jumpBufferTicks
 
     public void DropAll() => buffer.ConsumeAll(c => c.Kind is CommandKind.Dodge or CommandKind.Jump or CommandKind.Holster);
 
-    private bool TryTake(CommandKind kind, int window, out InputCommand press)
-    {
-        var now = Now;
-        return buffer.TryConsume(now, c => c.Kind == kind && now - c.Tick <= window, out press);
-    }
+    private bool TryTake(CommandKind kind, int window, out InputCommand press) =>
+        buffer.TryConsume(Now, (Kind: kind, Now, Window: window), static (c, s) => c.Kind == s.Kind && s.Now - c.Tick <= s.Window, out press);
 }

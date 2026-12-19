@@ -1,0 +1,132 @@
+[gd_resource type="Resource" load_steps=20 format=3]
+
+[ext_resource type="Script" path="res://scripts/Characters/AttackFrameData.cs" id="1_frame"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="2_hit"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillFile.cs" id="3_skill"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillRankData.cs" id="4_rank"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillMilestoneData.cs" id="5_milestone"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillModifierData.cs" id="6_modifier"]
+
+[sub_resource type="Resource" id="Resource_frames"]
+script = ExtResource("1_frame")
+Id = "DashCut"
+StartupTicks = 4
+ActiveTicks = 12
+RecoveryTicks = 16
+ChainWindowStart = 16
+ChainWindowEnd = 31
+CancelWindowStart = 16
+CancelWindowEnd = 31
+CancelledBy = 5
+Damage = 0
+LungeDistance = 3.0
+MoveSpeedFactor = 0.0
+TurnSpeedFactor = 0.0
+HitStopTicks = 0
+KnockbackDistance = 0.0
+
+[sub_resource type="Resource" id="Resource_hit1"]
+script = ExtResource("2_hit")
+WindowStart = 4
+WindowEnd = 6
+Damage = 5
+HitboxOffset = Vector3(0, 1, -0.9)
+HitboxSize = Vector3(1.8, 1.6, 1.6)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.2
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit2"]
+script = ExtResource("2_hit")
+WindowStart = 9
+WindowEnd = 11
+Damage = 5
+HitboxOffset = Vector3(0, 1, -0.9)
+HitboxSize = Vector3(1.8, 1.6, 1.6)
+Kind = 0
+HitStopTicks = 1
+KnockbackDistance = 0.2
+KnockbackTicks = 4
+
+[sub_resource type="Resource" id="Resource_hit3"]
+script = ExtResource("2_hit")
+WindowStart = 14
+WindowEnd = 15
+Damage = 7
+HitboxOffset = Vector3(0, 1, -0.9)
+HitboxSize = Vector3(1.8, 1.6, 1.6)
+Kind = 0
+HitStopTicks = 3
+KnockbackDistance = 1.0
+KnockbackTicks = 6
+
+[sub_resource type="Resource" id="Resource_rank2"]
+script = ExtResource("4_rank")
+CooldownTicks = 1110
+HitDamage = PackedInt32Array(6, 6, 7)
+
+[sub_resource type="Resource" id="Resource_rank3"]
+script = ExtResource("4_rank")
+MpCost = 21
+CooldownTicks = 1080
+HitDamage = PackedInt32Array(6, 6, 8)
+
+[sub_resource type="Resource" id="Resource_rank4"]
+script = ExtResource("4_rank")
+CooldownTicks = 1050
+HitDamage = PackedInt32Array(7, 7, 8)
+
+[sub_resource type="Resource" id="Resource_rank5"]
+script = ExtResource("4_rank")
+MpCost = 20
+CooldownTicks = 1020
+HitDamage = PackedInt32Array(7, 7, 9)
+
+[sub_resource type="Resource" id="Resource_far"]
+script = ExtResource("6_modifier")
+Id = "far"
+LungeDistance = 1.0
+
+[sub_resource type="Resource" id="Resource_wide"]
+script = ExtResource("6_modifier")
+Id = "wide"
+HitboxScale = 1.3
+
+[sub_resource type="Resource" id="Resource_heavy"]
+script = ExtResource("6_modifier")
+Id = "heavy"
+DamagePercent = 20
+
+[sub_resource type="Resource" id="Resource_cheap"]
+script = ExtResource("6_modifier")
+Id = "cheap"
+MpCost = -4
+
+[sub_resource type="Resource" id="Resource_milestone3"]
+script = ExtResource("5_milestone")
+Rank = 3
+Options = [SubResource("Resource_far"), SubResource("Resource_wide")]
+
+[sub_resource type="Resource" id="Resource_milestone5"]
+script = ExtResource("5_milestone")
+Rank = 5
+Options = [SubResource("Resource_heavy"), SubResource("Resource_cheap")]
+
+[resource]
+script = ExtResource("3_skill")
+Id = "warrior.dash_cut"
+DisplayName = "Dash Cut"
+Description = "A branch skill: dash forward with the sword in both hands, cutting three times on the way."
+ClassId = "warrior"
+Section = 2
+Role = 0
+StartsOn = 0
+MpCost = 22
+CooldownTicks = 1140
+Frames = SubResource("Resource_frames")
+Hits = [SubResource("Resource_hit1"), SubResource("Resource_hit2"), SubResource("Resource_hit3")]
+CancelledByAttacks = 3
+MaxRank = 5
+Ranks = [SubResource("Resource_rank2"), SubResource("Resource_rank3"), SubResource("Resource_rank4"), SubResource("Resource_rank5")]
+Milestones = [SubResource("Resource_milestone3"), SubResource("Resource_milestone5")]

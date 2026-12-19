@@ -6,6 +6,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 
 namespace Ashgate.Combat.Tests.Skills;
@@ -38,6 +39,35 @@ internal static partial class ShippedSkills
         }
         return skills;
     }
+
+    /// <summary>
+    /// The skill sets one player can own, as the feel checks split them (the branch choice is final): base + branch A and
+    /// base + branch B, for each branch with a non-ultimate skill (an ultimate alone doesn't make a set, as in the freeze search);
+    /// all of <paramref name="skills"/> when no branch has any.
+    /// </summary>
+    public static List<List<SkillData>> BranchSets(IReadOnlyList<SkillData> skills)
+    {
+        var sets = new[] { SkillSection.BranchA, SkillSection.BranchB }
+            .Where(b => HasBranchSkills(skills, b))
+            .Select(b => skills.Where(s => s.Section == SkillSection.Base || s.Section == b).ToList())
+            .ToList();
+        return sets.Count > 0 ? sets : [skills.ToList()];
+    }
+
+    /// <summary>Whether <paramref name="branch"/> has a skill other than its ultimate: the rule for searching or checking it as its own set.</summary>
+    public static bool HasBranchSkills(IEnumerable<SkillData> skills, SkillSection branch) =>
+        skills.Any(s => s.Section == branch && s.Role != SkillRole.Ultimate);
+
+    /// <summary>One skill file (a Mythic rune's variant lives outside <c>config/skills/</c>) as data, not sanitized.</summary>
+    public static SkillData LoadFile(string path, List<string> problems)
+    {
+        var file = Tres.Read(path);
+        if (file.MainScript != SkillScript) throw new InvalidOperationException($"{path} is not a skill file");
+        return ToSkill(file, file.Main, problems);
+    }
+
+    /// <summary>The repo path of a <c>res://</c> path.</summary>
+    public static string FromRes(string resPath) => Path.Combine(RepoRoot(), resPath["res://".Length..].Replace('/', Path.DirectorySeparatorChar));
 
     /// <summary>The skill files of <paramref name="dir"/> as data, not sanitized.</summary>
     public static List<SkillData> LoadRaw(List<string> problems, string? dir = null)
@@ -78,6 +108,14 @@ internal static partial class ShippedSkills
                         Prerequisite = pre.Length == 0 ? null : new SkillPrerequisite(pre, Tres.Int(e, "PrerequisiteRank", 1)),
                     };
                 }).ToArray(),
+                // Mirrors SkillBranchData.ToInfo.
+                Branches = file.Refs(f, "Branches").Select(b => new SkillBranchInfo
+                {
+                    Section = (SkillSection)Tres.Int(b, "Section", (int)SkillSection.BranchA),
+                    Name = Tres.Str(b, "Name", ""),
+                    Description = Tres.Str(b, "Description", ""),
+                    ShieldOnBack = Tres.Bool(b, "ShieldOnBack", false),
+                }).ToArray(),
             };
         }
         throw new InvalidOperationException($"no tree file for '{classId}' in config/skills/");
@@ -106,7 +144,22 @@ internal static partial class ShippedSkills
             RegenPerSecond = Tres.Float(f, "RegenPerSecond", (float)d.RegenPerSecond),
             RefillOnRevive = Tres.Bool(f, "RefillOnRevive", d.RefillOnRevive),
             RefillOnBossRoom = Tres.Bool(f, "RefillOnBossRoom", d.RefillOnBossRoom),
+            RefillOnRunStart = Tres.Bool(f, "RefillOnRunStart", d.RefillOnRunStart),
         };
+    }
+
+    public static LevelTuning Levels()
+    {
+        var f = Tres.Read(Path.Combine(ConfigDir, "levels.tres")).Main;
+        var d = new LevelTuning();
+        IReadOnlyList<int> Or(int[] read, IReadOnlyList<int> fallback) => read.Length > 0 ? read : fallback;
+        return new LevelTuning
+        {
+            ExpPerLevel = Or(Tres.Ints(f, "ExpPerLevel"), d.ExpPerLevel),
+            MaxHpPerLevel = Or(Tres.Ints(f, "MaxHpPerLevel"), d.MaxHpPerLevel),
+            MaxMpPerLevel = Or(Tres.Ints(f, "MaxMpPerLevel"), d.MaxMpPerLevel),
+            SkillPointsPerLevel = Tres.Int(f, "SkillPointsPerLevel", d.SkillPointsPerLevel),
+        }.Sanitized(out _);
     }
 
     public static SkillInputTuning Input()
@@ -114,6 +167,25 @@ internal static partial class ShippedSkills
         var f = Tres.Read(Path.Combine(ConfigDir, "skill_input.tres")).Main;
         var d = new SkillInputTuning();
         return new SkillInputTuning { BufferTicks = Tres.Int(f, "BufferTicks", d.BufferTicks), LongPressTicks = Tres.Int(f, "LongPressTicks", d.LongPressTicks) };
+    }
+
+    public static WrathTuning Wrath()
+    {
+        var f = Tres.Read(Path.Combine(ConfigDir, "wrath.tres")).Main;
+        var d = new WrathTuning();
+        return new WrathTuning
+        {
+            Max = Tres.Int(f, "Max", d.Max),
+            DealtPerHp = Tres.Int(f, "DealtPerHp", d.DealtPerHp),
+            TakenPerHp = Tres.Int(f, "TakenPerHp", d.TakenPerHp),
+            PerfectGuardRollMin = Tres.Int(f, "PerfectGuardRollMin", d.PerfectGuardRollMin),
+            PerfectGuardRollMax = Tres.Int(f, "PerfectGuardRollMax", d.PerfectGuardRollMax),
+            RoomsPerFill = Tres.Float(f, "RoomsPerFill", (float)d.RoomsPerFill),
+            FeelPerfectGuardsPerKiloHp = Tres.Float(f, "FeelPerfectGuardsPerKiloHp", (float)d.FeelPerfectGuardsPerKiloHp),
+            FeelHpLostPerKiloHp = Tres.Float(f, "FeelHpLostPerKiloHp", (float)d.FeelHpLostPerKiloHp),
+            DamageOnlyMinRoomsPerFill = Tres.Float(f, "DamageOnlyMinRoomsPerFill", (float)d.DamageOnlyMinRoomsPerFill),
+            FeelMaxDamageShare = Tres.Float(f, "FeelMaxDamageShare", (float)d.FeelMaxDamageShare),
+        };
     }
 
     public static SkillFeelTuning Feel()
@@ -124,12 +196,17 @@ internal static partial class ShippedSkills
         {
             RotationEmptySeconds = Tres.Float(f, "RotationEmptySeconds", (float)d.RotationEmptySeconds),
             RotationTolerance = Tres.Float(f, "RotationTolerance", (float)d.RotationTolerance),
+            MaxSustainedSecondsAtCap = Tres.Float(f, "MaxSustainedSecondsAtCap", (float)d.MaxSustainedSecondsAtCap),
+            RotationSlots = Tres.Int(f, "RotationSlots", d.RotationSlots),
             MinDamageShare = Tres.Float(f, "MinDamageShare", (float)d.MinDamageShare),
             MaxDamageShare = Tres.Float(f, "MaxDamageShare", (float)d.MaxDamageShare),
-            MaxJuggleTicks = Tres.Int(f, "MaxJuggleTicks", d.MaxJuggleTicks),
+            MaxRunDamageShare = Tres.Float(f, "MaxRunDamageShare", (float)d.MaxRunDamageShare),
             MaxProtectedTicks = Tres.Int(f, "MaxProtectedTicks", d.MaxProtectedTicks),
             MaxCountedRecoveryTicks = Tres.Int(f, "MaxCountedRecoveryTicks", d.MaxCountedRecoveryTicks),
             MaxSearchStates = Tres.Int(f, "MaxSearchStates", d.MaxSearchStates),
+            MaxUltimateProtectedTicks = Tres.Int(f, "MaxUltimateProtectedTicks", d.MaxUltimateProtectedTicks),
+            MaxUltimateStartupTicks = Tres.Int(f, "MaxUltimateStartupTicks", d.MaxUltimateStartupTicks),
+            MaxUltimateRecoveryTicks = Tres.Int(f, "MaxUltimateRecoveryTicks", d.MaxUltimateRecoveryTicks),
         };
     }
 
@@ -202,13 +279,14 @@ internal static partial class ShippedSkills
             }
         }
         var frames = file.Refs(f, "Frames").Select(ToFrames).FirstOrDefault();
-        if (frames is null) problems.Add($"{id}: no Frames entry; using the default frames");
+        var role = (SkillRole)Tres.Int(f, "Role", (int)d.Role);
+        if (frames is null && role != SkillRole.Passive) problems.Add($"{id}: no Frames entry; using the default frames");
         return new SkillData
         {
             Id = id,
             ClassId = Tres.Str(f, "ClassId", d.ClassId),
             Section = (SkillSection)Tres.Int(f, "Section", (int)d.Section),
-            Role = (SkillRole)Tres.Int(f, "Role", (int)d.Role),
+            Role = role,
             Sequence = sequence,
             LongPress = Tres.Bool(f, "LongPress", false),
             StartsOn = (SkillStart)Tres.Int(f, "StartsOn", (int)d.StartsOn),
@@ -217,20 +295,53 @@ internal static partial class ShippedSkills
             Frames = frames ?? d.Frames,
             Hits = file.Refs(f, "Hits").Select(ToHit).ToArray(),
             CancelInto = Tres.Strings(f, "CancelInto"),
+            CancelledByAttacks = (SkillAttackCancels)Tres.Int(f, "CancelledByAttacks", (int)d.CancelledByAttacks),
+            MinDamageShare = Tres.Float(f, "MinDamageShare", (float)d.MinDamageShare),
+            HoversInAir = Tres.Bool(f, "HoversInAir", d.HoversInAir),
             GuardWindow = Window(f, "GuardWindow"),
+            PerfectGuardTicks = Tres.Int(f, "PerfectGuardTicks", d.PerfectGuardTicks),
             SuperArmorWindow = Window(f, "SuperArmorWindow"),
+            SuperArmorResistance = Tres.Int(f, "SuperArmorResistance", d.SuperArmorResistance),
+            KeepsSuperArmorWhenHalted = Tres.Bool(f, "KeepsSuperArmorWhenHalted", d.KeepsSuperArmorWhenHalted),
             InvulnerableWindow = Window(f, "InvulnerableWindow"),
-            MaxRank = Tres.Int(f, "MaxRank", d.MaxRank),
-            RankChanges = file.Refs(f, "RankChanges").Select(r => new SkillRankChange
+            Slottable = Tres.Bool(f, "Slottable", d.Slottable),
+            // Mirrors SkillMoveData.ToMove.
+            Moves = file.Refs(f, "Moves").Select(m => new SkillMove { Ticks = Window(m, "Ticks"), Distance = Tres.Float(m, "Distance", 0f) }).ToArray(),
+            RunBlast = file.Refs(f, "RunBlast").Select(ToHit).FirstOrDefault(),
+            RunBlastIntervalTicks = Tres.Int(f, "RunBlastIntervalTicks", d.RunBlastIntervalTicks),
+            RunStallTicks = Tres.Int(f, "RunStallTicks", d.RunStallTicks),
+            RunStallShare = Tres.Float(f, "RunStallShare", d.RunStallShare),
+            // Mirrors SkillBuffData.ToBuff.
+            Buff = file.Refs(f, "Buff").Select(b => new UltimateBuff
             {
-                DamagePercent = Tres.Int(r, "DamagePercent", 0),
-                CooldownTicks = Tres.Int(r, "CooldownTicks", 0),
+                DamagePercent = Tres.Int(b, "DamagePercent", 0),
+                DamageResistancePercent = Tres.Int(b, "DamageResistancePercent", 0),
+                DurationTicks = Tres.Int(b, "DurationTicks", new UltimateBuff().DurationTicks),
+            }).FirstOrDefault(),
+            MaxRank = Tres.Int(f, "MaxRank", d.MaxRank),
+            // Mirrors SkillRankData.ToRank: below 0 keeps the rank below's.
+            Ranks = file.Refs(f, "Ranks").Select(r => new SkillRank
+            {
+                MpCost = Tres.Int(r, "MpCost", -1) is var mp and >= 0 ? mp : null,
+                CooldownTicks = Tres.Int(r, "CooldownTicks", -1) is var cd and >= 0 ? cd : null,
+                HitDamage = Tres.Ints(r, "HitDamage").Select(d => d >= 0 ? d : (int?)null).ToArray(),
                 ExtraHits = file.Refs(r, "ExtraHits").Select(ToHit).ToArray(),
             }).ToArray(),
             Milestones = file.Refs(f, "Milestones").Select(m => new SkillMilestone
             {
                 Rank = Tres.Int(m, "Rank", new SkillMilestone().Rank),
                 Options = file.Refs(m, "Options").Select(o => ToModifier(file, o)).ToArray(),
+            }).ToArray(),
+            // Mirrors SkillPassiveData.ToEffects.
+            Passive = file.Refs(f, "Passive").Select(p => new PassiveEffects
+            {
+                MaxHp = Tres.Int(p, "MaxHp", 0),
+                MaxMp = Tres.Int(p, "MaxMp", 0),
+                DamagePercent = Tres.Int(p, "DamagePercent", 0),
+                DamageResistancePercent = Tres.Int(p, "DamageResistancePercent", 0),
+                WrathRollMinAdd = Tres.Int(p, "WrathRollMinAdd", 0),
+                WrathRollMaxAdd = Tres.Int(p, "WrathRollMaxAdd", 0),
+                PerfectGuardTicks = Tres.Int(p, "PerfectGuardTicks", 0),
             }).ToArray(),
         };
     }
@@ -288,7 +399,7 @@ internal static partial class ShippedSkills
     }
 
     // Mirrors SkillModifierData.ToModifier.
-    private static SkillModifier ToModifier(Tres file, Dictionary<string, string> f)
+    public static SkillModifier ToModifier(Tres file, Dictionary<string, string> f)
     {
         var d = new SkillModifier();
         return new SkillModifier
@@ -355,6 +466,10 @@ internal sealed partial class Tres
         return new Tres(sections, scripts);
     }
 
+    /// <summary>The path of the external resource a field names (<c>ExtResource("id")</c>), or null.</summary>
+    public string? ExtPath(Dictionary<string, string> f, string key) =>
+        f.TryGetValue(key, out var v) && ExtRef().Match(v) is { Success: true } m && Scripts.TryGetValue(m.Groups[1].Value, out var path) ? path : null;
+
     /// <summary>The sub-resources a field lists (one or an array), in order.</summary>
     public IEnumerable<Dictionary<string, string>> Refs(Dictionary<string, string> f, string key) =>
         f.TryGetValue(key, out var list) ? SubRef().Matches(list).Select(m => Sections[m.Groups[1].Value]) : [];
@@ -371,6 +486,17 @@ internal sealed partial class Tres
 
     public static string[] Strings(Dictionary<string, string> f, string key) =>
         f.TryGetValue(key, out var v) ? Quoted().Matches(v).Select(m => m.Groups[1].Value).ToArray() : [];
+
+    /// <summary>A <c>PackedInt32Array(1, 2)</c> (or <c>[1, 2]</c>) field's numbers; none when missing.</summary>
+    public static int[] Ints(Dictionary<string, string> f, string key)
+    {
+        if (!f.TryGetValue(key, out var v)) return [];
+        var open = v.IndexOfAny(['(', '[']);
+        var close = v.LastIndexOfAny([')', ']']);
+        if (open < 0 || close <= open) return [];
+        return v[(open + 1)..close].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(s => int.Parse(s, CultureInfo.InvariantCulture)).ToArray();
+    }
 
     public static Vector3 Vector3(Dictionary<string, string> f, string key, Vector3 fallback)
     {

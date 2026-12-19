@@ -233,7 +233,29 @@ public sealed record SkillData
     private float MovePerTickAt(int tick) => Moves.Where(m => m.Ticks.Contains(tick)).Sum(m => m.PerTick);
 
     /// <summary>The run blast's attack id: the hit number after every other hit the data defines (<see cref="HitDefinitions"/>).</summary>
-    public string RunBlastId => HitId(Id, Definitions().Count() + 1);
+    public string RunBlastId => HitId(HitPrefix, Definitions().Count() + 1);
+
+    /// <summary>
+    /// The rune this copy of the skill carries (<see cref="WithRune"/>, <see cref="SanitizedVariant"/>), or null for the skill's
+    /// own data. Not read from files and not kept by <see cref="Sanitized"/>: it is set on sanitized data.
+    /// </summary>
+    public SkillRune? Rune { get; init; }
+
+    /// <summary>A Mythic rune's variant: every hit is the rune's, so its ids carry the rune's tag.</summary>
+    private bool IsVariant => Rune is { Change: null };
+
+    /// <summary>What the ids of the data's own hits start with: the skill id, or for a variant the skill id and the rune's tag.</summary>
+    private string HitPrefix => IsVariant ? RunePrefix(Rune!.Tag) : Id;
+
+    private string RunePrefix(string tag) => $"{Id}{SkillRune.Separator}{tag}";
+
+    /// <summary>A copy of the skill with a Rare or Epic rune's change after the picks (sanitized first with <see cref="SanitizedRuneChange"/>).</summary>
+    public SkillData WithRune(string tag, SkillModifier change)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(tag);
+        ArgumentNullException.ThrowIfNull(change);
+        return this with { Rune = new SkillRune(tag, change) };
+    }
 
     /// <summary>
     /// Whether the skill may sit in a skillbar slot. A skill whose long-press step needs A or D held (the side swing) may not
@@ -374,14 +396,26 @@ public sealed record SkillData
     /// <summary>
     /// Every hit the data defines, each under its own attack id, in the fixed order the ids count in: the skill's
     /// hits, then each rank's extra hits (rank 2 up), then each milestone's modifiers' extra hits (by milestone rank,
-    /// then option order), then the <see cref="RunBlast"/>. Each comes with its data as written; one use's numbers come from <see cref="Resolve(int, string[])"/>.
+    /// then option order), then the <see cref="RunBlast"/>, then a Rare or Epic <see cref="Rune"/>'s extra hits under
+    /// <c>{skill}+{tag}.h{n}</c>. A Mythic variant's hits all carry its tag (<c>{skill}+{tag}.h{n}</c>), so no rune hit shares an
+    /// id with the skill's own data. Each comes with its data as written; one use's numbers come from <see cref="Resolve(int, string[])"/>.
     /// </summary>
     public IReadOnlyList<ResolvedSkillHit> HitDefinitions()
     {
-        var hits = Definitions().Select(d => new ResolvedSkillHit(HitId(Id, d.Number), d.Hit)).ToList();
-        if (RunBlast is { } blast) hits.Add(new ResolvedSkillHit(HitId(Id, hits.Count + 1), blast));
+        var hits = Definitions().Select(d => new ResolvedSkillHit(HitId(HitPrefix, d.Number), d.Hit)).ToList();
+        if (RunBlast is { } blast) hits.Add(new ResolvedSkillHit(HitId(HitPrefix, hits.Count + 1), blast));
+        if (Rune is { Change: { } change } rune)
+            hits.AddRange(change.ExtraHits.Select((h, i) => new ResolvedSkillHit(HitId(RunePrefix(rune.Tag), i + 1), h)));
         return hits;
     }
+
+    /// <summary>
+    /// Most hits one use can have: the skill's, every rank's extra hits and, per milestone, the option with the most; a Rare or
+    /// Epic <see cref="Rune"/>'s extra hits on top.
+    /// </summary>
+    public int MostHits => Hits.Count + Ranks.Sum(r => r?.ExtraHits?.Count ?? 0)
+        + Milestones.Sum(m => m.Options.Select(o => o.ExtraHits?.Count ?? 0).DefaultIfEmpty(0).Max())
+        + (Rune?.Change?.ExtraHits.Count ?? 0);
 
     private IEnumerable<(int Number, SkillHit Hit, int Rank, SkillModifier? Modifier)> Definitions()
     {
@@ -451,12 +485,14 @@ public sealed record SkillData
     {
         var mods = chosen.Select(c => c.Modifier).ToList();
         var (rankMp, rankCooldown, rankDamage) = AtRank(rank);
+        // A Rare or Epic rune's change applies after the picks; it adds hits and changes launch, pull and hitboxes only.
+        var runeChange = Rune?.Change;
 
         var damagePercent = mods.Sum(m => m.DamagePercent);
-        var factorAdd = mods.Sum(m => m.LaunchHeightFactorAdd);
-        var hitboxScale = mods.Aggregate(1f, (s, m) => s * m.HitboxScale);
-        // A later milestone's pull wins over an earlier one's.
-        var pull = mods.LastOrDefault(m => m.PullIn is not null)?.PullIn;
+        var factorAdd = mods.Sum(m => m.LaunchHeightFactorAdd) + (runeChange?.LaunchHeightFactorAdd ?? 0f);
+        var hitboxScale = mods.Aggregate(1f, (s, m) => s * m.HitboxScale) * (runeChange?.HitboxScale ?? 1f);
+        // A later milestone's pull wins over an earlier one's, and the rune's over the picks'.
+        var pull = runeChange?.PullIn ?? mods.LastOrDefault(m => m.PullIn is not null)?.PullIn;
 
         // The rank's hits come first, in the order AtRank gives their damage; a pick's extra hits keep their own damage.
         var definitions = Definitions().Where(d => d.Modifier is null ? d.Rank <= rank : mods.Contains(d.Modifier)).ToList();
@@ -484,7 +520,10 @@ public sealed record SkillData
             foreach (var effect in effects) hit = effect.Hit(this, hit);
             return Kept(hit, h, picked);
         }
-        var hits = definitions.Select((d, i) => new ResolvedSkillHit(HitId(Id, d.Number), Resolved(d.Hit, i < rankDamage.Count ? rankDamage[i] : d.Hit.Damage))).ToList();
+        var hits = definitions.Select((d, i) => new ResolvedSkillHit(HitId(HitPrefix, d.Number), Resolved(d.Hit, i < rankDamage.Count ? rankDamage[i] : d.Hit.Damage))).ToList();
+        // A rune's extra hits come last and keep their own damage, like a pick's.
+        if (runeChange is not null)
+            hits.AddRange(runeChange.ExtraHits.Select((h, i) => new ResolvedSkillHit(HitId(RunePrefix(Rune!.Tag), i + 1), Resolved(h, h.Damage))));
         // The run blast keeps its own damage at every rank, and its kind and push; otherwise the picks and effects apply to it as to every hit.
         var blast = RunBlast is { } runBlast ? new ResolvedSkillHit(RunBlastId, Resolved(runBlast, runBlast.Damage, runBlast: true)) : null;
 
@@ -1016,6 +1055,100 @@ public sealed record SkillData
 
         problems = found;
         return result;
+    }
+
+    /// <summary>
+    /// A Rare or Epic rune's <paramref name="change"/> to this (sanitized) skill made safe, with one line per fix in
+    /// <paramref name="add"/> (prefixed by <paramref name="name"/>). A rune adds hits, raises the launch, pulls in and enlarges
+    /// hitboxes only (plan assumption 12): damage, cooldown, MP and lunge changes are dropped (runes change those numbers through
+    /// their stats), a lower launch is 0 and a smaller hitbox 1. Extra hits are kept live inside the skill's active ticks and its
+    /// limits, and cut where the skill at its most hits (<see cref="MostHits"/>) would pass <see cref="SkillLimits.MaxHits"/>.
+    /// </summary>
+    public SkillModifier SanitizedRuneChange(SkillModifier change, string name, Action<string> add)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        ArgumentNullException.ThrowIfNull(add);
+        var limits = Limits.Sanitized(out _);
+        var active = ActiveTicks;
+        IReadOnlyList<SkillHit> HitList(IReadOnlyList<SkillHit>? hits, string where)
+        {
+            var list = new List<SkillHit>();
+            for (var i = 0; i < (hits ?? []).Count; i++)
+            {
+                list.Add((hits![i] ?? new SkillHit()).Sanitized($"{where} {i + 1}", active, limits, out var p));
+                foreach (var line in p) add($"{name} {line}");
+            }
+            return list;
+        }
+
+        void Dropped(bool present, string field)
+        {
+            if (present) add($"{name} {field}: a rune changes its skill's numbers through its stats; dropped");
+        }
+
+        Dropped(change.DamagePercent != 0, nameof(SkillModifier.DamagePercent));
+        Dropped(change.CooldownTicks != 0, nameof(SkillModifier.CooldownTicks));
+        Dropped(change.MpCost != 0, nameof(SkillModifier.MpCost));
+        if (change.LungeDistance != 0f) add($"{name} {nameof(SkillModifier.LungeDistance)} {change.LungeDistance}: a rune doesn't move the user; dropped");
+        var clean = SanitizeModifier(change with { Id = "rune" }, name, add, HitList);
+        if (clean.LaunchHeightFactorAdd < 0f)
+        {
+            add($"{name} {nameof(SkillModifier.LaunchHeightFactorAdd)} {clean.LaunchHeightFactorAdd} must not lower the launch; using 0");
+            clean = clean with { LaunchHeightFactorAdd = 0f };
+        }
+        if (clean.HitboxScale < 1f)
+        {
+            add($"{name} {nameof(SkillModifier.HitboxScale)} {clean.HitboxScale} must not shrink the hitboxes; using 1");
+            clean = clean with { HitboxScale = 1f };
+        }
+        var room = Math.Max(0, limits.MaxHits - (this with { Rune = null }).MostHits);
+        if (clean.ExtraHits.Count > room)
+        {
+            add($"{name} {clean.ExtraHits.Count} extra hits take {Id} past {limits.MaxHits} hits per skill; keeping {room}");
+            clean = clean with { ExtraHits = clean.ExtraHits.Take(room).ToList() };
+        }
+        clean = clean with { DamagePercent = 0, CooldownTicks = 0, MpCost = 0, LungeDistance = 0f };
+        if (clean.ExtraHits.Count == 0 && clean.LaunchHeightFactorAdd == 0f && clean.PullIn is null && clean.HitboxScale == 1f)
+            add($"{name} changes nothing");
+        return clean;
+    }
+
+    /// <summary>
+    /// A Mythic rune's <paramref name="variant"/> of this (sanitized) skill, sanitized with this skill's limits and carrying the
+    /// rune (<see cref="Rune"/>, tag <paramref name="tag"/>), with one line per fix in <paramref name="add"/>. Null, with a
+    /// line, when it isn't a variant of this skill: another id, class, section or role, another sequence or long press, another
+    /// answer to whether it may sit in a skillbar slot or needs a held direction, or other ranks or milestone picks (the
+    /// player's picks must fit it). Never for a passive.
+    /// </summary>
+    public SkillData? SanitizedVariant(SkillData variant, string tag, string name, Action<string> add)
+    {
+        ArgumentNullException.ThrowIfNull(variant);
+        ArgumentException.ThrowIfNullOrWhiteSpace(tag);
+        ArgumentNullException.ThrowIfNull(add);
+        var clean = (variant with { Rune = null }).Sanitized(out var problems, Limits);
+        foreach (var line in problems) add($"{name} variant: {line}");
+
+        string? Differs()
+        {
+            if (IsPassive) return $"{Id} is a passive, which never starts";
+            if (clean.Id != Id) return $"its id '{clean.Id}' isn't '{Id}'";
+            if (clean.ClassId != ClassId || clean.Section != Section) return "it belongs to another class or section";
+            if (clean.Role != Role) return $"its role {clean.Role} isn't {Role}";
+            if (!Equals(clean.Sequence, Sequence) || clean.LongPress != LongPress) return $"its sequence '{clean.Sequence}' isn't '{Sequence}'{(clean.LongPress != LongPress ? " (or its long press differs)" : "")}";
+            if (clean.Slottable != Slottable) return $"{nameof(Slottable)} {clean.Slottable} isn't {Slottable}";
+            if (clean.HasDirectedSequence != HasDirectedSequence) return "it differs in needing a held direction";
+            if (clean.MaxRank != MaxRank) return $"{nameof(MaxRank)} {clean.MaxRank} isn't {MaxRank}";
+            static string Picks(SkillData s) => string.Join(";", s.Milestones.OrderBy(m => m.Rank).Select(m => $"{m.Rank}:{string.Join(",", m.Options.Select(o => o.Id))}"));
+            if (Picks(clean) != Picks(this)) return $"its milestone picks ({Picks(clean)}) aren't the skill's ({Picks(this)})";
+            return null;
+        }
+
+        if (Differs() is { } why)
+        {
+            add($"{name} variant: {why}; refused");
+            return null;
+        }
+        return clean with { Rune = new SkillRune(tag) };
     }
 
     /// <summary>

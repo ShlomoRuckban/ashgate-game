@@ -3,6 +3,7 @@ using System.Linq;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
 using Ashgate.Enemies;
+using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.Items;
@@ -10,7 +11,9 @@ namespace Ashgate.Items;
 /// <summary>
 /// The item data the game loads once per session: every <see cref="ItemFile"/> in <c>config/items/</c> into an
 /// <see cref="ItemCatalog"/> with the item tuning (<c>config/item_tuning.tres</c>) and the enhancement tuning
-/// (<c>config/enhancement.tres</c>), and every drop table checked against that catalog: each enemy kind's in
+/// (<c>config/enhancement.tres</c>), every <see cref="RuneSetFile"/> there into a <see cref="RuneSetCatalog"/>, the runes checked
+/// against the skills and sets (<see cref="RuneSkills"/>; Mythic variants live in <c>config/items/variants/</c>, outside the
+/// listing), and every drop table checked against that catalog: each enemy kind's in
 /// <c>config/enemies/</c> (<see cref="EnemyKindData.Drops"/>) and each dungeon chest table in <c>config/loot/</c> (as a chest table,
 /// <see cref="RunChests.TrySanitizeTable"/>; read it with <see cref="Data.ChestTableOf"/>). A missing or
 /// broken file falls back to the defaults, and every sanitizing line (a table naming an unknown item among them) goes to
@@ -25,8 +28,10 @@ public static class ItemLibrary
     public const string LootDir = "res://config/loot";
 
     /// <param name="Catalog">Every item, sanitized, with the item and enhancement tunings.</param>
-    /// <param name="Problems">Every sanitizing line of the items, the tunings and the tables.</param>
-    public sealed record Data(ItemCatalog Catalog, IReadOnlyList<string> Problems)
+    /// <param name="Sets">Every rune set (<see cref="RuneSetFile"/>), sanitized.</param>
+    /// <param name="RuneSkills">What each rune does to its skill's hits, checked against the skills (<see cref="SkillCatalog"/>).</param>
+    /// <param name="Problems">Every sanitizing line of the items, the sets, the rune check, the tunings and the tables.</param>
+    public sealed record Data(ItemCatalog Catalog, RuneSetCatalog Sets, RuneSkills RuneSkills, IReadOnlyList<string> Problems)
     {
         // Keyed by the resource object: Godot hands every user of a loaded file the same instance.
         internal readonly Dictionary<DropTableData, DropTable> Tables = new(ReferenceEqualityComparer.Instance);
@@ -84,17 +89,23 @@ public static class ItemLibrary
         var enhancement = Read<EnhancementData>(EnhancementPath, problems)?.ToTuning();
 
         var items = new List<ItemData>();
+        var sets = new List<RuneSetData>();
         var files = ListTres(ItemsDir);
         if (files.Count == 0) problems.Add($"no item files in {ItemsDir}");
         foreach (var file in files)
         {
             var resource = Load($"{ItemsDir}/{file}");
-            if (resource is ItemFile item) items.Add(item.ToData());
-            else problems.Add($"{ItemsDir}/{file} is not an item file; skipped");
+            if (resource is ItemFile item) items.Add(item.ToData(problems));
+            else if (resource is RuneSetFile set) sets.Add(set.ToData());
+            else problems.Add($"{ItemsDir}/{file} is not an item or rune set file; skipped");
         }
         var catalog = new ItemCatalog(items, tuning, enhancement);
         problems.AddRange(catalog.Problems);
-        var data = new Data(catalog, problems);
+        var setCatalog = new RuneSetCatalog(sets);
+        problems.AddRange(setCatalog.Problems);
+        var runeSkills = new RuneSkills(catalog, setCatalog, SkillCatalog.Current.Skills);
+        problems.AddRange(runeSkills.Problems);
+        var data = new Data(catalog, setCatalog, runeSkills, problems);
 
         void Check(DropTableData table, string name)
         {

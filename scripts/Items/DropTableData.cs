@@ -20,8 +20,11 @@ public partial class DropTableData : Resource
 
     [Export] public DropEntryData?[] Entries { get; set; } = [];
 
-    /// <summary>Weight of each rarity for gear and runes, Common first (materials keep their own rarity).</summary>
+    /// <summary>Weight of each rarity for gear (and runes without <see cref="RuneRarityWeights"/>), Common first (materials keep their own rarity).</summary>
     [Export] public int[] RarityWeights { get; set; } = [.. Defaults.RarityWeights];
+
+    /// <summary>Runes' own rarity weights, Common first; empty: runes use <see cref="RarityWeights"/>.</summary>
+    [Export] public int[] RuneRarityWeights { get; set; } = [];
 
     /// <summary>The table as engine-free data, not sanitized yet (a missing entry stays null; sanitizing drops it with a line).</summary>
     public DropTable ToTable() => new()
@@ -30,5 +33,6 @@ public partial class DropTableData : Resource
         NothingWeight = NothingWeight,
         Entries = (Entries ?? []).Select(e => e?.ToEntry()).ToList(),
         RarityWeights = [.. RarityWeights ?? []],
+        RuneRarityWeights = [.. RuneRarityWeights ?? []],
     };
 }

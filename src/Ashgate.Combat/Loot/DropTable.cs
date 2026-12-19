@@ -19,8 +19,9 @@ public sealed record DropEntry
 public readonly record struct LootDrop(string DefinitionId, Rarity Rarity, int Count);
 
 /// <summary>
-/// What an enemy kind (or a chest) drops: <see cref="Rolls"/> picks, each one entry or nothing by weight. A gear or rune
-/// drop's rarity is picked from <see cref="RarityWeights"/>; a material keeps its definition's rarity. Chances are
+/// What an enemy kind (or a chest) drops: <see cref="Rolls"/> picks, each one entry or nothing by weight. A gear drop's
+/// rarity is picked from <see cref="RarityWeights"/>, a rune's from <see cref="RuneRarityWeights"/> when the table has them;
+/// a material keeps its definition's rarity. Chances are
 /// placeholders, tuned at the playtest.
 /// </summary>
 public sealed record DropTable
@@ -41,6 +42,12 @@ public sealed record DropTable
     /// </summary>
     public IReadOnlyList<int> RarityWeights { get; init; } = CommonOnly();
 
+    /// <summary>
+    /// Runes' own rarity weights, entry i for <see cref="Rarity"/> i (a missing entry is 0), so Mythic runes can stay very rare
+    /// while gear rolls from <see cref="RarityWeights"/>. Empty (the default), or no weight at all: runes use <see cref="RarityWeights"/>.
+    /// </summary>
+    public IReadOnlyList<int> RuneRarityWeights { get; init; } = [];
+
     /// <summary>True when no roll can drop anything (no rolls, or no entry with a weight).</summary>
     public bool DropsNothing => Rolls <= 0 || !(Entries ?? []).Any(e => e is { Weight: > 0 });
 
@@ -48,7 +55,8 @@ public sealed record DropTable
     /// A clean copy checked against <paramref name="catalog"/>, with one line per fix in <paramref name="problems"/>: weights
     /// below 0 become 0; entries naming unknown items are dropped; count ranges are ordered, at least 1 and at most the
     /// material's stack (gear and runes: 1); of two entries for one item the first with a weight is kept; rolls stay 0 to <see cref="MaxRolls"/> (0 rolls drops nothing, with a line); rarity weights get one entry per rarity
-    /// (a short list with a line) and, when gear or runes can drop but no rarity has a weight, Common only. A table with no entry that has a weight drops
+    /// (a short list with a line) and, when gear or runes can drop but no rarity has a weight, Common only; rune rarity weights,
+    /// when given, the same, and with no weight they are emptied (runes then use the rarity weights, with a line when runes can drop). A table with no entry that has a weight drops
     /// nothing, with a line.
     /// </summary>
     public DropTable Sanitized(ItemCatalog catalog, string name, out List<string> problems)
@@ -75,6 +83,7 @@ public sealed record DropTable
 
         var entries = new List<DropEntry?>();
         var rarityNeeded = false;
+        var runeRarityNeeded = false;
         foreach (var raw in Entries ?? [])
         {
             if (raw is null)
@@ -124,28 +133,45 @@ public sealed record DropTable
                 (min, max) = (fixedMin, fixedMax);
             }
             if (weight > 0 && item.Kind != ItemKind.Material) rarityNeeded = true;
+            if (weight > 0 && item.Kind == ItemKind.Rune) runeRarityNeeded = true;
             entries.Add(raw with { Weight = weight, MinCount = min, MaxCount = max });
         }
 
-        var rarityWeights = new int[Rarities.Count];
-        var rawRarity = RarityWeights ?? [];
-        if (rawRarity.Count > Rarities.Count) Add($"{nameof(RarityWeights)} has {rawRarity.Count} entries, one per rarity at most ({Rarities.Count}); the rest are dropped");
-        else if (rawRarity.Count > 0 && rawRarity.Count < Rarities.Count)
-            Add($"{nameof(RarityWeights)} has {rawRarity.Count} entries, one per rarity ({Rarities.Count}); the missing ones are 0");
-        for (var i = 0; i < rarityWeights.Length && i < rawRarity.Count; i++)
+        int[] Weights(IReadOnlyList<int>? raw, string field)
         {
-            if (rawRarity[i] < 0) Add($"{nameof(RarityWeights)} {(Rarity)i} {rawRarity[i]} must be at least 0; using 0");
-            else rarityWeights[i] = rawRarity[i];
+            var weights = new int[Rarities.Count];
+            raw ??= [];
+            if (raw.Count > Rarities.Count) Add($"{field} has {raw.Count} entries, one per rarity at most ({Rarities.Count}); the rest are dropped");
+            else if (raw.Count > 0 && raw.Count < Rarities.Count)
+                Add($"{field} has {raw.Count} entries, one per rarity ({Rarities.Count}); the missing ones are 0");
+            for (var i = 0; i < weights.Length && i < raw.Count; i++)
+            {
+                if (raw[i] < 0) Add($"{field} {(Rarity)i} {raw[i]} must be at least 0; using 0");
+                else weights[i] = raw[i];
+            }
+            return weights;
         }
+
+        var rarityWeights = Weights(RarityWeights, nameof(RarityWeights));
         if (rarityNeeded && rarityWeights.All(w => w == 0))
         {
             Add($"{nameof(RarityWeights)} has no weight but gear or runes can drop; using {Rarity.Common} only");
             rarityWeights[(int)Rarity.Common] = 1;
         }
+        int[] runeWeights = [];
+        if (RuneRarityWeights is { Count: > 0 } rawRune)
+        {
+            runeWeights = Weights(rawRune, nameof(RuneRarityWeights));
+            if (runeWeights.All(w => w == 0))
+            {
+                if (runeRarityNeeded) Add($"{nameof(RuneRarityWeights)} has no weight but runes can drop; runes use {nameof(RarityWeights)}");
+                runeWeights = [];
+            }
+        }
 
         if (!entries.Any(e => e!.Weight > 0)) Add("has no entry with a weight, so it drops nothing");
 
-        return this with { Rolls = rolls, NothingWeight = nothing, Entries = entries, RarityWeights = rarityWeights };
+        return this with { Rolls = rolls, NothingWeight = nothing, Entries = entries, RarityWeights = rarityWeights, RuneRarityWeights = runeWeights };
     }
 
     /// <summary>
@@ -177,7 +203,7 @@ public sealed record DropTable
             }
             else
             {
-                var rarity = rng.PickWeighted(RarityWeights);
+                var rarity = rng.PickWeighted(item.Kind == ItemKind.Rune && RuneRarityWeights.Count > 0 ? RuneRarityWeights : RarityWeights);
                 drops.Add(new LootDrop(item.Id, rarity < 0 || rarity >= Rarities.Count ? Rarity.Common : (Rarity)rarity, 1));
             }
         }
@@ -198,5 +224,6 @@ public sealed record DropTable
     private bool LooksSanitized() =>
         Rolls is >= 0 and <= MaxRolls && NothingWeight >= 0
         && RarityWeights is { } rarity && rarity.Count == Rarities.Count && rarity.All(w => w >= 0)
+        && RuneRarityWeights is { } rune && (rune.Count == 0 || (rune.Count == Rarities.Count && rune.All(w => w >= 0) && rune.Any(w => w > 0)))
         && Entries is { } entries && entries.All(e => e is { Weight: >= 0, MinCount: >= 1 } && e.MinCount <= e.MaxCount);
 }

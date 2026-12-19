@@ -118,6 +118,32 @@ public sealed class SkillTree
         Revision++;
     }
 
+    /// <summary>
+    /// The counted runes' changes to their skills, by skill id: each skill's data carrying its rune (<see cref="SkillData.Rune"/>,
+    /// from <see cref="RuneSkills.For"/>). A use of a skill listed here resolves from that data instead of the skill's own. Empty
+    /// until something provides them.
+    /// </summary>
+    public IReadOnlyDictionary<string, SkillData> Runes { get; private set; } = new Dictionary<string, SkillData>();
+
+    /// <summary>
+    /// Replaces <see cref="Runes"/>; the next start of each skill uses them, a running one keeps its snapshot. An entry whose data
+    /// isn't for a non-passive skill of this class with that id is left out. Runes equal to the current ones change nothing (no
+    /// new <see cref="Revision"/>).
+    /// </summary>
+    public void SetRunes(IReadOnlyDictionary<string, SkillData> runes)
+    {
+        ArgumentNullException.ThrowIfNull(runes);
+        var kept = new Dictionary<string, SkillData>(StringComparer.Ordinal);
+        foreach (var (skillId, data) in runes)
+            if (skillId is not null && data is not null && data.Id == skillId && _skills.TryGetValue(skillId, out var own) && !own.IsPassive)
+                kept[skillId] = data;
+        if (kept.Count == Runes.Count && kept.All(p => Runes.TryGetValue(p.Key, out var current) && Equals(current, p.Value))) return;
+        Runes = kept;
+        _useEffects.Clear();
+        _resolved.Clear();
+        Revision++;
+    }
+
     private PassiveEffects? _passives;
     private readonly Dictionary<string, IReadOnlyList<SkillEffect>> _useEffects = new(StringComparer.Ordinal);
 
@@ -179,15 +205,17 @@ public sealed class SkillTree
     }
 
     /// <summary>
-    /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="UseEffectsFor"/>. The
-    /// same instance until the record or the effects change. False when the skill isn't learned, or is a passive (it never starts).
+    /// The use snapshot for the learned skill starting now: its current rank and picks with <see cref="UseEffectsFor"/>, from its
+    /// rune's data when <see cref="Runes"/> has one. The same instance until the record, the effects or the runes change. False
+    /// when the skill isn't learned, or is a passive (it never starts).
     /// </summary>
     public bool TryResolve(string skillId, out ResolvedSkill skill)
     {
         skill = null!;
         if (skillId is null) return false;
         if (_resolved.TryGetValue(skillId, out skill!)) return true;
-        if (!_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(_skills[skillId], UseEffectsFor(skillId), out skill, out _)) return false;
+        var data = Runes.GetValueOrDefault(skillId) ?? _skills.GetValueOrDefault(skillId);
+        if (data is null || !_learned.TryGetValue(skillId, out var learned) || !learned.TryResolve(data, UseEffectsFor(skillId), out skill, out _)) return false;
         _resolved[skillId] = skill;
         return true;
     }

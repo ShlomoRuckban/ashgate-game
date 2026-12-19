@@ -1,0 +1,47 @@
+[gd_resource type="Resource" load_steps=12 format=3]
+
+[ext_resource type="Script" path="res://scripts/Items/ItemFile.cs" id="1_item"]
+[ext_resource type="Script" path="res://scripts/Items/ItemStatsData.cs" id="2_stats"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillModifierData.cs" id="4_modifier"]
+[ext_resource type="Script" path="res://scripts/Skills/SkillHitData.cs" id="5_hit"]
+
+[sub_resource type="Resource" id="Resource_common"]
+script = ExtResource("2_stats")
+SkillCooldownCutPercent = 3
+
+[sub_resource type="Resource" id="Resource_uncommon"]
+script = ExtResource("2_stats")
+SkillCooldownCutPercent = 5
+
+[sub_resource type="Resource" id="Resource_rare"]
+script = ExtResource("2_stats")
+SkillCooldownCutPercent = 5
+
+[sub_resource type="Resource" id="Resource_epic"]
+script = ExtResource("2_stats")
+SkillCooldownCutPercent = 6
+
+[sub_resource type="Resource" id="Resource_mythic"]
+script = ExtResource("2_stats")
+SkillCooldownCutPercent = 6
+
+[sub_resource type="Resource" id="Resource_rare_change"]
+script = ExtResource("4_modifier")
+Id = "rune"
+HitboxScale = 1.15
+
+[sub_resource type="Resource" id="Resource_epic_change"]
+script = ExtResource("4_modifier")
+Id = "rune"
+HitboxScale = 1.3
+
+[resource]
+script = ExtResource("1_item")
+Id = "rune.blast_ring"
+DisplayName = "Ring Rune"
+Kind = 2
+RequiredLevel = 1
+RuneSkillId = "warrior.shield_blast"
+RuneSetId = "set.iron_oath"
+RuneStats = [SubResource("Resource_common"), SubResource("Resource_uncommon"), SubResource("Resource_rare"), SubResource("Resource_epic"), SubResource("Resource_mythic")]
+RuneChanges = [null, null, SubResource("Resource_rare_change"), SubResource("Resource_epic_change")]

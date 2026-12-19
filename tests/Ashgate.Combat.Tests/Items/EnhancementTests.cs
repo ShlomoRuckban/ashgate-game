@@ -393,7 +393,7 @@ public class EnhancementTests
             Assert.Equal(ItemRefusal.None, equipment.TryEquip(Give(inventory, id, rarity: Rarity.Mythic, level: 9)));
         Give(inventory, Ore.Id, 20);
         var itemTuning = inventory.Catalog.Tuning;
-        var capsBefore = itemTuning.Capped(equipment.Effects, ItemStats.None, 100);
+        var capsBefore = itemTuning.Capped(equipment.Effects, RuneBoardEffects.None, 100).Stats;
 
         var result = Enhancement.TryEnhanceWorn(equipment, "head", Rng(), false);
         Assert.Equal(10, result.LevelAfter);
@@ -404,7 +404,7 @@ public class EnhancementTests
             WrathRollMinAdd = 600 + 570 + 570, WrathRollMaxAdd = 800 + 760 + 760,
         }, equipment.Effects);
 
-        var capped = itemTuning.Capped(equipment.Effects, ItemStats.None, 100);
+        var capped = itemTuning.Capped(equipment.Effects, RuneBoardEffects.None, 100).Stats;
         // Capped leaves the Wrath ends to the roll, which caps them below; everything it caps stays where it was at +9.
         Assert.Equal(capsBefore with { WrathRollMinAdd = capped.WrathRollMinAdd, WrathRollMaxAdd = capped.WrathRollMaxAdd }, capped);
         Assert.Equal(itemTuning.GearPercentCap, capped.SkillDamagePercent);

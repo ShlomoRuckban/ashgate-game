@@ -6,6 +6,7 @@ LOCK=${ASHGATE_LOCK:-/d/Dev/Ashgate/.scenario-lock}
 WAIT_MIN=${ASHGATE_LOCK_WAIT_MIN:-60}
 ME=""
 CHILD=""
+CHILDWIN=""
 
 main() {
   mkdir -p "$(dirname "$LOCK")" || exit 1
@@ -13,7 +14,7 @@ main() {
   ME="$self - $(date +%H:%M:%S) $PWD"
   local told="" started=$SECONDS
   trap release EXIT
-  trap '[ -n "$CHILD" ] && kill "$CHILD" 2>/dev/null; exit 130' INT TERM
+  trap 'stop_command; exit 130' INT TERM
   while :; do
     if (( SECONDS - started > WAIT_MIN * 60 )); then
       echo "run-locked: ERROR: waited over $WAIT_MIN min for the lock held by: $(cat "$LOCK/owner" 2>/dev/null)" >&2
@@ -49,13 +50,20 @@ main() {
   echo "run-locked: start head $(git rev-parse HEAD 2>/dev/null) changed-files $(git status --porcelain 2>/dev/null | wc -l)"
   "$@" &
   CHILD=$!
-  local childwin; childwin=$(cat /proc/$CHILD/winpid 2>/dev/null || echo -)
-  local updated="$self $childwin ${ME#* - }"
+  CHILDWIN=$(cat /proc/$CHILD/winpid 2>/dev/null || echo -)
+  local updated="$self $CHILDWIN ${ME#* - }"
   echo "$updated" > "$LOCK/owner" && ME=$updated
   wait "$CHILD"
   local rc=$?
   echo "run-locked: end head $(git rev-parse HEAD 2>/dev/null) changed-files $(git status --porcelain 2>/dev/null | wc -l) exit $rc"
   return $rc
+}
+
+# Stop the command and every process it started (a Godot under run-scenarios.sh, for example).
+stop_command() {
+  [ -n "$CHILDWIN" ] && [ "$CHILDWIN" != "-" ] && MSYS_NO_PATHCONV=1 taskkill /T /F /PID "$CHILDWIN" >/dev/null 2>&1
+  [ -n "$CHILD" ] && kill "$CHILD" 2>/dev/null
+  return 0
 }
 
 # Remove the lock only while it is still ours.

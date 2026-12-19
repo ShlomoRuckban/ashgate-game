@@ -49,6 +49,9 @@ public enum ItemRefusal
 
     /// <summary>The rune board can't change during a dungeon run.</summary>
     RunActive,
+
+    /// <summary>The floor already holds its most drops, so nothing more can be dropped from the inventory.</summary>
+    FloorFull,
 }
 
 /// <summary>

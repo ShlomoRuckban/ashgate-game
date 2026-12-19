@@ -56,7 +56,7 @@ main() {
   echo "$updated" > "$LOCK/owner" && ME=$updated
   wait "$CHILD"
   local rc=$?
-  CHILDWIN=""
+  CHILD="" CHILDWIN=""
   echo "run-locked: end head $(git rev-parse HEAD 2>/dev/null) changed-files $(git status --porcelain 2>/dev/null | wc -l) exit $rc"
   return $rc
 }

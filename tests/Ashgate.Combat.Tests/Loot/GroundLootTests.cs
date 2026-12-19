@@ -285,6 +285,56 @@ public class GroundLootTests
     }
 
     [Fact]
+    public void Two_players_sharing_one_inventory_on_one_tick_are_refused_before_anything_changes()
+    {
+        // Each claim's room is worked out once per tick, so two claims on one inventory with one free slot could both take a drop.
+        var w = new World();
+        var first = w.Lay(ItemDataTests.Sword.Id, 0, 0);
+        var second = w.Lay(ItemDataTests.Sword.Id, 0.5f, 0);
+        var shared = w.NewInventory();
+        w.FillWithSwords(shared, free: 1);
+
+        Assert.Throws<ArgumentException>(() => w.Floor.Claim(5, [At(1, shared, 0), At(2, shared, 0.5f)]));
+        Assert.Equal([first, second], w.Floor.Drops);
+        Assert.Equal(1, shared.FreeSlots);
+    }
+
+    [Fact]
+    public void The_drops_list_is_a_read_only_view_of_the_floor()
+    {
+        var w = new World();
+        var drop = w.Lay(ItemDataTests.Sword.Id, 0, 0);
+
+        Assert.False(w.Floor.Drops is List<GroundDrop>);
+        Assert.Throws<NotSupportedException>(() => ((IList<GroundDrop>)w.Floor.Drops).Clear());
+        Assert.Equal([drop], w.Floor.Drops);
+    }
+
+    [Fact]
+    public void When_every_cell_is_blocked_every_drop_lands_on_the_death_point()
+    {
+        var w = new World();
+        var area = new GroundBounds(0, 0, 2, 2);
+
+        var landed = w.Floor.Scatter(new LootRng(5), [new LootDrop(ItemDataTests.Sword.Id, Rarity.Common, 1), new LootDrop(ItemDataTests.Sword.Id, Rarity.Rare, 1)],
+            new Vector3(1, 0.5f, 1), area, 3, blocked: [new GroundBounds(-1, -1, 3, 3)]);
+
+        Assert.All(landed, d => Assert.Equal(new Vector3(1, 0.5f, 1), d.Place));
+    }
+
+    [Fact]
+    public void The_default_scatter_radius_reaches_twenty_nine_grid_steps()
+    {
+        // 1.5 / 0.05 in single precision is just under 30, so the grid has 29 steps each way: drops reach 1.45 m.
+        var w = new World();
+        var drops = Enumerable.Repeat(new LootDrop(ItemDataTests.Sword.Id, Rarity.Common, 1), 2000).ToList();
+        var landed = w.Floor.Scatter(new LootRng(11), drops, Vector3.Zero, Room, 0);
+
+        var farthest = landed.Max(d => MathF.Max(MathF.Abs(d.Place.X), MathF.Abs(d.Place.Z)));
+        Assert.InRange(farthest, 1.449f, 1.451f);
+    }
+
+    [Fact]
     public void Dropping_from_the_inventory_lays_the_item_at_the_players_feet_with_its_id_and_anyone_may_take_it()
     {
         var w = new World();

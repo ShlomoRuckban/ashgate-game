@@ -69,7 +69,7 @@ public partial class RunEndPanel : GatedPanel
     {
         if (!IsOpen && ShowAtTick >= 0 && ShownOnTick < 0 && (long)Engine.GetPhysicsFrames() >= ShowAtTick)
         {
-            ShowForRunEnd();
+            TryShowForRunEnd();
             return;
         }
         if (!IsOpen) return;
@@ -93,7 +93,19 @@ public partial class RunEndPanel : GatedPanel
     {
         if (ShowAtTick >= 0) return;
         ShowAtTick = tick + System.Math.Max(0, ShowDelayTicks);
-        if ((long)Engine.GetPhysicsFrames() >= ShowAtTick) ShowForRunEnd();
+        if ((long)Engine.GetPhysicsFrames() >= ShowAtTick) TryShowForRunEnd();
+    }
+
+    /// <summary>
+    /// True while the panel, though due, waits as something smaller that doesn't take the input gate (the results banner while
+    /// ground drops are left); asked on every physics frame until it is false. Not open meanwhile, so not in <see cref="AnyOpen"/>.
+    /// </summary>
+    protected virtual bool WaitsAsBanner() => false;
+
+    /// <summary>Opens the panel unless it waits as a banner.</summary>
+    protected void TryShowForRunEnd()
+    {
+        if (!WaitsAsBanner()) ShowForRunEnd();
     }
 
     /// <summary>Opens the panel with its button waiting on the delay.</summary>

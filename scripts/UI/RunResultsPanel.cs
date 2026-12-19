@@ -4,6 +4,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Progress;
 using Ashgate.Combat.Run;
 using Ashgate.Dungeon;
+using Ashgate.Items;
 using Godot;
 
 namespace Ashgate.UI;
@@ -13,11 +14,27 @@ namespace Ashgate.UI;
 /// tracker (<see cref="DungeonRun.FinalGrade"/>): each category with its value, the overall grade, the EXP the run gave
 /// (with the grade's multiplier) and the chest count, then the player's level. Chests are only shown; nothing is given yet.
 /// It reads everything again every physics frame while open, so the finishing blow's combo, which may come in a tick after
-/// the clear, is shown. Placeholder text (PROVENANCE.md).
+/// the clear, is shown. When it is due while ground drops lie in the final room (M6 plan, assumption 14), it shows only a banner
+/// at the top of the screen that leaves the game playable (no input gate, not in <see cref="RunEndPanel.AnyOpen"/>), so those
+/// drops can still be picked up; it opens fully once none is left there, or when the banner is clicked (Ctrl shows the
+/// cursor). Placeholder text (PROVENANCE.md).
 /// </summary>
 public partial class RunResultsPanel : RunEndPanel
 {
     public const string Group = "run_results_panel";
+
+    public const string BannerText = "Dungeon cleared. Pick up the drops, or click here for the results (hold Ctrl for the cursor)";
+
+    /// <summary>The banner shown while the panel waits for the final room's drops; clicking it opens the panel.</summary>
+    public Button Banner { get; } = new() { Name = "Banner", Text = BannerText, FocusMode = Control.FocusModeEnum.None, Visible = false };
+
+    /// <summary>Whether the banner shows now.</summary>
+    public bool BannerShown => Banner.Visible;
+
+    /// <summary>The world tick the banner first showed on (-1 before).</summary>
+    public long BannerShownOnTick { get; private set; } = -1;
+
+    private bool _bannerClicked;
 
     private static readonly GradeCategory[] Categories =
         [GradeCategory.ClearTime, GradeCategory.MaxCombo, GradeCategory.DamageTaken, GradeCategory.RevivesUsed];
@@ -40,9 +57,38 @@ public partial class RunResultsPanel : RunEndPanel
         TitleLabel.Text = "Dungeon cleared";
         BuildRows();
         base._Ready();
+        Banner.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.CenterTop);
+        Banner.Size = new Vector2(760, 40);
+        Banner.Position += new Vector2(-380, 24);
+        Banner.Pressed += OnBannerPressed;
+        AddChild(Banner);
     }
 
     protected override void Listen(DungeonRun run) => run.RunEnded += OpenForRunEnd;
+
+    /// <summary>Ground drops still lying in the run's final room (0 without a final room or ground drops in the scene).</summary>
+    public int DropsLeft() =>
+        Run is { Rooms.Count: > 0 } run && GroundDrops.Current is { } drops && drops.GetTree() == GetTree() ? drops.DropsIn(run.Rooms[^1]) : 0;
+
+    protected override bool WaitsAsBanner()
+    {
+        var waits = !_bannerClicked && DropsLeft() > 0;
+        if (waits && !Banner.Visible)
+        {
+            Banner.Visible = true;
+            if (BannerShownOnTick < 0) BannerShownOnTick = (long)Engine.GetPhysicsFrames();
+        }
+        else if (!waits) Banner.Visible = false;
+        return waits;
+    }
+
+    /// <summary>The banner's click: the panel opens now, drops or not.</summary>
+    public void OnBannerPressed()
+    {
+        if (!Banner.Visible) return;
+        _bannerClicked = true;
+        TryShowForRunEnd();
+    }
 
     /// <summary>The value and grade shown for <paramref name="category"/>, as "value | grade".</summary>
     public string RowText(GradeCategory category) =>

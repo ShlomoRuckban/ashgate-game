@@ -179,6 +179,9 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <summary>Raised once, on the world tick the enemy died (the tick passed along), after the killing hit is applied.</summary>
     public event Action<Enemy, long>? Died;
 
+    /// <summary>Raised for any enemy's death, right after its own <see cref="Died"/> (ground drops listen here).</summary>
+    public static event Action<Enemy, long>? AnyDied;
+
     private int FadeLength => Math.Clamp(FadeTicks, 1, _life.Tuning.DespawnTicks);
 
     /// <summary>Raised when a living enemy fell below <see cref="KillPlaneY"/> and was put back at its spawn point.</summary>
@@ -482,6 +485,7 @@ public partial class Enemy : CharacterBody3D, IHittable
         UpdatePose();
         UpdateHurtboxPose();
         Died?.Invoke(this, worldTick);
+        AnyDied?.Invoke(this, worldTick);
     }
 
     /// <summary>The pose's tilt: flat while downed or dead (so a body killed while down never snaps upright), rising back while getting up.</summary>

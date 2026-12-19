@@ -10,6 +10,70 @@ public readonly record struct GroundBounds(float MinX, float MinZ, float MaxX, f
     public bool IsValid => float.IsFinite(MinX) && float.IsFinite(MinZ) && float.IsFinite(MaxX) && float.IsFinite(MaxZ) && MinX <= MaxX && MinZ <= MaxZ;
 
     public bool Contains(float x, float z) => x >= MinX && x <= MaxX && z >= MinZ && z <= MaxZ;
+
+    /// <summary>
+    /// The rectangle moved in by <paramref name="margin"/> on every side (out for a negative margin). An axis narrower than twice
+    /// the margin shrinks to its middle line, so the result stays valid.
+    /// </summary>
+    public GroundBounds Inset(float margin)
+    {
+        static (float Min, float Max) Axis(float min, float max, float m)
+        {
+            if (max - min >= 2 * m) return (min + m, max - m);
+            var mid = (min + max) / 2;
+            return (mid, mid);
+        }
+        var (minX, maxX) = Axis(MinX, MaxX, margin);
+        var (minZ, maxZ) = Axis(MinZ, MaxZ, margin);
+        return new GroundBounds(minX, minZ, maxX, maxZ);
+    }
+
+    /// <summary>The area of the rectangle (0 for a line or a point).</summary>
+    public float Area => (MaxX - MinX) * (MaxZ - MinZ);
+}
+
+/// <summary>
+/// The floor rectangles of one scene that ground drops can lie in (M6 plan, assumption 9; M6.2a hand-off): the rooms, the other
+/// walkable areas (corridors and door gaps, each its own rectangle) and, only in a scene with no inner walls, one floor-wide
+/// rectangle. <see cref="AreaAt"/> names the rectangle a point lies in, rooms first, so where a room and another area overlap
+/// the room's wins. The rectangles are kept as given, so the same room always gives the same value (the throw cap matches
+/// rooms by value).
+/// </summary>
+public sealed class GroundAreas
+{
+    public GroundAreas(IReadOnlyList<GroundBounds> rooms, IReadOnlyList<GroundBounds> others, GroundBounds? floor = null)
+    {
+        ArgumentNullException.ThrowIfNull(rooms);
+        ArgumentNullException.ThrowIfNull(others);
+        foreach (var r in rooms.Concat(others))
+            if (!r.IsValid) throw new ArgumentException($"area {r} must be finite with each min at most its max");
+        if (floor is { IsValid: false } f) throw new ArgumentException($"floor {f} must be finite with each min at most its max", nameof(floor));
+        Rooms = [.. rooms];
+        Others = [.. others];
+        Floor = floor;
+    }
+
+    public IReadOnlyList<GroundBounds> Rooms { get; }
+
+    public IReadOnlyList<GroundBounds> Others { get; }
+
+    /// <summary>The floor-wide rectangle of a scene with no inner walls, or null.</summary>
+    public GroundBounds? Floor { get; }
+
+    /// <summary>
+    /// The rectangle (X, Z) lies in: the first room holding it, else the first other area, else the floor; null when none does.
+    /// <paramref name="isRoom"/> says whether it is a room.
+    /// </summary>
+    public GroundBounds? AreaAt(float x, float z, out bool isRoom)
+    {
+        isRoom = true;
+        foreach (var r in Rooms)
+            if (r.Contains(x, z)) return r;
+        isRoom = false;
+        foreach (var a in Others)
+            if (a.Contains(x, z)) return a;
+        return Floor is { } f && f.Contains(x, z) ? f : null;
+    }
 }
 
 /// <summary>
@@ -66,6 +130,7 @@ public sealed class GroundLoot
         Ids = ids;
         Tuning = (tuning ?? new GroundLootTuning()).Sanitized(out var problems);
         TuningProblems = problems;
+        Drops = _drops.AsReadOnly();
     }
 
     public ItemCatalog Catalog { get; }
@@ -78,8 +143,8 @@ public sealed class GroundLoot
     /// <summary>One line per tuning value that was replaced.</summary>
     public IReadOnlyList<string> TuningProblems { get; }
 
-    /// <summary>Every drop on the floor, oldest first.</summary>
-    public IReadOnlyList<GroundDrop> Drops => _drops;
+    /// <summary>Every drop on the floor, oldest first (a read-only view: callers can't change the floor through it).</summary>
+    public IReadOnlyList<GroundDrop> Drops { get; }
 
     /// <summary>
     /// True when a player standing at <paramref name="player"/> reaches <paramref name="drop"/>: inside the drop's room (X and Z),
@@ -102,8 +167,10 @@ public sealed class GroundLoot
     /// area), so a player hugging the wall still reaches it. Places come from <paramref name="rng"/> in list order: for each drop,
     /// whole grid steps (X, then Z) inside <see cref="GroundLootTuning.ScatterRadius"/> and the area, redrawn until one is inside
     /// both and not blocked; after <see cref="MaxScatterAttempts"/> draws, the free cell nearest the death point that no earlier
-    /// fallback of this call took. A death point outside the area is moved to the nearest point inside it first. Kill drops never
-    /// count toward a throw cap.
+    /// fallback of this call took. When no cell of the area is free (every one blocked), the drop lands on the death point (moved
+    /// into the area). A death point outside the area is moved to the nearest point inside it first. The radius counts whole grid
+    /// steps, rounded down in single precision: the default 1.5 m at 0.05 m steps is 29 steps, so drops reach 1.45 m. Kill drops
+    /// never count toward a throw cap.
     /// </summary>
     /// <exception cref="ArgumentException">The area, the room, a blocked rectangle or the death point isn't valid, or a drop isn't a valid item of the catalog.</exception>
     public IReadOnlyList<GroundDrop> Scatter(LootRng rng, IReadOnlyList<LootDrop> drops, Vector3 deathPoint, GroundBounds bounds, long tick,
@@ -204,17 +271,20 @@ public sealed class GroundLoot
     /// </summary>
     /// <returns>One outcome per claim, in the order they settled.</returns>
     /// <exception cref="ArgumentException">
-    /// Checked before anything changes: an inventory uses another id counter than <see cref="Ids"/>, or two claims name one player.
+    /// Checked before anything changes: an inventory uses another id counter than <see cref="Ids"/>, two claims name one player,
+    /// or two claims share one inventory (each claim's room for an item is worked out once, so a shared one could overfill).
     /// </exception>
     public IReadOnlyList<ClaimOutcome> Claim(long tick, IReadOnlyList<GroundClaim> claims)
     {
         ArgumentNullException.ThrowIfNull(claims);
         var players = new HashSet<long>();
+        var inventories = new HashSet<Inventory>(ReferenceEqualityComparer.Instance);
         foreach (var claim in claims)
         {
             ArgumentNullException.ThrowIfNull(claim);
             CheckAuthority(claim.Inventory);
             if (!players.Add(claim.PlayerId)) throw new ArgumentException($"player {claim.PlayerId} has two claims on tick {tick}", nameof(claims));
+            if (!inventories.Add(claim.Inventory)) throw new ArgumentException($"player {claim.PlayerId} shares an inventory with another claim on tick {tick}", nameof(claims));
         }
 
         // A claimant's inventory changes only on its own take, which ends its claim, so its room per item kind holds all tick.

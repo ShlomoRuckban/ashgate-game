@@ -355,6 +355,24 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public PlayerItems? Items => PlayerId >= 1 ? LootSession.For(PlayerId) : null;
 
     /// <summary>
+    /// R was pressed on this physics tick (a pick-up command in the input frame; none while a panel holds the input gate). Read by
+    /// <see cref="GroundDrops"/>, which decides it on this tick; it never reaches the motor, so it interrupts nothing.
+    /// </summary>
+    public bool PickUpPressed
+    {
+        get
+        {
+            if (_input is null) return false;
+            foreach (var press in _input.Frame.Presses)
+                if (press.Kind == CommandKind.PickUp) return true;
+            return false;
+        }
+    }
+
+    /// <summary>Whether a pick-up press counts now: in any state but dead or floored (knocked down).</summary>
+    public bool CanPickUp => Life.IsLiving && _motor.State is not (MotorState.Dead or MotorState.KnockedDown);
+
+    /// <summary>
     /// The equipped items' capped totals (<see cref="ItemTuning.Capped(ItemStats, RuneBoardEffects, int)"/>) as of the last
     /// <see cref="SyncItems"/>: skill numbers, max MP and the Wrath roll's ends. Basic attacks don't take them.
     /// </summary>

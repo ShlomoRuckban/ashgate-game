@@ -1,4 +1,4 @@
-[gd_scene load_steps=39 format=3]
+[gd_scene load_steps=42 format=3]
 
 [ext_resource type="Script" path="res://scripts/Dungeon/DungeonRun.cs" id="dungeon_run"]
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
@@ -28,6 +28,9 @@
 [ext_resource type="Script" path="res://scripts/UI/GradeBadge.cs" id="grade_badge"]
 [ext_resource type="Script" path="res://scripts/UI/RunResultsPanel.cs" id="results_panel"]
 [ext_resource type="Script" path="res://scripts/UI/RunFailedPanel.cs" id="failed_panel"]
+[ext_resource type="Script" path="res://scripts/Items/GroundDrops.cs" id="ground_drops"]
+[ext_resource type="Resource" path="res://config/ground_loot.tres" id="ground_loot"]
+[ext_resource type="Script" path="res://scripts/Items/LootArea.cs" id="loot_area"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.35
@@ -213,3 +216,12 @@ script = ExtResource("results_panel")
 
 [node name="RunFailedPanel" type="CanvasLayer" parent="."]
 script = ExtResource("failed_panel")
+
+[node name="GroundDrops" type="Node3D" parent="."]
+script = ExtResource("ground_drops")
+Data = ExtResource("ground_loot")
+
+[node name="EntranceArea" type="Node3D" parent="GroundDrops"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 22.9)
+script = ExtResource("loot_area")
+Size = Vector2(3, 9)

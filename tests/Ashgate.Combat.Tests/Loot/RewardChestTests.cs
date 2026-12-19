@@ -159,7 +159,12 @@ public class RewardChestTests
     public void One_seed_gives_pinned_contents()
     {
         var chest = Chests(Cleared((Node1, 50))).Claim(Node1, Player1, Final)[0];
-        LootDrop[] pinned = [];
+        LootDrop[] pinned =
+        [
+            new(ItemDataTests.Sword.Id, Rarity.Epic, 1),
+            new(ItemDataTests.Rune.Id, Rarity.Epic, 1),
+            new(ItemDataTests.Sword.Id, Rarity.Common, 1),
+        ];
         Assert.Equal(pinned, chest.Contents);
     }
 

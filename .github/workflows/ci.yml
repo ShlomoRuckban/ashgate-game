@@ -72,4 +72,8 @@ jobs:
           dotnet-version: '10.0.x'
       - run: dotnet restore tests/Ashgate.Combat.Tests
       - run: dotnet build tests/Ashgate.Combat.Tests --no-restore -c Release
-      - run: dotnet test tests/Ashgate.Combat.Tests --no-build -c Release --filter "FullyQualifiedName~SoloFreezeDensityTests" --logger "console;verbosity=normal"
+      # A filter that matches nothing still exits 0, so require the main search test to have passed by name.
+      - run: |
+          set -o pipefail
+          dotnet test tests/Ashgate.Combat.Tests --no-build -c Release --filter "FullyQualifiedName~SoloFreezeDensityTests" --logger "console;verbosity=normal" 2>&1 | tee freeze.log
+          grep -Eq '^ *Passed .*\.The_densest_solo_string_on_one_target_stays_under_the_default_budget ' freeze.log || { echo "::error::The main SoloFreezeDensityTests search did not run"; exit 1; }

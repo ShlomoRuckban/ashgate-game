@@ -58,6 +58,18 @@ public sealed record SkillModifier
     public float LungeDistance { get; init; }
 }
 
+/// <summary>
+/// A rune's change to one skill (design.md, Runes), carried by the skill's data (<see cref="SkillData.Rune"/>). With a
+/// <see cref="Change"/> (a Rare or Epic rune) the data is the skill's own and the change applies after the picks; without
+/// one the data is a Mythic rune's variant of the skill. <see cref="Tag"/> names the rune and its rarity
+/// (<c>rune.whirl_edge.rare</c>) in the attack ids of the hits the rune brings: <c>{skill}+{tag}.h{n}</c>.
+/// </summary>
+public sealed record SkillRune(string Tag, SkillModifier? Change = null)
+{
+    /// <summary>Joins a skill id and a rune tag in an attack id; skill and item ids never hold it, so rune ids can't match a skill's own.</summary>
+    public const char Separator = '+';
+}
+
 /// <summary>A milestone rank: on reaching <see cref="Rank"/> the player picks one of its two <see cref="Options"/>.</summary>
 public sealed record SkillMilestone
 {

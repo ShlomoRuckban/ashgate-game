@@ -11,10 +11,11 @@ namespace Ashgate.Scenarios;
 
 /// <summary>
 /// The game loads the shipped item data with its own resource classes (<see cref="ItemLibrary"/>): every item, the tunings and
-/// every drop table load without a sanitizing line; every equipment slot has gear; the enhancement material is a material; each
-/// enemy kind's table and the dungeon's chest table (<see cref="ItemLibrary.Data.ChestTableOf"/>) are the checked ones, and rolling
-/// them gives only known items; a chest table built in code is checked as a chest table, and a
-/// missing or refused one gives none.
+/// every drop table load without a sanitizing line; the runes and sets load, pass the rune check and a Mythic rune has its
+/// variant; every equipment slot has gear; the enhancement material is a material; each enemy kind's table and the dungeon's
+/// chest table (<see cref="ItemLibrary.Data.ChestTableOf"/>) are the checked ones, and rolling them gives only known items; the
+/// boss, mid-boss and chest tables load the rune rarity weights their files hold; a chest table built in code is checked as a chest table,
+/// and a missing or refused one gives none.
 /// </summary>
 public sealed class ItemDataLoadedScenario : Scenario
 {
@@ -29,6 +30,15 @@ public sealed class ItemDataLoadedScenario : Scenario
             var data = ItemLibrary.Current;
             ctx.Log($"{data.Catalog.Items.Count} items, problems: [{string.Join("; ", data.Problems)}]");
             return data.Problems.Count == 0 && data.Catalog.Items.Count >= 7;
+        })
+        .Check(1, "the runes and rune sets loaded, every rune passed the rune check and a Mythic rune resolves to its variant", ctx =>
+        {
+            var data = ItemLibrary.Current;
+            var runes = data.Catalog.Items.Where(i => i.Kind == ItemKind.Rune).ToList();
+            var variants = runes.Where(r => data.RuneSkills.SkillAt(r.Id, Rarity.Mythic) is { Rune: { Change: null } }).Select(r => r.Id).ToList();
+            ctx.Log($"{runes.Count} runes, {data.Sets.Sets.Count} sets, Mythic variants [{string.Join(", ", variants)}], rune check [{string.Join("; ", data.RuneSkills.Problems)}]");
+            return runes.Count > 0 && data.Sets.Sets.Count > 0 && data.RuneSkills.Problems.Count == 0 && variants.Count > 0
+                && runes.All(r => data.Sets.TryGet(r.Rune!.SetId, out _) && data.RuneSkills.SkillAt(r.Id, Rarity.Rare) is not null);
         })
         .Check(1, "every equipment slot has gear and the enhancement material is a material", _ =>
         {
@@ -61,6 +71,26 @@ public sealed class ItemDataLoadedScenario : Scenario
             var drops = Enumerable.Range(0, 50).SelectMany(_ => chest.Roll(rng, data.Catalog).Concat(boss.Roll(rng, data.Catalog))).ToList();
             ctx.Log($"chest {chest.Rolls} rolls; 50 chest and boss rolls gave {drops.Count} drops of {drops.Select(d => d.DefinitionId).Distinct().Count()} items");
             return !chest.DropsNothing && drops.Count > 0 && drops.All(d => data.Catalog.TryGet(d.DefinitionId, out _));
+        })
+        .Check(1, "the boss, mid-boss and chest tables load the rune rarity weights their files hold, with Mythic above 0 and at most 1%", ctx =>
+        {
+            var data = ItemLibrary.Current;
+            if (ctx.Scene is not DungeonRun { ChestTable: { } chestData } || data.ChestTableOf(chestData) is not { } chest) return false;
+            var boss = GD.Load<EnemyKindData>($"{ItemLibrary.EnemiesDir}/boss.tres");
+            var midboss = GD.Load<EnemyKindData>($"{ItemLibrary.EnemiesDir}/midboss.tres");
+            var tables = new[] { ("boss", data.DropsOf(boss), boss.Drops), ("midboss", data.DropsOf(midboss), midboss.Drops), ("dungeon_chests", chest, chestData) };
+            var ok = true;
+            foreach (var (name, table, raw) in tables)
+            {
+                var weights = table.RuneRarityWeights;
+                // What the loader should give: the file's own values, sanitized like the rest of the loaded table.
+                var expected = (table with { RuneRarityWeights = [.. raw?.RuneRarityWeights ?? []] }).Sanitized(data.Catalog, name, out _).RuneRarityWeights;
+                var mythic = weights.Count == Rarities.Count ? weights[(int)Rarity.Mythic] : 0;
+                var share = weights.Count == Rarities.Count ? (double)mythic / weights.Sum() : 0;
+                ctx.Log($"{name}: rune rarity weights loaded [{string.Join(", ", weights)}], from the file [{string.Join(", ", expected)}], Mythic share {share:P1}");
+                ok &= weights.SequenceEqual(expected) && weights.Count == Rarities.Count && mythic > 0 && share <= 0.01;
+            }
+            return ok;
         })
         .Check(1, "a chest table built in code is checked as a chest table: no nothing weight, at least one roll; missing or refused: none", ctx =>
         {

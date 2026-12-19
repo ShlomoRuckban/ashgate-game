@@ -174,7 +174,57 @@ public class DropTableTests
         { "item listed twice", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "gear.test_sword", Weight = 5 }] }, "lists gear.test_sword twice; the second entry is dropped" },
         { "weightless entry before a weighted one", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "material.test_dust", Weight = 3 }] }, "lists material.test_dust twice; the earlier entry has no weight and is dropped" },
         { "no weighted entry", new DropTable { NothingWeight = 1, Entries = [new DropEntry { ItemId = "gear.test_sword", Weight = 0 }] }, "has no entry with a weight, so it drops nothing" },
+        { "rune rarity weight below 0", Table with { RuneRarityWeights = [1, -1, 0, 0, 0] }, "RuneRarityWeights Uncommon -1 must be at least 0; using 0" },
+        { "fewer rune rarity weights than rarities", Table with { RuneRarityWeights = [5, 3, 1] }, "RuneRarityWeights has 3 entries, one per rarity (5); the missing ones are 0" },
+        { "too many rune rarity weights", Table with { RuneRarityWeights = [1, 1, 1, 1, 1, 1] }, "RuneRarityWeights has 6 entries, one per rarity at most (5); the rest are dropped" },
+        { "no rune rarity weight with runes", Table with { RuneRarityWeights = [0, 0, 0, 0, 0] }, "RuneRarityWeights has no weight but runes can drop; runes use RarityWeights" },
     };
+
+    [Fact]
+    public void Rune_drops_follow_the_rune_weights_while_gear_in_the_same_table_follows_the_gear_weights_over_100000_rolls()
+    {
+        var table = Clean(Table with { RuneRarityWeights = [5, 10, 20, 25, 40] });
+        var rng = new LootRng(3);
+        var gear = new int[Rarities.Count];
+        var runes = new int[Rarities.Count];
+        for (var i = 0; i < 100_000; i++)
+            foreach (var drop in table.Roll(rng, Catalog))
+                if (drop.DefinitionId == "gear.test_sword") gear[(int)drop.Rarity]++;
+                else if (drop.DefinitionId == "rune.test_rune") runes[(int)drop.Rarity]++;
+        double[] gearShares = [0.50, 0.25, 0.15, 0.07, 0.03], runeShares = [0.05, 0.10, 0.20, 0.25, 0.40];
+        for (var r = 0; r < Rarities.Count; r++)
+        {
+            Assert.InRange(gear[r] / (double)gear.Sum(), gearShares[r] - 0.01, gearShares[r] + 0.01);
+            Assert.InRange(runes[r] / (double)runes.Sum(), runeShares[r] - 0.015, runeShares[r] + 0.015);
+        }
+    }
+
+    [Fact]
+    public void Without_rune_weights_runes_roll_with_the_gear_weights()
+    {
+        var table = Clean(Table with { RarityWeights = [0, 0, 0, 0, 1], RuneRarityWeights = [] });
+        Assert.Empty(table.RuneRarityWeights);
+        var rng = new LootRng(5);
+        var runes = 0;
+        for (var i = 0; i < 2000; i++)
+            foreach (var drop in table.Roll(rng, Catalog).Where(d => d.DefinitionId == "rune.test_rune"))
+            {
+                Assert.Equal(Rarity.Mythic, drop.Rarity);
+                runes++;
+            }
+        Assert.True(runes > 100, $"only {runes} rune drops");
+    }
+
+    [Fact]
+    public void All_zero_rune_weights_are_emptied_with_a_line_only_when_a_rune_can_drop()
+    {
+        Sanitize(Table with { RuneRarityWeights = [0, 0, 0, 0, 0] }, out var withRune);
+        Assert.Empty(withRune.RuneRarityWeights);
+        var noRune = Clean(Table with { Entries = [.. Table.Entries.Where(e => e!.ItemId != "rune.test_rune")], RuneRarityWeights = [0, 0, 0, 0, 0] });
+        Assert.Empty(noRune.RuneRarityWeights);
+        var weightless = Clean(Replacing(new DropEntry { ItemId = "rune.test_rune", Weight = 0 }) with { RuneRarityWeights = [0, 0, 0, 0, 0] });
+        Assert.Empty(weightless.RuneRarityWeights);
+    }
 
     [Theory]
     [MemberData(nameof(BadValues))]
@@ -204,6 +254,11 @@ public class DropTableTests
             Clean(Table) with { Entries = [new DropEntry { ItemId = "material.test_ore", MinCount = 0 }] },
             Clean(Table) with { Entries = [new DropEntry { ItemId = "material.test_ore", Weight = -1 }] },
             Clean(Table) with { Entries = [null] },
+            Table with { RuneRarityWeights = [1] },
+            Table with { RuneRarityWeights = null! },
+            Clean(Table) with { RuneRarityWeights = [1, 1, 1, 1, 1, 1] },
+            Clean(Table) with { RuneRarityWeights = [1, -1, 0, 0, 0] },
+            Clean(Table) with { RuneRarityWeights = [0, 0, 0, 0, 0] },
         ];
         foreach (var table in unsanitized) Assert.Throws<InvalidOperationException>(() => table.Roll(rng, Catalog));
         Assert.NotNull(Clean(Table).Roll(rng, Catalog));

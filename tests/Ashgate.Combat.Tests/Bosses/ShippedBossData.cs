@@ -25,11 +25,17 @@ internal static partial class ShippedBossData
     /// </summary>
     public static BossAvoidabilityRules Rules(float bossRadius, string? skillsDir = null, IReadOnlyList<Ashgate.Combat.Skills.SkillEffect>? effects = null)
     {
+        var skills = ShippedSkills.Load(out var problems, skillsDir);
+        if (problems.Count > 0) throw new InvalidOperationException($"shipped skill data has problems: {string.Join("; ", problems)}");
+        return Rules(bossRadius, skills, effects);
+    }
+
+    /// <summary>The avoidability rules with <paramref name="skills"/> in place of the shipped skills (runes' versions of them).</summary>
+    public static BossAvoidabilityRules Rules(float bossRadius, IEnumerable<Ashgate.Combat.Skills.SkillData> skills, IReadOnlyList<Ashgate.Combat.Skills.SkillEffect>? effects)
+    {
         var config = Path.Combine(RepoRoot(), "config");
         var dodge = Fill(new DodgeTuning(), ReadTres(Path.Combine(config, "dodge.tres"))["resource"]);
         var reactions = Fill(new ReactionTuning(), ReadTres(Path.Combine(config, "player_reactions.tres"))["resource"]);
-        var skills = ShippedSkills.Load(out var problems, skillsDir);
-        if (problems.Count > 0) throw new InvalidOperationException($"shipped skill data has problems: {string.Join("; ", problems)}");
         return BossAvoidabilityRules.FromPlayer(dodge, new MovementTuning(), reactions, WarriorAttacks(), 0.35f, bossRadius, skills: skills, effects: effects);
     }
 

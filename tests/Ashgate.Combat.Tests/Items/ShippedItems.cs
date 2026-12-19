@@ -74,20 +74,62 @@ internal static partial class ShippedItems
             var f = file.Main;
             var d = new ItemData();
             var maxStack = Tres.Int(f, "MaxStack", 0);
+            var kind = (ItemKind)Tres.Int(f, "Kind", (int)d.Kind);
+            var variant = file.ExtPath(f, "RuneVariant");
+            // Mirrors ItemFile.HasRune and ItemFile.ToRune.
+            var hasRune = kind == ItemKind.Rune || new[] { "RuneSkillId", "RuneSetId", "RuneStats", "RuneChanges", "RuneVariant" }.Any(f.ContainsKey);
             items.Add(new ItemData
             {
                 Id = Tres.Str(f, "Id", d.Id),
                 Name = Tres.Str(f, "DisplayName", ""),
-                Kind = (ItemKind)Tres.Int(f, "Kind", (int)d.Kind),
+                Kind = kind,
                 Rarity = (Rarity)Tres.Int(f, "Rarity", (int)d.Rarity),
                 RequiredLevel = Tres.Int(f, "RequiredLevel", d.RequiredLevel),
                 MaxStack = maxStack == 0 ? null : maxStack,
                 Slot = Tres.Str(f, "Slot", ""),
                 Stats = Entries(file, f, "Stats").Select(s => s is null ? null : Tres.Fill(new ItemStats(), s)).ToList(),
+                Rune = !hasRune ? null : new RuneData
+                {
+                    SkillId = Tres.Str(f, "RuneSkillId", ""),
+                    SetId = Tres.Str(f, "RuneSetId", ""),
+                    Stats = Entries(file, f, "RuneStats").Select(s => s is null ? null : Tres.Fill(new ItemStats(), s)).ToList(),
+                    Changes = Entries(file, f, "RuneChanges").Select(c => c is null ? null : ShippedSkills.ToModifier(file, c)).ToList(),
+                    Variant = variant is null ? null : ShippedSkills.LoadFile(ShippedSkills.FromRes(variant), []),
+                },
             });
         }
         return items;
     }
+
+    public const string SetScript = "res://scripts/Items/RuneSetFile.cs";
+
+    /// <summary>The rune set files of <c>config/items/</c> as data (mirrors <c>RuneSetFile.ToData</c>), not sanitized, in file name order.</summary>
+    public static List<RuneSetData> LoadSetsRaw()
+    {
+        var sets = new List<RuneSetData>();
+        foreach (var path in Directory.GetFiles(ItemsDir, "*.tres").Order(StringComparer.Ordinal))
+        {
+            var file = Tres.Read(path);
+            if (file.MainScript != SetScript) continue;
+            var f = file.Main;
+            sets.Add(new RuneSetData
+            {
+                Id = Tres.Str(f, "Id", new RuneSetData().Id),
+                Name = Tres.Str(f, "DisplayName", ""),
+                Bonuses = Entries(file, f, "Bonuses").Select(s => s is null ? null : Tres.Fill(new ItemStats(), s)).ToList(),
+            });
+        }
+        return sets;
+    }
+
+    /// <summary>The shipped rune sets, sanitized.</summary>
+    public static RuneSetCatalog Sets() => new(LoadSetsRaw());
+
+    /// <summary>The shipped runes checked against the shipped skills and sets, as the game's item library does.</summary>
+    public static RuneSkills RuneSkills() => new(Catalog(), Sets(), ShippedSkills.Load(out _));
+
+    /// <summary>Every shipped rune item, sanitized, in id order.</summary>
+    public static List<ItemData> Runes() => Catalog().Items.Where(i => i.Kind == ItemKind.Rune).OrderBy(i => i.Id, StringComparer.Ordinal).ToList();
 
     /// <summary>The shipped catalog with the shipped tunings; its lines and the files' in <paramref name="problems"/>.</summary>
     public static ItemCatalog Catalog(out List<string> problems)
@@ -142,6 +184,7 @@ internal static partial class ShippedItems
                 MaxCount = Tres.Int(x, "MaxCount", e.MaxCount),
             }).ToList(),
             RarityWeights = f.ContainsKey("RarityWeights") ? Tres.Ints(f, "RarityWeights") : d.RarityWeights,
+            RuneRarityWeights = f.ContainsKey("RuneRarityWeights") ? Tres.Ints(f, "RuneRarityWeights") : d.RuneRarityWeights,
         };
     }
 
@@ -157,7 +200,8 @@ internal static partial class ShippedItems
     /// <summary>
     /// The strongest gear the shipped items allow, raw (not capped): for each equipment slot, the highest value of each stat over
     /// the slot's items at <paramref name="rarity"/> and enhancement <paramref name="level"/> (default <see cref="CheckedGearLevel"/>), summed over the slots. Never weaker
-    /// than any set one player can wear (one item per slot), so a check that holds for it holds for every set.
+    /// than any set one player can wear (one item per slot), so a check that only gets harder as every stat grows holds for every
+    /// set. MP sustain isn't one (a cooldown cut can shorten how long a pool lasts): it searches every mix (<c>MpSustainSearch</c>).
     /// </summary>
     public static ItemStats StrongestGearSum(ItemCatalog catalog, Rarity rarity = Rarity.Mythic, int? level = null)
     {

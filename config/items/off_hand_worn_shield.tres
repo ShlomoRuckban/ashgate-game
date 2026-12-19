@@ -29,7 +29,7 @@ WrathRollMaxAdd = 25
 
 [sub_resource type="Resource" id="Resource_mythic"]
 script = ExtResource("2_stats")
-SkillCooldownCutPercent = 3
+SkillCooldownCutPercent = 2
 WrathRollMinAdd = 50
 WrathRollMaxAdd = 30
 

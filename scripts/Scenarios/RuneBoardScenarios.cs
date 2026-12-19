@@ -30,6 +30,13 @@ internal static class RuneBench
     public const int BootsCooldownCut = 50;
     public const string SixSet = "set.test_six";
     public const int SixPieceCooldownCut = 30;
+    public const string MpSet = "set.test_mp";
+    public const int MpSetMaxMp = 3;
+
+    /// <summary>The three base skills the max MP test set's runes upgrade (<c>rune.test_mp_1</c> to <c>_3</c>).</summary>
+    public static readonly string[] MpSkills = ["warrior.launcher", KeySkills.HookId, KeySkills.LungeId];
+
+    public static string MpRune(int i) => $"rune.test_mp_{i + 1}";
 
     /// <summary>The six base skills the test set's runes upgrade, one rune each (<c>rune.test_six_1</c> to <c>_6</c>).</summary>
     public static readonly string[] SixSkills =
@@ -59,6 +66,7 @@ internal static class RuneBench
                 Rune(WhirlExtra, KeySkills.WhirlId, SixSet, new ItemStats { SkillDamagePercent = 1 },
                     [null, null, new SkillModifier { Id = "rune", ExtraHits = [ExtraHit()] }]),
                 .. SixSkills.Select((skill, i) => Rune(SixRune(i), skill, SixSet, new ItemStats { SkillDamagePercent = 1 })),
+                .. MpSkills.Select((skill, i) => Rune(MpRune(i), skill, MpSet, new ItemStats { SkillDamagePercent = 1 })),
                 new ItemData { Id = CooldownBoots, Name = CooldownBoots, Kind = ItemKind.Gear, Slot = "feet", Stats = [new ItemStats { SkillCooldownCutPercent = BootsCooldownCut }] },
             ],
             shipped.Tuning,
@@ -74,6 +82,7 @@ internal static class RuneBench
             [
                 .. ItemLibrary.Current.Sets.Sets,
                 new RuneSetData { Id = SixSet, Name = "Test Six", Bonuses = [null, null, null, new ItemStats { SkillCooldownCutPercent = SixPieceCooldownCut }] },
+                new RuneSetData { Id = MpSet, Name = "Test MP", Bonuses = [new ItemStats { MaxMp = MpSetMaxMp }, null, null, null] },
             ]);
         if (sets.Problems.Count > 0) throw new ScenarioFailure($"test sets: {string.Join(" | ", sets.Problems)}");
         return sets;
@@ -541,6 +550,251 @@ public sealed class RuneChangePickedUpByTickScenario : Scenario
                 throw new ScenarioFailure($"remove {refusal}");
         }, "take it off through the board only")
         .Check(5, "a tick later the launcher's 15% is gone", ctx => LauncherDamage(ctx) == 0)
+        .End(5);
+}
+
+/// <summary>
+/// The board's set bonuses reach max MP and the perfect-guard Wrath roll: with branch A chosen, the four shipped Ember Vow
+/// runes for its skills (3-piece bonus: Wrath roll +50 at both ends) move the roll range up by 50 at both ends, and the three
+/// runes of a test set whose 3-piece bonus is max MP +3 raise the MP pool's max by 3 without raising current MP.
+/// </summary>
+public sealed class RuneSetMpAndWrathScenario : Scenario
+{
+    private static readonly string[] EmberRunes = ["rune.side_sweep", "rune.stomp_quake", "rune.sweep_arc", "rune.bash_quake"];
+    private const int EmberWrathAdd = 50;
+    private (int Min, int Max) _rangeBefore;
+    private int _maxBefore = -1;
+    private int _currentBefore = -1;
+    private int _currentAfter = -1;
+
+    public override string Name => "rune_set_mp_and_wrath";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            RuneBench.UseTestRunes();
+            var player = LaunchWatch.Player(ctx);
+            foreach (var id in new[] { "warrior.side_swing", "warrior.heaving_stomp", "warrior.shield_sweep", "warrior.bulwark_bash", KeySkills.HookId, KeySkills.LungeId })
+                if (!SkillBench.Progress(ctx).Tree.IsLearned(id)) KeySkills.LearnUnbound(ctx, id);
+            player.SyncPassives();
+            player.SyncItems();
+            var mp = GearBench.Mp(player);
+            mp.Set(mp.Max / 2);
+            _rangeBefore = player.PerfectGuardRange;
+            _maxBefore = mp.Max;
+            _currentBefore = mp.Current;
+            var items = GearBench.Items(player);
+            foreach (var id in EmberRunes) RuneBench.Place(player, GearBench.Give(items, id).Id);
+            for (var i = 0; i < RuneBench.MpSkills.Length; i++) RuneBench.Place(player, GearBench.Give(items, RuneBench.MpRune(i)).Id);
+            _currentAfter = mp.Current;
+        }, "branch A and its Ember Vow skills learned, hook and lunge learned, MP at half; the four Ember Vow runes and three test MP runes placed")
+        .Check(2, "both sets reached their 3-piece bonus", ctx =>
+        {
+            var effects = RuneBench.Board(LaunchWatch.Player(ctx)).Effects(SkillBench.Progress(ctx).Tree.IsLearned);
+            ctx.Log($"set counts {string.Join(", ", effects.SetCounts.Select(p => $"{p.Key} {p.Value}"))}; set stats {effects.Sets}");
+            return effects.SetCounts.GetValueOrDefault("set.ember_vow") == 4 && effects.SetCounts.GetValueOrDefault(RuneBench.MpSet) == 3;
+        })
+        .Check(2, "the perfect-guard roll range moved up by Ember Vow's 50 at both ends", ctx =>
+        {
+            var range = LaunchWatch.Player(ctx).PerfectGuardRange;
+            ctx.Log($"range before {_rangeBefore}, after {range}");
+            return range == (_rangeBefore.Min + EmberWrathAdd, _rangeBefore.Max + EmberWrathAdd);
+        })
+        .Check(2, "the MP pool's max rose by the test set's 3 and current MP did not rise with it", ctx =>
+        {
+            var mp = GearBench.Mp(LaunchWatch.Player(ctx));
+            ctx.Log($"max {_maxBefore} -> {mp.Max}, current {_currentBefore} -> {_currentAfter} right after placing");
+            return mp.Max == _maxBefore + RuneBench.MpSetMaxMp && _currentAfter == _currentBefore;
+        })
+        .End(2);
+}
+
+/// <summary>
+/// The shipped Storm Rune at Mythic swaps the whirl for its variant, Storm Circle: fired at the dummy, every hit that lands
+/// carries the variant's attack ids (<c>warrior.whirl+rune.whirl_storm.mythic.hN</c>), as many as the variant's use has, and
+/// none of the whirl's own; the board tab names the variant.
+/// </summary>
+public sealed class RuneMythicVariantHitsScenario : KeySkillOnDummyScenario
+{
+    private static readonly string Prefix = $"{KeySkills.WhirlId}{SkillRune.Separator}{RuneSkills.Tag("rune.whirl_storm", Rarity.Mythic)}.h";
+    private string _slotText = "";
+
+    public override string Name => "rune_mythic_variant_hits";
+    protected override string SkillId => KeySkills.WhirlId;
+    protected override Vector3 Start => LaunchWatch.Start;
+
+    protected override void Prepare(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        player.SyncItems();
+        RuneBench.Place(player, GearBench.Give(GearBench.Items(player), "rune.whirl_storm", Rarity.Mythic).Id);
+    }
+
+    protected override void CheckEffect(ScenarioScript s) => s
+        .Check(Last, "every landed hit is the variant's, as many as its use has, and none of the whirl's own", ctx =>
+        {
+            var use = KeySkills.Use(ctx, SkillId);
+            var landed = Hits.Where(h => h.Outcome == HitOutcome.Hit).ToList();
+            ctx.Log($"use {use.Hits.Count} hits ({string.Join(", ", use.Hits.Select(h => h.AttackId))}); landed {string.Join(", ", landed.Select(h => h.AttackId))}");
+            return use.Hits.Count > 0 && use.Hits.All(h => h.AttackId.StartsWith(Prefix)) && landed.Count == use.Hits.Count
+                && landed.All(h => h.AttackId.StartsWith(Prefix)) && !landed.Any(h => h.AttackId.StartsWith($"{KeySkills.WhirlId}.h"));
+        })
+        .At(Last, ctx =>
+        {
+            var window = RuneWindowBench.OpenBoard(ctx);
+            _slotText = window.RuneTab.SlotText(0);
+            window.Close();
+        }, "open the board tab and read slot 1")
+        .Check(Last, "the board tab names the variant", ctx =>
+        {
+            var name = ItemLibrary.Current.VariantTexts.GetValueOrDefault("rune.whirl_storm").Name;
+            ctx.Log($"slot 1 '{_slotText}', variant '{name}'");
+            return !string.IsNullOrEmpty(name) && _slotText.Contains($"becomes {name}");
+        });
+}
+
+/// <summary>
+/// A rune taken off while its skill runs doesn't change that use (the M5.1d snapshot rule) and its extra hit's box stays: the
+/// Rare test whirl rune is removed on the whirl's first tick, and that whirl still lands its 4 hits, the extra one under the
+/// rune's id; the next whirl lands the whirl's own 3.
+/// </summary>
+public sealed class RuneRemovedDuringSkillScenario : Scenario
+{
+    private const int Slot = 3;
+    private const int Last = 400;
+    private static readonly string ExtraId = $"{KeySkills.WhirlId}{SkillRune.Separator}{RuneSkills.Tag(RuneBench.WhirlExtra, Rarity.Rare)}.h1";
+    private readonly LaunchWatch _w = new();
+    private readonly List<(int Use, string AttackId)> _hits = [];
+    private int _hitsSeen;
+    private int _phase;
+    private int _pressedAt = -1;
+    private string _removed = "";
+
+    public override string Name => "rune_removed_during_skill";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _w.Setup(ctx, LaunchWatch.Start);
+                RuneBench.UseTestRunes();
+                var player = LaunchWatch.Player(ctx);
+                player.SyncItems();
+                KeySkills.Learn(ctx, KeySkills.WhirlId, Slot);
+                RuneBench.Place(player, GearBench.Give(GearBench.Items(player), RuneBench.WhirlExtra, Rarity.Rare).Id);
+            }, "the whirl on key 3 with the Rare test rune placed")
+            .Tap(10, InputActions.Skill(Slot));
+        LaunchWatch.EveryFrame(s, _w, 1, Last, Watch);
+        s.Check(Last, "both whirls ran", ctx =>
+            {
+                ctx.Log($"phase {_phase}; removed: {_removed}; hits {string.Join(", ", _hits.Select(h => $"[{h.Use}] {h.AttackId}"))}");
+                return _phase == 4;
+            })
+            .Check(Last, "the whirl the rune came off during landed 4 hits, one of them the rune's", _ =>
+                _hits.Count(h => h.Use == 1) == 4 && _hits.Count(h => h.Use == 1 && h.AttackId == ExtraId) == 1)
+            .Check(Last, "the next whirl landed the whirl's own 3 hits and no rune hit", _ =>
+                _hits.Count(h => h.Use == 2) == 3 && !_hits.Any(h => h.Use == 2 && h.AttackId.Contains(SkillRune.Separator)))
+            .End(Last);
+    }
+
+    private void Watch(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        for (; _hitsSeen < _w.Hits.Count; _hitsSeen++)
+            if (_w.Hits[_hitsSeen].Hit is { Outcome: HitOutcome.Hit } hit) _hits.Add((_phase is 0 or 1 ? 1 : 2, hit.AttackId));
+        var running = player.Motor.Chain.Skill?.Id == KeySkills.WhirlId;
+        var idle = player.Motor.Chain.Skill is null && player.Motor.Chain.Step is null && LaunchWatch.Dummy(ctx).State.State == TargetState.Standing;
+        switch (_phase)
+        {
+            case 0 when running:
+                var window = SkillWindowBench.Window(ctx);
+                window.RemoveRune(0);
+                _removed = $"frame {ctx.Frame}: '{window.Message.Text}'";
+                if (RuneBench.Board(player).Slots[0] is not null) throw new ScenarioFailure($"the rune is still on the board: {_removed}");
+                _phase = 1;
+                break;
+            case 1 when idle:
+                // Ready again with full MP, back on the start spot, then key 3 once more.
+                SkillBench.Progress(ctx).User.Cooldowns.Start(KeySkills.WhirlId, 0);
+                GearBench.Mp(player).Refill();
+                player.Teleport(LaunchWatch.Start);
+                ctx.SendNextFrame(InputActions.Skill(Slot), true);
+                _pressedAt = ctx.Frame;
+                _phase = 2;
+                break;
+            case 2 when ctx.Frame == _pressedAt + 1:
+                ctx.SendNextFrame(InputActions.Skill(Slot), false);
+                _phase = 3;
+                break;
+            case 3 when idle && _hits.Any(h => h.Use == 2):
+                _phase = 4;
+                break;
+        }
+    }
+}
+
+/// <summary>
+/// A Mythic rune whose variant the load check refused (its id isn't the skill's) falls back to its Epic change, and the board
+/// tab says so: slot 1 names the Epic change ("hitboxes x1.3"), not "becomes". On the rune tab the 1 to 9 keys do nothing (they
+/// put a selected skill on the skillbar, which only the tree tab offers).
+/// </summary>
+public sealed class RuneRefusedVariantLineScenario : Scenario
+{
+    private const string BadVariant = "rune.test_bad_variant";
+    private string _setup = "";
+    private string _slotText = "";
+    private string _message = "";
+
+    public override string Name => "rune_refused_variant_line";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var lunge = SkillCatalog.Current.Skills.First(k => k.Id == KeySkills.LungeId);
+            var shipped = ItemLibrary.Current.Catalog;
+            var rune = new ItemData
+            {
+                Id = BadVariant, Name = "Bad Variant Rune", Kind = ItemKind.Rune,
+                Rune = new RuneData
+                {
+                    SkillId = KeySkills.LungeId, SetId = "set.iron_oath", Stats = [new ItemStats { SkillDamagePercent = 1 }],
+                    Changes = [null, null, null, new SkillModifier { Id = "rune", HitboxScale = 1.3f }],
+                    Variant = lunge with { Id = "warrior.lunge_other" },
+                },
+            };
+            var catalog = new ItemCatalog([.. shipped.Items, rune], shipped.Tuning, shipped.Enhancement);
+            LootSession.UseCatalog(catalog);
+            var refused = LootSession.RuneSkills.Problems.Where(p => p.StartsWith(BadVariant)).ToList();
+            var resolved = LootSession.RuneSkills.SkillAt(BadVariant, Rarity.Mythic)?.Rune;
+            _setup = $"catalog problems [{string.Join(" | ", catalog.Problems)}]; rune check [{string.Join(" | ", refused)}]; Mythic resolves to change {resolved?.Change?.HitboxScale}";
+            if (catalog.Problems.Count > 0 || refused.Count == 0 || resolved?.Change is null) throw new ScenarioFailure(_setup);
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            if (!SkillBench.Progress(ctx).Tree.IsLearned(KeySkills.LungeId)) KeySkills.LearnUnbound(ctx, KeySkills.LungeId);
+            RuneBench.Place(player, GearBench.Give(GearBench.Items(player), BadVariant, Rarity.Mythic).Id);
+        }, "a Mythic lunge rune whose variant is refused at the rune check, placed with the lunge learned")
+        .At(2, ctx =>
+        {
+            var window = RuneWindowBench.OpenBoard(ctx);
+            _slotText = window.RuneTab.SlotText(0);
+            _message = window.Message.Text;
+        }, "open the board tab")
+        .Tap(3, InputActions.Skill(1))
+        .Check(3, "slot 1 names the Epic change it fell back to, not a variant", ctx =>
+        {
+            ctx.Log($"{_setup}; slot 1 '{_slotText}'");
+            return _slotText.Contains("hitboxes x1.3") && !_slotText.Contains("becomes");
+        })
+        .Check(4, "key 1 on the rune tab left the window's message as it was", ctx =>
+        {
+            var window = SkillWindowBench.Window(ctx);
+            ctx.Log($"message before '{_message}', after '{window.Message.Text}'");
+            return window.IsOpen && window.ShowingRunes && window.Message.Text == _message;
+        })
+        .At(5, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
         .End(5);
 }
 

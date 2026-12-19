@@ -142,6 +142,8 @@ public partial class SkillWindow : GatedPanel
             GetViewport().SetInputAsHandled();
             return;
         }
+        // 1 to 9 put the selected skill on the skillbar, which only the skill tree tab offers.
+        if (ShowingRunes) return;
         for (var slot = 1; slot <= Skillbar.SlotCount; slot++)
         {
             if (!@event.IsActionPressed(InputActions.Skill(slot))) continue;

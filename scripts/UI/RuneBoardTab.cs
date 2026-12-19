@@ -171,14 +171,12 @@ public sealed class RuneBoardTab
     {
         var name = catalog.TryGet(item.DefinitionId, out var definition) && definition.Name.Length > 0 ? definition.Name : item.DefinitionId;
         var line = $"{name} ({item.Rarity}) · {SkillCatalog.Current.NameOf(rune.SkillId)} · {StatsText(rune.StatsAt(item.Rarity))}";
-        if (LootSession.RuneSkills.SkillAt(item.DefinitionId, item.Rarity) is null) return line;
-        if (item.Rarity == Rarity.Mythic && rune.Variant is not null)
-        {
-            var (variantName, description) = ItemLibrary.Current.VariantTexts.GetValueOrDefault(item.DefinitionId);
-            if (string.IsNullOrEmpty(variantName)) variantName = SkillCatalog.Current.NameOf(rune.SkillId);
-            return string.IsNullOrEmpty(description) ? $"{line} · becomes {variantName}" : $"{line} · becomes {variantName}: {description}";
-        }
-        return rune.ChangeAt(item.Rarity) is { } change ? $"{line} · {ChangeText(change)}" : line;
+        // From the checked data: a Mythic variant refused at load falls back to Epic's change, and so does its line.
+        if (LootSession.RuneSkills.SkillAt(item.DefinitionId, item.Rarity)?.Rune is not { } resolved) return line;
+        if (resolved.Change is { } change) return $"{line} · {ChangeText(change)}";
+        var (variantName, description) = ItemLibrary.Current.VariantTexts.GetValueOrDefault(item.DefinitionId);
+        if (string.IsNullOrEmpty(variantName)) variantName = SkillCatalog.Current.NameOf(rune.SkillId);
+        return string.IsNullOrEmpty(description) ? $"{line} · becomes {variantName}" : $"{line} · becomes {variantName}: {description}";
     }
 
     /// <summary>A Rare or Epic hit change, for example "hitboxes x1.15, launch +0.1" (placeholder text).</summary>

@@ -519,6 +519,26 @@ public class RuneBoardTests
     }
 
     [Fact]
+    public void The_board_view_shows_a_filled_slot_whose_item_has_no_rune_data_as_an_unknown_rune_not_as_empty()
+    {
+        var s = New();
+        s.Learn("test.s1");
+        s.Place("rune.one_1");
+        // No request can put an item the catalog doesn't know on the board (a later loader might), so the slot is set directly.
+        var stranger = s.Inventory.Ids.Issue(new ItemData { Id = "rune.not_in_catalog", Name = "?", Kind = ItemKind.Rune }, Rarity.Common);
+        var slots = (ItemInstance?[])typeof(RuneBoard).GetField("_slots", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(s.Board)!;
+        slots[1] = stranger;
+
+        Assert.Equal(RuneSlotStatus.Empty, s.Board.SlotStatus(1, s.Tree.IsLearned));
+        var view = RuneBoardView.Build(s.Board, s.Tree.IsLearned, runActive: false);
+        Assert.Equal([RuneSlotShown.Counts, RuneSlotShown.UnknownRune, RuneSlotShown.Empty], view.Slots.Take(3).Select(r => r.Shown));
+        Assert.Same(stranger, view.Slots[1].Item);
+        Assert.Null(view.Slots[1].Rune);
+        // It can still be taken off, like any placed item.
+        Assert.Equal(ItemRefusal.None, view.Slots[1].Remove);
+    }
+
+    [Fact]
     public void The_board_views_set_preview_marks_the_three_piece_bonus_once_the_third_rune_of_the_set_counts()
     {
         var s = New();

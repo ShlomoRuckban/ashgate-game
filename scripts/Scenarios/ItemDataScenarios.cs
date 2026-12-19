@@ -12,7 +12,8 @@ namespace Ashgate.Scenarios;
 /// <summary>
 /// The game loads the shipped item data with its own resource classes (<see cref="ItemLibrary"/>): every item, the tunings and
 /// every drop table load without a sanitizing line; every equipment slot has gear; the enhancement material is a material; each
-/// enemy kind's table and the dungeon's chest table are the checked ones, and rolling them gives only known items.
+/// enemy kind's table and the dungeon's chest table (<see cref="ItemLibrary.Data.ChestTableOf"/>) are the checked ones, and rolling
+/// them gives only known items; a chest table built in code is checked as a chest table.
 /// </summary>
 public sealed class ItemDataLoadedScenario : Scenario
 {
@@ -50,12 +51,26 @@ public sealed class ItemDataLoadedScenario : Scenario
         {
             var data = ItemLibrary.Current;
             if (ctx.Scene is not DungeonRun { ChestTable: { } chestData }) return false;
-            var chest = data.TableOf(chestData, "chest");
+            var chest = data.ChestTableOf(chestData);
+            if (!ReferenceEquals(chest, data.ChestTableOf(chestData)) || chest.NothingWeight != 0) return false;
             var boss = data.DropsOf(GD.Load<EnemyKindData>($"{ItemLibrary.EnemiesDir}/boss.tres"));
             var rng = new LootRng(1);
             var drops = Enumerable.Range(0, 50).SelectMany(_ => chest.Roll(rng, data.Catalog).Concat(boss.Roll(rng, data.Catalog))).ToList();
             ctx.Log($"chest {chest.Rolls} rolls; 50 chest and boss rolls gave {drops.Count} drops of {drops.Select(d => d.DefinitionId).Distinct().Count()} items");
             return !chest.DropsNothing && drops.Count > 0 && drops.All(d => data.Catalog.TryGet(d.DefinitionId, out _));
+        })
+        .Check(1, "a chest table built in code is checked as a chest table: no nothing weight, at least one roll", ctx =>
+        {
+            var raw = new DropTableData
+            {
+                Rolls = 0,
+                NothingWeight = 5,
+                Entries = [new DropEntryData { ItemId = ItemLibrary.Current.Catalog.Enhancement.MaterialId, Weight = 1 }],
+            };
+            var chest = ItemLibrary.Current.ChestTableOf(raw);
+            var refused = ItemLibrary.Current.ChestTableOf(new DropTableData { Entries = [] });
+            ctx.Log($"built in code: nothing weight {chest.NothingWeight}, {chest.Rolls} rolls; refused table drops nothing {refused.DropsNothing}");
+            return chest.NothingWeight == 0 && chest.Rolls == 1 && !chest.DropsNothing && refused.DropsNothing;
         })
         .End(2);
 }

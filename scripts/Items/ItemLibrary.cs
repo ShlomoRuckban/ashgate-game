@@ -12,7 +12,7 @@ namespace Ashgate.Items;
 /// <see cref="ItemCatalog"/> with the item tuning (<c>config/item_tuning.tres</c>) and the enhancement tuning
 /// (<c>config/enhancement.tres</c>), and every drop table checked against that catalog: each enemy kind's in
 /// <c>config/enemies/</c> (<see cref="EnemyKindData.Drops"/>) and each dungeon chest table in <c>config/loot/</c> (as a chest table,
-/// <see cref="RunChests.TrySanitizeTable"/>). A missing or
+/// <see cref="RunChests.TrySanitizeTable"/>; read it with <see cref="Data.ChestTableOf"/>). A missing or
 /// broken file falls back to the defaults, and every sanitizing line (a table naming an unknown item among them) goes to
 /// <see cref="Data.Problems"/>, also pushed as a warning.
 /// </summary>
@@ -44,6 +44,23 @@ public static class ItemLibrary
 
         /// <summary>The sanitized drop table of an enemy kind; a kind without one drops nothing.</summary>
         public DropTable DropsOf(EnemyKindData? kind) => TableOf(kind?.Drops, $"{KindName(kind)} drops");
+
+        // Chest tables apart from the plain ones: one resource must not read as a chest table here and a plain table in TableOf.
+        internal readonly Dictionary<DropTableData, DropTable> ChestTables = new(ReferenceEqualityComparer.Instance);
+
+        /// <summary>
+        /// <paramref name="data"/> as a chest table (<see cref="RunChests.TrySanitizeTable"/>): the one checked at load, or checked
+        /// now with its lines pushed as warnings. None, or a refused table: an empty table, so no chest drops anything.
+        /// </summary>
+        public DropTable ChestTableOf(DropTableData? data)
+        {
+            if (data is null) return new DropTable { Rolls = 0 };
+            if (ChestTables.TryGetValue(data, out var table)) return table;
+            table = SanitizeChest(data, Catalog, ChestName(data), out var problems);
+            foreach (var line in problems) GD.PushWarning($"[items] {line}");
+            Kept.Add(data);
+            return ChestTables[data] = table;
+        }
     }
 
     private static Data? _current;
@@ -88,15 +105,19 @@ public static class ItemLibrary
                 problems.Add($"{LootDir}/{file} is not a drop table; skipped");
                 continue;
             }
-            // A refused chest table (no weighted entry) stays out of the checked tables; its line says why.
-            if (RunChests.TrySanitizeTable(chest.ToTable(), catalog, $"{LootDir}/{file}", out var chestTable, out var lines))
-                data.Tables[chest] = chestTable;
+            data.ChestTables[chest] = SanitizeChest(chest, catalog, $"{LootDir}/{file}", out var lines);
             problems.AddRange(lines);
         }
 
         foreach (var line in problems) GD.PushWarning($"[items] {line}");
         return data;
     }
+
+    /// <summary>A refused chest table (no weighted entry) becomes an empty one; its line says why.</summary>
+    private static DropTable SanitizeChest(DropTableData data, ItemCatalog catalog, string name, out List<string> problems) =>
+        RunChests.TrySanitizeTable(data.ToTable(), catalog, name, out var table, out problems) ? table : new DropTable { Rolls = 0 };
+
+    private static string ChestName(DropTableData data) => data.ResourcePath.Length > 0 ? data.ResourcePath : "(chest table built in code)";
 
     private static string KindName(EnemyKindData? kind) =>
         kind is null ? "(no kind)" : kind.ResourcePath.Length > 0 ? kind.ResourcePath.GetFile().GetBaseName() : "(kind built in code)";

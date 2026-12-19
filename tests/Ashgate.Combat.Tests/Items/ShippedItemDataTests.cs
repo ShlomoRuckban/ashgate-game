@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
 using Ashgate.Combat.Progress;
@@ -79,6 +80,29 @@ public class ShippedItemDataTests(ITestOutputHelper output)
         Assert.Equal(2, tables.Keys.Count(IsBoss));
     }
 
+    /// <summary>The game checks chest tables as chest tables only in <c>config/loot/</c>, so a scene's chest table must be one of those files.</summary>
+    [Fact]
+    public void Every_chest_table_a_scene_sets_is_a_file_in_config_loot()
+    {
+        var root = Path.GetDirectoryName(ShippedSkills.ConfigDir)!;
+        var found = 0;
+        foreach (var path in Directory.GetFiles(Path.Combine(root, "scenes"), "*.tscn", SearchOption.AllDirectories))
+        {
+            var text = File.ReadAllText(path);
+            foreach (Match use in Regex.Matches(text, @"^ChestTable = (.+)$", RegexOptions.Multiline))
+            {
+                found++;
+                var value = use.Groups[1].Value.Trim();
+                var id = Regex.Match(value, "^ExtResource\\(\"([^\"]+)\"\\)$");
+                Assert.True(id.Success, $"{path}: ChestTable = {value} is not a file");
+                var ext = Regex.Match(text, $"^\\[ext_resource [^\\]]*path=\"([^\"]+)\"[^\\]]*id=\"{Regex.Escape(id.Groups[1].Value)}\"\\]", RegexOptions.Multiline);
+                Assert.True(ext.Success, $"{path}: no ext_resource {id.Groups[1].Value}");
+                Assert.StartsWith("res://config/loot/", ext.Groups[1].Value);
+            }
+        }
+        Assert.True(found >= 1, "expected the dungeon scene's chest table");
+    }
+
     [Fact]
     public void Every_equipment_slot_has_at_least_one_gear_item()
     {
@@ -107,6 +131,20 @@ public class ShippedItemDataTests(ITestOutputHelper output)
             Assert.True(Values(common).Max() >= MinCommonStat, $"{item.Id}: largest Common stat {Values(common).Max()}, below {MinCommonStat}");
             Assert.True(Values(plusOne).Zip(Values(common)).Any(p => p.First > p.Second), $"{item.Id}: +1 moves no stat");
         }
+    }
+
+    /// <summary>A rarer copy of an item is never just the same item: each step up raises at least one stat and lowers none.</summary>
+    [Fact]
+    public void Every_step_up_in_rarity_raises_a_stat_of_every_gear_item()
+    {
+        var catalog = ShippedItems.Catalog();
+        foreach (var item in catalog.Items.Where(i => i.Kind == ItemKind.Gear))
+            for (var r = Rarity.Common; r < Rarity.Mythic; r++)
+            {
+                var (lower, higher) = (Values(item.StatsAt(r)), Values(item.StatsAt(r + 1)));
+                Assert.True(higher.Zip(lower).All(p => p.First >= p.Second) && higher.Zip(lower).Any(p => p.First > p.Second),
+                    $"{item.Id}: {r + 1} [{string.Join(", ", higher)}] doesn't raise a stat over {r} [{string.Join(", ", lower)}]");
+            }
     }
 
     /// <summary>Shipped gear reaches the caps only near the top level, so enhancement still matters on a full Mythic set.</summary>

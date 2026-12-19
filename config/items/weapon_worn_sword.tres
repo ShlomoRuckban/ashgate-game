@@ -13,15 +13,17 @@ SkillDamagePercent = 6
 
 [sub_resource type="Resource" id="Resource_rare"]
 script = ExtResource("2_stats")
-SkillDamagePercent = 6
+SkillDamagePercent = 7
 
 [sub_resource type="Resource" id="Resource_epic"]
 script = ExtResource("2_stats")
 SkillDamagePercent = 7
+SkillMpCostCutPercent = 1
 
 [sub_resource type="Resource" id="Resource_mythic"]
 script = ExtResource("2_stats")
 SkillDamagePercent = 8
+SkillMpCostCutPercent = 1
 
 [resource]
 script = ExtResource("1_item")

@@ -5,23 +5,23 @@
 
 [sub_resource type="Resource" id="Resource_common"]
 script = ExtResource("2_stats")
-MaxMp = 6
+MaxMp = 5
 
 [sub_resource type="Resource" id="Resource_uncommon"]
 script = ExtResource("2_stats")
-MaxMp = 8
+MaxMp = 6
 
 [sub_resource type="Resource" id="Resource_rare"]
 script = ExtResource("2_stats")
-MaxMp = 9
+MaxMp = 7
 
 [sub_resource type="Resource" id="Resource_epic"]
 script = ExtResource("2_stats")
-MaxMp = 11
+MaxMp = 9
 
 [sub_resource type="Resource" id="Resource_mythic"]
 script = ExtResource("2_stats")
-MaxMp = 13
+MaxMp = 10
 
 [resource]
 script = ExtResource("1_item")

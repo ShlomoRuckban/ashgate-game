@@ -5,33 +5,28 @@
 
 [sub_resource type="Resource" id="Resource_common"]
 script = ExtResource("2_stats")
-SkillMpCostCutPercent = 1
-WrathRollMinAdd = 200
-WrathRollMaxAdd = 150
+WrathRollMinAdd = 40
+WrathRollMaxAdd = 30
 
 [sub_resource type="Resource" id="Resource_uncommon"]
 script = ExtResource("2_stats")
-SkillMpCostCutPercent = 1
-WrathRollMinAdd = 300
-WrathRollMaxAdd = 200
+WrathRollMinAdd = 70
+WrathRollMaxAdd = 55
 
 [sub_resource type="Resource" id="Resource_rare"]
 script = ExtResource("2_stats")
-SkillMpCostCutPercent = 2
-WrathRollMinAdd = 400
-WrathRollMaxAdd = 275
+WrathRollMinAdd = 100
+WrathRollMaxAdd = 80
 
 [sub_resource type="Resource" id="Resource_epic"]
 script = ExtResource("2_stats")
-SkillMpCostCutPercent = 2
-WrathRollMinAdd = 500
-WrathRollMaxAdd = 350
+WrathRollMinAdd = 130
+WrathRollMaxAdd = 105
 
 [sub_resource type="Resource" id="Resource_mythic"]
 script = ExtResource("2_stats")
-SkillMpCostCutPercent = 3
-WrathRollMinAdd = 600
-WrathRollMaxAdd = 425
+WrathRollMinAdd = 160
+WrathRollMaxAdd = 130
 
 [resource]
 script = ExtResource("1_item")

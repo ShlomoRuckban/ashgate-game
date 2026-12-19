@@ -18,11 +18,8 @@ internal static partial class ShippedItems
 
     public const string TableScript = "res://scripts/Items/DropTableData.cs";
 
-    /// <summary>
-    /// The enhancement level the data checks give the shipped gear. Plan: +0 for now; the enhancement task in the game moves it to
-    /// <see cref="EnhancementTuning.MaxLevel"/>.
-    /// </summary>
-    public const int CheckedGearLevel = 0;
+    /// <summary>The enhancement level the data checks give the shipped gear: the shipped max level, the strongest case.</summary>
+    public static int CheckedGearLevel => Enhancement().MaxLevel;
 
     public static string ItemsDir => Path.Combine(ShippedSkills.ConfigDir, "items");
 
@@ -159,16 +156,17 @@ internal static partial class ShippedItems
 
     /// <summary>
     /// The strongest gear the shipped items allow, raw (not capped): for each equipment slot, the highest value of each stat over
-    /// the slot's items at <paramref name="rarity"/> and enhancement <paramref name="level"/>, summed over the slots. Never weaker
+    /// the slot's items at <paramref name="rarity"/> and enhancement <paramref name="level"/> (default <see cref="CheckedGearLevel"/>), summed over the slots. Never weaker
     /// than any set one player can wear (one item per slot), so a check that holds for it holds for every set.
     /// </summary>
-    public static ItemStats StrongestGearSum(ItemCatalog catalog, Rarity rarity = Rarity.Mythic, int level = CheckedGearLevel)
+    public static ItemStats StrongestGearSum(ItemCatalog catalog, Rarity rarity = Rarity.Mythic, int? level = null)
     {
+        var at = level ?? CheckedGearLevel;
         var sum = ItemStats.None;
         foreach (var slot in catalog.Tuning.EquipmentSlots)
         {
             var stats = catalog.Items.Where(i => i.Kind == ItemKind.Gear && i.Slot == slot)
-                .Select(i => catalog.Enhancement.Scaled(i.StatsAt(rarity), level)).ToList();
+                .Select(i => catalog.Enhancement.Scaled(i.StatsAt(rarity), at)).ToList();
             if (stats.Count == 0) continue;
             sum = sum.Plus(new ItemStats
             {
@@ -187,7 +185,7 @@ internal static partial class ShippedItems
     /// What the player takes from <see cref="StrongestGearSum"/> once the caps apply (<see cref="ItemTuning.Capped(ItemStats, RuneBoardEffects, int)"/>,
     /// no runes), with the shipped base MP pool.
     /// </summary>
-    public static ItemTotals StrongestGear(Rarity rarity = Rarity.Mythic, int level = CheckedGearLevel)
+    public static ItemTotals StrongestGear(Rarity rarity = Rarity.Mythic, int? level = null)
     {
         var catalog = Catalog();
         return catalog.Tuning.Capped(StrongestGearSum(catalog, rarity, level), RuneBoardEffects.None, ShippedSkills.Mp().MaxMp);

@@ -151,7 +151,7 @@ public class DropTableTests
 
         var always = Clean(new DropTable { Rolls = 5, Entries = [new DropEntry { ItemId = "rune.test_rune", Weight = 1 }] });
         Assert.Equal(5, always.Roll(rng, Catalog).Count);
-        Assert.Empty(Clean(always with { Rolls = 0 }).Roll(rng, Catalog));
+        Assert.Empty((always with { Rolls = 0 }).Roll(rng, Catalog));
     }
 
     public static TheoryData<string, DropTable, string> BadValues => new()
@@ -167,7 +167,9 @@ public class DropTableTests
         { "count above the stack", Replacing(new DropEntry { ItemId = "material.test_dust", MinCount = 2, MaxCount = 9 }), "entry material.test_dust count range 2 to 9 must be 1 to its stack of 5; using 2 to 5" },
         { "count on gear", Replacing(new DropEntry { ItemId = "gear.test_sword", MaxCount = 2 }), "entry gear.test_sword count range 1 to 2 must be 1 for Gear; using 1" },
         { "too many rarity weights", Table with { RarityWeights = [1, 1, 1, 1, 1, 1] }, "RarityWeights has 6 entries, one per rarity at most (5); the rest are dropped" },
-        { "rarity weight below 0", Table with { RarityWeights = [1, -1] }, "RarityWeights Uncommon -1 must be at least 0; using 0" },
+        { "rarity weight below 0", Table with { RarityWeights = [1, -1, 0, 0, 0] }, "RarityWeights Uncommon -1 must be at least 0; using 0" },
+        { "fewer rarity weights than rarities", Table with { RarityWeights = [5, 3, 1] }, "RarityWeights has 3 entries, one per rarity (5); the missing ones are 0" },
+        { "no rolls", Table with { Rolls = 0 }, "Rolls 0: it never rolls, so it drops nothing" },
         { "no rarity weight with gear", Table with { RarityWeights = [] }, "RarityWeights has no weight but gear or runes can drop; using Common only" },
         { "item listed twice", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "gear.test_sword", Weight = 5 }] }, "lists gear.test_sword twice; the second entry is dropped" },
         { "weightless entry before a weighted one", Table with { Entries = [.. Table.Entries, new DropEntry { ItemId = "material.test_dust", Weight = 3 }] }, "lists material.test_dust twice; the earlier entry has no weight and is dropped" },
@@ -181,8 +183,8 @@ public class DropTableTests
         Assert.Equal($"test {line}", Sanitize(raw, out var table));
         Assert.NotEmpty(what);
         table.Sanitized(Catalog, "test", out var again);
-        // Only the warning that a table drops nothing comes back; every fixed value stays fixed.
-        Assert.All(again, a => Assert.Equal("test has no entry with a weight, so it drops nothing", a));
+        // Only a warning that the table drops nothing comes back; every fixed value stays fixed.
+        Assert.All(again, a => Assert.EndsWith("so it drops nothing", a));
     }
 
     [Fact]

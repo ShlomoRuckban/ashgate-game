@@ -49,32 +49,32 @@ MaxCount = 2
 [sub_resource type="Resource" id="Resource_drop_worn_sword"]
 script = ExtResource("drop_entry")
 ItemId = "gear.worn_sword"
-Weight = 2
+Weight = 1
 
 [sub_resource type="Resource" id="Resource_drop_worn_shield"]
 script = ExtResource("drop_entry")
 ItemId = "gear.worn_shield"
-Weight = 2
+Weight = 1
 
 [sub_resource type="Resource" id="Resource_drop_worn_helm"]
 script = ExtResource("drop_entry")
 ItemId = "gear.worn_helm"
-Weight = 2
+Weight = 1
 
 [sub_resource type="Resource" id="Resource_drop_padded_coat"]
 script = ExtResource("drop_entry")
 ItemId = "gear.padded_coat"
-Weight = 2
+Weight = 1
 
 [sub_resource type="Resource" id="Resource_drop_leather_gloves"]
 script = ExtResource("drop_entry")
 ItemId = "gear.leather_gloves"
-Weight = 2
+Weight = 1
 
 [sub_resource type="Resource" id="Resource_drop_leather_boots"]
 script = ExtResource("drop_entry")
 ItemId = "gear.leather_boots"
-Weight = 2
+Weight = 1
 
 [sub_resource type="Resource" id="Resource_drops"]
 script = ExtResource("drop_table")

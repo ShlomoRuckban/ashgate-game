@@ -98,7 +98,8 @@ public class GearDataCheckTests(ITestOutputHelper output)
 
     /// <summary>
     /// Gear raises max MP and cuts MP costs and cooldowns: at the level cap with every passive at max rank, a full pool still
-    /// empties within <see cref="SkillFeelTuning.MaxSustainedSecondsAtCap"/> at each rotation's sustained drain.
+    /// empties within <see cref="SkillFeelTuning.MaxSustainedSecondsAtCap"/> at each rotation's sustained drain. The pool takes
+    /// the most max MP gear may ever add (<see cref="ItemTuning.GearMaxMpCapPercent"/>), so stronger gear can't break the bound.
     /// </summary>
     [Fact]
     public void With_the_strongest_gear_a_full_pool_lasts_at_most_the_level_caps_bound()
@@ -107,9 +108,11 @@ public class GearDataCheckTests(ITestOutputHelper output)
         var feel = ShippedSkills.Feel();
         var mp = ShippedSkills.Mp();
         var gear = ShippedItems.StrongestGear();
+        var gearMpCap = mp.MaxMp * ShippedItems.Tuning().GearMaxMpCapPercent / 100;
+        Assert.True(gear.Stats.MaxMp <= gearMpCap, $"gear max MP +{gear.Stats.MaxMp} over its cap +{gearMpCap}");
         foreach (var set in ShippedSkills.BranchSets(skills))
         {
-            var pool = mp.MaxMp + ShippedSkills.Levels().MaxMpBonusAt(LevelTuning.LevelCap) + PassiveEffects.AtMaxRank(set).MaxMp + gear.Stats.MaxMp;
+            var pool = mp.MaxMp + ShippedSkills.Levels().MaxMpBonusAt(LevelTuning.LevelCap) + PassiveEffects.AtMaxRank(set).MaxMp + gearMpCap;
             foreach (var r in SkillFeel.RotationDrains(set, pool, mp.RegenPerSecond, feel, gear.SkillEffects))
             {
                 output.WriteLine($"{Name(set)} with gear, rotation at {r.Name}: {r.DrainPerSecond:F1} MP/s - regen {mp.RegenPerSecond}, "

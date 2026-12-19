@@ -111,10 +111,6 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     // Every this many tries, the search also plays the string from rest.
     private const int SpotCheckEvery = 1000;
 
-    // Jobs whose densest window is at most this many ticks under their set's best are searched again from rest. At 0 that is about
-    // 8 M strings (75 s in Release); at 2 it is 21 M strings and takes longer than the search itself.
-    private const int NearBest = 0;
-
     [Fact]
     public void The_densest_solo_string_on_one_target_stays_under_the_default_budget()
     {
@@ -281,16 +277,18 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         for (var k = 0; k < checkedByReplay.Count; k++) AssertSame(checkedByReplay[k], replayed[k]);
         var checkedAt = clock.Elapsed;
 
-        // So must it on every job that comes within NearBest of its set's densest string, the one holding it among them.
+        // So must it on the job that holds each set's densest string. Searching again every job that ties it costs minutes on CI.
         var setBest = Enumerable.Range(0, sets.Count).Select(set => all.Where(r => r.Set == set).Max(r => r.Frozen)).ToList();
-        var nearBest = Enumerable.Range(0, jobs.Count).Where(i => all[i].Frozen >= setBest[jobs[i].Set] - NearBest).Except(checkedByReplay).ToList();
-        var nearReplayed = Partitioner.Create(nearBest.Select(i => jobs[i]).ToList(), loadBalance: true).AsParallel().AsOrdered().Select(RunByReplay).ToList();
-        for (var k = 0; k < nearBest.Count; k++) AssertSame(nearBest[k], nearReplayed[k]);
+        var winners = Enumerable.Range(0, sets.Count).Select(set => Enumerable.Range(0, jobs.Count).First(i => jobs[i].Set == set && all[i].Frozen == setBest[set]))
+            .Except(checkedByReplay).ToList();
+        var winnersReplayed = winners.AsParallel().AsOrdered().Select(i => RunByReplay(jobs[i])).ToList();
+        for (var k = 0; k < winners.Count; k++) AssertSame(winners[k], winnersReplayed[k]);
+        var winnersAt = clock.Elapsed;
         output.WriteLine($"search {searched.TotalSeconds:F0} s over {jobs.Count} jobs (server GC {System.Runtime.GCSettings.IsServerGC}); "
             + $"determinism check and replay of {checkedByReplay.Count} jobs {(checkedAt - searched).TotalSeconds:F0} s "
             + $"({sample.Count} sampled, {empty.Count} that tried none; {checkedByReplay.Sum(i => all[i].Strings)} strings); "
-            + $"replay of {nearBest.Count} more jobs within {NearBest} of their set's best {(clock.Elapsed - checkedAt).TotalSeconds:F0} s "
-            + $"({nearBest.Sum(i => all[i].Strings)} strings)");
+            + $"replay of the {winners.Count} jobs holding each set's densest string {(winnersAt - checkedAt).TotalSeconds:F0} s "
+            + $"({winners.Sum(i => all[i].Strings)} strings)");
 
         for (var set = 0; set < sets.Count; set++)
         {

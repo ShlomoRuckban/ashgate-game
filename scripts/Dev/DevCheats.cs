@@ -345,8 +345,14 @@ public static class DevCheats
             if (!catalog.TryGet(args[0], out var definition))
                 return CommandResult.Error($"Unknown item '{args[0]}'. Items: {string.Join(", ", catalog.Items.Select(i => i.Id).Order(StringComparer.Ordinal))}.");
             var rarity = Rarity.Common;
-            if (args.Count >= 2 && !Enum.TryParse(args[1], ignoreCase: true, out rarity) || !Enum.IsDefined(rarity))
-                throw new CommandArgException($"Rarity must be one of {string.Join(", ", Rarities.All.Select(r => r.ToString().ToLowerInvariant()))}.");
+            if (args.Count >= 2)
+            {
+                // Names only: Enum.TryParse would also take numbers and comma lists.
+                var named = Rarities.All.Where(r => string.Equals(r.ToString(), args[1], StringComparison.OrdinalIgnoreCase)).ToList();
+                if (named.Count != 1)
+                    throw new CommandArgException($"Rarity must be one of {string.Join(", ", Rarities.All.Select(r => r.ToString().ToLowerInvariant()))}.");
+                rarity = named[0];
+            }
             // A material always has its definition's rarity.
             if (definition.Kind == ItemKind.Material) rarity = definition.Rarity;
             var count = args.Count == 3 ? WholeNumber(args, 2) : 1;
@@ -364,6 +370,8 @@ public static class DevCheats
         {
             args.ExpectCount(1);
             if (LocalItems() is not { } items) return CommandResult.Error(NoPlayer);
+            // The worn items' level is otherwise pushed at the start of a tick: push it now so a level set this tick counts.
+            PlayerController.Local?.SyncItems();
             var slot = items.Inventory.Slots.ToList().FindIndex(i => i?.DefinitionId == args[0]);
             if (slot < 0) return CommandResult.Error($"No '{args[0]}' in the inventory (see items).");
             var refusal = items.Equipment.TryEquip(slot);
@@ -400,11 +408,13 @@ public static class DevCheats
             var session = LootSession.Current;
             if (args.Count == 0)
                 return CommandResult.Success($"Session seed {(session.SessionSeedIfSet is { } current ? current.ToString(CultureInfo.InvariantCulture) : "not drawn yet")}; "
+                    + $"{(session.RunSeed is { } run ? $"run {run.ToString(CultureInfo.InvariantCulture)}" : "no run")}; "
                     + $"next run {(session.NextRunSeed is { } next ? next.ToString(CultureInfo.InvariantCulture) : "draws one")}.");
             if (!ulong.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var seed))
                 throw new CommandArgException($"'{args[0]}' is not a whole number from 0 to {ulong.MaxValue}.");
             session.SetSeed(seed);
-            return CommandResult.Success($"Loot seed {seed}: the session, every player's enhancement and the next run.");
+            var keeps = session.RunSeed is { } running ? $"; this run keeps {running.ToString(CultureInfo.InvariantCulture)}" : "";
+            return CommandResult.Success($"Loot seed {seed}: the session, every player's enhancement and the next run{keeps}.");
         }));
     }
 

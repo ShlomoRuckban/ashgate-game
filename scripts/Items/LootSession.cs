@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
@@ -17,7 +18,10 @@ namespace Ashgate.Items;
 public static class LootSession
 {
     private static ItemSession? _current;
-    private static readonly Dictionary<EnemyKindData, DropTable> DropOverrides = new(ReferenceEqualityComparer.Instance);
+    // Keyed by the kind's file, so a kind loaded again (another scene, another instance) keeps its override; a kind with
+    // no file is keyed by the object.
+    private static readonly Dictionary<string, DropTable> DropOverrides = new(StringComparer.Ordinal);
+    private static readonly Dictionary<EnemyKindData, DropTable> UnsavedDropOverrides = new(ReferenceEqualityComparer.Instance);
     private static DropTable? _chestOverride;
     private static bool _hasChestOverride;
 
@@ -32,17 +36,27 @@ public static class LootSession
     /// </summary>
     public static void SetSeed(ulong seed) => Current.SetSeed(seed);
 
-    /// <summary>A new, empty session on <paramref name="catalog"/> (scenarios that need test items); table overrides are kept.</summary>
-    public static void UseCatalog(ItemCatalog catalog) => _current = new ItemSession(catalog, DrawSeed);
+    /// <summary>
+    /// A new, empty session on <paramref name="catalog"/> (scenarios that need test items). Table overrides are cleared: they
+    /// were checked against the old items, so set them after this.
+    /// </summary>
+    public static void UseCatalog(ItemCatalog catalog)
+    {
+        ClearOverrides();
+        _current = new ItemSession(catalog, DrawSeed);
+    }
 
     /// <summary>
     /// Replaces <paramref name="kind"/>'s drop table for the session with <paramref name="table"/>, sanitized against the
-    /// session's items (its lines pushed as warnings). Enemies of the kind roll it from then on.
+    /// session's items (its lines pushed as warnings). Enemies of the kind roll it from then on, in every scene: a kind from a
+    /// file is matched by its file path.
     /// </summary>
     public static void SetDrops(EnemyKindData kind, DropTable table)
     {
-        var name = $"{(kind.ResourcePath.Length > 0 ? kind.ResourcePath : "enemy kind")} drops (session override)";
-        DropOverrides[kind] = table.Sanitized(Current.Catalog, name, out var problems);
+        var path = kind.ResourcePath ?? "";
+        var sanitized = table.Sanitized(Current.Catalog, $"{(path.Length > 0 ? path : "enemy kind")} drops (session override)", out var problems);
+        if (path.Length > 0) DropOverrides[path] = sanitized;
+        else UnsavedDropOverrides[kind] = sanitized;
         foreach (var line in problems) GD.PushWarning($"[items] {line}");
     }
 
@@ -60,8 +74,13 @@ public static class LootSession
     }
 
     /// <summary><paramref name="kind"/>'s drop table: the session's override, or the loaded one (none drops nothing).</summary>
-    public static DropTable DropsOf(EnemyKindData? kind) =>
-        kind is not null && DropOverrides.TryGetValue(kind, out var table) ? table : ItemLibrary.Current.DropsOf(kind);
+    public static DropTable DropsOf(EnemyKindData? kind)
+    {
+        if (kind is null) return ItemLibrary.Current.DropsOf(kind);
+        var path = kind.ResourcePath ?? "";
+        var found = path.Length > 0 ? DropOverrides.TryGetValue(path, out var table) : UnsavedDropOverrides.TryGetValue(kind, out table);
+        return found ? table! : ItemLibrary.Current.DropsOf(kind);
+    }
 
     /// <summary>A dungeon's chest table: the session's override, or <paramref name="data"/> as a chest table (null: none).</summary>
     public static DropTable? ChestTableOf(DropTableData? data) => _hasChestOverride ? _chestOverride : ItemLibrary.Current.ChestTableOf(data);
@@ -76,7 +95,13 @@ public static class LootSession
     public static void Reset()
     {
         _current = null;
+        ClearOverrides();
+    }
+
+    private static void ClearOverrides()
+    {
         DropOverrides.Clear();
+        UnsavedDropOverrides.Clear();
         _chestOverride = null;
         _hasChestOverride = false;
     }

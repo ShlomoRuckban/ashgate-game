@@ -34,6 +34,7 @@ internal static class GearBench
     public const int BladeDamagePercent = 50;
     public const string WrathGloves = "gear.test_wrath_gloves";
     public const int GlovesWrathAdd = 1000;
+    public const string Level5Helm = "gear.test_level5_helm";
 
     public static ItemCatalog TestCatalog()
     {
@@ -45,6 +46,7 @@ internal static class GearBench
                 Gear(MpHelm, "head", new ItemStats { MaxMp = MpHelmMax }),
                 Gear(DamageBlade, "weapon", new ItemStats { SkillDamagePercent = BladeDamagePercent }),
                 Gear(WrathGloves, "hands", new ItemStats { WrathRollMinAdd = GlovesWrathAdd, WrathRollMaxAdd = GlovesWrathAdd }),
+                Gear(Level5Helm, "head", new ItemStats { MaxMp = 1 }) with { RequiredLevel = 5 },
             ],
             shipped.Tuning with { GearPercentCap = 100, GearMaxMpCapPercent = 100, WrathRollLowCapPercent = 50, WrathRollHighCapPercent = 60 },
             shipped.Enhancement);
@@ -523,7 +525,9 @@ public sealed class RunStartRefillsMpScenario : Scenario
 /// always the boots), a grunt killed after setting seed 4242 rolls the same drops as one killed after setting it again,
 /// and as one killed after <c>loot_seed 4242</c>; the drops are the replaced table's. Player 1's enhancement generator
 /// starts over from the seed. The next run starts with 4242; the run after it draws another seed from the global RNG; seed
-/// 777 set through the hook between runs is the third run's.
+/// 777 set through the hook between runs is the third run's. In the first run the grunt kind, loaded again as a new
+/// resource object, still rolls the table set in the test room. In the third run <c>loot_seed</c> shows the run's 777 and
+/// draws nothing, and <c>loot_seed 99</c> says the run keeps 777, which it does.
 /// </summary>
 public sealed class LootSeedScenario : Scenario
 {
@@ -538,6 +542,11 @@ public sealed class LootSeedScenario : Scenario
     private int _phase;
     private DungeonRun? _lastRun;
     private string _console = "";
+    private EnemyKindData? _gruntKind;
+    private string? _overrideInDungeon;
+    private bool _overrideKept;
+    private string? _inRun;
+    private bool _runShown;
 
     public override string Name => "loot_seed";
     public override string ScenePath => DungeonBench.TestRoom;
@@ -548,6 +557,7 @@ public sealed class LootSeedScenario : Scenario
             {
                 LaunchWatch.Player(ctx).GodMode = true;
                 var grunt = GruntBench.Spawn(ctx, new Vector3(6, 0, 8), "Grunt1");
+                _gruntKind = grunt.Kind!;
                 LootSession.SetDrops(grunt.Kind!, new DropTable
                 {
                     Rolls = 3,
@@ -584,6 +594,16 @@ public sealed class LootSeedScenario : Scenario
                 ctx.Log(string.Join(", ", _runs.Select(r => $"{r.Seed} (set {r.WasSet})")));
                 return _runs.Count == 3 && _runs[2] == (HookSeed, true);
             })
+            .Check(Last, "in the dungeon the grunt kind, loaded as a new object, still rolls the table set in the test room", ctx =>
+            {
+                ctx.Log(_overrideInDungeon ?? "the first run never started");
+                return _overrideKept;
+            })
+            .Check(Last, "during the third run loot_seed shows its seed and draws nothing; loot_seed 99 says the run keeps 777", ctx =>
+            {
+                ctx.Log(_inRun ?? "the third run never started");
+                return _runShown;
+            })
             .Check(Last, "loot_seed answered ok", ctx =>
             {
                 ctx.Log(_console);
@@ -612,6 +632,29 @@ public sealed class LootSeedScenario : Scenario
         return Enumerable.Range(0, 4).All(_ => copy.NextUInt64() == fresh.NextUInt64());
     }
 
+    private void CheckOverrideKept()
+    {
+        var path = _gruntKind?.ResourcePath ?? "";
+        var fresh = ResourceLoader.Load<EnemyKindData>(path, null, ResourceLoader.CacheMode.Ignore);
+        var table = LootSession.DropsOf(fresh);
+        _overrideInDungeon = $"kind {path}, new object {!ReferenceEquals(fresh, _gruntKind)} (path '{fresh?.ResourcePath}'), {table.Rolls} rolls of "
+            + string.Join(", ", table.Entries.Select(e => e?.ItemId));
+        _overrideKept = path.Length > 0 && fresh is not null && !ReferenceEquals(fresh, _gruntKind) && ReferenceEquals(table, LootSession.DropsOf(_gruntKind))
+            && table.Rolls == 3 && table.Entries.All(e => e?.ItemId == Boots);
+    }
+
+    private void ShowDuringRun(ScenarioContext ctx, DungeonRun run)
+    {
+        var session = LootSession.Current;
+        var before = (session.SessionSeedIfSet, session.NextRunSeed);
+        var shown = LevelConsoleScenario.Console(ctx).Submit("loot_seed");
+        var shownDrewNothing = (session.SessionSeedIfSet, session.NextRunSeed) == before;
+        var set = LevelConsoleScenario.Console(ctx).Submit("loot_seed 99");
+        _inRun = $"shown \"{shown.Message}\" (drew nothing {shownDrewNothing}); set \"{set.Message}\"; run seed then {session.RunSeed}, the run's {run.LootSeed}";
+        _runShown = shown.Ok && shown.Message.Contains($"run {HookSeed}") && shownDrewNothing
+            && set.Ok && set.Message.Contains($"this run keeps {HookSeed}") && session.RunSeed == HookSeed && run.LootSeed == HookSeed && session.NextRunSeed == 99;
+    }
+
     private void KillAndRoll(Enemy grunt)
     {
         grunt.Died += (enemy, _) =>
@@ -633,6 +676,8 @@ public sealed class LootSeedScenario : Scenario
             {
                 _runs.Add((seed, LootSession.Current.RunSeedWasSet));
                 _lastRun = run;
+                if (_runs.Count == 1) CheckOverrideKept();
+                if (_runs.Count == 3) ShowDuringRun(ctx, run);
                 if (_runs.Count < 3) run.ReturnToTestRoom();
                 return;
             }
@@ -691,12 +736,69 @@ public sealed class LootSeedShowScenario : Scenario
         })
         .End(2);
 }
+
+/// <summary>
+/// The console's <c>give</c> and <c>equip</c>: <c>give</c> takes only the five rarity names (a number or a comma list is
+/// refused); at level 1, <c>level 10</c>, <c>give</c> of a level-5 helm (test data) and <c>equip</c> in one step wear the
+/// helm, since <c>equip</c> checks the level set that same tick.
+/// </summary>
+public sealed class ConsoleGiveEquipScenario : Scenario
+{
+    private string _setup = "";
+    private bool _setupOk;
+    private string _rarities = "";
+    private bool _raritiesOk;
+    private string _equip = "";
+    private bool _equipped;
+
+    public override string Name => "console_give_equip";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            GearBench.UseTestItems();
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            _setup = $"level {player.SkillProgress?.Level.Level}, equipment level {items.Equipment.Level}";
+            _setupOk = player.SkillProgress?.Level.Level == 1 && items.Equipment.Level == 1;
+        }, "test items; the player at level 1")
+        .At(1, ctx =>
+        {
+            if (!_setupOk) throw new ScenarioFailure($"setup: {_setup}");
+            var console = LevelConsoleScenario.Console(ctx);
+            var items = GearBench.Items(LaunchWatch.Player(ctx));
+            var number = console.Submit("give gear.worn_sword 1");
+            var list = console.Submit("give gear.worn_sword 1,2");
+            var named = console.Submit("give gear.worn_sword Epic");
+            var swords = items.Inventory.Slots.Where(i => i?.DefinitionId == "gear.worn_sword").Select(i => i!.Rarity).ToList();
+            _rarities = $"'1': {number.Ok}; '1,2': {list.Ok}; 'Epic': {named.Ok} ({named.Message}); swords [{string.Join(", ", swords)}]";
+            _raritiesOk = !number.Ok && !list.Ok && named.Ok && swords.SequenceEqual([Rarity.Epic]);
+            var level = console.Submit("level 10");
+            var give = console.Submit($"give {GearBench.Level5Helm}");
+            var equip = console.Submit($"equip {GearBench.Level5Helm}");
+            _equip = $"level: {level.Ok}; give: {give.Ok}; equip: {equip.Ok} ({equip.Message})";
+            _equipped = level.Ok && give.Ok && equip.Ok && items.Equipment.In("head")?.DefinitionId == GearBench.Level5Helm;
+        }, "give with a number, a list and a name; then level 10, give and equip the level-5 helm in one step")
+        .Check(2, "give takes only rarity names", ctx =>
+        {
+            ctx.Log(_rarities);
+            return _raritiesOk;
+        })
+        .Check(2, "the level-5 helm is worn right after level 10 in the same step", ctx =>
+        {
+            ctx.Log(_equip);
+            return _equipped;
+        })
+        .End(2);
+}
 #endif
 
 /// <summary>
 /// The session's chest table hook: while a table is set through <see cref="LootSession.SetChestTable"/>, the dungeon's chest
 /// table is that one (checked as a chest table; here only the boots); null gives no chest table; <see cref="LootSession.Reset"/>
-/// brings back the loaded one.
+/// brings back the loaded one, and so does a new item list (<see cref="LootSession.UseCatalog"/>), which clears drop overrides too.
 /// </summary>
 public sealed class ChestTableOverrideScenario : Scenario
 {
@@ -720,5 +822,20 @@ public sealed class ChestTableOverrideScenario : Scenario
                 + $"reset is the loaded one {ReferenceEquals(reset, loaded)}");
             return set is { NothingWeight: 0 } && !ReferenceEquals(set, loaded) && set.Entries.Count == 1 && set.Entries[0]?.ItemId == Boots
                 && cleared is null && ReferenceEquals(reset, loaded);
+        })
+        .Check(1, "a new item list (UseCatalog) clears the chest and drop overrides checked against the old one", ctx =>
+        {
+            if (ctx.Scene is not DungeonRun { ChestTable: { } data } || ItemLibrary.Current.ChestTableOf(data) is not { } loaded)
+                throw new ScenarioFailure("the dungeon has no loaded chest table");
+            var grunt = GD.Load<EnemyKindData>($"{ItemLibrary.EnemiesDir}/grunt.tres");
+            var only = new[] { new DropEntry { ItemId = Boots, Weight = 1 } };
+            LootSession.SetChestTable(loaded with { Entries = only });
+            LootSession.SetDrops(grunt, new DropTable { Rolls = 1, Entries = only, RarityWeights = [20, 20, 20, 20, 20] });
+            var overridden = !ReferenceEquals(LootSession.ChestTableOf(data), loaded) && !ReferenceEquals(LootSession.DropsOf(grunt), ItemLibrary.Current.DropsOf(grunt));
+            LootSession.UseCatalog(GearBench.TestCatalog());
+            var chestBack = ReferenceEquals(LootSession.ChestTableOf(data), loaded);
+            var dropsBack = ReferenceEquals(LootSession.DropsOf(grunt), ItemLibrary.Current.DropsOf(grunt));
+            ctx.Log($"overridden {overridden}; after UseCatalog chest table loaded {chestBack}, grunt drops loaded {dropsBack}");
+            return overridden && chestBack && dropsBack;
         });
 }

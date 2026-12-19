@@ -32,7 +32,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## 2026-12-19: M6 first chat checkpoint
 
-- This chat ran M6.0 (#224) and the first part of the M6 split: M6.1a (#225), M6.1b (#226), M6.3a (#227), M6.5a (#228), M6.4a (#229), M6.2a (#230), M6.6a (#231), M6.1c (#232) and M6.5b (#233, 7 local agent rounds and 2 pr-reviewer rounds). It stopped with no M6 task PR open. "Next up" says where the second chat starts and lists the review hand-offs for its tasks.
+- This chat ran M6.0 (#224) and the first part of the M6 split: M6.1a (#225), M6.1b (#226), M6.3a (#227), M6.5a (#228), M6.4a (#229), M6.2a (#230), M6.6a (#231), M6.1c (#232) and M6.5b (#233, the longest review: 2 pr-reviewer rounds after many local fix rounds). It stopped with no M6 task PR open. "Next up" says where the second chat starts and lists the review hand-offs for its tasks.
 - **Review flow (SR, 2026-12-19):** test-runner checks the worker's logs for the exact head plus the PR's CI, and builds and tests again only when the logs are missing, are for another head or show a failure. Engine-only tasks skip local scenarios, since CI runs them. Tests use a shared lock wrapper. All written into `CLAUDE.md` ("Commands"), `.claude/skills/run-milestone/SKILL.md` (worker brief, review step 1) and `.claude/agents/test-runner.md`.
   - **Orchestrator choices on top**, named as such in those files:
     - every build, `dotnet test` and Godot run goes through the lock;
@@ -46,7 +46,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Its start and end lines name the commit, which test-runner checks.
   - Accepted, not fixed: a reused PID can make a dead owner look alive until the cap; under heavy load a waiter may fail to put back a lock it moved aside (never two holders in the trials); leftover `.stale`/`.new` folders.
 - **CI:** the `freeze-search` job (split out in M6.1c) fails unless its main test passed by name, since `dotnet test` exits 0 when a filter matches nothing.
-- **Review of this checkpoint (PR #234):** test-runner, plan-reviewer and designer ran until a clean round, then pr-reviewer. Most findings were in the lock script, each reproduced by the designer and fixed:
+- **Review of this checkpoint (PR #234):** test-runner, plan-reviewer and designer ran on every round until one was clean; pr-reviewer reviewed in between (its round 1 asked for this entry). Most findings were in the lock script, each reproduced by the designer and fixed:
   - two holders after a dead owner was cleared;
   - the lock never released (a `local` in the trap);
   - a killed owner's command still running;
@@ -56,7 +56,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   The rest were process text that said more than SR approved, and hand-off references. The PR body's "Review" section has the full list.
 - **Orchestrator lessons from this chat:**
   - M6.5b took the most rounds: the designer kept finding a data check that missed a plausible break (the best mix instead of the worst, the game loader not covered, a zero weight). Ask workers for the strongest form of a data check up front.
-  - Nobody, the orchestrator included, edits a worktree while its review agents run. Once during this PR's first round the orchestrator did, and the designer's probe ran a half-edited script (designer's round 1 report).
+  - The orchestrator edited this PR's worktree once during its first review round, and the designer's probe ran a half-edited script (designer's round 1 report). Lesson: keep a worktree still while its review agents run (SKILL.md only covers the worker not pushing).
 
 ## 2026-12-19: M6.5b Rune effects that change a skill (engine-free and data)
 

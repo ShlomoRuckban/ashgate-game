@@ -60,7 +60,7 @@ dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ash
 
 Scenario tests: see "Scenarios" below.
 
-Several worktrees on this PC share one machine. Run every build, `dotnet test` and Godot run as `tools/run-locked.sh <command...>`: it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it), clears a lock once its owner and the owner's command are both gone, and stops with an error after 60 min of waiting (`ASHGATE_LOCK_WAIT_MIN`). Its `run-locked: start` and `end` lines name the commit and the count of uncommitted files, which `test-runner` checks in a worker's logs. Waiting can take up to 60 min, so run every locked command in the background with a timeout of 7200000 ms and `2>&1` (its error lines go to stderr). Exit 75 means the wait timed out, not a test failure.
+Several worktrees on this PC share one machine. Run every build, `dotnet test` and Godot run as `tools/run-locked.sh <command...>` (SR's shared lock, 2026-12-19; which commands use it is the orchestrator's choice): it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it), clears a lock once its owner and the owner's command are both gone, and stops with an error after 60 min of waiting (`ASHGATE_LOCK_WAIT_MIN`). Its `run-locked: start` and `end` lines name the commit and the count of uncommitted files, which `test-runner` checks in a worker's logs. Waiting can take up to 60 min, so run every locked command in the background with a timeout of 7200000 ms and `2>&1` (its error lines go to stderr). Exit 75 means the wait timed out, not a test failure.
 
 ## Backend client
 

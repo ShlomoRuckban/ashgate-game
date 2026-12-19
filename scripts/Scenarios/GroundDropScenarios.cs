@@ -411,16 +411,16 @@ public sealed class GroundDropPickupMidAttackScenario : Scenario
                 _w.Tap(ctx, InputActions.PickUp);
             }
         });
-        s.Check(Last, "R during the second swing took the drop at the player's feet while the attack ran", ctx =>
-            {
-                ctx.Log($"R tapped on frame {_rFrame}; claim {_claim}, attacking then {_attackingAtClaim}; drop {(_drop is null ? "none" : LootBench.Text(_drop))}");
-                return _rFrame > 0 && _claim == $"Took #{_drop!.Id} x{_drop.Item.Count}" && _attackingAtClaim;
-            })
-            .Check(Last, "both swings were one L1 each and lasted the same number of frames; nothing else started", ctx =>
+        s.Check(Last, "both swings were one L1 each and lasted the same number of frames; nothing else started", ctx =>
             {
                 ctx.Log($"swings {string.Join(", ", _swings.Select(w => $"{w.Start}-{w.End} ({w.End - w.Start})"))}; starts {AttackWatch.Names(_w.Starts.Select(st => st.Step))}; dodges {_w.Dodges.Count}");
                 return _swings.Count == 2 && _w.Starts.Count == 2 && _w.Dodges.Count == 0 && _w.Starts.All(st => st.Previous is null)
                     && _swings[0].End - _swings[0].Start == _swings[1].End - _swings[1].Start;
+            })
+            .Check(Last, "R during the second swing took the drop at the player's feet while the attack ran", ctx =>
+            {
+                ctx.Log($"R tapped on frame {_rFrame}; claim {_claim}, attacking then {_attackingAtClaim}; drop {(_drop is null ? "none" : LootBench.Text(_drop))}");
+                return _rFrame > 0 && _claim == $"Took #{_drop!.Id} x{_drop.Item.Count}" && _attackingAtClaim;
             })
             .End(Last);
     }
@@ -443,6 +443,9 @@ public class PickupPressKeepsSequencesScenario : Scenario
 
     protected virtual int PickUpFrame => Click - 2;
 
+    /// <summary>The click is sent before the R press (only matters when both are on one frame).</summary>
+    protected virtual bool ClickFirst => false;
+
     public override void Build(ScenarioScript s)
     {
         s.At(0, ctx =>
@@ -450,10 +453,10 @@ public class PickupPressKeepsSequencesScenario : Scenario
             _w.Setup(ctx);
             LootBench.Drops.Claimed += _ => _claimTicks.Add((long)Engine.GetPhysicsFrames());
         }, "the player 1 m in front of the dummy");
-        s.Press(10, InputActions.MoveBack)
-            .Tap(PickUpFrame, InputActions.PickUp)
-            .Tap(Click, InputActions.AttackLeft)
-            .Release(Click + 1, InputActions.MoveBack);
+        s.Press(10, InputActions.MoveBack);
+        if (ClickFirst) s.Tap(Click, InputActions.AttackLeft).Tap(PickUpFrame, InputActions.PickUp);
+        else s.Tap(PickUpFrame, InputActions.PickUp).Tap(Click, InputActions.AttackLeft);
+        s.Release(Click + 1, InputActions.MoveBack);
         LaunchWatch.EveryFrame(s, _w, 1, Last, _ => { });
         s.Check(Last, "the R press was seen once, on its own tick, before the launch", ctx =>
             {
@@ -475,6 +478,8 @@ public sealed class PickupPressSameTickKeepsSequencesScenario : PickupPressKeeps
     public override string Name => "pickup_press_same_tick_keeps_sequences";
 
     protected override int PickUpFrame => 14;
+
+    protected override bool ClickFirst => true;
 }
 
 /// <summary>Drives a dungeon run to the final clear with the boss's table replaced, for the after-the-clear scenarios.</summary>
@@ -865,8 +870,13 @@ public sealed class GroundDropBeamsScenario : Scenario
             for (var r = 0; r < Rarities.Count; r++)
             {
                 var c = look.BeamColor((Rarity)r);
-                if (views[r]!.Rarity != (Rarity)r || !views[r]!.BeamColor.IsEqualApprox(new Color(c.R, c.G, c.B))
-                    || !Mathf.IsEqualApprox(views[r]!.BeamHeight, look.BeamHeight((Rarity)r))) return false;
+                var color = new Color(c.R, c.G, c.B);
+                var v = views[r]!;
+                // What is drawn: the beam mesh's height and the beam and item materials' colour.
+                if (v.Rarity != (Rarity)r || !v.BeamColor.IsEqualApprox(color) || !Mathf.IsEqualApprox(v.BeamHeight, look.BeamHeight((Rarity)r))
+                    || v.Beam is not { Mesh: CylinderMesh beam, MaterialOverride: StandardMaterial3D beamMaterial } || !Mathf.IsEqualApprox(beam.Height, v.BeamHeight)
+                    || !new Color(beamMaterial.AlbedoColor, 1f).IsEqualApprox(color)
+                    || v.Item is not { MaterialOverride: StandardMaterial3D itemMaterial } || !itemMaterial.AlbedoColor.IsEqualApprox(color)) return false;
             }
             return views.Select(v => v!.BeamColor.ToHtml()).Distinct().Count() == Rarities.Count;
         })

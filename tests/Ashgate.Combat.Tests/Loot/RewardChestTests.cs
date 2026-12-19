@@ -5,16 +5,23 @@ using Ashgate.Combat.Tests.Items;
 
 namespace Ashgate.Combat.Tests.Loot;
 
-/// <summary>Reward chests: the count per grade, the seeded contents per player, and opening into the inventory (M6 plan, assumption 14).</summary>
+/// <summary>
+/// Reward chests after a cleared run: the count from each player's own grade, contents seeded per stable player id so no
+/// player's chests depend on another's, and opening only when everything fits, so loot never lands on the floor.
+/// </summary>
 public class RewardChestTests
 {
     private const ulong Node1 = 101;
     private const ulong Node2 = 102;
+    private const ulong Stranger = 999;
     private const long Player1 = 1;
     private const long Player2 = 2;
     private const long Start = 100;
     private const long End = 600;
+    private const long Final = End + 2;
     private const ulong Seed = 12345;
+
+    private static readonly Dictionary<ulong, long> Roster = new() { [Node1] = Player1, [Node2] = Player2 };
 
     // Default chest rewards: S 4, A 3, B 2, C 1, D 1.
     private static readonly GradeTuning Tuning = new()
@@ -30,7 +37,6 @@ public class RewardChestTests
     private static DropTable RawTable(int rolls = 3) => new()
     {
         Rolls = rolls,
-        NothingWeight = 10,
         Entries =
         [
             new DropEntry { ItemId = ItemDataTests.Sword.Id, Weight = 20 },
@@ -41,9 +47,15 @@ public class RewardChestTests
         RarityWeights = [50, 25, 15, 7, 3],
     };
 
+    private static DropTable Sanitize(DropTable raw, ItemCatalog catalog, out List<string> problems)
+    {
+        Assert.True(RunChests.TrySanitizeTable(raw, catalog, "chest", out var table, out problems), string.Join("\n", problems));
+        return table;
+    }
+
     private static DropTable Table(ItemCatalog catalog, int rolls = 3)
     {
-        var table = RunChests.SanitizeTable(RawTable(rolls), catalog, "chest", out var problems);
+        var table = Sanitize(RawTable(rolls), catalog, out var problems);
         Assert.Empty(problems);
         return table;
     }
@@ -58,13 +70,19 @@ public class RewardChestTests
         return run;
     }
 
-    private static RunChests Chests(RunTracker run, ulong seed = Seed, ItemCatalog? catalog = null)
+    private static RunChests Chests(RunTracker run, ulong seed = Seed, ItemCatalog? catalog = null, Dictionary<ulong, long>? roster = null)
     {
         catalog ??= Catalog();
-        return new RunChests(run, Tuning, Table(catalog), catalog, seed);
+        return new RunChests(run, Tuning, Table(catalog), catalog, seed, roster ?? Roster);
     }
 
-    private const long Final = End + 2;
+    private static PendingChests PendingFor(long playerId) => new(playerId, new ItemIdAuthority());
+
+    /// <summary>Claims for <paramref name="node"/> into a fresh holder of its roster player (or a stranger's).</summary>
+    private static IReadOnlyList<RewardChest> Take(RunChests chests, ulong node, long tick = Final) =>
+        chests.Claim(node, tick, PendingFor(chests.Roster.TryGetValue(node, out var id) ? id : 99));
+
+    private static List<LootDrop> All(IEnumerable<RewardChest> chests) => [.. chests.SelectMany(c => c.Contents)];
 
     [Theory]
     [InlineData(500, 50, 0, 0, Grade.S, 4)]
@@ -84,15 +102,19 @@ public class RewardChestTests
         }
         Assert.True(run.RecordCleared(Start + clearTicks));
         Assert.Equal(grade, run.FinalGrade(Node1, Tuning)!.Overall);
-        Assert.Equal(chests, Chests(run).Claim(Node1, Player1, run.EndTick + 2).Count);
+        var runChests = Chests(run);
+        var pending = PendingFor(Player1);
+        Assert.Equal(chests, runChests.Claim(Node1, run.EndTick + 2, pending).Count);
+        Assert.Equal(chests, pending.Chests.Count);
+        Assert.Equal(grade, runChests.ClaimedGrade(Player1));
     }
 
     [Fact]
     public void Two_players_with_different_grades_get_their_own_counts()
     {
         var chests = Chests(Cleared((Node1, 50), (Node2, 0)));
-        Assert.Equal(4, chests.Claim(Node1, Player1, Final).Count);
-        Assert.Equal(2, chests.Claim(Node2, Player2, Final).Count);
+        Assert.Equal(4, Take(chests, Node1).Count);
+        Assert.Equal(2, Take(chests, Node2).Count);
     }
 
     [Fact]
@@ -104,10 +126,9 @@ public class RewardChestTests
         Assert.True(run.RecordDied(Node2, Start + 5));
         Assert.True(run.StatsOf(Node2)!.IsOut);
         Assert.True(run.RecordCleared(End));
-        var chests = Chests(run);
         var expected = Tuning.RewardFor(run.FinalGrade(Node2, Tuning)!.Overall).Chests;
         Assert.True(expected > 0);
-        Assert.Equal(expected, chests.Claim(Node2, Player2, Final).Count);
+        Assert.Equal(expected, Take(Chests(run), Node2).Count);
     }
 
     [Fact]
@@ -117,53 +138,137 @@ public class RewardChestTests
         Assert.True(run.RecordDied(Node1, Start + 5));
         Assert.Equal(RunOutcome.Failed, run.Outcome);
         var chests = Chests(run);
-        Assert.Empty(chests.Claim(Node1, Player1, Start + 1000));
+        Assert.Empty(Take(chests, Node1, Start + 1000));
+        Assert.Empty(chests.ClaimAll(Start + 1000, PendingFor));
         Assert.False(chests.HasClaimed(Player1));
     }
 
     [Fact]
     public void Nothing_is_claimed_before_the_grade_is_final_or_while_running()
     {
-        var running = new RunTracker(Start, [Node1], 3);
-        var whileRunning = Chests(running);
-        Assert.Empty(whileRunning.Claim(Node1, Player1, Start + 10));
+        var whileRunning = Chests(new RunTracker(Start, [Node1], 3));
+        Assert.Empty(Take(whileRunning, Node1, Start + 10));
         Assert.False(whileRunning.HasClaimed(Player1));
 
         var chests = Chests(Cleared((Node1, 50)));
-        Assert.Empty(chests.Claim(Node1, Player1, End + 1));
+        Assert.Empty(Take(chests, Node1, End + 1));
+        Assert.Empty(chests.ClaimAll(End + 1, PendingFor));
         Assert.False(chests.HasClaimed(Player1));
-        Assert.Equal(4, chests.Claim(Node1, Player1, Final).Count);
+        Assert.Equal(4, Take(chests, Node1).Count);
     }
 
     [Fact]
-    public void Claiming_twice_gives_nothing_more_by_either_id()
+    public void Claiming_twice_gives_nothing_more()
     {
         var chests = Chests(Cleared((Node1, 50)));
-        var first = chests.Claim(Node1, Player1, Final);
+        var pending = PendingFor(Player1);
+        var first = chests.Claim(Node1, Final, pending);
         Assert.Equal(4, first.Count);
-        Assert.Empty(chests.Claim(Node1, Player1, Final + 100));
-        Assert.Empty(chests.Claim(Node1, Player2, Final));
+        Assert.Empty(chests.Claim(Node1, Final + 100, pending));
+        Assert.Empty(chests.ClaimAll(Final + 100, id => id == Player1 ? pending : PendingFor(id)));
+        Assert.Equal(4, pending.Chests.Count);
         Assert.Same(first, chests.ClaimedChests(Player1));
         Assert.Null(chests.ClaimedChests(Player2));
     }
 
     [Fact]
-    public void A_player_not_in_the_run_gets_nothing_and_claims_nothing()
+    public void Handing_claimed_chests_over_again_never_adds_them_twice()
     {
         var chests = Chests(Cleared((Node1, 50)));
-        Assert.Empty(chests.Claim(Node2, Player2, Final));
+        var pending = PendingFor(Player1);
+        var result = chests.Claim(Node1, Final, pending);
+        Assert.Equal(0, pending.Add(result));
+        Assert.Equal(0, pending.Add(chests.ClaimedChests(Player1)!));
+        Assert.Equal(Tuning.RewardS.Chests, pending.Chests.Count);
+
+        // An opened chest can't come back either.
+        var inventory = new Inventory(Catalog(), new ItemIdAuthority());
+        var holder = new PendingChests(Player1, inventory.Ids);
+        Assert.Equal(1, holder.Add([result[0]]));
+        Assert.Equal(ItemRefusal.None, holder.TryOpen(0, inventory, out _));
+        var revision = holder.Revision;
+        Assert.Equal(0, holder.Add([result[0]]));
+        Assert.Empty(holder.Chests);
+        Assert.Equal(revision, holder.Revision);
+    }
+
+    [Fact]
+    public void A_player_not_on_the_roster_gets_nothing_and_claims_nothing()
+    {
+        var chests = Chests(Cleared((Node1, 50), (Node2, 50)));
+        Assert.Empty(chests.Claim(Stranger, Final, PendingFor(Player2)));
         Assert.False(chests.HasClaimed(Player2));
+    }
+
+    [Fact]
+    public void Claim_all_gives_every_roster_player_their_chests_in_the_scene_or_not()
+    {
+        var chests = Chests(Cleared((Node1, 50), (Node2, 0)));
+        var holders = new Dictionary<long, PendingChests>();
+        PendingChests Holder(long id) => holders.TryGetValue(id, out var h) ? h : holders[id] = PendingFor(id);
+
+        // Player 1 claimed while in the scene; player 2 left, and gets theirs from the claim for everyone.
+        Assert.Equal(4, chests.Claim(Node1, Final, Holder(Player1)).Count);
+        var given = chests.ClaimAll(Final + 30, Holder);
+        Assert.Equal(Player2, Assert.Single(given.Keys));
+        Assert.Equal(2, given[Player2].Count);
+        Assert.Equal(2, Holder(Player2).Chests.Count);
+        Assert.Equal(4, Holder(Player1).Chests.Count);
+        Assert.Empty(chests.ClaimAll(Final + 60, Holder));
+    }
+
+    [Fact]
+    public void A_claim_by_run_id_goes_to_its_roster_player_and_never_into_another_player_s_chests()
+    {
+        var chests = Chests(Cleared((Node1, 50), (Node2, 50)));
+        Assert.Throws<ArgumentException>(() => chests.Claim(Node1, Final, PendingFor(Player2)));
+        Assert.False(chests.HasClaimed(Player1));
+        Assert.False(chests.HasClaimed(Player2));
+        Assert.Equal(4, chests.Claim(Node1, Final, PendingFor(Player1)).Count);
+        Assert.True(chests.HasClaimed(Player1));
+        Assert.False(chests.HasClaimed(Player2));
+    }
+
+    [Fact]
+    public void An_invalid_roster_is_refused()
+    {
+        var run = Cleared((Node1, 50), (Node2, 50));
+        var catalog = Catalog();
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, Table(catalog), catalog, Seed, new Dictionary<ulong, long> { [Node1] = 1, [Node2] = 1 }));
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, Table(catalog), catalog, Seed, new Dictionary<ulong, long> { [Node1] = 0 }));
+    }
+
+    [Fact]
+    public void The_claimed_grade_and_count_stay_when_a_late_event_changes_the_final_grade()
+    {
+        // S with one revive used; a second death on the clear tick makes it A.
+        var run = new RunTracker(Start, [Node1], 3);
+        Assert.True(run.RecordMaxCombo(Node1, 50, Start + 1));
+        Assert.True(run.RecordDied(Node1, Start + 10));
+        Assert.True(run.RecordRevive(Node1, Start + 11));
+        Assert.True(run.RecordCleared(End));
+        Assert.Equal(Grade.S, run.FinalGrade(Node1, Tuning)!.Overall);
+
+        var chests = Chests(run);
+        var pending = PendingFor(Player1);
+        Assert.Equal(4, chests.Claim(Node1, Final, pending).Count);
+        Assert.True(run.RecordDied(Node1, End));
+        Assert.Equal(Grade.A, run.FinalGrade(Node1, Tuning)!.Overall);
+
+        Assert.Equal(Grade.S, chests.ClaimedGrade(Player1));
+        Assert.Equal(4, chests.ClaimedChests(Player1)!.Count);
+        Assert.Equal(4, pending.Chests.Count);
     }
 
     [Fact]
     public void One_seed_gives_pinned_contents()
     {
-        var chest = Chests(Cleared((Node1, 50))).Claim(Node1, Player1, Final)[0];
+        var chest = Take(Chests(Cleared((Node1, 50))), Node1)[0];
         LootDrop[] pinned =
         [
-            new(ItemDataTests.Sword.Id, Rarity.Epic, 1),
-            new(ItemDataTests.Rune.Id, Rarity.Epic, 1),
-            new(ItemDataTests.Sword.Id, Rarity.Common, 1),
+            new(InventoryTests.Ore.Id, Rarity.Uncommon, 2),
+            new(InventoryTests.Ore.Id, Rarity.Uncommon, 5),
+            new(InventoryTests.Ore.Id, Rarity.Uncommon, 4),
         ];
         Assert.Equal(pinned, chest.Contents);
     }
@@ -171,23 +276,21 @@ public class RewardChestTests
     [Fact]
     public void The_same_seed_gives_each_player_the_same_contents_twice_and_another_seed_other_contents()
     {
-        static List<LootDrop> All(RunChests chests, ulong node, long player) => [.. chests.Claim(node, player, Final).SelectMany(c => c.Contents)];
-
         var first = Chests(Cleared((Node1, 50), (Node2, 50)));
         var second = Chests(Cleared((Node1, 50), (Node2, 50)));
-        var p1 = All(first, Node1, Player1);
+        var p1 = All(Take(first, Node1));
         Assert.NotEmpty(p1);
-        Assert.Equal(p1, All(second, Node1, Player1));
-        Assert.Equal(All(first, Node2, Player2), All(second, Node2, Player2));
+        Assert.Equal(p1, All(Take(second, Node1)));
+        Assert.Equal(All(Take(first, Node2)), All(Take(second, Node2)));
 
-        Assert.NotEqual(p1, All(Chests(Cleared((Node1, 50)), Seed + 1), Node1, Player1));
+        Assert.NotEqual(p1, All(Take(Chests(Cleared((Node1, 50)), Seed + 1), Node1)));
     }
 
     [Fact]
     public void A_player_s_chests_come_in_order_from_one_generator_never_reseeded_per_chest()
     {
         var catalog = Catalog();
-        var chests = Chests(Cleared((Node1, 50)), catalog: catalog).Claim(Node1, Player1, Final);
+        var chests = Take(Chests(Cleared((Node1, 50)), catalog: catalog), Node1);
         Assert.True(chests.Count >= 3);
         Assert.Equal(3, chests.Take(3).Select(c => string.Join(",", c.Contents)).Distinct().Count());
 
@@ -199,64 +302,100 @@ public class RewardChestTests
     [Fact]
     public void Two_players_chests_are_rolled_independently()
     {
-        static List<LootDrop> All(IReadOnlyList<RewardChest> chests) => [.. chests.SelectMany(c => c.Contents)];
-
         // Player 2 alone, then player 1 claiming and opening every chest before player 2 claims: player 2's chests match.
-        var alone = All(Chests(Cleared((Node1, 50), (Node2, 50))).Claim(Node2, Player2, Final));
+        var alone = All(Take(Chests(Cleared((Node1, 50), (Node2, 50))), Node2));
 
         var catalog = Catalog();
         var chests = Chests(Cleared((Node1, 50), (Node2, 50)), catalog: catalog);
         var ids = new ItemIdAuthority();
-        var pending = new PendingChests(ids);
-        pending.Add(chests.Claim(Node1, Player1, Final));
+        var pending = new PendingChests(Player1, ids);
+        chests.Claim(Node1, Final, pending);
         var inventory = new Inventory(catalog, ids);
         while (pending.Chests.Count > 0) Assert.Equal(ItemRefusal.None, pending.TryOpen(0, inventory, out _));
-        var after = All(chests.Claim(Node2, Player2, Final));
+        var after = All(Take(chests, Node2));
 
         Assert.Equal(alone, after);
-        Assert.NotEqual(alone, All(Chests(Cleared((Node1, 50), (Node2, 50))).Claim(Node1, Player1, Final)));
+        Assert.NotEqual(alone, All(Take(Chests(Cleared((Node1, 50), (Node2, 50))), Node1)));
     }
 
     [Fact]
     public void The_same_player_id_gives_the_same_contents_whatever_its_node_instance_id()
     {
-        var before = Chests(Cleared((Node1, 50))).Claim(Node1, Player1, Final);
-        var later = Chests(Cleared((Node2, 50))).Claim(Node2, Player1, Final);
-        Assert.Equal(before.SelectMany(c => c.Contents), later.SelectMany(c => c.Contents));
+        var before = Take(Chests(Cleared((Node1, 50))), Node1);
+        var later = Take(Chests(Cleared((Node2, 50)), roster: new() { [Node2] = Player1 }), Node2);
+        Assert.Equal(All(before), All(later));
     }
+
+    // Chest tables.
 
     [Fact]
     public void A_chest_table_rolling_more_than_the_inventory_size_is_cut_to_it_with_one_line()
     {
         var catalog = Catalog(slots: 4);
-        var table = RunChests.SanitizeTable(RawTable(rolls: 9), catalog, "chest", out var problems);
+        var table = Sanitize(RawTable(rolls: 9), catalog, out var problems);
         Assert.Equal(4, table.Rolls);
         Assert.Contains("Rolls 9", Assert.Single(problems));
 
-        var atSize = RunChests.SanitizeTable(RawTable(rolls: 4), catalog, "chest", out var none);
+        var atSize = Sanitize(RawTable(rolls: 4), catalog, out var none);
         Assert.Equal(4, atSize.Rolls);
         Assert.Empty(none);
     }
 
     [Fact]
-    public void A_table_that_rolls_more_than_the_inventory_size_is_refused_unsanitized()
+    public void A_chest_table_loses_its_nothing_weight_and_rolls_at_least_once_with_a_line_each()
+    {
+        var table = Sanitize(RawTable(rolls: 0) with { NothingWeight = 5 }, Catalog(), out var problems);
+        Assert.Equal(0, table.NothingWeight);
+        Assert.Equal(1, table.Rolls);
+        Assert.Equal(2, problems.Count);
+        Assert.Contains(problems, p => p.Contains("NothingWeight 5"));
+        Assert.Contains(problems, p => p.Contains("Rolls 0"));
+    }
+
+    [Fact]
+    public void A_chest_table_with_no_weighted_entry_is_refused()
+    {
+        var raw = RawTable() with { Entries = [new DropEntry { ItemId = ItemDataTests.Sword.Id, Weight = 0 }] };
+        Assert.False(RunChests.TrySanitizeTable(raw, Catalog(), "chest", out var table, out var problems));
+        Assert.Null(table);
+        Assert.Contains(problems, p => p.Contains("refused"));
+    }
+
+    [Fact]
+    public void Every_chest_holds_at_least_one_item()
+    {
+        var catalog = Catalog();
+        var table = Sanitize(RawTable(rolls: 0) with { NothingWeight = 1000 }, catalog, out _);
+        for (ulong seed = 1; seed <= 200; seed++)
+        {
+            var chests = Take(new RunChests(Cleared((Node1, 50)), Tuning, table, catalog, seed, Roster), Node1);
+            Assert.Equal(4, chests.Count);
+            Assert.All(chests, c => Assert.NotEmpty(c.Contents));
+        }
+    }
+
+    [Fact]
+    public void A_table_that_is_not_a_chest_table_is_refused()
     {
         var catalog = Catalog(slots: 4);
-        var raw = RawTable(rolls: 9).Sanitized(catalog, "chest", out _);
-        Assert.Throws<ArgumentException>(() => new RunChests(Cleared((Node1, 50)), Tuning, raw, catalog, Seed));
+        var run = Cleared((Node1, 50));
+        var clean = Table(catalog, rolls: 2);
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { Rolls = 9 }, catalog, Seed, Roster));
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { Rolls = 0 }, catalog, Seed, Roster));
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { NothingWeight = 1 }, catalog, Seed, Roster));
+        Assert.Throws<ArgumentException>(() => new RunChests(run, Tuning, clean with { Entries = [] }, catalog, Seed, Roster));
     }
 
     [Fact]
     public void A_chest_at_the_roll_cap_always_fits_an_empty_inventory()
     {
         var catalog = Catalog(slots: 4);
-        var table = RunChests.SanitizeTable(RawTable(rolls: 50) with { NothingWeight = 0 }, catalog, "chest", out _);
+        var table = Sanitize(RawTable(rolls: 50), catalog, out _);
         for (ulong seed = 1; seed <= 200; seed++)
         {
-            var chests = new RunChests(Cleared((Node1, 50)), Tuning, table, catalog, seed).Claim(Node1, Player1, Final);
             var ids = new ItemIdAuthority();
-            var pending = new PendingChests(ids);
-            pending.Add(chests);
+            var pending = new PendingChests(Player1, ids);
+            new RunChests(Cleared((Node1, 50)), Tuning, table, catalog, seed, Roster).Claim(Node1, Final, pending);
             Assert.Equal(ItemRefusal.None, pending.TryOpen(0, new Inventory(catalog, ids), out _));
         }
     }
@@ -273,7 +412,7 @@ public class RewardChestTests
     private static (Inventory Inventory, PendingChests Pending) Holder(int slots = 4, params RewardChest[] chests)
     {
         var ids = new ItemIdAuthority();
-        var pending = new PendingChests(ids);
+        var pending = new PendingChests(Player1, ids);
         pending.Add(chests);
         return (new Inventory(Catalog(slots), ids), pending);
     }
@@ -336,16 +475,6 @@ public class RewardChestTests
     }
 
     [Fact]
-    public void An_empty_chest_opens_and_gives_nothing()
-    {
-        var (inventory, pending) = Holder(4, new RewardChest([]));
-        Assert.Equal(ItemRefusal.None, pending.TryOpen(0, inventory, out var items));
-        Assert.Empty(items);
-        Assert.Empty(pending.Chests);
-        Assert.Equal(4, inventory.FreeSlots);
-    }
-
-    [Fact]
     public void Bad_chests_and_bad_numbers_are_refused_and_the_chests_stay()
     {
         var unknown = new RewardChest([new LootDrop("gear.not_there", Rarity.Common, 1)]);
@@ -365,7 +494,7 @@ public class RewardChestTests
     [Fact]
     public void Opening_into_an_inventory_of_another_id_authority_throws()
     {
-        var pending = new PendingChests(new ItemIdAuthority());
+        var pending = new PendingChests(Player1, new ItemIdAuthority());
         pending.Add([HandChest]);
         var other = new Inventory(Catalog(), new ItemIdAuthority());
         Assert.Throws<ArgumentException>(() => pending.TryOpen(0, other, out _));
@@ -380,9 +509,17 @@ public class RewardChestTests
         var b = new RewardChest([new LootDrop(InventoryTests.Helm.Id, Rarity.Common, 1)]);
         var (inventory, pending) = Holder(4, a, b);
         var revision = pending.Revision;
-        pending.Add([]);
+        Assert.Equal(0, pending.Add([]));
         Assert.Equal(revision, pending.Revision);
         Assert.Equal(ItemRefusal.None, pending.TryOpen(0, inventory, out _));
         Assert.Same(b, Assert.Single(pending.Chests));
+    }
+
+    [Fact]
+    public void Two_chests_with_the_same_contents_are_two_chests()
+    {
+        var (_, pending) = Holder(4);
+        Assert.Equal(2, pending.Add([HandChest, HandChest]));
+        Assert.Equal(2, pending.Chests.Count);
     }
 }

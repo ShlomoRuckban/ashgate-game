@@ -174,8 +174,8 @@ public class RuneDataCheckTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Runes have their own rarity weights wherever they drop, with Mythic at 1% or less on the bosses and in chests (M6.1c
-    /// hand-off, on #52), and every rune drops somewhere.
+    /// Runes have their own rarity weights wherever they drop, with Mythic above 0 and at 1% or less (M6.1c hand-off and a
+    /// working assumption, on #52), and every rune drops somewhere.
     /// </summary>
     [Fact]
     public void Runes_drop_with_their_own_rarity_weights_and_mythic_runes_stay_very_rare()
@@ -192,6 +192,13 @@ public class RuneDataCheckTests(ITestOutputHelper output)
     {
         var tables = DropTables().Select(t => t.Name != "boss" ? t : (t.Name, t.Table with { RuneRarityWeights = [30, 35, 24, 10, 2] })).ToList();
         Assert.Contains(DropProblems(tables, _ => { }), l => l.StartsWith("boss: Mythic"));
+    }
+
+    [Fact]
+    public void A_boss_that_never_drops_mythic_runes_fails_the_drop_check()
+    {
+        var tables = DropTables().Select(t => t.Name != "boss" ? t : (t.Name, t.Table with { RuneRarityWeights = [30, 35, 24, 10, 0] })).ToList();
+        Assert.Contains(DropProblems(tables, _ => { }), l => l == "boss: Mythic runes can't drop (weight 0)");
     }
 
     private static List<(string Name, DropTable Table)> DropTables() =>
@@ -217,6 +224,7 @@ public class RuneDataCheckTests(ITestOutputHelper output)
             var share = (double)table.RuneRarityWeights[(int)Rarity.Mythic] / table.RuneRarityWeights.Sum();
             log($"{name}: {runes.Count} runes, Mythic share {share:P1}");
             if (share > 0.01) problems.Add($"{name}: Mythic runes are {share:P1} of rune drops, over 1%");
+            if (table.RuneRarityWeights[(int)Rarity.Mythic] <= 0) problems.Add($"{name}: Mythic runes can't drop (weight 0)");
         }
         foreach (var rune in ShippedItems.Runes().Where(r => !dropped.Contains(r.Id))) problems.Add($"{rune.Id} drops nowhere");
         return problems;

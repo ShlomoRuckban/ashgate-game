@@ -12,10 +12,10 @@ namespace Ashgate.Scenarios;
 /// <summary>
 /// The game loads the shipped item data with its own resource classes (<see cref="ItemLibrary"/>): every item, the tunings and
 /// every drop table load without a sanitizing line; the runes and sets load, pass the rune check and a Mythic rune has its
-/// variant; every equipment slot has gear; the enhancement material is a material; each
-/// enemy kind's table and the dungeon's chest table (<see cref="ItemLibrary.Data.ChestTableOf"/>) are the checked ones, and rolling
-/// them gives only known items; the boss, mid-boss and chest tables keep their rune rarity weights; a chest table built in code is checked as a chest table, and a
-/// missing or refused one gives none.
+/// variant; every equipment slot has gear; the enhancement material is a material; each enemy kind's table and the dungeon's
+/// chest table (<see cref="ItemLibrary.Data.ChestTableOf"/>) are the checked ones, and rolling them gives only known items; the
+/// boss, mid-boss and chest tables keep their own rune rarity weights; a chest table built in code is checked as a chest table,
+/// and a missing or refused one gives none.
 /// </summary>
 public sealed class ItemDataLoadedScenario : Scenario
 {
@@ -72,7 +72,7 @@ public sealed class ItemDataLoadedScenario : Scenario
             ctx.Log($"chest {chest.Rolls} rolls; 50 chest and boss rolls gave {drops.Count} drops of {drops.Select(d => d.DefinitionId).Distinct().Count()} items");
             return !chest.DropsNothing && drops.Count > 0 && drops.All(d => data.Catalog.TryGet(d.DefinitionId, out _));
         })
-        .Check(1, "the boss, mid-boss and chest tables carry their own rune rarity weights, with Mythic at most 1%", ctx =>
+        .Check(1, "the boss, mid-boss and chest tables carry their own rune rarity weights, with Mythic above 0 and at most 1%", ctx =>
         {
             var data = ItemLibrary.Current;
             if (ctx.Scene is not DungeonRun { ChestTable: { } chestData } || data.ChestTableOf(chestData) is not { } chest) return false;
@@ -82,9 +82,12 @@ public sealed class ItemDataLoadedScenario : Scenario
             foreach (var (name, table) in tables)
             {
                 var weights = table.RuneRarityWeights;
-                var share = weights.Count == Rarities.Count ? (double)weights[(int)Rarity.Mythic] / weights.Sum() : 1.0;
-                ctx.Log($"{name}: rune rarity weights [{string.Join(", ", weights)}], Mythic share {share:P1}");
-                ok &= weights.Count == Rarities.Count && share <= 0.01;
+                var mythic = weights.Count == Rarities.Count ? weights[(int)Rarity.Mythic] : 0;
+                var share = weights.Count == Rarities.Count ? (double)mythic / weights.Sum() : 0;
+                // Gear weights copied into the rune field would only be caught by the share while gear Mythic is above 1%.
+                var ownWeights = !weights.SequenceEqual(table.RarityWeights);
+                ctx.Log($"{name}: rune rarity weights [{string.Join(", ", weights)}] (gear [{string.Join(", ", table.RarityWeights)}]), Mythic share {share:P1}");
+                ok &= weights.Count == Rarities.Count && mythic > 0 && share <= 0.01 && ownWeights;
             }
             return ok;
         })

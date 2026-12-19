@@ -11,7 +11,8 @@ namespace Ashgate.Scenarios;
 
 /// <summary>
 /// The game loads the shipped item data with its own resource classes (<see cref="ItemLibrary"/>): every item, the tunings and
-/// every drop table load without a sanitizing line; every equipment slot has gear; the enhancement material is a material; each
+/// every drop table load without a sanitizing line; the runes and sets load, pass the rune check and a Mythic rune has its
+/// variant; every equipment slot has gear; the enhancement material is a material; each
 /// enemy kind's table and the dungeon's chest table (<see cref="ItemLibrary.Data.ChestTableOf"/>) are the checked ones, and rolling
 /// them gives only known items; a chest table built in code is checked as a chest table, and a
 /// missing or refused one gives none.
@@ -29,6 +30,15 @@ public sealed class ItemDataLoadedScenario : Scenario
             var data = ItemLibrary.Current;
             ctx.Log($"{data.Catalog.Items.Count} items, problems: [{string.Join("; ", data.Problems)}]");
             return data.Problems.Count == 0 && data.Catalog.Items.Count >= 7;
+        })
+        .Check(1, "the runes and rune sets loaded, every rune passed the rune check and a Mythic rune resolves to its variant", ctx =>
+        {
+            var data = ItemLibrary.Current;
+            var runes = data.Catalog.Items.Where(i => i.Kind == ItemKind.Rune).ToList();
+            var variants = runes.Where(r => data.RuneSkills.SkillAt(r.Id, Rarity.Mythic) is { Rune: { Change: null } }).Select(r => r.Id).ToList();
+            ctx.Log($"{runes.Count} runes, {data.Sets.Sets.Count} sets, Mythic variants [{string.Join(", ", variants)}], rune check [{string.Join("; ", data.RuneSkills.Problems)}]");
+            return runes.Count > 0 && data.Sets.Sets.Count > 0 && data.RuneSkills.Problems.Count == 0 && variants.Count > 0
+                && runes.All(r => data.Sets.TryGet(r.Rune!.SetId, out _) && data.RuneSkills.SkillAt(r.Id, Rarity.Rare) is not null);
         })
         .Check(1, "every equipment slot has gear and the enhancement material is a material", _ =>
         {

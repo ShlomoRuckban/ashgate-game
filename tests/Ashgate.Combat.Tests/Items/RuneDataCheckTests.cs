@@ -284,7 +284,7 @@ public class RuneDataCheckTests(ITestOutputHelper output)
                         var t = tuning.Capped(gear, sets, new Dictionary<string, ItemStats> { [skillId] = stats }, mp.MaxMp).For(skillId);
                         return (100.0 - t.SkillMpCostCutPercent) / (100.0 - t.SkillCooldownCutPercent);
                     }
-                    runeStats[skillId] = Rarities.All.Select(rune.Rune.StatsAt).Prepend(ItemStats.None).MinBy(Ratio);
+                    runeStats[skillId] = Rarities.All.Select(rune.Rune.StatsAt).Prepend(ItemStats.None).MinBy(Ratio)!;
                 }
                 var totals = tuning.Capped(gear, sets, runeStats, mp.MaxMp);
                 // One merged effect per skill, as SkillTree.UseEffectsFor merges them.
@@ -303,15 +303,15 @@ public class RuneDataCheckTests(ITestOutputHelper output)
 
     /// <summary>
     /// The freeze search plays one board per branch, each runed skill at its version with the most hit-stop
-    /// (<see cref="SoloFreezeVersions"/>). That stands for every other version only when it holds all of their freezing hits on the
-    /// same ticks, with the same frames and windows: hits without hit-stop freeze nothing, and items change MP and cooldowns
-    /// alike for every version.
+    /// (<see cref="ShippedRunes.SoloFreezeVersions"/>). That stands for every other version only when it holds all of their freezing
+    /// hits on the same ticks, with the same frames and windows: hits without hit-stop freeze nothing, and items change MP and
+    /// cooldowns alike for every version.
     /// </summary>
     [Fact]
     public void The_freeze_searchs_rune_version_of_each_skill_holds_every_other_versions_freezing_hits()
     {
         var skills = ShippedSkills.Load(out _);
-        var chosen = SoloFreezeVersions(skills);
+        var chosen = ShippedRunes.SoloFreezeVersions(skills);
         var runes = ShippedItems.RuneSkills();
         var compared = 0;
         foreach (var rune in ShippedItems.Runes())
@@ -332,21 +332,6 @@ public class RuneDataCheckTests(ITestOutputHelper output)
             }
         }
         Assert.Equal(ShippedItems.Runes().Count * Rarities.Count, compared);
-    }
-
-    /// <summary>For each runed skill, the rune version whose use with the most hit-stop has the most (the highest rarity on a tie).</summary>
-    public static Dictionary<string, SkillData> SoloFreezeVersions(IReadOnlyList<SkillData> skills)
-    {
-        var runes = ShippedItems.RuneSkills();
-        var chosen = new Dictionary<string, SkillData>(StringComparer.Ordinal);
-        foreach (var rune in ShippedItems.Runes())
-        {
-            var own = skills.Single(s => s.Id == rune.Rune!.SkillId);
-            chosen[own.Id] = Rarities.All.Select(r => runes.SkillAt(rune.Id, r) ?? own)
-                .Select((data, i) => (data, i, stop: data.AllVariants().Max(v => v.TotalHitStopTicks)))
-                .OrderByDescending(x => x.stop).ThenByDescending(x => x.i).First().data;
-        }
-        return chosen;
     }
 
     private static string Name(IEnumerable<SkillData> set) =>

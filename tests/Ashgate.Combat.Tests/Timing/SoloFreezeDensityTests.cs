@@ -76,12 +76,14 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     /// most hit-stop, with the shipped skill input tuning and full MP.
     /// </param>
     /// <param name="Branch">The chosen branch's skill ids (base skills only when empty), fired by <see cref="BranchActs"/>.</param>
-    /// <param name="Effects">What every use gets from gear (none without gear); <paramref name="Skills"/> and <paramref name="Mp"/> already include it.</param>
+    /// <param name="Effects">What every use gets from items (none without them); <paramref name="Skills"/> and <paramref name="Mp"/> already include it.</param>
+    /// <param name="Runed">Whether the runed skills are rune versions and the items are at their caps (<see cref="ShippedRunes"/>).</param>
     private sealed record Shipped(AttackChainTuning Attacks, DodgeTuning Dodge, GuardTuning Guard, IReadOnlyList<SkillData> SkillData,
         IReadOnlyDictionary<string, ResolvedSkill> Skills, string LauncherId, SkillInputTuning Input, MpTuning Mp, IReadOnlyList<string> Branch,
-        IReadOnlyList<SkillEffect> Effects)
+        IReadOnlyList<SkillEffect> Effects, bool Runed = false)
     {
-        public string Name => (Branch.Count == 0 ? "base" : $"base + {string.Join(", ", Branch)}") + (Effects.Count > 0 ? ", with gear" : "");
+        public string Name => (Branch.Count == 0 ? "base" : $"base + {string.Join(", ", Branch)}")
+            + (Runed ? ", with runes and items at the caps" : Effects.Count > 0 ? ", with gear" : "");
 
         /// <summary>The skill on skillbar <paramref name="slot"/>: the base key skills, then the branch's.</summary>
         public string? SlotSkill(int slot) =>
@@ -224,8 +226,9 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
 
     /// <summary>
     /// One <see cref="Shipped"/> per branch with skills (base + that branch), or the base skills alone when no branch has any; each
-    /// once without gear and once with the shipped gear at its strongest (<see cref="ShippedItems.StrongestGear"/>), which shortens
-    /// cooldowns and MP costs and adds max MP.
+    /// once without gear, once with the shipped gear at its strongest (<see cref="ShippedItems.StrongestGear"/>), which shortens
+    /// cooldowns and MP costs and adds max MP, and once with runes: each runed skill at its rune version with the most hit-stop
+    /// (<see cref="ShippedRunes.SoloFreezeVersions"/>, which stands for the others) and every use and max MP at the items' caps.
     /// </summary>
     private static List<Shipped> ShippedSets()
     {
@@ -233,7 +236,9 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var branches = new[] { SkillSection.BranchA, SkillSection.BranchB }.Where(b => ShippedSkills.HasBranchSkills(skills, b)).Select(b => (SkillSection?)b).ToList();
         if (branches.Count == 0) branches.Add(null);
         var gear = ShippedItems.StrongestGear();
-        return [.. branches.Select(b => LoadShipped(branch: b)), .. branches.Select(b => LoadShipped(branch: b, gear: gear))];
+        var runes = ShippedRunes.SoloFreezeVersions(skills);
+        return [.. branches.Select(b => LoadShipped(branch: b)), .. branches.Select(b => LoadShipped(branch: b, gear: gear)),
+            .. branches.Select(b => LoadShipped(branch: b, runes: runes))];
     }
 
     [Fact]
@@ -248,19 +253,54 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             Assert.Equal(shipped.Branch.Count, shipped.Acts.Count(a => BranchActs.Contains(a)));
             Assert.All(shipped.Branch, id => Assert.Equal(sections[0], shipped.SkillData.Single(s => s.Id == id).Section));
         }
-        // Each set is searched once more with the strongest gear: more MP, every played use cheaper and sooner ready.
+        // Each set is searched once more with the strongest gear and once with runes and the items' caps: more MP, every played use
+        // cheaper and sooner ready.
         var plain = sets.Where(s => s.Effects.Count == 0).ToList();
-        var geared = sets.Where(s => s.Effects.Count > 0).ToList();
+        var geared = sets.Where(s => s.Effects.Count > 0 && !s.Runed).ToList();
+        var runed = sets.Where(s => s.Runed).ToList();
         Assert.Equal(plain.Select(s => s.Branch), geared.Select(s => s.Branch));
+        Assert.Equal(plain.Select(s => s.Branch), runed.Select(s => s.Branch));
         var gear = ShippedItems.StrongestGear().Stats;
-        foreach (var (without, with) in plain.Zip(geared))
+        foreach (var (without, with, extraMp) in plain.Zip(geared).Select(p => (p.First, p.Second, gear.MaxMp))
+                     .Concat(plain.Zip(runed).Select(p => (p.First, p.Second, ShippedRunes.CapMaxMp()))))
         {
-            Assert.Equal(without.Mp.MaxMp + gear.MaxMp, with.Mp.MaxMp);
+            Assert.Equal(without.Mp.MaxMp + extraMp, with.Mp.MaxMp);
             Assert.All(with.Skills, s => Assert.True(s.Value.CooldownTicks <= without.Skills[s.Key].CooldownTicks && s.Value.MpCost <= without.Skills[s.Key].MpCost,
                 $"{s.Key}: cooldown {without.Skills[s.Key].CooldownTicks} -> {s.Value.CooldownTicks}, MP {without.Skills[s.Key].MpCost} -> {s.Value.MpCost}"));
             Assert.Contains(with.Skills, s => s.Value.CooldownTicks < without.Skills[s.Key].CooldownTicks);
             Assert.Contains(with.Skills, s => s.Value.MpCost < without.Skills[s.Key].MpCost);
         }
+        // The runed sets play every runed skill of theirs at its chosen rune version.
+        var versions = ShippedRunes.SoloFreezeVersions(ShippedSkills.Load(out _));
+        foreach (var set in runed)
+        {
+            var mine = set.SkillData.Where(s => versions.ContainsKey(s.Id)).ToList();
+            Assert.NotEmpty(mine);
+            Assert.All(mine, s => Assert.Equal(versions[s.Id].Rune?.Tag, s.Rune?.Tag));
+            Assert.Contains(mine, s => s.Rune is not null);
+        }
+    }
+
+    /// <summary>
+    /// The runed search catches a rune that freezes too much: a rune version of the multi-hit key skill whose extra hits carry
+    /// large hit-stops reaches the budget on its own.
+    /// </summary>
+    [Fact]
+    public void A_rune_extra_hit_with_large_hit_stops_reaches_the_budget_in_the_runed_search()
+    {
+        var budget = ShippedBudget();
+        var whirl = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.whirl");
+        var hit = whirl.Hits[1] with { HitStopTicks = 12 };
+        var change = whirl.SanitizedRuneChange(new SkillModifier
+        {
+            ExtraHits = [hit with { Window = new(8, 8) }, hit with { Window = new(12, 12) }],
+        }, "test", line => Assert.Fail(line));
+        var runes = new Dictionary<string, SkillData> { [whirl.Id] = whirl.WithRune("rune.test.rare", change) };
+        var shipped = LoadShipped(runes: runes);
+        var result = Assert.NotNull(Evaluate(shipped, [Act.Whirl]));
+        Assert.Contains(result.Hits, h => h.Attack.StartsWith("warrior.whirl+rune.test.rare.h", StringComparison.Ordinal));
+        Assert.True(DensestWindow(result.Hits, budget.WindowTicks, WindowStartLimit) >= budget.FrozenTicks);
+        Assert.True(DensestWindow(Assert.NotNull(Evaluate(LoadShipped(), [Act.Whirl])).Hits, budget.WindowTicks, WindowStartLimit) < budget.FrozenTicks);
     }
 
     /// <summary>The budget the game loads (config/freeze_budget.tres), which must already be valid.</summary>
@@ -618,8 +658,11 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     /// <summary>
     /// The shipped player data; the skills from <paramref name="skillsDir"/> (default <c>config/skills/</c>): the base section's,
     /// plus <paramref name="branch"/>'s when given; with <paramref name="gear"/>, every use takes its effects and max MP adds its max MP.
+    /// With <paramref name="runes"/> (by skill id), those skills are those rune versions and every use and max MP are at the items'
+    /// caps instead (<see cref="ShippedRunes.CapEffects"/>, <see cref="ShippedRunes.CapMaxMp"/>).
     /// </summary>
-    private static Shipped LoadShipped(string? skillsDir = null, SkillSection? branch = null, ItemTotals? gear = null)
+    private static Shipped LoadShipped(string? skillsDir = null, SkillSection? branch = null, ItemTotals? gear = null,
+        IReadOnlyDictionary<string, SkillData>? runes = null)
     {
         var config = Path.Combine(RepoRoot(), "config");
         var attacks = ReadTres(Path.Combine(config, "warrior_attacks.tres"));
@@ -651,17 +694,19 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         // Every shipped skill one player can fire must be played here: a new one needs its own action above.
         // Passives never start and add no hits; at max rank only their max MP matters, on top of the level-cap MP.
         // One player owns the base section and at most one branch (the choice is final): the other branch's skills are left out.
-        skills = skills.Where(s => s.Section == SkillSection.Base || s.Section == branch).ToList();
+        skills = skills.Where(s => s.Section == SkillSection.Base || s.Section == branch).Select(s => runes?.GetValueOrDefault(s.Id) ?? s).ToList();
         var active = skills.Where(s => !s.IsPassive).ToList();
         var branchSkills = active.Where(s => branch is not null && s.Section == branch && s.Role != SkillRole.Ultimate).Select(s => s.Id).Order(StringComparer.Ordinal).ToList();
         Assert.True(branchSkills.Count <= BranchActs.Length, $"{branch} has {branchSkills.Count} skills; the search has {BranchActs.Length} branch actions");
         var played = new HashSet<string>([launcher.Id, ShieldBlastId, SideSwingId, .. KeySkills.Select(k => k.Id), .. branchSkills]);
         Assert.Equal(played.Order(), active.Where(s => s.Role != SkillRole.Ultimate).Select(s => s.Id).Order());
-        var effects = gear?.SkillEffects ?? [];
+        var effects = runes is not null ? ShippedRunes.CapEffects() : gear?.SkillEffects ?? [];
+        var itemMp = runes is not null ? ShippedRunes.CapMaxMp() : gear?.Stats.MaxMp ?? 0;
         var mostHitStop = active.ToDictionary(s => s.Id, s => s.AllVariants(effects).MaxBy(v => v.TotalHitStopTicks)!);
         var mp = ShippedSkills.Mp();
-        mp = mp with { MaxMp = mp.MaxMp + PassiveEffects.AtMaxRank(skills).MaxMp + ShippedSkills.Levels().MaxMpBonusAt(LevelTuning.LevelCap) + (gear?.Stats.MaxMp ?? 0) };
-        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), active, mostHitStop, launcher.Id, ShippedSkills.Input(), mp, branchSkills, effects);
+        mp = mp with { MaxMp = mp.MaxMp + PassiveEffects.AtMaxRank(skills).MaxMp + ShippedSkills.Levels().MaxMpBonusAt(LevelTuning.LevelCap) + itemMp };
+        return new Shipped(tuning, Fill(new DodgeTuning(), dodge), Fill(new GuardTuning(), guard), active, mostHitStop, launcher.Id, ShippedSkills.Input(), mp, branchSkills,
+            effects, runes is not null);
     }
 
     private static AttackData ToAttack(Dictionary<string, string> f)

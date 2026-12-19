@@ -43,6 +43,21 @@ internal static class ShippedRunes
         return set.Select(s => bySkill.TryGetValue(s.Id, out var runeId) && runes.SkillAt(runeId, rarity) is { } data ? data : s).ToList();
     }
 
+    /// <summary>For each runed skill, the rune version whose use with the most hit-stop has the most (the highest rarity on a tie).</summary>
+    public static Dictionary<string, SkillData> SoloFreezeVersions(IReadOnlyList<SkillData> skills)
+    {
+        var runes = ShippedItems.RuneSkills();
+        var chosen = new Dictionary<string, SkillData>(StringComparer.Ordinal);
+        foreach (var rune in ShippedItems.Runes())
+        {
+            var own = skills.Single(s => s.Id == rune.Rune!.SkillId);
+            chosen[own.Id] = Rarities.All.Select(r => runes.SkillAt(rune.Id, r) ?? own)
+                .Select((data, i) => (data, i, stop: data.AllVariants().Max(v => v.TotalHitStopTicks)))
+                .OrderByDescending(x => x.stop).ThenByDescending(x => x.i).First().data;
+        }
+        return chosen;
+    }
+
     /// <summary>Each rune version of each runed skill that changes hits (Rare, Epic, Mythic), with its rarity.</summary>
     public static IEnumerable<(Rarity Rarity, SkillData Skill)> HitVersions()
     {

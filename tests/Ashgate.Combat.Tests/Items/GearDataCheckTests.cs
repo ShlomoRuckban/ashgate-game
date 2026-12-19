@@ -26,6 +26,8 @@ public class GearDataCheckTests(ITestOutputHelper output)
         Assert.True(gear.MaxMp > 0 && gear.SkillDamagePercent > 0 && gear.SkillMpCostCutPercent > 0 && gear.SkillCooldownCutPercent > 0
             && gear.WrathRollMinAdd > 0 && gear.WrathRollMaxAdd > 0, $"{gear}");
         var catalog = ShippedItems.Catalog();
+        // The plan's strongest case: every item at the max enhancement level.
+        Assert.Equal(catalog.Enhancement.MaxLevel, ShippedItems.CheckedGearLevel);
         var common = ShippedItems.StrongestGearSum(catalog, Rarity.Common);
         var mythic = ShippedItems.StrongestGearSum(catalog, Rarity.Mythic);
         Assert.True(mythic.IsAtLeast(common) && mythic != common, $"Mythic {mythic} should be above Common {common}");

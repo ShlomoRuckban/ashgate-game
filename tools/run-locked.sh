@@ -1,60 +1,83 @@
 #!/usr/bin/env bash
 # Run a command under the shared test lock (Git Bash on Windows): tools/run-locked.sh <command...>
-# The lock is a folder holding its owner's PID, created in one rename so it never exists without an owner.
-# A waiter clears it only when tasklist says the owner's bash.exe is gone.
+# The lock is a folder holding an owner file (the Windows PIDs of this script and of its command), created in
+# one rename so it never exists without an owner. A waiter clears it only when both PIDs are gone.
+LOCK=${ASHGATE_LOCK:-/d/Dev/Ashgate/.scenario-lock}
+WAIT_MIN=${ASHGATE_LOCK_WAIT_MIN:-60}
+ME=""
+CHILD=""
+
 main() {
-  local lock=${ASHGATE_LOCK:-/d/Dev/Ashgate/.scenario-lock}
-  local me; me="$(cat /proc/$$/winpid) $(date +%H:%M:%S) $PWD"
-  local told=""
+  mkdir -p "$(dirname "$LOCK")" || exit 1
+  local self; self=$(cat /proc/$$/winpid)
+  ME="$self - $(date +%H:%M:%S) $PWD"
+  local told="" started=$SECONDS
+  trap release EXIT
+  trap '[ -n "$CHILD" ] && kill "$CHILD" 2>/dev/null; exit 130' INT TERM
   while :; do
-    local tmp="$lock.new.$$"
-    rm -rf "$tmp"; mkdir "$tmp" && echo "$me" > "$tmp/owner"
-    if mv -T "$tmp" "$lock" 2>/dev/null; then
-      # A waiter that saw a dead owner may still move this lock aside; it acts within about a second.
-      sleep 2
-      [ "$(cat "$lock/owner" 2>/dev/null)" = "$me" ] && break
+    if (( SECONDS - started > WAIT_MIN * 60 )); then
+      echo "run-locked: ERROR: waited over $WAIT_MIN min for the lock held by: $(cat "$LOCK/owner" 2>/dev/null)" >&2
+      exit 75
+    fi
+    local tmp="$LOCK.new.$$"
+    rm -rf "$tmp"; mkdir "$tmp" && echo "$ME" > "$tmp/owner"
+    if mv -T "$tmp" "$LOCK" 2>/dev/null; then
+      # A waiter that saw a dead owner just before may still move this lock aside: give it time, then re-check.
+      sleep 5
+      [ "$(cat "$LOCK/owner" 2>/dev/null)" = "$ME" ] && break
       continue
     fi
     rm -rf "$tmp"
-    local owner; owner=$(cat "$lock/owner" 2>/dev/null)
+    local owner; owner=$(cat "$LOCK/owner" 2>/dev/null)
     # Our own lock, put back by a waiter that had moved it aside.
-    [ "$owner" = "$me" ] && break
-    if owner_gone "$lock" "$owner"; then
-      local stale="$lock.stale.$$"
-      if mv -T "$lock" "$stale" 2>/dev/null; then
+    [ -n "$owner" ] && [ "$owner" = "$ME" ] && break
+    if [ -n "$owner" ] && owner_gone "$owner"; then
+      local stale="$LOCK.stale.$$"
+      if mv -T "$LOCK" "$stale" 2>/dev/null; then
         if [ "$(cat "$stale/owner" 2>/dev/null)" = "$owner" ]; then
-          echo "run-locked: cleared the lock of a dead owner: ${owner:-none}"
+          echo "run-locked: cleared the lock of a dead owner: $owner"
           rm -rf "$stale"
-        else
-          mv -T "$stale" "$lock" 2>/dev/null
+          continue
         fi
+        mv -T "$stale" "$LOCK" 2>/dev/null || echo "run-locked: could not put back a live lock, left at $stale" >&2
       fi
-      continue
     fi
+    if [ -z "$owner" ]; then sleep 1; continue; fi   # caught between a release and a new owner
     [ -z "$told" ] && echo "run-locked: waiting for $owner" && told=1
     sleep 15
   done
-  trap 'rm -f "$lock/owner"; rmdir "$lock" 2>/dev/null' EXIT
   echo "run-locked: start head $(git rev-parse HEAD 2>/dev/null) changed-files $(git status --porcelain 2>/dev/null | wc -l)"
-  "$@"
+  "$@" &
+  CHILD=$!
+  local childwin; childwin=$(cat /proc/$CHILD/winpid 2>/dev/null || echo -)
+  local updated="$self $childwin ${ME#* - }"
+  echo "$updated" > "$LOCK/owner" && ME=$updated
+  wait "$CHILD"
   local rc=$?
   echo "run-locked: end head $(git rev-parse HEAD 2>/dev/null) changed-files $(git status --porcelain 2>/dev/null | wc -l) exit $rc"
   return $rc
 }
 
-# True when the lock's owner is gone. Any tasklist error counts as alive.
+# Remove the lock only while it is still ours.
+release() {
+  [ -n "$ME" ] && [ "$(cat "$LOCK/owner" 2>/dev/null)" = "$ME" ] && rm -f "$LOCK/owner" && rmdir "$LOCK" 2>/dev/null
+  return 0
+}
+
+# True when neither PID in the owner line is alive. Any tasklist error counts as alive.
 owner_gone() {
-  local lock=$1 owner=$2 winpid=${2%% *}
-  if [ -z "$winpid" ]; then
-    # No owner file: only an old-style lock. Treat it as dead once it is a minute old.
-    [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]
-    return
-  fi
-  local out; out=$(MSYS_NO_PATHCONV=1 tasklist /NH /FO CSV /FI "PID eq $winpid" 2>/dev/null) || return 1
+  local self child out
+  read -r self child _ <<< "$1"
+  out=$(MSYS_NO_PATHCONV=1 tasklist /NH /FO CSV /FI "PID eq $self" 2>/dev/null) || return 1
   case "$out" in
-    *"\"bash.exe\",\"$winpid\""*) return 1 ;;
+    *"\"bash.exe\",\"$self\""*|*"\"sh.exe\",\"$self\""*) return 1 ;;
+    *"No tasks are running"*|*\"*) ;;   # gone, or the PID now belongs to another program
+    *) return 1 ;;
+  esac
+  [ "$child" = "-" ] && return 0
+  out=$(MSYS_NO_PATHCONV=1 tasklist /NH /FO CSV /FI "PID eq $child" 2>/dev/null) || return 1
+  case "$out" in
     *"No tasks are running"*) return 0 ;;
-    *\"*) return 0 ;;   # the PID now belongs to another program
     *) return 1 ;;
   esac
 }

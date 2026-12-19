@@ -31,10 +31,15 @@ public static class ItemLibrary
         // Keyed by the resource object: Godot hands every user of a loaded file the same instance.
         internal readonly Dictionary<DropTableData, DropTable> Tables = new(ReferenceEqualityComparer.Instance);
 
-        /// <summary>The sanitized table of <paramref name="data"/>; a table not loaded with the library is sanitized now, its lines pushed as warnings. None: drops nothing.</summary>
+        /// <summary>
+        /// The sanitized table of <paramref name="data"/>; a table not loaded with the library is sanitized now, its lines pushed as
+        /// warnings. None: drops nothing. A chest table (<see cref="ChestTableOf"/>) comes back as that chest table, never sanitized
+        /// as a plain one; a refused chest table drops nothing.
+        /// </summary>
         public DropTable TableOf(DropTableData? data, string name)
         {
             if (data is null) return new DropTable();
+            if (ChestTables.TryGetValue(data, out var chest)) return chest ?? new DropTable { Rolls = 0 };
             if (Tables.TryGetValue(data, out var table)) return table;
             table = data.ToTable().Sanitized(Catalog, name, out var problems);
             foreach (var line in problems) GD.PushWarning($"[items] {line}");
@@ -45,16 +50,17 @@ public static class ItemLibrary
         /// <summary>The sanitized drop table of an enemy kind; a kind without one drops nothing.</summary>
         public DropTable DropsOf(EnemyKindData? kind) => TableOf(kind?.Drops, $"{KindName(kind)} drops");
 
-        // Chest tables apart from the plain ones: one resource must not read as a chest table here and a plain table in TableOf.
-        internal readonly Dictionary<DropTableData, DropTable> ChestTables = new(ReferenceEqualityComparer.Instance);
+        // Chest tables apart from the plain ones; null marks a refused one, so its lines are pushed once.
+        internal readonly Dictionary<DropTableData, DropTable?> ChestTables = new(ReferenceEqualityComparer.Instance);
 
         /// <summary>
         /// <paramref name="data"/> as a chest table (<see cref="RunChests.TrySanitizeTable"/>): the one checked at load, or checked
-        /// now with its lines pushed as warnings. None, or a refused table: an empty table, so no chest drops anything.
+        /// now with its lines pushed as warnings. Null for none or a refused table (no entry with a weight): the dungeon then has no
+        /// chest table, since <see cref="RunChests"/> takes only a chest table.
         /// </summary>
-        public DropTable ChestTableOf(DropTableData? data)
+        public DropTable? ChestTableOf(DropTableData? data)
         {
-            if (data is null) return new DropTable { Rolls = 0 };
+            if (data is null) return null;
             if (ChestTables.TryGetValue(data, out var table)) return table;
             table = SanitizeChest(data, Catalog, ChestName(data), out var problems);
             foreach (var line in problems) GD.PushWarning($"[items] {line}");
@@ -113,9 +119,9 @@ public static class ItemLibrary
         return data;
     }
 
-    /// <summary>A refused chest table (no weighted entry) becomes an empty one; its line says why.</summary>
-    private static DropTable SanitizeChest(DropTableData data, ItemCatalog catalog, string name, out List<string> problems) =>
-        RunChests.TrySanitizeTable(data.ToTable(), catalog, name, out var table, out problems) ? table : new DropTable { Rolls = 0 };
+    /// <summary>The chest table, or null for a refused one (no weighted entry); its line says why.</summary>
+    private static DropTable? SanitizeChest(DropTableData data, ItemCatalog catalog, string name, out List<string> problems) =>
+        RunChests.TrySanitizeTable(data.ToTable(), catalog, name, out var table, out problems) ? table : null;
 
     private static string ChestName(DropTableData data) => data.ResourcePath.Length > 0 ? data.ResourcePath : "(chest table built in code)";
 

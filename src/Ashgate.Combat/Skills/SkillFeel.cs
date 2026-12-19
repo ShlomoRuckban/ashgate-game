@@ -280,15 +280,17 @@ public static class SkillFeel
     /// <paramref name="longPressTicks"/> - 1 (the <see cref="SkillInputTuning"/> default when null). Super armor counts as
     /// <see cref="SkillData.ProtectedSuperArmorWindow"/> (a halted use may keep it to its last tick). Ultimates take no part. 0 when nothing protects. The chain window's way on through L1 doesn't count: a skill's
     /// windows end when the step starts, and the step protects nothing until the next skill may cancel it.
+    /// <paramref name="effects"/> (gear) change the cooldowns as they do in a use snapshot.
     /// </summary>
     public static RunLength LongestProtected(IReadOnlyList<SkillData> skills, int horizonTicks, DodgeTuning? dodge = null,
-        int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth, int? longPressTicks = null)
+        int maxStates = SkillFeelTuning.DefaultMaxSearchStates, int maxDepth = MaxSearchDepth, int? longPressTicks = null,
+        IReadOnlyList<SkillEffect>? effects = null)
     {
         var uses = skills
             .Where(s => s.Role != SkillRole.Ultimate)
             .Select(s => (Skill: s, Spans: Merged(new[] { s.InvulnerableWindow, s.ProtectedSuperArmorWindow, s.GuardWindow })))
             .Where(x => x.Spans.Count > 0)
-            .Select(x => RunUse.Of(x.Skill, x.Skill.AllVariants().Min(v => v.CooldownTicks), x.Spans))
+            .Select(x => RunUse.Of(x.Skill, x.Skill.AllVariants(effects ?? []).Min(v => v.CooldownTicks), x.Spans))
             .ToList();
         if (uses.Count == 0) return new RunLength(0, true);
         var d = (dodge ?? new DodgeTuning()).Sanitized(out _);
@@ -659,14 +661,15 @@ public static class SkillFeel
     /// <summary>
     /// The skills a rotation plays: every one that fires without a slot (a sequence), plus at most
     /// <paramref name="slots"/> others, those draining the most MP per tick at rank 1 first (then by id). Ultimates and the movement skill take no part.
+    /// Each use is resolved with <paramref name="effects"/>; the skills played are chosen without them.
     /// </summary>
-    private static (string Name, List<ResolvedSkill> Skills)[] Rotations(IReadOnlyList<SkillData> skills, int slots)
+    private static (string Name, List<ResolvedSkill> Skills)[] Rotations(IReadOnlyList<SkillData> skills, int slots, IReadOnlyList<SkillEffect> effects)
     {
         var played = RotationSet(skills, slots);
         return
         [
-            ("rank 1", played.Select(s => s.Resolve(1)).ToList()),
-            ("max rank", played.Select(s => s.AllVariants().Where(v => v.Rank == s.MaxRank)
+            ("rank 1", played.Select(s => s.Resolve(1, effects)).ToList()),
+            ("max rank", played.Select(s => s.AllVariants(effects).Where(v => v.Rank == s.MaxRank)
                 .OrderByDescending(v => (double)v.MpCost / Math.Max(1, v.CooldownTicks)).First()).ToList()),
         ];
     }
@@ -680,16 +683,19 @@ public static class SkillFeel
 
     /// <summary>
     /// The MP use of the rank 1 and max rank rotations the rotation check plays and judges by <see cref="RotationDrain.FullPoolSeconds"/>
-    /// (<see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/>).
+    /// (<see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?)"/>), each use's MP cost
+    /// and cooldown changed by <paramref name="effects"/> (gear) as in a use snapshot.
     /// </summary>
-    public static List<RotationDrain> RotationDrains(IReadOnlyList<SkillData> skills, int maxMp, double regenPerSecond, SkillFeelTuning tuning)
+    public static List<RotationDrain> RotationDrains(IReadOnlyList<SkillData> skills, int maxMp, double regenPerSecond, SkillFeelTuning tuning,
+        IReadOnlyList<SkillEffect>? effects = null)
     {
         tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out _);
-        return Drains(skills.Where(s => s.Role != SkillRole.Ultimate).ToList(), maxMp, regenPerSecond, tuning.RotationSlots);
+        return Drains(skills.Where(s => s.Role != SkillRole.Ultimate).ToList(), maxMp, regenPerSecond, tuning.RotationSlots, effects ?? []);
     }
 
-    private static List<RotationDrain> Drains(IReadOnlyList<SkillData> normal, int maxMp, double regenPerSecond, int slots) =>
-        Rotations(normal, slots).Select(r =>
+    private static List<RotationDrain> Drains(IReadOnlyList<SkillData> normal, int maxMp, double regenPerSecond, int slots,
+        IReadOnlyList<SkillEffect>? effects = null) =>
+        Rotations(normal, slots, effects ?? []).Select(r =>
         {
             var drain = r.Skills.Sum(s => s.MpCost * TicksPerSecond / Math.Max(1, s.CooldownTicks));
             var net = drain - regenPerSecond;

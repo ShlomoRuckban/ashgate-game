@@ -1,0 +1,15 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Items/ItemTuningData.cs" id="1_tuning"]
+
+[resource]
+script = ExtResource("1_tuning")
+EquipmentSlots = PackedStringArray("weapon", "off_hand", "head", "body", "hands", "feet")
+InventorySlots = 40
+GearPercentCap = 20
+RunePercentCap = 15
+GearMaxMpCapPercent = 50
+SetMaxMpCapPercent = 25
+RuneBoardSlots = 9
+WrathRollLowCapPercent = 20
+WrathRollHighCapPercent = 25

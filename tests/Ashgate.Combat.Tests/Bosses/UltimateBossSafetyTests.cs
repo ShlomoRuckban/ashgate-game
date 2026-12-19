@@ -2,6 +2,7 @@ using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Bosses;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Skills;
+using Ashgate.Combat.Tests.Items;
 using Ashgate.Combat.Tests.Skills;
 using Xunit.Abstractions;
 
@@ -16,9 +17,13 @@ public class UltimateBossSafetyTests(ITestOutputHelper output)
 {
     private static readonly string[] BossFiles = ["midboss.tres", "boss.tres"];
 
-    [Fact]
-    public void A_boss_zone_appearing_during_an_ultimate_leaves_the_player_armored_or_able_to_dodge()
+    /// <param name="withGear">With the shipped gear at its strongest (<see cref="ShippedItems.StrongestGear"/>) on every use.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_boss_zone_appearing_during_an_ultimate_leaves_the_player_armored_or_able_to_dodge(bool withGear)
     {
+        var effects = withGear ? ShippedItems.StrongestGearEffects() : [];
         var ultimates = ShippedSkills.Load(out _).Where(s => s.Role == SkillRole.Ultimate).ToList();
         Assert.Equal(2, ultimates.Count);
         var unsafeCases = new List<string>();
@@ -26,9 +31,9 @@ public class UltimateBossSafetyTests(ITestOutputHelper output)
         foreach (var file in BossFiles)
         {
             var (tuning, radius) = ShippedBossData.LoadBoss(file);
-            var rules = ShippedBossData.Rules(radius).Sanitized(out _);
+            var rules = ShippedBossData.Rules(radius, effects: effects).Sanitized(out _);
             foreach (var attack in tuning.Sanitized(rules, out _).Brain.Attacks)
-                foreach (var ultimate in ultimates.SelectMany(u => u.AllVariants()))
+                foreach (var ultimate in ultimates.SelectMany(u => u.AllVariants(effects)))
                     foreach (var hitsLand in new[] { true, false })
                         for (var zoneAt = 1; zoneAt <= ultimate.Frames.TotalTicks + ultimate.TotalHitStopTicks; zoneAt++)
                         {

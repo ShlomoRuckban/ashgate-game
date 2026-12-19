@@ -50,6 +50,9 @@ public partial class DungeonRun : Node3D
     /// <summary>The dungeon's grade limits and rewards; the <see cref="GradeTuning"/> defaults without it.</summary>
     [Export] public GradeData? GradeData { get; set; }
 
+    /// <summary>What each of the dungeon's reward chests holds (<c>config/loot/</c>, checked by <c>ItemLibrary</c>); nothing is given from it yet.</summary>
+    [Export] public Items.DropTableData? ChestTable { get; set; }
+
     private readonly List<Room> _rooms = [];
     private readonly List<RunEvent> _events = [];
     private readonly List<RunEvent> _history = [];

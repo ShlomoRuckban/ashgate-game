@@ -1,0 +1,38 @@
+[gd_resource type="Resource" load_steps=8 format=3]
+
+[ext_resource type="Script" path="res://scripts/Items/ItemFile.cs" id="1_item"]
+[ext_resource type="Script" path="res://scripts/Items/ItemStatsData.cs" id="2_stats"]
+
+[sub_resource type="Resource" id="Resource_common"]
+script = ExtResource("2_stats")
+SkillMpCostCutPercent = 5
+SkillCooldownCutPercent = 1
+
+[sub_resource type="Resource" id="Resource_uncommon"]
+script = ExtResource("2_stats")
+SkillMpCostCutPercent = 5
+SkillCooldownCutPercent = 1
+
+[sub_resource type="Resource" id="Resource_rare"]
+script = ExtResource("2_stats")
+SkillMpCostCutPercent = 6
+SkillCooldownCutPercent = 2
+
+[sub_resource type="Resource" id="Resource_epic"]
+script = ExtResource("2_stats")
+SkillMpCostCutPercent = 6
+SkillCooldownCutPercent = 2
+
+[sub_resource type="Resource" id="Resource_mythic"]
+script = ExtResource("2_stats")
+SkillMpCostCutPercent = 7
+SkillCooldownCutPercent = 3
+
+[resource]
+script = ExtResource("1_item")
+Id = "gear.leather_boots"
+DisplayName = "Leather Boots"
+Kind = 0
+RequiredLevel = 1
+Slot = "feet"
+Stats = [SubResource("Resource_common"), SubResource("Resource_uncommon"), SubResource("Resource_rare"), SubResource("Resource_epic"), SubResource("Resource_mythic")]

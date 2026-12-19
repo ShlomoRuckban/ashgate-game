@@ -1,0 +1,158 @@
+using Ashgate.Combat.Items;
+using Ashgate.Combat.Loot;
+using Ashgate.Combat.Progress;
+using Ashgate.Combat.Skills;
+using Ashgate.Combat.Tests.Skills;
+using Xunit.Abstractions;
+
+namespace Ashgate.Combat.Tests.Items;
+
+/// <summary>
+/// The shipped item data (<c>config/items/</c>, <c>config/item_tuning.tres</c>, <c>config/enhancement.tres</c>) and drop tables
+/// (each enemy kind's <c>Drops</c> and <c>config/loot/</c>), read as the game reads them (<see cref="ShippedItems"/>).
+/// </summary>
+public class ShippedItemDataTests(ITestOutputHelper output)
+{
+    /// <summary>Most rolls one enemy's table may make per death (estimate).</summary>
+    private const int MaxEnemyRolls = 10;
+
+    /// <summary>The smallest stat a gear item must have at Common, so +1 (10%) moves a number instead of rounding away.</summary>
+    private const int MinCommonStat = 5;
+
+    [Fact]
+    public void Every_item_file_and_tuning_loads_without_sanitizing_lines()
+    {
+        var raw = ShippedItems.LoadRaw();
+        var catalog = ShippedItems.Catalog(out var problems);
+        Assert.Empty(problems);
+        Assert.Equal(Directory.GetFiles(ShippedItems.ItemsDir, "*.tres").Length, raw.Count);
+        Assert.Equal(raw.Count, catalog.Items.Count);
+        ShippedItems.Tuning().Sanitized(out var tuningProblems);
+        Assert.Empty(tuningProblems);
+        ShippedItems.Enhancement().Sanitized(out var enhancementProblems);
+        Assert.Empty(enhancementProblems);
+        // The files say what the rules' defaults are, so code built without data (tests, the engine-free rules) matches the game.
+        Assert.Equal(new ItemTuning().EquipmentSlots, catalog.Tuning.EquipmentSlots);
+        Assert.Equal(new EnhancementTuning().MaterialId, catalog.Enhancement.MaterialId);
+    }
+
+    [Fact]
+    public void Every_drop_table_names_only_known_items_and_loads_without_sanitizing_lines()
+    {
+        var catalog = ShippedItems.Catalog();
+        var tables = ShippedItems.EnemyTables().Where(t => t.Value is not null).Select(t => ($"{t.Key} drops", t.Value!))
+            .Concat(ShippedItems.ChestTables().Select(t => ($"loot/{t.Key}", t.Value)))
+            .ToList();
+        Assert.True(tables.Count >= 6, $"expected the five enemy kinds' tables and a chest table, found {tables.Count}");
+        foreach (var (name, table) in tables)
+        {
+            Assert.All(table.Entries, e => Assert.True(e is not null && catalog.TryGet(e.ItemId, out _), $"{name}: entry '{e?.ItemId}' names no item"));
+            table.Sanitized(catalog, name, out var lines);
+            Assert.True(lines.Count == 0, string.Join("; ", lines));
+            Assert.False(table.DropsNothing, $"{name} drops nothing");
+        }
+    }
+
+    [Fact]
+    public void Every_enemy_kind_has_a_table_of_at_most_ten_rolls_and_the_bosses_give_more()
+    {
+        var catalog = ShippedItems.Catalog();
+        var tables = ShippedItems.EnemyTables();
+        Assert.Equal(["boss", "grunt", "heavy", "midboss", "ranged"], tables.Keys);
+        var expected = new Dictionary<string, double>();
+        foreach (var (kind, raw) in tables)
+        {
+            var table = Assert.IsType<DropTable>(raw).Sanitized(catalog, kind, out _);
+            Assert.InRange(table.Rolls, 1, MaxEnemyRolls);
+            var weights = table.Entries.Sum(e => e!.Weight);
+            expected[kind] = table.Rolls * (double)weights / (weights + table.NothingWeight);
+            output.WriteLine($"{kind}: {table.Rolls} rolls, {expected[kind]:F2} drops per death on average");
+        }
+        var normal = tables.Keys.Where(k => !IsBoss(k)).Max(k => expected[k]);
+        foreach (var boss in tables.Keys.Where(IsBoss))
+            Assert.True(expected[boss] > normal, $"{boss} gives {expected[boss]:F2} drops per death, no more than a normal enemy's {normal:F2}");
+        Assert.Equal(2, tables.Keys.Count(IsBoss));
+    }
+
+    [Fact]
+    public void Every_equipment_slot_has_at_least_one_gear_item()
+    {
+        var catalog = ShippedItems.Catalog();
+        foreach (var slot in catalog.Tuning.EquipmentSlots)
+            Assert.Contains(catalog.Items, i => i.Kind == ItemKind.Gear && i.Slot == slot);
+    }
+
+    [Fact]
+    public void The_enhancement_material_named_in_the_tuning_is_a_material_in_the_item_data()
+    {
+        var catalog = ShippedItems.Catalog();
+        Assert.True(catalog.TryGet(catalog.Enhancement.MaterialId, out var material), $"no item '{catalog.Enhancement.MaterialId}'");
+        Assert.Equal(ItemKind.Material, material.Kind);
+    }
+
+    /// <summary>A stat below 5 doesn't move at +1 (10% of 4 rounds away), so enhancement would show nothing.</summary>
+    [Fact]
+    public void Every_gear_item_has_a_stat_of_at_least_five_at_common_so_plus_one_moves_it()
+    {
+        var catalog = ShippedItems.Catalog();
+        foreach (var item in catalog.Items.Where(i => i.Kind == ItemKind.Gear))
+        {
+            var common = item.StatsAt(Rarity.Common);
+            var plusOne = catalog.Enhancement.Scaled(common, 1);
+            Assert.True(Values(common).Max() >= MinCommonStat, $"{item.Id}: largest Common stat {Values(common).Max()}, below {MinCommonStat}");
+            Assert.True(Values(plusOne).Zip(Values(common)).Any(p => p.First > p.Second), $"{item.Id}: +1 moves no stat");
+        }
+    }
+
+    /// <summary>Shipped gear reaches the caps only near the top level, so enhancement still matters on a full Mythic set.</summary>
+    [Fact]
+    public void A_full_mythic_set_at_plus_0_stays_below_every_cap()
+    {
+        var catalog = ShippedItems.Catalog();
+        var tuning = catalog.Tuning;
+        var gear = ShippedItems.StrongestGearSum(catalog, Rarity.Mythic, level: 0);
+        var baseMp = ShippedSkills.Mp().MaxMp;
+        output.WriteLine($"Mythic +0 set: {gear}");
+        Assert.True(gear.SkillDamagePercent < tuning.GearPercentCap, $"skill damage {gear.SkillDamagePercent}% reaches the cap {tuning.GearPercentCap}%");
+        Assert.True(gear.SkillMpCostCutPercent < tuning.GearPercentCap, $"MP cost cut {gear.SkillMpCostCutPercent}% reaches the cap {tuning.GearPercentCap}%");
+        Assert.True(gear.SkillCooldownCutPercent < tuning.GearPercentCap, $"cooldown cut {gear.SkillCooldownCutPercent}% reaches the cap {tuning.GearPercentCap}%");
+        var mpCap = baseMp * tuning.GearMaxMpCapPercent / 100;
+        Assert.True(gear.MaxMp < mpCap, $"max MP +{gear.MaxMp} reaches the cap +{mpCap}");
+
+        // The Wrath roll's caps are on the summed ends (base, passives at max rank, gear).
+        var wrath = ShippedSkills.Wrath();
+        var passives = PassiveEffects.AtMaxRank(ShippedSkills.Load(out _));
+        var low = wrath.PerfectGuardRollMin + passives.WrathRollMinAdd + gear.WrathRollMinAdd;
+        var high = wrath.PerfectGuardRollMax + passives.WrathRollMaxAdd + gear.WrathRollMaxAdd;
+        var (lowCap, highCap) = (wrath.Max * tuning.WrathRollLowCapPercent / 100, wrath.Max * tuning.WrathRollHighCapPercent / 100);
+        Assert.True(low < lowCap, $"Wrath roll low end {low} reaches the cap {lowCap}");
+        Assert.True(high < highCap, $"Wrath roll high end {high} reaches the cap {highCap}");
+    }
+
+    /// <summary>The last enhancement level still raises at least one capped value, so no step of enhancement is wasted on a full Mythic set.</summary>
+    [Fact]
+    public void The_last_enhancement_level_still_raises_a_capped_value_on_a_full_mythic_set()
+    {
+        var catalog = ShippedItems.Catalog();
+        var max = catalog.Enhancement.MaxLevel;
+        var wrath = ShippedSkills.Wrath();
+        var passives = PassiveEffects.AtMaxRank(ShippedSkills.Load(out _));
+        int[] Capped(int level)
+        {
+            var totals = catalog.Tuning.Capped(ShippedItems.StrongestGearSum(catalog, Rarity.Mythic, level), RuneBoardEffects.None, ShippedSkills.Mp().MaxMp).Stats;
+            var (low, high) = catalog.Tuning.PerfectGuardRoll(wrath, passives, totals);
+            return [totals.MaxMp, totals.SkillDamagePercent, totals.SkillMpCostCutPercent, totals.SkillCooldownCutPercent, low, high];
+        }
+        var top = Capped(max);
+        var below = Capped(max - 1);
+        output.WriteLine($"capped at +{max - 1}: [{string.Join(", ", below)}]; at +{max}: [{string.Join(", ", top)}]");
+        Assert.Contains(top.Zip(below), p => p.First > p.Second);
+        Assert.All(top.Zip(below), p => Assert.True(p.First >= p.Second));
+    }
+
+    private static int[] Values(ItemStats s) =>
+        [s.MaxMp, s.SkillDamagePercent, s.SkillMpCostCutPercent, s.SkillCooldownCutPercent, s.WrathRollMinAdd, s.WrathRollMaxAdd];
+
+    private static bool IsBoss(string kind) =>
+        File.ReadAllText(Path.Combine(ShippedItems.EnemiesDir, kind + ".tres")).Contains("BossKindData.cs", StringComparison.Ordinal);
+}

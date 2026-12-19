@@ -14,6 +14,8 @@ public partial class Main : Node3D
     {
         // Narrower windows put the skillbar over the HP/MP block.
         GetTree().Root.MinSize = MinWindowSize();
+        // Loaded at boot so a bad item file or drop table is reported in every run's log, not first at a kill.
+        _ = Items.ItemLibrary.Current;
         GD.Print("Ashgate boot OK");
     }
 

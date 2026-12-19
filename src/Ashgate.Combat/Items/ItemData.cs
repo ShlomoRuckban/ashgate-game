@@ -7,7 +7,8 @@ namespace Ashgate.Combat.Items;
 /// <summary>
 /// One item definition (design.md, Gear and loot). Owned items are <see cref="ItemInstance"/>s of it. Gear sits in one
 /// equipment slot and has stats per rarity; materials stack and have no stats; runes don't stack and carry their rune
-/// fields (<see cref="Rune"/>). No random stat rolls: an instance's stats come from its definition and rarity only.
+/// fields (<see cref="Rune"/>). No random stat rolls: an instance's stats come from its definition, rarity and enhancement
+/// level only (<see cref="ItemInstance.Stats"/>).
 /// </summary>
 public sealed partial record ItemData
 {

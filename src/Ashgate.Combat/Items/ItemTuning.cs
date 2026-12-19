@@ -40,7 +40,7 @@ public sealed partial record ItemTuning
     public int GearMaxMpCapPercent { get; init; } = 40;
 
     /// <summary>Most the reached set bonuses together add to max MP, in percent of the base pool, on top of gear's.</summary>
-    public int SetMaxMpCapPercent { get; init; } = 25;
+    public int SetMaxMpCapPercent { get; init; } = 5;
 
     /// <summary>Slots on each player's rune board, one rune each (placed runes take no inventory slot).</summary>
     public int RuneBoardSlots { get; init; } = 9;

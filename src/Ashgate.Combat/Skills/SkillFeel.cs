@@ -596,6 +596,36 @@ public static class SkillFeel
                     + $"({r.DrainPerSecond:F1} MP/s - regen {regenPerSecond}/s), outside {low:F1}-{high:F1} s");
         }
 
+        problems.AddRange(DamageShares(normal, chains, tuning, effects));
+
+        string Bound(RunLength run) => run.Exact ? "" :
+            $" (an upper bound: the search stopped at {tuning.MaxSearchStates} states or {MaxSearchDepth} steps, so it can't show a gap)";
+
+        var protectedRun = LongestProtected(normal, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates, longPressTicks: longPressTicks);
+        if (protectedRun.Ticks > tuning.MaxProtectedTicks)
+            problems.Add($"chaining the skills and the dodge gives {protectedRun.Ticks} protected ticks in a row, more than {tuning.MaxProtectedTicks}{Bound(protectedRun)}");
+        return problems;
+    }
+
+    /// <summary>
+    /// Only the damage share part of <see cref="Problems(IReadOnlyList{SkillData}, AttackChainTuning, MpTuning, SkillFeelTuning, DodgeTuning?, FeelPool, int?)"/>
+    /// for one skill set (the passives at max rank, as there): each skill's damage per tick against the plain LMB chain's,
+    /// between its floor and <see cref="SkillFeelTuning.MaxDamageShare"/>, and a run's under <see cref="SkillFeelTuning.MaxRunDamageShare"/>.
+    /// For a rune's version of a skill (<see cref="SkillData.Rune"/>) put in place of the skill's own data.
+    /// </summary>
+    public static List<string> DamageShareProblems(IReadOnlyList<SkillData> skills, AttackChainTuning chains, SkillFeelTuning tuning)
+    {
+        tuning = (tuning ?? new SkillFeelTuning()).Sanitized(out _);
+        var passives = PassiveEffects.AtMaxRank(skills);
+        var active = skills.Where(s => !s.IsPassive).ToList();
+        var ids = active.Select(s => s.Id).ToHashSet();
+        var normal = active.Select(s => s with { CancelInto = s.CancelInto.Where(ids.Contains).ToList() }).Where(s => s.Role != SkillRole.Ultimate).ToList();
+        return DamageShares(normal, WithDamagePercent(chains, passives.DamagePercent), tuning, passives.SkillEffects);
+    }
+
+    private static List<string> DamageShares(List<SkillData> normal, AttackChainTuning chains, SkillFeelTuning tuning, IReadOnlyList<SkillEffect> effects)
+    {
+        var problems = new List<string>();
         // Only a follow-up that deals damage and isn't Wrath-gated ends a skill's damage window early.
         var damaging = normal.Where(s => s.AllVariants(effects).Any(v => v.TotalDamage > 0)).Select(s => s.Id).ToHashSet();
         var measured = normal.Select(s => s with { CancelInto = s.CancelInto.Where(damaging.Contains).ToList() }).ToList();
@@ -633,13 +663,6 @@ public static class SkillFeel
                 problems.Add($"{worst.Variant.Name}'s run deals {worst.Share:F2} times the plain LMB chain's damage per tick{suffix} with its blasts, above {tuning.MaxRunDamageShare}{others}");
             }
         }
-
-        string Bound(RunLength run) => run.Exact ? "" :
-            $" (an upper bound: the search stopped at {tuning.MaxSearchStates} states or {MaxSearchDepth} steps, so it can't show a gap)";
-
-        var protectedRun = LongestProtected(normal, tuning.MaxProtectedTicks * 2, dodge, tuning.MaxSearchStates, longPressTicks: longPressTicks);
-        if (protectedRun.Ticks > tuning.MaxProtectedTicks)
-            problems.Add($"chaining the skills and the dodge gives {protectedRun.Ticks} protected ticks in a row, more than {tuning.MaxProtectedTicks}{Bound(protectedRun)}");
         return problems;
     }
 

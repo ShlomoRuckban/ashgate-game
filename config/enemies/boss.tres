@@ -1,4 +1,4 @@
-[gd_resource type="Resource" load_steps=46 format=3]
+[gd_resource type="Resource" load_steps=55 format=3]
 
 [ext_resource type="Script" path="res://scripts/Enemies/BossKindData.cs" id="1_boss"]
 [ext_resource type="Script" path="res://scripts/Enemies/EnemyAttackData.cs" id="2_attack"]
@@ -292,12 +292,58 @@ script = ExtResource("drop_entry")
 ItemId = "gear.leather_boots"
 Weight = 6
 
+[sub_resource type="Resource" id="Resource_drop_rune_hook_grip"]
+script = ExtResource("drop_entry")
+ItemId = "rune.hook_grip"
+Weight = 2
+
+[sub_resource type="Resource" id="Resource_drop_rune_launcher_lift"]
+script = ExtResource("drop_entry")
+ItemId = "rune.launcher_lift"
+Weight = 2
+
+[sub_resource type="Resource" id="Resource_drop_rune_lunge_reach"]
+script = ExtResource("drop_entry")
+ItemId = "rune.lunge_reach"
+Weight = 2
+
+[sub_resource type="Resource" id="Resource_drop_rune_rising_arc"]
+script = ExtResource("drop_entry")
+ItemId = "rune.rising_arc"
+Weight = 2
+
+[sub_resource type="Resource" id="Resource_drop_rune_blast_ring"]
+script = ExtResource("drop_entry")
+ItemId = "rune.blast_ring"
+Weight = 2
+
+[sub_resource type="Resource" id="Resource_drop_rune_whirl_storm"]
+script = ExtResource("drop_entry")
+ItemId = "rune.whirl_storm"
+Weight = 2
+
+[sub_resource type="Resource" id="Resource_drop_rune_side_sweep"]
+script = ExtResource("drop_entry")
+ItemId = "rune.side_sweep"
+Weight = 2
+
+[sub_resource type="Resource" id="Resource_drop_rune_stomp_quake"]
+script = ExtResource("drop_entry")
+ItemId = "rune.stomp_quake"
+Weight = 2
+
+[sub_resource type="Resource" id="Resource_drop_rune_cuts_flurry"]
+script = ExtResource("drop_entry")
+ItemId = "rune.cuts_flurry"
+Weight = 2
+
 [sub_resource type="Resource" id="Resource_drops"]
 script = ExtResource("drop_table")
 Rolls = 6
 NothingWeight = 10
-Entries = [SubResource("Resource_drop_enhancement_stone"), SubResource("Resource_drop_worn_sword"), SubResource("Resource_drop_worn_shield"), SubResource("Resource_drop_worn_helm"), SubResource("Resource_drop_padded_coat"), SubResource("Resource_drop_leather_gloves"), SubResource("Resource_drop_leather_boots")]
+Entries = [SubResource("Resource_drop_enhancement_stone"), SubResource("Resource_drop_worn_sword"), SubResource("Resource_drop_worn_shield"), SubResource("Resource_drop_worn_helm"), SubResource("Resource_drop_padded_coat"), SubResource("Resource_drop_leather_gloves"), SubResource("Resource_drop_leather_boots"), SubResource("Resource_drop_rune_hook_grip"), SubResource("Resource_drop_rune_launcher_lift"), SubResource("Resource_drop_rune_lunge_reach"), SubResource("Resource_drop_rune_rising_arc"), SubResource("Resource_drop_rune_blast_ring"), SubResource("Resource_drop_rune_whirl_storm"), SubResource("Resource_drop_rune_side_sweep"), SubResource("Resource_drop_rune_stomp_quake"), SubResource("Resource_drop_rune_cuts_flurry")]
 RarityWeights = PackedInt32Array(20, 35, 27, 13, 5)
+RuneRarityWeights = PackedInt32Array(30, 35, 24, 10, 1)
 
 [resource]
 script = ExtResource("1_boss")

@@ -58,6 +58,9 @@ public enum ItemRefusal
 
     /// <summary>No pending reward chest with that number.</summary>
     NoSuchChest,
+
+    /// <summary>This player already has their most thrown drops lying on the floor.</summary>
+    ThrowLimit,
 }
 
 /// <summary>

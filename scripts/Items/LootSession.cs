@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
 using Ashgate.Enemies;
+using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.Items;
@@ -25,8 +26,16 @@ public static class LootSession
     private static DropTable? _chestOverride;
     private static bool _hasChestOverride;
 
-    /// <summary>The session, made on the loaded item data on first use.</summary>
-    public static ItemSession Current => _current ??= new ItemSession(ItemLibrary.Current.Catalog, DrawSeed);
+    private static RuneSkills? _runeSkills;
+
+    /// <summary>The session, made on the loaded item data and rune sets on first use.</summary>
+    public static ItemSession Current => _current ??= new ItemSession(ItemLibrary.Current.Catalog, DrawSeed, ItemLibrary.Current.Sets);
+
+    /// <summary>
+    /// What each rune of the session's items does to its skill's hits: the loaded check, or the one <see cref="UseCatalog"/> made
+    /// for its items.
+    /// </summary>
+    public static RuneSkills RuneSkills => _runeSkills ?? ItemLibrary.Current.RuneSkills;
 
     /// <summary>The items of <paramref name="playerId"/> (1 and up).</summary>
     public static PlayerItems For(long playerId) => Current.For(playerId);
@@ -37,13 +46,17 @@ public static class LootSession
     public static void SetSeed(ulong seed) => Current.SetSeed(seed);
 
     /// <summary>
-    /// A new, empty session on <paramref name="catalog"/> (scenarios that need test items). Seeds set before are gone too, and
-    /// table overrides are cleared (they were checked against the old items): set both after this.
+    /// A new, empty session on <paramref name="catalog"/> and <paramref name="sets"/> (null: the loaded sets), for scenarios that
+    /// need test items; its runes are checked against the class's skills again (<see cref="RuneSkills"/>, whose problems the
+    /// caller reads). Seeds set before are gone too, and table overrides are cleared (they were checked against the old items):
+    /// set both after this.
     /// </summary>
-    public static void UseCatalog(ItemCatalog catalog)
+    public static void UseCatalog(ItemCatalog catalog, RuneSetCatalog? sets = null)
     {
         ClearOverrides();
-        _current = new ItemSession(catalog, DrawSeed);
+        sets ??= ItemLibrary.Current.Sets;
+        _current = new ItemSession(catalog, DrawSeed, sets);
+        _runeSkills = new RuneSkills(catalog, sets, SkillCatalog.Current.Skills);
     }
 
     /// <summary>
@@ -95,6 +108,7 @@ public static class LootSession
     public static void Reset()
     {
         _current = null;
+        _runeSkills = null;
         ClearOverrides();
     }
 

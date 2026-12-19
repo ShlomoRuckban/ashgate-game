@@ -1,0 +1,588 @@
+using System.Collections.Generic;
+using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Combat.Damage;
+using Ashgate.Combat.Items;
+using Ashgate.Combat.Skills;
+using Ashgate.Combat.Targets;
+using Ashgate.Controls;
+using Ashgate.Hits;
+using Ashgate.Items;
+using Ashgate.Run;
+using Ashgate.Skills;
+using Ashgate.Testing;
+using Ashgate.UI;
+using Godot;
+
+namespace Ashgate.Scenarios;
+
+/// <summary>
+/// Runes for the rune board scenarios: the shipped items plus test runes and a test set whose numbers make each effect easy to
+/// see, on the shipped tunings and caps (gear 20%, runes and sets 15% per kind).
+/// </summary>
+internal static class RuneBench
+{
+    public const string LauncherPower = "rune.test_launcher_power";
+    public const int LauncherPowerPercent = 15;
+    public const string WhirlExtra = "rune.test_whirl_extra";
+    public const int ExtraHitDamage = 2;
+    public const string CooldownBoots = "gear.test_cooldown_boots";
+    public const int BootsCooldownCut = 50;
+    public const string SixSet = "set.test_six";
+    public const int SixPieceCooldownCut = 30;
+
+    /// <summary>The six base skills the test set's runes upgrade, one rune each (<c>rune.test_six_1</c> to <c>_6</c>).</summary>
+    public static readonly string[] SixSkills =
+        ["warrior.launcher", KeySkills.HookId, KeySkills.LungeId, KeySkills.WhirlId, KeySkills.RisingSlashId, "warrior.shield_blast"];
+
+    public static string SixRune(int i) => $"rune.test_six_{i + 1}";
+
+    /// <summary>The whirl's extra hit of the Rare test rune: the first hit's box, later in the swing, 2 damage, no hit-stop.</summary>
+    public static SkillHit ExtraHit()
+    {
+        var whirl = SkillCatalog.Current.Skills.FirstOrDefault(k => k.Id == KeySkills.WhirlId) ?? throw new ScenarioFailure("no whirl skill");
+        return whirl.Hits[0] with { Window = new(20, 21), Damage = ExtraHitDamage, HitStopTicks = 0 };
+    }
+
+    public static ItemCatalog TestCatalog()
+    {
+        var shipped = ItemLibrary.Current.Catalog;
+        ItemData Rune(string id, string skill, string set, ItemStats common, IReadOnlyList<SkillModifier?>? changes = null) => new()
+        {
+            Id = id, Name = id, Kind = ItemKind.Rune,
+            Rune = new RuneData { SkillId = skill, SetId = set, Stats = [common], Changes = changes ?? [] },
+        };
+        var catalog = new ItemCatalog(
+            [
+                .. shipped.Items,
+                Rune(LauncherPower, "warrior.launcher", SixSet, new ItemStats { SkillDamagePercent = LauncherPowerPercent }),
+                Rune(WhirlExtra, KeySkills.WhirlId, SixSet, new ItemStats { SkillDamagePercent = 1 },
+                    [null, null, new SkillModifier { Id = "rune", ExtraHits = [ExtraHit()] }]),
+                .. SixSkills.Select((skill, i) => Rune(SixRune(i), skill, SixSet, new ItemStats { SkillDamagePercent = 1 })),
+                new ItemData { Id = CooldownBoots, Name = CooldownBoots, Kind = ItemKind.Gear, Slot = "feet", Stats = [new ItemStats { SkillCooldownCutPercent = BootsCooldownCut }] },
+            ],
+            shipped.Tuning,
+            shipped.Enhancement);
+        if (catalog.Problems.Count > 0) throw new ScenarioFailure($"test runes: {string.Join(" | ", catalog.Problems)}");
+        return catalog;
+    }
+
+    /// <summary>The shipped sets plus the test set: nothing at 3, 4 and 5 pieces, a 30% cooldown cut at 6.</summary>
+    public static RuneSetCatalog TestSets()
+    {
+        var sets = new RuneSetCatalog(
+            [
+                .. ItemLibrary.Current.Sets.Sets,
+                new RuneSetData { Id = SixSet, Name = "Test Six", Bonuses = [null, null, null, new ItemStats { SkillCooldownCutPercent = SixPieceCooldownCut }] },
+            ]);
+        if (sets.Problems.Count > 0) throw new ScenarioFailure($"test sets: {string.Join(" | ", sets.Problems)}");
+        return sets;
+    }
+
+    /// <summary>A fresh session on the test runes and sets; the player picks it up on its next <see cref="PlayerController.SyncItems"/>.</summary>
+    public static void UseTestRunes()
+    {
+        LootSession.UseCatalog(TestCatalog(), TestSets());
+        if (LootSession.RuneSkills.Problems.Count > 0) throw new ScenarioFailure($"rune check: {string.Join(" | ", LootSession.RuneSkills.Problems)}");
+    }
+
+    public static RuneBoard Board(PlayerController player) => GearBench.Items(player).RuneBoard;
+
+    /// <summary>The inventory slot of the item with <paramref name="itemId"/>, or -1.</summary>
+    public static int SlotOf(PlayerController player, long itemId) => GearBench.Items(player).Inventory.Slots.ToList().FindIndex(i => i?.Id == itemId);
+
+    /// <summary>Places the inventory item with <paramref name="itemId"/> through the board and lets the player take it up at once.</summary>
+    public static void Place(PlayerController player, long itemId)
+    {
+        if (Board(player).TryPlace(SlotOf(player, itemId), runActive: false, out _) is var refusal and not ItemRefusal.None)
+            throw new ScenarioFailure($"place {itemId}: {refusal}");
+        player.SyncItems();
+    }
+}
+
+/// <summary>
+/// A Common test rune for the launcher (+15% skill damage), placed and removed through the skill window between launchers: the
+/// launcher's hit on the dummy deals its own damage before the rune, that damage raised by 15% (rounded once) with it on the
+/// board, and its own damage again once it is taken off.
+/// </summary>
+public sealed class RuneStatLauncherHitScenario : Scenario
+{
+    private const int Last = 900;
+    private readonly LaunchWatch _w = new();
+    private int _phase;
+    private int _hitsSeen;
+    private int _baseLaunch = -1;
+    private long _runeId;
+    private string _placed = "";
+    private string _removed = "";
+    private readonly List<(int Phase, string AttackId, int Damage)> _hits = [];
+
+    public override string Name => "rune_stat_launcher_hit";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            _w.Setup(ctx);
+            RuneBench.UseTestRunes();
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            _runeId = GearBench.Give(GearBench.Items(player), RuneBench.LauncherPower).Id;
+            _baseLaunch = SkillBench.Launcher(ctx).Hits[0].Hit.Damage;
+            if (DamageBonus.Apply(_baseLaunch, RuneBench.LauncherPowerPercent) == _baseLaunch)
+                throw new ScenarioFailure($"the launcher's {_baseLaunch} damage doesn't change by {RuneBench.LauncherPowerPercent}%");
+        }, "the player 1 m in front of the dummy; the +15% launcher rune in the inventory, not placed");
+        LaunchWatch.EveryFrame(s, _w, 1, Last, Watch);
+        s.Check(Last, "three launchers hit the dummy: before the rune, with it, and after it came off", ctx =>
+            {
+                ctx.Log($"phase {_phase}; hits {string.Join(", ", _hits.Select(h => $"[{h.Phase}] {h.AttackId} {h.Damage}"))}; placed: {_placed}; removed: {_removed}");
+                return _phase == 6 && Hit(1) is not null && Hit(3) is not null && Hit(5) is not null;
+            })
+            .Check(Last, "the launcher dealt its own damage before the rune", ctx =>
+                Hit(1)!.Value.Damage == _baseLaunch && Hit(1)!.Value.AttackId == LaunchWatch.Player(ctx).LauncherAttackId)
+            .Check(Last, "with the rune on the board, the next launcher dealt its damage raised by 15%", ctx =>
+            {
+                var expected = DamageBonus.Apply(_baseLaunch, RuneBench.LauncherPowerPercent);
+                ctx.Log($"with the rune {Hit(3)!.Value.Damage}, expected {expected} from {_baseLaunch}");
+                return Hit(3)!.Value.Damage == expected && Hit(3)!.Value.AttackId == LaunchWatch.Player(ctx).LauncherAttackId;
+            })
+            .Check(Last, "after the rune came off, the launcher dealt its own damage again", _ => Hit(5)!.Value.Damage == _baseLaunch)
+            .End(Last);
+    }
+
+    private (int Phase, string AttackId, int Damage)? Hit(int phase) =>
+        _hits.Where(h => h.Phase == phase).Select(h => ((int, string, int)?)h).FirstOrDefault();
+
+    private void Watch(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        for (; _hitsSeen < _w.Hits.Count; _hitsSeen++)
+        {
+            var hit = _w.Hits[_hitsSeen].Hit;
+            if (hit.Outcome == HitOutcome.Hit) _hits.Add((_phase, hit.AttackId, hit.Damage));
+        }
+        var idle = player.Motor.Chain.Step is null && player.Motor.Chain.Skill is null && player.Motor.LauncherCooldownLeft == 0
+            && LaunchWatch.Dummy(ctx).State.State == TargetState.Standing;
+        if (!idle) return;
+        var window = SkillWindowBench.Window(ctx);
+        switch (_phase)
+        {
+            case 0:
+                Launch(ctx);
+                break;
+            case 1 when Hit(1) is not null:
+                window.PlaceRune(RuneBench.SlotOf(player, _runeId));
+                _placed = window.Message.Text;
+                if (RuneBench.Board(player).Slots[0]?.Id != _runeId) throw new ScenarioFailure($"the rune isn't on the board: {_placed}");
+                _phase = 2;
+                Launch(ctx);
+                break;
+            case 3 when Hit(3) is not null:
+                window.RemoveRune(0);
+                _removed = window.Message.Text;
+                if (RuneBench.SlotOf(player, _runeId) < 0) throw new ScenarioFailure($"the rune isn't back in the inventory: {_removed}");
+                _phase = 4;
+                Launch(ctx);
+                break;
+            case 5 when Hit(5) is not null:
+                _phase = 6;
+                break;
+        }
+    }
+
+    private void Launch(ScenarioContext ctx)
+    {
+        LaunchWatch.Player(ctx).Teleport(LaunchWatch.Start);
+        _w.TapLaunch(ctx);
+        _phase++;
+    }
+}
+
+/// <summary>
+/// A Rare test rune for the whirl whose change adds one hit, placed after the player was built: the whirl lands its three
+/// rank 1 hits and one more under the rune's own attack id (<c>warrior.whirl+rune.test_whirl_extra.rare.h1</c>), with its
+/// own damage.
+/// </summary>
+public sealed class RuneRareExtraHitScenario : KeySkillOnDummyScenario
+{
+    private string _setup = "";
+
+    public override string Name => "rune_rare_extra_hit";
+    protected override string SkillId => KeySkills.WhirlId;
+    protected override Vector3 Start => LaunchWatch.Start;
+
+    private static string ExtraId => $"{KeySkills.WhirlId}{SkillRune.Separator}{RuneSkills.Tag(RuneBench.WhirlExtra, Rarity.Rare)}.h1";
+
+    protected override void Prepare(ScenarioContext ctx)
+    {
+        RuneBench.UseTestRunes();
+        var player = LaunchWatch.Player(ctx);
+        player.SyncItems();
+        var rune = GearBench.Give(GearBench.Items(player), RuneBench.WhirlExtra, Rarity.Rare);
+        RuneBench.Place(player, rune.Id);
+        var use = KeySkills.Use(ctx, SkillId);
+        _setup = $"use hits {string.Join(", ", use.Hits.Select(h => h.AttackId))}; hitbox for {ExtraId}: {player.SkillHitboxOf(ExtraId) is not null}";
+    }
+
+    protected override void CheckEffect(ScenarioScript s) => s
+        .Check(Last, "the runed whirl has one more hit than its 3, under the rune's attack id, with a hitbox for it", ctx =>
+        {
+            ctx.Log(_setup);
+            var use = KeySkills.Use(ctx, SkillId);
+            return use.Hits.Count == 4 && use.Hits.Count(h => h.AttackId == ExtraId) == 1 && LaunchWatch.Player(ctx).SkillHitboxOf(ExtraId) is not null;
+        })
+        .Check(Last, "the whirl landed 4 hits on the dummy, one of them the rune's with its own damage", ctx =>
+        {
+            var landed = Hits.Where(h => h.Outcome == HitOutcome.Hit).ToList();
+            ctx.Log($"landed {string.Join(", ", landed.Select(h => $"{h.AttackId} {h.Damage}"))}");
+            return landed.Count == 4 && landed.Count(h => h.AttackId == ExtraId && h.Damage == RuneBench.ExtraHitDamage) == 1;
+        });
+}
+
+/// <summary>
+/// The in-game cap test (M6.5b hand-off): boots with a 50% cooldown cut (gear cap 20%) and the six runes of a test set whose
+/// 6-piece bonus is a 30% cooldown cut (runes and sets cap 15%) make the whirl's cooldown exactly 65% of its own, as the
+/// whirl started from key 3 shows.
+/// </summary>
+public sealed class RuneGearCooldownCapsScenario : KeySkillOnDummyScenario
+{
+    private int _baseCooldown = -1;
+    private string _setup = "";
+
+    public override string Name => "rune_gear_cooldown_caps";
+    protected override string SkillId => KeySkills.WhirlId;
+    protected override Vector3 Start => LaunchWatch.Start;
+
+    protected override void Prepare(ScenarioContext ctx)
+    {
+        RuneBench.UseTestRunes();
+        var player = LaunchWatch.Player(ctx);
+        player.SyncItems();
+        _baseCooldown = KeySkills.Use(ctx, SkillId).CooldownTicks;
+        if (_baseCooldown <= 0 || _baseCooldown * 65 % 100 != 0) throw new ScenarioFailure($"the whirl's cooldown {_baseCooldown} has no whole 65%");
+        foreach (var id in RuneBench.SixSkills.Where(id => !SkillBench.Progress(ctx).Tree.IsLearned(id))) KeySkills.LearnUnbound(ctx, id);
+        var items = GearBench.Items(player);
+        for (var i = 0; i < RuneBench.SixSkills.Length; i++) RuneBench.Place(player, GearBench.Give(items, RuneBench.SixRune(i)).Id);
+        GearBench.Equip(player, GearBench.Give(items, RuneBench.CooldownBoots).Id);
+        var effects = RuneBench.Board(player).Effects(SkillBench.Progress(ctx).Tree.IsLearned);
+        _setup = $"base cooldown {_baseCooldown}; set count {effects.SetCounts.GetValueOrDefault(RuneBench.SixSet)}, set bonus cut {effects.Sets.SkillCooldownCutPercent}; "
+            + $"whirl's capped cut {player.ItemTotals.For(SkillId).SkillCooldownCutPercent}";
+    }
+
+    protected override void CheckEffect(ScenarioScript s) => s
+        .Check(Last, "the six runes counted and the 6-piece bonus is reached", ctx =>
+        {
+            ctx.Log(_setup);
+            var effects = RuneBench.Board(LaunchWatch.Player(ctx)).Effects(SkillBench.Progress(ctx).Tree.IsLearned);
+            return effects.SetCounts.GetValueOrDefault(RuneBench.SixSet) == 6 && effects.Sets.SkillCooldownCutPercent == RuneBench.SixPieceCooldownCut;
+        })
+        .Check(Last, "the whirl's cooldown is exactly 65% of its own (gear 50% capped at 20%, set 30% capped at 15%)", ctx =>
+        {
+            var use = KeySkills.Use(ctx, SkillId);
+            ctx.Log($"cooldown {use.CooldownTicks}, own {_baseCooldown}, 65% {_baseCooldown * 65 / 100}");
+            return use.CooldownTicks * 100 == _baseCooldown * 65;
+        });
+}
+
+/// <summary>Shared setup for the window-driven rune board scenarios.</summary>
+internal static class RuneWindowBench
+{
+    /// <summary>Opens the skill window (as K does) on its rune board tab, failing if either step doesn't happen.</summary>
+    public static SkillWindow OpenBoard(ScenarioContext ctx)
+    {
+        var window = SkillWindowBench.Window(ctx);
+        if (!window.IsOpen) window.Open();
+        if (!window.IsOpen) throw new ScenarioFailure("the skill window didn't open");
+        SkillWindowBench.Press(window.RunesTabButton);
+        if (!window.ShowingRunes || window.SkillsPage.Visible) throw new ScenarioFailure("the rune board tab didn't show");
+        return window;
+    }
+
+    public static Button PlaceButton(SkillWindow window, PlayerController player, long itemId) =>
+        window.RuneTab.PlaceButton(RuneBench.SlotOf(player, itemId)) ?? throw new ScenarioFailure($"no place button for item {itemId}");
+}
+
+/// <summary>
+/// Three shipped Iron Oath runes (launcher, hook, lunge; all three skills learned) placed one by one with the window's place
+/// buttons: after two, the set preview shows Iron Oath with 2 counted and no bonus reached; after the third, the 3-piece bonus
+/// (3% skill damage) applies to every skill and the preview marks it reached, the other three not. Screenshot of the board.
+/// </summary>
+public sealed class RuneSetThreePieceScenario : Scenario
+{
+    private const string IronOath = "set.iron_oath";
+    private static readonly string[] Runes = ["rune.launcher_lift", "rune.hook_grip", "rune.lunge_reach"];
+    private readonly long[] _ids = new long[3];
+    private string _two = "";
+    private bool _twoOk;
+
+    public override string Name => "rune_set_three_piece";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            LaunchWatch.Player(ctx).SyncItems();
+            KeySkills.Learn(ctx, KeySkills.HookId, 3);
+            KeySkills.Learn(ctx, KeySkills.LungeId, 4);
+            var items = GearBench.Items(LaunchWatch.Player(ctx));
+            for (var i = 0; i < Runes.Length; i++) _ids[i] = GearBench.Give(items, Runes[i]).Id;
+        }, "hook and lunge learned (the launcher is from the start); three Iron Oath runes in the inventory")
+        .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
+        .At(3, ctx =>
+        {
+            var window = SkillWindowBench.Window(ctx);
+            var player = LaunchWatch.Player(ctx);
+            SkillWindowBench.Press(RuneWindowBench.PlaceButton(window, player, _ids[0]));
+            SkillWindowBench.Press(RuneWindowBench.PlaceButton(window, player, _ids[1]));
+            var preview = window.RuneTab.SetText(IronOath);
+            _two = $"preview {preview?.Header} [{string.Join(" | ", preview?.Bonuses ?? [])}]; shared damage {player.ItemTotals.Stats.SkillDamagePercent}; message '{window.Message.Text}'";
+            _twoOk = preview is { } p && p.Header.Contains("2 counted") && p.Bonuses.All(b => !b.Contains("(reached)"))
+                && player.ItemTotals.Stats.SkillDamagePercent == 0;
+        }, "place two of them with the place buttons")
+        .Check(3, "after two, the preview shows Iron Oath with 2 counted and no bonus reached, and no set bonus applies", ctx =>
+        {
+            ctx.Log(_two);
+            return _twoOk;
+        })
+        .At(4, ctx =>
+        {
+            var window = SkillWindowBench.Window(ctx);
+            SkillWindowBench.Press(RuneWindowBench.PlaceButton(window, LaunchWatch.Player(ctx), _ids[2]));
+        }, "place the third")
+        .Check(5, "the three runes are on the board and count, and the inventory holds none of them", ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            var board = RuneBench.Board(player);
+            var shown = SkillWindowBench.Window(ctx).RuneTab.Shown;
+            ctx.Log($"board {string.Join(", ", board.Slots.Select(i => i?.DefinitionId ?? "-"))}; slots shown {string.Join(" | ", Enumerable.Range(0, 3).Select(SkillWindowBench.Window(ctx).RuneTab.SlotText))}");
+            return _ids.All(id => board.Slots.Any(i => i?.Id == id) && RuneBench.SlotOf(player, id) < 0)
+                && shown is { } v && v.Slots.Take(3).All(r => r.Shown == RuneSlotShown.Counts);
+        })
+        .Check(5, "the 3-piece bonus applies: 3% skill damage for every skill, on top of each rune's own for its skill", ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            var bonus = ItemLibrary.Current.Sets.TryGet(IronOath, out var set) ? set.BonusAt(0).SkillDamagePercent : -1;
+            var tree = SkillBench.Progress(ctx).Tree;
+            ctx.Log($"bonus {bonus}; shared damage {player.ItemTotals.Stats.SkillDamagePercent}; launcher {player.ItemTotals.For("warrior.launcher").SkillDamagePercent}; tree effects match {tree.Effects.SequenceEqual(player.ItemTotals.SkillEffects)}");
+            return bonus > 0 && player.ItemTotals.Stats.SkillDamagePercent == bonus && tree.Effects.SequenceEqual(player.ItemTotals.SkillEffects)
+                && player.ItemTotals.For("warrior.launcher").SkillDamagePercent > bonus;
+        })
+        .Check(5, "the preview marks the 3-piece bonus reached and the 4, 5 and 6-piece ones not", ctx =>
+        {
+            var preview = SkillWindowBench.Window(ctx).RuneTab.SetText(IronOath);
+            ctx.Log($"{preview?.Header} [{string.Join(" | ", preview?.Bonuses ?? [])}]");
+            return preview is { } p && p.Header.Contains("3 counted") && p.Bonuses.Count == 4
+                && p.Bonuses[0].StartsWith("3 pieces") && p.Bonuses[0].Contains("(reached)") && p.Bonuses.Skip(1).All(b => !b.Contains("(reached)"));
+        })
+        .Screenshot(5, "board_set_preview")
+        .At(6, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(6);
+}
+
+/// <summary>
+/// Two shipped Storm Runes (both for the whirl): with one on the board, the other's place button is disabled with its reason,
+/// and pressing it anyway is refused with that reason in the window's message, changing nothing.
+/// </summary>
+public sealed class RuneSecondForSkillRefusedScenario : Scenario
+{
+    private const string Storm = "rune.whirl_storm";
+    private readonly long[] _ids = new long[2];
+    private string _result = "";
+    private bool _ok;
+
+    public override string Name => "rune_second_for_skill_refused";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            _ids[0] = GearBench.Give(items, Storm).Id;
+            _ids[1] = GearBench.Give(items, Storm, Rarity.Rare).Id;
+        }, "two Storm Runes (whirl) in the inventory")
+        .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
+        .At(3, ctx =>
+        {
+            var window = SkillWindowBench.Window(ctx);
+            var player = LaunchWatch.Player(ctx);
+            SkillWindowBench.Press(RuneWindowBench.PlaceButton(window, player, _ids[0]));
+            var second = RuneWindowBench.PlaceButton(window, player, _ids[1]);
+            var reason = window.RuneTab.InventoryText(RuneBench.SlotOf(player, _ids[1]));
+            var before = (RuneBench.Board(player).Revision, GearBench.Items(player).Inventory.Revision);
+            var disabled = second.Disabled;
+            var tooltip = second.TooltipText;
+            SkillWindowBench.Press(second);
+            var after = (RuneBench.Board(player).Revision, GearBench.Items(player).Inventory.Revision);
+            var expected = RuneBoardTab.Refusal(ItemRefusal.SkillOnBoard);
+            _result = $"second button disabled {disabled}, tooltip '{tooltip}', row '{reason}'; message '{window.Message.Text}'; revisions {before} -> {after}";
+            _ok = disabled && tooltip == expected && window.Message.Text.Contains(expected) && before == after
+                && RuneBench.Board(player).Slots.Count(i => i is not null) == 1 && RuneBench.SlotOf(player, _ids[1]) >= 0;
+        }, "place the first, then press the second's place button anyway")
+        .Check(3, "the second rune for the whirl is refused with its reason and nothing changes", ctx =>
+        {
+            ctx.Log(_result);
+            return _ok;
+        })
+        .At(4, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(4);
+}
+
+/// <summary>
+/// During a dungeon run the board can't change: with a rune placed before the run and another in the inventory, the window
+/// disables both buttons with the run's reason, and pressing them anyway changes nothing. After the run both work again.
+/// </summary>
+public sealed class RuneBoardLockedDuringRunScenario : Scenario
+{
+    private readonly long[] _ids = new long[2];
+    private string _during = "";
+    private bool _duringOk;
+    private string _after = "";
+    private bool _afterOk;
+
+    public override string Name => "rune_board_locked_during_run";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            _ids[0] = GearBench.Give(items, "rune.launcher_lift").Id;
+            _ids[1] = GearBench.Give(items, "rune.whirl_storm").Id;
+            RuneBench.Place(player, _ids[0]);
+            RunState.Start(ResultsBench.Tick, [player.GetInstanceId()], 3);
+        }, "the launcher rune placed, the whirl rune in the inventory; a run starts")
+        .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
+        .At(3, ctx =>
+        {
+            var window = SkillWindowBench.Window(ctx);
+            var player = LaunchWatch.Player(ctx);
+            var place = RuneWindowBench.PlaceButton(window, player, _ids[1]);
+            var remove = window.RuneTab.RemoveButton(0) ?? throw new ScenarioFailure("no remove button");
+            var reason = RuneBoardTab.Refusal(ItemRefusal.RunActive);
+            var states = $"place disabled {place.Disabled} '{place.TooltipText}', remove disabled {remove.Disabled} '{remove.TooltipText}'";
+            SkillWindowBench.Press(place);
+            var placeMessage = window.Message.Text;
+            SkillWindowBench.Press(remove);
+            var board = RuneBench.Board(player);
+            _during = $"{states}; messages '{placeMessage}', '{window.Message.Text}'; board {string.Join(", ", board.Slots.Select(i => i?.DefinitionId ?? "-"))}";
+            _duringOk = place.Disabled && remove.Disabled && place.TooltipText == reason && remove.TooltipText == reason
+                && placeMessage.Contains(reason) && window.Message.Text.Contains(reason)
+                && board.Slots[0]?.Id == _ids[0] && board.Slots.Count(i => i is not null) == 1 && RuneBench.SlotOf(player, _ids[1]) >= 0;
+        }, "press place and remove during the run")
+        .Check(3, "during the run both buttons are disabled with the run's reason and pressing them changes nothing", ctx =>
+        {
+            ctx.Log(_during);
+            return _duringOk;
+        })
+        .At(4, _ => RunState.Leave(), "the run ends")
+        .At(5, ctx =>
+        {
+            var window = SkillWindowBench.Window(ctx);
+            var player = LaunchWatch.Player(ctx);
+            SkillWindowBench.Press(window.RuneTab.RemoveButton(0) ?? throw new ScenarioFailure("no remove button"));
+            var removed = RuneBench.SlotOf(player, _ids[0]) >= 0;
+            SkillWindowBench.Press(RuneWindowBench.PlaceButton(window, player, _ids[1]));
+            var board = RuneBench.Board(player);
+            _after = $"removed {removed}; board {string.Join(", ", board.Slots.Select(i => i?.DefinitionId ?? "-"))}; message '{window.Message.Text}'";
+            _afterOk = removed && board.Slots[0]?.Id == _ids[1];
+        }, "remove the launcher rune and place the whirl rune after the run")
+        .Check(5, "after the run both work again", ctx =>
+        {
+            ctx.Log(_after);
+            return _afterOk;
+        })
+        .At(6, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(6);
+}
+
+/// <summary>
+/// A board change made through <see cref="RuneBoard"/> alone (no <see cref="PlayerController.SyncItems"/> call) reaches the
+/// player on the next tick: the +15% launcher rune's damage shows in the player's totals for the launcher, and is gone a tick
+/// after the rune comes off.
+/// </summary>
+public sealed class RuneChangePickedUpByTickScenario : Scenario
+{
+    private long _runeId;
+    private string _log = "";
+
+    public override string Name => "rune_change_picked_up_by_tick";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    private static int LauncherDamage(ScenarioContext ctx) => LaunchWatch.Player(ctx).ItemTotals.For("warrior.launcher").SkillDamagePercent;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            RuneBench.UseTestRunes();
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            _runeId = GearBench.Give(GearBench.Items(player), RuneBench.LauncherPower).Id;
+        }, "the +15% launcher rune in the inventory")
+        .At(2, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            var refusal = RuneBench.Board(player).TryPlace(RuneBench.SlotOf(player, _runeId), runActive: false, out _);
+            _log = $"place {refusal}, launcher damage right after {LauncherDamage(ctx)}";
+            if (refusal != ItemRefusal.None) throw new ScenarioFailure(_log);
+        }, "place it through the board only")
+        .Check(3, "a tick later the player's totals give the launcher the rune's 15%", ctx =>
+        {
+            ctx.Log($"{_log}; a tick later {LauncherDamage(ctx)}");
+            return LauncherDamage(ctx) == RuneBench.LauncherPowerPercent;
+        })
+        .At(4, ctx =>
+        {
+            if (RuneBench.Board(LaunchWatch.Player(ctx)).TryRemove(0, runActive: false) is var refusal and not ItemRefusal.None)
+                throw new ScenarioFailure($"remove {refusal}");
+        }, "take it off through the board only")
+        .Check(5, "a tick later the launcher's 15% is gone", ctx => LauncherDamage(ctx) == 0)
+        .End(5);
+}
+
+#if DEBUG
+/// <summary>
+/// The dev console's <c>rune</c> gives a rune at a rarity (names only; gear is refused) and <c>board</c> lists the board: each
+/// placed rune, whether it counts, and the sets with the bonuses they reach.
+/// </summary>
+public sealed class ConsoleRuneBoardScenario : Scenario
+{
+    private string _log = "";
+    private bool _ok;
+
+    public override string Name => "console_rune_board";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var console = LevelConsoleScenario.Console(ctx);
+            var items = GearBench.Items(player);
+            var gear = console.Submit("rune gear.worn_sword");
+            var number = console.Submit("rune rune.launcher_lift 3");
+            var given = console.Submit("rune rune.launcher_lift rare");
+            var lift = items.Inventory.Slots.FirstOrDefault(i => i?.DefinitionId == "rune.launcher_lift");
+            var hook = console.Submit("rune rune.hook_grip");
+            if (lift is not null) RuneBench.Place(player, lift.Id);
+            var hookItem = items.Inventory.Slots.FirstOrDefault(i => i?.DefinitionId == "rune.hook_grip");
+            if (hookItem is not null) RuneBench.Place(player, hookItem.Id);
+            var board = console.Submit("board");
+            _log = $"gear: {gear.Ok} ({gear.Message}); '3': {number.Ok}; rare: {given.Ok} ({given.Message}); hook: {hook.Ok}; board: {board.Ok} ({board.Message})";
+            _ok = !gear.Ok && !number.Ok && given.Ok && hook.Ok && lift?.Rarity == Rarity.Rare && board.Ok
+                && board.Message.Contains("rune.launcher_lift (rare") && board.Message.Contains("counts")
+                && board.Message.Contains("(skill warrior.hook not learned)") && board.Message.Contains("set.iron_oath 1 counted, no bonus reached");
+        }, "rune with gear, a number and a name; place the launcher rune and the hook rune (hook not learned); board")
+        .Check(2, "rune takes only runes and rarity names, and board lists each slot and the set", ctx =>
+        {
+            ctx.Log(_log);
+            return _ok;
+        })
+        .End(2);
+}
+#endif

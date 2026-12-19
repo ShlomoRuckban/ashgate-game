@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Items;
 using Ashgate.Combat.Skills;
 using Ashgate.Controls;
 using Ashgate.Run;
@@ -17,8 +18,10 @@ namespace Ashgate.UI;
 /// the choice is final; the chosen section opens and the other stays locked. Selecting a learned skill and pressing 1 to 9 puts it in that skillbar slot; each slot has a clear
 /// button. It is a <see cref="GatedPanel"/>: while open the cursor shows and gameplay reads no input. K or Esc closes it
 /// (Esc never opens the menu in the same press). Every change goes through the player's <see cref="SkillTree"/> and
-/// <see cref="Skillbar"/>, which the skillbar HUD and the next skill start read at once. Placeholder look and text
-/// (PROVENANCE.md).
+/// <see cref="Skillbar"/>, which the skillbar HUD and the next skill start read at once. A second tab shows the player's rune
+/// board (<see cref="RuneBoardTab"/>): placing and removing runes goes through the player's <see cref="RuneBoard"/>, refused
+/// during a run, and the player takes the change up at once (<see cref="PlayerController.SyncItems"/>). Placeholder look and
+/// text (PROVENANCE.md).
 /// </summary>
 public partial class SkillWindow : GatedPanel
 {
@@ -34,6 +37,26 @@ public partial class SkillWindow : GatedPanel
     private readonly SlotNodes[] _slots = new SlotNodes[Skillbar.SlotCount];
     private PlayerSkills? _builtFor;
     private (PlayerSkills?, int, int, int, int, bool, string?, SkillSection?) _shownState;
+    private (RuneBoard?, int, int, int, int, bool) _shownBoardState;
+
+    /// <summary>The skills tab's content: the tree, the branch question and the skillbar slots.</summary>
+    public VBoxContainer SkillsPage { get; } = new() { Name = "SkillsPage", SizeFlagsVertical = Control.SizeFlags.ExpandFill };
+
+    /// <summary>The rune board tab's scrolling content (<see cref="RuneTab"/>), hidden until its tab is chosen.</summary>
+    public ScrollContainer RunesPage { get; } = new()
+    {
+        Name = "RunesPage", Visible = false, SizeFlagsVertical = Control.SizeFlags.ExpandFill, HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled,
+    };
+
+    /// <summary>The rune board tab (design.md: the board is a second tab of the skill window).</summary>
+    public RuneBoardTab RuneTab { get; } = new();
+
+    public Button SkillsTabButton { get; } = new() { Name = "SkillsTab", Text = "Skill tree", ToggleMode = true, ButtonPressed = true, FocusMode = Control.FocusModeEnum.None };
+
+    public Button RunesTabButton { get; } = new() { Name = "RunesTab", Text = "Rune board", ToggleMode = true, FocusMode = Control.FocusModeEnum.None };
+
+    /// <summary>True while the rune board tab shows.</summary>
+    public bool ShowingRunes => RunesPage.Visible;
 
     /// <summary>Level and points available, for example "Level 1 · Skill points: 0".</summary>
     public Label PointsLabel { get; } = new() { Name = "Points" };
@@ -148,7 +171,7 @@ public partial class SkillWindow : GatedPanel
         Selected = null;
         PendingBranch = null;
         Message.Text = "";
-        Refresh();
+        ShowTab(runes: false);
     }
 
     protected override void OnClosed()
@@ -156,6 +179,56 @@ public partial class SkillWindow : GatedPanel
         foreach (var node in GetTree().GetNodesInGroup(ThirdPersonCamera.Group))
             if (node is ThirdPersonCamera camera) camera.Recapture();
     }
+
+    /// <summary>Shows the skill tree tab (the tab every opening starts on).</summary>
+    public void ShowSkills() => ShowTab(runes: false);
+
+    /// <summary>Shows the rune board tab.</summary>
+    public void ShowRunes() => ShowTab(runes: true);
+
+    private void ShowTab(bool runes)
+    {
+        SkillsPage.Visible = !runes;
+        RunesPage.Visible = runes;
+        SkillsTabButton.SetPressedNoSignal(!runes);
+        RunesTabButton.SetPressedNoSignal(runes);
+        ResetButton.Visible = !runes;
+        Selected = null;
+        PendingBranch = null;
+        Message.Text = "";
+        _shownState = default;
+        _shownBoardState = default;
+        Refresh();
+    }
+
+    private static RuneBoard? Board => PlayerController.Local?.Items?.RuneBoard;
+
+    /// <summary>Places the rune in <paramref name="inventorySlot"/> on the board (refused during a run) and says what happened.</summary>
+    public void PlaceRune(int inventorySlot)
+    {
+        if (Board is not { } board) return;
+        var item = inventorySlot >= 0 && inventorySlot < board.Inventory.Slots.Count ? board.Inventory.Slots[inventorySlot] : null;
+        var name = item is null ? "That rune" : RuneName(board, item);
+        var refusal = board.TryPlace(inventorySlot, RunActive, out var boardSlot);
+        PlayerController.Local?.SyncItems();
+        Message.Text = refusal == ItemRefusal.None ? $"{name} is on the board in slot {boardSlot + 1}." : $"{name} can't be placed: {RuneBoardTab.Refusal(refusal)}.";
+        Refresh();
+    }
+
+    /// <summary>Takes the rune in board slot <paramref name="boardSlot"/> (0-based) back into the inventory and says what happened.</summary>
+    public void RemoveRune(int boardSlot)
+    {
+        if (Board is not { } board) return;
+        var item = boardSlot >= 0 && boardSlot < board.Slots.Count ? board.Slots[boardSlot] : null;
+        var name = item is null ? "That rune" : RuneName(board, item);
+        var refusal = board.TryRemove(boardSlot, RunActive);
+        PlayerController.Local?.SyncItems();
+        Message.Text = refusal == ItemRefusal.None ? $"{name} is back in the inventory." : $"{name} can't be removed: {RuneBoardTab.Refusal(refusal)}.";
+        Refresh();
+    }
+
+    private static string RuneName(RuneBoard board, ItemInstance item) =>
+        board.Inventory.Catalog.TryGet(item.DefinitionId, out var definition) && definition.Name.Length > 0 ? definition.Name : item.DefinitionId;
 
     /// <summary>Selects a learned skill for 1 to 9; selecting it again clears the selection.</summary>
     public void Select(string skillId)
@@ -278,9 +351,20 @@ public partial class SkillWindow : GatedPanel
 
     private static string NameOf(string skillId) => SkillCatalog.Current.NameOf(skillId);
 
+    /// <summary>Shows the rune board tab's state; rebuilds only after a change to the board, the inventory, the tree, the level or the run.</summary>
+    private void RefreshBoard(PlayerSkills p)
+    {
+        if (Board is not { } board) return;
+        var state = (board, board.Revision, board.Inventory.Revision, p.Tree.Revision, p.Level.Level, RunActive);
+        if (state == _shownBoardState) return;
+        _shownBoardState = state;
+        RuneTab.Show(RuneBoardView.Build(board, p.Tree.IsLearned, RunActive), board);
+    }
+
     /// <summary>Shows the current state; rebuilds only what changed since the last call.</summary>
     private void Refresh()
     {
+        if (ShowingRunes && Progress is { } shownFor) RefreshBoard(shownFor);
         if (Progress is not { } p) return;
         // A pending choice the tree no longer allows (a level change, a branch chosen elsewhere) is dropped.
         if (PendingBranch is { } pending && p.Tree.CanChooseBranch(pending, p.Level.Level) != SkillTreeResult.Done) PendingBranch = null;
@@ -388,14 +472,29 @@ public partial class SkillWindow : GatedPanel
         panel.AddChild(box);
 
         var top = new HBoxContainer { Name = "Top" };
-        top.AddChild(new Label { Name = "Title", Text = "Skills", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+        top.AddChild(new Label { Name = "Title", Text = "Skills" });
+        SkillsTabButton.Pressed += ShowSkills;
+        top.AddChild(SkillsTabButton);
+        RunesTabButton.Pressed += ShowRunes;
+        top.AddChild(RunesTabButton);
+        top.AddChild(new Control { Name = "Gap", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
         top.AddChild(PointsLabel);
         box.AddChild(top);
 
+        // The skills tab: the tree, the branch question, and the skillbar slots.
+        var skillsPage = SkillsPage;
+        skillsPage.AddThemeConstantOverride("separation", 8);
+        box.AddChild(skillsPage);
         _sections.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _sections.AddThemeConstantOverride("separation", 10);
         Scroll.AddChild(_sections);
-        box.AddChild(Scroll);
+        skillsPage.AddChild(Scroll);
+
+        // The rune board tab, shown instead of the skills tab.
+        RunesPage.AddChild(RuneTab.Root);
+        RuneTab.PlacePressed += PlaceRune;
+        RuneTab.RemovePressed += RemoveRune;
+        box.AddChild(RunesPage);
         foreach (var section in SkillWindowView.Sections)
         {
             var nodes = new SectionNodes(section);
@@ -409,9 +508,9 @@ public partial class SkillWindow : GatedPanel
         BranchConfirm.AddChild(ConfirmBranchButton);
         CancelBranchButton.Pressed += CancelBranch;
         BranchConfirm.AddChild(CancelBranchButton);
-        box.AddChild(BranchConfirm);
+        skillsPage.AddChild(BranchConfirm);
 
-        box.AddChild(new Label
+        skillsPage.AddChild(new Label
         {
             Name = "Hint", Text = "Select a learned skill, then press 1 to 9 to put it on the skillbar.", Modulate = new Color(0.75f, 0.75f, 0.8f),
         });
@@ -424,7 +523,7 @@ public partial class SkillWindow : GatedPanel
             _slots[i].Clear.Pressed += () => ClearSlot(slot);
             slots.AddChild(_slots[i].Box);
         }
-        box.AddChild(slots);
+        skillsPage.AddChild(slots);
 
         Message.CustomMinimumSize = new Vector2(0, 22);
         Message.Modulate = new Color(1f, 0.85f, 0.55f);

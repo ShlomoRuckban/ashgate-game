@@ -37,8 +37,8 @@ public static class LootSession
     public static void SetSeed(ulong seed) => Current.SetSeed(seed);
 
     /// <summary>
-    /// A new, empty session on <paramref name="catalog"/> (scenarios that need test items). Table overrides are cleared: they
-    /// were checked against the old items, so set them after this.
+    /// A new, empty session on <paramref name="catalog"/> (scenarios that need test items). Seeds set before are gone too, and
+    /// table overrides are cleared (they were checked against the old items): set both after this.
     /// </summary>
     public static void UseCatalog(ItemCatalog catalog)
     {

@@ -299,8 +299,9 @@ public partial class DungeonRun : Node3D
                 case RunEventKind.Started:
                     foreach (var node in GetTree().GetNodesInGroup(ComboTracker.Group))
                         if (node is ComboTracker combo) combo.Counter.ResetRun();
-                    _run = RunState.Start(GetTree(), e.Tick);
+                    // The run's loot generator first, so RunState.Started listeners already see it.
                     LootSeed = LootSession.Current.StartRun();
+                    _run = RunState.Start(GetTree(), e.Tick);
                     _runExp = null;
                     _levelAtStart.Clear();
                     _killExp.Clear();

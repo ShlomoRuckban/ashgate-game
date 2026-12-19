@@ -527,7 +527,8 @@ public sealed class RunStartRefillsMpScenario : Scenario
 /// starts over from the seed. The next run starts with 4242; the run after it draws another seed from the global RNG; seed
 /// 777 set through the hook between runs is the third run's. In the first run the grunt kind, loaded again as a new
 /// resource object, still rolls the table set in the test room. In the third run <c>loot_seed</c> shows the run's 777 and
-/// draws nothing, and <c>loot_seed 99</c> says the run keeps 777, which it does.
+/// draws nothing, and <c>loot_seed 99</c> says the run keeps 777, which it does. At each run's <c>RunState.Started</c> the
+/// run's seed and ground loot generator are already in place.
 /// </summary>
 public sealed class LootSeedScenario : Scenario
 {
@@ -542,6 +543,7 @@ public sealed class LootSeedScenario : Scenario
     private int _phase;
     private DungeonRun? _lastRun;
     private string _console = "";
+    private readonly List<string> _atStarted = [];
     private EnemyKindData? _gruntKind;
     private string? _overrideInDungeon;
     private bool _overrideKept;
@@ -585,14 +587,21 @@ public sealed class LootSeedScenario : Scenario
             }, "another seed, then loot_seed 4242 in the console; a grunt")
             .At(3, ctx =>
             {
+                RunState.Started += OnRunStateStarted;
                 if (SceneCache.ChangeTo(ctx.Tree, DungeonRun.DungeonScene) != Error.Ok) throw new ScenarioFailure("load the dungeon");
-            }, "into the dungeon");
+            }, "watch the run state's start; into the dungeon");
         for (var f = 4; f <= Last; f++) s.At(f, Watch, "start a run, go back, start another");
+        s.At(Last, _ => RunState.Started -= OnRunStateStarted, "stop watching the run state's start");
         // First of the end checks, so a hook that sets nothing fails here (the scenario stops at its first failed check).
         s.Check(Last, "seed 777 set through the hook between runs is the third run's", ctx =>
             {
                 ctx.Log(string.Join(", ", _runs.Select(r => $"{r.Seed} (set {r.WasSet})")));
                 return _runs.Count == 3 && _runs[2] == (HookSeed, true);
+            })
+            .Check(Last, "when the run state's Started fires, the run's seed and ground loot generator are already in place", ctx =>
+            {
+                ctx.Log(string.Join("; ", _atStarted));
+                return _atStarted.Count == 3 && _atStarted.All(a => a.StartsWith("ok"));
             })
             .Check(Last, "in the dungeon the grunt kind, loaded as a new object, still rolls the table set in the test room", ctx =>
             {
@@ -630,6 +639,13 @@ public sealed class LootSeedScenario : Scenario
     {
         var copy = session.Copy();
         return Enumerable.Range(0, 4).All(_ => copy.NextUInt64() == fresh.NextUInt64());
+    }
+
+    private void OnRunStateStarted(Ashgate.Combat.Run.RunTracker _)
+    {
+        var session = LootSession.Current;
+        var ok = session.RunSeed is not null && session.RunLoot is { } loot && ReferenceEquals(session.GroundLoot, loot);
+        _atStarted.Add($"{(ok ? "ok" : "missing")}: run seed {session.RunSeed?.ToString() ?? "none"}, run generator {(session.RunLoot is null ? "none" : "set")}");
     }
 
     private void CheckOverrideKept()

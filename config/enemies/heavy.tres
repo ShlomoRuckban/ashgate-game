@@ -1,8 +1,10 @@
-[gd_resource type="Resource" load_steps=8 format=3]
+[gd_resource type="Resource" load_steps=18 format=3]
 
 [ext_resource type="Script" path="res://scripts/Enemies/EnemyKindData.cs" id="1_kind"]
 [ext_resource type="Script" path="res://scripts/Enemies/EnemyAttackData.cs" id="2_attack"]
 [ext_resource type="Script" path="res://scripts/Enemies/EnemyZoneData.cs" id="3_zone"]
+[ext_resource type="Script" path="res://scripts/Items/DropTableData.cs" id="drop_table"]
+[ext_resource type="Script" path="res://scripts/Items/DropEntryData.cs" id="drop_entry"]
 
 [sub_resource type="Resource" id="Resource_slam_zone"]
 script = ExtResource("3_zone")
@@ -53,6 +55,50 @@ KnockbackDistance = 0.9
 KnockbackTicks = 10
 KnocksDown = false
 
+[sub_resource type="Resource" id="Resource_drop_enhancement_stone"]
+script = ExtResource("drop_entry")
+ItemId = "material.enhancement_stone"
+Weight = 70
+MinCount = 1
+MaxCount = 3
+
+[sub_resource type="Resource" id="Resource_drop_worn_sword"]
+script = ExtResource("drop_entry")
+ItemId = "gear.worn_sword"
+Weight = 3
+
+[sub_resource type="Resource" id="Resource_drop_worn_shield"]
+script = ExtResource("drop_entry")
+ItemId = "gear.worn_shield"
+Weight = 3
+
+[sub_resource type="Resource" id="Resource_drop_worn_helm"]
+script = ExtResource("drop_entry")
+ItemId = "gear.worn_helm"
+Weight = 3
+
+[sub_resource type="Resource" id="Resource_drop_padded_coat"]
+script = ExtResource("drop_entry")
+ItemId = "gear.padded_coat"
+Weight = 3
+
+[sub_resource type="Resource" id="Resource_drop_leather_gloves"]
+script = ExtResource("drop_entry")
+ItemId = "gear.leather_gloves"
+Weight = 3
+
+[sub_resource type="Resource" id="Resource_drop_leather_boots"]
+script = ExtResource("drop_entry")
+ItemId = "gear.leather_boots"
+Weight = 3
+
+[sub_resource type="Resource" id="Resource_drops"]
+script = ExtResource("drop_table")
+Rolls = 2
+NothingWeight = 100
+Entries = [SubResource("Resource_drop_enhancement_stone"), SubResource("Resource_drop_worn_sword"), SubResource("Resource_drop_worn_shield"), SubResource("Resource_drop_worn_helm"), SubResource("Resource_drop_padded_coat"), SubResource("Resource_drop_leather_gloves"), SubResource("Resource_drop_leather_boots")]
+RarityWeights = PackedInt32Array(50, 30, 13, 6, 1)
+
 [resource]
 script = ExtResource("1_kind")
 MaxHp = 360
@@ -76,3 +122,4 @@ SlotSwitchDistance = 6.0
 SlotTimeoutTicks = 180
 MinAttackCycleTicks = 45
 Attacks = [SubResource("Resource_slam"), SubResource("Resource_swing")]
+Drops = SubResource("Resource_drops")

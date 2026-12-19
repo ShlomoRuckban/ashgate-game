@@ -8,7 +8,7 @@ namespace Ashgate.Combat.Items;
 /// Item rules shared by every item: the equipment slots, the inventory and rune board sizes and the caps on what items add (design.md, Gear and loot). The
 /// caps are per source and per kind of skill percent (damage, MP cost cut, cooldown cut): gear up to
 /// <see cref="GearPercentCap"/>, runes and set bonuses together up to <see cref="RunePercentCap"/>; gear's and the set
-/// bonuses' summed max MP as shares of the base pool; and the Wrath roll's summed ends as shares of <see cref="WrathTuning.Max"/>. The defaults are estimates, unmeasured; <see cref="Sanitized"/>
+/// bonuses' summed max MP as shares of the base pool; and the Wrath roll's summed ends as shares of <see cref="WrathTuning.Max"/>. The defaults are the shipped values (<c>config/item_tuning.tres</c>), estimates, unmeasured; <see cref="Sanitized"/>
 /// replaces bad values.
 /// </summary>
 public sealed partial record ItemTuning
@@ -37,7 +37,7 @@ public sealed partial record ItemTuning
     public int RunePercentCap { get; init; } = 15;
 
     /// <summary>Most every equipped item together adds to max MP, in percent of the base pool (<see cref="MpTuning.MaxMp"/>).</summary>
-    public int GearMaxMpCapPercent { get; init; } = 50;
+    public int GearMaxMpCapPercent { get; init; } = 40;
 
     /// <summary>Most the reached set bonuses together add to max MP, in percent of the base pool, on top of gear's.</summary>
     public int SetMaxMpCapPercent { get; init; } = 25;
@@ -46,10 +46,10 @@ public sealed partial record ItemTuning
     public int RuneBoardSlots { get; init; } = 9;
 
     /// <summary>Highest low end of the perfect-guard Wrath roll, from every source together, in percent of the gauge.</summary>
-    public int WrathRollLowCapPercent { get; init; } = 20;
+    public int WrathRollLowCapPercent { get; init; } = 10;
 
     /// <summary>Highest high end of the perfect-guard Wrath roll, from every source together, in percent of the gauge.</summary>
-    public int WrathRollHighCapPercent { get; init; } = 25;
+    public int WrathRollHighCapPercent { get; init; } = 18;
 
     [GeneratedRegex("^[a-z0-9_]+$", RegexOptions.CultureInvariant)]
     private static partial Regex SlotPattern();

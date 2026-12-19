@@ -122,14 +122,14 @@ public class ItemEffectTests
     public void Gear_and_set_max_mp_are_each_capped_at_their_share_of_the_base_pool()
     {
         var tuning = new ItemTuning();
-        Assert.Equal((50, 25), (tuning.GearMaxMpCapPercent, tuning.SetMaxMpCapPercent));
+        Assert.Equal((40, 25), (tuning.GearMaxMpCapPercent, tuning.SetMaxMpCapPercent));
         var gear = new ItemStats { MaxMp = 80 };
-        Assert.Equal(50, tuning.Capped(gear, ItemStats.None, null, 100).Stats.MaxMp);
+        Assert.Equal(40, tuning.Capped(gear, ItemStats.None, null, 100).Stats.MaxMp);
         Assert.Equal(80, tuning.Capped(gear, ItemStats.None, null, 200).Stats.MaxMp);
-        Assert.Equal(60, tuning.Capped(gear, new ItemStats { MaxMp = 10 }, null, 100).Stats.MaxMp);
+        Assert.Equal(50, tuning.Capped(gear, new ItemStats { MaxMp = 10 }, null, 100).Stats.MaxMp);
         Assert.Equal(0, tuning.Capped(gear, ItemStats.None, null, -5).Stats.MaxMp);
-        // The sets' own cap: 40 from sets is cut to 25, on top of gear's capped 50.
-        Assert.Equal(75, tuning.Capped(gear, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
+        // The sets' own cap: 40 from sets is cut to 25, on top of gear's capped 40.
+        Assert.Equal(65, tuning.Capped(gear, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
         Assert.Equal(25, tuning.Capped(ItemStats.None, new ItemStats { MaxMp = 40 }, null, 100).Stats.MaxMp);
     }
 
@@ -225,8 +225,8 @@ public class ItemEffectTests
         var wrath = new WrathTuning();
         var tuning = new ItemTuning();
         var passives = new PassiveEffects { WrathRollMaxAdd = 150 };
-        Assert.Equal((1100, 1850), tuning.PerfectGuardRoll(wrath, passives, new ItemStats { WrathRollMinAdd = 300, WrathRollMaxAdd = 300 }));
-        Assert.Equal((2000, 2500), tuning.PerfectGuardRoll(wrath, passives, new ItemStats { WrathRollMinAdd = 5000, WrathRollMaxAdd = 5000 }));
+        Assert.Equal((900, 1650), tuning.PerfectGuardRoll(wrath, passives, new ItemStats { WrathRollMinAdd = 100, WrathRollMaxAdd = 100 }));
+        Assert.Equal((1000, 1800), tuning.PerfectGuardRoll(wrath, passives, new ItemStats { WrathRollMinAdd = 5000, WrathRollMaxAdd = 5000 }));
         Assert.Equal(wrath.PerfectGuardRoll(passives), tuning.PerfectGuardRoll(wrath, passives, ItemStats.None));
     }
 
@@ -235,8 +235,9 @@ public class ItemEffectTests
     {
         var wrath = new WrathTuning();
         var passives = new PassiveEffects { WrathRollMaxAdd = 250 };
-        // Low 800 + 1500 = 2300, capped to 2000; high 1400 + 250 = 1650, lifted only to the capped low end.
-        Assert.Equal((2000, 2000), new ItemTuning().PerfectGuardRoll(wrath, passives, new ItemStats { WrathRollMinAdd = 1500 }));
+        // Caps of 20% and 25%: low 800 + 1500 = 2300, capped to 2000; high 1400 + 250 = 1650, lifted only to the capped low end.
+        var tuning = new ItemTuning { WrathRollLowCapPercent = 20, WrathRollHighCapPercent = 25 };
+        Assert.Equal((2000, 2000), tuning.PerfectGuardRoll(wrath, passives, new ItemStats { WrathRollMinAdd = 1500 }));
     }
 
     [Fact]
@@ -260,11 +261,11 @@ public class ItemEffectTests
     {
         { new ItemTuning { GearPercentCap = -1 }, "GearPercentCap -1 must be 0 to 100; using 20" },
         { new ItemTuning { RunePercentCap = 101 }, "RunePercentCap 101 must be 0 to 100; using 15" },
-        { new ItemTuning { GearMaxMpCapPercent = -1 }, "GearMaxMpCapPercent -1 must be 0 to 1000; using 50" },
+        { new ItemTuning { GearMaxMpCapPercent = -1 }, "GearMaxMpCapPercent -1 must be 0 to 1000; using 40" },
         { new ItemTuning { SetMaxMpCapPercent = 1001 }, "SetMaxMpCapPercent 1001 must be 0 to 1000; using 25" },
         { new ItemTuning { RuneBoardSlots = 0 }, "RuneBoardSlots 0 must be 1 to 100; using 9" },
-        { new ItemTuning { WrathRollLowCapPercent = 101 }, "WrathRollLowCapPercent 101 must be 0 to 100; using 20" },
-        { new ItemTuning { WrathRollLowCapPercent = 30 }, "WrathRollHighCapPercent 25 must be 30 to 100; using 30" },
+        { new ItemTuning { WrathRollLowCapPercent = 101 }, "WrathRollLowCapPercent 101 must be 0 to 100; using 10" },
+        { new ItemTuning { WrathRollLowCapPercent = 30 }, "WrathRollHighCapPercent 18 must be 30 to 100; using 30" },
         { new ItemTuning { EquipmentSlots = ["weapon", "Head"] }, "EquipmentSlots 'Head' must be lower case letters, digits and _; dropped" },
         { new ItemTuning { EquipmentSlots = ["weapon", "weapon"] }, "EquipmentSlots lists 'weapon' twice; dropped" },
         { new ItemTuning { EquipmentSlots = [] }, "EquipmentSlots has no valid slot; using the defaults" },

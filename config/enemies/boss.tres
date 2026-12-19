@@ -1,10 +1,12 @@
-[gd_resource type="Resource" load_steps=36 format=3]
+[gd_resource type="Resource" load_steps=46 format=3]
 
 [ext_resource type="Script" path="res://scripts/Enemies/BossKindData.cs" id="1_boss"]
 [ext_resource type="Script" path="res://scripts/Enemies/EnemyAttackData.cs" id="2_attack"]
 [ext_resource type="Script" path="res://scripts/Enemies/EnemyZoneData.cs" id="3_zone"]
 [ext_resource type="Script" path="res://scripts/Enemies/BossPhaseData.cs" id="4_phase"]
 [ext_resource type="Script" path="res://scripts/Enemies/BossStepData.cs" id="5_step"]
+[ext_resource type="Script" path="res://scripts/Items/DropTableData.cs" id="drop_table"]
+[ext_resource type="Script" path="res://scripts/Items/DropEntryData.cs" id="drop_entry"]
 
 [sub_resource type="Resource" id="Resource_sweep_zone"]
 script = ExtResource("3_zone")
@@ -253,6 +255,50 @@ script = ExtResource("4_phase")
 HpThreshold = 0.3
 Steps = [SubResource("Resource_p3_eruption"), SubResource("Resource_p3_quake"), SubResource("Resource_p3_triad"), SubResource("Resource_p3_ring"), SubResource("Resource_p3_sweep")]
 
+[sub_resource type="Resource" id="Resource_drop_enhancement_stone"]
+script = ExtResource("drop_entry")
+ItemId = "material.enhancement_stone"
+Weight = 40
+MinCount = 3
+MaxCount = 6
+
+[sub_resource type="Resource" id="Resource_drop_worn_sword"]
+script = ExtResource("drop_entry")
+ItemId = "gear.worn_sword"
+Weight = 6
+
+[sub_resource type="Resource" id="Resource_drop_worn_shield"]
+script = ExtResource("drop_entry")
+ItemId = "gear.worn_shield"
+Weight = 6
+
+[sub_resource type="Resource" id="Resource_drop_worn_helm"]
+script = ExtResource("drop_entry")
+ItemId = "gear.worn_helm"
+Weight = 6
+
+[sub_resource type="Resource" id="Resource_drop_padded_coat"]
+script = ExtResource("drop_entry")
+ItemId = "gear.padded_coat"
+Weight = 6
+
+[sub_resource type="Resource" id="Resource_drop_leather_gloves"]
+script = ExtResource("drop_entry")
+ItemId = "gear.leather_gloves"
+Weight = 6
+
+[sub_resource type="Resource" id="Resource_drop_leather_boots"]
+script = ExtResource("drop_entry")
+ItemId = "gear.leather_boots"
+Weight = 6
+
+[sub_resource type="Resource" id="Resource_drops"]
+script = ExtResource("drop_table")
+Rolls = 6
+NothingWeight = 10
+Entries = [SubResource("Resource_drop_enhancement_stone"), SubResource("Resource_drop_worn_sword"), SubResource("Resource_drop_worn_shield"), SubResource("Resource_drop_worn_helm"), SubResource("Resource_drop_padded_coat"), SubResource("Resource_drop_leather_gloves"), SubResource("Resource_drop_leather_boots")]
+RarityWeights = PackedInt32Array(20, 35, 27, 13, 5)
+
 [resource]
 script = ExtResource("1_boss")
 DisplayName = "Ashen Regent"
@@ -279,3 +325,4 @@ SlotSwitchDistance = 6.0
 SlotTimeoutTicks = 180
 MinAttackCycleTicks = 0
 Attacks = [SubResource("Resource_sweep"), SubResource("Resource_lance"), SubResource("Resource_quake"), SubResource("Resource_ring"), SubResource("Resource_triad"), SubResource("Resource_eruption")]
+Drops = SubResource("Resource_drops")

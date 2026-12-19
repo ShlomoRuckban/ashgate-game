@@ -69,7 +69,9 @@ public sealed class RunChests
     {
         ArgumentNullException.ThrowIfNull(raw);
         ArgumentNullException.ThrowIfNull(catalog);
-        var clean = raw.Sanitized(catalog, name, out problems);
+        // 0 rolls gives a plain table's "drops nothing" line; a chest gets its own line instead, since it rolls once.
+        var clean = (raw.Rolls == 0 ? raw with { Rolls = 1 } : raw).Sanitized(catalog, name, out problems);
+        if (raw.Rolls == 0) problems.Add($"{name} {nameof(DropTable.Rolls)} 0: a chest holds at least one item; using 1");
         table = null;
         if (!clean.Entries.Any(e => e is { Weight: > 0 }))
         {

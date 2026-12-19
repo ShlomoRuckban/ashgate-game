@@ -1,6 +1,9 @@
 using System.Globalization;
+using Ashgate.Combat.Items;
 using Ashgate.Combat.Players;
+using Ashgate.Combat.Skills;
 using Ashgate.Combat.Targets;
+using Ashgate.Combat.Tests.Items;
 using Ashgate.Combat.Tests.Skills;
 using Xunit.Abstractions;
 
@@ -24,6 +27,9 @@ public class WrathFeelDataTests(ITestOutputHelper output)
 
     private const double MaxBossFills = 3.0;
 
+    /// <summary>With gear at its strongest, every normal room's rooms per fill stays at least this (the plan's "at most once per room").</summary>
+    private const double MinRoomsPerFillWithGear = 1.0;
+
     private static WrathTuning Shipped()
     {
         var tuning = ShippedSkills.Wrath();
@@ -36,11 +42,10 @@ public class WrathFeelDataTests(ITestOutputHelper output)
 
     private static double Taken(WrathTuning t, double enemyHp) => enemyHp / 1000 * t.FeelHpLostPerKiloHp * t.TakenPerHp;
 
-    private static double Guards(WrathTuning t, double enemyHp)
-    {
-        var (min, max) = t.PerfectGuardRoll();
-        return enemyHp / 1000 * t.FeelPerfectGuardsPerKiloHp * ((min + max) / 2.0);
-    }
+    private static double Guards(WrathTuning t, double enemyHp) => Guards(t, enemyHp, t.PerfectGuardRoll());
+
+    private static double Guards(WrathTuning t, double enemyHp, (int Min, int Max) roll) =>
+        enemyHp / 1000 * t.FeelPerfectGuardsPerKiloHp * ((roll.Min + roll.Max) / 2.0);
 
     private static double All(WrathTuning t, double enemyHp) => Dealt(t, enemyHp) + Taken(t, enemyHp) + Guards(t, enemyHp);
 
@@ -66,6 +71,41 @@ public class WrathFeelDataTests(ITestOutputHelper output)
             $"perfect guards {Guards(t, averageHp):F0} points; one fill per {roomsPerFill:F2} rooms (target {t.RoomsPerFill})");
         Assert.True(Math.Abs(roomsPerFill - t.RoomsPerFill) <= t.RoomsPerFill * Tolerance,
             $"the gauge fills once per {roomsPerFill:F2} rooms, target {t.RoomsPerFill} (+/- {Tolerance:P0}); rooms: {detail}");
+    }
+
+    /// <summary>The roll range with the shipped gear at its strongest and every passive at max rank, through the item caps.</summary>
+    private static (int Min, int Max) GearedRoll(WrathTuning t) =>
+        ShippedItems.Catalog().Tuning.PerfectGuardRoll(t, PassiveEffects.AtMaxRank(ShippedSkills.Load(out _)), ShippedItems.StrongestGear().Stats);
+
+    /// <summary>
+    /// The one-sided bound with gear (feel targets stay measured without it): with the strongest gear and passives
+    /// (<see cref="GearedRoll"/>), every normal room, the one with the most enemy HP included, fills the gauge at most once.
+    /// </summary>
+    [Fact]
+    public void With_the_strongest_gear_no_normal_room_fills_the_gauge_more_than_once()
+    {
+        var t = Shipped();
+        var roll = GearedRoll(t);
+        Assert.True(roll.Max > t.PerfectGuardRoll().Max, "the gear should raise the roll");
+        foreach (var (room, hp) in RoomEnemyHp(boss: false))
+        {
+            var roomsPerFill = t.Max / (Dealt(t, hp) + Taken(t, hp) + Guards(t, hp, roll));
+            output.WriteLine($"{room} with gear: roll {roll.Min} to {roll.Max} (without {t.PerfectGuardRoll()}); one fill per {roomsPerFill:F2} rooms");
+            Assert.True(roomsPerFill >= MinRoomsPerFillWithGear, $"{room} with gear: the gauge fills once per {roomsPerFill:F2} rooms, more than once per room");
+        }
+    }
+
+    [Fact]
+    public void With_the_strongest_gear_each_boss_fight_fills_the_gauge_at_most_the_bound()
+    {
+        var t = Shipped();
+        var roll = GearedRoll(t);
+        foreach (var (room, hp) in RoomEnemyHp(boss: true))
+        {
+            var fills = (Dealt(t, hp) + Taken(t, hp) + Guards(t, hp, roll)) / t.Max;
+            output.WriteLine($"{room} with gear: {hp} enemy HP fills the gauge {fills:F2} times");
+            Assert.True(fills <= MaxBossFills, $"{room} with gear: {hp} enemy HP fills the gauge {fills:F2} times, over {MaxBossFills}");
+        }
     }
 
     [Fact]

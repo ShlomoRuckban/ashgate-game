@@ -47,8 +47,8 @@ public sealed record DropTable
     /// <summary>
     /// A clean copy checked against <paramref name="catalog"/>, with one line per fix in <paramref name="problems"/>: weights
     /// below 0 become 0; entries naming unknown items are dropped; count ranges are ordered, at least 1 and at most the
-    /// material's stack (gear and runes: 1); of two entries for one item the first with a weight is kept; rolls stay 0 to <see cref="MaxRolls"/>; rarity weights get one entry per rarity
-    /// and, when gear or runes can drop but no rarity has a weight, Common only. A table with no entry that has a weight drops
+    /// material's stack (gear and runes: 1); of two entries for one item the first with a weight is kept; rolls stay 0 to <see cref="MaxRolls"/> (0 rolls drops nothing, with a line); rarity weights get one entry per rarity
+    /// (a short list with a line) and, when gear or runes can drop but no rarity has a weight, Common only. A table with no entry that has a weight drops
     /// nothing, with a line.
     /// </summary>
     public DropTable Sanitized(ItemCatalog catalog, string name, out List<string> problems)
@@ -64,6 +64,7 @@ public sealed record DropTable
             rolls = Math.Clamp(rolls, 0, MaxRolls);
             Add($"{nameof(Rolls)} {Rolls} must be 0 to {MaxRolls}; using {rolls}");
         }
+        else if (rolls == 0) Add($"{nameof(Rolls)} 0: it never rolls, so it drops nothing");
 
         var nothing = NothingWeight;
         if (nothing < 0)
@@ -129,6 +130,8 @@ public sealed record DropTable
         var rarityWeights = new int[Rarities.Count];
         var rawRarity = RarityWeights ?? [];
         if (rawRarity.Count > Rarities.Count) Add($"{nameof(RarityWeights)} has {rawRarity.Count} entries, one per rarity at most ({Rarities.Count}); the rest are dropped");
+        else if (rawRarity.Count > 0 && rawRarity.Count < Rarities.Count)
+            Add($"{nameof(RarityWeights)} has {rawRarity.Count} entries, one per rarity ({Rarities.Count}); the missing ones are 0");
         for (var i = 0; i < rarityWeights.Length && i < rawRarity.Count; i++)
         {
             if (rawRarity[i] < 0) Add($"{nameof(RarityWeights)} {(Rarity)i} {rawRarity[i]} must be at least 0; using 0");

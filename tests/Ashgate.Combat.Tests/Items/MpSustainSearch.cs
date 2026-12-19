@@ -16,6 +16,11 @@ internal static class MpSustainSearch
 {
     public sealed record Worst(string Mix, SkillFeel.RotationDrain Drain, int Pool, int Mixes);
 
+    /// <summary>What sets the pool in a failure line: with no item cutting MP more than cooldowns, only the max MP caps move the worst case.</summary>
+    public static string PoolCause(ItemTuning tuning, bool withRunes) =>
+        $"the pool takes the max MP caps (gear {tuning.GearMaxMpCapPercent}%{(withRunes ? $" + sets {tuning.SetMaxMpCapPercent}%" : "")} of the base pool), "
+        + "the binding cause while no item cuts MP costs more than cooldowns";
+
     /// <param name="branch">The skills one player can learn (base and one branch).</param>
     /// <param name="withRunes">Whether runes and sets take part; without, only gear (and the gear max MP cap).</param>
     /// <param name="catalog">The item data (default the shipped catalog).</param>
@@ -29,6 +34,8 @@ internal static class MpSustainSearch
         var feel = ShippedSkills.Feel();
         var level = catalog.Enhancement.MaxLevel;
 
+        // Mythic +10 alone is enough: the MP cut <= cooldown cut rule holds at every rarity and per-stat rounding keeps that order
+        // at every level, so no weaker item can outlast the gear-free mix the search also tries.
         var gearMixes = new List<(string Name, ItemStats Stats)> { ("", ItemStats.None) };
         foreach (var slot in tuning.EquipmentSlots)
         {

@@ -119,7 +119,8 @@ public class GearDataCheckTests(ITestOutputHelper output)
             output.WriteLine($"{Name(set)}, {worst.Mixes} gear mixes; longest: {worst.Mix}, rotation at {worst.Drain.Name}: {worst.Drain.DrainPerSecond:F1} MP/s, "
                 + $"a full pool of {worst.Pool} lasts {worst.Drain.FullPoolSeconds:F2} s (bound {feel.MaxSustainedSecondsAtCap} s)");
             Assert.True(worst.Drain.FullPoolSeconds <= feel.MaxSustainedSecondsAtCap,
-                $"{Name(set)} with {worst.Mix}, rotation at {worst.Drain.Name}: a full pool of {worst.Pool} MP lasts {worst.Drain.FullPoolSeconds:F2} s, over {feel.MaxSustainedSecondsAtCap} s");
+                $"{Name(set)} with {worst.Mix}, rotation at {worst.Drain.Name}: a full pool of {worst.Pool} MP lasts {worst.Drain.FullPoolSeconds:F2} s, over {feel.MaxSustainedSecondsAtCap} s; "
+                + MpSustainSearch.PoolCause(ShippedItems.Tuning(), withRunes: false));
         }
     }
 

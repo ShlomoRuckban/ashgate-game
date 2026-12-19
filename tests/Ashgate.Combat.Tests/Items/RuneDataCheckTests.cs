@@ -139,6 +139,8 @@ public class RuneDataCheckTests(ITestOutputHelper output)
     [Fact]
     public void Each_sets_bonuses_plus_its_strongest_rune_stay_under_the_rune_cap()
     {
+        // Per set only, by choice: a full 9-rune board (6 Iron Oath + 3 Ember Vow, base + A) gives set damage 8, and with a Mythic
+        // damage rune (8) caps at 15, losing 1 point. Accepted: the Mythic still adds 7.
         foreach (var line in SetCapProblems(ShippedItems.Sets(), ShippedItems.Runes(), output.WriteLine)) Assert.Fail(line);
     }
 
@@ -514,7 +516,8 @@ public class RuneDataCheckTests(ITestOutputHelper output)
             log($"{Name(set)}, {worst.Mixes} item mixes; longest: {worst.Mix}, rotation at {worst.Drain.Name}: {worst.Drain.DrainPerSecond:F1} MP/s, "
                 + $"a full pool of {worst.Pool} lasts {worst.Drain.FullPoolSeconds:F2} s (bound {bound} s)");
             if (worst.Drain.FullPoolSeconds > bound)
-                problems.Add($"{Name(set)} with {worst.Mix}, rotation at {worst.Drain.Name}: a full pool of {worst.Pool} MP lasts {worst.Drain.FullPoolSeconds:F2} s, over {bound} s");
+                problems.Add($"{Name(set)} with {worst.Mix}, rotation at {worst.Drain.Name}: a full pool of {worst.Pool} MP lasts {worst.Drain.FullPoolSeconds:F2} s, over {bound} s; "
+                    + MpSustainSearch.PoolCause(catalog.Tuning, withRunes: true));
         }
         return problems;
     }

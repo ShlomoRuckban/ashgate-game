@@ -403,3 +403,18 @@ Acceptance:
 - Scenario: pressing Return as soon as it is enabled, with no chest opened, leaves every chest pending in the test room's inventory window.
 - Scenario: the same seed gives the same chest contents in two runs; the scenario sets the run seed through the loot session's test hook before each run (the global RNG is seeded once per scenario).
 - Screenshot of the results panel with opened chests.
+
+## M6.9: Speed up the solo freeze search (tests only)
+
+Depends on: none  
+Gate: none
+
+- `SoloFreezeDensityTests` searches every string by brute force: 8 to 13 min in Debug on SR's PC, 9 to 18 min in CI (the `freeze-search` job). Make it much faster without changing what it proves.
+- Search rules stay as they are: the action set, `MaxWait`, `WindowStartLimit`, the "once" rule, the "two non-landing moves" rule and the cut-off. No shipped data changes. The CI job stays unless a change is needed.
+- Prefer test-only changes. Engine code in `src/Ashgate.Combat` only if small and covered by its own xUnit tests, including a red-first test that a copy missing a field fails.
+
+Acceptance:
+- Measured before changing: where the search's time goes, and the cost of each option considered (PR body).
+- For every searched set, the same number of strings tried, the same densest frozen-tick count and the same densest string as on `dev` before the change, under the same configuration (both runs in the PR body and `docs/progress.md`).
+- The determinism check and the other facts in the file keep passing; a check inside the test catches a faster search that silently skips strings (red-first: it fails on a pruning rule that drops a valid branch).
+- Timings on SR's PC in Debug and Release, before and after.

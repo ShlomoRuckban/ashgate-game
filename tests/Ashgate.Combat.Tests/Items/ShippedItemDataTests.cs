@@ -37,6 +37,80 @@ public class ShippedItemDataTests(ITestOutputHelper output)
         Assert.Equal(new EnhancementTuning().MaterialId, catalog.Enhancement.MaterialId);
     }
 
+    /// <summary>
+    /// A missing file or an inspector reset falls back to the code defaults, so they must be the shipped values: older defaults
+    /// (the first cap estimates) break the gear bounds.
+    /// </summary>
+    [Fact]
+    public void The_code_defaults_are_the_shipped_tunings()
+    {
+        var tuning = ShippedItems.Tuning().Sanitized(out _);
+        var d = new ItemTuning();
+        Assert.Equal(d.EquipmentSlots, tuning.EquipmentSlots);
+        // Records compare lists by reference, so the list fields are compared above and handed over here.
+        Assert.Equal(d with { EquipmentSlots = tuning.EquipmentSlots }, tuning);
+
+        var enhancement = ShippedItems.Enhancement().Sanitized(out _);
+        var e = new EnhancementTuning();
+        Assert.Equal(e.ChancePercent, enhancement.ChancePercent);
+        Assert.Equal(e.MaterialsPerAttempt, enhancement.MaterialsPerAttempt);
+        Assert.Equal(e with { ChancePercent = enhancement.ChancePercent, MaterialsPerAttempt = enhancement.MaterialsPerAttempt }, enhancement);
+    }
+
+    /// <summary>The Wrath gauge is locked before level 10, so an item with only Wrath ends would do nothing until then.</summary>
+    [Fact]
+    public void Every_gear_item_has_a_stat_at_common_plus_0_that_is_not_a_wrath_end()
+    {
+        foreach (var item in ShippedItems.Catalog().Items.Where(i => i.Kind == ItemKind.Gear))
+        {
+            var s = item.StatsAt(Rarity.Common);
+            Assert.True(s.MaxMp > 0 || s.SkillDamagePercent > 0 || s.SkillMpCostCutPercent > 0 || s.SkillCooldownCutPercent > 0,
+                $"{item.Id}: at Common +0 only Wrath ends ({s})");
+        }
+    }
+
+    /// <summary>
+    /// Every item's last enhancement level still counts in a full set: with every other slot at its strongest (Mythic, max level),
+    /// raising the item from max - 1 to max changes at least one capped total or Wrath roll end (passives at max rank).
+    /// </summary>
+    [Fact]
+    public void In_a_full_mythic_max_set_every_item_s_last_level_changes_a_capped_total()
+    {
+        var catalog = ShippedItems.Catalog();
+        var max = catalog.Enhancement.MaxLevel;
+        var wrath = ShippedSkills.Wrath();
+        var passives = PassiveEffects.AtMaxRank(ShippedSkills.Load(out _));
+        var gear = catalog.Items.Where(i => i.Kind == ItemKind.Gear).ToList();
+        foreach (var item in gear)
+        {
+            var others = ItemStats.None;
+            foreach (var slot in catalog.Tuning.EquipmentSlots.Where(s => s != item.Slot))
+            {
+                var stats = gear.Where(i => i.Slot == slot).Select(i => catalog.Enhancement.Scaled(i.StatsAt(Rarity.Mythic), max)).ToList();
+                if (stats.Count == 0) continue;
+                others = others.Plus(new ItemStats
+                {
+                    MaxMp = stats.Max(s => s.MaxMp),
+                    SkillDamagePercent = stats.Max(s => s.SkillDamagePercent),
+                    SkillMpCostCutPercent = stats.Max(s => s.SkillMpCostCutPercent),
+                    SkillCooldownCutPercent = stats.Max(s => s.SkillCooldownCutPercent),
+                    WrathRollMinAdd = stats.Max(s => s.WrathRollMinAdd),
+                    WrathRollMaxAdd = stats.Max(s => s.WrathRollMaxAdd),
+                });
+            }
+            int[] Totals(int level)
+            {
+                var sum = others.Plus(catalog.Enhancement.Scaled(item.StatsAt(Rarity.Mythic), level));
+                var totals = catalog.Tuning.Capped(sum, RuneBoardEffects.None, ShippedSkills.Mp().MaxMp).Stats;
+                var (low, high) = catalog.Tuning.PerfectGuardRoll(wrath, passives, totals);
+                return [totals.MaxMp, totals.SkillDamagePercent, totals.SkillMpCostCutPercent, totals.SkillCooldownCutPercent, low, high];
+            }
+            var (below, top) = (Totals(max - 1), Totals(max));
+            output.WriteLine($"{item.Id}: +{max - 1} [{string.Join(", ", below)}], +{max} [{string.Join(", ", top)}]");
+            Assert.True(top.Zip(below).Any(p => p.First != p.Second), $"{item.Id}: +{max} changes no capped total over +{max - 1} [{string.Join(", ", top)}]");
+        }
+    }
+
     [Fact]
     public void Every_drop_table_names_only_known_items_and_loads_without_sanitizing_lines()
     {

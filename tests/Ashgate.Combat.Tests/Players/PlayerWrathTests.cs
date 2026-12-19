@@ -137,7 +137,7 @@ public class PlayerWrathTests
         wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, false, false, passives, new ItemStats { WrathRollMinAdd = 500, WrathRollMaxAdd = 500 }, caps);
         wrath.OnHitTaken(HitOutcome.PerfectGuard, 0, false, false, PassiveEffects.None, ItemStats.None, caps);
         Assert.Equal([(75, 150), (100, 180), (50, 100)], asked);
-        Assert.Equal(180, wrath.LastRoll);
+        Assert.Equal(100, wrath.LastRoll);
         Assert.Equal(3, wrath.Rolls);
         Assert.Equal(150 + 180 + 100, wrath.Gauge.Current);
     }

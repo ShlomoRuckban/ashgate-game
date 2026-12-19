@@ -56,6 +56,9 @@ public enum ItemRefusal
     /// <summary>The rune board can't change during a dungeon run.</summary>
     RunActive,
 
+    /// <summary>No pending reward chest with that number.</summary>
+    NoSuchChest,
+
     /// <summary>This player already has their most thrown drops lying on the floor.</summary>
     ThrowLimit,
 }
@@ -139,10 +142,20 @@ public sealed class Inventory
         return true;
     }
 
+    /// <summary>
+    /// True when every item in <paramref name="items"/> fits at once, each one valid as <see cref="TryAddAll"/> checks it
+    /// (a known definition, no <see cref="ItemInstance.Problem"/>, a level up to the enhancement max); ids and held items aren't checked.
+    /// </summary>
     public bool HasRoomFor(IEnumerable<ItemInstance> items)
     {
         ArgumentNullException.ThrowIfNull(items);
-        return HasRoomFor(items.Select(i => (i.DefinitionId, i.Rarity, i.Count)));
+        var list = items.ToList();
+        foreach (var item in list)
+        {
+            if (item is null || !Catalog.TryGet(item.DefinitionId, out var definition)) return false;
+            if (item.Problem(definition) is not null || item.Level > Catalog.Enhancement.MaxLevel) return false;
+        }
+        return HasRoomFor(list.Select(i => (i.DefinitionId, i.Rarity, i.Count)));
     }
 
     /// <summary>Adds the whole of <paramref name="item"/> or nothing.</summary>

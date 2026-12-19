@@ -50,6 +50,12 @@ public sealed class PlayerSkills
     /// <summary>The skill with <paramref name="id"/>, or null.</summary>
     public SkillData? Find(string id) => Skills.FirstOrDefault(s => s.Id == id);
 
+    /// <summary>
+    /// Whether the player has set the equipped items' max MP on this record's pool yet. A new pool starts full without it,
+    /// so the first time the player sets it, the pool is refilled to the new max (<c>PlayerController.SyncItems</c>).
+    /// </summary>
+    public bool ItemMaxSet { get; set; }
+
     /// <summary>What building the tree and the MP pool fixed in their data.</summary>
     public IEnumerable<string> Problems => Tree.Problems.Select(p => $"tree: {p}").Concat(User.Mp.Problems.Select(p => $"mp: {p}"));
 }
@@ -77,13 +83,13 @@ public static class SkillSession
 
     /// <summary>
     /// A fresh record for <paramref name="playerId"/> with <paramref name="skills"/> (sanitized) as the class's skills and
-    /// the class's tree data, replacing the old one (scenarios that need a test skill). The player picks it up when its
-    /// next scene builds it, or at once through <c>PlayerController.ReloadSkills</c>.
+    /// the class's tree data, replacing the old one (scenarios that need a test skill or MP data, <paramref name="mp"/>). The player
+    /// picks it up when its next scene builds it, or at once through <c>PlayerController.ReloadSkills</c>.
     /// </summary>
-    public static PlayerSkills Replace(long playerId, IReadOnlyList<SkillData> skills, SkillTreeData? tree = null)
+    public static PlayerSkills Replace(long playerId, IReadOnlyList<SkillData> skills, SkillTreeData? tree = null, MpTuning? mp = null)
     {
         var data = SkillCatalog.Current;
-        return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), data.Mp, data.Levels, data.Wrath);
+        return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), mp ?? data.Mp, data.Levels, data.Wrath);
     }
 
     /// <summary>Forgets every player's progress (the defaults again on next use).</summary>

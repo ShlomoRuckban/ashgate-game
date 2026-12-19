@@ -12,6 +12,8 @@ using Ashgate.Controls;
 using Ashgate.Dev;
 using Ashgate.Enemies;
 using Ashgate.Hits;
+using Ashgate.Combat.Items;
+using Ashgate.Items;
 using Ashgate.Run;
 using Ashgate.Skills;
 using Godot;
@@ -341,6 +343,62 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _skillProgress.User.Mp.SetPassiveMax(Passives.MaxMp);
     }
 
+    private Equipment? _itemEquipment;
+    private int _itemEquipmentRevision = -1;
+    private SkillTree? _itemTree;
+    private int _itemTreeRevision = -1;
+
+    /// <summary>
+    /// This player's items for the session (<see cref="LootSession"/>), or null for a <see cref="PlayerId"/> below 1, which
+    /// holds no items.
+    /// </summary>
+    public PlayerItems? Items => PlayerId >= 1 ? LootSession.For(PlayerId) : null;
+
+    /// <summary>
+    /// The equipped items' capped totals (<see cref="ItemTuning.Capped(ItemStats, RuneBoardEffects, int)"/>) as of the last
+    /// <see cref="SyncItems"/>: skill numbers, max MP and the Wrath roll's ends. Basic attacks don't take them.
+    /// </summary>
+    public ItemTotals ItemTotals { get; private set; } = ItemTotals.None;
+
+    /// <summary>The perfect-guard Wrath roll's range now: the data's, with the learned passives' and the items' ends, under the item caps.</summary>
+    public (int Min, int Max) PerfectGuardRange => _skillProgress is { } progress
+        ? LootSession.Current.Catalog.Tuning.PerfectGuardRoll(progress.Wrath.Gauge.Tuning, Passives, ItemTotals.Stats)
+        : (0, 0);
+
+    /// <summary>
+    /// Takes up equipment changes since the last call (a new <see cref="Equipment.Revision"/>, a tree change, or a level that
+    /// changes what worn items add): the capped totals go into the use snapshot (<see cref="SkillTree.SetEffects"/>), the MP
+    /// pool's item channel (<see cref="MpPool.SetItemMax"/>, which never raises current MP) and the Wrath roll. Called at the
+    /// start of every tick and right after every equipment change.
+    /// </summary>
+    public void SyncItems()
+    {
+        if (_skillProgress is not { } progress || Items is not { } items)
+        {
+            ItemTotals = ItemTotals.None;
+            return;
+        }
+        var equipment = items.Equipment;
+        equipment.SetLevel(progress.Level.Level);
+        var tree = progress.Tree;
+        if (ReferenceEquals(equipment, _itemEquipment) && equipment.Revision == _itemEquipmentRevision
+            && ReferenceEquals(tree, _itemTree) && tree.Revision == _itemTreeRevision && progress.ItemMaxSet) return;
+        var mp = progress.User.Mp;
+        // The rune board's effects belong in this one call too, so gear and runes are capped together, never set apart.
+        ItemTotals = LootSession.Current.Catalog.Tuning.Capped(equipment.Effects, RuneBoardEffects.None, mp.Tuning.MaxMp);
+        tree.SetEffects(ItemTotals.SkillEffects);
+        mp.SetItemMax(ItemTotals.Stats.MaxMp);
+        if (!progress.ItemMaxSet)
+        {
+            progress.ItemMaxSet = true;
+            mp.Refill();
+        }
+        _itemEquipment = equipment;
+        _itemEquipmentRevision = equipment.Revision;
+        _itemTree = tree;
+        _itemTreeRevision = tree.Revision;
+    }
+
     /// <summary>Landed hits that started a flinch.</summary>
     public int Flinches { get; private set; }
 
@@ -472,12 +530,18 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>A Q press kept through hit-stop is a buffered press too: clearing the input buffer drops it.</summary>
     private void DropPendingGuardPress() => _pendingGuardPressTick = -1;
 
-    /// <summary>A run this player takes part in starts: the Wrath gauge starts empty and any buff ends.</summary>
+    /// <summary>
+    /// A run this player takes part in starts: the Wrath gauge starts empty and any buff ends, and MP is refilled when the MP
+    /// data says so (with the equipped items' max), so gear equipped just before doesn't start the run below max. A dead
+    /// player gets no refill, as in the boss-room refill.
+    /// </summary>
     private void OnRunStarted(Ashgate.Combat.Run.RunTracker run)
     {
         if (run.StatsOf(GetInstanceId()) is null || _skillProgress is not { } progress) return;
         progress.Wrath.OnRunStart();
         SyncWrath();
+        SyncItems();
+        if (Life.IsLiving && progress.User.Mp is { Tuning.RefillOnRunStart: true } mp) mp.Refill();
     }
 
     private void BuildMotor()
@@ -549,7 +613,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch,
             wrathFull: () => progress.Wrath.Gauge.IsFull, movementSkillId: movement.FirstOrDefault());
         progress.Wrath.OnNewBody();
+        if (PlayerId < 1) GD.PushWarning($"[player] {Name}: PlayerId {PlayerId} is below 1; this player holds no items");
         SyncPassives();
+        SyncItems();
         SyncWrath();
     }
 
@@ -725,6 +791,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         Life.Step();
         // Picks up tree changes since the last tick that no caller synced, before any hit this tick reads the HP.
         SyncPassives();
+        SyncItems();
         SyncWrath();
         UpdateReviveCue();
         // One motor step per gameplay tick: none while the clock is paused.
@@ -1239,14 +1306,14 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             }
             killed = (life & LifeEvents.Died) != 0;
             // Before OnDied, which empties the gauge for every death.
-            _skillProgress?.Wrath.OnHitTaken(hit.Outcome, hpLost, killed, duringOwnUltimate, Passives);
+            _skillProgress?.Wrath.OnHitTaken(hit.Outcome, hpLost, killed, duringOwnUltimate, Passives, ItemTotals.Stats, LootSession.Current.Catalog.Tuning);
             if (killed) OnDied((life & LifeEvents.Out) != 0);
         }
         else
         {
             HitsAvoided++;
             // One roll per enemy hit a perfect guard catches (the authority's seeded RNG).
-            _skillProgress?.Wrath.OnHitTaken(hit.Outcome, 0, killed: false, duringOwnUltimate, Passives);
+            _skillProgress?.Wrath.OnHitTaken(hit.Outcome, 0, killed: false, duringOwnUltimate, Passives, ItemTotals.Stats, LootSession.Current.Catalog.Tuning);
         }
         if (hit.Outcome is HitOutcome.Blocked or HitOutcome.PerfectGuard) HitsGuarded++;
         if (hit.Outcome == HitOutcome.PerfectGuard) PerfectGuards++;

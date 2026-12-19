@@ -144,6 +144,7 @@ internal static partial class ShippedSkills
             RegenPerSecond = Tres.Float(f, "RegenPerSecond", (float)d.RegenPerSecond),
             RefillOnRevive = Tres.Bool(f, "RefillOnRevive", d.RefillOnRevive),
             RefillOnBossRoom = Tres.Bool(f, "RefillOnBossRoom", d.RefillOnBossRoom),
+            RefillOnRunStart = Tres.Bool(f, "RefillOnRunStart", d.RefillOnRunStart),
         };
     }
 

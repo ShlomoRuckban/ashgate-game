@@ -59,6 +59,8 @@ public partial class GroundDrops : Node3D
     private readonly HashSet<long> _claimIds = [];
     private readonly List<string> _problems = [];
     private readonly HashSet<long> _present = [];
+    // The scene's players, kept by the tree's node signals so a tick reads no group (which would build an array every tick).
+    private readonly List<PlayerController> _players = [];
     private readonly List<long> _gone = [];
     private Mesh? _itemMesh;
     private Material[] _itemMaterials = [];
@@ -93,12 +95,29 @@ public partial class GroundDrops : Node3D
     {
         Current = this;
         Enemy.AnyDied += OnEnemyDied;
+        var tree = GetTree();
+        tree.NodeAdded += OnNodeAdded;
+        tree.NodeRemoved += OnNodeRemoved;
     }
 
     public override void _ExitTree()
     {
         Enemy.AnyDied -= OnEnemyDied;
+        var tree = GetTree();
+        tree.NodeAdded -= OnNodeAdded;
+        tree.NodeRemoved -= OnNodeRemoved;
+        _players.Clear();
         if (Current == this) Current = null;
+    }
+
+    private void OnNodeAdded(Node node)
+    {
+        if (node is PlayerController player && !_players.Contains(player)) _players.Add(player);
+    }
+
+    private void OnNodeRemoved(Node node)
+    {
+        if (node is PlayerController player) _players.Remove(player);
     }
 
     public override void _Ready()
@@ -109,6 +128,9 @@ public partial class GroundDrops : Node3D
         _look = (Data?.ToLook() ?? new DropLook()).Sanitized(out var lookProblems);
         _problems.AddRange(lookProblems);
         foreach (var p in _problems) GD.PushWarning($"[loot] {Name}: {p}");
+        // Players that entered the tree before this node did (the node signals only report later ones).
+        foreach (var player in Descendants<PlayerController>(GetTree().Root))
+            if (!_players.Contains(player)) _players.Add(player);
         Hud.CueTicks = _look.CueTicks;
         AddChild(Hud);
         BuildLooks();
@@ -117,13 +139,21 @@ public partial class GroundDrops : Node3D
     public override void _PhysicsProcess(double delta)
     {
         Hud.Step();
+        var pressed = false;
+        foreach (var player in _players)
+            if (IsInstanceValid(player) && player.PickUpPressed)
+            {
+                pressed = true;
+                break;
+            }
+        if (!pressed) return;
         var floor = EnsureFloor();
         _claims.Clear();
         _claimIds.Clear();
         PlayerController? local = null;
-        foreach (var node in GetTree().GetNodesInGroup(PlayerController.Group))
+        foreach (var player in _players)
         {
-            if (node is not PlayerController player || !player.IsInsideTree() || !player.PickUpPressed || !player.CanPickUp) continue;
+            if (!IsInstanceValid(player) || !player.IsInsideTree() || !player.PickUpPressed || !player.CanPickUp) continue;
             if (player.Items is not { } items) continue;
             // Two nodes sharing one id share one inventory: only the first claims (M8 warns about shared ids).
             if (!_claimIds.Add(player.PlayerId)) continue;
@@ -164,9 +194,11 @@ public partial class GroundDrops : Node3D
     public int DropsIn(Room room)
     {
         var bounds = RoomBounds(room);
+        var drops = EnsureFloor().Drops;
         var count = 0;
-        foreach (var d in EnsureFloor().Drops)
-            if (d.Room == bounds) count++;
+        // By index: the read-only view's enumerator is boxed, and this runs every tick while the results banner waits.
+        for (var i = 0; i < drops.Count; i++)
+            if (drops[i].Room == bounds) count++;
         return count;
     }
 
@@ -346,7 +378,7 @@ public partial class GroundDrops : Node3D
     }
 
     /// <summary>The X/Z rectangle a box of <paramref name="size"/> under <paramref name="transform"/> covers.</summary>
-    private static GroundBounds Footprint(Transform3D transform, Vector3 size)
+    public static GroundBounds Footprint(Transform3D transform, Vector3 size)
     {
         var half = size / 2f;
         float minX = float.PositiveInfinity, minZ = float.PositiveInfinity, maxX = float.NegativeInfinity, maxZ = float.NegativeInfinity;

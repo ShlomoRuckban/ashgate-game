@@ -456,7 +456,7 @@ mesh = SubResource("BoxMesh_arch_post")
 [node name="Collision" type="CollisionShape3D" parent="DungeonArchway/PostEast"]
 shape = SubResource("BoxShape3D_arch_post")
 
-[node name="Lintel" type="StaticBody3D" parent="DungeonArchway"]
+[node name="Lintel" type="StaticBody3D" parent="DungeonArchway" groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.9, -1.1)
 
 [node name="Mesh" type="MeshInstance3D" parent="DungeonArchway/Lintel"]
@@ -469,7 +469,7 @@ shape = SubResource("BoxShape3D_arch_lintel")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.8, 0.35)
 mesh = SubResource("BoxMesh_arch_dark")
 
-[node name="Trigger" type="Area3D" parent="DungeonArchway"]
+[node name="Trigger" type="Area3D" parent="DungeonArchway" groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.8, 0.075)
 collision_layer = 0
 collision_mask = 2

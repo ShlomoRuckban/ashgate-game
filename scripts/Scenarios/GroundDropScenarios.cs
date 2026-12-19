@@ -1,6 +1,8 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Input;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
 using Ashgate.Combat.Targets;
@@ -492,6 +494,9 @@ internal sealed class BossDropsBench
     public int GateWithDropsLeft;
     private int _pickUpReleaseAt = -1;
 
+    /// <summary>Called once on the frame after the run starts, before the player goes into the final room.</summary>
+    public Action<ScenarioContext, DungeonRun>? BeforeFinalRoom;
+
     public Node? Dungeon { get; private set; }
 
     /// <summary>Call on frame 0: listen to the run (which sets every kind to drop nothing), then give the boss <paramref name="table"/>.</summary>
@@ -518,6 +523,7 @@ internal sealed class BossDropsBench
         if (ctx.Tree.CurrentScene != Dungeon || B.StartFrame < 0) return false;
         B.ReleaseWalkAfterStart(ctx);
         if (_pickUpReleaseAt == ctx.Frame) ctx.SendNextFrame(InputActions.PickUp, false);
+        if (ctx.Frame == B.StartFrame + 1) BeforeFinalRoom?.Invoke(ctx, run);
         if (ctx.Frame == B.StartFrame + 2) ResultsBench.IntoRoom(run, ResultsBench.FinalRoom);
         if (B.EndFrame < 0)
         {
@@ -543,29 +549,96 @@ internal sealed class BossDropsBench
     public void PickUpAt(ScenarioContext ctx, DungeonRun run, Vector3 at)
     {
         ResultsBench.Player(run).Teleport(at with { Y = 0 }, 0f);
+        PressPickUp(ctx);
+    }
+
+    /// <summary>Presses R on the next frame (released the frame after), where the player stands.</summary>
+    public void PressPickUp(ScenarioContext ctx)
+    {
         ctx.SendNextFrame(InputActions.PickUp, true);
         _pickUpReleaseAt = ctx.Frame + 1;
     }
 }
 
 /// <summary>
+/// Walks the player to a spot with real movement input: the camera turned towards it every frame and W held (movement is
+/// camera-relative), let go within <see cref="Close"/> of it. Call <see cref="Step"/> every frame.
+/// </summary>
+internal sealed class FootWalk
+{
+    public const float Close = 0.5f;
+
+    /// <summary>Frames without getting 5 cm closer before the walk counts as stuck (a setup failure).</summary>
+    private const int StuckFrames = 90;
+
+    private Vector3? _target;
+    private bool _held;
+    private float _best;
+    private int _bestFrame;
+    private int _startFrame;
+    private float _from;
+
+    /// <summary>Frames each walk so far took, and how far it started from its target.</summary>
+    public List<(int Frames, float From)> Walks { get; } = [];
+
+    public bool Walking => _target is not null;
+
+    public void To(ScenarioContext ctx, PlayerController player, Vector3 target)
+    {
+        _target = target with { Y = 0 };
+        _best = float.PositiveInfinity;
+        _bestFrame = ctx.Frame;
+        _startFrame = ctx.Frame;
+        _from = Flat(player.GlobalPosition, _target.Value);
+    }
+
+    /// <summary>True on the frame the player arrived (W let go, the target cleared).</summary>
+    public bool Step(ScenarioContext ctx, PlayerController player, ThirdPersonCamera camera)
+    {
+        if (_target is not { } target) return false;
+        var p = player.GlobalPosition;
+        var distance = Flat(p, target);
+        if (distance <= Close)
+        {
+            if (_held) ctx.SendNextFrame(InputActions.MoveForward, false);
+            _held = false;
+            _target = null;
+            Walks.Add((ctx.Frame - _startFrame, _from));
+            return true;
+        }
+        if (distance < _best - 0.05f) (_best, _bestFrame) = (distance, ctx.Frame);
+        else if (ctx.Frame - _bestFrame > StuckFrames) throw new ScenarioFailure($"setup: the walk to {target} is stuck at {p} ({distance:0.00} m)");
+        // Forward is -Z turned by the yaw: (-sin yaw, -cos yaw).
+        camera.SetLook(Mathf.Atan2(-(target.X - p.X), -(target.Z - p.Z)), Mathf.DegToRad(-20));
+        if (!_held) ctx.SendNextFrame(InputActions.MoveForward, true);
+        _held = true;
+        return false;
+    }
+
+    private static float Flat(Vector3 a, Vector3 b) => new Vector2(a.X - b.X, a.Z - b.Z).Length();
+}
+
+/// <summary>
 /// <c>boss_drops_claimable_after_clear</c>: the final boss's table always drops (the loot session's hook; every other kind drops
-/// nothing). After the clear the results panel shows only its banner, without the input gate, while drops lie in the room; the
-/// player goes to each drop (teleported onto it) and picks it up with R, one per press, all into the inventory; the panel opens
-/// fully (and takes the gate) right after the last one, never before.
+/// nothing). After the clear the results panel shows only its banner, without the input gate and under the revive panel, while
+/// drops lie in the room; the player walks to each drop (real movement input, nearest first) and picks it up with R, one per
+/// press, all into the inventory. The panel opens fully (and takes the gate) the data's delay after the last pickup, never while
+/// drops are left.
 /// </summary>
 public sealed class BossDropsClaimableAfterClearScenario : Scenario
 {
-    private const int Last = 1500;
+    private const int Last = 2400;
     private const int PickUpsFrom = 100;
-    private const int Every = 6;
 
     private readonly BossDropsBench _b = new();
+    private readonly FootWalk _walk = new();
     private readonly List<GroundDrop> _boss = [];
     private string? _atBanner;
     private int _openFrame = -1;
     private long _openTick = -1;
     private string? _held;
+    private int _pressAt = -1;
+    private int _nextAt = -1;
 
     public override string Name => "boss_drops_claimable_after_clear";
     public override string ScenePath => DungeonRun.DungeonScene;
@@ -585,22 +658,24 @@ public sealed class BossDropsClaimableAfterClearScenario : Scenario
                 ctx.Log($"run ended on frame {_b.B.EndFrame}; boss drops {string.Join("; ", _boss.Select(LootBench.Text))}");
                 return _b.B.EndFrame > 0 && _boss.Count == 4;
             })
-            .Check(Last, "after the beat only the banner showed: panel not open, no input gate, not in AnyOpen", ctx =>
+            .Check(Last, "after the beat only the banner showed: panel not open, no input gate, not in AnyOpen, under the revive panel", ctx =>
             {
                 ctx.Log(_atBanner ?? "never looked");
-                return _atBanner == $"banner True '{RunResultsPanel.BannerText}', open False, gate False, any open False, drops 4";
+                return _atBanner == $"banner True '{RunResultsPanel.BannerText}', open False, gate False, any open False, drops 4, under the revive panel True";
             })
-            .Check(Last, "R took the four drops one per press, each into the inventory", ctx =>
+            .Check(Last, "the player walked to each drop and R took it, one per press, each into the inventory", ctx =>
             {
-                ctx.Log($"claims {string.Join(", ", _b.Claims.Select(LootBench.Text))}; held {_held}");
+                ctx.Log($"walks {string.Join(", ", _walk.Walks.Select(w => $"{w.From:0.0} m in {w.Frames} frames"))}; claims {string.Join(", ", _b.Claims.Select(LootBench.Text))}; held {_held}");
                 var taken = _b.Claims.Where(c => c.Result == ClaimResult.Took).Select(c => c.From!.Item.Id).ToList();
-                return _b.Claims.Count == 4 && taken.Count == 4 && taken.ToHashSet().SetEquals(_boss.Select(d => d.Item.Id))
+                return _walk.Walks.Count == 4 && _b.Claims.Count == 4 && taken.Count == 4 && taken.ToHashSet().SetEquals(_boss.Select(d => d.Item.Id))
                     && _held == string.Join(",", _boss.Select(d => d.Item.Id).Order());
             })
-            .Check(Last, "the panel opened fully right after the last pickup, never while drops were left", ctx =>
+            .Check(Last, "the panel opened the data's delay after the last pickup (within one tick), never while drops were left", ctx =>
             {
-                ctx.Log($"last claim on tick {_b.LastClaimTick}; opened on frame {_openFrame} (tick {_openTick}); open with drops left {_b.OpenedWithDropsLeft} frames, gate with drops left {_b.GateWithDropsLeft}");
-                return _openTick >= _b.LastClaimTick && _openTick - _b.LastClaimTick <= 1 && _b.OpenedWithDropsLeft == 0 && _b.GateWithDropsLeft == 0;
+                var delay = LootBench.Drops.Look.ResultsDelayTicks;
+                ctx.Log($"last claim on tick {_b.LastClaimTick}, delay {delay}; opened on frame {_openFrame} (tick {_openTick}); open with drops left {_b.OpenedWithDropsLeft} frames, gate with drops left {_b.GateWithDropsLeft}");
+                return delay == 45 && _openTick - _b.LastClaimTick >= delay && _openTick - _b.LastClaimTick <= delay + 1
+                    && _b.OpenedWithDropsLeft == 0 && _b.GateWithDropsLeft == 0;
             })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);
@@ -611,19 +686,32 @@ public sealed class BossDropsClaimableAfterClearScenario : Scenario
         if (!_b.Step(ctx, out var run)) return;
         var since = ctx.Frame - _b.B.EndFrame;
         var results = ResultsBench.Results(run);
+        var player = ResultsBench.Player(run);
         if (since == 1) _boss.AddRange(BossDropsBench.RoomDrops(run));
         if (since == PickUpsFrom - 1)
         {
-            _atBanner = $"banner {results.BannerShown} '{results.Banner.Text}', open {results.IsOpen}, gate {UiInputGate.IsHeld}, any open {RunEndPanel.AnyOpen}, drops {BossDropsBench.DropsLeft(run)}";
+            var revive = (CanvasLayer)ctx.Tree.GetFirstNodeInGroup(RevivePanel.Group);
+            _atBanner = $"banner {results.BannerShown} '{results.Banner.Text}', open {results.IsOpen}, gate {UiInputGate.IsHeld}, any open {RunEndPanel.AnyOpen}, drops {BossDropsBench.DropsLeft(run)}, under the revive panel {results.BannerLayer.Layer < revive.Layer}";
             ctx.Screenshot("banner");
         }
-        if (since >= PickUpsFrom && (since - PickUpsFrom) % Every == 0 && BossDropsBench.RoomDrops(run) is { Count: > 0 } left)
-            _b.PickUpAt(ctx, run, LootBench.At(left[0]));
+        if (since >= PickUpsFrom && !_walk.Walking && _pressAt < 0 && ctx.Frame >= _nextAt && BossDropsBench.RoomDrops(run) is { Count: > 0 } left)
+        {
+            var p = player.GlobalPosition;
+            _walk.To(ctx, player, LootBench.At(left.OrderBy(d => LootBench.Flat(p, d.Place)).First()));
+        }
+        // Three frames to come to a stop after W is let go, then R; the next walk starts three frames after that.
+        if (_walk.Step(ctx, player, ctx.Scene.GetNode<ThirdPersonCamera>("PlayerCamera"))) _pressAt = ctx.Frame + 3;
+        if (ctx.Frame == _pressAt)
+        {
+            _b.PressPickUp(ctx);
+            _pressAt = -1;
+            _nextAt = ctx.Frame + 3;
+        }
         if (_openFrame < 0 && results.IsOpen)
         {
             _openFrame = ctx.Frame;
             _openTick = results.ShownOnTick;
-            var items = GearBench.Items(ResultsBench.Player(run));
+            var items = GearBench.Items(player);
             _held = string.Join(",", items.Inventory.Slots.Where(i => i is not null).Select(i => i!.Id).Order());
             ctx.Screenshot("results");
         }
@@ -631,10 +719,11 @@ public sealed class BossDropsClaimableAfterClearScenario : Scenario
 }
 
 /// <summary>
-/// <c>full_bag_can_still_free_a_slot_at_the_boss</c>: with a full inventory, the boss's drop can't be taken ("Inventory full")
-/// and the banner stays without the input gate, so the player can still throw an item out of the bag (away from the drop) and
-/// then take the boss's drop. The thrown item still lies in the room, so the banner stays until it is clicked, which opens the
-/// panel at once.
+/// <c>full_bag_can_still_free_a_slot_at_the_boss</c>: first the player throws 16 items in the first room (the throw cap there:
+/// a 17th is refused) and fills the bag again. In the final room, with a full bag, the boss's drop can't be taken ("Inventory
+/// full") and the banner stays without the input gate, so the player can still throw an item out of the bag (away from the
+/// drop; the cap counts per room) and then take the boss's drop. The thrown item still lies in the room, so the banner stays
+/// until it is clicked, which opens the panel at once.
 /// </summary>
 public sealed class FullBagCanStillFreeASlotAtTheBossScenario : Scenario
 {
@@ -643,6 +732,7 @@ public sealed class FullBagCanStillFreeASlotAtTheBossScenario : Scenario
 
     private readonly BossDropsBench _b = new();
     private GroundDrop? _boss;
+    private string? _earlier;
     private string? _full;
     private string? _thrown;
     private string? _took;
@@ -660,10 +750,17 @@ public sealed class FullBagCanStillFreeASlotAtTheBossScenario : Scenario
             weights[(int)Rarity.Mythic] = 1;
             _b.Start(ctx, new DropTable { Rolls = 1, Entries = [new DropEntry { ItemId = LootBench.Boots, Weight = 1 }], RarityWeights = weights });
             LootBench.FillInventory(ResultsBench.Player(ctx.Scene));
+            _b.BeforeFinalRoom = ThrowInTheFirstRoom;
         }, "the boss always drops Mythic boots; the inventory is full");
         s.Press(1, InputActions.MoveForward);
         for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
-        s.Check(Last, "R on the boss's drop with a full bag: Full, the drop stayed, the cue showed, still only the banner", ctx =>
+        s.Check(Last, "16 throws in the first room were taken and a 17th refused by the cap; the bag was full again", ctx =>
+            {
+                ctx.Log(_earlier ?? "never thrown");
+                var cap = LootBench.Drops.Floor.Tuning.MaxThrownDropsPerPlayer;
+                return cap == 16 && _earlier == $"{cap} taken, then ThrowLimit, in the first room {cap}, free after refilling 0";
+            })
+            .Check(Last, "R on the boss's drop with a full bag: Full, the drop stayed, the cue showed, still only the banner", ctx =>
             {
                 ctx.Log(_full ?? "never tried");
                 return _boss is not null && _full == $"Full, drop there True, HUD '{LootHud.FullText}', banner True, open False, gate False";
@@ -685,6 +782,24 @@ public sealed class FullBagCanStillFreeASlotAtTheBossScenario : Scenario
             })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);
+    }
+
+    /// <summary>In the first room's north half (clear of its entry trigger), throws slot by slot until the cap refuses one, then refills.</summary>
+    private void ThrowInTheFirstRoom(ScenarioContext ctx, DungeonRun run)
+    {
+        var player = ResultsBench.Player(run);
+        player.Teleport(run.Rooms[0].GlobalPosition with { Y = 0 } + new Vector3(0, 0, -5), 0f);
+        var taken = 0;
+        var refusal = ItemRefusal.None;
+        for (var slot = 0; slot < 40 && refusal == ItemRefusal.None; slot++)
+        {
+            refusal = LootBench.Drops.Throw(player, slot, 1, out _);
+            if (refusal == ItemRefusal.None) taken++;
+        }
+        var room = LootBench.Drops.RoomBounds(run.Rooms[0]);
+        var inRoom = LootBench.Drops.Floor.Drops.Count(d => d.ThrownBy == player.PlayerId && d.Room == room);
+        LootBench.FillInventory(player);
+        _earlier = $"{taken} taken, then {refusal}, in the first room {inRoom}, free after refilling {GearBench.Items(player).Inventory.FreeSlots}";
     }
 
     private void Step(ScenarioContext ctx)
@@ -881,4 +996,132 @@ public sealed class GroundDropBeamsScenario : Scenario
             return views.Select(v => v!.BeamColor.ToHtml()).Distinct().Count() == Rarities.Count;
         })
         .End(3);
+}
+
+/// <summary>
+/// An R press between the two presses of a two-press sequence (a test sequence <c>L R</c> matched on the player's own input
+/// buffer, as <c>input_commands</c> does) doesn't break it: the buffer's chain is still L then R, and the sequence fires. The
+/// shipped sequences are one press each, so this is the case where R as a sequence link would show.
+/// </summary>
+public sealed class PickupPressKeepsTwoPressSequenceScenario : Scenario
+{
+    private string? _chain;
+    private bool _fired;
+    private int _claims;
+
+    public override string Name => "pickup_press_keeps_two_press_sequence";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            AttackWatch.Player(ctx).GodMode = true;
+            DodgeSetup.Place(ctx, new Vector3(4, 0, 4));
+            LootBench.Drops.Claimed += _ => _claims++;
+        }, "the player in the open")
+        .Tap(8, InputActions.AttackLeft)
+        .Tap(10, InputActions.PickUp)
+        .Tap(12, InputActions.AttackRight)
+        .At(13, ctx =>
+        {
+            var pi = AttackWatch.Pi(ctx);
+            _chain = string.Join(" ", pi.Buffer.Chain(pi.Tick).Select(c => c.Kind));
+            var matcher = new SequenceMatcher<string>([KeyValuePair.Create("pair", InputSequence.Parse("L R"))]);
+            _fired = matcher.TryFire(pi.Buffer, pi.Tick, _ => true, out var id) && id == "pair";
+        }, "match L R on the buffer")
+        .Check(14, "the R press was seen (one claim) and the chain is L then R, which fires L R", ctx =>
+        {
+            ctx.Log($"claims {_claims}, chain [{_chain}], fired {_fired}");
+            return _claims == 1 && _chain == "AttackLeft AttackRight" && _fired;
+        })
+        .End(14);
+}
+
+/// <summary>
+/// Data check over a scene with ground drops: every world-layer box whose top is above the floor and that reaches into an area's
+/// scatter rectangle (the area moved in by the drop's size) is in <see cref="GroundDrops.BlockedGroup"/> (itself or a parent),
+/// so no drop scatters into or onto it; every trigger that changes the scene (the dungeon archway) is blocked too, wherever it
+/// is. Non-box world shapes reaching into an area are reported as well, since the blocked footprints are boxes only.
+/// </summary>
+public abstract class LootAreasClearScenario : Scenario
+{
+    /// <summary>A box whose top is at most this high is floor.</summary>
+    private const float FloorTop = 0.05f;
+
+    /// <summary>
+    /// A box whose bottom is at least this high is overhead (lintels, ceilings): bodies stand under it and a drop settles
+    /// down from below it, so it can't hold a drop.
+    /// </summary>
+    private const float OverheadBottom = 3f;
+
+    public override void Build(ScenarioScript s) => s
+        .Check(1, "every world box above the floor inside a scatter area, and every scene-change trigger, is blocked", ctx =>
+        {
+            var drops = LootBench.Drops;
+            var areas = drops.Areas();
+            var radius = drops.Look.DropRadius;
+            var scatter = areas.Rooms.Concat(areas.Others).Concat(areas.Floor is { } f ? [f] : []).Select(a => a.Inset(radius)).ToList();
+            var bad = new List<string>();
+            var boxes = 0;
+            var overhead = 0;
+            foreach (var body in Descendants<CollisionObject3D>(ctx.Scene))
+            {
+                var changesScene = body is DungeonArchway;
+                if ((body.CollisionLayer & 1u) == 0 && !changesScene) continue;
+                var blocked = InBlockedGroup(body);
+                foreach (var shape in Descendants<CollisionShape3D>(body))
+                {
+                    if (shape.Disabled || shape.Shape is null) continue;
+                    if (shape.Shape is not BoxShape3D box)
+                    {
+                        bad.Add($"{ctx.Scene.GetPathTo(shape)}: a {shape.Shape.GetType().Name}, not a box");
+                        continue;
+                    }
+                    boxes++;
+                    var footprint = GroundDrops.Footprint(shape.GlobalTransform, box.Size);
+                    var halfHeight = box.Size.Y * shape.GlobalTransform.Basis.Scale.Y / 2f;
+                    var top = shape.GlobalPosition.Y + halfHeight;
+                    var bottom = shape.GlobalPosition.Y - halfHeight;
+                    var inArea = scatter.Any(a => Overlaps(a, footprint));
+                    if (changesScene && !blocked) bad.Add($"{ctx.Scene.GetPathTo(shape)}: changes the scene and isn't blocked");
+                    else if (inArea && top > FloorTop && bottom < OverheadBottom && !blocked)
+                        bad.Add($"{ctx.Scene.GetPathTo(shape)}: {bottom:0.00} to {top:0.00} m, footprint {footprint}");
+                    else if (inArea && bottom >= OverheadBottom) overhead++;
+                }
+            }
+            ctx.Log($"{boxes} world boxes ({overhead} overhead), {scatter.Count} scatter areas; not blocked: {(bad.Count == 0 ? "none" : string.Join("; ", bad))}");
+            return boxes > 0 && scatter.Count > 0 && bad.Count == 0;
+        })
+        .End(2);
+
+    private static bool InBlockedGroup(Node node)
+    {
+        for (Node? n = node; n is not null; n = n.GetParent())
+            if (n.IsInGroup(GroundDrops.BlockedGroup)) return true;
+        return false;
+    }
+
+    /// <summary>Overlap with some area: touching edges don't count (a wall against the room's edge).</summary>
+    private static bool Overlaps(GroundBounds a, GroundBounds b) => a.MinX < b.MaxX && b.MinX < a.MaxX && a.MinZ < b.MaxZ && b.MinZ < a.MaxZ;
+
+    private static IEnumerable<T> Descendants<T>(Node root) where T : Node
+    {
+        foreach (var child in root.GetChildren())
+        {
+            if (child is T match) yield return match;
+            foreach (var inner in Descendants<T>(child)) yield return inner;
+        }
+    }
+}
+
+public sealed class TestRoomLootAreasClearScenario : LootAreasClearScenario
+{
+    public override string Name => "test_room_loot_areas_clear";
+    public override string ScenePath => DungeonBench.TestRoom;
+}
+
+public sealed class DungeonLootAreasClearScenario : LootAreasClearScenario
+{
+    public override string Name => "dungeon_loot_areas_clear";
+    public override string ScenePath => DungeonRun.DungeonScene;
 }

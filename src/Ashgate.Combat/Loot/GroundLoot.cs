@@ -166,11 +166,12 @@ public sealed class GroundLoot
     /// Each drop belongs to <paramref name="room"/> (the full room box, which must hold the scatter area; default: the scatter
     /// area), so a player hugging the wall still reaches it. Places come from <paramref name="rng"/> in list order: for each drop,
     /// whole grid steps (X, then Z) inside <see cref="GroundLootTuning.ScatterRadius"/> and the area, redrawn until one is inside
-    /// both and not blocked; after <see cref="MaxScatterAttempts"/> draws, the free cell nearest the death point that no earlier
-    /// fallback of this call took. When no cell of the area is free (every one blocked), the drop lands on the death point (moved
-    /// into the area). A death point outside the area is moved to the nearest point inside it first. The radius counts whole grid
-    /// steps, rounded down in single precision: the default 1.5 m at 0.05 m steps is 29 steps, so drops reach 1.45 m. Kill drops
-    /// never count toward a throw cap.
+    /// both, not blocked and at least <see cref="GroundLootTuning.MinDropGap"/> from every drop this call placed before; after
+    /// <see cref="MaxScatterAttempts"/> draws, the free cell nearest the death point that no earlier fallback of this call took
+    /// (one that keeps the gap when there is one). When no cell of the area is free (every one blocked), the drop lands on the
+    /// death point (moved into the area). A death point outside the area is moved to the nearest point inside it first. The
+    /// radius counts whole grid steps, rounded down in single precision: the default 1.5 m at 0.05 m steps is 29 steps, so drops
+    /// reach 1.45 m. Kill drops never count toward a throw cap.
     /// </summary>
     /// <exception cref="ArgumentException">The area, the room, a blocked rectangle or the death point isn't valid, or a drop isn't a valid item of the catalog.</exception>
     public IReadOnlyList<GroundDrop> Scatter(LootRng rng, IReadOnlyList<LootDrop> drops, Vector3 deathPoint, GroundBounds bounds, long tick,
@@ -380,6 +381,8 @@ public sealed class GroundLoot
         private readonly float _cx, _cz;
         private readonly GroundBounds _bounds;
         private readonly IReadOnlyList<GroundBounds> _blocked;
+        private readonly double _gapSquared;
+        private readonly List<(float X, float Z)> _placed = [];
         private List<(float X, float Z)>? _freeByNearness;
         private int _fallbacks;
 
@@ -393,20 +396,47 @@ public sealed class GroundLoot
             _minDz = Steps(Math.Ceiling((bounds.MinZ - cz) / _step));
             _maxDz = Steps(Math.Floor((bounds.MaxZ - cz) / _step));
             (_cx, _cz, _bounds, _blocked) = (cx, cz, bounds, blocked);
+            _gapSquared = (double)tuning.MinDropGap * tuning.MinDropGap;
         }
 
         public (float X, float Z) Draw(LootRng rng)
+        {
+            var place = DrawPlace(rng);
+            _placed.Add(place);
+            return place;
+        }
+
+        private (float X, float Z) DrawPlace(LootRng rng)
         {
             for (var attempt = 0; attempt < MaxScatterAttempts; attempt++)
             {
                 var dx = rng.Next(_minDx, _maxDx);
                 var dz = rng.Next(_minDz, _maxDz);
-                if (Free(dx, dz) is { } place) return place;
+                if (Free(dx, dz) is { } place && KeepsGap(place)) return place;
             }
             _freeByNearness ??= FreeByNearness();
-            if (_freeByNearness.Count == 0) return (_cx, _cz);
-            // Each fallback takes the next free cell, so drops that fall back don't stack; past the last one they start over.
-            return _freeByNearness[_fallbacks++ % _freeByNearness.Count];
+            var count = _freeByNearness.Count;
+            if (count == 0) return (_cx, _cz);
+            // Each fallback takes the next free cell, so drops that fall back don't stack; past the last one they start over. It
+            // skips ahead to the next cell that keeps the gap, and when none does, takes the next one anyway.
+            for (var k = 0; k < count; k++)
+            {
+                var cell = _freeByNearness[(_fallbacks + k) % count];
+                if (!KeepsGap(cell)) continue;
+                _fallbacks += k + 1;
+                return cell;
+            }
+            return _freeByNearness[_fallbacks++ % count];
+        }
+
+        private bool KeepsGap((float X, float Z) place)
+        {
+            foreach (var p in _placed)
+            {
+                double dx = place.X - p.X, dz = place.Z - p.Z;
+                if (dx * dx + dz * dz < _gapSquared) return false;
+            }
+            return true;
         }
 
         private (float X, float Z)? Free(int dx, int dz)

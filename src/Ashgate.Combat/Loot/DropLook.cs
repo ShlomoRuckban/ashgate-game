@@ -42,6 +42,12 @@ public sealed record DropLook
     /// <summary>Physics ticks the "picked up" or "Inventory full" line stays on the HUD.</summary>
     public int CueTicks { get; init; } = 120;
 
+    /// <summary>
+    /// Physics ticks the results panel waits after the final room's last drop is gone before it opens, so the "picked up" line can
+    /// be read and the player isn't stopped mid-step (0 to <see cref="MaxCueTicks"/>; 0 opens on the next tick).
+    /// </summary>
+    public int ResultsDelayTicks { get; init; } = 45;
+
     public float BeamHeight(Rarity rarity) => BeamHeights[(int)rarity];
 
     public RgbColor BeamColor(Rarity rarity) => BeamColors[(int)rarity];
@@ -68,6 +74,12 @@ public sealed record DropLook
         {
             found.Add($"{nameof(CueTicks)} {cue} must be 1 to {MaxCueTicks}; using {d.CueTicks}");
             cue = d.CueTicks;
+        }
+        var resultsDelay = ResultsDelayTicks;
+        if (resultsDelay < 0 || resultsDelay > MaxCueTicks)
+        {
+            found.Add($"{nameof(ResultsDelayTicks)} {resultsDelay} must be 0 to {MaxCueTicks}; using {d.ResultsDelayTicks}");
+            resultsDelay = d.ResultsDelayTicks;
         }
 
         var heightsIn = BeamHeights ?? [];
@@ -105,6 +117,6 @@ public sealed record DropLook
             colors[i] = c;
         }
 
-        return found.Count == 0 ? this : new DropLook { DropRadius = radius, CueTicks = cue, BeamHeights = heights, BeamColors = colors };
+        return found.Count == 0 ? this : new DropLook { DropRadius = radius, CueTicks = cue, ResultsDelayTicks = resultsDelay, BeamHeights = heights, BeamColors = colors };
     }
 }

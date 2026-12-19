@@ -234,7 +234,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.7, -18.4)
 [node name="Collision" type="CollisionShape3D" parent="Ceilings/CorridorNorth"]
 shape = SubResource("BoxShape3D_corr_ceiling")
 
-[node name="EntryGate" type="AnimatableBody3D" parent="."]
+[node name="EntryGate" type="AnimatableBody3D" parent="." groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 14.2)
 sync_to_physics = false
 script = ExtResource("gate_script")
@@ -244,7 +244,7 @@ mesh = SubResource("BoxMesh_gate")
 
 [node name="Collision" type="CollisionShape3D" parent="EntryGate"]
 
-[node name="ExitGate" type="AnimatableBody3D" parent="."]
+[node name="ExitGate" type="AnimatableBody3D" parent="." groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -14.2)
 sync_to_physics = false
 script = ExtResource("gate_script")

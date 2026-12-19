@@ -24,6 +24,12 @@ public sealed record GroundLootTuning
     /// <summary>Drops land on a grid of this spacing around the death point, so placing them needs no trigonometry.</summary>
     public float ScatterStep { get; init; } = 0.05f;
 
+    /// <summary>
+    /// Least horizontal gap between two drops of one death, so they don't overlap: a draw closer than this to a drop already placed
+    /// by the same death is drawn again. 0 turns it off. Twice the drop's size is a good value.
+    /// </summary>
+    public float MinDropGap { get; init; } = 0.5f;
+
     /// <summary>Highest <see cref="MaxThrownDropsPerPlayer"/>.</summary>
     public const int MaxThrownDropsLimit = 1_000;
 
@@ -55,6 +61,7 @@ public sealed record GroundLootTuning
             PickupHeight = Range(PickupHeight, 0f, MaxDistance, d.PickupHeight, nameof(PickupHeight)),
             ScatterRadius = Range(ScatterRadius, 0f, MaxDistance, d.ScatterRadius, nameof(ScatterRadius)),
             ScatterStep = Range(ScatterStep, MinScatterStep, MaxScatterStep, d.ScatterStep, nameof(ScatterStep)),
+            MinDropGap = Range(MinDropGap, 0f, MaxDistance, d.MinDropGap, nameof(MinDropGap)),
             MaxThrownDropsPerPlayer = MaxThrownDropsPerPlayer is >= 1 and <= MaxThrownDropsLimit ? MaxThrownDropsPerPlayer : FixCount(),
         };
         int FixCount()

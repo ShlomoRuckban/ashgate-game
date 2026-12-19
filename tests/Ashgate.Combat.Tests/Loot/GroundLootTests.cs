@@ -16,11 +16,11 @@ public class GroundLootTests
 
     private sealed class World
     {
-        public World(int slots = 4)
+        public World(int slots = 4, GroundLootTuning? tuning = null)
         {
             Ids = new ItemIdAuthority();
             Catalog = GroundLootTests.Catalog(slots);
-            Floor = new GroundLoot(Catalog, Ids);
+            Floor = new GroundLoot(Catalog, Ids, tuning);
         }
 
         public ItemIdAuthority Ids { get; }
@@ -443,14 +443,43 @@ public class GroundLootTests
     [Fact]
     public void Scatter_places_for_a_seed_are_pinned()
     {
-        // Worked out by a separate reference implementation (generator and grid scatter in Python), not copied from this code.
-        var w = new World();
+        // Worked out by a separate reference implementation (generator and grid scatter in Python), not copied from this code. That
+        // reference has no gap between drops, so the gap is off here; with it off the places are the ones from before it existed.
+        var w = new World(tuning: new GroundLootTuning { MinDropGap = 0 });
         var rng = new LootRng(LootRng.Derive(1, LootRng.SharedPlayerId, LootStream.GroundLoot));
         var open = w.Floor.Scatter(rng, SomeDrops(3), new Vector3(0.3f, 1.2f, -0.7f), new GroundBounds(-5, -5, 5, 5), 0);
         Assert.Equal([(0x3ECCCCCDu, 0xBE199998u), (0xBE199999u, 0x3F0CCCCDu), (0x3F266667u, 0xBF400000u)], Bits(open));
 
         var corner = w.Floor.Scatter(new LootRng(LootRng.Derive(7, LootRng.SharedPlayerId, LootStream.Session)), SomeDrops(4), new Vector3(9.9f, 0, 9.8f), new GroundBounds(0, 0, 10, 10), 0);
         Assert.Equal([(0x41140000u, 0x41180000u), (0x411CCCCCu, 0x41133333u), (0x410E6666u, 0x4114CCCDu), (0x411C0000u, 0x411B3333u)], Bits(corner));
+    }
+
+    [Fact]
+    public void Drops_of_one_death_keep_the_minimum_gap_from_each_other()
+    {
+        var gap = new GroundLootTuning().MinDropGap;
+        Assert.Equal(0.5f, gap);
+        for (ulong seed = 1; seed <= 300; seed++)
+        {
+            var drops = new World().Floor.Scatter(new LootRng(seed), SomeDrops(6), new Vector3(1, 0, 1), Room, 0);
+            for (var i = 0; i < drops.Count; i++)
+                for (var j = i + 1; j < drops.Count; j++)
+                {
+                    var (dx, dz) = (drops[i].Place.X - drops[j].Place.X, drops[i].Place.Z - drops[j].Place.Z);
+                    Assert.True(MathF.Sqrt(dx * dx + dz * dz) >= gap - 1e-4f, $"seed {seed}: drops {i} and {j} are {MathF.Sqrt(dx * dx + dz * dz):0.000} m apart");
+                }
+        }
+    }
+
+    [Fact]
+    public void When_the_gap_can_not_be_kept_the_fallback_still_places_every_drop_inside_the_area()
+    {
+        // 1 m by 1 m holds far fewer than 12 drops 0.5 m apart: the rest fall back to the nearest free cells, still inside.
+        var bounds = new GroundBounds(0, 0, 1, 1);
+        var drops = new World().Floor.Scatter(new LootRng(3), SomeDrops(12), new Vector3(0.5f, 0, 0.5f), bounds, 0);
+        Assert.Equal(12, drops.Count);
+        Assert.All(drops, d => Assert.True(bounds.Contains(d.Place.X, d.Place.Z)));
+        Assert.Equal(12, drops.Select(d => d.Place).Distinct().Count());
     }
 
     [Fact]
@@ -496,6 +525,8 @@ public class GroundLootTests
     [InlineData(nameof(GroundLootTuning.ScatterRadius), float.PositiveInfinity)]
     [InlineData(nameof(GroundLootTuning.ScatterStep), 0f)]
     [InlineData(nameof(GroundLootTuning.ScatterStep), 2f)]
+    [InlineData(nameof(GroundLootTuning.MinDropGap), -0.1f)]
+    [InlineData(nameof(GroundLootTuning.MinDropGap), float.NaN)]
     public void A_bad_tuning_value_goes_back_to_its_default_with_one_line(string name, float value)
     {
         var raw = name switch
@@ -503,6 +534,7 @@ public class GroundLootTests
             nameof(GroundLootTuning.PickupRange) => new GroundLootTuning { PickupRange = value },
             nameof(GroundLootTuning.PickupHeight) => new GroundLootTuning { PickupHeight = value },
             nameof(GroundLootTuning.ScatterRadius) => new GroundLootTuning { ScatterRadius = value },
+            nameof(GroundLootTuning.MinDropGap) => new GroundLootTuning { MinDropGap = value },
             _ => new GroundLootTuning { ScatterStep = value },
         };
         var floor = new GroundLoot(Catalog(), new ItemIdAuthority(), raw);

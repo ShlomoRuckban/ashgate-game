@@ -16,8 +16,8 @@ namespace Ashgate.UI;
 /// It reads everything again every physics frame while open, so the finishing blow's combo, which may come in a tick after
 /// the clear, is shown. When it is due while ground drops lie in the final room (M6 plan, assumption 14), it shows only a banner
 /// at the top of the screen that leaves the game playable (no input gate, not in <see cref="RunEndPanel.AnyOpen"/>), so those
-/// drops can still be picked up; it opens fully once none is left there, or when the banner is clicked (Ctrl shows the
-/// cursor). Placeholder text (PROVENANCE.md).
+/// drops can still be picked up; it opens fully a short data delay after none is left there, or when the banner is clicked
+/// (Ctrl shows the cursor). Placeholder text (PROVENANCE.md).
 /// </summary>
 public partial class RunResultsPanel : RunEndPanel
 {
@@ -34,7 +34,16 @@ public partial class RunResultsPanel : RunEndPanel
     /// <summary>The world tick the banner first showed on (-1 before).</summary>
     public long BannerShownOnTick { get; private set; } = -1;
 
+    /// <summary>
+    /// The banner's own layer, under the revive panel (80), so a death after the clear shows the revive panel over it; the
+    /// panel itself (85) still opens over the revive panel.
+    /// </summary>
+    public CanvasLayer BannerLayer { get; } = new() { Name = "BannerLayer", Layer = 79 };
+
     private bool _bannerClicked;
+
+    /// <summary>The first tick the final room was seen empty after the banner showed (-1 while drops are left).</summary>
+    private long _emptySinceTick = -1;
 
     private static readonly GradeCategory[] Categories =
         [GradeCategory.ClearTime, GradeCategory.MaxCombo, GradeCategory.DamageTaken, GradeCategory.RevivesUsed];
@@ -61,7 +70,8 @@ public partial class RunResultsPanel : RunEndPanel
         Banner.Size = new Vector2(760, 40);
         Banner.Position += new Vector2(-380, 24);
         Banner.Pressed += OnBannerPressed;
-        AddChild(Banner);
+        BannerLayer.AddChild(Banner);
+        AddChild(BannerLayer);
     }
 
     protected override void Listen(DungeonRun run) => run.RunEnded += OpenForRunEnd;
@@ -70,13 +80,22 @@ public partial class RunResultsPanel : RunEndPanel
     public int DropsLeft() =>
         Run is { Rooms.Count: > 0 } run && GroundDrops.Current is { } drops && drops.GetTree() == GetTree() ? drops.DropsIn(run.Rooms[^1]) : 0;
 
+    /// <summary>
+    /// Waits while drops lie in the final room, and once the banner has shown, for the data's delay after the last one is gone
+    /// (<see cref="Combat.Loot.DropLook.ResultsDelayTicks"/>; a drop thrown meanwhile starts the wait over). A click ends it.
+    /// </summary>
     protected override bool WaitsAsBanner()
     {
-        var waits = !_bannerClicked && DropsLeft() > 0;
+        var now = (long)Engine.GetPhysicsFrames();
+        var left = DropsLeft();
+        if (left > 0) _emptySinceTick = -1;
+        else if (BannerShownOnTick >= 0 && _emptySinceTick < 0) _emptySinceTick = now;
+        var delay = GroundDrops.Current?.Look.ResultsDelayTicks ?? 0;
+        var waits = !_bannerClicked && (left > 0 || (_emptySinceTick >= 0 && now < _emptySinceTick + delay));
         if (waits && !Banner.Visible)
         {
             Banner.Visible = true;
-            if (BannerShownOnTick < 0) BannerShownOnTick = (long)Engine.GetPhysicsFrames();
+            if (BannerShownOnTick < 0) BannerShownOnTick = now;
         }
         else if (!waits) Banner.Visible = false;
         return waits;

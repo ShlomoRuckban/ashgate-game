@@ -798,6 +798,102 @@ public sealed class RuneRefusedVariantLineScenario : Scenario
         .End(5);
 }
 
+/// <summary>
+/// Runes that need the level just reached (test runes: every shipped rune needs level 1), with the board tab open at level 4.
+/// A level-up to 5 followed at once by a redraw of the tab shows the level-5 rune's place button enabled; a level-up to 6
+/// followed at once by placing the level-6 rune through the window puts it on the board. Both happen in one step, before the
+/// player's tick takes the new level up.
+/// </summary>
+public sealed class RunePlaceRightAfterLevelUpScenario : Scenario
+{
+    private const string Level5Rune = "rune.test_level5_launcher";
+    private const string Level6Rune = "rune.test_level6_hook";
+    private long _id5;
+    private long _id6;
+    private string _setup = "";
+    private bool _setupOk;
+    private string _shown = "";
+    private bool _shownOk;
+    private string _placed = "";
+    private bool _placedOk;
+
+    public override string Name => "rune_place_right_after_level_up";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    private static int LevelUp(ScenarioContext ctx)
+    {
+        var level = SkillBench.Progress(ctx).Level;
+        if (level.AddExp(level.ExpToNext) != 1) throw new ScenarioFailure($"the level-up didn't gain one level (now {level.Level})");
+        return level.Level;
+    }
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var shipped = ItemLibrary.Current.Catalog;
+            ItemData Rune(string id, string skill, int level) => new()
+            {
+                Id = id, Name = id, Kind = ItemKind.Rune, RequiredLevel = level,
+                Rune = new RuneData { SkillId = skill, SetId = "set.iron_oath", Stats = [new ItemStats { SkillDamagePercent = 1 }] },
+            };
+            var catalog = new ItemCatalog(
+                [.. shipped.Items, Rune(Level5Rune, "warrior.launcher", 5), Rune(Level6Rune, KeySkills.HookId, 6)], shipped.Tuning, shipped.Enhancement);
+            if (catalog.Problems.Count > 0) throw new ScenarioFailure($"test runes: {string.Join(" | ", catalog.Problems)}");
+            LootSession.UseCatalog(catalog);
+            SkillBench.Progress(ctx).Level.SetLevel(4, 0);
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            _id5 = GearBench.Give(items, Level5Rune).Id;
+            _id6 = GearBench.Give(items, Level6Rune).Id;
+            _setup = $"level {SkillBench.Progress(ctx).Level.Level}, board level {items.RuneBoard.Level}";
+            _setupOk = SkillBench.Progress(ctx).Level.Level == 4 && items.RuneBoard.Level == 4;
+        }, "a level-5 and a level-6 test rune in the inventory; the player at level 4")
+        .Check(1, "the player and the board are at level 4", ctx =>
+        {
+            ctx.Log(_setup);
+            return _setupOk;
+        })
+        .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
+        .Check(3, "at level 4 the level-5 rune's place button is disabled", ctx =>
+        {
+            var button = RuneWindowBench.PlaceButton(SkillWindowBench.Window(ctx), LaunchWatch.Player(ctx), _id5);
+            ctx.Log($"disabled {button.Disabled}, tooltip '{button.TooltipText}'");
+            return button.Disabled && button.TooltipText == RuneBoardTab.Refusal(ItemRefusal.LevelTooLow);
+        })
+        .At(3, ctx =>
+        {
+            var level = LevelUp(ctx);
+            var window = SkillWindowBench.Window(ctx);
+            window.ShowRunes();
+            var button = RuneWindowBench.PlaceButton(window, LaunchWatch.Player(ctx), _id5);
+            _shown = $"level {level}; level-5 rune's button disabled {button.Disabled}, tooltip '{button.TooltipText}'";
+            _shownOk = level == 5 && !button.Disabled;
+        }, "level up to 5, then redraw the board tab in the same step")
+        .Check(3, "the redraw right after the level-up shows the level-5 rune's place button enabled", ctx =>
+        {
+            ctx.Log(_shown);
+            return _shownOk;
+        })
+        .At(4, ctx =>
+        {
+            var level = LevelUp(ctx);
+            var window = SkillWindowBench.Window(ctx);
+            var player = LaunchWatch.Player(ctx);
+            window.PlaceRune(RuneBench.SlotOf(player, _id6));
+            var board = RuneBench.Board(player);
+            _placed = $"level {level}; message '{window.Message.Text}'; board {string.Join(", ", board.Slots.Select(i => i?.DefinitionId ?? "-"))}";
+            _placedOk = level == 6 && board.Slots.Any(i => i?.Id == _id6) && RuneBench.SlotOf(player, _id6) < 0;
+        }, "level up to 6, then place the level-6 rune through the window in the same step")
+        .Check(4, "the level-6 rune placed right after the level-up is on the board", ctx =>
+        {
+            ctx.Log(_placed);
+            return _placedOk;
+        })
+        .At(5, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(5);
+}
+
 #if DEBUG
 /// <summary>
 /// The dev console's <c>rune</c> gives a rune at a rarity (names only; gear is refused) and <c>board</c> lists the board: each

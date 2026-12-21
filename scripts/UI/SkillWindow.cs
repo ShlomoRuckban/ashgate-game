@@ -211,6 +211,8 @@ public partial class SkillWindow : GatedPanel
         if (Board is not { } board) return;
         var item = inventorySlot >= 0 && inventorySlot < board.Inventory.Slots.Count ? board.Inventory.Slots[inventorySlot] : null;
         var name = item is null ? "That rune" : RuneName(board, item);
+        // The board learns the player's level only in SyncItems, so a level reached this tick would refuse the rune.
+        PlayerController.Local?.SyncItems();
         var refusal = board.TryPlace(inventorySlot, RunActive, out var boardSlot);
         PlayerController.Local?.SyncItems();
         Message.Text = refusal == ItemRefusal.None ? $"{name} is on the board in slot {boardSlot + 1}." : $"{name} can't be placed: {RuneBoardTab.Refusal(refusal)}.";
@@ -366,6 +368,8 @@ public partial class SkillWindow : GatedPanel
     /// <summary>Shows the current state; rebuilds only what changed since the last call.</summary>
     private void Refresh()
     {
+        // Brings the board's level up to date first, so the Place buttons never show the old level for a frame.
+        PlayerController.Local?.SyncItems();
         if (ShowingRunes && Progress is { } shownFor) RefreshBoard(shownFor);
         if (Progress is not { } p) return;
         // A pending choice the tree no longer allows (a level change, a branch chosen elsewhere) is dropped.

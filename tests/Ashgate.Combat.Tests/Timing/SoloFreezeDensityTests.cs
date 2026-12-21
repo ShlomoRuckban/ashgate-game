@@ -312,8 +312,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             + $"replay of the {winners.Count} jobs holding each set's densest string {(winnersAt - checkedAt).TotalSeconds:F0} s "
             + $"({winners.Sum(i => all[i].Strings)} strings)");
 
-        // What only the old search (The_old_search_finds_what_the_copies_find_on_every_job) checks: strings skipped in these jobs,
-        // and wrong results in those of them under SpotCheckEvery tries.
+        // Only the opt-in old search test catches strings skipped in these jobs, and wrong results in those under SpotCheckEvery tries.
         var copiesOnly = deep.Except(checkedByReplay).Except(winners).ToList();
         var unsampled = copiesOnly.Where(i => all[i].Tries < SpotCheckEvery).ToList();
         output.WriteLine($"not replayed from rest: {copiesOnly.Count} deep jobs ({copiesOnly.Sum(i => all[i].Strings)} strings), "
@@ -354,7 +353,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         foreach (var i in differing) output.WriteLine($"old search, then copies: {Differs(i, old[i], copies[i])}");
         output.WriteLine($"{differing.Count} jobs differ between the old search and the copies");
         AssertEachSetUnderTheBudget(search, old);
-        Assert.True(differing.Count == 0, $"{differing.Count} jobs differ between the old search and the copies, the first: {(differing.Count > 0 ? Differs(differing[0], old[differing[0]], copies[differing[0]]) : "")}");
+        Assert.True(differing.Count == 0, $"{differing.Count} jobs differ between the old search and the copies, the first (old search, then copies): {(differing.Count > 0 ? Differs(differing[0], old[differing[0]], copies[differing[0]]) : "")}");
     }
 
     /// <summary>For each set, writes its strings tried and densest string, and checks that string stays under the budget.</summary>

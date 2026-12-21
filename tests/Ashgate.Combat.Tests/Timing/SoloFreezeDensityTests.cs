@@ -103,7 +103,8 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     private sealed record Job(int Set, Shipped Shipped, HashSet<Act> Once, List<Act> Prefix, Act Root, bool Deep,
         (List<Hit> Hits, long WorldTicks)? Opening, StateCopy Copier);
 
-    private sealed record JobResult(int Set, int Frozen, List<Act> Script, List<Hit> Hits, int Strings);
+    /// <param name="Tries">The strings the job tried on from copies, played or not (what the spot check counts); 0 when searched from rest.</param>
+    private sealed record JobResult(int Set, int Frozen, List<Act> Script, List<Hit> Hits, int Strings, int Tries = 0);
 
     // Jobs run a second time in parallel and once more one after another, to check the parallel search is deterministic.
     private const int DeterminismSample = 4;
@@ -111,42 +112,58 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     // Every this many tries, the search also plays the string from rest.
     private const int SpotCheckEvery = 1000;
 
-    [Fact]
-    public void The_densest_solo_string_on_one_target_stays_under_the_default_budget()
+    /// <summary>The search over every shipped set, split into jobs, and the two ways of searching a job.</summary>
+    private sealed class FreezeSearch
     {
-        // The branch choice is final, so each branch is searched with the base skills on its own (base alone when no branch has skills).
-        var sets = ShippedSets();
-        var budget = ShippedBudget();
-        // A string goes on only while it is shorter than this in world ticks, and its next action waits at most MaxWait, so a skill
-        // whose cooldown is at least the sum can't start twice in one string: trying it again would only fail. Not the launcher's
-        // action: in the air the same S+LMB is the slam, which has no cooldown. The shortest cooldown of any rank and picks counts,
-        // not only the played variant's.
-        HashSet<Act> Once(Shipped shipped) => shipped.Acts.Where(a => a != Act.Launcher && SkillOf(shipped, a) is { } id
-                && shipped.SkillData.Single(s => s.Id == id).AllVariants(shipped.Effects).Min(v => v.CooldownTicks) >= WindowStartLimit + budget.WindowTicks + MaxWait)
-            .ToHashSet();
-
-        // Each one-action string is a job, and each two-action string that can go on is a job that searches everything after it, so
-        // the strings spread over the threads. The jobs keep the depth-first order and the results merge in it, so ties keep the first found.
-        // No window reaches the cut-off, so the run-out after a string stops there (see Evaluate).
-        long cutOff = WindowStartLimit + budget.WindowTicks;
-        bool GoesOn((List<Hit> Hits, long WorldTicks) result) => result.WorldTicks < cutOff;
-        var jobs = new List<Job>();
-        for (var set = 0; set < sets.Count; set++)
+        public FreezeSearch()
         {
-            var shipped = sets[set];
-            var once = Once(shipped);
-            var copier = Copier(shipped);
-            foreach (var first in shipped.Acts)
+            // The branch choice is final, so each branch is searched with the base skills on its own (base alone when no branch has skills).
+            Sets = ShippedSets();
+            Budget = ShippedBudget();
+            // A string goes on only while it is shorter than this in world ticks, and its next action waits at most MaxWait, so a skill
+            // whose cooldown is at least the sum can't start twice in one string: trying it again would only fail. Not the launcher's
+            // action: in the air the same S+LMB is the slam, which has no cooldown. The shortest cooldown of any rank and picks counts,
+            // not only the played variant's.
+            HashSet<Act> Once(Shipped shipped) => shipped.Acts.Where(a => a != Act.Launcher && SkillOf(shipped, a) is { } id
+                    && shipped.SkillData.Single(s => s.Id == id).AllVariants(shipped.Effects).Min(v => v.CooldownTicks) >= WindowStartLimit + Budget.WindowTicks + MaxWait)
+                .ToHashSet();
+
+            // Each one-action string is a job, and each two-action string that can go on is a job that searches everything after it, so
+            // the strings spread over the threads. The jobs keep the depth-first order and the results merge in it, so ties keep the first found.
+            // No window reaches the cut-off, so the run-out after a string stops there (see Evaluate).
+            CutOff = WindowStartLimit + Budget.WindowTicks;
+            for (var set = 0; set < Sets.Count; set++)
             {
-                var opening = Evaluate(shipped, [first], cutOff);
-                jobs.Add(new Job(set, shipped, once, [], first, false, opening, copier));
-                if (opening is null || !GoesOn(opening.Value)) continue;
-                jobs.AddRange(shipped.Acts.Select(second => new Job(set, shipped, once, [first], second, true, null, copier)));
+                var shipped = Sets[set];
+                var once = Once(shipped);
+                var copier = Copier(shipped);
+                foreach (var first in shipped.Acts)
+                {
+                    var opening = Evaluate(shipped, [first], CutOff);
+                    Jobs.Add(new Job(set, shipped, once, [], first, false, opening, copier));
+                    if (opening is null || !GoesOn(opening.Value)) continue;
+                    Jobs.AddRange(shipped.Acts.Select(second => new Job(set, shipped, once, [first], second, true, null, copier)));
+                }
             }
         }
 
+        public List<Shipped> Sets { get; }
+
+        public FreezeBudget Budget { get; }
+
+        public long CutOff { get; }
+
+        public List<Job> Jobs { get; } = [];
+
+        private bool GoesOn((List<Hit> Hits, long WorldTicks) result) => result.WorldTicks < CutOff;
+
+        /// <summary>Every job searched in parallel, results in job order.</summary>
+        public List<JobResult> RunAll(Func<Job, JobResult> run) =>
+            // Handed out one job at a time: the jobs' costs differ a lot and the costly ones sit together in the list.
+            Partitioner.Create(Jobs, loadBalance: true).AsParallel().AsOrdered().Select(run).ToList();
+
         // Each string goes on from a copy of the state its prefix left, instead of being played again from rest.
-        JobResult Run(Job job)
+        public JobResult Run(Job job)
         {
             var acts = job.Shipped.Acts;
             var best = (Frozen: -1, Script: new List<Act>(), Hits: new List<Hit>());
@@ -156,7 +173,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             void Count(List<Act> script, (List<Hit> Hits, long WorldTicks) result)
             {
                 strings++;
-                var frozen = DensestWindow(result.Hits, budget.WindowTicks, WindowStartLimit);
+                var frozen = DensestWindow(result.Hits, Budget.WindowTicks, WindowStartLimit);
                 if (frozen > best.Frozen) best = (frozen, [.. script], result.Hits);
             }
 
@@ -164,7 +181,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             void SpotCheck(List<Act> script, (List<Hit> Hits, long WorldTicks)? result)
             {
                 if (++tried % SpotCheckEvery != 0) return;
-                var fresh = Evaluate(job.Shipped, script, cutOff);
+                var fresh = Evaluate(job.Shipped, script, CutOff);
                 Assert.True(fresh is null ? result is null : result is { } r && r.WorldTicks == fresh.Value.WorldTicks && r.Hits.SequenceEqual(fresh.Value.Hits),
                     $"{string.Join(",", script)} played on from a copy differs from playing it from rest");
             }
@@ -181,8 +198,8 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
                     if (played.Then(job.Shipped, act))
                     {
                         // The run-out changes the sim, so a string that may go on runs out on a copy. Its world ticks only grow.
-                        var mayGoOn = job.Deep && played.WorldTicks < cutOff;
-                        var result = (mayGoOn ? job.Copier.Copy(played) : played).RunOut(job.Shipped, cutOff);
+                        var mayGoOn = job.Deep && played.WorldTicks < CutOff;
+                        var result = (mayGoOn ? job.Copier.Copy(played) : played).RunOut(job.Shipped, CutOff);
                         SpotCheck(script, result);
                         Count(script, result);
                         if (mayGoOn && GoesOn(result)) Search(script, acts, played);
@@ -198,11 +215,11 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
                 if (job.Opening is { } opening) Count([job.Root], opening);
             }
             else if (Played.Of(job.Shipped, job.Prefix) is { } prefix) Search([.. job.Prefix], [job.Root], prefix);
-            return new JobResult(job.Set, best.Frozen, best.Script, best.Hits, strings);
+            return new JobResult(job.Set, best.Frozen, best.Script, best.Hits, strings, tried);
         }
 
-        // The first search's way: every string played from rest (through Played, as Evaluate is). The checks below hold Run to it.
-        JobResult RunByReplay(Job job)
+        // The first search's way: every string played from rest (through Played, as Evaluate is). The checks in the tests hold Run to it.
+        public JobResult RunByReplay(Job job)
         {
             var acts = job.Shipped.Acts;
             var best = (Frozen: -1, Script: new List<Act>(), Hits: new List<Hit>());
@@ -211,7 +228,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             void Count(List<Act> script, (List<Hit> Hits, long WorldTicks) result)
             {
                 strings++;
-                var frozen = DensestWindow(result.Hits, budget.WindowTicks, WindowStartLimit);
+                var frozen = DensestWindow(result.Hits, Budget.WindowTicks, WindowStartLimit);
                 if (frozen > best.Frozen) best = (frozen, [.. script], result.Hits);
             }
 
@@ -223,7 +240,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
                     if (!Lands(act) && script.Count > 0 && !Lands(script[^1])) continue;
                     if (job.Once.Contains(act) && script.Contains(act)) continue;
                     script.Add(act);
-                    if (Evaluate(job.Shipped, script, cutOff) is { } result)
+                    if (Evaluate(job.Shipped, script, CutOff) is { } result)
                     {
                         Count(script, result);
                         if (job.Deep && GoesOn(result)) Search(script, acts);
@@ -240,27 +257,32 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             else Search([.. job.Prefix], [job.Root]);
             return new JobResult(job.Set, best.Frozen, best.Script, best.Hits, strings);
         }
+    }
 
+    private static bool Same(JobResult a, JobResult b) => a.Frozen == b.Frozen && a.Strings == b.Strings && a.Script.SequenceEqual(b.Script);
+
+    private static string Differs(int job, JobResult first, JobResult other) =>
+        $"job {job} found {first.Frozen} over {first.Strings} strings ({string.Join(",", first.Script)}) once and "
+        + $"{other.Frozen} over {other.Strings} ({string.Join(",", other.Script)}) another time";
+
+    [Fact]
+    public void The_densest_solo_string_on_one_target_stays_under_the_default_budget()
+    {
+        var search = new FreezeSearch();
+        var (sets, jobs) = (search.Sets, search.Jobs);
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        // Handed out one job at a time: the jobs' costs differ a lot and the costly ones sit together in the list.
-        var all = Partitioner.Create(jobs, loadBalance: true).AsParallel().AsOrdered().Select(Run).ToList();
+        var all = search.RunAll(search.Run);
         var searched = clock.Elapsed;
 
-        void AssertSame(int job, JobResult other)
-        {
-            var first = all[job];
-            Assert.True(first.Frozen == other.Frozen && first.Strings == other.Strings && first.Script.SequenceEqual(other.Script),
-                $"job {job} found {first.Frozen} over {first.Strings} strings ({string.Join(",", first.Script)}) once and "
-                + $"{other.Frozen} over {other.Strings} ({string.Join(",", other.Script)}) another time");
-        }
+        void AssertSame(int job, JobResult other) => Assert.True(Same(all[job], other), Differs(job, all[job], other));
 
         // The jobs share no state, so a sample (deep jobs from the cheaper half by strings tried) run again in parallel and one after
         // another must find the same strings.
         var deep = Enumerable.Range(0, jobs.Count).Where(i => jobs[i].Deep).ToList();
         var deepByCost = deep.Where(i => all[i].Strings > 0).OrderBy(i => all[i].Strings).ToList();
         var sample = Enumerable.Range(1, DeterminismSample).Select(k => deepByCost[k * (deepByCost.Count / 2) / DeterminismSample]).Distinct().ToList();
-        var again = sample.AsParallel().AsOrdered().Select(i => Run(jobs[i])).ToList();
-        var alone = sample.Select(i => Run(jobs[i])).ToList();
+        var again = sample.AsParallel().AsOrdered().Select(i => search.Run(jobs[i])).ToList();
+        var alone = sample.Select(i => search.Run(jobs[i])).ToList();
         for (var k = 0; k < sample.Count; k++)
         {
             AssertSame(sample[k], again[k]);
@@ -273,7 +295,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             .Select(own => own[own.Count / 4]).ToList();
         var empty = deep.Where(i => all[i].Strings == 0).ToList();
         var checkedByReplay = sample.Concat(perSet).Concat(empty).Distinct().ToList();
-        var replayed = checkedByReplay.AsParallel().AsOrdered().Select(i => RunByReplay(jobs[i])).ToList();
+        var replayed = checkedByReplay.AsParallel().AsOrdered().Select(i => search.RunByReplay(jobs[i])).ToList();
         for (var k = 0; k < checkedByReplay.Count; k++) AssertSame(checkedByReplay[k], replayed[k]);
         var checkedAt = clock.Elapsed;
 
@@ -281,7 +303,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var setBest = Enumerable.Range(0, sets.Count).Select(set => all.Where(r => r.Set == set).Max(r => r.Frozen)).ToList();
         var winners = Enumerable.Range(0, sets.Count).Select(set => Enumerable.Range(0, jobs.Count).First(i => jobs[i].Set == set && all[i].Frozen == setBest[set]))
             .Except(checkedByReplay).ToList();
-        var winnersReplayed = winners.AsParallel().AsOrdered().Select(i => RunByReplay(jobs[i])).ToList();
+        var winnersReplayed = winners.AsParallel().AsOrdered().Select(i => search.RunByReplay(jobs[i])).ToList();
         for (var k = 0; k < winners.Count; k++) AssertSame(winners[k], winnersReplayed[k]);
         var winnersAt = clock.Elapsed;
         output.WriteLine($"search {searched.TotalSeconds:F0} s over {jobs.Count} jobs (server GC {System.Runtime.GCSettings.IsServerGC}); "
@@ -290,6 +312,55 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
             + $"replay of the {winners.Count} jobs holding each set's densest string {(winnersAt - checkedAt).TotalSeconds:F0} s "
             + $"({winners.Sum(i => all[i].Strings)} strings)");
 
+        // What only the old search (The_old_search_finds_what_the_copies_find_on_every_job) checks: strings skipped in these jobs,
+        // and wrong results in those of them under SpotCheckEvery tries.
+        var copiesOnly = deep.Except(checkedByReplay).Except(winners).ToList();
+        var unsampled = copiesOnly.Where(i => all[i].Tries < SpotCheckEvery).ToList();
+        output.WriteLine($"not replayed from rest: {copiesOnly.Count} deep jobs ({copiesOnly.Sum(i => all[i].Strings)} strings), "
+            + $"{unsampled.Count} of them under {SpotCheckEvery} tries, so never spot checked ({unsampled.Sum(i => all[i].Strings)} strings)");
+
+        AssertEachSetUnderTheBudget(search, all);
+    }
+
+    /// <summary>Runs only when ASHGATE_OLD_FREEZE_SEARCH is 1; otherwise it shows as skipped, never as passed.</summary>
+    private sealed class OldFreezeSearchFactAttribute : FactAttribute
+    {
+        public const string Variable = "ASHGATE_OLD_FREEZE_SEARCH";
+
+        public OldFreezeSearchFactAttribute()
+        {
+            if (Environment.GetEnvironmentVariable(Variable) != "1")
+            {
+                Skip = $"Old freeze search (minutes): set {Variable}=1 to run it, in Release, before and after a change to the searched data or the simulation code.";
+            }
+        }
+    }
+
+    /// <summary>
+    /// The first search's way (every string played from rest) on every job, which the main test does on only some jobs: it must find
+    /// what the copies find on each job, and stay under the budget on its own.
+    /// </summary>
+    [OldFreezeSearchFact]
+    public void The_old_search_finds_what_the_copies_find_on_every_job_and_stays_under_the_budget()
+    {
+        var search = new FreezeSearch();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var old = search.RunAll(search.RunByReplay);
+        var oldTime = clock.Elapsed;
+        var copies = search.RunAll(search.Run);
+        output.WriteLine($"old search {oldTime.TotalSeconds:F0} s, search on copies {(clock.Elapsed - oldTime).TotalSeconds:F0} s, over {search.Jobs.Count} jobs");
+
+        var differing = Enumerable.Range(0, search.Jobs.Count).Where(i => !Same(old[i], copies[i])).ToList();
+        foreach (var i in differing) output.WriteLine($"old search, then copies: {Differs(i, old[i], copies[i])}");
+        output.WriteLine($"{differing.Count} jobs differ between the old search and the copies");
+        AssertEachSetUnderTheBudget(search, old);
+        Assert.True(differing.Count == 0, $"{differing.Count} jobs differ between the old search and the copies, the first: {(differing.Count > 0 ? Differs(differing[0], old[differing[0]], copies[differing[0]]) : "")}");
+    }
+
+    /// <summary>For each set, writes its strings tried and densest string, and checks that string stays under the budget.</summary>
+    private void AssertEachSetUnderTheBudget(FreezeSearch search, List<JobResult> all)
+    {
+        var (sets, budget, cutOff) = (search.Sets, search.Budget, search.CutOff);
         for (var set = 0; set < sets.Count; set++)
         {
             var results = all.Where(r => r.Set == set).ToList();

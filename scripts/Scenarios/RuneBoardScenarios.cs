@@ -209,13 +209,14 @@ public sealed class RuneStatLauncherHitScenario : Scenario
 }
 
 /// <summary>
-/// A Rare test rune for the whirl whose change adds one hit, placed after the player was built: the whirl lands its three
-/// rank 1 hits and one more under the rune's own attack id (<c>warrior.whirl+rune.test_whirl_extra.rare.h1</c>), with its
-/// own damage.
+/// A Rare test rune for the whirl whose change adds one hit, placed after the player was built: the whirl lands its own
+/// hits (counted before the rune goes on) and one more under the rune's own attack id
+/// (<c>warrior.whirl+rune.test_whirl_extra.rare.h1</c>), with its own damage.
 /// </summary>
 public sealed class RuneRareExtraHitScenario : KeySkillOnDummyScenario
 {
     private string _setup = "";
+    private int _baseHits = -1;
 
     public override string Name => "rune_rare_extra_hit";
     protected override string SkillId => KeySkills.WhirlId;
@@ -228,24 +229,26 @@ public sealed class RuneRareExtraHitScenario : KeySkillOnDummyScenario
         RuneBench.UseTestRunes();
         var player = LaunchWatch.Player(ctx);
         player.SyncItems();
+        _baseHits = KeySkills.Use(ctx, SkillId).Hits.Count;
         var rune = GearBench.Give(GearBench.Items(player), RuneBench.WhirlExtra, Rarity.Rare);
         RuneBench.Place(player, rune.Id);
         var use = KeySkills.Use(ctx, SkillId);
-        _setup = $"use hits {string.Join(", ", use.Hits.Select(h => h.AttackId))}; hitbox for {ExtraId}: {player.SkillHitboxOf(ExtraId) is not null}";
+        _setup = $"base whirl {_baseHits} hits; runed use hits {string.Join(", ", use.Hits.Select(h => h.AttackId))}; hitbox for {ExtraId}: {player.SkillHitboxOf(ExtraId) is not null}";
     }
 
     protected override void CheckEffect(ScenarioScript s) => s
-        .Check(Last, "the runed whirl has one more hit than its 3, under the rune's attack id, with a hitbox for it", ctx =>
+        .Check(Last, "the runed whirl has one more hit than the base whirl, under the rune's attack id, with a hitbox for it", ctx =>
         {
             ctx.Log(_setup);
             var use = KeySkills.Use(ctx, SkillId);
-            return use.Hits.Count == 4 && use.Hits.Count(h => h.AttackId == ExtraId) == 1 && LaunchWatch.Player(ctx).SkillHitboxOf(ExtraId) is not null;
+            return _baseHits > 0 && use.Hits.Count == _baseHits + 1 && use.Hits.Count(h => h.AttackId == ExtraId) == 1
+                && LaunchWatch.Player(ctx).SkillHitboxOf(ExtraId) is not null;
         })
-        .Check(Last, "the whirl landed 4 hits on the dummy, one of them the rune's with its own damage", ctx =>
+        .Check(Last, "the whirl landed the base whirl's hits plus one, the rune's with its own damage", ctx =>
         {
             var landed = Hits.Where(h => h.Outcome == HitOutcome.Hit).ToList();
-            ctx.Log($"landed {string.Join(", ", landed.Select(h => $"{h.AttackId} {h.Damage}"))}");
-            return landed.Count == 4 && landed.Count(h => h.AttackId == ExtraId && h.Damage == RuneBench.ExtraHitDamage) == 1;
+            ctx.Log($"base {_baseHits}; landed {string.Join(", ", landed.Select(h => $"{h.AttackId} {h.Damage}"))}");
+            return _baseHits > 0 && landed.Count == _baseHits + 1 && landed.Count(h => h.AttackId == ExtraId && h.Damage == RuneBench.ExtraHitDamage) == 1;
         });
 }
 
@@ -892,6 +895,245 @@ public sealed class RunePlaceRightAfterLevelUpScenario : Scenario
         })
         .At(5, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
         .End(5);
+}
+
+/// <summary>
+/// A placed rune keeps working on the player the next scene builds: the shipped Mythic Storm Rune is placed in the test room,
+/// the test room is loaded again, and the new player has a hitbox for the variant's first hit and, firing the whirl from key 3
+/// at the dummy, lands only the variant's hits, as many as its use has.
+/// </summary>
+public sealed class RuneSurvivesSceneChangeScenario : Scenario
+{
+    private const int Slot = 3;
+    private const int ChangeFrame = 2;
+    private const int SetupFrame = 6;
+    private const int Press = 10;
+    private const int Last = 150;
+    private static readonly string Prefix = $"{KeySkills.WhirlId}{SkillRune.Separator}{RuneSkills.Tag("rune.whirl_storm", Rarity.Mythic)}.h";
+    private readonly LaunchWatch _watch = new();
+    private PlayerController? _oldPlayer;
+    private ScenarioContext? _fresh;
+    private string _setup = "";
+    private bool _setupOk;
+
+    public override string Name => "rune_survives_scene_change";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            _oldPlayer = LaunchWatch.Player(ctx);
+            _oldPlayer.SyncItems();
+            KeySkills.Learn(ctx, KeySkills.WhirlId, Slot);
+            RuneBench.Place(_oldPlayer, GearBench.Give(GearBench.Items(_oldPlayer), "rune.whirl_storm", Rarity.Mythic).Id);
+        }, "the whirl on key 3 and the Mythic Storm Rune placed")
+        .At(ChangeFrame, ctx =>
+        {
+            if (SceneCache.ChangeTo(ctx.Tree, "res://scenes/TestRoom.tscn") != Error.Ok) ScenarioContext.Fail("scene change failed");
+        }, "load the test room again")
+        .At(SetupFrame, ctx =>
+        {
+            var scene = ctx.Tree.CurrentScene;
+            if (scene is null || scene == ctx.Scene) ScenarioContext.Fail("the new scene isn't in yet");
+            _fresh = new ScenarioContext(ctx.Tree, scene);
+            var player = LaunchWatch.Player(_fresh);
+            _watch.Setup(_fresh, LaunchWatch.Start);
+            var box = player.SkillHitboxOf($"{Prefix}1");
+            _setup = $"new player {player != _oldPlayer}; hitbox for {Prefix}1: {box is not null}; board {string.Join(", ", RuneBench.Board(player).Slots.Select(i => i?.DefinitionId ?? "-").Take(2))}";
+            _setupOk = player != _oldPlayer && box is not null;
+        }, "in the new scene: watch the new player's hits on the dummy")
+        .Check(SetupFrame, "the new player has a hitbox for the variant's first hit", ctx =>
+        {
+            ctx.Log(_setup);
+            return _setupOk;
+        })
+        .Tap(Press, InputActions.Skill(Slot))
+        .Check(Last, "the new player's whirl landed only the variant's hits, as many as its use has", ctx =>
+        {
+            var use = KeySkills.Use(_fresh!, KeySkills.WhirlId);
+            var landed = _watch.Hits.Select(h => h.Hit).Where(h => h.Outcome == HitOutcome.Hit).ToList();
+            ctx.Log($"use {use.Hits.Count} hits ({string.Join(", ", use.Hits.Select(h => h.AttackId))}); landed {string.Join(", ", landed.Select(h => h.AttackId))}");
+            return use.Hits.Count > 0 && landed.Count == use.Hits.Count && landed.All(h => h.AttackId.StartsWith(Prefix));
+        })
+        .End(Last);
+}
+
+/// <summary>
+/// Rapid Cuts (branch B) on key 3 with the shipped Flurry Rune placed at a rarity whose change adds a cut (Epic; Mythic, which
+/// has no variant, keeps Epic's change): it lands its own cuts (counted before the rune goes on) plus exactly one more under the
+/// rune's attack id, with that hit's data damage.
+/// </summary>
+public abstract class RapidCutsRuneExtraCutScenario : SwordOnlyBranchSkillScenario
+{
+    private const string Flurry = "rune.cuts_flurry";
+    private int _baseHits = -1;
+    private string _setup = "";
+
+    protected abstract Rarity RuneRarity { get; }
+    protected override string SkillId => BranchBSkills.RapidCutsId;
+    protected override Vector3 Start => LaunchWatch.Start;
+
+    private string ExtraId => $"{BranchBSkills.RapidCutsId}{SkillRune.Separator}{RuneSkills.Tag(Flurry, RuneRarity)}.h1";
+
+    protected override void Prepare(ScenarioContext ctx)
+    {
+        var player = LaunchWatch.Player(ctx);
+        player.SyncItems();
+        _baseHits = KeySkills.Use(ctx, SkillId).Hits.Count;
+        RuneBench.Place(player, GearBench.Give(GearBench.Items(player), Flurry, RuneRarity).Id);
+        var use = KeySkills.Use(ctx, SkillId);
+        _setup = $"base {_baseHits} cuts; runed use {string.Join(", ", use.Hits.Select(h => $"{h.AttackId} {h.Hit.Damage}"))}; hitbox for {ExtraId}: {player.SkillHitboxOf(ExtraId) is not null}";
+    }
+
+    protected override void CheckSkillEffect(ScenarioScript s) => s.Check(Last, "its own cuts plus exactly one under the rune's id, with that hit's data damage", ctx =>
+    {
+        ctx.Log(_setup);
+        var extra = KeySkills.Use(ctx, SkillId).Hits.Where(h => h.AttackId == ExtraId).ToList();
+        var landed = Hits.Where(h => h.Outcome == HitOutcome.Hit).ToList();
+        ctx.Log($"landed {string.Join(", ", landed.Select(h => $"{h.AttackId} {h.Damage}"))}");
+        return _baseHits > 0 && extra.Count == 1 && landed.Count == _baseHits + 1
+            && landed.Count(h => h.AttackId == ExtraId && h.Damage == extra[0].Hit.Damage) == 1;
+    });
+}
+
+public sealed class RapidCutsMythicRuneExtraCutScenario : RapidCutsRuneExtraCutScenario
+{
+    public override string Name => "rune_rapid_cuts_mythic_extra_cut";
+    protected override Rarity RuneRarity => Rarity.Mythic;
+}
+
+public sealed class RapidCutsEpicRuneExtraCutScenario : RapidCutsRuneExtraCutScenario
+{
+    public override string Name => "rune_rapid_cuts_epic_extra_cut";
+    protected override Rarity RuneRarity => Rarity.Epic;
+}
+
+/// <summary>
+/// The board tab shows each runed skill's total after the caps: with base and branch A skills learned, six Iron Oath runes
+/// (the launcher's at Mythic) and three Ember Vow runes, the launcher's skill damage adds up past the rune and set cap, and its
+/// totals line shows the capped value marked "(capped)", never the sum.
+/// </summary>
+public sealed class RuneBoardCappedTotalsScenario : Scenario
+{
+    private static readonly (string Rune, string Skill)[] IronOath =
+    [
+        ("rune.launcher_lift", "warrior.launcher"), ("rune.hook_grip", KeySkills.HookId), ("rune.lunge_reach", KeySkills.LungeId),
+        ("rune.rising_arc", KeySkills.RisingSlashId), ("rune.blast_ring", "warrior.shield_blast"), ("rune.whirl_storm", KeySkills.WhirlId),
+    ];
+
+    private static readonly (string Rune, string Skill)[] EmberVow =
+        [("rune.sweep_arc", "warrior.shield_sweep"), ("rune.stomp_quake", "warrior.heaving_stomp"), ("rune.bash_quake", "warrior.bulwark_bash")];
+
+    private int _sum = -1;
+    private string _setup = "";
+
+    public override string Name => "rune_board_capped_totals";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var tree = SkillBench.Progress(ctx).Tree;
+            foreach (var (_, skill) in IronOath.Concat(EmberVow).Where(r => !tree.IsLearned(r.Skill))) KeySkills.LearnUnbound(ctx, skill);
+            var items = GearBench.Items(player);
+            foreach (var (rune, skill) in IronOath.Concat(EmberVow))
+                RuneBench.Place(player, GearBench.Give(items, rune, skill == "warrior.launcher" ? Rarity.Mythic : Rarity.Common).Id);
+            var effects = RuneBench.Board(player).Effects(tree.IsLearned);
+            _sum = effects.Sets.SkillDamagePercent + (effects.Runes.GetValueOrDefault("warrior.launcher")?.Stats.SkillDamagePercent ?? 0);
+            _setup = $"counted {effects.Runes.Count}, sets {string.Join(", ", effects.SetCounts.Select(p => $"{p.Key} {p.Value}"))}; set damage {effects.Sets.SkillDamagePercent}; "
+                + $"launcher sum {_sum}, capped {player.ItemTotals.For("warrior.launcher").SkillDamagePercent}, cap {ItemLibrary.Current.Catalog.Tuning.RunePercentCap}";
+        }, "base and branch A learned; six Iron Oath runes (launcher's Mythic) and three Ember Vow runes placed")
+        .Check(1, "all nine count and the launcher's damage adds up past the cap", ctx =>
+        {
+            ctx.Log(_setup);
+            var cap = ItemLibrary.Current.Catalog.Tuning.RunePercentCap;
+            var player = LaunchWatch.Player(ctx);
+            return RuneBench.Board(player).Effects(SkillBench.Progress(ctx).Tree.IsLearned).Runes.Count == 9 && _sum > cap
+                && player.ItemTotals.For("warrior.launcher").SkillDamagePercent == cap;
+        })
+        .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
+        .Check(3, "the launcher's totals line shows the capped damage, marked (capped), not the sum", ctx =>
+        {
+            var tab = SkillWindowBench.Window(ctx).RuneTab;
+            var cap = ItemLibrary.Current.Catalog.Tuning.RunePercentCap;
+            var line = tab.TotalText("warrior.launcher");
+            ctx.Log($"launcher '{line}'; {tab.ShownTotals.Count} lines: {string.Join(" | ", tab.ShownTotals.Select(t => tab.TotalText(t.SkillId)))}");
+            return tab.ShownTotals.Count == 9 && line.Contains($"damage +{cap}%") && line.EndsWith("(capped)") && !line.Contains($"+{_sum}%");
+        })
+        .Check(3, "a skill whose total no cap cut has no (capped) mark", ctx =>
+        {
+            var tab = SkillWindowBench.Window(ctx).RuneTab;
+            var uncut = tab.ShownTotals.Where(t => !t.WasCapped).ToList();
+            ctx.Log($"uncut: {string.Join(" | ", uncut.Select(t => tab.TotalText(t.SkillId)))}");
+            return uncut.Count > 0 && uncut.All(t => !tab.TotalText(t.SkillId).Contains("(capped)"));
+        })
+        .At(4, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(4);
+}
+
+/// <summary>
+/// With every board slot and every inventory slot full, a board rune's Remove button is disabled, the row shows the
+/// inventory-full reason under it, and pressing it anyway changes nothing.
+/// </summary>
+public sealed class RuneRemoveRefusedInventoryFullScenario : Scenario
+{
+    private static readonly string[] Runes =
+    [
+        "rune.launcher_lift", "rune.hook_grip", "rune.lunge_reach", "rune.rising_arc", "rune.blast_ring", "rune.whirl_storm",
+        "rune.side_sweep", "rune.sweep_arc", "rune.stomp_quake",
+    ];
+
+    private string _setup = "";
+    private bool _setupOk;
+    private string _result = "";
+    private bool _ok;
+
+    public override string Name => "rune_remove_refused_inventory_full";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            foreach (var rune in Runes) RuneBench.Place(player, GearBench.Give(items, rune).Id);
+            while (items.Inventory.FreeSlots > 0) GearBench.Give(items, "gear.worn_sword");
+            var board = RuneBench.Board(player);
+            _setup = $"board {board.Slots.Count(i => i is not null)} of {board.Slots.Count}; inventory {items.Inventory.Slots.Count(i => i is not null)} of {items.Inventory.Slots.Count}";
+            _setupOk = board.Slots.Count == 9 && board.Slots.All(i => i is not null) && items.Inventory.Slots.Count == 40 && items.Inventory.FreeSlots == 0;
+        }, "nine runes on the board and the 40 inventory slots full")
+        .Check(1, "the board and the inventory are full", ctx =>
+        {
+            ctx.Log(_setup);
+            return _setupOk;
+        })
+        .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
+        .At(3, ctx =>
+        {
+            var window = SkillWindowBench.Window(ctx);
+            var player = LaunchWatch.Player(ctx);
+            var board = RuneBench.Board(player);
+            var button = window.RuneTab.RemoveButton(0) ?? throw new ScenarioFailure("no remove button for slot 1");
+            var disabled = button.Disabled;
+            var reason = window.RuneTab.SlotReason(0);
+            var first = board.Slots[0];
+            var before = (board.Revision, GearBench.Items(player).Inventory.Revision);
+            SkillWindowBench.Press(button);
+            var after = (board.Revision, GearBench.Items(player).Inventory.Revision);
+            var expected = RuneBoardTab.Refusal(ItemRefusal.InventoryFull);
+            _result = $"disabled {disabled}; reason '{reason}'; message '{window.Message.Text}'; revisions {before} -> {after}";
+            _ok = disabled && reason.Contains(expected) && window.Message.Text.Contains(expected) && before == after && ReferenceEquals(board.Slots[0], first);
+        }, "read slot 1's Remove button and reason line, then press it anyway")
+        .Check(3, "Remove is disabled, the row says the inventory is full, and pressing it changes nothing", ctx =>
+        {
+            ctx.Log(_result);
+            return _ok;
+        })
+        .At(4, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(4);
 }
 
 #if DEBUG

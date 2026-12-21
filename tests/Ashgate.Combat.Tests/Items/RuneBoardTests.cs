@@ -539,6 +539,35 @@ public class RuneBoardTests
     }
 
     [Fact]
+    public void Skill_totals_list_each_counted_rune_in_slot_order_with_its_capped_percents_and_mark_a_cap_cut()
+    {
+        var s = New();
+        s.Learn("test.s1", "test.s2", "test.s3");
+        s.Place("rune.one_2");
+        s.Place("rune.one_4"); // s4 isn't learned: no line.
+        s.Place("rune.big");
+        s.Place("rune.one_3");
+        var tuning = new ItemTuning();
+
+        IReadOnlyList<RuneSkillTotal> Totals(ItemStats gear) =>
+            RuneBoardView.SkillTotals(RuneBoardView.Build(s.Board, s.Tree.IsLearned, false), s.Effects, gear, tuning.Capped(gear, s.Effects, 100));
+
+        // Gear 5% under its cap; s1 (rune 10% + set 1%) stays under the rune cap: nothing is cut.
+        var low = Totals(new ItemStats { SkillCooldownCutPercent = 5 });
+        Assert.Equal(["test.s2", "test.s1", "test.s3"], low.Select(t => t.SkillId));
+        Assert.Equal([5 + 1 + 5, 5 + 1 + 10, 5 + 1 + 5], low.Select(t => t.Capped.SkillCooldownCutPercent));
+        Assert.All(low, t => Assert.False(t.WasCapped));
+
+        // Gear above its cap: every line's total is cut, and each matches what its uses take.
+        var gear = new ItemStats { SkillCooldownCutPercent = tuning.GearPercentCap + 5, MaxMp = 5 };
+        var high = Totals(gear);
+        var totals = tuning.Capped(gear, s.Effects, 100);
+        Assert.All(high, t => Assert.True(t.WasCapped));
+        Assert.All(high, t => Assert.Equal(totals.For(t.SkillId).SkillCooldownCutPercent, t.Capped.SkillCooldownCutPercent));
+        Assert.All(high, t => Assert.Equal(0, t.Capped.MaxMp));
+    }
+
+    [Fact]
     public void The_board_views_set_preview_marks_the_three_piece_bonus_once_the_third_rune_of_the_set_counts()
     {
         var s = New();

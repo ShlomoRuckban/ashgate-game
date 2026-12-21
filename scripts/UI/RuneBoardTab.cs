@@ -9,7 +9,8 @@ using Godot;
 namespace Ashgate.UI;
 
 /// <summary>
-/// The skill window's rune board tab (design.md, Runes): each board slot with its rune and whether it counts, the inventory's
+/// The skill window's rune board tab (design.md, Runes): each board slot with its rune and whether it counts, each runed
+/// skill's item totals after the caps (marked when a cap cut them), the inventory's
 /// runes with a place button each, and the preview of every set on the board with its reached bonuses marked. It only shows
 /// <see cref="RuneBoardView"/>'s rows; the window does the placing and removing. Placeholder look and text (PROVENANCE.md).
 /// </summary>
@@ -18,7 +19,10 @@ public sealed class RuneBoardTab
     private readonly List<SlotNodes> _slots = [];
     private readonly List<InventoryNodes> _inventory = [];
     private readonly List<SetNodes> _sets = [];
+    private readonly List<Label> _totals = [];
     private readonly VBoxContainer _slotBox = new() { Name = "BoardSlots" };
+    private readonly VBoxContainer _totalBox = new() { Name = "SkillTotals" };
+    private readonly Label _noTotals = new() { Name = "NoTotals", Text = "No rune counts yet.", Modulate = Dim };
     private readonly VBoxContainer _inventoryBox = new() { Name = "InventoryRunes" };
     private readonly VBoxContainer _setBox = new() { Name = "SetPreview" };
     private readonly Label _noRunes = new() { Name = "NoRunes", Text = "No runes in the inventory.", Modulate = Dim };
@@ -33,6 +37,9 @@ public sealed class RuneBoardTab
         Root.AddThemeConstantOverride("separation", 8);
         Root.AddChild(Header("Board"));
         Root.AddChild(_slotBox);
+        Root.AddChild(Header("Runed skills with all items, after caps"));
+        Root.AddChild(_totalBox);
+        Root.AddChild(_noTotals);
         Root.AddChild(Header("Runes in the inventory"));
         Root.AddChild(_inventoryBox);
         Root.AddChild(_noRunes);
@@ -55,6 +62,20 @@ public sealed class RuneBoardTab
 
     /// <summary>What board slot <paramref name="boardSlot"/> (0-based) shows, or "".</summary>
     public string SlotText(int boardSlot) => boardSlot >= 0 && boardSlot < _slots.Count ? _slots[boardSlot].Label.Text : "";
+
+    /// <summary>The reason line under board slot <paramref name="boardSlot"/> (0-based) when its rune can't be removed, else "".</summary>
+    public string SlotReason(int boardSlot) =>
+        boardSlot >= 0 && boardSlot < _slots.Count && _slots[boardSlot].Reason.Visible ? _slots[boardSlot].Reason.Text : "";
+
+    /// <summary>The totals line shown for <paramref name="skillId"/>, or "" when its rune doesn't count.</summary>
+    public string TotalText(string skillId)
+    {
+        var i = ShownTotals.ToList().FindIndex(t => t.SkillId == skillId);
+        return i < 0 ? "" : _totals[i].Text;
+    }
+
+    /// <summary>The totals lines as last shown.</summary>
+    public IReadOnlyList<RuneSkillTotal> ShownTotals { get; private set; } = [];
 
     /// <summary>The remove button of board slot <paramref name="boardSlot"/> (0-based), or null.</summary>
     public Button? RemoveButton(int boardSlot) => boardSlot >= 0 && boardSlot < _slots.Count ? _slots[boardSlot].Remove : null;
@@ -80,9 +101,10 @@ public sealed class RuneBoardTab
         return i < 0 ? null : (_sets[i].Header.Text, _sets[i].Bonuses.Select(b => b.Text).ToList());
     }
 
-    public void Show(RuneBoardShown shown, RuneBoard board)
+    public void Show(RuneBoardShown shown, RuneBoard board, IReadOnlyList<RuneSkillTotal> totals)
     {
         Shown = shown;
+        ShownTotals = totals;
         var catalog = board.Inventory.Catalog;
         for (var i = 0; i < shown.Slots.Count; i++)
         {
@@ -99,9 +121,28 @@ public sealed class RuneBoardTab
             nodes.Remove.Visible = row.Item is not null;
             nodes.Remove.Disabled = row.Remove != ItemRefusal.None;
             nodes.Remove.TooltipText = nodes.Remove.Disabled ? Refusal(row.Remove) : "Back into the inventory";
+            nodes.Reason.Visible = nodes.Remove.Visible && nodes.Remove.Disabled;
+            nodes.Reason.Text = nodes.Reason.Visible ? $"Can't remove: {Refusal(row.Remove)}." : "";
             nodes.Box.Visible = true;
         }
         for (var i = shown.Slots.Count; i < _slots.Count; i++) _slots[i].Box.Visible = false;
+
+        for (var i = 0; i < totals.Count; i++)
+        {
+            if (i == _totals.Count)
+            {
+                var label = Line($"Total{i + 1}");
+                label.AddThemeFontSizeOverride("font_size", 13);
+                _totals.Add(label);
+                _totalBox.AddChild(label);
+            }
+            var total = totals[i];
+            _totals[i].Text = $"{SkillCatalog.Current.NameOf(total.SkillId)}: {StatsText(total.Capped)}{(total.WasCapped ? " (capped)" : "")}";
+            _totals[i].Modulate = total.WasCapped ? new Color(1f, 0.7f, 0.5f) : Colors.White;
+            _totals[i].Visible = true;
+        }
+        for (var i = totals.Count; i < _totals.Count; i++) _totals[i].Visible = false;
+        _noTotals.Visible = totals.Count == 0;
 
         for (var i = 0; i < shown.InventoryRunes.Count; i++)
         {
@@ -246,16 +287,23 @@ public sealed class RuneBoardTab
     {
         public SlotNodes(int i)
         {
-            Box = new HBoxContainer { Name = $"Slot{i + 1}" };
+            Box = new VBoxContainer { Name = $"Slot{i + 1}" };
+            var line = new HBoxContainer { Name = "Line" };
             Label = Line("Label");
             Label.AddThemeFontSizeOverride("font_size", 13);
-            Box.AddChild(Label);
-            Box.AddChild(Remove);
+            line.AddChild(Label);
+            line.AddChild(Remove);
+            Box.AddChild(line);
+            Reason = new Label { Name = "Reason", Visible = false, Modulate = new Color(1f, 0.7f, 0.5f) };
+            Reason.AddThemeFontSizeOverride("font_size", 12);
+            Box.AddChild(Reason);
         }
 
-        public HBoxContainer Box { get; }
+        public VBoxContainer Box { get; }
 
         public Label Label { get; }
+
+        public Label Reason { get; }
 
         public Button Remove { get; } = new() { Name = "Remove", Text = "Remove", FocusMode = Control.FocusModeEnum.None };
     }

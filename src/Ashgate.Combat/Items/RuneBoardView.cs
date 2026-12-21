@@ -21,9 +21,44 @@ public sealed record RuneInventoryRow(int InventorySlot, ItemInstance Item, Rune
 /// <summary>Everything the rune board tab shows: each board slot, the inventory's runes in slot order, and the set preview.</summary>
 public sealed record RuneBoardShown(IReadOnlyList<RuneBoardSlotRow> Slots, IReadOnlyList<RuneInventoryRow> InventoryRunes, IReadOnlyList<RuneSetPreview> Sets);
 
+/// <summary>
+/// A counted rune's skill with the skill percents its uses take after the caps (<see cref="ItemTotals.For"/>), and whether a
+/// cap cut what gear, sets and the rune add up to.
+/// </summary>
+public sealed record RuneSkillTotal(string SkillId, ItemStats Capped, bool WasCapped);
+
 /// <summary>The rune board tab's rows, worked out from the board's own rules so the window and the requests can't disagree.</summary>
 public static class RuneBoardView
 {
+    /// <summary>
+    /// One line per counted rune, in board slot order: its skill's capped percents from <paramref name="totals"/>, and whether
+    /// they fall short of <paramref name="gear"/> + the board's sets + the rune's own stats.
+    /// </summary>
+    public static IReadOnlyList<RuneSkillTotal> SkillTotals(RuneBoardShown shown, RuneBoardEffects effects, ItemStats gear, ItemTotals totals)
+    {
+        ArgumentNullException.ThrowIfNull(shown);
+        ArgumentNullException.ThrowIfNull(effects);
+        ArgumentNullException.ThrowIfNull(gear);
+        ArgumentNullException.ThrowIfNull(totals);
+        var lines = new List<RuneSkillTotal>();
+        foreach (var row in shown.Slots)
+        {
+            if (row.Shown != RuneSlotShown.Counts || row.Rune is not { } rune || !effects.Runes.TryGetValue(rune.SkillId, out var counted)) continue;
+            var sum = gear.Plus(effects.Sets).Plus(counted.Stats);
+            var all = totals.For(rune.SkillId);
+            var capped = ItemStats.None with
+            {
+                SkillDamagePercent = all.SkillDamagePercent,
+                SkillMpCostCutPercent = all.SkillMpCostCutPercent,
+                SkillCooldownCutPercent = all.SkillCooldownCutPercent,
+            };
+            var cut = capped.SkillDamagePercent < sum.SkillDamagePercent || capped.SkillMpCostCutPercent < sum.SkillMpCostCutPercent
+                || capped.SkillCooldownCutPercent < sum.SkillCooldownCutPercent;
+            lines.Add(new RuneSkillTotal(rune.SkillId, capped, cut));
+        }
+        return lines;
+    }
+
     public static RuneBoardShown Build(RuneBoard board, Func<string, bool> isLearned, bool runActive)
     {
         ArgumentNullException.ThrowIfNull(board);

@@ -37,7 +37,7 @@ public partial class SkillWindow : GatedPanel
     private readonly SlotNodes[] _slots = new SlotNodes[Skillbar.SlotCount];
     private PlayerSkills? _builtFor;
     private (PlayerSkills?, int, int, int, int, bool, string?, SkillSection?) _shownState;
-    private (RuneBoard?, int, int, int, int, bool) _shownBoardState;
+    private (RuneBoard?, int, int, int, int, bool, int) _shownBoardState;
 
     /// <summary>The skills tab's content: the tree, the branch question and the skillbar slots.</summary>
     public VBoxContainer SkillsPage { get; } = new() { Name = "SkillsPage", SizeFlagsVertical = Control.SizeFlags.ExpandFill };
@@ -355,14 +355,16 @@ public partial class SkillWindow : GatedPanel
 
     private static string NameOf(string skillId) => SkillCatalog.Current.NameOf(skillId);
 
-    /// <summary>Shows the rune board tab's state; rebuilds only after a change to the board, the inventory, the tree, the level or the run.</summary>
+    /// <summary>Shows the rune board tab's state; rebuilds only after a change to the board, the inventory, the tree, the level, the run or the worn gear.</summary>
     private void RefreshBoard(PlayerSkills p)
     {
-        if (Board is not { } board) return;
-        var state = (board, board.Revision, board.Inventory.Revision, p.Tree.Revision, p.Level.Level, RunActive);
+        if (Board is not { } board || PlayerController.Local is not { Items: { } items } player) return;
+        var state = (board, board.Revision, board.Inventory.Revision, p.Tree.Revision, p.Level.Level, RunActive, items.Equipment.Revision);
         if (state == _shownBoardState) return;
         _shownBoardState = state;
-        RuneTab.Show(RuneBoardView.Build(board, p.Tree.IsLearned, RunActive), board);
+        var shown = RuneBoardView.Build(board, p.Tree.IsLearned, RunActive);
+        var totals = RuneBoardView.SkillTotals(shown, board.Effects(p.Tree.IsLearned), items.Equipment.Effects, player.ItemTotals);
+        RuneTab.Show(shown, board, totals);
     }
 
     /// <summary>Shows the current state; rebuilds only what changed since the last call.</summary>

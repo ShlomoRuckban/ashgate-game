@@ -88,12 +88,15 @@ public partial class RunEndPanel : GatedPanel
     {
     }
 
-    /// <summary>Schedules the panel to show <see cref="ShowDelayTicks"/> after <paramref name="tick"/> (the run event's tick).</summary>
+    /// <summary>
+    /// Schedules the panel to show <see cref="ShowDelayTicks"/> after <paramref name="tick"/> (the run event's tick). It never opens
+    /// here: the run event comes from inside the killing blow's death event, before the death's ground drops exist, so even at a
+    /// beat of 0 the panel decides in its own physics step.
+    /// </summary>
     protected void OpenForRunEnd(long tick)
     {
         if (ShowAtTick >= 0) return;
         ShowAtTick = tick + System.Math.Max(0, ShowDelayTicks);
-        if ((long)Engine.GetPhysicsFrames() >= ShowAtTick) TryShowForRunEnd();
     }
 
     /// <summary>

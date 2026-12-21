@@ -166,7 +166,8 @@ public sealed class GroundLoot
     /// Each drop belongs to <paramref name="room"/> (the full room box, which must hold the scatter area; default: the scatter
     /// area), so a player hugging the wall still reaches it. Places come from <paramref name="rng"/> in list order: for each drop,
     /// whole grid steps (X, then Z) inside <see cref="GroundLootTuning.ScatterRadius"/> and the area, redrawn until one is inside
-    /// both, not blocked and at least <see cref="GroundLootTuning.MinDropGap"/> from every drop this call placed before; after
+    /// both, not blocked and at least <see cref="GroundLootTuning.MinDropGap"/> from every drop this call placed before and every
+    /// drop already lying in the same room (so a short beam never hides inside a taller one from another kill); after
     /// <see cref="MaxScatterAttempts"/> draws, the free cell nearest the death point that no earlier fallback of this call took
     /// (one that keeps the gap when there is one). When no cell of the area is free (every one blocked), the drop lands on the
     /// death point (moved into the area). A death point outside the area is moved to the nearest point inside it first. The
@@ -202,6 +203,8 @@ public sealed class GroundLoot
         var cx = Math.Clamp(deathPoint.X, bounds.MinX, bounds.MaxX);
         var cz = Math.Clamp(deathPoint.Z, bounds.MinZ, bounds.MaxZ);
         var grid = new ScatterGrid(Tuning, cx, cz, bounds, blocked);
+        foreach (var lying in _drops)
+            if (lying.Room == pickupRoom) grid.KeepGapFrom(lying.Place.X, lying.Place.Z);
         var landed = new List<GroundDrop>(drops.Count);
         for (var i = 0; i < drops.Count; i++)
         {
@@ -382,6 +385,7 @@ public sealed class GroundLoot
         private readonly GroundBounds _bounds;
         private readonly IReadOnlyList<GroundBounds> _blocked;
         private readonly double _gapSquared;
+        private readonly double _reach;
         private readonly List<(float X, float Z)> _placed = [];
         private List<(float X, float Z)>? _freeByNearness;
         private int _fallbacks;
@@ -397,6 +401,15 @@ public sealed class GroundLoot
             _maxDz = Steps(Math.Floor((bounds.MaxZ - cz) / _step));
             (_cx, _cz, _bounds, _blocked) = (cx, cz, bounds, blocked);
             _gapSquared = (double)tuning.MinDropGap * tuning.MinDropGap;
+            _reach = _n * _step + tuning.MinDropGap;
+        }
+
+        /// <summary>Keeps the gap from a drop already lying at (x, z); one too far from the centre for any draw to come near is left out.</summary>
+        public void KeepGapFrom(float x, float z)
+        {
+            if (_gapSquared <= 0) return;
+            double dx = x - _cx, dz = z - _cz;
+            if (dx * dx + dz * dz <= _reach * _reach) _placed.Add((x, z));
         }
 
         public (float X, float Z) Draw(LootRng rng)

@@ -22,7 +22,7 @@ public partial class GroundLootData : Resource
 
     [Export(PropertyHint.Range, "0.01,1,0.01,suffix:m")] public float ScatterStep { get; set; } = Tuning.ScatterStep;
 
-    /// <summary>Least gap between two drops of one death (0: off).</summary>
+    /// <summary>Least gap between a new drop and every drop of the same death or already lying in its room (0: off).</summary>
     [Export(PropertyHint.Range, "0,20,0.05,suffix:m")] public float MinDropGap { get; set; } = Tuning.MinDropGap;
 
     [Export(PropertyHint.Range, "1,1000,1")] public int MaxThrownDropsPerPlayer { get; set; } = Tuning.MaxThrownDropsPerPlayer;
@@ -36,6 +36,15 @@ public partial class GroundLootData : Resource
 
     /// <summary>Beam colour per rarity, Common first (alpha is ignored).</summary>
     [Export] public Color[] BeamColors { get; set; } = [.. Look.BeamColors.Select(c => new Color(c.R, c.G, c.B))];
+
+    /// <summary>Beam radius (the beam is twice as wide).</summary>
+    [Export(PropertyHint.Range, "0.005,0.5,0.005,suffix:m")] public float BeamRadius { get; set; } = Look.BeamRadius;
+
+    /// <summary>Beam opacity, 0 to 1.</summary>
+    [Export(PropertyHint.Range, "0,1,0.01")] public float BeamAlpha { get; set; } = Look.BeamAlpha;
+
+    /// <summary>Glow of the drop's box in its rarity's colour (emission energy; 0: none).</summary>
+    [Export(PropertyHint.Range, "0,16,0.05")] public float ItemGlow { get; set; } = Look.ItemGlow;
 
     /// <summary>Physics ticks the pick-up line or "Inventory full" stays on the HUD.</summary>
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int CueTicks { get; set; } = Look.CueTicks;
@@ -58,6 +67,9 @@ public partial class GroundLootData : Resource
     public DropLook ToLook() => new()
     {
         DropRadius = DropRadius,
+        BeamRadius = BeamRadius,
+        BeamAlpha = BeamAlpha,
+        ItemGlow = ItemGlow,
         BeamHeights = [.. BeamHeights ?? []],
         BeamColors = [.. (BeamColors ?? []).Select(c => new RgbColor(c.R, c.G, c.B))],
         CueTicks = CueTicks,

@@ -31,8 +31,6 @@ public partial class GroundDrops : Node3D
 
     private const float SettleRayUp = 0.5f;
     private const float SettleRayDown = 100f;
-    private const float BeamRadius = 0.04f;
-    private const float BeamAlpha = 0.55f;
 
     [Export] public GroundLootData? Data { get; set; }
 
@@ -365,11 +363,11 @@ public partial class GroundDrops : Node3D
         {
             var c = _look.BeamColor((Rarity)i);
             var color = new Color(c.R, c.G, c.B);
-            _itemMaterials[i] = new StandardMaterial3D { AlbedoColor = color, EmissionEnabled = true, Emission = color, EmissionEnergyMultiplier = 0.4f };
-            _beamMeshes[i] = new CylinderMesh { TopRadius = BeamRadius, BottomRadius = BeamRadius, Height = _look.BeamHeight((Rarity)i), RadialSegments = 8, Rings = 1 };
+            _itemMaterials[i] = new StandardMaterial3D { AlbedoColor = color, EmissionEnabled = true, Emission = color, EmissionEnergyMultiplier = _look.ItemGlow };
+            _beamMeshes[i] = new CylinderMesh { TopRadius = _look.BeamRadius, BottomRadius = _look.BeamRadius, Height = _look.BeamHeight((Rarity)i), RadialSegments = 8, Rings = 1 };
             _beamMaterials[i] = new StandardMaterial3D
             {
-                AlbedoColor = new Color(c.R, c.G, c.B, BeamAlpha),
+                AlbedoColor = new Color(c.R, c.G, c.B, _look.BeamAlpha),
                 ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
                 Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
                 CullMode = BaseMaterial3D.CullModeEnum.Disabled,

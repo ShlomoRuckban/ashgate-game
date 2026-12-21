@@ -25,8 +25,8 @@ public sealed record GroundLootTuning
     public float ScatterStep { get; init; } = 0.05f;
 
     /// <summary>
-    /// Least horizontal gap between two drops of one death, so they don't overlap: a draw closer than this to a drop already placed
-    /// by the same death is drawn again. 0 turns it off. Twice the drop's size is a good value.
+    /// Least horizontal gap between drops, so they don't overlap: a draw closer than this to a drop already placed by the same death,
+    /// or already lying in the same room, is drawn again. 0 turns it off. Twice the drop's size is a good value.
     /// </summary>
     public float MinDropGap { get; init; } = 0.5f;
 

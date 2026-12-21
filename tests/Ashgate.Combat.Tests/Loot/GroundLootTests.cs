@@ -472,6 +472,41 @@ public class GroundLootTests
     }
 
     [Fact]
+    public void Drops_of_two_deaths_at_one_point_keep_the_minimum_gap_from_each_other()
+    {
+        var gap = new GroundLootTuning().MinDropGap;
+        for (ulong seed = 1; seed <= 300; seed++)
+        {
+            var w = new World();
+            var rng = new LootRng(seed);
+            w.Floor.Scatter(rng, SomeDrops(3), new Vector3(1, 0, 1), Room, 0);
+            w.Floor.Scatter(rng, SomeDrops(3), new Vector3(1, 0, 1), Room, 0);
+            var drops = w.Floor.Drops;
+            Assert.Equal(6, drops.Count);
+            for (var i = 0; i < drops.Count; i++)
+                for (var j = i + 1; j < drops.Count; j++)
+                {
+                    var (dx, dz) = (drops[i].Place.X - drops[j].Place.X, drops[i].Place.Z - drops[j].Place.Z);
+                    Assert.True(MathF.Sqrt(dx * dx + dz * dz) >= gap - 1e-4f, $"seed {seed}: drops {i} and {j} are {MathF.Sqrt(dx * dx + dz * dz):0.000} m apart");
+                }
+        }
+    }
+
+    [Fact]
+    public void A_drop_lying_in_another_room_does_not_push_the_scatter_away()
+    {
+        // The same draws with and without a drop in a neighbouring room give the same places: only the death's own room counts.
+        var own = new GroundBounds(0, 0, 4, 4);
+        var other = new GroundBounds(4.01f, 0, 8, 4);
+        var plain = new World().Floor.Scatter(new LootRng(9), SomeDrops(3), new Vector3(3.9f, 0, 2), own, 0);
+        var w = new World();
+        var lying = w.Floor.Scatter(new LootRng(4), SomeDrops(1), new Vector3(4.1f, 0, 2), other, 0);
+        Assert.True(other.Contains(lying[0].Place.X, lying[0].Place.Z));
+        var beside = w.Floor.Scatter(new LootRng(9), SomeDrops(3), new Vector3(3.9f, 0, 2), own, 0);
+        Assert.Equal(plain.Select(d => d.Place), beside.Select(d => d.Place));
+    }
+
+    [Fact]
     public void When_the_gap_can_not_be_kept_the_fallback_still_places_every_drop_inside_the_area()
     {
         // 1 m by 1 m holds far fewer than 12 drops 0.5 m apart: the rest fall back to the nearest free cells, still inside.

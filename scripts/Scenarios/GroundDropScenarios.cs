@@ -1125,3 +1125,88 @@ public sealed class DungeonLootAreasClearScenario : LootAreasClearScenario
     public override string Name => "dungeon_loot_areas_clear";
     public override string ScenePath => DungeonRun.DungeonScene;
 }
+
+/// <summary>
+/// <c>boss_drops_wait_with_zero_beat</c>: with the results panel's beat at 0 and a boss table that always drops, the panel is due
+/// on the boss's killing tick, while its drops are still being made. On the frame after the kill the drops lie in the final room
+/// and only the banner shows: the panel isn't open and the input gate isn't held.
+/// </summary>
+public sealed class BossDropsWaitWithZeroBeatScenario : Scenario
+{
+    private const int Last = 2400;
+
+    private readonly BossDropsBench _b = new();
+    private string? _after;
+
+    public override string Name => "boss_drops_wait_with_zero_beat";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                _b.Start(ctx, new DropTable
+                {
+                    Rolls = 3,
+                    Entries = [new DropEntry { ItemId = LootBench.Sword, Weight = 1 }],
+                    RarityWeights = [1, 1, 1, 1, 1],
+                });
+                ResultsBench.Results(ctx.Scene).ShowDelayTicks = 0;
+            }, "the boss always drops three swords; the results panel's beat is 0");
+        s.Press(1, InputActions.MoveForward);
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "the run ended", _ => _b.B.EndFrame > 0);
+        s.Check(Last, "on the frame after the kill the drops lay in the final room and only the banner showed", ctx =>
+            {
+                ctx.Log($"run ended on frame {_b.B.EndFrame}; the frame after: {_after ?? "never looked"}");
+                return _after == "drops 3, banner True, open False, gate False, any open False";
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        if (!_b.Step(ctx, out var run) || _after is not null) return;
+        if (ctx.Frame != _b.B.EndFrame + 1) return;
+        var results = ResultsBench.Results(run);
+        _after = $"drops {BossDropsBench.DropsLeft(run)}, banner {results.BannerShown}, open {results.IsOpen}, gate {UiInputGate.IsHeld}, any open {RunEndPanel.AnyOpen}";
+    }
+}
+
+/// <summary>
+/// Two grunts with a table that always drops three swords die at the same point on the same tick in the test room: all six drops
+/// keep the data's minimum gap from each other, so no beam hides inside another kill's.
+/// </summary>
+public sealed class GroundDropTwoKillsKeepGapScenario : Scenario
+{
+    private static readonly Vector3 Death = new(4, 0, 2);
+
+    private readonly List<GroundDrop> _landed = [];
+    private long _firstTick = -1, _secondTick = -1;
+
+    public override string Name => "ground_drop_two_kills_keep_gap";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            GruntBench.Player(ctx).GodMode = true;
+            LootBench.Always(LootBench.Kind("grunt"), LootBench.Sword, Rarity.Common, rolls: 3);
+            _firstTick = (long)Engine.GetPhysicsFrames();
+            _landed.AddRange(LootBench.KillGruntAt(ctx, Death, "GruntA"));
+            _secondTick = (long)Engine.GetPhysicsFrames();
+            _landed.AddRange(LootBench.KillGruntAt(ctx, Death, "GruntB"));
+        }, "two grunts that always drop three swords die at the same point on the same tick")
+        .Check(1, "six drops landed, every pair at least the minimum gap apart", ctx =>
+        {
+            var gap = LootBench.Drops.Floor.Tuning.MinDropGap;
+            var closest = float.PositiveInfinity;
+            for (var i = 0; i < _landed.Count; i++)
+                for (var j = i + 1; j < _landed.Count; j++)
+                    closest = Mathf.Min(closest, new Vector2(_landed[i].Place.X - _landed[j].Place.X, _landed[i].Place.Z - _landed[j].Place.Z).Length());
+            ctx.Log($"ticks {_firstTick} and {_secondTick}; gap {gap}; closest pair {closest:0.000} m; {string.Join("; ", _landed.Select(LootBench.Text))}");
+            return _firstTick == _secondTick && gap > 0 && _landed.Count == 6 && closest >= gap - 1e-3f;
+        })
+        .End(1);
+}

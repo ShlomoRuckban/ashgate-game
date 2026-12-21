@@ -20,6 +20,8 @@ public sealed record DropLook
     public const float MinDropRadius = 0.05f, MaxDropRadius = 1f;
     public const float MinBeamHeight = 0.1f, MaxBeamHeight = 20f;
     public const int MaxCueTicks = 600;
+    public const float MinBeamRadius = 0.005f, MaxBeamRadius = 0.5f;
+    public const float MaxItemGlow = 16f;
 
     public static readonly int RarityCount = Enum.GetValues<Rarity>().Length;
 
@@ -39,6 +41,15 @@ public sealed record DropLook
         new(1f, 0.55f, 0.1f),
     ];
 
+    /// <summary>Beam radius in metres (0.04: a beam 0.08 m wide).</summary>
+    public float BeamRadius { get; init; } = 0.04f;
+
+    /// <summary>Beam opacity, 0 (invisible) to 1 (opaque).</summary>
+    public float BeamAlpha { get; init; } = 0.55f;
+
+    /// <summary>How brightly the drop's box glows in its rarity's colour (emission energy, 0: no glow).</summary>
+    public float ItemGlow { get; init; } = 0.4f;
+
     /// <summary>Physics ticks the "picked up" or "Inventory full" line stays on the HUD.</summary>
     public int CueTicks { get; init; } = 120;
 
@@ -53,7 +64,8 @@ public sealed record DropLook
     public RgbColor BeamColor(Rarity rarity) => BeamColors[(int)rarity];
 
     /// <summary>
-    /// A copy with every bad value at its default and one line per fix: the radius and the cue length in their ranges; one beam
+    /// A copy with every bad value at its default and one line per fix: the radii, the beam alpha, the glow and the cue length in
+    /// their ranges; one beam
     /// height and colour per rarity (a short list is filled from the defaults, a long one cut); each height in range and at least
     /// the one below it (a higher rarity never has a shorter beam); each colour component 0 to 1.
     /// </summary>
@@ -68,6 +80,24 @@ public sealed record DropLook
         {
             found.Add($"{nameof(DropRadius)} {radius} must be {MinDropRadius} to {MaxDropRadius}; using {d.DropRadius}");
             radius = d.DropRadius;
+        }
+        var beamRadius = BeamRadius;
+        if (!float.IsFinite(beamRadius) || beamRadius < MinBeamRadius || beamRadius > MaxBeamRadius)
+        {
+            found.Add($"{nameof(BeamRadius)} {beamRadius} must be {MinBeamRadius} to {MaxBeamRadius}; using {d.BeamRadius}");
+            beamRadius = d.BeamRadius;
+        }
+        var alpha = BeamAlpha;
+        if (!float.IsFinite(alpha) || alpha < 0f || alpha > 1f)
+        {
+            found.Add($"{nameof(BeamAlpha)} {alpha} must be 0 to 1; using {d.BeamAlpha}");
+            alpha = d.BeamAlpha;
+        }
+        var glow = ItemGlow;
+        if (!float.IsFinite(glow) || glow < 0f || glow > MaxItemGlow)
+        {
+            found.Add($"{nameof(ItemGlow)} {glow} must be 0 to {MaxItemGlow}; using {d.ItemGlow}");
+            glow = d.ItemGlow;
         }
         var cue = CueTicks;
         if (cue < 1 || cue > MaxCueTicks)
@@ -117,6 +147,16 @@ public sealed record DropLook
             colors[i] = c;
         }
 
-        return found.Count == 0 ? this : new DropLook { DropRadius = radius, CueTicks = cue, ResultsDelayTicks = resultsDelay, BeamHeights = heights, BeamColors = colors };
+        return found.Count == 0 ? this : new DropLook
+        {
+            DropRadius = radius,
+            BeamRadius = beamRadius,
+            BeamAlpha = alpha,
+            ItemGlow = glow,
+            CueTicks = cue,
+            ResultsDelayTicks = resultsDelay,
+            BeamHeights = heights,
+            BeamColors = colors,
+        };
     }
 }

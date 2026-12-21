@@ -40,6 +40,9 @@ public partial class DropLookTests
             DropRadius = 0f,
             CueTicks = 0,
             ResultsDelayTicks = -1,
+            BeamRadius = 0f,
+            BeamAlpha = 1.5f,
+            ItemGlow = float.NaN,
             BeamHeights = [2f, float.NaN, 1f, 3.5f, 50f],
             BeamColors = [new RgbColor(1.5f, 0, 0), new RgbColor(0, 1, 0), new RgbColor(0, 0, 1), new RgbColor(1, 0, 1), new RgbColor(float.NaN, 0, 0)],
         }.Sanitized(out var problems);
@@ -47,11 +50,12 @@ public partial class DropLookTests
         Assert.Equal(new DropLook().DropRadius, look.DropRadius);
         Assert.Equal(new DropLook().CueTicks, look.CueTicks);
         Assert.Equal(45, look.ResultsDelayTicks);
+        Assert.Equal((0.04f, 0.55f, 0.4f), (look.BeamRadius, look.BeamAlpha, look.ItemGlow));
         // Uncommon NaN -> its default 2; Rare 1 is below 2 -> 2; Mythic 50 -> its default 5.
         Assert.Equal([2f, 2f, 2f, 3.5f, 5f], look.BeamHeights);
         Assert.Equal(new DropLook().BeamColor(Rarity.Common), look.BeamColor(Rarity.Common));
         Assert.Equal(new DropLook().BeamColor(Rarity.Mythic), look.BeamColor(Rarity.Mythic));
-        Assert.Equal(8, problems.Count);
+        Assert.Equal(11, problems.Count);
     }
 
     [Fact]
@@ -62,6 +66,9 @@ public partial class DropLookTests
         var look = new DropLook
         {
             DropRadius = Tres.Float(f, "DropRadius", d.DropRadius),
+            BeamRadius = Tres.Float(f, "BeamRadius", d.BeamRadius),
+            BeamAlpha = Tres.Float(f, "BeamAlpha", d.BeamAlpha),
+            ItemGlow = Tres.Float(f, "ItemGlow", d.ItemGlow),
             CueTicks = Tres.Int(f, "CueTicks", d.CueTicks),
             ResultsDelayTicks = Tres.Int(f, "ResultsDelayTicks", d.ResultsDelayTicks),
             BeamHeights = f.ContainsKey("BeamHeights") ? Floats(f["BeamHeights"]) : d.BeamHeights,
@@ -85,7 +92,9 @@ public partial class DropLookTests
         Assert.Empty(tuningProblems);
         Assert.Equal(d.BeamHeights, look.BeamHeights);
         Assert.Equal(d.BeamColors, look.BeamColors);
-        Assert.Equal((d.DropRadius, d.CueTicks, d.ResultsDelayTicks), (look.DropRadius, look.CueTicks, look.ResultsDelayTicks));
+        Assert.Equal((d.DropRadius, d.BeamRadius, d.BeamAlpha, d.ItemGlow, d.CueTicks, d.ResultsDelayTicks),
+            (look.DropRadius, look.BeamRadius, look.BeamAlpha, look.ItemGlow, look.CueTicks, look.ResultsDelayTicks));
+        Assert.Equal((0.04f, 0.55f, 0.4f), (look.BeamRadius, look.BeamAlpha, look.ItemGlow));
         Assert.Equal(t, tuning);
     }
 

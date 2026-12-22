@@ -392,6 +392,65 @@ public sealed class EnhanceWrathLineCappedScenario : Scenario
         .End(6);
 }
 
+/// <summary>
+/// Gear whose levels add only the Wrath roll says so while the gauge is locked. With the Common shield worn (its levels add only
+/// Wrath ends) and a Common helm (levels add max MP) in the inventory, at level 1: the shield's enhance line ends with the note and
+/// Enhance stays enabled; the helm's line has no note. Once branch A unlocks the gauge, the shield's line drops the note.
+/// </summary>
+public sealed class EnhanceShieldWrathLockedScenario : Scenario
+{
+    private const string Shield = "gear.worn_shield";
+    private long _helm;
+    private string _note = "";
+
+    public override string Name => "enhance_shield_wrath_locked";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            if (!items.Inventory.Catalog.TryGet(Shield, out var shield) || !shield.StatsPerLevel.IsOnlyWrath)
+                throw new ScenarioFailure($"setup: the shipped shield's levels don't add only Wrath ends ({(shield is null ? "missing" : shield.StatsPerLevel)})");
+            GearBench.Equip(player, GearBench.Give(items, Shield).Id);
+            _helm = GearBench.Give(items, "gear.worn_helm").Id;
+            EnhanceBench.GiveStones(items, 3);
+            if (player.SkillProgress is not { } p || p.Wrath.Gauge.IsUnlocked) throw new ScenarioFailure("setup: the Wrath gauge isn't locked");
+            _note = InventoryWindow.WrathOnlyLockedNote(p.Tree.Data.AdvancedLevel);
+        }, "the Common shield worn, a Common helm and 3 stones in the inventory; the gauge locked")
+        .At(1, ctx => InventoryBench.Window(ctx).Open(), "open the window")
+        .At(2, ctx => InventoryBench.SelectWorn(ctx, "off_hand"), "select the worn shield")
+        .Check(3, "the shield's enhance line ends with the locked-Wrath note, and Enhance stays enabled", ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            ctx.Log(EnhanceBench.State(w));
+            return !w.EnhanceButton.Disabled && w.EnhanceInfo.Visible
+                && w.EnhanceInfo.Text == $"Enhance +0 to +1: 100% chance · costs 1 Enhancement Stone (you have 3) · a failure keeps +0{_note}";
+        })
+        .At(4, ctx => InventoryBench.SelectBag(ctx, _helm), "select the helm")
+        .Check(5, "the helm's line has no note", ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            ctx.Log(EnhanceBench.State(w));
+            return w.EnhanceInfo.Visible && w.EnhanceInfo.Text.StartsWith("Enhance +0 to +1:") && !w.EnhanceInfo.Text.Contains(_note);
+        })
+        .At(6, ctx =>
+        {
+            WrathBench.Branch(ctx, SkillSection.BranchA);
+            InventoryBench.SelectWorn(ctx, "off_hand");
+        }, "choose branch A, which unlocks the gauge; select the shield again")
+        .Check(7, "with the gauge unlocked the shield's line has no note", ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            ctx.Log(EnhanceBench.State(w));
+            return w.EnhanceInfo.Visible && w.EnhanceInfo.Text.StartsWith("Enhance +0 to +1:") && !w.EnhanceInfo.Text.Contains(_note);
+        })
+        .At(8, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(8);
+}
+
 #if DEBUG
 /// <summary>
 /// The dev console's <c>enhance &lt;slot&gt; [level]</c>: with the Common helm (4 max MP, one more per level) worn, <c>enhance head 7</c>

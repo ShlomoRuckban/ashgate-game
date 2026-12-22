@@ -20,6 +20,9 @@ public class ShippedItemDataTests(ITestOutputHelper output)
     /// <summary>The least a gear item worn alone at Common +0 changes: a rank-1 skill number, or max MP of the base pool, in percent.</summary>
     private const double MinCommonChangePercent = 3;
 
+    /// <summary>The least going from +0 to the max level moves one number of a gear item worn alone at Mythic, in percent of its +0 value.</summary>
+    private const double MinLevelsChangePercent = 3;
+
     [Fact]
     public void Every_item_file_and_tuning_loads_without_sanitizing_lines()
     {
@@ -239,6 +242,45 @@ public class ShippedItemDataTests(ITestOutputHelper output)
             }
             output.WriteLine($"{item.Id} at Common +0: largest change {bestPercent:F2}% ({best})");
             Assert.True(bestPercent >= MinCommonChangePercent, $"{item.Id} at Common +0 changes nothing by {MinCommonChangePercent}%: at most {bestPercent:F2}% ({best})");
+        }
+    }
+
+    /// <summary>
+    /// Enhancing is felt on each item by itself: worn alone at Mythic (after the gear caps), going from +0 to the max level moves
+    /// some rank-1 skill's damage, MP cost or cooldown, the MP pool or a Wrath roll end by at least <see cref="MinLevelsChangePercent"/>
+    /// of its value at +0.
+    /// </summary>
+    [Fact]
+    public void Every_gear_item_worn_alone_at_mythic_moves_a_number_by_at_least_3_percent_from_plus_0_to_the_max()
+    {
+        var catalog = ShippedItems.Catalog();
+        var max = catalog.Enhancement.MaxLevel;
+        var baseMp = ShippedSkills.Mp().MaxMp;
+        var wrath = ShippedSkills.Wrath();
+        var skills = ShippedSkills.Load(out _).Where(s => !s.IsPassive).ToList();
+        List<(string Name, int Value)> Numbers(ItemData item, int level)
+        {
+            var totals = catalog.Tuning.Capped(catalog.Enhancement.Scaled(item, Rarity.Mythic, level), RuneBoardEffects.None, baseMp).Stats;
+            var (low, high) = catalog.Tuning.PerfectGuardRoll(wrath, new PassiveEffects(), totals);
+            var numbers = new List<(string, int)> { ("MP pool", baseMp + totals.MaxMp), ("Wrath roll low end", low), ("Wrath roll high end", high) };
+            foreach (var skill in skills)
+            {
+                var resolved = skill.Resolve(1, totals.SkillEffects);
+                numbers.AddRange([($"{skill.Id} damage", resolved.TotalDamage), ($"{skill.Id} MP cost", resolved.MpCost), ($"{skill.Id} cooldown", resolved.CooldownTicks)]);
+            }
+            return numbers;
+        }
+
+        foreach (var item in catalog.Items.Where(i => i.Kind == ItemKind.Gear))
+        {
+            var (best, bestPercent) = ("nothing", 0.0);
+            foreach (var ((name, before), (_, after)) in Numbers(item, 0).Zip(Numbers(item, max)))
+            {
+                var percent = before > 0 ? 100.0 * Math.Abs(after - before) / before : 0;
+                if (percent > bestPercent) (best, bestPercent) = ($"{name} {before} -> {after}", percent);
+            }
+            output.WriteLine($"{item.Id} at Mythic +0 to +{max}: largest change {bestPercent:F2}% ({best})");
+            Assert.True(bestPercent >= MinLevelsChangePercent, $"{item.Id} at Mythic +0 to +{max} moves nothing by {MinLevelsChangePercent}%: at most {bestPercent:F2}% ({best})");
         }
     }
 

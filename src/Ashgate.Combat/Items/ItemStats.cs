@@ -35,6 +35,9 @@ public sealed record ItemStats
 
     public bool IsNone => this == None;
 
+    /// <summary>True when it adds something and all of it is the Wrath roll's ends (which do nothing while the gauge is locked).</summary>
+    public bool IsOnlyWrath => !IsNone && this with { WrathRollMinAdd = 0, WrathRollMaxAdd = 0 } == None;
+
     /// <summary>Both added together, each value kept inside the ranges <see cref="Sanitized"/> keeps.</summary>
     public ItemStats Plus(ItemStats other)
     {

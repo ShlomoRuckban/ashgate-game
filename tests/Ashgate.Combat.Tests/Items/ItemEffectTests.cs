@@ -54,6 +54,17 @@ public class ItemEffectTests
     }
 
     [Fact]
+    public void Only_wrath_means_some_wrath_end_and_nothing_else()
+    {
+        Assert.True(new ItemStats { WrathRollMinAdd = 4 }.IsOnlyWrath);
+        Assert.True(new ItemStats { WrathRollMinAdd = 4, WrathRollMaxAdd = 3 }.IsOnlyWrath);
+        Assert.False(ItemStats.None.IsOnlyWrath);
+        Assert.False(new ItemStats { WrathRollMaxAdd = 3, MaxMp = 1 }.IsOnlyWrath);
+        Assert.False(new ItemStats { WrathRollMinAdd = 4, SkillDamagePercent = 1 }.IsOnlyWrath);
+        Assert.False(new ItemStats { SkillCooldownCutPercent = 1 }.IsOnlyWrath);
+    }
+
+    [Fact]
     public void With_passives_and_a_buff_the_item_damage_percent_rounds_once()
     {
         var might = SkillSamples.Might.Sanitized(out var problems);

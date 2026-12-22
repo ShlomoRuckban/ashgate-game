@@ -35,8 +35,8 @@ WrathRollMaxAdd = 30
 
 [sub_resource type="Resource" id="Resource_per_level"]
 script = ExtResource("2_stats")
-WrathRollMinAdd = 6
-WrathRollMaxAdd = 4
+WrathRollMinAdd = 4
+WrathRollMaxAdd = 3
 
 [resource]
 script = ExtResource("1_item")

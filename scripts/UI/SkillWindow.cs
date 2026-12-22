@@ -18,7 +18,7 @@ namespace Ashgate.UI;
 /// and reset buttons. From the advanced level each branch section offers its choose button, confirmed in a second step since
 /// the choice is final; the chosen section opens and the other stays locked. Selecting a learned skill and pressing 1 to 9 puts it in that skillbar slot; each slot has a clear
 /// button. It is a <see cref="GatedPanel"/>: while open the cursor shows and gameplay reads no input. K or Esc closes it
-/// (Esc never opens the menu in the same press). Every change goes through the player's <see cref="SkillTree"/> and
+/// (Esc never opens the menu in the same press); it doesn't open while the inventory window is open. Every change goes through the player's <see cref="SkillTree"/> and
 /// <see cref="Skillbar"/>, which the skillbar HUD and the next skill start read at once. A second tab shows the player's rune
 /// board (<see cref="RuneBoardTab"/>): placing and removing runes goes through the player's <see cref="RuneBoard"/>, refused
 /// during a run, and the player takes the change up at once (<see cref="PlayerController.SyncItems"/>). Placeholder look and
@@ -165,7 +165,7 @@ public partial class SkillWindow : GatedPanel
         Refresh();
     }
 
-    protected override bool CanOpen() => !SystemMenu.IsOpenIn(GetTree()) && Progress is not null;
+    protected override bool CanOpen() => !SystemMenu.IsOpenIn(GetTree()) && !InventoryWindow.IsOpenIn(GetTree()) && Progress is not null;
 
     protected override void ShowPanel(bool shown)
     {

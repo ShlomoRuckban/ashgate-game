@@ -51,6 +51,19 @@ public sealed record EnhanceResult(EnhanceRefusal Refusal, bool Succeeded, int L
 }
 
 /// <summary>
+/// What an attempt would be (<see cref="Enhancement.Offer"/>): <see cref="Refusal"/> (<see cref="EnhanceRefusal.None"/>: it can
+/// be made), the item's level now, the chance to reach the next one, the materials it costs of <see cref="MaterialId"/> and
+/// how many the inventory holds, and the level a failure leaves. Chance and cost are 0 at the max level.
+/// </summary>
+public sealed record EnhanceOffer(EnhanceRefusal Refusal, int Level, int ChancePercent, int Materials, int MaterialsHeld, string MaterialId, int LevelOnFailure)
+{
+    public bool CanAttempt => Refusal == EnhanceRefusal.None;
+
+    /// <summary>True when a failure would also cost a level.</summary>
+    public bool FailureLosesLevel => LevelOnFailure < Level;
+}
+
+/// <summary>
 /// Enhancement attempts (M6 plan, assumption 11) on gear in a player's inventory or worn by them, with the rules of the
 /// catalog's <see cref="ItemCatalog.Enhancement"/>. Each attempt uses up its materials, then makes one roll
 /// (<c>NextBelow(100)</c>) on the player's enhancement generator: success raises the level by one; a failure costs the materials only, or from
@@ -108,21 +121,45 @@ public static class Enhancement
         return Attempt(equipment.Inventory, item, rng, enhanced => equipment.ReplaceWorn(slot, enhanced));
     }
 
-    private static EnhanceResult Attempt(Inventory inventory, ItemInstance item, LootRng rng, Action<ItemInstance> store)
+    /// <summary>
+    /// What an attempt on <paramref name="item"/> (in <paramref name="inventory"/> or worn from it) would be, without rolling:
+    /// why it would be refused, or its chance, its cost and the level a failure leaves. The same checks as the attempt, so a
+    /// button built from it and the request can't disagree.
+    /// </summary>
+    public static EnhanceOffer Offer(Inventory inventory, ItemInstance? item, bool runActive)
     {
+        ArgumentNullException.ThrowIfNull(inventory);
+        var tuning = inventory.Catalog.Enhancement;
+        var level = item?.Level ?? 0;
+        var refusal = item is null ? EnhanceRefusal.EmptySlot : Check(inventory, item, runActive, out _);
+        var below = level < tuning.MaxLevel;
+        return new EnhanceOffer(refusal, level, below ? tuning.ChanceFrom(level) : 0, below ? tuning.MaterialsFrom(level) : 0,
+            inventory.CountOf(tuning.MaterialId), tuning.MaterialId,
+            below && tuning.FailureLosesLevelFrom(level) ? Math.Max(0, level - 1) : level);
+    }
+
+    private static EnhanceRefusal Check(Inventory inventory, ItemInstance item, bool runActive, out ItemData? material)
+    {
+        material = null;
         var catalog = inventory.Catalog;
         var tuning = catalog.Enhancement;
+        if (runActive) return EnhanceRefusal.DuringRun;
         // Never refused in practice: the inventory and equipment hold catalog items only, and the catalog doesn't change.
-        if (!catalog.TryGet(item.DefinitionId, out var definition)) return EnhanceResult.Refused(EnhanceRefusal.UnknownItem, item);
-        if (definition.Kind != ItemKind.Gear) return EnhanceResult.Refused(EnhanceRefusal.NotGear, item);
-        if (item.Level >= tuning.MaxLevel) return EnhanceResult.Refused(EnhanceRefusal.MaxLevel, item);
-        if (tuning.ChanceFrom(item.Level) <= 0) return EnhanceResult.Refused(EnhanceRefusal.NoChance, item);
-        if (!catalog.TryGet(tuning.MaterialId, out var material) || material.Kind != ItemKind.Material)
-            return EnhanceResult.Refused(EnhanceRefusal.UnknownMaterial, item);
-        var cost = tuning.MaterialsFrom(item.Level);
-        if (inventory.CountOf(material.Id) < cost) return EnhanceResult.Refused(EnhanceRefusal.NotEnoughMaterials, item);
+        if (!catalog.TryGet(item.DefinitionId, out var definition)) return EnhanceRefusal.UnknownItem;
+        if (definition.Kind != ItemKind.Gear) return EnhanceRefusal.NotGear;
+        if (item.Level >= tuning.MaxLevel) return EnhanceRefusal.MaxLevel;
+        if (tuning.ChanceFrom(item.Level) <= 0) return EnhanceRefusal.NoChance;
+        if (!catalog.TryGet(tuning.MaterialId, out material) || material.Kind != ItemKind.Material) return EnhanceRefusal.UnknownMaterial;
+        return inventory.CountOf(material.Id) < tuning.MaterialsFrom(item.Level) ? EnhanceRefusal.NotEnoughMaterials : EnhanceRefusal.None;
+    }
 
-        inventory.RemoveMaterials(material.Id, cost);
+    private static EnhanceResult Attempt(Inventory inventory, ItemInstance item, LootRng rng, Action<ItemInstance> store)
+    {
+        if (Check(inventory, item, runActive: false, out var material) is var refusal and not EnhanceRefusal.None)
+            return EnhanceResult.Refused(refusal, item);
+        var tuning = inventory.Catalog.Enhancement;
+        var cost = tuning.MaterialsFrom(item.Level);
+        inventory.RemoveMaterials(material!.Id, cost);
         var (succeeded, level) = Roll(tuning, item.Level, rng);
         var after = item;
         if (level != item.Level)

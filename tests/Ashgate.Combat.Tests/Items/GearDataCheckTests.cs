@@ -126,18 +126,24 @@ public class GearDataCheckTests(ITestOutputHelper output)
 
     /// <summary>
     /// The data rule that keeps MP sustain safe for any mix: no item at any rarity and no set at any piece count cuts MP costs more
-    /// than cooldowns, so items never make the pool last longer than it does without them (only max MP moves it).
+    /// than cooldowns, so items never make the pool last longer than it does without them (only max MP moves it). Gear is checked
+    /// at every enhancement level from +0 to the max, since each level adds the item's own flat amounts.
     /// </summary>
     [Fact]
     public void Every_item_and_set_step_cuts_mp_costs_no_more_than_cooldowns()
     {
-        foreach (var item in ShippedItems.Catalog().Items.Where(i => i.Kind is ItemKind.Gear or ItemKind.Rune))
+        var catalog = ShippedItems.Catalog();
+        var checkedLevels = 0;
+        foreach (var item in catalog.Items.Where(i => i.Kind is ItemKind.Gear or ItemKind.Rune))
             foreach (var rarity in Rarities.All)
-            {
-                var stats = item.Kind == ItemKind.Rune ? item.Rune!.StatsAt(rarity) : item.StatsAt(rarity);
-                Assert.True(stats.SkillMpCostCutPercent <= stats.SkillCooldownCutPercent,
-                    $"{item.Id} {rarity}: MP cut {stats.SkillMpCostCutPercent}% over cooldown cut {stats.SkillCooldownCutPercent}%");
-            }
+                for (var level = 0; level <= (item.Kind == ItemKind.Gear ? catalog.Enhancement.MaxLevel : 0); level++)
+                {
+                    var stats = item.Kind == ItemKind.Rune ? item.Rune!.StatsAt(rarity) : catalog.Enhancement.Scaled(item, rarity, level);
+                    checkedLevels += level > 0 ? 1 : 0;
+                    Assert.True(stats.SkillMpCostCutPercent <= stats.SkillCooldownCutPercent,
+                        $"{item.Id} {rarity} +{level}: MP cut {stats.SkillMpCostCutPercent}% over cooldown cut {stats.SkillCooldownCutPercent}%");
+                }
+        Assert.True(checkedLevels > 0, "no gear level above +0 was checked");
         foreach (var set in ShippedItems.Sets().Sets)
             foreach (var pieces in RuneSetData.Pieces)
             {

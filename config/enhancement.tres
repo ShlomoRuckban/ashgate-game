@@ -8,5 +8,4 @@ MaxLevel = 10
 MaterialId = "material.enhancement_stone"
 ChancePercent = PackedInt32Array(100, 92, 83, 75, 67, 58, 50, 42, 33, 25)
 MaterialsPerAttempt = PackedInt32Array(1)
-StatPercentPerLevel = 10
 LevelLossFromTarget = 6

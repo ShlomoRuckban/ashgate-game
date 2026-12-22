@@ -42,6 +42,12 @@ public sealed partial record ItemData
     /// </summary>
     public IReadOnlyList<ItemStats?> Stats { get; init; } = [];
 
+    /// <summary>
+    /// What each enhancement level adds to gear's stats, the same at every rarity (<see cref="EnhancementTuning.Scaled"/>); none
+    /// for materials and runes.
+    /// </summary>
+    public ItemStats StatsPerLevel { get; init; } = ItemStats.None;
+
     /// <summary>A rune's skill, set and effect per rarity; required for runes, null for gear and materials.</summary>
     public RuneData? Rune { get; init; }
 
@@ -121,6 +127,7 @@ public sealed partial record ItemData
         }
 
         var stats = Stats ?? [];
+        var perLevel = StatsPerLevel ?? ItemStats.None;
         var slot = Slot ?? "";
         int maxStack;
         if (Kind == ItemKind.Material)
@@ -141,6 +148,7 @@ public sealed partial record ItemData
         if (Kind != ItemKind.Gear)
         {
             if (stats.Any(s => s is { IsNone: false })) return Refuse($"a {Kind} has no {nameof(Stats)} (only gear does)");
+            if (!perLevel.IsNone) return Refuse($"a {Kind} has no {nameof(StatsPerLevel)} (only gear does)");
             stats = [];
             if (slot.Length > 0)
             {
@@ -164,6 +172,7 @@ public sealed partial record ItemData
             }
             stats = filled;
             if (filled.All(s => s!.IsNone)) Add($"gear has no {nameof(Stats)} at any rarity, so it changes nothing");
+            perLevel = perLevel.Sanitized($"{Id} {nameof(StatsPerLevel)}", found.Add);
         }
 
         var rune = Rune;
@@ -186,6 +195,7 @@ public sealed partial record ItemData
             MaxStack = maxStack,
             Slot = slot,
             Stats = stats,
+            StatsPerLevel = perLevel,
             Rune = rune,
         };
         return true;

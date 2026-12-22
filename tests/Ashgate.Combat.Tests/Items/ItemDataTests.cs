@@ -89,6 +89,7 @@ public class ItemDataTests
         { "negative stat", Sword with { Stats = [new ItemStats { MaxMp = -1, SkillDamagePercent = 1 }] }, "Common stats MaxMp -1 must be 0 to 10000; using 0" },
         { "percent above 100", Sword with { Stats = [new ItemStats { SkillCooldownCutPercent = 101 }] }, "Common stats SkillCooldownCutPercent 101 must be 0 to 100; using 100" },
         { "too many rarities", Sword with { Stats = [.. Sword.Stats, null, new ItemStats { MaxMp = 99 }] }, "Stats has 6 entries, one per rarity at most (5); the rest are dropped" },
+        { "negative amount per level", Sword with { StatsPerLevel = new ItemStats { MaxMp = 1, WrathRollMinAdd = -3 } }, "StatsPerLevel WrathRollMinAdd -3 must be 0 to 10000; using 0" },
     };
 
     [Theory]
@@ -112,6 +113,8 @@ public class ItemDataTests
         { "gear in an unknown slot", Sword with { Slot = "ring" }, "gear Slot 'ring' must be one of" },
         { "material with stats", Ore with { Stats = [new ItemStats { MaxMp = 1 }] }, "a Material has no Stats (only gear does)" },
         { "rune with stats", Rune with { Stats = [null, new ItemStats { SkillDamagePercent = 1 }] }, "a Rune has no Stats (only gear does)" },
+        { "material with an amount per level", Ore with { StatsPerLevel = new ItemStats { MaxMp = 1 } }, "a Material has no StatsPerLevel (only gear does)" },
+        { "rune with an amount per level", Rune with { StatsPerLevel = new ItemStats { SkillDamagePercent = 1 } }, "a Rune has no StatsPerLevel (only gear does)" },
         {
             "stats falling with rarity",
             Sword with { Stats = [new ItemStats { MaxMp = 10, SkillDamagePercent = 1 }, new ItemStats { MaxMp = 20 }] },

@@ -51,6 +51,22 @@ public sealed record ItemStats
         };
     }
 
+    /// <summary>Every value times <paramref name="factor"/> (0 or more), kept inside the ranges <see cref="Plus"/> keeps.</summary>
+    public ItemStats Times(int factor)
+    {
+        factor = Math.Max(0, factor);
+        int Scale(int value) => (int)Math.Clamp((long)value * factor, int.MinValue, int.MaxValue);
+        return None.Plus(new ItemStats
+        {
+            MaxMp = Scale(MaxMp),
+            SkillDamagePercent = Scale(SkillDamagePercent),
+            SkillMpCostCutPercent = Scale(SkillMpCostCutPercent),
+            SkillCooldownCutPercent = Scale(SkillCooldownCutPercent),
+            WrathRollMinAdd = Scale(WrathRollMinAdd),
+            WrathRollMaxAdd = Scale(WrathRollMaxAdd),
+        });
+    }
+
     /// <summary>True when no value is below <paramref name="other"/>'s.</summary>
     public bool IsAtLeast(ItemStats other)
     {
@@ -119,13 +135,14 @@ public sealed record ItemSkillEffect(int DamagePercent, int MpCostCutPercent, in
     public override int CooldownTicks(SkillData skill, int cooldownTicks) => AppliesTo(skill?.Id) ? Cut(cooldownTicks, CooldownCutPercent) : cooldownTicks;
 
     /// <summary>
-    /// <paramref name="value"/> lowered by <paramref name="percent"/> (0 to 100), rounded up, so the cut never takes off more
-    /// than its percent (20% off 4 stays 4, never 3). A value of 0 or less is returned as it is.
+    /// <paramref name="value"/> lowered by <paramref name="percent"/> (0 to 100), the result rounded to the nearest whole number
+    /// (halves up, so a cut never takes off more than half a point over its percent): 20% off 4 is 3, 10% off 5 stays 5.
+    /// A value of 0 or less is returned as it is.
     /// </summary>
     public static int Cut(int value, int percent)
     {
         if (value <= 0) return value;
         var kept = 100 - Math.Clamp(percent, 0, ItemStats.MaxPercent);
-        return (int)(((long)value * kept + 99) / 100);
+        return (int)(((long)value * kept + 50) / 100);
     }
 }

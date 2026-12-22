@@ -15,7 +15,8 @@ namespace Ashgate.UI;
 /// Autoload. The inventory window on I (<see cref="InputActions.Inventory"/>): the local player's inventory grid, the equipment
 /// slots, the selected item's stats, and the worn gear's totals after the gear caps with the perfect-guard Wrath roll. Click an
 /// item to select it; Equip, Unequip, Drop (to the floor at the player's feet, through <see cref="GroundDrops.Throw"/>; refused
-/// once the run has failed or a run end panel is open, since leaving the dungeon clears the floor) and Split
+/// once the run has failed or a run end panel is open, since leaving the dungeon clears the floor), Split and Enhance (gear,
+/// outside a dungeon run, rolled on the player's one enhancement generator for the session)
 /// act on the selection, Drop and Split on the count in the count box. No drag and drop. It is a <see cref="GatedPanel"/>: while
 /// open the cursor shows and gameplay reads no input. I or Esc closes it. It never opens over the skill window, nor the skill
 /// window over it. Worn gear changes go through the player's <see cref="Equipment"/> and the player takes them up at once
@@ -38,7 +39,7 @@ public partial class InventoryWindow : GatedPanel
     private readonly VBoxContainer _wornBox = new() { Name = "Worn" };
     private readonly List<Button> _bagButtons = [];
     private readonly List<Button> _wornButtons = [];
-    private (PlayerItems?, int, int, int, long?, ItemTotals?, (int, int), int, bool, bool) _shownState;
+    private (PlayerItems?, int, int, int, long?, ItemTotals?, (int, int), int, bool, bool, (bool, bool), bool) _shownState;
 
     /// <summary>"N of M slots free".</summary>
     public Label SlotsLabel { get; } = new() { Name = "Slots" };
@@ -65,6 +66,15 @@ public partial class InventoryWindow : GatedPanel
     public Button DropButton { get; } = new() { Name = "Drop", Text = "Drop", FocusMode = Control.FocusModeEnum.None };
 
     public Button SplitButton { get; } = new() { Name = "Split", Text = "Split", FocusMode = Control.FocusModeEnum.None };
+
+    /// <summary>One enhancement attempt on the selected gear; disabled with its reason as the tooltip when it would be refused.</summary>
+    public Button EnhanceButton { get; } = new() { Name = "Enhance", Text = "Enhance", FocusMode = Control.FocusModeEnum.None };
+
+    /// <summary>For selected gear: its level, the next attempt's chance and cost, the materials held and what a failure costs; else hidden.</summary>
+    public Label EnhanceInfo { get; } = new() { Name = "EnhanceInfo", Visible = false, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+
+    /// <summary>What an attempt on the selected item would be now, or null with nothing selected.</summary>
+    public EnhanceOffer? Offer { get; private set; }
 
     public Button CloseButton { get; } = new() { Name = "Close", Text = "Close", FocusMode = Control.FocusModeEnum.None };
 
@@ -249,6 +259,76 @@ public partial class InventoryWindow : GatedPanel
         Redraw();
     }
 
+    /// <summary>
+    /// One enhancement attempt on the selected gear, in the inventory or worn, paid from the inventory and rolled on the player's
+    /// enhancement generator for the session (<see cref="ItemSession.EnhancementOf"/>), and says what happened.
+    /// </summary>
+    public void EnhanceSelected()
+    {
+        if (Player is not { } player || Items is not { } items || SelectedItem(items) is not { } item) return;
+        var rng = LootSession.Current.EnhancementOf(player.PlayerId);
+        var result = BagSlotOf(items) is { } slot
+            ? Enhancement.TryEnhance(items.Inventory, slot, rng, RunActive)
+            : Enhancement.TryEnhanceWorn(items.Equipment, WornSlotOf(items)!, rng, RunActive);
+        // A worn item's new level reaches max MP and the next skill's numbers at once, as an equip does.
+        player.SyncItems();
+        Message.Text = EnhanceResultText(NameOf(items, item), result, MaterialName(items.Inventory.Catalog));
+        Redraw();
+    }
+
+    /// <summary>What an attempt did (placeholder text).</summary>
+    public static string EnhanceResultText(string name, EnhanceResult result, string material)
+    {
+        if (!result.Attempted) return $"{name} can't be enhanced: {EnhanceRefusalText(result.Refusal)}.";
+        var outcome = result.Succeeded ? $"success, now +{result.LevelAfter}"
+            : result.LevelAfter < result.LevelBefore ? $"failed, drops to +{result.LevelAfter}" : $"failed, stays +{result.LevelAfter}";
+        return $"{name} +{result.LevelBefore} to +{result.LevelBefore + 1}: {outcome}. Used {result.MaterialsUsed} {material}.";
+    }
+
+    /// <summary>The enhance line for selected gear (placeholder text).</summary>
+    public static string EnhanceInfoText(EnhanceOffer offer, string material) => offer.Refusal switch
+    {
+        EnhanceRefusal.MaxLevel => $"Enhance: +{offer.Level} is the highest level.",
+        EnhanceRefusal.NoChance => $"Enhance: no chance to reach +{offer.Level + 1}.",
+        _ => $"Enhance +{offer.Level} to +{offer.Level + 1}: {offer.ChancePercent}% chance · costs {offer.Materials} {material} (you have {offer.MaterialsHeld}) · "
+            + (offer.FailureLosesLevel ? $"a failure drops it to +{offer.LevelOnFailure}" : $"a failure keeps +{offer.Level}"),
+    };
+
+    /// <summary>Placeholder text for an enhancement refusal (PROVENANCE.md); the run gate shares the rune board's text.</summary>
+    public static string EnhanceRefusalText(EnhanceRefusal refusal) => refusal switch
+    {
+        EnhanceRefusal.DuringRun => NotDuringRunText,
+        EnhanceRefusal.MaxLevel => "already at the highest level",
+        EnhanceRefusal.NoChance => "no chance to reach the next level",
+        EnhanceRefusal.NotEnoughMaterials => "not enough enhancement materials",
+        EnhanceRefusal.NotGear => "only gear can be enhanced",
+        EnhanceRefusal.UnknownMaterial => "the enhancement material is missing from the item data",
+        EnhanceRefusal.EmptySlot or EnhanceRefusal.NoSuchSlot => "the slot is empty",
+        EnhanceRefusal.UnknownEquipmentSlot => "it has no equipment slot",
+        EnhanceRefusal.UnknownItem => "unknown item",
+        var other => other.ToString(),
+    };
+
+    /// <summary>
+    /// The run gate's one text, for the rune board's <see cref="ItemRefusal.RunActive"/> and enhancement's
+    /// <see cref="EnhanceRefusal.DuringRun"/> (placeholder).
+    /// </summary>
+    public const string NotDuringRunText = "not during a dungeon run";
+
+    /// <summary>
+    /// Enhancing is refused from the moment the dungeon run starts until its scene is left, the results panel included (M6 plan,
+    /// assumption 11: outside a run only).
+    /// </summary>
+    private static bool RunActive => DungeonRun.Current?.Run is not null;
+
+    private static string MaterialName(ItemCatalog catalog) =>
+        catalog.TryGet(catalog.Enhancement.MaterialId, out var material) && material.Name.Length > 0 ? material.Name : catalog.Enhancement.MaterialId;
+
+    private static string Capitalized(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
+    private ItemInstance? SelectedItem(PlayerItems items) =>
+        BagSlotOf(items) is { } slot ? items.Inventory.Slots[slot] : WornSlotOf(items) is { } worn ? items.Equipment.In(worn) : null;
+
     /// <summary>After a drop or split the count box offers the selected stack's new size, all of it.</summary>
     private void ResetCount(PlayerItems items)
     {
@@ -299,12 +379,17 @@ public partial class InventoryWindow : GatedPanel
         ItemRefusal.EmptySlot => "the slot is empty",
         ItemRefusal.UnknownEquipmentSlot => "it has no equipment slot",
         ItemRefusal.UnknownItem => "unknown item",
+        ItemRefusal.RunActive => NotDuringRunText,
         var other => other.ToString(),
     };
 
     /// <summary>An equipment slot id as shown, for example "off_hand" as "Off hand" (placeholder text).</summary>
     public static string SlotName(string slot) =>
         string.IsNullOrEmpty(slot) ? "no slot" : char.ToUpperInvariant(slot[0]) + slot[1..].Replace('_', ' ');
+
+    /// <summary>The perfect-guard roll line, each end its Wrath cap cut marked " (capped)" (placeholder text).</summary>
+    public static string WrathText((int Min, int Max) range, (bool Low, bool High) capped) =>
+        $"Perfect-guard Wrath roll now: {range.Min}{(capped.Low ? " (capped)" : "")} to {range.Max}{(capped.High ? " (capped)" : "")} (with passives and runes, after caps)";
 
     /// <summary>The worn gear's totals, each value the gear caps cut marked " (capped)" (placeholder text).</summary>
     public static string TotalsText(GearTotals totals)
@@ -356,7 +441,7 @@ public partial class InventoryWindow : GatedPanel
         if (player.Items is not { } items) return;
         if (SelectedId is { } id && !items.Inventory.Holds(id)) SelectedId = null;
         var state = (items, items.Inventory.Revision, items.Equipment.Revision, items.Equipment.Level, SelectedId, player.ItemTotals,
-            player.PerfectGuardRange, TypedCount(), FloorClosing, WrathUnlocked(player));
+            player.PerfectGuardRange, TypedCount(), FloorClosing, WrathUnlocked(player), player.PerfectGuardRangeCapped, RunActive);
         if (state == _shownState) return;
         _shownState = state;
 
@@ -367,8 +452,7 @@ public partial class InventoryWindow : GatedPanel
         ShowBag(items, shown);
         ShowWorn(items, shown);
         TotalsLabel.Text = TotalsText(shown.Totals);
-        var (low, high) = player.PerfectGuardRange;
-        WrathLabel.Text = WrathUnlocked(player) ? $"Perfect-guard Wrath roll now: {low} to {high} (with passives and runes, after caps)" : WrathLockedText;
+        WrathLabel.Text = WrathUnlocked(player) ? WrathText(player.PerfectGuardRange, player.PerfectGuardRangeCapped) : WrathLockedText;
         ShowSelection(items, shown);
     }
 
@@ -388,7 +472,7 @@ public partial class InventoryWindow : GatedPanel
                 button.TooltipText = "";
                 continue;
             }
-            button.Text = item.Count > 1 ? $"{NameOf(items, item)} x{item.Count}" : NameOf(items, item);
+            button.Text = item.Count > 1 ? $"{NameOf(items, item)} x{item.Count}" : item.Level > 0 ? $"{NameOf(items, item)} +{item.Level}" : NameOf(items, item);
             button.TooltipText = $"{NameOf(items, item)} ({item.Rarity})";
             button.AddThemeColorOverride("font_color", RarityColor(item.Rarity));
             button.AddThemeColorOverride("font_pressed_color", RarityColor(item.Rarity));
@@ -437,6 +521,13 @@ public partial class InventoryWindow : GatedPanel
         SplitButton.Disabled = stack == 0 || TypedCount() >= stack;
         SplitButton.TooltipText = stack == 0 ? "Only a stack of 2 or more splits" : SplitButton.Disabled ? SplitCountText : "Into the first free slot";
         CountBox.Editable = bag?.Item is { Count: > 1 };
+
+        var offer = item is null ? null : Enhancement.Offer(items.Inventory, item, RunActive);
+        Offer = offer;
+        EnhanceButton.Disabled = offer is not { CanAttempt: true };
+        EnhanceButton.TooltipText = offer is null ? "Select gear" : offer.CanAttempt ? "Try to raise it one level" : Capitalized(EnhanceRefusalText(offer.Refusal));
+        EnhanceInfo.Visible = offer is not null && definition is { Kind: ItemKind.Gear };
+        EnhanceInfo.Text = EnhanceInfo.Visible ? EnhanceInfoText(offer!, MaterialName(items.Inventory.Catalog)) : "";
 
         if (item is null)
         {
@@ -578,6 +669,8 @@ public partial class InventoryWindow : GatedPanel
         box.AddChild(Details);
         Reason.Modulate = Amber;
         box.AddChild(Reason);
+        EnhanceInfo.AddThemeFontSizeOverride("font_size", 13);
+        box.AddChild(EnhanceInfo);
 
         Message.CustomMinimumSize = new Vector2(0, 22);
         Message.Modulate = new Color(1f, 0.85f, 0.55f);
@@ -596,6 +689,8 @@ public partial class InventoryWindow : GatedPanel
         buttons.AddChild(DropButton);
         SplitButton.Pressed += SplitSelected;
         buttons.AddChild(SplitButton);
+        EnhanceButton.Pressed += EnhanceSelected;
+        buttons.AddChild(EnhanceButton);
         buttons.AddChild(new Control { Name = "Gap", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
         CloseButton.Pressed += Close;
         buttons.AddChild(CloseButton);

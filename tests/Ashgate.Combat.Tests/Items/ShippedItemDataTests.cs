@@ -17,8 +17,8 @@ public class ShippedItemDataTests(ITestOutputHelper output)
     /// <summary>Most rolls one enemy's table may make per death (estimate).</summary>
     private const int MaxEnemyRolls = 10;
 
-    /// <summary>The smallest stat a gear item must have at Common, so +1 (10%) moves a number instead of rounding away.</summary>
-    private const int MinCommonStat = 5;
+    /// <summary>The least a gear item worn alone at Common +0 changes: a rank-1 skill number, or max MP of the base pool, in percent.</summary>
+    private const double MinCommonChangePercent = 3;
 
     [Fact]
     public void Every_item_file_and_tuning_loads_without_sanitizing_lines()
@@ -88,7 +88,7 @@ public class ShippedItemDataTests(ITestOutputHelper output)
             var others = ItemStats.None;
             foreach (var slot in catalog.Tuning.EquipmentSlots.Where(s => s != item.Slot))
             {
-                var stats = gear.Where(i => i.Slot == slot).Select(i => catalog.Enhancement.Scaled(i.StatsAt(Rarity.Mythic), max)).ToList();
+                var stats = gear.Where(i => i.Slot == slot).Select(i => catalog.Enhancement.Scaled(i, Rarity.Mythic, max)).ToList();
                 if (stats.Count == 0) continue;
                 others = others.Plus(new ItemStats
                 {
@@ -102,7 +102,7 @@ public class ShippedItemDataTests(ITestOutputHelper output)
             }
             int[] Totals(int level)
             {
-                var sum = others.Plus(catalog.Enhancement.Scaled(item.StatsAt(Rarity.Mythic), level));
+                var sum = others.Plus(catalog.Enhancement.Scaled(item, Rarity.Mythic, level));
                 var totals = catalog.Tuning.Capped(sum, RuneBoardEffects.None, ShippedSkills.Mp().MaxMp).Stats;
                 var (low, high) = catalog.Tuning.PerfectGuardRoll(wrath, passives, totals);
                 return [totals.MaxMp, totals.SkillDamagePercent, totals.SkillMpCostCutPercent, totals.SkillCooldownCutPercent, low, high];
@@ -195,19 +195,102 @@ public class ShippedItemDataTests(ITestOutputHelper output)
         Assert.Equal(ItemKind.Material, material.Kind);
     }
 
-    /// <summary>A stat below 5 doesn't move at +1 (10% of 4 rounds away), so enhancement would show nothing.</summary>
+    /// <summary>No enhancement level is wasted: each one adds the item's flat amount per level, so it raises a stat at every rarity.</summary>
     [Fact]
-    public void Every_gear_item_has_a_stat_of_at_least_five_at_common_so_plus_one_moves_it()
+    public void Every_level_from_plus_1_to_the_max_raises_a_stat_of_every_gear_item_at_every_rarity()
     {
         var catalog = ShippedItems.Catalog();
+        var max = catalog.Enhancement.MaxLevel;
+        foreach (var item in catalog.Items.Where(i => i.Kind == ItemKind.Gear))
+            foreach (var rarity in Rarities.All)
+                for (var level = 1; level <= max; level++)
+                {
+                    var (lower, higher) = (Values(catalog.Enhancement.Scaled(item, rarity, level - 1)), Values(catalog.Enhancement.Scaled(item, rarity, level)));
+                    Assert.True(higher.Zip(lower).All(p => p.First >= p.Second) && higher.Zip(lower).Any(p => p.First > p.Second),
+                        $"{item.Id} {rarity}: +{level} [{string.Join(", ", higher)}] doesn't raise a stat over +{level - 1} [{string.Join(", ", lower)}]");
+                }
+    }
+
+    /// <summary>
+    /// A first item is felt: worn alone at Common +0 (after the gear caps), each one changes some rank-1 skill's damage, MP cost
+    /// or cooldown by at least <see cref="MinCommonChangePercent"/>, or adds at least that share of the base MP pool.
+    /// </summary>
+    [Fact]
+    public void Every_gear_item_worn_alone_at_common_plus_0_changes_a_rank_1_skill_number_or_max_mp_by_at_least_3_percent()
+    {
+        var catalog = ShippedItems.Catalog();
+        var baseMp = ShippedSkills.Mp().MaxMp;
+        var skills = ShippedSkills.Load(out _).Where(s => !s.IsPassive).ToList();
         foreach (var item in catalog.Items.Where(i => i.Kind == ItemKind.Gear))
         {
-            var common = item.StatsAt(Rarity.Common);
-            var plusOne = catalog.Enhancement.Scaled(common, 1);
-            Assert.True(Values(common).Max() >= MinCommonStat, $"{item.Id}: largest Common stat {Values(common).Max()}, below {MinCommonStat}");
-            Assert.True(Values(plusOne).Zip(Values(common)).Any(p => p.First > p.Second), $"{item.Id}: +1 moves no stat");
+            var totals = catalog.Tuning.Capped(catalog.Enhancement.Scaled(item, Rarity.Common, 0), RuneBoardEffects.None, baseMp).Stats;
+            var (best, bestPercent) = ("max MP", 100.0 * totals.MaxMp / baseMp);
+            foreach (var skill in skills)
+            {
+                var (plain, worn) = (skill.Resolve(1), skill.Resolve(1, totals.SkillEffects));
+                foreach (var (name, before, after) in new[]
+                {
+                    ("damage", plain.TotalDamage, worn.TotalDamage), ("MP cost", plain.MpCost, worn.MpCost), ("cooldown", plain.CooldownTicks, worn.CooldownTicks),
+                })
+                {
+                    var percent = before > 0 ? 100.0 * Math.Abs(after - before) / before : 0;
+                    if (percent > bestPercent) (best, bestPercent) = ($"{skill.Id} {name} {before} -> {after}", percent);
+                }
+            }
+            output.WriteLine($"{item.Id} at Common +0: largest change {bestPercent:F2}% ({best})");
+            Assert.True(bestPercent >= MinCommonChangePercent, $"{item.Id} at Common +0 changes nothing by {MinCommonChangePercent}%: at most {bestPercent:F2}% ({best})");
         }
     }
+
+    /// <summary>
+    /// No worn item is wasted at the top: with every slot at Mythic and the max level, Steady Resolve at rank 5 and the Ember Vow
+    /// 3-piece (whose Wrath ends push the roll toward its caps), taking off any one item changes every capped total it adds to
+    /// (max MP, each skill percent, each Wrath roll end after its cap), for every mix of one item per slot.
+    /// </summary>
+    [Fact]
+    public void At_mythic_max_taking_off_any_worn_item_changes_each_capped_total_it_carries()
+    {
+        var catalog = ShippedItems.Catalog();
+        var max = catalog.Enhancement.MaxLevel;
+        var resolve = ShippedSkills.Load(out _).Single(s => s.Id == "warrior.steady_resolve");
+        Assert.Equal(5, resolve.MaxRank);
+        var passives = resolve.PassiveAt(5);
+        Assert.True(ShippedItems.Sets().TryGet("set.ember_vow", out var vow));
+        var sets = vow.BonusFor(3);
+        Assert.True(sets.WrathRollMinAdd > 0 && sets.WrathRollMaxAdd > 0, $"Ember Vow 3-piece {sets}");
+        var wrath = ShippedSkills.Wrath();
+        var baseMp = ShippedSkills.Mp().MaxMp;
+        int[] Totals(IEnumerable<ItemStats> gear)
+        {
+            var totals = catalog.Tuning.Capped(gear.Aggregate(ItemStats.None, (sum, s) => sum.Plus(s)), sets, null, baseMp).Stats;
+            var (low, high) = catalog.Tuning.PerfectGuardRoll(wrath, passives, totals);
+            return [totals.MaxMp, totals.SkillDamagePercent, totals.SkillMpCostCutPercent, totals.SkillCooldownCutPercent, low, high];
+        }
+
+        var mixes = new List<List<ItemData>> { new() };
+        foreach (var slot in catalog.Tuning.EquipmentSlots)
+        {
+            var choices = catalog.Items.Where(i => i.Kind == ItemKind.Gear && i.Slot == slot).ToList();
+            if (choices.Count > 0) mixes = mixes.SelectMany(m => choices.Select(c => new List<ItemData>(m) { c })).ToList();
+        }
+        foreach (var mix in mixes)
+        {
+            var worn = mix.Select(i => catalog.Enhancement.Scaled(i, Rarity.Mythic, max)).ToList();
+            var all = Totals(worn);
+            output.WriteLine($"[{string.Join(" ", mix.Select(i => i.Id))}] at Mythic +{max}: [{string.Join(", ", all)}]");
+            for (var i = 0; i < mix.Count; i++)
+            {
+                var without = Totals(worn.Where((_, j) => j != i));
+                var carried = Values(worn[i]);
+                for (var k = 0; k < carried.Length; k++)
+                    if (carried[k] > 0)
+                        Assert.True(without[k] < all[k], $"{mix[i].Id} at Mythic +{max}: taking it off leaves {TotalNames[k]} at {all[k]} "
+                            + $"(with [{string.Join(", ", all)}], without [{string.Join(", ", without)}])");
+            }
+        }
+    }
+
+    private static readonly string[] TotalNames = ["max MP", "skill damage", "MP cost cut", "cooldown cut", "Wrath roll low end", "Wrath roll high end"];
 
     /// <summary>A rarer copy of an item is never just the same item: each step up raises at least one stat and lowers none.</summary>
     [Fact]

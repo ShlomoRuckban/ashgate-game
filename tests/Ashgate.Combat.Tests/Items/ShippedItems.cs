@@ -58,7 +58,6 @@ internal static partial class ShippedItems
             MaterialId = Tres.Str(f, "MaterialId", d.MaterialId),
             ChancePercent = f.ContainsKey("ChancePercent") ? Tres.Ints(f, "ChancePercent") : d.ChancePercent,
             MaterialsPerAttempt = f.ContainsKey("MaterialsPerAttempt") ? Tres.Ints(f, "MaterialsPerAttempt") : d.MaterialsPerAttempt,
-            StatPercentPerLevel = Tres.Int(f, "StatPercentPerLevel", d.StatPercentPerLevel),
             LevelLossFromTarget = Tres.Int(f, "LevelLossFromTarget", d.LevelLossFromTarget),
         };
     }
@@ -88,6 +87,7 @@ internal static partial class ShippedItems
                 MaxStack = maxStack == 0 ? null : maxStack,
                 Slot = Tres.Str(f, "Slot", ""),
                 Stats = Entries(file, f, "Stats").Select(s => s is null ? null : Tres.Fill(new ItemStats(), s)).ToList(),
+                StatsPerLevel = Entries(file, f, "StatsPerLevel").SingleOrDefault() is { } perLevel ? Tres.Fill(new ItemStats(), perLevel) : ItemStats.None,
                 Rune = !hasRune ? null : new RuneData
                 {
                     SkillId = Tres.Str(f, "RuneSkillId", ""),
@@ -210,7 +210,7 @@ internal static partial class ShippedItems
         foreach (var slot in catalog.Tuning.EquipmentSlots)
         {
             var stats = catalog.Items.Where(i => i.Kind == ItemKind.Gear && i.Slot == slot)
-                .Select(i => catalog.Enhancement.Scaled(i.StatsAt(rarity), at)).ToList();
+                .Select(i => catalog.Enhancement.Scaled(i, rarity, at)).ToList();
             if (stats.Count == 0) continue;
             sum = sum.Plus(new ItemStats
             {

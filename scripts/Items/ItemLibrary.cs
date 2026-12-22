@@ -33,6 +33,10 @@ public static class ItemLibrary
     /// <param name="Problems">Every sanitizing line of the items, the sets, the rune check, the tunings and the tables.</param>
     public sealed record Data(ItemCatalog Catalog, RuneSetCatalog Sets, RuneSkills RuneSkills, IReadOnlyList<string> Problems)
     {
+        /// <summary>Each Mythic variant's name and description from its skill file, by rune item id (placeholder text).</summary>
+        public IReadOnlyDictionary<string, (string Name, string Description)> VariantTexts { get; init; } =
+            new Dictionary<string, (string Name, string Description)>();
+
         // Keyed by the resource object: Godot hands every user of a loaded file the same instance.
         internal readonly Dictionary<DropTableData, DropTable> Tables = new(ReferenceEqualityComparer.Instance);
 
@@ -90,12 +94,18 @@ public static class ItemLibrary
 
         var items = new List<ItemData>();
         var sets = new List<RuneSetData>();
+        var variantTexts = new Dictionary<string, (string Name, string Description)>(System.StringComparer.Ordinal);
         var files = ListTres(ItemsDir);
         if (files.Count == 0) problems.Add($"no item files in {ItemsDir}");
         foreach (var file in files)
         {
             var resource = Load($"{ItemsDir}/{file}");
-            if (resource is ItemFile item) items.Add(item.ToData(problems));
+            if (resource is ItemFile item)
+            {
+                items.Add(item.ToData(problems));
+                if (item.RuneVariant is { } variant && !string.IsNullOrEmpty(item.Id))
+                    variantTexts[item.Id] = (variant.DisplayName ?? "", variant.Description ?? "");
+            }
             else if (resource is RuneSetFile set) sets.Add(set.ToData());
             else problems.Add($"{ItemsDir}/{file} is not an item or rune set file; skipped");
         }
@@ -105,7 +115,7 @@ public static class ItemLibrary
         problems.AddRange(setCatalog.Problems);
         var runeSkills = new RuneSkills(catalog, setCatalog, SkillCatalog.Current.Skills);
         problems.AddRange(runeSkills.Problems);
-        var data = new Data(catalog, setCatalog, runeSkills, problems);
+        var data = new Data(catalog, setCatalog, runeSkills, problems) { VariantTexts = variantTexts };
 
         void Check(DropTableData table, string name)
         {

@@ -25,6 +25,13 @@ internal static class KeySkills
     /// </summary>
     public static void Learn(ScenarioContext ctx, string id, int slot)
     {
+        LearnUnbound(ctx, id);
+        if (SkillBench.Progress(ctx).Bar.Assign(slot, id) != SkillbarResult.Done) throw new ScenarioFailure($"binding '{id}' to slot {slot}");
+    }
+
+    /// <summary>Learns <paramref name="id"/> at rank 1 as <see cref="Learn"/> does, without binding it to a key.</summary>
+    public static void LearnUnbound(ScenarioContext ctx, string id)
+    {
         var record = SkillBench.Progress(ctx);
         var entry = record.Tree.Data.Entries.SingleOrDefault(e => e.SkillId == id) ?? throw new ScenarioFailure($"no tree entry for '{id}'");
         var section = record.Tree.SkillOf(id)?.Section ?? SkillSection.Base;
@@ -32,7 +39,6 @@ internal static class KeySkills
             throw new ScenarioFailure($"choosing {section} for '{id}': {chose}");
         if (entry.Prerequisite is { } pre) LearnTo(record.Tree, pre.SkillId, pre.Rank);
         LearnTo(record.Tree, id, 1);
-        if (record.Bar.Assign(slot, id) != SkillbarResult.Done) throw new ScenarioFailure($"binding '{id}' to slot {slot}");
     }
 
     private static void LearnTo(SkillTree tree, string id, int rank)

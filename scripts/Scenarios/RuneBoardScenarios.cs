@@ -387,9 +387,24 @@ public sealed class RuneSetThreePieceScenario : Scenario
             return preview is { } p && p.Header.Contains("3 counted") && p.Bonuses.Count == 4
                 && p.Bonuses[0].StartsWith("3 pieces") && p.Bonuses[0].Contains("(reached)") && p.Bonuses.Skip(1).All(b => !b.Contains("(reached)"));
         })
-        .Screenshot(5, "board_set_preview")
-        .At(6, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
-        .End(6);
+        .At(6, ctx =>
+        {
+            var page = SkillWindowBench.Window(ctx).RunesPage;
+            page.ScrollVertical = (int)page.GetVScrollBar().MaxValue;
+        }, "scroll the rune board to the bottom")
+        .Check(7, "the set preview is fully inside the rune board's visible area", ctx =>
+        {
+            var page = SkillWindowBench.Window(ctx).RunesPage;
+            var preview = page.FindChild("SetPreview", true, false) as Control;
+            var view = page.GetGlobalRect();
+            var lines = preview?.FindChildren("*", "Label", true, false).OfType<Label>().Where(l => l.IsVisibleInTree()).ToList() ?? [];
+            ctx.Log($"scroll {page.ScrollVertical} of max {page.GetVScrollBar().MaxValue}; preview {preview?.GetGlobalRect()} in {view}; {lines.Count} lines, all inside {lines.All(l => view.Encloses(l.GetGlobalRect()))}");
+            return preview is not null && preview.IsVisibleInTree() && view.Encloses(preview.GetGlobalRect())
+                && lines.Count >= 5 && lines.All(l => view.Encloses(l.GetGlobalRect()));
+        })
+        .Screenshot(7, "board_set_preview")
+        .At(8, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(8);
 }
 
 /// <summary>

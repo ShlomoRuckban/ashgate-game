@@ -1,0 +1,662 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Combat.Items;
+using Ashgate.Combat.Loot;
+using Ashgate.Combat.Run;
+using Ashgate.Controls;
+using Ashgate.Dungeon;
+using Ashgate.Items;
+using Ashgate.Run;
+using Ashgate.Testing;
+using Ashgate.UI;
+using Godot;
+
+namespace Ashgate.Scenarios;
+
+/// <summary>
+/// One scripted dungeon run for the reward chest scenarios: W held from the dungeon's first frame walks over the start
+/// trigger, the player is put into the final room and its enemies are killed (scripted, no drops: <see cref="LootBench.NoDrops"/>).
+/// With <see cref="GradeS"/> the run's combo max is set to the S limit, so with no damage, no revives and a short clear the
+/// grade is S. Attach it to each dungeon scene, then call <see cref="Step"/> every frame while that scene is current.
+/// </summary>
+internal sealed class ChestRun
+{
+    public DungeonRun? Run { get; private set; }
+    public int StartFrame { get; private set; } = -1;
+    public int EndFrame { get; private set; } = -1;
+    public long EndTick { get; private set; } = -1;
+    public bool GradeS { get; init; } = true;
+    private int _intoFrame = -1;
+
+    public static long Tick => (long)Engine.GetPhysicsFrames();
+
+    /// <summary>The current scene when it is ready, else null.</summary>
+    public static Node? Scene(ScenarioContext ctx) => ctx.Tree.CurrentScene is { } scene && scene.IsNodeReady() ? scene : null;
+
+    public static PlayerController Player(Node scene) => scene.GetNode<PlayerController>("Player");
+
+    public static RunResultsPanel Results(Node scene) => scene.GetNode<RunResultsPanel>("RunResultsPanel");
+
+    public static PendingChests Pending(PlayerController player) => GearBench.Items(player).PendingChests;
+
+    /// <summary>Starts watching <paramref name="run"/> and holds W to walk over its start trigger.</summary>
+    public void Attach(ScenarioContext ctx, DungeonRun run)
+    {
+        Run = run;
+        run.RunStarted += _ => StartFrame = ctx.Frame;
+        run.RunEnded += tick => (EndFrame, EndTick) = (ctx.Frame, tick);
+        ResultsBench.Player(run).GodMode = true;
+        ctx.SendNextFrame(InputActions.MoveForward, true);
+    }
+
+    public void Step(ScenarioContext ctx)
+    {
+        if (Run is not { } run || StartFrame < 0) return;
+        if (ctx.Frame == StartFrame + 1) ctx.SendNextFrame(InputActions.MoveForward, false);
+        if (ctx.Frame == StartFrame + 2)
+        {
+            if (GradeS)
+            {
+                var combo = (int)Math.Ceiling(run.Grades.MaxCombo.S);
+                if (run.Run is not { } tracker || !tracker.RecordMaxCombo(ResultsBench.Player(run).GetInstanceId(), combo, Tick))
+                    ScenarioContext.Fail($"setup: the run refused the scripted combo max {combo}");
+            }
+            ResultsBench.IntoRoom(run, ResultsBench.FinalRoom);
+            _intoFrame = ctx.Frame;
+        }
+        if (_intoFrame > 0 && ctx.Frame > _intoFrame && EndFrame < 0) ResultsBench.KillAll(run.Rooms[ResultsBench.FinalRoom]);
+    }
+
+    /// <summary>Total count per item and rarity in <paramref name="items"/>' inventory.</summary>
+    public static Dictionary<(string, Rarity), int> Held(PlayerItems items)
+    {
+        var held = new Dictionary<(string, Rarity), int>();
+        foreach (var item in items.Inventory.Slots)
+            if (item is not null) held[(item.DefinitionId, item.Rarity)] = held.GetValueOrDefault((item.DefinitionId, item.Rarity)) + item.Count;
+        return held;
+    }
+
+    /// <summary>Total count per item and rarity in <paramref name="chests"/>.</summary>
+    public static Dictionary<(string, Rarity), int> Contents(IEnumerable<RewardChest> chests)
+    {
+        var total = new Dictionary<(string, Rarity), int>();
+        foreach (var drop in chests.SelectMany(c => c.Contents))
+            total[(drop.DefinitionId, drop.Rarity)] = total.GetValueOrDefault((drop.DefinitionId, drop.Rarity)) + drop.Count;
+        return total;
+    }
+
+    /// <summary>The difference of two totals, as text ("" when equal).</summary>
+    public static string Diff(Dictionary<(string, Rarity), int> a, Dictionary<(string, Rarity), int> b) =>
+        string.Join("; ", a.Keys.Union(b.Keys).Where(k => a.GetValueOrDefault(k) != b.GetValueOrDefault(k))
+            .Select(k => $"{k.Item1} {k.Item2}: {a.GetValueOrDefault(k)} vs {b.GetValueOrDefault(k)}"));
+
+    public static string Text(IEnumerable<RewardChest> chests) =>
+        string.Join(" | ", chests.Select(c => string.Join(", ", c.Contents.Select(d => $"{d.DefinitionId} {d.Rarity} x{d.Count}"))));
+
+    /// <summary>Null when <paramref name="panel"/>'s box lies fully inside the screen; else where it is.</summary>
+    public static string? OffScreen(RunEndPanel panel)
+    {
+        var screen = panel.Frame.GetViewport().GetVisibleRect();
+        var box = panel.Frame.GetGlobalRect();
+        return screen.Encloses(box) ? null : $"panel {box} outside the screen {screen}";
+    }
+}
+
+/// <summary>
+/// A cleared run whose grade the scenario sets to S offers the S chest count on the results panel, each unopened with an Open
+/// button. Opening each one shows its contents on its row and puts exactly the contents into the inventory (empty before), with
+/// nothing on the floor and no pending chest left. The panel with every chest opened fits the screen (screenshot
+/// <c>opened_chests</c>).
+/// </summary>
+public sealed class RewardChestsOpenOnResultsScenario : Scenario
+{
+    private const int Last = 600;
+    private readonly ChestRun _r = new();
+    private int _shownFrame = -1;
+    private string? _offered;
+    private string? _opened;
+    private string? _rows;
+    private string? _fits = "not checked";
+    private int _done = -1;
+
+    public override string Name => "reward_chests_open_on_results";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            LootBench.NoDrops();
+            var run = DungeonBench.Run(ctx);
+            if (GearBench.Items(ResultsBench.Player(run)).Inventory.FreeSlots != GearBench.Items(ResultsBench.Player(run)).Inventory.Slots.Count)
+                ScenarioContext.Fail("setup: the inventory isn't empty");
+            _r.Attach(ctx, run);
+        }, "no kill drops, an empty inventory, W held");
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "the results panel offered the S grade's chest count, every chest unopened with an enabled Open button", ctx =>
+            {
+                ctx.Log($"shown on frame {_shownFrame}: {_offered}");
+                var run = DungeonBench.Run(ctx);
+                return _shownFrame > 0 && _offered == $"grade S, chests {run.Grades.RewardS.Chests} of {run.Grades.RewardS.Chests} pending, all openable";
+            })
+            .Check(Last, "opening each put exactly its contents into the inventory, none on the floor, none left pending", ctx =>
+            {
+                ctx.Log($"opened: {_opened}");
+                return _opened == "inventory = contents, floor 0, pending 0";
+            })
+            .Check(Last, "each opened chest's row shows its contents", ctx =>
+            {
+                ctx.Log($"rows: {_rows}");
+                return _rows == "ok";
+            })
+            .Check(Last, "the results panel with every chest opened fits the screen", ctx =>
+            {
+                ctx.Log(_fits ?? "fits");
+                return _done > 0 && _fits is null;
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        _r.Step(ctx);
+        if (_r.EndFrame < 0 || _done > 0) return;
+        var run = _r.Run!;
+        var results = ChestRun.Results(run);
+        var player = ResultsBench.Player(run);
+        var items = GearBench.Items(player);
+        if (_shownFrame < 0)
+        {
+            if (!results.IsOpen) return;
+            _shownFrame = ctx.Frame;
+        }
+        var after = ctx.Frame - _shownFrame;
+        var count = run.Grades.RewardS.Chests;
+        if (after == 2)
+        {
+            var shown = results.ShownChests;
+            var pending = items.PendingChests;
+            var openable = Enumerable.Range(0, shown.Count).All(i => results.ChestButton(i) is { Visible: true, Disabled: false }
+                && results.ChestRowText(i) == $"Chest {i + 1}: unopened");
+            var allPending = shown.All(c => pending.Chests.Contains(c));
+            _offered = $"grade {results.Report?.Overall}, chests {shown.Count} of {count} {(allPending ? "pending" : "not all pending")}, "
+                + (openable ? "all openable" : "not all openable");
+            if (shown.Count == 0) ScenarioContext.Fail("no chest to open");
+        }
+        if (after >= 3 && after < 3 + results.ShownChests.Count) SkillWindowBench.Press(results.ChestButton(after - 3)!);
+        if (after != 4 + results.ShownChests.Count) return;
+        var chests = results.ShownChests;
+        var diff = ChestRun.Diff(ChestRun.Held(items), ChestRun.Contents(chests));
+        var floor = GroundDrops.Current?.Floor.Drops.Count ?? -1;
+        _opened = diff.Length == 0 ? $"inventory = contents, floor {floor}, pending {items.PendingChests.Chests.Count}" : $"differs: {diff}";
+        var bad = Enumerable.Range(0, chests.Count)
+            .Where(i => results.ChestButton(i)!.Visible || results.ChestRowText(i) != $"Chest {i + 1}: {RunResultsPanel.ContentsText(chests[i], items.Inventory.Catalog)}")
+            .Select(i => $"{i + 1}: '{results.ChestRowText(i)}'").ToList();
+        _rows = bad.Count == 0 ? "ok" : string.Join("; ", bad);
+        ctx.Log($"contents {ChestRun.Text(chests)}; message '{results.ChestMessage.Text}'");
+        _fits = ChestRun.OffScreen(results);
+        ctx.Screenshot("opened_chests");
+        _done = ctx.Frame;
+    }
+}
+
+/// <summary>
+/// A failed run offers no chests: every revive used and the player out (stamped straight into the tracker a tick before), then
+/// the final room's enemy dies, so the flow clears but the tracker failed. The run failed panel shows, the results panel never
+/// opens, the run has no chests, and the player has no pending chest long after the grade would have been final.
+/// </summary>
+public sealed class RewardChestsNoneOnFailedRunScenario : Scenario
+{
+    private const int Last = 400;
+    private readonly ChestRun _r = new() { GradeS = false };
+    private int _scriptFrame = -1;
+    private bool _resultsEverOpen;
+    private bool _failedShown;
+
+    public override string Name => "reward_chests_none_on_failed_run";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            LootBench.NoDrops();
+            _r.Attach(ctx, DungeonBench.Run(ctx));
+        }, "no kill drops, W held");
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "the run failed after the scripted out and the final room was cleared after it", ctx =>
+            {
+                var run = DungeonBench.Run(ctx);
+                ctx.Log($"scripted on frame {_scriptFrame}; tracker {run.Run?.Outcome}; flow ended {run.Flow.Ended}");
+                return _scriptFrame > 0 && run.Run?.Outcome == RunOutcome.Failed && run.Flow.Ended;
+            })
+            .Check(Last, "the run failed panel showed and the results panel never opened", _ => _failedShown && !_resultsEverOpen)
+            .Check(Last, "the run has no chests and the player no pending chest", ctx =>
+            {
+                var run = DungeonBench.Run(ctx);
+                var pending = ChestRun.Pending(ResultsBench.Player(run));
+                ctx.Log($"run chests {(run.Chests is null ? "none" : "made")}, claimed on tick {run.ChestsClaimedOnTick}, pending {pending.Chests.Count}");
+                return run.Chests is null && pending.Chests.Count == 0;
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        var run = DungeonBench.Run(ctx);
+        _resultsEverOpen |= ResultsBench.Results(run).IsOpen;
+        _failedShown |= ResultsBench.Failed(run).IsOpen;
+        if (_r.StartFrame < 0) return;
+        if (ctx.Frame == _r.StartFrame + 1) ctx.SendNextFrame(InputActions.MoveForward, false);
+        if (ctx.Frame == _r.StartFrame + 2) ResultsBench.IntoRoom(run, ResultsBench.FinalRoom);
+        if (_scriptFrame >= 0 || ResultsBench.Standing(run.Rooms[ResultsBench.FinalRoom]) is null) return;
+        var tracker = run.Run!;
+        var id = ResultsBench.Player(run).GetInstanceId();
+        var before = ChestRun.Tick - 1;
+        for (var i = 0; i < tracker.RevivesPerRun; i++)
+            if (!tracker.RecordDied(id, before) || !tracker.RecordRevive(id, before)) ScenarioContext.Fail("setup: the run refused a scripted death or revive");
+        if (!tracker.RecordDied(id, before) || tracker.Outcome != RunOutcome.Failed) ScenarioContext.Fail("setup: the scripted out didn't fail the run");
+        ResultsBench.KillAll(run.Rooms[ResultsBench.FinalRoom]);
+        _scriptFrame = ctx.Frame;
+    }
+}
+
+/// <summary>
+/// With a full inventory (40 swords) an S run's chests can't open on the results panel: each row says it waits in the inventory
+/// window, its Open button is disabled, and pressed anyway it stays shut. Back in the test room the inventory window lists them
+/// as pending, with the oldest refused for room; once the oldest chest's slot count is freed, it opens there: the inventory
+/// gains exactly its contents and one chest fewer is pending.
+/// </summary>
+public sealed class RewardChestFullInventoryPendingScenario : Scenario
+{
+    private const int Last = 900;
+    private readonly ChestRun _r = new();
+    private Node? _dungeon;
+    private int _shownFrame = -1;
+    private string? _onResults;
+    private bool _returned;
+    private int _roomFrame = -1;
+    private string? _listed;
+    private string? _openedThere;
+    private RewardChest? _oldest;
+    private Dictionary<(string, Rarity), int>? _heldBefore;
+
+    public override string Name => "reward_chest_full_inventory_pending";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            LootBench.NoDrops();
+            _dungeon = ctx.Scene;
+            var run = DungeonBench.Run(ctx);
+            var given = LootBench.FillInventory(ResultsBench.Player(run));
+            if (GearBench.Items(ResultsBench.Player(run)).Inventory.FreeSlots != 0 || given == 0) ScenarioContext.Fail("setup: the inventory isn't full");
+            _r.Attach(ctx, run);
+        }, "no kill drops, the inventory full of swords, W held");
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "on the results panel every chest stayed shut: rows say they wait, Open disabled, a press refused", ctx =>
+            {
+                ctx.Log($"results: {_onResults}");
+                return _onResults == "4 shut, rows say pending, buttons disabled, press refused, still 4 pending";
+            })
+            .Check(Last, "in the test room the inventory window lists the pending chests, the oldest refused for room", ctx =>
+            {
+                ctx.Log($"test room on frame {_roomFrame}: {_listed}");
+                return _listed == $"'Pending chests: 4 · the oldest can't be opened: {InventoryWindow.Refusal(ItemRefusal.InventoryFull)}', open disabled True";
+            })
+            .Check(Last, "after making room the oldest chest opened from the window: exactly its contents added, 3 left pending", ctx =>
+            {
+                ctx.Log($"opened there: {_openedThere}");
+                return _openedThere?.StartsWith("contents added, pending 3, label 'Pending chests: 3", StringComparison.Ordinal) == true;
+            })
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        if (ChestRun.Scene(ctx) is not { } scene) return;
+        if (scene == _dungeon)
+        {
+            InDungeon(ctx, (DungeonRun)scene);
+            return;
+        }
+        if (scene.SceneFilePath != DungeonBench.TestRoom) return;
+        if (_roomFrame < 0) _roomFrame = ctx.Frame;
+        var items = GearBench.Items(ChestRun.Player(scene));
+        var window = InventoryBench.Window(ctx);
+        var after = ctx.Frame - _roomFrame;
+        if (after == 1)
+        {
+            window.Open();
+            if (!window.IsOpen) ScenarioContext.Fail("setup: the inventory window didn't open");
+        }
+        if (after == 2)
+        {
+            _listed = $"'{window.ChestsLabel.Text}', open disabled {window.OpenChestButton.Disabled}";
+            SkillWindowBench.Press(window.OpenChestButton);
+            if (items.PendingChests.Chests.Count != 4) _listed += " (a press opened one)";
+            _oldest = items.PendingChests.Chests[0];
+            // Room for the oldest chest: one slot per content row.
+            for (var i = 0; i < _oldest.Contents.Count; i++)
+                if (items.Inventory.TryTake(i, out _) != ItemRefusal.None) ScenarioContext.Fail($"setup: slot {i} couldn't be emptied");
+            _heldBefore = ChestRun.Held(items);
+        }
+        if (after == 3)
+        {
+            if (window.OpenChestButton.Disabled) ScenarioContext.Fail($"the Open button stayed disabled after room was made: '{window.ChestsLabel.Text}'");
+            SkillWindowBench.Press(window.OpenChestButton);
+        }
+        if (after == 4)
+        {
+            var expected = new Dictionary<(string, Rarity), int>(_heldBefore!);
+            foreach (var (key, n) in ChestRun.Contents([_oldest!])) expected[key] = expected.GetValueOrDefault(key) + n;
+            var diff = ChestRun.Diff(ChestRun.Held(items), expected);
+            _openedThere = (diff.Length == 0 ? "contents added" : $"differs: {diff}")
+                + $", pending {items.PendingChests.Chests.Count}, label '{window.ChestsLabel.Text}'";
+            ctx.Log($"message '{window.Message.Text}'");
+            window.Close();
+        }
+    }
+
+    private void InDungeon(ScenarioContext ctx, DungeonRun run)
+    {
+        _r.Step(ctx);
+        if (_r.EndFrame < 0 || _returned) return;
+        var results = ChestRun.Results(run);
+        var pending = ChestRun.Pending(ResultsBench.Player(run));
+        if (_shownFrame < 0)
+        {
+            if (!results.IsOpen) return;
+            _shownFrame = ctx.Frame;
+        }
+        var after = ctx.Frame - _shownFrame;
+        if (after == 2)
+        {
+            var shown = results.ShownChests;
+            var rows = Enumerable.Range(0, shown.Count).All(i => results.ChestRowText(i) == $"Chest {i + 1}: {RunResultsPanel.PendingText}");
+            var disabled = Enumerable.Range(0, shown.Count).All(i => results.ChestButton(i) is { Visible: true, Disabled: true });
+            SkillWindowBench.Press(results.ChestButton(0)!);
+            var refused = results.ChestMessage.Text.StartsWith("Chest 1 stays shut", StringComparison.Ordinal);
+            _onResults = $"{shown.Count} shut, rows {(rows ? "say pending" : "differ")}, buttons {(disabled ? "disabled" : "not all disabled")}, "
+                + $"press {(refused ? "refused" : $"not refused ('{results.ChestMessage.Text}')")}, still {pending.Chests.Count} pending";
+        }
+        if (after > 2 && results.OffersReturn)
+        {
+            _returned = true;
+            SkillWindowBench.Press(results.ReturnButton);
+        }
+    }
+}
+
+/// <summary>
+/// Return pressed as soon as it is enabled, with no chest opened, leaves every chest of the run pending: in the test room the
+/// player holds the run's chests (the same ones) unopened, the inventory is still empty, and the inventory window lists them.
+/// The early variant shows the panel at once with its button enabled at once, so Return is pressed before the grade is final
+/// (before the chests are rolled): leaving the dungeon still hands them over.
+/// </summary>
+public class RewardChestsPendingAfterQuickReturnScenario : Scenario
+{
+    private const int Last = 700;
+    private readonly ChestRun _r = new();
+    private Node? _dungeon;
+    private int _pressFrame = -1;
+    private string? _atPress;
+    private int _roomFrame = -1;
+    private string? _inRoom;
+
+    public override string Name => "reward_chests_pending_after_quick_return";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    /// <summary>True: the panel shows on the clear and Return is enabled at once, so the press comes before the claim.</summary>
+    protected virtual bool Early => false;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            LootBench.NoDrops();
+            _dungeon = ctx.Scene;
+            var run = DungeonBench.Run(ctx);
+            if (Early)
+            {
+                ChestRun.Results(run).ShowDelayTicks = 0;
+                ChestRun.Results(run).ButtonDelayFrames = 0;
+            }
+            _r.Attach(ctx, run);
+        }, Early ? "no kill drops, W held; results at once, Return enabled at once" : "no kill drops, W held");
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, Early ? "Return was pressed before the grade was final, nothing claimed yet" : "Return was pressed on the first frame it was enabled", ctx =>
+            {
+                ctx.Log($"pressed on frame {_pressFrame}: {_atPress}");
+                return _pressFrame > 0 && _atPress == (Early ? "before the claim" : "after the claim");
+            })
+            .Check(Last, "in the test room every chest of the run is pending, unopened, and the inventory window lists them", ctx =>
+            {
+                ctx.Log($"test room on frame {_roomFrame}: {_inRoom}");
+                return _inRoom == "4 pending, the run's own, inventory empty, 'Pending chests: 4'";
+            })
+            .End(Last);
+    }
+
+    private IReadOnlyList<RewardChest>? _claimed;
+
+    private void Step(ScenarioContext ctx)
+    {
+        if (ChestRun.Scene(ctx) is not { } scene) return;
+        if (scene == _dungeon)
+        {
+            var run = (DungeonRun)scene;
+            _r.Step(ctx);
+            if (_r.EndFrame < 0 || _pressFrame >= 0) return;
+            var results = ChestRun.Results(run);
+            if (!results.OffersReturn) return;
+            _pressFrame = ctx.Frame;
+            _atPress = run.ChestsClaimedOnTick < 0 && !run.Run!.IsGradeFinal(ChestRun.Tick) ? "before the claim"
+                : run.ChestsClaimedOnTick >= 0 ? "after the claim" : "grade final, not claimed";
+            _run = run;
+            SkillWindowBench.Press(results.ReturnButton);
+            return;
+        }
+        if (scene.SceneFilePath != DungeonBench.TestRoom || _roomFrame >= 0) return;
+        _roomFrame = ctx.Frame;
+        var items = GearBench.Items(ChestRun.Player(scene));
+        // The dungeon is gone, but its chests object stays readable.
+        _claimed = _run?.Chests?.ClaimedChests(items.PlayerId);
+        var window = InventoryBench.Window(ctx);
+        window.Open();
+        var pending = items.PendingChests.Chests;
+        var own = _claimed is not null && _claimed.Count == pending.Count && _claimed.All(c => pending.Contains(c));
+        _inRoom = $"{pending.Count} pending, {(own ? "the run's own" : "not the run's")}, inventory {(items.Inventory.FreeSlots == items.Inventory.Slots.Count ? "empty" : "not empty")}, "
+            + $"'{window.ChestsLabel.Text}'";
+        window.Close();
+    }
+
+    private DungeonRun? _run;
+}
+
+/// <summary>The early variant of <see cref="RewardChestsPendingAfterQuickReturnScenario"/>: Return before the chests are rolled.</summary>
+public sealed class RewardChestsPendingAfterEarlyReturnScenario : RewardChestsPendingAfterQuickReturnScenario
+{
+    public override string Name => "reward_chests_pending_after_early_return";
+    protected override bool Early => true;
+}
+
+/// <summary>
+/// The results panel shown at once on the clear (before the grade is final) says the chests are rolled when the grade is final
+/// and lists none; once they are rolled, two ticks after the clear, it lists the S count with Open buttons, without reopening.
+/// </summary>
+public sealed class RewardChestsShownOnceRolledScenario : Scenario
+{
+    private const int Last = 400;
+    private readonly ChestRun _r = new();
+    private int _shownFrame = -1;
+    private string? _atShow;
+    private string? _later;
+
+    public override string Name => "reward_chests_shown_once_rolled";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            LootBench.NoDrops();
+            var run = DungeonBench.Run(ctx);
+            ChestRun.Results(run).ShowDelayTicks = 0;
+            _r.Attach(ctx, run);
+        }, "no kill drops, W held, results at once");
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "the panel opened before the chests were rolled and said so, listing none", ctx =>
+            {
+                ctx.Log($"shown on frame {_shownFrame}: {_atShow}");
+                return _atShow == "not claimed, 'Reward chests: rolled when the grade is final', 0 listed";
+            })
+            .Check(Last, "once rolled the open panel listed the S chest count, each with an Open button", ctx =>
+            {
+                ctx.Log($"later: {_later}");
+                return _later == $"claimed, 'Reward chests', {DungeonBench.Run(ctx).Grades.RewardS.Chests} listed, buttons shown, still open";
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        _r.Step(ctx);
+        if (_r.EndFrame < 0 || _later is not null) return;
+        var run = _r.Run!;
+        var results = ChestRun.Results(run);
+        if (_shownFrame < 0)
+        {
+            if (!results.IsOpen) return;
+            _shownFrame = ctx.Frame;
+            _atShow = $"{(run.ChestsClaimedOnTick < 0 ? "not claimed" : "claimed")}, '{results.ChestsLabel.Text}', {results.ShownChests.Count} listed";
+            return;
+        }
+        if (ctx.Frame - _shownFrame < 5) return;
+        var count = results.ShownChests.Count;
+        var buttons = Enumerable.Range(0, count).All(i => results.ChestButton(i) is { Visible: true });
+        _later = $"{(run.ChestsClaimedOnTick >= 0 ? "claimed" : "not claimed")}, '{results.ChestsLabel.Text}', {count} listed, "
+            + $"buttons {(buttons ? "shown" : "missing")}, {(results.IsOpen ? "still open" : "closed")}";
+    }
+}
+
+/// <summary>
+/// The same seed gives the same chest contents in two runs: the seed is set through the loot session's test hook before each
+/// run (<see cref="LootSession.SetSeed"/>; the global RNG is seeded once per scenario), the dungeon is cleared at S, and the
+/// run's claimed chests are compared. A third run with another seed rolls other contents, so the seed is what decides them.
+/// </summary>
+public sealed class RewardChestsSameSeedScenario : Scenario
+{
+    private const int Last = 1500;
+    private const ulong Seed = 20261222;
+    private const ulong OtherSeed = 20261223;
+    private readonly List<string> _contents = [];
+    private ChestRun? _r;
+    private Node? _scene;
+    private bool _left;
+
+    public override string Name => "reward_chests_same_seed";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, _ => LootBench.NoDrops(), "no kill drops");
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "runs");
+        s.Check(Last, "three runs cleared and claimed their chests", ctx =>
+            {
+                for (var i = 0; i < _contents.Count; i++) ctx.Log($"run {i + 1}: {_contents[i]}");
+                return _contents.Count == 3 && _contents.All(c => c.Length > 0);
+            })
+            .Check(Last, "the same seed gave the same contents in runs 1 and 2", _ => _contents.Count == 3 && _contents[0] == _contents[1])
+            .Check(Last, "another seed gave other contents in run 3", _ => _contents.Count == 3 && _contents[2] != _contents[0])
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        if (_contents.Count == 3 || ChestRun.Scene(ctx) is not { } scene) return;
+        if (scene != _scene)
+        {
+            _scene = scene;
+            _left = false;
+            if (scene is DungeonRun fresh)
+            {
+                LootSession.SetSeed(_contents.Count < 2 ? Seed : OtherSeed);
+                _r = new ChestRun();
+                _r.Attach(ctx, fresh);
+            }
+            else if (scene.SceneFilePath == DungeonBench.TestRoom && SceneCache.ChangeTo(ctx.Tree, DungeonRun.DungeonScene) != Error.Ok)
+                ScenarioContext.Fail("setup: the dungeon didn't load again");
+            return;
+        }
+        if (scene is not DungeonRun run || _r is null || _left) return;
+        _r.Step(ctx);
+        if (run.ChestsClaimedOnTick < 0) return;
+        var player = ResultsBench.Player(run);
+        _contents.Add(ChestRun.Text(run.Chests?.ClaimedChests(player.PlayerId) ?? []));
+        _left = true;
+        run.ReturnToTestRoom();
+    }
+}
+
+/// <summary>
+/// The inventory window's count box follows the selected stack when a chest opened from the window adds to it: 7 stones
+/// selected (count 7, the whole stack), a pending chest of 5 stones opened, and the box's range and count are 12.
+/// </summary>
+public sealed class InventoryCountFollowsChestStackScenario : Scenario
+{
+    private long _stackId = -1;
+    private string? _before;
+    private string? _after;
+
+    public override string Name => "inventory_count_follows_chest_stack";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            if (!items.Inventory.Catalog.TryGet(LootBench.Stone, out var stone)) ScenarioContext.Fail("setup: no stone item");
+            var stack = items.Inventory.Ids.Issue(stone!, stone!.Rarity, 7);
+            if (!items.Inventory.TryAdd(stack).Done) ScenarioContext.Fail("setup: the stones weren't added");
+            _stackId = stack.Id;
+            if (items.PendingChests.Add([new RewardChest([new LootDrop(LootBench.Stone, stone.Rarity, 5)])]) != 1) ScenarioContext.Fail("setup: the chest wasn't added");
+            InventoryBench.Window(ctx).Open();
+        }, "7 stones in the bag, a pending chest of 5 stones, the window open")
+        .At(1, ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            InventoryBench.SelectBag(ctx, _stackId);
+            _before = $"max {w.CountBox.MaxValue}, count {w.CountBox.Value}";
+        }, "select the stones")
+        .At(2, ctx => SkillWindowBench.Press(InventoryBench.Window(ctx).OpenChestButton), "open the chest from the window")
+        .At(3, ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            var items = GearBench.Items(LaunchWatch.Player(ctx));
+            var slot = InventoryBench.SlotOf(items, _stackId);
+            _after = $"stack {(slot >= 0 ? items.Inventory.Slots[slot]!.Count : -1)}, selected {w.SelectedId == _stackId}, max {w.CountBox.MaxValue}, count {w.CountBox.Value}, "
+                + $"text '{w.CountBox.GetLineEdit().Text}'";
+        }, "read the count box")
+        .Check(4, "before: the box offered the whole stack of 7", ctx =>
+        {
+            ctx.Log($"before: {_before}");
+            return _before == "max 7, count 7";
+        })
+        .Check(4, "after the chest: the stack is 12 and the box's range and count followed it", ctx =>
+        {
+            ctx.Log($"after: {_after}");
+            return _after == "stack 12, selected True, max 12, count 12, text '12'";
+        })
+        .At(4, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(5);
+}

@@ -3,8 +3,8 @@ using Ashgate.Combat.Loot;
 namespace Ashgate.Combat.Items;
 
 /// <summary>
-/// One player's items for the session: the <see cref="Inventory"/>, the <see cref="Equipment"/> worn from it and the
-/// <see cref="RuneBoard"/> placed from it.
+/// One player's items for the session: the <see cref="Inventory"/>, the <see cref="Equipment"/> worn from it, the
+/// <see cref="RuneBoard"/> placed from it and the unopened reward chests (<see cref="PendingChests"/>).
 /// </summary>
 public sealed class PlayerItems
 {
@@ -14,6 +14,7 @@ public sealed class PlayerItems
         Inventory = new Inventory(catalog, ids);
         Equipment = new Equipment(Inventory);
         RuneBoard = new RuneBoard(Inventory, sets);
+        PendingChests = new PendingChests(playerId, ids);
     }
 
     public long PlayerId { get; }
@@ -24,6 +25,9 @@ public sealed class PlayerItems
 
     /// <summary>The runes placed from <see cref="Inventory"/> (level 1 until the owner sets it).</summary>
     public RuneBoard RuneBoard { get; }
+
+    /// <summary>The player's unopened reward chests, owned by <see cref="PlayerId"/>; open them only into <see cref="Inventory"/>.</summary>
+    public PendingChests PendingChests { get; }
 }
 
 /// <summary>
@@ -74,6 +78,13 @@ public sealed class ItemSession
         if (_players.TryGetValue(playerId, out var found)) return found;
         return _players[playerId] = new PlayerItems(playerId, Catalog, Ids, Sets);
     }
+
+    /// <summary>
+    /// <paramref name="playerId"/>'s unopened reward chests (<see cref="PlayerItems.PendingChests"/>): one holder per player for the
+    /// session, on the session's id authority, so a run's <see cref="RunChests.ClaimAll"/> can hand them over.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">An id below 1.</exception>
+    public PendingChests PendingChestsFor(long playerId) => For(playerId).PendingChests;
 
     /// <summary>The session's seed: set by <see cref="SetSeed"/>, or drawn on first use.</summary>
     public ulong SessionSeed => _sessionSeed ??= _drawSeed();

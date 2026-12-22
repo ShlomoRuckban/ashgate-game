@@ -62,7 +62,7 @@ public sealed record GradeLimits(double S, double A, double B, double C)
     }
 }
 
-/// <summary>What an overall grade gives: an EXP multiplier on the dungeon's base EXP (<see cref="RunExp"/>) and a reward chest count (shown only, until chests exist).</summary>
+/// <summary>What an overall grade gives: an EXP multiplier on the dungeon's base EXP (<see cref="RunExp"/>) and a reward chest count (the chests <c>RunChests</c> gives each player).</summary>
 public sealed record GradeReward(double ExpMultiplier, int Chests);
 
 /// <summary>

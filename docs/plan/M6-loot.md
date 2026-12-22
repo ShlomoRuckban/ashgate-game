@@ -371,6 +371,7 @@ Acceptance:
 - Scenario: with the session's generator seeded, an attempt at +1 succeeds, uses up the materials and raises the shown stats; an equipped item's change reaches the next skill's numbers.
 - Scenario: a failed attempt for a target level of +6 drops the item from +5 to +4 and keeps it; a failed attempt for +5 keeps +4.
 - Scenario: the action is disabled during a run.
+- The old freeze search (rule in the M6.9 entry's "Settled in review") is run in Release before and after the change, and the PR body shows both runs `Passed` with 0 jobs differing.
 
 ## M6.5c: Rune board in the game
 
@@ -403,3 +404,32 @@ Acceptance:
 - Scenario: pressing Return as soon as it is enabled, with no chest opened, leaves every chest pending in the test room's inventory window.
 - Scenario: the same seed gives the same chest contents in two runs; the scenario sets the run seed through the loot session's test hook before each run (the global RNG is seeded once per scenario).
 - Screenshot of the results panel with opened chests.
+
+## M6.9: Speed up the solo freeze search (tests only)
+
+Depends on: none  
+Gate: none
+
+- `SoloFreezeDensityTests` searches every string by brute force: 8 to 10 min in Debug on SR's PC, 9 to 18 min in CI (the `freeze-search` job). Make it much faster without changing what it proves.
+- Search rules stay as they are: the action set, `MaxWait`, `WindowStartLimit`, the "once" rule, the "two non-landing moves" rule and the cut-off. No shipped data changes. The CI job stays unless a change is needed.
+- Prefer test-only changes. Engine code in `src/Ashgate.Combat` only if small and covered by its own xUnit tests, including a red-first test that a copy missing a field fails.
+
+Acceptance:
+- Measured before changing: where the search's time goes, and the cost of each option considered (PR body).
+- For every searched set, the same number of strings tried, the same densest frozen-tick count and the same densest string as on `dev` before the change, under the same configuration (both runs in the PR body and `docs/progress.md`).
+- The determinism check and the other facts in the file keep passing; a check inside the test catches a faster search that silently skips strings (red-first: it fails on a pruning rule that drops a valid branch).
+- Timings on SR's PC in Debug and Release, before and after.
+
+Settled in review (orchestrator decisions, 2026-12-20 and 2026-12-21; both on #52, non-blocking):
+- What the main test catches is narrower than the acceptance line "catches a faster search that silently skips strings". It searches again from rest only the determinism sample (4 jobs), one deep job per set (6), every deep job that tried no string (240) and the job holding each set's densest string (6), and plays every 1000th string a job tries from rest (the spot check). Two blind spots follow:
+  - Strings skipped in any other deep job pass: 1,688 deep jobs, 26.8 M of the 27.9 M strings, are searched only from copies.
+  - A wrong result (a string played differently on from a copy) in such a job passes unless the spot check samples that string. It samples every 1000th try, so a wrong result on any of the other 999 of every 1000 tries in the 1,688 jobs passes, whatever the job's size. Jobs under 1000 tries are the case where it samples none: 195 jobs, 113,803 strings.
+- The old search stays runnable on demand: `The_old_search_finds_what_the_copies_find_on_every_job_and_stays_under_the_budget` searches every job the old way (every string played from rest), must find what the copies find on each job (strings tried, densest frozen ticks, densest string), and runs the freeze budget check on the old search's own results. It is skipped unless `ASHGATE_OLD_FREEZE_SEARCH=1`, so the normal run and CI skip it. It closes both blind spots for the data and code it runs on.
+- Rule for later tasks: a task whose diff against `origin/dev` touches any of these paths runs the old search in Release before and after its change: anything under `src/Ashgate.Combat/` or `config/`, or `tests/Ashgate.Combat.Tests/Ashgate.Combat.Tests.csproj`, `StateCopy.cs`, `Timing/SoloFreezeDensity*.cs` (the test and any file split from it), `Attacks/AttackSim.cs` or any `Shipped*.cs` there (skills, items, runes, boss data; the `Tres` reader is in `Skills/ShippedSkills.cs`). The check, from the repo root in Git Bash (any output line means the rule applies):
+  `git diff --name-only --no-renames origin/dev...HEAD | grep -E '^(src/Ashgate\.Combat/|config/|tests/Ashgate\.Combat\.Tests/(Ashgate\.Combat\.Tests\.csproj|StateCopy\.cs|Timing/SoloFreezeDensity[^/]*\.cs|Attacks/AttackSim\.cs|(.+/)?Shipped[^/]*\.cs)$)'`
+  The old search's command:
+  `ASHGATE_OLD_FREEZE_SEARCH=1 tools/run-locked.sh dotnet test tests/Ashgate.Combat.Tests -c Release --filter "FullyQualifiedName~SoloFreezeDensityTests.The_old_search" --logger "console;verbosity=detailed"`
+  It records both runs in its PR body and progress entry: per set, strings tried, densest frozen ticks and densest string, the "jobs differ" line (it must be 0) and the old search's fingerprint line ("fingerprint of every job's result", the first 16 hex digits (64 bits) of a SHA-256 over every job's densest frozen ticks, strings tried and densest string in job order), with each run's log path; the "before" log's `run-locked: start head` line names the merge base with `origin/dev`. The log must show `Passed ...The_old_search_finds_what_the_copies_find_on_every_job_and_stays_under_the_budget`; `Skipped` means the variable was not set. M6.4b's gear retune is the first such task. `--no-renames` lists a moved file under its old path too, so moving `AttackSim.cs` away still triggers it. For #237 itself, "before" is the `dev` baseline in the equivalence table, since the old-search test doesn't exist on `dev`; the rule applies from the next PR.
+- The search's test files are the trigger paths outside `src/` and `config/` (the csproj, `StateCopy.cs`, `Timing/SoloFreezeDensity*.cs`, `Attacks/AttackSim.cs`, the `Shipped*.cs` files). A PR that moves code out of a trigger file adds the new file to the regex above; `Every_part_of_this_test_class_lives_where_the_old_search_rule_looks` fails when a part of `SoloFreezeDensityTests` is outside `Timing/SoloFreezeDensity*.cs`.
+- When a diff touches the search's test files but nothing under `config/` or `src/Ashgate.Combat/`, the fingerprint must be the same before and after, or the PR body says why: a narrowing in code both searches share (`Lands`, `Once`, `Do`, `TakeHits`, ...) passes with 0 jobs differing, and the per-set totals all come from one string (`Left,Left,Launcher,Right,Left,Left` in every set), so they can stay the same too.
+- No mutable static state in `Ashgate.Combat`: `StaticStateTests` holds every static field to a constant, a readonly value type, a read-only kind of object, or a reviewed entry with its reason.

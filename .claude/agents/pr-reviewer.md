@@ -36,6 +36,7 @@ You'll be given a PR number. If not, use the open PR for the current branch (`gh
    - The diff, commit messages, branch name, title and body never name the game Ashgate draws its feel from, its developer, its publisher, or anything tying Ashgate to it (CLAUDE.md, "Content rule"). Blocking. Don't name them in your own comment either.
    - The body or progress entry says test-runner, plan-reviewer and designer were run, and what they found was handled.
    - If the PR's files hit the old freeze search's trigger paths (the check is in `docs/plan/M6-loot.md`, M6.9 "Settled in review"), the body shows the old search `Passed` with 0 jobs differing, before and after the change. Missing is blocking.
+   - If the PR touches the search's test files but nothing under `config/` or `src/Ashgate.Combat/`, the body's per-set strings tried, densest frozen ticks and densest string are the same before and after, or the body says why. Otherwise it's blocking: a narrowing in code both searches share (`Lands`, `Once`, `Do`, ...) still passes with 0 jobs differing.
    - If the task's plan entry says `Gate: SR playtest`, the PR has the `sr-playtest` label.
    - The task's board card is In Review (`gh project item-list 2 --owner ShlomoRuckban --format json`, find the issue). If you can't read the board, say so; it doesn't block.
 4. **Acceptance criteria:** quote each criterion from the plan file and mark it met, partly met or missing, with file:line evidence. A criterion that names a test or scenario is met only if that test exists and CI ran it.

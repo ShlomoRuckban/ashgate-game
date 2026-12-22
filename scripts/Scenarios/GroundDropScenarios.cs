@@ -5,12 +5,14 @@ using Ashgate.Characters;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
+using Ashgate.Combat.Movement;
 using Ashgate.Combat.Rooms;
 using Ashgate.Combat.Targets;
 using Ashgate.Combat.Enemies;
 using Ashgate.Controls;
 using Ashgate.Dungeon;
 using Ashgate.Enemies;
+using Ashgate.Hits;
 using Ashgate.Items;
 using Ashgate.Run;
 using Ashgate.Testing;
@@ -1411,13 +1413,16 @@ public sealed class PickupBlockedWhileTheGateIsHeldScenario : Scenario
 
 /// <summary>
 /// <c>dungeon_room_clear_shipped_drops</c>: the run's first combat room is cleared by killing its enemies, with every kind's
-/// shipped drop table (no session override). Some drops land, each inside that room's scatter area and owned by the room, and no
-/// engine error is logged (the runner fails the scenario on any).
+/// shipped drop table (no session override) and the run's loot seed pinned, so the shipped tables give at least 3 drops there (a
+/// seed whose kills drop fewer is a setup error). Each drop lies inside that room's scatter area, owned by the room, settled on
+/// the floor and at least the minimum gap from the others, and no engine error is logged (the runner fails the scenario on any).
 /// </summary>
 public sealed class DungeonRoomClearShippedDropsScenario : Scenario
 {
-    private const int Last = 1500;
+    private const int Last = 600;
     private const int FirstRoom = 0;
+    private const ulong RunSeed = 4;
+    private const int LeastDrops = 3;
 
     private readonly List<GroundDrop> _landed = [];
     private int _startFrame = -1;
@@ -1433,13 +1438,14 @@ public sealed class DungeonRoomClearShippedDropsScenario : Scenario
             {
                 var run = DungeonBench.Run(ctx);
                 ResultsBench.Player(run).GodMode = true;
+                LootSession.SetSeed(RunSeed);
                 run.RunStarted += _ => _startFrame = ctx.Frame;
                 run.Rooms[FirstRoom].FlowEvent += e =>
                 {
                     if (e.Kind == RoomEventKind.Cleared && _clearedFrame < 0) _clearedFrame = ctx.Frame;
                 };
                 LootBench.Drops.Landed += (_, drops) => _landed.AddRange(drops);
-            }, "keep every shipped drop table (the runner starts a new loot session, and nothing here sets a table); watch the first room and the drops");
+            }, "keep every shipped drop table (the runner starts a new loot session, and nothing here sets a table); pin the run's loot seed; watch the first room and the drops");
         s.Press(1, InputActions.MoveForward);
         for (var f = 1; f <= Last; f++) s.At(f, Step, "into the first room, kill its enemies until it clears");
         s.Check(Last, "the run started and the first room cleared after its enemies were killed", ctx =>
@@ -1447,14 +1453,26 @@ public sealed class DungeonRoomClearShippedDropsScenario : Scenario
                 ctx.Log($"run started on frame {_startFrame}, room cleared on frame {_clearedFrame}, {_kills} killed");
                 return _startFrame > 0 && _clearedFrame > _startFrame && _kills > 0;
             })
-            .Check(Last, "drops landed, each inside the room's scatter area and owned by the room", ctx =>
+            .At(Last, ctx =>
+            {
+                ctx.Log($"seed {RunSeed}: {_landed.Count} drops from {_kills} kills");
+                if (_landed.Count < LeastDrops) throw new ScenarioFailure($"setup: seed {RunSeed} gave {_landed.Count} drops, fewer than {LeastDrops}; pick another seed");
+            }, "the pinned seed gave enough drops to check")
+            .Check(Last, "each drop lies inside the room's scatter area, owned by the room, settled on the floor, the gap from the others", ctx =>
             {
                 var run = DungeonBench.Run(ctx);
                 var room = LootBench.Drops.RoomBounds(run.Rooms[FirstRoom]);
                 var area = room.Inset(LootBench.Drops.Look.DropRadius);
-                ctx.Log($"room {room}; {_landed.Count} drops: {string.Join("; ", _landed.Select(LootBench.Text))}");
-                return _landed.Count > 0 && _landed.All(d => d.Room == room && area.Contains(d.Place.X, d.Place.Z)
-                    && LootBench.Drops.Areas().AreaAt(d.Place.X, d.Place.Z, out _) == room);
+                var floorY = run.Rooms[FirstRoom].GlobalPosition.Y;
+                var gap = LootBench.Drops.Floor.Tuning.MinDropGap;
+                var closest = float.PositiveInfinity;
+                for (var i = 0; i < _landed.Count; i++)
+                    for (var j = i + 1; j < _landed.Count; j++)
+                        closest = Mathf.Min(closest, new Vector2(_landed[i].Place.X - _landed[j].Place.X, _landed[i].Place.Z - _landed[j].Place.Z).Length());
+                ctx.Log($"room {room}, floor at {floorY}; closest pair {closest:0.000} m (gap {gap}); {string.Join("; ", _landed.Select(d => LootBench.Text(LootBench.Find(d.Id) ?? d)))}");
+                return _landed.All(d => LootBench.Find(d.Id) is { } now && now.Room == room && area.Contains(now.Place.X, now.Place.Z)
+                    && LootBench.Drops.Areas().AreaAt(now.Place.X, now.Place.Z, out _) == room && Mathf.Abs(now.Place.Y - floorY) < 0.05f)
+                    && closest >= gap - 1e-3f;
             })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);
@@ -1468,4 +1486,111 @@ public sealed class DungeonRoomClearShippedDropsScenario : Scenario
         if (ctx.Frame == _startFrame + 2) ResultsBench.IntoRoom(run, FirstRoom);
         if (ctx.Frame > _startFrame + 2 && _clearedFrame < 0) _kills += ResultsBench.KillAll(run.Rooms[FirstRoom]);
     }
+}
+
+/// <summary>
+/// Working assumption 4: R does nothing for a player who is knocked down (<see cref="PickupRefusedWhileFlooredScenario"/>) or dead
+/// (<see cref="PickupRefusedWhileDeadScenario"/>), with a drop at their feet. A second player, added far away, becomes the local
+/// one and shares the scene's input, so the first player hears every R press without the revive panel holding the input gate
+/// over them. First, as a control, R takes a drop at the first player's feet. Then a second drop lands at their feet, they are
+/// floored or killed there, and R takes nothing: the drop stays and their inventory doesn't change.
+/// </summary>
+public abstract class PickupRefusedScenario : Scenario
+{
+    private const int Press = 12;
+
+    private readonly List<string> _claims = [];
+    private GroundDrop? _control, _drop;
+    private string? _afterControl, _atPress, _after;
+    private Hitbox? _strike;
+    private int _heldBefore;
+
+    /// <summary>True: the first player is killed; false: knocked down.</summary>
+    protected abstract bool Dead { get; }
+
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    private static GroundDrop ThrowAtFeet(PlayerController player)
+    {
+        var items = GearBench.Items(player);
+        var slot = items.Inventory.Slots.ToList().FindIndex(i => i is not null);
+        if (LootBench.Drops.Throw(player, slot, 1, out var drop) != ItemRefusal.None || drop is null) throw new ScenarioFailure("setup: the throw was refused");
+        return drop;
+    }
+
+    private static int Held(PlayerController player) => GearBench.Items(player).Inventory.Slots.Count(i => i is not null);
+
+    private static bool InRange(PlayerController player, GroundDrop drop)
+    {
+        var p = player.GlobalPosition;
+        return LootBench.Drops.Floor.InRange(new System.Numerics.Vector3(p.X, p.Y, p.Z), drop);
+    }
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var first = DodgeSetup.Player(ctx);
+            DodgeSetup.Place(ctx, ReactionSetup.OpenSpot);
+            var other = new PlayerController
+            {
+                Name = "OtherPlayer", PlayerId = 2, CollisionLayer = first.CollisionLayer, CollisionMask = first.CollisionMask,
+                DodgeFrames = first.DodgeFrames, Attacks = first.Attacks, GuardFrames = first.GuardFrames, Reactions = first.Reactions,
+                ReceivedFreezeBudget = first.ReceivedFreezeBudget, LifeData = first.LifeData, GodMode = true,
+            };
+            other.AddChild(new CollisionShape3D { Name = "Collision", Shape = first.GetNode<CollisionShape3D>("Collision").Shape, Position = new Vector3(0, 0.9f, 0) });
+            ctx.Scene.AddChild(other);
+            other.Teleport(ReactionSetup.OpenSpot + new Vector3(0, 0, 8));
+            if (PlayerController.Local != other) throw new ScenarioFailure("setup: the second player isn't the local one");
+            LootBench.Drops.Claimed += outcomes => _claims.Add($"{ctx.Frame}: {string.Join(", ", outcomes.Select(LootBench.Text))}");
+            var items = GearBench.Items(first);
+            for (var i = 0; i < 3; i++) GearBench.Give(items, LootBench.Sword);
+            _control = ThrowAtFeet(first);
+        }, "a second player 8 m away becomes the local one; the first throws a sword at their feet")
+        .Tap(2, InputActions.PickUp)
+        .At(4, ctx =>
+        {
+            var first = DodgeSetup.Player(ctx);
+            _afterControl = $"control taken {LootBench.Find(_control!.Id) is null}";
+            _drop = ThrowAtFeet(first);
+            _heldBefore = Held(first);
+            if (!Dead) _strike = ReactionSetup.EnemyStrike(ctx, "scenario_pickup_knockdown", ReactionSetup.OpenSpot, new Vector3(0, 0, -1f), hitStop: 0, knocksDown: true);
+        }, "after the control R: a second sword at the first player's feet")
+        .At(6, ctx =>
+        {
+            if (Dead) DodgeSetup.Player(ctx).Life.TakeDamage(DodgeSetup.Player(ctx).Life.Hp, 0, null);
+            else _strike!.Activate(1);
+        }, "the first player is killed, or floored by a knocks-down hit")
+        .At(Press, ctx =>
+        {
+            var first = DodgeSetup.Player(ctx);
+            var state = Dead ? $"dead {!first.IsLiving}" : $"floored {first.Motor.State == MotorState.KnockedDown}";
+            _atPress = $"{state}, in range {InRange(first, _drop!)}, gate {UiInputGate.IsHeld}";
+        }, "the first player lies next to the drop, the gate free")
+        .Tap(Press, InputActions.PickUp)
+        .At(Press + 2, ctx => _after = $"drop there {LootBench.Find(_drop!.Id) is not null}, held {Held(DodgeSetup.Player(ctx))}", "after R")
+        .Check(Press + 3, "control: R took the drop at the first player's feet", ctx =>
+        {
+            ctx.Log($"{_afterControl}; claims [{string.Join(" | ", _claims)}]");
+            return _afterControl == "control taken True";
+        })
+        .Check(Press + 3, "R with the drop in range and the gate free took nothing: the drop stayed, the inventory didn't change", ctx =>
+        {
+            ctx.Log($"at the press: {_atPress}; after: {_after}");
+            return _atPress == $"{(Dead ? "dead" : "floored")} True, in range True, gate False" && _after == $"drop there True, held {_heldBefore}";
+        })
+        .End(Press + 3);
+}
+
+/// <summary><c>pickup_refused_while_floored</c>: see <see cref="PickupRefusedScenario"/>.</summary>
+public sealed class PickupRefusedWhileFlooredScenario : PickupRefusedScenario
+{
+    public override string Name => "pickup_refused_while_floored";
+    protected override bool Dead => false;
+}
+
+/// <summary><c>pickup_refused_while_dead</c>: see <see cref="PickupRefusedScenario"/>.</summary>
+public sealed class PickupRefusedWhileDeadScenario : PickupRefusedScenario
+{
+    public override string Name => "pickup_refused_while_dead";
+    protected override bool Dead => true;
 }

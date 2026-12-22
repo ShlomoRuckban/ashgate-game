@@ -140,7 +140,10 @@ public sealed class GroundLoot
 
     public GroundLootTuning Tuning { get; }
 
-    /// <summary>Cells the last <see cref="Scatter"/> call's fallback listed and sorted (0 when every draw kept): its worst-case cost.</summary>
+    /// <summary>
+    /// Cells the last <see cref="Scatter"/> call's fallback lists held (0 when every draw kept). Each fallback draw then scans
+    /// up to that many cells, each against the nearby drops, so the scan costs this count times the nearby drops.
+    /// </summary>
     public int LastScatterCells { get; private set; }
 
     /// <summary>One line per tuning value that was replaced.</summary>
@@ -172,8 +175,9 @@ public sealed class GroundLoot
     /// both, not blocked and at least <see cref="GroundLootTuning.MinDropGap"/> from every drop this call placed before and every
     /// drop already lying in the same room (so a short beam never hides inside a taller one from another kill); after
     /// <see cref="MaxScatterAttempts"/> draws, the free cell nearest the death point that no earlier fallback of this call took
-    /// (one that keeps the gap when there is one; when no cell inside the radius keeps it, the nearest free cell out to
-    /// <see cref="GroundLootTuning.PickupRange"/> that does, else the next one anyway). When no cell of the area is free (every one blocked), the drop lands on the
+    /// (one that keeps the gap when there is one; when no cell inside the radius keeps it, the nearest free cell that does, out to
+    /// <see cref="GroundLootTuning.PickupRange"/> but at most <see cref="GroundLootTuning.MaxScatterSteps"/> grid steps, else the
+    /// next one anyway). When no cell of the area is free (every one blocked), the drop lands on the
     /// death point (moved into the area). A death point outside the area is moved to the nearest point inside it first. The
     /// radius counts whole grid steps, rounded down in single precision: the default 1.5 m at 0.05 m steps is 29 steps, so drops
     /// reach 1.45 m (further only when the gap sends a drop out). Kill drops never count toward a throw cap.

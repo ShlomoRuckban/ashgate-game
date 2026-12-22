@@ -106,11 +106,11 @@ public sealed class InventoryWindowGateScenario : Scenario
 
 /// <summary>
 /// Equip and unequip through the window (test gear): wearing the +50 max MP helm raises max MP at once and the totals line shows
-/// "Max MP +50"; wearing the +50% skill damage blade adds "skill damage +50%"; wearing the +1000 Wrath gloves moves the shown
-/// perfect-guard roll up 1000 at both ends; taking the helm off through its equipment button puts it back in the inventory, max MP
+/// "Max MP +50"; wearing the +50% skill damage blade adds "skill damage +50%"; wearing the +1000 Wrath gloves shows their adds in
+/// the totals line, while the Wrath line says the gauge is locked (no advanced branch yet); taking the helm off through its equipment button puts it back in the inventory, max MP
 /// falls at once and the totals line shows "Max MP +0". A refused equip shows its reason: the level-5 helm at level 1 has Equip
 /// disabled with "level too low" and a "needs level 5" line, and pressing it anyway says why and wears nothing; a material says
-/// only gear can be worn.
+/// only gear can be worn. Once branch A unlocks the gauge, the Wrath line shows the roll with the gloves' 1000 at both ends.
 /// </summary>
 public sealed class InventoryEquipUnequipScenario : Scenario
 {
@@ -120,8 +120,6 @@ public sealed class InventoryEquipUnequipScenario : Scenario
     private long _level5;
     private long _stones;
     private int _baseMax;
-    private string _wrathBefore = "";
-    private (int Min, int Max) _rangeBefore;
     private string _helmOn = "";
     private bool _helmOnOk;
     private string _helmOff = "";
@@ -145,13 +143,11 @@ public sealed class InventoryEquipUnequipScenario : Scenario
             _baseMax = GearBench.Mp(player).Max;
         }, "test gear and a stone in the inventory, level 1")
         .Tap(1, InputActions.Inventory)
-        .Check(2, "the window is open, nothing worn: the totals line shows zeros", ctx =>
+        .Check(2, "the window is open, nothing worn: the totals line shows zeros and the Wrath line says the gauge is locked", ctx =>
         {
             var w = InventoryBench.Window(ctx);
-            _wrathBefore = w.WrathLabel.Text;
-            _rangeBefore = LaunchWatch.Player(ctx).PerfectGuardRange;
-            ctx.Log($"{InventoryBench.State(w)} | '{_wrathBefore}'");
-            return w.IsOpen && w.TotalsLabel.Text.StartsWith("Max MP +0 · skill damage +0%");
+            ctx.Log($"{InventoryBench.State(w)} | '{w.WrathLabel.Text}'");
+            return w.IsOpen && w.TotalsLabel.Text.StartsWith("Max MP +0 · skill damage +0%") && w.WrathLabel.Text == InventoryWindow.WrathLockedText;
         })
         .At(3, ctx =>
         {
@@ -180,15 +176,13 @@ public sealed class InventoryEquipUnequipScenario : Scenario
             InventoryBench.SelectBag(ctx, _gloves);
             SkillWindowBench.Press(InventoryBench.Window(ctx).EquipButton);
         }, "equip the +50% damage blade, then the +1000 Wrath gloves")
-        .Check(6, "the totals line shows skill damage +50% and the Wrath adds; the shown roll moved up 1000 at both ends", ctx =>
+        .Check(6, "the totals line shows skill damage +50% and the Wrath adds; the Wrath line still says the gauge is locked", ctx =>
         {
             var w = InventoryBench.Window(ctx);
-            var (low, high) = _rangeBefore;
             var add = GearBench.GlovesWrathAdd;
-            ctx.Log($"{InventoryBench.State(w)} | '{w.WrathLabel.Text}' (before '{_wrathBefore}', {low} to {high})");
+            ctx.Log($"{InventoryBench.State(w)} | '{w.WrathLabel.Text}'");
             return w.TotalsLabel.Text == $"Max MP +50 · skill damage +50% · MP cost -0% · cooldown -0% · Wrath roll +{add} low, +{add} high"
-                && _wrathBefore.Contains($": {low} to {high} ") && w.WrathLabel.Text.Contains($": {low + add} to {high + add} ")
-                && LaunchWatch.Player(ctx).PerfectGuardRange == (low + add, high + add);
+                && w.WrathLabel.Text == InventoryWindow.WrathLockedText;
         })
         .At(7, ctx =>
         {
@@ -232,8 +226,20 @@ public sealed class InventoryEquipUnequipScenario : Scenario
             ctx.Log(InventoryBench.State(w));
             return w.EquipButton.Disabled && w.EquipButton.TooltipText == "only gear can be worn" && !w.Reason.Visible;
         })
-        .At(12, ctx => InventoryBench.Window(ctx).Close(), "close the window")
-        .End(12);
+        .At(12, ctx => WrathBench.Branch(ctx, Combat.Skills.SkillSection.BranchA), "choose branch A, which unlocks the Wrath gauge")
+        .Check(13, "the Wrath line shows the roll with the gloves' 1000 at both ends", ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            var player = LaunchWatch.Player(ctx);
+            var data = WrathBench.Wrath(ctx).Gauge.Tuning;
+            var add = GearBench.GlovesWrathAdd;
+            var low = data.PerfectGuardRollMin + player.Passives.WrathRollMinAdd + add;
+            var high = data.PerfectGuardRollMax + player.Passives.WrathRollMaxAdd + add;
+            ctx.Log($"'{w.WrathLabel.Text}', range {player.PerfectGuardRange}, expected {low} to {high}");
+            return player.PerfectGuardRange == (low, high) && w.WrathLabel.Text.StartsWith($"Perfect-guard Wrath roll now: {low} to {high} ");
+        })
+        .At(14, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(14);
 }
 
 /// <summary>
@@ -272,7 +278,7 @@ public sealed class InventoryDropAndPickUpScenario : Scenario
         {
             var w = InventoryBench.Window(ctx);
             InventoryBench.SelectBag(ctx, _stones);
-            w.CountBox.Value = 5;
+            w.SetCount(5);
             SkillWindowBench.Press(w.DropButton);
             _stoneDrop = LootBench.Drops.Floor.Drops.FirstOrDefault(d => d.Item.DefinitionId == LootBench.Stone)?.Id ?? -1;
             InventoryBench.SelectBag(ctx, _sword);
@@ -299,7 +305,7 @@ public sealed class InventoryDropAndPickUpScenario : Scenario
         {
             var w = InventoryBench.Window(ctx);
             InventoryBench.SelectBag(ctx, _stones);
-            w.CountBox.Value = 4;
+            w.SetCount(4);
             SkillWindowBench.Press(w.SplitButton);
         }, "split 4 off the 7 stones")
         .Check(4, "4 stones went into a free slot with a new id; 3 keep the stack's id", ctx =>
@@ -313,7 +319,7 @@ public sealed class InventoryDropAndPickUpScenario : Scenario
         {
             var w = InventoryBench.Window(ctx);
             if (w.SelectedId != _stones) InventoryBench.SelectBag(ctx, _stones);
-            w.CountBox.Value = 3;
+            w.SetCount(3);
         }, "the count box at the whole 3-stack")
         .Check(5, "Split is disabled with the reason; pressed anyway it splits nothing", ctx =>
         {
@@ -482,6 +488,14 @@ public sealed class InventoryWindowGearScenario : Scenario
         }, "four shipped items worn, two more, 24 stones and a rune in the bag")
         .Tap(1, InputActions.Inventory)
         .At(2, ctx => InventoryBench.SelectWorn(ctx, "off_hand"), "select the worn shield")
+        .Check(3, "the window's panel lies inside the screen", ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            var screen = w.GetViewport().GetVisibleRect();
+            var panel = w.Panel.GetGlobalRect();
+            ctx.Log($"screen {screen}, panel {panel}");
+            return panel.Size.X > 0 && screen.Encloses(panel);
+        })
         .Check(3, "the window shows the worn gear, the shield selected, and non-zero totals", ctx =>
         {
             var w = InventoryBench.Window(ctx);
@@ -492,4 +506,162 @@ public sealed class InventoryWindowGearScenario : Scenario
         .Screenshot(3, "gear_equipped")
         .At(4, ctx => InventoryBench.Window(ctx).Close(), "close the window")
         .End(4);
+}
+
+/// <summary>
+/// A count typed into the count box counts without Enter: with the 12-stone stack selected, "5" typed into the box's text (not
+/// submitted) and Drop pressed leave 7 stones and put a drop of 5 on the floor.
+/// </summary>
+public sealed class InventoryTypedCountDropScenario : Scenario
+{
+    private long _stones;
+
+    public override string Name => "inventory_typed_count_drop";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            if (!items.Inventory.Catalog.TryGet(LootBench.Stone, out var stone)) throw new ScenarioFailure("setup: no stone");
+            var stack = items.Inventory.Ids.Issue(stone, stone.Rarity, 12);
+            if (!items.Inventory.TryAdd(stack).Done) throw new ScenarioFailure("setup: the stones didn't fit");
+            _stones = stack.Id;
+        }, "12 stones in the inventory")
+        .Tap(1, InputActions.Inventory)
+        .At(3, ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            InventoryBench.SelectBag(ctx, _stones);
+            w.CountBox.GetLineEdit().Text = "5";
+            SkillWindowBench.Press(w.DropButton);
+        }, "select the stones, type 5 into the count box without Enter, press Drop")
+        .Check(3, "7 stones are left and a drop of 5 lies on the floor", ctx =>
+        {
+            var items = GearBench.Items(LaunchWatch.Player(ctx));
+            var drops = LootBench.Drops.Floor.Drops;
+            ctx.Log($"stones left {items.Inventory.CountOf(LootBench.Stone)}, floor [{string.Join("; ", drops.Select(LootBench.Text))}], message '{InventoryBench.Window(ctx).Message.Text}'");
+            return items.Inventory.CountOf(LootBench.Stone) == 7 && drops.Count == 1 && drops[0].Item.Count == 5;
+        })
+        .At(4, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(4);
+}
+
+/// <summary>
+/// The throw cap reached from the window: with the player's most thrown drops already lying in the test room's area, Drop on one
+/// more sword keeps it in the inventory, adds no drop, and the message line says why.
+/// </summary>
+public sealed class InventoryDropThrowLimitScenario : Scenario
+{
+    private long _last;
+    private int _cap;
+
+    public override string Name => "inventory_drop_throw_limit";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            _cap = LootBench.Drops.Floor.Tuning.MaxThrownDropsPerPlayer;
+            for (var i = 0; i < _cap; i++)
+            {
+                var sword = GearBench.Give(items, LootBench.Sword);
+                if (LootBench.Drops.Throw(player, InventoryBench.SlotOf(items, sword.Id), 1, out _) is var refusal and not ItemRefusal.None)
+                    throw new ScenarioFailure($"setup: throw {i + 1} of {_cap} refused ({refusal})");
+            }
+            _last = GearBench.Give(items, LootBench.Sword).Id;
+        }, "the player's most thrown drops (the data's cap) lying at their feet; one more sword in the inventory")
+        .Tap(1, InputActions.Inventory)
+        .At(3, ctx =>
+        {
+            InventoryBench.SelectBag(ctx, _last);
+            SkillWindowBench.Press(InventoryBench.Window(ctx).DropButton);
+        }, "select the last sword and press Drop")
+        .Check(3, "the sword stays in the inventory, no drop is added, and the message says why", ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            var held = GearBench.Items(LaunchWatch.Player(ctx)).Inventory.Holds(_last);
+            ctx.Log($"cap {_cap}, drops {LootBench.Drops.Floor.Drops.Count}, held {held}, message '{w.Message.Text}'");
+            return _cap > 0 && held && LootBench.Drops.Floor.Drops.Count == _cap
+                && w.Message.Text == $"Worn Sword can't be dropped: {InventoryWindow.Refusal(ItemRefusal.ThrowLimit)}.";
+        })
+        .At(4, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(4);
+}
+
+/// <summary>
+/// Drop is refused while a run end panel is open, since Return changes the scene and the floor goes with it: after a cleared run,
+/// with the results panel fully open, I opens the inventory window over it; Drop on the sword is disabled with the reason, and
+/// pressed anyway it keeps the sword in the inventory, adds no drop, and says why.
+/// </summary>
+public sealed class InventoryDropRefusedOnResultsScenario : Scenario
+{
+    private const int Last = 300;
+
+    private readonly ResultsBench _b = new();
+    private int _intoRoomFrame = -1;
+    private long _sword = -1;
+    private string? _refused;
+
+    public override string Name => "inventory_drop_refused_on_results";
+    public override string ScenePath => Dungeon.DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            _b.Listen(ctx);
+            var player = ResultsBench.Player(ctx.Scene);
+            player.GodMode = true;
+            player.SyncItems();
+            _sword = GearBench.Give(GearBench.Items(player), LootBench.Sword).Id;
+        }, "god mode on; a sword in the inventory");
+        s.Press(1, InputActions.MoveForward);
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "over the open results panel, Drop is disabled with the reason; pressed anyway it drops nothing and says why", ctx =>
+            {
+                ctx.Log($"refused: {_refused}");
+                return _refused == "results open True, window open True, drop disabled True ('the floor clears when you leave'), "
+                    + "sword held True, drops 0, message 'Worn Sword can't be dropped: the floor clears when you leave.'";
+            })
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        var run = DungeonBench.Run(ctx);
+        if (_b.StartFrame < 0) return;
+        _b.ReleaseWalkAfterStart(ctx);
+        if (ctx.Frame == _b.StartFrame + 2)
+        {
+            ResultsBench.IntoRoom(run, ResultsBench.FinalRoom);
+            _intoRoomFrame = ctx.Frame;
+        }
+        if (_intoRoomFrame > 0 && _b.EndFrame < 0) ResultsBench.KillAll(run.Rooms[ResultsBench.FinalRoom]);
+        if (_b.EndFrame < 0) return;
+        var results = ResultsBench.Results(run);
+        var shown = _b.ShownFrame(ctx, results);
+        if (shown < 0) return;
+        var w = InventoryBench.Window(ctx);
+        switch (ctx.Frame - shown)
+        {
+            case 3: ctx.SendNextFrame(InputActions.Inventory, true); break;
+            case 4: ctx.SendNextFrame(InputActions.Inventory, false); break;
+            case 6:
+                InventoryBench.SelectBag(ctx, _sword);
+                var disabled = w.DropButton.Disabled;
+                var tooltip = w.DropButton.TooltipText;
+                SkillWindowBench.Press(w.DropButton);
+                var held = GearBench.Items(ResultsBench.Player(ctx.Scene)).Inventory.Holds(_sword);
+                _refused = $"results open {results.IsOpen}, window open {w.IsOpen}, drop disabled {disabled} ('{tooltip}'), "
+                    + $"sword held {held}, drops {LootBench.Drops.Floor.Drops.Count}, message '{w.Message.Text}'";
+                break;
+            case 8: w.Close(); break;
+        }
+    }
 }

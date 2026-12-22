@@ -12,7 +12,8 @@ namespace Ashgate.UI;
 /// <summary>
 /// Autoload. The inventory window on I (<see cref="InputActions.Inventory"/>): the local player's inventory grid, the equipment
 /// slots, the selected item's stats, and the worn gear's totals after the gear caps with the perfect-guard Wrath roll. Click an
-/// item to select it; Equip, Unequip, Drop (to the floor at the player's feet, through <see cref="GroundDrops.Throw"/>) and Split
+/// item to select it; Equip, Unequip, Drop (to the floor at the player's feet, through <see cref="GroundDrops.Throw"/>; refused
+/// while a run end panel is open, since leaving the dungeon clears the floor) and Split
 /// act on the selection, Drop and Split on the count in the count box. No drag and drop. It is a <see cref="GatedPanel"/>: while
 /// open the cursor shows and gameplay reads no input. I or Esc closes it. It never opens over the skill window, nor the skill
 /// window over it. Worn gear changes go through the player's <see cref="Equipment"/> and the player takes them up at once
@@ -24,7 +25,7 @@ public partial class InventoryWindow : GatedPanel
 
     private const float PanelWidth = 980f;
     private const float ScreenMargin = 24f;
-    private const int GridColumns = 8;
+    private const int GridColumns = 6;
 
     private static readonly Color Dim = new(0.6f, 0.6f, 0.65f);
     private static readonly Color Gold = new(0.85f, 0.8f, 0.6f);
@@ -35,7 +36,7 @@ public partial class InventoryWindow : GatedPanel
     private readonly VBoxContainer _wornBox = new() { Name = "Worn" };
     private readonly List<Button> _bagButtons = [];
     private readonly List<Button> _wornButtons = [];
-    private (PlayerItems?, int, int, int, long?, ItemTotals?, (int, int), int) _shownState;
+    private (PlayerItems?, int, int, int, long?, ItemTotals?, (int, int), int, bool, bool) _shownState;
 
     /// <summary>"N of M slots free".</summary>
     public Label SlotsLabel { get; } = new() { Name = "Slots" };
@@ -67,6 +68,9 @@ public partial class InventoryWindow : GatedPanel
 
     /// <summary>How many of the selected stack Drop and Split take (1 to the stack).</summary>
     public SpinBox CountBox { get; } = new() { Name = "Count", MinValue = 1, MaxValue = 1, Value = 1, Rounded = true, Editable = false };
+
+    /// <summary>The window's panel, which must fit the screen.</summary>
+    public PanelContainer Panel { get; } = new() { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Stop };
 
     /// <summary>The selected item's id (in the inventory or worn), or null.</summary>
     public long? SelectedId { get; private set; }
@@ -169,7 +173,7 @@ public partial class InventoryWindow : GatedPanel
     {
         SelectedId = SelectedId == item.Id ? null : item.Id;
         CountBox.MaxValue = Mathf.Max(1, item.Count);
-        CountBox.Value = item.Count;
+        SetCount(item.Count);
         Message.Text = "";
         Redraw();
     }
@@ -208,6 +212,14 @@ public partial class InventoryWindow : GatedPanel
     {
         if (Player is not { } player || Items is not { } items || BagSlotOf(items) is not { } slot) return;
         var item = items.Inventory.Slots[slot]!;
+        // Text typed into the count box counts only once applied, and the buttons never take focus from it.
+        CountBox.Apply();
+        if (RunEndPanel.AnyOpen)
+        {
+            Message.Text = $"{NameOf(items, item)} can't be dropped: {FloorClearsText}.";
+            Redraw();
+            return;
+        }
         var count = Mathf.Clamp((int)CountBox.Value, 1, item.Count);
         var refusal = GroundDrops.Current is { } floor ? floor.Throw(player, slot, count, out _) : ItemRefusal.NoGroundHere;
         Message.Text = refusal == ItemRefusal.None
@@ -222,6 +234,7 @@ public partial class InventoryWindow : GatedPanel
     {
         if (Items is not { } items || BagSlotOf(items) is not { } slot) return;
         var item = items.Inventory.Slots[slot]!;
+        CountBox.Apply();
         var count = (int)CountBox.Value;
         var refusal = items.Inventory.TrySplit(slot, count, out var newSlot);
         Message.Text = refusal switch
@@ -240,10 +253,26 @@ public partial class InventoryWindow : GatedPanel
         if (BagSlotOf(items) is not { } slot) return;
         var count = items.Inventory.Slots[slot]!.Count;
         CountBox.MaxValue = Mathf.Max(1, count);
+        SetCount(count);
+    }
+
+    /// <summary>
+    /// Sets the count box and its text together: Drop and Split apply the text first, and the box may redraw its text only later,
+    /// so a count set without its text would be overwritten by the old one.
+    /// </summary>
+    public void SetCount(int count)
+    {
         CountBox.Value = count;
+        CountBox.GetLineEdit().Text = ((int)CountBox.Value).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private const string SplitCountText = "choose a count that leaves at least one in the stack";
+
+    /// <summary>Why nothing drops while a run end panel is open: leaving the dungeon clears the floor (placeholder text).</summary>
+    private const string FloorClearsText = "the floor clears when you leave";
+
+    /// <summary>The Wrath line before the advanced branch unlocks the gauge (placeholder text).</summary>
+    public const string WrathLockedText = "Perfect-guard Wrath roll: Wrath gauge locked";
 
     /// <summary>Placeholder text for an inventory or equipment refusal (PROVENANCE.md).</summary>
     public static string Refusal(ItemRefusal refusal) => refusal switch
@@ -297,6 +326,8 @@ public partial class InventoryWindow : GatedPanel
     private static string NameOf(PlayerItems items, ItemInstance item) =>
         Definition(items, item) is { Name.Length: > 0 } definition ? definition.Name : item.DefinitionId;
 
+    private static bool WrathUnlocked(PlayerController player) => player.SkillProgress?.Wrath.Gauge.IsUnlocked == true;
+
     private static Color RarityColor(Rarity rarity)
     {
         var c = (GroundDrops.Current?.Look ?? new DropLook()).BeamColor(rarity);
@@ -312,7 +343,7 @@ public partial class InventoryWindow : GatedPanel
         if (player.Items is not { } items) return;
         if (SelectedId is { } id && !items.Inventory.Holds(id)) SelectedId = null;
         var state = (items, items.Inventory.Revision, items.Equipment.Revision, items.Equipment.Level, SelectedId, player.ItemTotals,
-            player.PerfectGuardRange, (int)CountBox.Value);
+            player.PerfectGuardRange, (int)CountBox.Value, RunEndPanel.AnyOpen, WrathUnlocked(player));
         if (state == _shownState) return;
         _shownState = state;
 
@@ -324,7 +355,7 @@ public partial class InventoryWindow : GatedPanel
         ShowWorn(items, shown);
         TotalsLabel.Text = TotalsText(shown.Totals);
         var (low, high) = player.PerfectGuardRange;
-        WrathLabel.Text = $"Perfect-guard Wrath roll now: {low} to {high} (with passives and runes, after caps)";
+        WrathLabel.Text = WrathUnlocked(player) ? $"Perfect-guard Wrath roll now: {low} to {high} (with passives and runes, after caps)" : WrathLockedText;
         ShowSelection(items, shown);
     }
 
@@ -386,8 +417,9 @@ public partial class InventoryWindow : GatedPanel
         EquipButton.TooltipText = bag is null ? "Select an item in the inventory" : bag.Equip == ItemRefusal.None ? "Wear it" : Refusal(bag.Equip);
         UnequipButton.Disabled = worn is null || worn.Unequip != ItemRefusal.None;
         UnequipButton.TooltipText = worn is null ? "Select a worn item" : worn.Unequip == ItemRefusal.None ? "Back into the inventory" : Refusal(worn.Unequip);
-        DropButton.Disabled = bag is null;
-        DropButton.TooltipText = worn is not null ? "Take it off first" : bag is null ? "Select an item in the inventory" : "To the floor at your feet";
+        DropButton.Disabled = bag is null || RunEndPanel.AnyOpen;
+        DropButton.TooltipText = worn is not null ? "Take it off first" : bag is null ? "Select an item in the inventory"
+            : RunEndPanel.AnyOpen ? FloorClearsText : "To the floor at your feet";
         var stack = bag?.Item is { Count: > 1 } s ? s.Count : 0;
         SplitButton.Disabled = stack == 0 || (int)CountBox.Value >= stack;
         SplitButton.TooltipText = stack == 0 ? "Only a stack of 2 or more splits" : SplitButton.Disabled ? SplitCountText : "Into the first free slot";
@@ -435,7 +467,7 @@ public partial class InventoryWindow : GatedPanel
         var button = new Button
         {
             Name = $"Bag{i + 1}", ToggleMode = true, FocusMode = Control.FocusModeEnum.None, ClipText = true,
-            CustomMinimumSize = new Vector2(108, 40), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(92, 36), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
         };
         button.AddThemeFontSizeOverride("font_size", 12);
         button.Pressed += () => SelectBag(slot);
@@ -449,7 +481,7 @@ public partial class InventoryWindow : GatedPanel
         var button = new Button
         {
             Name = $"Worn{i + 1}", ToggleMode = true, FocusMode = Control.FocusModeEnum.None, ClipText = true,
-            Alignment = HorizontalAlignment.Left, CustomMinimumSize = new Vector2(300, 32),
+            Alignment = HorizontalAlignment.Left, CustomMinimumSize = new Vector2(300, 28),
         };
         button.AddThemeFontSizeOverride("font_size", 13);
         button.Pressed += () =>
@@ -474,7 +506,7 @@ public partial class InventoryWindow : GatedPanel
         _root.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         AddChild(_root);
 
-        var panel = new PanelContainer { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Stop };
+        var panel = Panel;
         panel.AnchorLeft = 0.5f;
         panel.AnchorRight = 0.5f;
         panel.AnchorTop = 0f;

@@ -1414,8 +1414,10 @@ public sealed class PickupBlockedWhileTheGateIsHeldScenario : Scenario
 /// <summary>
 /// <c>dungeon_room_clear_shipped_drops</c>: the run's first combat room is cleared by killing its enemies, with every kind's
 /// shipped drop table (no session override) and the run's loot seed pinned, so the shipped tables give at least 3 drops there (a
-/// seed whose kills drop fewer is a setup error). Each drop lies inside that room's scatter area, owned by the room, settled on
-/// the floor and at least the minimum gap from the others, and no engine error is logged (the runner fails the scenario on any).
+/// seed whose kills drop fewer is a setup error). Each drop lies inside that room's scatter area and is owned by the room, and no
+/// engine error is logged (the runner fails the scenario on any). Its settle and gap checks only confirm that the shipped data
+/// runs cleanly through a real room; those rules are owned by <c>ground_drop_two_kills_keep_gap</c>, <c>corner_kills_keep_gap</c>
+/// and the settle scenarios (<c>ground_drop_pickup</c>, <c>ground_drop_air_kill</c>).
 /// </summary>
 public sealed class DungeonRoomClearShippedDropsScenario : Scenario
 {

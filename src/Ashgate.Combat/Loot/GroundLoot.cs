@@ -142,7 +142,9 @@ public sealed class GroundLoot
 
     /// <summary>
     /// Cells the last <see cref="Scatter"/> call's fallback lists held (0 when every draw kept). Each fallback draw then scans
-    /// up to that many cells, each against the nearby drops, so the scan costs this count times the nearby drops.
+    /// up to that many cells, each against the nearby drops, so the scan costs this count times the nearby drops. Building the
+    /// lists visits up to (2 x steps + 1)² grid positions (steps: the widest ring used, at most
+    /// <see cref="GroundLootTuning.MaxScatterSteps"/>), each checked against every blocked footprint.
     /// </summary>
     public int LastScatterCells { get; private set; }
 

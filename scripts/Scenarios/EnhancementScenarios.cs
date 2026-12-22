@@ -120,6 +120,7 @@ public sealed class EnhancePlusOneScenario : Scenario
             ctx.Log($"sword button '{w.BagButton(slot)?.Text}'");
             return w.BagButton(slot)?.Text == "Worn Sword +1";
         })
+        .Screenshot(5, "enhanced")
         .End(5);
 
     private static ResolvedSkill? Use(PlayerController player) =>
@@ -452,6 +453,7 @@ public sealed class EnhanceShieldWrathLockedScenario : Scenario
             ctx.Log($"level {p.Level.Level}, branch {p.Tree.Branch?.ToString() ?? "none"}, gauge unlocked {p.Wrath.Gauge.IsUnlocked}; {EnhanceBench.State(w)}");
             return p.Level.Level == 12 && p.Tree.Branch is null && !p.Wrath.Gauge.IsUnlocked && w.EnhanceInfo.Text == ShieldLine + Note;
         })
+        .Screenshot(7, "wrath_locked_note")
         .At(8, ctx =>
         {
             WrathBench.Branch(ctx, SkillSection.BranchA);

@@ -248,8 +248,8 @@ public class ShippedItemDataTests(ITestOutputHelper output)
     /// <summary>
     /// Enhancing is felt on each item by itself: worn alone at Mythic (after the gear caps), going from +0 to the max level moves
     /// some rank-1 skill's damage, MP cost or cooldown, the MP pool or a Wrath roll end by at least <see cref="MinLevelsChangePercent"/>
-    /// of its value at +0. The Wrath items (shield, gloves) pass on the roll's low end, which has the smaller base; their average
-    /// roll moves less than 3%, since the shared Wrath cap budget leaves no split that clears 3% of it for both.
+    /// of its value at +0. The Wrath items (shield, gloves) pass on the roll's low end, which has the smaller base; on the average roll
+    /// the gloves move about 2.7% and the shield about 3.1%, since the shared Wrath cap budget leaves no split that clears 3% of it for both.
     /// </summary>
     [Fact]
     public void Every_gear_item_worn_alone_at_mythic_moves_a_number_by_at_least_3_percent_from_plus_0_to_the_max()

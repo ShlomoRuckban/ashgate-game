@@ -270,6 +270,9 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
     {
         var search = new FreezeSearch();
         var (sets, jobs) = (search.Sets, search.Jobs);
+        // The jobs run on many threads and share these objects (the data every sim is built from), so the search must write none.
+        var shared = jobs.Select(j => j.Copier).Distinct().SelectMany(c => c.Shared).Distinct(ReferenceEqualityComparer.Instance).ToList();
+        var sharedChanges = StateCopy.Watch(shared);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var all = search.RunAll(search.Run);
         var searched = clock.Elapsed;
@@ -317,6 +320,10 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var unsampled = copiesOnly.Where(i => all[i].Tries < SpotCheckEvery).ToList();
         output.WriteLine($"not replayed from rest: {copiesOnly.Count} deep jobs ({copiesOnly.Sum(i => all[i].Strings)} strings), "
             + $"{unsampled.Count} of them under {SpotCheckEvery} tries, so never spot checked ({unsampled.Sum(i => all[i].Strings)} strings)");
+
+        var written = sharedChanges();
+        output.WriteLine($"{written.Count} of the {shared.Count} objects the jobs share were written during the search");
+        Assert.True(written.Count == 0, $"the search wrote {written.Count} objects its jobs share, the first: {string.Join("; ", written.Take(5))}");
 
         AssertEachSetUnderTheBudget(search, all);
     }

@@ -151,4 +151,23 @@ public class StateCopyTests
         for (var c = copy; c is not null; c = c.Next) n++;
         Assert.Equal(200_000, n);
     }
+
+    [Fact]
+    public void Watch_names_each_watched_object_written_since_and_no_other()
+    {
+        var other = new Node();
+        var (value, pointer, list, array, untouched) = (new Node { Value = 1 }, new Node { Next = other }, new List<int> { 1 }, new[] { 1, 2 }, new Node());
+        var changes = StateCopy.Watch([value, pointer, list, array, untouched]);
+        Assert.Empty(changes());
+
+        value.Value = 2;
+        pointer.Next = new Node();
+        list[0] = 1;
+        array[1] = 3;
+        // Writing a list's element back unchanged still counts: the list's own fields record the write.
+        var found = changes();
+        Assert.Single(found, f => f.StartsWith($"{typeof(List<int>)}.", StringComparison.Ordinal));
+        Assert.Equal([$"{typeof(Node)}.{nameof(Node.Value)}", $"{typeof(Node)}.{nameof(Node.Next)}", $"{typeof(int[])}.[1]"],
+            found.Where(f => !f.StartsWith($"{typeof(List<int>)}.", StringComparison.Ordinal)));
+    }
 }

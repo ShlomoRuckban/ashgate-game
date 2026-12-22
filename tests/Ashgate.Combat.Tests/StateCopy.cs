@@ -59,6 +59,43 @@ internal sealed class StateCopy(IReadOnlySet<object> shared)
 
     public T Copy<T>(T root) where T : class => (T)new Copier(this).CopyGraph(root);
 
+    /// <summary>
+    /// Takes every field value of each of <paramref name="objects"/> (each element of an array), one level deep. The returned
+    /// function names each object that has changed since: a different value, or a field pointing at a different object.
+    /// </summary>
+    public static Func<List<string>> Watch(IEnumerable<object> objects)
+    {
+        var taken = objects.Where(o => o is not string && !Kept(o)).Select(o => (Object: o, Values: ValuesOf(o))).ToList();
+        return () => [.. taken.Select(t => (t.Object, Field: Changed(t.Object, t.Values))).Where(t => t.Field is not null)
+            .Select(t => $"{t.Object.GetType()}.{t.Field}")];
+    }
+
+    private static readonly ConcurrentDictionary<Type, FieldInfo[]> AllFields = new();
+
+    private static FieldInfo[] AllFieldsOf(Type type) => AllFields.GetOrAdd(type, t =>
+    {
+        var fields = new List<FieldInfo>();
+        for (var tt = t; tt is not null; tt = tt.BaseType) fields.AddRange(tt.GetFields(Fields));
+        return [.. fields];
+    });
+
+    private static object?[] ValuesOf(object o) => o is Array array
+        ? [.. array.Cast<object?>()]
+        : [.. AllFieldsOf(o.GetType()).Select(f => f.GetValue(o))];
+
+    /// <summary>The first field (or array index) of <paramref name="o"/> that no longer holds what <paramref name="before"/> took; null when none.</summary>
+    private static string? Changed(object o, object?[] before)
+    {
+        var now = ValuesOf(o);
+        if (now.Length != before.Length) return "Length";
+        for (var i = 0; i < now.Length; i++)
+        {
+            var same = now[i] is { } v && v.GetType().IsValueType ? v.Equals(before[i]) : ReferenceEquals(now[i], before[i]);
+            if (!same) return o is Array ? $"[{i}]" : AllFieldsOf(o.GetType())[i].Name;
+        }
+        return null;
+    }
+
     private static IEnumerable<object> Children(object o)
     {
         if (o is Delegate d)

@@ -58,13 +58,20 @@ public sealed class Equipment
         return ItemRefusal.None;
     }
 
-    /// <summary>Takes the item worn in <paramref name="slot"/> off into the first free inventory slot.</summary>
-    public ItemRefusal TryUnequip(string slot)
+    /// <summary>Why the item worn in <paramref name="slot"/> can't be taken off now, or <see cref="ItemRefusal.None"/>.</summary>
+    public ItemRefusal CanUnequip(string slot)
     {
         if (slot is null || !_worn.TryGetValue(slot, out var item)) return ItemRefusal.UnknownEquipmentSlot;
         if (item is null) return ItemRefusal.EmptySlot;
+        return Inventory.FirstFree < 0 ? ItemRefusal.InventoryFull : ItemRefusal.None;
+    }
+
+    /// <summary>Takes the item worn in <paramref name="slot"/> off into the first free inventory slot.</summary>
+    public ItemRefusal TryUnequip(string slot)
+    {
+        if (CanUnequip(slot) is var refusal and not ItemRefusal.None) return refusal;
+        var item = _worn[slot]!;
         var free = Inventory.FirstFree;
-        if (free < 0) return ItemRefusal.InventoryFull;
         Inventory.Replace(free, item);
         _worn[slot] = null;
         Changed();

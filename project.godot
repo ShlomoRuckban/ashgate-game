@@ -24,6 +24,7 @@ LevelHud="*res://scripts/UI/LevelHud.cs"
 WrathHud="*res://scripts/UI/WrathHud.cs"
 SkillbarHud="*res://scripts/UI/SkillbarHud.cs"
 SkillWindow="*res://scripts/UI/SkillWindow.cs"
+InventoryWindow="*res://scripts/UI/InventoryWindow.cs"
 HitPipeline="*res://scripts/Hits/HitPipeline.cs"
 HitFeedback="*res://scripts/Feedback/HitFeedback.cs"
 

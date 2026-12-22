@@ -55,6 +55,34 @@ public class ItemSessionTests
         Assert.True(b.Inventory.TryAdd(second).Done);
     }
 
+    [Fact]
+    public void Each_player_gets_a_rune_board_on_their_own_inventory_and_the_sessions_sets()
+    {
+        var sets = new RuneSetCatalog([new RuneSetData { Id = "set.test", Name = "Test", Bonuses = [new ItemStats { SkillDamagePercent = 3 }, null, null, null] }]);
+        var session = new ItemSession(Catalog, () => 1, sets);
+        var a = session.For(1);
+        var b = session.For(2);
+        Assert.Same(sets, session.Sets);
+        Assert.Same(a.Inventory, a.RuneBoard.Inventory);
+        Assert.Same(b.Inventory, b.RuneBoard.Inventory);
+        Assert.NotSame(a.RuneBoard, b.RuneBoard);
+        Assert.Same(sets, a.RuneBoard.Sets);
+        Assert.Equal(1, a.RuneBoard.Level);
+
+        // A rune placed by one player is held by that player only, and the board counts toward the session's set.
+        Assert.True(Catalog.TryGet("rune.test_rune", out var definition));
+        var rune = a.Inventory.Ids.Issue(definition, Rarity.Common);
+        Assert.True(a.Inventory.TryAdd(rune).Done);
+        a.RuneBoard.SetLevel(5);
+        Assert.Equal(ItemRefusal.None, a.RuneBoard.TryPlace(0, runActive: false, out _));
+        Assert.True(a.Inventory.Holds(rune.Id));
+        Assert.False(b.Inventory.Holds(rune.Id));
+        Assert.Equal(1, a.RuneBoard.Effects(id => id == "test.strike").SetCounts["set.test"]);
+
+        // No sets given: an empty set catalog, so a rune counts toward none.
+        Assert.Empty(New().Sets.Sets);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]

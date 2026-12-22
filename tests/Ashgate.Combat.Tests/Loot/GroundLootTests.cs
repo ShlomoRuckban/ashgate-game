@@ -16,11 +16,11 @@ public class GroundLootTests
 
     private sealed class World
     {
-        public World(int slots = 4)
+        public World(int slots = 4, GroundLootTuning? tuning = null)
         {
             Ids = new ItemIdAuthority();
             Catalog = GroundLootTests.Catalog(slots);
-            Floor = new GroundLoot(Catalog, Ids);
+            Floor = new GroundLoot(Catalog, Ids, tuning);
         }
 
         public ItemIdAuthority Ids { get; }
@@ -285,6 +285,57 @@ public class GroundLootTests
     }
 
     [Fact]
+    public void Two_players_sharing_one_inventory_on_one_tick_are_refused_before_anything_changes()
+    {
+        // Each claim's room is worked out once per tick, so two claims on one inventory with one free slot could both take a drop.
+        var w = new World();
+        var first = w.Lay(ItemDataTests.Sword.Id, 0, 0);
+        var second = w.Lay(ItemDataTests.Sword.Id, 0.5f, 0);
+        var shared = w.NewInventory();
+        w.FillWithSwords(shared, free: 1);
+
+        Assert.Throws<ArgumentException>(() => w.Floor.Claim(5, [At(1, shared, 0), At(2, shared, 0.5f)]));
+        Assert.Equal([first, second], w.Floor.Drops);
+        Assert.Equal(1, shared.FreeSlots);
+    }
+
+    [Fact]
+    public void The_drops_list_is_a_read_only_view_of_the_floor()
+    {
+        var w = new World();
+        var drop = w.Lay(ItemDataTests.Sword.Id, 0, 0);
+
+        Assert.False(w.Floor.Drops is List<GroundDrop>);
+        Assert.Throws<NotSupportedException>(() => ((IList<GroundDrop>)w.Floor.Drops).Clear());
+        Assert.Equal([drop], w.Floor.Drops);
+    }
+
+    [Fact]
+    public void When_every_cell_is_blocked_every_drop_lands_on_the_death_point()
+    {
+        var w = new World();
+        var area = new GroundBounds(0, 0, 2, 2);
+
+        var landed = w.Floor.Scatter(new LootRng(5), [new LootDrop(ItemDataTests.Sword.Id, Rarity.Common, 1), new LootDrop(ItemDataTests.Sword.Id, Rarity.Rare, 1)],
+            new Vector3(1, 0.5f, 1), area, 3, blocked: [new GroundBounds(-1, -1, 3, 3)]);
+
+        Assert.All(landed, d => Assert.Equal(new Vector3(1, 0.5f, 1), d.Place));
+    }
+
+    [Fact]
+    public void The_default_scatter_radius_reaches_twenty_nine_grid_steps()
+    {
+        // 1.5 / 0.05 in single precision is just under 30, so the grid has 29 steps each way: drops reach 1.45 m. The gap is off, since
+        // 2000 drops 0.5 m apart can't fit and would search out to the pick-up range.
+        var w = new World(tuning: new GroundLootTuning { MinDropGap = 0 });
+        var drops = Enumerable.Repeat(new LootDrop(ItemDataTests.Sword.Id, Rarity.Common, 1), 2000).ToList();
+        var landed = w.Floor.Scatter(new LootRng(11), drops, Vector3.Zero, Room, 0);
+
+        var farthest = landed.Max(d => MathF.Max(MathF.Abs(d.Place.X), MathF.Abs(d.Place.Z)));
+        Assert.InRange(farthest, 1.449f, 1.451f);
+    }
+
+    [Fact]
     public void Dropping_from_the_inventory_lays_the_item_at_the_players_feet_with_its_id_and_anyone_may_take_it()
     {
         var w = new World();
@@ -361,7 +412,8 @@ public class GroundLootTests
                     Assert.Equal(death.Y, d.Place.Y);
                     var (sx, sz) = ((d.Place.X - cx) / 0.05, (d.Place.Z - cz) / 0.05);
                     Assert.True(Math.Abs(sx - Math.Round(sx)) < 1e-3 && Math.Abs(sz - Math.Round(sz)) < 1e-3, $"{d.Place} off the grid");
-                    Assert.True(Math.Round(sx) * Math.Round(sx) + Math.Round(sz) * Math.Round(sz) <= 30 * 30, $"{d.Place} outside the radius");
+                    // The radius, or out to the pick-up range (40 steps) when no cell inside the radius keeps the gap (a corner).
+                    Assert.True(Math.Round(sx) * Math.Round(sx) + Math.Round(sz) * Math.Round(sz) <= 40 * 40, $"{d.Place} outside the pick-up range");
                 }
             }
         }
@@ -393,14 +445,122 @@ public class GroundLootTests
     [Fact]
     public void Scatter_places_for_a_seed_are_pinned()
     {
-        // Worked out by a separate reference implementation (generator and grid scatter in Python), not copied from this code.
-        var w = new World();
+        // Worked out by a separate reference implementation (generator and grid scatter in Python), not copied from this code. That
+        // reference has no gap between drops, so the gap is off here; with it off the places are the ones from before it existed.
+        var w = new World(tuning: new GroundLootTuning { MinDropGap = 0 });
         var rng = new LootRng(LootRng.Derive(1, LootRng.SharedPlayerId, LootStream.GroundLoot));
         var open = w.Floor.Scatter(rng, SomeDrops(3), new Vector3(0.3f, 1.2f, -0.7f), new GroundBounds(-5, -5, 5, 5), 0);
         Assert.Equal([(0x3ECCCCCDu, 0xBE199998u), (0xBE199999u, 0x3F0CCCCDu), (0x3F266667u, 0xBF400000u)], Bits(open));
 
         var corner = w.Floor.Scatter(new LootRng(LootRng.Derive(7, LootRng.SharedPlayerId, LootStream.Session)), SomeDrops(4), new Vector3(9.9f, 0, 9.8f), new GroundBounds(0, 0, 10, 10), 0);
         Assert.Equal([(0x41140000u, 0x41180000u), (0x411CCCCCu, 0x41133333u), (0x410E6666u, 0x4114CCCDu), (0x411C0000u, 0x411B3333u)], Bits(corner));
+    }
+
+    [Fact]
+    public void Drops_of_one_death_keep_the_minimum_gap_from_each_other()
+    {
+        var gap = new GroundLootTuning().MinDropGap;
+        Assert.Equal(0.5f, gap);
+        for (ulong seed = 1; seed <= 300; seed++)
+        {
+            var drops = new World().Floor.Scatter(new LootRng(seed), SomeDrops(6), new Vector3(1, 0, 1), Room, 0);
+            for (var i = 0; i < drops.Count; i++)
+                for (var j = i + 1; j < drops.Count; j++)
+                {
+                    var (dx, dz) = (drops[i].Place.X - drops[j].Place.X, drops[i].Place.Z - drops[j].Place.Z);
+                    Assert.True(MathF.Sqrt(dx * dx + dz * dz) >= gap - 1e-4f, $"seed {seed}: drops {i} and {j} are {MathF.Sqrt(dx * dx + dz * dz):0.000} m apart");
+                }
+        }
+    }
+
+    [Fact]
+    public void Drops_of_two_deaths_at_one_point_keep_the_minimum_gap_from_each_other()
+    {
+        var gap = new GroundLootTuning().MinDropGap;
+        for (ulong seed = 1; seed <= 300; seed++)
+        {
+            var w = new World();
+            var rng = new LootRng(seed);
+            w.Floor.Scatter(rng, SomeDrops(3), new Vector3(1, 0, 1), Room, 0);
+            w.Floor.Scatter(rng, SomeDrops(3), new Vector3(1, 0, 1), Room, 0);
+            var drops = w.Floor.Drops;
+            Assert.Equal(6, drops.Count);
+            for (var i = 0; i < drops.Count; i++)
+                for (var j = i + 1; j < drops.Count; j++)
+                {
+                    var (dx, dz) = (drops[i].Place.X - drops[j].Place.X, drops[i].Place.Z - drops[j].Place.Z);
+                    Assert.True(MathF.Sqrt(dx * dx + dz * dz) >= gap - 1e-4f, $"seed {seed}: drops {i} and {j} are {MathF.Sqrt(dx * dx + dz * dz):0.000} m apart");
+                }
+        }
+    }
+
+    [Fact]
+    public void Ten_deaths_in_a_corner_keep_the_minimum_gap_out_to_the_pickup_range()
+    {
+        // A quarter disc of the 1.45 m radius holds about 7 to 10 drops 0.5 m apart; the rest search further out, inside the area.
+        var t = new GroundLootTuning();
+        var bounds = new GroundBounds(0, 0, 10, 10);
+        for (ulong seed = 1; seed <= 50; seed++)
+        {
+            var w = new World();
+            var rng = new LootRng(seed);
+            for (var i = 0; i < 10; i++) w.Floor.Scatter(rng, SomeDrops(1), new Vector3(0.3f, 0, 0.3f), bounds, 0);
+            var drops = w.Floor.Drops;
+            Assert.Equal(10, drops.Count);
+            for (var i = 0; i < drops.Count; i++)
+            {
+                Assert.True(bounds.Contains(drops[i].Place.X, drops[i].Place.Z));
+                var (cx, cz) = (drops[i].Place.X - 0.3f, drops[i].Place.Z - 0.3f);
+                Assert.True(MathF.Sqrt(cx * cx + cz * cz) <= t.PickupRange + 1e-3f, $"seed {seed}: drop {i} beyond the pick-up range");
+                for (var j = i + 1; j < drops.Count; j++)
+                {
+                    var (dx, dz) = (drops[i].Place.X - drops[j].Place.X, drops[i].Place.Z - drops[j].Place.Z);
+                    Assert.True(MathF.Sqrt(dx * dx + dz * dz) >= t.MinDropGap - 1e-4f, $"seed {seed}: drops {i} and {j} are {MathF.Sqrt(dx * dx + dz * dz):0.000} m apart");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void The_wider_gap_search_stays_within_the_step_cap_at_the_widest_legal_data()
+    {
+        // Legal data: a 20 m pick-up range at the finest 0.01 m step, and a gap no cell inside the 1.5 m radius can keep, so the
+        // second drop searches out. Uncapped that ring is 2000 steps (millions of cells); capped it is 200.
+        var tuning = new GroundLootTuning { PickupRange = 20, ScatterStep = 0.01f, MinDropGap = 4 };
+        Assert.Equal(tuning, tuning.Sanitized(out _));
+        var floor = new GroundLoot(Catalog(), new ItemIdAuthority(), tuning);
+        var cap = 2L * GroundLootTuning.MaxScatterSteps + 1;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var drops = floor.Scatter(new LootRng(1), SomeDrops(2), new Vector3(20, 0, 20), new GroundBounds(0, 0, 40, 40), 0);
+        watch.Stop();
+        Assert.Equal(2, drops.Count);
+        Assert.InRange(floor.LastScatterCells, 1, cap * cap);
+        Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds:0.0} s");
+    }
+
+    [Fact]
+    public void A_drop_lying_in_another_room_does_not_push_the_scatter_away()
+    {
+        // The same draws with and without a drop in a neighbouring room give the same places: only the death's own room counts.
+        var own = new GroundBounds(0, 0, 4, 4);
+        var other = new GroundBounds(4.01f, 0, 8, 4);
+        var plain = new World().Floor.Scatter(new LootRng(9), SomeDrops(3), new Vector3(3.9f, 0, 2), own, 0);
+        var w = new World();
+        var lying = w.Floor.Scatter(new LootRng(4), SomeDrops(1), new Vector3(4.1f, 0, 2), other, 0);
+        Assert.True(other.Contains(lying[0].Place.X, lying[0].Place.Z));
+        var beside = w.Floor.Scatter(new LootRng(9), SomeDrops(3), new Vector3(3.9f, 0, 2), own, 0);
+        Assert.Equal(plain.Select(d => d.Place), beside.Select(d => d.Place));
+    }
+
+    [Fact]
+    public void When_the_gap_can_not_be_kept_the_fallback_still_places_every_drop_inside_the_area()
+    {
+        // 1 m by 1 m holds far fewer than 12 drops 0.5 m apart: the rest fall back to the nearest free cells, still inside.
+        var bounds = new GroundBounds(0, 0, 1, 1);
+        var drops = new World().Floor.Scatter(new LootRng(3), SomeDrops(12), new Vector3(0.5f, 0, 0.5f), bounds, 0);
+        Assert.Equal(12, drops.Count);
+        Assert.All(drops, d => Assert.True(bounds.Contains(d.Place.X, d.Place.Z)));
+        Assert.Equal(12, drops.Select(d => d.Place).Distinct().Count());
     }
 
     [Fact]
@@ -446,6 +606,8 @@ public class GroundLootTests
     [InlineData(nameof(GroundLootTuning.ScatterRadius), float.PositiveInfinity)]
     [InlineData(nameof(GroundLootTuning.ScatterStep), 0f)]
     [InlineData(nameof(GroundLootTuning.ScatterStep), 2f)]
+    [InlineData(nameof(GroundLootTuning.MinDropGap), -0.1f)]
+    [InlineData(nameof(GroundLootTuning.MinDropGap), float.NaN)]
     public void A_bad_tuning_value_goes_back_to_its_default_with_one_line(string name, float value)
     {
         var raw = name switch
@@ -453,6 +615,7 @@ public class GroundLootTests
             nameof(GroundLootTuning.PickupRange) => new GroundLootTuning { PickupRange = value },
             nameof(GroundLootTuning.PickupHeight) => new GroundLootTuning { PickupHeight = value },
             nameof(GroundLootTuning.ScatterRadius) => new GroundLootTuning { ScatterRadius = value },
+            nameof(GroundLootTuning.MinDropGap) => new GroundLootTuning { MinDropGap = value },
             _ => new GroundLootTuning { ScatterStep = value },
         };
         var floor = new GroundLoot(Catalog(), new ItemIdAuthority(), raw);
@@ -540,8 +703,9 @@ public class GroundLootTests
         // The death point stands in a pillar; three more rectangles leave four free cells inside the radius (29 whole steps of
         // 0.05 m: 1.5 / 0.05f rounds down to 29), all due west: steps (-28, -1), (-28, 0), (-28, 1) and (-29, 0). Random draws
         // almost never hit them, so drops come from the fallback, which must avoid the pillar and give each drop its own cell,
-        // nearest first (ties: the lower Z step).
-        var w = new World();
+        // nearest first (ties: the lower Z step). The gap is off: the four cells lie within 0.1 m of each other, so with it the
+        // second drop would search out past the radius (covered by the corner tests).
+        var w = new World(tuning: new GroundLootTuning { MinDropGap = 0 });
         GroundBounds[] blocked = [new(-1.37f, -10, 10, 10), new(-10, -10, 10, -0.06f), new(-10, 0.06f, 10, 10)];
         var drops = w.Floor.Scatter(new LootRng(4), SomeDrops(3), Vector3.Zero, Room, 0, blocked);
         static Vector3 Cell(int dx, int dz) => new((float)(dx * (double)0.05f), 0, (float)(dz * (double)0.05f));

@@ -1,4 +1,4 @@
-[gd_scene load_steps=50 format=3]
+[gd_scene load_steps=52 format=3]
 
 [ext_resource type="PackedScene" path="res://scenes/kit/Lighting.tscn" id="lighting"]
 [ext_resource type="Material" path="res://scenes/kit/materials/floor.tres" id="floor_mat"]
@@ -27,6 +27,8 @@
 [ext_resource type="Script" path="res://scripts/Telegraphs/ZonePractice.cs" id="zone_practice"]
 [ext_resource type="Material" path="res://scenes/kit/materials/dark_metal.tres" id="dark_metal_mat"]
 [ext_resource type="Script" path="res://scripts/Dungeon/DungeonArchway.cs" id="dungeon_archway"]
+[ext_resource type="Script" path="res://scripts/Items/GroundDrops.cs" id="ground_drops"]
+[ext_resource type="Resource" path="res://config/ground_loot.tres" id="ground_loot"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
 radius = 0.35
@@ -436,7 +438,7 @@ text = "Zone practice"
 [node name="DungeonArchway" type="Node3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -7.5, 0, 14.6)
 
-[node name="PostWest" type="StaticBody3D" parent="DungeonArchway"]
+[node name="PostWest" type="StaticBody3D" parent="DungeonArchway" groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.9, 1.8, -0.5)
 
 [node name="Mesh" type="MeshInstance3D" parent="DungeonArchway/PostWest"]
@@ -445,7 +447,7 @@ mesh = SubResource("BoxMesh_arch_post")
 [node name="Collision" type="CollisionShape3D" parent="DungeonArchway/PostWest"]
 shape = SubResource("BoxShape3D_arch_post")
 
-[node name="PostEast" type="StaticBody3D" parent="DungeonArchway"]
+[node name="PostEast" type="StaticBody3D" parent="DungeonArchway" groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.9, 1.8, -0.5)
 
 [node name="Mesh" type="MeshInstance3D" parent="DungeonArchway/PostEast"]
@@ -454,7 +456,7 @@ mesh = SubResource("BoxMesh_arch_post")
 [node name="Collision" type="CollisionShape3D" parent="DungeonArchway/PostEast"]
 shape = SubResource("BoxShape3D_arch_post")
 
-[node name="Lintel" type="StaticBody3D" parent="DungeonArchway"]
+[node name="Lintel" type="StaticBody3D" parent="DungeonArchway" groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.9, -1.1)
 
 [node name="Mesh" type="MeshInstance3D" parent="DungeonArchway/Lintel"]
@@ -467,7 +469,7 @@ shape = SubResource("BoxShape3D_arch_lintel")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.8, 0.35)
 mesh = SubResource("BoxMesh_arch_dark")
 
-[node name="Trigger" type="Area3D" parent="DungeonArchway"]
+[node name="Trigger" type="Area3D" parent="DungeonArchway" groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.8, 0.075)
 collision_layer = 0
 collision_mask = 2
@@ -491,3 +493,10 @@ script = ExtResource("combo_tracker")
 
 [node name="ComboHud" type="CanvasLayer" parent="."]
 script = ExtResource("combo_hud")
+
+[node name="GroundDrops" type="Node3D" parent="."]
+script = ExtResource("ground_drops")
+Data = ExtResource("ground_loot")
+HasFloorArea = true
+FloorMin = Vector2(-15, -15)
+FloorMax = Vector2(15, 15)

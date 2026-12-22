@@ -1,0 +1,20 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Items/GroundLootData.cs" id="1_ground_loot"]
+
+[resource]
+script = ExtResource("1_ground_loot")
+PickupRange = 2.0
+PickupHeight = 1.5
+ScatterRadius = 1.5
+ScatterStep = 0.05
+MinDropGap = 0.5
+MaxThrownDropsPerPlayer = 16
+DropRadius = 0.25
+BeamHeights = PackedFloat32Array(1.5, 2, 2.75, 3.5, 5)
+BeamColors = PackedColorArray(0.8, 0.8, 0.8, 1, 0.3, 0.9, 0.35, 1, 0.3, 0.55, 1, 1, 0.7, 0.35, 1, 1, 1, 0.55, 0.1, 1)
+BeamRadius = 0.04
+BeamAlpha = 0.55
+ItemGlow = 0.4
+CueTicks = 120
+ResultsDelayTicks = 45

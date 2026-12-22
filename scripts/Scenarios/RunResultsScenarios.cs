@@ -58,6 +58,8 @@ internal sealed class ResultsBench
 
     public void Listen(ScenarioContext ctx)
     {
+        // Drops in the final room would hold the results panel back as a banner; these scenarios time the panel itself.
+        LootBench.NoDrops();
         var run = DungeonBench.Run(ctx);
         Run = run;
         var id = Player(run).GetInstanceId();

@@ -321,6 +321,26 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         output.WriteLine($"not replayed from rest: {copiesOnly.Count} deep jobs ({copiesOnly.Sum(i => all[i].Strings)} strings), "
             + $"{unsampled.Count} of them under {SpotCheckEvery} tries, so never spot checked ({unsampled.Sum(i => all[i].Strings)} strings)");
 
+        // The shared set is taken after a warm-up; data the shared objects build later would be copied per sim instead of shared.
+        // Two fresh sims that played each set's densest string must share nothing the warm-up's sims didn't.
+        var lateShared = new List<string>();
+        for (var set = 0; set < sets.Count; set++)
+        {
+            var shipped = sets[set];
+            var best = Enumerable.Range(0, jobs.Count).First(i => jobs[i].Set == set && all[i].Frozen == setBest[set]);
+            Played Densest()
+            {
+                var played = Played.Of(shipped, all[best].Script);
+                Assert.NotNull(played);
+                played.RunOut(shipped, search.CutOff);
+                return played;
+            }
+            var now = StateCopy.SharedBetween(Densest(), Densest()).Shared;
+            lateShared.AddRange(now.Where(o => !jobs[best].Copier.Shared.Contains(o)).Select(o => $"set {set}: {o.GetType()}"));
+        }
+        output.WriteLine($"{lateShared.Count} objects shared by two sims of each set's densest string that the warm-up didn't share");
+        Assert.True(lateShared.Count == 0, $"data built after the warm-up is shared but was copied: {string.Join("; ", lateShared.Take(5))}");
+
         var written = sharedChanges();
         output.WriteLine($"{written.Count} of the {shared.Count} objects the jobs share were written during the search");
         Assert.True(written.Count == 0, $"the search wrote {written.Count} objects its jobs share, the first: {string.Join("; ", written.Take(5))}");

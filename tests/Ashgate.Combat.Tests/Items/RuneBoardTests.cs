@@ -539,7 +539,7 @@ public class RuneBoardTests
     }
 
     [Fact]
-    public void Skill_totals_list_each_counted_rune_in_slot_order_with_its_capped_percents_and_mark_a_cap_cut()
+    public void Skill_totals_list_each_counted_rune_in_slot_order_with_its_capped_percents_and_mark_only_rune_and_set_cap_cuts()
     {
         var s = New();
         s.Learn("test.s1", "test.s2", "test.s3");
@@ -547,24 +547,30 @@ public class RuneBoardTests
         s.Place("rune.one_4"); // s4 isn't learned: no line.
         s.Place("rune.big");
         s.Place("rune.one_3");
-        var tuning = new ItemTuning();
 
-        IReadOnlyList<RuneSkillTotal> Totals(ItemStats gear) =>
-            RuneBoardView.SkillTotals(RuneBoardView.Build(s.Board, s.Tree.IsLearned, false), s.Effects, gear, tuning.Capped(gear, s.Effects, 100));
+        IReadOnlyList<RuneSkillTotal> Totals(ItemStats gear, ItemTuning tuning) =>
+            RuneBoardView.SkillTotals(RuneBoardView.Build(s.Board, s.Tree.IsLearned, false), s.Effects, tuning, tuning.Capped(gear, s.Effects, 100));
 
         // Gear 5% under its cap; s1 (rune 10% + set 1%) stays under the rune cap: nothing is cut.
-        var low = Totals(new ItemStats { SkillCooldownCutPercent = 5 });
+        var plain = new ItemTuning();
+        var low = Totals(new ItemStats { SkillCooldownCutPercent = 5 }, plain);
         Assert.Equal(["test.s2", "test.s1", "test.s3"], low.Select(t => t.SkillId));
         Assert.Equal([5 + 1 + 5, 5 + 1 + 10, 5 + 1 + 5], low.Select(t => t.Capped.SkillCooldownCutPercent));
-        Assert.All(low, t => Assert.False(t.WasCapped));
+        Assert.All(low, t => Assert.False(t.AnyCapped));
 
-        // Gear above its cap: every line's total is cut, and each matches what its uses take.
-        var gear = new ItemStats { SkillCooldownCutPercent = tuning.GearPercentCap + 5, MaxMp = 5 };
-        var high = Totals(gear);
-        var totals = tuning.Capped(gear, s.Effects, 100);
-        Assert.All(high, t => Assert.True(t.WasCapped));
+        // Gear above its own cap cuts every total, but that cut isn't the board's: no mark. Each total is what its uses take.
+        var gear = new ItemStats { SkillCooldownCutPercent = plain.GearPercentCap + 5, MaxMp = 5 };
+        var high = Totals(gear, plain);
+        var totals = plain.Capped(gear, s.Effects, 100);
+        Assert.All(high, t => Assert.False(t.AnyCapped));
         Assert.All(high, t => Assert.Equal(totals.For(t.SkillId).SkillCooldownCutPercent, t.Capped.SkillCooldownCutPercent));
         Assert.All(high, t => Assert.Equal(0, t.Capped.MaxMp));
+
+        // A rune and set cap of 10%: only s1's cooldown (10% + 1%) is cut, and only that kind is marked.
+        var tight = Totals(ItemStats.None, new ItemTuning { RunePercentCap = 10 });
+        Assert.Equal([false, true, false], tight.Select(t => t.CooldownCapped));
+        Assert.All(tight, t => Assert.False(t.DamageCapped || t.MpCostCapped));
+        Assert.Equal(10, tight[1].Capped.SkillCooldownCutPercent);
     }
 
     [Fact]

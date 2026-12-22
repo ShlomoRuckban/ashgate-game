@@ -444,7 +444,8 @@ public sealed class RuneSecondForSkillRefusedScenario : Scenario
 
 /// <summary>
 /// During a dungeon run the board can't change: with a rune placed before the run and another in the inventory, the window
-/// disables both buttons with the run's reason, and pressing them anyway changes nothing. After the run both work again.
+/// disables both buttons with the run's reason as tooltip, shows one "locked" line at the top instead of a reason under each
+/// row, and pressing them anyway changes nothing. After the run both work again and the line is gone.
 /// </summary>
 public sealed class RuneBoardLockedDuringRunScenario : Scenario
 {
@@ -476,17 +477,20 @@ public sealed class RuneBoardLockedDuringRunScenario : Scenario
             var place = RuneWindowBench.PlaceButton(window, player, _ids[1]);
             var remove = window.RuneTab.RemoveButton(0) ?? throw new ScenarioFailure("no remove button");
             var reason = RuneBoardTab.Refusal(ItemRefusal.RunActive);
-            var states = $"place disabled {place.Disabled} '{place.TooltipText}', remove disabled {remove.Disabled} '{remove.TooltipText}'";
+            var tab = window.RuneTab;
+            var lines = (Locked: tab.LockedText, Place: tab.InventoryText(RuneBench.SlotOf(player, _ids[1])), PlaceReason: tab.InventoryReason(RuneBench.SlotOf(player, _ids[1])), RemoveReason: tab.SlotReason(0));
+            var states = $"place disabled {place.Disabled} '{place.TooltipText}', remove disabled {remove.Disabled} '{remove.TooltipText}'; header '{lines.Locked}', place row reason '{lines.PlaceReason}', remove row reason '{lines.RemoveReason}'";
             SkillWindowBench.Press(place);
             var placeMessage = window.Message.Text;
             SkillWindowBench.Press(remove);
             var board = RuneBench.Board(player);
             _during = $"{states}; messages '{placeMessage}', '{window.Message.Text}'; board {string.Join(", ", board.Slots.Select(i => i?.DefinitionId ?? "-"))}";
             _duringOk = place.Disabled && remove.Disabled && place.TooltipText == reason && remove.TooltipText == reason
+                && lines.Locked == "The board is locked during a dungeon run." && lines.PlaceReason == "" && lines.RemoveReason == ""
                 && placeMessage.Contains(reason) && window.Message.Text.Contains(reason)
                 && board.Slots[0]?.Id == _ids[0] && board.Slots.Count(i => i is not null) == 1 && RuneBench.SlotOf(player, _ids[1]) >= 0;
         }, "press place and remove during the run")
-        .Check(3, "during the run both buttons are disabled with the run's reason and pressing them changes nothing", ctx =>
+        .Check(3, "during the run both buttons are disabled with the run's reason in their tooltips, one header line says the board is locked and no row repeats it, and pressing them changes nothing", ctx =>
         {
             ctx.Log(_during);
             return _duringOk;
@@ -500,10 +504,10 @@ public sealed class RuneBoardLockedDuringRunScenario : Scenario
             var removed = RuneBench.SlotOf(player, _ids[0]) >= 0;
             SkillWindowBench.Press(RuneWindowBench.PlaceButton(window, player, _ids[1]));
             var board = RuneBench.Board(player);
-            _after = $"removed {removed}; board {string.Join(", ", board.Slots.Select(i => i?.DefinitionId ?? "-"))}; message '{window.Message.Text}'";
-            _afterOk = removed && board.Slots[0]?.Id == _ids[1];
+            _after = $"removed {removed}; board {string.Join(", ", board.Slots.Select(i => i?.DefinitionId ?? "-"))}; message '{window.Message.Text}'; header '{window.RuneTab.LockedText}'";
+            _afterOk = removed && board.Slots[0]?.Id == _ids[1] && window.RuneTab.LockedText == "";
         }, "remove the launcher rune and place the whirl rune after the run")
-        .Check(5, "after the run both work again", ctx =>
+        .Check(5, "after the run both work again and the locked line is gone", ctx =>
         {
             ctx.Log(_after);
             return _afterOk;
@@ -1054,23 +1058,113 @@ public sealed class RuneBoardCappedTotalsScenario : Scenario
                 && player.ItemTotals.For("warrior.launcher").SkillDamagePercent == cap;
         })
         .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
-        .Check(3, "the launcher's totals line shows the capped damage, marked (capped), not the sum", ctx =>
+        .Check(3, "the launcher's totals line shows the capped damage, with the (capped) mark on the damage part only, not the sum", ctx =>
         {
             var tab = SkillWindowBench.Window(ctx).RuneTab;
             var cap = ItemLibrary.Current.Catalog.Tuning.RunePercentCap;
             var line = tab.TotalText("warrior.launcher");
             ctx.Log($"launcher '{line}'; {tab.ShownTotals.Count} lines: {string.Join(" | ", tab.ShownTotals.Select(t => tab.TotalText(t.SkillId)))}");
-            return tab.ShownTotals.Count == 9 && line.Contains($"damage +{cap}%") && line.EndsWith("(capped)") && !line.Contains($"+{_sum}%");
+            return tab.ShownTotals.Count == 9 && line.Contains($"damage +{cap}% (capped)") && line.Split("(capped)").Length == 2 && !line.Contains($"+{_sum}%");
         })
         .Check(3, "a skill whose total no cap cut has no (capped) mark", ctx =>
         {
             var tab = SkillWindowBench.Window(ctx).RuneTab;
-            var uncut = tab.ShownTotals.Where(t => !t.WasCapped).ToList();
+            var uncut = tab.ShownTotals.Where(t => !t.AnyCapped).ToList();
             ctx.Log($"uncut: {string.Join(" | ", uncut.Select(t => tab.TotalText(t.SkillId)))}");
             return uncut.Count > 0 && uncut.All(t => !tab.TotalText(t.SkillId).Contains("(capped)"));
         })
         .At(4, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
         .End(4);
+}
+
+/// <summary>
+/// The "(capped)" mark is for the rune and set cap only: test boots cut cooldowns 50%, past the 20% gear cap, with a Common
+/// Reach Rune on the lunge and no set bonus reached. The gear cap cuts the lunge's total, but its totals line has no mark.
+/// </summary>
+public sealed class RuneTotalsGearCapNotRuneCapScenario : Scenario
+{
+    private string _setup = "";
+    private bool _setupOk;
+
+    public override string Name => "rune_totals_gear_cap_not_rune_cap";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            RuneBench.UseTestRunes();
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            if (!SkillBench.Progress(ctx).Tree.IsLearned(KeySkills.LungeId)) KeySkills.LearnUnbound(ctx, KeySkills.LungeId);
+            var items = GearBench.Items(player);
+            GearBench.Equip(player, GearBench.Give(items, RuneBench.CooldownBoots).Id);
+            RuneBench.Place(player, GearBench.Give(items, "rune.lunge_reach").Id);
+            var effects = RuneBench.Board(player).Effects(SkillBench.Progress(ctx).Tree.IsLearned);
+            var tuning = LootSession.Current.Catalog.Tuning;
+            var runeAndSets = effects.Sets.Plus(effects.Runes.GetValueOrDefault(KeySkills.LungeId)?.Stats ?? ItemStats.None);
+            _setup = $"gear cooldown {items.Equipment.Effects.SkillCooldownCutPercent} (cap {tuning.GearPercentCap}); shared cooldown {player.ItemTotals.Stats.SkillCooldownCutPercent}; "
+                + $"sets {effects.Sets}; rune and sets damage {runeAndSets.SkillDamagePercent}, MP {runeAndSets.SkillMpCostCutPercent}, cooldown {runeAndSets.SkillCooldownCutPercent} (cap {tuning.RunePercentCap})";
+            _setupOk = items.Equipment.Effects.SkillCooldownCutPercent > tuning.GearPercentCap && player.ItemTotals.Stats.SkillCooldownCutPercent == tuning.GearPercentCap
+                && effects.Runes.ContainsKey(KeySkills.LungeId) && effects.Sets == ItemStats.None
+                && runeAndSets.SkillDamagePercent <= tuning.RunePercentCap && runeAndSets.SkillMpCostCutPercent <= tuning.RunePercentCap
+                && runeAndSets.SkillCooldownCutPercent <= tuning.RunePercentCap;
+        }, "test boots (cooldown 50%) worn, the lunge learned and a Common Reach Rune placed")
+        .Check(1, "the gear cap cuts the boots and no set bonus is reached", ctx =>
+        {
+            ctx.Log(_setup);
+            return _setupOk;
+        })
+        .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
+        .Check(3, "the lunge's totals line shows the gear-capped cooldown with no (capped) mark", ctx =>
+        {
+            var line = SkillWindowBench.Window(ctx).RuneTab.TotalText(KeySkills.LungeId);
+            var cooldown = LaunchWatch.Player(ctx).ItemTotals.For(KeySkills.LungeId).SkillCooldownCutPercent;
+            ctx.Log($"lunge '{line}', its cooldown total {cooldown}");
+            return line.Contains($"cooldown -{cooldown}%") && !line.Contains("(capped)");
+        })
+        .At(4, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(4);
+}
+
+/// <summary>
+/// The board tab redraws its totals after a gear change alone: with the whirl learned, a Common Storm Rune placed and the tab
+/// open, equipping test boots (no board, tree or level change by hand) changes the whirl's line to include the boots' cooldown.
+/// </summary>
+public sealed class RuneTotalsRedrawOnEquipScenario : Scenario
+{
+    private string _before = "";
+    private long _boots;
+
+    public override string Name => "rune_totals_redraw_on_equip";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            RuneBench.UseTestRunes();
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            if (!SkillBench.Progress(ctx).Tree.IsLearned(KeySkills.WhirlId)) KeySkills.LearnUnbound(ctx, KeySkills.WhirlId);
+            var items = GearBench.Items(player);
+            RuneBench.Place(player, GearBench.Give(items, "rune.whirl_storm").Id);
+            _boots = GearBench.Give(items, RuneBench.CooldownBoots).Id;
+        }, "the whirl learned, a Common Storm Rune placed, test boots in the inventory")
+        .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
+        .At(3, ctx =>
+        {
+            _before = SkillWindowBench.Window(ctx).RuneTab.TotalText(KeySkills.WhirlId);
+            if (_before.Length == 0) ScenarioContext.Fail("no totals line for the whirl");
+            GearBench.Equip(LaunchWatch.Player(ctx), _boots);
+        }, "read the whirl's line, then equip the boots")
+        .Check(5, "the whirl's line changed and shows the cooldown with the boots", ctx =>
+        {
+            var after = SkillWindowBench.Window(ctx).RuneTab.TotalText(KeySkills.WhirlId);
+            var cooldown = LaunchWatch.Player(ctx).ItemTotals.For(KeySkills.WhirlId).SkillCooldownCutPercent;
+            ctx.Log($"before '{_before}'; after '{after}'; whirl cooldown total {cooldown}");
+            return after != _before && cooldown > 0 && after.Contains($"cooldown -{cooldown}%");
+        })
+        .At(6, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(6);
 }
 
 /// <summary>

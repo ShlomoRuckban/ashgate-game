@@ -10,7 +10,7 @@ namespace Ashgate.UI;
 
 /// <summary>
 /// The skill window's rune board tab (design.md, Runes): each board slot with its rune and whether it counts, each runed
-/// skill's item totals after the caps (marked when a cap cut them), the inventory's
+/// skill's item totals after the caps (each part the rune and set cap cut marked), a line while a run locks the board, the inventory's
 /// runes with a place button each, and the preview of every set on the board with its reached bonuses marked. It only shows
 /// <see cref="RuneBoardView"/>'s rows; the window does the placing and removing. Placeholder look and text (PROVENANCE.md).
 /// </summary>
@@ -23,6 +23,7 @@ public sealed class RuneBoardTab
     private readonly VBoxContainer _slotBox = new() { Name = "BoardSlots" };
     private readonly VBoxContainer _totalBox = new() { Name = "SkillTotals" };
     private readonly Label _noTotals = new() { Name = "NoTotals", Text = "No rune counts yet.", Modulate = Dim };
+    private readonly Label _locked = new() { Name = "Locked", Text = "The board is locked during a dungeon run.", Visible = false, Modulate = new Color(1f, 0.7f, 0.5f) };
     private readonly VBoxContainer _inventoryBox = new() { Name = "InventoryRunes" };
     private readonly VBoxContainer _setBox = new() { Name = "SetPreview" };
     private readonly Label _noRunes = new() { Name = "NoRunes", Text = "No runes in the inventory.", Modulate = Dim };
@@ -35,6 +36,7 @@ public sealed class RuneBoardTab
     public RuneBoardTab()
     {
         Root.AddThemeConstantOverride("separation", 8);
+        Root.AddChild(_locked);
         Root.AddChild(Header("Board"));
         Root.AddChild(_slotBox);
         Root.AddChild(Header("Runed skills with all items, after caps"));
@@ -94,6 +96,13 @@ public sealed class RuneBoardTab
         return i < 0 ? "" : _inventory[i].Label.Text;
     }
 
+    /// <summary>The reason line under the rune in <paramref name="inventorySlot"/> when it can't be placed, else "".</summary>
+    public string InventoryReason(int inventorySlot)
+    {
+        var i = Shown?.InventoryRunes.ToList().FindIndex(r => r.InventorySlot == inventorySlot) ?? -1;
+        return i < 0 || !_inventory[i].Reason.Visible ? "" : _inventory[i].Reason.Text;
+    }
+
     /// <summary>The preview's header for <paramref name="setId"/> and its four bonus lines, or null when the preview doesn't show it.</summary>
     public (string Header, IReadOnlyList<string> Bonuses)? SetText(string setId)
     {
@@ -121,7 +130,8 @@ public sealed class RuneBoardTab
             nodes.Remove.Visible = row.Item is not null;
             nodes.Remove.Disabled = row.Remove != ItemRefusal.None;
             nodes.Remove.TooltipText = nodes.Remove.Disabled ? Refusal(row.Remove) : "Back into the inventory";
-            nodes.Reason.Visible = nodes.Remove.Visible && nodes.Remove.Disabled;
+            // A run locks every row: the header line says so once instead.
+            nodes.Reason.Visible = nodes.Remove.Visible && nodes.Remove.Disabled && row.Remove != ItemRefusal.RunActive;
             nodes.Reason.Text = nodes.Reason.Visible ? $"Can't remove: {Refusal(row.Remove)}." : "";
             nodes.Box.Visible = true;
         }
@@ -137,8 +147,8 @@ public sealed class RuneBoardTab
                 _totalBox.AddChild(label);
             }
             var total = totals[i];
-            _totals[i].Text = $"{SkillCatalog.Current.NameOf(total.SkillId)}: {StatsText(total.Capped)}{(total.WasCapped ? " (capped)" : "")}";
-            _totals[i].Modulate = total.WasCapped ? new Color(1f, 0.7f, 0.5f) : Colors.White;
+            _totals[i].Text = $"{SkillCatalog.Current.NameOf(total.SkillId)}: {TotalStatsText(total)}";
+            _totals[i].Modulate = total.AnyCapped ? new Color(1f, 0.7f, 0.5f) : Colors.White;
             _totals[i].Visible = true;
         }
         for (var i = totals.Count; i < _totals.Count; i++) _totals[i].Visible = false;
@@ -152,12 +162,13 @@ public sealed class RuneBoardTab
             nodes.Label.Text = RuneLine(row.Item, row.Rune, catalog);
             nodes.Place.Disabled = row.Place != ItemRefusal.None;
             nodes.Place.TooltipText = nodes.Place.Disabled ? Refusal(row.Place) : "Into the first free board slot";
-            nodes.Reason.Text = nodes.Place.Disabled ? $"Can't place: {Refusal(row.Place)}." : "";
-            nodes.Reason.Visible = nodes.Place.Disabled;
+            nodes.Reason.Visible = nodes.Place.Disabled && row.Place != ItemRefusal.RunActive;
+            nodes.Reason.Text = nodes.Reason.Visible ? $"Can't place: {Refusal(row.Place)}." : "";
             nodes.Box.Visible = true;
         }
         for (var i = shown.InventoryRunes.Count; i < _inventory.Count; i++) _inventory[i].Box.Visible = false;
         _noRunes.Visible = shown.InventoryRunes.Count == 0;
+        _locked.Visible = shown.Slots.Any(r => r.Remove == ItemRefusal.RunActive) || shown.InventoryRunes.Any(r => r.Place == ItemRefusal.RunActive);
 
         for (var i = 0; i < shown.Sets.Count; i++)
         {
@@ -191,6 +202,20 @@ public sealed class RuneBoardTab
         ItemRefusal.EmptySlot => "the slot is empty",
         var other => other.ToString(),
     };
+
+    /// <summary>A runed skill's capped percents, each marked " (capped)" when the rune and set cap cut it (placeholder text).</summary>
+    public static string TotalStatsText(RuneSkillTotal total)
+    {
+        var parts = new List<string>();
+        static string Mark(bool capped) => capped ? " (capped)" : "";
+        if (total.Capped.SkillDamagePercent != 0) parts.Add($"damage +{total.Capped.SkillDamagePercent}%{Mark(total.DamageCapped)}");
+        if (total.Capped.SkillMpCostCutPercent != 0) parts.Add($"MP cost -{total.Capped.SkillMpCostCutPercent}%{Mark(total.MpCostCapped)}");
+        if (total.Capped.SkillCooldownCutPercent != 0) parts.Add($"cooldown -{total.Capped.SkillCooldownCutPercent}%{Mark(total.CooldownCapped)}");
+        return parts.Count == 0 ? "no stat change" : string.Join(", ", parts);
+    }
+
+    /// <summary>The header line shown while a run locks the board, or "" when it doesn't show.</summary>
+    public string LockedText => _locked.Visible ? _locked.Text : "";
 
     /// <summary>What a stat change does, for example "damage +3%, cooldown -3%"; "no stat change" for none (placeholder text).</summary>
     public static string StatsText(ItemStats stats)

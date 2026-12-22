@@ -5,6 +5,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Skills;
 using Ashgate.Controls;
+using Ashgate.Items;
 using Ashgate.Run;
 using Ashgate.Skills;
 using Godot;
@@ -363,7 +364,7 @@ public partial class SkillWindow : GatedPanel
         if (state == _shownBoardState) return;
         _shownBoardState = state;
         var shown = RuneBoardView.Build(board, p.Tree.IsLearned, RunActive);
-        var totals = RuneBoardView.SkillTotals(shown, board.Effects(p.Tree.IsLearned), items.Equipment.Effects, player.ItemTotals);
+        var totals = RuneBoardView.SkillTotals(shown, board.Effects(p.Tree.IsLearned), LootSession.Current.Catalog.Tuning, player.ItemTotals);
         RuneTab.Show(shown, board, totals);
     }
 

@@ -554,8 +554,8 @@ public sealed class InventoryTypedCountDropScenario : Scenario
 
 /// <summary>
 /// A count typed into the count box enables Split without Enter: with the 12-stone stack selected (the count at the whole stack,
-/// so Split disabled), "4" typed into the box's text (not submitted) enables Split on the next frame, and Split leaves stacks of
-/// 8 and 4.
+/// so Split disabled), "4" typed into the box's text a frame later (not submitted) enables Split on the next frame, and Split
+/// leaves stacks of 8 and 4.
 /// </summary>
 public sealed class InventoryTypedCountSplitScenario : Scenario
 {
@@ -583,23 +583,24 @@ public sealed class InventoryTypedCountSplitScenario : Scenario
             var w = InventoryBench.Window(ctx);
             InventoryBench.SelectBag(ctx, _stones);
             _disabledAtWhole = w.SplitButton.Disabled;
-            w.CountBox.GetLineEdit().Text = "4";
-        }, "select the stones (Split disabled at the whole stack), type 4 into the count box without Enter")
-        .At(4, ctx =>
+        }, "select the stones: Split disabled at the whole stack")
+        // A frame later, as a player types: the box rewrites its text on its first draw after a value change.
+        .At(4, ctx => InventoryBench.Window(ctx).CountBox.GetLineEdit().Text = "4", "type 4 into the count box without Enter")
+        .At(5, ctx =>
         {
             var w = InventoryBench.Window(ctx);
             _splitEnabled = !w.SplitButton.Disabled;
             SkillWindowBench.Press(w.SplitButton);
         }, "press Split")
-        .Check(4, "Split was disabled at the whole stack and enabled by the typed 4; the stones are in stacks of 8 and 4", ctx =>
+        .Check(5, "Split was disabled at the whole stack and enabled by the typed 4; the stones are in stacks of 8 and 4", ctx =>
         {
             var inventory = GearBench.Items(LaunchWatch.Player(ctx)).Inventory;
             var stacks = inventory.Slots.Where(i => i?.DefinitionId == LootBench.Stone).Select(i => (i!.Id, i.Count)).ToList();
             ctx.Log($"disabled at whole {_disabledAtWhole}, enabled after typing {_splitEnabled}, stacks [{string.Join(", ", stacks)}], message '{InventoryBench.Window(ctx).Message.Text}'");
             return _disabledAtWhole && _splitEnabled && stacks.Count == 2 && stacks.Contains((_stones, 8)) && stacks.Any(x => x.Id != _stones && x.Count == 4);
         })
-        .At(5, ctx => InventoryBench.Window(ctx).Close(), "close the window")
-        .End(5);
+        .At(6, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(6);
 }
 
 /// <summary>

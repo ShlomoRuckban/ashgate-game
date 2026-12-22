@@ -160,15 +160,23 @@ public class RuneBoardTests
         var third = s.Give("rune.one_3");
         Refused(ItemRefusal.BoardFull, () => s.Board.TryPlace(third, false, out _));
 
-        Refused(ItemRefusal.RunActive, () => s.Board.TryRemove(0, runActive: true));
-        Refused(ItemRefusal.NoSuchSlot, () => s.Board.TryRemove(2, false));
-        Refused(ItemRefusal.NoSuchSlot, () => s.Board.TryRemove(-1, false));
+        // CanRemove gives the same answer TryRemove would, and changes nothing either.
+        void RemoveRefused(ItemRefusal expected, int slot, bool runActive)
+        {
+            Refused(expected, () => s.Board.CanRemove(slot, runActive));
+            Refused(expected, () => s.Board.TryRemove(slot, runActive));
+        }
+
+        RemoveRefused(ItemRefusal.RunActive, 0, runActive: true);
+        RemoveRefused(ItemRefusal.NoSuchSlot, 2, false);
+        RemoveRefused(ItemRefusal.NoSuchSlot, -1, false);
         while (s.Inventory.FreeSlots > 0) s.Give(InventoryTests.Ore.Id);
-        Refused(ItemRefusal.InventoryFull, () => s.Board.TryRemove(0, false));
+        RemoveRefused(ItemRefusal.InventoryFull, 0, false);
 
         Assert.Equal(ItemRefusal.None, s.Inventory.TryTake(ore, out _));
+        Assert.Equal(ItemRefusal.None, s.Board.CanRemove(0, false));
         Assert.Equal(ItemRefusal.None, s.Board.TryRemove(0, false));
-        Refused(ItemRefusal.EmptySlot, () => s.Board.TryRemove(0, false));
+        RemoveRefused(ItemRefusal.EmptySlot, 0, false);
     }
 
     [Theory]
@@ -461,5 +469,140 @@ public class RuneBoardTests
         Assert.Equal(2, effects.Length);
         Assert.Equal(new ItemSkillEffect(20, 0, 5), effects[0]);
         Assert.Equal(new ItemSkillEffect(10, 0, 10) { SkillId = "test.s1" }, effects[1]);
+    }
+
+    [Fact]
+    public void The_board_view_shows_each_slot_as_its_status_says_and_each_inventory_rune_with_the_boards_own_refusal()
+    {
+        var s = New(inventorySlots: 8, boardSlots: 4, level: 15);
+        s.Learn("test.s1", "test.s5");
+        s.Place("rune.one_1");
+        s.Place("rune.one_2");
+        s.Place("rune.high");
+        s.Board.SetLevel(14);
+        var gear = s.Give("gear.helm");
+        var sameSkill = s.Give("rune.two_s1");
+        var fits = s.Give("rune.one_3");
+
+        var view = RuneBoardView.Build(s.Board, s.Tree.IsLearned, runActive: false);
+        Assert.Equal([RuneSlotShown.Counts, RuneSlotShown.SkillNotLearned, RuneSlotShown.LevelTooLow, RuneSlotShown.Empty], view.Slots.Select(r => r.Shown));
+        Assert.Equal([0, 1, 2, 3], view.Slots.Select(r => r.Slot));
+        for (var i = 0; i < view.Slots.Count; i++)
+        {
+            Assert.Same(s.Board.Slots[i], view.Slots[i].Item);
+            Assert.Equal(s.Board.CanRemove(i, false), view.Slots[i].Remove);
+        }
+        Assert.Equal("test.s1", view.Slots[0].Rune!.SkillId);
+        Assert.Null(view.Slots[3].Rune);
+        Assert.Equal(ItemRefusal.EmptySlot, view.Slots[3].Remove);
+
+        // Only runes are listed, in inventory slot order, each with what CanPlace says now.
+        Assert.Equal([sameSkill, fits], view.InventoryRunes.Select(r => r.InventorySlot));
+        Assert.DoesNotContain(view.InventoryRunes, r => r.InventorySlot == gear);
+        Assert.Equal([ItemRefusal.SkillOnBoard, ItemRefusal.None], view.InventoryRunes.Select(r => r.Place));
+        Assert.Equal(view.InventoryRunes.Select(r => s.Board.CanPlace(r.InventorySlot, false)), view.InventoryRunes.Select(r => r.Place));
+        Assert.Equal(
+            s.Board.Preview(s.Tree.IsLearned).Select(p => (p.SetId, p.Name, p.Count, string.Join(",", p.Bonuses))),
+            view.Sets.Select(p => (p.SetId, p.Name, p.Count, string.Join(",", p.Bonuses))));
+
+        // A full board refuses every place; a run refuses every place and every remove.
+        s.Place("rune.one_4");
+        var full = RuneBoardView.Build(s.Board, s.Tree.IsLearned, runActive: false);
+        Assert.Equal([ItemRefusal.SkillOnBoard, ItemRefusal.BoardFull], full.InventoryRunes.Select(r => r.Place));
+        var during = RuneBoardView.Build(s.Board, s.Tree.IsLearned, runActive: true);
+        Assert.All(during.InventoryRunes, r => Assert.Equal(ItemRefusal.RunActive, r.Place));
+        Assert.All(during.Slots, r => Assert.Equal(ItemRefusal.RunActive, r.Remove));
+
+        // A full inventory refuses taking a placed rune off.
+        while (s.Inventory.FreeSlots > 0) s.Give(InventoryTests.Ore.Id);
+        Assert.Equal(ItemRefusal.InventoryFull, RuneBoardView.Build(s.Board, s.Tree.IsLearned, runActive: false).Slots[0].Remove);
+    }
+
+    [Fact]
+    public void The_board_view_shows_a_filled_slot_whose_item_has_no_rune_data_as_an_unknown_rune_not_as_empty()
+    {
+        var s = New();
+        s.Learn("test.s1");
+        s.Place("rune.one_1");
+        // No request can put an item the catalog doesn't know on the board (a later loader might), so the slot is set directly.
+        var stranger = s.Inventory.Ids.Issue(new ItemData { Id = "rune.not_in_catalog", Name = "?", Kind = ItemKind.Rune }, Rarity.Common);
+        var slots = (ItemInstance?[])typeof(RuneBoard).GetField("_slots", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(s.Board)!;
+        slots[1] = stranger;
+
+        Assert.Equal(RuneSlotStatus.Empty, s.Board.SlotStatus(1, s.Tree.IsLearned));
+        var view = RuneBoardView.Build(s.Board, s.Tree.IsLearned, runActive: false);
+        Assert.Equal([RuneSlotShown.Counts, RuneSlotShown.UnknownRune, RuneSlotShown.Empty], view.Slots.Take(3).Select(r => r.Shown));
+        Assert.Same(stranger, view.Slots[1].Item);
+        Assert.Null(view.Slots[1].Rune);
+        // It can still be taken off, like any placed item.
+        Assert.Equal(ItemRefusal.None, view.Slots[1].Remove);
+    }
+
+    [Fact]
+    public void Skill_totals_list_each_counted_rune_in_slot_order_with_its_capped_percents_and_mark_only_rune_and_set_cap_cuts()
+    {
+        var s = New();
+        s.Learn("test.s1", "test.s2", "test.s3");
+        s.Place("rune.one_2");
+        s.Place("rune.one_4"); // s4 isn't learned: no line.
+        s.Place("rune.big");
+        s.Place("rune.one_3");
+
+        IReadOnlyList<RuneSkillTotal> Totals(ItemStats gear, ItemTuning tuning) =>
+            RuneBoardView.SkillTotals(RuneBoardView.Build(s.Board, s.Tree.IsLearned, false), s.Effects, tuning, tuning.Capped(gear, s.Effects, 100));
+
+        // Gear 5% under its cap; s1 (rune 10% + set 1%) stays under the rune cap: nothing is cut.
+        var plain = new ItemTuning();
+        var low = Totals(new ItemStats { SkillCooldownCutPercent = 5 }, plain);
+        Assert.Equal(["test.s2", "test.s1", "test.s3"], low.Select(t => t.SkillId));
+        Assert.Equal([5 + 1 + 5, 5 + 1 + 10, 5 + 1 + 5], low.Select(t => t.Capped.SkillCooldownCutPercent));
+        Assert.All(low, t => Assert.False(t.AnyCapped));
+
+        // Gear above its own cap cuts every total, but that cut isn't the board's: no mark. Each total is what its uses take.
+        var gear = new ItemStats { SkillCooldownCutPercent = plain.GearPercentCap + 5, MaxMp = 5 };
+        var high = Totals(gear, plain);
+        var totals = plain.Capped(gear, s.Effects, 100);
+        Assert.All(high, t => Assert.False(t.AnyCapped));
+        Assert.All(high, t => Assert.Equal(totals.For(t.SkillId).SkillCooldownCutPercent, t.Capped.SkillCooldownCutPercent));
+        Assert.All(high, t => Assert.Equal(0, t.Capped.MaxMp));
+
+        // A rune and set cap of 10%: only s1's cooldown (10% + 1%) is cut, and only that kind is marked.
+        var tight = Totals(ItemStats.None, new ItemTuning { RunePercentCap = 10 });
+        Assert.Equal([false, true, false], tight.Select(t => t.CooldownCapped));
+        Assert.All(tight, t => Assert.False(t.DamageCapped || t.MpCostCapped));
+        Assert.Equal(10, tight[1].Capped.SkillCooldownCutPercent);
+    }
+
+    [Fact]
+    public void A_kind_the_rune_and_set_cap_cuts_to_zero_still_shows_as_a_capped_part()
+    {
+        var s = New();
+        s.Learn("test.s1");
+        s.Place("rune.might"); // s1: damage 10%, nothing else; one rune of set.one reaches no bonus.
+        var tuning = new ItemTuning { RunePercentCap = 0 };
+        var totals = RuneBoardView.SkillTotals(RuneBoardView.Build(s.Board, s.Tree.IsLearned, false), s.Effects, tuning, tuning.Capped(ItemStats.None, s.Effects, 100));
+
+        var line = Assert.Single(totals);
+        Assert.True(line.DamageCapped);
+        Assert.Equal(0, line.Capped.SkillDamagePercent);
+        Assert.Equal([new RuneTotalPart(SkillPercentKind.Damage, 0, true)], line.Parts);
+    }
+
+    [Fact]
+    public void The_board_views_set_preview_marks_the_three_piece_bonus_once_the_third_rune_of_the_set_counts()
+    {
+        var s = New();
+        s.Learn(SkillIds);
+        s.Place("rune.one_1");
+        s.Place("rune.one_2");
+        var before = Assert.Single(RuneBoardView.Build(s.Board, s.Tree.IsLearned, false).Sets);
+        Assert.Equal(("set.one", 2), (before.SetId, before.Count));
+        Assert.DoesNotContain(before.Bonuses, b => b.Reached);
+
+        s.Place("rune.one_3");
+        var after = Assert.Single(RuneBoardView.Build(s.Board, s.Tree.IsLearned, false).Sets);
+        Assert.Equal(3, after.Count);
+        Assert.Equal([true, false, false, false], after.Bonuses.Select(b => b.Reached));
+        Assert.Equal(new ItemStats { SkillCooldownCutPercent = 1 }, after.Bonuses[0].Bonus);
     }
 }

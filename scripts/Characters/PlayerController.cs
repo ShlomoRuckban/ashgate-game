@@ -345,6 +345,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     private Equipment? _itemEquipment;
     private int _itemEquipmentRevision = -1;
+    private RuneBoard? _itemBoard;
+    private int _itemBoardRevision = -1;
     private SkillTree? _itemTree;
     private int _itemTreeRevision = -1;
 
@@ -373,7 +375,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public bool CanPickUp => Life.IsLiving && _motor.State is not (MotorState.Dead or MotorState.KnockedDown);
 
     /// <summary>
-    /// The equipped items' capped totals (<see cref="ItemTuning.Capped(ItemStats, RuneBoardEffects, int)"/>) as of the last
+    /// The equipped items' and the rune board's capped totals (<see cref="ItemTuning.Capped(ItemStats, RuneBoardEffects, int)"/>) as of the last
     /// <see cref="SyncItems"/>: skill numbers, max MP and the Wrath roll's ends. Basic attacks don't take them.
     /// </summary>
     public ItemTotals ItemTotals { get; private set; } = ItemTotals.None;
@@ -384,10 +386,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         : (0, 0);
 
     /// <summary>
-    /// Takes up equipment changes since the last call (a new <see cref="Equipment.Revision"/>, a tree change, or a level that
-    /// changes what worn items add): the capped totals go into the use snapshot (<see cref="SkillTree.SetEffects"/>), the MP
-    /// pool's item channel (<see cref="MpPool.SetItemMax"/>, which never raises current MP) and the Wrath roll. Called at the
-    /// start of every tick and right after every equipment change.
+    /// Takes up equipment and rune board changes since the last call (a new <see cref="Equipment.Revision"/> or
+    /// <see cref="RuneBoard.Revision"/>, a tree change, or a level that changes what worn items and placed runes add): the
+    /// capped totals go into the use snapshot (<see cref="SkillTree.SetEffects"/>), the counted runes' hit changes into the
+    /// resolve step (<see cref="SkillTree.SetRunes"/>, with a hitbox for each new rune hit), the MP pool's item channel
+    /// (<see cref="MpPool.SetItemMax"/>, which never raises current MP) and the Wrath roll. Called at the start of every tick
+    /// and right after every equipment or board change.
     /// </summary>
     public void SyncItems()
     {
@@ -397,14 +401,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             return;
         }
         var equipment = items.Equipment;
+        var board = items.RuneBoard;
         equipment.SetLevel(progress.Level.Level);
+        board.SetLevel(progress.Level.Level);
         var tree = progress.Tree;
         if (ReferenceEquals(equipment, _itemEquipment) && equipment.Revision == _itemEquipmentRevision
+            && ReferenceEquals(board, _itemBoard) && board.Revision == _itemBoardRevision
             && ReferenceEquals(tree, _itemTree) && tree.Revision == _itemTreeRevision && progress.ItemMaxSet) return;
         var mp = progress.User.Mp;
-        // The rune board's effects belong in this one call too, so gear and runes are capped together, never set apart.
-        ItemTotals = LootSession.Current.Catalog.Tuning.Capped(equipment.Effects, RuneBoardEffects.None, mp.Tuning.MaxMp);
+        // Gear and the board go through one Capped call, so their percents share the caps and SetEffects has one source.
+        var runes = board.Effects(tree.IsLearned);
+        ItemTotals = LootSession.Current.Catalog.Tuning.Capped(equipment.Effects, runes, mp.Tuning.MaxMp);
         tree.SetEffects(ItemTotals.SkillEffects);
+        tree.SetRunes(LootSession.RuneSkills.For(runes));
+        RegisterRuneHitboxes();
         mp.SetItemMax(ItemTotals.Stats.MaxMp);
         if (!progress.ItemMaxSet)
         {
@@ -413,6 +423,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
         _itemEquipment = equipment;
         _itemEquipmentRevision = equipment.Revision;
+        _itemBoard = board;
+        _itemBoardRevision = board.Revision;
         _itemTree = tree;
         _itemTreeRevision = tree.Revision;
     }
@@ -702,10 +714,29 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
         _skillHitboxes.Clear();
         _setUpSkill = null;
+        _skillHitboxesBuilt = false;
         if (_skillProgress is not { } progress) return;
-        foreach (var skill in progress.Skills)
-            foreach (var hit in skill.HitDefinitions())
-                if (!_skillHitboxes.ContainsKey(hit.AttackId)) _skillHitboxes[hit.AttackId] = new SkillHitbox(AddSkillHitbox(hit, skill.HasRun && hit.AttackId == skill.RunBlastId));
+        foreach (var skill in progress.Skills) RegisterSkillHits(skill);
+        _skillHitboxesBuilt = true;
+        RegisterRuneHitboxes();
+    }
+
+    private bool _skillHitboxesBuilt;
+
+    /// <summary>
+    /// A hitbox for each hit of the runed skills now in the tree (<see cref="SkillTree.Runes"/>) that has none yet: a rune's
+    /// extra hits and a Mythic variant's hits have their own attack ids. Kept after the rune comes off (an unused box never opens).
+    /// </summary>
+    private void RegisterRuneHitboxes()
+    {
+        if (!_skillHitboxesBuilt || _skillProgress is not { } progress) return;
+        foreach (var runed in progress.Tree.Runes.Values) RegisterSkillHits(runed);
+    }
+
+    private void RegisterSkillHits(SkillData skill)
+    {
+        foreach (var hit in skill.HitDefinitions())
+            if (!_skillHitboxes.ContainsKey(hit.AttackId)) _skillHitboxes[hit.AttackId] = new SkillHitbox(AddSkillHitbox(hit, skill.HasRun && hit.AttackId == skill.RunBlastId));
     }
 
     /// <summary>

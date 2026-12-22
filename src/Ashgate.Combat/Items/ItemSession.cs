@@ -2,14 +2,18 @@ using Ashgate.Combat.Loot;
 
 namespace Ashgate.Combat.Items;
 
-/// <summary>One player's items for the session: the <see cref="Inventory"/> and the <see cref="Equipment"/> worn from it.</summary>
+/// <summary>
+/// One player's items for the session: the <see cref="Inventory"/>, the <see cref="Equipment"/> worn from it and the
+/// <see cref="RuneBoard"/> placed from it.
+/// </summary>
 public sealed class PlayerItems
 {
-    internal PlayerItems(long playerId, ItemCatalog catalog, ItemIdAuthority ids)
+    internal PlayerItems(long playerId, ItemCatalog catalog, ItemIdAuthority ids, RuneSetCatalog sets)
     {
         PlayerId = playerId;
         Inventory = new Inventory(catalog, ids);
         Equipment = new Equipment(Inventory);
+        RuneBoard = new RuneBoard(Inventory, sets);
     }
 
     public long PlayerId { get; }
@@ -17,6 +21,9 @@ public sealed class PlayerItems
     public Inventory Inventory { get; }
 
     public Equipment Equipment { get; }
+
+    /// <summary>The runes placed from <see cref="Inventory"/> (level 1 until the owner sets it).</summary>
+    public RuneBoard RuneBoard { get; }
 }
 
 /// <summary>
@@ -36,15 +43,20 @@ public sealed class ItemSession
     private LootRng? _sessionLoot;
 
     /// <param name="drawSeed">A fresh seed each call (the game: the seeded global RNG).</param>
-    public ItemSession(ItemCatalog catalog, Func<ulong> drawSeed)
+    /// <param name="sets">The rune sets every player's board counts toward; null: none.</param>
+    public ItemSession(ItemCatalog catalog, Func<ulong> drawSeed, RuneSetCatalog? sets = null)
     {
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(drawSeed);
         Catalog = catalog;
         _drawSeed = drawSeed;
+        Sets = sets ?? new RuneSetCatalog([]);
     }
 
     public ItemCatalog Catalog { get; }
+
+    /// <summary>The rune sets every player's <see cref="PlayerItems.RuneBoard"/> counts toward.</summary>
+    public RuneSetCatalog Sets { get; }
 
     /// <summary>The one id counter every player's inventory issues from.</summary>
     public ItemIdAuthority Ids { get; } = new();
@@ -53,14 +65,14 @@ public sealed class ItemSession
     public IReadOnlyCollection<PlayerItems> Players => _players.Values;
 
     /// <summary>
-    /// The items of <paramref name="playerId"/>, made empty on first use (level 1: the owner sets the level).
+    /// The items of <paramref name="playerId"/>, made empty on first use (equipment and rune board at level 1: the owner sets the level).
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">An id below 1: <see cref="LootRng.SharedPlayerId"/> (0) is the party's.</exception>
     public PlayerItems For(long playerId)
     {
         if (playerId < 1) throw new ArgumentOutOfRangeException(nameof(playerId), playerId, "player ids start at 1; 0 is the shared ground loot's");
         if (_players.TryGetValue(playerId, out var found)) return found;
-        return _players[playerId] = new PlayerItems(playerId, Catalog, Ids);
+        return _players[playerId] = new PlayerItems(playerId, Catalog, Ids, Sets);
     }
 
     /// <summary>The session's seed: set by <see cref="SetSeed"/>, or drawn on first use.</summary>

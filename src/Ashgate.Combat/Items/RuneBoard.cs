@@ -107,15 +107,21 @@ public sealed class RuneBoard
         return ItemRefusal.None;
     }
 
-    /// <summary>Moves the rune in <paramref name="boardSlot"/> back into the first free inventory slot.</summary>
-    public ItemRefusal TryRemove(int boardSlot, bool runActive)
+    /// <summary>Why the rune in <paramref name="boardSlot"/> can't be taken off now, or <see cref="ItemRefusal.None"/>.</summary>
+    public ItemRefusal CanRemove(int boardSlot, bool runActive)
     {
         if (runActive) return ItemRefusal.RunActive;
         if (boardSlot < 0 || boardSlot >= _slots.Length) return ItemRefusal.NoSuchSlot;
-        if (_slots[boardSlot] is not { } rune) return ItemRefusal.EmptySlot;
-        var free = Inventory.FirstFree;
-        if (free < 0) return ItemRefusal.InventoryFull;
-        Inventory.Replace(free, rune);
+        if (_slots[boardSlot] is null) return ItemRefusal.EmptySlot;
+        return Inventory.FirstFree < 0 ? ItemRefusal.InventoryFull : ItemRefusal.None;
+    }
+
+    /// <summary>Moves the rune in <paramref name="boardSlot"/> back into the first free inventory slot.</summary>
+    public ItemRefusal TryRemove(int boardSlot, bool runActive)
+    {
+        if (CanRemove(boardSlot, runActive) is var refusal and not ItemRefusal.None) return refusal;
+        var rune = _slots[boardSlot]!;
+        Inventory.Replace(Inventory.FirstFree, rune);
         _slots[boardSlot] = null;
         Revision++;
         return ItemRefusal.None;

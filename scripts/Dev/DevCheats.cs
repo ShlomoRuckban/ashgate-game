@@ -10,6 +10,7 @@ using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 using Ashgate.Enemies;
 using Ashgate.Items;
+using Ashgate.Run;
 using Ashgate.Skills;
 using Godot;
 
@@ -344,15 +345,7 @@ public static class DevCheats
             var catalog = items.Inventory.Catalog;
             if (!catalog.TryGet(args[0], out var definition))
                 return CommandResult.Error($"Unknown item '{args[0]}'. Items: {string.Join(", ", catalog.Items.Select(i => i.Id).Order(StringComparer.Ordinal))}.");
-            var rarity = Rarity.Common;
-            if (args.Count >= 2)
-            {
-                // Names only: Enum.TryParse would also take numbers and comma lists.
-                var named = Rarities.All.Where(r => string.Equals(r.ToString(), args[1], StringComparison.OrdinalIgnoreCase)).ToList();
-                if (named.Count != 1)
-                    throw new CommandArgException($"Rarity must be one of {string.Join(", ", Rarities.All.Select(r => r.ToString().ToLowerInvariant()))}.");
-                rarity = named[0];
-            }
+            var rarity = args.Count >= 2 ? RarityNamed(args[1]) : Rarity.Common;
             // A material always has its definition's rarity.
             if (definition.Kind == ItemKind.Material) rarity = definition.Rarity;
             var count = args.Count == 3 ? WholeNumber(args, 2) : 1;
@@ -395,6 +388,32 @@ public static class DevCheats
             };
         }));
 
+        registry.Register(new ConsoleCommand("rune", "<rune> [rarity]",
+            $"Puts a new rune in the inventory ({string.Join(", ", Rarities.All.Select(r => r.ToString().ToLowerInvariant()))}; default common).", args =>
+        {
+            args.ExpectCount(1, 2);
+            if (LocalItems() is not { } items) return CommandResult.Error(NoPlayer);
+            var catalog = items.Inventory.Catalog;
+            var runes = catalog.Items.Where(i => i.Kind == ItemKind.Rune).Select(i => i.Id).Order(StringComparer.Ordinal).ToList();
+            if (!catalog.TryGet(args[0], out var definition) || definition.Kind != ItemKind.Rune)
+                return CommandResult.Error($"Unknown rune '{args[0]}'. Runes: {string.Join(", ", runes)}.");
+            var rarity = args.Count == 2 ? RarityNamed(args[1]) : Rarity.Common;
+            var item = items.Inventory.Ids.Issue(definition, rarity);
+            var added = items.Inventory.TryAdd(item);
+            return added.Done
+                ? CommandResult.Success($"Gave {Describe(item)}.")
+                : CommandResult.Error(added.Refusal == ItemRefusal.InventoryFull ? "The inventory is full." : $"Cannot give {definition.Id}: {added.Refusal}.");
+        }));
+
+        registry.Register(new ConsoleCommand("board", "", "Lists the rune board: each slot's rune and whether it counts, and the reached set bonuses.", args =>
+        {
+            args.ExpectCount(0);
+            if (LocalItems() is not { } items || LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            // The board's level is otherwise pushed at the start of a tick: push it now so a level set this tick counts.
+            PlayerController.Local?.SyncItems();
+            return CommandResult.Success(BoardReport(items.RuneBoard, skills.Tree));
+        }));
+
         registry.Register(new ConsoleCommand("items", "", "Lists the inventory and the worn equipment.", args =>
         {
             args.ExpectCount(0);
@@ -419,6 +438,32 @@ public static class DevCheats
     }
 
     private static PlayerItems? LocalItems() => PlayerController.Local?.Items;
+
+    /// <summary>One of the five rarity names, any case; names only: Enum.TryParse would also take numbers and comma lists.</summary>
+    private static Rarity RarityNamed(string text)
+    {
+        var named = Rarities.All.Where(r => string.Equals(r.ToString(), text, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (named.Count != 1)
+            throw new CommandArgException($"Rarity must be one of {string.Join(", ", Rarities.All.Select(r => r.ToString().ToLowerInvariant()))}.");
+        return named[0];
+    }
+
+    private static string BoardReport(RuneBoard board, SkillTree tree)
+    {
+        var shown = RuneBoardView.Build(board, tree.IsLearned, RunState.Current is not null);
+        var slots = shown.Slots.Where(s => s.Item is not null).Select(s => $"{s.Slot + 1}: {Describe(s.Item!)} {s.Shown switch
+        {
+            RuneSlotShown.Counts => "counts",
+            RuneSlotShown.SkillNotLearned => $"(skill {s.Rune!.SkillId} not learned)",
+            RuneSlotShown.LevelTooLow => "(level too low)",
+            _ => "(unknown rune)",
+        }}").ToList();
+        var sets = shown.Sets.Select(p => p.Bonuses.Any(b => b.Reached)
+            ? $"{p.SetId} {p.Count} counted, bonuses reached at {string.Join("/", p.Bonuses.Where(b => b.Reached).Select(b => b.Pieces))} pieces"
+            : $"{p.SetId} {p.Count} counted, no bonus reached");
+        return $"Rune board {slots.Count} / {shown.Slots.Count}{(slots.Count > 0 ? $" ({string.Join("; ", slots)})" : "")}. "
+            + $"Sets: {(shown.Sets.Count > 0 ? string.Join("; ", sets) : "none")}.";
+    }
 
     private static string Describe(ItemInstance item) =>
         $"{item.DefinitionId} ({item.Rarity.ToString().ToLowerInvariant()}{(item.Level > 0 ? $" +{item.Level}" : "")}{(item.Count > 1 ? $" x{item.Count}" : "")}, id {item.Id})";

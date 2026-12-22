@@ -32,9 +32,9 @@ public class StaticStateTests
     /// <summary>
     /// The engine runs on many threads at once (the freeze search, later the server). Every static field of the engine assembly
     /// (compiler-made lambda caches left out) must be a constant or readonly; a readonly one of a reference type must hold a
-    /// string, a delegate, a <see cref="Regex"/>, a <see cref="System.Buffers.SearchValues{T}"/> or a read-only collection type,
-    /// or be on the reviewed list. Value-type statics pass as they are. Generic type definitions may declare no statics, since
-    /// their closed types aren't checked here.
+    /// string, a delegate with no state of its own, a <see cref="Regex"/>, a <see cref="System.Buffers.SearchValues{T}"/> or a
+    /// read-only collection type, or be on the reviewed list. Value-type statics pass as they are. Generic type definitions may
+    /// declare no statics, since their closed types aren't checked here. Every reviewed entry must still name a field.
     /// </summary>
     [Fact]
     public void Every_static_field_in_the_engine_is_constant_read_only_or_reviewed()
@@ -53,12 +53,20 @@ public class StaticStateTests
                     bad.Add($"{name} holds a {field.GetValue(null)!.GetType().Name}, which isn't read-only or reviewed");
             }
         }
+        foreach (var (type, field) in Reviewed.Keys)
+            if (type.GetField(field, BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly) is null)
+                bad.Add($"reviewed entry {type.FullName}.{field} matches no field");
         Assert.True(bad.Count == 0, string.Join("; ", bad));
     }
 
+    // A delegate holds state through its target: allowed only for a static method or a lambda on the compiler's field-less singleton.
+    private static bool Stateless(Delegate d) => d.Target is null || d.Target.GetType() is var t && t.Name == "<>c"
+        && t.IsDefined(typeof(CompilerGeneratedAttribute)) && t.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length == 0;
+
     private static bool Allowed(object? value)
     {
-        if (value is null or string or Delegate or Regex) return true;
+        if (value is Delegate d) return d.GetInvocationList().All(Stateless);
+        if (value is null or string or Regex) return true;
         var type = value.GetType();
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ReadOnlyCollection<>)) return true;
         if (type.Namespace is "System.Collections.Frozen" or "System.Collections.Immutable") return true;

@@ -259,6 +259,13 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// A stable hash of every job's densest frozen ticks, strings tried and densest string, in job order. Two runs with the same
+    /// per-set totals can still differ in it, so changes to the search compare it before and after.
+    /// </summary>
+    private static string Fingerprint(List<JobResult> results) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes(string.Join('\n', results.Select(r => $"{r.Frozen} {r.Strings} {string.Join(",", r.Script)}")))))[..16];
+
     private static bool Same(JobResult a, JobResult b) => a.Frozen == b.Frozen && a.Strings == b.Strings && a.Script.SequenceEqual(b.Script);
 
     private static string Differs(int job, JobResult first, JobResult other) =>
@@ -345,6 +352,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         output.WriteLine($"{written.Count} of the {shared.Count} objects the jobs share were written during the search");
         Assert.True(written.Count == 0, $"the search wrote {written.Count} objects its jobs share, the first: {string.Join("; ", written.Take(5))}");
 
+        output.WriteLine($"fingerprint of every job's result: {Fingerprint(all)}");
         AssertEachSetUnderTheBudget(search, all);
     }
 
@@ -379,6 +387,7 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var differing = Enumerable.Range(0, search.Jobs.Count).Where(i => !Same(old[i], copies[i])).ToList();
         foreach (var i in differing) output.WriteLine($"old search, then copies: {Differs(i, old[i], copies[i])}");
         output.WriteLine($"{differing.Count} jobs differ between the old search and the copies");
+        output.WriteLine($"fingerprint of every job's result: old search {Fingerprint(old)}, copies {Fingerprint(copies)}");
         AssertEachSetUnderTheBudget(search, old);
         Assert.True(differing.Count == 0, $"{differing.Count} jobs differ between the old search and the copies, the first (old search, then copies): {(differing.Count > 0 ? Differs(differing[0], old[differing[0]], copies[differing[0]]) : "")}");
     }
@@ -501,6 +510,23 @@ public partial class SoloFreezeDensityTests(ITestOutputHelper output)
         var budget = Fill(new FreezeBudget(), fields);
         Assert.Equal(budget, budget.Sanitized(out _));
         return budget;
+    }
+
+    /// <summary>The old-search rule finds this test's files by path, so a part of the class moved elsewhere would escape it.</summary>
+    [Fact]
+    public void Every_part_of_this_test_class_lives_where_the_old_search_rule_looks()
+    {
+        var root = AppContext.BaseDirectory;
+        while (!File.Exists(Path.Combine(root, "Ashgate.sln"))) root = Path.GetDirectoryName(root) ?? throw new InvalidOperationException("Ashgate.sln not found");
+        var project = Path.Combine(root, "tests", "Ashgate.Combat.Tests");
+        var parts = Directory.EnumerateFiles(project, "*.cs", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(project, f).Replace('\\', '/'))
+            .Where(f => !f.StartsWith("bin/", StringComparison.Ordinal) && !f.StartsWith("obj/", StringComparison.Ordinal))
+            .Where(f => Regex.IsMatch(File.ReadAllText(Path.Combine(project, f)), @"\bpartial\s+class\s+SoloFreezeDensityTests\b"))
+            .ToList();
+        Assert.Contains("Timing/SoloFreezeDensityTests.cs", parts);
+        var outside = parts.Where(f => !Regex.IsMatch(f, @"^Timing/SoloFreezeDensity[^/]*\.cs$")).ToList();
+        Assert.True(outside.Count == 0, $"parts of SoloFreezeDensityTests outside Timing/SoloFreezeDensity*.cs: {string.Join(", ", outside)}");
     }
 
     [Fact]

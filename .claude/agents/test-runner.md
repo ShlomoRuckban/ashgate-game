@@ -28,7 +28,7 @@ If all of these hold, report from them and don't run anything. Run the steps bel
 3. **Import:** `set -o pipefail; tools/run-locked.sh "$GODOT" --headless --path . --import 2>&1 | tail -20`. Report any `ERROR` or `SCRIPT ERROR` lines.
 4. **Smoke run:** `set -o pipefail; tools/run-locked.sh timeout 90 "$GODOT" --headless --path . --quit-after 60 2>&1 | tail -30`. It must print `Ashgate boot OK` and no `ERROR` / `SCRIPT ERROR` / unhandled exception lines.
 5. **Scenarios:** `set -o pipefail; GODOT="$GODOT" tools/run-locked.sh tools/run-scenarios.sh 2>&1 | tail -40` (see "Scenarios" in CLAUDE.md). Report each scenario's name and pass/fail; for failures include the failed check and the log lines the script prints.
-6. **Old freeze search** (only when `git diff --name-only --no-renames origin/dev...HEAD` hits its trigger paths; the check and the command are in `docs/plan/M6-loot.md`, M6.9 "Settled in review"): run the old search in Release through `tools/run-locked.sh`. Report `Passed` and its "N jobs differ" line (must be 0); `Skipped` means the variable wasn't set and counts as not run.
+6. **Old freeze search** (only when `git diff --name-only --no-renames origin/dev...HEAD` hits its trigger paths; the check and the command are in `docs/plan/M6-loot.md`, M6.9 "Settled in review"): run the old search in Release through `tools/run-locked.sh`. Report `Passed`, its "N jobs differ" line (must be 0) and its fingerprint line; `Skipped` means the variable wasn't set and counts as not run.
 7. If the task is visual, capture the screenshots the task asks for with `tools/run-locked.sh "$GODOT" --path . --fixed-fps 60 -- --scenario <name> --screenshot <scratch dir>` (no `--headless`) and list their paths.
 
 ## Report

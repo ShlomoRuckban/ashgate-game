@@ -13,6 +13,20 @@ public class LootRngTests
     }
 
     [Fact]
+    public void A_split_costs_its_parent_one_draw_however_much_the_split_is_used()
+    {
+        var used = new LootRng(5);
+        var split = used.Split();
+        for (var i = 0; i < 100; i++) split.NextUInt64();
+        var unused = new LootRng(5);
+        unused.Split();
+        Assert.Equal(unused.State, used.State);
+        var reference = new LootRng(5);
+        var first = reference.NextUInt64();
+        Assert.Equal(new LootRng(first).State, new LootRng(5).Split().State);
+    }
+
+    [Fact]
     public void One_seed_gives_a_pinned_sequence_every_time()
     {
         ulong[] pinned = [0xB3F2AF6D0FC710C5, 0x853B559647364CEA, 0x92F89756082A4514, 0x642E1C7BC266A3A7, 0xB27A48E29A233673];

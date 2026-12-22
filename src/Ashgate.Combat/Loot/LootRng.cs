@@ -100,6 +100,9 @@ public sealed class LootRng
     /// </summary>
     public static ulong Derive(ulong seed, long playerId, LootStream stream) => Derive(seed ^ Salt(stream), playerId);
 
+    /// <summary>A new generator seeded from this one's next value: one draw here, however many the new one makes.</summary>
+    public LootRng Split() => new(NextUInt64());
+
     public ulong NextUInt64()
     {
         unchecked

@@ -325,8 +325,9 @@ public class GroundLootTests
     [Fact]
     public void The_default_scatter_radius_reaches_twenty_nine_grid_steps()
     {
-        // 1.5 / 0.05 in single precision is just under 30, so the grid has 29 steps each way: drops reach 1.45 m.
-        var w = new World();
+        // 1.5 / 0.05 in single precision is just under 30, so the grid has 29 steps each way: drops reach 1.45 m. The gap is off, since
+        // 2000 drops 0.5 m apart can't fit and would search out to the pick-up range.
+        var w = new World(tuning: new GroundLootTuning { MinDropGap = 0 });
         var drops = Enumerable.Repeat(new LootDrop(ItemDataTests.Sword.Id, Rarity.Common, 1), 2000).ToList();
         var landed = w.Floor.Scatter(new LootRng(11), drops, Vector3.Zero, Room, 0);
 
@@ -411,7 +412,8 @@ public class GroundLootTests
                     Assert.Equal(death.Y, d.Place.Y);
                     var (sx, sz) = ((d.Place.X - cx) / 0.05, (d.Place.Z - cz) / 0.05);
                     Assert.True(Math.Abs(sx - Math.Round(sx)) < 1e-3 && Math.Abs(sz - Math.Round(sz)) < 1e-3, $"{d.Place} off the grid");
-                    Assert.True(Math.Round(sx) * Math.Round(sx) + Math.Round(sz) * Math.Round(sz) <= 30 * 30, $"{d.Place} outside the radius");
+                    // The radius, or out to the pick-up range (40 steps) when no cell inside the radius keeps the gap (a corner).
+                    Assert.True(Math.Round(sx) * Math.Round(sx) + Math.Round(sz) * Math.Round(sz) <= 40 * 40, $"{d.Place} outside the pick-up range");
                 }
             }
         }
@@ -489,6 +491,33 @@ public class GroundLootTests
                     var (dx, dz) = (drops[i].Place.X - drops[j].Place.X, drops[i].Place.Z - drops[j].Place.Z);
                     Assert.True(MathF.Sqrt(dx * dx + dz * dz) >= gap - 1e-4f, $"seed {seed}: drops {i} and {j} are {MathF.Sqrt(dx * dx + dz * dz):0.000} m apart");
                 }
+        }
+    }
+
+    [Fact]
+    public void Ten_deaths_in_a_corner_keep_the_minimum_gap_out_to_the_pickup_range()
+    {
+        // A quarter disc of the 1.45 m radius holds about 7 to 10 drops 0.5 m apart; the rest search further out, inside the area.
+        var t = new GroundLootTuning();
+        var bounds = new GroundBounds(0, 0, 10, 10);
+        for (ulong seed = 1; seed <= 50; seed++)
+        {
+            var w = new World();
+            var rng = new LootRng(seed);
+            for (var i = 0; i < 10; i++) w.Floor.Scatter(rng, SomeDrops(1), new Vector3(0.3f, 0, 0.3f), bounds, 0);
+            var drops = w.Floor.Drops;
+            Assert.Equal(10, drops.Count);
+            for (var i = 0; i < drops.Count; i++)
+            {
+                Assert.True(bounds.Contains(drops[i].Place.X, drops[i].Place.Z));
+                var (cx, cz) = (drops[i].Place.X - 0.3f, drops[i].Place.Z - 0.3f);
+                Assert.True(MathF.Sqrt(cx * cx + cz * cz) <= t.PickupRange + 1e-3f, $"seed {seed}: drop {i} beyond the pick-up range");
+                for (var j = i + 1; j < drops.Count; j++)
+                {
+                    var (dx, dz) = (drops[i].Place.X - drops[j].Place.X, drops[i].Place.Z - drops[j].Place.Z);
+                    Assert.True(MathF.Sqrt(dx * dx + dz * dz) >= t.MinDropGap - 1e-4f, $"seed {seed}: drops {i} and {j} are {MathF.Sqrt(dx * dx + dz * dz):0.000} m apart");
+                }
+            }
         }
     }
 
@@ -657,8 +686,9 @@ public class GroundLootTests
         // The death point stands in a pillar; three more rectangles leave four free cells inside the radius (29 whole steps of
         // 0.05 m: 1.5 / 0.05f rounds down to 29), all due west: steps (-28, -1), (-28, 0), (-28, 1) and (-29, 0). Random draws
         // almost never hit them, so drops come from the fallback, which must avoid the pillar and give each drop its own cell,
-        // nearest first (ties: the lower Z step).
-        var w = new World();
+        // nearest first (ties: the lower Z step). The gap is off: the four cells lie within 0.1 m of each other, so with it the
+        // second drop would search out past the radius (covered by the corner tests).
+        var w = new World(tuning: new GroundLootTuning { MinDropGap = 0 });
         GroundBounds[] blocked = [new(-1.37f, -10, 10, 10), new(-10, -10, 10, -0.06f), new(-10, 0.06f, 10, 10)];
         var drops = w.Floor.Scatter(new LootRng(4), SomeDrops(3), Vector3.Zero, Room, 0, blocked);
         static Vector3 Cell(int dx, int dz) => new((float)(dx * (double)0.05f), 0, (float)(dz * (double)0.05f));

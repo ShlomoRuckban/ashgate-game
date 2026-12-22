@@ -12,7 +12,7 @@ namespace Ashgate.Items;
 /// <summary>
 /// The shared drops on one scene's floor (M6 plan, assumption 9), over the engine-free <see cref="GroundLoot"/>. When any enemy in
 /// the scene dies, its kind's table is rolled (<see cref="LootSession.RollDrops"/>: the run's generator in a dungeon run, the
-/// session's outside one) and the drops are scattered with the same generator inside the enemy's room (the room that spawned
+/// session's outside one) and the drops are scattered, with a generator split off that one (one draw per death), inside the enemy's room (the room that spawned
 /// it, else the area its death point lies in), moved in from the walls and from the blocked footprints by the drop's size, then
 /// settled onto the floor below with a downward ray, so a kill in the air drops to the floor. Every physics tick it gathers each
 /// living, not floored player's R press of that tick into one claim (<see cref="GroundLoot.Claim"/>), puts what each claim took
@@ -252,10 +252,13 @@ public partial class GroundDrops : Node3D
         if (!IsInsideTree() || !IsInstanceValid(enemy) || !enemy.IsInsideTree() || enemy.GetTree() != GetTree()) return;
         var floor = EnsureFloor();
         var rolled = LootSession.RollDrops(enemy.Kind);
+        // The scatter redraws places depending on what already lies there, so it gets its own generator: each death costs the
+        // roll stream one draw, and picking drops up never changes what later kills roll.
+        var scatter = LootSession.Current.GroundLoot.Split();
         if (rolled.Count == 0) return;
         var death = enemy.GlobalPosition;
         var room = PickupRoomFor(enemy, death, out var area);
-        var landed = floor.Scatter(LootSession.Current.GroundLoot, rolled, ToNumerics(death), area, tick, Blocked, room);
+        var landed = floor.Scatter(scatter, rolled, ToNumerics(death), area, tick, Blocked, room);
         var settled = new List<GroundDrop>(landed.Count);
         foreach (var drop in landed) settled.Add(SettleAndShow(drop));
         Landed?.Invoke(enemy, settled);

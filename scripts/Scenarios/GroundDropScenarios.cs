@@ -1210,3 +1210,200 @@ public sealed class GroundDropTwoKillsKeepGapScenario : Scenario
         })
         .End(1);
 }
+
+/// <summary>
+/// <c>loot_rolls_ignore_floor_state</c>: with the session seed fixed and grunt A always dropping two swords, what grunt C drops
+/// doesn't depend on whether A's drops were picked up first. Path 2 (no R): seed, kill A, B and C at one point. Path 1, far
+/// away: the same seed, kill A, take both drops with R, then kill B and C. B's drops land elsewhere in the two paths (its scatter
+/// was redrawn around A's drops in path 2), and C's items and rarities are the same.
+/// </summary>
+public sealed class LootRollsIgnoreFloorStateScenario : Scenario
+{
+    private const ulong Seed = 20261224;
+    private static readonly Vector3 WithDrops = new(-4, 0, 2);
+    private static readonly Vector3 PickedUp = new(4, 0, 2);
+
+    private IReadOnlyList<GroundDrop> _a = [];
+    private IReadOnlyList<GroundDrop> _bKept = [], _cKept = [], _bTaken = [], _cTaken = [];
+    private string? _taken;
+
+    public override string Name => "loot_rolls_ignore_floor_state";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    private static void Mixed() => LootSession.SetDrops(LootBench.Kind("grunt"), new DropTable
+    {
+        Rolls = 4,
+        Entries = [new DropEntry { ItemId = LootBench.Sword, Weight = 1 }, new DropEntry { ItemId = LootBench.Boots, Weight = 1 }],
+        RarityWeights = [1, 1, 1, 1, 1],
+    });
+
+    private static string Items(IEnumerable<GroundDrop> drops) => string.Join(", ", drops.Select(d => $"{d.Item.DefinitionId} {d.Item.Rarity} x{d.Item.Count}"));
+
+    private static string Offsets(IEnumerable<GroundDrop> drops, Vector3 death) =>
+        string.Join(", ", drops.Select(d => $"({d.Place.X - death.X:0.00}, {d.Place.Z - death.Z:0.00})"));
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            GruntBench.Player(ctx).GodMode = true;
+            LootSession.SetSeed(Seed);
+            LootBench.Always(LootBench.Kind("grunt"), LootBench.Sword, Rarity.Common, rolls: 2);
+            LootBench.KillGruntAt(ctx, WithDrops, "KeptA");
+            Mixed();
+            _bKept = LootBench.KillGruntAt(ctx, WithDrops, "KeptB");
+            _cKept = LootBench.KillGruntAt(ctx, WithDrops, "KeptC");
+            LootSession.SetSeed(Seed);
+            LootBench.Always(LootBench.Kind("grunt"), LootBench.Sword, Rarity.Common, rolls: 2);
+            _a = LootBench.KillGruntAt(ctx, PickedUp, "TakenA");
+            if (_a.Count != 2) throw new ScenarioFailure($"setup: A dropped {_a.Count}");
+            GruntBench.Player(ctx).Teleport(LootBench.At(_a[0]), 0f);
+        }, "path 2: seed, A, B and C, no R; path 1: the same seed, A; stand on A's first drop")
+        .Tap(2, InputActions.PickUp)
+        .At(4, ctx => GruntBench.Player(ctx).Teleport(LootBench.At(_a[1]), 0f), "stand on A's second drop")
+        .Tap(5, InputActions.PickUp)
+        .At(7, ctx =>
+        {
+            _taken = $"A's drops there {LootBench.Find(_a[0].Id) is not null} {LootBench.Find(_a[1].Id) is not null}";
+            Mixed();
+            _bTaken = LootBench.KillGruntAt(ctx, PickedUp, "TakenB");
+            _cTaken = LootBench.KillGruntAt(ctx, PickedUp, "TakenC");
+        }, "path 1: after taking A's drops, B and C")
+        .Check(8, "R took both of A's drops in path 1", ctx =>
+        {
+            ctx.Log(_taken ?? "");
+            return _taken == "A's drops there False False";
+        })
+        .Check(8, "B's scatter was redrawn around A's drops: B landed elsewhere in the two paths, with the same items", ctx =>
+        {
+            ctx.Log($"B kept: {Items(_bKept)} at {Offsets(_bKept, WithDrops)}; B taken: {Items(_bTaken)} at {Offsets(_bTaken, PickedUp)}");
+            return _bKept.Count == 4 && Items(_bKept) == Items(_bTaken) && Offsets(_bKept, WithDrops) != Offsets(_bTaken, PickedUp);
+        })
+        .Check(8, "C dropped the same items and rarities in both paths", ctx =>
+        {
+            ctx.Log($"C kept: {Items(_cKept)}; C taken: {Items(_cTaken)}");
+            return _cKept.Count == 4 && Items(_cKept) == Items(_cTaken);
+        })
+        .End(8);
+}
+
+/// <summary>
+/// <c>corner_kills_keep_gap</c>: ten grunts, each always dropping one sword, die 0.3 m from a corner of the test room's floor
+/// rectangle: every pair of the ten drops is at least the data's minimum gap apart, all inside the floor's scatter area.
+/// </summary>
+public sealed class CornerKillsKeepGapScenario : Scenario
+{
+    private readonly List<GroundDrop> _landed = [];
+    private Vector3 _death;
+    private string? _timing;
+
+    public override string Name => "corner_kills_keep_gap";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            GruntBench.Player(ctx).GodMode = true;
+            if (LootBench.Drops.Areas().AreaAt(0, 0, out _) is not { } floor) throw new ScenarioFailure("setup: no floor rectangle");
+            _death = new Vector3(floor.MaxX - 0.3f, 0, floor.MaxZ - 0.3f);
+            LootBench.Always(LootBench.Kind("grunt"), LootBench.Sword, Rarity.Common);
+            var slowest = 0.0;
+            for (var i = 0; i < 10; i++)
+            {
+                // Wall-clock time for the log only (the kill, scatter, settle and view); nothing in the game reads it.
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                _landed.AddRange(LootBench.KillGruntAt(ctx, _death, $"Grunt{i}"));
+                slowest = Math.Max(slowest, watch.Elapsed.TotalMilliseconds);
+            }
+            _timing = $"slowest kill {slowest:0.00} ms";
+        }, "ten grunts that always drop one sword die 0.3 m from the floor's south-east corner")
+        .Check(1, "ten drops landed, every pair at least the minimum gap apart, all inside the floor's area", ctx =>
+        {
+            var gap = LootBench.Drops.Floor.Tuning.MinDropGap;
+            var closest = float.PositiveInfinity;
+            var farthest = 0f;
+            for (var i = 0; i < _landed.Count; i++)
+            {
+                farthest = Mathf.Max(farthest, LootBench.Flat(_death, _landed[i].Place));
+                for (var j = i + 1; j < _landed.Count; j++)
+                    closest = Mathf.Min(closest, new Vector2(_landed[i].Place.X - _landed[j].Place.X, _landed[i].Place.Z - _landed[j].Place.Z).Length());
+            }
+            var room = _landed.Count > 0 ? _landed[0].Room : default;
+            ctx.Log($"death {_death}; gap {gap}; closest pair {closest:0.000} m; farthest {farthest:0.00} m; {_timing}; {string.Join("; ", _landed.Select(LootBench.Text))}");
+            return gap > 0 && _landed.Count == 10 && closest >= gap - 1e-3f && _landed.All(d => d.Room == room && room.Contains(d.Place.X, d.Place.Z));
+        })
+        .End(1);
+}
+
+/// <summary>
+/// <c>pickup_blocked_while_the_gate_is_held</c>: after the final clear, with one of the boss's drops left, the banner is clicked,
+/// so the results panel opens and holds the input gate. R pressed while standing on the drop takes nothing: the drop stays, the
+/// inventory doesn't change and no claim is made.
+/// </summary>
+public sealed class PickupBlockedWhileTheGateIsHeldScenario : Scenario
+{
+    private const int Last = 2400;
+    private const int Act = 100;
+
+    private readonly BossDropsBench _b = new();
+    private GroundDrop? _drop;
+    private string? _opened;
+    private string? _pressed;
+    private string? _after;
+    private int _heldBefore = -1;
+
+    public override string Name => "pickup_blocked_while_the_gate_is_held";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx => _b.Start(ctx, new DropTable
+            {
+                Rolls = 1,
+                Entries = [new DropEntry { ItemId = LootBench.Sword, Weight = 1 }],
+                RarityWeights = [1, 1, 1, 1, 1],
+            }), "the boss always drops one sword; every other kind nothing");
+        s.Press(1, InputActions.MoveForward);
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "after a banner click the panel was open and held the gate, with the drop left", ctx =>
+            {
+                ctx.Log($"run ended on frame {_b.B.EndFrame}; {_opened ?? "never clicked"}");
+                return _opened == "open True, gate True, drops left 1, standing on it True";
+            })
+            .Check(Last, "R was pressed then", ctx =>
+            {
+                ctx.Log(_pressed ?? "never pressed");
+                return _pressed == "R pressed True, gate True";
+            })
+            .Check(Last, "R under the gate took nothing: the drop stayed, the inventory didn't change, no claim", ctx =>
+            {
+                ctx.Log(_after ?? "never looked");
+                return _after == $"drop there True, held {_heldBefore}, claims 0";
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        if (!_b.Step(ctx, out var run)) return;
+        var since = ctx.Frame - _b.B.EndFrame;
+        var results = ResultsBench.Results(run);
+        var player = ResultsBench.Player(run);
+        var items = GearBench.Items(player);
+        if (since == Act && BossDropsBench.RoomDrops(run) is { Count: 1 } left)
+        {
+            _drop = left[0];
+            player.Teleport(LootBench.At(_drop), 0f);
+            _heldBefore = items.Inventory.Slots.Count(i => i is not null);
+            results.Banner.EmitSignal(BaseButton.SignalName.Pressed);
+        }
+        if (since == Act + 2 && _drop is not null)
+        {
+            _opened = $"open {results.IsOpen}, gate {UiInputGate.IsHeld}, drops left {BossDropsBench.DropsLeft(run)}, standing on it {LootBench.Flat(player.GlobalPosition, _drop.Place) < 0.3f}";
+            _b.PressPickUp(ctx);
+        }
+        if (since == Act + 3 && _drop is not null) _pressed = $"R pressed {Input.IsActionPressed(InputActions.PickUp)}, gate {UiInputGate.IsHeld}";
+        if (since == Act + 6 && _drop is not null)
+            _after = $"drop there {LootBench.Find(_drop.Id) is not null}, held {items.Inventory.Slots.Count(i => i is not null)}, claims {_b.Claims.Count}";
+    }
+}

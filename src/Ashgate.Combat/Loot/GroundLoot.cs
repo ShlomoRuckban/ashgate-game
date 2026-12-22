@@ -169,10 +169,11 @@ public sealed class GroundLoot
     /// both, not blocked and at least <see cref="GroundLootTuning.MinDropGap"/> from every drop this call placed before and every
     /// drop already lying in the same room (so a short beam never hides inside a taller one from another kill); after
     /// <see cref="MaxScatterAttempts"/> draws, the free cell nearest the death point that no earlier fallback of this call took
-    /// (one that keeps the gap when there is one). When no cell of the area is free (every one blocked), the drop lands on the
+    /// (one that keeps the gap when there is one; when no cell inside the radius keeps it, the nearest free cell out to
+    /// <see cref="GroundLootTuning.PickupRange"/> that does, else the next one anyway). When no cell of the area is free (every one blocked), the drop lands on the
     /// death point (moved into the area). A death point outside the area is moved to the nearest point inside it first. The
     /// radius counts whole grid steps, rounded down in single precision: the default 1.5 m at 0.05 m steps is 29 steps, so drops
-    /// reach 1.45 m. Kill drops never count toward a throw cap.
+    /// reach 1.45 m (further only when the gap sends a drop out). Kill drops never count toward a throw cap.
     /// </summary>
     /// <exception cref="ArgumentException">The area, the room, a blocked rectangle or the death point isn't valid, or a drop isn't a valid item of the catalog.</exception>
     public IReadOnlyList<GroundDrop> Scatter(LootRng rng, IReadOnlyList<LootDrop> drops, Vector3 deathPoint, GroundBounds bounds, long tick,
@@ -381,6 +382,8 @@ public sealed class GroundLoot
     {
         private readonly double _step;
         private readonly int _n, _minDx, _maxDx, _minDz, _maxDz;
+        /// <summary>The widest ring the gap search goes out to when no cell inside the radius keeps the gap (the pick-up range).</summary>
+        private readonly int _wide;
         private readonly float _cx, _cz;
         private readonly GroundBounds _bounds;
         private readonly IReadOnlyList<GroundBounds> _blocked;
@@ -388,12 +391,15 @@ public sealed class GroundLoot
         private readonly double _reach;
         private readonly List<(float X, float Z)> _placed = [];
         private List<(float X, float Z)>? _freeByNearness;
+        private List<(float X, float Z)>? _wideByNearness;
         private int _fallbacks;
 
         public ScatterGrid(GroundLootTuning tuning, float cx, float cz, GroundBounds bounds, IReadOnlyList<GroundBounds> blocked)
         {
             _step = tuning.ScatterStep;
             _n = (int)Math.Floor(tuning.ScatterRadius / _step);
+            // A zero radius turns the scatter off (everything on the death point), so the gap search never widens then.
+            _wide = _n == 0 ? 0 : Math.Max(_n, (int)Math.Floor(tuning.PickupRange / _step));
             int Steps(double value) => (int)Math.Clamp(value, -_n, _n);
             _minDx = Steps(Math.Ceiling((bounds.MinX - cx) / _step));
             _maxDx = Steps(Math.Floor((bounds.MaxX - cx) / _step));
@@ -401,7 +407,7 @@ public sealed class GroundLoot
             _maxDz = Steps(Math.Floor((bounds.MaxZ - cz) / _step));
             (_cx, _cz, _bounds, _blocked) = (cx, cz, bounds, blocked);
             _gapSquared = (double)tuning.MinDropGap * tuning.MinDropGap;
-            _reach = _n * _step + tuning.MinDropGap;
+            _reach = _wide * _step + tuning.MinDropGap;
         }
 
         /// <summary>Keeps the gap from a drop already lying at (x, z); one too far from the centre for any draw to come near is left out.</summary>
@@ -431,7 +437,8 @@ public sealed class GroundLoot
             var count = _freeByNearness.Count;
             if (count == 0) return (_cx, _cz);
             // Each fallback takes the next free cell, so drops that fall back don't stack; past the last one they start over. It
-            // skips ahead to the next cell that keeps the gap, and when none does, takes the next one anyway.
+            // skips ahead to the next cell that keeps the gap; when none inside the radius does, it looks further out, nearest
+            // first, up to the pick-up range, and only then takes the next cell anyway.
             for (var k = 0; k < count; k++)
             {
                 var cell = _freeByNearness[(_fallbacks + k) % count];
@@ -439,6 +446,9 @@ public sealed class GroundLoot
                 _fallbacks += k + 1;
                 return cell;
             }
+            _wideByNearness ??= _wide > _n ? FreeByNearness(_n, _wide) : [];
+            foreach (var cell in _wideByNearness)
+                if (KeepsGap(cell)) return cell;
             return _freeByNearness[_fallbacks++ % count];
         }
 
@@ -452,9 +462,11 @@ public sealed class GroundLoot
             return true;
         }
 
-        private (float X, float Z)? Free(int dx, int dz)
+        private (float X, float Z)? Free(int dx, int dz) => Free(dx, dz, _n);
+
+        private (float X, float Z)? Free(int dx, int dz, int steps)
         {
-            if ((long)dx * dx + (long)dz * dz > (long)_n * _n) return null;
+            if ((long)dx * dx + (long)dz * dz > (long)steps * steps) return null;
             var x = (float)(_cx + dx * _step);
             var z = (float)(_cz + dz * _step);
             if (!_bounds.Contains(x, z)) return null;
@@ -474,7 +486,31 @@ public sealed class GroundLoot
             for (var dz = _minDz; dz <= _maxDz; dz++)
                 for (var dx = _minDx; dx <= _maxDx; dx++)
                     if (Free(dx, dz) is { } place) cells.Add(((long)dx * dx + (long)dz * dz, dz, dx, place));
-            return [.. cells.OrderBy(c => c.Distance).ThenBy(c => c.Dz).ThenBy(c => c.Dx).Select(c => c.Place)];
+            return Ordered(cells);
         }
+
+        /// <summary>
+        /// Every free cell more than <paramref name="inner"/> and at most <paramref name="outer"/> steps from the centre and inside the
+        /// bounds, nearest first (same ties). Built once per death and only when no cell inside the radius keeps the gap.
+        /// </summary>
+        private List<(float X, float Z)> FreeByNearness(int inner, int outer)
+        {
+            int Steps(double value) => (int)Math.Clamp(value, -outer, outer);
+            var minDx = Steps(Math.Ceiling((_bounds.MinX - _cx) / _step));
+            var maxDx = Steps(Math.Floor((_bounds.MaxX - _cx) / _step));
+            var minDz = Steps(Math.Ceiling((_bounds.MinZ - _cz) / _step));
+            var maxDz = Steps(Math.Floor((_bounds.MaxZ - _cz) / _step));
+            var cells = new List<(long Distance, int Dz, int Dx, (float X, float Z) Place)>();
+            for (var dz = minDz; dz <= maxDz; dz++)
+                for (var dx = minDx; dx <= maxDx; dx++)
+                {
+                    var d = (long)dx * dx + (long)dz * dz;
+                    if (d > (long)inner * inner && Free(dx, dz, outer) is { } place) cells.Add((d, dz, dx, place));
+                }
+            return Ordered(cells);
+        }
+
+        private static List<(float X, float Z)> Ordered(List<(long Distance, int Dz, int Dx, (float X, float Z) Place)> cells) =>
+            [.. cells.OrderBy(c => c.Distance).ThenBy(c => c.Dz).ThenBy(c => c.Dx).Select(c => c.Place)];
     }
 }

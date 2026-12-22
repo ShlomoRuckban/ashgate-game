@@ -286,19 +286,19 @@ public partial class InventoryWindow : GatedPanel
     }
 
     /// <summary>Added to the enhance line when the item's levels add only the Wrath roll and the gauge is locked (placeholder text).</summary>
-    public static string WrathOnlyLockedNote(int advancedLevel) => $" · adds only the Wrath roll, locked until the advanced class (level {advancedLevel})";
+    public const string WrathOnlyLockedNote = " · adds only the Wrath roll, locked until you choose an advanced class";
 
     /// <summary>
-    /// The enhance line for selected gear (placeholder text). <paramref name="wrathLockedUntil"/> is the advanced level when the
-    /// item's levels add only the Wrath roll and the gauge is locked, else null.
+    /// The enhance line for selected gear (placeholder text). <paramref name="wrathLocked"/>: the item's levels add only the Wrath
+    /// roll and the gauge is locked.
     /// </summary>
-    public static string EnhanceInfoText(EnhanceOffer offer, string material, int? wrathLockedUntil = null) => offer.Refusal switch
+    public static string EnhanceInfoText(EnhanceOffer offer, string material, bool wrathLocked = false) => offer.Refusal switch
     {
         EnhanceRefusal.MaxLevel => $"Enhance: +{offer.Level} is the highest level.",
         EnhanceRefusal.NoChance => $"Enhance: no chance to reach +{offer.Level + 1}.",
         _ => $"Enhance +{offer.Level} to +{offer.Level + 1}: {offer.ChancePercent}% chance · costs {offer.Materials} {material} (you have {offer.MaterialsHeld}) · "
             + (offer.FailureLosesLevel ? $"a failure drops it to +{offer.LevelOnFailure}" : $"a failure keeps +{offer.Level}")
-            + (wrathLockedUntil is { } level ? WrathOnlyLockedNote(level) : ""),
+            + (wrathLocked ? WrathOnlyLockedNote : ""),
     };
 
     /// <summary>Placeholder text for an enhancement refusal (PROVENANCE.md); the run gate shares the rune board's text.</summary>
@@ -534,9 +534,8 @@ public partial class InventoryWindow : GatedPanel
         EnhanceButton.Disabled = offer is not { CanAttempt: true };
         EnhanceButton.TooltipText = offer is null ? "Select gear" : offer.CanAttempt ? "Try to raise it one level" : Capitalized(EnhanceRefusalText(offer.Refusal));
         EnhanceInfo.Visible = offer is not null && definition is { Kind: ItemKind.Gear };
-        int? wrathLockedUntil = definition is { StatsPerLevel.IsOnlyWrath: true } && Player is { } player && !WrathUnlocked(player)
-            ? player.SkillProgress?.Tree.Data.AdvancedLevel : null;
-        EnhanceInfo.Text = EnhanceInfo.Visible ? EnhanceInfoText(offer!, MaterialName(items.Inventory.Catalog), wrathLockedUntil) : "";
+        var wrathLocked = definition is { StatsPerLevel.IsOnlyWrath: true } && Player is { } player && !WrathUnlocked(player);
+        EnhanceInfo.Text = EnhanceInfo.Visible ? EnhanceInfoText(offer!, MaterialName(items.Inventory.Catalog), wrathLocked) : "";
 
         if (item is null)
         {

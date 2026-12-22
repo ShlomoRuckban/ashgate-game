@@ -1,6 +1,7 @@
 using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Items;
+using Ashgate.Combat.Run;
 using Ashgate.Controls;
 using Ashgate.Items;
 using Ashgate.Testing;
@@ -510,11 +511,12 @@ public sealed class InventoryWindowGearScenario : Scenario
 
 /// <summary>
 /// A count typed into the count box counts without Enter: with the 12-stone stack selected, "5" typed into the box's text (not
-/// submitted) and Drop pressed leave 7 stones and put a drop of 5 on the floor.
+/// submitted) leave Drop enabled, and Drop pressed leaves 7 stones and puts a drop of 5 on the floor.
 /// </summary>
 public sealed class InventoryTypedCountDropScenario : Scenario
 {
     private long _stones;
+    private bool _dropEnabled;
 
     public override string Name => "inventory_typed_count_drop";
     public override string ScenePath => DungeonBench.TestRoom;
@@ -536,17 +538,68 @@ public sealed class InventoryTypedCountDropScenario : Scenario
             var w = InventoryBench.Window(ctx);
             InventoryBench.SelectBag(ctx, _stones);
             w.CountBox.GetLineEdit().Text = "5";
+            _dropEnabled = !w.DropButton.Disabled;
             SkillWindowBench.Press(w.DropButton);
         }, "select the stones, type 5 into the count box without Enter, press Drop")
-        .Check(3, "7 stones are left and a drop of 5 lies on the floor", ctx =>
+        .Check(3, "Drop was enabled; 7 stones are left and a drop of 5 lies on the floor", ctx =>
         {
             var items = GearBench.Items(LaunchWatch.Player(ctx));
             var drops = LootBench.Drops.Floor.Drops;
-            ctx.Log($"stones left {items.Inventory.CountOf(LootBench.Stone)}, floor [{string.Join("; ", drops.Select(LootBench.Text))}], message '{InventoryBench.Window(ctx).Message.Text}'");
-            return items.Inventory.CountOf(LootBench.Stone) == 7 && drops.Count == 1 && drops[0].Item.Count == 5;
+            ctx.Log($"drop enabled {_dropEnabled}, stones left {items.Inventory.CountOf(LootBench.Stone)}, floor [{string.Join("; ", drops.Select(LootBench.Text))}], message '{InventoryBench.Window(ctx).Message.Text}'");
+            return _dropEnabled && items.Inventory.CountOf(LootBench.Stone) == 7 && drops.Count == 1 && drops[0].Item.Count == 5;
         })
         .At(4, ctx => InventoryBench.Window(ctx).Close(), "close the window")
         .End(4);
+}
+
+/// <summary>
+/// A count typed into the count box enables Split without Enter: with the 12-stone stack selected (the count at the whole stack,
+/// so Split disabled), "4" typed into the box's text (not submitted) enables Split on the next frame, and Split leaves stacks of
+/// 8 and 4.
+/// </summary>
+public sealed class InventoryTypedCountSplitScenario : Scenario
+{
+    private long _stones;
+    private bool _disabledAtWhole;
+    private bool _splitEnabled;
+
+    public override string Name => "inventory_typed_count_split";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            if (!items.Inventory.Catalog.TryGet(LootBench.Stone, out var stone)) throw new ScenarioFailure("setup: no stone");
+            var stack = items.Inventory.Ids.Issue(stone, stone.Rarity, 12);
+            if (!items.Inventory.TryAdd(stack).Done) throw new ScenarioFailure("setup: the stones didn't fit");
+            _stones = stack.Id;
+        }, "12 stones in the inventory")
+        .Tap(1, InputActions.Inventory)
+        .At(3, ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            InventoryBench.SelectBag(ctx, _stones);
+            _disabledAtWhole = w.SplitButton.Disabled;
+            w.CountBox.GetLineEdit().Text = "4";
+        }, "select the stones (Split disabled at the whole stack), type 4 into the count box without Enter")
+        .At(4, ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            _splitEnabled = !w.SplitButton.Disabled;
+            SkillWindowBench.Press(w.SplitButton);
+        }, "press Split")
+        .Check(4, "Split was disabled at the whole stack and enabled by the typed 4; the stones are in stacks of 8 and 4", ctx =>
+        {
+            var inventory = GearBench.Items(LaunchWatch.Player(ctx)).Inventory;
+            var stacks = inventory.Slots.Where(i => i?.DefinitionId == LootBench.Stone).Select(i => (i!.Id, i.Count)).ToList();
+            ctx.Log($"disabled at whole {_disabledAtWhole}, enabled after typing {_splitEnabled}, stacks [{string.Join(", ", stacks)}], message '{InventoryBench.Window(ctx).Message.Text}'");
+            return _disabledAtWhole && _splitEnabled && stacks.Count == 2 && stacks.Contains((_stones, 8)) && stacks.Any(x => x.Id != _stones && x.Count == 4);
+        })
+        .At(5, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(5);
 }
 
 /// <summary>
@@ -662,6 +715,91 @@ public sealed class InventoryDropRefusedOnResultsScenario : Scenario
                     + $"sword held {held}, drops {LootBench.Drops.Floor.Drops.Count}, message '{w.Message.Text}'";
                 break;
             case 8: w.Close(); break;
+        }
+    }
+}
+
+/// <summary>
+/// Drop is refused from the moment the run fails, not only once its panel shows after the beat: a failed run offers only Return,
+/// and the floor goes with the scene. With every revive used and the player out, recorded into the run's tracker, a few frames
+/// after the failure and before the run failed panel shows, Drop on the sword is disabled with the reason and, pressed anyway,
+/// keeps the sword, adds no drop and says why. The panel shows later.
+/// </summary>
+public sealed class InventoryDropRefusedAfterRunFailedScenario : Scenario
+{
+    private const int Last = 300;
+
+    private readonly ResultsBench _b = new();
+    private int _scriptFrame = -1;
+    private int _dropFrame = -1;
+    private long _sword = -1;
+    private string? _refused;
+
+    public override string Name => "inventory_drop_refused_after_run_failed";
+    public override string ScenePath => Dungeon.DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            _b.Listen(ctx);
+            var player = ResultsBench.Player(ctx.Scene);
+            player.GodMode = true;
+            player.SyncItems();
+            _sword = GearBench.Give(GearBench.Items(player), LootBench.Sword).Id;
+        }, "god mode on; a sword in the inventory");
+        s.Press(1, InputActions.MoveForward);
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "after the failure and before its panel, Drop is disabled with the reason; pressed anyway it drops nothing and says why", ctx =>
+            {
+                ctx.Log($"scripted on frame {_scriptFrame}, failed on frame {_b.FailFrame}, drop pressed on frame {_dropFrame}: {_refused}");
+                return _scriptFrame > 0 && _b.FailFrame > 0 && _dropFrame > _b.FailFrame
+                    && _refused == "outcome Failed, failed panel open False, window open True, drop disabled True ('the floor clears when you leave'), "
+                    + "sword held True, drops 0, message 'Worn Sword can't be dropped: the floor clears when you leave.'";
+            })
+            .Check(Last, "the run failed panel showed after the refused drop", ctx =>
+            {
+                var shown = _b.ShownFrame(ctx, ResultsBench.Failed(DungeonBench.Run(ctx)));
+                ctx.Log($"failed panel shown on frame {shown}");
+                return _dropFrame > 0 && shown > _dropFrame;
+            })
+            .At(Last, _ => Ashgate.Run.RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        var run = DungeonBench.Run(ctx);
+        _b.ShownFrame(ctx, ResultsBench.Failed(run));
+        if (_b.StartFrame < 0) return;
+        _b.ReleaseWalkAfterStart(ctx);
+        if (_scriptFrame < 0 && ctx.Frame == _b.StartFrame + 2)
+        {
+            var tracker = run.Run!;
+            var id = ResultsBench.Player(run).GetInstanceId();
+            var tick = ResultsBench.Tick;
+            for (var i = 0; i < tracker.RevivesPerRun; i++)
+                if (!tracker.RecordDied(id, tick) || !tracker.RecordRevive(id, tick)) ScenarioContext.Fail("the run refused a scripted death or revive");
+            if (!tracker.RecordDied(id, tick) || tracker.Outcome != RunOutcome.Failed) ScenarioContext.Fail("the scripted out didn't fail the run");
+            _scriptFrame = ctx.Frame;
+        }
+        if (_b.FailFrame < 0) return;
+        var w = InventoryBench.Window(ctx);
+        switch (ctx.Frame - _b.FailFrame)
+        {
+            case 3: ctx.SendNextFrame(InputActions.Inventory, true); break;
+            case 4: ctx.SendNextFrame(InputActions.Inventory, false); break;
+            case 7:
+                InventoryBench.SelectBag(ctx, _sword);
+                var disabled = w.DropButton.Disabled;
+                var tooltip = w.DropButton.TooltipText;
+                SkillWindowBench.Press(w.DropButton);
+                var held = GearBench.Items(ResultsBench.Player(ctx.Scene)).Inventory.Holds(_sword);
+                _refused = $"outcome {run.Run?.Outcome}, failed panel open {ResultsBench.Failed(run).IsOpen}, window open {w.IsOpen}, "
+                    + $"drop disabled {disabled} ('{tooltip}'), sword held {held}, drops {LootBench.Drops.Floor.Drops.Count}, message '{w.Message.Text}'";
+                _dropFrame = ctx.Frame;
+                break;
+            case 9: w.Close(); break;
         }
     }
 }

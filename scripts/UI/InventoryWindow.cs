@@ -3,7 +3,9 @@ using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
+using Ashgate.Combat.Run;
 using Ashgate.Controls;
+using Ashgate.Dungeon;
 using Ashgate.Items;
 using Godot;
 
@@ -13,7 +15,7 @@ namespace Ashgate.UI;
 /// Autoload. The inventory window on I (<see cref="InputActions.Inventory"/>): the local player's inventory grid, the equipment
 /// slots, the selected item's stats, and the worn gear's totals after the gear caps with the perfect-guard Wrath roll. Click an
 /// item to select it; Equip, Unequip, Drop (to the floor at the player's feet, through <see cref="GroundDrops.Throw"/>; refused
-/// while a run end panel is open, since leaving the dungeon clears the floor) and Split
+/// once the run has failed or a run end panel is open, since leaving the dungeon clears the floor) and Split
 /// act on the selection, Drop and Split on the count in the count box. No drag and drop. It is a <see cref="GatedPanel"/>: while
 /// open the cursor shows and gameplay reads no input. I or Esc closes it. It never opens over the skill window, nor the skill
 /// window over it. Worn gear changes go through the player's <see cref="Equipment"/> and the player takes them up at once
@@ -214,7 +216,7 @@ public partial class InventoryWindow : GatedPanel
         var item = items.Inventory.Slots[slot]!;
         // Text typed into the count box counts only once applied, and the buttons never take focus from it.
         CountBox.Apply();
-        if (RunEndPanel.AnyOpen)
+        if (FloorClosing)
         {
             Message.Text = $"{NameOf(items, item)} can't be dropped: {FloorClearsText}.";
             Redraw();
@@ -266,9 +268,20 @@ public partial class InventoryWindow : GatedPanel
         CountBox.GetLineEdit().Text = ((int)CountBox.Value).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// True once the floor is about to go: a run end panel is open, or the run has failed (its panel shows after a beat, and a
+    /// failed run offers only Return).
+    /// </summary>
+    private static bool FloorClosing => RunEndPanel.AnyOpen || DungeonRun.Current?.Run?.Outcome == RunOutcome.Failed;
+
+    /// <summary>The count box's text as a number when it is one, else its value: typed text reaches the value only on Enter.</summary>
+    private int TypedCount() =>
+        int.TryParse(CountBox.GetLineEdit().Text.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var n)
+            ? n : (int)CountBox.Value;
+
     private const string SplitCountText = "choose a count that leaves at least one in the stack";
 
-    /// <summary>Why nothing drops while a run end panel is open: leaving the dungeon clears the floor (placeholder text).</summary>
+    /// <summary>Why nothing drops once the floor is about to go: leaving the dungeon clears the floor (placeholder text).</summary>
     private const string FloorClearsText = "the floor clears when you leave";
 
     /// <summary>The Wrath line before the advanced branch unlocks the gauge (placeholder text).</summary>
@@ -343,7 +356,7 @@ public partial class InventoryWindow : GatedPanel
         if (player.Items is not { } items) return;
         if (SelectedId is { } id && !items.Inventory.Holds(id)) SelectedId = null;
         var state = (items, items.Inventory.Revision, items.Equipment.Revision, items.Equipment.Level, SelectedId, player.ItemTotals,
-            player.PerfectGuardRange, (int)CountBox.Value, RunEndPanel.AnyOpen, WrathUnlocked(player));
+            player.PerfectGuardRange, TypedCount(), FloorClosing, WrathUnlocked(player));
         if (state == _shownState) return;
         _shownState = state;
 
@@ -417,11 +430,11 @@ public partial class InventoryWindow : GatedPanel
         EquipButton.TooltipText = bag is null ? "Select an item in the inventory" : bag.Equip == ItemRefusal.None ? "Wear it" : Refusal(bag.Equip);
         UnequipButton.Disabled = worn is null || worn.Unequip != ItemRefusal.None;
         UnequipButton.TooltipText = worn is null ? "Select a worn item" : worn.Unequip == ItemRefusal.None ? "Back into the inventory" : Refusal(worn.Unequip);
-        DropButton.Disabled = bag is null || RunEndPanel.AnyOpen;
+        DropButton.Disabled = bag is null || FloorClosing;
         DropButton.TooltipText = worn is not null ? "Take it off first" : bag is null ? "Select an item in the inventory"
-            : RunEndPanel.AnyOpen ? FloorClearsText : "To the floor at your feet";
+            : FloorClosing ? FloorClearsText : "To the floor at your feet";
         var stack = bag?.Item is { Count: > 1 } s ? s.Count : 0;
-        SplitButton.Disabled = stack == 0 || (int)CountBox.Value >= stack;
+        SplitButton.Disabled = stack == 0 || TypedCount() >= stack;
         SplitButton.TooltipText = stack == 0 ? "Only a stack of 2 or more splits" : SplitButton.Disabled ? SplitCountText : "Into the first free slot";
         CountBox.Editable = bag?.Item is { Count: > 1 };
 

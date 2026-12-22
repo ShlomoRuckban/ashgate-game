@@ -574,6 +574,21 @@ public class RuneBoardTests
     }
 
     [Fact]
+    public void A_kind_the_rune_and_set_cap_cuts_to_zero_still_shows_as_a_capped_part()
+    {
+        var s = New();
+        s.Learn("test.s1");
+        s.Place("rune.might"); // s1: damage 10%, nothing else; one rune of set.one reaches no bonus.
+        var tuning = new ItemTuning { RunePercentCap = 0 };
+        var totals = RuneBoardView.SkillTotals(RuneBoardView.Build(s.Board, s.Tree.IsLearned, false), s.Effects, tuning, tuning.Capped(ItemStats.None, s.Effects, 100));
+
+        var line = Assert.Single(totals);
+        Assert.True(line.DamageCapped);
+        Assert.Equal(0, line.Capped.SkillDamagePercent);
+        Assert.Equal([new RuneTotalPart(SkillPercentKind.Damage, 0, true)], line.Parts);
+    }
+
+    [Fact]
     public void The_board_views_set_preview_marks_the_three_piece_bonus_once_the_third_rune_of_the_set_counts()
     {
         var s = New();

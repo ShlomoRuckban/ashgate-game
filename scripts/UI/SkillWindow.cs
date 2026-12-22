@@ -193,6 +193,8 @@ public partial class SkillWindow : GatedPanel
     {
         SkillsPage.Visible = !runes;
         RunesPage.Visible = runes;
+        // The tab sets it again on its next redraw; the tree tab never shows it.
+        RuneTab.LockedLine.Visible = false;
         SkillsTabButton.SetPressedNoSignal(!runes);
         RunesTabButton.SetPressedNoSignal(runes);
         ResetButton.Visible = !runes;
@@ -498,6 +500,7 @@ public partial class SkillWindow : GatedPanel
         RunesPage.AddChild(RuneTab.Root);
         RuneTab.PlacePressed += PlaceRune;
         RuneTab.RemovePressed += RemoveRune;
+        box.AddChild(RuneTab.LockedLine);
         box.AddChild(RunesPage);
         foreach (var section in SkillWindowView.Sections)
         {

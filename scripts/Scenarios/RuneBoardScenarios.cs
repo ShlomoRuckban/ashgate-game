@@ -517,6 +517,59 @@ public sealed class RuneBoardLockedDuringRunScenario : Scenario
 }
 
 /// <summary>
+/// During a run the "locked" line stays in view however far the board tab is scrolled: with 20 runes in the inventory and the
+/// tab scrolled to the bottom (the greyed Place buttons), the line is visible on screen, outside the scrolling area or inside
+/// its visible part.
+/// </summary>
+public sealed class RuneBoardLockedLineVisibleScrolledScenario : Scenario
+{
+    private string _scrolled = "";
+    private bool _scrolledOk;
+
+    public override string Name => "rune_board_locked_line_visible_scrolled";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            for (var i = 0; i < 20; i++) GearBench.Give(items, "rune.launcher_lift");
+            RunState.Start(ResultsBench.Tick, [player.GetInstanceId()], 3);
+        }, "20 runes in the inventory; a run starts")
+        .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
+        .At(4, ctx =>
+        {
+            var page = SkillWindowBench.Window(ctx).RunesPage;
+            page.ScrollVertical = (int)page.GetVScrollBar().MaxValue;
+        }, "scroll the board tab to the bottom")
+        .At(6, ctx =>
+        {
+            var window = SkillWindowBench.Window(ctx);
+            var page = window.RunesPage;
+            var bar = page.GetVScrollBar();
+            var line = window.RuneTab.LockedLine;
+            var lastPlace = window.RuneTab.PlaceButton(GearBench.Items(LaunchWatch.Player(ctx)).Inventory.Slots.ToList().FindLastIndex(i => i is not null));
+            var screen = window.GetViewport().GetVisibleRect();
+            var under = page.IsAncestorOf(line);
+            var inside = page.GetGlobalRect().Encloses(line.GetGlobalRect());
+            _scrolled = $"scroll {page.ScrollVertical} of max {bar.MaxValue} (page {bar.Page}); line visible {line.IsVisibleInTree()} '{window.RuneTab.LockedText}', under the scroll {under}, "
+                + $"rect {line.GetGlobalRect()} in the scroll's {page.GetGlobalRect()} {inside}, on screen {screen.Encloses(line.GetGlobalRect())}; last Place disabled {lastPlace?.Disabled}";
+            _scrolledOk = page.ScrollVertical > 0 && bar.MaxValue > bar.Page && lastPlace is { Disabled: true }
+                && line.IsVisibleInTree() && window.RuneTab.LockedText.Length > 0 && (!under || inside) && screen.Encloses(line.GetGlobalRect());
+        }, "read the locked line's place")
+        .Check(6, "scrolled to the bottom, the locked line is still visible on screen", ctx =>
+        {
+            ctx.Log(_scrolled);
+            return _scrolledOk;
+        })
+        .At(7, _ => RunState.Leave(), "the run ends")
+        .At(8, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+        .End(8);
+}
+
+/// <summary>
 /// A board change made through <see cref="RuneBoard"/> alone (no <see cref="PlayerController.SyncItems"/> call) reaches the
 /// player on the next tick: the +15% launcher rune's damage shows in the player's totals for the launcher, and is gone a tick
 /// after the rune comes off.

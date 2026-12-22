@@ -23,7 +23,6 @@ public sealed class RuneBoardTab
     private readonly VBoxContainer _slotBox = new() { Name = "BoardSlots" };
     private readonly VBoxContainer _totalBox = new() { Name = "SkillTotals" };
     private readonly Label _noTotals = new() { Name = "NoTotals", Text = "No rune counts yet.", Modulate = Dim };
-    private readonly Label _locked = new() { Name = "Locked", Text = "The board is locked during a dungeon run.", Visible = false, Modulate = new Color(1f, 0.7f, 0.5f) };
     private readonly VBoxContainer _inventoryBox = new() { Name = "InventoryRunes" };
     private readonly VBoxContainer _setBox = new() { Name = "SetPreview" };
     private readonly Label _noRunes = new() { Name = "NoRunes", Text = "No runes in the inventory.", Modulate = Dim };
@@ -36,7 +35,6 @@ public sealed class RuneBoardTab
     public RuneBoardTab()
     {
         Root.AddThemeConstantOverride("separation", 8);
-        Root.AddChild(_locked);
         Root.AddChild(Header("Board"));
         Root.AddChild(_slotBox);
         Root.AddChild(Header("Runed skills with all items, after caps"));
@@ -168,7 +166,7 @@ public sealed class RuneBoardTab
         }
         for (var i = shown.InventoryRunes.Count; i < _inventory.Count; i++) _inventory[i].Box.Visible = false;
         _noRunes.Visible = shown.InventoryRunes.Count == 0;
-        _locked.Visible = shown.Slots.Any(r => r.Remove == ItemRefusal.RunActive) || shown.InventoryRunes.Any(r => r.Place == ItemRefusal.RunActive);
+        LockedLine.Visible = shown.Slots.Any(r => r.Remove == ItemRefusal.RunActive) || shown.InventoryRunes.Any(r => r.Place == ItemRefusal.RunActive);
 
         for (var i = 0; i < shown.Sets.Count; i++)
         {
@@ -206,16 +204,23 @@ public sealed class RuneBoardTab
     /// <summary>A runed skill's capped percents, each marked " (capped)" when the rune and set cap cut it (placeholder text).</summary>
     public static string TotalStatsText(RuneSkillTotal total)
     {
-        var parts = new List<string>();
-        static string Mark(bool capped) => capped ? " (capped)" : "";
-        if (total.Capped.SkillDamagePercent != 0) parts.Add($"damage +{total.Capped.SkillDamagePercent}%{Mark(total.DamageCapped)}");
-        if (total.Capped.SkillMpCostCutPercent != 0) parts.Add($"MP cost -{total.Capped.SkillMpCostCutPercent}%{Mark(total.MpCostCapped)}");
-        if (total.Capped.SkillCooldownCutPercent != 0) parts.Add($"cooldown -{total.Capped.SkillCooldownCutPercent}%{Mark(total.CooldownCapped)}");
+        var parts = total.Parts.Select(p => p.Kind switch
+        {
+            SkillPercentKind.Damage => $"damage +{p.Percent}%",
+            SkillPercentKind.MpCostCut => $"MP cost -{p.Percent}%",
+            _ => $"cooldown -{p.Percent}%",
+        } + (p.Capped ? " (capped)" : "")).ToList();
         return parts.Count == 0 ? "no stat change" : string.Join(", ", parts);
     }
 
-    /// <summary>The header line shown while a run locks the board, or "" when it doesn't show.</summary>
-    public string LockedText => _locked.Visible ? _locked.Text : "";
+    /// <summary>
+    /// The line shown while a run locks the board. The window places it outside the tab's scrolling area, so it stays in view
+    /// beside the disabled buttons however far the list is scrolled; hidden while the tree tab shows.
+    /// </summary>
+    public Label LockedLine { get; } = new() { Name = "Locked", Text = "The board is locked during a dungeon run.", Visible = false, Modulate = new Color(1f, 0.7f, 0.5f) };
+
+    /// <summary>The locked line's text while it shows, else "".</summary>
+    public string LockedText => LockedLine.Visible ? LockedLine.Text : "";
 
     /// <summary>What a stat change does, for example "damage +3%, cooldown -3%"; "no stat change" for none (placeholder text).</summary>
     public static string StatsText(ItemStats stats)

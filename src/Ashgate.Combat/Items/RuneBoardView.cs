@@ -28,7 +28,35 @@ public sealed record RuneBoardShown(IReadOnlyList<RuneBoardSlotRow> Slots, IRead
 public sealed record RuneSkillTotal(string SkillId, ItemStats Capped, bool DamageCapped, bool MpCostCapped, bool CooldownCapped)
 {
     public bool AnyCapped => DamageCapped || MpCostCapped || CooldownCapped;
+
+    /// <summary>The parts a totals line shows, in order: each kind that isn't 0, and each capped kind even at 0 (a cap of 0 is legal data).</summary>
+    public IReadOnlyList<RuneTotalPart> Parts
+    {
+        get
+        {
+            var parts = new List<RuneTotalPart>(3);
+            void Add(SkillPercentKind kind, int percent, bool capped)
+            {
+                if (percent != 0 || capped) parts.Add(new RuneTotalPart(kind, percent, capped));
+            }
+            Add(SkillPercentKind.Damage, Capped.SkillDamagePercent, DamageCapped);
+            Add(SkillPercentKind.MpCostCut, Capped.SkillMpCostCutPercent, MpCostCapped);
+            Add(SkillPercentKind.CooldownCut, Capped.SkillCooldownCutPercent, CooldownCapped);
+            return parts;
+        }
+    }
 }
+
+/// <summary>The three skill percents items change.</summary>
+public enum SkillPercentKind
+{
+    Damage,
+    MpCostCut,
+    CooldownCut,
+}
+
+/// <summary>One part of a runed skill's totals line: its kind, its capped percent, and whether the rune and set cap cut it.</summary>
+public sealed record RuneTotalPart(SkillPercentKind Kind, int Percent, bool Capped);
 
 /// <summary>The rune board tab's rows, worked out from the board's own rules so the window and the requests can't disagree.</summary>
 public static class RuneBoardView

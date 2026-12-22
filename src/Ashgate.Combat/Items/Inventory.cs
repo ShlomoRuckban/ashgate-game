@@ -61,6 +61,9 @@ public enum ItemRefusal
 
     /// <summary>This player already has their most thrown drops lying on the floor.</summary>
     ThrowLimit,
+
+    /// <summary>The player stands where the scene has no floor area for drops (outside every room, corridor and floor rectangle).</summary>
+    NoGroundHere,
 }
 
 /// <summary>

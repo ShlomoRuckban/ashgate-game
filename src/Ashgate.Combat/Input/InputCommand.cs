@@ -13,6 +13,9 @@ public enum CommandKind
     AttackRight,
     Skill,
     Holster,
+
+    /// <summary>R: take the nearest ground drop in range. Decided on its own tick: never buffered and never part of a sequence.</summary>
+    PickUp,
 }
 
 /// <summary>Camera-relative direction held when a command was pressed.</summary>
@@ -47,6 +50,7 @@ public enum HeldButtons
     Guard = 1 << 4,
     DownAttack = 1 << 5,
     Holster = 1 << 6,
+    PickUp = 1 << 7,
 }
 
 /// <summary>

@@ -9,7 +9,7 @@ size = Vector3(0.6, 3.4, 0.6)
 [sub_resource type="BoxShape3D" id="BoxShape3D_pillar"]
 size = Vector3(0.6, 3.4, 0.6)
 
-[node name="Pillar" type="StaticBody3D"]
+[node name="Pillar" type="StaticBody3D" groups=["loot_blocked"]]
 
 [node name="Mesh" type="MeshInstance3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.7, 0)

@@ -61,16 +61,66 @@ public class CommandTranslatorTests
     public void Same_tick_presses_come_out_in_a_fixed_order()
     {
         var all = HeldButtons.AttackRight | HeldButtons.AttackLeft | HeldButtons.DownAttack
-            | HeldButtons.Guard | HeldButtons.Dodge | HeldButtons.Jump | HeldButtons.Holster;
+            | HeldButtons.Guard | HeldButtons.Dodge | HeldButtons.Jump | HeldButtons.Holster | HeldButtons.PickUp;
         var raw = new RawInput(Vector2.Zero, all, HeldButtons.None, RawInput.SkillBit(9) | RawInput.SkillBit(1));
 
         var frame = CommandTranslator.Translate(5, raw);
 
         Assert.Equal(
             [CommandKind.Jump, CommandKind.Dodge, CommandKind.Guard, CommandKind.DownAttack, CommandKind.Holster,
-             CommandKind.AttackLeft, CommandKind.AttackRight, CommandKind.Skill, CommandKind.Skill],
+             CommandKind.AttackLeft, CommandKind.AttackRight, CommandKind.Skill, CommandKind.Skill, CommandKind.PickUp],
             frame.Presses.Select(c => c.Kind));
         Assert.Equal([1, 9], frame.Presses.Where(c => c.Kind == CommandKind.Skill).Select(c => c.Slot));
+    }
+
+    [Fact]
+    public void R_becomes_a_pick_up_command_on_its_tick()
+    {
+        var frame = CommandTranslator.Translate(4, new RawInput(Vector2.Zero, HeldButtons.PickUp, HeldButtons.PickUp));
+
+        var press = Assert.Single(frame.Presses);
+        Assert.Equal((CommandKind.PickUp, 4L), (press.Kind, press.Tick));
+    }
+
+    [Fact]
+    public void A_pick_up_press_is_never_buffered_and_is_no_sequence_link()
+    {
+        var buffer = new InputBuffer(18);
+        var pickUp = new InputCommand(7, CommandKind.PickUp, Direction.Back);
+
+        buffer.Add(pickUp);
+
+        Assert.Equal(0, buffer.Count);
+        Assert.False(buffer.TryConsume(7, CommandKind.PickUp, out _));
+        Assert.False(InputBuffer.IsBuffered(pickUp));
+        Assert.False(InputBuffer.IsChainLink(pickUp));
+    }
+
+    [Fact]
+    public void An_R_between_the_steps_of_a_sequence_does_not_break_it()
+    {
+        // L, then R, then S+L: the chain reads L, S+L, so a two-step sequence ending in S+L still sees its first step.
+        var buffer = new InputBuffer(18);
+        buffer.AddRange(CommandTranslator.Translate(5, new RawInput(Vector2.Zero, HeldButtons.AttackLeft, HeldButtons.None)).Presses);
+        buffer.AddRange(CommandTranslator.Translate(6, new RawInput(new Vector2(0, -1), HeldButtons.PickUp, HeldButtons.None)).Presses);
+        buffer.AddRange(CommandTranslator.Translate(7, new RawInput(new Vector2(0, -1), HeldButtons.AttackLeft, HeldButtons.None)).Presses);
+
+        var chain = buffer.Chain(7);
+
+        Assert.Equal([CommandKind.AttackLeft, CommandKind.AttackLeft], chain.Select(c => c.Kind));
+        Assert.True(InputSequence.Parse("L S+L").MatchesEndOf(chain));
+    }
+
+    [Fact]
+    public void R_on_the_same_tick_as_a_sequence_click_does_not_break_the_sequence()
+    {
+        var raw = new RawInput(new Vector2(0, -1), HeldButtons.AttackLeft | HeldButtons.PickUp, HeldButtons.None);
+        var buffer = new InputBuffer(18);
+
+        buffer.AddRange(CommandTranslator.Translate(7, raw).Presses);
+
+        Assert.Equal([CommandKind.AttackLeft], buffer.Chain(7).Select(c => c.Kind));
+        Assert.True(InputSequence.Parse("S+L").MatchesEndOf(buffer.Chain(7)));
     }
 
     [Fact]

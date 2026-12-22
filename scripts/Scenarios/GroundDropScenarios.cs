@@ -5,6 +5,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
+using Ashgate.Combat.Rooms;
 using Ashgate.Combat.Targets;
 using Ashgate.Combat.Enemies;
 using Ashgate.Controls;
@@ -1405,5 +1406,66 @@ public sealed class PickupBlockedWhileTheGateIsHeldScenario : Scenario
         if (since == Act + 3 && _drop is not null) _pressed = $"R pressed {Input.IsActionPressed(InputActions.PickUp)}, gate {UiInputGate.IsHeld}";
         if (since == Act + 6 && _drop is not null)
             _after = $"drop there {LootBench.Find(_drop.Id) is not null}, held {items.Inventory.Slots.Count(i => i is not null)}, claims {_b.Claims.Count}";
+    }
+}
+
+/// <summary>
+/// <c>dungeon_room_clear_shipped_drops</c>: the run's first combat room is cleared by killing its enemies, with every kind's
+/// shipped drop table (no session override). Some drops land, each inside that room's scatter area and owned by the room, and no
+/// engine error is logged (the runner fails the scenario on any).
+/// </summary>
+public sealed class DungeonRoomClearShippedDropsScenario : Scenario
+{
+    private const int Last = 1500;
+    private const int FirstRoom = 0;
+
+    private readonly List<GroundDrop> _landed = [];
+    private int _startFrame = -1;
+    private int _clearedFrame = -1;
+    private int _kills;
+
+    public override string Name => "dungeon_room_clear_shipped_drops";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                var run = DungeonBench.Run(ctx);
+                ResultsBench.Player(run).GodMode = true;
+                run.RunStarted += _ => _startFrame = ctx.Frame;
+                run.Rooms[FirstRoom].FlowEvent += e =>
+                {
+                    if (e.Kind == RoomEventKind.Cleared && _clearedFrame < 0) _clearedFrame = ctx.Frame;
+                };
+                LootBench.Drops.Landed += (_, drops) => _landed.AddRange(drops);
+            }, "keep every shipped drop table (the runner starts a new loot session, and nothing here sets a table); watch the first room and the drops");
+        s.Press(1, InputActions.MoveForward);
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "into the first room, kill its enemies until it clears");
+        s.Check(Last, "the run started and the first room cleared after its enemies were killed", ctx =>
+            {
+                ctx.Log($"run started on frame {_startFrame}, room cleared on frame {_clearedFrame}, {_kills} killed");
+                return _startFrame > 0 && _clearedFrame > _startFrame && _kills > 0;
+            })
+            .Check(Last, "drops landed, each inside the room's scatter area and owned by the room", ctx =>
+            {
+                var run = DungeonBench.Run(ctx);
+                var room = LootBench.Drops.RoomBounds(run.Rooms[FirstRoom]);
+                var area = room.Inset(LootBench.Drops.Look.DropRadius);
+                ctx.Log($"room {room}; {_landed.Count} drops: {string.Join("; ", _landed.Select(LootBench.Text))}");
+                return _landed.Count > 0 && _landed.All(d => d.Room == room && area.Contains(d.Place.X, d.Place.Z)
+                    && LootBench.Drops.Areas().AreaAt(d.Place.X, d.Place.Z, out _) == room);
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        var run = DungeonBench.Run(ctx);
+        if (_startFrame < 0) return;
+        if (ctx.Frame == _startFrame + 1) ctx.SendNextFrame(InputActions.MoveForward, false);
+        if (ctx.Frame == _startFrame + 2) ResultsBench.IntoRoom(run, FirstRoom);
+        if (ctx.Frame > _startFrame + 2 && _clearedFrame < 0) _kills += ResultsBench.KillAll(run.Rooms[FirstRoom]);
     }
 }

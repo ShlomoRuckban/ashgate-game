@@ -522,6 +522,23 @@ public class GroundLootTests
     }
 
     [Fact]
+    public void The_wider_gap_search_stays_within_the_step_cap_at_the_widest_legal_data()
+    {
+        // Legal data: a 20 m pick-up range at the finest 0.01 m step, and a gap no cell inside the 1.5 m radius can keep, so the
+        // second drop searches out. Uncapped that ring is 2000 steps (millions of cells); capped it is 200.
+        var tuning = new GroundLootTuning { PickupRange = 20, ScatterStep = 0.01f, MinDropGap = 4 };
+        Assert.Equal(tuning, tuning.Sanitized(out _));
+        var floor = new GroundLoot(Catalog(), new ItemIdAuthority(), tuning);
+        var cap = 2L * GroundLootTuning.MaxScatterSteps + 1;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var drops = floor.Scatter(new LootRng(1), SomeDrops(2), new Vector3(20, 0, 20), new GroundBounds(0, 0, 40, 40), 0);
+        watch.Stop();
+        Assert.Equal(2, drops.Count);
+        Assert.InRange(floor.LastScatterCells, 1, cap * cap);
+        Assert.True(watch.Elapsed.TotalSeconds < 5, $"took {watch.Elapsed.TotalSeconds:0.0} s");
+    }
+
+    [Fact]
     public void A_drop_lying_in_another_room_does_not_push_the_scatter_away()
     {
         // The same draws with and without a drop in a neighbouring room give the same places: only the death's own room counts.

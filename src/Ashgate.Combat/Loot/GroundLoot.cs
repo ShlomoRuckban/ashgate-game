@@ -140,6 +140,9 @@ public sealed class GroundLoot
 
     public GroundLootTuning Tuning { get; }
 
+    /// <summary>Cells the last <see cref="Scatter"/> call's fallback listed and sorted (0 when every draw kept): its worst-case cost.</summary>
+    public int LastScatterCells { get; private set; }
+
     /// <summary>One line per tuning value that was replaced.</summary>
     public IReadOnlyList<string> TuningProblems { get; }
 
@@ -215,6 +218,7 @@ public sealed class GroundLoot
             _drops.Add(drop);
             landed.Add(drop);
         }
+        LastScatterCells = grid.CellsListed;
         return landed;
     }
 
@@ -394,12 +398,16 @@ public sealed class GroundLoot
         private List<(float X, float Z)>? _wideByNearness;
         private int _fallbacks;
 
+        /// <summary>Cells the fallback lists built so far (0 when no draw fell back).</summary>
+        public int CellsListed { get; private set; }
+
         public ScatterGrid(GroundLootTuning tuning, float cx, float cz, GroundBounds bounds, IReadOnlyList<GroundBounds> blocked)
         {
             _step = tuning.ScatterStep;
             _n = (int)Math.Floor(tuning.ScatterRadius / _step);
             // A zero radius turns the scatter off (everything on the death point), so the gap search never widens then.
-            _wide = _n == 0 ? 0 : Math.Max(_n, (int)Math.Floor(tuning.PickupRange / _step));
+            // Capped like the radius: a legal pick-up range at the finest step (20 m at 0.01 m) would otherwise list millions of cells.
+            _wide = _n == 0 ? 0 : Math.Max(_n, (int)Math.Min(Math.Floor(tuning.PickupRange / _step), GroundLootTuning.MaxScatterSteps));
             int Steps(double value) => (int)Math.Clamp(value, -_n, _n);
             _minDx = Steps(Math.Ceiling((bounds.MinX - cx) / _step));
             _maxDx = Steps(Math.Floor((bounds.MaxX - cx) / _step));
@@ -433,7 +441,11 @@ public sealed class GroundLoot
                 var dz = rng.Next(_minDz, _maxDz);
                 if (Free(dx, dz) is { } place && KeepsGap(place)) return place;
             }
-            _freeByNearness ??= FreeByNearness();
+            if (_freeByNearness is null)
+            {
+                _freeByNearness = FreeByNearness();
+                CellsListed += _freeByNearness.Count;
+            }
             var count = _freeByNearness.Count;
             if (count == 0) return (_cx, _cz);
             // Each fallback takes the next free cell, so drops that fall back don't stack; past the last one they start over. It
@@ -446,7 +458,11 @@ public sealed class GroundLoot
                 _fallbacks += k + 1;
                 return cell;
             }
-            _wideByNearness ??= _wide > _n ? FreeByNearness(_n, _wide) : [];
+            if (_wideByNearness is null)
+            {
+                _wideByNearness = _wide > _n ? FreeByNearness(_n, _wide) : [];
+                CellsListed += _wideByNearness.Count;
+            }
             foreach (var cell in _wideByNearness)
                 if (KeepsGap(cell)) return cell;
             return _freeByNearness[_fallbacks++ % count];
@@ -477,8 +493,9 @@ public sealed class GroundLoot
 
         /// <summary>
         /// Every free cell, nearest the centre first (ties: lower Z step, then lower X step). Built once per death and only when a
-        /// draw falls back; at the 200-step cap that is up to 401 x 401 cells, about 160,000 (estimate, unmeasured), so the
-        /// sanitized radius keeps it bounded.
+        /// draw falls back. Together with the wider ring list it stays within <see cref="GroundLootTuning.MaxScatterSteps"/> steps
+        /// of the centre: at most 401 x 401 cells, about 160,000 (<see cref="GroundLoot.LastScatterCells"/>), since both the radius and the ring
+        /// are capped.
         /// </summary>
         private List<(float X, float Z)> FreeByNearness()
         {

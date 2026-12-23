@@ -72,6 +72,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - A test comment no longer names a task id.
   - Red-first: on aa667e0 with the call timer and the dispose link removed and the new mapping not yet in, both timer tests (no answer within 5 s) and the 413, 414 and 431 rows of the item write mapping failed (5 of 15 in the run); they pass with the fix.
   - The live check was not run again: nothing it exercises changed (the backend answers it gets are 2xx, 403, 404 and 409).
+- **Checks after round 3** (through `tools/run-locked.sh`, on d0cfcaa with no uncommitted files, logs in the worktree's `build/m8.2a/r3/`): `dotnet build` 0 warnings, 0 errors; headless import with no `ERROR` lines; `dotnet test` 378 backend client (1 skipped: the live check) and 3067 combat tests passed (1 skipped). Scenarios not run locally; CI runs them.
 
 ## 2026-12-23: M8.0 Refine the M8 plan
 

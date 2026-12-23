@@ -39,8 +39,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Fake:** `FakeAccountService` (scenarios) keeps the backend's name rules, its case-blind unique names and a character limit. It counts calls per operation and can fail the next call or hold calls until released. Every scenario run gets it by default, so no scenario reaches the network.
 - **Working assumptions** (for #52):
   1. Logout returns to the login view even when the backend doesn't confirm it (unreachable, for example). The client then keeps the old session until the next login replaces it.
-  2. A create whose answer is unclear (unreachable, bad answer) reads the list again, since the backend may have stored it.
-  3. Enter world cancels the item read that is out. Selecting a character again on the screen reads its items again (still on the select screen). From M8.2e the screen leaves on joining, which ends its reads.
+  2. A create whose answer is unclear (unreachable, bad answer) reads the list again, since the backend may have stored it. So does a create answered "name taken" (since review round 1), and when the player's own list then holds the name, the message says it is already on this account.
+  3. Enter world cancels the item read that is out, and the summary says the items weren't read. Selecting a character again on the screen reads its items again (still on the select screen). From M8.2e the screen leaves on joining, which ends its reads.
 - **Scenarios** (new): `login_create_delete`, `login_unauthorized`, `login_single_call`, `login_offline_room`, `login_item_reads` and `login_live_backend` (skipped unless `ASHGATE_BACKEND_URL` is set). `boot` now checks that Main shows the login view with no player and, in a debug build, the offline button.
 - **Red-first:** reverting each rule failed its scenario at the check that measures it:
   - the busy guard: `login_single_call`, frame 4;
@@ -55,11 +55,32 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Checks run** (through `tools/run-locked.sh`, on 5d09ebb with changed-files 0; logs in the worktree's `build/m8.2d/`): `dotnet build` 0 warnings, 0 errors; headless import with no `ERROR` lines; `dotnet test` 378 backend client tests (1 skipped: the live test) and 3067 combat tests (1 skipped) passed; `tools/run-scenarios.sh` 524 of 524 as expected. After that, `origin/dev` (M8.1a, df782e4) was merged in; the only conflict was `Ashgate.csproj` (both project references kept).
 - **Release export (local check):** `Windows Desktop` exported with no `ERROR` lines. `Ashgate.console.exe --headless --quit-after 30` printed `[login] login screen ready (offline test room button: no)` and then `Ashgate boot OK`, so it booted to the login screen, not the test room.
 - **Live check: passed.** It ran `login_live_backend` against a throwaway copy of `ashgate-backend` `dev` 7c18fe2: a detached worktree with its own database `ashgate_m82d_live` and role, a fresh game server key, Development, port 5291. The screens logged in, created a character and saw it listed, deleted it after the confirm and logged out. The database then held the `lv…` account and no character. The copy, the database, the role and the key were removed afterwards.
-- **Review agents:** not run by the task chat (the orchestrator runs them).
+- **Review round 1** (head 38e659a):
+  - **Review agents:**
+    - test-runner: WAITING. Import, unit tests and the smoke run passed on 38e659a. Its scenario run printed 524 of 524, but it didn't count, because round 1's edits landed in the worktree during it (changed-files 3). The round 1 runs below replace it. In CI, freeze-search passed and build-test was still pending.
+    - plan-reviewer: READY with 5 nits. Nits 1, 3 and 5 are handled. Nit 2 stays (the fake in a release build's scenario run follows the `ScenarioRunner` decision), and so does nit 4 (the name limits in the hints are the backend's limits).
+    - designer: no blockers, 2 should-fix and some nits, handled as below. One open question is posted on #52.
+  - **Should-fix:**
+    - The select view now takes keyboard focus after a login: the character list when there are characters, else the new name field.
+    - A create answered "name taken" reads the list again, so a character stored by an earlier create whose answer was lost shows up (and is named as the player's own). The fake gained `StoreThenFail` (it stores, then answers a failure).
+  - **Nits:**
+    - An item read cancelled by Enter world now shows `name: items not read.` instead of "reading items...".
+    - The logout text no longer claims a local logout: "The server didn't confirm the logout; the next login replaces the session."
+    - Delete moves focus to "Keep it"; "Keep it" returns it to Delete, and confirming moves it to the list.
+    - `OnOfflinePressed` and `TestRoomScene` are under `#if DEBUG`.
+    - `login_live_backend` says its frame cap is a wall-clock budget.
+  - **New scenarios:** `login_select_focus` and `login_lost_create`. `login_item_reads` now checks the "items not read" text, and `login_create_delete` counts the list read after the "name taken" answer.
+  - **Red-first:** removing the select-view focus failed `login_select_focus` at frame 5; removing the re-read after "name taken" failed `login_lost_create` at frame 8; removing the cancel text failed `login_item_reads` at frame 70.
 - **Hand-offs:**
   - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.
   - A way back to the login screen from the game (logout from the system menu) isn't built: it needs the town (M8.2e or later).
   - The login screen sets the mouse visible when it opens. A scene that returns to it from the game relies on that.
+  - M8.2e: Enter world becomes a busy action, and Delete and Log out are blocked while a join is out.
+  - M8.2e: `IAccountService` exposes no session token, and `PlayerBackendClient.SessionToken` is internal. The join needs an accessor that is never logged.
+  - M8.2e: the join's own call stays off the screen's view token, so the scene change on success doesn't cancel it.
+  - M8.2e: returning to the login screen from the town must clear `PlayerController.Local`.
+  - M8.2e: double-click or Enter on a character enters the world.
+  - A login whose list read then fails leaves a session on the client, which the next login replaces (dev login only).
 
 ## 2026-12-23: M8.1a Online core (engine-free)
 

@@ -19,7 +19,9 @@ public partial class LoginScreen : CanvasLayer
 {
     public const string Group = "login_screen";
 
+#if DEBUG
     public const string TestRoomScene = "res://scenes/TestRoom.tscn";
+#endif
 
     public const string LogInAgainText = "Please log in again.";
 
@@ -92,11 +94,7 @@ public partial class LoginScreen : CanvasLayer
         _characters = [];
         CharacterList.Clear();
         LoginMessage.Text = message;
-        // Deferred, and only if still shown: a scene change can take the screen out of the tree first.
-        Callable.From(() =>
-        {
-            if (IsInstanceValid(NameField) && NameField.IsVisibleInTree() && Shown == View.Login) NameField.GrabFocus();
-        }).CallDeferred();
+        FocusLater(NameField, View.Login);
     }
 
     private void ShowSelect(AccountResponse account, IReadOnlyList<CharacterResponse> characters)
@@ -105,7 +103,14 @@ public partial class LoginScreen : CanvasLayer
         AccountLabel.Text = $"Account: {account.Name}";
         SelectMessage.Text = "";
         FillList(characters, null);
+        FocusLater(_characters.Count > 0 ? CharacterList : NewNameField, View.Select);
     }
+
+    // Deferred, and only if still shown: a scene change can take the screen out of the tree first.
+    private void FocusLater(Control control, View view) => Callable.From(() =>
+    {
+        if (IsInstanceValid(control) && control.IsVisibleInTree() && Shown == view) control.GrabFocus();
+    }).CallDeferred();
 
     // Cancels every call of the view being left, so none of them touches the next one.
     private void SwitchView(View view)
@@ -190,7 +195,12 @@ public partial class LoginScreen : CanvasLayer
                     ShowLogin(LogInAgainText);
                     return;
                 case BackendFailure.Conflict:
+                    // An earlier create whose answer was lost may hold the name: the list says.
                     SelectMessage.Text = "That name is taken.";
+                    await Refresh(null, ct);
+                    if (!ct.IsCancellationRequested
+                        && _characters.Find(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) is { } mine)
+                        SelectMessage.Text = $"{mine.Name} is already on this account.";
                     return;
                 case BackendFailure.Rejected:
                     SelectMessage.Text = "This account has reached its character limit.";
@@ -221,12 +231,14 @@ public partial class LoginScreen : CanvasLayer
         ConfirmLabel.Text = $"Delete {character.Name}? Its items go with it. This can't be undone.";
         _confirmRow.Visible = true;
         UpdateButtons();
+        CancelDeleteButton.GrabFocus(); // Delete just disabled itself; keeping is the safe default
     }
 
     private async void OnConfirmDeletePressed()
     {
         if (Busy || Shown != View.Select || _pendingDelete is not { } character) return;
         HideConfirm();
+        CharacterList.GrabFocus();
         var ct = _viewCts.Token;
         SetBusy(true);
         SelectMessage.Text = $"Deleting {character.Name}...";
@@ -261,6 +273,7 @@ public partial class LoginScreen : CanvasLayer
     {
         HideConfirm();
         UpdateButtons();
+        DeleteButton.GrabFocus();
     }
 
     private void OnEnterWorldPressed()
@@ -284,7 +297,7 @@ public partial class LoginScreen : CanvasLayer
             if (!result.IsOk) Log("logout", result);
             ShowLogin(result.IsOk || result.Failure == BackendFailure.Unauthorized
                 ? "Logged out."
-                : $"Logged out here; the server didn't confirm. {FailureText(result.Failure)}");
+                : $"The server didn't confirm the logout; the next login replaces the session. {FailureText(result.Failure)}");
         }
         catch (OperationCanceledException)
         {
@@ -295,11 +308,13 @@ public partial class LoginScreen : CanvasLayer
         }
     }
 
+#if DEBUG
     private void OnOfflinePressed()
     {
         var err = SceneCache.ChangeTo(GetTree(), TestRoomScene);
         if (err != Error.Ok) GD.PushError($"[login] could not open {TestRoomScene}: {err}");
     }
+#endif
 
     // Reads the list again after a change; keeps the old list on a failure.
     private async System.Threading.Tasks.Task Refresh(Guid? select, CancellationToken ct)
@@ -354,13 +369,23 @@ public partial class LoginScreen : CanvasLayer
     {
         _itemsCts?.Cancel();
         _itemsCts?.Dispose();
-        _itemsCts = CancellationTokenSource.CreateLinkedTokenSource(_viewCts.Token);
-        var ct = _itemsCts.Token;
+        var mine = _itemsCts = CancellationTokenSource.CreateLinkedTokenSource(_viewCts.Token);
+        var ct = mine.Token;
+        var viewCt = _viewCts.Token;
         Summary.Text = $"{character.Name}: reading items...";
+        // Cancelled by Enter world (not by a newer read or a view change): say so instead of "reading" for good.
+        void Cancelled()
+        {
+            if (ReferenceEquals(_itemsCts, mine) && !viewCt.IsCancellationRequested) Summary.Text = $"{character.Name}: items not read.";
+        }
         try
         {
             var items = await Service.GetItemsAsync(character.Id, ct);
-            if (ct.IsCancellationRequested) return;
+            if (ct.IsCancellationRequested)
+            {
+                Cancelled();
+                return;
+            }
             if (items.IsOk)
             {
                 Summary.Text = SummaryOf(character, items.Value!);
@@ -372,6 +397,7 @@ public partial class LoginScreen : CanvasLayer
         }
         catch (OperationCanceledException)
         {
+            Cancelled();
         }
     }
 

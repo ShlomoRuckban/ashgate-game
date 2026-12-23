@@ -18,6 +18,7 @@ public sealed class FakeAccountService : IAccountService
 
     private readonly Dictionary<string, List<Stored>> _accounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, BackendFailure> _failNext = [];
+    private readonly Dictionary<string, BackendFailure> _storeThenFail = [];
     private readonly HashSet<string> _held = [];
     private readonly Dictionary<string, List<TaskCompletionSource>> _waiting = [];
     private readonly Dictionary<string, int> _calls = [];
@@ -52,6 +53,9 @@ public sealed class FakeAccountService : IAccountService
 
     /// <summary>The next call to <paramref name="op"/> answers <paramref name="failure"/> and changes nothing (logout: see <see cref="LogoutAsync"/>).</summary>
     public void FailNext(string op, BackendFailure failure) => _failNext[op] = failure;
+
+    /// <summary>The next create or delete does its change, then answers <paramref name="failure"/>, like a write whose answer was lost.</summary>
+    public void StoreThenFail(string op, BackendFailure failure) => _storeThenFail[op] = failure;
 
     /// <summary>From now on calls to <paramref name="op"/> wait until <see cref="Release"/>.</summary>
     public void Hold(string op) => _held.Add(op);
@@ -103,13 +107,16 @@ public sealed class FakeAccountService : IAccountService
         if (mine.Count >= MaxCharacters) return AccountResult<CharacterResponse>.Fail(BackendFailure.Rejected, "character limit");
         var character = new CharacterResponse(Guid.NewGuid(), name, characterClass, null, 1, 0, 0, DateTimeOffset.UnixEpoch, 1);
         mine.Add(new Stored(character, EmptyItems));
+        if (_storeThenFail.Remove(Create, out var lost)) return AccountResult<CharacterResponse>.Fail(lost, "answer lost");
         return AccountResult<CharacterResponse>.Ok(character);
     }
 
     public async Task<AccountResult> DeleteCharacterAsync(Guid id, CancellationToken ct)
     {
         if (await Begin(Delete, ct) is { } failure) return new AccountResult(failure);
-        return AccountList(_session!).RemoveAll(s => s.Character.Id == id) > 0
+        var removed = AccountList(_session!).RemoveAll(s => s.Character.Id == id) > 0;
+        if (removed && _storeThenFail.Remove(Delete, out var lost)) return new AccountResult(lost, "answer lost");
+        return removed
             ? new AccountResult(BackendFailure.None)
             : new AccountResult(BackendFailure.NotFound);
     }

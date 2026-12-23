@@ -77,7 +77,7 @@ public sealed class LoginCreateDeleteScenario : Scenario
             LoginSteps.Screen(ctx).SelectMessage.Text == "That name is taken."
             && LoginSteps.Names(ctx).SequenceEqual(["Hero"])
             && LoginSteps.Stored(_fake, "tester").SequenceEqual(["Hero"]) && LoginSteps.Stored(_fake, "other").SequenceEqual(["Taken"])
-            && _fake.Calls(FakeAccountService.Create) == 2 && _fake.Calls(FakeAccountService.List) == 2)
+            && _fake.Calls(FakeAccountService.Create) == 2 && _fake.Calls(FakeAccountService.List) == 3)
         .At(10, ctx => LoginSteps.Create(ctx, "Second"), "create Second")
         .Check(12, "Second is listed after Hero", ctx => LoginSteps.Names(ctx).SequenceEqual(["Hero", "Second"]))
         .At(13, ctx => LoginSteps.Create(ctx, "Third"), "create Third past the limit")
@@ -85,7 +85,7 @@ public sealed class LoginCreateDeleteScenario : Scenario
             LoginSteps.Screen(ctx).SelectMessage.Text == "This account has reached its character limit."
             && LoginSteps.Names(ctx).SequenceEqual(["Hero", "Second"])
             && LoginSteps.Stored(_fake, "tester").SequenceEqual(["Hero", "Second"])
-            && _fake.Calls(FakeAccountService.List) == 3)
+            && _fake.Calls(FakeAccountService.List) == 4)
         .At(16, ctx =>
         {
             LoginSteps.Select(ctx, 0);
@@ -263,9 +263,72 @@ public sealed class LoginItemReadsScenario : Scenario
             LoginSteps.Screen(ctx).SelectMessage.Text == LoginScreen.NotConnectedText
             && _fake.Cancelled(FakeAccountService.Items) == 1 && _fake.Waiting(FakeAccountService.Items) == 0)
         .At(8, _ => _fake.Release(FakeAccountService.Items), "release item reads")
-        .Check(70, "no item read after Enter world, and the cancelled one shows nothing", ctx =>
-            _fake.Calls(FakeAccountService.Items) == 2 && !LoginSteps.Screen(ctx).Summary.Text.Contains("wearing"))
+        .Check(70, "no item read after Enter world, and the cancelled one says it wasn't read", ctx =>
+            _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Alt: items not read.")
         .End(70);
+}
+
+/// <summary>After a login (by Enter in the name field) the select view has keyboard focus: the character list when
+/// there are characters, else the new name field.</summary>
+public sealed class LoginSelectFocusScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_select_focus";
+
+    private static void Enter(ScenarioContext ctx, string name)
+    {
+        var field = LoginSteps.Screen(ctx).NameField;
+        field.Text = name;
+        field.EmitSignal(LineEdit.SignalName.TextSubmitted, name);
+    }
+
+    private static Control? Focus(ScenarioContext ctx) => ctx.Tree.Root.GuiGetFocusOwner();
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero");
+        }, "use the fake backend: tester has Hero, empty has none")
+        .Check(2, "the name field has focus on the login view", ctx => Focus(ctx) == LoginSteps.Screen(ctx).NameField)
+        .At(3, ctx => Enter(ctx, "tester"), "log in as tester with Enter")
+        .Check(5, "the character list has focus", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select } screen && Focus(ctx) == screen.CharacterList)
+        .At(6, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).LogoutButton), "log out")
+        .Check(8, "back on the login view, the name field has focus", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login } screen && Focus(ctx) == screen.NameField)
+        .At(9, ctx => Enter(ctx, "empty"), "log in as empty (no characters) with Enter")
+        .Check(11, "the new name field has focus", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Characters.Count: 0 } screen && Focus(ctx) == screen.NewNameField)
+        .End(12);
+}
+
+/// <summary>A create whose answer was lost, with the list re-read failing too: creating the same name again answers
+/// Conflict, and the list read after it shows the character as the player's own.</summary>
+public sealed class LoginLostCreateScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_lost_create";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ => _fake = LoginSteps.Use(new FakeAccountService()), "use the fake backend")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in")
+        .At(3, ctx =>
+        {
+            _fake.StoreThenFail(FakeAccountService.Create, BackendFailure.Unreachable);
+            _fake.FailNext(FakeAccountService.List, BackendFailure.Unreachable);
+            LoginSteps.Create(ctx, "Hero");
+        }, "create Hero: stored, but the answer and the list read after it are lost")
+        .Check(5, "Hero is stored but not listed", ctx =>
+            LoginSteps.Stored(_fake, "tester").SequenceEqual(["Hero"]) && LoginSteps.Names(ctx).Length == 0)
+        .At(6, ctx => LoginSteps.Create(ctx, "Hero"), "create Hero again")
+        .Check(8, "the Conflict read the list: Hero is listed and named as the player's own", ctx =>
+            LoginSteps.Names(ctx).SequenceEqual(["Hero"])
+            && LoginSteps.Screen(ctx).SelectMessage.Text == "Hero is already on this account."
+            && LoginSteps.Stored(_fake, "tester").SequenceEqual(["Hero"]))
+        .End(9);
 }
 
 /// <summary>
@@ -276,6 +339,7 @@ public sealed class LoginItemReadsScenario : Scenario
 public sealed class LoginLiveBackendScenario : Scenario
 {
     private const string UrlVariable = "ASHGATE_BACKEND_URL";
+    // A wall-clock budget, not game time: each frame sleeps 10 ms while a call is out, so about 60 s for the whole check.
     private const int Frames = 6000;
 
     private enum Phase { LogIn, Create, Delete, Confirm, LogOut, Done }

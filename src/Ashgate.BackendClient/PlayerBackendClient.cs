@@ -222,5 +222,13 @@ public sealed class PlayerBackendClient : IDisposable
     public void Dispose() => _http.Dispose();
 
     // Account and ExpiresAt are null for a client built from a token.
-    private sealed record Session(string Token, AccountResponse? Account, DateTimeOffset? ExpiresAt);
+    private sealed record Session(string Token, AccountResponse? Account, DateTimeOffset? ExpiresAt)
+    {
+        // The generated ToString would print the token.
+        private bool PrintMembers(System.Text.StringBuilder builder)
+        {
+            builder.Append($"Token = (hidden), Account = {Account}, ExpiresAt = {ExpiresAt}");
+            return true;
+        }
+    }
 }

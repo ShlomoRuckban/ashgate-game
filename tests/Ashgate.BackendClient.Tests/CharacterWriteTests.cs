@@ -252,6 +252,18 @@ public sealed class TokenClientTests
     }
 
     [Fact]
+    public void The_session_record_never_prints_its_token()
+    {
+        var session = typeof(PlayerBackendClient).GetNestedType("Session", System.Reflection.BindingFlags.NonPublic)!;
+        var account = new AccountResponse(Samples.AccountId, "Rowan", AccountRole.Player, DateTimeOffset.UnixEpoch);
+
+        var text = Activator.CreateInstance(session, Token, account, DateTimeOffset.UnixEpoch)!.ToString()!;
+
+        Assert.DoesNotContain("SECRET", text);
+        Assert.Contains("Rowan", text);
+    }
+
+    [Fact]
     public void Token_length_is_capped()
     {
         var atCap = "SECRET" + new string('x', PlayerTokenClient.MaxTokenLength - 6);

@@ -32,6 +32,18 @@ public sealed class FakeBackend : HttpMessageHandler
         return this;
     }
 
+    /// <summary>Answers with a body read from <paramref name="body"/>, with no Content-Length when the stream can't seek (as chunked).</summary>
+    public FakeBackend AnswerStream(HttpStatusCode status, Stream body, string contentType = "application/json")
+    {
+        _answers.Enqueue((_, _) =>
+        {
+            var answer = new HttpResponseMessage(status) { Content = new StreamContent(body) };
+            answer.Content.Headers.ContentType = System.Net.Http.Headers.MediaTypeHeaderValue.Parse(contentType);
+            return Task.FromResult(answer);
+        });
+        return this;
+    }
+
     /// <summary>Answers with <paramref name="status"/> only once <paramref name="release"/> completes.</summary>
     public FakeBackend Gate(Task release, HttpStatusCode status, string? json = null)
     {

@@ -11,7 +11,7 @@ public partial class EnhancementData : Resource
 {
     private static readonly EnhancementTuning Defaults = new();
 
-    [Export(PropertyHint.Range, "1,50,1")] public int MaxLevel { get; set; } = Defaults.MaxLevel;
+    [Export(PropertyHint.Range, "1,20,1")] public int MaxLevel { get; set; } = Defaults.MaxLevel;
 
     /// <summary>The one enhancement material's item id; it must be a material in <c>config/items/</c>.</summary>
     [Export] public string MaterialId { get; set; } = Defaults.MaterialId;

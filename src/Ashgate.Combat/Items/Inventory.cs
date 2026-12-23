@@ -64,7 +64,22 @@ public enum ItemRefusal
 
     /// <summary>The player stands where the scene has no floor area for drops (outside every room, corridor and floor rectangle).</summary>
     NoGroundHere,
+
+    /// <summary>
+    /// The slot holds a stored item that doesn't fit the current data (a loaded character's): it stays where it is, as stored,
+    /// and nothing can use, move or replace it.
+    /// </summary>
+    Unusable,
+
+    /// <summary>The player already holds the most unopened reward chests (<see cref="ItemTuning.MaxPendingChests"/>).</summary>
+    ChestCap,
 }
+
+/// <summary>A stored item in a numbered slot (an inventory or rune board slot) of a saved character.</summary>
+public sealed record StoredSlot(int Slot, ItemInstance Item);
+
+/// <summary>A stored worn item in an equipment slot of a saved character.</summary>
+public sealed record StoredWorn(string Slot, ItemInstance Item);
 
 /// <summary>
 /// What an add did: <see cref="Taken"/> items went in, and <see cref="Left"/> is the part that didn't (the same id, a
@@ -80,11 +95,15 @@ public sealed record AddResult(ItemRefusal Refusal, int Taken, ItemInstance? Lef
 /// material stack each. Materials fill existing stacks of their kind first. Ids follow one rule: a whole item keeps its id
 /// wherever it goes, a stack merged into another retires into the target's id, and the part of a stack that moves on its own
 /// (a split, a partial pickup into a new slot, a partial take) gets a new id from the <see cref="ItemIdAuthority"/> while
-/// the part left behind keeps the original. Every request either happens whole or is refused with a reason.
+/// the part left behind keeps the original. Every request either happens whole or is refused with a reason. A loaded item
+/// that doesn't fit the current data stays in its slot as stored (<see cref="IsUnusable"/>), and one stored past the slot
+/// count is kept aside (<see cref="Outside"/>); neither can be used, moved or counted, and both are saved back unchanged.
 /// </summary>
 public sealed class Inventory
 {
     private readonly ItemInstance?[] _slots;
+    private readonly HashSet<int> _unusable = [];
+    private readonly List<StoredSlot> _outside = [];
 
     public Inventory(ItemCatalog catalog, ItemIdAuthority ids)
     {
@@ -115,8 +134,26 @@ public sealed class Inventory
     /// <summary>This player's rune board, which holds the runes taken out to be placed.</summary>
     internal RuneBoard? RuneBoard { get; set; }
 
-    /// <summary>True when an item with <paramref name="id"/> is in this inventory, this player's equipment or rune board.</summary>
-    public bool Holds(long id) => _slots.Any(s => s?.Id == id) || Equipment?.Holds(id) == true || RuneBoard?.Holds(id) == true;
+    /// <summary>Stored items whose slot is at or past the slot count (the data shrank): kept as stored, unusable, saved back.</summary>
+    public IReadOnlyList<StoredSlot> Outside => _outside;
+
+    /// <summary>True when <paramref name="slot"/> holds a stored item that doesn't fit the current data (<see cref="ItemRefusal.Unusable"/>).</summary>
+    public bool IsUnusable(int slot) => _unusable.Contains(slot);
+
+    /// <summary>
+    /// True when an item with <paramref name="id"/> is in this inventory, this player's equipment or rune board, usable or not
+    /// (<see cref="Outside"/> included).
+    /// </summary>
+    public bool Holds(long id) =>
+        _slots.Any(s => s?.Id == id) || _outside.Any(o => o.Item.Id == id) || Equipment?.Holds(id) == true || RuneBoard?.Holds(id) == true;
+
+    /// <summary>True when the item with <paramref name="id"/> is one of this player's unusable stored items (in any place).</summary>
+    public bool IsUnusableItem(long id) =>
+        _unusable.Any(slot => _slots[slot]?.Id == id) || _outside.Any(o => o.Item.Id == id)
+        || Equipment?.HoldsUnusable(id) == true || RuneBoard?.HoldsUnusable(id) == true;
+
+    /// <summary>Every item in a slot or kept outside, usable or not.</summary>
+    internal IEnumerable<ItemInstance> AllItems() => _slots.OfType<ItemInstance>().Concat(_outside.Select(o => o.Item));
 
     /// <summary>How many of <paramref name="item"/> fit now (0 when it's refused for another reason).</summary>
     public int RoomFor(ItemInstance item)
@@ -223,6 +260,7 @@ public sealed class Inventory
     {
         if (SlotRefusal(from) is var refusal and not ItemRefusal.None) return refusal;
         if (to < 0 || to >= _slots.Length) return ItemRefusal.NoSuchSlot;
+        if (_unusable.Contains(to)) return ItemRefusal.Unusable;
         if (from == to) return ItemRefusal.None;
         (_slots[from], _slots[to]) = (_slots[to], _slots[from]);
         Revision++;
@@ -248,9 +286,11 @@ public sealed class Inventory
         return ItemRefusal.None;
     }
 
-    /// <summary>How many items of <paramref name="definitionId"/> the inventory holds, every stack added up.</summary>
+    /// <summary>How many items of <paramref name="definitionId"/> the inventory holds, every usable stack added up.</summary>
     public int CountOf(string definitionId) =>
-        (int)Math.Min(int.MaxValue, _slots.Where(s => s is not null && s.DefinitionId == definitionId).Sum(s => (long)s!.Count));
+        (int)Math.Min(int.MaxValue, Enumerable.Range(0, _slots.Length)
+            .Where(i => _slots[i] is { } s && s.DefinitionId == definitionId && !_unusable.Contains(i))
+            .Sum(i => (long)_slots[i]!.Count));
 
     /// <summary>
     /// Uses up <paramref name="count"/> of the material <paramref name="definitionId"/> (a cost), from the smallest stacks first
@@ -272,7 +312,7 @@ public sealed class Inventory
     internal void RemoveMaterials(string definitionId, int count)
     {
         var order = Enumerable.Range(0, _slots.Length)
-            .Where(i => _slots[i]?.DefinitionId == definitionId)
+            .Where(i => _slots[i]?.DefinitionId == definitionId && !_unusable.Contains(i))
             .OrderBy(i => _slots[i]!.Count)
             .ThenBy(i => i)
             .ToList();
@@ -306,7 +346,24 @@ public sealed class Inventory
     internal ItemRefusal SlotRefusal(int slot)
     {
         if (slot < 0 || slot >= _slots.Length) return ItemRefusal.NoSuchSlot;
-        return _slots[slot] is null ? ItemRefusal.EmptySlot : ItemRefusal.None;
+        if (_slots[slot] is null) return ItemRefusal.EmptySlot;
+        return _unusable.Contains(slot) ? ItemRefusal.Unusable : ItemRefusal.None;
+    }
+
+    /// <summary>Puts a loaded item in its empty <paramref name="slot"/>, marked unusable when <paramref name="unusable"/>.</summary>
+    internal void Load(int slot, ItemInstance item, bool unusable)
+    {
+        if (_slots[slot] is not null) throw new InvalidOperationException($"inventory slot {slot} is taken already");
+        _slots[slot] = item;
+        if (unusable) _unusable.Add(slot);
+        Revision++;
+    }
+
+    /// <summary>Keeps a loaded item whose slot is past the slot count, as stored.</summary>
+    internal void KeepOutside(StoredSlot stored)
+    {
+        _outside.Add(stored);
+        Revision++;
     }
 
     private AddResult Add(ItemInstance item, int most, bool partial)
@@ -348,7 +405,9 @@ public sealed class Inventory
         public int Taken => Merges.Sum(m => m.Amount) + NewAmount;
     }
 
-    private Slot?[] Snapshot() => [.. _slots.Select(s => s is null ? (Slot?)null : new Slot(s.DefinitionId, s.Rarity, s.Count))];
+    // An unusable slot reads as taken by a definition no item has (ids are never empty), so nothing merges into it.
+    private Slot?[] Snapshot() =>
+        [.. _slots.Select((s, i) => s is null ? (Slot?)null : new Slot(_unusable.Contains(i) ? "" : s.DefinitionId, s.Rarity, s.Count))];
 
     /// <summary>Where up to <paramref name="count"/> of an item would go: matching stacks with room first, in slot order, then the first free slot.</summary>
     private static AddPlan Plan(Slot?[] slots, ItemData definition, Rarity rarity, int count)

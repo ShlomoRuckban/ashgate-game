@@ -22,10 +22,28 @@ public sealed partial record ItemTuning
     /// <summary>Highest <see cref="RuneBoardSlots"/>.</summary>
     public const int MaxRuneBoardSlots = 100;
 
+    /// <summary>Most <see cref="EquipmentSlots"/> (the backend stores at most 32 worn items).</summary>
+    public const int MaxEquipmentSlots = 32;
+
+    /// <summary>Longest equipment slot id (the backend's limit).</summary>
+    public const int MaxEquipmentSlotLength = 32;
+
+    /// <summary>
+    /// Highest <see cref="MaxPendingChests"/>: the backend's default <c>Items:MaxPendingChests</c>, which the game's cap must
+    /// never pass, or a save with more chests would be refused.
+    /// </summary>
+    public const int MaxPendingChestsLimit = 200;
+
     public static readonly IReadOnlyList<string> DefaultEquipmentSlots = ["weapon", "off_hand", "head", "body", "hands", "feet"];
 
-    /// <summary>Equipment slot ids, one item each: lower case letters, digits and underscores, unique.</summary>
+    /// <summary>
+    /// Equipment slot ids, one item each: lower case letters, digits and underscores, at most
+    /// <see cref="MaxEquipmentSlotLength"/> characters, unique; at most <see cref="MaxEquipmentSlots"/> of them.
+    /// </summary>
     public IReadOnlyList<string> EquipmentSlots { get; init; } = DefaultEquipmentSlots;
+
+    /// <summary>Most unopened reward chests one player holds; a chest past it isn't given (<see cref="ItemRefusal.ChestCap"/>).</summary>
+    public int MaxPendingChests { get; init; } = MaxPendingChestsLimit;
 
     /// <summary>Slots in each player's inventory, one item or stack each (equipped gear takes none).</summary>
     public int InventorySlots { get; init; } = 40;
@@ -160,8 +178,14 @@ public sealed partial record ItemTuning
         foreach (var slot in EquipmentSlots ?? [])
         {
             if (slot is null || !SlotPattern().IsMatch(slot)) found.Add($"{nameof(EquipmentSlots)} '{slot}' must be lower case letters, digits and _; dropped");
+            else if (slot.Length > MaxEquipmentSlotLength) found.Add($"{nameof(EquipmentSlots)} '{slot}' is longer than {MaxEquipmentSlotLength} characters; dropped");
             else if (slots.Contains(slot)) found.Add($"{nameof(EquipmentSlots)} lists '{slot}' twice; dropped");
             else slots.Add(slot);
+        }
+        if (slots.Count > MaxEquipmentSlots)
+        {
+            found.Add($"{nameof(EquipmentSlots)} has {slots.Count} slots, at most {MaxEquipmentSlots}; the rest are dropped");
+            slots.RemoveRange(MaxEquipmentSlots, slots.Count - MaxEquipmentSlots);
         }
         if (slots.Count == 0)
         {
@@ -181,6 +205,7 @@ public sealed partial record ItemTuning
             RuneBoardSlots = Range(RuneBoardSlots, 1, MaxRuneBoardSlots, d.RuneBoardSlots, nameof(RuneBoardSlots)),
             WrathRollLowCapPercent = lowCap,
             WrathRollHighCapPercent = Range(WrathRollHighCapPercent, lowCap, 100, Math.Max(lowCap, d.WrathRollHighCapPercent), nameof(WrathRollHighCapPercent)),
+            MaxPendingChests = Range(MaxPendingChests, 1, MaxPendingChestsLimit, d.MaxPendingChests, nameof(MaxPendingChests)),
         };
         problems = found;
         return found.Count == 0 ? this : result;

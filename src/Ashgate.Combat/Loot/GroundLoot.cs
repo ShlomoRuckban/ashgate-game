@@ -138,6 +138,12 @@ public sealed class GroundLoot
     /// <summary>The session's id counter; every inventory that claims or drops here must use this one.</summary>
     public ItemIdAuthority Ids { get; }
 
+    /// <summary>
+    /// What a picked-up item becomes as it arrives in the claimant's bag (player id, item): a server sets it to
+    /// <see cref="ItemSession.Arriving"/>, so an item whose id another live player holds gets a new one. Null: unchanged.
+    /// </summary>
+    public Func<long, ItemInstance, ItemInstance>? Arriving { get; set; }
+
     public GroundLootTuning Tuning { get; }
 
     /// <summary>
@@ -325,7 +331,8 @@ public sealed class GroundLoot
         var refused = new HashSet<long>();
         while (Nearest(claimant, d => !refused.Contains(d.Id)) is { } drop)
         {
-            var result = claim.Inventory.TryAddPart(drop.Item);
+            var arriving = Arriving?.Invoke(claim.PlayerId, drop.Item) ?? drop.Item;
+            var result = claim.Inventory.TryAddPart(arriving);
             if (!result.Done)
             {
                 refused.Add(drop.Id);
@@ -333,7 +340,8 @@ public sealed class GroundLoot
             }
             var index = _drops.IndexOf(drop);
             if (result.Left is null) _drops.RemoveAt(index);
-            else _drops[index] = drop with { Item = result.Left };
+            // The part left on the floor keeps the drop's own id, also when the part taken got a new one on arrival.
+            else _drops[index] = drop with { Item = drop.Item with { Count = result.Left.Count } };
             return new ClaimOutcome(claim.PlayerId, tick, ClaimResult.Took, drop, result.Taken);
         }
         return new ClaimOutcome(claim.PlayerId, tick, sawUnfit || refused.Count > 0 ? ClaimResult.Full : ClaimResult.Nothing);

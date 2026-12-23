@@ -422,14 +422,14 @@ public class EnhancementTests
     [Fact]
     public void Scaling_never_pushes_a_stat_past_its_range()
     {
-        var tuning = new EnhancementTuning { MaxLevel = 50 }.Sanitized(out _);
+        var tuning = new EnhancementTuning { MaxLevel = 20 }.Sanitized(out _);
         var item = new ItemData
         {
             Id = "gear.big", Kind = ItemKind.Gear, Slot = "head",
             Stats = [new ItemStats { SkillDamagePercent = 90, MaxMp = 9_000, WrathRollMaxAdd = 9_000 }],
             StatsPerLevel = new ItemStats { SkillDamagePercent = 100, MaxMp = int.MaxValue, WrathRollMaxAdd = int.MaxValue },
         };
-        var scaled = tuning.Scaled(item, Rarity.Common, 50);
+        var scaled = tuning.Scaled(item, Rarity.Common, 20);
         Assert.Equal(ItemStats.None.Plus(new ItemStats { SkillDamagePercent = 100, MaxMp = int.MaxValue, WrathRollMaxAdd = int.MaxValue }), scaled);
     }
 
@@ -558,7 +558,7 @@ public class EnhancementTests
     public static TheoryData<string, EnhancementTuning, Func<EnhancementTuning, bool>> BadTunings() => new()
     {
         { "max level 0", new EnhancementTuning { MaxLevel = 0 }, t => t.MaxLevel == 10 },
-        { "max level too high", new EnhancementTuning { MaxLevel = 51 }, t => t.MaxLevel == 10 },
+        { "max level too high", new EnhancementTuning { MaxLevel = 21 }, t => t.MaxLevel == 10 },
         { "bad material id", new EnhancementTuning { MaterialId = "Bad Id" }, t => t.MaterialId == "material.enhancement_stone" },
         { "chance above 100", new EnhancementTuning { ChancePercent = [120, 90, 80, 70, 60, 50, 40, 30, 20, 10] }, t => t.ChancePercent[0] == 100 },
         { "chance below 0", new EnhancementTuning { ChancePercent = [100, 90, 80, 70, 60, 50, 40, 30, 20, -5] }, t => t.ChancePercent[9] == 0 },

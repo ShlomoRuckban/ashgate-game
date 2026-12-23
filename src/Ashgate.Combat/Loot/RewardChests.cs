@@ -169,8 +169,10 @@ public sealed class RunChests
 /// <summary>
 /// One player's unopened reward chests, kept for the session: claimed chests wait here until they are opened, on the
 /// results panel or later from the inventory window. Opening puts a chest's whole contents into the inventory, or nothing:
-/// a chest that doesn't fit is refused and stays. The session holder must open them only into the owner's own inventory
-/// (<see cref="OwnerId"/>); the inventory doesn't know its player.
+/// a chest that doesn't fit is refused and stays, and so does a loaded chest the current data can't open (an item it doesn't
+/// know or can't hold, more stacks than the inventory has slots, or no rows). The session holder must open them only into the
+/// owner's own inventory (<see cref="OwnerId"/>); the inventory doesn't know its player. At most <see cref="Cap"/> chests are
+/// given; a loaded character keeps every stored chest, even past it.
 /// </summary>
 public sealed class PendingChests
 {
@@ -180,15 +182,20 @@ public sealed class PendingChests
 
     /// <param name="ownerId">The stable <c>PlayerId</c> of the player these chests belong to.</param>
     /// <param name="ids">The session's one id authority; every inventory a chest opens into must use it.</param>
-    public PendingChests(long ownerId, ItemIdAuthority ids)
+    /// <param name="cap">Most chests given (<see cref="ItemTuning.MaxPendingChests"/>); kept to 1 to <see cref="ItemTuning.MaxPendingChestsLimit"/>.</param>
+    public PendingChests(long ownerId, ItemIdAuthority ids, int cap = ItemTuning.MaxPendingChestsLimit)
     {
         ArgumentNullException.ThrowIfNull(ids);
         OwnerId = ownerId;
         _ids = ids;
+        Cap = Math.Clamp(cap, 1, ItemTuning.MaxPendingChestsLimit);
         Chests = _chests.AsReadOnly();
     }
 
     public long OwnerId { get; }
+
+    /// <summary>Most unopened chests this player is given; a chest past it is refused (<see cref="ItemRefusal.ChestCap"/>).</summary>
+    public int Cap { get; }
 
     /// <summary>The unopened chests, oldest first.</summary>
     public IReadOnlyList<RewardChest> Chests { get; }
@@ -197,23 +204,43 @@ public sealed class PendingChests
     public int Revision { get; private set; }
 
     /// <summary>
-    /// Adds the chests not already here or already opened from here (the same chest object), so handing one chest over
-    /// twice can't give its items twice. Returns how many were added. Public because chests loaded from a save come in here
-    /// too, so this guard stays even though claims already deliver each chest once.
+    /// Gives one chest: refused with <see cref="ItemRefusal.ChestCap"/> once <see cref="Cap"/> chests are pending (the caller
+    /// shows the refusal), and with <see cref="ItemRefusal.AlreadyHeld"/> for a chest already here or already opened from here
+    /// (the same chest object), so handing one chest over twice can't give its items twice.
+    /// </summary>
+    public ItemRefusal TryAdd(RewardChest chest)
+    {
+        ArgumentNullException.ThrowIfNull(chest);
+        if (_seen.Contains(chest)) return ItemRefusal.AlreadyHeld;
+        if (_chests.Count >= Cap) return ItemRefusal.ChestCap;
+        _seen.Add(chest);
+        _chests.Add(chest);
+        Revision++;
+        return ItemRefusal.None;
+    }
+
+    /// <summary>
+    /// <see cref="TryAdd"/> for each chest in order: those already here or opened from here are skipped, and those past
+    /// <see cref="Cap"/> aren't given. Returns how many were added.
     /// </summary>
     public int Add(IEnumerable<RewardChest> chests)
     {
         ArgumentNullException.ThrowIfNull(chests);
         var added = 0;
         foreach (var chest in chests)
+            if (TryAdd(chest) == ItemRefusal.None) added++;
+        return added;
+    }
+
+    /// <summary>A loaded character's stored chests, oldest first, all kept (also past <see cref="Cap"/>: nothing stored is dropped).</summary>
+    internal void Load(IEnumerable<RewardChest> chests)
+    {
+        foreach (var chest in chests)
         {
-            ArgumentNullException.ThrowIfNull(chest);
             if (!_seen.Add(chest)) continue;
             _chests.Add(chest);
-            added++;
         }
-        if (added > 0) Revision++;
-        return added;
+        Revision++;
     }
 
     /// <summary>Why opening chest <paramref name="index"/> into <paramref name="inventory"/> would be refused now, or <see cref="ItemRefusal.None"/>.</summary>
@@ -250,6 +277,8 @@ public sealed class PendingChests
         definitions = [];
         if (index < 0 || index >= _chests.Count) return ItemRefusal.NoSuchChest;
         var contents = _chests[index].Contents;
+        // A chest with no rows exists only as a player's blanked read; opening it would give nothing and lose it.
+        if (contents.Count == 0) return ItemRefusal.InvalidItem;
         definitions = new ItemData[contents.Count];
         for (var i = 0; i < contents.Count; i++)
         {

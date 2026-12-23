@@ -375,6 +375,59 @@ public sealed class SkillTree
         return true;
     }
 
+    /// <summary>
+    /// Replaces the whole record with a stored one (loading a character): <paramref name="branch"/> as stored, then each
+    /// stored skill the tree can use is learned at its rank with its picks, and the points spent are what those ranks cost
+    /// (a basic-set skill's rank 1 is free). A stored skill that doesn't fit the data (an unknown id, one listed twice, a
+    /// branch skill outside <paramref name="branch"/>, a rank outside 1 to its max, or a pick that isn't one of its reached
+    /// milestones' options, or a second pick for one milestone) is refused before any table is indexed and returned with the
+    /// reason, for the caller to keep as stored. Basic-set skills not stored are learned at rank 1, as for a new character.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="branch"/> is neither null nor a branch.</exception>
+    public IReadOnlyList<(LearnedSkill Skill, string Reason)> Restore(SkillSection? branch, IEnumerable<LearnedSkill> stored)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        if (branch is { } b && b is not (SkillSection.BranchA or SkillSection.BranchB)) throw new ArgumentException($"{b} is not a branch", nameof(branch));
+        _learned.Clear();
+        _stamps.Clear();
+        PassivesChanged();
+        PointsSpent = 0;
+        Branch = branch;
+        var refused = new List<(LearnedSkill, string)>();
+        foreach (var skill in stored)
+        {
+            ArgumentNullException.ThrowIfNull(skill);
+            if (RestoreProblem(skill) is { } reason)
+            {
+                refused.Add((skill, reason));
+                continue;
+            }
+            Learn(skill);
+            PointsSpent += (_skills[skill.SkillId].Role == SkillRole.BasicSet ? skill.Rank - 1 : skill.Rank) * Data.PointsPerRank;
+        }
+        foreach (var entry in Data.Entries)
+            if (_skills[entry.SkillId].Role == SkillRole.BasicSet && !_learned.ContainsKey(entry.SkillId)) Learn(new LearnedSkill(entry.SkillId));
+        Revision++;
+        return refused;
+    }
+
+    private string? RestoreProblem(LearnedSkill skill)
+    {
+        if (!_entries.ContainsKey(skill.SkillId)) return "the class's tree has no such skill";
+        if (_learned.ContainsKey(skill.SkillId)) return "it is listed twice";
+        var data = _skills[skill.SkillId];
+        if (!IsSectionOpen(data.Section)) return $"it is in {data.Section}, which isn't the chosen branch";
+        if (skill.Rank < 1 || skill.Rank > data.MaxRank) return $"rank {skill.Rank} must be 1 to {data.MaxRank}";
+        var picked = new HashSet<int>();
+        foreach (var modifier in skill.Modifiers)
+        {
+            if (modifier is null || data.FindModifier(modifier) is not { } found) return $"'{modifier}' is not one of its modifiers";
+            if (found.Rank > skill.Rank) return $"'{modifier}' is picked at rank {found.Rank}, above rank {skill.Rank}";
+            if (!picked.Add(found.Rank)) return $"two picks for its rank {found.Rank} milestone";
+        }
+        return null;
+    }
+
     private void LearnBasicSet()
     {
         foreach (var entry in Data.Entries)

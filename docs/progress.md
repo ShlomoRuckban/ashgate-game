@@ -10,6 +10,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - **Backend requests** are on `ashgate-backend`: BE-1 player verification #29 (M8.2f), BE-3 account bans #30 (M8.8c), BE-4 Steam login #31 (M8.9b).
   - **Notes for task chats** from the plan review are comments on their issues: M8.6e #263 (hitstun walk window details), M8.1c #274 (the bot doesn't log in yet).
   - **M8.2a** (backend client: items, next id, character create and delete, #41): merged (PR #281, f1c4b77; its entry below).
+  - **M8.2d** (login and character select, #252): PR open (its entry below).
 - **M6: Loot is done** (plan `plan/M6-loot.md`, all 17 issues closed; merged PRs: M6.0 #224, M6.1a #225, M6.1b #226, M6.1c #232, M6.2a #230, M6.2b #239, M6.3a #227, M6.3b #235, M6.3c #241, M6.4a #229, M6.4b #242, M6.5a #228, M6.5b #233, M6.5c #238, M6.6a #231, M6.6b #244, M6.9 #237). **Released:** Release M5: Skills (#246) and Release M6: Loot (#247) are merged into `main` by SR (2026-12-23), tagged `v0.5.0` and `v0.6.0`.
   - What M6 delivered: items with five rarities, drop tables and a seeded loot generator; ground drops with rarity beams, a loot banner and pick-up; equipment slots and gear stats feeding skill numbers, MP and the Wrath roll (with caps); the inventory window (I: equip, drop, split, stacks); one gear item per slot (6 items, all needing level 1) in five rarities; enhancement up to +10 with stones and falling chances (a failure from +5 up loses one level, never below +0; items are never destroyed); the rune board (9 slots) with runes that change a skill, set bonuses at 3 to 6 pieces, and Mythic runes (one real variant, Storm Circle; the other Mythic runes are Epic's change with higher stats); reward chests by run grade, opened on the results panel, or later from the inventory window for any chest not opened there (for example when the bag was full); a faster solo freeze search (M6.9). Names, numbers and layouts are placeholders. Screenshots: `docs/screenshots/m6.*.png`.
   - M7 is released in `ashgate-backend` ("Release M7: Backend", backend PR #28, merged by SR; `main` tagged `v0.7.0` there).
@@ -30,6 +31,35 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - What M4 delivered: enemy life, death, poise and reactions; telegraph zones (circle, ring, rectangle, cone; red guardable, orange not); the grunt, ranged and heavy enemies driven by an engine-free brain; rooms that seal and spawn waves; a five-room dungeon reached through the test room's archway; a mid-boss and a three-phase final boss with a load-time avoidability check; player HP, deaths and 3 revives per run; run grades with a badge and a results or run failed screen; a stacked input gate for UI panels. Screenshots: `docs/screenshots/m4.*.png`.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
+
+## 2026-12-23: M8.2d Login and character select
+
+- **Built:** `Main.tscn` no longer holds the test room. It boots into `LoginScreen` (`scripts/Login/`), in release and debug builds. Login is the dev login by name, with the backend's name rule as a placeholder hint. Then comes the character select view: the account's characters as `name · class · level N · branch`, the selected one's worn gear and waiting chest count from the player's item read, create (name, Warrior only), delete behind a confirm row, Enter world, which says "Not connected." until M8.2e, and log out. Debug builds add an "Offline test room" button on the login view, which opens `scenes/TestRoom.tscn`. Release builds compile it out (`#if DEBUG`). Scenarios still switch straight to their scene. `Ashgate.csproj` now references `Ashgate.BackendClient`.
+- **Client rules:** the screens talk to `IAccountService`, never to the client directly. `BackendAccountService` wraps one long-lived `PlayerBackendClient`, held by the new `AccountHost` autoload and disposed when the game exits. The base URL comes from the project setting `ashgate/backend/base_url` (`http://127.0.0.1:5277/`, the backend's local default; `override.cfg` can change it). A missing or unusable value falls back to that address with a warning that doesn't print the value. One user action is out at a time: a press while one is out sends nothing, and the buttons are disabled. The account comes from the login's answer, and the list is read only after that answer. `Unauthorized` from the list, a create, a delete or an item read returns to the login view with "Please log in again.". Logout returns to the login view whatever it answers. A view change, or the screen leaving the tree, cancels its calls, and the cancellation is caught.
+- **Fake:** `FakeAccountService` (scenarios) keeps the backend's name rules, its case-blind unique names and a character limit. It counts calls per operation and can fail the next call or hold calls until released. Every scenario run gets it by default, so no scenario reaches the network.
+- **Working assumptions** (for #52):
+  1. Logout returns to the login view even when the backend doesn't confirm it (unreachable, for example). The client then keeps the old session until the next login replaces it.
+  2. A create whose answer is unclear (unreachable, bad answer) reads the list again, since the backend may have stored it.
+  3. Enter world cancels the item read that is out. Selecting a character again on the screen reads its items again (still on the select screen). From M8.2e the screen leaves on joining, which ends its reads.
+- **Scenarios** (new): `login_create_delete`, `login_unauthorized`, `login_single_call`, `login_offline_room`, `login_item_reads` and `login_live_backend` (skipped unless `ASHGATE_BACKEND_URL` is set). `boot` now checks that Main shows the login view with no player and, in a debug build, the offline button.
+- **Red-first:** reverting each rule failed its scenario at the check that measures it:
+  - the busy guard: `login_single_call`, frame 4;
+  - the Enter world cancel: `login_item_reads`, frame 7;
+  - `Unauthorized` on the list after a create: `login_unauthorized`, frame 9;
+  - logout on 401: `login_unauthorized`, frame 15;
+  - `Unauthorized` on an item read: `login_unauthorized`, frame 18;
+  - delete without the confirm: `login_create_delete`, frame 18;
+  - the cancel when the screen leaves: `login_offline_room`, frame 10.
+
+  `login_live_backend` against a dead port failed with "Can't reach the server. Try again.".
+- **Checks run** (through `tools/run-locked.sh`, on 5d09ebb with changed-files 0; logs in the worktree's `build/m8.2d/`): `dotnet build` 0 warnings, 0 errors; headless import with no `ERROR` lines; `dotnet test` 378 backend client tests (1 skipped: the live test) and 3067 combat tests (1 skipped) passed; `tools/run-scenarios.sh` 524 of 524 as expected. After that, `origin/dev` (M8.1a, df782e4) was merged in; the only conflict was `Ashgate.csproj` (both project references kept).
+- **Release export (local check):** `Windows Desktop` exported with no `ERROR` lines. `Ashgate.console.exe --headless --quit-after 30` printed `[login] login screen ready (offline test room button: no)` and then `Ashgate boot OK`, so it booted to the login screen, not the test room.
+- **Live check: passed.** It ran `login_live_backend` against a throwaway copy of `ashgate-backend` `dev` 7c18fe2: a detached worktree with its own database `ashgate_m82d_live` and role, a fresh game server key, Development, port 5291. The screens logged in, created a character and saw it listed, deleted it after the confirm and logged out. The database then held the `lv…` account and no character. The copy, the database, the role and the key were removed afterwards.
+- **Review agents:** not run by the task chat (the orchestrator runs them).
+- **Hand-offs:**
+  - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.
+  - A way back to the login screen from the game (logout from the system menu) isn't built: it needs the town (M8.2e or later).
+  - The login screen sets the mouse visible when it opens. A scene that returns to it from the game relies on that.
 
 ## 2026-12-23: M8.1a Online core (engine-free)
 

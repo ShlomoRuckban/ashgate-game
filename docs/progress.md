@@ -71,6 +71,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - `login_live_backend` says its frame cap is a wall-clock budget.
   - **New scenarios:** `login_select_focus` and `login_lost_create`. `login_item_reads` now checks the "items not read" text, and `login_create_delete` counts the list read after the "name taken" answer.
   - **Red-first:** removing the select-view focus failed `login_select_focus` at frame 5; removing the re-read after "name taken" failed `login_lost_create` at frame 8; removing the cancel text failed `login_item_reads` at frame 70.
+  - **Checks run** (through `tools/run-locked.sh`, on 6046a1c with changed-files 0; logs in `build/m8.2d/r1/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 526 of 526 as expected.
 - **Hand-offs:**
   - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.
   - A way back to the login screen from the game (logout from the system menu) isn't built: it needs the town (M8.2e or later).

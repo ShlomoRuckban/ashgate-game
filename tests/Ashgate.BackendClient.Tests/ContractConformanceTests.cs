@@ -99,7 +99,9 @@ public sealed class ContractConformanceTests
         { "reviewed read made anonymous", "/paths/~1accounts/get/security=>json:[{}]", "GET /accounts: a read anyone may make." },
         { "new field on the player's item read", "/components/schemas/ItemStateResponse/properties/lootRng=>json:{\"$ref\":\"#/components/schemas/RngState\"}", "GET /characters/{id}/items: a player read answers fields outside its reviewed set (lootRng)." },
         { "new field on a stored item", "/components/schemas/ItemState/properties/rollSeed=>json:{\"type\":\"integer\"}", "GET /characters/{id}/items: a player read answers fields outside its reviewed set (rollSeed)." },
-        { "path-level argument","/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
+        { "player item read answered by reference", "/paths/~1characters~1{id}~1items/get/responses/200=>json:{\"$ref\":\"#/components/responses/Items\"}", "GET /characters/{id}/items: a player read's 200 answer is by reference, which the check doesn't follow." },
+        { "unread shape on a stored item", "/components/schemas/ItemState/patternProperties=>json:{\"^x-\":{\"type\":\"integer\"}}", "GET /characters/{id}/items: a player read's answer uses 'patternProperties', which the check doesn't read." },
+        { "path-level argument", "/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
     };
 
     [Theory]

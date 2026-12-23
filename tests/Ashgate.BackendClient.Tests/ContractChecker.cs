@@ -70,9 +70,8 @@ public static class ContractChecker
         "GET /characters/{id}/items",
     ];
 
-    // Reviewed player reads the client doesn't call, so no client type pins their answer: every field any response can
-    // carry, through references and nesting, must be listed. The check can't see whether the backend blanks chest contents
-    // and enhancementRng for players; that stays the backend's ItemStateTests' job.
+    // Every field a reviewed read the client doesn't call may answer. Whether players get chest contents and
+    // enhancementRng blanked is beyond this check; the backend's ItemStateTests cover it.
     private static readonly Dictionary<string, string[]> PlayerReadAnswers = new()
     {
         ["GET /characters/{id}/items"] =

@@ -102,6 +102,23 @@ public sealed class Equipment
         Changed();
     }
 
+    /// <summary>
+    /// Sets the enhancement level of the gear worn in <paramref name="slot"/> straight to <paramref name="level"/>, kept to 0 to
+    /// the max level (the dev console's way to high levels; no materials, no roll), as one change. <paramref name="item"/> is
+    /// the worn item after it (null when refused).
+    /// </summary>
+    public ItemRefusal TrySetWornLevel(string slot, int level, out ItemInstance? item)
+    {
+        item = null;
+        if (slot is null || !_worn.TryGetValue(slot, out var worn)) return ItemRefusal.UnknownEquipmentSlot;
+        if (worn is null) return ItemRefusal.EmptySlot;
+        if (!Inventory.Catalog.TryGet(worn.DefinitionId, out var definition)) return ItemRefusal.UnknownItem;
+        if (definition.Kind != ItemKind.Gear) return ItemRefusal.NotGear;
+        item = worn with { Level = Math.Clamp(level, 0, Inventory.Catalog.Enhancement.MaxLevel) };
+        ReplaceWorn(slot, item);
+        return ItemRefusal.None;
+    }
+
     private ItemRefusal CanEquip(int inventorySlot, out ItemData? definition)
     {
         definition = null;

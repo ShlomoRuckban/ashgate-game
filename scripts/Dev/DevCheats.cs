@@ -388,6 +388,25 @@ public static class DevCheats
             };
         }));
 
+        registry.Register(new ConsoleCommand("enhance", "<slot> [level]",
+            "Sets the enhancement level of the item worn in an equipment slot (kept to 0 to the max; no materials, no roll). No level shows it.", args =>
+        {
+            args.ExpectCount(1, 2);
+            if (LocalItems() is not { } items) return CommandResult.Error(NoPlayer);
+            var equipment = items.Equipment;
+            var max = items.Inventory.Catalog.Enhancement.MaxLevel;
+            if (!equipment.SlotIds.Contains(args[0])) return CommandResult.Error($"Unknown slot '{args[0]}'. Slots: {string.Join(", ", equipment.SlotIds)}.");
+            if (equipment.In(args[0]) is not { } worn) return CommandResult.Error($"Nothing is worn in {args[0]}.");
+            if (args.Count == 1) return CommandResult.Success($"{Describe(worn)} is at +{worn.Level} of +{max}.");
+            var asked = WholeNumber(args, 1);
+            var refusal = equipment.TrySetWornLevel(args[0], asked, out var item);
+            // A worn item's new level reaches max MP and the next skill's numbers at once.
+            PlayerController.Local?.SyncItems();
+            if (refusal != ItemRefusal.None) return CommandResult.Error($"Cannot enhance {args[0]}: {refusal}.");
+            var kept = item!.Level != asked ? $" (kept to 0 to +{max})" : "";
+            return CommandResult.Success($"Set {Describe(item)} to +{item.Level}{kept}.");
+        }));
+
         registry.Register(new ConsoleCommand("rune", "<rune> [rarity]",
             $"Puts a new rune in the inventory ({string.Join(", ", Rarities.All.Select(r => r.ToString().ToLowerInvariant()))}; default common).", args =>
         {

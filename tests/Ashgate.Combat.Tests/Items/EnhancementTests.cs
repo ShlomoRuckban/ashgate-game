@@ -12,6 +12,7 @@ public class EnhancementTests
     {
         Id = "gear.enh_helm", Name = "Enh Helm", Kind = ItemKind.Gear, Slot = "head",
         Stats = [new ItemStats { MaxMp = 15, SkillDamagePercent = 4, SkillCooldownCutPercent = 3 }],
+        StatsPerLevel = new ItemStats { MaxMp = 2, SkillDamagePercent = 1 },
     };
 
     private static ItemData Strong(string id, string slot) => new()
@@ -23,6 +24,7 @@ public class EnhancementTests
             null, null, null,
             new ItemStats { MaxMp = 20, SkillDamagePercent = 8, SkillMpCostCutPercent = 8, SkillCooldownCutPercent = 8, WrathRollMinAdd = 300, WrathRollMaxAdd = 400 },
         ],
+        StatsPerLevel = new ItemStats { MaxMp = 2, SkillDamagePercent = 1, SkillMpCostCutPercent = 1, SkillCooldownCutPercent = 1, WrathRollMinAdd = 30, WrathRollMaxAdd = 40 },
     };
 
     /// <summary>The default rules paid in test ore; with a chance, that chance at every level.</summary>
@@ -173,6 +175,71 @@ public class EnhancementTests
         helm = Give(inventory, Helm.Id);
         Give(inventory, Helm.Id);
         Refused(EnhanceRefusal.UnknownMaterial, () => Enhancement.TryEnhance(inventory, helm, rng, false));
+    }
+
+    [Fact]
+    public void The_offer_gives_the_chance_the_cost_and_what_a_failure_leaves_and_refuses_what_the_attempt_refuses()
+    {
+        var equipment = New(Tuning() with { MaterialsPerAttempt = [1, 1, 1, 1, 1, 2] });
+        var inventory = equipment.Inventory;
+        var fresh = Give(inventory, Helm.Id);
+        var four = Give(inventory, Helm.Id, level: 4);
+        var five = Give(inventory, Helm.Id, level: 5);
+        var maxed = Give(inventory, Helm.Id, level: 10);
+        var rune = Give(inventory, ItemDataTests.Rune.Id);
+        Give(inventory, Ore.Id, 1);
+        EnhanceOffer Offer(int slot, bool run = false) => Enhancement.Offer(inventory, inventory.Slots[slot], run);
+
+        Assert.Equal(new EnhanceOffer(EnhanceRefusal.None, 0, 100, 1, 1, Ore.Id, 0), Offer(fresh));
+        Assert.Equal(new EnhanceOffer(EnhanceRefusal.None, 4, 67, 1, 1, Ore.Id, 4), Offer(four));
+        // From +5 the target is +6: a failure drops a level, and this tuning asks 2 ore there.
+        Assert.Equal(new EnhanceOffer(EnhanceRefusal.NotEnoughMaterials, 5, 58, 2, 1, Ore.Id, 4), Offer(five));
+        Assert.True(Offer(five).FailureLosesLevel);
+        Assert.Equal(new EnhanceOffer(EnhanceRefusal.MaxLevel, 10, 0, 0, 1, Ore.Id, 10), Offer(maxed));
+        Assert.Equal(EnhanceRefusal.NotGear, Offer(rune).Refusal);
+        Assert.Equal(EnhanceRefusal.DuringRun, Offer(fresh, run: true).Refusal);
+        Assert.Equal(EnhanceRefusal.EmptySlot, Enhancement.Offer(inventory, null, false).Refusal);
+
+        var rng = Rng();
+        foreach (var slot in new[] { five, maxed, rune })
+            Assert.Equal(Offer(slot).Refusal, Enhancement.TryEnhance(inventory, slot, rng, false).Refusal);
+        Assert.Equal(EnhanceRefusal.DuringRun, Enhancement.TryEnhance(inventory, fresh, rng, true).Refusal);
+        Assert.True(Enhancement.TryEnhance(inventory, fresh, rng, false).Succeeded);
+
+        var noChance = new Inventory(new ItemCatalog([Helm, Ore], new ItemTuning(), Tuning() with { ChancePercent = [100, 0] }), new ItemIdAuthority());
+        var one = Give(noChance, Helm.Id, level: 1);
+        Give(noChance, Ore.Id, 5);
+        Assert.Equal(new EnhanceOffer(EnhanceRefusal.NoChance, 1, 0, 1, 5, Ore.Id, 1), Enhancement.Offer(noChance, noChance.Slots[one], false));
+    }
+
+    [Fact]
+    public void Setting_a_worn_level_clamps_it_to_0_to_the_max_and_is_one_change_that_works_with_a_full_inventory()
+    {
+        var equipment = New(slots: 1);
+        var inventory = equipment.Inventory;
+        Assert.Equal(ItemRefusal.None, equipment.TryEquip(Give(inventory, Helm.Id)));
+        Give(inventory, Ore.Id, 3);
+        Assert.Equal(0, inventory.FreeSlots);
+        var id = equipment.In("head")!.Id;
+        var revision = equipment.Revision;
+
+        Assert.Equal(ItemRefusal.None, equipment.TrySetWornLevel("head", 14, out var item));
+        Assert.Equal((id, 10), (item!.Id, item.Level));
+        Assert.Equal(item, equipment.In("head"));
+        Assert.Equal(revision + 1, equipment.Revision);
+        Assert.Equal(15 + 2 * 10, equipment.Effects.MaxMp);
+        Assert.Equal(ItemRefusal.None, equipment.TrySetWornLevel("head", -3, out item));
+        Assert.Equal(0, item!.Level);
+        Assert.Equal(15, equipment.Effects.MaxMp);
+        // The same level again is no change.
+        revision = equipment.Revision;
+        Assert.Equal(ItemRefusal.None, equipment.TrySetWornLevel("head", 0, out _));
+        Assert.Equal(revision, equipment.Revision);
+        Assert.Equal(3, inventory.CountOf(Ore.Id));
+
+        Assert.Equal(ItemRefusal.EmptySlot, equipment.TrySetWornLevel("body", 3, out item));
+        Assert.Null(item);
+        Assert.Equal(ItemRefusal.UnknownEquipmentSlot, equipment.TrySetWornLevel("tail", 3, out _));
     }
 
     [Fact]
@@ -329,24 +396,48 @@ public class EnhancementTests
 
     [Theory]
     [InlineData(0, 15, 4, 3)]
-    [InlineData(1, 17, 4, 3)] // 16.5, 4.4, 3.3
-    [InlineData(5, 23, 6, 5)] // 22.5, 6, 4.5: halves round up
-    [InlineData(10, 30, 8, 6)]
-    [InlineData(14, 30, 8, 6)] // past the max level counts as the max
-    public void Stats_scale_with_the_level_rounded_per_stat(int level, int maxMp, int damage, int cooldown)
+    [InlineData(1, 17, 5, 3)]
+    [InlineData(5, 25, 9, 3)]
+    [InlineData(10, 35, 14, 3)] // the cooldown cut has no amount per level, so it stays
+    [InlineData(14, 35, 14, 3)] // past the max level counts as the max
+    [InlineData(-2, 15, 4, 3)]
+    public void Each_level_adds_the_item_s_flat_amount_per_level(int level, int maxMp, int damage, int cooldown)
     {
         var tuning = new EnhancementTuning().Sanitized(out _);
         var stats = new ItemInstance(1, Helm.Id, Rarity.Common) { Level = level }.Stats(Helm, tuning);
         Assert.Equal(new ItemStats { MaxMp = maxMp, SkillDamagePercent = damage, SkillCooldownCutPercent = cooldown }, stats);
-        Assert.Equal(Helm.StatsAt(Rarity.Common), new ItemInstance(1, Helm.Id, Rarity.Common) { Level = level }.Stats(Helm, tuning with { StatPercentPerLevel = 0 }));
+        var flat = Helm with { StatsPerLevel = ItemStats.None };
+        Assert.Equal(Helm.StatsAt(Rarity.Common), new ItemInstance(1, Helm.Id, Rarity.Common) { Level = level }.Stats(flat, tuning));
+    }
+
+    [Fact]
+    public void The_amount_per_level_is_the_same_at_every_rarity()
+    {
+        var tuning = new EnhancementTuning().Sanitized(out _);
+        foreach (var rarity in Rarities.All)
+            Assert.Equal(Strong("gear.s", "head").StatsAt(rarity).Plus(new ItemStats { MaxMp = 6, SkillDamagePercent = 3, SkillMpCostCutPercent = 3,
+                SkillCooldownCutPercent = 3, WrathRollMinAdd = 90, WrathRollMaxAdd = 120 }), tuning.Scaled(Strong("gear.s", "head"), rarity, 3));
     }
 
     [Fact]
     public void Scaling_never_pushes_a_stat_past_its_range()
     {
-        var tuning = new EnhancementTuning { MaxLevel = 50, StatPercentPerLevel = 100 }.Sanitized(out _);
-        var scaled = tuning.Scaled(new ItemStats { SkillDamagePercent = 90, MaxMp = 9_000, WrathRollMaxAdd = 9_000 }, 50);
+        var tuning = new EnhancementTuning { MaxLevel = 50 }.Sanitized(out _);
+        var item = new ItemData
+        {
+            Id = "gear.big", Kind = ItemKind.Gear, Slot = "head",
+            Stats = [new ItemStats { SkillDamagePercent = 90, MaxMp = 9_000, WrathRollMaxAdd = 9_000 }],
+            StatsPerLevel = new ItemStats { SkillDamagePercent = 100, MaxMp = int.MaxValue, WrathRollMaxAdd = int.MaxValue },
+        };
+        var scaled = tuning.Scaled(item, Rarity.Common, 50);
         Assert.Equal(ItemStats.None.Plus(new ItemStats { SkillDamagePercent = 100, MaxMp = int.MaxValue, WrathRollMaxAdd = int.MaxValue }), scaled);
+    }
+
+    [Fact]
+    public void The_materials_of_a_tuning_not_sanitized_with_a_max_level_below_one_are_the_first_entry()
+    {
+        Assert.Equal(3, new EnhancementTuning { MaxLevel = 0, MaterialsPerAttempt = [3, 5] }.MaterialsFrom(4));
+        Assert.Equal(3, new EnhancementTuning { MaxLevel = -5, MaterialsPerAttempt = [3, 5] }.MaterialsFrom(0));
     }
 
     [Fact]
@@ -367,7 +458,7 @@ public class EnhancementTests
         Assert.Equal(revision + 1, equipment.Revision);
         Assert.Equal(id, equipment.In("head")!.Id);
         Assert.Equal(1, equipment.In("head")!.Level);
-        Assert.Equal(before with { MaxMp = 17 }, equipment.Effects);
+        Assert.Equal(before with { MaxMp = 17, SkillDamagePercent = 5 }, equipment.Effects);
         Assert.Equal(19, inventory.CountOf(Ore.Id));
         Assert.Equal(0, inventory.FreeSlots);
     }
@@ -399,10 +490,10 @@ public class EnhancementTests
 
         var result = Enhancement.TryEnhanceWorn(equipment, "head", Rng(), false);
         Assert.Equal(10, result.LevelAfter);
-        // +10 doubles the Mythic row: 16% damage, 40 MP, 600 to 800 Wrath on the helm; two items at +9 give 15 and 38.
+        // +10 adds ten times the amount per level to the Mythic row: 18% each percent, 40 MP, 600 to 800 Wrath on the helm; +9: 17% and 38.
         Assert.Equal(new ItemStats
         {
-            MaxMp = 40 + 38 + 38, SkillDamagePercent = 16 + 15 + 15, SkillMpCostCutPercent = 46, SkillCooldownCutPercent = 46,
+            MaxMp = 40 + 38 + 38, SkillDamagePercent = 18 + 17 + 17, SkillMpCostCutPercent = 52, SkillCooldownCutPercent = 52,
             WrathRollMinAdd = 600 + 570 + 570, WrathRollMaxAdd = 800 + 760 + 760,
         }, equipment.Effects);
 
@@ -458,7 +549,7 @@ public class EnhancementTests
         Assert.Empty(problems);
         Assert.Equal(EnhancementTuning.DefaultChancePercent, clean.ChancePercent);
         Assert.Equal(Enumerable.Repeat(1, 10), clean.MaterialsPerAttempt);
-        Assert.Equal((10, 10, 6), (clean.MaxLevel, clean.StatPercentPerLevel, clean.LevelLossFromTarget));
+        Assert.Equal((10, 6), (clean.MaxLevel, clean.LevelLossFromTarget));
         clean.Sanitized(out problems);
         Assert.Empty(problems);
         Assert.Empty(new ItemCatalog([], enhancement: new EnhancementTuning { MaxLevel = 3, ChancePercent = [100, 80, 60], LevelLossFromTarget = 4 }).Problems);
@@ -478,7 +569,6 @@ public class EnhancementTests
         { "materials 0", new EnhancementTuning { MaterialsPerAttempt = [1, 0] }, t => t.MaterialsPerAttempt[1] == 1 },
         { "too many materials", new EnhancementTuning { MaterialsPerAttempt = Enumerable.Repeat(2, 11).ToList() }, t => t.MaterialsPerAttempt.Count == 10 },
         { "no materials", new EnhancementTuning { MaterialsPerAttempt = [] }, t => t.MaterialsPerAttempt.All(m => m == 1) },
-        { "stat percent negative", new EnhancementTuning { StatPercentPerLevel = -1 }, t => t.StatPercentPerLevel == 10 },
         { "loss level 0", new EnhancementTuning { LevelLossFromTarget = 0 }, t => t.LevelLossFromTarget == 6 },
     };
 

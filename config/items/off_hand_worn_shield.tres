@@ -1,37 +1,42 @@
-[gd_resource type="Resource" load_steps=8 format=3]
+[gd_resource type="Resource" load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://scripts/Items/ItemFile.cs" id="1_item"]
 [ext_resource type="Script" path="res://scripts/Items/ItemStatsData.cs" id="2_stats"]
 
 [sub_resource type="Resource" id="Resource_common"]
 script = ExtResource("2_stats")
-SkillCooldownCutPercent = 1
+MaxMp = 3
 WrathRollMinAdd = 10
 WrathRollMaxAdd = 10
 
 [sub_resource type="Resource" id="Resource_uncommon"]
 script = ExtResource("2_stats")
-SkillCooldownCutPercent = 1
+MaxMp = 3
 WrathRollMinAdd = 20
 WrathRollMaxAdd = 15
 
 [sub_resource type="Resource" id="Resource_rare"]
 script = ExtResource("2_stats")
-SkillCooldownCutPercent = 2
+MaxMp = 4
 WrathRollMinAdd = 30
 WrathRollMaxAdd = 20
 
 [sub_resource type="Resource" id="Resource_epic"]
 script = ExtResource("2_stats")
-SkillCooldownCutPercent = 2
+MaxMp = 4
 WrathRollMinAdd = 40
 WrathRollMaxAdd = 25
 
 [sub_resource type="Resource" id="Resource_mythic"]
 script = ExtResource("2_stats")
-SkillCooldownCutPercent = 2
+MaxMp = 4
 WrathRollMinAdd = 50
 WrathRollMaxAdd = 30
+
+[sub_resource type="Resource" id="Resource_per_level"]
+script = ExtResource("2_stats")
+WrathRollMinAdd = 4
+WrathRollMaxAdd = 3
 
 [resource]
 script = ExtResource("1_item")
@@ -41,3 +46,4 @@ Kind = 0
 RequiredLevel = 1
 Slot = "off_hand"
 Stats = [SubResource("Resource_common"), SubResource("Resource_uncommon"), SubResource("Resource_rare"), SubResource("Resource_epic"), SubResource("Resource_mythic")]
+StatsPerLevel = SubResource("Resource_per_level")

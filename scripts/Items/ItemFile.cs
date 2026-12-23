@@ -38,6 +38,9 @@ public partial class ItemFile : Resource
     /// <summary>Gear's stats per rarity, Common first; a missing entry keeps the rarity below's. Empty for materials and runes.</summary>
     [Export] public ItemStatsData?[] Stats { get; set; } = [];
 
+    /// <summary>What each enhancement level adds to gear's stats, at every rarity (<see cref="ItemData.StatsPerLevel"/>); empty for materials and runes.</summary>
+    [Export] public ItemStatsData? StatsPerLevel { get; set; }
+
     /// <summary>A rune's skill id (<see cref="RuneData.SkillId"/>); empty for gear and materials.</summary>
     [ExportGroup("Rune")]
     [Export] public string RuneSkillId { get; set; } = "";
@@ -70,6 +73,7 @@ public partial class ItemFile : Resource
         MaxStack = MaxStack == 0 ? null : MaxStack,
         Slot = Slot ?? "",
         Stats = (Stats ?? []).Select(s => s?.ToStats()).ToList(),
+        StatsPerLevel = StatsPerLevel?.ToStats() ?? ItemStats.None,
         Rune = HasRune ? ToRune(problems) : null,
     };
 

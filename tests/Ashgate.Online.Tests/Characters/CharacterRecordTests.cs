@@ -293,6 +293,47 @@ public class CharacterRecordTests
     }
 
     [Fact]
+    public void A_kept_skill_the_player_learned_over_stays_dropped_after_a_reset()
+    {
+        // Rank 9 is past the data's max rank of 5: kept as stored.
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.cut", 9, [])], [], 7);
+        var record = Load(new CharacterReads(Character(level: 9), stored, FullItems()), NewSession());
+        Assert.Contains(record.SkillWrite(7).Skills, s => s is { SkillId: "warrior.cut", Rank: 9 });
+
+        Assert.Equal(SkillTreeResult.Done, record.Tree.Unlock("warrior.cut", 9, 100));
+        Assert.Equal(SkillTreeResult.Done, record.Tree.RankUp("warrior.cut", 9, 100));
+        Assert.Equal(SkillTreeResult.Done, record.Tree.Reset(runActive: false, out _));
+        Assert.DoesNotContain(record.SkillWrite(8).Skills, s => s.SkillId == "warrior.cut");
+        Assert.Empty(record.KeptSkills);
+    }
+
+    [Fact]
+    public void A_kept_basic_set_row_the_player_ranked_over_stays_dropped_after_a_reset()
+    {
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.rise", 9, ["wide"])], [], 7);
+        var record = Load(new CharacterReads(Character(level: 9), stored, FullItems()), NewSession());
+
+        Assert.Equal(SkillTreeResult.Done, record.Tree.RankUp("warrior.rise", 9, 100));
+        Assert.Equal(SkillTreeResult.Done, record.Tree.Reset(runActive: false, out _));
+        var rise = Assert.Single(record.SkillWrite(8).Skills, s => s.SkillId == "warrior.rise");
+        Assert.Equal(1, rise.Rank);
+        Assert.Empty(rise.Modifiers);
+    }
+
+    [Fact]
+    public void A_kept_skillbar_slot_the_player_filled_stays_dropped_after_the_slot_is_cleared()
+    {
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.gone", 2, [])], [new SkillbarSlot(2, "warrior.gone")], 7);
+        var record = Load(new CharacterReads(Character(level: 9), stored, FullItems()), NewSession());
+        Assert.Equal([new SkillbarSlot(2, "warrior.gone")], record.SkillWrite(7).Skillbar);
+
+        Assert.Equal(SkillbarResult.Done, record.Skillbar.Assign(2, "warrior.rise"));
+        Assert.True(record.Skillbar.Clear(2));
+        Assert.Empty(record.SkillWrite(8).Skillbar);
+        Assert.Empty(record.KeptSkillbar);
+    }
+
+    [Fact]
     public void An_unusable_item_is_written_back_unchanged()
     {
         var items = FullItems() with

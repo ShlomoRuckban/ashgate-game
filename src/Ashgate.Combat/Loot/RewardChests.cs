@@ -12,7 +12,8 @@ public sealed record ChestClaim(IReadOnlyList<RewardChest> Given, int RefusedFor
 
 /// <summary>
 /// The reward chests of one dungeon run: once the grade is final, each player of a cleared run gets the chest count of their
-/// own final grade, also a player who was out of revives at the clear or has left the scene; a failed run gives none. Each
+/// own final grade, also a player who was out of revives at the clear or has left the scene while their record is still
+/// held (on a server, one saved and gone by the claim gets none: <see cref="ClaimAll"/> skips them); a failed run gives none. Each
 /// player's chests are rolled from the chest table with that player's own generator, seeded from the run's loot seed and
 /// the stable <c>PlayerId</c> (<see cref="LootStream.Chest"/>), so one player's chests never depend on another's. Claimed
 /// once per player, straight into that player's <see cref="PendingChests"/>. Create one per run, with that run's tracker
@@ -308,7 +309,8 @@ public sealed class PendingChests
         }
         var rows = contents.Select(d => (d.DefinitionId, d.Rarity, d.Count));
         if (inventory.HasRoomFor(rows)) return ItemRefusal.None;
-        // A loaded chest stored before the bag shrank may not fit even an empty bag: making room can't help, so it isn't "full".
-        return new Inventory(inventory.Catalog, new ItemIdAuthority()).HasRoomFor(rows) ? ItemRefusal.InventoryFull : ItemRefusal.Unusable;
+        // A loaded chest may not fit even a bag emptied of all it can move (stored before the bag shrank, or beside unusable
+        // items): making room can't help, so it isn't "full".
+        return inventory.HasRoomOnceEmptied(rows) ? ItemRefusal.InventoryFull : ItemRefusal.Unusable;
     }
 }

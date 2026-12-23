@@ -230,6 +230,12 @@ public sealed class SkillTree
         return AvailablePoints(pointsEarned) < Data.PointsPerRank ? SkillTreeResult.NotEnoughPoints : SkillTreeResult.Done;
     }
 
+    /// <summary>
+    /// Raised with the skill's id after <see cref="Unlock"/>, <see cref="RankUp"/> or <see cref="Pick"/> changed it: the
+    /// player's own choices, not <see cref="Restore"/>, <see cref="Reset"/> or <see cref="Forget"/>.
+    /// </summary>
+    public event Action<string>? ChangedByPlayer;
+
     /// <summary>Learns the skill at rank 1 for <see cref="SkillTreeData.PointsPerRank"/> points.</summary>
     public SkillTreeResult Unlock(string skillId, int level, int pointsEarned)
     {
@@ -237,6 +243,7 @@ public sealed class SkillTree
         if (result != SkillTreeResult.Done) return result;
         Set(new LearnedSkill(skillId));
         PointsSpent += Data.PointsPerRank;
+        ChangedByPlayer?.Invoke(skillId);
         return result;
     }
 
@@ -258,6 +265,7 @@ public sealed class SkillTree
         if (result != SkillTreeResult.Done) return result;
         Set(_learned[skillId].WithRank(_learned[skillId].Rank + 1));
         PointsSpent += Data.PointsPerRank;
+        ChangedByPlayer?.Invoke(skillId);
         return result;
     }
 
@@ -278,6 +286,7 @@ public sealed class SkillTree
         if (result != SkillTreeResult.Done) return result;
         var learned = _learned[skillId];
         Set(learned.WithModifiers(learned.Modifiers.Append(modifierId)));
+        ChangedByPlayer?.Invoke(skillId);
         return result;
     }
 

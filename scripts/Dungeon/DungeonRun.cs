@@ -251,7 +251,8 @@ public partial class DungeonRun : Node3D
 
     /// <summary>
     /// Every roster player's chests into their pending chests, once, when the grade is final on <paramref name="tick"/>
-    /// (<see cref="RunChests.ClaimAll"/>), so a player who left the scene still gets theirs.
+    /// (<see cref="RunChests.ClaimAll"/>), so a player who left the scene still gets theirs while their record is held; this
+    /// claims once, so a server player saved and gone by then gets none.
     /// </summary>
     private void ClaimChests(long tick)
     {

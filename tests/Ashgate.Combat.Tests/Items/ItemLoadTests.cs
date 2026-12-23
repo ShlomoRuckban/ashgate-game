@@ -233,6 +233,20 @@ public class ItemLoadTests
         Assert.Equal(ItemRefusal.InventoryFull, items.PendingChests.TryOpen(0, items.Inventory, out _));
     }
 
+    [Fact]
+    public void A_chest_that_fits_no_bag_beside_its_unusable_items_is_unusable_not_full()
+    {
+        var session = NewSession();
+        var gone = Enumerable.Range(0, 3).Select(i => new StoredSlot(i, Item(10 + i, "gear.gone"))).ToList();
+        var chest = new RewardChest([.. Enumerable.Repeat(new LootDrop(Sword.Id, Rarity.Common, 1), 38)]);
+        var items = Load(session, 1, Stored(inventory: gone, chests: [chest]));
+        Assert.Equal(ItemRefusal.Unusable, items.PendingChests.TryOpen(0, items.Inventory, out _));
+
+        var fits = new RewardChest([.. Enumerable.Repeat(new LootDrop(Sword.Id, Rarity.Common, 1), 37)]);
+        var other = Load(session, 2, Stored(inventory: [.. gone.Select(s => s with { Item = s.Item with { Id = 20 + s.Slot } }), new(3, Item(30, Sword.Id))], chests: [fits]));
+        Assert.Equal(ItemRefusal.InventoryFull, other.PendingChests.TryOpen(0, other.Inventory, out _));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

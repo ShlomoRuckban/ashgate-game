@@ -48,7 +48,20 @@ public sealed class CharacterRecord
         Items = items;
         _keptSkills = keptSkills;
         _keptSkillbar = keptSkillbar;
+        tree.ChangedByPlayer += DropKeptForSkill;
+        skillbar.Assigned += DropKeptForSlot;
     }
+
+    // The player's own choice replaces a kept entry for good, so a later reset or clear can't bring the stored row back.
+    private void DropKeptForSkill(string skillId)
+    {
+        _keptSkills.RemoveAll(k => k.SkillId == skillId);
+        _keptOverDefault.Remove(skillId);
+        _keptSkillbar.RemoveAll(k => k.Stamp == 0 && k.Slot.SkillId == skillId);
+    }
+
+    private void DropKeptForSlot(int slot, string skillId) =>
+        _keptSkillbar.RemoveAll(k => k.Slot.Slot == slot || k.Slot.SkillId == skillId);
 
     public Guid CharacterId { get; }
 
@@ -71,10 +84,16 @@ public sealed class CharacterRecord
     /// <summary>This player's items in the server's session.</summary>
     public PlayerItems Items { get; }
 
-    /// <summary>Stored skills the tree can't use (with the current data), written back as stored until the skill is learned again.</summary>
+    /// <summary>
+    /// Stored skills the tree can't use (with the current data), written back as stored until the player learns, ranks or
+    /// picks on that skill, which drops the entry for good.
+    /// </summary>
     public IReadOnlyList<LearnedSkillState> KeptSkills => _keptSkills;
 
-    /// <summary>Stored skillbar slots that couldn't be filled (the skill isn't usable now), written back while that slot stays empty.</summary>
+    /// <summary>
+    /// Stored skillbar slots that couldn't be filled (the skill isn't usable now), written back while that slot stays empty;
+    /// dropped for good once the player puts a skill in that slot or puts that skill on the bar.
+    /// </summary>
     public IReadOnlyList<SkillbarSlot> KeptSkillbar => [.. _keptSkillbar.Select(k => k.Slot)];
 
     /// <summary>

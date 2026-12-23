@@ -165,10 +165,18 @@ public sealed class Inventory
     }
 
     /// <summary>True when every item in <paramref name="items"/> fits at once (each one a valid item of a known definition).</summary>
-    public bool HasRoomFor(IEnumerable<(string DefinitionId, Rarity Rarity, int Count)> items)
+    public bool HasRoomFor(IEnumerable<(string DefinitionId, Rarity Rarity, int Count)> items) => HasRoomFor(Snapshot(), items);
+
+    /// <summary>
+    /// <see cref="HasRoomFor(IEnumerable{ValueTuple{string, Rarity, int}})"/> as if every usable slot were empty: the unusable
+    /// stored items stay, since the player can't move them. False means making room can never help.
+    /// </summary>
+    internal bool HasRoomOnceEmptied(IEnumerable<(string DefinitionId, Rarity Rarity, int Count)> items) =>
+        HasRoomFor([.. _slots.Select((s, i) => s is not null && _unusable.Contains(i) ? new Slot("", s.Rarity, s.Count) : (Slot?)null)], items);
+
+    private bool HasRoomFor(Slot?[] slots, IEnumerable<(string DefinitionId, Rarity Rarity, int Count)> items)
     {
         ArgumentNullException.ThrowIfNull(items);
-        var slots = Snapshot();
         foreach (var (definitionId, rarity, count) in items)
         {
             if (!Catalog.TryGet(definitionId, out var definition)) return false;

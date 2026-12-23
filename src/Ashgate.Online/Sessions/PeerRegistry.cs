@@ -54,22 +54,20 @@ public sealed class PeerRegistry
 
     private readonly Dictionary<int, Peer> _peers = [];
     private readonly OnlineLimits _limits;
-    private readonly ushort _protocolVersion;
     private readonly string _dataVersion;
     private readonly RefusedPacketLog _log;
     private readonly MessageCatalog _catalog;
 
+    /// <summary>The server's protocol version is always <see cref="OnlineProtocol.Version"/>, the one this build's codec reads.</summary>
     /// <exception cref="ArgumentException">The data version is empty or longer than the hello can carry (a setup error).</exception>
-    public PeerRegistry(OnlineLimits limits, string dataVersion, RefusedPacketLog log,
-        ushort protocolVersion = OnlineProtocol.Version, MessageCatalog? catalog = null)
+    public PeerRegistry(OnlineLimits limits, string dataVersion, RefusedPacketLog log, MessageCatalog? catalog = null)
     {
         // The same field rules as the hello's, so every welcome and refusal can encode.
-        if (!MessageCodec.TryEncode(new Hello(protocolVersion, dataVersion), out _, out var bad))
+        if (!MessageCodec.TryEncode(new Hello(OnlineProtocol.Version, dataVersion), out _, out var bad))
             throw new ArgumentException($"The data version must be valid text of 1 to {OnlineProtocol.MaxDataVersionBytes} bytes ({bad}).", nameof(dataVersion));
         _limits = limits.Sanitized();
         _dataVersion = dataVersion;
         _log = log;
-        _protocolVersion = protocolVersion;
         _catalog = catalog ?? MessageCatalog.Protocol;
     }
 
@@ -106,9 +104,11 @@ public sealed class PeerRegistry
     {
         if (!_peers.TryGetValue(peerId, out var peer)) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
         if (peer.State == PeerState.Leaving) return PeerOutcome.None;
+        // Checked on the kind byte before decoding, so even a malformed server-only kind counts as unexpected.
+        if (packet.Length > 0 && _catalog.Find(packet.Span[0]) is { ClientMaySend: false })
+            return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
         var decoded = MessageCodec.Decode(packet, _catalog);
         if (decoded.Message is not { } message) return Refuse(decoded.Refusal ?? RefusalReason.OutOfRange, peerId, tick);
-        if (_catalog.Find((byte)message.Kind) is not { ClientMaySend: true }) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
 
         if (message is Disconnect bye)
         {
@@ -122,7 +122,7 @@ public sealed class PeerRegistry
         if (peer.State == PeerState.Connecting)
         {
             if (message is not Hello hello) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
-            if (Handshake.Check(hello, _protocolVersion, _dataVersion) is { } refused)
+            if (Handshake.Check(hello, OnlineProtocol.Version, _dataVersion) is { } refused)
             {
                 peer.Leave(tick);
                 var reason = refused.Reason == HandshakeRefusal.ProtocolVersion

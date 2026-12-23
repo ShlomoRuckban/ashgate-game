@@ -242,6 +242,9 @@ public class PeerRegistryTests
             Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
             Assert.Null(outcome.Message);
         }
+        // A malformed server-only kind counts as unexpected too, not as a codec refusal.
+        Assert.Equal(RefusalReason.UnexpectedMessage, reg.Receive(2, new[] { (byte)MessageKind.Welcome }, 2).Refusal);
+        Assert.Equal(0, _log.Count(RefusalReason.Truncated));
         Assert.Equal(new Pong(1, 2, 3), reg.Receive(2, Bytes(new Pong(1, 2, 3)), 3).Message);
         Assert.Equal(PeerState.Joined, reg.StateOf(2));
     }

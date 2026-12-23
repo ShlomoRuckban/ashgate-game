@@ -1,4 +1,5 @@
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Items;
 using Ashgate.Combat.Skills;
 
 namespace Ashgate.Combat.Players;
@@ -97,14 +98,37 @@ public sealed class PlayerWrath
     /// </summary>
     public bool OnHitTaken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, PassiveEffects? passives = null)
     {
-        var roll = 0;
-        if (outcome == HitOutcome.PerfectGuard && Gauge.IsUnlocked && !killed && !duringOwnUltimate)
-        {
-            var (min, max) = Gauge.Tuning.PerfectGuardRoll(passives ?? PassiveEffects.None);
-            roll = Math.Clamp(_roll(min, max), min, max);
-            LastRoll = roll;
-            Rolls++;
-        }
+        var roll = RollsFor(outcome, killed, duringOwnUltimate) ? Roll(Gauge.Tuning.PerfectGuardRoll(passives ?? PassiveEffects.None)) : 0;
+        return Taken(outcome, hp, killed, duringOwnUltimate, roll);
+    }
+
+    /// <summary>
+    /// A hit on the player, with a perfect guard rolling in the range <see cref="ItemTuning.PerfectGuardRoll"/> gives with the
+    /// learned <paramref name="passives"/> and the equipped <paramref name="items"/> (capped totals), under both of
+    /// <paramref name="itemTuning"/>'s end caps. Otherwise as the overload without items.
+    /// </summary>
+    public bool OnHitTaken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, PassiveEffects passives, ItemStats items, ItemTuning itemTuning)
+    {
+        ArgumentNullException.ThrowIfNull(passives);
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(itemTuning);
+        var roll = RollsFor(outcome, killed, duringOwnUltimate) ? Roll(itemTuning.PerfectGuardRoll(Gauge.Tuning, passives, items)) : 0;
+        return Taken(outcome, hp, killed, duringOwnUltimate, roll);
+    }
+
+    private bool RollsFor(HitOutcome outcome, bool killed, bool duringOwnUltimate) =>
+        outcome == HitOutcome.PerfectGuard && Gauge.IsUnlocked && !killed && !duringOwnUltimate;
+
+    private int Roll((int Min, int Max) range)
+    {
+        var roll = Math.Clamp(_roll(range.Min, range.Max), range.Min, range.Max);
+        LastRoll = roll;
+        Rolls++;
+        return roll;
+    }
+
+    private bool Taken(HitOutcome outcome, int hp, bool killed, bool duringOwnUltimate, int roll)
+    {
         var full = Gauge.OnHitTaken(outcome, hp, killed, duringOwnUltimate, roll);
         if (killed) OnDeath();
         return full;

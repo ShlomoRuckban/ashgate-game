@@ -2,10 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Loot;
 using Ashgate.Combat.Rooms;
 using Ashgate.Combat.Run;
 using Ashgate.Enemies;
 using Ashgate.Hits;
+using Ashgate.Items;
 using Ashgate.Rooms;
 using Ashgate.Run;
 using Ashgate.Skills;
@@ -25,6 +27,9 @@ namespace Ashgate.Dungeon;
 /// player goes back on their own after <see cref="ReturnDelayTicks"/>. Leaving the dungeon in any way leaves the run.
 /// EXP: every enemy that dies in a room while the run is running gives its kind's EXP to every player in the run, at once;
 /// a cleared run gives each player its EXP (<see cref="RunExp"/>) once the grade is final, two ticks after the clear.
+/// Reward chests: a cleared run's chests (<see cref="Chests"/>, rolled from <see cref="LootSeed"/> and the dungeon's chest table)
+/// are claimed into each player's pending chests (<see cref="LootSession"/>) once the grade is final, or when the scene goes
+/// before that; a failed run, or a dungeon with no chest table, gives none.
 /// </summary>
 public partial class DungeonRun : Node3D
 {
@@ -50,6 +55,9 @@ public partial class DungeonRun : Node3D
     /// <summary>The dungeon's grade limits and rewards; the <see cref="GradeTuning"/> defaults without it.</summary>
     [Export] public GradeData? GradeData { get; set; }
 
+    /// <summary>What each of the dungeon's reward chests holds (<c>config/loot/</c>, checked by <c>ItemLibrary</c>; a session override wins, <see cref="LootSession.ChestTableOf"/>). None, or a refused one: no chests.</summary>
+    [Export] public Items.DropTableData? ChestTable { get; set; }
+
     private readonly List<Room> _rooms = [];
     private readonly List<RunEvent> _events = [];
     private readonly List<RunEvent> _history = [];
@@ -61,6 +69,9 @@ public partial class DungeonRun : Node3D
     private readonly Dictionary<long, int> _killExp = [];
     private readonly Dictionary<long, int> _runExpPaid = [];
     private RunExp? _runExp;
+    private RunChests? _chests;
+    // Run player (node instance id) to PlayerId, taken when the run starts.
+    private readonly Dictionary<ulong, long> _roster = [];
     private DungeonRunFlow _flow = new(new DungeonRunData());
     private Area3D? _start;
     private long _returnTick = -1;
@@ -84,6 +95,21 @@ public partial class DungeonRun : Node3D
 
     /// <summary>The <see cref="RunState"/> run this dungeon started, or null before the start.</summary>
     public RunTracker? Run => _run;
+
+    /// <summary>
+    /// The run's loot seed (<see cref="Ashgate.Combat.Items.ItemSession.StartRun"/>: the one set for the next run, or drawn from
+    /// the global RNG when the run starts), or null before the start. The run's ground drops roll from it.
+    /// </summary>
+    public ulong? LootSeed { get; private set; }
+
+    /// <summary>
+    /// The cleared run's reward chests, made on the clear with the roster from the run's start; null before the clear, for a
+    /// failed run, or when the dungeon has no chest table.
+    /// </summary>
+    public RunChests? Chests => _chests;
+
+    /// <summary>The world tick the chests were claimed on (-1 before).</summary>
+    public long ChestsClaimedOnTick { get; private set; } = -1;
 
     /// <summary>The dungeon's grade rules (from <see cref="GradeData"/>, sanitized).</summary>
     public GradeTuning Grades => _grades;
@@ -122,8 +148,11 @@ public partial class DungeonRun : Node3D
 
     public override void _ExitTree()
     {
+        // Leaving before the grade is final still hands the chests over: nothing in this run can change the grade any more.
+        if (_run is { Outcome: RunOutcome.Cleared } run) ClaimChests(Math.Max((long)Engine.GetPhysicsFrames(), run.EndTick + 2));
         if (Current == this) Current = null;
         if (_run is not null && RunState.Current == _run) RunState.Leave();
+        if (LootSeed is { } seed && LootSession.Current.RunSeed == seed) LootSession.Current.EndRun();
         foreach (var (room, handler) in _hooks)
             if (IsInstanceValid(room)) room.FlowEvent -= handler;
         _hooks.Clear();
@@ -178,11 +207,15 @@ public partial class DungeonRun : Node3D
         if (_run is { Outcome: RunOutcome.Failed } && _flow.Running && tick > _run.EndTick) _flow.RunFailed(_run.EndTick, _events);
         Handle();
         ClaimRunExp(tick);
+        ClaimChests(tick);
         if (_returnTick >= 0 && tick >= _returnTick && ReturnWhenEnded) ReturnToTestRoom();
     }
 
-    /// <summary>One player node per session record, so two nodes sharing a <see cref="PlayerController.PlayerId"/> never get EXP twice.</summary>
-    private IEnumerable<PlayerController> Players() =>
+    /// <summary>
+    /// The scene's players, one node per session record, so two nodes sharing a <see cref="PlayerController.PlayerId"/> never get
+    /// EXP or chests twice.
+    /// </summary>
+    public IEnumerable<PlayerController> Players() =>
         GetTree().GetNodesInGroup(PlayerController.Group).OfType<PlayerController>().GroupBy(p => p.PlayerId).Select(g => g.First());
 
     /// <summary>Gives <paramref name="player"/> <paramref name="exp"/> in their session record and applies the level's gains at once.</summary>
@@ -214,6 +247,24 @@ public partial class DungeonRun : Node3D
             _runExpPaid[player.PlayerId] = exp;
             Grant(player, exp, true, tick);
         }
+    }
+
+    /// <summary>
+    /// Every roster player's chests into their pending chests, once, when the grade is final on <paramref name="tick"/>
+    /// (<see cref="RunChests.ClaimAll"/>), so a player who left the scene still gets theirs.
+    /// </summary>
+    private void ClaimChests(long tick)
+    {
+        if (_chests is null || ChestsClaimedOnTick >= 0 || _run is null || !_run.IsGradeFinal(tick)) return;
+        _chests.ClaimAll(tick, LootSession.Current.PendingChestsFor);
+        ChestsClaimedOnTick = tick;
+    }
+
+    /// <summary>The cleared run's chests, or null when the dungeon has no chest table (or the roster is empty).</summary>
+    private RunChests? MakeChests(RunTracker run)
+    {
+        if (LootSeed is not { } seed || _roster.Count == 0 || LootSession.ChestTableOf(ChestTable) is not { } table) return null;
+        return new RunChests(run, _grades, table, LootSession.Current.Catalog, seed, _roster);
     }
 
     /// <summary>Swaps the grade rules (sanitized; problems are reported as warnings). Scenarios use it for small limits.</summary>
@@ -288,8 +339,16 @@ public partial class DungeonRun : Node3D
                 case RunEventKind.Started:
                     foreach (var node in GetTree().GetNodesInGroup(ComboTracker.Group))
                         if (node is ComboTracker combo) combo.Counter.ResetRun();
+                    // The run's loot generator first, so RunState.Started listeners already see it.
+                    LootSeed = LootSession.Current.StartRun();
                     _run = RunState.Start(GetTree(), e.Tick);
                     _runExp = null;
+                    _chests = null;
+                    ChestsClaimedOnTick = -1;
+                    _roster.Clear();
+                    if (_run is not null)
+                        foreach (var player in Players())
+                            if (player.PlayerId >= 1 && _run.StatsOf(player.GetInstanceId()) is not null) _roster[player.GetInstanceId()] = player.PlayerId;
                     _levelAtStart.Clear();
                     _killExp.Clear();
                     _runExpPaid.Clear();
@@ -313,7 +372,11 @@ public partial class DungeonRun : Node3D
                     }
                     _returnTick = e.Tick + ReturnDelayTicks;
                     // The grades as they are at the clear; claimed once final (ClaimRunExp).
-                    if (_run is not null) _runExp = new RunExp(_run, _grades);
+                    if (_run is not null)
+                    {
+                        _runExp = new RunExp(_run, _grades);
+                        _chests = MakeChests(_run);
+                    }
                     RunEnded?.Invoke(e.Tick);
                     break;
                 case RunEventKind.Failed:

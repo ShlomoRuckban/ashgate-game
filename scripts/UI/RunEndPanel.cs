@@ -53,6 +53,9 @@ public partial class RunEndPanel : GatedPanel
 
     protected VBoxContainer Body { get; } = new() { Name = "Body" };
 
+    /// <summary>The panel box in the middle of the screen, which must fit the screen.</summary>
+    public PanelContainer Frame { get; } = new() { Name = "Panel" };
+
     private readonly Control _root = new() { Name = "Root" };
 
     public override void _Ready()
@@ -69,7 +72,7 @@ public partial class RunEndPanel : GatedPanel
     {
         if (!IsOpen && ShowAtTick >= 0 && ShownOnTick < 0 && (long)Engine.GetPhysicsFrames() >= ShowAtTick)
         {
-            ShowForRunEnd();
+            TryShowForRunEnd();
             return;
         }
         if (!IsOpen) return;
@@ -88,12 +91,27 @@ public partial class RunEndPanel : GatedPanel
     {
     }
 
-    /// <summary>Schedules the panel to show <see cref="ShowDelayTicks"/> after <paramref name="tick"/> (the run event's tick).</summary>
+    /// <summary>
+    /// Schedules the panel to show <see cref="ShowDelayTicks"/> after <paramref name="tick"/> (the run event's tick). It never opens
+    /// here: the run event comes from inside the killing blow's death event, before the death's ground drops exist, so even at a
+    /// beat of 0 the panel decides in its own physics step.
+    /// </summary>
     protected void OpenForRunEnd(long tick)
     {
         if (ShowAtTick >= 0) return;
         ShowAtTick = tick + System.Math.Max(0, ShowDelayTicks);
-        if ((long)Engine.GetPhysicsFrames() >= ShowAtTick) ShowForRunEnd();
+    }
+
+    /// <summary>
+    /// True while the panel, though due, waits as something smaller that doesn't take the input gate (the results banner while
+    /// ground drops are left); asked on every physics frame until it is false. Not open meanwhile, so not in <see cref="AnyOpen"/>.
+    /// </summary>
+    protected virtual bool WaitsAsBanner() => false;
+
+    /// <summary>Opens the panel unless it waits as a banner.</summary>
+    protected void TryShowForRunEnd()
+    {
+        if (!WaitsAsBanner()) ShowForRunEnd();
     }
 
     /// <summary>Opens the panel with its button waiting on the delay.</summary>
@@ -142,10 +160,11 @@ public partial class RunEndPanel : GatedPanel
         center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         _root.AddChild(center);
 
-        var panel = new PanelContainer { Name = "Panel" };
+        var panel = Frame;
         panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.06f, 0.06f, 0.08f, 0.96f),
+            // Opaque: HUD and dev overlay text behind the panel showed through and read as overlapping the panel's own lines.
+            BgColor = new Color(0.06f, 0.06f, 0.08f, 1f),
             ContentMarginLeft = 32, ContentMarginRight = 32, ContentMarginTop = 20, ContentMarginBottom = 20,
         });
         center.AddChild(panel);

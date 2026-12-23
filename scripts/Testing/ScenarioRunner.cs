@@ -149,8 +149,9 @@ public partial class ScenarioRunner : Node
         // Main.tscn waits for its own fresh instance instead of the boot one.
         _bootSceneId = GetTree().CurrentScene?.GetInstanceId() ?? 0;
         _loadRequested = true;
-        // Every scenario starts from the default skill progress, whatever the boot scene's player did with it.
+        // Every scenario starts from the default skill progress and an empty inventory, whatever the boot scene's player did with them.
         Ashgate.Skills.SkillSession.Reset();
+        Ashgate.Items.LootSession.Reset();
         var err = SceneCache.ChangeTo(GetTree(), _scenario!.ScenePath);
         if (err != Error.Ok) Finish(false, $"could not load {_scenario.ScenePath}: {err}");
     }

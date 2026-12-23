@@ -59,9 +59,10 @@ public sealed class InputBuffer
 
     public int Count => _entries.Count;
 
-    /// <summary>Adds a command. Ticks must not go backwards.</summary>
+    /// <summary>Adds a command. Ticks must not go backwards. A command that isn't buffered (<see cref="IsBuffered"/>) is ignored.</summary>
     public void Add(InputCommand command)
     {
+        if (!IsBuffered(command)) return;
         if (_entries.Count > 0 && command.Tick < _entries[^1].Command.Tick)
             throw new ArgumentException($"tick {command.Tick} is before the newest buffered tick {_entries[^1].Command.Tick}", nameof(command));
         _changes++;
@@ -248,8 +249,14 @@ public sealed class InputBuffer
         }
     }
 
-    /// <summary>Skillbar key presses take no part in chains, so a key pressed with or after a sequence's last click doesn't break it.</summary>
-    public static bool IsChainLink(InputCommand c) => c.Kind != CommandKind.Skill;
+    /// <summary>
+    /// Skillbar key and pick-up presses take no part in chains, so a key pressed with or after a sequence's last click, or an R
+    /// between its steps, doesn't break it.
+    /// </summary>
+    public static bool IsChainLink(InputCommand c) => c.Kind is not (CommandKind.Skill or CommandKind.PickUp);
+
+    /// <summary>A pick-up press is decided on the tick it is pressed (M6 plan, assumption 9), so it never enters the buffer.</summary>
+    public static bool IsBuffered(InputCommand c) => c.Kind != CommandKind.PickUp;
 
     /// <summary>
     /// Call when a sequence fires: its <paramref name="matchedPresses"/> newest chain presses

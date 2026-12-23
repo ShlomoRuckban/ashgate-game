@@ -107,6 +107,7 @@ public partial class PlayerInput : Node
         (InputActions.Guard, HeldButtons.Guard),
         (InputActions.DownAttack, HeldButtons.DownAttack),
         (InputActions.Holster, HeldButtons.Holster),
+        (InputActions.PickUp, HeldButtons.PickUp),
     ];
 
     private static readonly StringName GuardAction = InputActions.Guard;

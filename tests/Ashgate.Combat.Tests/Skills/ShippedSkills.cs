@@ -58,6 +58,17 @@ internal static partial class ShippedSkills
     public static bool HasBranchSkills(IEnumerable<SkillData> skills, SkillSection branch) =>
         skills.Any(s => s.Section == branch && s.Role != SkillRole.Ultimate);
 
+    /// <summary>One skill file (a Mythic rune's variant lives outside <c>config/skills/</c>) as data, not sanitized.</summary>
+    public static SkillData LoadFile(string path, List<string> problems)
+    {
+        var file = Tres.Read(path);
+        if (file.MainScript != SkillScript) throw new InvalidOperationException($"{path} is not a skill file");
+        return ToSkill(file, file.Main, problems);
+    }
+
+    /// <summary>The repo path of a <c>res://</c> path.</summary>
+    public static string FromRes(string resPath) => Path.Combine(RepoRoot(), resPath["res://".Length..].Replace('/', Path.DirectorySeparatorChar));
+
     /// <summary>The skill files of <paramref name="dir"/> as data, not sanitized.</summary>
     public static List<SkillData> LoadRaw(List<string> problems, string? dir = null)
     {
@@ -133,6 +144,7 @@ internal static partial class ShippedSkills
             RegenPerSecond = Tres.Float(f, "RegenPerSecond", (float)d.RegenPerSecond),
             RefillOnRevive = Tres.Bool(f, "RefillOnRevive", d.RefillOnRevive),
             RefillOnBossRoom = Tres.Bool(f, "RefillOnBossRoom", d.RefillOnBossRoom),
+            RefillOnRunStart = Tres.Bool(f, "RefillOnRunStart", d.RefillOnRunStart),
         };
     }
 
@@ -387,7 +399,7 @@ internal static partial class ShippedSkills
     }
 
     // Mirrors SkillModifierData.ToModifier.
-    private static SkillModifier ToModifier(Tres file, Dictionary<string, string> f)
+    public static SkillModifier ToModifier(Tres file, Dictionary<string, string> f)
     {
         var d = new SkillModifier();
         return new SkillModifier
@@ -453,6 +465,10 @@ internal sealed partial class Tres
         }
         return new Tres(sections, scripts);
     }
+
+    /// <summary>The path of the external resource a field names (<c>ExtResource("id")</c>), or null.</summary>
+    public string? ExtPath(Dictionary<string, string> f, string key) =>
+        f.TryGetValue(key, out var v) && ExtRef().Match(v) is { Success: true } m && Scripts.TryGetValue(m.Groups[1].Value, out var path) ? path : null;
 
     /// <summary>The sub-resources a field lists (one or an array), in order.</summary>
     public IEnumerable<Dictionary<string, string>> Refs(Dictionary<string, string> f, string key) =>

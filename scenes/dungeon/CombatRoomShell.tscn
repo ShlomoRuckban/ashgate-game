@@ -1,6 +1,7 @@
-[gd_scene load_steps=27 format=3]
+[gd_scene load_steps=28 format=3]
 
 [ext_resource type="Script" path="res://scripts/Rooms/Room.cs" id="room_script"]
+[ext_resource type="Script" path="res://scripts/Items/LootArea.cs" id="loot_area"]
 [ext_resource type="Script" path="res://scripts/Rooms/RoomGate.cs" id="gate_script"]
 [ext_resource type="NavigationMesh" path="res://scenes/dungeon/combat_room_navmesh.tres" id="navmesh"]
 [ext_resource type="Material" path="res://scenes/kit/materials/floor.tres" id="floor_mat"]
@@ -166,7 +167,7 @@ mesh = SubResource("BoxMesh_wall_ew")
 [node name="Collision" type="CollisionShape3D" parent="Navigation/WallEast"]
 shape = SubResource("BoxShape3D_wall_ew")
 
-[node name="PillarWest" type="StaticBody3D" parent="Navigation"]
+[node name="PillarWest" type="StaticBody3D" parent="Navigation" groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 2, 1)
 
 [node name="Mesh" type="MeshInstance3D" parent="Navigation/PillarWest"]
@@ -175,7 +176,7 @@ mesh = SubResource("BoxMesh_pillar")
 [node name="Collision" type="CollisionShape3D" parent="Navigation/PillarWest"]
 shape = SubResource("BoxShape3D_pillar")
 
-[node name="PillarEast" type="StaticBody3D" parent="Navigation"]
+[node name="PillarEast" type="StaticBody3D" parent="Navigation" groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 2, 1)
 
 [node name="Mesh" type="MeshInstance3D" parent="Navigation/PillarEast"]
@@ -258,7 +259,7 @@ transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 4.7, -14.4)
 [node name="Collision" type="CollisionShape3D" parent="Ceilings/CorridorNorth"]
 shape = SubResource("BoxShape3D_corr_ceiling")
 
-[node name="EntryGate" type="AnimatableBody3D" parent="."]
+[node name="EntryGate" type="AnimatableBody3D" parent="." groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 10.2)
 sync_to_physics = false
 script = ExtResource("gate_script")
@@ -268,7 +269,7 @@ mesh = SubResource("BoxMesh_gate")
 
 [node name="Collision" type="CollisionShape3D" parent="EntryGate"]
 
-[node name="ExitGate" type="AnimatableBody3D" parent="."]
+[node name="ExitGate" type="AnimatableBody3D" parent="." groups=["loot_blocked"]]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -10.2)
 sync_to_physics = false
 script = ExtResource("gate_script")
@@ -368,3 +369,25 @@ light_color = Color(1, 0.7, 0.45, 1)
 light_energy = 0.8
 omni_range = 6.0
 omni_attenuation = 1.0
+
+[node name="LootAreas" type="Node3D" parent="."]
+
+[node name="DoorSouth" type="Node3D" parent="LootAreas"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 10.2)
+script = ExtResource("loot_area")
+Size = Vector2(3, 0.4)
+
+[node name="CorridorSouth" type="Node3D" parent="LootAreas"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 14.4)
+script = ExtResource("loot_area")
+Size = Vector2(3, 8)
+
+[node name="DoorNorth" type="Node3D" parent="LootAreas"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -10.2)
+script = ExtResource("loot_area")
+Size = Vector2(3, 0.4)
+
+[node name="CorridorNorth" type="Node3D" parent="LootAreas"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -14.4)
+script = ExtResource("loot_area")
+Size = Vector2(3, 8)

@@ -21,16 +21,22 @@ internal static partial class ShippedBossData
     /// <summary>
     /// The avoidability rules from the shipped player data: <c>config/dodge.tres</c>, <c>player_reactions.tres</c>, the
     /// attacks in <c>warrior_attacks.tres</c> and the skills in <paramref name="skillsDir"/> (default <c>config/skills/</c>;
-    /// dealt hit-stop and commit lock), the player's default run numbers and its 0.35 m hurtbox.
+    /// dealt hit-stop and commit lock, each use with <paramref name="effects"/>: gear), the player's default run numbers and its 0.35 m hurtbox.
     /// </summary>
-    public static BossAvoidabilityRules Rules(float bossRadius, string? skillsDir = null)
+    public static BossAvoidabilityRules Rules(float bossRadius, string? skillsDir = null, IReadOnlyList<Ashgate.Combat.Skills.SkillEffect>? effects = null)
+    {
+        var skills = ShippedSkills.Load(out var problems, skillsDir);
+        if (problems.Count > 0) throw new InvalidOperationException($"shipped skill data has problems: {string.Join("; ", problems)}");
+        return Rules(bossRadius, skills, effects);
+    }
+
+    /// <summary>The avoidability rules with <paramref name="skills"/> in place of the shipped skills (runes' versions of them).</summary>
+    public static BossAvoidabilityRules Rules(float bossRadius, IEnumerable<Ashgate.Combat.Skills.SkillData> skills, IReadOnlyList<Ashgate.Combat.Skills.SkillEffect>? effects)
     {
         var config = Path.Combine(RepoRoot(), "config");
         var dodge = Fill(new DodgeTuning(), ReadTres(Path.Combine(config, "dodge.tres"))["resource"]);
         var reactions = Fill(new ReactionTuning(), ReadTres(Path.Combine(config, "player_reactions.tres"))["resource"]);
-        var skills = ShippedSkills.Load(out var problems, skillsDir);
-        if (problems.Count > 0) throw new InvalidOperationException($"shipped skill data has problems: {string.Join("; ", problems)}");
-        return BossAvoidabilityRules.FromPlayer(dodge, new MovementTuning(), reactions, WarriorAttacks(), 0.35f, bossRadius, skills: skills);
+        return BossAvoidabilityRules.FromPlayer(dodge, new MovementTuning(), reactions, WarriorAttacks(), 0.35f, bossRadius, skills: skills, effects: effects);
     }
 
     /// <summary>The frame data of <c>config/warrior_attacks.tres</c> the avoidability rules read.</summary>

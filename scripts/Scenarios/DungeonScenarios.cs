@@ -76,6 +76,8 @@ public sealed class DungeonWalkthroughScenario : Scenario
         s.At(0, ctx =>
         {
             _testRoom = ctx.Scene;
+            // The final room's drops would hold the results panel back as a banner (the ground drop scenarios cover that).
+            LootBench.NoDrops();
             var player = ctx.Get<PlayerController>("Player");
             player.GodMode = true;
             // 3.6 m in front of the archway's middle (2.2 m in front of its front face), facing it (south, +Z).

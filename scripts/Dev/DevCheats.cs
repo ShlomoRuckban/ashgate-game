@@ -5,9 +5,12 @@ using System.Globalization;
 using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Commands;
+using Ashgate.Combat.Items;
 using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 using Ashgate.Enemies;
+using Ashgate.Items;
+using Ashgate.Run;
 using Ashgate.Skills;
 using Godot;
 
@@ -328,6 +331,168 @@ public static class DevCheats
             var slot = SlotNumber(args, 0);
             return skills.Bar.Clear(slot) ? CommandResult.Success($"Slot {slot} is empty.") : CommandResult.Success($"Slot {slot} was already empty.");
         }));
+
+        RegisterItems(registry);
+    }
+
+    private static void RegisterItems(CommandRegistry registry)
+    {
+        registry.Register(new ConsoleCommand("give", "<item> [rarity] [count]",
+            $"Puts a new item in the inventory ({string.Join(", ", Rarities.All.Select(r => r.ToString().ToLowerInvariant()))}; default common; count for materials).", args =>
+        {
+            args.ExpectCount(1, 2, 3);
+            if (LocalItems() is not { } items) return CommandResult.Error(NoPlayer);
+            var catalog = items.Inventory.Catalog;
+            if (!catalog.TryGet(args[0], out var definition))
+                return CommandResult.Error($"Unknown item '{args[0]}'. Items: {string.Join(", ", catalog.Items.Select(i => i.Id).Order(StringComparer.Ordinal))}.");
+            var rarity = args.Count >= 2 ? RarityNamed(args[1]) : Rarity.Common;
+            // A material always has its definition's rarity.
+            if (definition.Kind == ItemKind.Material) rarity = definition.Rarity;
+            var count = args.Count == 3 ? WholeNumber(args, 2) : 1;
+            var most = definition.Kind == ItemKind.Material ? definition.MaxStack ?? ItemData.DefaultMaxStack : 1;
+            if (count < 1 || count > most) throw new CommandArgException($"Count must be from 1 to {most} for {definition.Id}.");
+            if (!items.Inventory.HasRoomFor([(definition.Id, rarity, count)])) return CommandResult.Error("The inventory is full.");
+            var item = items.Inventory.Ids.Issue(definition, rarity, count);
+            var added = items.Inventory.TryAdd(item);
+            return added.Done
+                ? CommandResult.Success($"Gave {Describe(item)}.")
+                : CommandResult.Error($"Cannot give {definition.Id}: {added.Refusal}.");
+        }));
+
+        registry.Register(new ConsoleCommand("equip", "<item>", "Wears the first inventory item with that id (a worn item in its slot goes back into the inventory).", args =>
+        {
+            args.ExpectCount(1);
+            if (LocalItems() is not { } items) return CommandResult.Error(NoPlayer);
+            // The worn items' level is otherwise pushed at the start of a tick: push it now so a level set this tick counts.
+            PlayerController.Local?.SyncItems();
+            var slot = items.Inventory.Slots.ToList().FindIndex(i => i?.DefinitionId == args[0]);
+            if (slot < 0) return CommandResult.Error($"No '{args[0]}' in the inventory (see items).");
+            var refusal = items.Equipment.TryEquip(slot);
+            PlayerController.Local?.SyncItems();
+            return refusal == ItemRefusal.None
+                ? CommandResult.Success($"Equipped {args[0]}. {ItemsReport(items)}")
+                : CommandResult.Error($"Cannot equip {args[0]}: {refusal}.");
+        }));
+
+        registry.Register(new ConsoleCommand("unequip", "<slot>", "Takes the item worn in an equipment slot back into the inventory.", args =>
+        {
+            args.ExpectCount(1);
+            if (LocalItems() is not { } items) return CommandResult.Error(NoPlayer);
+            var refusal = items.Equipment.TryUnequip(args[0]);
+            PlayerController.Local?.SyncItems();
+            return refusal switch
+            {
+                ItemRefusal.None => CommandResult.Success($"Unequipped {args[0]}. {ItemsReport(items)}"),
+                ItemRefusal.UnknownEquipmentSlot => CommandResult.Error($"Unknown slot '{args[0]}'. Slots: {string.Join(", ", items.Equipment.SlotIds)}."),
+                _ => CommandResult.Error($"Cannot unequip {args[0]}: {refusal}."),
+            };
+        }));
+
+        registry.Register(new ConsoleCommand("enhance", "<slot> [level]",
+            "Sets the enhancement level of the item worn in an equipment slot (kept to 0 to the max; no materials, no roll). No level shows it.", args =>
+        {
+            args.ExpectCount(1, 2);
+            if (LocalItems() is not { } items) return CommandResult.Error(NoPlayer);
+            var equipment = items.Equipment;
+            var max = items.Inventory.Catalog.Enhancement.MaxLevel;
+            if (!equipment.SlotIds.Contains(args[0])) return CommandResult.Error($"Unknown slot '{args[0]}'. Slots: {string.Join(", ", equipment.SlotIds)}.");
+            if (equipment.In(args[0]) is not { } worn) return CommandResult.Error($"Nothing is worn in {args[0]}.");
+            if (args.Count == 1) return CommandResult.Success($"{Describe(worn)} is at +{worn.Level} of +{max}.");
+            var asked = WholeNumber(args, 1);
+            var refusal = equipment.TrySetWornLevel(args[0], asked, out var item);
+            // A worn item's new level reaches max MP and the next skill's numbers at once.
+            PlayerController.Local?.SyncItems();
+            if (refusal != ItemRefusal.None) return CommandResult.Error($"Cannot enhance {args[0]}: {refusal}.");
+            var kept = item!.Level != asked ? $" (kept to 0 to +{max})" : "";
+            return CommandResult.Success($"Set {Describe(item)} to +{item.Level}{kept}.");
+        }));
+
+        registry.Register(new ConsoleCommand("rune", "<rune> [rarity]",
+            $"Puts a new rune in the inventory ({string.Join(", ", Rarities.All.Select(r => r.ToString().ToLowerInvariant()))}; default common).", args =>
+        {
+            args.ExpectCount(1, 2);
+            if (LocalItems() is not { } items) return CommandResult.Error(NoPlayer);
+            var catalog = items.Inventory.Catalog;
+            var runes = catalog.Items.Where(i => i.Kind == ItemKind.Rune).Select(i => i.Id).Order(StringComparer.Ordinal).ToList();
+            if (!catalog.TryGet(args[0], out var definition) || definition.Kind != ItemKind.Rune)
+                return CommandResult.Error($"Unknown rune '{args[0]}'. Runes: {string.Join(", ", runes)}.");
+            var rarity = args.Count == 2 ? RarityNamed(args[1]) : Rarity.Common;
+            var item = items.Inventory.Ids.Issue(definition, rarity);
+            var added = items.Inventory.TryAdd(item);
+            return added.Done
+                ? CommandResult.Success($"Gave {Describe(item)}.")
+                : CommandResult.Error(added.Refusal == ItemRefusal.InventoryFull ? "The inventory is full." : $"Cannot give {definition.Id}: {added.Refusal}.");
+        }));
+
+        registry.Register(new ConsoleCommand("board", "", "Lists the rune board: each slot's rune and whether it counts, and the reached set bonuses.", args =>
+        {
+            args.ExpectCount(0);
+            if (LocalItems() is not { } items || LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            // The board's level is otherwise pushed at the start of a tick: push it now so a level set this tick counts.
+            PlayerController.Local?.SyncItems();
+            return CommandResult.Success(BoardReport(items.RuneBoard, skills.Tree));
+        }));
+
+        registry.Register(new ConsoleCommand("items", "", "Lists the inventory and the worn equipment.", args =>
+        {
+            args.ExpectCount(0);
+            return LocalItems() is { } items ? CommandResult.Success(ItemsReport(items)) : CommandResult.Error(NoPlayer);
+        }));
+
+        registry.Register(new ConsoleCommand("loot_seed", "[n]",
+            "Sets the loot seed: the session's ground loot, every player's enhancement rolls and the next run's (that run only). No argument shows it.", args =>
+        {
+            args.ExpectAtMost(1);
+            var session = LootSession.Current;
+            if (args.Count == 0)
+                return CommandResult.Success($"Session seed {(session.SessionSeedIfSet is { } current ? current.ToString(CultureInfo.InvariantCulture) : "not drawn yet")}; "
+                    + $"{(session.RunSeed is { } run ? $"run {run.ToString(CultureInfo.InvariantCulture)}" : "no run")}; "
+                    + $"next run {(session.NextRunSeed is { } next ? next.ToString(CultureInfo.InvariantCulture) : "draws one")}.");
+            if (!ulong.TryParse(args[0], NumberStyles.None, CultureInfo.InvariantCulture, out var seed))
+                throw new CommandArgException($"'{args[0]}' is not a whole number from 0 to {ulong.MaxValue}.");
+            session.SetSeed(seed);
+            var keeps = session.RunSeed is { } running ? $"; this run keeps {running.ToString(CultureInfo.InvariantCulture)}" : "";
+            return CommandResult.Success($"Loot seed {seed}: the session, every player's enhancement and the next run{keeps}.");
+        }));
+    }
+
+    private static PlayerItems? LocalItems() => PlayerController.Local?.Items;
+
+    /// <summary>One of the five rarity names, any case; names only: Enum.TryParse would also take numbers and comma lists.</summary>
+    private static Rarity RarityNamed(string text)
+    {
+        var named = Rarities.All.Where(r => string.Equals(r.ToString(), text, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (named.Count != 1)
+            throw new CommandArgException($"Rarity must be one of {string.Join(", ", Rarities.All.Select(r => r.ToString().ToLowerInvariant()))}.");
+        return named[0];
+    }
+
+    private static string BoardReport(RuneBoard board, SkillTree tree)
+    {
+        var shown = RuneBoardView.Build(board, tree.IsLearned, RunState.Current is not null);
+        var slots = shown.Slots.Where(s => s.Item is not null).Select(s => $"{s.Slot + 1}: {Describe(s.Item!)} {s.Shown switch
+        {
+            RuneSlotShown.Counts => "counts",
+            RuneSlotShown.SkillNotLearned => $"(skill {s.Rune!.SkillId} not learned)",
+            RuneSlotShown.LevelTooLow => "(level too low)",
+            _ => "(unknown rune)",
+        }}").ToList();
+        var sets = shown.Sets.Select(p => p.Bonuses.Any(b => b.Reached)
+            ? $"{p.SetId} {p.Count} counted, bonuses reached at {string.Join("/", p.Bonuses.Where(b => b.Reached).Select(b => b.Pieces))} pieces"
+            : $"{p.SetId} {p.Count} counted, no bonus reached");
+        return $"Rune board {slots.Count} / {shown.Slots.Count}{(slots.Count > 0 ? $" ({string.Join("; ", slots)})" : "")}. "
+            + $"Sets: {(shown.Sets.Count > 0 ? string.Join("; ", sets) : "none")}.";
+    }
+
+    private static string Describe(ItemInstance item) =>
+        $"{item.DefinitionId} ({item.Rarity.ToString().ToLowerInvariant()}{(item.Level > 0 ? $" +{item.Level}" : "")}{(item.Count > 1 ? $" x{item.Count}" : "")}, id {item.Id})";
+
+    private static string ItemsReport(PlayerItems items)
+    {
+        var bag = items.Inventory.Slots.Select((item, slot) => (item, slot)).Where(p => p.item is not null)
+            .Select(p => $"{p.slot + 1}: {Describe(p.item!)}").ToList();
+        var worn = items.Equipment.SlotIds.Select(slot => $"{slot}: {(items.Equipment.In(slot) is { } item ? Describe(item) : "-")}");
+        return $"Inventory {bag.Count} / {items.Inventory.Slots.Count}{(bag.Count > 0 ? $" ({string.Join("; ", bag)})" : "")}. Worn: {string.Join("; ", worn)}.";
     }
 
     private static int SlotNumber(CommandArgs args, int index)

@@ -78,6 +78,10 @@ public partial class EnemyKindData : Resource
     [ExportGroup("Tactics")]
     [Export] public RangedTacticsData? Ranged { get; set; }
 
+    /// <summary>What one of this kind drops when it dies (checked against the items by <c>ItemLibrary</c>); none: nothing.</summary>
+    [ExportGroup("Loot")]
+    [Export] public Items.DropTableData? Drops { get; set; }
+
     /// <summary>A new tactics instance for one enemy's brain (ranged tactics remember whether they are walking in or backing off).</summary>
     public IEnemyTactics CreateTactics(out IReadOnlyList<string> problems)
     {

@@ -60,6 +60,8 @@ dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ash
 
 Scenario tests: see "Scenarios" below.
 
+Several worktrees on this PC share one machine. Run every build, `dotnet test` and Godot run as `tools/run-locked.sh <command...>` (SR's shared lock, 2026-12-19; which commands use it is the orchestrator's choice): it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it), clears a lock once its owner and the owner's command are both gone, and stops with an error after 60 min of waiting (`ASHGATE_LOCK_WAIT_MIN`). Its `run-locked: start` and `end` lines name the commit and the count of uncommitted files, which `test-runner` checks in a worker's logs. Waiting can take up to 60 min, so run every locked command in the background with a timeout of 7200000 ms and `2>&1` (its error lines go to stderr). Exit 75 means the wait timed out, not a test failure.
+
 ## Backend client
 
 `src/Ashgate.BackendClient` talks to `ashgate-backend` through its contract `v1` (plan: `docs/plan/M7-backend.md`). `contract/backend-openapi-v1.json` is a copy of the backend's `contract/openapi.json`; `ContractConformanceTests` holds the client to it. Never edit the copy by hand, and never change the backend contract from this repo: ask on the backend repo instead.
@@ -170,3 +172,7 @@ After opening the PR (and after every push that answers a review):
 4. `pr-reviewer`: reviews the PR on GitHub (diff, body, CI, board card) against the plan flow, the acceptance criteria and the code rules, and posts APPROVE, REQUEST CHANGES or WAITING as a PR comment. On REQUEST CHANGES, fix, push and run it again. Stop after 3 rounds that still request changes and ask SR. On APPROVE, merge under "Merging" (or label `sr-playtest` for gated tasks).
 
 To run a milestone, use the `run-milestone` skill (`/run-milestone M2`). One chat runs about 10 tasks; a bigger milestone continues in a new chat with the same command.
+
+**Long chats (SR, 2026-12-22):** when a chat gets close to its context limit (one automatic compaction already counts), stop at the next clean point (no review round half done, no worker in flight), write the state into `docs/progress.md` in a small `docs/` PR, merge it, and open the new chat yourself with the resume command. Do it before another compaction, not after.
+
+**Parallel work (SR, 2026-12-23):** run in parallel whatever doesn't break or conflict (docs, drafting, one task's coding next to another task's test run). Test runs still go one at a time through `tools/run-locked.sh`.

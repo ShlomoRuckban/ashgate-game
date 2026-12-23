@@ -17,6 +17,9 @@ public sealed record MpTuning
     /// <summary>Entering a boss room refills a living player's MP.</summary>
     public bool RefillOnBossRoom { get; init; } = true;
 
+    /// <summary>A dungeon run's start refills the MP of every player in the run.</summary>
+    public bool RefillOnRunStart { get; init; } = true;
+
     public const int MaxMaxMp = 10_000;
 
     public const double MaxRegenPerSecond = 1000.0;

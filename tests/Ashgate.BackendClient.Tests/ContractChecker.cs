@@ -67,9 +67,20 @@ public static class ContractChecker
     private static readonly HashSet<string> PlayerReads =
     [
         "GET /health", "GET /accounts/me", "GET /accounts", "GET /characters", "GET /characters/{id}", "GET /characters/{id}/skills",
-        // The owner's own items by id only; a player's read leaves out chest contents and the enhancement generator.
         "GET /characters/{id}/items",
     ];
+
+    // Reviewed player reads the client doesn't call, so no client type pins their answer: every field any response can
+    // carry, through references and nesting, must be listed. The check can't see whether the backend blanks chest contents
+    // and enhancementRng for players; that stays the backend's ItemStateTests' job.
+    private static readonly Dictionary<string, string[]> PlayerReadAnswers = new()
+    {
+        ["GET /characters/{id}/items"] =
+        [
+            "inventory", "equipment", "runeBoard", "pendingChests", "enhancementRng", "version", "slot", "item",
+            "id", "definitionId", "rarity", "level", "count", "contents", "s0", "s1", "s2", "s3",
+        ],
+    };
 
     private static readonly HashSet<string> KnownKeywords =
     [
@@ -129,6 +140,10 @@ public static class ContractChecker
                     if (!serverOnly && parameters.Any(p => !(p?["in"]?.GetValue<string>() == "path" && p?["name"]?.GetValue<string>() == "id")))
                     {
                         problems.Add($"{name}: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state).");
+                    }
+                    if (!serverOnly && PlayerReadAnswers.TryGetValue(name, out var answers))
+                    {
+                        CheckPlayerReadAnswer(contract, name, spec, answers, problems);
                     }
                     continue;
                 }
@@ -190,6 +205,33 @@ public static class ContractChecker
         if (extra.Count > 0)
         {
             problems.Add($"{name}: a player write sends fields outside its reviewed set ({string.Join(", ", extra)}).");
+        }
+    }
+
+    private static void CheckPlayerReadAnswer(JsonObject contract, string name, JsonObject spec, string[] allowed, List<string> problems)
+    {
+        var fields = new SortedSet<string>(StringComparer.Ordinal);
+        var unread = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var (status, response) in spec["responses"] as JsonObject ?? [])
+        {
+            if (response?["$ref"] is not null)
+            {
+                problems.Add($"{name}: a player read's {status} answer is by reference, which the check doesn't follow.");
+                continue;
+            }
+            foreach (var (_, media) in response?["content"] as JsonObject ?? [])
+            {
+                CollectFields(contract, media?["schema"], fields, unread, []);
+            }
+        }
+        foreach (var what in unread)
+        {
+            problems.Add($"{name}: a player read's answer uses {what}, which the check doesn't read.");
+        }
+        var extra = fields.Where(f => !allowed.Contains(f, StringComparer.Ordinal)).ToList();
+        if (extra.Count > 0)
+        {
+            problems.Add($"{name}: a player read answers fields outside its reviewed set ({string.Join(", ", extra)}).");
         }
     }
 

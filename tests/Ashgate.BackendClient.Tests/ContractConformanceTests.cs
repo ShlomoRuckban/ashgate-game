@@ -97,7 +97,9 @@ public sealed class ContractConformanceTests
         { "422 dropped from a write", "/paths/~1characters~1{id}~1skills/put/responses/422=>remove", "PUT /characters/{id}/skills (GameServer): the contract no longer answers 422, which the client's retry rules rely on." },
         { "document servers moved", "/servers=>json:[{\"url\":\"http://localhost/api/v2/\"}]", "servers: 'http://localhost/api/v2/' isn't a host root; the client calls paths from its base URL." },
         { "reviewed read made anonymous", "/paths/~1accounts/get/security=>json:[{}]", "GET /accounts: a read anyone may make." },
-        { "path-level argument", "/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
+        { "new field on the player's item read", "/components/schemas/ItemStateResponse/properties/lootRng=>json:{\"$ref\":\"#/components/schemas/RngState\"}", "GET /characters/{id}/items: a player read answers fields outside its reviewed set (lootRng)." },
+        { "new field on a stored item", "/components/schemas/ItemState/properties/rollSeed=>json:{\"type\":\"integer\"}", "GET /characters/{id}/items: a player read answers fields outside its reviewed set (rollSeed)." },
+        { "path-level argument","/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
     };
 
     [Theory]

@@ -126,7 +126,7 @@ public sealed class ContractConformanceTests
         { "new field on the health answer", "/components/schemas/HealthResponse/properties/build=>json:{\"type\":\"string\"}", "GET /health: a player read answers fields outside its reviewed set (build)." },
         { "path-level argument", "/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
 
-        // The operations M8.2a added: each one removed from the copy is reported.
+        // Character create and delete, both item reads, the item write and next id: each one removed from the copy is reported.
         { "character create removed", "/paths/~1characters/post=>remove", "POST /characters (Player): not in the contract." },
         { "character delete removed", "/paths/~1characters~1{id}/delete=>remove", "DELETE /characters/{id} (Player): not in the contract." },
         { "player item read removed", "/paths/~1characters~1{id}~1items/get=>remove", "GET /characters/{id}/items (Player): not in the contract." },

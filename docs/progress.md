@@ -55,8 +55,9 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - M8.2b's item id authority treats a next id of 2^53 (`MaxNextItemId`) as exhausted.
   - M8.2b's load rule adds the item id range (1 to 2^53 − 1) and chests with no rows.
   - M8.2b adds a mapping test between the game's `Rarity` and the client's `Ashgate.BackendClient.Rarity`.
-  - M8.2c's alert tells "too big, nothing sent" (`Invalid` with no status) apart from a backend refusal (`Invalid` with 400).
+  - M8.2c's alert tells "too big, nothing sent" (`Invalid` with no status) apart from a backend refusal (`Invalid` with 400) and a request too large for the backend or a proxy (`Invalid` with 413, 414 or 431).
   - Item calls share the 10 s default timeout; M8.1b or M8.2c decides a longer one for item writes, or alerts after N timeouts.
+  - The largest item write (near the 30,000,000-byte limit) holds about 90 MB of temporary allocations while it is serialized, sent and its answer read (estimate, unmeasured); fine at realistic sizes.
 - **Checks after round 1** (through `tools/run-locked.sh`, on 3769e86, logs in the worktree's `build/m8.2a/r1/`): `dotnet build` 0 warnings, 0 errors; headless import with no `ERROR` lines; `dotnet test` 368 backend client (1 skipped: the live check) and 3067 combat tests passed (1 skipped); live check 1 of 1 passed (with the backend URL and key set). Scenarios not run locally; CI runs them.
 - **Review round 2** (head ef15a2d):
   - Answers are now read in chunks and kept only up to their call's limit, also without a Content-Length (the backend's JSON answers are chunked). Before, the limit held only when the length was known, so any call could buffer up to 32 MiB. Error bodies use the general 1 MiB limit and keep their failure kind when cut. One timer covers the headers and the body, and disposing the client also stops a call that is reading its answer.
@@ -65,6 +66,12 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The hand-offs above were added or reworded.
   - Red-first: on ef15a2d the two answer tests without a Content-Length (a 2 MiB success body on `GetCharacterAsync`, a 2 MiB 404 body on `GetMeAsync`) and the session print test failed; they pass with the fix, along with two positive controls (a small body and a 3 MiB item body without a length).
 - **Checks after round 2** (through `tools/run-locked.sh`, on 946c170 with no uncommitted files, logs in the worktree's `build/m8.2a/r2/`): `dotnet build` 0 warnings, 0 errors; headless import with no `ERROR` lines; `dotnet test` 373 backend client (1 skipped: the live check) and 3067 combat tests passed (1 skipped). The live check was run again, since the answer reading changed and the backend's answers are chunked (checked: `Transfer-Encoding: chunked`, no length). It passed 1 of 1, the same throwaway way as round 1 (backend `dev` 7c18fe2, its own database `ashgate_m82a_live`, a fresh key; removed and dropped afterwards). Scenarios not run locally; CI runs them.
+- **Review round 3** (head aa667e0; plan-reviewer READY):
+  - A 413, 414 or 431 is now `Invalid` with its status (nothing stored, don't resend) instead of `UnexpectedStatus`, which the save docs said to resend, so a write a proxy or a lower request limit refuses was resent forever.
+  - New tests for the one call timer: a body that never finishes with a 200 ms timeout ends `Unreachable` ("timed out") within about 1 s, and disposing the client 50 ms into such a read throws `OperationCanceledException` without hanging. A body read that times out now says "timed out after N s".
+  - A test comment no longer names a task id.
+  - Red-first: on aa667e0 with the call timer and the dispose link removed and the new mapping not yet in, both timer tests (no answer within 5 s) and the 413, 414 and 431 rows of the item write mapping failed (5 of 15 in the run); they pass with the fix.
+  - The live check was not run again: nothing it exercises changed (the backend answers it gets are 2xx, 403, 404 and 409).
 
 ## 2026-12-23: M8.0 Refine the M8 plan
 

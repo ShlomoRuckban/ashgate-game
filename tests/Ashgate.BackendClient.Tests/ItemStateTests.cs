@@ -211,6 +211,9 @@ public sealed class ItemStateTests
     [InlineData(HttpStatusCode.Forbidden, BackendFailure.Forbidden)]
     [InlineData(HttpStatusCode.NotFound, BackendFailure.NotFound)]
     [InlineData(HttpStatusCode.UnprocessableEntity, BackendFailure.Rejected)]
+    [InlineData(HttpStatusCode.RequestEntityTooLarge, BackendFailure.Invalid)]
+    [InlineData(HttpStatusCode.RequestUriTooLong, BackendFailure.Invalid)]
+    [InlineData(HttpStatusCode.RequestHeaderFieldsTooLarge, BackendFailure.Invalid)]
     [InlineData(HttpStatusCode.InternalServerError, BackendFailure.UnexpectedStatus)]
     [InlineData(HttpStatusCode.Created, BackendFailure.UnexpectedStatus)]
     public async Task Item_write_failures_map_to_their_kind(HttpStatusCode status, BackendFailure expected)

@@ -16,7 +16,7 @@ public enum BackendFailure
     /// <summary>409: for a progress, skill or item write, the character changed since its version was read; for a character create, the name is taken.</summary>
     Conflict,
 
-    /// <summary>400: the backend refused a value; see <see cref="BackendResult.Errors"/>.</summary>
+    /// <summary>400: the backend refused a value; see <see cref="BackendResult.Errors"/>. Also 413, 414 and 431: the request was too large for the backend or a proxy in front of it. Nothing was stored; don't resend.</summary>
     Invalid,
 
     /// <summary>

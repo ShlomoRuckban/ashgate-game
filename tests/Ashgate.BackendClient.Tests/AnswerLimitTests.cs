@@ -86,6 +86,55 @@ public sealed class AnswerLimitTests
         Assert.True(result.IsOk, result.ToString());
     }
 
+    [Fact]
+    public async Task A_body_that_never_finishes_times_out_on_the_calls_timer()
+    {
+        var fake = new FakeBackend().AnswerStream(HttpStatusCode.OK, new StalledStream());
+        using var client = fake.Server(timeout: TimeSpan.FromMilliseconds(200));
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+
+        var result = await client.GetCharacterAsync(Samples.CharacterId).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(BackendFailure.Unreachable, result.Failure);
+        Assert.Contains("timed out", result.Message);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1.5), $"took {watch.Elapsed}");
+    }
+
+    [Fact]
+    public async Task Disposing_the_client_while_a_body_is_being_read_throws_without_hanging()
+    {
+        var fake = new FakeBackend().AnswerStream(HttpStatusCode.OK, new StalledStream());
+        var client = fake.Server(timeout: TimeSpan.FromMinutes(5));
+
+        var call = client.GetCharacterAsync(Samples.CharacterId);
+        await Task.Delay(50);
+        client.Dispose();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => call.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    /// <summary>A body whose reads wait until their token is cancelled: headers arrived, the rest never does.</summary>
+    private sealed class StalledStream : Stream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return 0;
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("async only");
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
     /// <summary>Fixed bytes behind a stream that can't seek, so the answer has no Content-Length.</summary>
     private sealed class NonSeekable(byte[] bytes) : MemoryStream(bytes)
     {

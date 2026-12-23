@@ -155,7 +155,8 @@ internal sealed class BackendHttp : IDisposable
             if (success)
             {
                 answer.Dispose();
-                return (null, BackendResult.Fail(BackendFailure.Unreachable, status, $"{op.Method} {op.PathTemplate}: the answer was cut off ({e.GetType().Name})."));
+                var reason = e is OperationCanceledException ? $"timed out after {_http.Timeout.TotalSeconds:0.#} s" : $"cut off ({e.GetType().Name})";
+                return (null, BackendResult.Fail(BackendFailure.Unreachable, status, $"{op.Method} {op.PathTemplate}: the answer {reason}."));
             }
             read = null;
         }
@@ -234,7 +235,8 @@ internal sealed class BackendHttp : IDisposable
     {
         var kind = status switch
         {
-            400 => BackendFailure.Invalid,
+            // A request too large for the backend or a proxy in front of it: nothing was stored, and a resend is refused the same way.
+            400 or 413 or 414 or 431 => BackendFailure.Invalid,
             401 => BackendFailure.Unauthorized,
             403 => BackendFailure.Forbidden,
             404 => BackendFailure.NotFound,

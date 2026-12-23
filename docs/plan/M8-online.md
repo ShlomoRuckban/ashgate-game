@@ -23,7 +23,7 @@ Refined in task M8.0 (2026-12-23) against what M2 to M7 built: the code in `src/
 - **Dev console** (`#if DEBUG`, so not in release zips): `CommandRegistry` (engine-free) with `Gate`, a `Func<ConsoleCommand, string?>` that sees only the command, not the caller or the arguments. Commands include `teleport`, `god`, `timescale`, `spawn_enemy`, `kill_all`, `give`, `equip`, `enhance`, `rune`, `level`, `branch`, `exp`, `loot_seed`.
 - **Backend client (M7.4, `plan/M7-backend.md`):** `src/Ashgate.BackendClient` (engine-free; `Ashgate.csproj` doesn't reference it yet). `PlayerBackendClient`: dev login, logout, `GET /accounts/me`, `GET /characters`, `GET /characters/{id}`, `GET /characters/{id}/skills`; it holds the session it logged in with and can't be given an existing token. `GameServerBackendClient`: character and skill reads, `PUT /characters/{id}/progress` and `PUT /characters/{id}/skills` with the version read. Not yet in the client: character create and delete, `GET`/`PUT /characters/{id}/items`, `GET /items/next-id`. Every call returns an outcome kind, never an exception for a backend answer.
 - **Backend contract `v1`** (`ashgate-backend` `dev`, M7 released): accounts and roles (Admin, Dev, Moderator, Player; `GET /accounts/me` gives the account and its role), up to 4 characters per account, progress, skill and item state per character, all three writes server-only and sharing one character `version` (409 when stale). There is **no server-side check of a player**: no session check for `GameServer` callers and no owner account id in `CharacterResponse` (asked on `ashgate-backend` #9). The player endpoints `GET /accounts/me` and `GET /characters` take any caller's Bearer session, so whoever holds a player's session token can read that account and its own character list. `GET /items/next-id` gives one start value, so two servers that start from it can issue the same ids (backend M7.3c follow-up). There is no Steam login endpoint (designed in backend ADR 0002, not wired) and no ban storage.
-- **Contract copy:** PR #248 (open on 2026-12-23) refreshes `contract/backend-openapi-v1.json` to the M7.3c contract; M8.2a waits for it.
+- **Contract copy:** PR #248 (merged 2026-12-23) refreshed `contract/backend-openapi-v1.json` to the M7.3c contract, which M8.2a builds on.
 
 ## Decisions
 
@@ -217,7 +217,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 ## Dependency graph
 
 ```
-No dependencies:  M8.1a, M8.2a (after PR #248), M8.6a, M8.9a
+No dependencies:  M8.1a, M8.2a (PR #248 merged), M8.6a, M8.9a
 
 M8.1a                          ──► M8.1b, M8.10a, M8.3b, M8.4a, M8.5a, M8.7a (+ M8.10a, M8.2b, M8.2c)
 M8.1b                          ──► M8.1c
@@ -297,7 +297,7 @@ Acceptance:
 Depends on: none  
 Gate: none
 
-Note: the orchestrator holds this task until PR #248 (the contract refresh) is merged.
+Note: PR #248 (the contract refresh this task builds on) is merged.
 
 - `PlayerBackendClient`: `POST /characters` (name, class; 201, 409 name taken read as `Conflict`, 422 the account's character limit read as `Rejected`, and the docs say so) and `DELETE /characters/{id}`; `GET /characters/{id}/items` (a player's read: chest contents empty and no generator).
 - **A player client from a token** (server use, Decisions): a way to build a `PlayerBackendClient` from an existing session token, for the town's join check (`GET /accounts/me`, `GET /characters`); the token is never logged or put in an error message, and the client is disposed after the check.

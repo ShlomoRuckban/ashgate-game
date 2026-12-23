@@ -191,7 +191,7 @@ public sealed class RuneBoardTab
     /// <summary>Placeholder text for a board refusal (PROVENANCE.md).</summary>
     public static string Refusal(ItemRefusal refusal) => refusal switch
     {
-        ItemRefusal.RunActive => "not during a dungeon run",
+        ItemRefusal.RunActive => InventoryWindow.NotDuringRunText,
         ItemRefusal.SkillOnBoard => "the board already holds a rune for that skill",
         ItemRefusal.BoardFull => "every board slot is taken",
         ItemRefusal.LevelTooLow => "level too low",
@@ -230,7 +230,8 @@ public sealed class RuneBoardTab
         if (stats.SkillMpCostCutPercent != 0) parts.Add($"MP cost -{stats.SkillMpCostCutPercent}%");
         if (stats.SkillCooldownCutPercent != 0) parts.Add($"cooldown -{stats.SkillCooldownCutPercent}%");
         if (stats.MaxMp != 0) parts.Add($"max MP +{stats.MaxMp}");
-        if (stats.WrathRollMinAdd != 0 || stats.WrathRollMaxAdd != 0) parts.Add($"Wrath roll +{stats.WrathRollMinAdd} to +{stats.WrathRollMaxAdd}");
+        // Named ends, not "+30 to +20", which reads like a range going down.
+        if (stats.WrathRollMinAdd != 0 || stats.WrathRollMaxAdd != 0) parts.Add($"Wrath roll low end +{stats.WrathRollMinAdd}, high end +{stats.WrathRollMaxAdd}");
         return parts.Count == 0 ? "no stat change" : string.Join(", ", parts);
     }
 

@@ -22,8 +22,6 @@ public partial class EnhancementData : Resource
     /// <summary>Materials one attempt costs per target level; a shorter list repeats its last entry.</summary>
     [Export] public int[] MaterialsPerAttempt { get; set; } = [.. Defaults.MaterialsPerAttempt];
 
-    [Export(PropertyHint.Range, "0,100,1,suffix:%")] public int StatPercentPerLevel { get; set; } = Defaults.StatPercentPerLevel;
-
     /// <summary>The target level from which a failed attempt also drops the item one level; above the max level: never.</summary>
     [Export(PropertyHint.Range, "1,1000,1")] public int LevelLossFromTarget { get; set; } = Defaults.LevelLossFromTarget;
 
@@ -34,7 +32,6 @@ public partial class EnhancementData : Resource
         MaterialId = MaterialId ?? "",
         ChancePercent = [.. ChancePercent ?? []],
         MaterialsPerAttempt = [.. MaterialsPerAttempt ?? []],
-        StatPercentPerLevel = StatPercentPerLevel,
         LevelLossFromTarget = LevelLossFromTarget,
     };
 }

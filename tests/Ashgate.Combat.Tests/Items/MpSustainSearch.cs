@@ -34,13 +34,13 @@ internal static class MpSustainSearch
         var feel = ShippedSkills.Feel();
         var level = catalog.Enhancement.MaxLevel;
 
-        // Mythic +10 alone is enough: the MP cut <= cooldown cut rule holds at every rarity and per-stat rounding keeps that order
-        // at every level, so no weaker item can outlast the gear-free mix the search also tries.
+        // Mythic at the max level alone is enough: the MP cut <= cooldown cut rule holds for every item at every rarity and level
+        // (GearDataCheckTests checks each), so no weaker item can outlast the gear-free mix the search also tries.
         var gearMixes = new List<(string Name, ItemStats Stats)> { ("", ItemStats.None) };
         foreach (var slot in tuning.EquipmentSlots)
         {
             var choices = catalog.Items.Where(i => i.Kind == ItemKind.Gear && i.Slot == slot)
-                .Select(i => (i.Id, Stats: catalog.Enhancement.Scaled(i.StatsAt(Rarity.Mythic), level))).ToList();
+                .Select(i => (i.Id, Stats: catalog.Enhancement.Scaled(i, Rarity.Mythic, level))).ToList();
             gearMixes = gearMixes.SelectMany(m => choices.Select(c => (Name: m.Name + " " + c.Id, Stats: m.Stats.Plus(c.Stats))).Prepend(m)).ToList();
         }
 

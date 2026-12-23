@@ -4,7 +4,7 @@ namespace Ashgate.Combat.Items;
 /// Enhancement rules (design.md, Gear and loot: success falls at higher levels; a failure costs materials or a level but never
 /// destroys the item). Levels +0 to <see cref="MaxLevel"/>; each attempt costs materials of <see cref="MaterialId"/> and
 /// succeeds with the chance for its target level; a failure for a target level of <see cref="LevelLossFromTarget"/> or
-/// higher also drops the item one level. Each level adds <see cref="StatPercentPerLevel"/> to the item's stats. The defaults
+/// higher also drops the item one level. Each level adds the item's own <see cref="ItemData.StatsPerLevel"/> to its stats. The defaults
 /// are estimates, unmeasured; <see cref="Sanitized"/> replaces bad values.
 /// </summary>
 public sealed record EnhancementTuning
@@ -39,9 +39,6 @@ public sealed record EnhancementTuning
     /// </summary>
     public IReadOnlyList<int> MaterialsPerAttempt { get; init; } = [1];
 
-    /// <summary>Percent each level adds to every one of the item's stats.</summary>
-    public int StatPercentPerLevel { get; init; } = 10;
-
     /// <summary>The target level from which a failed attempt also drops the item one level.</summary>
     public int LevelLossFromTarget { get; init; } = 6;
 
@@ -49,32 +46,22 @@ public sealed record EnhancementTuning
     public int ChanceFrom(int level) => level < 0 || level >= MaxLevel ? 0 : Entry(ChancePercent, level, 0);
 
     /// <summary>The materials an attempt from <paramref name="level"/> to the next level costs.</summary>
-    public int MaterialsFrom(int level) => Math.Max(1, Entry(MaterialsPerAttempt, Math.Clamp(level, 0, MaxLevel - 1), 1));
+    public int MaterialsFrom(int level) => Math.Max(1, Entry(MaterialsPerAttempt, Math.Clamp(level, 0, Math.Max(0, MaxLevel - 1)), 1));
 
     /// <summary>True when a failed attempt from <paramref name="level"/> also drops the item a level.</summary>
     public bool FailureLosesLevelFrom(int level) => level + 1 >= LevelLossFromTarget;
 
     /// <summary>
-    /// <paramref name="stats"/> at enhancement <paramref name="level"/> (kept to 0 to <see cref="MaxLevel"/>): every value
-    /// plus level times <see cref="StatPercentPerLevel"/> percent, rounded per stat (halves up), inside the stats' ranges.
+    /// <paramref name="item"/>'s stats at <paramref name="rarity"/> and enhancement <paramref name="level"/> (kept to 0 to
+    /// <see cref="MaxLevel"/>): its rarity's stats plus level times its <see cref="ItemData.StatsPerLevel"/>, inside the stats' ranges.
     /// </summary>
-    public ItemStats Scaled(ItemStats stats, int level)
+    public ItemStats Scaled(ItemData item, Rarity rarity, int level)
     {
-        ArgumentNullException.ThrowIfNull(stats);
-        level = Math.Clamp(level, 0, MaxLevel);
-        if (level == 0 || StatPercentPerLevel <= 0) return stats;
-        var factor = 100L + (long)level * StatPercentPerLevel;
-        int Scale(int value) => (int)Math.Clamp((value * factor + 50) / 100, int.MinValue, int.MaxValue);
-        // Plus clamps every value into the range ItemStats keeps, so a big level can't push a stat past its limit.
-        return ItemStats.None.Plus(new ItemStats
-        {
-            MaxMp = Scale(stats.MaxMp),
-            SkillDamagePercent = Scale(stats.SkillDamagePercent),
-            SkillMpCostCutPercent = Scale(stats.SkillMpCostCutPercent),
-            SkillCooldownCutPercent = Scale(stats.SkillCooldownCutPercent),
-            WrathRollMinAdd = Scale(stats.WrathRollMinAdd),
-            WrathRollMaxAdd = Scale(stats.WrathRollMaxAdd),
-        });
+        ArgumentNullException.ThrowIfNull(item);
+        var stats = item.StatsAt(rarity);
+        level = Math.Clamp(level, 0, Math.Max(0, MaxLevel));
+        var perLevel = item.StatsPerLevel ?? ItemStats.None;
+        return level == 0 || perLevel.IsNone ? stats : stats.Plus(perLevel.Times(level));
     }
 
     /// <summary>A copy where every invalid value is fixed, with one line per fix.</summary>
@@ -143,7 +130,6 @@ public sealed record EnhancementTuning
             MaterialId = materialId,
             ChancePercent = chances,
             MaterialsPerAttempt = materials,
-            StatPercentPerLevel = Range(StatPercentPerLevel, 0, ItemStats.MaxPercent, d.StatPercentPerLevel, nameof(StatPercentPerLevel)),
             LevelLossFromTarget = Range(LevelLossFromTarget, 1, MaxLevelLossFromTarget, d.LevelLossFromTarget, nameof(LevelLossFromTarget)),
         };
         problems = found;
@@ -161,8 +147,7 @@ public sealed record EnhancementTuning
     }
 
     private bool SameShape(EnhancementTuning clean) =>
-        clean.MaxLevel == MaxLevel && clean.MaterialId == MaterialId && clean.StatPercentPerLevel == StatPercentPerLevel
-        && clean.LevelLossFromTarget == LevelLossFromTarget
+        clean.MaxLevel == MaxLevel && clean.MaterialId == MaterialId && clean.LevelLossFromTarget == LevelLossFromTarget
         && clean.ChancePercent.SequenceEqual(ChancePercent) && clean.MaterialsPerAttempt.SequenceEqual(MaterialsPerAttempt);
 
     private static int Entry(IReadOnlyList<int>? list, int index, int fallback) =>

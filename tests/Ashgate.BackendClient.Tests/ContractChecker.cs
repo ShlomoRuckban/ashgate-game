@@ -67,7 +67,23 @@ public static class ContractChecker
     private static readonly HashSet<string> PlayerReads =
     [
         "GET /health", "GET /accounts/me", "GET /accounts", "GET /characters", "GET /characters/{id}", "GET /characters/{id}/skills",
+        "GET /characters/{id}/items",
     ];
+
+    // Every field a reviewed read the client doesn't call may answer. Whether players get chest contents and
+    // enhancementRng blanked is beyond this check; the backend's ItemStateTests cover it.
+    private static readonly Dictionary<string, string[]> PlayerReadAnswers = new()
+    {
+        ["GET /health"] = ["status", "service"],
+        ["GET /characters/{id}/items"] =
+        [
+            "inventory", "equipment", "runeBoard", "pendingChests", "enhancementRng", "version", "slot", "item",
+            "id", "definitionId", "rarity", "level", "count", "contents", "s0", "s1", "s2", "s3",
+        ],
+    };
+
+    // Reviewed reads the client doesn't call and whose answer isn't pinned; any other such read fails the check.
+    private static readonly HashSet<string> UnpinnedPlayerReads = ["GET /accounts"];
 
     private static readonly HashSet<string> KnownKeywords =
     [
@@ -80,6 +96,16 @@ public static class ContractChecker
 
     private static void CheckProgressWrites(JsonObject contract, List<string> problems)
     {
+        var called = BackendOperations.All.Select(op => $"{op.Method} {op.PathTemplate}").ToHashSet();
+        problems.AddRange(UnpinnedReads(PlayerReads, called, PlayerReadAnswers.Keys, UnpinnedPlayerReads));
+        foreach (var pinned in PlayerReadAnswers.Keys)
+        {
+            var parts = pinned.Split(' ', 2);
+            if (contract["paths"]?[parts[1]]?[parts[0].ToLowerInvariant()] is not JsonObject)
+            {
+                problems.Add($"{pinned}: a pinned player read that isn't in the contract.");
+            }
+        }
         foreach (var (path, itemNode) in contract["paths"] as JsonObject ?? [])
         {
             if (itemNode is not JsonObject item || item["$ref"] is not null)
@@ -127,6 +153,10 @@ public static class ContractChecker
                     if (!serverOnly && parameters.Any(p => !(p?["in"]?.GetValue<string>() == "path" && p?["name"]?.GetValue<string>() == "id")))
                     {
                         problems.Add($"{name}: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state).");
+                    }
+                    if (!serverOnly && PlayerReadAnswers.TryGetValue(name, out var answers))
+                    {
+                        CheckPlayerReadAnswer(contract, name, spec, answers, problems);
                     }
                     continue;
                 }
@@ -188,6 +218,45 @@ public static class ContractChecker
         if (extra.Count > 0)
         {
             problems.Add($"{name}: a player write sends fields outside its reviewed set ({string.Join(", ", extra)}).");
+        }
+    }
+
+    internal static List<string> UnpinnedReads(IEnumerable<string> reviewed, IEnumerable<string> called, IEnumerable<string> pinned, IEnumerable<string> exempt) =>
+        reviewed.Except(called).Except(pinned).Except(exempt)
+            .Select(read => $"{read}: a reviewed player read the client doesn't call, with no pinned answer.")
+            .ToList();
+
+    private static void CheckPlayerReadAnswer(JsonObject contract, string name, JsonObject spec, string[] allowed, List<string> problems)
+    {
+        var fields = new SortedSet<string>(StringComparer.Ordinal);
+        var unread = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var (status, response) in spec["responses"] as JsonObject ?? [])
+        {
+            if (response?["$ref"] is not null)
+            {
+                problems.Add($"{name}: a player read's {status} answer is by reference, which the check doesn't follow.");
+                continue;
+            }
+            foreach (var (key, _) in response as JsonObject ?? [])
+            {
+                if (key is not ("description" or "content"))
+                {
+                    problems.Add($"{name}: a player read's {status} answer has '{key}', which the check doesn't read.");
+                }
+            }
+            foreach (var (_, media) in response?["content"] as JsonObject ?? [])
+            {
+                CollectFields(contract, media?["schema"], fields, unread, []);
+            }
+        }
+        foreach (var what in unread)
+        {
+            problems.Add($"{name}: a player read's answer uses {what}, which the check doesn't read.");
+        }
+        var extra = fields.Where(f => !allowed.Contains(f, StringComparer.Ordinal)).ToList();
+        if (extra.Count > 0)
+        {
+            problems.Add($"{name}: a player read answers fields outside its reviewed set ({string.Join(", ", extra)}).");
         }
     }
 

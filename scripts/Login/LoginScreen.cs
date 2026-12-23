@@ -69,10 +69,13 @@ public partial class LoginScreen : CanvasLayer
     // Item summaries read since the list was last read, so going back to a character doesn't read again.
     private readonly Dictionary<Guid, string> _summaries = [];
     private CharacterResponse? _readNext;
-    private int _readInFrames;
+    private double _readInSeconds;
 
-    /// <summary>Rendered frames a picked character must stay selected before its items are read (9: about 150 ms at 60 fps), so stepping through the list doesn't send a read per step.</summary>
-    [Export] public int ItemReadDelayFrames { get; set; } = 9;
+    /// <summary>Used when <see cref="ItemReadDelaySeconds"/> is negative or not a number.</summary>
+    public const double DefaultItemReadDelaySeconds = 0.15;
+
+    /// <summary>How long a picked character must stay selected before its items are read, so stepping through the list doesn't send a read per step. Counted from frame deltas, so it holds at any frame rate.</summary>
+    [Export] public double ItemReadDelaySeconds { get; set; } = DefaultItemReadDelaySeconds;
     private CharacterResponse? _pendingDelete;
     private CancellationTokenSource _viewCts = new();
     private CancellationTokenSource? _itemsCts;
@@ -91,7 +94,9 @@ public partial class LoginScreen : CanvasLayer
 
     public override void _Process(double delta)
     {
-        if (_readNext is null || --_readInFrames > 0) return;
+        if (_readNext is null) return;
+        _readInSeconds -= delta;
+        if (_readInSeconds > 0) return;
         var character = _readNext;
         _readNext = null;
         ReadItems(character);
@@ -338,6 +343,23 @@ public partial class LoginScreen : CanvasLayer
     }
 #endif
 
+    // A list read as its own busy action, for a character found gone outside one.
+    private async System.Threading.Tasks.Task RefreshAfterGone(CancellationToken ct)
+    {
+        SetBusy(true);
+        try
+        {
+            await Refresh(null, ct);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested) SetBusy(false);
+        }
+    }
+
     // Reads the list again after a change; keeps the old list on a failure.
     private async System.Threading.Tasks.Task Refresh(Guid? select, CancellationToken ct)
     {
@@ -401,7 +423,7 @@ public partial class LoginScreen : CanvasLayer
         {
             StopItemRead();
             _readNext = character;
-            _readInFrames = Math.Max(1, ItemReadDelayFrames);
+            _readInSeconds = double.IsFinite(ItemReadDelaySeconds) && ItemReadDelaySeconds >= 0 ? ItemReadDelaySeconds : DefaultItemReadDelaySeconds;
             Summary.Text = $"{character.Name}: reading items...";
         }
         UpdateButtons();
@@ -444,8 +466,19 @@ public partial class LoginScreen : CanvasLayer
                 return;
             }
             Log("items", items);
-            if (items.Failure == BackendFailure.Unauthorized) ShowLogin(LogInAgainText);
-            else Summary.Text = $"{character.Name}: items can't be read now. {FailureText(items.Failure)}";
+            if (items.Failure == BackendFailure.Unauthorized)
+            {
+                ShowLogin(LogInAgainText);
+                return;
+            }
+            if (items.Failure == BackendFailure.NotFound)
+            {
+                // Deleted elsewhere (the same account on another PC): the list says what is left.
+                SelectMessage.Text = $"{character.Name} is no longer on this account.";
+                if (!Busy) await RefreshAfterGone(viewCt);
+                return;
+            }
+            Summary.Text = $"{character.Name}: items can't be read now. {FailureText(items.Failure)}";
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {

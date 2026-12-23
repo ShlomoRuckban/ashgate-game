@@ -34,7 +34,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## 2026-12-23: M8.2d Login and character select
 
-- **Built:** `Main.tscn` no longer holds the test room. It boots into `LoginScreen` (`scripts/Login/`), in release and debug builds. Login is the dev login by name, with the backend's name rule as a placeholder hint. Then comes the character select view: the account's characters as `name · class · level N · branch`, the selected one's worn gear and waiting chest count from the player's item read, create (name, Warrior only), delete behind a confirm row, Enter world, which says "Not connected." until M8.2e, and log out. Debug builds add an "Offline test room" button on the login view, which opens `scenes/TestRoom.tscn`. Release builds compile it out (`#if DEBUG`). Scenarios still switch straight to their scene. `Ashgate.csproj` now references `Ashgate.BackendClient`.
+- **Built:** `Main.tscn` no longer holds the test room. It boots into `LoginScreen` (`scripts/Login/`), in release and debug builds. Login is the dev login by name, with the backend's name rule as a placeholder hint. Then comes the character select view: the account's characters as `name · class · level N · branch`, the selected one's worn gear and waiting chest count from the player's item read, create (name, Warrior only), delete behind a confirm row, Enter world, which says "Not connected." until M8.2e, and log out. Debug builds add an "Offline test room" button, at the bottom left of both views (since review round 3), which opens `scenes/TestRoom.tscn`. Release builds compile it out (`#if DEBUG`). Scenarios still switch straight to their scene. `Ashgate.csproj` now references `Ashgate.BackendClient`.
 - **Client rules:** the screens talk to `IAccountService`, never to the client directly. `BackendAccountService` wraps one long-lived `PlayerBackendClient`, held by the new `AccountHost` autoload and disposed when the game exits. The base URL comes from the project setting `ashgate/backend/base_url` (`http://127.0.0.1:5277/`, the backend's local default; `override.cfg` can change it). A missing or unusable value falls back to that address with a warning that doesn't print the value. One user action is out at a time: a press while one is out sends nothing, and the buttons are disabled. The account comes from the login's answer, and the list is read only after that answer. `Unauthorized` from the list, a create, a delete or an item read returns to the login view with "Please log in again.". Logout returns to the login view whatever it answers. A view change, or the screen leaving the tree, cancels its calls, and the cancellation is caught.
 - **Fake:** `FakeAccountService` (scenarios) keeps the backend's name rules, its case-blind unique names and a character limit. It counts calls per operation and can fail the next call or hold calls until released. Every scenario run gets it by default, so no scenario reaches the network.
 - **Working assumptions** (for #52):
@@ -92,13 +92,25 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - designer: no blocker; 2 should-fix and 4 nits. Both should-fix are fixed, and so are two nits: the Offline button is disabled while busy, and `ObjectDisposedException` is caught. Two nits are handed to M8.2e: a click on the list's empty area changes the selection, and the client's 10 s timeout has no cancel.
   - **Fixes:**
     - An empty name box sends nothing on Enter and keeps the current message. This stops a second Enter after a create (the box was cleared) from replacing "Hero was created." with the name-rule error. It is not a client-side name check.
-    - A character the player picks has its items read only after it has stayed selected for `ItemReadDelayFrames` rendered frames (9, about 150 ms at 60 fps; an exported property), so stepping through the list with a slow backend doesn't send a read per step. A list read (login, create, delete) still reads its selected character at once. Enter world also drops a read that hasn't started yet.
+    - A character the player picks has its items read only after it has stayed selected for about 150 ms (in round 3 counted as 9 rendered frames; since round 4, `ItemReadDelaySeconds`, 0.15, counted from frame deltas), so stepping through the list with a slow backend doesn't send a read per step. A list read (login, create, delete) still reads its selected character at once. Enter world also drops a read that hasn't started yet.
     - The Offline test room button is disabled, and does nothing, while a call is out. It moved to the bottom left of both views, so a debug build can leave from the select view too.
     - The handlers catch `ObjectDisposedException` next to `OperationCanceledException`, since the autoload holding the service may leave the tree before the screen at exit.
   - **New scenarios:** `login_double_enter_create` and `login_item_read_debounce`. `login_item_reads` and `login_item_cache` moved their frames for the delay. `login_offline_room` now checks that the button does nothing while a login is out, then cancels an item read by leaving from the select view.
   - **Red-first:** without the empty-name guard, `login_double_enter_create` failed at frame 18; without the delay, `login_item_read_debounce` failed at frame 30; without the busy check, `login_offline_room` failed at frame 5.
   - **Checks run** (through `tools/run-locked.sh`, on 8b2a8c6 with changed-files 0; logs in `build/m8.2d/r3/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 530 of 530 as expected.
   - **Live check:** `login_live_backend` passed on 5d09ebb, before the review rounds. Its phases (login, create a new name, delete, logout) don't reach the create-conflict branch that rounds 1 and 2 changed, and rounds 2 and 3 changed only the screen's own handling, not the calls it sends.
+- **Review round 4** (head 3d4930b):
+  - **Review agents:**
+    - test-runner: WAITING (CI pending on 3d4930b).
+    - plan-reviewer: READY with 1 should-fix (the live check was stale) and 1 nit.
+    - designer: no blocker; 2 should-fix, both fixed; 3 nits, handed off below.
+  - **Fixes:**
+    - An item read answered NotFound (the character was deleted elsewhere, for example the same account on another PC) now says `name is no longer on this account.` and reads the list again as a busy action. The gone character is then no longer listed or enterable. The fake gained `RemoveStored`.
+    - The pick delay counts frame deltas against the exported `ItemReadDelaySeconds` (0.15, with a fallback for a negative or non-number value), so it is 150 ms at any frame rate.
+    - The live check ran again on the new head (below).
+    - This entry's "Built" line now says the Offline button is on both views.
+  - **New scenario:** `login_items_gone`.
+  - **Red-first:** without the NotFound handling, `login_items_gone` failed at frame 17; with the delay set to 0, `login_item_read_debounce` failed at frame 30.
 - **Hand-offs:**
   - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.
   - A way back to the login screen from the game (logout from the system menu) isn't built: it needs the town (M8.2e or later).
@@ -110,6 +122,11 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - M8.2e: double-click or Enter on a character enters the world.
   - M8.2e: a click on the character list's empty area changes the selection.
   - M8.2e: the client's 10 s call timeout can't be cancelled by the player (no Cancel button while a call is out).
+  - M8.2e: hide the delete confirm row on join.
+  - M8.2e: the test room can hold a live session (Offline from the select view).
+  - M8.10b or UI polish: Esc, then the system menu, then closing it leaves no focused control on the login screen; take the focus back when the input gate empties.
+  - UI polish: the select panel re-centres when its labels change height (fixed minimum heights, or anchor it to the top).
+  - UI polish: the first item summary loads `ItemLibrary` lazily on the main thread; warm it in `_Ready` (cost estimate, unmeasured).
   - A login whose list read then fails leaves a session on the client, which the next login replaces (dev login only).
 
 ## 2026-12-23: M8.1a Online core (engine-free)

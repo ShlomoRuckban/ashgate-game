@@ -51,6 +51,10 @@ public sealed class FakeAccountService : IAccountService
         return character;
     }
 
+    /// <summary>Removes a stored character without a call, as if deleted from another PC.</summary>
+    public void RemoveStored(string account, string name) =>
+        AccountList(account).RemoveAll(s => string.Equals(s.Character.Name, name, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>The next call to <paramref name="op"/> answers <paramref name="failure"/> and changes nothing (logout: see <see cref="LogoutAsync"/>).</summary>
     public void FailNext(string op, BackendFailure failure) => _failNext[op] = failure;
 

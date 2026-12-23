@@ -468,6 +468,36 @@ public sealed class LoginItemReadDebounceScenario : Scenario
         .End(31);
 }
 
+/// <summary>A character deleted elsewhere (the same account on another PC) answers its item read with NotFound: the
+/// screen says it is gone and reads the list again, so it is no longer listed or enterable.</summary>
+public sealed class LoginItemsGoneScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_items_gone";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero");
+            _fake.Seed("tester", "Bob");
+        }, "use the fake backend: Hero and Bob")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in")
+        .Check(3, "both are listed, one list read", ctx =>
+            LoginSteps.Names(ctx).SequenceEqual(["Hero", "Bob"]) && _fake.Calls(FakeAccountService.List) == 1)
+        .At(4, ctx =>
+        {
+            _fake.RemoveStored("tester", "Bob");
+            LoginSteps.Select(ctx, 1);
+        }, "Bob is deleted elsewhere; select Bob")
+        .Check(17, "the NotFound read the list again: Bob is gone and the screen says so", ctx =>
+            _fake.Calls(FakeAccountService.List) == 2 && LoginSteps.Names(ctx).SequenceEqual(["Hero"])
+            && LoginSteps.Screen(ctx).SelectMessage.Text == "Bob is no longer on this account."
+            && !LoginSteps.Screen(ctx).Summary.Text.Contains("Try again") && !LoginSteps.Screen(ctx).Busy)
+        .End(18);
+}
+
 /// <summary>
 /// Live check against a running backend (CLAUDE.md, "Backend client"): with <c>ASHGATE_BACKEND_URL</c> set, the screens
 /// log in through the real client, create a character, see it listed, delete it after the confirm and log out. Without

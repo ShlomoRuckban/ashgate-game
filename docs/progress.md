@@ -85,6 +85,19 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - **New scenarios:** `login_retype_after_failure` (a real Enter key through `Input`, since a bare `TextSubmitted` signal skips the box's own handling) and `login_item_cache` (four selections between two characters make 2 item reads).
   - **Red-first:** without `KeepEditingOnTextSubmit`, `login_retype_after_failure` failed at frame 6; without the summary cache, `login_item_cache` failed at frame 8.
   - **Checks run** (through `tools/run-locked.sh`, on f58c7d0 with changed-files 0; logs in `build/m8.2d/r2/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 528 of 528 as expected.
+- **Review round 3** (head 6c1ce2a):
+  - **Review agents:**
+    - test-runner: WAITING (CI pending on 6c1ce2a; the round 2 local logs count).
+    - plan-reviewer: READY with 1 should-fix and 2 nits, all in the PR body and fixed there.
+    - designer: no blocker; 2 should-fix and 4 nits. Both should-fix are fixed, and so are two nits: the Offline button is disabled while busy, and `ObjectDisposedException` is caught. Two nits are handed to M8.2e: a click on the list's empty area changes the selection, and the client's 10 s timeout has no cancel.
+  - **Fixes:**
+    - An empty name box sends nothing on Enter and keeps the current message. This stops a second Enter after a create (the box was cleared) from replacing "Hero was created." with the name-rule error. It is not a client-side name check.
+    - A character the player picks has its items read only after it has stayed selected for `ItemReadDelayFrames` rendered frames (9, about 150 ms at 60 fps; an exported property), so stepping through the list with a slow backend doesn't send a read per step. A list read (login, create, delete) still reads its selected character at once. Enter world also drops a read that hasn't started yet.
+    - The Offline test room button is disabled, and does nothing, while a call is out. It moved to the bottom left of both views, so a debug build can leave from the select view too.
+    - The handlers catch `ObjectDisposedException` next to `OperationCanceledException`, since the autoload holding the service may leave the tree before the screen at exit.
+  - **New scenarios:** `login_double_enter_create` and `login_item_read_debounce`. `login_item_reads` and `login_item_cache` moved their frames for the delay. `login_offline_room` now checks that the button does nothing while a login is out, then cancels an item read by leaving from the select view.
+  - **Red-first:** without the empty-name guard, `login_double_enter_create` failed at frame 18; without the delay, `login_item_read_debounce` failed at frame 30; without the busy check, `login_offline_room` failed at frame 5.
+  - **Live check:** `login_live_backend` passed on 5d09ebb, before the review rounds. Its phases (login, create a new name, delete, logout) don't reach the create-conflict branch that rounds 1 and 2 changed, and rounds 2 and 3 changed only the screen's own handling, not the calls it sends.
 - **Hand-offs:**
   - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.
   - A way back to the login screen from the game (logout from the system menu) isn't built: it needs the town (M8.2e or later).
@@ -94,6 +107,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - M8.2e: the join's own call stays off the screen's view token, so the scene change on success doesn't cancel it.
   - M8.2e: returning to the login screen from the town must clear `PlayerController.Local`.
   - M8.2e: double-click or Enter on a character enters the world.
+  - M8.2e: a click on the character list's empty area changes the selection.
+  - M8.2e: the client's 10 s call timeout can't be cancelled by the player (no Cancel button while a call is out).
   - A login whose list read then fails leaves a session on the client, which the next login replaces (dev login only).
 
 ## 2026-12-23: M8.1a Online core (engine-free)

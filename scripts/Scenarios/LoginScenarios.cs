@@ -189,8 +189,8 @@ public sealed class LoginSingleCallScenario : Scenario
         .End(9);
 }
 
-/// <summary>The debug build's offline button opens the test room; the call out when the screen closes is cancelled
-/// without an error, and no item read happens there.</summary>
+/// <summary>The debug build's offline button opens the test room. It does nothing while a login is out; a call out
+/// when the screen closes (an item read) is cancelled without an error, and nothing is called from the test room.</summary>
 public sealed class LoginOfflineRoomScenario : Scenario
 {
     private FakeAccountService _fake = new();
@@ -206,19 +206,30 @@ public sealed class LoginOfflineRoomScenario : Scenario
         }, "use the fake backend and hold logins")
 #if DEBUG
         .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "press Log in")
-        .Check(3, "the login is out and the offline button is shown", ctx =>
-            _fake.Waiting(FakeAccountService.Login) == 1 && LoginSteps.Screen(ctx).OfflineButton is { Visible: true })
-        .At(4, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).OfflineButton!), "press Offline test room")
-        .Check(10, "the test room is the current scene, with one player", ctx =>
+        .At(3, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).OfflineButton!), "press Offline test room while the login is out")
+        .Check(5, "while the login is out the offline button is disabled and does nothing", ctx =>
+            _fake.Waiting(FakeAccountService.Login) == 1 && ctx.Tree.CurrentScene == ctx.Scene
+            && LoginSteps.Screen(ctx).OfflineButton is { Visible: true, Disabled: true })
+        .At(6, _ =>
+        {
+            _fake.Hold(FakeAccountService.Items);
+            _fake.Release(FakeAccountService.Login);
+        }, "hold item reads and let the login answer")
+        .Check(9, "on the select view with Hero's item read out", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, OfflineButton.Disabled: false }
+            && _fake.Waiting(FakeAccountService.Items) == 1)
+        .At(10, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).OfflineButton!), "press Offline test room")
+        .Check(16, "the test room is the current scene, with one player", ctx =>
             ctx.Tree.CurrentScene?.SceneFilePath == LoginScreen.TestRoomScene
             && ctx.Tree.GetNodesInGroup(PlayerController.Group).Count == 1)
-        .Check(10, "closing the screen cancelled the login call", _ =>
-            _fake.Cancelled(FakeAccountService.Login) == 1 && _fake.Waiting(FakeAccountService.Login) == 0)
-        .At(11, _ => _fake.Release(FakeAccountService.Login), "release logins (none waits)")
-        .Check(40, "still in the test room; no list or item read happened", ctx =>
+        .Check(16, "closing the screen cancelled the item read", _ =>
+            _fake.Cancelled(FakeAccountService.Items) == 1 && _fake.Waiting(FakeAccountService.Items) == 0)
+        .At(17, _ => _fake.Release(FakeAccountService.Items), "release item reads (none waits)")
+        .Check(46, "still in the test room; no further call happened", ctx =>
             ctx.Tree.CurrentScene?.SceneFilePath == LoginScreen.TestRoomScene
-            && _fake.Calls(FakeAccountService.List) == 0 && _fake.Calls(FakeAccountService.Items) == 0)
-        .End(40);
+            && _fake.Calls(FakeAccountService.Login) == 1 && _fake.Calls(FakeAccountService.List) == 1
+            && _fake.Calls(FakeAccountService.Items) == 1)
+        .End(46);
 #else
         .Check(1, "a release build has no offline button", ctx => LoginSteps.Screen(ctx).OfflineButton is null)
         .End(1);
@@ -255,17 +266,17 @@ public sealed class LoginItemReadsScenario : Scenario
             _fake.Hold(FakeAccountService.Items);
             LoginSteps.Select(ctx, 1);
         }, "hold item reads and select Alt")
-        .Check(5, "Alt's item read is out", ctx =>
+        .Check(16, "once the pick settled, Alt's item read is out", ctx =>
             _fake.Calls(FakeAccountService.Items) == 2 && _fake.Waiting(FakeAccountService.Items) == 1
             && LoginSteps.Screen(ctx).Summary.Text == "Alt: reading items...")
-        .At(6, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
-        .Check(7, "Enter world says not connected and cancelled the item read", ctx =>
+        .At(17, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
+        .Check(18, "Enter world says not connected and cancelled the item read", ctx =>
             LoginSteps.Screen(ctx).SelectMessage.Text == LoginScreen.NotConnectedText
             && _fake.Cancelled(FakeAccountService.Items) == 1 && _fake.Waiting(FakeAccountService.Items) == 0)
-        .At(8, _ => _fake.Release(FakeAccountService.Items), "release item reads")
-        .Check(70, "no item read after Enter world, and the cancelled one says it wasn't read", ctx =>
+        .At(19, _ => _fake.Release(FakeAccountService.Items), "release item reads")
+        .Check(80, "no item read after Enter world, and the cancelled one says it wasn't read", ctx =>
             _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Alt: items not read.")
-        .End(70);
+        .End(80);
 }
 
 /// <summary>After a login (by Enter in the name field) the select view has keyboard focus: the character list when
@@ -340,14 +351,14 @@ public sealed class LoginRetypeAfterFailureScenario : Scenario
     public override string Name => "login_retype_after_failure";
 
     // Through Input like a real key, so the box's own submit handling runs (a bare TextSubmitted signal skips it).
-    private static void Focus(LineEdit field, string text)
+    internal static void Focus(LineEdit field, string text)
     {
         field.Text = text;
         field.GrabFocus();
         field.Edit();
     }
 
-    private static void Enter(bool pressed) =>
+    internal static void Enter(bool pressed) =>
         Input.ParseInputEvent(new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = pressed });
 
     public override void Build(ScenarioScript s) => s
@@ -391,15 +402,70 @@ public sealed class LoginItemCacheScenario : Scenario
         }, "use the fake backend: Hero and Alt")
         .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in (Hero is selected and read)")
         .At(3, ctx => LoginSteps.Select(ctx, 1), "select Alt")
+        .At(20, ctx => LoginSteps.Select(ctx, 0), "select Hero")
+        .At(37, ctx => LoginSteps.Select(ctx, 1), "select Alt")
+        .At(54, ctx => LoginSteps.Select(ctx, 0), "select Hero")
+        .Check(56, "two item reads for four settled selections, and Hero's summary shows", ctx =>
+            _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Hero: wearing nothing · reward chests waiting: 0")
+        .At(57, ctx => LoginSteps.Create(ctx, "Third"), "create Third (the list is read again)")
+        .At(59, ctx => LoginSteps.Select(ctx, 0), "select Hero")
+        .Check(75, "after the list read, Third and then Hero are read again", ctx => _fake.Calls(FakeAccountService.Items) == 4)
+        .End(76);
+}
+
+/// <summary>A second real Enter in the create box after a create (the box was cleared) sends nothing and keeps the
+/// success message; an Enter in an empty login box sends nothing either.</summary>
+public sealed class LoginDoubleEnterCreateScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_double_enter_create";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ => _fake = LoginSteps.Use(new FakeAccountService()), "use the fake backend")
+        .At(2, ctx => LoginRetypeAfterFailureScenario.Focus(LoginSteps.Screen(ctx).NameField, ""), "edit the empty login box")
+        .At(3, _ => LoginRetypeAfterFailureScenario.Enter(true), "press Enter")
+        .At(4, _ => LoginRetypeAfterFailureScenario.Enter(false), "release Enter")
+        .Check(6, "an empty login box sends no login", ctx =>
+            _fake.Calls(FakeAccountService.Login) == 0 && LoginSteps.Screen(ctx).Shown == LoginScreen.View.Login)
+        .At(7, ctx => LoginSteps.LogIn(ctx, "tester"), "log in")
+        .At(10, ctx => LoginRetypeAfterFailureScenario.Focus(LoginSteps.Screen(ctx).NewNameField, "Hero"), "type Hero in the create box")
+        .At(11, _ => LoginRetypeAfterFailureScenario.Enter(true), "press Enter")
+        .At(12, _ => LoginRetypeAfterFailureScenario.Enter(false), "release Enter")
+        .Check(13, "Hero was created", ctx => LoginSteps.Screen(ctx).SelectMessage.Text == "Hero was created.")
+        .At(15, _ => LoginRetypeAfterFailureScenario.Enter(true), "press Enter again, 4 frames later")
+        .At(16, _ => LoginRetypeAfterFailureScenario.Enter(false), "release Enter")
+        .Check(18, "the second Enter sent no create and kept the success message", ctx =>
+            _fake.Calls(FakeAccountService.Create) == 1 && LoginSteps.Screen(ctx).SelectMessage.Text == "Hero was created."
+            && LoginSteps.Names(ctx).SequenceEqual(["Hero"]))
+        .End(19);
+}
+
+/// <summary>Stepping through the list with a slow backend reads items only once the selection settles.</summary>
+public sealed class LoginItemReadDebounceScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_item_read_debounce";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero");
+            _fake.Seed("tester", "Alt");
+        }, "use the fake backend: Hero and Alt")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in (Hero is selected and read)")
+        .At(2, _ => _fake.Hold(FakeAccountService.Items), "hold item reads (a slow backend)")
+        .At(3, ctx => LoginSteps.Select(ctx, 1), "select Alt")
         .At(4, ctx => LoginSteps.Select(ctx, 0), "select Hero")
         .At(5, ctx => LoginSteps.Select(ctx, 1), "select Alt")
         .At(6, ctx => LoginSteps.Select(ctx, 0), "select Hero")
-        .Check(8, "two item reads for four selections, and Hero's summary shows", ctx =>
-            _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Hero: wearing nothing · reward chests waiting: 0")
-        .At(9, ctx => LoginSteps.Create(ctx, "Third"), "create Third (the list is read again)")
-        .At(11, ctx => LoginSteps.Select(ctx, 0), "select Hero")
-        .Check(13, "after the list read, Third and then Hero are read again", ctx => _fake.Calls(FakeAccountService.Items) == 4)
-        .End(14);
+        .At(7, _ => _fake.Release(FakeAccountService.Items), "release item reads")
+        .Check(30, "at most 2 item reads, and the summary shows Hero", ctx =>
+            _fake.Calls(FakeAccountService.Items) <= 2 && LoginSteps.Screen(ctx).Selected?.Name == "Hero"
+            && LoginSteps.Screen(ctx).Summary.Text == "Hero: wearing nothing · reward chests waiting: 0")
+        .End(31);
 }
 
 /// <summary>

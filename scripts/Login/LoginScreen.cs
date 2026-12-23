@@ -68,6 +68,11 @@ public partial class LoginScreen : CanvasLayer
     private List<CharacterResponse> _characters = [];
     // Item summaries read since the list was last read, so going back to a character doesn't read again.
     private readonly Dictionary<Guid, string> _summaries = [];
+    private CharacterResponse? _readNext;
+    private int _readInFrames;
+
+    /// <summary>Rendered frames a picked character must stay selected before its items are read (9: about 150 ms at 60 fps), so stepping through the list doesn't send a read per step.</summary>
+    [Export] public int ItemReadDelayFrames { get; set; } = 9;
     private CharacterResponse? _pendingDelete;
     private CancellationTokenSource _viewCts = new();
     private CancellationTokenSource? _itemsCts;
@@ -82,6 +87,14 @@ public partial class LoginScreen : CanvasLayer
         ShowLogin("");
         Input.MouseMode = Input.MouseModeEnum.Visible;
         GD.Print($"[login] login screen ready (offline test room button: {(OfflineButton is null ? "no" : "yes")})");
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_readNext is null || --_readInFrames > 0) return;
+        var character = _readNext;
+        _readNext = null;
+        ReadItems(character);
     }
 
     public override void _ExitTree()
@@ -117,6 +130,7 @@ public partial class LoginScreen : CanvasLayer
     // Cancels every call of the view being left, so none of them touches the next one.
     private void SwitchView(View view)
     {
+        _readNext = null;
         _itemsCts?.Cancel();
         _itemsCts?.Dispose();
         _itemsCts = null;
@@ -134,12 +148,14 @@ public partial class LoginScreen : CanvasLayer
     private async void OnLoginPressed()
     {
         if (Busy || Shown != View.Login) return; // a second login while one is out sends nothing
+        var name = NameField.Text.StripEdges();
+        if (name.Length == 0) return; // a stray Enter in an empty box sends nothing and keeps the message
         var ct = _viewCts.Token;
         SetBusy(true);
         LoginMessage.Text = "Logging in...";
         try
         {
-            var login = await Service.DevLoginAsync(NameField.Text.StripEdges(), ct);
+            var login = await Service.DevLoginAsync(name, ct);
             if (ct.IsCancellationRequested) return;
             if (!login.IsOk)
             {
@@ -165,7 +181,7 @@ public partial class LoginScreen : CanvasLayer
             }
             ShowSelect(login.Value!, list.Value!);
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) // the service may be disposed at exit first
         {
         }
         finally
@@ -177,8 +193,9 @@ public partial class LoginScreen : CanvasLayer
     private async void OnCreatePressed()
     {
         if (Busy || Shown != View.Select) return;
-        var ct = _viewCts.Token;
         var name = NewNameField.Text.StripEdges();
+        if (name.Length == 0) return; // a second Enter after a create finds the box cleared
+        var ct = _viewCts.Token;
         SetBusy(true);
         SelectMessage.Text = "Creating...";
         try
@@ -217,7 +234,7 @@ public partial class LoginScreen : CanvasLayer
                     return;
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {
         }
         finally
@@ -262,7 +279,7 @@ public partial class LoginScreen : CanvasLayer
             };
             await Refresh(null, ct);
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {
         }
         finally
@@ -282,6 +299,8 @@ public partial class LoginScreen : CanvasLayer
     {
         if (Busy || Shown != View.Select || Selected is null) return;
         // Item reads from the backend stop here: in the world, item state comes only from the game server.
+        if (_readNext is { } waiting) Summary.Text = $"{waiting.Name}: items not read.";
+        _readNext = null;
         _itemsCts?.Cancel();
         SelectMessage.Text = NotConnectedText;
     }
@@ -301,7 +320,7 @@ public partial class LoginScreen : CanvasLayer
                 ? "Logged out."
                 : $"The server didn't confirm the logout; the next login replaces the session. {FailureText(result.Failure)}");
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {
         }
         finally
@@ -313,6 +332,7 @@ public partial class LoginScreen : CanvasLayer
 #if DEBUG
     private void OnOfflinePressed()
     {
+        if (Busy) return; // a login still out would leave the service logged in behind the test room
         var err = SceneCache.ChangeTo(GetTree(), TestRoomScene);
         if (err != Error.Ok) GD.PushError($"[login] could not open {TestRoomScene}: {err}");
     }
@@ -349,7 +369,7 @@ public partial class LoginScreen : CanvasLayer
         if (index >= 0)
         {
             CharacterList.Select(index);
-            OnCharacterSelected(index);
+            Choose(index, immediate: true);
         }
         else
         {
@@ -359,7 +379,10 @@ public partial class LoginScreen : CanvasLayer
         UpdateButtons();
     }
 
-    private void OnCharacterSelected(long index)
+    private void OnCharacterSelected(long index) => Choose(index, immediate: false);
+
+    // A list read selects at once; the player's picks wait until the selection settles.
+    private void Choose(long index, bool immediate)
     {
         if (index < 0 || index >= _characters.Count) return;
         if (_pendingDelete is { } pending && pending.Id != _characters[(int)index].Id) HideConfirm();
@@ -369,9 +392,17 @@ public partial class LoginScreen : CanvasLayer
             StopItemRead();
             Summary.Text = summary;
         }
+        else if (immediate)
+        {
+            StopItemRead();
+            ReadItems(character);
+        }
         else
         {
-            ReadItems(character);
+            StopItemRead();
+            _readNext = character;
+            _readInFrames = Math.Max(1, ItemReadDelayFrames);
+            Summary.Text = $"{character.Name}: reading items...";
         }
         UpdateButtons();
     }
@@ -379,6 +410,7 @@ public partial class LoginScreen : CanvasLayer
     // Cancels the item read that is out; with no current read, a late answer or its cancel can't change the summary.
     private void StopItemRead()
     {
+        _readNext = null;
         _itemsCts?.Cancel();
         _itemsCts?.Dispose();
         _itemsCts = null;
@@ -415,7 +447,7 @@ public partial class LoginScreen : CanvasLayer
             if (items.Failure == BackendFailure.Unauthorized) ShowLogin(LogInAgainText);
             else Summary.Text = $"{character.Name}: items can't be read now. {FailureText(items.Failure)}";
         }
-        catch (OperationCanceledException)
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {
             Cancelled();
         }
@@ -442,6 +474,7 @@ public partial class LoginScreen : CanvasLayer
         EnterWorldButton.Disabled = Busy || none;
         DeleteButton.Disabled = Busy || none || ConfirmingDelete;
         ConfirmDeleteButton.Disabled = Busy;
+        if (OfflineButton is not null) OfflineButton.Disabled = Busy;
     }
 
     public static string LineOf(CharacterResponse c) => $"{c.Name} · {c.Class} · level {c.Level} · {BranchOf(c.AdvancedClass)}";
@@ -539,8 +572,10 @@ public partial class LoginScreen : CanvasLayer
 #if DEBUG
         OfflineButton = new Button { Name = "OfflineButton", Text = "Offline test room" };
         OfflineButton.Pressed += OnOfflinePressed;
-        login.AddChild(new HSeparator());
-        login.AddChild(OfflineButton);
+        // Bottom left, outside both panels, so it is there on both views.
+        AddChild(OfflineButton);
+        OfflineButton.GrowVertical = Control.GrowDirection.Begin;
+        OfflineButton.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomLeft, Control.LayoutPresetMode.Minsize, 24);
 #endif
     }
 

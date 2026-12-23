@@ -81,6 +81,9 @@ public static class ContractChecker
         ],
     };
 
+    // Reviewed reads the client doesn't call and whose answer isn't pinned; any other such read fails the check.
+    private static readonly HashSet<string> UnpinnedPlayerReads = ["GET /health", "GET /accounts"];
+
     private static readonly HashSet<string> KnownKeywords =
     [
         "type", "properties", "required", "enum", "const", "format", "items", "$ref", "oneOf", "anyOf", "allOf",
@@ -92,6 +95,19 @@ public static class ContractChecker
 
     private static void CheckProgressWrites(JsonObject contract, List<string> problems)
     {
+        var called = BackendOperations.All.Select(op => $"{op.Method} {op.PathTemplate}").ToHashSet();
+        foreach (var read in PlayerReads.Where(r => !called.Contains(r) && !PlayerReadAnswers.ContainsKey(r) && !UnpinnedPlayerReads.Contains(r)))
+        {
+            problems.Add($"{read}: a reviewed player read the client doesn't call, with no pinned answer.");
+        }
+        foreach (var pinned in PlayerReadAnswers.Keys)
+        {
+            var parts = pinned.Split(' ', 2);
+            if (contract["paths"]?[parts[1]]?[parts[0].ToLowerInvariant()] is not JsonObject)
+            {
+                problems.Add($"{pinned}: a pinned player read that isn't in the contract.");
+            }
+        }
         foreach (var (path, itemNode) in contract["paths"] as JsonObject ?? [])
         {
             if (itemNode is not JsonObject item || item["$ref"] is not null)
@@ -217,6 +233,13 @@ public static class ContractChecker
             {
                 problems.Add($"{name}: a player read's {status} answer is by reference, which the check doesn't follow.");
                 continue;
+            }
+            foreach (var (key, _) in response as JsonObject ?? [])
+            {
+                if (key is not ("description" or "content"))
+                {
+                    problems.Add($"{name}: a player read's {status} answer has '{key}', which the check doesn't read.");
+                }
             }
             foreach (var (_, media) in response?["content"] as JsonObject ?? [])
             {

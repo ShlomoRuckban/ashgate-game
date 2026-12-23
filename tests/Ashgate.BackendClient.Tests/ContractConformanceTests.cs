@@ -101,6 +101,8 @@ public sealed class ContractConformanceTests
         { "new field on a stored item", "/components/schemas/ItemState/properties/rollSeed=>json:{\"type\":\"integer\"}", "GET /characters/{id}/items: a player read answers fields outside its reviewed set (rollSeed)." },
         { "player item read answered by reference", "/paths/~1characters~1{id}~1items/get/responses/200=>json:{\"$ref\":\"#/components/responses/Items\"}", "GET /characters/{id}/items: a player read's 200 answer is by reference, which the check doesn't follow." },
         { "unread shape on a stored item", "/components/schemas/ItemState/patternProperties=>json:{\"^x-\":{\"type\":\"integer\"}}", "GET /characters/{id}/items: a player read's answer uses 'patternProperties', which the check doesn't read." },
+        { "headers on the player item read", "/paths/~1characters~1{id}~1items/get/responses/200/headers=>json:{\"X-Seed\":{\"schema\":{\"type\":\"integer\"}}}", "GET /characters/{id}/items: a player read's 200 answer has 'headers', which the check doesn't read." },
+        { "pinned player read renamed", "/paths/~1characters~1{id}~1items=>rename:/characters/{id}/gear", "GET /characters/{id}/items: a pinned player read that isn't in the contract." },
         { "path-level argument", "/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
     };
 

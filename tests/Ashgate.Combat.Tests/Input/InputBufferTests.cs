@@ -1,4 +1,6 @@
+using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Input;
+using Ashgate.Combat.Movement;
 
 namespace Ashgate.Combat.Tests.Input;
 
@@ -327,6 +329,44 @@ public class InputBufferTests
         Assert.Empty(buffer.Chain(200));
 
         Assert.Equal(0, Allocations.PerRun(() => buffer.Chain(200)));
+    }
+
+    [Fact]
+    public void Asking_again_for_a_live_chain_with_nothing_new_allocates_nothing_and_a_new_press_or_end_shows_at_once()
+    {
+        // Several motor paths ask for the chain every tick while a press is live; only a change makes a new one.
+        var buffer = new InputBuffer(Window);
+        buffer.Add(Cmd(100, CommandKind.Jump));
+        buffer.Add(Cmd(101));
+        Assert.Equal([CommandKind.Jump, CommandKind.AttackLeft], buffer.Chain(102).Select(c => c.Kind));
+        Assert.Equal(0, Allocations.PerRun(() => buffer.Chain(102)));
+
+        buffer.Add(Cmd(103, CommandKind.AttackRight));
+        Assert.Equal([CommandKind.Jump, CommandKind.AttackLeft, CommandKind.AttackRight], buffer.Chain(103).Select(c => c.Kind));
+        buffer.EndChain(1);
+        Assert.Empty(buffer.Chain(103));
+        buffer.Add(Cmd(104, CommandKind.Dodge));
+        Assert.Equal([CommandKind.Dodge], buffer.Chain(104).Select(c => c.Kind));
+        buffer.Clear();
+        buffer.Add(Cmd(105, CommandKind.Dodge));
+        Assert.Equal([105L], buffer.Chain(105).Select(c => c.Tick));
+    }
+
+    [Fact]
+    public void The_motor_presses_and_clicks_read_every_tick_allocate_nothing()
+    {
+        var buffer = new InputBuffer(60);
+        for (var t = 0; t < InputBuffer.DefaultCapacity; t++) buffer.Add(Cmd(100 + t, t % 2 == 0 ? CommandKind.AttackLeft : CommandKind.Jump));
+        var motor = new BufferedMotorActions(buffer, 6, 9) { Now = 200 };
+        var attacks = new BufferedAttackActions(buffer, 9, 18) { Now = 200 };
+        var down = new BufferedDownAttackActions(buffer, 9) { Now = 200 };
+
+        Assert.Equal(0, Allocations.PerRun(() => motor.TryTakeDodge(out _)));
+        Assert.Equal(0, Allocations.PerRun(() => motor.TryTakeJump()));
+        Assert.Equal(0, Allocations.PerRun(() => motor.TryTakeHolster()));
+        Assert.Equal(0, Allocations.PerRun(() => attacks.TryPeekAttack(out _)));
+        Assert.Equal(0, Allocations.PerRun(attacks.ExpireAttacks));
+        Assert.Equal(0, Allocations.PerRun(() => down.TryTakeDownAttack(out _)));
     }
 
     [Fact]

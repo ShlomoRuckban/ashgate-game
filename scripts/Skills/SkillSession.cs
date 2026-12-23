@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Combat.Players;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
+using Godot;
 
 namespace Ashgate.Skills;
 
@@ -12,13 +14,23 @@ namespace Ashgate.Skills;
 /// </summary>
 public sealed class PlayerSkills
 {
-    public PlayerSkills(IReadOnlyList<SkillData> skills, SkillTreeData tree, MpTuning mp)
+    public PlayerSkills(IReadOnlyList<SkillData> skills, SkillTreeData tree, MpTuning mp, LevelTuning levels, WrathTuning wrath)
     {
+        Level = new LevelProgress(levels);
         Skills = skills;
         Tree = new SkillTree(tree, skills);
         Bar = new Skillbar(Tree);
         User = new SkillUser(mp);
+        // The perfect-guard rolls come from the seeded global RNG (the scenario runner seeds it), so a run repeats.
+        Wrath = new PlayerWrath(wrath, static (min, max) => (int)GD.RandRange(min, max));
+        NonFillingAttackIds = WrathFill.NonFillingAttackIds(skills);
     }
+
+    /// <summary>
+    /// The player's level and EXP (starts at level 1): the skill window reads the level and the skill points earned from it,
+    /// and the player its max HP and MP gains. Kills and cleared runs in a dungeon raise it (<c>DungeonRun</c>).
+    /// </summary>
+    public LevelProgress Level { get; }
 
     /// <summary>The class's sanitized skills.</summary>
     public IReadOnlyList<SkillData> Skills { get; }
@@ -29,6 +41,12 @@ public sealed class PlayerSkills
 
     public SkillUser User { get; }
 
+    /// <summary>The Wrath gauge and the ultimate's buff (locked until a branch is chosen).</summary>
+    public PlayerWrath Wrath { get; }
+
+    /// <summary>The attack ids whose hits never fill Wrath: the ultimates' and the free run's blasts (<see cref="WrathFill"/>).</summary>
+    public IReadOnlySet<string> NonFillingAttackIds { get; }
+
     /// <summary>The skill with <paramref name="id"/>, or null.</summary>
     public SkillData? Find(string id) => Skills.FirstOrDefault(s => s.Id == id);
 
@@ -37,7 +55,7 @@ public sealed class PlayerSkills
 }
 
 /// <summary>
-/// Skill progress per player id for the session (plan assumption 1: nothing is saved until M7). It lives outside the
+/// Skill and level progress per player id for the session (progress lasts until the game quits; nothing is saved yet). It lives outside the
 /// player node, which each scene builds anew, so progress, MP and cooldowns survive the switch between the test room
 /// and the dungeon. Starts empty when the game starts; each player's record starts at the defaults (the basic set at
 /// rank 1, an empty skillbar, full MP). The scenario runner resets it before each scenario.
@@ -54,7 +72,7 @@ public static class SkillSession
     {
         if (Players.TryGetValue(playerId, out var found)) return found;
         var data = SkillCatalog.Current;
-        return Players[playerId] = new PlayerSkills(data.SkillsOf(DefaultClass), data.TreeOf(DefaultClass), data.Mp);
+        return Players[playerId] = new PlayerSkills(data.SkillsOf(DefaultClass), data.TreeOf(DefaultClass), data.Mp, data.Levels, data.Wrath);
     }
 
     /// <summary>
@@ -65,7 +83,7 @@ public static class SkillSession
     public static PlayerSkills Replace(long playerId, IReadOnlyList<SkillData> skills, SkillTreeData? tree = null)
     {
         var data = SkillCatalog.Current;
-        return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), data.Mp);
+        return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), data.Mp, data.Levels, data.Wrath);
     }
 
     /// <summary>Forgets every player's progress (the defaults again on next use).</summary>

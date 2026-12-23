@@ -90,7 +90,10 @@ public sealed record AttackData
     /// <summary>Ticks in which a click starts the next chain step on that tick (an earlier click waits for its first tick).</summary>
     public TickWindow ChainWindow { get; init; } = new(9, 23);
 
-    /// <summary>Ticks in which the actions in <see cref="CancelledBy"/> cut the attack short.</summary>
+    /// <summary>
+    /// Ticks in which the actions in <see cref="CancelledBy"/> (and a skill's <c>CancelInto</c> skills) cut the attack short. Like
+    /// <see cref="ChainWindow"/> it opens after the active ticks at the earliest: <see cref="Sanitized"/> moves an earlier start there and reports it.
+    /// </summary>
     public TickWindow CancelWindow { get; init; } = new(9, 23);
 
     public AttackCancels CancelledBy { get; init; } = AttackCancels.Dodge | AttackCancels.Guard;

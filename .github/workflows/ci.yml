@@ -1,9 +1,14 @@
 name: CI
 
+# Not on every PR push, to keep CI to one run per review round (SR, 2026-12-16).
+# Later pushes start it with `gh pr ready <n> --undo && gh pr ready <n>`; a
+# workflow_dispatch run isn't linked to the PR, so it doesn't satisfy the merge hook.
 on:
   pull_request:
+    types: [opened, reopened, ready_for_review]
   push:
     branches: [main, dev]
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,7 +20,8 @@ env:
 jobs:
   build-test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The freeze-density search runs once per advanced branch (3-5 min each on a runner), so a job takes 10-15 min with one branch and more with two.
+    timeout-minutes: 30
     steps:
       # No LFS checkout: CI downloads would eat the 10 GiB/month LFS bandwidth quota.
       - uses: actions/checkout@v4

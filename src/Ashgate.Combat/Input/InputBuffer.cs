@@ -23,6 +23,11 @@ public sealed class InputBuffer
     // Index of the first entry that may still belong to a chain; EndChain moves it past every entry.
     private int _chainStart;
 
+    // The last chain Chain returned, for the entries as they were (_changes counts Add, EndChain and Clear). The array is never
+    // written after it is made, so while neither the entries nor the chain's ends changed the same one is returned again.
+    private int _changes;
+    private (int Changes, int Oldest, int Newest, InputCommand[] Chain)? _lastChain;
+
     /// <param name="windowTicks">How long a press stays consumable.</param>
     /// <param name="sequenceGapTicks">Longest gap between two steps of a sequence; defaults to <paramref name="windowTicks"/>.</param>
     /// <param name="capacity">Most commands kept.</param>
@@ -59,6 +64,7 @@ public sealed class InputBuffer
     {
         if (_entries.Count > 0 && command.Tick < _entries[^1].Command.Tick)
             throw new ArgumentException($"tick {command.Tick} is before the newest buffered tick {_entries[^1].Command.Tick}", nameof(command));
+        _changes++;
         _entries.Add(new Entry(command));
         if (_entries.Count > _capacity)
         {
@@ -90,8 +96,25 @@ public sealed class InputBuffer
         return false;
     }
 
+    /// <summary>
+    /// <see cref="TryConsume(long, Func{InputCommand, bool}, out InputCommand)"/> with the predicate's data passed in, so a static
+    /// predicate allocates nothing (the motor asks every tick).
+    /// </summary>
+    public bool TryConsume<TState>(long now, TState state, Func<InputCommand, TState, bool> match, out InputCommand command)
+    {
+        foreach (var e in _entries)
+        {
+            if (e.Consumed || !IsLive(e.Command, now) || !match(e.Command, state)) continue;
+            e.Consumed = true;
+            command = e.Command;
+            return true;
+        }
+        command = default;
+        return false;
+    }
+
     public bool TryConsume(long now, CommandKind kind, out InputCommand command) =>
-        TryConsume(now, c => c.Kind == kind, out command);
+        TryConsume(now, kind, static (c, kind) => c.Kind == kind, out command);
 
     /// <summary>
     /// The newest unconsumed command matching <paramref name="match"/> that is at
@@ -103,6 +126,20 @@ public sealed class InputBuffer
         {
             var e = _entries[i];
             if (e.Consumed || !IsLive(e.Command, now) || !match(e.Command)) continue;
+            command = e.Command;
+            return true;
+        }
+        command = default;
+        return false;
+    }
+
+    /// <summary><see cref="TryPeekNewest(long, Func{InputCommand, bool}, out InputCommand)"/> with the predicate's data passed in, so a static predicate allocates nothing.</summary>
+    public bool TryPeekNewest<TState>(long now, TState state, Func<InputCommand, TState, bool> match, out InputCommand command)
+    {
+        for (var i = _entries.Count - 1; i >= 0; i--)
+        {
+            var e = _entries[i];
+            if (e.Consumed || !IsLive(e.Command, now) || !match(e.Command, state)) continue;
             command = e.Command;
             return true;
         }
@@ -155,6 +192,13 @@ public sealed class InputBuffer
             if (!e.Consumed && match(e.Command)) e.Consumed = true;
     }
 
+    /// <summary><see cref="ConsumeAll(Func{InputCommand, bool})"/> with the predicate's data passed in, so a static predicate allocates nothing.</summary>
+    public void ConsumeAll<TState>(TState state, Func<InputCommand, TState, bool> match)
+    {
+        foreach (var e in _entries)
+            if (!e.Consumed && match(e.Command, state)) e.Consumed = true;
+    }
+
     /// <summary>
     /// The current run of presses, oldest first, skillbar keys left out (<see cref="IsChainLink"/>): empty when the newest press is
     /// more than <see cref="WindowTicks"/> old at <paramref name="now"/>;
@@ -176,10 +220,12 @@ public sealed class InputBuffer
             oldestIndex = prev;
             count++;
         }
+        if (_lastChain is { } last && last.Changes == _changes && last.Oldest == oldestIndex && last.Newest == newestIndex) return last.Chain;
         var chain = new InputCommand[count];
         var n = 0;
         for (var i = oldestIndex; i <= newestIndex; i++)
             if (IsChainLink(_entries[i].Command)) chain[n++] = _entries[i].Command;
+        _lastChain = (_changes, oldestIndex, newestIndex, chain);
         return chain;
     }
 
@@ -223,12 +269,14 @@ public sealed class InputBuffer
             if (matched || c.Kind is CommandKind.AttackLeft or CommandKind.AttackRight) _entries[i].Consumed = true;
         }
         _chainStart = _entries.Count;
+        _changes++;
     }
 
     public void Clear()
     {
         _entries.Clear();
         _chainStart = 0;
+        _changes++;
     }
 
     private bool IsLive(InputCommand c, long now) => now >= c.Tick && now - c.Tick <= WindowTicks;

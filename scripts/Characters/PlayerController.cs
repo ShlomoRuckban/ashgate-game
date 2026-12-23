@@ -7,8 +7,10 @@ using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Players;
 using Ashgate.Combat.Skills;
+using Ashgate.Combat.Targets;
 using Ashgate.Controls;
 using Ashgate.Dev;
+using Ashgate.Enemies;
 using Ashgate.Hits;
 using Ashgate.Run;
 using Ashgate.Skills;
@@ -27,7 +29,7 @@ namespace Ashgate.Characters;
 /// dealt or taken, holds the gameplay clock (motor, hitboxes and swing pose freeze).
 /// Tunables are the exported properties below.
 /// </summary>
-public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHittable
+public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHittable, IDamageDealer
 {
     /// <summary>Group the player is in, so tools (camera, dev console) can find it from any scene.</summary>
     public const string Group = IDevCheatTarget.PlayerGroup;
@@ -141,6 +143,18 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     [ExportGroup("Enemies")]
     [Export(PropertyHint.Range, "0.5,20,0.1,suffix:m/s")] public float SlideOffEnemySpeed { get; set; } = 3f;
 
+    /// <summary>How head on a body contact must be to stop the movement skill: the least cosine between the contact's push and the facing.</summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float MovementSkillStopContactCos { get; set; } = 0.7f;
+
+    /// <summary>
+    /// A body the movement skill pushed counts as pinned (a wall on the push side) once it has covered less than this share of
+    /// the push's distance so far, from <see cref="MovementSkillPinnedAfterTicks"/> ticks into the push, and static world geometry
+    /// blocks it along the push: it stops being passed through. A body blocked only by another body stays passed through.
+    /// </summary>
+    [Export(PropertyHint.Range, "0,1,0.05")] public float MovementSkillPinnedShare { get; set; } = 0.5f;
+
+    [Export(PropertyHint.Range, "1,30,1,suffix:ticks")] public int MovementSkillPinnedAfterTicks { get; set; } = 1;
+
     private PlayerInput? _input;
     private Node3D? _visual;
     private CharacterMotor _motor = new(new MovementTuning());
@@ -151,15 +165,32 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private BufferedDownAttackActions? _downAttackActions;
     private readonly Dictionary<ChainStep, Hitbox> _hitboxes = [];
     private readonly Dictionary<string, SkillHitbox> _skillHitboxes = [];
+    // Targets the running movement skill hit that its push didn't move; cleared when a skill starts, and per target when a later hit moves it.
+    private readonly HashSet<ulong> _unmovedByMovementSkill = [];
+    // Bodies the running movement skill pushed aside: it passes through them until it ends, so their sideways push doesn't block it.
+    private readonly List<PushedBody> _pushedByMovementSkill = [];
+    // Bodies whose pass-through ended while they still overlapped the player: their exceptions stay until the two separate.
+    private readonly List<PhysicsBody3D> _separatingFromMovementSkill = [];
+
+    // In the run: the physics tick a run blast last sent a claim for each target, and the tick a blast last moved it (RunBlocked).
+    private readonly Dictionary<ulong, long> _runBlastReached = [];
+    private readonly Dictionary<ulong, long> _runBlastMoved = [];
+
+    private sealed record PushedBody(PhysicsBody3D Body, Vector3 From, Vector3 Direction, float Distance, int Ticks);
+
+    // The world and the blockers layers: geometry that never moves, so a body pressed against it is pinned.
+    private const uint StaticWorldLayers = (1u << 0) | (1u << 2);
     private PlayerSkills? _skillProgress;
-    private int _syncedTreeRevision = -1;
-    private ResolvedSkill? _syncedSkill;
+    private ResolvedSkill? _setUpSkill;
+    private Direction _setUpSide;
     private Hitbox? _downAttackHitbox;
     private readonly List<Hitbox> _airHitboxes = [];
     private Hitbox? _slamHitbox;
     private AttackSwing? _swing;
     private GuardPose? _guardPose;
     private HolsterPose? _holsterPose;
+    private Node3D? _shieldSocket;
+    private Transform3D _shieldInHand;
     private long _lastStepTick = long.MinValue;
     private long _pendingGuardPressTick = -1;
 
@@ -220,12 +251,95 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     public long FreshGuardPressTick { get; private set; } = -1;
 
+    /// <summary>World (physics) tick the latest skill started on, or -1; a skill's perfect-guard window counts from it.</summary>
+    public long SkillStartTick { get; private set; } = -1;
+
     /// <summary>
-    /// The state the resolver decides hits by, with the raised guard (null when not guarding), the posture (attacks pass over a
-    /// floored, getting-up or dead player) and the HP left (a hit takes at most that).
+    /// The state the resolver decides hits by, with the raised guard or a skill's guard window (null when neither is up), the
+    /// posture (attacks pass over a floored, getting-up or dead player), the HP left (a hit takes at most that), the running
+    /// skill's super armor, the learned passives' damage resistance with the fraction it carries, and a running ultimate buff's.
     /// </summary>
     public TargetSnapshot HitState => new(IsInvulnerable, GodMode || ImmuneAfterRun, Team, _motor.Posture,
-        Guard: _motor.GuardFor(FreshGuardPressTick), HpLeft: Life.Hp);
+        Guard: _motor.GuardFor(FreshGuardPressTick, SkillStartTick), HpLeft: Life.Hp, SuperArmor: _motor.SuperArmorResistance,
+        DamageResistance: Passives.DamageResistancePercent, DamageCarry: Life.DamageCarry, BuffResistance: _skillProgress?.Wrath.DamageResistancePercent ?? 0);
+
+    /// <summary>
+    /// The learned passives' damage percent plus a running ultimate buff's, which the hit pipeline adds to every basic attack
+    /// this player opens (skills take the same sum in their use snapshot).
+    /// </summary>
+    public int DamagePercent => Math.Min(SkillData.MaxDamagePercent, Passives.DamagePercent + (_skillProgress?.Wrath.DamagePercent ?? 0));
+
+    /// <summary>This player's Wrath gauge and ultimate buff (session progress), or null before the motor is built.</summary>
+    public PlayerWrath? Wrath => _skillProgress?.Wrath;
+
+    /// <summary>
+    /// Keeps the Wrath record in step with the tree: the gauge unlocks, empty, once a branch is chosen (and locks without one),
+    /// and a running buff's damage joins the skills' use snapshots. Called every tick and right after a tree change.
+    /// </summary>
+    public void SyncWrath()
+    {
+        if (_skillProgress is not { } progress) return;
+        progress.Wrath.SyncBranch(progress.Tree.Branch is not null);
+        progress.Tree.SetBuffDamagePercent(progress.Wrath.DamagePercent);
+    }
+
+    /// <summary>World (physics) tick of the latest ultimate's first active tick (the gauge emptied), or -1.</summary>
+    public long LastUltimateTick { get; private set; } = -1;
+
+    /// <summary>Ultimates that reached their first active tick with a full gauge since this body was built.</summary>
+    public int UltimatesFired { get; private set; }
+
+    // The player's own presses that end a running skill: an ultimate cut short by one in its startup spends the gauge.
+    private const MotorEvents OwnActions = MotorEvents.AttackStarted | MotorEvents.DodgeStarted | MotorEvents.GuardStarted | MotorEvents.Jumped;
+
+    /// <summary>One gameplay tick of the Wrath record, after the motor's step: the ultimate's first active tick and the buff's count.</summary>
+    private void StepWrath()
+    {
+        if (_skillProgress is not { } progress) return;
+        var events = progress.Wrath.Step(_motor.Chain.Skill, _motor.Chain.Tick, (LastEvents & OwnActions) != 0,
+            started: (LastEvents & MotorEvents.SkillStarted) != 0);
+        if ((events & WrathEvents.UltimateRefused) != 0)
+        {
+            // Before the hitboxes step: the refused ultimate opens none.
+            LastEvents |= _motor.EndSkill();
+            CancelHitboxes();
+        }
+        if ((events & WrathEvents.UltimateFired) != 0)
+        {
+            UltimatesFired++;
+            LastUltimateTick = (long)Engine.GetPhysicsFrames();
+            ShowUltimateFlash(_motor.Chain.Skill);
+        }
+        SyncWrath();
+    }
+
+    private SkillTree? _passiveTree;
+    private int _passiveRevision = -1;
+
+    /// <summary>
+    /// The sum of this player's learned passive skills (<see cref="SkillTree.Passives"/>) as of the last <see cref="SyncPassives"/>.
+    /// Reading it changes nothing, so the HP a hit is resolved against and the HP it is taken from always agree.
+    /// </summary>
+    public PassiveEffects Passives { get; private set; } = PassiveEffects.None;
+
+    /// <summary>
+    /// Takes up passives learned, ranked, forgotten or reset since the last call: <see cref="Passives"/> and the max HP and MP
+    /// bonuses on <see cref="Life"/> and the MP pool. Called at the start of every tick and right after every tree change.
+    /// </summary>
+    public void SyncPassives()
+    {
+        if (_skillProgress?.Tree is not { } tree)
+        {
+            Passives = PassiveEffects.None;
+            return;
+        }
+        if (ReferenceEquals(tree, _passiveTree) && tree.Revision == _passiveRevision) return;
+        _passiveTree = tree;
+        _passiveRevision = tree.Revision;
+        Passives = tree.Passives;
+        Life.SetPassiveMaxHp(Passives.MaxHp);
+        _skillProgress.User.Mp.SetPassiveMax(Passives.MaxMp);
+    }
 
     /// <summary>Landed hits that started a flinch.</summary>
     public int Flinches { get; private set; }
@@ -265,6 +379,15 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>This player's session skill progress (tree, skillbar, MP, cooldowns), or null before the motor is built.</summary>
     public PlayerSkills? SkillProgress => _skillProgress;
+
+    /// <summary>Skill presses used up without firing (cooldown or MP short) since this player's skills were built; the HUD's "not ready" cue.</summary>
+    public int SpentSkillPresses => _skillActions?.SpentPresses ?? 0;
+
+    /// <summary>The skill of the latest spent press, or null before the first.</summary>
+    public string? LastSpentSkillId => _skillActions?.LastSpentSkillId;
+
+    /// <summary>The learned movement skill a long W+Shift becomes, or null.</summary>
+    public string? MovementSkillId => _skillActions?.MovementSkillId;
 
     /// <summary>The skill input timing in use, after the long-press check against this player's L1 and dodge.</summary>
     public SkillInputTuning SkillInputTuning => _skillActions?.Input.Tuning ?? new SkillInputTuning();
@@ -306,9 +429,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _visual = GetNodeOrNull<Node3D>(VisualPath);
         _bodyMeshes.Clear();
         if (_visual is not null) CollectMeshes(_visual);
+        AddSuperArmorCue();
 
         var sword = GetNodeOrNull<Node3D>(WeaponSocketPath);
         var shield = GetNodeOrNull<Node3D>(ShieldSocketPath);
+        _shieldSocket = shield;
+        _shieldInHand = shield?.Transform ?? Transform3D.Identity;
         _swing = new AttackSwing(sword, shield);
         _guardPose = new GuardPose(shield);
         _holsterPose = new HolsterPose(sword, shield);
@@ -321,6 +447,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _EnterTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
+        RunState.Started += OnRunStarted;
         // On first entry _Ready sets it (the input is found there); this restores it when the player re-enters the tree.
         if (_input is not null)
         {
@@ -332,12 +459,26 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _ExitTree()
     {
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved -= OnHitResolved;
+        RunState.Started -= OnRunStarted;
+        // Not EndPassThrough: siblings may already be out of the tree, so their positions can't be read.
+        foreach (var pushed in _pushedByMovementSkill) DropCollisionException(pushed.Body);
+        _pushedByMovementSkill.Clear();
+        foreach (var body in _separatingFromMovementSkill) DropCollisionException(body);
+        _separatingFromMovementSkill.Clear();
         if (Local == this) Local = null;
         if (_input is not null) _input.BufferCleared -= DropPendingGuardPress;
     }
 
     /// <summary>A Q press kept through hit-stop is a buffered press too: clearing the input buffer drops it.</summary>
     private void DropPendingGuardPress() => _pendingGuardPressTick = -1;
+
+    /// <summary>A run this player takes part in starts: the Wrath gauge starts empty and any buff ends.</summary>
+    private void OnRunStarted(Ashgate.Combat.Run.RunTracker run)
+    {
+        if (run.StatsOf(GetInstanceId()) is null || _skillProgress is not { } progress) return;
+        progress.Wrath.OnRunStart();
+        SyncWrath();
+    }
 
     private void BuildMotor()
     {
@@ -372,6 +513,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         input.HoldsPressAge = () => _motor.IsReacting;
         _actions = new BufferedMotorActions(input.Buffer, tuning.JumpBufferTicks, dodge.BufferTicks);
         BuildSkills(attacks, dodge);
+        ApplyLevelGains();
         // A sequence's last click stays unconsumed for the skill buffer, though it waits as a basic attack only for the click buffer.
         _attackActions = new BufferedAttackActions(input.Buffer, attacks.BufferTicks, _skillActions!.Input.Tuning.BufferTicks);
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
@@ -399,11 +541,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         problems.AddRange(progress.Problems);
         var launch = progress.Find(LaunchSkillId) is null ? null : LaunchSkillId;
         if (launch is null) problems.Add($"no skill '{LaunchSkillId}' to launch with; S+LMB on the ground is a plain click");
+        // The class's movement skill (the shield charge), which a long forward dodge becomes once it is learned.
+        var movement = progress.Skills.Where(s => s.Role == SkillRole.Movement).Select(s => s.Id).ToList();
+        if (movement.Count > 1) problems.Add($"more than one movement skill ({string.Join(", ", movement)}); a long dodge becomes '{movement[0]}'");
         foreach (var p in problems.Skip(catalog.Problems.Count)) GD.PushWarning($"[player] {Name}: {p}");
         SkillDataProblems = problems;
-        // No Wrath gauge and no movement skill exist in the game yet, so neither is passed.
-        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch);
-        _syncedTreeRevision = -1;
+        _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch,
+            wrathFull: () => progress.Wrath.Gauge.IsFull, movementSkillId: movement.FirstOrDefault());
+        progress.Wrath.OnNewBody();
+        SyncPassives();
+        SyncWrath();
     }
 
     private ResolvedSkill? ResolveSkill(string id) => _skillProgress is { } p && p.Tree.TryResolve(id, out var skill) ? skill : null;
@@ -417,12 +564,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (_input is null) return;
         CancelHitboxes();
         BuildSkills(_motor.Chain.Tuning, _motor.Dodge);
-        SyncSkillHitboxes();
+        BuildSkillHitboxes();
+        ApplyLevelGains();
     }
 
     /// <summary>
     /// One hitbox per chain step (ground and aerial), one each for the down attack and the slam, each <see cref="AttackSpec"/>
-    /// from the attack data; and one per hit of each learned skill (<see cref="SyncSkillHitboxes"/>).
+    /// from the attack data; and one per hit each of the class's skills defines (<see cref="BuildSkillHitboxes"/>).
     /// </summary>
     private void BuildHitboxes(AttackChainTuning attacks)
     {
@@ -445,7 +593,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             }
         }
         _downAttackHitbox = AddHitbox("HitboxDownAttack", DownAttackId, attacks.DownAttack, AttackKind.DownAttack);
-        SyncSkillHitboxes();
+        BuildSkillHitboxes();
     }
 
     /// <summary>A skill hit's hitbox and the gameplay tick it was last stepped on.</summary>
@@ -457,37 +605,45 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     }
 
     /// <summary>
-    /// One hitbox per hit of every learned skill at its current rank and picks, plus the running skill's (it keeps the
-    /// rank it started with, plan assumption 10), each registering its hit's own spec. Runs when the tree changes or
-    /// another skill starts or ends, so a rank-up's new hits are ready for the next start and the old rank's hitboxes
-    /// go once nothing uses them.
+    /// One hitbox per hit each of the player's class skills defines (<see cref="SkillData.HitDefinitions"/>), registering
+    /// the hit as the data defines it under its attack id. Ranks, picks and effects don't change them: each use sets its
+    /// own numbers and box when it starts (<see cref="SetUpUse"/>).
     /// </summary>
-    private void SyncSkillHitboxes()
+    private void BuildSkillHitboxes()
     {
-        if (_skillProgress is not { } progress) return;
-        var running = _motor.Chain.Skill;
-        if (progress.Tree.Revision == _syncedTreeRevision && ReferenceEquals(running, _syncedSkill)) return;
-        _syncedTreeRevision = progress.Tree.Revision;
-        _syncedSkill = running;
-        var wanted = new Dictionary<string, ResolvedSkillHit>();
-        foreach (var learned in progress.Tree.Learned)
-            if (progress.Tree.TryResolve(learned.SkillId, out var skill))
-                foreach (var hit in skill.Hits) wanted[hit.AttackId] = hit;
-        if (running is not null)
-            foreach (var hit in running.Hits) wanted[hit.AttackId] = hit;
-        foreach (var (id, slot) in _skillHitboxes.ToList())
+        foreach (var slot in _skillHitboxes.Values)
         {
-            if (wanted.ContainsKey(id)) continue;
-            // Not the running skill's, so a live one belongs to a skill that just ended or was cut short: it stops now anyway.
             slot.Box.Cancel();
             slot.Box.QueueFree();
-            _skillHitboxes.Remove(id);
         }
-        foreach (var (id, hit) in wanted)
-            if (!_skillHitboxes.ContainsKey(id)) _skillHitboxes[id] = new SkillHitbox(AddSkillHitbox(hit));
+        _skillHitboxes.Clear();
+        _setUpSkill = null;
+        if (_skillProgress is not { } progress) return;
+        foreach (var skill in progress.Skills)
+            foreach (var hit in skill.HitDefinitions())
+                if (!_skillHitboxes.ContainsKey(hit.AttackId)) _skillHitboxes[hit.AttackId] = new SkillHitbox(AddSkillHitbox(hit, skill.HasRun && hit.AttackId == skill.RunBlastId));
     }
 
-    private Hitbox AddSkillHitbox(ResolvedSkillHit hit)
+    /// <summary>
+    /// Sets each hitbox of <paramref name="use"/>'s hits to that use's numbers and box, before any of them opens. A side
+    /// long press's data places its boxes on its sequence's side; a use toward the other side mirrors them (X flipped).
+    /// </summary>
+    private void SetUpUse(ResolvedSkill use, Direction side)
+    {
+        var dataSide = use.Data.Sequence?.Steps[^1].Direction;
+        var mirror = side is Direction.Left or Direction.Right && dataSide is Direction.Left or Direction.Right && side != dataSide;
+        foreach (var hit in use.RunBlast is { } blast ? use.Hits.Append(blast) : use.Hits)
+        {
+            if (!_skillHitboxes.TryGetValue(hit.AttackId, out var slot)) continue;
+            var size = ToGodot(hit.Hit.HitboxSize);
+            var centre = ToGodot(hit.Hit.HitboxOffset);
+            if (mirror) centre.X = -centre.X;
+            // Hitbox.Offset is the box's bottom centre; the data gives its centre.
+            slot.Box.SetUse(hit.Spec, size, centre - new Vector3(0, size.Y / 2, 0));
+        }
+    }
+
+    private Hitbox AddSkillHitbox(ResolvedSkillHit hit, bool runBlast)
     {
         var spec = hit.Spec;
         var size = ToGodot(hit.Hit.HitboxSize);
@@ -507,12 +663,30 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             HitStopTicks = spec.Reaction.HitStopTicks,
             KnockbackDistance = spec.Reaction.KnockbackDistance,
             KnockbackTicks = spec.Reaction.KnockbackTicks,
+            Reaches = runBlast ? InRunBlastSight : null,
+            Claimed = runBlast ? OnRunBlastClaimed : null,
         };
         AddChild(box);
         return box;
     }
 
-    /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.r1.h1</c>), or null when that hit has none now.</summary>
+    /// <summary>A run blast skips a target with static world (a wall, a pillar) between the player's centre and the target's.</summary>
+    private bool InRunBlastSight(Hurtbox target)
+    {
+        var from = GetNodeOrNull<Hurtbox>("Hurtbox")?.Centre ?? GlobalPosition + Vector3.Up;
+        using var query = PhysicsRayQueryParameters3D.Create(from, target.Centre, StaticWorldLayers);
+        return GetWorld3D().DirectSpaceState.IntersectRay(query).Count == 0;
+    }
+
+    // Keeps the first claim until a blast moves the body, so later blasts on an unmovable one don't restart its stall count.
+    private void OnRunBlastClaimed(Hurtbox target)
+    {
+        var id = target.TargetId;
+        if (_runBlastReached.TryGetValue(id, out var first) && !(_runBlastMoved.TryGetValue(id, out var moved) && moved >= first)) return;
+        _runBlastReached[id] = (long)Engine.GetPhysicsFrames();
+    }
+
+    /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.h1</c>), or null when that hit has none.</summary>
     public Hitbox? SkillHitboxOf(string attackId) => _skillHitboxes.TryGetValue(attackId, out var slot) ? slot.Box : null;
 
     /// <summary>The attack ids that have a skill hitbox now.</summary>
@@ -546,8 +720,12 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var frame = input.Frame;
         // A Q press made while the clock is paused (hit-stop) is kept for the next step, with the world tick it was made on.
         if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = (long)Engine.GetPhysicsFrames();
+        ApplyLevelGains();
         // Every world tick, hit-stop included: a freeze can't stretch the revive window.
         Life.Step();
+        // Picks up tree changes since the last tick that no caller synced, before any hit this tick reads the HP.
+        SyncPassives();
+        SyncWrath();
         UpdateReviveCue();
         // One motor step per gameplay tick: none while the clock is paused.
         if (input.Tick == _lastStepTick)
@@ -582,7 +760,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var enemyPush = onEnemy ? new System.Numerics.Vector2(away.X, away.Z) * SlideOffEnemySpeed : System.Numerics.Vector2.Zero;
         LastEvents = _motor.Step(
             new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance,
-                onEnemy, enemyPush, frame.IsHeld(HeldButtons.AttackLeft), frame.IsHeld(HeldButtons.Dodge)),
+                onEnemy, enemyPush, frame.IsHeld(HeldButtons.AttackLeft), frame.IsHeld(HeldButtons.Dodge), frame.HeldSkillSlots),
             StandsOnFloor,
             actions,
             (float)delta,
@@ -591,18 +769,49 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             downAttacks,
             skills);
         if ((LastEvents & MotorEvents.FreshGuardPress) != 0) FreshGuardPressTick = guardPressTick;
+        StepWrath();
+        if ((LastEvents & MotorEvents.SkillStarted) != 0)
+        {
+            SkillStartTick = (long)Engine.GetPhysicsFrames();
+            _unmovedByMovementSkill.Clear();
+            EndPassThrough();
+        }
+        if (_pushedByMovementSkill.Count > 0 && (_motor.Chain.Skill?.Data.Role != SkillRole.Movement || _motor.SkillMovesHalted)) EndPassThrough();
         if ((LastEvents & (MotorEvents.AttackStarted | MotorEvents.GuardStarted | MotorEvents.DodgeStarted)) != 0
             && Life.EndInvulnerabilityOnAction()) UpdateReviveCue();
-        if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta)) _motor.StopAttackMotion();
+        DropPinnedFromPassThrough();
+        DropSeparatedExceptions();
+        // Before the ledge and enemy probes, so they test the velocity the move will actually use.
+        var guarded = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
+        if (guarded != ToGodot(_motor.Velocity)) _motor.SyncVelocity(new System.Numerics.Vector3(guarded.X, guarded.Y, guarded.Z));
+        if (StandsOnFloor && _motor.State == MotorState.Attacking && !FloorAhead(_motor.Velocity, (float)delta))
+        {
+            // The movement skill's run ends at a ledge; any other attack motion only stops for this tick.
+            if (_motor.IsRunning) _motor.HaltAtLedge();
+            else _motor.StopAttackMotion();
+        }
+        // The movement skill pushes enemies aside and halts on its own; every other attack stops at an enemy.
+        if (_motor.State == MotorState.Attacking && _motor.Chain.Skill?.Data.Role != SkillRole.Movement && EnemyAhead(_motor.Velocity, (float)delta))
+            _motor.StopAttackMotion();
         // A block's pushback never carries the guard off a ledge.
         var push = _motor.PushbackVelocity;
         if (StandsOnFloor && push != System.Numerics.Vector2.Zero && !FloorAhead(new System.Numerics.Vector3(push.X, 0, push.Y), (float)delta))
             _motor.CancelPushback();
 
-        Velocity = ToGodot(_motor.Velocity);
+        Velocity = NotDeeperIntoSeparating(ToGodot(_motor.Velocity));
+        var before = GlobalPosition;
         MoveAndSlide();
+        var facingNow = MoveMath.ToWorld(new System.Numerics.Vector2(0, 1), _motor.Yaw);
+        _motor.TrackRunProgress((GlobalPosition - before).Dot(new Vector3(facingNow.X, 0, facingNow.Y)), RunBlocked());
         BodyContacts.SlideOff(this, TrainingDummy.EnemiesLayer, SlideOffEnemySpeed);
         _motor.SyncVelocity(new System.Numerics.Vector3(Velocity.X, Velocity.Y, Velocity.Z));
+        // Running head on into an enemy the movement skill already hit without moving it (an armored heavy, a boss) stops it there.
+        if (_motor.Chain.Skill?.Data.Role == SkillRole.Movement && !_motor.SkillMovesHalted && _unmovedByMovementSkill.Count > 0)
+        {
+            var facing = MoveMath.ToWorld(new System.Numerics.Vector2(0, 1), _motor.Yaw);
+            if (BodyContacts.RanInto(this, TrainingDummy.EnemiesLayer, new Vector3(facing.X, 0, facing.Y), MovementSkillStopContactCos, _unmovedByMovementSkill))
+                _motor.HaltSkillMoves();
+        }
         Rotation = new Vector3(0, _motor.Yaw, 0);
         StepHitboxes();
         UpdateVisual();
@@ -628,6 +837,24 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var ahead = GlobalPosition + step / length * (length + LedgeProbeMargin);
         using var query = PhysicsRayQueryParameters3D.Create(ahead + Vector3.Up * LedgeProbeDepth, ahead + Vector3.Down * LedgeProbeDepth, LedgeProbeMask);
         return GetWorld3D().DirectSpaceState.IntersectRay(query).Count > 0;
+    }
+
+    private const int EnemyProbeContacts = 4;
+
+    /// <summary>
+    /// Whether this tick's horizontal <paramref name="velocity"/> would run the body into an enemy, so an attack's lunge
+    /// or drift ends at the enemy instead of sliding around it and past its own hitbox.
+    /// </summary>
+    private bool EnemyAhead(System.Numerics.Vector3 velocity, float delta)
+    {
+        var step = new Vector3(velocity.X, 0, velocity.Z) * delta;
+        if (step.LengthSquared() < 1e-10f) return false;
+        using var collision = new KinematicCollision3D();
+        // Several contacts, so a wall or ally touched on the same tick can't hide the enemy.
+        if (!TestMove(GlobalTransform, step, collision, maxCollisions: EnemyProbeContacts)) return false;
+        for (var i = 0; i < collision.GetCollisionCount(); i++)
+            if (collision.GetCollider(i) is CollisionObject3D body && (body.CollisionLayer & TrainingDummy.EnemiesLayer) != 0) return true;
+        return false;
     }
 
     /// <summary>
@@ -661,11 +888,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>The hitbox of <paramref name="step"/>, or null when the chain has no such step.</summary>
     public Hitbox? HitboxOf(ChainStep step) => _hitboxes.GetValueOrDefault(step);
 
-    /// <summary>
-    /// The attack id the resolver knows the launch skill's first hit by at its current rank and picks
-    /// (<c>warrior.launcher.r1.h1</c>); a launcher already running keeps the id it started with (<see cref="CharacterMotor.Chain"/>).
-    /// </summary>
-    public string LauncherAttackId => ResolveSkill(LaunchSkillId) is { Hits.Count: > 0 } launcher ? launcher.Hits[0].AttackId : $"{LaunchSkillId}.r1.h1";
+    /// <summary>The attack id the resolver knows the launch skill's first hit by (<c>warrior.launcher.h1</c>), the same at every rank and pick.</summary>
+    public string LauncherAttackId => SkillData.HitId(LaunchSkillId, 1);
 
     /// <summary>The launch skill at its current rank and picks (the next launcher's), or null when there is none.</summary>
     public ResolvedSkill? LaunchSkill => ResolveSkill(LaunchSkillId);
@@ -696,13 +920,19 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>
     /// Each hit of the running skill has its own hitbox and activation, switched on on the first tick of the hit's own
     /// window and live through it (<see cref="AttackChain.IsSkillHitLive"/>); a later hit can hit the same target again.
-    /// Every other skill hitbox is switched off.
+    /// Every other skill hitbox is switched off. When a use starts, its hitboxes first take that use's numbers and boxes.
     /// </summary>
     private void StepSkillHitboxes()
     {
-        SyncSkillHitboxes();
         var chain = _motor.Chain;
         var tick = _lastStepTick;
+        var side = _motor.SkillSide;
+        if (!ReferenceEquals(chain.Skill, _setUpSkill) || side != _setUpSide)
+        {
+            _setUpSkill = chain.Skill;
+            _setUpSide = side;
+            if (chain.Skill is { } started) SetUpUse(started, side);
+        }
         if (chain.Skill is { } skill)
         {
             for (var i = 0; i < skill.Hits.Count; i++)
@@ -715,6 +945,22 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 slot.SteppedTick = tick;
                 if (live) slot.Box.Step();
                 else slot.Box.Cancel();
+            }
+            // Each run blast is a new activation (the motor says when), live for its window counted from the blast's start.
+            if (_motor.IsRunning && skill.RunBlast is { } blast && _skillHitboxes.TryGetValue(blast.AttackId, out var blastSlot))
+            {
+                var live = _motor.IsRunBlastLive;
+                if (_motor.RunBlastStartsNow)
+                {
+                    blastSlot.Box.Activate(blast.Hit.Window.End - blast.Hit.Window.Start + 1);
+                    ShowRunBlastCue(blast.Hit);
+                }
+                if (blastSlot.Box.IsActive)
+                {
+                    blastSlot.SteppedTick = tick;
+                    if (live) blastSlot.Box.Step();
+                    else blastSlot.Box.Cancel();
+                }
             }
         }
         foreach (var slot in _skillHitboxes.Values)
@@ -747,12 +993,203 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             HitsDealt++;
             DamageDealt += hit.Damage;
+            // The pipeline has already cut the event's damage to the HP the target lost (IHittable.LastHitHpLost).
+            if (_skillProgress is { } progress) progress.Wrath.OnHitDealt(hit.Damage, !progress.NonFillingAttackIds.Contains(hit.AttackId));
         }
         LastHitDealt = hit;
+        if (IsMovementSkillHit(hit))
+        {
+            if (!PushedBy(hit)) _unmovedByMovementSkill.Add(hit.TargetId);
+            else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body)
+            {
+                // A later blast that moves it (its poise gave) means it no longer stops the run.
+                _unmovedByMovementSkill.Remove(hit.TargetId);
+                if (_motor.IsRunning) _runBlastMoved[hit.TargetId] = (long)Engine.GetPhysicsFrames();
+                var pushed = new PushedBody(body, body.GlobalPosition, new Vector3(hit.Push.X, 0f, hit.Push.Y), hit.Reaction.KnockbackDistance,
+                    Math.Max(1, hit.Reaction.KnockbackTicks));
+                // A run blast pushing a body again is judged for pinning from where this push starts.
+                var known = _pushedByMovementSkill.FindIndex(p => p.Body == body);
+                if (known >= 0)
+                {
+                    _pushedByMovementSkill[known] = pushed;
+                }
+                else
+                {
+                    _separatingFromMovementSkill.Remove(body);
+                    _pushedByMovementSkill.Add(pushed);
+                    AddCollisionExceptionWith(body);
+                    body.AddCollisionExceptionWith(this);
+                }
+            }
+        }
         // One swing freezes its attacker once, on its first landed hit; later targets only freeze themselves.
         if (hit.StopsAttacker) StartHitStop(hit);
         HitDealt?.Invoke(hit);
     }
+
+    /// <summary>Ends the pass-through; a body still overlapping the player keeps it until they separate (no depenetration pop).</summary>
+    private void EndPassThrough()
+    {
+        foreach (var pushed in _pushedByMovementSkill)
+        {
+            if (Overlaps(pushed.Body)) _separatingFromMovementSkill.Add(pushed.Body);
+            else DropCollisionException(pushed.Body);
+        }
+        _pushedByMovementSkill.Clear();
+    }
+
+    /// <summary>
+    /// A pushed body that has barely moved (pinned against a wall) is no longer passed through: it counts as unmoved, so running
+    /// head on into it halts the charge. One the player is already inside halts the charge at once and stays passable until they separate.
+    /// </summary>
+    private void DropPinnedFromPassThrough()
+    {
+        for (var i = _pushedByMovementSkill.Count - 1; i >= 0; i--)
+        {
+            var pushed = _pushedByMovementSkill[i];
+            if (IsGone(pushed.Body))
+            {
+                _pushedByMovementSkill.RemoveAt(i);
+                DropCollisionException(pushed.Body);
+                continue;
+            }
+            if (DriveOf(pushed.Body) is not { } state) continue;
+            var elapsed = Math.Min(pushed.Ticks, pushed.Ticks - state.DriveTicksLeft);
+            if (elapsed < MovementSkillPinnedAfterTicks) continue;
+            var moved = BodyContacts.Flat(pushed.Body.GlobalPosition - pushed.From).Length();
+            if (moved >= MovementSkillPinnedShare * pushed.Distance * elapsed / pushed.Ticks) continue;
+            if (!BlockedByStaticWorld(pushed)) continue;
+            _pushedByMovementSkill.RemoveAt(i);
+            _unmovedByMovementSkill.Add(pushed.Body.GetInstanceId());
+            if (!Overlaps(pushed.Body))
+            {
+                DropCollisionException(pushed.Body);
+                continue;
+            }
+            _separatingFromMovementSkill.Add(pushed.Body);
+            _motor.HaltSkillMoves();
+        }
+    }
+
+    // Ticks from a run blast's claim until its hit has resolved and any push has moved the body.
+    private const long RunBlastResolveTicks = 2;
+
+    /// <summary>
+    /// Whether this tick's <c>MoveAndSlide</c> in the run met something the blasts won't clear: a wall of static world geometry,
+    /// or a body a run blast sent a claim for (<see cref="RunBlastResolveTicks"/> or more ticks ago) and hasn't moved since (a
+    /// downed or spawning enemy, an ally). A body no blast has reached yet doesn't count: the next blast pushes it.
+    /// </summary>
+    private bool RunBlocked()
+    {
+        if (!_motor.IsRunning)
+        {
+            _runBlastReached.Clear();
+            _runBlastMoved.Clear();
+            return false;
+        }
+        var now = (long)Engine.GetPhysicsFrames();
+        var minWall = Mathf.Cos(FloorMaxAngle);
+        for (var i = 0; i < GetSlideCollisionCount(); i++)
+        {
+            // Freed here, not by the GC (see BodyContacts.Probe).
+            using var hit = GetSlideCollision(i);
+            if (hit.GetCollider() is not CollisionObject3D other || hit.GetNormal().Dot(UpDirection) >= minWall) continue;
+            if (other is not CharacterBody3D)
+            {
+                if ((other.CollisionLayer & StaticWorldLayers) != 0) return true;
+                continue;
+            }
+            var id = other.GetInstanceId();
+            if (_runBlastReached.TryGetValue(id, out var reached) && reached <= now - RunBlastResolveTicks
+                &&!(_runBlastMoved.TryGetValue(id, out var moved) && moved >= reached)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Whether a short move of the pushed body along its push runs into static world geometry (not another body).</summary>
+    private static bool BlockedByStaticWorld(PushedBody pushed)
+    {
+        if (pushed.Body is not CharacterBody3D body || pushed.Direction.LengthSquared() < 1e-6f) return false;
+        var probe = pushed.Direction.Normalized() * Mathf.Max(0.1f, pushed.Distance / pushed.Ticks);
+        // Freed here, not by the GC (see BodyContacts.Probe).
+        using var hit = new KinematicCollision3D();
+        if (!body.TestMove(body.GlobalTransform, probe, hit, body.SafeMargin, false, 4)) return false;
+        var minWall = Mathf.Cos(body.FloorMaxAngle);
+        for (var i = 0; i < hit.GetCollisionCount(); i++)
+            if (hit.GetCollider(i) is CollisionObject3D and not CharacterBody3D and var other && (other.CollisionLayer & StaticWorldLayers) != 0
+                && hit.GetNormal(i).Dot(body.UpDirection) < minWall) return true;
+        return false;
+    }
+
+    private void DropSeparatedExceptions()
+    {
+        for (var i = _separatingFromMovementSkill.Count - 1; i >= 0; i--)
+        {
+            var body = _separatingFromMovementSkill[i];
+            if (!IsGone(body) && Overlaps(body)) continue;
+            _separatingFromMovementSkill.RemoveAt(i);
+            DropCollisionException(body);
+        }
+    }
+
+    /// <summary>The velocity without its part toward a body the player still overlaps, so it can only move out of it, never through.</summary>
+    private Vector3 NotDeeperIntoSeparating(Vector3 velocity)
+    {
+        foreach (var body in _separatingFromMovementSkill)
+        {
+            if (IsGone(body)) continue;
+            var toward = BodyContacts.Flat(body.GlobalPosition - GlobalPosition);
+            if (toward.LengthSquared() < 1e-8f) continue;
+            toward = toward.Normalized();
+            var along = velocity.Dot(toward);
+            if (along > 0f) velocity -= toward * along;
+        }
+        return velocity;
+    }
+
+    private void DropCollisionException(PhysicsBody3D body)
+    {
+        if (!IsInstanceValid(body)) return;
+        RemoveCollisionExceptionWith(body);
+        body.RemoveCollisionExceptionWith(this);
+    }
+
+    /// <summary>Freed, out of the tree, dead, or off every collision layer: a corpse pins nothing and blocks nothing.</summary>
+    private static bool IsGone(PhysicsBody3D body) =>
+        !IsInstanceValid(body) || !body.IsInsideTree() || body.CollisionLayer == 0 || body is Enemy { IsDead: true } || DriveOf(body) is { State: TargetState.Dead };
+
+    private bool Overlaps(PhysicsBody3D body) =>
+        !IsGone(body) && BodyContacts.Flat(body.GlobalPosition - GlobalPosition).Length() < OwnFlatRadius + BodyContacts.FlatRadius(body);
+
+    // The player's own collision shapes don't change at runtime, so their radius is read once.
+    private float OwnFlatRadius => _ownFlatRadius ??= BodyContacts.FlatRadius(this);
+    private float? _ownFlatRadius;
+
+    private static TargetStateMachine? DriveOf(GodotObject body) => body switch
+    {
+        Enemy enemy => enemy.State,
+        TrainingDummy dummy => dummy.State,
+        _ => null,
+    };
+
+    private bool IsMovementSkillHit(HitEvent hit)
+    {
+        if (_motor.Chain.Skill is not { Data.Role: SkillRole.Movement } skill) return false;
+        foreach (var own in skill.Hits)
+            if (hit.AttackId == own.AttackId) return true;
+        return hit.AttackId == skill.RunBlast?.AttackId;
+    }
+
+    /// <summary>
+    /// Whether this hit moved its target and started its knockback (the target applies the hit before this event), not an
+    /// older slide still running on a target that absorbed it.
+    /// </summary>
+    private static bool PushedBy(HitEvent hit) => InstanceFromId(hit.TargetId) switch
+    {
+        Enemy enemy => enemy.State.LastHitPushed,
+        TrainingDummy dummy => dummy.State.LastHitPushed,
+        _ => false,
+    };
 
     /// <summary>Freezes the player's gameplay clock for a landed hit's hit-stop (dealt or taken; overlaps take the max).</summary>
     private void StartHitStop(HitEvent hit)
@@ -770,16 +1207,19 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     public void ApplyHit(HitEvent hit)
     {
+        // Read before the hit's reaction can cut the ultimate short: hits taken while it runs fill nothing.
+        var duringOwnUltimate = _motor.Chain.Skill?.Data.Role == SkillRole.Ultimate;
+        var hpLost = 0;
+        var killed = false;
         if (hit.Outcome.Lands())
         {
             HitsTaken++;
             DamageTaken += hit.Damage;
-            LastReceivedFreezeTicks = hit.Reaction.HitStopTicks > 0 && _input is not null
+            // On super armor the hit has no effect beyond its reduced damage: no received freeze and no reaction.
+            LastReceivedFreezeTicks = !hit.SuperArmored && hit.Reaction.HitStopTicks > 0 && _input is not null
                 ? _input.Clock.HitStop.StartReceived(hit.Tick, hit.Reaction.HitStopTicks)
                 : 0;
-            // An orange (guard-breaking) attack flinches through super armor; the event doesn't carry the flag, its spec does.
-            var guardBreak = HitPipeline.Instance?.Attack(hit.AttackId)?.GuardBreak ?? false;
-            var reaction = _motor.TakeHit(hit.Outcome, hit.Push, hit.Reaction, 1f / GameTime.BaseTicksPerSecond, guardBreak);
+            var reaction = hit.SuperArmored ? MotorEvents.None : _motor.TakeHit(hit.Outcome, hit.Push, hit.Reaction, 1f / GameTime.BaseTicksPerSecond);
             if ((reaction & (MotorEvents.Flinched | MotorEvents.KnockedDown)) != 0)
             {
                 if ((reaction & MotorEvents.Flinched) != 0) Flinches++;
@@ -790,13 +1230,23 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 FreshGuardPressTick = -1;
                 UpdateVisual();
             }
+            if (hit.DamageCarry is { } carry) Life.KeepDamageCarry(carry);
             var life = Life.TakeDamage(hit.Damage, hit.Tick, RunState.Current);
-            if ((life & LifeEvents.DamageTaken) != 0) TookDamage?.Invoke(Life.LastDamageTaken);
-            if ((life & LifeEvents.Died) != 0) OnDied((life & LifeEvents.Out) != 0);
+            if ((life & LifeEvents.DamageTaken) != 0)
+            {
+                hpLost = Life.LastDamageTaken;
+                TookDamage?.Invoke(Life.LastDamageTaken);
+            }
+            killed = (life & LifeEvents.Died) != 0;
+            // Before OnDied, which empties the gauge for every death.
+            _skillProgress?.Wrath.OnHitTaken(hit.Outcome, hpLost, killed, duringOwnUltimate, Passives);
+            if (killed) OnDied((life & LifeEvents.Out) != 0);
         }
         else
         {
             HitsAvoided++;
+            // One roll per enemy hit a perfect guard catches (the authority's seeded RNG).
+            _skillProgress?.Wrath.OnHitTaken(hit.Outcome, 0, killed: false, duringOwnUltimate, Passives);
         }
         if (hit.Outcome is HitOutcome.Blocked or HitOutcome.PerfectGuard) HitsGuarded++;
         if (hit.Outcome == HitOutcome.PerfectGuard) PerfectGuards++;
@@ -815,6 +1265,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         _motor.Die();
         Deaths++;
+        // Death empties the Wrath gauge and ends a running buff.
+        _skillProgress?.Wrath.OnDeath();
+        SyncWrath();
         CancelHitboxes();
         FreshGuardPressTick = -1;
         _input?.ClearBuffer();
@@ -853,6 +1306,20 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var name = Name;
         Life = new PlayerLife(GetInstanceId(), tuning) { Warn = message => GD.PushWarning($"[player] {name}: {message}") };
         foreach (var p in Life.Problems) GD.PushWarning($"[player] {Name}: life {p}");
+        // A new life starts full, the level's and the learned passives' max HP included.
+        ApplyLevelGains();
+        Life.SetPassiveMaxHp(Passives.MaxHp);
+    }
+
+    /// <summary>
+    /// Brings max HP and MP in line with the level in this player's session record (<see cref="PlayerSkills.Level"/>); HP and
+    /// MP move by the same amount as their max. Runs every tick, so a level from anywhere (kills, a run's EXP, the console) applies.
+    /// </summary>
+    public void ApplyLevelGains()
+    {
+        if (_skillProgress is not { } progress) return;
+        if (Life.MaxHpBonus != progress.Level.MaxHpBonus) Life.SetMaxHpBonus(progress.Level.MaxHpBonus);
+        progress.User.Mp.SetMaxBonus(progress.Level.MaxMpBonus);
     }
 
     /// <summary>
@@ -911,13 +1378,174 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     private readonly List<GeometryInstance3D> _bodyMeshes = [];
 
+    private MeshInstance3D? _superArmorCue;
+
+    /// <summary>The placeholder super armor cue (a gold ring around the body) is showing: a running skill's super armor window is open.</summary>
+    public bool SuperArmorCueShown => _superArmorCue?.Visible == true;
+
+    private void AddSuperArmorCue()
+    {
+        if (_superArmorCue is not null) return;
+        _superArmorCue = new MeshInstance3D
+        {
+            Name = "SuperArmorCue",
+            Mesh = new TorusMesh { InnerRadius = 0.55f, OuterRadius = 0.68f },
+            Position = new Vector3(0, 1f, 0),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            Visible = false,
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(1f, 0.78f, 0.25f, 0.7f),
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        AddChild(_superArmorCue);
+    }
+
+    /// <summary>True while the chosen advanced branch carries the shield on the back (its data's <see cref="SkillBranchInfo.ShieldOnBack"/>).</summary>
+    public bool ShieldOnBack { get; private set; }
+
+    /// <summary>The shield's resting place follows the chosen branch: in hand, or on the back (greybox; real models wait).</summary>
+    private void SyncShieldPlace()
+    {
+        var tree = _skillProgress?.Tree;
+        var onBack = tree?.Branch is { } branch && tree.Data.BranchInfo(branch).ShieldOnBack;
+        if (onBack == ShieldOnBack || _shieldSocket is null) return;
+        ShieldOnBack = onBack;
+        var rest = onBack ? HolsterPose.ShieldStowed : _shieldInHand;
+        _swing?.SetShieldRest(rest);
+        _guardPose?.SetShieldRest(rest);
+        _holsterPose?.SetShieldRest(rest);
+        // The swing and guard poses run after this and win on this tick when they hold the shield.
+        _holsterPose?.Reapply();
+    }
+
+    private MeshInstance3D? _runBlastCue;
+    private long _runBlastCueUntilTick = long.MinValue;
+
+    /// <summary>Ticks the placeholder run blast cue (a flat translucent slab over the blast's box) shows after each blast.</summary>
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int RunBlastCueTicks { get; set; } = 3;
+
+    /// <summary>The placeholder run blast cue is showing: a run blast went off within the last <see cref="RunBlastCueTicks"/> ticks.</summary>
+    public bool RunBlastCueShown => _runBlastCue?.Visible == true;
+
+    private void ShowRunBlastCue(SkillHit blast)
+    {
+        if (RunBlastCueTicks <= 0) return;
+        var size = ToGodot(blast.HitboxSize);
+        var centre = ToGodot(blast.HitboxOffset);
+        _runBlastCue ??= new MeshInstance3D
+        {
+            Name = "RunBlastCue",
+            Mesh = new BoxMesh(),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            MaterialOverride = new StandardMaterial3D
+            {
+                AlbedoColor = new Color(0.95f, 0.9f, 0.7f, 0.35f),
+                Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            },
+        };
+        if (_runBlastCue.GetParent() is null) AddChild(_runBlastCue);
+        ((BoxMesh)_runBlastCue.Mesh).Size = new Vector3(Mathf.Abs(size.X), 0.04f, Mathf.Abs(size.Z));
+        _runBlastCue.Position = new Vector3(centre.X, 0.05f, centre.Z);
+        _runBlastCue.Visible = true;
+        _runBlastCueUntilTick = _lastStepTick + RunBlastCueTicks;
+    }
+
+    /// <summary>Ticks the placeholder ultimate flash (a bright sphere around the body) shows from the ultimate's first active tick.</summary>
+    [Export(PropertyHint.Range, "0,60,1,suffix:ticks")] public int UltimateFlashTicks { get; set; } = 8;
+
+    private MeshInstance3D? _ultimateFlash;
+    private long _ultimateFlashUntilTick = long.MinValue;
+    private MeshInstance3D? _buffAura;
+
+    /// <summary>The placeholder ultimate flash is showing.</summary>
+    public bool UltimateFlashShown => _ultimateFlash?.Visible == true;
+
+    /// <summary>The placeholder buff aura (a coloured column around the body) is showing: an ultimate's buff runs.</summary>
+    public bool BuffAuraShown => _buffAura?.Visible == true;
+
+    private static MeshInstance3D CueMesh(string name, Mesh mesh, Color colour) => new()
+    {
+        Name = name,
+        Mesh = mesh,
+        CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+        Visible = false,
+        MaterialOverride = new StandardMaterial3D
+        {
+            AlbedoColor = colour,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+        },
+    };
+
+    /// <summary>The flash's radius in metres: the ultimate's farthest hitbox corner on the ground plane, 2.2 m without hits.</summary>
+    public float UltimateFlashRadius { get; private set; }
+
+    private static float FlashReach(ResolvedSkill? skill)
+    {
+        if (skill is null || skill.Hits.Count == 0) return 2.2f;
+        return skill.Hits.Max(h =>
+        {
+            var o = h.Hit.HitboxOffset;
+            var s = h.Hit.HitboxSize;
+            return MathF.Sqrt(o.X * o.X + o.Z * o.Z) + MathF.Sqrt(s.X * s.X + s.Z * s.Z) / 2f;
+        });
+    }
+
+    private void ShowUltimateFlash(ResolvedSkill? skill)
+    {
+        if (UltimateFlashTicks <= 0) return;
+        if (_ultimateFlash is null)
+        {
+            _ultimateFlash = CueMesh("UltimateFlash", new SphereMesh { Radius = 1f, Height = 2f }, new Color(1f, 0.95f, 0.8f, 0.45f));
+            _ultimateFlash.Position = new Vector3(0, 1f, 0);
+            AddChild(_ultimateFlash);
+        }
+        UltimateFlashRadius = FlashReach(skill);
+        _ultimateFlash.Scale = Vector3.One * UltimateFlashRadius;
+        _ultimateFlash.Visible = true;
+        _ultimateFlashUntilTick = _lastStepTick + UltimateFlashTicks;
+    }
+
+    /// <summary>The aura's colour per buff kind: red for damage, steel blue for resistance (placeholder).</summary>
+    private static Color AuraColour(UltimateBuff buff) =>
+        buff.DamagePercent >= buff.DamageResistancePercent ? new Color(0.95f, 0.25f, 0.15f, 0.3f) : new Color(0.35f, 0.6f, 0.95f, 0.3f);
+
+    private void UpdateWrathCues()
+    {
+        if (_ultimateFlash is not null) _ultimateFlash.Visible = _lastStepTick < _ultimateFlashUntilTick;
+        var buff = _skillProgress?.Wrath.Buff;
+        if (buff is null)
+        {
+            if (_buffAura is not null) _buffAura.Visible = false;
+            return;
+        }
+        if (_buffAura is null)
+        {
+            _buffAura = CueMesh("BuffAura", new CylinderMesh { TopRadius = 0.75f, BottomRadius = 0.75f, Height = 2.1f }, AuraColour(buff));
+            _buffAura.Position = new Vector3(0, 1.05f, 0);
+            AddChild(_buffAura);
+        }
+        ((StandardMaterial3D)_buffAura.MaterialOverride).AlbedoColor = AuraColour(buff);
+        _buffAura.Visible = true;
+    }
+
     private void UpdateVisual()
     {
+        SyncShieldPlace();
+        UpdateWrathCues();
+        if (_runBlastCue is not null) _runBlastCue.Visible = _lastStepTick < _runBlastCueUntilTick;
         // Stow first: on the tick an attack press draws, the swing's pose must win.
         // On the tick an attack ends the swing puts the sockets to rest, so the stowed pose is written again after it.
         _holsterPose?.Apply(_motor.Holstered);
-        if (_swing?.Apply(_motor.Chain) == true) _holsterPose?.Reapply();
-        _guardPose?.Apply(_motor.IsGuarding, _motor.Chain.IsAttacking);
+        if (_swing?.Apply(_motor.Chain, _motor.SkillSide) == true) _holsterPose?.Reapply();
+        // A skill's guard shows the raised shield, except while its swing strikes with the shield.
+        _guardPose?.Apply(_motor.IsGuarding || (_motor.InSkillGuard && _swing?.ShieldStriking != true), _swing?.Posing == true);
+        if (_superArmorCue is not null) _superArmorCue.Visible = _motor.HasSuperArmor;
         if (_visual is null) return;
         var t = _motor.Tuning.LandingTicks > 0 ? (float)_motor.LandingTicksLeft / _motor.Tuning.LandingTicks : 0f;
         var squash = LandingSquash * t;

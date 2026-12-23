@@ -1,0 +1,153 @@
+using System.Net.Http.Headers;
+
+namespace Ashgate.BackendClient;
+
+/// <summary>
+/// The game client's side of the backend: dev login, logout, the logged-in account, its characters and their skill state.
+/// Holds the session token after a login and sends it as <c>Authorization: Bearer</c>; never sends a game server key.
+/// Calls return a <see cref="BackendResult"/> instead of throwing; only a null argument, the caller's own cancellation, or
+/// disposing the client during or before a call throws (a call made while logged out returns Unauthorized without
+/// sending anything, so it doesn't throw for those).
+/// Not thread-safe: use one long-lived instance from one thread (the game's main thread), disposed at exit; each instance
+/// holds its own connections. A session the backend no longer accepts shows only as <see cref="BackendFailure.Unauthorized"/>
+/// on the next call (<see cref="IsLoggedIn"/> stays true): treat that as "log in again".
+/// </summary>
+public sealed class PlayerBackendClient : IDisposable
+{
+    private readonly BackendHttp _http;
+
+    // One reference, swapped whole, so a reader never sees a token from one login with the account of another.
+    private volatile Session? _session;
+
+    /// <param name="options">The backend's address and timeout.</param>
+    public PlayerBackendClient(BackendClientOptions options)
+        : this(options, null)
+    {
+    }
+
+    /// <param name="handler">A handler to send through (tests); the client doesn't dispose it. Null: the client makes and owns its own.</param>
+    internal PlayerBackendClient(BackendClientOptions options, HttpMessageHandler? handler)
+    {
+        _http = new BackendHttp(options, handler);
+    }
+
+    public bool IsLoggedIn => _session is not null;
+
+    /// <summary>For the live check's raw calls only; never logged.</summary>
+    internal string? SessionToken => _session?.Token;
+
+    /// <summary>The account of the current session, as the login returned it.</summary>
+    public AccountResponse? Account => _session?.Account;
+
+    /// <summary>When the current session expires, as the login returned it.</summary>
+    public DateTimeOffset? SessionExpiresAt => _session?.ExpiresAt;
+
+    /// <summary>
+    /// Logs in by name (dev login): the first login creates the account. On success the session replaces any earlier one.
+    /// <see cref="BackendFailure.NotFound"/> means the backend has dev login turned off; <see cref="BackendFailure.Invalid"/> a name the backend refuses.
+    /// </summary>
+    public async Task<BackendResult<AccountResponse>> DevLoginAsync(string name, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        var result = await _http.SendAsync<LoginResponse>(BackendOperations.DevLogin, null, new DevLoginRequest(name), _ => { }, ct)
+            .ConfigureAwait(false);
+        if (!result.IsOk)
+        {
+            return BackendResult<AccountResponse>.From(result);
+        }
+        var login = result.Value!;
+        if (!HeaderValue.IsSafe(login.Token))
+        {
+            return BackendResult<AccountResponse>.From(BackendResult.Fail(
+                BackendFailure.BadResponse, result.Status, "POST /auth/dev-login: the session token is empty or can't go in a header."));
+        }
+        _session = new Session(login.Token, login.Account, login.ExpiresAt);
+        return BackendResult<AccountResponse>.Ok(login.Account, result.Status!.Value);
+    }
+
+    /// <summary>
+    /// Ends the session on the backend. The local session is dropped when the backend confirms (Ok) or no longer knows it
+    /// (<see cref="BackendFailure.Unauthorized"/>): after either the player is logged out, so check <see cref="IsLoggedIn"/>, not the result.
+    /// </summary>
+    public async Task<BackendResult> LogoutAsync(CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.Logout) is { } none)
+        {
+            return none;
+        }
+        var sent = _session!;
+        var result = await _http.SendAsync(BackendOperations.Logout, null, null, h => Bearer(h, sent.Token), ct).ConfigureAwait(false);
+        // A login that finished while this logout was out keeps its own session.
+        if (result.IsOk || result.Failure == BackendFailure.Unauthorized)
+        {
+            Interlocked.CompareExchange(ref _session, null, sent);
+        }
+        return result;
+    }
+
+    /// <summary>The logged-in account, read from the backend. An answer for another account is a <see cref="BackendFailure.BadResponse"/>.</summary>
+    public async Task<BackendResult<AccountResponse>> GetMeAsync(CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.Me) is { } none)
+        {
+            return BackendResult<AccountResponse>.From(none);
+        }
+        var sent = _session!;
+        var result = await _http.SendAsync<AccountResponse>(BackendOperations.Me, null, null, Authorize, ct).ConfigureAwait(false);
+        if (result.IsOk && result.Value!.Id != sent.Account.Id)
+        {
+            return BackendResult<AccountResponse>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status,
+                $"{BackendOperations.Me.Method} {BackendOperations.Me.PathTemplate}: the answer is for another account."));
+        }
+        return result;
+    }
+
+    /// <summary>The account's characters, oldest first.</summary>
+    public async Task<BackendResult<IReadOnlyList<CharacterResponse>>> ListCharactersAsync(CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.ListCharacters) is { } none)
+        {
+            return BackendResult<IReadOnlyList<CharacterResponse>>.From(none);
+        }
+        var result = await _http.SendAsync<CharacterResponse[]>(BackendOperations.ListCharacters, null, null, Authorize, ct)
+            .ConfigureAwait(false);
+        if (!result.IsOk)
+        {
+            return BackendResult<IReadOnlyList<CharacterResponse>>.From(result);
+        }
+        return BackendResult<IReadOnlyList<CharacterResponse>>.Ok(result.Value!, result.Status!.Value);
+    }
+
+    /// <summary>One of the account's characters. Another account's character is <see cref="BackendFailure.NotFound"/>, like a missing one.</summary>
+    public async Task<BackendResult<CharacterResponse>> GetCharacterAsync(Guid id, CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.GetCharacter) is { } none)
+        {
+            return BackendResult<CharacterResponse>.From(none);
+        }
+        var result = await _http.SendAsync<CharacterResponse>(BackendOperations.GetCharacter, id, null, Authorize, ct).ConfigureAwait(false);
+        return BackendHttp.ForCharacter(result, id, BackendOperations.GetCharacter);
+    }
+
+    /// <summary>One of the account's characters' skill tree state (advanced class, learned skills, skillbar).</summary>
+    public async Task<BackendResult<SkillStateResponse>> GetSkillsAsync(Guid characterId, CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.GetSkills) is { } none)
+        {
+            return BackendResult<SkillStateResponse>.From(none);
+        }
+        return await _http.SendAsync<SkillStateResponse>(BackendOperations.GetSkills, characterId, null, Authorize, ct).ConfigureAwait(false);
+    }
+
+    private BackendResult? NotLoggedIn(BackendOperation op) => _session is null
+        ? BackendResult.Fail(BackendFailure.Unauthorized, null, $"{op.Method} {op.PathTemplate}: not logged in.")
+        : null;
+
+    private void Authorize(HttpRequestHeaders headers) => Bearer(headers, _session?.Token);
+
+    private static void Bearer(HttpRequestHeaders headers, string? token) => headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+    public void Dispose() => _http.Dispose();
+
+    private sealed record Session(string Token, AccountResponse Account, DateTimeOffset ExpiresAt);
+}

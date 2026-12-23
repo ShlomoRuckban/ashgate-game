@@ -339,6 +339,35 @@ public class TargetStateMachineTests
     }
 
     [Fact]
+    public void Last_hit_pushed_is_this_hits_push_not_an_older_drive_still_running()
+    {
+        var m = Grounded();
+        Assert.Equal(TargetReaction.Moved, m.TakeHit(HitOutcome.Hit, new Vector3(1f, 0f, 0f), new HitReaction(0, 2f, 8), Dt));
+        Assert.True(m.LastHitPushed);
+        m.Step(Dt);
+        m.SyncAfterMove(m.Velocity, onFloor: true);
+
+        m.Unflinchable = true;
+        Assert.Equal(TargetReaction.Absorbed, m.TakeHit(HitOutcome.Hit, new Vector3(0f, 0f, 1f), new HitReaction(0, 2f, 8), Dt));
+        Assert.True(m.DriveTicksLeft > 0);
+        Assert.False(m.LastHitPushed);
+
+        m.Unflinchable = false;
+        Assert.Equal(TargetReaction.Ignored, m.TakeHit(HitOutcome.Invulnerable, new Vector3(0f, 0f, 1f), new HitReaction(0, 2f, 8), Dt));
+        Assert.False(m.LastHitPushed);
+    }
+
+    [Fact]
+    public void A_hit_on_a_staggered_target_moves_it_but_does_not_push_it()
+    {
+        var m = Staggerable(30);
+        m.SyncAfterMove(Vector3.Zero, onFloor: true);
+        m.Stagger();
+        Assert.Equal(TargetReaction.Moved, m.TakeHit(HitOutcome.Hit, new Vector3(1f, 0f, 0f), new HitReaction(0, 2f, 8), Dt));
+        Assert.False(m.LastHitPushed);
+    }
+
+    [Fact]
     public void No_direction_or_no_distance_gives_a_flinch_without_knockback()
     {
         var m = Grounded();

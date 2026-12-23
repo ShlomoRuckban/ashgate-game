@@ -9,7 +9,8 @@ namespace Ashgate.Combat.Tests.Skills;
 /// <summary>
 /// A launch skill built from basic attack frames, for motor tests: the basic-set <c>S+LMB</c> sequence on the ground,
 /// no MP cost, the given cooldown, the frames without the <see cref="AttackCancels.Skill"/> flag, and one launcher hit
-/// live on the active ticks with the frames' damage, hitbox and reaction. The game loads its launcher from
+/// live on the active ticks with the frames' damage, hitbox and reaction; L1 and R1 may cancel it in its chain window, as
+/// in the shipped file. The game loads its launcher from
 /// <c>config/skills/warrior_launcher.tres</c> instead.
 /// </summary>
 internal static class TestLauncher
@@ -51,6 +52,7 @@ internal static class TestLauncher
                     KnockbackTicks = launcher.KnockbackTicks,
                 },
             ],
+            CancelledByAttacks = SkillAttackCancels.Known,
             MaxRank = maxRank,
         };
     }

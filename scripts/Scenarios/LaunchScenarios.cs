@@ -3,6 +3,7 @@ using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Attacks;
 using Ashgate.Combat.Damage;
+using Ashgate.Combat.Input;
 using Ashgate.Combat.Movement;
 using Ashgate.Combat.Targets;
 using Ashgate.Controls;
@@ -175,7 +176,7 @@ public sealed class LauncherHitsTargetInFrontScenario : Scenario
 /// <summary>
 /// S+LMB launches the dummy to the data height; it lands downed, lies for the
 /// data ticks, gets up for the data ticks and stands. A second S+LMB inside
-/// the cooldown is a basic attack instead. Screenshots at the top and downed.
+/// the cooldown starts nothing, no basic attack either. Screenshots at the top and downed.
 /// </summary>
 public sealed class LaunchLandsDownedScenario : Scenario
 {
@@ -185,6 +186,7 @@ public sealed class LaunchLandsDownedScenario : Scenario
     private readonly LaunchWatch _w = new();
     private int _secondAt = -1;
     private int _cooldownAtSecond = -1;
+    private bool _secondSeen;
     private bool _shotPeak;
     private bool _shotDown;
 
@@ -209,10 +211,8 @@ public sealed class LaunchLandsDownedScenario : Scenario
                 return states.Take(4).SequenceEqual([TargetState.Airborne, TargetState.Downed, TargetState.GettingUp, TargetState.Standing])
                     && _w.TicksIn(TargetState.Downed) == t.DownedTicks && _w.TicksIn(TargetState.GettingUp) == t.GetUpTicks;
             })
-            .Check(Last, "the second S+LMB, inside the cooldown, was a basic L1 and no launcher", _ =>
-                _secondAt > 0 && _cooldownAtSecond > 0 && _w.Launches.Count == 1
-                && _w.Attacks.Starts.Count == 1 && _w.Attacks.Starts[0].Step == new ChainStep(AttackButton.Left, 1)
-                && _w.Attacks.Starts[0].Frame == _secondAt + AttackWatch.InputLatency)
+            .Check(Last, "the second S+LMB, inside the cooldown, reached gameplay and started nothing: no launcher, no basic attack", _ =>
+                _secondAt > 0 && _cooldownAtSecond > 0 && _secondSeen && _w.Launches.Count == 1 && _w.Attacks.Starts.Count == 0)
             .End(Last);
     }
 
@@ -240,6 +240,8 @@ public sealed class LaunchLandsDownedScenario : Scenario
             _cooldownAtSecond = player.Motor.LauncherCooldownLeft;
             _w.TapLaunch(ctx);
         }
+        if (_secondAt > 0 && ctx.Frame == _secondAt + AttackWatch.InputLatency)
+            _secondSeen = AttackWatch.Pi(ctx).Frame.Presses.Any(p => p.Kind == CommandKind.AttackLeft && p.Direction == Direction.Back);
     }
 }
 
@@ -796,6 +798,15 @@ public sealed class LaunchDataScenario : Scenario
             var problems = LaunchReach.Problems(height, LaunchWatch.Player(ctx).Motor.Chain.Tuning.Left);
             foreach (var p in problems) ctx.Log(p);
             return problems.Count == 0;
+        })
+        .Check(5, "every hit of the skillbar skills without a sequence reaches the dummy's feet at the launch height, at every rank and pick", ctx =>
+        {
+            var height = LaunchWatch.Dummy(ctx).State.Tuning.LaunchHeight;
+            var skills = Skills.SkillCatalog.Current.Skills.Where(k => k.Sequence is null && k.Role == Combat.Skills.SkillRole.Normal).ToList();
+            var problems = LaunchReach.SkillProblems(height, skills.SelectMany(k => k.AllVariants()));
+            ctx.Log($"{skills.Count} skills checked");
+            foreach (var p in problems) ctx.Log(p);
+            return skills.Count >= 4 && problems.Count == 0;
         })
         .Check(5, "the dummy's hurtbox starts at its feet", ctx =>
         {

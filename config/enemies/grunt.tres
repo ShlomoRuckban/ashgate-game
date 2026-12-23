@@ -33,6 +33,7 @@ KnocksDown = false
 [resource]
 script = ExtResource("1_kind")
 MaxHp = 100
+KillExp = 5
 MaxPoise = 0
 Launch = 0
 FlinchTicks = 12

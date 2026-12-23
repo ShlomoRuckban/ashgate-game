@@ -31,6 +31,18 @@ public sealed class LevelProgress
     /// <summary>Skill points the current level has earned, spent or not.</summary>
     public int SkillPointsEarned => _tuning.SkillPointsAt(Level);
 
+    /// <summary>Max HP the current level adds to the player's base max HP.</summary>
+    public int MaxHpBonus => _tuning.MaxHpBonusAt(Level);
+
+    /// <summary>Max MP the current level adds to the player's base max MP.</summary>
+    public int MaxMpBonus => _tuning.MaxMpBonusAt(Level);
+
+    /// <summary>All EXP gathered from level 1 (what reaching the level took plus <see cref="Exp"/>); stops growing at the cap.</summary>
+    public long TotalExp => _tuning.ExpToReachFromStart(Level) + Exp;
+
+    /// <summary>The sanitized tuning this progress counts with.</summary>
+    public LevelTuning Tuning => _tuning;
+
     /// <summary>
     /// Sets the level (clamped to 1 to <see cref="LevelTuning.LevelCap"/>) and the EXP toward the next one, for a trainer,
     /// the dev console or restoring saved progress. EXP that covers the next level (a lower curve than when it was saved)

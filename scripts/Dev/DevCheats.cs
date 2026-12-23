@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Combat.Commands;
+using Ashgate.Combat.Progress;
 using Ashgate.Combat.Skills;
 using Ashgate.Enemies;
 using Ashgate.Skills;
@@ -187,10 +188,99 @@ public static class DevCheats
             if (rank < 1 || rank > skill.MaxRank) throw new CommandArgException($"Rank must be from 1 to {skill.MaxRank}.");
             if (rank < current) return CommandResult.Error($"{id} is already rank {current}. Forget it first to go lower.");
             var refused = Learn(skills.Tree, id, rank);
+            PlayerController.Local?.SyncPassives();
             var now = skills.Tree.Find(id)?.Rank ?? 0;
+            var owed = OwedText(skills);
             return refused is null
-                ? CommandResult.Success($"{id} is rank {now}.")
-                : CommandResult.Error($"{id} stopped at rank {now}: {refused}.");
+                ? CommandResult.Success($"{id} is rank {now}.{owed}")
+                : CommandResult.Error($"{id} stopped at rank {now}: {refused}.{owed}");
+        }));
+
+        registry.Register(new ConsoleCommand("level", "[level]",
+            $"Sets the player's level (1 to {LevelTuning.LevelCap}) with no EXP toward the next. A lower level also resets the skills " +
+            "(every point back, as the skill window's reset; not during a dungeon run) and below the advanced level clears the branch. No argument shows level and EXP.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var reset = "";
+            if (args.Count == 1)
+            {
+                var level = WholeNumber(args, 0);
+                if (level < 1 || level > LevelTuning.LevelCap) throw new CommandArgException($"Level must be from 1 to {LevelTuning.LevelCap}.");
+                if (level < skills.Level.Level)
+                {
+                    if (skills.Tree.Reset(Run.RunState.Current is not null, out var unlearned) != SkillTreeResult.Done)
+                        return CommandResult.Error("Can't lower the level during a dungeon run: it resets the skills.");
+                    reset = unlearned.Count == 0
+                        ? " Skills reset: every point is back."
+                        : $" Skills reset: every point is back; unlearned {string.Join(", ", unlearned)} (and taken off the skillbar).";
+                    if (skills.Tree.KeepBranchFor(level))
+                        reset += $" Advanced branch cleared (kept only from level {skills.Tree.Data.AdvancedLevel}).";
+                }
+                skills.Level.SetLevel(level, 0);
+                PlayerController.Local?.ApplyLevelGains();
+                PlayerController.Local?.SyncPassives();
+                PlayerController.Local?.SyncWrath();
+            }
+            return CommandResult.Success(LevelReport(skills) + reset + OwedText(skills));
+        }));
+
+        registry.Register(new ConsoleCommand("branch", "[a|b|none]",
+            "Sets the advanced branch for testing (from the tree's advanced level; not during a dungeon run), forgetting the old " +
+            "branch's skills with their points back. In the game the choice is final. No argument shows the branch.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var tree = skills.Tree;
+            if (args.Count == 0) return CommandResult.Success(BranchReport(tree));
+            SkillSection? branch = args[0].ToLowerInvariant() switch
+            {
+                "a" => SkillSection.BranchA,
+                "b" => SkillSection.BranchB,
+                "none" => null,
+                _ => throw new CommandArgException("Branch must be a, b or none."),
+            };
+            var result = tree.ChangeBranch(branch, skills.Level.Level, Run.RunState.Current is not null, out var forgotten);
+            if (result == SkillTreeResult.LevelTooLow)
+                return CommandResult.Error($"The branch opens at level {tree.Data.AdvancedLevel}; the player is level {skills.Level.Level}.");
+            if (result == SkillTreeResult.RunActive) return CommandResult.Error("Can't change the branch during a dungeon run.");
+            if (result != SkillTreeResult.Done) return CommandResult.Error($"Can't set the branch: {result}.");
+            PlayerController.Local?.SyncPassives();
+            PlayerController.Local?.SyncWrath();
+            var dropped = forgotten.Count == 0 ? "" : $" Forgot {string.Join(", ", forgotten)} (points back, taken off the skillbar).";
+            return CommandResult.Success(BranchReport(tree) + dropped);
+        }));
+
+        registry.Register(new ConsoleCommand("wrath", "[full|empty]",
+            "Fills or empties the Wrath gauge (it opens with the advanced branch). No argument shows it.", args =>
+        {
+            args.ExpectAtMost(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            PlayerController.Local?.SyncWrath();
+            var gauge = skills.Wrath.Gauge;
+            if (args.Count == 1)
+            {
+                var points = args[0].ToLowerInvariant() switch
+                {
+                    "full" => gauge.Max,
+                    "empty" => 0,
+                    _ => throw new CommandArgException("Wrath must be full or empty."),
+                };
+                if (!gauge.DevSet(points)) return CommandResult.Error("No Wrath gauge yet: it opens with the advanced branch (see branch).");
+            }
+            return CommandResult.Success(WrathReport(skills.Wrath));
+        }));
+
+        registry.Register(new ConsoleCommand("exp", "<amount>", "Gives the player EXP, levelling up as it covers (nothing past the level cap).", args =>
+        {
+            args.ExpectCount(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var amount = WholeNumber(args, 0);
+            if (amount < 1) throw new CommandArgException("Amount must be 1 or more.");
+            var gained = skills.Level.AddExp(amount);
+            PlayerController.Local?.ApplyLevelGains();
+            var up = gained switch { 0 => "", 1 => " 1 level up.", _ => $" {gained} levels up." };
+            return CommandResult.Success($"+{amount} EXP.{up} {LevelReport(skills)}");
         }));
 
         registry.Register(new ConsoleCommand("forget", "<skill>", "Unlearns a skill and refunds its points (basic-set skills go back to rank 1).", args =>
@@ -198,6 +288,7 @@ public static class DevCheats
             args.ExpectCount(1);
             if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
             var result = skills.Tree.Forget(args[0]);
+            PlayerController.Local?.SyncPassives();
             return result == SkillTreeResult.Done
                 ? CommandResult.Success(skills.Tree.Find(args[0]) is { } kept ? $"{args[0]} is back to rank {kept.Rank}." : $"Forgot {args[0]}.")
                 : CommandResult.Error($"Cannot forget {args[0]}: {result}.");
@@ -211,6 +302,39 @@ public static class DevCheats
             if (args.Count == 1) mp.Set(WholeNumber(args, 0));
             return CommandResult.Success($"MP {mp.Current} / {mp.Max}.");
         }));
+
+        registry.Register(new ConsoleCommand("bind", "<slot> <skill>",
+            $"Puts a learned skill in skillbar slot 1 to {Skillbar.SlotCount} (it leaves its old slot; the slot's skill leaves the bar).", args =>
+        {
+            args.ExpectCount(2);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var slot = SlotNumber(args, 0);
+            var id = args[1];
+            if (skills.Find(id) is null) return CommandResult.Error($"Unknown skill '{id}'. Skills: {string.Join(", ", skills.Skills.Select(s => s.Id))}.");
+            return skills.Bar.Assign(slot, id) switch
+            {
+                SkillbarResult.Done => CommandResult.Success($"Slot {slot} is {id}."),
+                SkillbarResult.NotLearned => CommandResult.Error($"{id} is not learned. Learn it first."),
+                SkillbarResult.NotSlottable when skills.Find(id)!.IsPassive => CommandResult.Error($"{id} is a passive: it is always active and never goes on the skillbar."),
+                SkillbarResult.NotSlottable => CommandResult.Error($"{id} can't go on the skillbar: it needs A or D held, so a key can't fire it."),
+                var refused => CommandResult.Error($"Cannot bind {id} to slot {slot}: {refused}."),
+            };
+        }));
+
+        registry.Register(new ConsoleCommand("unbind", "<slot>", $"Empties skillbar slot 1 to {Skillbar.SlotCount}.", args =>
+        {
+            args.ExpectCount(1);
+            if (LocalSkills() is not { } skills) return CommandResult.Error(NoPlayer);
+            var slot = SlotNumber(args, 0);
+            return skills.Bar.Clear(slot) ? CommandResult.Success($"Slot {slot} is empty.") : CommandResult.Success($"Slot {slot} was already empty.");
+        }));
+    }
+
+    private static int SlotNumber(CommandArgs args, int index)
+    {
+        var slot = WholeNumber(args, index);
+        if (slot < 1 || slot > Skillbar.SlotCount) throw new CommandArgException($"Slot must be from 1 to {Skillbar.SlotCount}.");
+        return slot;
     }
 
     /// <summary>
@@ -230,6 +354,34 @@ public static class DevCheats
     }
 
     private static PlayerSkills? LocalSkills() => PlayerController.Local?.SkillProgress;
+
+    private static string WrathReport(Ashgate.Combat.Players.PlayerWrath wrath)
+    {
+        var gauge = wrath.Gauge;
+        if (!gauge.IsUnlocked) return "No Wrath gauge yet: it opens with the advanced branch.";
+        var buff = wrath.Buff is null ? "" : $" Buff: {wrath.BuffTicksLeft} ticks left.";
+        return $"Wrath {gauge.Current} / {gauge.Max}{(gauge.IsFull ? " (full)" : "")}.{buff}";
+    }
+
+    private static string BranchReport(SkillTree tree) =>
+        tree.Branch is { } branch ? $"Branch {(branch == SkillSection.BranchA ? "a" : "b")}: {tree.Data.BranchInfo(branch).Name}." : "No advanced branch.";
+
+    private static string LevelReport(PlayerSkills skills)
+    {
+        var level = skills.Level;
+        var exp = level.AtCap ? "EXP max" : $"EXP {level.Exp} / {level.ExpToNext}";
+        return $"Level {level.Level}, {exp}, {level.SkillPointsEarned} skill points earned.";
+    }
+
+    /// <summary>
+    /// A note when more points are spent than the level earned (<c>learn</c> ignores points): the window shows 0 available
+    /// and later levels pay the rest back first. Empty otherwise.
+    /// </summary>
+    public static string OwedText(PlayerSkills skills)
+    {
+        var owed = skills.Tree.PointsSpent - skills.Level.SkillPointsEarned;
+        return owed <= 0 ? "" : $" {owed} skill point{(owed == 1 ? "" : "s")} spent past what level {skills.Level.Level} earned; the next levels pay {(owed == 1 ? "it" : "them")} back first.";
+    }
 
     private static int WholeNumber(CommandArgs args, int index)
     {

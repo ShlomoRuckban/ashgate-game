@@ -134,7 +134,9 @@ public sealed class DummyHpComboScenario : Scenario
         switch (_phase)
         {
             case Phase.Combo:
-                if (hit.AttackerId != playerId || hit.Damage != _damage) ScenarioContext.Fail($"expected a player hit for {_damage}, got {hit}");
+                // The event reports the HP the hit took (IHittable.LastHitHpLost): the last one takes only what is left.
+                var expected = System.Math.Min(_damage, _hpBefore);
+                if (hit.AttackerId != playerId || hit.Damage != expected) ScenarioContext.Fail($"expected a player hit for {expected}, got {hit}");
                 if (tracker.Count != _seenEvents || tracker.Max != _seenEvents)
                     ScenarioContext.Fail($"after player hit {_seenEvents} the combo is {tracker.Count} (max {tracker.Max})");
                 if (_seenEvents < PlayerHits && dummy.Health.Hp == 0) ScenarioContext.Fail($"HP reached 0 after only {_seenEvents} hits");

@@ -117,6 +117,9 @@ public partial class Enemy : CharacterBody3D, IHittable
 
     public bool IsDead => _life.IsDead;
 
+    /// <summary>EXP each player in the run gets when it dies during a run (its kind's, sanitized; 0 without a kind).</summary>
+    public int KillExp => _life.Tuning.KillExp;
+
     public bool IsSpawning => State.State == TargetState.Spawning;
 
     public bool IsInvulnerable => State.IsInvulnerable;
@@ -238,6 +241,7 @@ public partial class Enemy : CharacterBody3D, IHittable
         return new EnemyTuning
         {
             MaxHp = Kind?.MaxHp ?? MaxHp,
+            KillExp = Kind?.KillExp ?? 0,
             SpawnInTicks = SpawnInTicks,
             DespawnTicks = DespawnTicks,
             DeathKnockbackMultiplier = DeathKnockbackMultiplier,

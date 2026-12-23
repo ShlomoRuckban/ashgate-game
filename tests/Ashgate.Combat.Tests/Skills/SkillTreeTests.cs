@@ -165,6 +165,65 @@ public class SkillTreeTests
     }
 
     [Fact]
+    public void Dropping_below_level_10_clears_the_branch_and_refunds_its_skills()
+    {
+        var tree = NewTree();
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchA, 10));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.wall", 10, Lots));
+        Assert.True(tree.PointsSpent > 0);
+        var revision = tree.Revision;
+        Assert.True(tree.KeepBranchFor(9));
+        Assert.Null(tree.Branch);
+        Assert.False(tree.IsLearned("warrior.wall"));
+        Assert.Equal(0, tree.PointsSpent);
+        Assert.True(tree.Revision > revision);
+        Assert.False(tree.KeepBranchFor(9));
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchB, 10));
+    }
+
+    [Fact]
+    public void The_console_branch_change_forgets_the_old_branchs_skills_and_needs_the_advanced_level_outside_a_run()
+    {
+        var tree = NewTree();
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.ChangeBranch(SkillSection.BranchA, 9, runActive: false, out _));
+        Assert.Equal(SkillTreeResult.NotABranch, tree.ChangeBranch(SkillSection.Base, 10, runActive: false, out _));
+        Assert.Equal(SkillTreeResult.RunActive, tree.ChangeBranch(SkillSection.BranchA, 10, runActive: true, out _));
+        Assert.Null(tree.Branch);
+
+        Assert.Equal(SkillTreeResult.Done, tree.ChangeBranch(SkillSection.BranchA, 10, runActive: false, out var none));
+        Assert.Empty(none);
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.wall", 10, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.stomp", 10, Lots));
+        var revision = tree.Revision;
+        Assert.Equal(SkillTreeResult.Done, tree.ChangeBranch(SkillSection.BranchB, 10, runActive: false, out var forgotten));
+        Assert.Equal(["warrior.wall"], forgotten);
+        Assert.Equal(SkillSection.BranchB, tree.Branch);
+        Assert.False(tree.IsLearned("warrior.wall"));
+        Assert.True(tree.IsLearned("warrior.stomp"));
+        Assert.Equal(1, tree.PointsSpent);
+        Assert.True(tree.Revision > revision);
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.flurry", 10, Lots));
+
+        // Clearing it needs no level; the game's own choice is then open again.
+        Assert.Equal(SkillTreeResult.Done, tree.ChangeBranch(null, 1, runActive: false, out forgotten));
+        Assert.Equal(["warrior.flurry"], forgotten);
+        Assert.Null(tree.Branch);
+        Assert.Equal(SkillTreeResult.Done, tree.CanChooseBranch(SkillSection.BranchA, 10));
+    }
+
+    [Fact]
+    public void Dropping_to_level_10_or_above_keeps_the_branch()
+    {
+        var tree = NewTree();
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchA, 12));
+        var revision = tree.Revision;
+        Assert.False(tree.KeepBranchFor(10));
+        Assert.Equal(SkillSection.BranchA, tree.Branch);
+        Assert.Equal(revision, tree.Revision);
+        Assert.False(NewTree().KeepBranchFor(1));
+    }
+
+    [Fact]
     public void The_branch_can_be_chosen_once_and_only_from_level_10()
     {
         var tree = NewTree();
@@ -246,11 +305,55 @@ public class SkillTreeTests
         Assert.Equal(2, tree.Find("warrior.rise")!.Rank);
 
         Assert.Equal(1, running.Rank);
-        Assert.All(running.Hits, h => Assert.StartsWith("warrior.rise.r1.", h.AttackId));
+        Assert.Equal("warrior.rise.r1", running.Name);
 
         Assert.True(tree.TryResolve("warrior.rise", out var next));
         Assert.Equal(2, next.Rank);
-        Assert.All(next.Hits, h => Assert.StartsWith("warrior.rise.r2.", h.AttackId));
+        Assert.Equal("warrior.rise.r2", next.Name);
+        // The same hit keeps its id across the ranks.
+        Assert.Equal(running.Hits.Select(h => h.AttackId), next.Hits.Select(h => h.AttackId));
+    }
+
+    [Fact]
+    public void A_use_snapshot_keeps_its_numbers_when_the_rank_changes_before_it_ends()
+    {
+        var tree = WithLunge();
+        Assert.True(tree.TryResolve("warrior.lunge", out var running));
+        var before = (string.Join(",", running.Hits.Select(h => h.Hit.Damage)), running.MpCost, running.CooldownTicks, running.Hits.Count);
+        // Ranks 2 to 4 raise the damage, lower the cooldown and add a hit (the lunge sample's rows).
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.lunge", 3, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.lunge", 3, Lots));
+        Assert.Equal(SkillTreeResult.Done, tree.Pick("warrior.lunge", "wide"));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.lunge", 3, Lots));
+        Assert.Equal(before, (string.Join(",", running.Hits.Select(h => h.Hit.Damage)), running.MpCost, running.CooldownTicks, running.Hits.Count));
+        Assert.Equal("20,15", before.Item1);
+
+        Assert.True(tree.TryResolve("warrior.lunge", out var next));
+        Assert.Equal(4, next.Rank);
+        Assert.Equal([22, 17, 10], next.Hits.Select(h => h.Hit.Damage));
+        Assert.Equal(270, next.CooldownTicks);
+        Assert.Equal(running.Hits[0].Hit.HitboxSize * 1.5f, next.Hits[0].Hit.HitboxSize);
+    }
+
+    private sealed record Plus5 : SkillEffect
+    {
+        public override SkillHit Hit(SkillData skill, SkillHit hit) => hit with { Damage = hit.Damage + 5 };
+    }
+
+    [Fact]
+    public void Effects_reach_the_next_start_and_leave_a_running_snapshot()
+    {
+        var tree = WithLunge();
+        Assert.True(tree.TryResolve("warrior.lunge", out var running));
+        var revision = tree.Revision;
+        tree.SetEffects([new Plus5()]);
+        Assert.True(tree.Revision > revision);
+        Assert.Equal([20, 15], running.Hits.Select(h => h.Hit.Damage));
+        Assert.True(tree.TryResolve("warrior.lunge", out var next));
+        Assert.Equal([25, 20], next.Hits.Select(h => h.Hit.Damage));
+        tree.SetEffects([]);
+        Assert.True(tree.TryResolve("warrior.lunge", out var plain));
+        Assert.Equal([20, 15], plain.Hits.Select(h => h.Hit.Damage));
     }
 
     [Fact]

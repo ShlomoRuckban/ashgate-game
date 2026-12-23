@@ -47,13 +47,14 @@ Refined in M5.0: the tasks, acceptance criteria and dependencies are in [`M5-ski
 - M6.4: Enhancement with falling success rates; failure never destroys the item.
 - M6.5: Rune board: about 9 slots, skill-specific runes, set bonuses at 3/4/5/6 with a preview, rarity effects, Mythic skill changes.
 - M6.6: Per-player end-of-dungeon reward chests (count from the grade), loot straight into the player's inventory.
+- For M6.0 to ask SR: whether the skill tree reset (free in M5) costs something once the economy exists. Equipped items feed skill numbers through M5.1d's use snapshot.
 
 ## M7: Backend (`ashgate-backend`) and persistence
 
 - M7.1: Accounts with a dev login; Steam login designed but not wired.
 - M7.2: Roles: Admin, Dev, Moderator, Player.
 - M7.3: Characters, inventory, equipment, runes and progress in PostgreSQL, behind an OpenAPI contract.
-- M7.4: The game talks to the backend through a generated or hand-written client that matches the contract.
+- M7.4: The game talks to the backend through a generated or hand-written client that matches the contract. Refined in [`M7-backend.md`](M7-backend.md); the rest of M7 is planned in `ashgate-backend/docs/plan/M7-backend.md`.
 - M7.5: Server-authoritative saving: only game servers can write progress.
 
 ## M8: Online

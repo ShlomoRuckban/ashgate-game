@@ -256,6 +256,7 @@ Steps = [SubResource("Resource_p3_eruption"), SubResource("Resource_p3_quake"), 
 [resource]
 script = ExtResource("1_boss")
 DisplayName = "Ashen Regent"
+KillExp = 100
 BodyRadius = 1.0
 BreakGauge = 300
 BrokenTicks = 240

@@ -233,6 +233,19 @@ public class HitFeedbackRulesTests
     }
 
     [Fact]
+    public void A_landed_hit_on_a_target_with_no_hp_to_lose_shows_no_number_but_a_floor_held_zero_does()
+    {
+        var zero = Event(Player, HitOutcome.Hit) with { Damage = 0 };
+        // The emptied dummy: no number, but its spark and shake stay.
+        var empty = zero with { TargetHadNoHp = true };
+        Assert.False(HitFeedbackRules.ShowsNumber(empty, Player));
+        Assert.True(HitFeedbackRules.ShowsImpact(empty));
+        Assert.Equal(0.05f, HitFeedbackRules.ShakeStrength(empty, Player, Tuning));
+        // A boss held at a phase floor still has HP: its 0 shows, so the player knows to stop.
+        Assert.True(HitFeedbackRules.ShowsNumber(zero, Player));
+    }
+
+    [Fact]
     public void Only_landed_hits_by_the_local_player_shake()
     {
         Assert.Equal(0.05f, HitFeedbackRules.ShakeStrength(Event(Player, HitOutcome.Hit), Player, Tuning));

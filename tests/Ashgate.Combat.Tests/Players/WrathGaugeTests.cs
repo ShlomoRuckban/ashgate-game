@@ -6,7 +6,10 @@ namespace Ashgate.Combat.Tests.Players;
 
 public class WrathGaugeTests
 {
-    private static readonly WrathTuning Tuning = new() { Max = 1000, DealtPerHp = 2, TakenPerHp = 5, PerfectGuardPerHp = 3 };
+    private static readonly WrathTuning Tuning = new()
+    {
+        Max = 1000, DealtPerHp = 2, TakenPerHp = 5, PerfectGuardRollMin = 50, PerfectGuardRollMax = 100,
+    };
 
     private static WrathGauge Unlocked(WrathTuning? tuning = null)
     {
@@ -15,14 +18,14 @@ public class WrathGaugeTests
         return gauge;
     }
 
-    /// <summary>A hit taken with no guard press, not lethal, outside the player's ultimate unless said.</summary>
-    private static bool Taken(WrathGauge gauge, HitOutcome outcome, int hp, long press = -1, bool killed = false, bool duringOwnUltimate = false) =>
-        gauge.OnHitTaken(outcome, hp, press, killed, duringOwnUltimate);
+    /// <summary>A hit taken, not lethal, outside the player's ultimate, with no perfect-guard roll unless said.</summary>
+    private static bool Taken(WrathGauge gauge, HitOutcome outcome, int hp, int roll = 0, bool killed = false, bool duringOwnUltimate = false) =>
+        gauge.OnHitTaken(outcome, hp, killed, duringOwnUltimate, roll);
 
     private static WrathGauge Full()
     {
         var gauge = Unlocked();
-        Assert.True(gauge.OnHitDealt(500, byUltimate: false));
+        Assert.True(gauge.OnHitDealt(500));
         return gauge;
     }
 
@@ -41,7 +44,7 @@ public class WrathGaugeTests
     public void Locked_nothing_fills()
     {
         var gauge = new WrathGauge(Tuning);
-        Assert.False(gauge.OnHitDealt(10_000, byUltimate: false));
+        Assert.False(gauge.OnHitDealt(10_000));
         Assert.False(Taken(gauge, HitOutcome.Hit, 100));
         Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 0));
         Assert.Equal(0, gauge.Current);
@@ -61,7 +64,7 @@ public class WrathGaugeTests
     public void Unlocking_again_keeps_the_gauge()
     {
         var gauge = Unlocked();
-        gauge.OnHitDealt(100, byUltimate: false);
+        gauge.OnHitDealt(100);
         gauge.Unlock();
         Assert.Equal(200, gauge.Current);
     }
@@ -85,7 +88,7 @@ public class WrathGaugeTests
     public void Dealt_damage_fills_at_its_rate()
     {
         var gauge = Unlocked();
-        Assert.False(gauge.OnHitDealt(30, byUltimate: false));
+        Assert.False(gauge.OnHitDealt(30));
         Assert.Equal(60, gauge.Current);
     }
 
@@ -103,7 +106,7 @@ public class WrathGaugeTests
     public void It_stops_at_max()
     {
         var gauge = Unlocked();
-        Assert.True(gauge.OnHitDealt(10_000, byUltimate: false));
+        Assert.True(gauge.OnHitDealt(10_000));
         Assert.Equal(1000, gauge.Current);
         Assert.True(gauge.IsFull);
         Assert.False(Taken(gauge, HitOutcome.Hit, 50));
@@ -114,13 +117,13 @@ public class WrathGaugeTests
     public void It_reports_full_on_the_exact_hit_that_fills_it()
     {
         var gauge = Unlocked();
-        Assert.False(gauge.OnHitDealt(499, byUltimate: false));
+        Assert.False(gauge.OnHitDealt(499));
         Assert.Equal(998, gauge.Current);
         Assert.False(gauge.IsFull);
-        Assert.True(gauge.OnHitDealt(1, byUltimate: false));
+        Assert.True(gauge.OnHitDealt(1));
         Assert.True(gauge.IsFull);
         // Further hits on a full gauge don't report filling again.
-        Assert.False(gauge.OnHitDealt(1, byUltimate: false));
+        Assert.False(gauge.OnHitDealt(1));
     }
 
     [Fact]
@@ -140,7 +143,7 @@ public class WrathGaugeTests
         var gauge = Unlocked();
         var removed = target.TakeDamage(50, 2);
         Assert.Equal(10, removed);
-        gauge.OnHitDealt(removed, byUltimate: false);
+        gauge.OnHitDealt(removed);
         Assert.Equal(10 * Tuning.DealtPerHp, gauge.Current);
     }
 
@@ -153,11 +156,11 @@ public class WrathGaugeTests
 
         var removed = boss.TakeDamage(50, 2);
         Assert.Equal(20, removed);
-        gauge.OnHitDealt(removed, byUltimate: false);
+        gauge.OnHitDealt(removed);
         Assert.Equal(20 * Tuning.DealtPerHp, gauge.Current);
 
         // At the floor a hit removes nothing and fills nothing.
-        gauge.OnHitDealt(boss.TakeDamage(50, 3), byUltimate: false);
+        gauge.OnHitDealt(boss.TakeDamage(50, 3));
         Assert.Equal(20 * Tuning.DealtPerHp, gauge.Current);
     }
 
@@ -193,49 +196,41 @@ public class WrathGaugeTests
     }
 
     [Fact]
-    public void A_perfect_guard_fills_per_hp_it_stopped()
+    public void A_perfect_guard_fills_by_its_roll_whatever_hp_it_stopped()
     {
         var gauge = Unlocked();
-        Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 40, press: 100));
-        Assert.Equal(40 * Tuning.PerfectGuardPerHp, gauge.Current);
+        Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 40, roll: 70));
+        Assert.Equal(70, gauge.Current);
+        Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 0, roll: 55));
+        Assert.Equal(125, gauge.Current);
     }
 
     [Fact]
-    public void A_perfect_guard_never_beats_taking_the_hit_at_the_default_rates()
-    {
-        var d = new WrathTuning();
-        Assert.True(d.PerfectGuardPerHp <= d.TakenPerHp);
-    }
-
-    [Fact]
-    public void A_perfect_guard_pays_once_per_guard_press()
+    public void Every_perfect_guard_pays_even_on_the_same_guard_press()
     {
         var gauge = Unlocked();
-        Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 40, press: 100));
-        // A second hit stopped by the same press pays nothing.
-        Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 40, press: 100));
-        Assert.Equal(40 * Tuning.PerfectGuardPerHp, gauge.Current);
-        // A new press pays again.
-        Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 10, press: 130));
-        Assert.Equal(50 * Tuning.PerfectGuardPerHp, gauge.Current);
+        Taken(gauge, HitOutcome.PerfectGuard, 40, roll: 60);
+        Taken(gauge, HitOutcome.PerfectGuard, 40, roll: 60);
+        Taken(gauge, HitOutcome.PerfectGuard, 40, roll: 60);
+        Assert.Equal(180, gauge.Current);
     }
 
     [Fact]
-    public void A_perfect_guard_without_a_press_pays_nothing()
+    public void A_perfect_guard_with_no_roll_pays_nothing()
     {
         var gauge = Unlocked();
         Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 40));
+        Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 40, roll: -30));
         Assert.Equal(0, gauge.Current);
     }
 
     [Fact]
-    public void A_perfect_guard_while_locked_does_not_use_up_the_press()
+    public void A_perfect_guard_while_locked_fills_nothing()
     {
         var gauge = new WrathGauge(Tuning);
-        Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 40, press: 100));
+        Assert.False(Taken(gauge, HitOutcome.PerfectGuard, 40, roll: 100));
         gauge.Unlock();
-        Taken(gauge, HitOutcome.PerfectGuard, 40, press: 100);
-        Assert.Equal(40 * Tuning.PerfectGuardPerHp, gauge.Current);
+        Assert.Equal(0, gauge.Current);
     }
 
     [Fact]
@@ -243,12 +238,12 @@ public class WrathGaugeTests
     {
         var life = new PlayerLife(1, new PlayerLifeTuning { MaxHp = 40 });
         var gauge = Unlocked();
-        gauge.OnHitDealt(400, byUltimate: false);
+        gauge.OnHitDealt(400);
         Assert.Equal(800, gauge.Current);
 
         var events = life.TakeDamage(100, 1, null);
         Assert.True((events & LifeEvents.Died) != 0);
-        Assert.False(gauge.OnHitTaken(HitOutcome.Hit, life.LastDamageTaken, -1, killed: (events & LifeEvents.Died) != 0, duringOwnUltimate: false));
+        Assert.False(gauge.OnHitTaken(HitOutcome.Hit, life.LastDamageTaken, killed: (events & LifeEvents.Died) != 0, duringOwnUltimate: false));
         Assert.Equal(0, gauge.Current);
         Assert.False(gauge.IsFull);
     }
@@ -257,19 +252,19 @@ public class WrathGaugeTests
     public void A_killing_blow_that_would_fill_it_does_not_leave_it_full()
     {
         var gauge = Unlocked();
-        gauge.OnHitDealt(499, byUltimate: false);
+        gauge.OnHitDealt(499);
         Assert.False(Taken(gauge, HitOutcome.Hit, 200, killed: true));
         Assert.Equal(0, gauge.Current);
     }
 
     [Theory]
-    [InlineData(HitOutcome.Hit, -1)]
-    [InlineData(HitOutcome.GuardBroken, -1)]
+    [InlineData(HitOutcome.Hit, 0)]
+    [InlineData(HitOutcome.GuardBroken, 0)]
     [InlineData(HitOutcome.PerfectGuard, 100)]
-    public void Hits_taken_during_the_players_own_ultimate_fill_nothing(HitOutcome outcome, long press)
+    public void Hits_taken_during_the_players_own_ultimate_fill_nothing(HitOutcome outcome, int roll)
     {
         var gauge = Unlocked();
-        Assert.False(Taken(gauge, outcome, 40, press, duringOwnUltimate: true));
+        Assert.False(Taken(gauge, outcome, 40, roll, duringOwnUltimate: true));
         Assert.Equal(0, gauge.Current);
     }
 
@@ -277,7 +272,7 @@ public class WrathGaugeTests
     public void Hits_of_the_ultimate_fill_nothing()
     {
         var gauge = Unlocked();
-        Assert.False(gauge.OnHitDealt(400, byUltimate: true));
+        Assert.False(gauge.OnHitDealt(400, fills: false));
         Assert.Equal(0, gauge.Current);
     }
 
@@ -285,8 +280,8 @@ public class WrathGaugeTests
     public void Negative_or_zero_hp_fills_nothing()
     {
         var gauge = Unlocked();
-        Assert.False(gauge.OnHitDealt(-50, byUltimate: false));
-        Assert.False(gauge.OnHitDealt(0, byUltimate: false));
+        Assert.False(gauge.OnHitDealt(-50));
+        Assert.False(gauge.OnHitDealt(0));
         Assert.False(Taken(gauge, HitOutcome.Hit, -50));
         Assert.Equal(0, gauge.Current);
     }
@@ -305,7 +300,7 @@ public class WrathGaugeTests
     public void Using_it_is_refused_when_not_full()
     {
         var gauge = Unlocked();
-        gauge.OnHitDealt(499, byUltimate: false);
+        gauge.OnHitDealt(499);
         Assert.False(gauge.TryUse());
         Assert.Equal(998, gauge.Current);
         Assert.False(Unlocked().TryUse());
@@ -327,14 +322,34 @@ public class WrathGaugeTests
         Assert.Equal(0, gauge.Current);
         Assert.False(gauge.IsFull);
         Assert.True(gauge.IsUnlocked);
-        Assert.True(gauge.OnHitDealt(500, byUltimate: false));
+        Assert.True(gauge.OnHitDealt(500));
+    }
+
+    [Fact]
+    public void Locking_empties_and_hides_it()
+    {
+        var gauge = Full();
+        gauge.Lock();
+        Assert.False(gauge.IsUnlocked);
+        Assert.Equal(0, gauge.Current);
+        Assert.False(gauge.OnHitDealt(500));
+        gauge.Unlock();
+        Assert.Equal(0, gauge.Current);
+    }
+
+    [Fact]
+    public void The_fraction_follows_the_points()
+    {
+        var gauge = Unlocked();
+        gauge.OnHitDealt(125);
+        Assert.Equal(0.25f, gauge.Fraction);
     }
 
     [Fact]
     public void Large_hits_do_not_overflow()
     {
         var gauge = Unlocked(new WrathTuning { Max = WrathTuning.MaxMax, DealtPerHp = WrathTuning.MaxPerHp });
-        Assert.True(gauge.OnHitDealt(int.MaxValue, byUltimate: false));
+        Assert.True(gauge.OnHitDealt(int.MaxValue));
         Assert.Equal(WrathTuning.MaxMax, gauge.Current);
     }
 

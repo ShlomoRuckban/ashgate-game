@@ -64,7 +64,8 @@ public sealed class SkillDataLoadedScenario : Scenario
 
 /// <summary>
 /// S+LMB fires the launcher: it pays its MP cost and starts its cooldown on that tick. A second S+LMB inside the cooldown
-/// is a basic L1 and pays nothing. Once the cooldown is over, an S+LMB with MP one short of the cost is a basic L1 too.
+/// starts nothing (no basic attack either) and pays nothing. Once the cooldown is over, an S+LMB with MP one short of the
+/// cost starts nothing too.
 /// </summary>
 public sealed class LauncherSpendsMpScenario : Scenario
 {
@@ -80,6 +81,8 @@ public sealed class LauncherSpendsMpScenario : Scenario
     private int _shortMp = -1;
     private int _afterShortMp = -1;
     private int _afterCooldownMp = -1;
+    private bool _cooldownTapUsedUp;
+    private bool _shortTapUsedUp;
 
     public override string Name => "launcher_spends_mp";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
@@ -98,20 +101,21 @@ public sealed class LauncherSpendsMpScenario : Scenario
                 return _w.Launches.Count == 1 && _launchMp == SkillBench.Progress(ctx).User.Mp.Max - launcher.MpCost
                     && _launchCooldown == launcher.CooldownTicks;
             })
-            .Check(Last, "the S+LMB inside the cooldown was a basic L1 and paid nothing", ctx =>
+            .Check(Last, "the S+LMB inside the cooldown reached gameplay, was used up and paid nothing", ctx =>
             {
-                var l1 = _w.Attacks.Starts.Where(a => a.Frame == _cooldownTapAt + AttackWatch.InputLatency).ToList();
-                ctx.Log($"tap on {_cooldownTapAt}, starts {string.Join(", ", _w.Attacks.Starts.Select(a => $"{PlayerController.StepName(a.Step)}@{a.Frame}"))}, MP {_cooldownTapMp} -> {_afterCooldownMp}");
-                return _cooldownTapAt > 0 && l1.Count == 1 && l1[0].Step == new ChainStep(AttackButton.Left, 1) && _afterCooldownMp >= _cooldownTapMp;
+                ctx.Log($"tap on {_cooldownTapAt} (seen and used up {_cooldownTapUsedUp}), MP {_cooldownTapMp} -> {_afterCooldownMp}");
+                return _cooldownTapAt > 0 && _cooldownTapUsedUp && _afterCooldownMp >= _cooldownTapMp;
             })
-            .Check(Last, "the S+LMB with MP one short, off cooldown, was a basic L1 and paid nothing", ctx =>
+            .Check(Last, "the S+LMB with MP one short, off cooldown, reached gameplay, was used up and paid nothing", ctx =>
             {
-                var l1 = _w.Attacks.Starts.Where(a => a.Frame == _shortTapAt + AttackWatch.InputLatency).ToList();
-                ctx.Log($"short tap on {_shortTapAt} with MP {_shortMp}, MP after {_afterShortMp}");
-                return _shortTapAt > 0 && _shortMp == SkillBench.Launcher(ctx).MpCost - 1
-                    && l1.Count == 1 && l1[0].Step == new ChainStep(AttackButton.Left, 1) && _afterShortMp == _shortMp;
+                ctx.Log($"short tap on {_shortTapAt} with MP {_shortMp} (seen and used up {_shortTapUsedUp}), MP after {_afterShortMp}");
+                return _shortTapAt > 0 && _shortMp == SkillBench.Launcher(ctx).MpCost - 1 && _shortTapUsedUp && _afterShortMp == _shortMp;
             })
-            .Check(Last, "only the first S+LMB launched", _ => _w.Launches.Count == 1)
+            .Check(Last, "only the first S+LMB launched, and no basic attack started at all", ctx =>
+            {
+                ctx.Log($"launches {_w.Launches.Count}; starts {string.Join(", ", _w.Attacks.Starts.Select(a => $"{PlayerController.StepName(a.Step)}@{a.Frame}"))}");
+                return _w.Launches.Count == 1 && _w.Attacks.Starts.Count == 0;
+            })
             .End(Last);
     }
 
@@ -131,7 +135,11 @@ public sealed class LauncherSpendsMpScenario : Scenario
             _cooldownTapMp = mp.Current;
             _w.TapLaunch(ctx);
         }
-        if (ctx.Frame == _cooldownTapAt + AttackWatch.InputLatency) _afterCooldownMp = mp.Current;
+        if (ctx.Frame == _cooldownTapAt + AttackWatch.InputLatency)
+        {
+            _afterCooldownMp = mp.Current;
+            _cooldownTapUsedUp = ClickSeenAndUsedUp(ctx);
+        }
         if (_shortTapAt < 0 && _cooldownTapAt > 0 && ctx.Frame > _cooldownTapAt + 2 && player.Motor.LauncherCooldownLeft == 0 && !player.Motor.Chain.IsAttacking)
         {
             _shortTapAt = ctx.Frame;
@@ -140,7 +148,19 @@ public sealed class LauncherSpendsMpScenario : Scenario
             _shortMp = mp.Current;
             _w.TapLaunch(ctx);
         }
-        if (ctx.Frame == _shortTapAt + AttackWatch.InputLatency) _afterShortMp = mp.Current;
+        if (ctx.Frame == _shortTapAt + AttackWatch.InputLatency)
+        {
+            _afterShortMp = mp.Current;
+            _shortTapUsedUp = ClickSeenAndUsedUp(ctx);
+        }
+    }
+
+    // On the frame a tap is seen: the S+LMB click reached gameplay and the motor used it up on that tick, so no click waits.
+    private static bool ClickSeenAndUsedUp(ScenarioContext ctx)
+    {
+        var pi = AttackWatch.Pi(ctx);
+        return pi.Frame.Presses.Any(p => p.Kind == CommandKind.AttackLeft)
+            && !pi.Buffer.TryPeekNewest(pi.BufferTick, c => c.Kind == CommandKind.AttackLeft, out _);
     }
 }
 
@@ -314,37 +334,70 @@ public sealed class SkillProgressSurvivesScenesScenario : Scenario
 
 #if DEBUG
 /// <summary>
-/// The console's <c>learn</c> raises the launcher's rank while it runs: the running launcher keeps its rank 1 attack id
-/// (its hit on the dummy carries it), the cooldown and MP go on as they were, and the next launcher is rank 2 with the
-/// rank 2 id. Once the first launcher is over, only the rank 2 hitbox is left.
+/// The console's <c>learn</c> raises the launcher's rank while it runs, with a test copy of the launcher whose rank 2 has
+/// its own damage, MP cost and cooldown: the running launcher keeps its use snapshot (its hit deals rank 1's damage and
+/// its cooldown keeps counting down from rank 1's), the next launcher deals rank 2's damage, pays rank 2's MP and starts
+/// rank 2's cooldown, and the hitbox is never swapped.
 /// </summary>
 public sealed class LearnWhileLauncherRunsScenario : Scenario
 {
     private const int Begin = 20;
     private const int Last = 700;
+    private const int Rank2Damage = 20;
+    private const int Rank2Mp = 15;
+    private const int Rank2Cooldown = 100;
+    private const int CooldownLook = 30;
 
     private readonly LaunchWatch _w = new();
-    private string _r1 = "";
+    private string _attackId = "";
+    private int _rank1Damage = -1;
+    private Hitbox? _box;
+    private string _ids = "";
     private int _learnFrame = -1;
     private string _learnResult = "";
     private int _cooldownAtLearn = -1;
     private int _cooldownAfterLearn = -1;
     private int _mpAtLearn = -1;
     private int _mpAfterLearn = -1;
-    private string _firstHitboxesAfter = "";
+    private string _boxAfterLearn = "";
+    private int _cooldownLater = -1;
+    private int _rank1Cooldown = -1;
     private int _secondAt = -1;
     private string _secondSkill = "";
+    private int _secondMp = -1;
+    private int _secondCooldown = -1;
 
     public override string Name => "learn_while_launcher_runs";
     public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     public override void Build(ScenarioScript s)
     {
-        s.At(0, ctx => _w.Setup(ctx), "player 1 m in front of the dummy");
-        s.Check(Begin - 1, "the launcher is rank 1", ctx =>
+        s.At(0, ctx =>
         {
-            _r1 = LaunchWatch.Player(ctx).LauncherAttackId;
-            return SkillBench.Launcher(ctx).Rank == 1;
+            var player = LaunchWatch.Player(ctx);
+            var skills = SkillCatalog.Current.SkillsOf(SkillSession.DefaultClass)
+                .Select(k => k.Id == player.LaunchSkillId
+                    ? k with { Ranks = [new SkillRank { HitDamage = [Rank2Damage], MpCost = Rank2Mp, CooldownTicks = Rank2Cooldown }] }
+                    : k)
+                .ToList();
+            var record = SkillSession.Replace(player.PlayerId, skills);
+            if (record.Problems.Any()) throw new ScenarioFailure($"test record: {string.Join(" | ", record.Problems)}");
+            player.ReloadSkills();
+            if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
+            _w.Setup(ctx);
+        }, "a launcher with its own rank 2 numbers; player 1 m in front of the dummy");
+        s.Check(Begin - 1, "the launcher is rank 1 with its own hitbox", ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            _attackId = player.LauncherAttackId;
+            var rank1 = SkillBench.Launcher(ctx);
+            _rank1Damage = rank1.Hits[0].Hit.Damage;
+            _rank1Cooldown = rank1.CooldownTicks;
+            _box = player.SkillHitboxOf(_attackId);
+            _ids = string.Join(",", player.SkillHitboxIds.OrderBy(i => i));
+            ctx.Log($"rank 1: damage {_rank1Damage}, MP {rank1.MpCost}, cooldown {_rank1Cooldown}; hitboxes {_ids}");
+            return rank1.Rank == 1 && _box is not null && _rank1Damage > 0 && _rank1Damage != Rank2Damage
+                && rank1.MpCost != Rank2Mp && _rank1Cooldown - CooldownLook > Rank2Cooldown;
         });
         LaunchWatch.EveryFrame(s, _w, Begin, Last, Drive);
         s.Check(Last, "learn raised the launcher to rank 2 during its startup", ctx =>
@@ -352,28 +405,32 @@ public sealed class LearnWhileLauncherRunsScenario : Scenario
                 ctx.Log($"learn on {_learnFrame}: {_learnResult}");
                 return _learnFrame > 0 && SkillBench.Progress(ctx).Tree.Find(LaunchWatch.Player(ctx).LaunchSkillId)?.Rank == 2;
             })
-            .Check(Last, "the running launcher's hit kept the rank 1 id", ctx =>
+            .Check(Last, "the running launcher's hit dealt rank 1's damage", ctx =>
             {
-                ctx.Log($"hits: {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId}@{h.Hit.Tick}"))}");
-                return _w.Hits.Count >= 1 && _w.Hits[0].Hit.AttackId == _r1 && _r1.Contains(".r1.");
+                ctx.Log($"hits: {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId} {h.Hit.Damage}@{h.Hit.Tick}"))}");
+                return _w.Hits.Count >= 1 && _w.Hits[0].Hit.AttackId == _attackId && _w.Hits[0].Hit.Damage == _rank1Damage;
             })
             .Check(Last, "the cooldown and MP went on as they were", ctx =>
             {
-                ctx.Log($"cooldown {_cooldownAtLearn} -> {_cooldownAfterLearn}, MP {_mpAtLearn} -> {_mpAfterLearn}");
-                return _cooldownAtLearn > 0 && _cooldownAfterLearn == _cooldownAtLearn - 1 && _mpAfterLearn >= _mpAtLearn;
+                ctx.Log($"cooldown {_cooldownAtLearn} -> {_cooldownAfterLearn}, {_cooldownLater} after {CooldownLook} frames; MP {_mpAtLearn} -> {_mpAfterLearn}");
+                // Hit-stop may hold the countdown, never speed it up; a restart from rank 2's cooldown would be below rank 1's minus 30.
+                return _cooldownAtLearn == _rank1Cooldown && _cooldownAfterLearn == _cooldownAtLearn - 1 && _mpAfterLearn >= _mpAtLearn
+                    && _cooldownLater >= _rank1Cooldown - CooldownLook && _cooldownLater < _rank1Cooldown;
             })
-            .Check(Last, "after the first launcher only the rank 2 hitbox was left", ctx =>
+            .Check(Last, "the launcher kept the same hitbox and attack id through the rank change", ctx =>
             {
-                ctx.Log($"hitboxes after the first launcher: {_firstHitboxesAfter}");
-                var r2 = LaunchWatch.Player(ctx).LauncherAttackId;
-                return r2.Contains(".r2.") && _firstHitboxesAfter == r2;
+                var player = LaunchWatch.Player(ctx);
+                ctx.Log($"after learn: {_boxAfterLearn}; now id {player.LauncherAttackId}");
+                return _boxAfterLearn == "same" && ReferenceEquals(player.SkillHitboxOf(_attackId), _box)
+                    && string.Join(",", player.SkillHitboxIds.OrderBy(i => i)) == _ids && player.LauncherAttackId == _attackId;
             })
-            .Check(Last, "the next launcher was rank 2 and hit with the rank 2 id", ctx =>
+            .Check(Last, "the next launcher was rank 2: rank 2's damage, MP and cooldown", ctx =>
             {
-                var r2 = LaunchWatch.Player(ctx).LauncherAttackId;
-                ctx.Log($"second launch tapped on {_secondAt}, ran {_secondSkill}");
+                var max = SkillBench.Progress(ctx).User.Mp.Max;
+                ctx.Log($"second launch tapped on {_secondAt} with full MP {max}, ran {_secondSkill}: MP {_secondMp}, cooldown {_secondCooldown}");
                 return _w.Launches.Count == 2 && LaunchWatch.Player(ctx).LaunchSkill is { Rank: 2 } now && _secondSkill == now.Name
-                    && _w.Hits.Count >= 2 && _w.Hits[^1].Hit.AttackId == r2;
+                    && _w.Hits.Count >= 2 && _w.Hits[^1].Hit.AttackId == _attackId && _w.Hits[^1].Hit.Damage == Rank2Damage
+                    && _secondMp == max - Rank2Mp && _secondCooldown == Rank2Cooldown;
             })
             .Check(Last, "forget puts the basic-set launcher back at rank 1 with its point refunded, and learn 1 charges nothing", ctx =>
             {
@@ -398,7 +455,9 @@ public sealed class LearnWhileLauncherRunsScenario : Scenario
         {
             _cooldownAfterLearn = player.Motor.LauncherCooldownLeft;
             _mpAfterLearn = progress.User.Mp.Current;
+            _boxAfterLearn = ReferenceEquals(player.SkillHitboxOf(_attackId), _box) ? "same" : "swapped";
         }
+        if (_learnFrame > 0 && ctx.Frame == _learnFrame + CooldownLook) _cooldownLater = player.Motor.LauncherCooldownLeft;
         if (_learnFrame < 0 && player.LastEvents.HasFlag(MotorEvents.LauncherStarted))
         {
             _learnFrame = ctx.Frame;
@@ -409,27 +468,144 @@ public sealed class LearnWhileLauncherRunsScenario : Scenario
             _learnResult = $"{(result.Ok ? "ok" : "error")}: {result.Message}";
             if (!result.Ok) ScenarioContext.Fail($"learn failed: {result.Message}");
         }
-        if (_learnFrame > 0 && _firstHitboxesAfter == "" && _w.Launches.Count == 1 && !player.Motor.Chain.IsLauncher)
-            _firstHitboxesAfter = string.Join(",", player.SkillHitboxIds.OrderBy(i => i));
         if (_secondAt < 0 && _w.Launches.Count == 1 && player.Motor.CanLaunch && !player.Motor.Chain.IsAttacking
             && LaunchWatch.Dummy(ctx).State.State == Combat.Targets.TargetState.Standing)
         {
             _secondAt = ctx.Frame;
+            // Full MP: regen stops at the max, so the start frame shows exactly what the launch paid.
+            progress.User.Mp.Refill();
             _w.TapLaunch(ctx);
         }
-        if (_w.Launches.Count == 2 && _secondSkill == "") _secondSkill = player.Motor.Chain.Skill?.Name ?? "none";
+        if (_w.Launches.Count == 2 && _secondSkill == "")
+        {
+            _secondSkill = player.Motor.Chain.Skill?.Name ?? "none";
+            _secondMp = progress.User.Mp.Current;
+            _secondCooldown = player.Motor.LauncherCooldownLeft;
+        }
     }
 }
 #endif
 
 /// <summary>
-/// A long press under hit-stop: with a test long-press skill on A+LMB learned, the player holds A and LMB in front of the
+/// A use sets its hitbox up from its snapshot: with a test copy of the launcher whose rank 2 milestone offers a 1.5 times
+/// hitbox, raised to rank 2 with that pick, the player stands where only the bigger box reaches the dummy. The launcher's
+/// physics box, while live, has the snapshot's size and centre, and its hit lands. After a reset clears the pick, the
+/// next launcher's live box is back at the data's size and, from the same spot, misses.
+/// </summary>
+public sealed class SkillUseSetsHitboxShapeScenario : Scenario
+{
+    private const int Begin = 20;
+    private const int Last = 420;
+    private const string WideId = "wide";
+    private const float Gap = 2.05f;
+
+    private static readonly Vector3 At = new(0, 0, -3f + Gap);
+
+    private readonly LaunchWatch _w = new();
+    private Vector3 _definitionSize;
+    private Vector3 _definitionCentre;
+    private Vector3 _useSize;
+    private Vector3 _useCentre;
+    private string _live = "";
+    private int _resetAt = -1;
+    private int _secondAt = -1;
+    private string _secondLive = "";
+
+    public override string Name => "skill_use_sets_hitbox_shape";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    private static Vector3 ToGodot(System.Numerics.Vector3 v) => new(v.X, v.Y, v.Z);
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            var skills = SkillCatalog.Current.SkillsOf(SkillSession.DefaultClass)
+                .Select(k => k.Id == player.LaunchSkillId
+                    ? k with
+                    {
+                        Ranks = [],
+                        Milestones = [new SkillMilestone { Rank = 2, Options = [new() { Id = WideId, HitboxScale = 1.5f }, new() { Id = "narrow", HitboxScale = 0.8f }] }],
+                    }
+                    : k)
+                .ToList();
+            var record = SkillSession.Replace(player.PlayerId, skills);
+            if (record.Problems.Any()) throw new ScenarioFailure($"test record: {string.Join(" | ", record.Problems)}");
+            var up = record.Tree.RankUp(player.LaunchSkillId, 99, 99);
+            var pick = record.Tree.Pick(player.LaunchSkillId, WideId);
+            if (up != SkillTreeResult.Done || pick != SkillTreeResult.Done) throw new ScenarioFailure($"rank up {up}, pick {pick}");
+            player.ReloadSkills();
+            if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
+            _w.Setup(ctx, At);
+        }, $"a launcher at rank 2 with a 1.5 times hitbox pick; player {Gap} m in front of the dummy");
+        s.Check(Begin - 1, "the snapshot's box is bigger than the data's", ctx =>
+        {
+            var launcher = SkillBench.Launcher(ctx);
+            var hit = launcher.Hits[0].Hit;
+            _definitionSize = ToGodot(launcher.Data.Hits[0].HitboxSize);
+            _definitionCentre = ToGodot(launcher.Data.Hits[0].HitboxOffset);
+            _useSize = ToGodot(hit.HitboxSize);
+            _useCentre = ToGodot(hit.HitboxOffset);
+            ctx.Log($"{launcher.Name}: data size {_definitionSize}, use size {_useSize}, use centre {_useCentre}");
+            return launcher.Modifiers.Contains(WideId) && _useSize.X > _definitionSize.X * 1.4f;
+        });
+        LaunchWatch.EveryFrame(s, _w, Begin, Last, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            if (ctx.Frame == Begin) _w.TapLaunch(ctx);
+            if (_resetAt < 0 && _w.Launches.Count == 1 && player.Motor.CanLaunch && !player.Motor.Chain.IsAttacking
+                && LaunchWatch.Dummy(ctx).State.State == Combat.Targets.TargetState.Standing)
+            {
+                var reset = SkillBench.Progress(ctx).Tree.Reset(false, out _);
+                if (reset != SkillTreeResult.Done) ScenarioContext.Fail($"reset: {reset}");
+                _resetAt = ctx.Frame;
+                // The launcher's lunge moved the player in; back to the same spot.
+                player.Teleport(At, 0f);
+                return;
+            }
+            if (_resetAt > 0 && _secondAt < 0 && ctx.Frame >= _resetAt + 5)
+            {
+                _secondAt = ctx.Frame;
+                _w.TapLaunch(ctx);
+            }
+            if (player.SkillHitboxOf(player.LauncherAttackId) is not { IsActive: true } box) return;
+            var shape = box.GetNodeOrNull<CollisionShape3D>("Shape") ?? throw new ScenarioFailure("the launcher hitbox has no Shape node");
+            var size = (shape.Shape as BoxShape3D)?.Size ?? Vector3.Zero;
+            if (_live == "")
+            {
+                _live = size.IsEqualApprox(_useSize) && shape.Position.IsEqualApprox(_useCentre) ? "matches" : $"size {size}, centre {shape.Position}";
+                ctx.Log($"first live on {ctx.Frame}: {_live}");
+            }
+            else if (_secondAt > 0 && _secondLive == "")
+            {
+                _secondLive = size.IsEqualApprox(_definitionSize) && shape.Position.IsEqualApprox(_definitionCentre) ? "matches" : $"size {size}, centre {shape.Position}";
+                ctx.Log($"second live on {ctx.Frame}: {_secondLive}");
+            }
+        });
+        s.Check(Last, "the first launcher's live box had the snapshot's size and centre and hit the dummy", ctx =>
+            {
+                ctx.Log($"hits: {string.Join(", ", _w.Hits.Select(h => $"{h.Hit.AttackId}@{h.Hit.Tick}"))}; dummy at {LaunchWatch.Dummy(ctx).GlobalPosition}");
+                return _live == "matches" && _w.Hits.Count >= 1 && _w.Hits[0].Hit.AttackId == LaunchWatch.Player(ctx).LauncherAttackId;
+            })
+            .Check(Last, "after the reset the second launcher's live box was the data's and missed from the same spot", ctx =>
+            {
+                ctx.Log($"reset on {_resetAt}, second launch on {_secondAt}, launches {_w.Launches.Count}");
+                return _w.Launches.Count == 2 && _secondLive == "matches" && _w.Hits.Count == 1
+                    && SkillBench.Launcher(ctx) is { Rank: 1, Modifiers.Count: 0 };
+            })
+            .End(Last);
+    }
+}
+
+/// <summary>
+/// A long press under hit-stop: with the side swing (A+LMB, learned from level 1), the player holds A and LMB in front of the
 /// dummy. L1's hit lands (hit-stop holds the player's clock), and the long press still fires on L1's own tick 17, so in
 /// world ticks it starts 17 plus the frozen ticks after L1.
 /// </summary>
 public sealed class LongPressUnderHitStopScenario : Scenario
 {
-    private const string SwingId = "warrior.test_swing";
+    private const string SwingId = "warrior.side_swing";
     private const int Hold = 20;
     private const int Last = 120;
 
@@ -450,31 +626,11 @@ public sealed class LongPressUnderHitStopScenario : Scenario
     {
         s.At(0, ctx =>
         {
-            var player = AttackWatch.Player(ctx);
-            var catalog = SkillCatalog.Current;
-            var swing = new SkillData
-            {
-                Id = SwingId, Role = SkillRole.BasicSet, Sequence = InputSequence.Parse("A+L"), LongPress = true, MpCost = 10, CooldownTicks = 240,
-                Frames = new AttackData
-                {
-                    StartupTicks = 6, ActiveTicks = 4, RecoveryTicks = 20, ChainWindow = TickWindow.None, CancelWindow = new(10, 29),
-                    CancelledBy = AttackCancels.Dodge, Damage = 0,
-                },
-                Hits = [new SkillHit { Window = new(6, 9), Damage = 5 }],
-            }.Sanitized(out var problems);
-            if (problems.Count > 0) throw new ScenarioFailure($"test skill: {string.Join(" | ", problems)}");
-            var skills = catalog.SkillsOf(SkillSession.DefaultClass).Append(swing).ToList();
-            var tree = catalog.TreeOf(SkillSession.DefaultClass);
-            tree = tree with { Entries = [.. tree.Entries, new SkillTreeEntry { SkillId = SwingId }] };
-            var record = SkillSession.Replace(player.PlayerId, skills, tree);
-            if (record.Problems.Any()) throw new ScenarioFailure($"test record: {string.Join(" | ", record.Problems)}");
-            player.ReloadSkills();
-            if (player.SkillDataProblems.Count > 0) throw new ScenarioFailure($"reload: {string.Join(" | ", player.SkillDataProblems)}");
-            _longPressTicks = player.SkillInputTuning.LongPressTicks;
+            _longPressTicks = AttackWatch.Player(ctx).SkillInputTuning.LongPressTicks;
             _w.Setup(ctx);
             SparringSetup.Quiet(ctx);
-        }, "learn a test long-press skill on A+LMB; player in front of the dummy");
-        s.Check(Hold - 1, "the test skill is learned with a hitbox", ctx =>
+        }, "player in front of the dummy");
+        s.Check(Hold - 1, "the side swing is learned with a hitbox", ctx =>
             AttackWatch.Player(ctx).SkillHitboxIds.Any(i => i.StartsWith(SwingId)) && SkillBench.Progress(ctx).Tree.IsLearned(SwingId));
         s.Press(Hold, InputActions.MoveLeft).Press(Hold, InputActions.AttackLeft);
         AttackWatch.EveryFrame(s, _w, Hold, Last, Watch);

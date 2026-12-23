@@ -139,6 +139,10 @@ public partial class PlayerInput : Node
         var active = ReadsKeys;
         // A guard key held through a gate (a panel, death) must not raise the guard when input comes back: only a fresh press does.
         if (active && !Active && Input.IsActionPressed(GuardAction) && !Input.IsActionJustPressed(GuardAction)) _dropped.Add(GuardAction);
+        // A slot key pressed while the gate was held, even on the tick it let go, went to the panel (the skill window assigns with it).
+        if (active && !Active)
+            foreach (var slot in SkillActions)
+                if (Input.IsActionPressed(slot) || Input.IsActionJustPressed(slot)) _dropped.Add(slot);
         Active = active;
         var raw = Active
             ? Sample(CameraYaw)
@@ -154,7 +158,8 @@ public partial class PlayerInput : Node
     /// Decides about every mouse click here, before the GUI can take the event: a click
     /// with the cursor shown (Ctrl held), while input is off, or one that takes the mouse
     /// back after a focus loss is not gameplay input, so every gameplay action it is bound
-    /// to reads as not pressed until released. Keyboard presses are never dropped.
+    /// to reads as not pressed until released. Keyboard presses are never dropped here (the guard and slot keys held
+    /// through a gate are dropped in <see cref="_PhysicsProcess"/>).
     /// </summary>
     public override void _Input(InputEvent @event)
     {
@@ -224,8 +229,13 @@ public partial class PlayerInput : Node
             if (Input.IsActionPressed(action)) held |= button;
         }
         var skills = 0;
+        var skillsHeld = 0;
         for (var slot = 1; slot <= SkillActions.Length; slot++)
-            if (!_dropped.Contains(SkillActions[slot - 1]) && Input.IsActionJustPressed(SkillActions[slot - 1])) skills |= RawInput.SkillBit(slot);
-        return new RawInput(new System.Numerics.Vector2(move.X, move.Y), justPressed, held, skills, cameraYaw);
+        {
+            if (_dropped.Contains(SkillActions[slot - 1])) continue;
+            if (Input.IsActionJustPressed(SkillActions[slot - 1])) skills |= RawInput.SkillBit(slot);
+            if (Input.IsActionPressed(SkillActions[slot - 1])) skillsHeld |= RawInput.SkillBit(slot);
+        }
+        return new RawInput(new System.Numerics.Vector2(move.X, move.Y), justPressed, held, skills, cameraYaw, skillsHeld);
     }
 }

@@ -116,7 +116,7 @@ jobs:
         with:
           name: ${{ steps.name.outputs.name }}
           path: build/windows/
-          retention-days: 7
+          retention-days: 1
           if-no-files-found: error
 
   # Separate job so only tag runs get write access to the repo.

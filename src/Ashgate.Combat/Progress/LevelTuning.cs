@@ -15,15 +15,36 @@ public sealed record LevelTuning
 
     public const int MaxSkillPointsPerLevel = 10;
 
+    /// <summary>Most max HP one level may add.</summary>
+    public const int MaxHpGainPerLevel = 10_000;
+
+    /// <summary>Most max MP one level may add.</summary>
+    public const int MaxMpGainPerLevel = 1_000;
+
     /// <summary>Default curve: 100 EXP for level 2, 50 more for each level after, 1000 for level 20 (estimate, unmeasured).</summary>
     public static readonly IReadOnlyList<int> DefaultExpPerLevel =
         new ReadOnlyCollection<int>([.. Enumerable.Range(2, LevelCap - 1).Select(level => 100 + 50 * (level - 2))]);
+
+    /// <summary>Default max HP gain: 10 for every level from 2 on (estimate, unmeasured).</summary>
+    public static readonly IReadOnlyList<int> DefaultMaxHpPerLevel = new ReadOnlyCollection<int>([.. Enumerable.Repeat(10, LevelCap - 1)]);
+
+    /// <summary>Default max MP gain: 2 for every level from 2 on (estimate, unmeasured).</summary>
+    public static readonly IReadOnlyList<int> DefaultMaxMpPerLevel = new ReadOnlyCollection<int>([.. Enumerable.Repeat(2, LevelCap - 1)]);
 
     /// <summary>
     /// EXP needed to go from each level to the next: the first entry takes level 1 to 2, the last 19 to 20.
     /// Exactly <see cref="LevelCap"/> - 1 entries, each above the one before.
     /// </summary>
     public IReadOnlyList<int> ExpPerLevel { get; init; } = DefaultExpPerLevel;
+
+    /// <summary>
+    /// Max HP each level adds, never damage (design.md, Leveling): the first entry is level 2's, the last level 20's.
+    /// Exactly <see cref="LevelCap"/> - 1 entries, each 0 to <see cref="MaxHpGainPerLevel"/>.
+    /// </summary>
+    public IReadOnlyList<int> MaxHpPerLevel { get; init; } = DefaultMaxHpPerLevel;
+
+    /// <summary>Max MP each level adds, as <see cref="MaxHpPerLevel"/>; each entry 0 to <see cref="MaxMpGainPerLevel"/>.</summary>
+    public IReadOnlyList<int> MaxMpPerLevel { get; init; } = DefaultMaxMpPerLevel;
 
     /// <summary>Skill points each level from 2 on gives (default 1, so 19 at level 20).</summary>
     public int SkillPointsPerLevel { get; init; } = 1;
@@ -39,11 +60,33 @@ public sealed record LevelTuning
     /// <summary>Skill points earned by reaching <paramref name="level"/>, clamped to 1 to <see cref="LevelCap"/>.</summary>
     public int SkillPointsAt(int level) => (Math.Clamp(level, 1, LevelCap) - 1) * SkillPointsPerLevel;
 
+    /// <summary>Max HP levels 2 to <paramref name="level"/> (clamped to 1 to <see cref="LevelCap"/>) add together.</summary>
+    public int MaxHpBonusAt(int level) => GainUpTo(MaxHpPerLevel, level);
+
+    /// <summary>Max MP levels 2 to <paramref name="level"/> (clamped to 1 to <see cref="LevelCap"/>) add together.</summary>
+    public int MaxMpBonusAt(int level) => GainUpTo(MaxMpPerLevel, level);
+
+    /// <summary>EXP needed to go from level 1 to <paramref name="level"/> (clamped to 1 to <see cref="LevelCap"/>).</summary>
+    public long ExpToReachFromStart(int level)
+    {
+        long total = 0;
+        for (var l = 2; l <= Math.Clamp(level, 1, LevelCap); l++) total += ExpToReach(l);
+        return total;
+    }
+
+    private static int GainUpTo(IReadOnlyList<int> gains, int level)
+    {
+        var total = 0;
+        for (var i = 0; i < Math.Clamp(level, 1, LevelCap) - 1 && i < gains.Count; i++) total += gains[i];
+        return total;
+    }
+
     /// <summary>
     /// A copy where unusable values are back at their defaults, with one line per fix.
     /// A curve that is missing, has the wrong length, an entry outside 1 to <see cref="MaxExpPerLevel"/>,
-    /// or doesn't rise strictly falls back as a whole. A custom curve is copied, so later changes to the caller's list
-    /// don't reach it; with the default curve and nothing to fix, returns this instance.
+    /// or doesn't rise strictly falls back as a whole; so does a max HP or MP gain list that is missing, has the wrong length or
+    /// an entry out of range. Custom lists are copied, so later changes to the caller's lists don't reach them; with the
+    /// default lists and nothing to fix, returns this instance.
     /// </summary>
     public LevelTuning Sanitized(out List<string> problems)
     {
@@ -65,10 +108,30 @@ public sealed record LevelTuning
             points = fallback;
         }
 
+        var hp = Gains(MaxHpPerLevel, MaxHpGainPerLevel, DefaultMaxHpPerLevel, nameof(MaxHpPerLevel), found);
+        var mp = Gains(MaxMpPerLevel, MaxMpGainPerLevel, DefaultMaxMpPerLevel, nameof(MaxMpPerLevel), found);
+
         problems = found;
-        if (found.Count == 0 && ReferenceEquals(curve, DefaultExpPerLevel)) return this;
-        if (!ReferenceEquals(curve, DefaultExpPerLevel)) curve = new ReadOnlyCollection<int>([.. curve]);
-        return this with { ExpPerLevel = curve, SkillPointsPerLevel = points };
+        var defaults = ReferenceEquals(curve, DefaultExpPerLevel) && ReferenceEquals(hp, DefaultMaxHpPerLevel) && ReferenceEquals(mp, DefaultMaxMpPerLevel);
+        if (found.Count == 0 && defaults) return this;
+        return this with { ExpPerLevel = Copy(curve, DefaultExpPerLevel), SkillPointsPerLevel = points,
+            MaxHpPerLevel = Copy(hp, DefaultMaxHpPerLevel), MaxMpPerLevel = Copy(mp, DefaultMaxMpPerLevel) };
+    }
+
+    private static IReadOnlyList<int> Copy(IReadOnlyList<int> list, IReadOnlyList<int> fallback) =>
+        ReferenceEquals(list, fallback) ? list : new ReadOnlyCollection<int>([.. list]);
+
+    private static IReadOnlyList<int> Gains(IReadOnlyList<int>? gains, int max, IReadOnlyList<int> fallback, string name, List<string> found)
+    {
+        string? problem = null;
+        if (gains is null) problem = "missing";
+        else if (gains.Count != LevelCap - 1) problem = $"has {gains.Count} entries, needs {LevelCap - 1} (levels 2 to {LevelCap})";
+        else
+            for (var i = 0; i < gains.Count && problem is null; i++)
+                if (gains[i] < 0 || gains[i] > max) problem = $"level {i + 2} adds {gains[i]}, must be 0 to {max}";
+        if (problem is null) return gains!;
+        found.Add($"{name}: {problem}; using the default gains");
+        return fallback;
     }
 
     private static string? CurveProblem(IReadOnlyList<int>? curve)

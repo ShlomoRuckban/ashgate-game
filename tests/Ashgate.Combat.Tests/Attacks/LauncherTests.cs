@@ -69,7 +69,7 @@ public class LauncherTests
     }
 
     [Fact]
-    public void On_cooldown_S_LMB_falls_back_to_a_basic_attack_and_the_launcher_is_ready_after_the_cooldown()
+    public void On_cooldown_S_LMB_on_the_ground_does_nothing_and_the_launcher_is_ready_after_the_cooldown()
     {
         var sim = Sim();
         sim.Tick(Back, 0f, CommandKind.AttackLeft);
@@ -77,8 +77,12 @@ public class LauncherTests
         sim.IdleUntil(launched + Cooldown - 2);
         sim.Tick(Back, 0f, CommandKind.AttackLeft);
         Assert.Equal([launched], sim.Launches());
-        Assert.Equal(new ChainStep(AttackButton.Left, 1), sim.Motor.Chain.Step);
+        Assert.False(sim.Motor.Chain.IsAttacking);
         Assert.Equal(1, sim.Motor.LauncherCooldownLeft);
+        // The press was used up: nothing starts from it once the cooldown is over either.
+        sim.IdleUntil(launched + Cooldown + 10);
+        Assert.Equal([launched], sim.Launches());
+        Assert.False(sim.Motor.Chain.IsAttacking);
     }
 
     [Fact]
@@ -94,7 +98,7 @@ public class LauncherTests
     }
 
     [Fact]
-    public void A_press_that_fell_back_to_a_basic_attack_does_not_launch_once_the_cooldown_ends()
+    public void A_press_made_on_cooldown_does_not_launch_once_the_cooldown_ends()
     {
         var sim = Sim();
         sim.Tick(Back, 0f, CommandKind.AttackLeft);

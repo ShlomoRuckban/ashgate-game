@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -46,6 +47,49 @@ public static class BodyContacts
         if (along >= speed) return;
         var push = away * (speed - along);
         body.Velocity = new Vector3(v.X + push.X, v.Y, v.Z + push.Z);
+    }
+
+    /// <summary>
+    /// Call after <c>MoveAndSlide</c>: whether the last move ran head on into one of <paramref name="colliders"/> (instance ids)
+    /// in <paramref name="layers"/>: its contact normal against <paramref name="forward"/> (a ground direction) with a cosine of
+    /// at least <paramref name="minCos"/>.
+    /// </summary>
+    public static bool RanInto(CharacterBody3D body, uint layers, Vector3 forward, float minCos, IReadOnlySet<ulong> colliders)
+    {
+        forward = forward with { Y = 0 };
+        if (forward.LengthSquared() < 1e-6f) return false;
+        forward = forward.Normalized();
+        for (var i = 0; i < body.GetSlideCollisionCount(); i++)
+        {
+            // Freed here, not by the GC (see Probe).
+            using var hit = body.GetSlideCollision(i);
+            if (hit.GetCollider() is not CollisionObject3D other || (other.CollisionLayer & layers) == 0 || !colliders.Contains(other.GetInstanceId())) continue;
+            // The unit normal's ground part, not normalized: a near-vertical contact (a body brushed from below) stays short of minCos.
+            var normal = hit.GetNormal().Normalized() with { Y = 0 };
+            if (normal.Dot(forward) <= -minCos) return true;
+        }
+        return false;
+    }
+
+    public static Vector3 Flat(Vector3 v) => new(v.X, 0f, v.Z);
+
+    /// <summary>The ground radius of a body's widest direct collision shape (capsule, cylinder, sphere or box), 0 with none.</summary>
+    public static float FlatRadius(CollisionObject3D body)
+    {
+        var radius = 0f;
+        foreach (var child in body.GetChildren())
+        {
+            if (child is not CollisionShape3D { Disabled: false } shape) continue;
+            radius = Mathf.Max(radius, shape.Shape switch
+            {
+                CapsuleShape3D capsule => capsule.Radius,
+                CylinderShape3D cylinder => cylinder.Radius,
+                SphereShape3D sphere => sphere.Radius,
+                BoxShape3D box => Mathf.Max(box.Size.X, box.Size.Z) / 2f,
+                _ => 0f,
+            });
+        }
+        return radius;
     }
 
     private static void Probe(CharacterBody3D body, uint layers, out bool onLayer, out bool onOther, out Vector3 away)

@@ -10,7 +10,7 @@ public partial class MpData : Resource
 
     [Export(PropertyHint.Range, "1,10000,1")] public int MaxMp { get; set; } = Defaults.MaxMp;
 
-    /// <summary>MP regained per second, in and out of combat (in hundredths).</summary>
+    /// <summary>MP regained per second, in and out of combat; finer than hundredths is rounded to hundredths.</summary>
     [Export(PropertyHint.Range, "0,1000,0.01")] public double RegenPerSecond { get; set; } = Defaults.RegenPerSecond;
 
     [Export] public bool RefillOnRevive { get; set; } = Defaults.RefillOnRevive;

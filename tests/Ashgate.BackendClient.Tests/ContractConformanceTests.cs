@@ -22,8 +22,19 @@ public sealed class ContractConformanceTests
     [Fact]
     public void Every_operation_is_checked()
     {
-        Assert.Equal(10, BackendOperations.All.Count);
+        Assert.Equal(16, BackendOperations.All.Count);
         Assert.Equal(BackendOperations.All.Count, BackendOperations.All.Distinct().Count());
+    }
+
+    [Fact]
+    public void A_read_the_client_calls_only_with_the_server_key_still_needs_a_pin()
+    {
+        var withoutPlayerSkills = BackendOperations.All.Where(op => op != BackendOperations.GetSkills).ToList();
+        Assert.Contains(BackendOperations.ServerGetSkills, withoutPlayerSkills);
+
+        var problems = ContractChecker.Check(ContractChecker.LoadCommitted(), withoutPlayerSkills);
+
+        Assert.Equal(["GET /characters/{id}/skills: a reviewed player read the client doesn't call, with no pinned answer."], problems);
     }
 
     [Fact]
@@ -114,7 +125,49 @@ public sealed class ContractConformanceTests
         { "pinned player read renamed", "/paths/~1characters~1{id}~1items=>rename:/characters/{id}/gear", "GET /characters/{id}/items: a pinned player read that isn't in the contract." },
         { "new field on the health answer", "/components/schemas/HealthResponse/properties/build=>json:{\"type\":\"string\"}", "GET /health: a player read answers fields outside its reviewed set (build)." },
         { "path-level argument", "/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
+
+        // The operations M8.2a added: each one removed from the copy is reported.
+        { "character create removed", "/paths/~1characters/post=>remove", "POST /characters (Player): not in the contract." },
+        { "character delete removed", "/paths/~1characters~1{id}/delete=>remove", "DELETE /characters/{id} (Player): not in the contract." },
+        { "player item read removed", "/paths/~1characters~1{id}~1items/get=>remove", "GET /characters/{id}/items (Player): not in the contract." },
+        { "server item read removed", "/paths/~1characters~1{id}~1items/get=>remove", "GET /characters/{id}/items (GameServer): not in the contract." },
+        { "item write removed", "/paths/~1characters~1{id}~1items/put=>remove", "PUT /characters/{id}/items (GameServer): not in the contract." },
+        { "next id removed", "/paths/~1items~1next-id=>remove", "GET /items/next-id (GameServer): not in the contract." },
+        { "character create answers 200", "/paths/~1characters/post/responses/201=>rename:200", "POST /characters (Player): the contract doesn't list the status 201 the client expects." },
+        { "character create class renamed", "/components/schemas/CreateCharacterRequest/properties/class=>rename:characterClass", "POST /characters (Player) request.class: not in the contract's CreateCharacterRequest." },
+        { "item write open to players", "/paths/~1characters~1{id}~1items/put/security=>json:[{\"Session\":[]},{\"GameServer\":[]}]", "PUT /characters/{id}/items (GameServer): a server-only write takes more than the server key (security: Session | GameServer)." },
+        { "409 dropped from the item write", "/paths/~1characters~1{id}~1items/put/responses/409=>remove", "PUT /characters/{id}/items (GameServer): the contract no longer answers 409, which the client's retry rules rely on." },
+        { "next id open to players", "/paths/~1items~1next-id/get/security=>json:[{\"Session\":[]}]", "GET /items/next-id (GameServer): the client sends GameServer alone, the contract takes Session." },
+        { "next id renamed", "/components/schemas/NextItemIdResponse/properties/nextId=>rename:next", "GET /items/next-id (GameServer) response.nextId: not in the contract's NextItemIdResponse." },
+        { "generator word narrowed", "/components/schemas/RngState/properties/s0/format=>json:\"int64\"", "GET /characters/{id}/items (GameServer) response.enhancementRng.s0: the client has UInt64 (integer/uint64), the contract integer/int64." },
+        { "request generator word narrowed", "/components/schemas/ItemStateRequest/properties/enhancementRng/properties/s3/format=>json:\"int64\"", "PUT /characters/{id}/items (GameServer) request.enhancementRng.s3: the client has UInt64 (integer/uint64), the contract integer/int64." },
+        { "generator no longer nullable", "/components/schemas/ItemStateResponse/properties/enhancementRng=>json:{\"$ref\":\"#/components/schemas/RngState\"}", "GET /characters/{id}/items (Player) response.enhancementRng: the client allows null, the contract refuses it." },
+        { "item id narrowed", "/components/schemas/ItemState/properties/id/format=>json:\"int32\"", "GET /characters/{id}/items (Player) response.inventory[].item.id: the client has Int64 (integer/int64), the contract integer/int32." },
+        { "new rarity", "/components/schemas/Rarity/enum=>json:[\"Common\",\"Uncommon\",\"Rare\",\"Epic\",\"Mythic\",\"Legendary\"]", "GET /characters/{id}/items (Player) response.inventory[].item.rarity: the client's Rarity is [Common, Uncommon, Rare, Epic, Mythic], the contract's [Common, Uncommon, Rare, Epic, Mythic, Legendary] (string)." },
+        { "new inline request rarity", "/components/schemas/ItemStateRequest/properties/pendingChests/items/properties/contents/items/properties/rarity/enum=>json:[\"Common\"]", "PUT /characters/{id}/items (GameServer) request.pendingChests[].contents[].rarity: the client's Rarity is [Common, Uncommon, Rare, Epic, Mythic], the contract's [Common] (string)." },
+        { "new chest field", "/components/schemas/ChestState/properties/seed=>json:{\"type\":\"integer\"}", "GET /characters/{id}/items (Player) response.pendingChests[].seed: in the contract's ChestState but not in the client's." },
+
+        // The answer rules apply to every player read the client calls, not only to the pinned ones.
+        { "headers on a called player read", "/paths/~1characters~1{id}/get/responses/200/headers=>json:{\"X-Xp\":{\"schema\":{\"type\":\"integer\"}}}", "GET /characters/{id}: a player read's 200 answer has 'headers', which the check doesn't read." },
+        { "links on a called player read", "/paths/~1accounts~1me/get/responses/401/links=>json:{}", "GET /accounts/me: a player read's 401 answer has 'links', which the check doesn't read." },
+        { "called player read answered by reference", "/paths/~1characters/get/responses/401=>json:{\"$ref\":\"#/components/responses/Unauthorized\"}", "GET /characters: a player read's 401 answer is by reference, which the check doesn't follow." },
+        { "second media type on a called player read", "/paths/~1characters~1{id}~1skills/get/responses/200/content/text~1plain=>json:{\"schema\":{\"type\":\"string\"}}", "GET /characters/{id}/skills: a player read's 200 answer comes as 'text/plain', which the client doesn't read." },
+        { "second media type on a pinned read", "/paths/~1health/get/responses/200/content/application~1xml=>json:{\"schema\":{\"$ref\":\"#/components/schemas/HealthResponse\"}}", "GET /health: a player read's 200 answer comes as 'application/xml', which the client doesn't read." },
+        { "error body with fields", "/paths/~1characters~1{id}/get/responses/404/content=>json:{\"application/problem+json\":{\"schema\":{\"type\":\"object\",\"properties\":{\"xp\":{\"type\":\"integer\"}}}}}", "GET /characters/{id}: a player read's 404 body isn't ProblemDetails or HttpValidationProblemDetails." },
+        { "error body as another component", "/paths/~1characters~1{id}~1items/get/responses/404/content=>json:{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/ItemStateResponse\"}}}", "GET /characters/{id}/items: a player read's 404 body isn't ProblemDetails or HttpValidationProblemDetails." },
+        { "problem reference with extra keys", "/paths/~1accounts~1me/get/responses/401/content=>json:{\"application/problem+json\":{\"schema\":{\"$ref\":\"#/components/schemas/ProblemDetails\",\"properties\":{\"xp\":{}}}}}", "GET /accounts/me: a player read's 401 body isn't ProblemDetails or HttpValidationProblemDetails." },
     };
+
+    [Theory]
+    [InlineData("ProblemDetails")]
+    [InlineData("HttpValidationProblemDetails")]
+    public void A_problem_body_on_a_player_reads_error_passes(string schema)
+    {
+        var contract = ContractChecker.LoadCommitted();
+        Mutate(contract, $"/paths/~1characters~1{{id}}/get/responses/404/content=>json:{{\"application/problem+json\":{{\"schema\":{{\"$ref\":\"#/components/schemas/{schema}\"}}}}}}");
+
+        Assert.Empty(ContractChecker.Check(contract));
+    }
 
     [Theory]
     [MemberData(nameof(Drifts))]

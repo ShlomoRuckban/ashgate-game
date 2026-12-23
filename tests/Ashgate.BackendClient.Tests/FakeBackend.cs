@@ -82,6 +82,9 @@ public sealed class FakeBackend : HttpMessageHandler
 
     public GameServerBackendClient Server(string key = Samples.ServerKey, TimeSpan? timeout = null) =>
         new(new BackendClientOptions { BaseUrl = BaseUrl, Timeout = timeout }, key, this);
+
+    public PlayerBackendClient PlayerFromToken(string token, TimeSpan? timeout = null) =>
+        PlayerBackendClient.FromSessionToken(new BackendClientOptions { BaseUrl = BaseUrl, Timeout = timeout }, token, this);
 }
 
 /// <summary>Bodies shaped like the contract's schemas.</summary>
@@ -99,6 +102,21 @@ public static class Samples
     public const string Character = """{"id":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","name":"Ember","class":"Warrior","advancedClass":null,"level":3,"xp":120,"currency":45,"createdAt":"2026-12-18T10:05:00.123456+00:00","version":7}""";
 
     public const string Skills = """{"advancedClass":"BranchA","skills":[{"skillId":"warrior.lunge","rank":3,"modifiers":["reach"]},{"skillId":"warrior.whirl","rank":1,"modifiers":[]}],"skillbar":[{"slot":1,"skillId":"warrior.lunge"},{"slot":4,"skillId":"warrior.whirl"}],"version":12}""";
+
+    // A game server's item read, laid out exactly as the client writes the same state (version 21). Holds an item id of
+    // 2^53 - 1 and generator words of 2^64 - 1 and 2^63.
+    public const string ServerItems =
+        """{"inventory":[{"slot":0,"item":{"id":9007199254740991,"definitionId":"gear.sword","rarity":"Mythic","level":10,"count":1}},"""
+        + """{"slot":7,"item":{"id":5,"definitionId":"mat.stone","rarity":"Common","level":0,"count":250}}],"equipment":"""
+        + """[{"slot":"weapon","item":{"id":3,"definitionId":"gear.blade","rarity":"Rare","level":4,"count":1}}],"runeBoard":"""
+        + """[{"slot":2,"item":{"id":4,"definitionId":"rune.ember","rarity":"Epic","level":0,"count":1}}],"pendingChests":"""
+        + """[{"contents":[{"definitionId":"mat.stone","rarity":"Common","count":3},{"definitionId":"gear.helm","rarity":"Uncommon","count":1}]}],"enhancementRng":"""
+        + """{"s0":18446744073709551615,"s1":9223372036854775808,"s2":1,"s3":0},"version":21}""";
+
+    // The same state as a player reads it: chest contents empty, no generator.
+    public static readonly string PlayerItems = ServerItems
+        .Replace("""{"contents":[{"definitionId":"mat.stone","rarity":"Common","count":3},{"definitionId":"gear.helm","rarity":"Uncommon","count":1}]}""", """{"contents":[]}""")
+        .Replace("""{"s0":18446744073709551615,"s1":9223372036854775808,"s2":1,"s3":0}""", "null");
 
     public static PlayerBackendClient LoggedIn(FakeBackend fake)
     {

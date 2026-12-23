@@ -1,7 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text.Json;
 
 namespace Ashgate.BackendClient.Tests;
 
@@ -47,13 +46,17 @@ public sealed class LiveBackendTests
         Assert.Equal(login.Value! with { CreatedAt = default }, me.Value! with { CreatedAt = default });
         Assert.True((login.Value!.CreatedAt - me.Value!.CreatedAt).Duration() < TimeSpan.FromMicroseconds(1), $"createdAt: {login.Value.CreatedAt:O} vs {me.Value.CreatedAt:O}");
 
-        // The player client doesn't create characters yet, so the test makes one with the session directly.
         var token = player.SessionToken!;
-        var created = await Send(raw, HttpMethod.Post, "characters", new { name = $"c{suffix}", @class = "Warrior" }, bearer: token);
-        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
-        var id = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var created = await player.CreateCharacterAsync($"c{suffix}", CharacterClass.Warrior);
+        Assert.True(created.IsOk, $"create: {created}");
+        Assert.Equal(201, created.Status);
+        var id = created.Value!.Id;
         try
         {
+            Assert.Equal(1, created.Value.Level);
+            var taken = await player.CreateCharacterAsync($"C{suffix}", CharacterClass.Warrior);
+            Assert.True(taken.Failure == BackendFailure.Conflict, $"name taken (names ignore case): {taken}");
+
             var list = await player.ListCharactersAsync();
             Assert.True(list.IsOk, $"list: {list}");
             var listed = Assert.Single(list.Value!);
@@ -122,11 +125,58 @@ public sealed class LiveBackendTests
 
             var playerSkillWrite = await Send(raw, HttpMethod.Put, $"characters/{id}/skills", new { advancedClass = (string?)null, skills = Array.Empty<object>(), skillbar = Array.Empty<object>(), version = levelDownAfter.Value.Version }, bearer: token);
             Assert.Equal(HttpStatusCode.Forbidden, playerSkillWrite.StatusCode);
+
+            // Items: a new character has none and no generator; a write needs the version read, and players see no chest
+            // contents or generator.
+            var noItems = await server.GetItemsAsync(id);
+            Assert.True(noItems.IsOk, $"server items read: {noItems}");
+            Assert.Empty(noItems.Value!.Inventory);
+            Assert.Null(noItems.Value.EnhancementRng);
+            var next = await server.GetNextItemIdAsync();
+            Assert.True(next.IsOk, $"next id: {next}");
+            var firstId = next.Value!.NextId;
+            var state = new ItemStateRequest(
+                [new InventorySlotState(3, new ItemState(firstId, "mat.stone", Rarity.Common, 0, 12))],
+                [new EquipmentSlotState("weapon", new ItemState(firstId + 1, "gear.sword", Rarity.Rare, 2, 1))],
+                [],
+                [new ChestState([new ChestItemState("mat.stone", Rarity.Uncommon, 2)])],
+                new RngState(ulong.MaxValue, 1UL << 63, 7, 0),
+                noItems.Value.Version);
+            var itemWrite = await server.SetItemsAsync(id, state);
+            Assert.True(itemWrite.IsOk, $"item write: {itemWrite}");
+            Assert.NotEqual(noItems.Value.Version, itemWrite.Value!.Version);
+            var staleItems = await server.SetItemsAsync(id, state);
+            Assert.Equal(BackendFailure.Conflict, staleItems.Failure);
+            var playerItems = await player.GetItemsAsync(id);
+            Assert.True(playerItems.IsOk, $"player items read: {playerItems}");
+            Assert.Equal(state.Inventory, playerItems.Value!.Inventory);
+            Assert.Empty(Assert.Single(playerItems.Value.PendingChests).Contents);
+            Assert.Null(playerItems.Value.EnhancementRng);
+            var serverItems = await server.GetItemsAsync(id);
+            Assert.Equal(state.EnhancementRng, serverItems.Value!.EnhancementRng);
+            var nextAfter = await server.GetNextItemIdAsync();
+            Assert.True(nextAfter.Value!.NextId > firstId + 1, $"next id after the write: {nextAfter.Value.NextId}, wrote up to {firstId + 1}");
+            var playerItemWrite = await Send(raw, HttpMethod.Put, $"characters/{id}/items", new { inventory = Array.Empty<object>(), equipment = Array.Empty<object>(), runeBoard = Array.Empty<object>(), pendingChests = Array.Empty<object>(), enhancementRng = new { s0 = 1, s1 = 1, s2 = 0, s3 = 0 }, version = itemWrite.Value.Version }, bearer: token);
+            Assert.Equal(HttpStatusCode.Forbidden, playerItemWrite.StatusCode);
+
+            // A server checking a joining player with the player's own token.
+            using (var joinCheck = PlayerBackendClient.FromSessionToken(options, token))
+            {
+                var joinMe = await joinCheck.GetMeAsync();
+                Assert.True(joinMe.IsOk, $"token client me: {joinMe}");
+                Assert.Equal(login.Value.Id, joinMe.Value!.Id);
+                var joinList = await joinCheck.ListCharactersAsync();
+                Assert.True(joinList.IsOk, $"token client list: {joinList}");
+                Assert.Equal(id, Assert.Single(joinList.Value!).Id);
+            }
         }
         finally
         {
-            await Send(raw, HttpMethod.Delete, $"characters/{id}", null, bearer: token);
+            var deleted = await player.DeleteCharacterAsync(id);
+            Assert.True(deleted.IsOk, $"delete: {deleted}");
         }
+        Assert.Equal(BackendFailure.NotFound, (await player.GetCharacterAsync(id)).Failure);
+        Assert.Equal(BackendFailure.NotFound, (await player.DeleteCharacterAsync(id)).Failure);
 
         var logout = await player.LogoutAsync();
         Assert.True(logout.IsOk, $"logout: {logout}");

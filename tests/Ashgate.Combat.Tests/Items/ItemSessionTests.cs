@@ -83,6 +83,28 @@ public class ItemSessionTests
         Assert.Empty(New().Sets.Sets);
     }
 
+    [Fact]
+    public void Each_player_keeps_one_pending_chests_holder_for_the_session_owned_by_them_on_the_one_authority()
+    {
+        var session = New();
+        var a = session.PendingChestsFor(1);
+        var b = session.PendingChestsFor(2);
+        Assert.Same(a, session.PendingChestsFor(1));
+        Assert.Same(a, session.For(1).PendingChests);
+        Assert.NotSame(a, b);
+        Assert.Equal(1, a.OwnerId);
+        Assert.Equal(2, b.OwnerId);
+
+        // A chest handed to one player stays there and opens into that player's inventory, with ids from the session.
+        var chest = new RewardChest([new LootDrop("material.test_ore", Rarity.Uncommon, 2)]);
+        Assert.Equal(1, a.Add([chest]));
+        Assert.Single(session.PendingChestsFor(1).Chests);
+        Assert.Empty(b.Chests);
+        Assert.Equal(ItemRefusal.None, a.TryOpen(0, session.For(1).Inventory, out var items));
+        Assert.True(session.For(1).Inventory.Holds(items[0].Id));
+        Assert.Empty(session.PendingChestsFor(1).Chests);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
@@ -91,6 +113,7 @@ public class ItemSessionTests
         var session = New();
         Assert.Throws<ArgumentOutOfRangeException>(() => session.For(id));
         Assert.Throws<ArgumentOutOfRangeException>(() => session.EnhancementOf(id));
+        Assert.Throws<ArgumentOutOfRangeException>(() => session.PendingChestsFor(id));
         Assert.Empty(session.Players);
     }
 

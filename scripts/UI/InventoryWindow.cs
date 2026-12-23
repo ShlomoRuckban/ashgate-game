@@ -20,7 +20,8 @@ namespace Ashgate.UI;
 /// act on the selection, Drop and Split on the count in the count box. No drag and drop. It is a <see cref="GatedPanel"/>: while
 /// open the cursor shows and gameplay reads no input. I or Esc closes it. It never opens over the skill window, nor the skill
 /// window over it. Worn gear changes go through the player's <see cref="Equipment"/> and the player takes them up at once
-/// (<see cref="PlayerController.SyncItems"/>). Placeholder look and text (PROVENANCE.md).
+/// (<see cref="PlayerController.SyncItems"/>). The player's pending reward chests (every chest not opened on the results panel)
+/// are counted under the bag and open from there, the oldest that fits first. Placeholder look and text (PROVENANCE.md).
 /// </summary>
 public partial class InventoryWindow : GatedPanel
 {
@@ -80,6 +81,14 @@ public partial class InventoryWindow : GatedPanel
 
     /// <summary>How many of the selected stack Drop and Split take (1 to the stack).</summary>
     public SpinBox CountBox { get; } = new() { Name = "Count", MinValue = 1, MaxValue = 1, Value = 1, Rounded = true, Editable = false };
+
+    /// <summary>"Pending chests: N", and why none can be opened now.</summary>
+    public Label ChestsLabel { get; } = new() { Name = "PendingChests", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+
+    /// <summary>Opens the oldest pending reward chest that fits into the inventory.</summary>
+    public Button OpenChestButton { get; } = new() { Name = "OpenChest", Text = "Open chest", FocusMode = Control.FocusModeEnum.None };
+
+    private (PendingChests?, int, int) _chestState;
 
     /// <summary>The window's panel, which must fit the screen.</summary>
     public PanelContainer Panel { get; } = new() { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Stop };
@@ -165,7 +174,25 @@ public partial class InventoryWindow : GatedPanel
     public void Redraw()
     {
         _shownState = default;
+        _chestState = default;
         Refresh();
+    }
+
+    /// <summary>
+    /// Opens the oldest pending reward chest that fits into the inventory (the rules decide; when none fits, the oldest's refusal
+    /// is shown) and says what it held or why it stayed shut.
+    /// </summary>
+    public void OpenOldestChest()
+    {
+        if (Items is not { } items) return;
+        var index = FirstOpenable(items);
+        var chest = index < items.PendingChests.Chests.Count ? items.PendingChests.Chests[index] : null;
+        var refusal = items.PendingChests.TryOpen(index, items.Inventory, out _);
+        Message.Text = refusal == ItemRefusal.None && chest is not null
+            ? $"Chest opened: {RunResultsPanel.ContentsText(chest, items.Inventory.Catalog)}."
+            : refusal == ItemRefusal.NoSuchChest ? "No chest is waiting."
+            : $"The chest stays shut: {Refusal(refusal)}.";
+        Redraw();
     }
 
     /// <summary>Selects the item in inventory slot <paramref name="slot"/> (0-based); selecting it again clears the selection.</summary>
@@ -346,6 +373,31 @@ public partial class InventoryWindow : GatedPanel
     }
 
     /// <summary>
+    /// Keeps the count box's range on the selected stack, which can change while it stays selected (a chest opened into it): a
+    /// count at the whole stack follows it, a count above the new size drops to it, any other count stays.
+    /// </summary>
+    private void FollowStack(int count)
+    {
+        var max = Mathf.Max(1, count);
+        var oldMax = (int)CountBox.MaxValue;
+        if (oldMax == max) return;
+        // A count typed but not committed yet stays: Drop and Split apply it. Only the range follows, if that clamps nothing.
+        if (TypedCount() != (int)CountBox.Value && (int)CountBox.Value <= max && TypedCount() <= max)
+        {
+            var typed = CountBox.GetLineEdit().Text;
+            CountBox.MaxValue = max;
+            CountBox.GetLineEdit().Text = typed;
+            return;
+        }
+        var value = (int)CountBox.Value >= oldMax || (int)CountBox.Value > max ? max : (int)CountBox.Value;
+        // No value signal: this runs inside a redraw, and the signal would redraw again. Lowering the max first would clamp with one.
+        if (max < oldMax) CountBox.SetValueNoSignal(value);
+        CountBox.MaxValue = max;
+        CountBox.SetValueNoSignal(value);
+        CountBox.GetLineEdit().Text = value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
     /// Sets the count box and its text together: Drop and Split apply the text first, and the box may redraw its text only later,
     /// so a count set without its text would be overwritten by the old one.
     /// </summary>
@@ -447,6 +499,7 @@ public partial class InventoryWindow : GatedPanel
         player.SyncItems();
         if (player.Items is not { } items) return;
         if (SelectedId is { } id && !items.Inventory.Holds(id)) SelectedId = null;
+        ShowChests(items);
         var state = (items, items.Inventory.Revision, items.Equipment.Revision, items.Equipment.Level, SelectedId, player.ItemTotals,
             player.PerfectGuardRange, TypedCount(), FloorClosing, WrathUnlocked(player), player.PerfectGuardRangeCapped, RunActive);
         if (state == _shownState) return;
@@ -461,6 +514,41 @@ public partial class InventoryWindow : GatedPanel
         TotalsLabel.Text = TotalsText(shown.Totals);
         WrathLabel.Text = WrathUnlocked(player) ? WrathText(player.PerfectGuardRange, player.PerfectGuardRangeCapped) : WrathLockedText;
         ShowSelection(items, shown);
+    }
+
+    /// <summary>The pending chests line and the Open button, redrawn only after a change to the chests or the inventory.</summary>
+    private void ShowChests(PlayerItems items)
+    {
+        var pending = items.PendingChests;
+        var state = (pending, pending.Revision, items.Inventory.Revision);
+        if (state == _chestState) return;
+        _chestState = state;
+        var count = pending.Chests.Count;
+        var index = FirstOpenable(items);
+        var refusal = pending.CanOpen(index, items.Inventory);
+        // When none fits, room is the reason worth showing if any chest only lacks room; else the oldest's own reason.
+        var forRoom = refusal != ItemRefusal.None && Enumerable.Range(0, count).Any(i => pending.CanOpen(i, items.Inventory) == ItemRefusal.InventoryFull);
+        var reason = !forRoom ? Refusal(refusal) : items.Inventory.FreeSlots == 0 ? Refusal(ItemRefusal.InventoryFull) : NoRoomForChestText;
+        ChestsLabel.Text = count == 0 ? "Pending chests: none"
+            : refusal == ItemRefusal.None ? $"Pending chests: {count}"
+            : $"Pending chests: {count} · none can be opened: {reason}";
+        OpenChestButton.Disabled = refusal != ItemRefusal.None;
+        OpenChestButton.TooltipText = count == 0 ? "No chest is waiting" : refusal == ItemRefusal.None ? OpenChestTip : reason;
+    }
+
+    /// <summary>Why no waiting chest opens while the bag still has a free slot or two (placeholder text).</summary>
+    public const string NoRoomForChestText = "not enough free slots for any waiting chest";
+
+    /// <summary>The Open chest button's rule (placeholder text).</summary>
+    public const string OpenChestTip = "Opens the oldest waiting chest that fits into the inventory";
+
+    /// <summary>The oldest pending chest that fits the inventory now; 0 when none fits (the oldest, or no chest at all).</summary>
+    private static int FirstOpenable(PlayerItems items)
+    {
+        var pending = items.PendingChests;
+        for (var i = 0; i < pending.Chests.Count; i++)
+            if (pending.CanOpen(i, items.Inventory) == ItemRefusal.None) return i;
+        return 0;
     }
 
     private void ShowBag(PlayerItems items, InventoryShown shown)
@@ -524,6 +612,7 @@ public partial class InventoryWindow : GatedPanel
         DropButton.Disabled = bag is null || FloorClosing;
         DropButton.TooltipText = worn is not null ? "Take it off first" : bag is null ? "Select an item in the inventory"
             : FloorClosing ? FloorClearsText : "To the floor at your feet";
+        if (bag?.Item is { } selected) FollowStack(selected.Count);
         var stack = bag?.Item is { Count: > 1 } s ? s.Count : 0;
         SplitButton.Disabled = stack == 0 || TypedCount() >= stack;
         SplitButton.TooltipText = stack == 0 ? "Only a stack of 2 or more splits" : SplitButton.Disabled ? SplitCountText : "Into the first free slot";
@@ -670,6 +759,13 @@ public partial class InventoryWindow : GatedPanel
         _grid.AddThemeConstantOverride("v_separation", 4);
         scroll.AddChild(_grid);
         right.AddChild(scroll);
+        // Under the bag, whose scroll gives up the height: the left column is already the window's tallest.
+        right.AddChild(Header("Reward chests"));
+        ChestsLabel.AddThemeFontSizeOverride("font_size", 13);
+        right.AddChild(ChestsLabel);
+        OpenChestButton.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
+        OpenChestButton.Pressed += OpenOldestChest;
+        right.AddChild(OpenChestButton);
         middle.AddChild(right);
 
         box.AddChild(Header("Selected"));

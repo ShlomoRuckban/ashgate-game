@@ -317,11 +317,11 @@ public sealed class RunGradeBadgeResultsScenario : Scenario
             _rowsExpected = string.Join("; ", new[] { GradeCategory.ClearTime, GradeCategory.MaxCombo, GradeCategory.DamageTaken, GradeCategory.RevivesUsed }
                     .Select(c => $"{RunResultsPanel.ValueText(c, expected.Values)} | {expected.For(c)}"))
                 + $"; {RunResultsPanel.OverallText(expected.Overall)}"
-                + $"; {RunResultsPanel.RewardText(expected.Reward, RunExp.Amount(Limits.Sanitized(out _).BaseExp, expected.Reward.ExpMultiplier), run.KillExpOf(player), false, false)}";
+                + $"; {RunResultsPanel.RewardText(expected.Reward, RunExp.Amount(Limits.Sanitized(out _).BaseExp, expected.Reward.ExpMultiplier), run.KillExpOf(player), false, false, withChests: false)}";
             // The literal text for three rows, so a formatter mistake can't hide behind comparing it with itself (the scripted
             // kill of the final boss gives its 100 kill EXP).
             if (results.RowText(GradeCategory.DamageTaken) != "15% of max HP | D" || results.RowText(GradeCategory.RevivesUsed) != "0 | S"
-                || results.RewardLabel.Text != "EXP +270 (x0.9) + 100 from kills   Reward chests: 1")
+                || results.RewardLabel.Text != "EXP +270 (x0.9) + 100 from kills" || results.ChestsLabel.Text != "Reward chests (1)")
                 _rowsSeen += " (literal rows differ)";
         }
         if (after == results.ButtonDelayFrames - 1)

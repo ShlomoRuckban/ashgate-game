@@ -9,9 +9,12 @@ public enum ClientState
     Connecting,
     /// <summary>Welcomed.</summary>
     Joined,
-    /// <summary>The server refused the hello (<see cref="ClientSession.Refusal"/> says why).</summary>
+    /// <summary>
+    /// The server refused the hello (<see cref="ClientSession.Refusal"/> says why) or turned the connection away with
+    /// a goodbye before the welcome (<see cref="ClientSession.Goodbye"/>: server full, handshake timeout).
+    /// </summary>
     Refused,
-    /// <summary>A side said goodbye (<see cref="ClientSession.Goodbye"/> holds the server's, if it sent one).</summary>
+    /// <summary>A side said goodbye after the welcome (<see cref="ClientSession.Goodbye"/> holds the server's, if it sent one).</summary>
     Closed,
     /// <summary>The connection dropped without a refusal or goodbye.</summary>
     Lost,
@@ -70,18 +73,24 @@ public sealed class ClientSession
 
     public int PendingPings => _pending.Count;
 
-    public ClientOutcome Receive(ReadOnlyMemory<byte> packet, long tick)
+    /// <summary>A packet that arrived reliable on channel 0 (how every handshake kind travels).</summary>
+    public ClientOutcome Receive(ReadOnlyMemory<byte> packet, long tick) => Receive(packet, 0, PacketDelivery.Reliable, tick);
+
+    /// <summary>A packet with the channel and delivery the transport reported for it.</summary>
+    public ClientOutcome Receive(ReadOnlyMemory<byte> packet, int channel, PacketDelivery delivery, long tick)
     {
         // After the session ended, late packets are dropped uncounted.
         if (State is not (ClientState.Connecting or ClientState.Joined)) return ClientOutcome.None;
-        if (packet.Length > 0 && _catalog.Find(packet.Span[0]) is { ServerMaySend: false })
-            return Refuse(RefusalReason.UnexpectedMessage, tick);
+        var type = packet.Length > 0 ? _catalog.Find(packet.Span[0]) : null;
+        if (type is { ServerMaySend: false }) return Refuse(RefusalReason.UnexpectedMessage, tick);
+        if (type is not null && !type.ArrivedAsSent(channel, delivery)) return Refuse(RefusalReason.WrongChannel, tick);
         var decoded = MessageCodec.Decode(packet, _catalog);
         if (decoded.Message is not { } message) return Refuse(decoded.Refusal ?? RefusalReason.OutOfRange, tick);
 
         if (message is Disconnect bye)
         {
-            State = ClientState.Closed;
+            // Before the welcome a goodbye (server full, handshake timeout) turns the client away: a refusal, not a loss.
+            State = State == ClientState.Connecting ? ClientState.Refused : ClientState.Closed;
             Goodbye = bye;
             _pending.Clear();
             return new ClientOutcome(message, null, true, null);

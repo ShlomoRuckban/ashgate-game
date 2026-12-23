@@ -28,12 +28,28 @@ public sealed record ServerConfig
     /// <summary>Listens on this address only: localhost unless the file opens it to other PCs (<c>"*"</c> or an IP).</summary>
     public const string DefaultBindAddress = "127.0.0.1";
 
+    /// <summary>1 s at 60 ticks per second: time the stop gives the goodbyes to go out before it closes anyway.</summary>
+    public const int DefaultStopFlushTicks = 60;
+    public const int MaxStopFlushTicks = 600;
+
+    /// <summary>
+    /// How long a Windows console close or shutdown holds the process for the clean stop. Windows ends the process
+    /// about 5 s after the close event (its console handler documentation), so the cap stays under that.
+    /// </summary>
+    public const int DefaultCloseWaitMs = 4000;
+    public const int MaxCloseWaitMs = 4500;
+
     public int Port { get; init; } = OnlinePorts.DefaultTownPort;
     public string BindAddress { get; init; } = DefaultBindAddress;
     public Uri? BackendUrl { get; init; }
+
+    /// <summary>The key file's path; a relative one in the file is resolved against the configuration file's folder.</summary>
     public string? KeyFile { get; init; }
+
     public StoreKind Store { get; init; } = StoreKind.Memory;
     public OnlineLimits Limits { get; init; } = new();
+    public int StopFlushTicks { get; init; } = DefaultStopFlushTicks;
+    public int CloseWaitMs { get; init; } = DefaultCloseWaitMs;
 }
 
 /// <summary>
@@ -57,12 +73,19 @@ public static class ServerConfigReader
     public const string MaxPeers = "max_peers";
     public const string HandshakeTimeoutTicks = "handshake_timeout_ticks";
     public const string LeavingTimeoutTicks = "leaving_timeout_ticks";
+    public const string SpareConnections = "spare_connections";
+    public const string StopFlushTicks = "stop_flush_ticks";
+    public const string CloseWaitMs = "close_wait_ms";
 
-    private static readonly string[] Known = [Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks];
+    private static readonly string[] Known =
+    [
+        Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
+        SpareConnections, StopFlushTicks, CloseWaitMs,
+    ];
 
     /// <summary>
     /// <paramref name="json"/> null means no file was named: every value takes its fallback. <paramref name="source"/>
-    /// names the file in the messages.
+    /// names the file in the messages and is the folder a relative <c>key_file</c> is resolved against.
     /// </summary>
     public static ServerConfigResult Parse(string? json, string source)
     {
@@ -80,7 +103,8 @@ public static class ServerConfigReader
         }
         catch (JsonException e)
         {
-            return Fail($"{source} is not valid JSON ({e.Message})");
+            // Only the position: the message can quote the file's text, and a key pasted in by mistake must not be printed.
+            return Fail($"{source} is not valid JSON (line {(e.LineNumber ?? 0) + 1}, position {(e.BytePositionInLine ?? 0) + 1})");
         }
         using (doc)
         {
@@ -102,6 +126,11 @@ public static class ServerConfigReader
                 return Fail($"{source}: {BackendUrl} '{urlText}' is not an http or https address");
 
             if (!ReadText(root, KeyFile, source, notes, out var keyFile, null, out error)) return Fail(error);
+            if (keyFile is not null && !Path.IsPathRooted(keyFile))
+            {
+                var folder = Path.GetDirectoryName(Path.GetFullPath(source));
+                if (folder is not null) keyFile = Path.Combine(folder, keyFile);
+            }
 
             // With a backend address the fallback is the backend, so a forgotten store setting can't silently drop saves.
             var storeFallback = url is null ? "memory" : "backend";
@@ -120,11 +149,20 @@ public static class ServerConfigReader
             if (!ReadInt(root, MaxPeers, source, notes, out var maxPeers, raw.MaxPeers, out error)) return Fail(error);
             if (!ReadInt(root, HandshakeTimeoutTicks, source, notes, out var handshake, raw.HandshakeTimeoutTicks, out error)) return Fail(error);
             if (!ReadInt(root, LeavingTimeoutTicks, source, notes, out var leaving, raw.LeavingTimeoutTicks, out error)) return Fail(error);
-            raw = new OnlineLimits { MaxPeers = maxPeers, HandshakeTimeoutTicks = handshake, LeavingTimeoutTicks = leaving };
+            if (!ReadInt(root, SpareConnections, source, notes, out var spare, raw.SpareConnections, out error)) return Fail(error);
+            raw = new OnlineLimits { MaxPeers = maxPeers, HandshakeTimeoutTicks = handshake, LeavingTimeoutTicks = leaving, SpareConnections = spare };
             var limits = raw.Sanitized();
-            if (limits.MaxPeers != raw.MaxPeers) notes.Add($"{source}: {MaxPeers} {raw.MaxPeers} is out of range; using {limits.MaxPeers}");
-            if (limits.HandshakeTimeoutTicks != raw.HandshakeTimeoutTicks) notes.Add($"{source}: {HandshakeTimeoutTicks} {raw.HandshakeTimeoutTicks} is out of range; using {limits.HandshakeTimeoutTicks}");
-            if (limits.LeavingTimeoutTicks != raw.LeavingTimeoutTicks) notes.Add($"{source}: {LeavingTimeoutTicks} {raw.LeavingTimeoutTicks} is out of range; using {limits.LeavingTimeoutTicks}");
+            Note(SpareConnections, raw.SpareConnections, limits.SpareConnections);
+            Note(MaxPeers, raw.MaxPeers, limits.MaxPeers);
+            Note(HandshakeTimeoutTicks, raw.HandshakeTimeoutTicks, limits.HandshakeTimeoutTicks);
+            Note(LeavingTimeoutTicks, raw.LeavingTimeoutTicks, limits.LeavingTimeoutTicks);
+
+            if (!ReadInt(root, StopFlushTicks, source, notes, out var flushRaw, ServerConfig.DefaultStopFlushTicks, out error)) return Fail(error);
+            var flush = Clamp(flushRaw, ServerConfig.DefaultStopFlushTicks, 1, ServerConfig.MaxStopFlushTicks);
+            Note(StopFlushTicks, flushRaw, flush);
+            if (!ReadInt(root, CloseWaitMs, source, notes, out var closeRaw, ServerConfig.DefaultCloseWaitMs, out error)) return Fail(error);
+            var close = Clamp(closeRaw, ServerConfig.DefaultCloseWaitMs, 0, ServerConfig.MaxCloseWaitMs);
+            Note(CloseWaitMs, closeRaw, close);
 
             return new ServerConfigResult(new ServerConfig
             {
@@ -134,11 +172,21 @@ public static class ServerConfigReader
                 KeyFile = keyFile,
                 Store = store,
                 Limits = limits,
+                StopFlushTicks = flush,
+                CloseWaitMs = close,
             }, null, notes);
         }
 
         ServerConfigResult Fail(string message) => new(null, message, notes);
+
+        void Note(string name, int raw, int used)
+        {
+            if (raw != used) notes.Add($"{source}: {name} {raw} is out of range; using {used}");
+        }
     }
+
+    /// <summary>Below <paramref name="min"/> takes the fallback, above <paramref name="max"/> the cap (the limits' rule).</summary>
+    private static int Clamp(int value, int fallback, int min, int max) => value < min ? fallback : Math.Min(value, max);
 
     private static bool ReadInt(JsonElement root, string name, string source, List<string> notes, out int value, int fallback, out string error)
     {

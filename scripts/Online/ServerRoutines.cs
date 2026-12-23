@@ -30,6 +30,14 @@ public static class ServerRoutines
                 var joined = reg.PeerIds.Count(id => reg.StateOf(id) == PeerState.Joined);
                 return $"{reg.Count} {joined}";
             },
+            // "<refused>": packets and connections refused so far, logged or not.
+            ["refused"] = (server, _) => server.RefusedTotal.ToString(),
+            // "<held> <connected> <closing>": the registry's peers, ENet's connections and those being closed; "0 0 0" once all are gone.
+            ["leftovers"] = (server, _) =>
+            {
+                var (connected, closing) = server.TransportCounts;
+                return $"{server.Registry?.Count ?? 0} {connected} {closing}";
+            },
         };
 
     public static void Run(TownServer server, string line)

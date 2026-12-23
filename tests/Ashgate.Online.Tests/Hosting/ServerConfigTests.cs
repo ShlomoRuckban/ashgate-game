@@ -27,26 +27,86 @@ public class ServerConfigTests
         var result = Parse("{}");
         Assert.Null(result.Error);
         Assert.Equal(new ServerConfig(), result.Config);
-        foreach (var name in new[] { "port", "bind_address", "backend_url", "key_file", "store", "max_peers", "handshake_timeout_ticks", "leaving_timeout_ticks" })
+        foreach (var name in new[] { "port", "bind_address", "backend_url", "key_file", "store", "max_peers", "handshake_timeout_ticks", "leaving_timeout_ticks",
+                     "spare_connections", "stop_flush_ticks", "close_wait_ms" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
     }
+
+    // Absolute on the OS running the test (a drive path is relative on Linux).
+    private static readonly string AbsoluteKey = Path.Combine(Path.GetTempPath(), "keys", "town.key").Replace('\\', '/');
 
     [Fact]
     public void A_full_file_is_read()
     {
-        var result = Parse("""
-            { "port": 25000, "bind_address": "*", "backend_url": "http://127.0.0.1:5290", "key_file": "C:/keys/town.key",
-              "store": "backend", "max_peers": 8, "handshake_timeout_ticks": 120, "leaving_timeout_ticks": 60 }
+        var result = Parse($$"""
+            { "port": 25000, "bind_address": "*", "backend_url": "http://127.0.0.1:5290", "key_file": "{{AbsoluteKey}}",
+              "store": "backend", "max_peers": 8, "handshake_timeout_ticks": 120, "leaving_timeout_ticks": 60,
+              "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
         Assert.Equal(25000, c.Port);
         Assert.Equal("*", c.BindAddress);
         Assert.Equal(new Uri("http://127.0.0.1:5290"), c.BackendUrl);
-        Assert.Equal("C:/keys/town.key", c.KeyFile);
+        Assert.Equal(AbsoluteKey, c.KeyFile);
         Assert.Equal(StoreKind.Backend, c.Store);
-        Assert.Equal(new OnlineLimits { MaxPeers = 8, HandshakeTimeoutTicks = 120, LeavingTimeoutTicks = 60 }, c.Limits);
+        Assert.Equal(new OnlineLimits { MaxPeers = 8, HandshakeTimeoutTicks = 120, LeavingTimeoutTicks = 60, SpareConnections = 2 }, c.Limits);
+        Assert.Equal(30, c.StopFlushTicks);
+        Assert.Equal(1000, c.CloseWaitMs);
         Assert.Empty(result.Notes);
+    }
+
+    [Fact]
+    public void A_relative_key_file_is_read_from_the_configuration_files_folder()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "ashgate-config");
+        var source = Path.Combine(folder, "town.json");
+        var result = ServerConfigReader.Parse("""{ "backend_url": "http://127.0.0.1:5290", "key_file": "secrets/town.key" }""", source);
+        Assert.Null(result.Error);
+        Assert.Equal(Path.Combine(folder, "secrets/town.key"), result.Config!.KeyFile);
+    }
+
+    [Fact]
+    public void Bad_JSON_names_the_line_and_position_but_never_quotes_the_file()
+    {
+        const string pasted = "hunter2-secret";
+        var result = Parse($$"""
+            {
+              "key_file": {{pasted}}
+            }
+            """);
+        Assert.Null(result.Config);
+        Assert.Contains("is not valid JSON (line 2, position", result.Error);
+        Assert.DoesNotContain("hunter", result.Error);
+        Assert.DoesNotContain("invalid", result.Error);
+    }
+
+    [Theory]
+    [InlineData(4091, 4091)]
+    [InlineData(4092, 4091)]
+    [InlineData(4095, 4091)]
+    [InlineData(4096, 4091)]
+    public void Max_peers_leaves_room_for_the_spare_connections_under_ENets_4095(int peers, int expected)
+    {
+        var result = Parse($$"""{ "max_peers": {{peers}} }""");
+        Assert.Null(result.Error);
+        Assert.Equal(expected, result.Config!.Limits.MaxPeers);
+        Assert.True(result.Config.Limits.TransportConnections <= OnlineLimits.EnetMaxClients);
+        Assert.Equal(peers != expected, result.Notes.Any(n => n.Contains($"max_peers {peers} is out of range; using {expected}")));
+    }
+
+    [Fact]
+    public void Server_tuning_out_of_range_is_sanitized_with_a_note()
+    {
+        var result = Parse("""{ "spare_connections": 500, "stop_flush_ticks": 0, "close_wait_ms": 9000 }""");
+        Assert.Null(result.Error);
+        var c = result.Config!;
+        Assert.Equal(OnlineLimits.MaxSpareConnections, c.Limits.SpareConnections);
+        Assert.Equal(ServerConfig.DefaultStopFlushTicks, c.StopFlushTicks);
+        Assert.Equal(ServerConfig.MaxCloseWaitMs, c.CloseWaitMs);
+        Assert.Contains(result.Notes, n => n.Contains($"spare_connections 500 is out of range; using {OnlineLimits.MaxSpareConnections}"));
+        Assert.Contains(result.Notes, n => n.Contains($"stop_flush_ticks 0 is out of range; using {ServerConfig.DefaultStopFlushTicks}"));
+        Assert.Contains(result.Notes, n => n.Contains($"close_wait_ms 9000 is out of range; using {ServerConfig.MaxCloseWaitMs}"));
     }
 
     [Fact]
@@ -178,9 +238,21 @@ public class ClientConfigTests
     [Fact]
     public void A_file_is_read()
     {
-        var config = ClientConfigReader.Parse("""{ "address": "192.0.2.10", "port": 25000 }""", Source, out var notes);
-        Assert.Equal(new ClientConfig { Address = "192.0.2.10", Port = 25000 }, config);
+        var config = ClientConfigReader.Parse("""{ "address": "192.0.2.10", "port": 25000, "answer_timeout_ms": 3000 }""", Source, out var notes);
+        Assert.Equal(new ClientConfig { Address = "192.0.2.10", Port = 25000, AnswerTimeoutMs = 3000 }, config);
         Assert.Empty(notes);
+    }
+
+    [Theory]
+    [InlineData("""{ "answer_timeout_ms": 999 }""", "is not 1000 to 120000 ms")]
+    [InlineData("""{ "answer_timeout_ms": 120001 }""", "is not 1000 to 120000 ms")]
+    [InlineData("""{ "answer_timeout_ms": "soon" }""", "is not 1000 to 120000 ms")]
+    [InlineData("""{ }""", "no answer_timeout_ms; using 10000")]
+    public void The_answer_timeout_falls_back_with_a_note(string json, string expected)
+    {
+        var config = ClientConfigReader.Parse(json, Source, out var notes);
+        Assert.Equal(ClientConfig.DefaultAnswerTimeoutMs, config.AnswerTimeoutMs);
+        Assert.Contains(notes, n => n.Contains(expected));
     }
 
     [Theory]

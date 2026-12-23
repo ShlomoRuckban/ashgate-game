@@ -33,6 +33,56 @@ public class PeerRegistryLeaveTests
         Assert.Null(reg.Remove(9));
     }
 
+    [Theory]
+    [InlineData(0, PacketDelivery.Unreliable)]
+    [InlineData(0, PacketDelivery.UnreliableOrdered)]
+    [InlineData(1, PacketDelivery.Reliable)]
+    [InlineData(7, PacketDelivery.Reliable)]
+    public void A_kind_on_another_channel_or_delivery_is_refused_and_counted(int channel, PacketDelivery delivery)
+    {
+        var reg = Registry();
+        reg.Connect(2, 0);
+        var hello = Bytes(new Hello(OnlineProtocol.Version, ServerData));
+        var outcome = reg.Receive(2, hello, channel, delivery, 1);
+        Assert.Equal(RefusalReason.WrongChannel, outcome.Refusal);
+        Assert.Null(outcome.Reply);
+        Assert.Equal(1, _log.Total);
+        Assert.Equal(PeerState.Connecting, reg.StateOf(2));
+        // The same hello the way it is always sent joins.
+        Assert.IsType<Welcome>(reg.Receive(2, hello, 0, PacketDelivery.Reliable, 2).Reply);
+    }
+
+    [Fact]
+    public void The_channel_check_keeps_the_other_reasons()
+    {
+        var reg = Registry();
+        reg.Connect(2, 0);
+        // A server-only kind is unexpected and an unknown kind unknown, on any channel; an empty packet is empty.
+        Assert.Equal(RefusalReason.UnexpectedMessage, reg.Receive(2, new byte[] { (byte)MessageKind.HelloRefused }, 3, PacketDelivery.Unreliable, 1).Refusal);
+        Assert.Equal(RefusalReason.UnknownKind, reg.Receive(2, new byte[] { 7 }, 3, PacketDelivery.Unreliable, 1).Refusal);
+        Assert.Equal(RefusalReason.Empty, reg.Receive(2, Array.Empty<byte>(), 3, PacketDelivery.Unreliable, 1).Refusal);
+        Assert.Equal(3, _log.Total);
+    }
+
+    [Fact]
+    public void Every_kind_of_this_protocol_travels_reliable_on_channel_0()
+    {
+        foreach (var type in MessageCatalog.Protocol.Types)
+        {
+            Assert.Equal(PacketDelivery.Reliable, type.Delivery);
+            Assert.Equal(0, type.Channel);
+        }
+    }
+
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(MessageCatalog.MaxChannel + 1)]
+    public void A_kind_on_a_channel_the_transport_does_not_open_is_a_setup_error(int channel)
+    {
+        Assert.Throws<ArgumentException>(() => MessageCatalog.Protocol.With(
+            new MessageType((MessageKind)50, 8, MessageDirection.Both, _ => null, PacketDelivery.Unreliable, channel)));
+    }
+
     [Fact]
     public void Remove_after_a_goodbye_reports_leaving()
     {

@@ -123,13 +123,19 @@ public sealed class PeerRegistry
     /// <summary>The ids held now, in any state.</summary>
     public IEnumerable<int> PeerIds => _peers.Keys;
 
-    public PeerOutcome Receive(int peerId, ReadOnlyMemory<byte> packet, long tick)
+    /// <summary>A packet that arrived reliable on channel 0 (how every handshake kind travels).</summary>
+    public PeerOutcome Receive(int peerId, ReadOnlyMemory<byte> packet, long tick) =>
+        Receive(peerId, packet, 0, PacketDelivery.Reliable, tick);
+
+    /// <summary>A packet with the channel and delivery the transport reported for it.</summary>
+    public PeerOutcome Receive(int peerId, ReadOnlyMemory<byte> packet, int channel, PacketDelivery delivery, long tick)
     {
         if (!_peers.TryGetValue(peerId, out var peer)) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
         if (peer.State == PeerState.Leaving) return PeerOutcome.None;
         // Checked on the kind byte before decoding, so even a malformed server-only kind counts as unexpected.
-        if (packet.Length > 0 && _catalog.Find(packet.Span[0]) is { ClientMaySend: false })
-            return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
+        var type = packet.Length > 0 ? _catalog.Find(packet.Span[0]) : null;
+        if (type is { ClientMaySend: false }) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
+        if (type is not null && !type.ArrivedAsSent(channel, delivery)) return Refuse(RefusalReason.WrongChannel, peerId, tick);
         var decoded = MessageCodec.Decode(packet, _catalog);
         if (decoded.Message is not { } message) return Refuse(decoded.Refusal ?? RefusalReason.OutOfRange, peerId, tick);
 

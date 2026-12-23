@@ -11,10 +11,10 @@ namespace Ashgate.Online;
 
 /// <summary>
 /// The town server (<c>-- --server town</c>, ADR 0005): reads its configuration, listens with ENet, runs the
-/// handshake through <see cref="PeerRegistry"/> (its connecting state and handshake timeout; <see cref="SceneMultiplayer"/>'s
-/// own authentication is not used), prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a
-/// <c>quit</c> line, Ctrl+C, SIGTERM or the console closing (<see cref="ServerConsole"/>). Saving before the stop
-/// comes with the save queue (M8.2c).
+/// handshake through <see cref="PeerRegistry"/>, prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops
+/// cleanly on a <c>quit</c> line, a signal or its parent exiting (<see cref="ServerConsole"/>). It polls the
+/// <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c> on top, so every packet reaches the
+/// registry with its channel and transfer mode. Saving before the stop comes with the save queue (M8.2c).
 /// </summary>
 public partial class TownServer : Node
 {
@@ -22,18 +22,16 @@ public partial class TownServer : Node
     public const string StoppedLine = "Ashgate server stopped";
     private const string Tag = "[server]";
 
-    /// <summary>ENet takes this many connections over the peer limit, so a refused peer still hears "server full" (estimate).</summary>
-    public const int SpareConnections = 4;
-
-    /// <summary>Ticks the stop waits for goodbyes to go out before closing anyway (1 s).</summary>
-    private const int StopFlushTicks = 60;
-
     private ENetMultiplayerPeer? _peer;
-    private SceneMultiplayer? _multiplayer;
     private PeerRegistry? _registry;
     private RefusedPacketLog? _log;
     private ServerConsole? _console;
+
+    // Ids ENet holds a connection for (its signals, minus force-closes): the glue never asks ENet about any other.
+    private readonly HashSet<int> _connected = [];
     private readonly HashSet<int> _closing = [];
+    // Disconnects seen during a poll are applied after that poll's packets, so a goodbye queued before the drop is read.
+    private readonly List<int> _dropped = [];
     private long _tick;
     private long? _stopTick;
     private bool _done;
@@ -46,6 +44,12 @@ public partial class TownServer : Node
     public PeerRegistry? Registry => _registry;
 
     public long Tick => _tick;
+
+    /// <summary>Packets and connections refused so far, logged or not.</summary>
+    public long RefusedTotal => _log?.Total ?? 0;
+
+    /// <summary>Connections ENet holds, and those being closed: both 0 once every peer is gone.</summary>
+    public (int Connected, int Closing) TransportCounts => (_connected.Count, _closing.Count);
 
     public override void _Ready()
     {
@@ -65,7 +69,6 @@ public partial class TownServer : Node
     {
         var parent = OnlineArgs.ParentPid(args);
         if (parent == -1) return $"{OnlineArgs.ExitWithParent} needs a process id";
-        _console = new ServerConsole(parent);
 
         string? json = null;
         var source = "(no file)";
@@ -86,6 +89,7 @@ public partial class TownServer : Node
         foreach (var note in result.Notes) GD.Print($"{Tag} {note}");
         if (result.Config is not { } config) return result.Error;
         Config = config;
+        _console = new ServerConsole(parent, config.CloseWaitMs);
 
         if (config.Store == StoreKind.Backend)
         {
@@ -103,20 +107,11 @@ public partial class TownServer : Node
 
         _peer = new ENetMultiplayerPeer();
         _peer.SetBindIP(config.BindAddress);
-        var err = _peer.CreateServer(config.Port, config.Limits.MaxPeers + SpareConnections);
+        var err = _peer.CreateServer(config.Port, config.Limits.TransportConnections, MessageCatalog.MaxChannel);
         if (err != Error.Ok)
             return $"port {config.Port} on {config.BindAddress} can't be opened ({err}); is another server using it?";
-
-        _multiplayer = new SceneMultiplayer
-        {
-            // Godot defaults it on; it would let clients reach each other past the registry (ADR 0005).
-            ServerRelay = false,
-            RootPath = GetPath(),
-            MultiplayerPeer = _peer,
-        };
-        _multiplayer.PeerConnected += OnPeerConnected;
-        _multiplayer.PeerDisconnected += OnPeerDisconnected;
-        _multiplayer.PeerPacket += OnPeerPacket;
+        _peer.PeerConnected += OnPeerConnected;
+        _peer.PeerDisconnected += OnPeerDisconnected;
 
         GD.Print($"{Tag} listening on {config.BindAddress}:{config.Port}, protocol {OnlineProtocol.Version}, up to {config.Limits.MaxPeers} players");
         GD.Print($"{ReadyLine} {config.Port}");
@@ -125,17 +120,24 @@ public partial class TownServer : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        if (_done || _multiplayer is null || _registry is null) return;
+        if (_done || _peer is null || _registry is null) return;
         _tick++;
         // Packets first, then the timeouts, so a hello on the exact timeout tick still joins.
-        _multiplayer.Poll();
+        _peer.Poll();
+        while (_peer.GetAvailablePacketCount() > 0)
+        {
+            // The packet's peer, channel and mode describe the front packet; GetPacket then takes it.
+            var id = _peer.GetPacketPeer();
+            var channel = _peer.GetPacketChannel();
+            var delivery = EnetTransport.ToDelivery(_peer.GetPacketMode());
+            OnPacket(id, _peer.GetPacket(), channel, delivery);
+        }
+        foreach (var id in _dropped) Forget(id);
+        _dropped.Clear();
+
         foreach (var expiry in _registry.Expire(_tick))
         {
-            if (expiry.ForceClose)
-            {
-                _closing.Remove(expiry.PeerId);
-                _peer!.DisconnectPeer(expiry.PeerId, true);
-            }
+            if (expiry.ForceClose) ForceClose(expiry.PeerId);
             else if (expiry.Goodbye is { } bye)
             {
                 Send(expiry.PeerId, bye);
@@ -146,7 +148,7 @@ public partial class TownServer : Node
 
         while (_console!.TryReadLine(out var line)) RunCommand(line);
         if (_stopTick is null && _console.StopReason is { } reason) BeginStop(reason);
-        if (_stopTick is { } since && (_registry.Count == 0 || _tick - since >= StopFlushTicks)) FinishStop();
+        if (_stopTick is { } since && (_registry.Count == 0 || _tick - since >= Config!.StopFlushTicks)) FinishStop();
     }
 
     public override void _Notification(int what)
@@ -156,13 +158,12 @@ public partial class TownServer : Node
 
     public override void _ExitTree()
     {
-        if (_multiplayer is not null)
+        if (_peer is not null)
         {
-            _multiplayer.PeerConnected -= OnPeerConnected;
-            _multiplayer.PeerDisconnected -= OnPeerDisconnected;
-            _multiplayer.PeerPacket -= OnPeerPacket;
+            _peer.PeerConnected -= OnPeerConnected;
+            _peer.PeerDisconnected -= OnPeerDisconnected;
+            _peer.Close();
         }
-        _peer?.Close();
         _console?.Dispose();
     }
 
@@ -189,7 +190,7 @@ public partial class TownServer : Node
         if (_stopTick is not null || _done || _registry is null) return;
         GD.Print($"{Tag} stopping ({reason})");
         _stopTick = _tick;
-        _multiplayer!.RefuseNewConnections = true;
+        _peer!.RefuseNewConnections = true;
         foreach (var id in new List<int>(_registry.PeerIds)) Apply(id, _registry.Leave(id, DisconnectReason.ServerShutdown, _tick));
     }
 
@@ -197,6 +198,8 @@ public partial class TownServer : Node
     {
         _done = true;
         _peer!.Close();
+        _connected.Clear();
+        _closing.Clear();
         GD.Print(StoppedLine);
         _console!.MarkStopped();
         GetTree().Quit(0);
@@ -204,6 +207,7 @@ public partial class TownServer : Node
 
     private void OnPeerConnected(long id)
     {
+        _connected.Add((int)id);
         var outcome = _registry!.Connect((int)id, _tick);
         if (outcome.Dropped == PeerState.Joined) GD.Print($"{Tag} peer {id} left (replaced by a new connection with its id)");
         Apply((int)id, outcome);
@@ -211,17 +215,25 @@ public partial class TownServer : Node
 
     private void OnPeerDisconnected(long id)
     {
-        _closing.Remove((int)id);
-        if (_registry!.Remove((int)id) == PeerState.Joined) GD.Print($"{Tag} peer {id} left (connection closed)");
+        // ENet already forgot the connection; the registry forgets it after this poll's packets.
+        _connected.Remove((int)id);
+        _dropped.Add((int)id);
     }
 
-    private void OnPeerPacket(long id, byte[] packet)
+    private void Forget(int id)
+    {
+        if (_connected.Contains(id)) return; // reconnected with the same id in the same poll
+        _closing.Remove(id);
+        if (_registry!.Remove(id) == PeerState.Joined) GD.Print($"{Tag} peer {id} left (connection closed)");
+    }
+
+    private void OnPacket(int id, byte[] packet, int channel, PacketDelivery delivery)
     {
         // A peer refused at the limit isn't held; its packets until the close are expected, not counted.
-        if (_closing.Contains((int)id) && _registry!.StateOf((int)id) is null) return;
-        var outcome = _registry!.Receive((int)id, packet, _tick);
+        if (_closing.Contains(id) && _registry!.StateOf(id) is null) return;
+        var outcome = _registry!.Receive(id, packet, channel, delivery, _tick);
         if (outcome.Message is Disconnect) GD.Print($"{Tag} peer {id} left (said goodbye)");
-        Apply((int)id, outcome);
+        Apply(id, outcome);
     }
 
     private void Apply(int id, PeerOutcome outcome)
@@ -235,18 +247,30 @@ public partial class TownServer : Node
 
     private void Send(int id, IMessage message)
     {
-        if (!MessageCodec.TryEncode(message, out var bytes, out var refusal))
+        if (!_connected.Contains(id)) return;
+        if (!EnetTransport.TryEncode(message, out var bytes, out var type, out var refusal))
         {
             GD.PushError($"{Tag} could not encode {message.Kind} for peer {id}: {refusal}");
             return;
         }
-        _multiplayer!.SendBytes(bytes, id, MultiplayerPeer.TransferModeEnum.Reliable, 0);
+        _peer!.SetTargetPeer(id);
+        EnetTransport.Put(_peer, bytes, type);
     }
 
     /// <summary>Closes after the queued packets (a refusal or goodbye) are sent.</summary>
     private void CloseLater(int id)
     {
-        if (!_closing.Add(id)) return;
-        if (_peer!.GetPeer(id) is { } enet) enet.PeerDisconnectLater();
+        if (!_connected.Contains(id) || !_closing.Add(id)) return;
+        _peer!.GetPeer(id)?.PeerDisconnectLater();
+    }
+
+    /// <summary>Drops a connection the registry already forgot, freeing its ENet slot at once (no disconnect signal follows).</summary>
+    private void ForceClose(int id)
+    {
+        _closing.Remove(id);
+        if (!_connected.Remove(id)) return;
+        var enet = _peer!.GetPeer(id);
+        _peer.DisconnectPeer(id, true);
+        enet?.PeerDisconnectNow();
     }
 }

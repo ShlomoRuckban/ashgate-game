@@ -28,15 +28,32 @@ public enum MessageDirection
     Both,
 }
 
+/// <summary>How the transport carries a packet (the engine-free copy of ENet's three transfer modes).</summary>
+public enum PacketDelivery
+{
+    Reliable,
+    UnreliableOrdered,
+    Unreliable,
+}
+
 /// <summary>
-/// One message kind: its id, its size limit (the whole packet, kind byte included), who may send it, and its
-/// reader, which returns null after recording why on the reader.
+/// One message kind: its id, its size limit (the whole packet, kind byte included), who may send it, its reader
+/// (which returns null after recording why on the reader), and the delivery and channel it always travels on.
 /// </summary>
-public sealed record MessageType(MessageKind Kind, int MaxBytes, MessageDirection Direction, Func<PacketReader, IMessage?> Read)
+public sealed record MessageType(
+    MessageKind Kind,
+    int MaxBytes,
+    MessageDirection Direction,
+    Func<PacketReader, IMessage?> Read,
+    PacketDelivery Delivery = PacketDelivery.Reliable,
+    int Channel = 0)
 {
     public bool ClientMaySend => Direction != MessageDirection.ServerToClient;
 
     public bool ServerMaySend => Direction != MessageDirection.ClientToServer;
+
+    /// <summary>True when a packet of this kind arrived the way it is always sent.</summary>
+    public bool ArrivedAsSent(int channel, PacketDelivery delivery) => channel == Channel && delivery == Delivery;
 }
 
 /// <summary>The message kinds a build knows, by id.</summary>
@@ -48,6 +65,9 @@ public sealed class MessageCatalog
     /// </summary>
     public const int MaxPacketBytes = 64 * 1024;
 
+    /// <summary>The highest channel a kind may use (the server opens this many channels past channel 0).</summary>
+    public const int MaxChannel = 7;
+
     private readonly MessageType?[] _byId = new MessageType?[256];
 
     public MessageCatalog(IEnumerable<MessageType> types)
@@ -56,6 +76,10 @@ public sealed class MessageCatalog
         {
             if (t.MaxBytes < 1 || t.MaxBytes > MaxPacketBytes)
                 throw new ArgumentException($"Message kind {t.Kind} has size limit {t.MaxBytes}, outside 1..{MaxPacketBytes}.", nameof(types));
+            if (t.Channel < 0 || t.Channel > MaxChannel)
+                throw new ArgumentException($"Message kind {t.Kind} has channel {t.Channel}, outside 0..{MaxChannel}.", nameof(types));
+            if (!Enum.IsDefined(t.Delivery))
+                throw new ArgumentException($"Message kind {t.Kind} has an undefined delivery {t.Delivery}.", nameof(types));
             if (_byId[(byte)t.Kind] is not null)
                 throw new ArgumentException($"Message kind id {(byte)t.Kind} is listed twice.", nameof(types));
             _byId[(byte)t.Kind] = t;

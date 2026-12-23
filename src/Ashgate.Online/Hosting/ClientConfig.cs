@@ -10,8 +10,17 @@ public sealed record ClientConfig
     /// <summary>The longest host name DNS allows.</summary>
     public const int MaxAddressLength = 253;
 
+    /// <summary>
+    /// How long the hello waits for its answer, in real time (estimate): the handshake runs at the network's pace, not
+    /// the game's, which scenarios run faster than real time.
+    /// </summary>
+    public const int DefaultAnswerTimeoutMs = 10_000;
+    public const int MinAnswerTimeoutMs = 1_000;
+    public const int MaxAnswerTimeoutMs = 120_000;
+
     public string Address { get; init; } = DefaultAddress;
     public int Port { get; init; } = OnlinePorts.DefaultTownPort;
+    public int AnswerTimeoutMs { get; init; } = DefaultAnswerTimeoutMs;
 }
 
 /// <summary>
@@ -22,6 +31,7 @@ public static class ClientConfigReader
 {
     public const string Address = "address";
     public const string Port = "port";
+    public const string AnswerTimeoutMs = "answer_timeout_ms";
 
     /// <summary><paramref name="json"/> null means there is no file.</summary>
     public static ClientConfig Parse(string? json, string source, out IReadOnlyList<string> notes)
@@ -70,7 +80,15 @@ public static class ClientConfigReader
             else
                 lines.Add($"{source}: {Port} is not a port (1 to 65535); using {port}");
 
-            return new ClientConfig { Address = address, Port = port };
+            var timeout = fallback.AnswerTimeoutMs;
+            if (!root.TryGetProperty(AnswerTimeoutMs, out var t) || t.ValueKind == JsonValueKind.Null)
+                lines.Add($"{source}: no {AnswerTimeoutMs}; using {timeout}");
+            else if (t.ValueKind == JsonValueKind.Number && t.TryGetInt32(out var ms) && ms is >= ClientConfig.MinAnswerTimeoutMs and <= ClientConfig.MaxAnswerTimeoutMs)
+                timeout = ms;
+            else
+                lines.Add($"{source}: {AnswerTimeoutMs} is not {ClientConfig.MinAnswerTimeoutMs} to {ClientConfig.MaxAnswerTimeoutMs} ms; using {timeout}");
+
+            return new ClientConfig { Address = address, Port = port, AnswerTimeoutMs = timeout };
         }
     }
 }

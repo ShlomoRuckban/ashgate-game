@@ -152,6 +152,37 @@ public class ClientSessionTests
         Assert.Equal(ClientState.Closed, s.State);
     }
 
+    [Theory]
+    [InlineData(DisconnectReason.ServerFull)]
+    [InlineData(DisconnectReason.HandshakeTimeout)]
+    public void A_goodbye_before_the_welcome_is_a_refusal_not_a_loss(DisconnectReason reason)
+    {
+        var s = Session();
+        var outcome = s.Receive(Bytes(new Disconnect(reason, "")), 1);
+        Assert.True(outcome.Close);
+        Assert.Equal(ClientState.Refused, s.State);
+        Assert.Equal(reason, s.Goodbye!.Reason);
+        Assert.Null(s.Refusal);
+        s.TransportClosed();
+        Assert.Equal(ClientState.Refused, s.State);
+    }
+
+    [Fact]
+    public void A_kind_on_another_channel_or_delivery_is_refused_and_counted()
+    {
+        var s = Session();
+        var welcome = Bytes(new Welcome(7, 100));
+        Assert.Equal(RefusalReason.WrongChannel, s.Receive(welcome, 0, PacketDelivery.Unreliable, 1).Refusal);
+        Assert.Equal(RefusalReason.WrongChannel, s.Receive(welcome, 0, PacketDelivery.UnreliableOrdered, 1).Refusal);
+        Assert.Equal(RefusalReason.WrongChannel, s.Receive(welcome, 2, PacketDelivery.Reliable, 1).Refusal);
+        Assert.Equal(3, _log.Total);
+        Assert.Equal(ClientState.Connecting, s.State);
+        // A kind only clients send is refused as unexpected on any channel, an unknown kind as unknown.
+        Assert.Equal(RefusalReason.UnexpectedMessage, s.Receive(Bytes(new Hello(1, "x")), 3, PacketDelivery.Unreliable, 1).Refusal);
+        Assert.Equal(RefusalReason.UnknownKind, s.Receive(new byte[] { 200 }, 3, PacketDelivery.Unreliable, 1).Refusal);
+        Assert.Equal(new Welcome(7, 100), s.Receive(welcome, 0, PacketDelivery.Reliable, 1).Message);
+    }
+
     [Fact]
     public void A_drop_without_a_word_is_lost_but_a_refusal_stays_a_refusal()
     {

@@ -13,11 +13,14 @@ public enum ConnectionStatus
     Connecting,
     /// <summary>Welcomed by the server.</summary>
     Connected,
-    /// <summary>The server refused the hello (<see cref="ClientConnection.Refusal"/>).</summary>
+    /// <summary>
+    /// The server refused the hello (<see cref="ClientConnection.Refusal"/>) or turned the connection away before the
+    /// welcome (<see cref="ClientConnection.Goodbye"/>: server full, handshake timeout). Not worth retrying as is.
+    /// </summary>
     Refused,
     /// <summary>The server couldn't be reached, or didn't answer the hello in time.</summary>
     Failed,
-    /// <summary>The connection dropped, or the server said goodbye (<see cref="ClientConnection.Goodbye"/>).</summary>
+    /// <summary>A joined connection dropped, or the server said goodbye after the welcome (<see cref="ClientConnection.Goodbye"/>).</summary>
     Lost,
     /// <summary>This client quit.</summary>
     Closed,
@@ -27,23 +30,20 @@ public enum ConnectionStatus
 /// The client's connection to a server. The <c>OnlineConnection</c> autoload is one, idle until asked to connect (the
 /// login, M8.2d); scenarios add more. It connects to the address in <c>user://online.json</c> (or one given), sends
 /// the hello with this build's versions, and reports connected, refused (with the reason) or lost through
-/// <see cref="StatusChanged"/>. Every packet goes through <see cref="ClientSession"/>, which refuses anything a
-/// server may not send.
+/// <see cref="StatusChanged"/>. It polls its own <see cref="ENetMultiplayerPeer"/> (no <c>SceneMultiplayer</c>), and
+/// every packet goes through <see cref="ClientSession"/> with its channel and mode, which refuses anything a server may
+/// not send.
 /// </summary>
 public partial class ClientConnection : Node
 {
     public const string ConfigPath = "user://online.json";
     private const string Tag = "[online]";
-
-    /// <summary>
-    /// How long the hello may wait for its answer, in real time: the handshake runs at the network's pace, not the
-    /// game's, which scenarios run faster than real time.
-    /// </summary>
-    public const ulong AnswerTimeoutMs = 10_000;
+    private const int ServerId = 1;
 
     private ENetMultiplayerPeer? _peer;
-    private SceneMultiplayer? _multiplayer;
     private ClientSession? _session;
+    private bool _transportUp;
+    private bool _serverGone;
     private RefusedPacketLog? _log;
     private ulong _helloSentMs;
     private long _tick;
@@ -60,6 +60,9 @@ public partial class ClientConnection : Node
     public Disconnect? Goodbye => _session?.Goodbye;
     public long? RoundTripTicks => _session?.LastRoundTripTicks;
     public long RefusedPackets => _log?.Total ?? 0;
+
+    /// <summary>How long the hello waits for its answer, in real time (<see cref="ClientConfig.AnswerTimeoutMs"/>).</summary>
+    public int AnswerTimeoutMs { get; set; } = ClientConfig.DefaultAnswerTimeoutMs;
 
 #if DEBUG
     /// <summary>Test only: send this protocol version instead of the build's (a refusal check).</summary>
@@ -78,6 +81,7 @@ public partial class ClientConnection : Node
         if (FileAccess.FileExists(ConfigPath)) json = FileAccess.GetFileAsString(ConfigPath);
         var config = ClientConfigReader.Parse(json, ConfigPath, out var notes);
         foreach (var note in notes) GD.Print($"{Tag} {note}");
+        AnswerTimeoutMs = config.AnswerTimeoutMs;
         ConnectTo(config.Address, config.Port);
     }
 
@@ -94,7 +98,7 @@ public partial class ClientConnection : Node
 #endif
         _session = new ClientSession(protocol, data, _log);
         _peer = new ENetMultiplayerPeer();
-        var err = _peer.CreateClient(address, port);
+        var err = _peer.CreateClient(address, port, MessageCatalog.MaxChannel);
         if (err != Error.Ok)
         {
             GD.Print($"{Tag} can't connect to {address}:{port} ({err})");
@@ -102,11 +106,10 @@ public partial class ClientConnection : Node
             SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
             return;
         }
-        _multiplayer = new SceneMultiplayer { RootPath = GetPath(), MultiplayerPeer = _peer };
-        _multiplayer.ConnectedToServer += OnConnected;
-        _multiplayer.ConnectionFailed += OnConnectionFailed;
-        _multiplayer.ServerDisconnected += OnServerDisconnected;
-        _multiplayer.PeerPacket += OnPacket;
+        _transportUp = false;
+        _serverGone = false;
+        _peer.PeerConnected += OnPeerConnected;
+        _peer.PeerDisconnected += OnPeerDisconnected;
         _helloSentMs = Time.GetTicksMsec();
         SetPhysicsProcess(true);
         GD.Print($"{Tag} connecting to {address}:{port}");
@@ -134,11 +137,24 @@ public partial class ClientConnection : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        if (_multiplayer is null || _session is null) return;
+        if (_peer is null || _session is null) return;
         _tick++;
-        _multiplayer.Poll();
+        _peer.Poll();
+        // ENet stores the packets and closes on a drop within the poll, so the packets still queued are read first.
+        while (_peer is not null && _peer.GetAvailablePacketCount() > 0)
+        {
+            var from = _peer.GetPacketPeer();
+            var channel = _peer.GetPacketChannel();
+            var delivery = EnetTransport.ToDelivery(_peer.GetPacketMode());
+            OnPacket(from, _peer.GetPacket(), channel, delivery);
+        }
+        if (_peer is null) return;
+        if (_serverGone) OnServerDisconnected();
+        // A connect that fails emits no signal: ENet just closes, so the status says it.
+        else if (!_transportUp && _peer.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Disconnected) OnConnectionFailed();
+        if (_peer is null) return;
         _log!.Flush(_tick);
-        if (Status == ConnectionStatus.Connecting && Time.GetTicksMsec() - _helloSentMs > AnswerTimeoutMs)
+        if (Status == ConnectionStatus.Connecting && Time.GetTicksMsec() - _helloSentMs > (ulong)AnswerTimeoutMs)
         {
             GD.Print($"{Tag} no answer from the server within {AnswerTimeoutMs / 1000} s");
             Close();
@@ -154,10 +170,17 @@ public partial class ClientConnection : Node
         Close();
     }
 
-    private void OnConnected()
+    private void OnPeerConnected(long id)
     {
-        if (_session is null) return;
-        _multiplayer!.SendBytes(_session.HelloPacket, 1, MultiplayerPeer.TransferModeEnum.Reliable, 0);
+        if (id != ServerId || _session is null || _peer is null) return;
+        _transportUp = true;
+        _peer.SetTargetPeer(ServerId);
+        EnetTransport.Put(_peer, _session.HelloPacket, MessageCatalog.Protocol.Find((byte)MessageKind.Hello)!);
+    }
+
+    private void OnPeerDisconnected(long id)
+    {
+        if (id == ServerId) _serverGone = true;
     }
 
     private void OnConnectionFailed()
@@ -176,10 +199,10 @@ public partial class ClientConnection : Node
         if (state == ClientState.Lost) SetStatus(ConnectionStatus.Lost, ConnectionText.Lost);
     }
 
-    private void OnPacket(long id, byte[] packet)
+    private void OnPacket(int id, byte[] packet, int channel, PacketDelivery delivery)
     {
-        if (_session is null || id != 1) return;
-        var outcome = _session.Receive(packet, _tick);
+        if (_session is null || id != ServerId) return;
+        var outcome = _session.Receive(packet, channel, delivery, _tick);
         if (outcome.Reply is { } reply) Send(reply);
         switch (outcome.Message)
         {
@@ -193,7 +216,8 @@ public partial class ClientConnection : Node
                 break;
             case Disconnect bye:
                 GD.Print($"{Tag} the server said goodbye: {bye.Reason} {LogText.Clean(bye.Detail)}");
-                SetStatus(ConnectionStatus.Lost, ConnectionText.Goodbye(bye));
+                // Before the welcome the goodbye turns this client away (the session says refused); after it, the connection is lost.
+                SetStatus(_session.State == ClientState.Refused ? ConnectionStatus.Refused : ConnectionStatus.Lost, ConnectionText.Goodbye(bye));
                 break;
         }
         if (outcome.Close) DisconnectLater();
@@ -201,35 +225,32 @@ public partial class ClientConnection : Node
 
     private void Send(IMessage message)
     {
-        if (_multiplayer is null || _peer?.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Connected) return;
-        if (!MessageCodec.TryEncode(message, out var bytes, out var refusal))
+        if (_peer?.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Connected) return;
+        if (!EnetTransport.TryEncode(message, out var bytes, out var type, out var refusal))
         {
             GD.PushError($"{Tag} could not encode {message.Kind}: {refusal}");
             return;
         }
-        _multiplayer.SendBytes(bytes, 1, MultiplayerPeer.TransferModeEnum.Reliable, 0);
+        _peer.SetTargetPeer(ServerId);
+        EnetTransport.Put(_peer, bytes, type);
     }
 
     private void DisconnectLater()
     {
-        if (_peer?.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Connected && _peer.GetPeer(1) is { } server)
+        if (_peer?.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Connected && _peer.GetPeer(ServerId) is { } server)
             server.PeerDisconnectLater();
     }
 
     private void Close()
     {
         SetPhysicsProcess(false);
-        if (_multiplayer is not null)
+        if (_peer is not null)
         {
-            _multiplayer.ConnectedToServer -= OnConnected;
-            _multiplayer.ConnectionFailed -= OnConnectionFailed;
-            _multiplayer.ServerDisconnected -= OnServerDisconnected;
-            _multiplayer.PeerPacket -= OnPacket;
-            _multiplayer.MultiplayerPeer = null;
-            _multiplayer = null;
+            _peer.PeerConnected -= OnPeerConnected;
+            _peer.PeerDisconnected -= OnPeerDisconnected;
+            _peer.Close();
+            _peer = null;
         }
-        _peer?.Close();
-        _peer = null;
     }
 
     private void SetStatus(ConnectionStatus status, string text)

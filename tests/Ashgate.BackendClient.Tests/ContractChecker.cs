@@ -74,6 +74,7 @@ public static class ContractChecker
     // enhancementRng blanked is beyond this check; the backend's ItemStateTests cover it.
     private static readonly Dictionary<string, string[]> PlayerReadAnswers = new()
     {
+        ["GET /health"] = ["status", "service"],
         ["GET /characters/{id}/items"] =
         [
             "inventory", "equipment", "runeBoard", "pendingChests", "enhancementRng", "version", "slot", "item",
@@ -82,7 +83,7 @@ public static class ContractChecker
     };
 
     // Reviewed reads the client doesn't call and whose answer isn't pinned; any other such read fails the check.
-    private static readonly HashSet<string> UnpinnedPlayerReads = ["GET /health", "GET /accounts"];
+    private static readonly HashSet<string> UnpinnedPlayerReads = ["GET /accounts"];
 
     private static readonly HashSet<string> KnownKeywords =
     [
@@ -96,10 +97,7 @@ public static class ContractChecker
     private static void CheckProgressWrites(JsonObject contract, List<string> problems)
     {
         var called = BackendOperations.All.Select(op => $"{op.Method} {op.PathTemplate}").ToHashSet();
-        foreach (var read in PlayerReads.Where(r => !called.Contains(r) && !PlayerReadAnswers.ContainsKey(r) && !UnpinnedPlayerReads.Contains(r)))
-        {
-            problems.Add($"{read}: a reviewed player read the client doesn't call, with no pinned answer.");
-        }
+        problems.AddRange(UnpinnedReads(PlayerReads, called, PlayerReadAnswers.Keys, UnpinnedPlayerReads));
         foreach (var pinned in PlayerReadAnswers.Keys)
         {
             var parts = pinned.Split(' ', 2);
@@ -222,6 +220,11 @@ public static class ContractChecker
             problems.Add($"{name}: a player write sends fields outside its reviewed set ({string.Join(", ", extra)}).");
         }
     }
+
+    internal static List<string> UnpinnedReads(IEnumerable<string> reviewed, IEnumerable<string> called, IEnumerable<string> pinned, IEnumerable<string> exempt) =>
+        reviewed.Except(called).Except(pinned).Except(exempt)
+            .Select(read => $"{read}: a reviewed player read the client doesn't call, with no pinned answer.")
+            .ToList();
 
     private static void CheckPlayerReadAnswer(JsonObject contract, string name, JsonObject spec, string[] allowed, List<string> problems)
     {

@@ -26,6 +26,15 @@ public sealed class ContractConformanceTests
         Assert.Equal(BackendOperations.All.Count, BackendOperations.All.Distinct().Count());
     }
 
+    [Fact]
+    public void A_reviewed_read_neither_called_pinned_nor_exempt_is_reported()
+    {
+        var problems = ContractChecker.UnpinnedReads(
+            ["GET /a", "GET /b", "GET /c", "GET /d"], called: ["GET /a"], pinned: ["GET /b"], exempt: ["GET /c"]);
+
+        Assert.Equal(["GET /d: a reviewed player read the client doesn't call, with no pinned answer."], problems);
+    }
+
     public static TheoryData<string, string, string> Drifts => new()
     {
         { "renamed path", "/paths/~1characters~1{id}~1progress=>rename:/characters/{id}/progression", "PUT /characters/{id}/progress (GameServer): not in the contract." },
@@ -103,6 +112,7 @@ public sealed class ContractConformanceTests
         { "unread shape on a stored item", "/components/schemas/ItemState/patternProperties=>json:{\"^x-\":{\"type\":\"integer\"}}", "GET /characters/{id}/items: a player read's answer uses 'patternProperties', which the check doesn't read." },
         { "headers on the player item read", "/paths/~1characters~1{id}~1items/get/responses/200/headers=>json:{\"X-Seed\":{\"schema\":{\"type\":\"integer\"}}}", "GET /characters/{id}/items: a player read's 200 answer has 'headers', which the check doesn't read." },
         { "pinned player read renamed", "/paths/~1characters~1{id}~1items=>rename:/characters/{id}/gear", "GET /characters/{id}/items: a pinned player read that isn't in the contract." },
+        { "new field on the health answer", "/components/schemas/HealthResponse/properties/build=>json:{\"type\":\"string\"}", "GET /health: a player read answers fields outside its reviewed set (build)." },
         { "path-level argument", "/paths/~1characters/parameters=>json:[{\"name\":\"claim\",\"in\":\"query\",\"schema\":{\"type\":\"string\"}}]", "GET /characters: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state)." },
     };
 

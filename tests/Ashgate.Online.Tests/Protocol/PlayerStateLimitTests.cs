@@ -75,7 +75,7 @@ public class PlayerStateLimitTests
             Enumerable.Range(0, 32).Select(i => (new string((char)('a' + i % 26), MaxEquipmentSlotIdBytes), Full(1000 + i))).ToList(),
             Enumerable.Range(0, 100).Select(i => ((ushort)i, Full(2000 + i))).ToList(),
             200);
-        var catalog = MessageCatalog.Protocol.With(new MessageType(TestStateKind, MessageCatalog.MaxPacketBytes, TestItemState.Read));
+        var catalog = MessageCatalog.Protocol.With(new MessageType(TestStateKind, MessageCatalog.MaxPacketBytes, MessageDirection.ServerToClient, TestItemState.Read));
 
         Assert.True(MessageCodec.TryEncode(state, out var packet, out var refusal, catalog), $"refused: {refusal}");
         Assert.True(packet.Length <= MessageCatalog.MaxPacketBytes, $"{packet.Length} bytes");

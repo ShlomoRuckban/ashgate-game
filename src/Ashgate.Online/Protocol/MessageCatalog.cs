@@ -20,11 +20,22 @@ public interface IMessage
     void Write(PacketWriter w);
 }
 
+/// <summary>Who may send a message kind.</summary>
+public enum MessageDirection
+{
+    ClientToServer,
+    ServerToClient,
+    Both,
+}
+
 /// <summary>
-/// One message kind: its id, its size limit (the whole packet, kind byte included) and its reader, which returns
-/// null after recording why on the reader.
+/// One message kind: its id, its size limit (the whole packet, kind byte included), who may send it, and its
+/// reader, which returns null after recording why on the reader.
 /// </summary>
-public sealed record MessageType(MessageKind Kind, int MaxBytes, Func<PacketReader, IMessage?> Read);
+public sealed record MessageType(MessageKind Kind, int MaxBytes, MessageDirection Direction, Func<PacketReader, IMessage?> Read)
+{
+    public bool ClientMaySend => Direction != MessageDirection.ServerToClient;
+}
 
 /// <summary>The message kinds a build knows, by id.</summary>
 public sealed class MessageCatalog
@@ -52,12 +63,12 @@ public sealed class MessageCatalog
     /// <summary>The kinds of this protocol version.</summary>
     public static MessageCatalog Protocol { get; } = new(
     [
-        new MessageType(MessageKind.Hello, Hello.MaxBytes, Hello.Read),
-        new MessageType(MessageKind.Welcome, Welcome.MaxBytes, Welcome.Read),
-        new MessageType(MessageKind.HelloRefused, HelloRefused.MaxBytes, HelloRefused.Read),
-        new MessageType(MessageKind.Ping, Ping.MaxBytes, Ping.Read),
-        new MessageType(MessageKind.Pong, Pong.MaxBytes, Pong.Read),
-        new MessageType(MessageKind.Disconnect, Disconnect.MaxBytes, Disconnect.Read),
+        new MessageType(MessageKind.Hello, Hello.MaxBytes, MessageDirection.ClientToServer, Hello.Read),
+        new MessageType(MessageKind.Welcome, Welcome.MaxBytes, MessageDirection.ServerToClient, Welcome.Read),
+        new MessageType(MessageKind.HelloRefused, HelloRefused.MaxBytes, MessageDirection.ServerToClient, HelloRefused.Read),
+        new MessageType(MessageKind.Ping, Ping.MaxBytes, MessageDirection.Both, Ping.Read),
+        new MessageType(MessageKind.Pong, Pong.MaxBytes, MessageDirection.Both, Pong.Read),
+        new MessageType(MessageKind.Disconnect, Disconnect.MaxBytes, MessageDirection.Both, Disconnect.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

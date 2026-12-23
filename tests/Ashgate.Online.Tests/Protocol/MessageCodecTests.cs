@@ -96,9 +96,21 @@ public class MessageCodecTests
     [Fact]
     public void An_undefined_enum_value_is_out_of_range()
     {
-        var packet = Encode(new Disconnect(DisconnectReason.ClientQuit, ""));
+        var packet = Encode(new HelloRefused(HandshakeRefusal.DataVersion, 1, 1, "a", "b"));
         packet[1] = 99;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Theory]
+    [InlineData((byte)0)]
+    [InlineData((byte)99)]
+    public void A_disconnect_reason_this_build_does_not_know_reads_as_a_generic_disconnect(byte raw)
+    {
+        var packet = Encode(new Disconnect(DisconnectReason.ServerShutdown, "bye"));
+        packet[1] = raw;
+        Assert.Equal(new Disconnect(DisconnectReason.Unknown, "bye"), MessageCodec.Decode(packet).Message);
+        Assert.False(MessageCodec.TryEncode(new Disconnect(DisconnectReason.Unknown, ""), out _, out var refusal));
+        Assert.Equal(RefusalReason.OutOfRange, refusal);
     }
 
     [Fact]

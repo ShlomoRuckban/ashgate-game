@@ -197,17 +197,49 @@ public class PeerRegistryTests
         var reg = Registry();
         Assert.Equal(RefusalReason.UnexpectedMessage, reg.Receive(7, Bytes(new Ping(1, 0)), 0).Refusal);
         reg.Connect(2, 0);
-        var again = reg.Connect(2, 1);
+        reg.Receive(2, Bytes(new Hello(OnlineProtocol.Version, ServerData)), 1);
+        var again = reg.Connect(2, 2);
         Assert.Equal(RefusalReason.BadPeerId, again.Refusal);
-        Assert.False(again.Close); // the first connection with that id stays
-        Assert.Equal(PeerState.Connecting, reg.StateOf(2));
+        Assert.True(again.Close); // the connection is closed and the old session dropped
+        Assert.Null(reg.StateOf(2));
 
-        var zero = reg.Connect(0, 1);
-        Assert.Equal(RefusalReason.BadPeerId, zero.Refusal);
-        Assert.True(zero.Close);
-        Assert.Null(reg.StateOf(0));
-        Assert.Equal(1, reg.Count);
-        Assert.Equal(2, _log.Count(RefusalReason.BadPeerId));
+        foreach (var id in new[] { 0, 1, -3 })
+        {
+            var bad = reg.Connect(id, 3);
+            Assert.Equal(RefusalReason.BadPeerId, bad.Refusal);
+            Assert.True(bad.Close);
+            Assert.Null(reg.StateOf(id));
+        }
+        Assert.Equal(0, reg.Count);
+        Assert.Equal(4, _log.Count(RefusalReason.BadPeerId));
+    }
+
+    [Fact]
+    public void A_joined_peer_may_not_send_what_only_the_server_sends()
+    {
+        var reg = Registry();
+        reg.Connect(2, 0);
+        reg.Receive(2, Bytes(new Hello(OnlineProtocol.Version, ServerData)), 1);
+
+        foreach (var serverOnly in new IMessage[] { new Welcome(2, 5), new HelloRefused(HandshakeRefusal.DataVersion, 1, 1, "a", "b") })
+        {
+            var outcome = reg.Receive(2, Bytes(serverOnly), 2);
+            Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
+            Assert.Null(outcome.Message);
+        }
+        Assert.Equal(new Pong(1, 2, 3), reg.Receive(2, Bytes(new Pong(1, 2, 3)), 3).Message);
+        Assert.Equal(PeerState.Joined, reg.StateOf(2));
+    }
+
+    [Fact]
+    public void A_client_goodbye_with_a_reason_other_than_quitting_is_refused()
+    {
+        var reg = Registry();
+        reg.Connect(2, 0);
+        var outcome = reg.Receive(2, Bytes(new Disconnect(DisconnectReason.ServerShutdown, "")), 1);
+        Assert.Equal(RefusalReason.OutOfRange, outcome.Refusal);
+        Assert.False(outcome.Close);
+        Assert.Equal(PeerState.Connecting, reg.StateOf(2));
     }
 
     [Theory]

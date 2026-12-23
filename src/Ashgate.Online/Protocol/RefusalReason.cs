@@ -21,13 +21,13 @@ public enum RefusalReason : byte
     WrongProtocolVersion,
     /// <summary>The hello names another data version.</summary>
     WrongDataVersion,
-    /// <summary>A message the peer's session state doesn't allow (a second hello, a ping before the hello), or a packet from a peer the server doesn't hold.</summary>
+    /// <summary>A message the peer's session state doesn't allow (a second hello, a ping before the hello), a kind only the server sends, or a packet from a peer the server doesn't hold.</summary>
     UnexpectedMessage,
     /// <summary>The peer didn't say hello within the handshake timeout.</summary>
     HandshakeTimeout,
     /// <summary>The server already holds its peer limit.</summary>
     PeerLimit,
-    /// <summary>The transport reported a connection for a peer id the server already holds, or an id below 1.</summary>
+    /// <summary>The transport reported a connection for a peer id the server already holds, or an id of 1 or less (1 is the server's own).</summary>
     BadPeerId,
     /// <summary>A leaving peer the transport didn't drop within the leaving timeout; the server forgets it and force-closes it.</summary>
     LeavingTimeout,

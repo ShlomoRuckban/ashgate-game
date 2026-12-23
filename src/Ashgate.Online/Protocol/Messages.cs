@@ -15,7 +15,7 @@ public static class OnlineProtocol
 /// </summary>
 public sealed record Hello(ushort ProtocolVersion, string DataVersion) : IMessage
 {
-    /// <summary>Frozen too, with room for fields a later version appends (this version's hello is at most 69 bytes).</summary>
+    /// <summary>Frozen too, with room for fields a later version appends after this version's two.</summary>
     public const int MaxBytes = 256;
 
     public MessageKind Kind => MessageKind.Hello;
@@ -142,8 +142,11 @@ public sealed record Pong(uint Sequence, long PingSentTick, long ReplyTick) : IM
     }
 }
 
+/// <summary>Frozen with <see cref="Disconnect"/>'s layout: these values never change meaning. Later versions may add values.</summary>
 public enum DisconnectReason : byte
 {
+    /// <summary>A reason value this build doesn't know (sent by another version): a generic disconnect. Never sent.</summary>
+    Unknown = 0,
     /// <summary>The client is quitting (a clean goodbye).</summary>
     ClientQuit = 1,
     ServerShutdown = 2,
@@ -155,7 +158,10 @@ public enum DisconnectReason : byte
     ProtocolError = 5,
 }
 
-/// <summary>Sent just before a side closes the connection, saying why.</summary>
+/// <summary>
+/// Sent just before a side closes the connection, saying why. Sent before the versions are known (server full,
+/// handshake timeout), so its layout and limit are frozen in every protocol version, like <see cref="Hello"/>'s.
+/// </summary>
 public sealed record Disconnect(DisconnectReason Reason, string Detail) : IMessage
 {
     public const int MaxDetailBytes = 200;
@@ -165,13 +171,15 @@ public sealed record Disconnect(DisconnectReason Reason, string Detail) : IMessa
 
     public void Write(PacketWriter w)
     {
+        if (Reason == DisconnectReason.Unknown) w.Fail(RefusalReason.OutOfRange);
         w.Enum8(Reason);
         w.Text(Detail, 0, MaxDetailBytes);
     }
 
     public static IMessage? Read(PacketReader r)
     {
-        if (!r.Enum8<DisconnectReason>(out var reason) || !r.Text(0, MaxDetailBytes, out var detail)) return null;
-        return new Disconnect(reason, detail);
+        if (!r.U8(out var raw) || !r.Text(0, MaxDetailBytes, out var detail)) return null;
+        var reason = (DisconnectReason)raw;
+        return new Disconnect(Enum.IsDefined(reason) ? reason : DisconnectReason.Unknown, detail);
     }
 }

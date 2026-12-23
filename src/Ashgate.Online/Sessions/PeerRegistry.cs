@@ -78,13 +78,17 @@ public sealed class PeerRegistry
 
     public PeerState? StateOf(int peerId) => _peers.TryGetValue(peerId, out var p) ? p.State : null;
 
-    /// <summary>A transport connection opened. Over the peer limit the peer is told and closed.</summary>
+    /// <summary>
+    /// A transport connection opened. Over the peer limit the peer is told and closed. An id of 1 or less (1 is the
+    /// server's own) or one already held is refused and closed; a held id's old session is dropped with it.
+    /// </summary>
     public PeerOutcome Connect(int peerId, long tick)
     {
-        if (peerId < 1 || _peers.ContainsKey(peerId))
+        if (peerId <= 1 || _peers.ContainsKey(peerId))
         {
+            _peers.Remove(peerId);
             _log.Report(RefusalReason.BadPeerId, peerId, tick);
-            return new PeerOutcome(null, null, peerId < 1, RefusalReason.BadPeerId);
+            return new PeerOutcome(null, null, true, RefusalReason.BadPeerId);
         }
         if (_peers.Count >= _limits.MaxPeers)
         {
@@ -104,9 +108,12 @@ public sealed class PeerRegistry
         if (peer.State == PeerState.Leaving) return PeerOutcome.None;
         var decoded = MessageCodec.Decode(packet, _catalog);
         if (decoded.Message is not { } message) return Refuse(decoded.Refusal ?? RefusalReason.OutOfRange, peerId, tick);
+        if (_catalog.Find((byte)message.Kind) is not { ClientMaySend: true }) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
 
-        if (message is Disconnect)
+        if (message is Disconnect bye)
         {
+            // A client only ever says goodbye; the other reasons are the server's.
+            if (bye.Reason != DisconnectReason.ClientQuit) return Refuse(RefusalReason.OutOfRange, peerId, tick);
             peer.Leave(tick);
             return new PeerOutcome(message, null, true, null);
         }

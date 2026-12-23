@@ -28,7 +28,8 @@ public class CodecFuzzTests
             if (result.Ok)
             {
                 decoded++;
-                // What decodes must encode again without a refusal.
+                // What decodes must encode again without a refusal (an unknown disconnect reason is read, never sent).
+                if (result.Message is Disconnect { Reason: DisconnectReason.Unknown }) continue;
                 Assert.True(MessageCodec.TryEncode(result.Message!, out _, out var r), $"packet {i}: re-encode refused {r}");
             }
             else refused++;

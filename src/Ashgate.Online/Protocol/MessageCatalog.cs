@@ -1,0 +1,80 @@
+namespace Ashgate.Online.Protocol;
+
+/// <summary>Fixed message kind ids. An id is never reused for another message, even after its message is retired.</summary>
+public enum MessageKind : byte
+{
+    Hello = 1,
+    Welcome = 2,
+    HelloRefused = 3,
+    Ping = 4,
+    Pong = 5,
+    Disconnect = 6,
+}
+
+/// <summary>An engine-free message record that the codec can send.</summary>
+public interface IMessage
+{
+    MessageKind Kind { get; }
+
+    /// <summary>Writes the payload (without the kind byte).</summary>
+    void Write(PacketWriter w);
+}
+
+/// <summary>Who may send a message kind.</summary>
+public enum MessageDirection
+{
+    ClientToServer,
+    ServerToClient,
+    Both,
+}
+
+/// <summary>
+/// One message kind: its id, its size limit (the whole packet, kind byte included), who may send it, and its
+/// reader, which returns null after recording why on the reader.
+/// </summary>
+public sealed record MessageType(MessageKind Kind, int MaxBytes, MessageDirection Direction, Func<PacketReader, IMessage?> Read)
+{
+    public bool ClientMaySend => Direction != MessageDirection.ServerToClient;
+}
+
+/// <summary>The message kinds a build knows, by id.</summary>
+public sealed class MessageCatalog
+{
+    /// <summary>
+    /// No kind may allow more. Sized for the largest player state a client is ever sent (500 bag slots,
+    /// 32 equipment slots, 100 rune slots and a chest count: about 52 KB, see the codec tests).
+    /// </summary>
+    public const int MaxPacketBytes = 64 * 1024;
+
+    private readonly MessageType?[] _byId = new MessageType?[256];
+
+    public MessageCatalog(IEnumerable<MessageType> types)
+    {
+        foreach (var t in types)
+        {
+            if (t.MaxBytes < 1 || t.MaxBytes > MaxPacketBytes)
+                throw new ArgumentException($"Message kind {t.Kind} has size limit {t.MaxBytes}, outside 1..{MaxPacketBytes}.", nameof(types));
+            if (_byId[(byte)t.Kind] is not null)
+                throw new ArgumentException($"Message kind id {(byte)t.Kind} is listed twice.", nameof(types));
+            _byId[(byte)t.Kind] = t;
+        }
+    }
+
+    /// <summary>The kinds of this protocol version.</summary>
+    public static MessageCatalog Protocol { get; } = new(
+    [
+        new MessageType(MessageKind.Hello, Hello.MaxBytes, MessageDirection.ClientToServer, Hello.Read),
+        new MessageType(MessageKind.Welcome, Welcome.MaxBytes, MessageDirection.ServerToClient, Welcome.Read),
+        new MessageType(MessageKind.HelloRefused, HelloRefused.MaxBytes, MessageDirection.ServerToClient, HelloRefused.Read),
+        new MessageType(MessageKind.Ping, Ping.MaxBytes, MessageDirection.Both, Ping.Read),
+        new MessageType(MessageKind.Pong, Pong.MaxBytes, MessageDirection.Both, Pong.Read),
+        new MessageType(MessageKind.Disconnect, Disconnect.MaxBytes, MessageDirection.Both, Disconnect.Read),
+    ]);
+
+    public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();
+
+    public MessageType? Find(byte id) => _byId[id];
+
+    /// <summary>A copy of this catalog with more kinds.</summary>
+    public MessageCatalog With(params MessageType[] more) => new(Types.Concat(more));
+}

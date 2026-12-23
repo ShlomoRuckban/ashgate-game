@@ -228,7 +228,7 @@ M8.2e                          ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
 M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e
-M8.6a + M8.5d + M8.5e + q. 1   ──► M8.6b
+M8.6a + M8.5b + M8.5d + M8.5e + question 1 ──► M8.6b
 M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6j, M8.6i
 M8.6e + M8.6j                  ──► M8.6f (gate)
 M8.6e + M8.5c + M8.5d + M8.10a ──► M8.6g
@@ -610,6 +610,7 @@ M8.6b owns the players' movement and the switch-off of the client's local author
   - "The acknowledging report's own tick" is the own tick of the first report whose applied id is at or above the latest id sent.
   - Redundant input frames carried after the acknowledgement can bring back guard or dodge presses from before it: refuse them.
   - Interact requests in the unacknowledged window are judged at the forced pose, or refused.
+  - A request that arrives before the acknowledging report is held until the acknowledgement or the limit; the acknowledgement's own tick can't be earlier than the forced state's send tick plus the minimum one-way delay.
   - With two unacknowledged forced states, only the higher id needs acknowledging; both are logged.
   - The re-send cap times the acknowledgement limit (about 1.6 to 1.9 s, estimate) must outlast a 30-tick stall during an unacknowledged forced state without dropping the player.
   - Skill refusal in the unacknowledged window is tested in M8.6f, where skill requests are checked.
@@ -658,6 +659,7 @@ Gate: none
 - Clients' hitboxes send claims on enemies to the server (ADR 0004; under (B) from the owner's hitboxes); the server opens the activation when it accepts the attack (a basic attack or a skill, M8.6f for skills), resolves claims with its own enemy state and poses, and sends hit events to every client. An activation closes when its owner reports it closed, within a cap on its data length plus the owner's hit-stop (data), so hit-stop on the client never makes the server drop the swing's later hits. Claims and "activation closed" travel on one reliable ordered channel. Online, claims whose seen state differs from the server's (`StateMismatch`) are counted separately from solo's. Until M8.6f checks skills, the server opens a skill's activations unchecked (only basic attacks are tested here).
 - **Predicted feedback, first part** (question 1): on its own claim tick the attacker's client shows the spark, its own hit-stop and a provisional damage number, snapped to the server's event (a refused hit's number is removed); the target's reaction comes from the event until M8.6j predicts it. Every other client's presentation comes only from events. Each claim's target posture is judged at the claim's view tick.
 - Claims are checked against the attacker's server pose at the claim's own tick (from accepted reports, M8.6b; a stale report never adds to it); if that tick's report hasn't arrived yet, the claim waits within the hold.
+- **Notes for this task's chat** (left to this task's chat, not acceptance criteria): a claim whose own-tick report was lost resolves against the nearest accepted report at or after that tick (or interpolates between its neighbours), never an older pose.
 - The server measures the slam height below the player in its own world; fills the knockback and pull direction from its poses; keeps its own attack table (attack ids registered on the server, a client's registration never used); keeps one combo counter per player (max combo for the grade is server data).
 
 Acceptance:
@@ -677,9 +679,9 @@ Gate: none
 
 - Enemy attacks on players resolve on the server against the player's reported state at that tick (pose, dodging, guard, posture). Enemy melee, zone and projectile hits on players (the regular enemies of M8.6c) resolve here. The player's guard, dodge and pose are judged at its own tick, the enemy's attack timing at the view tick, and each enemy hit on a player is held for that player's measured view lag (capped by the view-lag number) before it resolves (question 1): the fresh guard press of the Guard (Q) and the guard's facing from the yaw in each input frame. Skill guard windows come with M8.6f.
 - The task defines and tests the order: held enemy hits and player claims resolve in view-tick order (an earlier interrupt voids a held hit; a death voids later claims); hitstun refusals apply to requests whose own tick is at or after T (a request is the player's own action and hitstun its own state, so both use its own clock, as guards and dodges do); a cancelled action is never shown for more than 6 ticks (data).
-- **Hitstun:** while the server holds a player in hitstun from tick T (the held hit's tick on the player's own timeline), it refuses attack and skill requests whose own tick is at or after T; the client applies the hit event at once and cancels any action it started after T. The rule is about the motor state only: walk and sprint poses with an own tick at or after T still update the server's pose, and the reaction starts from the latest accepted pose; only a dodge or attack state there is ignored and answered with one forced state carrying the reaction, logged as a hitstun correction (not a limit breach).
+- **Hitstun:** while the server holds a player in hitstun from tick T (the held hit's tick on the player's own timeline), it refuses attack and skill requests whose own tick is at or after T; the client applies the hit event at once and cancels any action it started after T. The rule is about the motor state only: walk and sprint poses with an own tick at or after T still update the server's pose within T + `ViewLagCapTicks` (the reports already in flight), and the reaction starts from the latest accepted pose; after that window a walk or sprint state during the reaction is handled like a dodge or attack state. A dodge or attack state at or after T is ignored and answered with one forced state carrying the reaction, logged as a hitstun correction (not a limit breach).
 - **Notes for this task's chat** (left to this task's chat, not acceptance criteria):
-  - Roll back reports, activations and claims accepted with an own tick at or after T before the held hit resolved; test an activation opened at T+2.
+  - Roll back dodge and attack states, activations and claims accepted with an own tick at or after T before the held hit resolved (not walk or sprint poses inside the window); test an activation opened at T+2.
   - A guard state at or after T is ignored without a forced state; a second hit at T+5 lands, and the predicted guard snaps.
 - Super armor is decided by the server's event only: the client's `CharacterMotor.TakeHit` no longer decides it on its own (M5.2e).
 - HP, damage carry (`TargetSnapshot.DamageCarry`, kept on the server and never sent to clients), knockdown, death and the 3 revives per player per run (`PlayerLife`) are the server's; the revive panel asks the server. A player revived with its body outside a sealed room revives at that room's entry, inside it (assumption 9). A dead player's body doesn't collide with enemies or gates and isn't a target (assumption 15). The run fails when every connected roster player is out (assumption 5).
@@ -690,7 +692,8 @@ Acceptance:
 - Online scenario: a grunt's hit on the bot lowers its HP on the server and on both clients by the same amount; a dodge with invulnerability at that tick avoids it.
 - Online scenario `perfect_guard_view_time`, at 0 and 50 ms one-way delay and at a lag of the cap minus 1 tick on the bot: the bot presses guard 3 ticks before the impact its own client displays, once keyed off the interpolated swing of a melee grunt and once off a telegraph zone's rendered end, and gets a perfect guard both times (the grunt staggers); a press past the cap is judged at the clamped tick, so it isn't perfect. At 100 ms one-way (beyond the supported lag) the run degrades gracefully: no error and no stuck state.
 - Online scenario: with 50 ms one-way delay, a bot that starts a dodge after a grunt's hit stunned it on the server gets exactly 1 forced-state message, its dodge is cancelled on its own client, the server logs a hitstun correction and no dodge or attack-spacing line, and a grunt hit landing during the cancelled dodge's frames is not dodged.
-- Online scenario: with 50 ms one-way delay, the bot sprints straight and a grunt hits it mid-sprint; 0 limit-breach lines, 0 forced-state messages, and the server's pose stays within the speed cap of the bot's client pose.
+- Online scenario: with 50 ms one-way delay, the bot sprints straight and a grunt hits it mid-sprint; 0 limit-breach lines, 0 forced-state messages, and the server's pose stays within one tick of movement at the sprint cap of the bot's client pose.
+- Online scenario: a modified bot keeps reporting walk at full speed after applying a grunt's knockdown; the server's pose stays within the knockdown's movement, the bot gets exactly 1 forced-state message, and the server logs a hitstun correction.
 - Online scenario: the bot dies, uses a revive (asked through the server), and the revive count is 2 on both clients; while it lies dead a grunt walks through its body.
 - Online scenario `revive_outside_sealed_room`: a server test routine sets the bot dead outside room R with 2 revives left; the client enters R and R seals; the client drops; the bot revives and is at R's entry inside R; R stays sealed until a server test routine kills R's enemies.
 - Online scenario: with the bot dropped (its packets stopped), the client's death fails the run.
@@ -741,6 +744,7 @@ Acceptance:
 - Online scenario: a skill on cooldown or short of MP is refused by the server, the client shows "Not ready" and the skill's hits never land.
 - Online scenario: a skill's damage on the server matches the solo use snapshot for the same rank, items and runes.
 - Online scenario: two players' perfect-guard rolls come from separate streams (the same seeds give the same rolls in a rerun); the gauge starts empty for both at the run start.
+- Online scenario: `forced_state_never_acked` (M8.6b) re-run with a skill press while unacknowledged: the skill is refused and opens 0 activations.
 - Every existing solo scenario still passes.
 
 ## M8.6g: Run results on the server

@@ -140,7 +140,8 @@ public sealed class GroundLoot
 
     /// <summary>
     /// What a picked-up item becomes as it arrives in the claimant's bag (player id, item): a server sets it to
-    /// <see cref="ItemSession.Arriving"/>, so an item whose id another live player holds gets a new one. Null: unchanged.
+    /// <see cref="ItemSession.Arriving"/>, so an item whose id another live player holds gets a new one. Asked only when the
+    /// whole item is about to be added (a part taken gets a new id or merges anyway). Null: unchanged.
     /// </summary>
     public Func<long, ItemInstance, ItemInstance>? Arriving { get; set; }
 
@@ -331,7 +332,10 @@ public sealed class GroundLoot
         var refused = new HashSet<long>();
         while (Nearest(claimant, d => !refused.Contains(d.Id)) is { } drop)
         {
-            var arriving = Arriving?.Invoke(claim.PlayerId, drop.Item) ?? drop.Item;
+            var arriving = drop.Item;
+            // Only an item taken whole keeps its id (a part gets a new one or merges), and only an add that will succeed may issue one.
+            if (Arriving is not null && claim.Inventory.AddRefusal(arriving) == ItemRefusal.None && claim.Inventory.RoomFor(arriving) >= arriving.Count)
+                arriving = Arriving(claim.PlayerId, arriving);
             var result = claim.Inventory.TryAddPart(arriving);
             if (!result.Done)
             {

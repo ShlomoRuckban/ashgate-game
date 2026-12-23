@@ -238,6 +238,42 @@ public class CharacterRecordTests
     }
 
     [Fact]
+    public void A_refused_basic_set_skill_is_written_back_as_stored_until_the_player_changes_it()
+    {
+        // Rank 9 is past the data's max rank of 5: refused, while the tree learns the basic-set skill at rank 1 anyway.
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.rise", 9, ["wide"])], [new SkillbarSlot(1, "warrior.rise")], 7);
+        var log = new List<string>();
+        var record = Load(new CharacterReads(Character(level: 9), stored, FullItems()), NewSession(), log: log);
+
+        Assert.Equal(1, record.Tree.Find("warrior.rise")!.Rank);
+        Assert.Contains(log, l => l.Contains("rank 9 must be 1 to 5") && l.Contains("kept as stored"));
+        var write = record.SkillWrite(7);
+        Assert.Equal(["warrior.bulwark 1 ", "warrior.rise 9 wide"], write.Skills.Select(s => $"{s.SkillId} {s.Rank} {string.Join(",", s.Modifiers)}"));
+        Assert.Equal([new SkillbarSlot(1, "warrior.rise")], write.Skillbar);
+
+        // A second load of that write keeps it the same way.
+        var again = Load(Stored(record, Character(level: 9), 8), NewSession());
+        Assert.Contains(again.SkillWrite(8).Skills, s => s is { SkillId: "warrior.rise", Rank: 9 } && s.Modifiers.SequenceEqual(["wide"]));
+
+        // Once the player ranks it up, the live skill is written instead.
+        Assert.Equal(SkillTreeResult.Done, record.Tree.RankUp("warrior.rise", 9, 100));
+        Assert.Contains(record.SkillWrite(9).Skills, s => s is { SkillId: "warrior.rise", Rank: 2 } && s.Modifiers.Count == 0);
+    }
+
+    [Fact]
+    public void A_kept_skillbar_slot_is_not_brought_back_once_its_skill_is_learned_again()
+    {
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.cut", 2, ["gone"])], [new SkillbarSlot(5, "warrior.cut")], 7);
+        var record = Load(new CharacterReads(Character(level: 9), stored, FullItems()), NewSession());
+        Assert.Equal([new SkillbarSlot(5, "warrior.cut")], record.SkillWrite(7).Skillbar);
+
+        Assert.Equal(SkillTreeResult.Done, record.Tree.Unlock("warrior.cut", 9, 100));
+        var write = record.SkillWrite(8);
+        Assert.Contains(write.Skills, s => s is { SkillId: "warrior.cut", Rank: 1 });
+        Assert.Empty(write.Skillbar);
+    }
+
+    [Fact]
     public void An_unusable_item_is_written_back_unchanged()
     {
         var items = FullItems() with

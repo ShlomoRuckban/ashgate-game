@@ -389,6 +389,9 @@ public sealed class Inventory
             : item with { Id = Ids.Issue(), Count = plan.NewAmount };
     }
 
+    /// <summary>Why <paramref name="item"/> can't be added at all (its definition, shape, level or id), ignoring room; None when it can.</summary>
+    internal ItemRefusal AddRefusal(ItemInstance item) => Check(item, out _);
+
     private ItemRefusal Check(ItemInstance item, out ItemData? definition)
     {
         if (!Catalog.TryGet(item.DefinitionId, out definition)) return ItemRefusal.UnknownItem;

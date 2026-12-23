@@ -89,7 +89,7 @@ public sealed class PlayerItems
 /// session's ground loot generator (outside a run), each player's enhancement generator, and the running dungeon run's
 /// ground loot generator. Every seed it draws itself comes from <c>drawSeed</c> (the game: the seeded global RNG), once:
 /// the session seed on first use and each run's seed when the run starts. <see cref="SetSeed"/> replaces the session seed,
-/// every player's enhancement seed and the next run's seed (that run only).
+/// every player's enhancement seed (offline only) and the next run's seed (that run only).
 /// </summary>
 public sealed class ItemSession
 {
@@ -341,13 +341,17 @@ public sealed class ItemSession
     }
 
     /// <summary>
-    /// The items of <paramref name="playerId"/>, made empty on first use (equipment and rune board at level 1: the owner sets the level).
+    /// The items of <paramref name="playerId"/>. Offline they are made empty on first use (equipment and rune board at level 1:
+    /// the owner sets the level); on a server (the ids started with <see cref="StartIds"/>) only a player loaded with
+    /// <see cref="TryLoad"/> has items, so an empty record can never be saved over a stored one.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">An id below 1: <see cref="LootRng.SharedPlayerId"/> (0) is the party's.</exception>
+    /// <exception cref="InvalidOperationException">On a server, <paramref name="playerId"/> isn't loaded.</exception>
     public PlayerItems For(long playerId)
     {
         if (playerId < 1) throw new ArgumentOutOfRangeException(nameof(playerId), playerId, "player ids start at 1; 0 is the shared ground loot's");
         if (_players.TryGetValue(playerId, out var found)) return found;
+        if (Ids.Started) throw new InvalidOperationException($"player {playerId} isn't loaded; a server gives items only to players loaded with TryLoad");
         return _players[playerId] = new PlayerItems(playerId, Catalog, Ids, Sets);
     }
 
@@ -356,6 +360,7 @@ public sealed class ItemSession
     /// session, on the session's id authority, so a run's <see cref="RunChests.ClaimAll"/> can hand them over.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">An id below 1.</exception>
+    /// <exception cref="InvalidOperationException">On a server, <paramref name="playerId"/> isn't loaded (<see cref="For"/>).</exception>
     public PendingChests PendingChestsFor(long playerId) => For(playerId).PendingChests;
 
     /// <summary>The session's seed: set by <see cref="SetSeed"/>, or drawn on first use.</summary>
@@ -369,12 +374,14 @@ public sealed class ItemSession
 
     /// <summary>
     /// <paramref name="playerId"/>'s enhancement generator, one per player for the session, from <see cref="SessionSeed"/> and the id
-    /// (<see cref="Enhancement.NewGenerator"/>).
+    /// (<see cref="Enhancement.NewGenerator"/>). On a server only a loaded player has one (the stored or newly seeded one from <see cref="TryLoad"/>).
     /// </summary>
+    /// <exception cref="InvalidOperationException">On a server, <paramref name="playerId"/> isn't loaded.</exception>
     public LootRng EnhancementOf(long playerId)
     {
         if (playerId < 1) throw new ArgumentOutOfRangeException(nameof(playerId), playerId, "player ids start at 1");
         if (_enhancement.TryGetValue(playerId, out var rng)) return rng;
+        if (Ids.Started) throw new InvalidOperationException($"player {playerId} isn't loaded; a server's enhancement generators come from TryLoad");
         return _enhancement[playerId] = Enhancement.NewGenerator(SessionSeed, playerId);
     }
 
@@ -396,13 +403,14 @@ public sealed class ItemSession
     /// <summary>
     /// The test hook and the dev console's <c>loot_seed</c>: <paramref name="seed"/> becomes the session seed (the session's
     /// ground loot starts over from it), every player's enhancement seed (each generator starts over from it and the
-    /// player's id) and the next run's seed, used by that run only. A run already going keeps its own seed.
+    /// player's id; on a server, where they are stored state, loaded generators are kept) and the next run's seed, used by
+    /// that run only. A run already going keeps its own seed.
     /// </summary>
     public void SetSeed(ulong seed)
     {
         _sessionSeed = seed;
         _sessionLoot = null;
-        _enhancement.Clear();
+        if (!Ids.Started) _enhancement.Clear();
         NextRunSeed = seed;
     }
 

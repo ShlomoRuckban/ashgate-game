@@ -7,6 +7,9 @@ namespace Ashgate.Combat.Loot;
 /// <summary>One reward chest: its contents, rolled when the run's grade became final, shown and given when it is opened.</summary>
 public sealed record RewardChest(IReadOnlyList<LootDrop> Contents);
 
+/// <summary>What one player's claim gave: the chests added to their pending chests, and how many the cap refused.</summary>
+public sealed record ChestClaim(IReadOnlyList<RewardChest> Given, int RefusedForCap);
+
 /// <summary>
 /// The reward chests of one dungeon run: once the grade is final, each player of a cleared run gets the chest count of their
 /// own final grade, also a player who was out of revives at the clear or has left the scene; a failed run gives none. Each
@@ -25,7 +28,7 @@ public sealed class RunChests
     private readonly Dictionary<ulong, long> _roster;
     private readonly Dictionary<long, Claimed> _claimed = [];
 
-    private sealed record Claimed(GradeReport Report, IReadOnlyList<RewardChest> Chests);
+    private sealed record Claimed(GradeReport Report, IReadOnlyList<RewardChest> Chests, int RefusedForCap);
 
     /// <param name="tracker">The run's tracker; the grades are read from it.</param>
     /// <param name="tuning">The dungeon's sanitized grade tuning (the chest count per grade).</param>
@@ -112,8 +115,11 @@ public sealed class RunChests
     /// <summary>True once the player with this stable <c>PlayerId</c> has claimed.</summary>
     public bool HasClaimed(long playerId) => _claimed.ContainsKey(playerId);
 
-    /// <summary>What the player's claim gave, or null before they claimed.</summary>
+    /// <summary>What the player's claim gave (the chests added, not those the cap refused), or null before they claimed.</summary>
     public IReadOnlyList<RewardChest>? ClaimedChests(long playerId) => _claimed.GetValueOrDefault(playerId)?.Chests;
+
+    /// <summary>How many of the player's rolled chests the cap refused (<see cref="ItemRefusal.ChestCap"/>), or null before they claimed.</summary>
+    public int? ClaimedRefusedForCap(long playerId) => _claimed.GetValueOrDefault(playerId)?.RefusedForCap;
 
     /// <summary>
     /// The overall grade the player's chests were counted from, or null before they claimed. A late event can still change
@@ -127,8 +133,9 @@ public sealed class RunChests
     /// <summary>
     /// Claims the chests of the roster player <paramref name="runPlayerId"/> (the tracker's id; the stable id comes from the
     /// roster), the first time it is asked once the grade is final on <paramref name="worldTick"/>, and adds them to
-    /// <paramref name="into"/>. Gives nothing and claims nothing before the grade is final (running, failed, or still open),
-    /// for a player not on the roster, or a second time.
+    /// <paramref name="into"/>. Returns the chests added; one past <paramref name="into"/>'s cap isn't given and is counted in
+    /// <see cref="ClaimedRefusedForCap"/>. Gives nothing and claims nothing before the grade is final (running, failed, or
+    /// still open), for a player not on the roster, or a second time.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="into"/> belongs to another player.</exception>
     public IReadOnlyList<RewardChest> Claim(ulong runPlayerId, long worldTick, PendingChests into)
@@ -140,27 +147,36 @@ public sealed class RunChests
         var grade = _tracker.FinalGrade(runPlayerId, _tuning);
         if (grade is null) return [];
         var rng = new LootRng(LootRng.Derive(_runSeed, playerId, LootStream.Chest));
-        var chests = new RewardChest[Math.Max(0, grade.Reward.Chests)];
-        for (var i = 0; i < chests.Length; i++) chests[i] = new RewardChest(_table.Roll(rng, _catalog));
-        _claimed.Add(playerId, new Claimed(grade, chests));
-        into.Add(chests);
+        var count = Math.Max(0, grade.Reward.Chests);
+        var given = new List<RewardChest>(count);
+        var refused = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var chest = new RewardChest(_table.Roll(rng, _catalog));
+            if (into.TryAdd(chest) == ItemRefusal.None) given.Add(chest);
+            else refused++;
+        }
+        var chests = given.AsReadOnly();
+        _claimed.Add(playerId, new Claimed(grade, chests, refused));
         return chests;
     }
 
     /// <summary>
     /// <see cref="Claim"/> for every roster player, in the scene or not, each into <paramref name="pendingFor"/>'s holder for
-    /// their stable id. Returns what each player got this call, by stable id (players who got nothing are left out).
+    /// their stable id. Returns what each player's claim gave this call, by stable id (players who got nothing and had nothing
+    /// refused are left out).
     /// </summary>
-    public IReadOnlyDictionary<long, IReadOnlyList<RewardChest>> ClaimAll(long worldTick, Func<long, PendingChests> pendingFor)
+    public IReadOnlyDictionary<long, ChestClaim> ClaimAll(long worldTick, Func<long, PendingChests> pendingFor)
     {
         ArgumentNullException.ThrowIfNull(pendingFor);
-        var given = new Dictionary<long, IReadOnlyList<RewardChest>>();
+        var given = new Dictionary<long, ChestClaim>();
         if (!_tracker.IsGradeFinal(worldTick)) return given;
         foreach (var (runPlayerId, playerId) in _roster)
         {
             if (_claimed.ContainsKey(playerId)) continue;
             var chests = Claim(runPlayerId, worldTick, pendingFor(playerId));
-            if (chests.Count > 0) given.Add(playerId, chests);
+            var refused = ClaimedRefusedForCap(playerId) ?? 0;
+            if (chests.Count > 0 || refused > 0) given.Add(playerId, new ChestClaim(chests, refused));
         }
         return given;
     }

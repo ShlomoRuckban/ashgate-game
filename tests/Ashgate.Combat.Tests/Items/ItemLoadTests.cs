@@ -288,6 +288,37 @@ public class ItemLoadTests
     }
 
     [Fact]
+    public void A_server_gives_no_items_to_a_player_it_has_not_loaded()
+    {
+        var session = NewSession();
+        Assert.Throws<InvalidOperationException>(() => session.For(1));
+        Assert.Throws<InvalidOperationException>(() => session.PendingChestsFor(1));
+        Assert.Throws<InvalidOperationException>(() => session.EnhancementOf(1));
+
+        // A refused load leaves the player unloaded, so nothing empty can be saved over their stored items.
+        Assert.False(session.TryLoad(1, Stored(inventory: [new(0, Item(50, Sword.Id)), new(0, Item(51, Sword.Id))]), null, out _, out _));
+        Assert.Throws<InvalidOperationException>(() => session.For(1));
+        Assert.Throws<InvalidOperationException>(() => session.Save(1));
+        Assert.Empty(session.Players);
+
+        var loaded = Load(session, 1, Stored(inventory: [new(0, Item(50, Sword.Id))]));
+        Assert.Same(loaded, session.For(1));
+
+        // Offline (no id start) a record is still made empty on first use.
+        var offline = new ItemSession(NewCatalog(), () => 1);
+        Assert.Empty(offline.For(1).Inventory.Slots.OfType<ItemInstance>());
+    }
+
+    [Fact]
+    public void Setting_the_seed_on_a_server_keeps_the_loaded_enhancement_generators()
+    {
+        var session = NewSession();
+        Load(session, 1, Stored(generator: Generator));
+        session.SetSeed(42);
+        Assert.Equal(Generator, session.Save(1).Enhancement);
+    }
+
+    [Fact]
     public void A_removed_player_no_longer_holds_its_ids()
     {
         var session = NewSession();
@@ -382,6 +413,29 @@ public class ItemLoadTests
     }
 
     [Fact]
+    public void A_partial_pick_up_issues_no_arrival_id_and_logs_no_line()
+    {
+        var session = NewSession(NewCatalog(inventorySlots: 1));
+        var thrower = Load(session, 1, Stored(inventory: [new(0, Item(50, Ore.Id, Rarity.Uncommon, count: 10))]));
+        var taker = Load(session, 2, Stored(inventory: [new(0, Item(60, Ore.Id, Rarity.Uncommon, count: ItemData.DefaultMaxStack - 4))]));
+        var floor = new GroundLoot(session.Catalog, session.Ids);
+        Assert.Equal(ItemRefusal.None, floor.DropFromInventory(1, thrower.Inventory, 0, Vector3.Zero, new GroundBounds(-10, -10, 10, 10), 0, out var drop));
+        Load(session, 3, Stored(inventory: [new(0, Item(50, Ore.Id, Rarity.Uncommon, count: 10))]));
+
+        var log = new List<string>();
+        var next = session.Ids.Next;
+        floor.Arriving = (player, item) => session.Arriving(player, item, log: log.Add);
+        var outcome = Assert.Single(floor.Claim(1, [new GroundClaim(2, taker.Inventory, drop!.Place)]));
+
+        Assert.Equal(ClaimResult.Took, outcome.Result);
+        Assert.Equal(4, outcome.Taken);
+        Assert.Equal(ItemData.DefaultMaxStack, taker.Inventory.Slots[0]!.Count);
+        Assert.Equal(next, session.Ids.Next);
+        Assert.Empty(log);
+        Assert.Equal(50, Assert.Single(floor.Drops).Item.Id);
+    }
+
+    [Fact]
     public void A_pick_up_nobody_else_holds_keeps_its_id()
     {
         var session = NewSession();
@@ -415,7 +469,7 @@ public class ItemLoadTests
     public void Chest_200_is_given_and_chest_201_is_refused_with_the_cap()
     {
         var session = NewSession();
-        var chests = session.For(1).PendingChests;
+        var chests = Load(session, 1, Stored()).PendingChests;
         Assert.Equal(ItemTuning.MaxPendingChestsLimit, chests.Cap);
         for (var i = 0; i < 199; i++) Assert.Equal(ItemRefusal.None, chests.TryAdd(new RewardChest([new(Ore.Id, Rarity.Uncommon, 1)])));
         var last = new RewardChest([new(Ore.Id, Rarity.Uncommon, 1)]);

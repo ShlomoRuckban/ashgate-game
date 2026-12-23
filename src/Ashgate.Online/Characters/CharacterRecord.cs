@@ -27,11 +27,14 @@ public sealed class CharacterRecord
 {
     private readonly ItemSession _session;
     private readonly List<LearnedSkillState> _keptSkills;
+    private readonly Dictionary<string, LearnedSkillState> _keptOverDefault;
     private readonly List<SkillbarSlot> _keptSkillbar;
 
     private CharacterRecord(CharacterResponse character, long playerId, LevelProgress progress, SkillTree tree, Skillbar skillbar,
-        ItemSession session, PlayerItems items, List<LearnedSkillState> keptSkills, List<SkillbarSlot> keptSkillbar)
+        ItemSession session, PlayerItems items, List<LearnedSkillState> keptSkills, Dictionary<string, LearnedSkillState> keptOverDefault,
+        List<SkillbarSlot> keptSkillbar)
     {
+        _keptOverDefault = keptOverDefault;
         CharacterId = character.Id;
         Name = character.Name;
         Class = character.Class;
@@ -126,10 +129,18 @@ public sealed class CharacterRecord
             AdvancedBranch.BranchB => SkillSection.BranchB,
             _ => (SkillSection?)null,
         };
-        foreach (var (skill, reason) in tree.Restore(branch, restorable.Select(r => r.Skill)))
+        var refusedSkills = tree.Restore(branch, restorable.Select(r => r.Skill));
+        var accepted = restorable.Select(r => r.Skill).Where(s => !refusedSkills.Any(f => ReferenceEquals(f.Skill, s)))
+            .Select(s => s.SkillId).ToHashSet(StringComparer.Ordinal);
+        var learnedAtLoad = tree.Learned.Select(l => l.SkillId).ToHashSet(StringComparer.Ordinal);
+        var keptOverDefault = new Dictionary<string, LearnedSkillState>(StringComparer.Ordinal);
+        foreach (var (skill, reason) in refusedSkills)
         {
             Line($"stored skill {skill} can't be used: {reason}; kept as stored");
-            keptSkills.Add(restorable.First(r => ReferenceEquals(r.Skill, skill)).Stored);
+            var stored = restorable.First(r => ReferenceEquals(r.Skill, skill)).Stored;
+            keptSkills.Add(stored);
+            // A refused basic-set skill is learned at rank 1 anyway; its stored row is written back until the player changes it.
+            if (!accepted.Contains(skill.SkillId) && learnedAtLoad.Contains(skill.SkillId)) keptOverDefault.TryAdd(skill.SkillId, stored);
         }
 
         var skillbar = new Skillbar(tree);
@@ -157,7 +168,7 @@ public sealed class CharacterRecord
         items.Equipment.SetLevel(progress.Level);
         items.RuneBoard.SetLevel(progress.Level);
 
-        record = new CharacterRecord(character, playerId, progress, tree, skillbar, session, items, keptSkills, keptSkillbar);
+        record = new CharacterRecord(character, playerId, progress, tree, skillbar, session, items, keptSkills, keptOverDefault, keptSkillbar);
         problem = null;
         return true;
 
@@ -170,15 +181,19 @@ public sealed class CharacterRecord
     /// <summary>
     /// The skill write at <paramref name="version"/>: the branch, every learned skill (the basic set included) with the kept
     /// skills not learned since, and the filled skillbar slots with the kept ones whose slot is still empty and whose skill is
-    /// in the write.
+    /// a kept skill in the write, still not learned. A refused basic-set skill, learned at rank 1 at load, is written as
+    /// stored while it is still at rank 1 with no picks.
     /// </summary>
     public SkillStateRequest SkillWrite(uint version)
     {
         var skills = Tree.Learned
             .OrderBy(l => l.SkillId, StringComparer.Ordinal)
-            .Select(l => new LearnedSkillState(l.SkillId, l.Rank, [.. l.Modifiers]))
+            .Select(l => _keptOverDefault.TryGetValue(l.SkillId, out var stored) && l.Rank == 1 && l.Modifiers.Count == 0
+                ? stored
+                : new LearnedSkillState(l.SkillId, l.Rank, [.. l.Modifiers]))
             .ToList();
-        var ids = skills.Select(s => s.SkillId).ToHashSet(StringComparer.Ordinal);
+        var learned = Tree.Learned.Select(l => l.SkillId).ToHashSet(StringComparer.Ordinal);
+        var ids = new HashSet<string>(learned, StringComparer.Ordinal);
         foreach (var kept in _keptSkills)
             if (ids.Add(kept.SkillId)) skills.Add(kept);
 
@@ -188,7 +203,8 @@ public sealed class CharacterRecord
         foreach (var kept in _keptSkillbar)
         {
             if (Skillbar.SkillAt(kept.Slot) is not null || bar.Any(b => b.Slot == kept.Slot || b.SkillId == kept.SkillId)) continue;
-            if (ids.Contains(kept.SkillId)) bar.Add(kept);
+            // A skill learned again since the load is the player's to place; its old slot isn't brought back.
+            if (ids.Contains(kept.SkillId) && !learned.Contains(kept.SkillId)) bar.Add(kept);
         }
         bar.Sort((a, b) => a.Slot.CompareTo(b.Slot));
 

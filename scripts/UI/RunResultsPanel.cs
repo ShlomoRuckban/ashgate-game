@@ -95,13 +95,16 @@ public partial class RunResultsPanel : RunEndPanel
     /// <summary>The height each chest row is given; a row's text must fit it on one line.</summary>
     public const float ChestRowHeight = 34f;
 
-    private const float ChestListWidth = 560f;
+    // Wide enough for a chest of three items with the longest shipped names on one line (reward_chests_open_on_results).
+    private const float ChestListWidth = 760f;
 
     private readonly ScrollContainer _chestScroll = new() { Name = "ChestScroll", HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
     private readonly VBoxContainer _chestList = new() { Name = "ChestList", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
     private readonly List<(HBoxContainer Row, Button Open, Label Text)> _chestRows = [];
     private readonly List<RewardChest> _shownChests = [];
     private (long, int, int, int, bool) _chestState = (-1, -1, -1, -1, false);
+    // The pending chests' revision the press message was written for; any other change (the inventory window) clears it.
+    private int _messageRevision = -1;
 
     public override void _Ready()
     {
@@ -171,7 +174,7 @@ public partial class RunResultsPanel : RunEndPanel
         var atCapNow = player?.SkillProgress?.Level.AtCap ?? false;
         RewardLabel.Text = Report is null || player is null ? ""
             : RewardText(Report.Reward, Run?.RunExpOf(player), Run?.KillExpOf(player) ?? 0,
-                CappedAtStart(Run?.LevelAtStart(player), atCapNow), atCapNow);
+                CappedAtStart(Run?.LevelAtStart(player), atCapNow), atCapNow, withChests: Run?.Chests is null);
         LevelLabel.Text = player?.SkillProgress is { } progress ? LevelText(progress.Level.Level, Run?.LevelAtStart(player!)) : "";
         RefreshChests(player?.Items);
     }
@@ -190,6 +193,7 @@ public partial class RunResultsPanel : RunEndPanel
             ? $"Chest {i + 1}: {ContentsText(_shownChests[i], items.Inventory.Catalog)}. Now in your inventory."
             : index < 0 ? $"Chest {i + 1} is already open."
             : $"Chest {i + 1} stays shut: {ChestRefusalText(refusal)}.";
+        _messageRevision = pending.Revision;
         RefreshChests(items);
     }
 
@@ -223,8 +227,12 @@ public partial class RunResultsPanel : RunEndPanel
     /// <summary>A row's short line for a chest that doesn't fit; the list's line says the rest once (placeholder text).</summary>
     public const string WaitsText = "waits (no room)";
 
-    /// <summary>The list's line when a chest doesn't fit (placeholder text).</summary>
-    public const string WaitsNoteText = "Reward chests: the ones that don't fit wait with your pending chests in the inventory window (I)";
+    /// <summary>The list's line for <paramref name="count"/> chests (placeholder text).</summary>
+    public static string ChestsHeaderText(int count) => $"Reward chests ({count.ToString(CultureInfo.InvariantCulture)})";
+
+    /// <summary>The list's line for <paramref name="count"/> chests when one doesn't fit (placeholder text).</summary>
+    public static string WaitsNoteText(int count) =>
+        $"{ChestsHeaderText(count)}: the ones that don't fit wait with your pending chests in the inventory window (I)";
 
     /// <summary>A row's line for a chest that can't be opened now.</summary>
     private static string RowRefusalText(ItemRefusal refusal) => refusal == ItemRefusal.InventoryFull ? WaitsText : InventoryWindow.Refusal(refusal);
@@ -241,13 +249,14 @@ public partial class RunResultsPanel : RunEndPanel
         var state = (items?.PlayerId ?? -1, claimed?.Count ?? -1, items?.PendingChests.Revision ?? -1, items?.Inventory.Revision ?? -1, chests is null);
         if (state == _chestState) return;
         _chestState = state;
+        if (items is not null && ChestMessage.Text.Length > 0 && items.PendingChests.Revision != _messageRevision) ChestMessage.Text = "";
 
         _shownChests.Clear();
         if (claimed is not null) _shownChests.AddRange(claimed);
         ChestsLabel.Text = chests is null ? "Reward chests: none in this dungeon"
             : claimed is null ? "Reward chests: rolled when the grade is final"
             : claimed.Count == 0 ? "Reward chests: none for this grade"
-            : "Reward chests";
+            : ChestsHeaderText(claimed.Count);
         var waits = false;
         for (var i = 0; i < _shownChests.Count; i++)
         {
@@ -271,7 +280,7 @@ public partial class RunResultsPanel : RunEndPanel
             text.TooltipText = "";
             waits |= refusal == ItemRefusal.InventoryFull;
         }
-        if (waits) ChestsLabel.Text = WaitsNoteText;
+        if (waits) ChestsLabel.Text = WaitsNoteText(_shownChests.Count);
         for (var i = _shownChests.Count; i < _chestRows.Count; i++) _chestRows[i].Row.Visible = false;
         _chestScroll.Visible = _shownChests.Count > 0;
         _chestScroll.CustomMinimumSize = new Vector2(ChestListWidth, ChestRowHeight * System.Math.Min(_shownChests.Count, ChestRowsShown));
@@ -343,9 +352,10 @@ public partial class RunResultsPanel : RunEndPanel
     /// The reward line: the clear's EXP with the grade's multiplier and the run's kill EXP ("EXP +270 (x0.9) + 100 from kills"),
     /// the multiplier alone before the clear's EXP is given (<paramref name="runExp"/> null), with " (max level)" when the
     /// player is at the level cap now (<paramref name="atCapNow"/>); "EXP max" instead, as the HUD says, when the player was
-    /// already at the cap when the run started (<paramref name="cappedAtStart"/>). Then the chest count.
+    /// already at the cap when the run started (<paramref name="cappedAtStart"/>). Then the chest count, unless the chest list
+    /// below shows it (<paramref name="withChests"/> false).
     /// </summary>
-    public static string RewardText(GradeReward reward, int? runExp, int killExp, bool cappedAtStart, bool atCapNow)
+    public static string RewardText(GradeReward reward, int? runExp, int killExp, bool cappedAtStart, bool atCapNow, bool withChests = true)
     {
         var multiplier = $"x{reward.ExpMultiplier.ToString("0.##", CultureInfo.InvariantCulture)}";
         var kills = killExp > 0 ? $" + {killExp.ToString(CultureInfo.InvariantCulture)} from kills" : "";
@@ -353,7 +363,7 @@ public partial class RunResultsPanel : RunEndPanel
         var gained = cappedAtStart ? LevelHud.MaxText
             : runExp is { } e ? $"EXP +{e.ToString(CultureInfo.InvariantCulture)} ({multiplier}){kills}{max}"
             : $"EXP {multiplier}{kills}{max}";
-        return $"{gained}   Reward chests: {reward.Chests}";
+        return withChests ? $"{gained}   Reward chests: {reward.Chests}" : gained;
     }
 
     /// <summary>Whether the player was at the level cap when the run started; with no start level known, whether they are now.</summary>

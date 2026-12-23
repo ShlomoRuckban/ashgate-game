@@ -86,7 +86,7 @@ public partial class InventoryWindow : GatedPanel
     public Label ChestsLabel { get; } = new() { Name = "PendingChests", AutowrapMode = TextServer.AutowrapMode.WordSmart };
 
     /// <summary>Opens the oldest pending reward chest that fits into the inventory.</summary>
-    public Button OpenChestButton { get; } = new() { Name = "OpenChest", Text = "Open the oldest chest that fits", FocusMode = Control.FocusModeEnum.None };
+    public Button OpenChestButton { get; } = new() { Name = "OpenChest", Text = "Open chest", FocusMode = Control.FocusModeEnum.None };
 
     private (PendingChests?, int, int) _chestState;
 
@@ -517,14 +517,19 @@ public partial class InventoryWindow : GatedPanel
         _chestState = state;
         var count = pending.Chests.Count;
         var index = FirstOpenable(items);
-        // When none fits, index is 0 for a waiting chest, so this is the oldest's refusal.
         var refusal = pending.CanOpen(index, items.Inventory);
+        // When none fits, a full bag is the reason worth showing if any chest only lacks room; else the oldest's own reason.
+        if (refusal != ItemRefusal.None && Enumerable.Range(0, count).Any(i => pending.CanOpen(i, items.Inventory) == ItemRefusal.InventoryFull))
+            refusal = ItemRefusal.InventoryFull;
         ChestsLabel.Text = count == 0 ? "Pending chests: none"
             : refusal == ItemRefusal.None ? $"Pending chests: {count}"
             : $"Pending chests: {count} · none can be opened: {Refusal(refusal)}";
         OpenChestButton.Disabled = refusal != ItemRefusal.None;
-        OpenChestButton.TooltipText = count == 0 ? "No chest is waiting" : refusal == ItemRefusal.None ? "Into the inventory" : Refusal(refusal);
+        OpenChestButton.TooltipText = count == 0 ? "No chest is waiting" : refusal == ItemRefusal.None ? OpenChestTip : Refusal(refusal);
     }
+
+    /// <summary>The Open chest button's rule (placeholder text).</summary>
+    public const string OpenChestTip = "Opens the oldest waiting chest that fits into the inventory";
 
     /// <summary>The oldest pending chest that fits the inventory now; 0 when none fits (the oldest, or no chest at all).</summary>
     private static int FirstOpenable(PlayerItems items)

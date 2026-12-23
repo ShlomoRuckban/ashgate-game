@@ -133,6 +133,41 @@ internal sealed class ChestRun
         return bad.Count == 0 ? "apart" : string.Join("; ", bad);
     }
 
+    /// <summary>How wide <paramref name="text"/> draws in <paramref name="label"/>'s font.</summary>
+    public static float TextWidth(Label label, string text) =>
+        label.GetThemeFont("font").GetStringSize(text, HorizontalAlignment.Left, -1, label.GetThemeFontSize("font_size")).X;
+
+    /// <summary>"none" when every shown chest row's text fits its label's width (no ellipsis); else the rows cut and by how much.</summary>
+    public static string Truncated(RunResultsPanel results)
+    {
+        var cut = Enumerable.Range(0, results.ShownChests.Count).Select(i => (i, label: results.ChestRowControl(i)!.GetNode<Label>("Text")))
+            .Where(r => TextWidth(r.label, r.label.Text) > r.label.Size.X + 0.5f)
+            .Select(r => $"row {r.i + 1} {TextWidth(r.label, r.label.Text):0} px in {r.label.Size.X:0} px").ToList();
+        return cut.Count == 0 ? "none" : string.Join(", ", cut);
+    }
+
+    /// <summary>
+    /// The widest row the shipped chest table can give, built from the longest names: each roll's entry as the panel writes it
+    /// (gear and runes at the widest rarity name, any number of times; a material once, at its own rarity, with the most it can
+    /// stack from every roll), the widest of them joined, after the widest "Chest N: " of this run.
+    /// </summary>
+    public static string WorstRow(DungeonRun run, RunResultsPanel results, Label label)
+    {
+        if (LootSession.ChestTableOf(run.ChestTable) is not { } table) return "no chest table";
+        var catalog = LootSession.Current.Catalog;
+        var widestRarity = Enum.GetValues<Rarity>().MaxBy(r => TextWidth(label, r.ToString()));
+        var entries = new List<string>();
+        foreach (var entry in table.Entries)
+        {
+            if (entry is not { Weight: > 0 } || !catalog.TryGet(entry.ItemId, out var item)) continue;
+            var name = item.Name.Length > 0 ? item.Name : item.Id;
+            if (item.Kind == ItemKind.Material) entries.Add($"{name} ({item.Rarity}) x{table.Rolls * entry.MaxCount}");
+            else entries.AddRange(Enumerable.Repeat($"{name} ({widestRarity})", table.Rolls));
+        }
+        var picked = entries.OrderByDescending(e => TextWidth(label, e)).Take(table.Rolls);
+        return $"Chest {results.ShownChests.Count}: {string.Join(", ", picked)}";
+    }
+
     /// <summary>Null when <paramref name="panel"/>'s box lies fully inside the screen; else where it is.</summary>
     public static string? OffScreen(RunEndPanel panel)
     {
@@ -160,6 +195,9 @@ public sealed class RewardChestsOpenOnResultsScenario : Scenario
     private string? _fits = "not checked";
     private string? _openedRows;
     private string? _parts;
+    private string? _truncated;
+    private string? _worst;
+    private string? _countLines;
     private int _done = -1;
 
     public override string Name => "reward_chests_open_on_results";
@@ -207,6 +245,21 @@ public sealed class RewardChestsOpenOnResultsScenario : Scenario
                 ctx.Log($"parts: {_parts}");
                 return _parts == "apart";
             })
+            .Check(Last, "with every chest opened, no row is cut: each row's text fits its label's width", ctx =>
+            {
+                ctx.Log($"cut rows: {_truncated}");
+                return _truncated == "none";
+            })
+            .Check(Last, "the widest row the shipped chest table can give fits a row's label on one line", ctx =>
+            {
+                ctx.Log($"widest row: {_worst}");
+                return _worst?.StartsWith("fits", StringComparison.Ordinal) == true;
+            })
+            .Check(Last, "the chest count shows once: in the list line, not on the reward line", ctx =>
+            {
+                ctx.Log($"count lines: {_countLines}");
+                return _countLines == "ok";
+            })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);
     }
@@ -252,6 +305,13 @@ public sealed class RewardChestsOpenOnResultsScenario : Scenario
         _fits = ChestRun.OffScreen(results);
         _openedRows = ChestRun.RowsFit(results);
         _parts = ChestRun.Overlaps(results);
+        _truncated = ChestRun.Truncated(results);
+        var label = results.ChestRowControl(0)!.GetNode<Label>("Text");
+        var worst = ChestRun.WorstRow(run, results, label);
+        var worstWidth = ChestRun.TextWidth(label, worst);
+        _worst = $"{(worstWidth <= label.Size.X + 0.5f ? "fits" : "too wide")}: {worstWidth:0} px in {label.Size.X:0} px, '{worst}'";
+        _countLines = results.ChestsLabel.Text == RunResultsPanel.ChestsHeaderText(chests.Count) && !results.RewardLabel.Text.Contains("chests", StringComparison.OrdinalIgnoreCase)
+            ? "ok" : $"list line '{results.ChestsLabel.Text}', reward line '{results.RewardLabel.Text}'";
         ctx.Screenshot("opened_chests");
         _done = ctx.Frame;
     }
@@ -450,7 +510,7 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
         {
             var shown = results.ShownChests;
             var rows = Enumerable.Range(0, shown.Count).All(i => results.ChestRowText(i) == $"Chest {i + 1}: {RunResultsPanel.WaitsText}")
-                && results.ChestsLabel.Text == RunResultsPanel.WaitsNoteText;
+                && results.ChestsLabel.Text == RunResultsPanel.WaitsNoteText(shown.Count);
             _resultsFit = ChestRun.RowsFit(results);
             var disabled = Enumerable.Range(0, shown.Count).All(i => results.ChestButton(i) is { Visible: true, Disabled: true });
             SkillWindowBench.Press(results.ChestButton(0)!);
@@ -592,7 +652,7 @@ public sealed class RewardChestsShownOnceRolledScenario : Scenario
             .Check(Last, "once rolled the open panel listed the S chest count, each with an Open button", ctx =>
             {
                 ctx.Log($"later: {_later}");
-                return _later == $"claimed, 'Reward chests', {DungeonBench.Run(ctx).Grades.RewardS.Chests} listed, buttons shown, still open";
+                return _later == $"claimed, '{RunResultsPanel.ChestsHeaderText(DungeonBench.Run(ctx).Grades.RewardS.Chests)}', {DungeonBench.Run(ctx).Grades.RewardS.Chests} listed, buttons shown, still open";
             })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);
@@ -798,4 +858,121 @@ public sealed class PendingChestSkipsUnfittableOldestScenario : Scenario
         })
         .At(3, ctx => InventoryBench.Window(ctx).Close(), "close the window")
         .End(4);
+}
+
+/// <summary>
+/// When no pending chest can open, the inventory window names the reason worth acting on: the oldest chest holds an item the
+/// catalog doesn't know, the newer one only needs room, and the bag is full, so the line says the inventory is full.
+/// </summary>
+public sealed class PendingChestsReasonPrefersRoomScenario : Scenario
+{
+    private string? _listed;
+
+    public override string Name => "pending_chests_reason_prefers_room";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            LootBench.FillInventory(player);
+            var unknown = new RewardChest([new LootDrop("gear.not_in_the_catalog", Rarity.Common, 1)]);
+            var sword = new RewardChest([new LootDrop(LootBench.Sword, Rarity.Common, 1)]);
+            if (items.PendingChests.Add([unknown]) != 1 || items.PendingChests.Add([sword]) != 1) throw new ScenarioFailure("setup: the chests weren't added");
+            var a = items.PendingChests.CanOpen(0, items.Inventory);
+            var b = items.PendingChests.CanOpen(1, items.Inventory);
+            if (a is ItemRefusal.None or ItemRefusal.InventoryFull || b != ItemRefusal.InventoryFull)
+                throw new ScenarioFailure($"setup: the oldest chest should be refused for its item and the newer for room ({a}, {b})");
+            InventoryBench.Window(ctx).Open();
+        }, "a full bag; pending: a chest with an unknown item, then a chest of one sword; the window open")
+        .At(1, ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            _listed = $"'{w.ChestsLabel.Text}', open disabled {w.OpenChestButton.Disabled}, tooltip '{w.OpenChestButton.TooltipText}'";
+        }, "read the chests line")
+        .Check(2, "the line and the tooltip name the full inventory, not the oldest chest's own reason", ctx =>
+        {
+            ctx.Log($"listed: {_listed}");
+            var full = InventoryWindow.Refusal(ItemRefusal.InventoryFull);
+            return _listed == $"'Pending chests: 2 · none can be opened: {full}', open disabled True, tooltip '{full}'";
+        })
+        .At(2, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(3);
+}
+
+/// <summary>
+/// The results panel's press message doesn't outlive a chest opened elsewhere: chest 1 opened on the panel sets the message;
+/// the inventory window, opened over the panel, then opens chest 2, and the panel's message is cleared while chest 2's row
+/// shows its contents.
+/// </summary>
+public sealed class ResultsChestMessageClearsAfterWindowOpenScenario : Scenario
+{
+    private const int Last = 500;
+    private readonly ChestRun _r = new();
+    private int _shownFrame = -1;
+    private string? _afterPanel;
+    private string? _afterWindow;
+    private bool _done;
+
+    public override string Name => "results_chest_message_clears_after_window_open";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            LootBench.NoDrops();
+            _r.Attach(ctx, DungeonBench.Run(ctx));
+        }, "no kill drops, W held");
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "chest 1 opened on the panel set the message", ctx =>
+            {
+                ctx.Log($"after the panel: {_afterPanel}");
+                return _afterPanel == "message set";
+            })
+            .Check(Last, "chest 2 opened from the inventory window cleared the panel's message, and its row shows its contents", ctx =>
+            {
+                ctx.Log($"after the window: {_afterWindow}");
+                return _afterWindow == "message '', row 2 opened";
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        _r.Step(ctx);
+        if (_r.EndFrame < 0 || _done) return;
+        var run = _r.Run!;
+        var results = ChestRun.Results(run);
+        if (_shownFrame < 0)
+        {
+            if (!results.IsOpen) return;
+            _shownFrame = ctx.Frame;
+        }
+        var after = ctx.Frame - _shownFrame;
+        var window = InventoryBench.Window(ctx);
+        var items = GearBench.Items(ResultsBench.Player(run));
+        if (after == 2)
+        {
+            if (results.ShownChests.Count < 2) ScenarioContext.Fail($"setup: {results.ShownChests.Count} chests shown, 2 or more needed");
+            SkillWindowBench.Press(results.ChestButton(0)!);
+        }
+        if (after == 3)
+        {
+            _afterPanel = results.ChestMessage.Text.StartsWith("Chest 1: ", StringComparison.Ordinal) ? "message set" : $"message '{results.ChestMessage.Text}'";
+            window.Open();
+            if (!window.IsOpen) ScenarioContext.Fail("setup: the inventory window didn't open over the results panel");
+        }
+        if (after == 4) SkillWindowBench.Press(window.OpenChestButton);
+        if (after == 6)
+        {
+            var row2 = results.ChestRowText(1) == $"Chest 2: {RunResultsPanel.ContentsText(results.ShownChests[1], items.Inventory.Catalog)}";
+            _afterWindow = $"message '{results.ChestMessage.Text}', row 2 {(row2 ? "opened" : $"'{results.ChestRowText(1)}'")}";
+            window.Close();
+            _done = true;
+        }
+    }
 }

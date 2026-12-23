@@ -131,7 +131,7 @@ public sealed class RunExpOnFinalGradeScenario : Scenario
                 var grade = run.FinalGrade(player);
                 _expectedText = grade is null
                     ? "no grade"
-                    : $"{RunResultsPanel.RewardText(grade.Reward, RunExp.Amount(run.Grades.BaseExp, grade.Reward.ExpMultiplier), _boss!.KillExp, false, false)} | {RunResultsPanel.LevelText(level.Level, 1)}";
+                    : $"{RunResultsPanel.RewardText(grade.Reward, RunExp.Amount(run.Grades.BaseExp, grade.Reward.ExpMultiplier), _boss!.KillExp, false, false, withChests: run.Chests is null)} | {RunResultsPanel.LevelText(level.Level, 1)}";
                 // The kill EXP named literally, so the line can't drop it and still match a text built the same way.
                 if (!results.RewardLabel.Text.Contains($"+ {_boss!.KillExp} from kills")) _shownText += " (kill EXP not named)";
             }

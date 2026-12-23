@@ -61,6 +61,8 @@ Refined in M6.0: the tasks, acceptance criteria and dependencies are in [`M6-loo
 
 ## M8: Online
 
+Refined in M8.0: the tasks, acceptance criteria and dependencies are in [`M8-online.md`](M8-online.md), which replaces this outline for M8 (M8.4, M8.7 and M8.9 are split into `a`/`b`, M8.1, M8.3 and M8.8 into `a` to `c`, M8.5 into `a` to `e`, M8.2 into `a` to `f`, M8.6 into `a` to `j`, engine-free parts first in a new `Ashgate.Online` project; M8.10a/b, the server-decided item and skill requests, are new). Question 1 there (who simulates a player in a dungeon, and how latency is handled) blocks M8.6b to M8.6f until SR answers. The original outline:
+
 - M8.1: Dedicated server export of the game; the town server process.
 - M8.2: Login, character select and joining the town.
 - M8.3: Town presence: other players move and animate; proximity chat; party channel.

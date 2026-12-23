@@ -1,17 +1,25 @@
 namespace Ashgate.BackendClient;
 
 /// <summary>
-/// The game servers' side of the backend: read any character and its skill state, and write its progress and skill state.
+/// The game servers' side of the backend: read any character and its skill and item state, write its progress, skill and
+/// item state, and read where item ids start.
 /// Sends the server key as <c>X-Game-Server-Key</c>; never a session. Game clients never hold a server key, so they never
 /// make one of these. Safe to call from several tasks at once (the key never changes), but keep at most one write in
 /// flight per character (see <see cref="SetProgressAsync"/>). Keep one long-lived instance per process, since each
 /// instance opens its own connections.
-/// Calls return a <see cref="BackendResult"/> instead of throwing; only a bad argument (null, or a skill write with null
-/// entries or an undefined class), the caller's own cancellation, or disposing the client during or before a call throws.
+/// Calls return a <see cref="BackendResult"/> instead of throwing; only a bad argument (null, a skill or item write with
+/// null entries, or an undefined class or rarity), the caller's own cancellation, or disposing the client during or before
+/// a call throws.
 /// </summary>
 public sealed class GameServerBackendClient : IDisposable
 {
     internal const string KeyHeader = "X-Game-Server-Key";
+
+    /// <summary>The largest item write sent: the backend's request body limit (Kestrel's default, 30,000,000 bytes).</summary>
+    public const int MaxItemWriteBytes = 30_000_000;
+
+    /// <summary>The highest next item id the backend can answer: its item ids stop at 2^53 − 1, exact in every JSON client.</summary>
+    public const long MaxNextItemId = 1L << 53;
 
     private readonly BackendHttp _http;
     private readonly string _serverKey;
@@ -60,8 +68,10 @@ public sealed class GameServerBackendClient : IDisposable
     /// delay between tries) while the answer is <see cref="BackendFailure.Unreachable"/> or <see cref="BackendFailure.UnexpectedStatus"/>
     /// (any status, such as a 5xx or a 429). The version lets at most one of them be stored. Ok settles it as stored. A Conflict on a resend means the
     /// stored version moved past the one sent, so the first try can no longer land: read the character, and if it holds what
-    /// was sent the write landed; otherwise something else wrote it, so log that loudly and redo the write from the fresh
-    /// read. Progress and skill writes share the version, so keep at most one write in flight per character across both.
+    /// was sent the write landed; otherwise something else wrote it, which one holder per character rules out: stop writing
+    /// that character, keep its state in memory and alert, never redo the write from the fresh read (it could roll back or
+    /// duplicate). The same goes for a Conflict on a first try that the holder's own writes can't explain.
+    /// Progress, skill and item writes share the version, so keep at most one write in flight per character across all three.
     /// Any other answer to a resend says nothing about the first try: stop writing that character until the fault is fixed.
     /// The client reads every 409 as a stale version. Never fold new gains
     /// into a write while an earlier one is unsettled. The values are absolute, so a new write starts from the last stored
@@ -123,6 +133,80 @@ public sealed class GameServerBackendClient : IDisposable
         }
         return result;
     }
+
+    /// <summary>Any character's whole item state, with chest contents and the enhancement generator (null if none is stored yet).</summary>
+    public Task<BackendResult<ItemStateResponse>> GetItemsAsync(Guid id, CancellationToken ct = default) =>
+        _http.SendAsync<ItemStateResponse>(BackendOperations.ServerGetItems, id, null, Authorize, ct);
+
+    /// <summary>
+    /// Replaces a character's whole item state. Like <see cref="SetProgressAsync"/> it carries the version read and shares
+    /// it with progress and skill writes: a stale one is <see cref="BackendFailure.Conflict"/>, and the returned version is
+    /// the one the next write (items, skills or progress) sends. A state past the backend's limits (slot ranges, an id held
+    /// twice, levels, counts, the pending chest cap) is <see cref="BackendFailure.Invalid"/>. An answer that doesn't hold
+    /// what was sent (slots compared in any order, chests and their rows in order), or keeps the old version, is a
+    /// <see cref="BackendFailure.BadResponse"/>. A write whose body is over <see cref="MaxItemWriteBytes"/> is
+    /// <see cref="BackendFailure.Invalid"/> without sending anything (the backend would refuse it). Which failures mean
+    /// nothing was stored: as for <see cref="SetProgressAsync"/>; after any other, resend the exact same request until the
+    /// outcome is clear.
+    /// </summary>
+    public async Task<BackendResult<ItemStateResponse>> SetItemsAsync(Guid id, ItemStateRequest state, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        const string message = "An item write needs its lists and generator, with no null entries and only defined rarities.";
+        if (state.Inventory is null || state.Equipment is null || state.RuneBoard is null || state.PendingChests is null || state.EnhancementRng is null)
+        {
+            throw new ArgumentException(message, nameof(state));
+        }
+        // A copy, checked and then sent and compared, so a caller changing its lists meanwhile changes nothing here.
+        var sent = state with
+        {
+            Inventory = state.Inventory.ToArray(),
+            Equipment = state.Equipment.ToArray(),
+            RuneBoard = state.RuneBoard.ToArray(),
+            PendingChests = state.PendingChests.Select(c => c is null ? null! : new ChestState(c.Contents?.ToArray()!)).ToArray(),
+        };
+        if (sent.Inventory.Any(s => s is null || !IsWhole(s.Item))
+            || sent.Equipment.Any(s => s?.Slot is null || !IsWhole(s.Item))
+            || sent.RuneBoard.Any(s => s is null || !IsWhole(s.Item))
+            || sent.PendingChests.Any(c => c?.Contents is null || c.Contents.Any(r => r?.DefinitionId is null || !Enum.IsDefined(r.Rarity))))
+        {
+            throw new ArgumentException(message, nameof(state));
+        }
+        var op = BackendOperations.SetItems;
+        var result = await _http.SendAsync<ItemStateResponse>(op, id, sent, Authorize, ct).ConfigureAwait(false);
+        if (result.IsOk && result.Value is { } stored && !SameItems(stored, sent))
+        {
+            return BackendHttp.NotWhatWasSent<ItemStateResponse>(result, op);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Where a new item id issuer starts: above every id stored on any character, now or before. An answer below 1 or
+    /// above <see cref="MaxNextItemId"/> is a <see cref="BackendFailure.BadResponse"/>.
+    /// </summary>
+    public async Task<BackendResult<NextItemIdResponse>> GetNextItemIdAsync(CancellationToken ct = default)
+    {
+        var op = BackendOperations.NextItemId;
+        var result = await _http.SendAsync<NextItemIdResponse>(op, null, null, Authorize, ct).ConfigureAwait(false);
+        if (result.IsOk && result.Value!.NextId is < 1 or > MaxNextItemId)
+        {
+            return BackendResult<NextItemIdResponse>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status,
+                $"{op.Method} {op.PathTemplate}: the next id is outside 1 to {MaxNextItemId}."));
+        }
+        return result;
+    }
+
+    private static bool IsWhole(ItemState? item) => item?.DefinitionId is not null && Enum.IsDefined(item.Rarity);
+
+    private static bool SameItems(ItemStateResponse stored, ItemStateRequest sent) =>
+        stored.Version != sent.Version
+        && Equals(stored.EnhancementRng, sent.EnhancementRng)
+        && stored.Inventory.OrderBy(s => s.Slot).SequenceEqual(sent.Inventory.OrderBy(s => s.Slot))
+        && stored.Equipment.OrderBy(s => s.Slot, StringComparer.Ordinal).SequenceEqual(sent.Equipment.OrderBy(s => s.Slot, StringComparer.Ordinal))
+        && stored.RuneBoard.OrderBy(s => s.Slot).SequenceEqual(sent.RuneBoard.OrderBy(s => s.Slot))
+        && stored.PendingChests.Count == sent.PendingChests.Count
+        && stored.PendingChests.Zip(sent.PendingChests).All(p => p.First.Contents.SequenceEqual(p.Second.Contents));
 
     private static bool SameSkills(SkillStateResponse stored, SkillStateRequest sent) =>
         stored.Version != sent.Version

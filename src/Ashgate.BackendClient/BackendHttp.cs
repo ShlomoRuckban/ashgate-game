@@ -24,8 +24,10 @@ internal sealed class BackendHttp : IDisposable
         _http = handler is null ? new HttpClient(OwnHandler()) : new HttpClient(handler, disposeHandler: false);
         _http.BaseAddress = baseUrl;
         _http.Timeout = timeout;
-        _http.MaxResponseContentBufferSize = MaxAnswerBytes;
     }
+
+    // Cancelled on Dispose, so a call still reading its answer stops too (HttpClient's own dispose ends only the send).
+    private readonly CancellationTokenSource _disposing = new();
 
     // No redirects: .NET forwards custom headers such as the server key to the redirect's host, and the answer from there
     // would read as the backend's. A 3xx is an UnexpectedStatus instead. A bounded connection lifetime lets a long-running
@@ -117,23 +119,62 @@ internal sealed class BackendHttp : IDisposable
         if (body is not null)
         {
             var json = JsonSerializer.Serialize(body, op.RequestBody ?? body.GetType(), Json);
+            if (op.MaxRequestBytes is { } limit && Encoding.UTF8.GetByteCount(json) is var size && size > limit)
+            {
+                return (null, BackendResult.Fail(BackendFailure.Invalid, null,
+                    $"{op.Method} {op.PathTemplate}: the body is {size} bytes, over the backend's {limit}-byte request limit; nothing was sent."));
+            }
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         }
 
+        // HttpClient's own timeout ends at the headers once the body is read separately, so this one covers the whole answer.
+        using var call = CancellationTokenSource.CreateLinkedTokenSource(ct, _disposing.Token);
+        call.CancelAfter(_http.Timeout);
         HttpResponseMessage answer;
         try
         {
-            // The default completion buffers the body, so the timeout covers the whole answer.
-            answer = await _http.SendAsync(request, ct).ConfigureAwait(false);
+            answer = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, call.Token).ConfigureAwait(false);
         }
         catch (Exception e) when (IsNoAnswer(e, ct) && !_disposed)
         {
-            var reason = e is TaskCanceledException ? $"timed out after {_http.Timeout.TotalSeconds:0.#} s" : $"no connection ({Clean(e.Message)})";
+            var reason = e is OperationCanceledException ? $"timed out after {_http.Timeout.TotalSeconds:0.#} s" : $"no connection ({Clean(e.Message)})";
             return (null, BackendResult.Fail(BackendFailure.Unreachable, null, $"{op.Method} {op.PathTemplate}: {reason}."));
         }
 
         var status = (int)answer.StatusCode;
-        if (status == op.SuccessStatus)
+        var success = status == op.SuccessStatus;
+        // Error bodies only feed a log line: the general limit, and a body that can't be read only loses the detail.
+        var answerLimit = success ? op.MaxAnswerBytes : MaxAnswerBytes;
+        MemoryStream? read;
+        try
+        {
+            read = await ReadUpToAsync(answer.Content, answerLimit, call.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (IsNoAnswer(e, ct) && !_disposed)
+        {
+            if (success)
+            {
+                answer.Dispose();
+                var reason = e is OperationCanceledException ? $"timed out after {_http.Timeout.TotalSeconds:0.#} s" : $"cut off ({e.GetType().Name})";
+                return (null, BackendResult.Fail(BackendFailure.Unreachable, status, $"{op.Method} {op.PathTemplate}: the answer {reason}."));
+            }
+            read = null;
+        }
+        catch
+        {
+            answer.Dispose();
+            throw;
+        }
+        if (read is null && success)
+        {
+            answer.Dispose();
+            return (null, BackendResult.Fail(BackendFailure.Unreachable, status,
+                $"{op.Method} {op.PathTemplate}: the answer was cut off (over {answerLimit} bytes)."));
+        }
+        var original = answer.Content;
+        answer.Content = Buffered(original, read);
+        original.Dispose();
+        if (success)
         {
             return (answer, null);
         }
@@ -143,19 +184,59 @@ internal sealed class BackendHttp : IDisposable
         }
     }
 
+    // The body read in chunks and kept only while it stays within the limit; null when it goes past (also without a
+    // Content-Length, as with chunked answers).
+    private static async Task<MemoryStream?> ReadUpToAsync(HttpContent content, int limit, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength > limit)
+        {
+            return null;
+        }
+        using var stream = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int n;
+        while ((n = await stream.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0)
+        {
+            if (buffer.Length + n > limit)
+            {
+                buffer.Dispose();
+                return null;
+            }
+            buffer.Write(chunk, 0, n);
+        }
+        return buffer;
+    }
+
+    // The read bytes with the answer's content headers (its media type and charset), or no body when none was kept.
+    private static ByteArrayContent Buffered(HttpContent original, MemoryStream? body)
+    {
+        var content = body is null ? new ByteArrayContent([]) : new ByteArrayContent(body.GetBuffer(), 0, (int)body.Length);
+        foreach (var header in original.Headers.Where(h => !h.Key.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)))
+        {
+            content.Headers.TryAddWithoutValidation(header.Key, header.Value);
+        }
+        return content;
+    }
+
     // Far above any real answer; a bigger one is cut off (Unreachable) instead of filling memory.
     internal const int MaxAnswerBytes = 1 << 20;
 
-    // The caller's own cancellation is not a failure: it propagates. A timeout surfaces as a TaskCanceledException too,
-    // but with the caller's token still live.
+    // Item state answers: above the largest save the backend takes (its 30,000,000-byte request limit, about 500 full
+    // chests), so a stored state can always be read back.
+    internal const int MaxItemAnswerBytes = 32 << 20;
+
+    // The caller's own cancellation is not a failure: it propagates. A timeout surfaces as a cancellation too, but with
+    // the caller's token still live.
     private static bool IsNoAnswer(Exception e, CancellationToken ct) =>
-        e is HttpRequestException or IOException || (e is TaskCanceledException && !ct.IsCancellationRequested);
+        e is HttpRequestException or IOException || (e is OperationCanceledException && !ct.IsCancellationRequested);
 
     private static async Task<BackendResult> FailureAsync(BackendOperation op, HttpResponseMessage answer, int status, CancellationToken ct)
     {
         var kind = status switch
         {
-            400 => BackendFailure.Invalid,
+            // A request too large for the backend or a proxy in front of it: nothing was stored, and a resend is refused the same way.
+            400 or 413 or 414 or 431 => BackendFailure.Invalid,
             401 => BackendFailure.Unauthorized,
             403 => BackendFailure.Forbidden,
             404 => BackendFailure.NotFound,
@@ -247,6 +328,7 @@ internal sealed class BackendHttp : IDisposable
     public void Dispose()
     {
         _disposed = true;
+        _disposing.Cancel();
         _http.Dispose();
     }
 

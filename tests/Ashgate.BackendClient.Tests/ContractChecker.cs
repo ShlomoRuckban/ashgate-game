@@ -15,7 +15,10 @@ public static class ContractChecker
         return JsonNode.Parse(File.ReadAllText(path))!.AsObject();
     }
 
-    public static List<string> Check(JsonObject contract)
+    public static List<string> Check(JsonObject contract) => Check(contract, BackendOperations.All);
+
+    /// <summary>Checks <paramref name="operations"/> in place of the client's table (tests of the checker itself).</summary>
+    internal static List<string> Check(JsonObject contract, IReadOnlyList<BackendOperation> operations)
     {
         var problems = new List<string>();
         CheckSchemes(contract, problems);
@@ -26,11 +29,11 @@ public static class ContractChecker
                 problems.Add($"servers: '{(string?)server?["url"]}' isn't a host root; the client calls paths from its base URL.");
             }
         }
-        foreach (var op in BackendOperations.All)
+        foreach (var op in operations)
         {
             CheckOperation(contract, op, problems);
         }
-        CheckProgressWrites(contract, problems);
+        CheckProgressWrites(contract, operations, problems);
         return problems;
     }
 
@@ -70,8 +73,9 @@ public static class ContractChecker
         "GET /characters/{id}/items",
     ];
 
-    // Every field a reviewed read the client doesn't call may answer. Whether players get chest contents and
-    // enhancementRng blanked is beyond this check; the backend's ItemStateTests cover it.
+    // Every field a reviewed read may answer, for reads the client doesn't call as a player, and for the item read, which
+    // it does call, as a second fence. Whether players get chest contents and enhancementRng blanked is beyond this check;
+    // the backend's ItemStateTests cover it.
     private static readonly Dictionary<string, string[]> PlayerReadAnswers = new()
     {
         ["GET /health"] = ["status", "service"],
@@ -94,9 +98,14 @@ public static class ContractChecker
 
     private static readonly HashSet<string> PathItemKeys = ["summary", "description", "servers", "parameters"];
 
-    private static void CheckProgressWrites(JsonObject contract, List<string> problems)
+    // The writes whose docs promise Rejected (422) for a broken stored rule, beside Conflict (409) for a stale version.
+    private static readonly HashSet<string> RejectingWrites = ["PUT /characters/{id}/progress", "PUT /characters/{id}/skills"];
+
+    private static void CheckProgressWrites(JsonObject contract, IReadOnlyList<BackendOperation> operations, List<string> problems)
     {
-        var called = BackendOperations.All.Select(op => $"{op.Method} {op.PathTemplate}").ToHashSet();
+        // Only what the client calls with a player session: a read it calls only with the server key says nothing about
+        // what a player may read.
+        var called = operations.Where(op => op.Caller == Caller.Player).Select(op => $"{op.Method} {op.PathTemplate}").ToHashSet();
         problems.AddRange(UnpinnedReads(PlayerReads, called, PlayerReadAnswers.Keys, UnpinnedPlayerReads));
         foreach (var pinned in PlayerReadAnswers.Keys)
         {
@@ -154,9 +163,14 @@ public static class ContractChecker
                     {
                         problems.Add($"{name}: a read a player may make takes parameters beyond the id; review it (a read with arguments can change state).");
                     }
-                    if (!serverOnly && PlayerReadAnswers.TryGetValue(name, out var answers))
+                    var pinned = PlayerReadAnswers.TryGetValue(name, out var answers);
+                    if (!serverOnly && (pinned || called.Contains(name)))
                     {
-                        CheckPlayerReadAnswer(contract, name, spec, answers, problems);
+                        CheckPlayerReadAnswerRules(name, spec, problems);
+                    }
+                    if (!serverOnly && pinned)
+                    {
+                        CheckPlayerReadAnswer(contract, name, spec, answers!, problems);
                     }
                     continue;
                 }
@@ -226,10 +240,12 @@ public static class ContractChecker
             .Select(read => $"{read}: a reviewed player read the client doesn't call, with no pinned answer.")
             .ToList();
 
-    private static void CheckPlayerReadAnswer(JsonObject contract, string name, JsonObject spec, string[] allowed, List<string> problems)
+    private static readonly HashSet<string> ProblemBodies = ["#/components/schemas/ProblemDetails", "#/components/schemas/HttpValidationProblemDetails"];
+
+    // What a player read may answer besides its body's fields: no headers, links or other keys, a success body only as
+    // application/json (the one the client reads), and an error body only as a problem (which the client reads leniently).
+    private static void CheckPlayerReadAnswerRules(string name, JsonObject spec, List<string> problems)
     {
-        var fields = new SortedSet<string>(StringComparer.Ordinal);
-        var unread = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var (status, response) in spec["responses"] as JsonObject ?? [])
         {
             if (response?["$ref"] is not null)
@@ -243,6 +259,32 @@ public static class ContractChecker
                 {
                     problems.Add($"{name}: a player read's {status} answer has '{key}', which the check doesn't read.");
                 }
+            }
+            var success = status.Length == 3 && status[0] == '2';
+            foreach (var (mediaType, media) in response?["content"] as JsonObject ?? [])
+            {
+                if (success && mediaType != "application/json")
+                {
+                    problems.Add($"{name}: a player read's {status} answer comes as '{mediaType}', which the client doesn't read.");
+                }
+                var isProblem = media?["schema"] is JsonObject { Count: 1 } schema && (string?)schema["$ref"] is { } reference && ProblemBodies.Contains(reference);
+                if (!success && !isProblem)
+                {
+                    problems.Add($"{name}: a player read's {status} body isn't ProblemDetails or HttpValidationProblemDetails.");
+                }
+            }
+        }
+    }
+
+    private static void CheckPlayerReadAnswer(JsonObject contract, string name, JsonObject spec, string[] allowed, List<string> problems)
+    {
+        var fields = new SortedSet<string>(StringComparer.Ordinal);
+        var unread = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (var (_, response) in spec["responses"] as JsonObject ?? [])
+        {
+            if (response?["$ref"] is not null)
+            {
+                continue;
             }
             foreach (var (_, media) in response?["content"] as JsonObject ?? [])
             {
@@ -420,7 +462,8 @@ public static class ContractChecker
         // The versioned writes' retry rules rest on these: a stale version is 409, a broken stored rule 422.
         if (op.RequestBody is { } request && request.GetProperty("Version") is not null)
         {
-            foreach (var status in new[] { "409", "422" }.Where(s => spec["responses"]?[s] is null))
+            var expected = RejectingWrites.Contains($"{op.Method} {op.PathTemplate}") ? new[] { "409", "422" } : ["409"];
+            foreach (var status in expected.Where(s => spec["responses"]?[s] is null))
             {
                 problems.Add($"{name}: the contract no longer answers {status}, which the client's retry rules rely on.");
             }
@@ -626,5 +669,6 @@ public static class ContractChecker
         [typeof(int)] = ("integer", "int32"),
         [typeof(long)] = ("integer", "int64"),
         [typeof(uint)] = ("integer", "uint32"),
+        [typeof(ulong)] = ("integer", "uint64"),
     };
 }

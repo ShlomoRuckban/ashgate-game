@@ -3,14 +3,16 @@ using System.Net.Http.Headers;
 namespace Ashgate.BackendClient;
 
 /// <summary>
-/// The game client's side of the backend: dev login, logout, the logged-in account, its characters and their skill state.
+/// The game client's side of the backend: dev login, logout, the logged-in account, its characters (list, read, create,
+/// delete) and their skill and item state.
 /// Holds the session token after a login and sends it as <c>Authorization: Bearer</c>; never sends a game server key.
-/// Calls return a <see cref="BackendResult"/> instead of throwing; only a null argument, the caller's own cancellation, or
-/// disposing the client during or before a call throws (a call made while logged out returns Unauthorized without
-/// sending anything, so it doesn't throw for those).
+/// Calls return a <see cref="BackendResult"/> instead of throwing; only a bad argument (null, or an undefined class), the
+/// caller's own cancellation, or disposing the client during or before a call throws (a call made while logged out
+/// returns Unauthorized without sending anything, so it doesn't throw for those).
 /// Not thread-safe: use one long-lived instance from one thread (the game's main thread), disposed at exit; each instance
 /// holds its own connections. A session the backend no longer accepts shows only as <see cref="BackendFailure.Unauthorized"/>
 /// on the next call (<see cref="IsLoggedIn"/> stays true): treat that as "log in again".
+/// A game server checking a joining player uses a short-lived <see cref="PlayerTokenClient"/> instead.
 /// </summary>
 public sealed class PlayerBackendClient : IDisposable
 {
@@ -30,6 +32,10 @@ public sealed class PlayerBackendClient : IDisposable
     {
         _http = new BackendHttp(options, handler);
     }
+
+    // A client that sends an existing session token; only PlayerTokenClient builds one, so callers get just its reads.
+    internal static PlayerBackendClient FromSessionToken(BackendClientOptions options, string sessionToken, HttpMessageHandler? handler) =>
+        new(options, handler) { _session = new Session(sessionToken, null, null) };
 
     public bool IsLoggedIn => _session is not null;
 
@@ -85,7 +91,10 @@ public sealed class PlayerBackendClient : IDisposable
         return result;
     }
 
-    /// <summary>The logged-in account, read from the backend. An answer for another account is a <see cref="BackendFailure.BadResponse"/>.</summary>
+    /// <summary>
+    /// The session's account, read from the backend. After a login, an answer for another account is a
+    /// <see cref="BackendFailure.BadResponse"/>; a token client (<see cref="PlayerTokenClient"/>) has no account to compare with.
+    /// </summary>
     public async Task<BackendResult<AccountResponse>> GetMeAsync(CancellationToken ct = default)
     {
         if (NotLoggedIn(BackendOperations.Me) is { } none)
@@ -94,7 +103,7 @@ public sealed class PlayerBackendClient : IDisposable
         }
         var sent = _session!;
         var result = await _http.SendAsync<AccountResponse>(BackendOperations.Me, null, null, Authorize, ct).ConfigureAwait(false);
-        if (result.IsOk && result.Value!.Id != sent.Account.Id)
+        if (result.IsOk && sent.Account is { } known && result.Value!.Id != known.Id)
         {
             return BackendResult<AccountResponse>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status,
                 $"{BackendOperations.Me.Method} {BackendOperations.Me.PathTemplate}: the answer is for another account."));
@@ -139,6 +148,69 @@ public sealed class PlayerBackendClient : IDisposable
         return await _http.SendAsync<SkillStateResponse>(BackendOperations.GetSkills, characterId, null, Authorize, ct).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Creates a character on the account at level 1. <see cref="BackendFailure.Invalid"/>: a name the backend refuses (see
+    /// <see cref="BackendResult.Errors"/>); <see cref="BackendFailure.Conflict"/>: the name is taken (names ignore case, across
+    /// all accounts); <see cref="BackendFailure.Rejected"/>: the account has reached its character limit. An answer that
+    /// doesn't hold the name and class sent is a <see cref="BackendFailure.BadResponse"/>. Only those first three failures,
+    /// and <see cref="BackendFailure.Unauthorized"/>, mean nothing was created; after any other, list the characters before
+    /// trying again.
+    /// </summary>
+    public async Task<BackendResult<CharacterResponse>> CreateCharacterAsync(string name, CharacterClass characterClass, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (!Enum.IsDefined(characterClass))
+        {
+            throw new ArgumentException($"Not a character class: {(int)characterClass}.", nameof(characterClass));
+        }
+        var op = BackendOperations.CreateCharacter;
+        if (NotLoggedIn(op) is { } none)
+        {
+            return BackendResult<CharacterResponse>.From(none);
+        }
+        var result = await _http.SendAsync<CharacterResponse>(op, null, new CreateCharacterRequest(name, characterClass), Authorize, ct)
+            .ConfigureAwait(false);
+        if (result.IsOk && (!string.Equals(result.Value!.Name, name, StringComparison.Ordinal) || result.Value.Class != characterClass))
+        {
+            return BackendHttp.NotWhatWasSent(result, op);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// Deletes one of the account's characters with its skills and items. <see cref="BackendFailure.NotFound"/>: no such
+    /// character on this account (already deleted, or another account's).
+    /// </summary>
+    public async Task<BackendResult> DeleteCharacterAsync(Guid id, CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.DeleteCharacter) is { } none)
+        {
+            return none;
+        }
+        return await _http.SendAsync(BackendOperations.DeleteCharacter, id, null, Authorize, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// One of the account's characters' item state, as a player sees it: every pending chest's contents empty and no
+    /// enhancement generator (an answer with either is a <see cref="BackendFailure.BadResponse"/>). Another account's
+    /// character is <see cref="BackendFailure.NotFound"/>, like a missing one.
+    /// </summary>
+    public async Task<BackendResult<ItemStateResponse>> GetItemsAsync(Guid characterId, CancellationToken ct = default)
+    {
+        if (NotLoggedIn(BackendOperations.GetItems) is { } none)
+        {
+            return BackendResult<ItemStateResponse>.From(none);
+        }
+        var op = BackendOperations.GetItems;
+        var result = await _http.SendAsync<ItemStateResponse>(op, characterId, null, Authorize, ct).ConfigureAwait(false);
+        if (result.IsOk && (result.Value!.EnhancementRng is not null || result.Value.PendingChests.Any(c => c.Contents.Count > 0)))
+        {
+            return BackendResult<ItemStateResponse>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status,
+                $"{op.Method} {op.PathTemplate}: a player's read holds chest contents or the generator, which the backend hides from players."));
+        }
+        return result;
+    }
+
     private BackendResult? NotLoggedIn(BackendOperation op) => _session is null
         ? BackendResult.Fail(BackendFailure.Unauthorized, null, $"{op.Method} {op.PathTemplate}: not logged in.")
         : null;
@@ -149,5 +221,14 @@ public sealed class PlayerBackendClient : IDisposable
 
     public void Dispose() => _http.Dispose();
 
-    private sealed record Session(string Token, AccountResponse Account, DateTimeOffset ExpiresAt);
+    // Account and ExpiresAt are null for a client built from a token.
+    private sealed record Session(string Token, AccountResponse? Account, DateTimeOffset? ExpiresAt)
+    {
+        // The generated ToString would print the token.
+        private bool PrintMembers(System.Text.StringBuilder builder)
+        {
+            builder.Append($"Token = (hidden), Account = {Account}, ExpiresAt = {ExpiresAt}");
+            return true;
+        }
+    }
 }

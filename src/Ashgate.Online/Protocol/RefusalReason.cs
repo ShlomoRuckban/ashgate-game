@@ -1,0 +1,30 @@
+namespace Ashgate.Online.Protocol;
+
+/// <summary>Why something a peer sent was refused. Codec reasons come first, then session reasons.</summary>
+public enum RefusalReason : byte
+{
+    /// <summary>The packet has no bytes at all.</summary>
+    Empty,
+    /// <summary>The first byte names no message kind this build knows.</summary>
+    UnknownKind,
+    /// <summary>The packet is longer than its kind's size limit.</summary>
+    TooLarge,
+    /// <summary>The packet ends before its message does.</summary>
+    Truncated,
+    /// <summary>Bytes are left over after the message.</summary>
+    TrailingBytes,
+    /// <summary>A field holds a value outside its allowed range (an unknown enum value, a text too long or empty).</summary>
+    OutOfRange,
+    /// <summary>A text field is not valid UTF-8.</summary>
+    BadText,
+    /// <summary>The hello names another protocol version.</summary>
+    WrongProtocolVersion,
+    /// <summary>The hello names another data version.</summary>
+    WrongDataVersion,
+    /// <summary>A valid message that the peer's session state doesn't allow (a second hello, a ping before the hello).</summary>
+    UnexpectedMessage,
+    /// <summary>The peer didn't say hello within the handshake timeout.</summary>
+    HandshakeTimeout,
+    /// <summary>The server already holds its peer limit.</summary>
+    PeerLimit,
+}

@@ -66,7 +66,7 @@ public static class DataVersion
 
     private const int MaxDepth = 32;
 
-    /// <summary>Writes a resource's stored properties in declaration order; another file's resource is written as its path.</summary>
+    /// <summary>Writes a resource's stored properties sorted by name; another file's resource is written as its path.</summary>
     private static void Write(Resource resource, StringBuilder text, int depth)
     {
         if (depth > MaxDepth)
@@ -74,12 +74,17 @@ public static class DataVersion
             text.Append("(too deep)");
             return;
         }
-        text.Append('{');
+        // Sorted, not listed order: a release export lists C# script properties in reverse declaration order (measured).
+        var names = new List<string>();
         foreach (var property in resource.GetPropertyList())
         {
             var usage = (PropertyUsageFlags)property["usage"].AsInt64();
-            if ((usage & PropertyUsageFlags.Storage) == 0) continue;
-            var name = property["name"].AsString();
+            if ((usage & PropertyUsageFlags.Storage) != 0) names.Add(property["name"].AsString());
+        }
+        names.Sort(System.StringComparer.Ordinal);
+        text.Append('{');
+        foreach (var name in names)
+        {
             text.Append(name).Append('=');
             WriteValue(resource.Get(name), text, depth);
             text.Append(';');

@@ -63,14 +63,16 @@ Scenario tests: see "Scenarios" below.
 Town server (M8.1b, ADR 0005), from the editor build or the `Windows Server` export:
 
 ```bash
-"$GODOT" --headless --path . -- --server town --config <file>   # prints "Ashgate server OK <port>"; type quit to stop
+"$GODOT" --headless --path . -- --server town --config <absolute file>   # prints "Ashgate server OK <port>"; type quit to stop
 "$GODOT" --headless --path . --export-release "Windows Server" build/windows-server/AshgateServer.exe
-build/windows-server/AshgateServer.exe --headless -- --server town --config <file>   # Ctrl+C stops it cleanly
+build/windows-server/AshgateServer.exe --headless -- --server town --config <absolute file>   # Ctrl+C stops it cleanly
 ```
+
+Pass `--config` an absolute path: the export reads a relative one from the exe's folder, not from the folder you started it in (checked with Godot 4.8).
 
 On Windows, Ctrl+C stops a server cleanly only without Godot's console wrapper (`*.console.exe`, including `$GODOT` above): the wrapper has no Ctrl+C handler, so it exits and its job kills the server at once (checked with Godot 4.8). The `Windows Server` preset therefore exports no wrapper; stop an editor-build server with `quit`.
 
-The configuration is a JSON file outside the repo, for example `{ "port": 24650, "bind_address": "127.0.0.1", "store": "memory" }`. Settings: `port` (default 24650), `bind_address` (default `127.0.0.1`, so only this PC connects; `"*"` or an IP opens it to others), `store` (`memory`, or `backend` with `backend_url` and `key_file`, the path of a file holding the game-server key), and the limits `max_peers`, `handshake_timeout_ticks`, `leaving_timeout_ticks`. Each missing value falls back with a printed line; a bad one stops the start with a message naming it. Never commit a configuration or key file, and keep both out of `res://` (an export would ship them). The client connects to the address and port in `user://online.json` (`{ "address": "127.0.0.1", "port": 24650 }`, the defaults).
+The configuration is a JSON file outside the repo, for example `{ "port": 24650, "bind_address": "127.0.0.1", "store": "memory" }`. Settings: `port` (default 24650), `bind_address` (default `127.0.0.1`, so only this PC connects; `"*"` or an IP opens it to others), `store` (`memory`, or `backend` with `backend_url` and `key_file`, the path of a file holding the game-server key), and the limits `max_peers`, `handshake_timeout_ticks`, `leaving_timeout_ticks`. Each missing value falls back with a printed line; a bad one stops the start with a message naming it. Never commit a configuration or key file, and keep both outside the project folder (an export would ship a `.json` found there; see "Windows build"). The client connects to the address and port in `user://online.json` (`{ "address": "127.0.0.1", "port": 24650 }`, the defaults).
 
 Several worktrees on this PC share one machine. Run every build, `dotnet test` and Godot run as `tools/run-locked.sh <command...>` (SR's shared lock, 2026-12-19; which commands use it is the orchestrator's choice): it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it), clears a lock once its owner and the owner's command are both gone, and stops with an error after 60 min of waiting (`ASHGATE_LOCK_WAIT_MIN`). Its `run-locked: start` and `end` lines name the commit and the count of uncommitted files, which `test-runner` checks in a worker's logs. Waiting can take up to 60 min, so run every locked command in the background with a timeout of 7200000 ms and `2>&1` (its error lines go to stderr). Exit 75 means the wait timed out, not a test failure.
 
@@ -140,6 +142,7 @@ dotnet build Ashgate.sln && "$GODOT" --headless --path . --import
 build/windows/Ashgate.console.exe --headless --quit-after 30   # prints "Ashgate boot OK"
 ```
 
+- Both presets (`Windows Desktop`, `Windows Server`) exclude `build/*`: an export packs every resource under the project, `.json` files included, so a configuration or an earlier build's files lying there would ship (seen in M8.1b). Keep server configurations and key files outside the project folder.
 - Needs the official Godot 4.8 .NET export templates (free) in `%APPDATA%\Godot\export_templates\4.8.stable.mono\`: from `Godot_v4.8-stable_mono_export_templates.tpz` on the Godot GitHub release, `version.txt`, `windows_release_x86_64.exe` and `windows_release_x86_64_console.exe` are enough. `build/` is git-ignored.
 - CI: `.github/workflows/windows-build.yml` (`ubuntu-latest`) runs on PRs into `main` (release PRs), by hand (`gh workflow run windows-build.yml --ref <branch>`), and on `v0.*` tags. The build is the run's `Ashgate-<sha>-windows` artifact (kept 1 day: artifact storage on a private repo has a 500 MB free quota, and a release week of 74 MB builds used it up); on a tag, `Ashgate-<tag>-windows.zip` is also attached to the GitHub Release. The job fails if the Godot import or export log has `ERROR:` or `SCRIPT ERROR`.
 - Cache scope: editor and templates are cached, but a cache saved on a PR (`refs/pull/N/merge`) or a tag can't be restored by other refs. Only caches saved on the default branch (`dev`) are shared, and unused caches go after 7 days. A cold run downloads the 1.2 GB templates again. Optional warm-up before a release: `gh workflow run windows-build.yml --ref dev`.

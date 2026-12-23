@@ -394,6 +394,8 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
     private int _shownFrame = -1;
     private string? _onResults;
     private string? _resultsFit;
+    private string? _messageAfterSpace;
+    private ItemInstance? _taken;
     private bool _returned;
     private int _roomFrame = -1;
     private string? _listed;
@@ -421,6 +423,11 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
             {
                 ctx.Log($"results: {_onResults}");
                 return _onResults == "4 shut, rows say pending, buttons disabled, press refused, still 4 pending";
+            })
+            .Check(Last, "the refused press's message clears once the inventory changes (a slot freed)", ctx =>
+            {
+                ctx.Log($"message after space: {_messageAfterSpace}");
+                return _messageAfterSpace == "set, then cleared";
             })
             .Check(Last, "the results panel with the 4 waiting chests lies on screen, each row on one row height, the list unscrolled", ctx =>
             {
@@ -518,7 +525,18 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
             _onResults = $"{shown.Count} shut, rows {(rows ? "say pending" : "differ")}, buttons {(disabled ? "disabled" : "not all disabled")}, "
                 + $"press {(refused ? "refused" : $"not refused ('{results.ChestMessage.Text}')")}, still {pending.Chests.Count} pending";
         }
-        if (after > 2 && results.OffersReturn)
+        var items = GearBench.Items(ResultsBench.Player(run));
+        if (after == 3)
+        {
+            _messageAfterSpace = results.ChestMessage.Text.Length > 0 ? "set" : "not set";
+            if (items.Inventory.TryTake(0, out _taken) != ItemRefusal.None) ScenarioContext.Fail("setup: slot 0 couldn't be emptied");
+        }
+        if (after == 4)
+        {
+            _messageAfterSpace += results.ChestMessage.Text.Length == 0 ? ", then cleared" : $", then still '{results.ChestMessage.Text}'";
+            if (_taken is null || !items.Inventory.TryAdd(_taken).Done) ScenarioContext.Fail("setup: the item didn't go back into the bag");
+        }
+        if (after > 4 && results.OffersReturn)
         {
             _returned = true;
             SkillWindowBench.Press(results.ReturnButton);
@@ -1146,4 +1164,69 @@ public sealed class RewardChestsMixedFitFiveOnResultsScenario : RewardChestsMixe
 {
     protected override int? Chests => RunResultsPanel.ChestRowsShown;
     public override string Name => "reward_chests_mixed_fit_five_on_results";
+}
+
+/// <summary>
+/// A waiting chest of three gear items with one free slot: Open is disabled and the line says no waiting chest has room, not
+/// that the inventory is full; with a second slot free it is still disabled; with a third free it is enabled.
+/// </summary>
+public sealed class PendingChestNeedsMoreRoomTextScenario : Scenario
+{
+    private string? _oneFree;
+    private string? _twoFree;
+    private string? _threeFree;
+
+    public override string Name => "pending_chest_needs_more_room_text";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            LootBench.FillInventory(player);
+            if (items.Inventory.TryTake(0, out _) != ItemRefusal.None || items.Inventory.FreeSlots != 1)
+                throw new ScenarioFailure($"setup: {items.Inventory.FreeSlots} free slots, not 1");
+            var chest = new RewardChest([new LootDrop("gear.worn_helm", Rarity.Common, 1), new LootDrop("gear.padded_coat", Rarity.Common, 1),
+                new LootDrop("gear.leather_boots", Rarity.Common, 1)]);
+            if (items.PendingChests.Add([chest]) != 1) throw new ScenarioFailure("setup: the chest wasn't added");
+            InventoryBench.Window(ctx).Open();
+        }, "the bag at 39 of 40, a pending chest of three gear items, the window open")
+        .At(1, ctx =>
+        {
+            _oneFree = Read(ctx);
+            if (GearBench.Items(LaunchWatch.Player(ctx)).Inventory.TryTake(1, out _) != ItemRefusal.None) ScenarioContext.Fail("setup: slot 1 couldn't be emptied");
+        }, "read with 1 free slot, then free a second")
+        .At(2, ctx =>
+        {
+            _twoFree = Read(ctx);
+            if (GearBench.Items(LaunchWatch.Player(ctx)).Inventory.TryTake(2, out _) != ItemRefusal.None) ScenarioContext.Fail("setup: slot 2 couldn't be emptied");
+        }, "read with 2 free slots, then free a third")
+        .At(3, ctx => _threeFree = Read(ctx), "read with 3 free slots")
+        .Check(4, "one free slot: disabled, and the line names missing room, not a full inventory", ctx =>
+        {
+            ctx.Log($"one free: {_oneFree}");
+            return _oneFree == $"disabled True, '{Line(InventoryWindow.NoRoomForChestText)}', tooltip '{InventoryWindow.NoRoomForChestText}'";
+        })
+        .Check(4, "two free slots, still one short: disabled with the same line", ctx =>
+        {
+            ctx.Log($"two free: {_twoFree}");
+            return _twoFree == $"disabled True, '{Line(InventoryWindow.NoRoomForChestText)}', tooltip '{InventoryWindow.NoRoomForChestText}'";
+        })
+        .Check(4, "with room for all three items: enabled", ctx =>
+        {
+            ctx.Log($"enough: {_threeFree}");
+            return _threeFree == $"disabled False, 'Pending chests: 1', tooltip '{InventoryWindow.OpenChestTip}'";
+        })
+        .At(4, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(5);
+
+    private static string Line(string reason) => $"Pending chests: 1 · none can be opened: {reason}";
+
+    private static string Read(ScenarioContext ctx)
+    {
+        var w = InventoryBench.Window(ctx);
+        return $"disabled {w.OpenChestButton.Disabled}, '{w.ChestsLabel.Text}', tooltip '{w.OpenChestButton.TooltipText}'";
+    }
 }

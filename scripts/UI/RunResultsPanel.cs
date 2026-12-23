@@ -103,8 +103,9 @@ public partial class RunResultsPanel : RunEndPanel
     private readonly List<(HBoxContainer Row, Button Open, Label Text)> _chestRows = [];
     private readonly List<RewardChest> _shownChests = [];
     private (long, int, int, int, bool) _chestState = (-1, -1, -1, -1, false);
-    // The pending chests' revision the press message was written for; any other change (the inventory window) clears it.
+    // The pending chests' and inventory's revisions the press message was written for; any other change clears it.
     private int _messageRevision = -1;
+    private int _messageInventoryRevision = -1;
 
     public override void _Ready()
     {
@@ -194,6 +195,7 @@ public partial class RunResultsPanel : RunEndPanel
             : index < 0 ? $"Chest {i + 1} is already open."
             : $"Chest {i + 1} stays shut: {ChestRefusalText(refusal)}.";
         _messageRevision = pending.Revision;
+        _messageInventoryRevision = items.Inventory.Revision;
         RefreshChests(items);
     }
 
@@ -248,7 +250,8 @@ public partial class RunResultsPanel : RunEndPanel
         var state = (items?.PlayerId ?? -1, claimed?.Count ?? -1, items?.PendingChests.Revision ?? -1, items?.Inventory.Revision ?? -1, chests is null);
         if (state == _chestState) return;
         _chestState = state;
-        if (items is not null && ChestMessage.Text.Length > 0 && items.PendingChests.Revision != _messageRevision) ChestMessage.Text = "";
+        if (items is not null && ChestMessage.Text.Length > 0
+            && (items.PendingChests.Revision != _messageRevision || items.Inventory.Revision != _messageInventoryRevision)) ChestMessage.Text = "";
 
         _shownChests.Clear();
         if (claimed is not null) _shownChests.AddRange(claimed);

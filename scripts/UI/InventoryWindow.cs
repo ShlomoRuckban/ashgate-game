@@ -526,15 +526,18 @@ public partial class InventoryWindow : GatedPanel
         var count = pending.Chests.Count;
         var index = FirstOpenable(items);
         var refusal = pending.CanOpen(index, items.Inventory);
-        // When none fits, a full bag is the reason worth showing if any chest only lacks room; else the oldest's own reason.
-        if (refusal != ItemRefusal.None && Enumerable.Range(0, count).Any(i => pending.CanOpen(i, items.Inventory) == ItemRefusal.InventoryFull))
-            refusal = ItemRefusal.InventoryFull;
+        // When none fits, room is the reason worth showing if any chest only lacks room; else the oldest's own reason.
+        var forRoom = refusal != ItemRefusal.None && Enumerable.Range(0, count).Any(i => pending.CanOpen(i, items.Inventory) == ItemRefusal.InventoryFull);
+        var reason = !forRoom ? Refusal(refusal) : items.Inventory.FreeSlots == 0 ? Refusal(ItemRefusal.InventoryFull) : NoRoomForChestText;
         ChestsLabel.Text = count == 0 ? "Pending chests: none"
             : refusal == ItemRefusal.None ? $"Pending chests: {count}"
-            : $"Pending chests: {count} · none can be opened: {Refusal(refusal)}";
+            : $"Pending chests: {count} · none can be opened: {reason}";
         OpenChestButton.Disabled = refusal != ItemRefusal.None;
-        OpenChestButton.TooltipText = count == 0 ? "No chest is waiting" : refusal == ItemRefusal.None ? OpenChestTip : Refusal(refusal);
+        OpenChestButton.TooltipText = count == 0 ? "No chest is waiting" : refusal == ItemRefusal.None ? OpenChestTip : reason;
     }
+
+    /// <summary>Why no waiting chest opens while the bag still has a free slot or two (placeholder text).</summary>
+    public const string NoRoomForChestText = "not enough free slots for any waiting chest";
 
     /// <summary>The Open chest button's rule (placeholder text).</summary>
     public const string OpenChestTip = "Opens the oldest waiting chest that fits into the inventory";

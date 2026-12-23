@@ -100,10 +100,10 @@ When every task is merged (gated ones by SR):
 - Stop for SR only at the points in CLAUDE.md, "When to stop and ask SR". Everything else you decide, and record the decision in the PR body or `docs/progress.md`.
 - At the end of each round, send SR at most one short status line (merged, in review, blocked on SR). No other chatter.
 - **One chat runs about 10 tasks at most** (one chat ran out of context after about 10 in M4). If the plan file has a "Chat split" section, work out which part you are from what is already merged, and do only that part's tasks. With no such section, stop starting new tasks once about 10 have been started in this chat, and finish the ones in flight.
-- **At your stopping point** (or earlier if context gets long):
+- **At your stopping point** (or earlier if context gets long: one automatic compaction already counts; see "Long chats" in CLAUDE.md):
   - Let in-flight workers push, then stop them.
   - Remove the worktrees of this chat's workers whose PRs are merged (CLAUDE.md, "Git", "Worktrees"). Keep the ones with an open PR and list their paths in "Next up": that hands them to the next chat, which removes them when they merge.
   - Make sure `dev` CI is green.
   - Sync the board again (see "Board cards").
   - Write the state into `docs/progress.md` in a small `docs/` PR, reviewed and merged like a task: "Next up" lists the open PRs and their state, and the next chat's tasks.
-  - Tell SR to start a new chat with `/run-milestone <Mx>`. Step 0 picks the work up from there.
+  - Open the new chat yourself with `/run-milestone <Mx>` and tell SR its link (SR, 2026-12-22). Step 0 picks the work up from there.

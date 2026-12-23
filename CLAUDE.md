@@ -172,3 +172,7 @@ After opening the PR (and after every push that answers a review):
 4. `pr-reviewer`: reviews the PR on GitHub (diff, body, CI, board card) against the plan flow, the acceptance criteria and the code rules, and posts APPROVE, REQUEST CHANGES or WAITING as a PR comment. On REQUEST CHANGES, fix, push and run it again. Stop after 3 rounds that still request changes and ask SR. On APPROVE, merge under "Merging" (or label `sr-playtest` for gated tasks).
 
 To run a milestone, use the `run-milestone` skill (`/run-milestone M2`). One chat runs about 10 tasks; a bigger milestone continues in a new chat with the same command.
+
+**Long chats (SR, 2026-12-22):** when a chat gets close to its context limit (one automatic compaction already counts), stop at the next clean point (no review round half done, no worker in flight), write the state into `docs/progress.md` in a small `docs/` PR, merge it, and open the new chat yourself with the resume command. Do it before another compaction, not after.
+
+**Parallel work (SR, 2026-12-23):** run in parallel whatever doesn't break or conflict (docs, drafting, one task's coding next to another task's test run). Test runs still go one at a time through `tools/run-locked.sh`.

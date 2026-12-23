@@ -163,7 +163,8 @@ public partial class RunEndPanel : GatedPanel
         var panel = Frame;
         panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.06f, 0.06f, 0.08f, 0.96f),
+            // Opaque: HUD and dev overlay text behind the panel showed through and read as overlapping the panel's own lines.
+            BgColor = new Color(0.06f, 0.06f, 0.08f, 1f),
             ContentMarginLeft = 32, ContentMarginRight = 32, ContentMarginTop = 20, ContentMarginBottom = 20,
         });
         center.AddChild(panel);

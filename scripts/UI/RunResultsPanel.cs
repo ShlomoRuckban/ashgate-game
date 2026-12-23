@@ -260,6 +260,7 @@ public partial class RunResultsPanel : RunEndPanel
             {
                 open.Visible = false;
                 text.Text = $"Chest {i + 1}: {ContentsText(chest, items.Inventory.Catalog)}";
+                text.TooltipText = text.Text;
                 continue;
             }
             var refusal = items.PendingChests.CanOpen(index, items.Inventory);
@@ -267,6 +268,7 @@ public partial class RunResultsPanel : RunEndPanel
             open.Disabled = refusal != ItemRefusal.None;
             open.TooltipText = refusal == ItemRefusal.None ? "Into your inventory" : ChestRefusalText(refusal);
             text.Text = refusal == ItemRefusal.None ? $"Chest {i + 1}: unopened" : $"Chest {i + 1}: {RowRefusalText(refusal)}";
+            text.TooltipText = "";
             waits |= refusal == ItemRefusal.InventoryFull;
         }
         if (waits) ChestsLabel.Text = WaitsNoteText;
@@ -283,8 +285,10 @@ public partial class RunResultsPanel : RunEndPanel
         open.Pressed += () => OpenChest(index);
         var text = new Label
         {
-            Name = "Text", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart,
-            VerticalAlignment = VerticalAlignment.Center,
+            // One line per row, cut with an ellipsis, so the list keeps its row height; the tooltip has the whole line.
+            Name = "Text", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, ClipText = true,
+            TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis, VerticalAlignment = VerticalAlignment.Center,
+            MouseFilter = Control.MouseFilterEnum.Pass,
         };
         text.AddThemeFontSizeOverride("font_size", 14);
         row.AddChild(open);

@@ -112,6 +112,27 @@ internal sealed class ChestRun
         return count <= RunResultsPanel.ChestRowsShown && list > scroll + 0.5f ? $"list {list:0} px in a {scroll:0} px scroll" : "fits";
     }
 
+    /// <summary>
+    /// "apart" when the chest list line, the chest list, the press message and the Return button each lie inside the panel and
+    /// none overlaps another; else which do.
+    /// </summary>
+    public static string Overlaps(RunResultsPanel results)
+    {
+        var parts = new (string Name, Control Node)[]
+        {
+            ("list line", results.ChestsLabel), ("list", results.ChestScroll), ("message", results.ChestMessage), ("Return", results.ReturnButton),
+        };
+        var frame = results.Frame.GetGlobalRect();
+        var bad = new List<string>();
+        foreach (var (name, node) in parts)
+            if (node.Visible && !frame.Encloses(node.GetGlobalRect())) bad.Add($"{name} {node.GetGlobalRect()} outside the panel {frame}");
+        for (var i = 0; i < parts.Length; i++)
+            for (var j = i + 1; j < parts.Length; j++)
+                if (parts[i].Node.Visible && parts[j].Node.Visible && parts[i].Node.GetGlobalRect().Grow(-0.5f).Intersects(parts[j].Node.GetGlobalRect().Grow(-0.5f)))
+                    bad.Add($"{parts[i].Name} {parts[i].Node.GetGlobalRect()} overlaps {parts[j].Name} {parts[j].Node.GetGlobalRect()}");
+        return bad.Count == 0 ? "apart" : string.Join("; ", bad);
+    }
+
     /// <summary>Null when <paramref name="panel"/>'s box lies fully inside the screen; else where it is.</summary>
     public static string? OffScreen(RunEndPanel panel)
     {
@@ -124,8 +145,9 @@ internal sealed class ChestRun
 /// <summary>
 /// A cleared run whose grade the scenario sets to S offers the S chest count on the results panel, each unopened with an Open
 /// button. Opening each one shows its contents on its row and puts exactly the contents into the inventory (empty before), with
-/// nothing on the floor and no pending chest left. The panel with every chest opened fits the screen (screenshot
-/// <c>opened_chests</c>).
+/// nothing on the floor and no pending chest left. With every chest opened the panel fits the screen, each row is one row height
+/// (its whole line in the tooltip), all four rows show without scrolling, and the list line, list, message and Return don't
+/// overlap (screenshot <c>opened_chests</c>).
 /// </summary>
 public sealed class RewardChestsOpenOnResultsScenario : Scenario
 {
@@ -136,6 +158,8 @@ public sealed class RewardChestsOpenOnResultsScenario : Scenario
     private string? _opened;
     private string? _rows;
     private string? _fits = "not checked";
+    private string? _openedRows;
+    private string? _parts;
     private int _done = -1;
 
     public override string Name => "reward_chests_open_on_results";
@@ -163,7 +187,7 @@ public sealed class RewardChestsOpenOnResultsScenario : Scenario
                 ctx.Log($"opened: {_opened}");
                 return _opened == "inventory = contents, floor 0, pending 0";
             })
-            .Check(Last, "each opened chest's row shows its contents", ctx =>
+            .Check(Last, "each opened chest's row shows its contents, the whole line in its tooltip", ctx =>
             {
                 ctx.Log($"rows: {_rows}");
                 return _rows == "ok";
@@ -172,6 +196,16 @@ public sealed class RewardChestsOpenOnResultsScenario : Scenario
             {
                 ctx.Log(_fits ?? "fits");
                 return _done > 0 && _fits is null;
+            })
+            .Check(Last, "with every chest opened, each row is one row height and the list shows all 4 without scrolling", ctx =>
+            {
+                ctx.Log($"opened rows: {_openedRows}");
+                return _openedRows == "fits";
+            })
+            .Check(Last, "with every chest opened, the list line, list, message and Return lie in the panel without overlapping", ctx =>
+            {
+                ctx.Log($"parts: {_parts}");
+                return _parts == "apart";
             })
             .At(Last, _ => RunState.Leave(), "leave the run")
             .End(Last);
@@ -210,11 +244,14 @@ public sealed class RewardChestsOpenOnResultsScenario : Scenario
         var floor = GroundDrops.Current?.Floor.Drops.Count ?? -1;
         _opened = diff.Length == 0 ? $"inventory = contents, floor {floor}, pending {items.PendingChests.Chests.Count}" : $"differs: {diff}";
         var bad = Enumerable.Range(0, chests.Count)
-            .Where(i => results.ChestButton(i)!.Visible || results.ChestRowText(i) != $"Chest {i + 1}: {RunResultsPanel.ContentsText(chests[i], items.Inventory.Catalog)}")
+            .Where(i => results.ChestButton(i)!.Visible || results.ChestRowText(i) != $"Chest {i + 1}: {RunResultsPanel.ContentsText(chests[i], items.Inventory.Catalog)}"
+                || results.ChestRowControl(i)!.GetNode<Label>("Text").TooltipText != results.ChestRowText(i))
             .Select(i => $"{i + 1}: '{results.ChestRowText(i)}'").ToList();
         _rows = bad.Count == 0 ? "ok" : string.Join("; ", bad);
         ctx.Log($"contents {ChestRun.Text(chests)}; message '{results.ChestMessage.Text}'");
         _fits = ChestRun.OffScreen(results);
+        _openedRows = ChestRun.RowsFit(results);
+        _parts = ChestRun.Overlaps(results);
         ctx.Screenshot("opened_chests");
         _done = ctx.Frame;
     }

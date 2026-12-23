@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="src/Ashgate.Combat/Ashgate.Combat.csproj" />
+    <ProjectReference Include="src/Ashgate.BackendClient/Ashgate.BackendClient.csproj" />
   </ItemGroup>
 </Project>

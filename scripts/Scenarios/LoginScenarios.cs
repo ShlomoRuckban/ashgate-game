@@ -1,0 +1,348 @@
+using System.Linq;
+using Ashgate.BackendClient;
+using Ashgate.Characters;
+using Ashgate.Login;
+using Ashgate.Testing;
+using Godot;
+using BackendRarity = Ashgate.BackendClient.Rarity;
+
+namespace Ashgate.Scenarios;
+
+internal static class LoginSteps
+{
+    public static LoginScreen Screen(ScenarioContext ctx) => ctx.Get<LoginScreen>("LoginScreen");
+
+    public static void Press(Button button) => button.EmitSignal(BaseButton.SignalName.Pressed);
+
+    public static FakeAccountService Use(FakeAccountService fake)
+    {
+        AccountHost.Use(fake);
+        return fake;
+    }
+
+    public static void LogIn(ScenarioContext ctx, string name)
+    {
+        var screen = Screen(ctx);
+        screen.NameField.Text = name;
+        Press(screen.LoginButton);
+    }
+
+    public static void Create(ScenarioContext ctx, string name)
+    {
+        var screen = Screen(ctx);
+        screen.NewNameField.Text = name;
+        Press(screen.CreateButton);
+    }
+
+    public static void Select(ScenarioContext ctx, int index)
+    {
+        var list = Screen(ctx).CharacterList;
+        list.Select(index);
+        list.EmitSignal(ItemList.SignalName.ItemSelected, index);
+    }
+
+    public static string[] Names(ScenarioContext ctx) => [.. Screen(ctx).Characters.Select(c => c.Name)];
+
+    public static string[] Stored(FakeAccountService fake, string account) => [.. fake.CharactersOf(account).Select(c => c.Name)];
+}
+
+/// <summary>With the fake backend: log in, create a character and see it listed, a taken name and the character limit
+/// change nothing, and a delete happens only after its confirm.</summary>
+public sealed class LoginCreateDeleteScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_create_delete";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService { MaxCharacters = 2 });
+            _fake.Seed("other", "Taken");
+        }, "use the fake backend: limit 2, another account holds 'Taken'")
+        .Check(0, "the login view is shown", ctx => LoginSteps.Screen(ctx).Shown == LoginScreen.View.Login)
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in as tester")
+        .Check(3, "the character select view shows the account with no characters", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Characters.Count: 0 } screen
+            && screen.AccountLabel.Text == "Account: tester"
+            && _fake.Calls(FakeAccountService.Login) == 1 && _fake.Calls(FakeAccountService.List) == 1)
+        .At(4, ctx => LoginSteps.Create(ctx, "Hero"), "create Hero")
+        .Check(6, "Hero is created, listed and selected", ctx =>
+            LoginSteps.Names(ctx).SequenceEqual(["Hero"]) && LoginSteps.Screen(ctx).Selected?.Name == "Hero"
+            && LoginSteps.Screen(ctx).SelectMessage.Text == "Hero was created."
+            && LoginSteps.Screen(ctx).CharacterList.GetItemText(0) == "Hero · Warrior · level 1 · no branch"
+            && LoginSteps.Stored(_fake, "tester").SequenceEqual(["Hero"]))
+        .At(7, ctx => LoginSteps.Create(ctx, "taken"), "create 'taken' (another account's name in another case)")
+        .Check(9, "a taken name shows its message and changes nothing", ctx =>
+            LoginSteps.Screen(ctx).SelectMessage.Text == "That name is taken."
+            && LoginSteps.Names(ctx).SequenceEqual(["Hero"])
+            && LoginSteps.Stored(_fake, "tester").SequenceEqual(["Hero"]) && LoginSteps.Stored(_fake, "other").SequenceEqual(["Taken"])
+            && _fake.Calls(FakeAccountService.Create) == 2 && _fake.Calls(FakeAccountService.List) == 2)
+        .At(10, ctx => LoginSteps.Create(ctx, "Second"), "create Second")
+        .Check(12, "Second is listed after Hero", ctx => LoginSteps.Names(ctx).SequenceEqual(["Hero", "Second"]))
+        .At(13, ctx => LoginSteps.Create(ctx, "Third"), "create Third past the limit")
+        .Check(15, "the limit shows its message and changes nothing", ctx =>
+            LoginSteps.Screen(ctx).SelectMessage.Text == "This account has reached its character limit."
+            && LoginSteps.Names(ctx).SequenceEqual(["Hero", "Second"])
+            && LoginSteps.Stored(_fake, "tester").SequenceEqual(["Hero", "Second"])
+            && _fake.Calls(FakeAccountService.List) == 3)
+        .At(16, ctx =>
+        {
+            LoginSteps.Select(ctx, 0);
+            LoginSteps.Press(LoginSteps.Screen(ctx).DeleteButton);
+        }, "select Hero and press Delete")
+        .Check(18, "Delete only asks: the confirm row names Hero and nothing is deleted", ctx =>
+            LoginSteps.Screen(ctx) is { ConfirmingDelete: true } screen && screen.ConfirmLabel.Text.Contains("Delete Hero?")
+            && _fake.Calls(FakeAccountService.Delete) == 0 && LoginSteps.Names(ctx).SequenceEqual(["Hero", "Second"]))
+        .At(19, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).CancelDeleteButton), "press Keep it")
+        .Check(21, "keeping it sends no delete", ctx =>
+            !LoginSteps.Screen(ctx).ConfirmingDelete && _fake.Calls(FakeAccountService.Delete) == 0
+            && LoginSteps.Stored(_fake, "tester").SequenceEqual(["Hero", "Second"]))
+        .At(22, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).DeleteButton), "press Delete again")
+        .At(23, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).ConfirmDeleteButton), "confirm the delete")
+        .Check(25, "Hero is deleted and the list shows only Second", ctx =>
+            _fake.Calls(FakeAccountService.Delete) == 1 && LoginSteps.Names(ctx).SequenceEqual(["Second"])
+            && LoginSteps.Stored(_fake, "tester").SequenceEqual(["Second"])
+            && LoginSteps.Screen(ctx).SelectMessage.Text == "Hero was deleted.")
+        .End(26);
+}
+
+/// <summary>An Unauthorized answer (to the character list after login, to a list read after a create, to an item read)
+/// returns to the login view; logout returns there even on 401.</summary>
+public sealed class LoginUnauthorizedScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_unauthorized";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero");
+            _fake.FailNext(FakeAccountService.List, BackendFailure.Unauthorized);
+        }, "use the fake backend; the next list answers Unauthorized")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in")
+        .Check(3, "the list's Unauthorized keeps the login view with 'log in again'", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login, Busy: false } screen
+            && screen.LoginMessage.Text == LoginScreen.LogInAgainText && _fake.Calls(FakeAccountService.List) == 1)
+        .At(4, ctx => LoginSteps.LogIn(ctx, "tester"), "log in again")
+        .Check(6, "now the select view lists Hero", ctx =>
+            LoginSteps.Screen(ctx).Shown == LoginScreen.View.Select && LoginSteps.Names(ctx).SequenceEqual(["Hero"]))
+        .At(7, ctx =>
+        {
+            _fake.FailNext(FakeAccountService.List, BackendFailure.Unauthorized);
+            LoginSteps.Create(ctx, "Second");
+        }, "create Second; the list read after it answers Unauthorized")
+        .Check(9, "back on the login view with 'log in again'", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login, Characters.Count: 0 } screen
+            && screen.LoginMessage.Text == LoginScreen.LogInAgainText)
+        .At(10, ctx => LoginSteps.LogIn(ctx, "tester"), "log in again")
+        .Check(12, "the select view lists both", ctx =>
+            LoginSteps.Screen(ctx).Shown == LoginScreen.View.Select && LoginSteps.Names(ctx).SequenceEqual(["Hero", "Second"]))
+        .At(13, ctx =>
+        {
+            _fake.FailNext(FakeAccountService.Logout, BackendFailure.Unauthorized);
+            LoginSteps.Press(LoginSteps.Screen(ctx).LogoutButton);
+        }, "log out; the logout answers 401")
+        .Check(15, "logout returned to the login view and the fake is logged out", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login } screen && screen.LoginMessage.Text == "Logged out."
+            && _fake.Calls(FakeAccountService.Logout) == 1 && _fake.Account is null)
+        .At(16, ctx =>
+        {
+            _fake.FailNext(FakeAccountService.Items, BackendFailure.Unauthorized);
+            LoginSteps.LogIn(ctx, "tester");
+        }, "log in; the first item read answers Unauthorized")
+        .Check(18, "the item read's Unauthorized returned to the login view", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login } screen && screen.LoginMessage.Text == LoginScreen.LogInAgainText
+            && _fake.Calls(FakeAccountService.Items) == 3)
+        .End(19);
+}
+
+/// <summary>A second login press (and Enter in the name field) while a login is out sends no second call.</summary>
+public sealed class LoginSingleCallScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_single_call";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Hold(FakeAccountService.Login);
+        }, "use the fake backend and hold logins")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "press Log in")
+        .At(2, ctx =>
+        {
+            var screen = LoginSteps.Screen(ctx);
+            LoginSteps.Press(screen.LoginButton);
+            screen.NameField.EmitSignal(LineEdit.SignalName.TextSubmitted, screen.NameField.Text);
+        }, "press Log in again and Enter in the name field while the first is out")
+        .Check(4, "one login call is out, the button is disabled, still on the login view", ctx =>
+            _fake.Calls(FakeAccountService.Login) == 1 && _fake.Waiting(FakeAccountService.Login) == 1
+            && LoginSteps.Screen(ctx) is { Busy: true, Shown: LoginScreen.View.Login, LoginButton.Disabled: true })
+        .At(5, _ => _fake.Release(FakeAccountService.Login), "let the login answer")
+        .Check(8, "the one login landed on the select view", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false }
+            && _fake.Calls(FakeAccountService.Login) == 1 && _fake.Calls(FakeAccountService.List) == 1)
+        .End(9);
+}
+
+/// <summary>The debug build's offline button opens the test room; the call out when the screen closes is cancelled
+/// without an error, and no item read happens there.</summary>
+public sealed class LoginOfflineRoomScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_offline_room";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero");
+            _fake.Hold(FakeAccountService.Login);
+        }, "use the fake backend and hold logins")
+#if DEBUG
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "press Log in")
+        .Check(3, "the login is out and the offline button is shown", ctx =>
+            _fake.Waiting(FakeAccountService.Login) == 1 && LoginSteps.Screen(ctx).OfflineButton is { Visible: true })
+        .At(4, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).OfflineButton!), "press Offline test room")
+        .Check(10, "the test room is the current scene, with one player", ctx =>
+            ctx.Tree.CurrentScene?.SceneFilePath == LoginScreen.TestRoomScene
+            && ctx.Tree.GetNodesInGroup(PlayerController.Group).Count == 1)
+        .Check(10, "closing the screen cancelled the login call", _ =>
+            _fake.Cancelled(FakeAccountService.Login) == 1 && _fake.Waiting(FakeAccountService.Login) == 0)
+        .At(11, _ => _fake.Release(FakeAccountService.Login), "release logins (none waits)")
+        .Check(40, "still in the test room; no list or item read happened", ctx =>
+            ctx.Tree.CurrentScene?.SceneFilePath == LoginScreen.TestRoomScene
+            && _fake.Calls(FakeAccountService.List) == 0 && _fake.Calls(FakeAccountService.Items) == 0)
+        .End(40);
+#else
+        .Check(1, "a release build has no offline button", ctx => LoginSteps.Screen(ctx).OfflineButton is null)
+        .End(1);
+#endif
+}
+
+/// <summary>Item reads happen only on the select screen: one per selection, and Enter world cancels the one out and
+/// reads nothing more (in the world, item state comes from the game server). Until joining exists it says "not connected".</summary>
+public sealed class LoginItemReadsScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_item_reads";
+
+    private static ItemState Item(long id, string definition, int level) => new(id, definition, BackendRarity.Rare, level, 1);
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero", level: 7, advancedClass: "BranchA", items: new ItemStateResponse(
+                [], [new EquipmentSlotState("weapon", Item(1, "gear.worn_sword", 3)), new EquipmentSlotState("off_hand", Item(2, "gear.worn_shield", 0))],
+                [], [new ChestState([]), new ChestState([])], null, 3));
+            _fake.Seed("tester", "Alt");
+        }, "use the fake backend: Hero (level 7, branch A, two worn items, two chests) and Alt")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in")
+        .Check(3, "Hero's line and item summary come from one item read", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select } screen
+            && screen.CharacterList.GetItemText(0) == "Hero · Warrior · level 7 · Branch A"
+            && screen.Summary.Text == "Hero: wearing Worn Sword +3, Worn Shield · reward chests waiting: 2"
+            && _fake.Calls(FakeAccountService.Items) == 1)
+        .At(4, ctx =>
+        {
+            _fake.Hold(FakeAccountService.Items);
+            LoginSteps.Select(ctx, 1);
+        }, "hold item reads and select Alt")
+        .Check(5, "Alt's item read is out", ctx =>
+            _fake.Calls(FakeAccountService.Items) == 2 && _fake.Waiting(FakeAccountService.Items) == 1
+            && LoginSteps.Screen(ctx).Summary.Text == "Alt: reading items...")
+        .At(6, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
+        .Check(7, "Enter world says not connected and cancelled the item read", ctx =>
+            LoginSteps.Screen(ctx).SelectMessage.Text == LoginScreen.NotConnectedText
+            && _fake.Cancelled(FakeAccountService.Items) == 1 && _fake.Waiting(FakeAccountService.Items) == 0)
+        .At(8, _ => _fake.Release(FakeAccountService.Items), "release item reads")
+        .Check(70, "no item read after Enter world, and the cancelled one shows nothing", ctx =>
+            _fake.Calls(FakeAccountService.Items) == 2 && !LoginSteps.Screen(ctx).Summary.Text.Contains("wearing"))
+        .End(70);
+}
+
+/// <summary>
+/// Live check against a running backend (CLAUDE.md, "Backend client"): with <c>ASHGATE_BACKEND_URL</c> set, the screens
+/// log in through the real client, create a character, see it listed, delete it after the confirm and log out. Without
+/// it the scenario only logs that it was skipped, like <c>LiveBackendTests</c>. Leaves one <c>lv…</c> account behind.
+/// </summary>
+public sealed class LoginLiveBackendScenario : Scenario
+{
+    private const string UrlVariable = "ASHGATE_BACKEND_URL";
+    private const int Frames = 6000;
+
+    private enum Phase { LogIn, Create, Delete, Confirm, LogOut, Done }
+
+    private Phase _phase;
+    private string _character = "";
+    private bool _sent;
+
+    public override string Name => "login_live_backend";
+
+    public override void Build(ScenarioScript s)
+    {
+        var url = System.Environment.GetEnvironmentVariable(UrlVariable);
+        if (string.IsNullOrEmpty(url))
+        {
+            s.At(0, ctx => ctx.Log($"skipped: {UrlVariable} is not set"), "skip without a backend").End(0);
+            return;
+        }
+        var suffix = System.Guid.NewGuid().ToString("N")[..8];
+        var account = "lv" + suffix;
+        _character = "lc" + suffix;
+        s.At(0, _ => AccountHost.Use(new BackendAccountService(new PlayerBackendClient(new BackendClientOptions { BaseUrl = new System.Uri(url) }))),
+            "use the real backend client");
+        for (var f = 1; f < Frames; f++) s.At(f, ctx => Step(ctx, account), "drive the live check");
+        s.Check(Frames, "the live check went through login, create, list, delete and logout", _ => _phase == Phase.Done).End(Frames);
+    }
+
+    // One action per phase, then its observed result; sleeps while a call is out so the frames don't run out first.
+    private void Step(ScenarioContext ctx, string account)
+    {
+        if (_phase == Phase.Done) return;
+        var screen = LoginSteps.Screen(ctx);
+        if (screen.Busy)
+        {
+            OS.DelayMsec(10);
+            return;
+        }
+        if (!_sent)
+        {
+            _sent = true;
+            ctx.Log($"live check: {_phase}");
+            switch (_phase)
+            {
+                case Phase.LogIn: LoginSteps.LogIn(ctx, account); break;
+                case Phase.Create: LoginSteps.Create(ctx, _character); break;
+                case Phase.Delete:
+                    LoginSteps.Select(ctx, System.Array.IndexOf(LoginSteps.Names(ctx), _character));
+                    LoginSteps.Press(screen.DeleteButton);
+                    break;
+                case Phase.Confirm: LoginSteps.Press(screen.ConfirmDeleteButton); break;
+                case Phase.LogOut: LoginSteps.Press(screen.LogoutButton); break;
+            }
+            return;
+        }
+        var reached = _phase switch
+        {
+            Phase.LogIn => screen.Shown == LoginScreen.View.Select,
+            Phase.Create => LoginSteps.Names(ctx).Contains(_character) && screen.SelectMessage.Text == $"{_character} was created.",
+            Phase.Delete => screen.ConfirmingDelete,
+            Phase.Confirm => !LoginSteps.Names(ctx).Contains(_character) && screen.SelectMessage.Text == $"{_character} was deleted.",
+            Phase.LogOut => screen.Shown == LoginScreen.View.Login && screen.LoginMessage.Text == "Logged out.",
+            _ => true,
+        };
+        if (!reached)
+            ScenarioContext.Fail($"live check: {_phase} ended without its result (login: '{screen.LoginMessage.Text}', select: '{screen.SelectMessage.Text}')");
+        ctx.Log($"live check: {_phase} done");
+        _phase++;
+        _sent = false;
+    }
+}

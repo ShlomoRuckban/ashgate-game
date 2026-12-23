@@ -331,6 +331,77 @@ public sealed class LoginLostCreateScenario : Scenario
         .End(9);
 }
 
+/// <summary>A real Enter in a name box that the backend refuses leaves the box in edit mode, so typing goes on at once:
+/// the login box after a name that's too short, the create box after a taken name.</summary>
+public sealed class LoginRetypeAfterFailureScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_retype_after_failure";
+
+    // Through Input like a real key, so the box's own submit handling runs (a bare TextSubmitted signal skips it).
+    private static void Focus(LineEdit field, string text)
+    {
+        field.Text = text;
+        field.GrabFocus();
+        field.Edit();
+    }
+
+    private static void Enter(bool pressed) =>
+        Input.ParseInputEvent(new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = pressed });
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("other", "Taken");
+        }, "use the fake backend; another account holds 'Taken'")
+        .At(2, ctx => Focus(LoginSteps.Screen(ctx).NameField, "ab"), "edit the login box with a 2-letter name")
+        .Check(3, "the login box is in edit mode", ctx => LoginSteps.Screen(ctx).NameField.IsEditing())
+        .At(3, _ => Enter(true), "press Enter")
+        .At(4, _ => Enter(false), "release Enter")
+        .Check(6, "the name was refused and the login box is still in edit mode", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login } screen && _fake.Calls(FakeAccountService.Login) == 1
+            && screen.LoginMessage.Text.StartsWith("That name isn't allowed") && screen.NameField.IsEditing())
+        .At(7, ctx => LoginSteps.LogIn(ctx, "tester"), "log in as tester")
+        .At(10, ctx => Focus(LoginSteps.Screen(ctx).NewNameField, "Taken"), "edit the create box with a taken name")
+        .Check(11, "the create box is in edit mode", ctx => LoginSteps.Screen(ctx).NewNameField.IsEditing())
+        .At(11, _ => Enter(true), "press Enter")
+        .At(12, _ => Enter(false), "release Enter")
+        .Check(14, "the create was refused and the create box is still in edit mode", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select } screen && _fake.Calls(FakeAccountService.Create) == 1
+            && screen.SelectMessage.Text == "That name is taken." && screen.NewNameField.IsEditing())
+        .End(15);
+}
+
+/// <summary>Going back to a character whose items were read shows its summary without another item read, until the
+/// list is read again.</summary>
+public sealed class LoginItemCacheScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_item_cache";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero");
+            _fake.Seed("tester", "Alt");
+        }, "use the fake backend: Hero and Alt")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in (Hero is selected and read)")
+        .At(3, ctx => LoginSteps.Select(ctx, 1), "select Alt")
+        .At(4, ctx => LoginSteps.Select(ctx, 0), "select Hero")
+        .At(5, ctx => LoginSteps.Select(ctx, 1), "select Alt")
+        .At(6, ctx => LoginSteps.Select(ctx, 0), "select Hero")
+        .Check(8, "two item reads for four selections, and Hero's summary shows", ctx =>
+            _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Hero: wearing nothing · reward chests waiting: 0")
+        .At(9, ctx => LoginSteps.Create(ctx, "Third"), "create Third (the list is read again)")
+        .At(11, ctx => LoginSteps.Select(ctx, 0), "select Hero")
+        .Check(13, "after the list read, Third and then Hero are read again", ctx => _fake.Calls(FakeAccountService.Items) == 4)
+        .End(14);
+}
+
 /// <summary>
 /// Live check against a running backend (CLAUDE.md, "Backend client"): with <c>ASHGATE_BACKEND_URL</c> set, the screens
 /// log in through the real client, create a character, see it listed, delete it after the confirm and log out. Without

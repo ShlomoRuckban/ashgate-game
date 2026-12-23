@@ -40,7 +40,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Working assumptions** (for #52):
   1. Logout returns to the login view even when the backend doesn't confirm it (unreachable, for example). The client then keeps the old session until the next login replaces it.
   2. A create whose answer is unclear (unreachable, bad answer) reads the list again, since the backend may have stored it. So does a create answered "name taken" (since review round 1), and when the player's own list then holds the name, the message says it is already on this account.
-  3. Enter world cancels the item read that is out, and the summary says the items weren't read. Selecting a character again on the screen reads its items again (still on the select screen). From M8.2e the screen leaves on joining, which ends its reads.
+  3. Enter world cancels the item read that is out, and the summary says the items weren't read. Since review round 2, each character's item summary is kept until the list is read again, so going back to a character doesn't read its items again. Reads restart after every list read: a login, a create or a delete. From M8.2e the screen leaves on joining, which ends its reads.
 - **Scenarios** (new): `login_create_delete`, `login_unauthorized`, `login_single_call`, `login_offline_room`, `login_item_reads` and `login_live_backend` (skipped unless `ASHGATE_BACKEND_URL` is set). `boot` now checks that Main shows the login view with no player and, in a debug build, the offline button.
 - **Red-first:** reverting each rule failed its scenario at the check that measures it:
   - the busy guard: `login_single_call`, frame 4;
@@ -72,6 +72,18 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - **New scenarios:** `login_select_focus` and `login_lost_create`. `login_item_reads` now checks the "items not read" text, and `login_create_delete` counts the list read after the "name taken" answer.
   - **Red-first:** removing the select-view focus failed `login_select_focus` at frame 5; removing the re-read after "name taken" failed `login_lost_create` at frame 8; removing the cancel text failed `login_item_reads` at frame 70.
   - **Checks run** (through `tools/run-locked.sh`, on 6046a1c with changed-files 0; logs in `build/m8.2d/r1/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 526 of 526 as expected.
+- **Review round 2** (head af53b6d):
+  - **Review agents:**
+    - test-runner: WAITING (CI was pending on af53b6d; the local logs on 6046a1c were fine).
+    - plan-reviewer: READY with 1 should-fix and 3 nits, all fixed.
+    - designer: no blocker; 1 should-fix and 2 nits. The should-fix and the summary nit are fixed. The nit about the fake's `AccountId` using `string.GetHashCode` is left as is: nothing compares ids across runs.
+  - **Fixes:**
+    - Both name boxes keep edit mode on Enter (`KeepEditingOnTextSubmit`), so after a refused name the player can type again at once.
+    - Each character's item summary is kept until the next list read, so going back to a character sends no item read.
+    - `FillList` with an empty list drops the current read (`_itemsCts = null`), so a late answer or cancel can't overwrite the empty-list text.
+    - The PR body's playtest note now gives the "is already on this account" wording, and its scenario count is corrected.
+  - **New scenarios:** `login_retype_after_failure` (a real Enter key through `Input`, since a bare `TextSubmitted` signal skips the box's own handling) and `login_item_cache` (four selections between two characters make 2 item reads).
+  - **Red-first:** without `KeepEditingOnTextSubmit`, `login_retype_after_failure` failed at frame 6; without the summary cache, `login_item_cache` failed at frame 8.
 - **Hand-offs:**
   - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.
   - A way back to the login screen from the game (logout from the system menu) isn't built: it needs the town (M8.2e or later).

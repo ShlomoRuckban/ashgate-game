@@ -66,6 +66,8 @@ public partial class LoginScreen : CanvasLayer
     private readonly Control _selectView = new() { Name = "SelectView" };
     private readonly HBoxContainer _confirmRow = new() { Name = "ConfirmRow", Visible = false };
     private List<CharacterResponse> _characters = [];
+    // Item summaries read since the list was last read, so going back to a character doesn't read again.
+    private readonly Dictionary<Guid, string> _summaries = [];
     private CharacterResponse? _pendingDelete;
     private CancellationTokenSource _viewCts = new();
     private CancellationTokenSource? _itemsCts;
@@ -339,6 +341,7 @@ public partial class LoginScreen : CanvasLayer
     private void FillList(IReadOnlyList<CharacterResponse> characters, Guid? select)
     {
         _characters = [.. characters];
+        _summaries.Clear();
         CharacterList.Clear();
         foreach (var c in _characters) CharacterList.AddItem(LineOf(c));
         var index = select is { } id ? _characters.FindIndex(c => c.Id == id) : -1;
@@ -350,7 +353,7 @@ public partial class LoginScreen : CanvasLayer
         }
         else
         {
-            _itemsCts?.Cancel();
+            StopItemRead();
             Summary.Text = "No characters yet. Create one below.";
         }
         UpdateButtons();
@@ -360,8 +363,25 @@ public partial class LoginScreen : CanvasLayer
     {
         if (index < 0 || index >= _characters.Count) return;
         if (_pendingDelete is { } pending && pending.Id != _characters[(int)index].Id) HideConfirm();
-        ReadItems(_characters[(int)index]);
+        var character = _characters[(int)index];
+        if (_summaries.TryGetValue(character.Id, out var summary))
+        {
+            StopItemRead();
+            Summary.Text = summary;
+        }
+        else
+        {
+            ReadItems(character);
+        }
         UpdateButtons();
+    }
+
+    // Cancels the item read that is out; with no current read, a late answer or its cancel can't change the summary.
+    private void StopItemRead()
+    {
+        _itemsCts?.Cancel();
+        _itemsCts?.Dispose();
+        _itemsCts = null;
     }
 
     // The selected character's worn gear and waiting chests, from the player's item read (chest contents are hidden).
@@ -388,7 +408,7 @@ public partial class LoginScreen : CanvasLayer
             }
             if (items.IsOk)
             {
-                Summary.Text = SummaryOf(character, items.Value!);
+                Summary.Text = _summaries[character.Id] = SummaryOf(character, items.Value!);
                 return;
             }
             Log("items", items);
@@ -474,6 +494,9 @@ public partial class LoginScreen : CanvasLayer
         login.AddChild(Hint("Dev login. 3 to 16 letters (A-Z, a-z), digits or _. A new name makes a new account."));
         login.AddChild(LoginButton);
         login.AddChild(LoginMessage);
+        // Enter keeps the box in edit mode, so after a refused name the player can type again at once.
+        NameField.KeepEditingOnTextSubmit = true;
+        NewNameField.KeepEditingOnTextSubmit = true;
         NameField.TextSubmitted += _ => OnLoginPressed();
         LoginButton.Pressed += OnLoginPressed;
 

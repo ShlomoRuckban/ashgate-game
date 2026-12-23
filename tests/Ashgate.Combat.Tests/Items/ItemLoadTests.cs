@@ -216,11 +216,33 @@ public class ItemLoadTests
         Assert.Equal(3, log.Count);
         Assert.Equal(ItemRefusal.UnknownItem, chests.TryOpen(0, items.Inventory, out _));
         Assert.Equal(ItemRefusal.InvalidItem, chests.TryOpen(1, items.Inventory, out _));
-        Assert.Equal(ItemRefusal.InventoryFull, chests.TryOpen(2, items.Inventory, out _));
+        // Too big for even an empty bag: making room can't help, so it isn't "full".
+        Assert.Equal(ItemRefusal.Unusable, chests.TryOpen(2, items.Inventory, out _));
         Assert.Equal(4, chests.Chests.Count);
         Assert.Equal(ItemRefusal.None, chests.TryOpen(3, items.Inventory, out _));
         Assert.Equal([unknown, badRarity, tooBig], chests.Chests);
         Assert.Equal(3, session.Save(1).PendingChests.Count);
+    }
+
+    [Fact]
+    public void A_chest_that_fits_an_empty_bag_but_not_this_one_is_refused_as_full()
+    {
+        var session = NewSession(NewCatalog(inventorySlots: 2));
+        var two = new RewardChest([new(Sword.Id, Rarity.Common, 1), new(Sword.Id, Rarity.Rare, 1)]);
+        var items = Load(session, 1, Stored(inventory: [new(0, Item(10, Sword.Id))], chests: [two]));
+        Assert.Equal(ItemRefusal.InventoryFull, items.PendingChests.TryOpen(0, items.Inventory, out _));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Of_two_runes_for_one_skill_the_one_in_the_higher_slot_is_unusable_whatever_the_read_order(bool reversed)
+    {
+        var session = NewSession();
+        IReadOnlyList<StoredSlot> board = [new(5, Item(10, Rune.Id)), new(2, Item(11, Rune.Id, Rarity.Rare))];
+        var items = Load(session, 1, Stored(board: reversed ? [.. board.Reverse()] : board));
+        Assert.False(items.RuneBoard.IsUnusable(2));
+        Assert.True(items.RuneBoard.IsUnusable(5));
     }
 
     public static TheoryData<string, StoredItems, string> BadShapes => new()

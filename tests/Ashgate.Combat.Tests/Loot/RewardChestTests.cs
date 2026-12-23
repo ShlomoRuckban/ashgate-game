@@ -267,6 +267,32 @@ public class RewardChestTests
     }
 
     [Fact]
+    public void Claim_all_on_a_server_skips_a_roster_player_with_no_record_and_the_others_still_get_their_chests()
+    {
+        const ulong node3 = 103;
+        var run = Cleared((Node1, 50), (node3, 50), (Node2, 0));
+        var catalog = Catalog();
+        var roster = new Dictionary<ulong, long> { [Node1] = Player1, [node3] = 3, [Node2] = Player2 };
+        var chests = new RunChests(run, Tuning, Table(catalog), catalog, Seed, roster);
+        ulong seed = 7000;
+        var session = new ItemSession(catalog, () => ++seed);
+        session.StartIds(1);
+        foreach (var id in new[] { Player1, Player2 })
+            Assert.True(session.TryLoad(id, new StoredItems([], [], [], [], new LootRngState(1, 2, 3, 4)), null, out _, out var problem), problem);
+
+        // Player 3 left and was saved before the clear: no record, so no chests, and no throw for the players after them.
+        var given = chests.ClaimAll(Final, session.LoadedPendingChestsFor);
+        Assert.Equal([Player1, Player2], given.Keys.Order());
+        Assert.Equal(4, given[Player1].Given.Count);
+        Assert.Equal(2, given[Player2].Given.Count);
+        Assert.False(chests.HasClaimed(3));
+
+        Assert.Empty(chests.ClaimAll(Final + 1, session.LoadedPendingChestsFor));
+        Assert.Equal(4, session.For(Player1).PendingChests.Chests.Count);
+        Assert.Equal(2, session.For(Player2).PendingChests.Chests.Count);
+    }
+
+    [Fact]
     public void An_invalid_roster_is_refused()
     {
         var run = Cleared((Node1, 50), (Node2, 50));

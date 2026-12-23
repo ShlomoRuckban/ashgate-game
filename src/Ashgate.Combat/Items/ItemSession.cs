@@ -208,7 +208,8 @@ public sealed class ItemSession
         void LogUnusable(ItemInstance item, string where, string why) =>
             log?.Invoke($"player {playerId}: item {item.Id} ({item.DefinitionId}) in {where} is unusable: {why}; kept as stored");
 
-        foreach (var (slot, raw) in stored.Inventory)
+        // In slot order, so which of two clashing items is unusable (or re-id'd) doesn't depend on the read's order.
+        foreach (var (slot, raw) in stored.Inventory.OrderBy(s => s.Slot))
         {
             var where = $"inventory slot {slot}";
             var item = Checked(raw, where);
@@ -223,7 +224,7 @@ public sealed class ItemSession
             record.Inventory.Load(slot, item, why is not null);
         }
 
-        foreach (var (slot, raw) in stored.Equipment)
+        foreach (var (slot, raw) in stored.Equipment.OrderBy(s => s.Slot, StringComparer.Ordinal))
         {
             var where = $"equipment slot '{slot}'";
             var item = Checked(raw, where);
@@ -240,7 +241,7 @@ public sealed class ItemSession
             record.Equipment.Load(slot, item, why is not null);
         }
 
-        foreach (var (slot, raw) in stored.RuneBoard)
+        foreach (var (slot, raw) in stored.RuneBoard.OrderBy(s => s.Slot))
         {
             var where = $"rune board slot {slot}";
             var item = Checked(raw, where);
@@ -362,6 +363,14 @@ public sealed class ItemSession
     /// <exception cref="ArgumentOutOfRangeException">An id below 1.</exception>
     /// <exception cref="InvalidOperationException">On a server, <paramref name="playerId"/> isn't loaded (<see cref="For"/>).</exception>
     public PendingChests PendingChestsFor(long playerId) => For(playerId).PendingChests;
+
+    /// <summary>
+    /// <see cref="PendingChestsFor"/>, but null on a server for a player that isn't loaded, so a run's
+    /// <see cref="RunChests.ClaimAll"/> skips a player saved and gone before the claim instead of throwing.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">An id below 1.</exception>
+    public PendingChests? LoadedPendingChestsFor(long playerId) =>
+        playerId >= 1 && Ids.Started && !_players.ContainsKey(playerId) ? null : For(playerId).PendingChests;
 
     /// <summary>The session's seed: set by <see cref="SetSeed"/>, or drawn on first use.</summary>
     public ulong SessionSeed => _sessionSeed ??= _drawSeed();

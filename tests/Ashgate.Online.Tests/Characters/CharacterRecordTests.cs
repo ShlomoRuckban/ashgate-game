@@ -19,11 +19,11 @@ public class CharacterRecordTests
     private static readonly Guid CharacterId = Guid.Parse("8a6f0d2e-1c3b-4f5a-9e7d-2b4c6d8e0f12");
 
     private static SkillData Skill(string id, SkillRole role = SkillRole.Normal, SkillSection section = SkillSection.Base, string? sequence = null,
-        IReadOnlyList<SkillMilestone>? milestones = null)
+        IReadOnlyList<SkillMilestone>? milestones = null, bool slottable = true)
     {
         var skill = new SkillData
         {
-            Id = id, Role = role, Section = section, MpCost = 15, CooldownTicks = 240,
+            Id = id, Role = role, Section = section, MpCost = 15, CooldownTicks = 240, Slottable = slottable,
             Sequence = sequence is null ? null : InputSequence.Parse(sequence),
             Frames = new AttackData
             {
@@ -48,6 +48,7 @@ public class CharacterRecordTests
         Skill("warrior.bulwark", SkillRole.BasicSet, sequence: "S+R"),
         Skill("warrior.cut", milestones: Picks),
         Skill("warrior.wall", section: SkillSection.BranchA),
+        Skill("warrior.side", slottable: false),
     ];
 
     private static readonly SkillTreeData Tree = new()
@@ -58,6 +59,7 @@ public class CharacterRecordTests
             new() { SkillId = "warrior.bulwark" },
             new() { SkillId = "warrior.cut", RequiredLevel = 3 },
             new() { SkillId = "warrior.wall", RequiredLevel = 10 },
+            new() { SkillId = "warrior.side" },
         ],
     };
 
@@ -271,6 +273,23 @@ public class CharacterRecordTests
         var write = record.SkillWrite(8);
         Assert.Contains(write.Skills, s => s is { SkillId: "warrior.cut", Rank: 1 });
         Assert.Empty(write.Skillbar);
+    }
+
+    [Fact]
+    public void A_kept_skillbar_slot_of_a_learned_skill_the_data_wont_slot_is_written_back_while_the_slot_is_empty()
+    {
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.side", 1, [])], [new SkillbarSlot(6, "warrior.side")], 7);
+        var log = new List<string>();
+        var record = Load(new CharacterReads(Character(level: 9), stored, FullItems()), NewSession(), log: log);
+
+        Assert.True(record.Tree.IsLearned("warrior.side"));
+        Assert.Contains(log, l => l.Contains("slot 6 ('warrior.side') can't be filled: NotSlottable; kept as stored"));
+        Assert.Equal([new SkillbarSlot(6, "warrior.side")], record.SkillWrite(7).Skillbar);
+        Assert.Equal([new SkillbarSlot(6, "warrior.side")], Load(Stored(record, Character(level: 9), 8), NewSession()).SkillWrite(8).Skillbar);
+
+        // The player's own pick for that slot takes its place.
+        Assert.Equal(SkillbarResult.Done, record.Skillbar.Assign(6, "warrior.rise"));
+        Assert.Equal([new SkillbarSlot(6, "warrior.rise")], record.SkillWrite(9).Skillbar);
     }
 
     [Fact]

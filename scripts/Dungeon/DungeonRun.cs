@@ -256,7 +256,7 @@ public partial class DungeonRun : Node3D
     private void ClaimChests(long tick)
     {
         if (_chests is null || ChestsClaimedOnTick >= 0 || _run is null || !_run.IsGradeFinal(tick)) return;
-        _chests.ClaimAll(tick, LootSession.Current.PendingChestsFor);
+        _chests.ClaimAll(tick, LootSession.Current.LoadedPendingChestsFor);
         ChestsClaimedOnTick = tick;
     }
 

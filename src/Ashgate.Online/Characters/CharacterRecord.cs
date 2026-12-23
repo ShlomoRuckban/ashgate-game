@@ -28,11 +28,12 @@ public sealed class CharacterRecord
     private readonly ItemSession _session;
     private readonly List<LearnedSkillState> _keptSkills;
     private readonly Dictionary<string, LearnedSkillState> _keptOverDefault;
-    private readonly List<SkillbarSlot> _keptSkillbar;
+    // Each kept slot with its skill's learned stamp at load (0: not learned then).
+    private readonly List<(SkillbarSlot Slot, int Stamp)> _keptSkillbar;
 
     private CharacterRecord(CharacterResponse character, long playerId, LevelProgress progress, SkillTree tree, Skillbar skillbar,
         ItemSession session, PlayerItems items, List<LearnedSkillState> keptSkills, Dictionary<string, LearnedSkillState> keptOverDefault,
-        List<SkillbarSlot> keptSkillbar)
+        List<(SkillbarSlot Slot, int Stamp)> keptSkillbar)
     {
         _keptOverDefault = keptOverDefault;
         CharacterId = character.Id;
@@ -74,7 +75,7 @@ public sealed class CharacterRecord
     public IReadOnlyList<LearnedSkillState> KeptSkills => _keptSkills;
 
     /// <summary>Stored skillbar slots that couldn't be filled (the skill isn't usable now), written back while that slot stays empty.</summary>
-    public IReadOnlyList<SkillbarSlot> KeptSkillbar => _keptSkillbar;
+    public IReadOnlyList<SkillbarSlot> KeptSkillbar => [.. _keptSkillbar.Select(k => k.Slot)];
 
     /// <summary>
     /// Builds the record of the character in <paramref name="reads"/> for <paramref name="playerId"/>: the level clamped and
@@ -144,7 +145,7 @@ public sealed class CharacterRecord
         }
 
         var skillbar = new Skillbar(tree);
-        var keptSkillbar = new List<SkillbarSlot>();
+        var keptSkillbar = new List<(SkillbarSlot, int)>();
         foreach (var slot in reads.Skills.Skillbar.OrderBy(s => s.Slot))
         {
             if (slot.Slot is < 1 or > Skillbar.SlotCount || skillbar.SkillAt(slot.Slot) is not null || skillbar.SlotOf(slot.SkillId) != 0)
@@ -155,7 +156,7 @@ public sealed class CharacterRecord
             if (skillbar.Assign(slot.Slot, slot.SkillId) is var result and not SkillbarResult.Done)
             {
                 Line($"stored skillbar slot {slot.Slot} ('{slot.SkillId}') can't be filled: {result}; kept as stored");
-                keptSkillbar.Add(slot);
+                keptSkillbar.Add((slot, tree.LearnedStamp(slot.SkillId)));
             }
         }
 
@@ -181,7 +182,8 @@ public sealed class CharacterRecord
     /// <summary>
     /// The skill write at <paramref name="version"/>: the branch, every learned skill (the basic set included) with the kept
     /// skills not learned since, and the filled skillbar slots with the kept ones whose slot is still empty and whose skill is
-    /// a kept skill in the write, still not learned. A refused basic-set skill, learned at rank 1 at load, is written as
+    /// either a kept skill in the write, still not learned, or one learned at load and not learned anew since (a skill the
+    /// data no longer lets sit in a slot). A refused basic-set skill, learned at rank 1 at load, is written as
     /// stored while it is still at rank 1 with no picks.
     /// </summary>
     public SkillStateRequest SkillWrite(uint version)
@@ -200,11 +202,14 @@ public sealed class CharacterRecord
         var bar = new List<SkillbarSlot>();
         for (var slot = 1; slot <= Skillbar.SlotCount; slot++)
             if (Skillbar.SkillAt(slot) is { } id) bar.Add(new SkillbarSlot(slot, id));
-        foreach (var kept in _keptSkillbar)
+        foreach (var (kept, stamp) in _keptSkillbar)
         {
             if (Skillbar.SkillAt(kept.Slot) is not null || bar.Any(b => b.Slot == kept.Slot || b.SkillId == kept.SkillId)) continue;
             // A skill learned again since the load is the player's to place; its old slot isn't brought back.
-            if (ids.Contains(kept.SkillId) && !learned.Contains(kept.SkillId)) bar.Add(kept);
+            var keep = stamp == 0
+                ? ids.Contains(kept.SkillId) && !learned.Contains(kept.SkillId)
+                : Tree.LearnedStamp(kept.SkillId) == stamp;
+            if (keep) bar.Add(kept);
         }
         bar.Sort((a, b) => a.Slot.CompareTo(b.Slot));
 

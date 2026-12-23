@@ -163,10 +163,11 @@ public sealed class RunChests
 
     /// <summary>
     /// <see cref="Claim"/> for every roster player, in the scene or not, each into <paramref name="pendingFor"/>'s holder for
-    /// their stable id. Returns what each player's claim gave this call, by stable id (players who got nothing and had nothing
-    /// refused are left out).
+    /// their stable id. A player it gives no holder for (null: a server player saved and gone) is skipped, unclaimed, and the
+    /// others still claim. Returns what each player's claim gave this call, by stable id (players who got nothing and had
+    /// nothing refused are left out).
     /// </summary>
-    public IReadOnlyDictionary<long, ChestClaim> ClaimAll(long worldTick, Func<long, PendingChests> pendingFor)
+    public IReadOnlyDictionary<long, ChestClaim> ClaimAll(long worldTick, Func<long, PendingChests?> pendingFor)
     {
         ArgumentNullException.ThrowIfNull(pendingFor);
         var given = new Dictionary<long, ChestClaim>();
@@ -174,7 +175,8 @@ public sealed class RunChests
         foreach (var (runPlayerId, playerId) in _roster)
         {
             if (_claimed.ContainsKey(playerId)) continue;
-            var chests = Claim(runPlayerId, worldTick, pendingFor(playerId));
+            if (pendingFor(playerId) is not { } into) continue;
+            var chests = Claim(runPlayerId, worldTick, into);
             var refused = ClaimedRefusedForCap(playerId) ?? 0;
             if (chests.Count > 0 || refused > 0) given.Add(playerId, new ChestClaim(chests, refused));
         }
@@ -304,6 +306,9 @@ public sealed class PendingChests
             if (new ItemInstance(1, definitionId, rarity) { Count = count }.Problem(definition) is not null) return ItemRefusal.InvalidItem;
             definitions[i] = definition;
         }
-        return inventory.HasRoomFor(contents.Select(d => (d.DefinitionId, d.Rarity, d.Count))) ? ItemRefusal.None : ItemRefusal.InventoryFull;
+        var rows = contents.Select(d => (d.DefinitionId, d.Rarity, d.Count));
+        if (inventory.HasRoomFor(rows)) return ItemRefusal.None;
+        // A loaded chest stored before the bag shrank may not fit even an empty bag: making room can't help, so it isn't "full".
+        return new Inventory(inventory.Catalog, new ItemIdAuthority()).HasRoomFor(rows) ? ItemRefusal.InventoryFull : ItemRefusal.Unusable;
     }
 }

@@ -28,6 +28,17 @@ public class RefusedPacketLogTests
     }
 
     [Fact]
+    public void Every_reason_has_its_own_count_including_an_undefined_one()
+    {
+        var log = new RefusedPacketLog(_ => { });
+        foreach (var reason in Enum.GetValues<RefusalReason>()) log.Report(reason, 2, 0);
+        log.Report((RefusalReason)255, 2, 0);
+        foreach (var reason in Enum.GetValues<RefusalReason>()) Assert.Equal(1, log.Count(reason));
+        Assert.Equal(1, log.Count((RefusalReason)255));
+        Assert.Equal(Enum.GetValues<RefusalReason>().Length + 1, log.Total);
+    }
+
+    [Fact]
     public void A_quiet_peer_gets_every_line()
     {
         var lines = new List<string>();

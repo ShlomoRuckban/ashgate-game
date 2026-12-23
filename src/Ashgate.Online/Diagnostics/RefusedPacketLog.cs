@@ -11,15 +11,16 @@ namespace Ashgate.Online.Diagnostics;
 public sealed class RefusedPacketLog(Action<string> sink, int intervalTicks = MpTuning.TicksPerSecond)
 {
     private readonly LogThrottle _throttle = new(intervalTicks);
-    private readonly long[] _counts = new long[Enum.GetValues<RefusalReason>().Length];
+    // One slot per possible byte value, so any reason (even an undefined one) has its own count.
+    private readonly long[] _counts = new long[256];
 
     public long Total { get; private set; }
 
-    public long Count(RefusalReason reason) => (int)reason < _counts.Length ? _counts[(int)reason] : 0;
+    public long Count(RefusalReason reason) => _counts[(byte)reason];
 
     public void Report(RefusalReason reason, int peerId, long tick)
     {
-        if ((int)reason < _counts.Length) _counts[(int)reason]++;
+        _counts[(byte)reason]++;
         Total++;
         if (!_throttle.ShouldLog(tick, out var skipped)) return;
         sink($"[online] refused {reason} from peer {peerId} at tick {tick} ({skipped} more not logged since the last line, {Total} in all)");

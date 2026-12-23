@@ -13,7 +13,10 @@ public enum RefusalReason : byte
     Truncated,
     /// <summary>Bytes are left over after the message.</summary>
     TrailingBytes,
-    /// <summary>A field holds a value outside its allowed range (an unknown enum value, a text too long or empty).</summary>
+    /// <summary>
+    /// A field holds a value outside its allowed range: an undefined enum value, a text too long or too short, a
+    /// peer id below 1, a negative tick. An unknown goodbye reason is not one (it reads as a generic disconnect).
+    /// </summary>
     OutOfRange,
     /// <summary>A text field is not valid UTF-8.</summary>
     BadText,
@@ -21,7 +24,7 @@ public enum RefusalReason : byte
     WrongProtocolVersion,
     /// <summary>The hello names another data version.</summary>
     WrongDataVersion,
-    /// <summary>A message the peer's session state doesn't allow (a second hello, a ping before the hello), a kind only the server sends, or a packet from a peer the server doesn't hold.</summary>
+    /// <summary>A message the peer's session state doesn't allow (a second hello, a ping before the hello), a kind only the server sends, a client goodbye whose reason isn't quitting, or a packet from a peer the server doesn't hold.</summary>
     UnexpectedMessage,
     /// <summary>The peer didn't say hello within the handshake timeout.</summary>
     HandshakeTimeout,

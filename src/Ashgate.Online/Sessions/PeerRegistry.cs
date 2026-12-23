@@ -112,10 +112,12 @@ public sealed class PeerRegistry
 
         if (message is Disconnect bye)
         {
-            // A client only ever says goodbye; the other reasons are the server's.
-            if (bye.Reason != DisconnectReason.ClientQuit) return Refuse(RefusalReason.OutOfRange, peerId, tick);
+            // A client only ever says it is quitting; the other reasons (and unknown ones) are the server's.
+            if (bye.Reason != DisconnectReason.ClientQuit) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
+            // The game only hears goodbyes from peers it was told had joined.
+            var joined = peer.State == PeerState.Joined;
             peer.Leave(tick);
-            return new PeerOutcome(message, null, true, null);
+            return new PeerOutcome(joined ? message : null, null, true, null);
         }
         if (peer.State == PeerState.Connecting)
         {

@@ -159,7 +159,22 @@ public class PeerRegistryTests
         Assert.Equal(RefusalReason.UnexpectedMessage, reg.Receive(2, Bytes(new Ping(1, 0)), 1).Refusal);
         Assert.Equal(PeerState.Connecting, reg.StateOf(2));
 
+        // The game never heard of this peer, so it doesn't hear the goodbye either.
         var bye = reg.Receive(2, Bytes(new Disconnect(DisconnectReason.ClientQuit, "")), 2);
+        Assert.Null(bye.Message);
+        Assert.Null(bye.Refusal);
+        Assert.True(bye.Close);
+        Assert.Equal(PeerState.Leaving, reg.StateOf(2));
+    }
+
+    [Fact]
+    public void A_joined_peers_goodbye_reaches_the_game()
+    {
+        var reg = Registry();
+        reg.Connect(2, 0);
+        reg.Receive(2, Bytes(new Hello(OnlineProtocol.Version, ServerData)), 1);
+        var bye = reg.Receive(2, Bytes(new Disconnect(DisconnectReason.ClientQuit, "")), 2);
+        Assert.Equal(new Disconnect(DisconnectReason.ClientQuit, ""), bye.Message);
         Assert.True(bye.Close);
         Assert.Equal(PeerState.Leaving, reg.StateOf(2));
     }
@@ -237,8 +252,14 @@ public class PeerRegistryTests
         var reg = Registry();
         reg.Connect(2, 0);
         var outcome = reg.Receive(2, Bytes(new Disconnect(DisconnectReason.ServerShutdown, "")), 1);
-        Assert.Equal(RefusalReason.OutOfRange, outcome.Refusal);
+        Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
         Assert.False(outcome.Close);
+        Assert.Equal(PeerState.Connecting, reg.StateOf(2));
+
+        // A reason this build doesn't know (read as Unknown) is refused the same way.
+        var unknown = Bytes(new Disconnect(DisconnectReason.ClientQuit, ""));
+        unknown[1] = 200;
+        Assert.Equal(RefusalReason.UnexpectedMessage, reg.Receive(2, unknown, 2).Refusal);
         Assert.Equal(PeerState.Connecting, reg.StateOf(2));
     }
 

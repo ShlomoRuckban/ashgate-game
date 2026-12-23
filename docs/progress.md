@@ -64,6 +64,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `plan/M8-online.md` names `PlayerTokenClient` in the Decisions, M8.2a and M8.2e.
   - The hand-offs above were added or reworded.
   - Red-first: on ef15a2d the two answer tests without a Content-Length (a 2 MiB success body on `GetCharacterAsync`, a 2 MiB 404 body on `GetMeAsync`) and the session print test failed; they pass with the fix, along with two positive controls (a small body and a 3 MiB item body without a length).
+- **Checks after round 2** (through `tools/run-locked.sh`, on 946c170 with no uncommitted files, logs in the worktree's `build/m8.2a/r2/`): `dotnet build` 0 warnings, 0 errors; headless import with no `ERROR` lines; `dotnet test` 373 backend client (1 skipped: the live check) and 3067 combat tests passed (1 skipped). The live check was run again, since the answer reading changed and the backend's answers are chunked (checked: `Transfer-Encoding: chunked`, no length). It passed 1 of 1, the same throwaway way as round 1 (backend `dev` 7c18fe2, its own database `ashgate_m82a_live`, a fresh key; removed and dropped afterwards). Scenarios not run locally; CI runs them.
 
 ## 2026-12-23: M8.0 Refine the M8 plan
 

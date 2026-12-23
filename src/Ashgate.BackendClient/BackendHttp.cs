@@ -24,7 +24,7 @@ internal sealed class BackendHttp : IDisposable
         _http = handler is null ? new HttpClient(OwnHandler()) : new HttpClient(handler, disposeHandler: false);
         _http.BaseAddress = baseUrl;
         _http.Timeout = timeout;
-        _http.MaxResponseContentBufferSize = MaxAnswerBytes;
+        _http.MaxResponseContentBufferSize = MaxItemAnswerBytes;
     }
 
     // No redirects: .NET forwards custom headers such as the server key to the redirect's host, and the answer from there
@@ -117,6 +117,11 @@ internal sealed class BackendHttp : IDisposable
         if (body is not null)
         {
             var json = JsonSerializer.Serialize(body, op.RequestBody ?? body.GetType(), Json);
+            if (op.MaxRequestBytes is { } limit && Encoding.UTF8.GetByteCount(json) is var size && size > limit)
+            {
+                return (null, BackendResult.Fail(BackendFailure.Invalid, null,
+                    $"{op.Method} {op.PathTemplate}: the body is {size} bytes, over the backend's {limit}-byte request limit; nothing was sent."));
+            }
             request.Content = new StringContent(json, Encoding.UTF8, "application/json");
         }
 
@@ -135,6 +140,13 @@ internal sealed class BackendHttp : IDisposable
         var status = (int)answer.StatusCode;
         if (status == op.SuccessStatus)
         {
+            // The client buffers up to the largest operation's limit; each operation holds to its own.
+            if (answer.Content.Headers.ContentLength > op.MaxAnswerBytes)
+            {
+                answer.Dispose();
+                return (null, BackendResult.Fail(BackendFailure.Unreachable, status,
+                    $"{op.Method} {op.PathTemplate}: the answer was cut off (over {op.MaxAnswerBytes} bytes)."));
+            }
             return (answer, null);
         }
         using (answer)
@@ -145,6 +157,10 @@ internal sealed class BackendHttp : IDisposable
 
     // Far above any real answer; a bigger one is cut off (Unreachable) instead of filling memory.
     internal const int MaxAnswerBytes = 1 << 20;
+
+    // Item state answers: above the largest save the backend takes (its 30,000,000-byte request limit, about 500 full
+    // chests), so a stored state can always be read back.
+    internal const int MaxItemAnswerBytes = 32 << 20;
 
     // The caller's own cancellation is not a failure: it propagates. A timeout surfaces as a TaskCanceledException too,
     // but with the caller's token still live.

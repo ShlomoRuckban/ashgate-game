@@ -12,7 +12,7 @@ namespace Ashgate.BackendClient;
 /// Not thread-safe: use one long-lived instance from one thread (the game's main thread), disposed at exit; each instance
 /// holds its own connections. A session the backend no longer accepts shows only as <see cref="BackendFailure.Unauthorized"/>
 /// on the next call (<see cref="IsLoggedIn"/> stays true): treat that as "log in again".
-/// A game server checking a joining player builds a short-lived one with <see cref="FromSessionToken"/> instead.
+/// A game server checking a joining player uses a short-lived <see cref="PlayerTokenClient"/> instead.
 /// </summary>
 public sealed class PlayerBackendClient : IDisposable
 {
@@ -33,35 +33,16 @@ public sealed class PlayerBackendClient : IDisposable
         _http = new BackendHttp(options, handler);
     }
 
-    /// <summary>
-    /// A client that sends an existing session token, for a game server checking a joining player: read the account with
-    /// <see cref="GetMeAsync"/> and its characters with <see cref="ListCharactersAsync"/>, then dispose the client. The
-    /// session is the player's: don't log it out or write with it. <see cref="Account"/> and <see cref="SessionExpiresAt"/>
-    /// stay null (no login answer). The token is never logged nor put in a message; a token that can't go in a header
-    /// (empty, spaces, line breaks, non-ASCII) throws <see cref="ArgumentException"/>, so check untrusted input with
-    /// <see cref="IsUsableSessionToken"/> first.
-    /// </summary>
-    public static PlayerBackendClient FromSessionToken(BackendClientOptions options, string sessionToken) =>
-        FromSessionToken(options, sessionToken, null);
-
-    internal static PlayerBackendClient FromSessionToken(BackendClientOptions options, string sessionToken, HttpMessageHandler? handler)
-    {
-        if (!IsUsableSessionToken(sessionToken))
-        {
-            throw new ArgumentException("A session token must be printable ASCII with no spaces or line breaks.", nameof(sessionToken));
-        }
-        return new PlayerBackendClient(options, handler) { _session = new Session(sessionToken, null, null) };
-    }
-
-    /// <summary>Whether <paramref name="sessionToken"/> can be sent as a bearer token (see <see cref="FromSessionToken"/>).</summary>
-    public static bool IsUsableSessionToken(string? sessionToken) => HeaderValue.IsSafe(sessionToken);
+    // A client that sends an existing session token; only PlayerTokenClient builds one, so callers get just its reads.
+    internal static PlayerBackendClient FromSessionToken(BackendClientOptions options, string sessionToken, HttpMessageHandler? handler) =>
+        new(options, handler) { _session = new Session(sessionToken, null, null) };
 
     public bool IsLoggedIn => _session is not null;
 
     /// <summary>For the live check's raw calls only; never logged.</summary>
     internal string? SessionToken => _session?.Token;
 
-    /// <summary>The account of the current session, as the login returned it; null for a client built from a token.</summary>
+    /// <summary>The account of the current session, as the login returned it.</summary>
     public AccountResponse? Account => _session?.Account;
 
     /// <summary>When the current session expires, as the login returned it.</summary>
@@ -112,7 +93,7 @@ public sealed class PlayerBackendClient : IDisposable
 
     /// <summary>
     /// The session's account, read from the backend. After a login, an answer for another account is a
-    /// <see cref="BackendFailure.BadResponse"/>; a client built from a token has no account to compare with.
+    /// <see cref="BackendFailure.BadResponse"/>; a token client (<see cref="PlayerTokenClient"/>) has no account to compare with.
     /// </summary>
     public async Task<BackendResult<AccountResponse>> GetMeAsync(CancellationToken ct = default)
     {
@@ -211,7 +192,8 @@ public sealed class PlayerBackendClient : IDisposable
 
     /// <summary>
     /// One of the account's characters' item state, as a player sees it: every pending chest's contents empty and no
-    /// enhancement generator. Another account's character is <see cref="BackendFailure.NotFound"/>, like a missing one.
+    /// enhancement generator (an answer with either is a <see cref="BackendFailure.BadResponse"/>). Another account's
+    /// character is <see cref="BackendFailure.NotFound"/>, like a missing one.
     /// </summary>
     public async Task<BackendResult<ItemStateResponse>> GetItemsAsync(Guid characterId, CancellationToken ct = default)
     {
@@ -219,7 +201,14 @@ public sealed class PlayerBackendClient : IDisposable
         {
             return BackendResult<ItemStateResponse>.From(none);
         }
-        return await _http.SendAsync<ItemStateResponse>(BackendOperations.GetItems, characterId, null, Authorize, ct).ConfigureAwait(false);
+        var op = BackendOperations.GetItems;
+        var result = await _http.SendAsync<ItemStateResponse>(op, characterId, null, Authorize, ct).ConfigureAwait(false);
+        if (result.IsOk && (result.Value!.EnhancementRng is not null || result.Value.PendingChests.Any(c => c.Contents.Count > 0)))
+        {
+            return BackendResult<ItemStateResponse>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status,
+                $"{op.Method} {op.PathTemplate}: a player's read holds chest contents or the generator, which the backend hides from players."));
+        }
+        return result;
     }
 
     private BackendResult? NotLoggedIn(BackendOperation op) => _session is null

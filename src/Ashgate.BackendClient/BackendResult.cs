@@ -25,7 +25,7 @@ public enum BackendFailure
     /// </summary>
     Rejected,
 
-    /// <summary>No usable answer: the connection failed, the call timed out, or the answer was cut off (over 1 MB). For a write, the backend may still have stored it.</summary>
+    /// <summary>No usable answer: the connection failed, the call timed out, or the answer was cut off (over its limit: 1 MiB, or 32 MiB for item state). For a write, the backend may still have stored it.</summary>
     Unreachable,
 
     /// <summary>

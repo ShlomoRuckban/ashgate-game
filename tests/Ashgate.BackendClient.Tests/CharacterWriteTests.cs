@@ -186,24 +186,29 @@ public sealed class TokenClientTests
     }
 
     [Fact]
-    public void A_client_from_a_token_is_logged_in_with_no_account_until_it_reads_one()
+    public void A_token_client_offers_only_the_two_reads()
     {
-        using var client = new FakeBackend().PlayerFromToken(Token);
+        var methods = typeof(PlayerTokenClient)
+            .GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
+            .Select(m => m.Name)
+            .Order(StringComparer.Ordinal);
+        var properties = typeof(PlayerTokenClient).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
 
-        Assert.True(client.IsLoggedIn);
-        Assert.Null(client.Account);
-        Assert.Null(client.SessionExpiresAt);
+        Assert.Equal(["Dispose", "GetMeAsync", "ListCharactersAsync"], methods);
+        Assert.Empty(properties);
+        Assert.Empty(typeof(PlayerTokenClient).GetConstructors());
+        Assert.DoesNotContain(typeof(PlayerBackendClient).GetMethods(), m => m.IsPublic && m.Name.Contains("Token", StringComparison.Ordinal));
     }
 
     [Fact]
-    public async Task No_failure_from_a_client_built_from_a_token_holds_the_token()
+    public async Task No_failure_from_a_token_client_holds_the_token()
     {
         var fake = new FakeBackend()
             .Answer(HttpStatusCode.Unauthorized, """{"title":"Session expired."}""", "application/problem+json")
-            .Answer(HttpStatusCode.NotFound)
             .Answer(HttpStatusCode.InternalServerError, """{"title":"Boom.","detail":"Something broke."}""", "application/problem+json")
             .Answer(HttpStatusCode.OK, "{not json")
-            .Answer(HttpStatusCode.OK, """{"id":"11111111-2222-3333-4444-555555555555"}""")
+            .Answer(HttpStatusCode.OK, "[null]")
+            .Answer(HttpStatusCode.BadRequest, """{"errors":{"token":["bad"]}}""", "application/problem+json")
             .Throw(new HttpRequestException("connection refused"))
             .Hang();
         using var client = fake.PlayerFromToken(Token, timeout: TimeSpan.FromMilliseconds(200));
@@ -211,17 +216,17 @@ public sealed class TokenClientTests
         var results = new BackendResult[]
         {
             await client.GetMeAsync(),
-            await client.GetCharacterAsync(Samples.CharacterId),
             await client.ListCharactersAsync(),
             await client.GetMeAsync(),
-            await client.GetItemsAsync(Samples.CharacterId),
-            await client.GetSkillsAsync(Samples.CharacterId),
+            await client.ListCharactersAsync(),
+            await client.GetMeAsync(),
+            await client.ListCharactersAsync(),
             await client.GetMeAsync(),
         };
 
         Assert.Equal(
-            [BackendFailure.Unauthorized, BackendFailure.NotFound, BackendFailure.UnexpectedStatus, BackendFailure.BadResponse,
-             BackendFailure.BadResponse, BackendFailure.Unreachable, BackendFailure.Unreachable],
+            [BackendFailure.Unauthorized, BackendFailure.UnexpectedStatus, BackendFailure.BadResponse, BackendFailure.BadResponse,
+             BackendFailure.Invalid, BackendFailure.Unreachable, BackendFailure.Unreachable],
             results.Select(r => r.Failure));
         Assert.All(results, r =>
         {
@@ -239,16 +244,23 @@ public sealed class TokenClientTests
     [InlineData("tokén-SECRET")]
     public void A_token_that_cant_go_in_a_header_throws_without_echoing_it(string? token)
     {
-        Assert.False(PlayerBackendClient.IsUsableSessionToken(token));
+        Assert.False(PlayerTokenClient.IsUsableToken(token));
 
-        var e = Assert.Throws<ArgumentException>(() => PlayerBackendClient.FromSessionToken(new BackendClientOptions { BaseUrl = FakeBackend.BaseUrl }, token!));
+        var e = Assert.Throws<ArgumentException>(() => PlayerTokenClient.Create(new BackendClientOptions { BaseUrl = FakeBackend.BaseUrl }, token!));
 
         Assert.DoesNotContain("SECRET", e.Message);
     }
 
     [Fact]
-    public void A_header_safe_token_is_usable()
+    public void Token_length_is_capped()
     {
-        Assert.True(PlayerBackendClient.IsUsableSessionToken(Token));
+        var atCap = "SECRET" + new string('x', PlayerTokenClient.MaxTokenLength - 6);
+        var over = atCap + "x";
+
+        Assert.True(PlayerTokenClient.IsUsableToken(Token));
+        Assert.True(PlayerTokenClient.IsUsableToken(atCap));
+        Assert.False(PlayerTokenClient.IsUsableToken(over));
+        var e = Assert.Throws<ArgumentException>(() => PlayerTokenClient.Create(new BackendClientOptions { BaseUrl = FakeBackend.BaseUrl }, over));
+        Assert.DoesNotContain("SECRET", e.Message);
     }
 }

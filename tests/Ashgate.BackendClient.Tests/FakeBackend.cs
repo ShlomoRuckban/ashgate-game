@@ -83,8 +83,8 @@ public sealed class FakeBackend : HttpMessageHandler
     public GameServerBackendClient Server(string key = Samples.ServerKey, TimeSpan? timeout = null) =>
         new(new BackendClientOptions { BaseUrl = BaseUrl, Timeout = timeout }, key, this);
 
-    public PlayerBackendClient PlayerFromToken(string token, TimeSpan? timeout = null) =>
-        PlayerBackendClient.FromSessionToken(new BackendClientOptions { BaseUrl = BaseUrl, Timeout = timeout }, token, this);
+    public PlayerTokenClient PlayerFromToken(string token, TimeSpan? timeout = null) =>
+        PlayerTokenClient.Create(new BackendClientOptions { BaseUrl = BaseUrl, Timeout = timeout }, token, this);
 }
 
 /// <summary>Bodies shaped like the contract's schemas.</summary>

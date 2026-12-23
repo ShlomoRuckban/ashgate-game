@@ -15,6 +15,12 @@ public sealed class GameServerBackendClient : IDisposable
 {
     internal const string KeyHeader = "X-Game-Server-Key";
 
+    /// <summary>The largest item write sent: the backend's request body limit (Kestrel's default, 30,000,000 bytes).</summary>
+    public const int MaxItemWriteBytes = 30_000_000;
+
+    /// <summary>The highest next item id the backend can answer: its item ids stop at 2^53 − 1, exact in every JSON client.</summary>
+    public const long MaxNextItemId = 1L << 53;
+
     private readonly BackendHttp _http;
     private readonly string _serverKey;
 
@@ -62,8 +68,10 @@ public sealed class GameServerBackendClient : IDisposable
     /// delay between tries) while the answer is <see cref="BackendFailure.Unreachable"/> or <see cref="BackendFailure.UnexpectedStatus"/>
     /// (any status, such as a 5xx or a 429). The version lets at most one of them be stored. Ok settles it as stored. A Conflict on a resend means the
     /// stored version moved past the one sent, so the first try can no longer land: read the character, and if it holds what
-    /// was sent the write landed; otherwise something else wrote it, so log that loudly and redo the write from the fresh
-    /// read. Progress, skill and item writes share the version, so keep at most one write in flight per character across all three.
+    /// was sent the write landed; otherwise something else wrote it, which one holder per character rules out: stop writing
+    /// that character, keep its state in memory and alert, never redo the write from the fresh read (it could roll back or
+    /// duplicate). The same goes for a Conflict on a first try that the holder's own writes can't explain.
+    /// Progress, skill and item writes share the version, so keep at most one write in flight per character across all three.
     /// Any other answer to a resend says nothing about the first try: stop writing that character until the fault is fixed.
     /// The client reads every 409 as a stale version. Never fold new gains
     /// into a write while an earlier one is unsettled. The values are absolute, so a new write starts from the last stored
@@ -136,8 +144,10 @@ public sealed class GameServerBackendClient : IDisposable
     /// the one the next write (items, skills or progress) sends. A state past the backend's limits (slot ranges, an id held
     /// twice, levels, counts, the pending chest cap) is <see cref="BackendFailure.Invalid"/>. An answer that doesn't hold
     /// what was sent (slots compared in any order, chests and their rows in order), or keeps the old version, is a
-    /// <see cref="BackendFailure.BadResponse"/>. Which failures mean nothing was stored: as for <see cref="SetProgressAsync"/>;
-    /// after any other, resend the exact same request until the outcome is clear.
+    /// <see cref="BackendFailure.BadResponse"/>. A write whose body is over <see cref="MaxItemWriteBytes"/> is
+    /// <see cref="BackendFailure.Invalid"/> without sending anything (the backend would refuse it). Which failures mean
+    /// nothing was stored: as for <see cref="SetProgressAsync"/>; after any other, resend the exact same request until the
+    /// outcome is clear.
     /// </summary>
     public async Task<BackendResult<ItemStateResponse>> SetItemsAsync(Guid id, ItemStateRequest state, CancellationToken ct = default)
     {
@@ -172,17 +182,17 @@ public sealed class GameServerBackendClient : IDisposable
     }
 
     /// <summary>
-    /// Where a new item id issuer starts: above every id stored on any character, now or before. An answer below 1 is a
-    /// <see cref="BackendFailure.BadResponse"/>.
+    /// Where a new item id issuer starts: above every id stored on any character, now or before. An answer below 1 or
+    /// above <see cref="MaxNextItemId"/> is a <see cref="BackendFailure.BadResponse"/>.
     /// </summary>
     public async Task<BackendResult<NextItemIdResponse>> GetNextItemIdAsync(CancellationToken ct = default)
     {
         var op = BackendOperations.NextItemId;
         var result = await _http.SendAsync<NextItemIdResponse>(op, null, null, Authorize, ct).ConfigureAwait(false);
-        if (result.IsOk && result.Value!.NextId < 1)
+        if (result.IsOk && result.Value!.NextId is < 1 or > MaxNextItemId)
         {
             return BackendResult<NextItemIdResponse>.From(BackendResult.Fail(BackendFailure.BadResponse, result.Status,
-                $"{op.Method} {op.PathTemplate}: the next id is below 1."));
+                $"{op.Method} {op.PathTemplate}: the next id is outside 1 to {MaxNextItemId}."));
         }
         return result;
     }

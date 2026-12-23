@@ -51,6 +51,7 @@ public sealed class LiveBackendTests
         Assert.True(created.IsOk, $"create: {created}");
         Assert.Equal(201, created.Status);
         var id = created.Value!.Id;
+        BackendResult? deleted = null;
         try
         {
             Assert.Equal(1, created.Value.Level);
@@ -160,7 +161,7 @@ public sealed class LiveBackendTests
             Assert.Equal(HttpStatusCode.Forbidden, playerItemWrite.StatusCode);
 
             // A server checking a joining player with the player's own token.
-            using (var joinCheck = PlayerBackendClient.FromSessionToken(options, token))
+            using (var joinCheck = PlayerTokenClient.Create(options, token))
             {
                 var joinMe = await joinCheck.GetMeAsync();
                 Assert.True(joinMe.IsOk, $"token client me: {joinMe}");
@@ -172,9 +173,10 @@ public sealed class LiveBackendTests
         }
         finally
         {
-            var deleted = await player.DeleteCharacterAsync(id);
-            Assert.True(deleted.IsOk, $"delete: {deleted}");
+            // Asserted below, so a failure in the steps above isn't hidden by a failed cleanup.
+            deleted = await player.DeleteCharacterAsync(id);
         }
+        Assert.True(deleted!.IsOk, $"delete: {deleted}");
         Assert.Equal(BackendFailure.NotFound, (await player.GetCharacterAsync(id)).Failure);
         Assert.Equal(BackendFailure.NotFound, (await player.DeleteCharacterAsync(id)).Failure);
 

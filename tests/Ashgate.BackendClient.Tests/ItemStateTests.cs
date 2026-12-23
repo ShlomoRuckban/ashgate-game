@@ -313,6 +313,8 @@ public sealed class ItemStateTests
     [InlineData("""{"next":5}""", "missing")]
     [InlineData("""{"nextId":null}""", "null")]
     [InlineData("""{"nextId":9223372036854775808}""", "above 64 bits")]
+    [InlineData("""{"nextId":9007199254740993}""", "above 2^53")]
+    [InlineData("""{"nextId":9223372036854775807}""", "the largest 64-bit value")]
     public async Task A_next_id_answer_that_cant_start_an_issuer_is_a_bad_response(string body, string what)
     {
         var fake = new FakeBackend().Answer(HttpStatusCode.OK, body);
@@ -322,6 +324,21 @@ public sealed class ItemStateTests
 
         Assert.True(result.Failure == BackendFailure.BadResponse, $"{what}: {result}");
         Assert.Null(result.Value);
+    }
+
+    [Theory]
+    [InlineData(1L)]
+    [InlineData(9_007_199_254_740_992L)]
+    public async Task A_next_id_from_1_to_2_to_the_53_is_accepted(long next)
+    {
+        Assert.Equal(9_007_199_254_740_992L, GameServerBackendClient.MaxNextItemId);
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, $$"""{"nextId":{{next}}}""");
+        using var client = fake.Server();
+
+        var result = await client.GetNextItemIdAsync();
+
+        Assert.True(result.IsOk, result.ToString());
+        Assert.Equal(next, result.Value!.NextId);
     }
 
     [Theory]
@@ -337,5 +354,94 @@ public sealed class ItemStateTests
 
         Assert.Equal(expected, result.Failure);
         Assert.Equal((int)status, result.Status);
+    }
+
+    [Theory]
+    [InlineData("""{"contents":[]}""", """{"contents":[{"definitionId":"mat.stone","rarity":"Common","count":3}]}""", "chest contents")]
+    [InlineData("""
+        "enhancementRng":null
+        """, """
+        "enhancementRng":{"s0":1,"s1":2,"s2":0,"s3":0}
+        """, "a generator")]
+    public async Task A_player_item_read_holding_what_players_never_get_is_a_bad_response(string from, string to, string what)
+    {
+        Assert.Contains(from, Samples.PlayerItems);
+        var fake = new FakeBackend();
+        using var client = Samples.LoggedIn(fake);
+        fake.Answer(HttpStatusCode.OK, Samples.PlayerItems.Replace(from, to));
+
+        var result = await client.GetItemsAsync(Samples.CharacterId);
+
+        Assert.True(result.Failure == BackendFailure.BadResponse, $"{what}: {result}");
+        Assert.Null(result.Value);
+    }
+
+    // 600 chests of 500 rows with 64-character ids: about 35 MB, past the backend's 30,000,000-byte request limit.
+    private static ItemStateRequest OverTheWriteLimit()
+    {
+        var row = new ChestItemState("mat." + new string('a', 60), Rarity.Uncommon, 9999);
+        var chest = new ChestState(Enumerable.Repeat(row, 500).ToArray());
+        return Write with { PendingChests = Enumerable.Repeat(chest, 600).ToArray() };
+    }
+
+    [Fact]
+    public async Task An_item_write_over_the_backends_request_limit_sends_nothing_and_names_the_limit()
+    {
+        var fake = new FakeBackend();
+        using var client = fake.Server();
+
+        var result = await client.SetItemsAsync(Samples.CharacterId, OverTheWriteLimit());
+
+        Assert.Equal(BackendFailure.Invalid, result.Failure);
+        Assert.Null(result.Status);
+        Assert.Contains("30000000-byte", result.Message);
+        Assert.Empty(fake.Sent);
+    }
+
+    // An item state answer of about the given size: one chest of repeated rows.
+    private static string ItemsOfSize(int bytes)
+    {
+        const string row = """{"definitionId":"mat.stone","rarity":"Common","count":3}""";
+        var rows = string.Join(",", Enumerable.Repeat(row, bytes / (row.Length + 1)));
+        return $$"""{"inventory":[],"equipment":[],"runeBoard":[],"pendingChests":[{"contents":[{{rows}}]}],"enhancementRng":null,"version":4}""";
+    }
+
+    [Fact]
+    public async Task An_item_answer_above_the_general_limit_but_within_the_item_limit_is_read()
+    {
+        var body = ItemsOfSize(3 * BackendHttp.MaxAnswerBytes);
+        Assert.InRange(body.Length, BackendHttp.MaxAnswerBytes + 1, BackendHttp.MaxItemAnswerBytes);
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, body);
+        using var client = fake.Server();
+
+        var result = await client.GetItemsAsync(Samples.CharacterId);
+
+        Assert.True(result.IsOk, result.ToString());
+    }
+
+    [Fact]
+    public async Task An_item_answer_over_the_item_limit_is_cut_off()
+    {
+        var body = ItemsOfSize(BackendHttp.MaxItemAnswerBytes + 1000);
+        Assert.True(body.Length > BackendHttp.MaxItemAnswerBytes);
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, body);
+        using var client = fake.Server();
+
+        var result = await client.GetItemsAsync(Samples.CharacterId);
+
+        Assert.Equal(BackendFailure.Unreachable, result.Failure);
+    }
+
+    [Fact]
+    public async Task Other_answers_keep_the_general_limit_though_the_buffer_is_larger()
+    {
+        var huge = Samples.Character.Replace("Ember", new string('x', 2 * BackendHttp.MaxAnswerBytes));
+        var fake = new FakeBackend().Answer(HttpStatusCode.OK, huge);
+        using var client = fake.Server();
+
+        var result = await client.GetCharacterAsync(Samples.CharacterId);
+
+        Assert.Equal(BackendFailure.Unreachable, result.Failure);
+        Assert.Contains($"over {BackendHttp.MaxAnswerBytes} bytes", result.Message);
     }
 }

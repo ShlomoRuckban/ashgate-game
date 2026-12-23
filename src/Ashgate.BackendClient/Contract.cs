@@ -102,7 +102,7 @@ public sealed record RuneBoardSlotState(int Slot, ItemState Item);
 /// <summary>One row of an unopened reward chest. Chest items get their ids when the chest is opened.</summary>
 public sealed record ChestItemState(string DefinitionId, Rarity Rarity, int Count);
 
-/// <summary>An unopened reward chest: 1 to 500 rows on a game server's read, none on a player's.</summary>
+/// <summary>An unopened reward chest: its rows on a game server's read (the backend stores 1 to 500), none on a player's.</summary>
 public sealed record ChestState(IReadOnlyList<ChestItemState> Contents);
 
 /// <summary>The four words of the enhancement generator, each a full unsigned 64-bit value.</summary>

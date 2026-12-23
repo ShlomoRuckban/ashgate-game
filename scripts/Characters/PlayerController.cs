@@ -385,6 +385,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         ? LootSession.Current.Catalog.Tuning.PerfectGuardRoll(progress.Wrath.Gauge.Tuning, Passives, ItemTotals.Stats)
         : (0, 0);
 
+    /// <summary>Whether the item caps cut each end of <see cref="PerfectGuardRange"/> (<see cref="ItemTuning.PerfectGuardRollCapped"/>).</summary>
+    public (bool Low, bool High) PerfectGuardRangeCapped => _skillProgress is { } progress
+        ? LootSession.Current.Catalog.Tuning.PerfectGuardRollCapped(progress.Wrath.Gauge.Tuning, Passives, ItemTotals.Stats)
+        : (false, false);
+
     /// <summary>
     /// Takes up equipment and rune board changes since the last call (a new <see cref="Equipment.Revision"/> or
     /// <see cref="RuneBoard.Revision"/>, a tree change, or a level that changes what worn items and placed runes add): the

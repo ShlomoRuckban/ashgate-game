@@ -54,6 +54,17 @@ public class ItemEffectTests
     }
 
     [Fact]
+    public void Only_wrath_means_some_wrath_end_and_nothing_else()
+    {
+        Assert.True(new ItemStats { WrathRollMinAdd = 4 }.IsOnlyWrath);
+        Assert.True(new ItemStats { WrathRollMinAdd = 4, WrathRollMaxAdd = 3 }.IsOnlyWrath);
+        Assert.False(ItemStats.None.IsOnlyWrath);
+        Assert.False(new ItemStats { WrathRollMaxAdd = 3, MaxMp = 1 }.IsOnlyWrath);
+        Assert.False(new ItemStats { WrathRollMinAdd = 4, SkillDamagePercent = 1 }.IsOnlyWrath);
+        Assert.False(new ItemStats { SkillCooldownCutPercent = 1 }.IsOnlyWrath);
+    }
+
+    [Fact]
     public void With_passives_and_a_buff_the_item_damage_percent_rounds_once()
     {
         var might = SkillSamples.Might.Sanitized(out var problems);
@@ -135,39 +146,41 @@ public class ItemEffectTests
     }
 
     [Theory]
-    [InlineData(4, 20, 4)]
-    [InlineData(5, 35, 4)]
-    [InlineData(30, 25, 23)]
+    [InlineData(4, 20, 3)] // 3.2
+    [InlineData(5, 35, 3)] // 3.25
+    [InlineData(30, 25, 23)] // 22.5: halves up
+    [InlineData(5, 10, 5)] // 4.5: halves up
     [InlineData(20, 25, 15)]
     [InlineData(1000, 20, 800)]
-    [InlineData(1, 99, 1)]
+    [InlineData(1, 99, 0)]
     [InlineData(7, 100, 0)]
     [InlineData(0, 50, 0)]
-    public void A_cut_rounds_up_so_it_never_takes_off_more_than_its_percent(int value, int percent, int expected)
+    public void A_cut_rounds_to_the_nearest_whole_number(int value, int percent, int expected)
     {
         Assert.Equal(expected, ItemSkillEffect.Cut(value, percent));
     }
 
     [Fact]
-    public void No_cut_takes_off_more_than_its_percent_and_each_is_the_lowest_such_value()
+    public void Every_cut_is_within_half_a_point_of_its_percent_with_halves_rounded_up()
     {
         for (var value = 1; value <= 300; value++)
             for (var percent = 0; percent <= 100; percent++)
             {
                 var cut = ItemSkillEffect.Cut(value, percent);
-                Assert.True(cut * 100L >= value * (100L - percent), $"{percent}% off {value} gave {cut}");
-                Assert.True(cut == 0 || (cut - 1) * 100L < value * (100L - percent), $"{percent}% off {value} gave {cut}, not the lowest");
+                var exact = value * (100L - percent);
+                Assert.True(cut * 100L > exact - 50 && cut * 100L <= exact + 50, $"{percent}% off {value} gave {cut}");
             }
     }
 
     [Fact]
-    public void A_twenty_percent_mp_cut_on_a_cost_of_four_keeps_four()
+    public void A_cut_on_a_small_cost_rounds_to_the_nearest_whole_number()
     {
         var cheap = SkillSamples.Plain("test.cheap", 6, 4, 20, 100, 4, SkillSamples.Hit(6, 9, 5)).Sanitized(out var problems);
         Assert.Empty(problems);
-        Assert.Equal(4, cheap.Resolve(1, new ItemStats { SkillMpCostCutPercent = 20 }.SkillEffects).MpCost);
+        Assert.Equal(3, cheap.Resolve(1, new ItemStats { SkillMpCostCutPercent = 20 }.SkillEffects).MpCost);
+        Assert.Equal(4, cheap.Resolve(1, new ItemStats { SkillMpCostCutPercent = 10 }.SkillEffects).MpCost);
         var five = cheap with { MpCost = 5 };
-        Assert.Equal(4, five.Resolve(1, new ItemStats { SkillMpCostCutPercent = 35 }.SkillEffects).MpCost);
+        Assert.Equal(3, five.Resolve(1, new ItemStats { SkillMpCostCutPercent = 35 }.SkillEffects).MpCost);
     }
 
     [Fact]
@@ -182,7 +195,7 @@ public class ItemEffectTests
         tree.SetEffects([.. item.SkillEffects, .. item.SkillEffects]);
 
         Assert.True(tree.TryResolve("test.strike", out var use));
-        // One after the other: 1000 * 0.9 * 0.9 = 810 and 20 * 0.9 * 0.9 = 16.2, rounded up 17; merged: 800 and 16.
+        // Merged into one 20% cut: 800 and 16; one after the other would give 1000 * 0.9 * 0.9 = 810.
         Assert.Equal(800, use.CooldownTicks);
         Assert.Equal(16, use.MpCost);
         Assert.Equal(DamageBonus.Apply(13, 10), use.Hits[0].Hit.Damage);
@@ -229,6 +242,22 @@ public class ItemEffectTests
         Assert.Equal((900, 1650), tuning.PerfectGuardRoll(wrath, passives, new ItemStats { WrathRollMinAdd = 100, WrathRollMaxAdd = 100 }));
         Assert.Equal((1000, 1800), tuning.PerfectGuardRoll(wrath, passives, new ItemStats { WrathRollMinAdd = 5000, WrathRollMaxAdd = 5000 }));
         Assert.Equal(wrath.PerfectGuardRoll(passives), tuning.PerfectGuardRoll(wrath, passives, ItemStats.None));
+    }
+
+    [Fact]
+    public void The_roll_says_which_end_its_cap_cut_and_an_end_exactly_at_its_cap_is_not_cut()
+    {
+        var wrath = new WrathTuning();
+        var tuning = new ItemTuning();
+        var passives = new PassiveEffects { WrathRollMaxAdd = 150 };
+        Assert.Equal((false, false), tuning.PerfectGuardRollCapped(wrath, passives, new ItemStats { WrathRollMinAdd = 100, WrathRollMaxAdd = 100 }));
+        // Exactly at the caps: 800 + 200 = 1000 and 1400 + 150 + 250 = 1800.
+        Assert.Equal((false, false), tuning.PerfectGuardRollCapped(wrath, passives, new ItemStats { WrathRollMinAdd = 200, WrathRollMaxAdd = 250 }));
+        Assert.Equal((true, false), tuning.PerfectGuardRollCapped(wrath, passives, new ItemStats { WrathRollMinAdd = 201, WrathRollMaxAdd = 250 }));
+        Assert.Equal((false, true), tuning.PerfectGuardRollCapped(wrath, passives, new ItemStats { WrathRollMinAdd = 200, WrathRollMaxAdd = 251 }));
+        // The high end lifted to a capped low end is not cut by its own cap.
+        var tight = new ItemTuning { WrathRollLowCapPercent = 20, WrathRollHighCapPercent = 25 };
+        Assert.Equal((true, false), tight.PerfectGuardRollCapped(wrath, passives, new ItemStats { WrathRollMinAdd = 1500 }));
     }
 
     [Fact]

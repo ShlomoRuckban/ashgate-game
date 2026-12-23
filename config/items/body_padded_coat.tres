@@ -1,27 +1,31 @@
-[gd_resource type="Resource" load_steps=8 format=3]
+[gd_resource type="Resource" load_steps=9 format=3]
 
 [ext_resource type="Script" path="res://scripts/Items/ItemFile.cs" id="1_item"]
 [ext_resource type="Script" path="res://scripts/Items/ItemStatsData.cs" id="2_stats"]
 
 [sub_resource type="Resource" id="Resource_common"]
 script = ExtResource("2_stats")
-MaxMp = 5
+MaxMp = 4
 
 [sub_resource type="Resource" id="Resource_uncommon"]
 script = ExtResource("2_stats")
-MaxMp = 6
+MaxMp = 5
 
 [sub_resource type="Resource" id="Resource_rare"]
 script = ExtResource("2_stats")
-MaxMp = 7
+MaxMp = 6
 
 [sub_resource type="Resource" id="Resource_epic"]
 script = ExtResource("2_stats")
-MaxMp = 9
+MaxMp = 7
 
 [sub_resource type="Resource" id="Resource_mythic"]
 script = ExtResource("2_stats")
-MaxMp = 10
+MaxMp = 8
+
+[sub_resource type="Resource" id="Resource_per_level"]
+script = ExtResource("2_stats")
+MaxMp = 1
 
 [resource]
 script = ExtResource("1_item")
@@ -31,3 +35,4 @@ Kind = 0
 RequiredLevel = 1
 Slot = "body"
 Stats = [SubResource("Resource_common"), SubResource("Resource_uncommon"), SubResource("Resource_rare"), SubResource("Resource_epic"), SubResource("Resource_mythic")]
+StatsPerLevel = SubResource("Resource_per_level")

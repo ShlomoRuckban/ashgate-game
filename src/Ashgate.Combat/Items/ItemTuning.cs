@@ -113,6 +113,24 @@ public sealed partial record ItemTuning
     /// </summary>
     public (int Min, int Max) PerfectGuardRoll(WrathTuning wrath, PassiveEffects passives, ItemStats items)
     {
+        var (lowSum, highSum, lowCap, highCap) = WrathRollSums(wrath, passives, items);
+        var low = (int)Math.Clamp(lowSum, 0, lowCap);
+        var high = (int)Math.Clamp(highSum, low, highCap);
+        return (low, high);
+    }
+
+    /// <summary>
+    /// Whether <see cref="PerfectGuardRoll"/> cut each end down to its cap: the summed low end above
+    /// <see cref="WrathRollLowCapPercent"/> of the gauge, the summed high end above <see cref="WrathRollHighCapPercent"/>.
+    /// </summary>
+    public (bool Low, bool High) PerfectGuardRollCapped(WrathTuning wrath, PassiveEffects passives, ItemStats items)
+    {
+        var (lowSum, highSum, lowCap, highCap) = WrathRollSums(wrath, passives, items);
+        return (lowSum > lowCap, highSum > highCap);
+    }
+
+    private (long Low, long High, int LowCap, int HighCap) WrathRollSums(WrathTuning wrath, PassiveEffects passives, ItemStats items)
+    {
         ArgumentNullException.ThrowIfNull(wrath);
         ArgumentNullException.ThrowIfNull(passives);
         ArgumentNullException.ThrowIfNull(items);
@@ -121,9 +139,8 @@ public sealed partial record ItemTuning
         var gauge = Math.Max(0, wrath.Max);
         var lowCap = (int)((long)gauge * lowPercent / 100);
         var highCap = (int)((long)gauge * highPercent / 100);
-        var low = (int)Math.Clamp((long)wrath.PerfectGuardRollMin + passives.WrathRollMinAdd + items.WrathRollMinAdd, 0, lowCap);
-        var high = (int)Math.Clamp((long)wrath.PerfectGuardRollMax + passives.WrathRollMaxAdd + items.WrathRollMaxAdd, low, highCap);
-        return (low, high);
+        return ((long)wrath.PerfectGuardRollMin + passives.WrathRollMinAdd + items.WrathRollMinAdd,
+            (long)wrath.PerfectGuardRollMax + passives.WrathRollMaxAdd + items.WrathRollMaxAdd, lowCap, highCap);
     }
 
     /// <summary>A copy where every invalid value is back at its default, with one line per fix.</summary>

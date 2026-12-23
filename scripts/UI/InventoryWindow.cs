@@ -21,7 +21,7 @@ namespace Ashgate.UI;
 /// open the cursor shows and gameplay reads no input. I or Esc closes it. It never opens over the skill window, nor the skill
 /// window over it. Worn gear changes go through the player's <see cref="Equipment"/> and the player takes them up at once
 /// (<see cref="PlayerController.SyncItems"/>). The player's pending reward chests (every chest not opened on the results panel)
-/// are counted under the bag and open from there, oldest first, once they fit. Placeholder look and text (PROVENANCE.md).
+/// are counted under the bag and open from there, the oldest that fits first. Placeholder look and text (PROVENANCE.md).
 /// </summary>
 public partial class InventoryWindow : GatedPanel
 {
@@ -82,11 +82,11 @@ public partial class InventoryWindow : GatedPanel
     /// <summary>How many of the selected stack Drop and Split take (1 to the stack).</summary>
     public SpinBox CountBox { get; } = new() { Name = "Count", MinValue = 1, MaxValue = 1, Value = 1, Rounded = true, Editable = false };
 
-    /// <summary>"Pending chests: N", and why the oldest one can't be opened now.</summary>
+    /// <summary>"Pending chests: N", and why none can be opened now.</summary>
     public Label ChestsLabel { get; } = new() { Name = "PendingChests", AutowrapMode = TextServer.AutowrapMode.WordSmart };
 
-    /// <summary>Opens the oldest pending reward chest into the inventory.</summary>
-    public Button OpenChestButton { get; } = new() { Name = "OpenChest", Text = "Open the oldest chest", FocusMode = Control.FocusModeEnum.None };
+    /// <summary>Opens the oldest pending reward chest that fits into the inventory.</summary>
+    public Button OpenChestButton { get; } = new() { Name = "OpenChest", Text = "Open the oldest chest that fits", FocusMode = Control.FocusModeEnum.None };
 
     private (PendingChests?, int, int) _chestState;
 
@@ -179,14 +179,15 @@ public partial class InventoryWindow : GatedPanel
     }
 
     /// <summary>
-    /// Opens the oldest pending reward chest into the inventory (the rules decide: a chest that doesn't fit stays) and says what
-    /// it held or why it stayed shut.
+    /// Opens the oldest pending reward chest that fits into the inventory (the rules decide; when none fits, the oldest's refusal
+    /// is shown) and says what it held or why it stayed shut.
     /// </summary>
     public void OpenOldestChest()
     {
         if (Items is not { } items) return;
-        var chest = items.PendingChests.Chests.Count > 0 ? items.PendingChests.Chests[0] : null;
-        var refusal = items.PendingChests.TryOpen(0, items.Inventory, out _);
+        var index = FirstOpenable(items);
+        var chest = index < items.PendingChests.Chests.Count ? items.PendingChests.Chests[index] : null;
+        var refusal = items.PendingChests.TryOpen(index, items.Inventory, out _);
         Message.Text = refusal == ItemRefusal.None && chest is not null
             ? $"Chest opened: {RunResultsPanel.ContentsText(chest, items.Inventory.Catalog)}."
             : refusal == ItemRefusal.NoSuchChest ? "No chest is waiting."
@@ -515,12 +516,23 @@ public partial class InventoryWindow : GatedPanel
         if (state == _chestState) return;
         _chestState = state;
         var count = pending.Chests.Count;
-        var refusal = count > 0 ? pending.CanOpen(0, items.Inventory) : ItemRefusal.NoSuchChest;
+        var index = FirstOpenable(items);
+        // When none fits, index is 0 for a waiting chest, so this is the oldest's refusal.
+        var refusal = pending.CanOpen(index, items.Inventory);
         ChestsLabel.Text = count == 0 ? "Pending chests: none"
             : refusal == ItemRefusal.None ? $"Pending chests: {count}"
-            : $"Pending chests: {count} · the oldest can't be opened: {Refusal(refusal)}";
+            : $"Pending chests: {count} · none can be opened: {Refusal(refusal)}";
         OpenChestButton.Disabled = refusal != ItemRefusal.None;
         OpenChestButton.TooltipText = count == 0 ? "No chest is waiting" : refusal == ItemRefusal.None ? "Into the inventory" : Refusal(refusal);
+    }
+
+    /// <summary>The oldest pending chest that fits the inventory now; 0 when none fits (the oldest, or no chest at all).</summary>
+    private static int FirstOpenable(PlayerItems items)
+    {
+        var pending = items.PendingChests;
+        for (var i = 0; i < pending.Chests.Count; i++)
+            if (pending.CanOpen(i, items.Inventory) == ItemRefusal.None) return i;
+        return 0;
     }
 
     private void ShowBag(PlayerItems items, InventoryShown shown)

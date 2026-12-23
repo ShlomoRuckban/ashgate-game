@@ -95,6 +95,23 @@ internal sealed class ChestRun
     public static string Text(IEnumerable<RewardChest> chests) =>
         string.Join(" | ", chests.Select(c => string.Join(", ", c.Contents.Select(d => $"{d.DefinitionId} {d.Rarity} x{d.Count}"))));
 
+    /// <summary>
+    /// "fits" when the results panel lies on screen, every chest row is one row height tall (its text on one line), and up to
+    /// <see cref="RunResultsPanel.ChestRowsShown"/> rows show without scrolling; else what doesn't.
+    /// </summary>
+    public static string RowsFit(RunResultsPanel results)
+    {
+        if (OffScreen(results) is { } off) return off;
+        var count = results.ShownChests.Count;
+        if (count == 0) return "no rows";
+        var tall = Enumerable.Range(0, count).Select(i => (i, h: results.ChestRowControl(i)!.Size.Y))
+            .Where(r => r.h > RunResultsPanel.ChestRowHeight + 0.5f).Select(r => $"row {r.i + 1} {r.h:0} px").ToList();
+        if (tall.Count > 0) return $"taller than {RunResultsPanel.ChestRowHeight} px: {string.Join(", ", tall)}";
+        var list = results.ChestList.Size.Y;
+        var scroll = results.ChestScroll.Size.Y;
+        return count <= RunResultsPanel.ChestRowsShown && list > scroll + 0.5f ? $"list {list:0} px in a {scroll:0} px scroll" : "fits";
+    }
+
     /// <summary>Null when <paramref name="panel"/>'s box lies fully inside the screen; else where it is.</summary>
     public static string? OffScreen(RunEndPanel panel)
     {
@@ -266,10 +283,11 @@ public sealed class RewardChestsNoneOnFailedRunScenario : Scenario
 }
 
 /// <summary>
-/// With a full inventory (40 swords) an S run's chests can't open on the results panel: each row says it waits in the inventory
-/// window, its Open button is disabled, and pressed anyway it stays shut. Back in the test room the inventory window lists them
-/// as pending, with the oldest refused for room; once the oldest chest's slot count is freed, it opens there: the inventory
-/// gains exactly its contents and one chest fewer is pending.
+/// With a full inventory (40 swords) an S run's chests can't open on the results panel: each row says in short that it waits,
+/// the list's line says where once, the Open buttons are disabled, and pressed anyway a chest stays shut; the panel is on screen
+/// and every row on one row height. Back in the test room the inventory window lists them as pending, none openable for room,
+/// and fits the screen; once the oldest chest's slot count is freed, it opens there: the inventory gains exactly its contents and
+/// one chest fewer is pending.
 /// </summary>
 public sealed class RewardChestFullInventoryPendingScenario : Scenario
 {
@@ -278,6 +296,7 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
     private Node? _dungeon;
     private int _shownFrame = -1;
     private string? _onResults;
+    private string? _resultsFit;
     private bool _returned;
     private int _roomFrame = -1;
     private string? _listed;
@@ -306,10 +325,15 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
                 ctx.Log($"results: {_onResults}");
                 return _onResults == "4 shut, rows say pending, buttons disabled, press refused, still 4 pending";
             })
+            .Check(Last, "the results panel with the 4 waiting chests lies on screen, each row on one row height, the list unscrolled", ctx =>
+            {
+                ctx.Log($"results fit: {_resultsFit}");
+                return _resultsFit == "fits";
+            })
             .Check(Last, "in the test room the inventory window lists the pending chests, the oldest refused for room", ctx =>
             {
                 ctx.Log($"test room on frame {_roomFrame}: {_listed}");
-                return _listed == $"'Pending chests: 4 · the oldest can't be opened: {InventoryWindow.Refusal(ItemRefusal.InventoryFull)}', open disabled True";
+                return _listed == $"'Pending chests: 4 · none can be opened: {InventoryWindow.Refusal(ItemRefusal.InventoryFull)}', open disabled True";
             })
             .Check(Last, "the inventory window with the refused oldest chest's line lies inside the screen", ctx =>
             {
@@ -388,7 +412,9 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
         if (after == 2)
         {
             var shown = results.ShownChests;
-            var rows = Enumerable.Range(0, shown.Count).All(i => results.ChestRowText(i) == $"Chest {i + 1}: {RunResultsPanel.PendingText}");
+            var rows = Enumerable.Range(0, shown.Count).All(i => results.ChestRowText(i) == $"Chest {i + 1}: {RunResultsPanel.WaitsText}")
+                && results.ChestsLabel.Text == RunResultsPanel.WaitsNoteText;
+            _resultsFit = ChestRun.RowsFit(results);
             var disabled = Enumerable.Range(0, shown.Count).All(i => results.ChestButton(i) is { Visible: true, Disabled: true });
             SkillWindowBench.Press(results.ChestButton(0)!);
             var refused = results.ChestMessage.Text.StartsWith("Chest 1 stays shut", StringComparison.Ordinal);
@@ -668,4 +694,71 @@ public sealed class InventoryCountFollowsChestStackScenario : Scenario
         })
         .At(4, ctx => InventoryBench.Window(ctx).Close(), "close the window")
         .End(5);
+}
+
+/// <summary>
+/// The inventory window's Open opens the oldest pending chest that fits, not only the oldest: with one free slot and a stone
+/// stack in the bag, chest A (3 swords, needs 3 slots) waits, chest B (two stone rows that merge into the stack) fits. The
+/// button is enabled, and one press opens B: only A stays pending and the stack grows by B's stones.
+/// </summary>
+public sealed class PendingChestSkipsUnfittableOldestScenario : Scenario
+{
+    private long _stackId = -1;
+    private RewardChest? _a;
+    private string? _before;
+    private string? _after;
+
+    public override string Name => "pending_chest_skips_unfittable_oldest";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LaunchWatch.Player(ctx);
+            player.SyncItems();
+            var items = GearBench.Items(player);
+            if (!items.Inventory.Catalog.TryGet(LootBench.Stone, out var stone)) throw new ScenarioFailure("setup: no stone item");
+            var stack = items.Inventory.Ids.Issue(stone, stone.Rarity, 7);
+            if (!items.Inventory.TryAdd(stack).Done) throw new ScenarioFailure("setup: the stones weren't added");
+            _stackId = stack.Id;
+            LootBench.FillInventory(player);
+            var last = items.Inventory.Slots.Count - 1;
+            if (InventoryBench.SlotOf(items, _stackId) == last || items.Inventory.TryTake(last, out _) != ItemRefusal.None)
+                throw new ScenarioFailure("setup: the last slot couldn't be emptied");
+            if (items.Inventory.FreeSlots != 1) throw new ScenarioFailure($"setup: {items.Inventory.FreeSlots} free slots, not 1");
+            _a = new RewardChest([new LootDrop(LootBench.Sword, Rarity.Common, 1), new LootDrop(LootBench.Sword, Rarity.Common, 1),
+                new LootDrop(LootBench.Sword, Rarity.Common, 1)]);
+            var b = new RewardChest([new LootDrop(LootBench.Stone, stone.Rarity, 3), new LootDrop(LootBench.Stone, stone.Rarity, 4)]);
+            if (items.PendingChests.Add([_a]) != 1 || items.PendingChests.Add([b]) != 1) throw new ScenarioFailure("setup: the chests weren't added");
+            if (items.PendingChests.CanOpen(0, items.Inventory) != ItemRefusal.InventoryFull || items.PendingChests.CanOpen(1, items.Inventory) != ItemRefusal.None)
+                throw new ScenarioFailure("setup: chest A should wait for room and chest B fit");
+            InventoryBench.Window(ctx).Open();
+        }, "7 stones and swords in the bag, 1 slot free; pending chest A (3 swords), then B (3 + 4 stones); the window open")
+        .At(1, ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            _before = $"open enabled {!w.OpenChestButton.Disabled}, label '{w.ChestsLabel.Text}'";
+            SkillWindowBench.Press(w.OpenChestButton);
+        }, "press Open once")
+        .At(2, ctx =>
+        {
+            var items = GearBench.Items(LaunchWatch.Player(ctx));
+            var slot = InventoryBench.SlotOf(items, _stackId);
+            var pending = items.PendingChests.Chests;
+            _after = $"pending {pending.Count}{(pending.Count == 1 && ReferenceEquals(pending[0], _a) ? " (A)" : "")}, "
+                + $"stack {(slot >= 0 ? items.Inventory.Slots[slot]!.Count : -1)}, free {items.Inventory.FreeSlots}";
+            ctx.Log($"message '{InventoryBench.Window(ctx).Message.Text}'");
+        }, "read the chests and the stack")
+        .Check(3, "before the press: Open enabled, since chest B fits", ctx =>
+        {
+            ctx.Log($"before: {_before}");
+            return _before == "open enabled True, label 'Pending chests: 2'";
+        })
+        .Check(3, "one press opened B: only A pending, the stack grew by 7", ctx =>
+        {
+            ctx.Log($"after: {_after}");
+            return _after == "pending 1 (A), stack 14, free 1";
+        })
+        .At(3, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(4);
 }

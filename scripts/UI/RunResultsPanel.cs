@@ -67,7 +67,7 @@ public partial class RunResultsPanel : RunEndPanel
     public GradeReport? Report { get; private set; }
 
     /// <summary>"Reward chests", or why there are none to show yet (placeholder text).</summary>
-    public Label ChestsLabel { get; } = new() { Name = "Chests", HorizontalAlignment = HorizontalAlignment.Center };
+    public Label ChestsLabel { get; } = new() { Name = "Chests", HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart };
 
     /// <summary>The answer to the last Open press (what the chest held, or why it stayed shut).</summary>
     public Label ChestMessage { get; } = new() { Name = "ChestMessage", HorizontalAlignment = HorizontalAlignment.Center, AutowrapMode = TextServer.AutowrapMode.WordSmart };
@@ -81,9 +81,20 @@ public partial class RunResultsPanel : RunEndPanel
     /// <summary>The line shown beside this run's chest <paramref name="i"/> (0-based), or "".</summary>
     public string ChestRowText(int i) => i >= 0 && i < _shownChests.Count && i < _chestRows.Count ? _chestRows[i].Text.Text : "";
 
+    /// <summary>Chest row <paramref name="i"/> (0-based), or null.</summary>
+    public Control? ChestRowControl(int i) => i >= 0 && i < _shownChests.Count && i < _chestRows.Count ? _chestRows[i].Row : null;
+
+    /// <summary>The scrolling box around the chest rows, and the rows' list inside it.</summary>
+    public ScrollContainer ChestScroll => _chestScroll;
+
+    public VBoxContainer ChestList => _chestList;
+
     /// <summary>Chest rows shown before the list scrolls.</summary>
-    private const int ChestRowsShown = 5;
-    private const float ChestRowHeight = 34f;
+    public const int ChestRowsShown = 5;
+
+    /// <summary>The height each chest row is given; a row's text must fit it on one line.</summary>
+    public const float ChestRowHeight = 34f;
+
     private const float ChestListWidth = 560f;
 
     private readonly ScrollContainer _chestScroll = new() { Name = "ChestScroll", HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled };
@@ -209,6 +220,15 @@ public partial class RunResultsPanel : RunEndPanel
     /// <summary>Why a chest that doesn't fit waits (placeholder text).</summary>
     public const string PendingText = "it doesn't fit the inventory, so it waits with your pending chests in the inventory window (I)";
 
+    /// <summary>A row's short line for a chest that doesn't fit; the list's line says the rest once (placeholder text).</summary>
+    public const string WaitsText = "waits (no room)";
+
+    /// <summary>The list's line when a chest doesn't fit (placeholder text).</summary>
+    public const string WaitsNoteText = "Reward chests: the ones that don't fit wait with your pending chests in the inventory window (I)";
+
+    /// <summary>A row's line for a chest that can't be opened now.</summary>
+    private static string RowRefusalText(ItemRefusal refusal) => refusal == ItemRefusal.InventoryFull ? WaitsText : InventoryWindow.Refusal(refusal);
+
     /// <summary>
     /// The chest rows: this run's chests for the player (<see cref="RunChests.ClaimedChests"/>), each opened (its contents) or not
     /// (an Open button, disabled with the reason while the rules would refuse it). Redrawn only after a change to the claim, the
@@ -228,6 +248,7 @@ public partial class RunResultsPanel : RunEndPanel
             : claimed is null ? "Reward chests: rolled when the grade is final"
             : claimed.Count == 0 ? "Reward chests: none for this grade"
             : "Reward chests";
+        var waits = false;
         for (var i = 0; i < _shownChests.Count; i++)
         {
             if (i == _chestRows.Count) AddChestRow(i);
@@ -245,8 +266,10 @@ public partial class RunResultsPanel : RunEndPanel
             open.Visible = true;
             open.Disabled = refusal != ItemRefusal.None;
             open.TooltipText = refusal == ItemRefusal.None ? "Into your inventory" : ChestRefusalText(refusal);
-            text.Text = refusal == ItemRefusal.None ? $"Chest {i + 1}: unopened" : $"Chest {i + 1}: {ChestRefusalText(refusal)}";
+            text.Text = refusal == ItemRefusal.None ? $"Chest {i + 1}: unopened" : $"Chest {i + 1}: {RowRefusalText(refusal)}";
+            waits |= refusal == ItemRefusal.InventoryFull;
         }
+        if (waits) ChestsLabel.Text = WaitsNoteText;
         for (var i = _shownChests.Count; i < _chestRows.Count; i++) _chestRows[i].Row.Visible = false;
         _chestScroll.Visible = _shownChests.Count > 0;
         _chestScroll.CustomMinimumSize = new Vector2(ChestListWidth, ChestRowHeight * System.Math.Min(_shownChests.Count, ChestRowsShown));
@@ -358,6 +381,7 @@ public partial class RunResultsPanel : RunEndPanel
         Body.AddChild(OverallLabel);
         Body.AddChild(RewardLabel);
         Body.AddChild(LevelLabel);
+        ChestsLabel.CustomMinimumSize = new Vector2(ChestListWidth, 0);
         Body.AddChild(ChestsLabel);
         _chestScroll.AddChild(_chestList);
         _chestScroll.Visible = false;

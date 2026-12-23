@@ -111,6 +111,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - This entry's "Built" line now says the Offline button is on both views.
   - **New scenario:** `login_items_gone`.
   - **Red-first:** without the NotFound handling, `login_items_gone` failed at frame 17; with the delay set to 0, `login_item_read_debounce` failed at frame 30.
+  - **Checks run** (through `tools/run-locked.sh`, on efac1ad with changed-files 0; logs in `build/m8.2d/r4/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 531 of 531 as expected.
+  - **Live check again: passed** on efac1ad (`build/m8.2d/r4/live.log`), against a fresh throwaway copy of `ashgate-backend` `dev` 7c18fe2 set up as on 5d09ebb: a detached worktree, a new database `ashgate_m82d_live2` and its own role, a fresh game server key, port 5291. It went through login, create, list, delete and logout. The database then held one account and no character. The copy, the database, the role and the key were removed afterwards.
 - **Hand-offs:**
   - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.
   - A way back to the login screen from the game (logout from the system menu) isn't built: it needs the town (M8.2e or later).

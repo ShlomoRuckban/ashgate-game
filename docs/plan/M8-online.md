@@ -6,8 +6,8 @@ Refined in task M8.0 (2026-12-23) against what M2 to M7 built: the code in `src/
 - M8.1 into M8.1a (online core, engine-free), M8.1b (server process and connecting) and M8.1c (bots and network conditions for tests);
 - M8.2 into M8.2a (backend client additions), M8.2b (character load and save rules), M8.2c (character store and save queue), M8.2d (login and character select), M8.2e (joining the town, verified with the player's own session) and M8.2f (verification through the backend's server check, waits for a backend addition);
 - M8.3 into M8.3a (town presence), M8.3b (chat rules) and M8.3c (chat in the game);
-- M8.4 into M8.4a/b; M8.5 into M8.5a (instance rules), M8.5b (the handoff), M8.5c (item id ranges for dungeons) and M8.5d (leaving, drops and reconnects); M8.7 into M8.7a/b; M8.9 into M8.9a/b;
-- M8.6 into M8.6a to M8.6i (clock and ids, players, rooms and enemies, hits, player life, skills and Wrath, run results, loot, bosses and projectiles);
+- M8.4 into M8.4a/b; M8.5 into M8.5a (instance rules), M8.5b (the handoff), M8.5c (item id ranges for dungeons), M8.5d (leaving, drops and reconnects) and M8.5e (failed instances and relogin routing); M8.7 into M8.7a/b; M8.9 into M8.9a/b;
+- M8.6 into M8.6a to M8.6j (clock and ids, players, rooms and enemies, hits, player life, skills and Wrath, run results, loot, bosses and projectiles, predicted reactions);
 - M8.8 into M8.8a (role-gated commands), M8.8b (Moderator tools) and M8.8c (bans, waits for a backend addition);
 - new: M8.10a/b, the server-decided item and skill requests (the M6 hand-off: equip, drop, split, enhance, chest opening, rune board and skill tree actions run from button handlers today).
 
@@ -30,7 +30,7 @@ Refined in task M8.0 (2026-12-23) against what M2 to M7 built: the code in `src/
 - **Networking: Godot's high-level multiplayer with ENet** (`ENetMultiplayerPeer` under `SceneMultiplayer`), as ADR 0001 expects ("replication can be done carefully in M8"); M8.1a records the choice and the network model in a new ADR 0005. Messages go as raw byte packets (`SceneMultiplayer.SendBytes` and the `PeerPacket` signal), reliable for requests and events, unreliable ordered on their own channel for state snapshots. They are engine-free message records in a new engine-free project, `src/Ashgate.Online`, encoded by its own versioned codec (unit-tested round trips, size limits, malformed input refused). No `[Rpc]` methods and no `MultiplayerSynchronizer`/`MultiplayerSpawner`: the protocol then doesn't depend on node paths, the server's rules can be unit-tested without Godot, and the codec rejects a bad packet before any game code sees it. Cost: snapshot sending and interpolation are written by hand (they would be needed for prediction anyway); ENet adds about 10 bytes of header per packet (estimate, unmeasured). Free: ENet ships with Godot.
 - **The servers are this Godot project, run headless.** The town server and the dungeon instance are the same project started with `--headless -- --server town` or `--server dungeon ...`, from the editor build in development and from a `Windows Server` export preset (`dedicated_server=true`) for SR's PC. The server therefore loads the same `.tres` data, scenes, physics and engine-free rules as the client. That settles four old hand-offs without moving data or code to a new format: `MovementTuning` and `config/dodge.tres` for the server (M2 entries), ADR 0004's "before M8 the attack data moves to a format the server can load", and the engine-free wall query for the ranged enemy (M4.3c: the server has Godot's raycasts). Cost: a headless Godot process per server; memory per process about 150 to 300 MB (estimate, unmeasured; M8.5b measures it).
 - **Client and server must run the same data:** the handshake compares a data version (a hash over the shipped data files that define attack ids, items and skills) besides the protocol version, since a data change can renumber attack ids (M5.1d note) without any protocol change.
-- **One latency number.** `SupportedRoundTripTicks` (data, estimate 12 ticks, 200 ms) sizes every latency allowance: the view-time cap and the hit hold of question 1, the hold for ground-drop claims, and the latency the avoidability checks add. A client tick older than the cap is clamped to the cap, one ahead of the server's tick is clamped to the server's tick; neither is refused.
+- **One view-lag number.** The supported internet round trip is 100 ms (data, estimate for friends reaching SR's PC). `ViewLagCapTicks` (data) bounds how far behind the server a client's input may be judged, sized from it: the supported round trip (6 ticks) plus the interpolation delay (6 ticks, 100 ms) plus one snapshot interval (3 ticks, 50 ms) plus a jitter margin (2 ticks), 17 ticks (about 283 ms; estimate). It sizes every latency allowance: the view-time and own-tick limits and the hit hold of question 1, the hold for ground-drop claims, and the lag the avoidability checks add. A tick older than the cap is clamped to the cap, one ahead of the server's tick to the server's tick; neither is refused. Tests run within it (0 and 50 ms one-way delay, and a run at the cap minus 1 tick); 100 ms one-way (200 ms round trip) is beyond the supported lag and is tested only to degrade gracefully (no errors, no stuck state; guards and pick-ups may then miss).
 - **Currency:** the backend stores a `currency` per character and `ProgressRequest` requires it; the game has none, so M8.2b reads it and writes it back unchanged.
 - **Everything runs locally, nothing is rented** (money rule). The backend (with its local PostgreSQL), the town server and every dungeon process run on one PC: SR's PC for real sessions, or any developer PC for tests. The town server starts dungeon processes on the same machine (`OS.CreateProcess` with the running executable), on ports from a configured range. Friends connect to that PC (question 2 says how they reach it). No VPS, cloud, domain or paid relay. CI tests run the servers inside the ubuntu runner (free minutes, `ubuntu-latest` only); M8.1c sets a ceiling on the CI time online scenarios add.
 - **Server key and secrets stay out of the zip.** The server reads its configuration (port, port range, backend URL, the path of the file holding the game-server key) from a file named on its command line, with an explicit fallback for each missing value. The key file is never committed, never in an export, never logged (M7.4 hand-off).
@@ -44,13 +44,14 @@ Refined in task M8.0 (2026-12-23) against what M2 to M7 built: the code in `src/
 
 **Question 1 (blocking for M8.6b to M8.6f only): who simulates a player in a dungeon, and how latency is handled.** This is expensive to undo (every combat task builds on it), so the plan doesn't decide it. Nothing else in M8 waits for it. When the third chat reaches M8.6b without an answer, its issue (#260) carries the `needs-SR` label (added by M8.0), which is the visible stop.
 - **(A) The server simulates every player.** Clients send input frames; the server runs the same `PlayerController` from them, its own hitboxes claim the hits, and the owning client predicts its own player and is corrected when the server disagrees. Every ADR 0004 and M5.8 "for M8" line (halt, run end, ledge and enemy stops, slam height, line of sight) holds by construction. Cost: a correction path for the local player; hit feedback can only be predicted from the client's own copy and confirmed one round trip later (on one PC or a LAN under 5 ms; over the internet to SR's PC 30 to 100 ms, estimate, unmeasured); guards and dodges are judged on the server's simulation, so a press must arrive in time and perfect guards (an 8-tick window, 5 for skill guards) get harder as latency grows.
-- **(B) The owning client simulates its own player and predicts its hit feedback, and inputs are judged at the time the client was showing, within one latency cap** (recommended).
+- **(B) The owning client simulates its own player and predicts its hit feedback, and inputs are judged at the time the client was showing, within one view-lag cap** (recommended).
   - The client runs its player as today and sends, each tick, its input frame and resulting pose and state with a sequence number; it claims hits from its own hitboxes, as ADR 0004 already says ("clients send claims and receive events").
   - **Predicted hit feedback:** on its own claim tick the attacker's client shows the spark, its own hit-stop, a provisional damage number, and the start of the target's reaction on its screen (the target's hit-stop freeze and the start of its flinch or launch); all of it is presentation only and snaps to the server's hit event when it arrives (the number takes the server's value; a refused hit's number is removed and the target's predicted motion eases back to the server's). Without that, even at 0 ms the target's reaction would show only after the interpolation delay (about 100 ms plus a snapshot; about 200 to 250 ms at a 100 ms round trip).
-  - **View time:** every claim, guard press, dodge and pick-up carries the **view tick**, the server tick of the world the client was showing when the input happened (its estimate of the server's tick minus its interpolation delay), clamped by the one latency number (Decisions). Guards, dodges and the target's posture for a claim (`HitResolver` posture checks: an air hit near the landing, a down attack near the get-up) are judged at that tick. So that a guard arriving after impact can still count without undoing damage, the server holds each enemy hit on a player for that player's measured delay (capped) before resolving it. This amends ADR 0004's rule that the server stamps the fresh guard press from the command's arrival (otherwise a 100 ms round trip plus 100 ms interpolation makes a press about 200 ms late against an 8-tick, 133 ms, perfect window, and perfect guards and their Wrath become impossible online).
+  - **Two clocks per input:** every claim, guard press, dodge and pick-up carries the player's **own tick** (the client's estimate of the server's current tick when the input happened) and its **view tick** (the server tick of the snapshot the client was rendering then, which the client knows exactly), both clamped by the view-lag number (Decisions). The player's own state (pose, guard, dodge, its position for pick-up range) is judged at its own tick; other entities (an enemy's pose and posture for a claim, `HitResolver`'s posture checks such as an air hit near the landing or a down attack near the get-up; telegraph and attack timing; drop positions) at the view tick. Telegraphs render on the interpolated timeline, with their enemy. So that a guard arriving after impact can still count without undoing damage, the server holds each enemy hit on a player for that player's measured view lag (capped) before resolving it. This amends ADR 0004's rule that the server stamps the fresh guard press from the command's arrival (otherwise a 100 ms round trip plus 100 ms interpolation makes a press about 200 ms late against an 8-tick, 133 ms, perfect window, and perfect guards and their Wrath become impossible online).
+  - **Predicted defence:** the defender's client also shows its own guard, perfect-guard cue and hit reaction at the impact it renders, confirmed or corrected by the server's event.
   - The server opens activations only for attacks and skills it accepts (MP, cooldown, rank and items from its own record), resolves claims with its own target state and the poses it holds, measures the slam height in its own world below the reported pose, and decides damage, knockback, EXP and loot. It trusts the reported movement, dodge timing, the charge's halt and run end and the ledge and enemy stops within sanity limits (a speed cap per motor state, a dodge never longer than its data, no teleports). design.md says anti-cheat isn't needed now.
-  - Cost: an ADR 0004 amendment (a player's server pose comes from the owner's reports, not the server's own simulation; the halt, run end and stops stay client-decided; guards, dodges and claim posture are judged at the view tick, with the hold); the server's hits on a player land up to the hold later than in solo; a modified client could move faster within the caps or claim late guards up to the cap. Enemies are server-simulated and shown slightly behind (interpolation delay, estimate 100 ms), and an attacker sees a refused predicted hit snap back.
-- "Yes" accepts (B) with predicted feedback for the attacker (its own hit and the start of the target's reaction), view-time judging with the hold, and the one latency cap. A "no" means (A): M8.6b grows a correction path, M8.6d moves hit detection to the server, and M8.6e judges guards on arrival.
+  - Cost: an ADR 0004 amendment (a player's server pose comes from the owner's reports, not the server's own simulation; the halt, run end and stops stay client-decided; the player's own state judged at its own tick and other entities at the view tick, with the hold); the server's hits on a player land up to the hold later than in solo, and a predicted guard or hit reaction can snap when the server disagrees; a modified client could move faster within the caps or claim late guards up to the cap. Enemies are server-simulated and shown slightly behind (interpolation delay, estimate 100 ms), and an attacker sees a refused predicted hit snap back.
+- "Yes" accepts (B) with predicted feedback for the attacker (its own hit and the start of the target's reaction) and the defender (its guard, perfect-guard cue and hit reaction), the two clocks with the hold, and the one view-lag cap sized from a 100 ms supported round trip. A "no" means (A): M8.6b grows a correction path, M8.6d moves hit detection to the server, and M8.6e judges guards on arrival.
 - **Who checks the answer:** the third chat's orchestrator, at its start, reads #52 and #260; on an answer it records it in `progress.md` (and the plan if it is (A)), removes `needs-SR` from #260 and starts M8.6b; without one it runs the fourth chat's tasks first (none needs the third chat's).
 
 ## How gates work in M8
@@ -59,10 +60,10 @@ The default rule from CLAUDE.md applies (the M3 to M6 exception does not carry o
 
 ## Chat split
 
-M8 has 36 tasks, so it runs in four orchestrator chats, one after another:
+M8 has 38 tasks, so it runs in four orchestrator chats, one after another:
 1. **First chat** (online core, login, the town): M8.1a, M8.2a, M8.10a, M8.1b, M8.1c, M8.2b, M8.2c, M8.2d, M8.2e, M8.3a.
-2. **Second chat** (requests, social and the dungeon handoff): M8.10b, M8.6a, M8.3b, M8.4a, M8.5a, M8.3c, M8.4b, M8.5b, M8.5c, M8.5d.
-3. **Third chat** (combat online; needs SR's answer to question 1 before M8.6b): M8.6b, M8.6c, M8.6d, M8.6e, M8.6i, M8.6f (gated), M8.6g, M8.6h.
+2. **Second chat** (requests, social and the dungeon handoff): M8.10b, M8.3b, M8.4a, M8.5a, M8.3c, M8.4b, M8.5b, M8.5c, M8.5d, M8.5e.
+3. **Third chat** (combat online; needs SR's answer to question 1 before M8.6b): M8.6a, M8.6b, M8.6c, M8.6d, M8.6e, M8.6j, M8.6i, M8.6f (gated), M8.6g, M8.6h.
 4. **Fourth chat** (trading, roles, Steam, release): M8.7a, M8.7b, M8.8a, M8.8b, M8.8c, M8.9a, M8.9b, M8.2f, then the milestone summary docs PR and the release PR `Release M8: Online`.
 
 No task of a later chat is needed by a task of an earlier chat. Only three tasks wait on the backend (M8.2f on BE-1, M8.8c on BE-3, M8.9b on BE-4); all three are in the last chat and nothing depends on any of them, so one that isn't unblocked in time moves, with a comment, to a "Later" GitHub milestone (created then if missing; free) and its plan section says so, and the release goes ahead with every M8 issue closed or moved. Question 1 can stop the third chat at M8.6b; then the fourth chat's tasks, none of which needs the third chat's, may run first.
@@ -85,8 +86,8 @@ design.md doesn't decide these. Each is posted on #52 (prefix "M8 plan:"), phras
 2. **Town:** a new placeholder town scene (`scenes/town/Town.tscn`, from the kit pieces already in `PROVENANCE.md` and Godot primitives) with a spawn point, the dungeon archway and room to walk. No combat in town: attacks, skills, guard and the down attack don't fire there (no enemies, no friendly fire per ADR 0004's teams); moving, jumping, dodging and the holstered sprint do. No ground loot in town: Drop is refused there (trading is the way to give an item). The training dummy and practice strip stay in the offline test room.
 3. **Snapshots:** the server sends each client the state of the other players near it 20 times a second (data, estimate) and clients show them 100 ms behind (data, estimate), interpolated. Town presence uses owner-sent poses whatever question 1's answer, since nothing in town is decided by position.
 4. **Saving:** the town saves a character when it leaves, before a dungeon handoff, and after a request that changed it (debounced, at most once per 5 s per character, data, estimate). A dungeon saves each player after a change to their items (a pick-up, a chest opened; debounced the same way), when they leave and when the run ends. A crashed dungeon loses at most the last 5 s of item changes and the run's EXP since the last save (estimate). Only one server holds a character at a time (Decisions, "One holder per character").
-5. **Reconnects and dropped players:** a player who drops from a dungeon can reconnect to the same run within 60 s (data, estimate) and keeps the server's state (HP, MP, Wrath, items, and life state: dead or alive, revives left); a living player respawns at the entry of the room the party is in, a dead one comes back dead and revives there; after that the dungeon saves and releases them. A connection counts as dead after 10 s without packets (data, estimate). While dropped, a player is no target for enemies, doesn't count for sealing or stragglers, doesn't count in the run-failed check (the run fails when every connected roster player is out), and earns no kill EXP. One character per account is online at a time: a newer verified join for any of the account's characters replaces the older connection, in town and in a dungeon, and the server keeps its in-memory record (it never reloads a character while a save is pending); a join for a character a dungeon holds is sent back to that dungeon with a fresh token. A roster member who hasn't joined the dungeon within the token expiry counts as dropped. Nobody outside the run's roster can join a running run, so there is no late joiner (the M5.6b hand-off). A dropped town player is saved and removed.
-6. **Parties and the archway:** up to 4 (data; design.md), formed in town by invite (`/invite <name>` in chat, and a small prompt to accept or decline); one party per player; the first member leads, and the lead passes to the longest-standing member when the leader leaves; invites expire after 60 s (data, estimate). The leader walking into the archway while every member is in town opens a ready check: each member presses Ready or Not now (placeholder), and "not now" cancels the start without costing membership; the start goes ahead when everyone is ready, after a 5 s countdown (data, estimate). From the ready check until the handoff, the roster and the members' characters are frozen: item and skill requests are refused, open trades are cancelled, and invites wait; a leave or disconnect cancels the start and then applies; a start whose saves don't settle within 15 s (data, estimate) is cancelled with a reason and everyone unfreezes; a party can open at most one ready check per 10 s (data). The party's `/remove <name>` (named apart from the Moderator's `kick`) and `/leave` during a run remove the member from the party and send them back to town as a Leave run (assumption 18); after the clear a removed member keeps the run EXP and chests already granted. After a clear, a player with no input for 2 minutes (data, estimate) is returned to town, so an idle member can't hold the instance for the full end timeout.
+5. **Reconnects and dropped players:** a player who drops from a dungeon can reconnect to the same run within 60 s (data, estimate) and keeps the server's state (HP, MP, Wrath, items, and life state: dead or alive, revives left); a living player respawns at the entry of the room the party is in, a dead one comes back dead and revives there; after that the dungeon saves and releases them. A connection counts as dead after 10 s without packets (data, estimate). While dropped, a player is no target for enemies, doesn't count for sealing or stragglers, doesn't count in the run-failed check (the run fails when every connected roster player is out), and earns no kill EXP. One character per account is online at a time: a newer verified join for any of the account's characters replaces the older connection, in town and in a dungeon, and the server keeps its in-memory record (it never reloads a character while a save is pending); a join for a character a dungeon holds is sent back to that dungeon with a fresh token. A roster member who hasn't joined the dungeon within the token expiry counts as dropped. The reconnect window is one total per player per run; a clean disconnect (the client says goodbye) counts at once as a drop, not after the timeout; a drop not back within the window counts as a Leave run. While no roster player is connected the run pauses (enemies and timers stop), and it fails when the last window ends. Enemy hits held for a player resolve at its drop. Nobody outside the run's roster can join a running run, so there is no late joiner (the M5.6b hand-off). A dropped town player is saved and removed.
+6. **Parties and the archway:** up to 4 (data; design.md), formed in town by invite (`/invite <name>` in chat, and a small prompt to accept or decline); one party per player; the first member leads, and the lead passes to the longest-standing member when the leader leaves; invites expire after 60 s (data, estimate). The leader walking into the archway while every member is in town opens a ready check: each member presses Ready or Not now (placeholder), and "not now" cancels the start without costing membership; the start goes ahead when everyone is ready, after a 5 s countdown (data, estimate). From the ready check until the handoff, the roster and the members' characters are frozen: item and skill requests are refused, open trades are cancelled, and invites wait; a leave, disconnect or `/remove` cancels the start and then applies; a start whose saves don't settle within 15 s (data, estimate) is cancelled with a reason and everyone unfreezes; a party can open at most one ready check per 10 s (data). The party's `/remove <name>` (named apart from the Moderator's `kick`) and `/leave` during a run remove the member from the party and send them back to town as a Leave run (assumption 18); after the clear a removed member keeps the run EXP and chests already granted. After a clear, a player with no input for 2 minutes (data, estimate) is returned to town, so an idle member can't hold the instance for the full end timeout.
 7. **Chat:** Enter opens the chat line (it takes the input gate), Enter sends, Esc cancels; Tab switches the channel in town between nearby and party (design.md, Controls and Social). In town, "nearby" reaches players within 30 m (data, estimate); in a dungeon everything goes to the party only, routed by the dungeon itself; once some members are back in town and others still in the dungeon, party lines go through the town over the control link; the town sends a dungeon its roster's mutes and roles at the start and every mute change later over the control link. Messages are at most 200 characters (data), at most 5 per 10 s per player (data, estimate), shown for the session only (no history kept beyond the Moderator log). System lines (full bag, chest cap, invites, trade, Moderator notices) go to the chat too. All UI text is placeholder.
 8. **Return after a clear is per player** (the M6.2b note on #52): Return takes only the presser back to town; the others keep playing and racing for drops. The dungeon process exits when its last player has left, or 10 minutes after the clear (data, estimate), saving anyone still in; design.md's "exits when the run ends" is read as "when the last player has left the run". After the clear, leaving costs nothing (assumption 18).
 9. **Stragglers:** when a room seals, a living connected party member outside it is moved to the room's entry inside it (a data flag per room, default on), so a sealed room always has every living member inside; this also removes the softlock of a sealed room with no living player inside (M4.4a, M4.4b, M4.4c notes).
@@ -96,15 +97,15 @@ design.md doesn't decide these. Each is posted on #52 (prefix "M8 plan:"), phras
 13. **Where the client reads item state** (from the PR #248 review): the client reads a character's items from the backend (`GET /characters/{id}/items` with its player session: chest contents empty, `enhancementRng` null) only outside the game world, at character select and in menus before joining. Once joined to the town or a dungeon, every item state it shows (bag, equipment, enhancement levels, rune board, chest count and chest opening) comes only from the game server, never from a backend read.
 14. **Join check with the player's own session** (Decisions): until BE-1, the town checks a join by calling the player endpoints with the token the client hands it, and drops the token after the check.
 15. **Dead bodies** (M4.6a question): a dead player's body doesn't collide with enemies, doesn't block gates or sealing, and isn't a target, until revived.
-16. **Ground-drop race:** each pick-up press carries its view tick (question 1); the server settles a tick's claims once every player in the room has reported past that tick or the hold (the one latency number) ran out, then in the M6.2a order, with each player's distance measured from the server's pose at the claim tick; a claim before the drop's `LandedTick` or beyond the pickup range is refused; one claim per player per tick (the earliest kept). This takes away most of the edge of the player on the server's PC, though remote players still see a new drop later.
-17. **Thrown items are never lost:** an item a player throws in a dungeon stays saved in the thrower's bag slot (shown as on the floor, the slot reserved and frozen for every request) until another player picks it up; the slot is released only after the taker's write holding the item has settled. If nobody takes it, the floor drop is removed and the item is back in its slot in the same step, when the thrower leaves, their reconnect window ends or the dungeon closes. If both records hold it after a failure, the duplicate-id rule applies (duplicate over loss).
-18. **Leaving a run:** a "Leave run" action in the system menu during a run takes the player back to town; before the clear it costs the run EXP and the chests, keeps the kill EXP earned and the items picked up, and the party carries on. After the clear, leaving (Return or Leave run) costs nothing: the chests are handed over, also before the grade is final (M6.6b), and the run EXP is paid if the grade was final. A failed run pays no run EXP and no chests; kill EXP already earned stays (`RunExp`, `DungeonRun.OnEnemyKilled`).
+16. **Ground-drop race:** each pick-up press carries its own and view ticks (question 1); the server settles a tick's claims once every player in the room has reported a view tick past it or the hold (the view-lag number) ran out, then in the M6.2a order, with each player's distance measured from its own reported pose at its own tick and the drop where it was at the view tick; a claim before the drop's `LandedTick` or beyond the pickup range is refused; one claim per player per tick (the earliest kept). This takes away most of the edge of the player on the server's PC, though remote players still see a new drop later.
+17. **Thrown items are never lost:** an item a player throws in a dungeon stays saved in the thrower's bag slot (shown as on the floor, the slot reserved and frozen for every request) until another player picks it up; the slot is released only after the taker's write holding the item has settled. When the thrower leaves (Return, Leave run, the reconnect window's end, the dungeon closing) with a taken item whose taker's write hasn't settled, the dungeon flushes the taker's write first (skipping the debounce), then saves the thrower without the item, then releases the lease. If nobody takes it, the floor drop is removed and the item is back in its slot in the same step, when the thrower leaves, their reconnect window ends or the dungeon closes. If both records hold it after a failure, the duplicate-id rule applies (duplicate over loss).
+18. **Leaving a run:** a "Leave run" action in the system menu during a run takes the player back to town; before the clear it costs the run EXP and the chests, keeps the kill EXP earned and the items picked up, and the party carries on. After the clear, leaving (Return or Leave run) costs nothing: the chests are handed over, also before the grade is final (M6.6b), and the run EXP is paid as of the clear's end tick plus 2, like the chests. A failed run pays no run EXP and no chests; kill EXP already earned stays (`RunExp`, `DungeonRun.OnEnemyKilled`).
 19. **What a client is sent of its items** (from the PR #248 review): the game server never sends a client its own server read of a character's item state as is, only with the blanking the backend applies to players (no chest contents before a chest is opened, no enhancement generator); and every player request naming an item id is checked against that player's own items on the server.
 
 ## Questions for SR
 
 Posted on #52 by the orchestrator, phrased so "yes" accepts what the plan does. Only question 1 blocks anything (M8.6b to M8.6f).
-1. **Network model and latency** (above; blocking for M8.6b to M8.6f): yes = (B): the owning client simulates its own player and predicts its hit feedback and the start of the target's reaction (snapped to the server's event); guards, dodges and claim posture are judged at the view tick (what the client was showing) within one latency cap, with enemy hits on a player held for that player's delay; the server decides every outcome; ADR 0004 is amended for the pose source, the halt, run end, stops and the guard stamp.
+1. **Network model and latency** (above; blocking for M8.6b to M8.6f): yes = (B): the owning client simulates its own player; the attacker predicts its hit feedback and the start of the target's reaction, the defender predicts its guard, perfect-guard cue and hit reaction, all snapped to the server's events; a player's own state is judged at its own tick and other entities at the view tick (the snapshot it rendered), within one view-lag cap sized from a 100 ms supported round trip, with enemy hits on a player held for that player's lag; the server decides every outcome; ADR 0004 is amended for the pose source, the halt, run end, stops and the guard stamp.
 2. **How friends reach SR's PC:** yes = forward one UDP port for the town and the dungeon port range on SR's router (free; SR sets it up once) for friend tests, with LAN and localhost for development. Alternatives: a free mesh VPN such as Tailscale's free plan (free, a third-party account per friend), or Steam's relay through app 480 (free, more code; could follow M8.9). Nothing in M8 costs money either way.
 3. **Debug offline path** (assumption 1): yes = release builds are online only, debug builds and scenarios keep the offline test room.
 4. **No combat and no ground loot in town** (assumption 2).
@@ -123,6 +124,8 @@ Posted on #52 by the orchestrator, phrased so "yes" accepts what the plan does. 
 17. **One character online per account** (assumption 5): yes = a newer join for any of the account's characters replaces the older connection, keeping the server's in-memory record.
 18. **Removed after the clear** (assumption 6): yes = a member removed from the party after the clear keeps the run EXP and chests already granted.
 19. **What a client is sent of its items** (assumption 19, from the PR #248 review): yes = the server sends a client its item state only with the backend's player blanking (no chest contents before opening, no generator), and checks every item id a request names against that player's own items.
+20. **Reconnect window rules** (assumption 5): yes = the window is one total per player per run, a clean disconnect counts at once, a drop not back in time counts as a Leave run, and the run pauses while no roster player is connected and fails when the last window ends.
+21. **Thrower leaving with a taken item** (assumption 17): yes = the dungeon flushes the taker's save first, then saves the thrower without the item, then releases the lease.
 
 ## Rules for every M8 task
 
@@ -179,7 +182,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | Shield charge halt, pass-through, run end and blast line of sight decided in `PlayerController` glue; the server must decide them (M5.8, M5.8b) | M8.6b and question 1: under (A) the server decides them by running the glue; under (B) the client decides them and ADR 0004 is amended, with the server's sanity limits |
 | The server needs its own `PlayerController.EnemyAhead` (the enemy stop), like the ledge stop's `FloorAhead` (M5.5d) | M8.6b and question 1, as the halt |
 | Server measures the slam height, stamps the fresh guard press, fills the knockback direction, keeps its own attack table (M3, ADR 0004) | M8.6d (slam, knockback, attack table), M8.6e (guard timing per question 1, guard yaw from the input frame) |
-| Skill guards' fresh-press budget tracked from commands (M5.2e) | M8.6e |
+| Skill guards' fresh-press budget tracked from commands (M5.2e) | M8.6f |
 | Use snapshot built by the server from its own record (ADR 0004, M5.1d, M6.5b) | M8.6f |
 | The server owns one combo counter per player (M3.7) | M8.6d |
 | Server entity ids replace Godot instance ids (ADR 0004, M3.1) | M8.6a |
@@ -215,7 +218,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 ```
 No dependencies:  M8.1a, M8.2a (after PR #248), M8.6a, M8.9a
 
-M8.1a                          ──► M8.1b, M8.10a, M8.3b, M8.4a, M8.5a, M8.7a (+ M8.10a)
+M8.1a                          ──► M8.1b, M8.10a, M8.3b, M8.4a, M8.5a, M8.7a (+ M8.10a, M8.2c)
 M8.1b                          ──► M8.1c
 M8.2a                          ──► M8.2b, M8.2d
 M8.2b                          ──► M8.2c
@@ -223,13 +226,14 @@ M8.1c + M8.2c + M8.2d          ──► M8.2e
 M8.2e                          ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
-M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d
+M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e
 M8.6a + M8.5b + question 1     ──► M8.6b
-M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6i, M8.6f (gate)
+M8.6b + M8.5d                  ──► M8.6c ──► M8.6d ──► M8.6e ──► M8.6j, M8.6i
+M8.6e + M8.6j                  ──► M8.6f (gate)
 M8.6e + M8.5c + M8.5d + M8.10a ──► M8.6g
 M8.6d + M8.5c + M8.5d + M8.10a ──► M8.6h
 M8.7a + M8.3c + M8.10b         ──► M8.7b
-M8.8a + M8.5b                  ──► M8.8b ──► M8.8c (+ BE-3)
+M8.8a + M8.5e                  ──► M8.8b ──► M8.8c (+ BE-3)
 M8.9a + M8.2d + BE-4           ──► M8.9b
 ```
 
@@ -241,7 +245,7 @@ Depends on: none
 Gate: none
 
 - New project `src/Ashgate.Online` (no Godot, nullable on, warnings as errors) with `tests/Ashgate.Online.Tests`, both in `Ashgate.sln`; `Ashgate.csproj` references it.
-- **ADR 0005** (`docs/adr/0005-online.md`): the networking choice and the Decisions above (transport, raw packets and codec, headless servers, one holder per character, one latency number); M8.6b adds SR's answer to question 1.
+- **ADR 0005** (`docs/adr/0005-online.md`): the networking choice and the Decisions above (transport, raw packets and codec, headless servers, one holder per character, one view-lag number); M8.6b adds SR's answer to question 1.
 - **Versions** and a **handshake**: the client's hello names its protocol version and its data version (a hash the game computes at load over the shipped data files that define attack ids, items and skills; the engine-free part takes the hash as a value); the server refuses another protocol or data version with a reason the client can show.
 - **Codec:** message records encode to bytes and back; each message kind has a fixed id and a size limit; a packet that is malformed, too large, of an unknown kind or out of range is refused with a reason (no exception). First messages: hello, welcome or refusal, ping and pong, disconnect reason. The limits leave room for the largest player state a client is ever sent: 500 bag slots, 32 equipment slots, 100 rune slots and the pending chest count (a client is sent the count, never the contents of unopened chests).
 - **Peers and sessions:** a server-side registry of connected peers (peer id, state: connecting, joined, leaving), with a limit on peers (data, default 32, estimate) and a handshake timeout in ticks (data).
@@ -289,8 +293,10 @@ Acceptance:
 
 ## M8.2a: Backend client: items, next id, character create and delete
 
-Depends on: none (starts after PR #248, the contract refresh, is merged)  
+Depends on: none  
 Gate: none
+
+Note: the orchestrator holds this task until PR #248 (the contract refresh) is merged.
 
 - `PlayerBackendClient`: `POST /characters` (name, class; 201, 409 name taken read as `Conflict`, 422 the account's character limit read as `Rejected`, and the docs say so) and `DELETE /characters/{id}`; `GET /characters/{id}/items` (a player's read: chest contents empty and no generator).
 - **A player client from a token** (server use, Decisions): a way to build a `PlayerBackendClient` from an existing session token, for the town's join check (`GET /accounts/me`, `GET /characters`); the token is never logged or put in an error message, and the client is disposed after the check.
@@ -302,6 +308,7 @@ Acceptance (as M7.4's, `plan/M7-backend.md`):
 - Unit tests with the fake handler: method, path, headers and exact JSON for each new operation; contract-shaped answers parsed (a word above 2^63 in the generator, an item id of 2^53 − 1); every failure kind each one can answer; a write answer that doesn't hold what was sent is a bad response.
 - Unit test: a client built from a token sends that token as `Authorization: Bearer` and nothing else, and no failure message contains it.
 - The conformance test covers the new operations and fails red-first when one of them is removed from the contract copy in the test.
+- The conformance checker applies the answer rules (only `description` and `content` keys, only `application/json` on success, only `ProblemDetails` or `HttpValidationProblemDetails` bodies on errors) to every player read the client calls, not only the pinned ones; "called" counts only `Caller.Player` operations, so a read the client calls only as the game server still needs a pin; each rule has a drift case.
 - Live check recorded in the PR: create a character, read and write its items with a stale version refused, read `next-id`, check a session token's account and characters through a client built from the token, delete the character.
 
 ## M8.2b: Character load and save rules (engine-free)
@@ -311,7 +318,7 @@ Gate: none
 
 - **Character record** in `Ashgate.Online`: one player's stored state as the game holds it: level and EXP (`LevelProgress`, the backend's `xp` holding the EXP toward the next level, M7.4 working assumption), skill tree and skillbar (`SkillTree`, `Skillbar`, branch), items (`PlayerItems`: inventory, equipment, rune board, pending chests, the enhancement generator `LootRngState`), and the backend's `currency`, read and written back unchanged (Decisions). Mapping from the backend's reads and to its writes; a new character (no skills stored) gets the basic set and an empty bar.
 - **Load rule** (backend M7.3c, SR 2026-12-23): a stored item or chest row that doesn't fit the current data (unknown definition, gear or rune count above 1, a material in another rarity, a stack above its size, a rune in a board slot past `RuneBoardSlots`) stays stored unchanged, is unusable, keeps its slot occupied (nothing else is placed there), is logged once, and is written back unchanged on every save; a chest holding such a row, or more stacks than `InventorySlots`, stays pending and can't be opened. Nothing is trimmed, merged, split or dropped. Reads out of range (level, rank, slot) are clamped or refused before any table is indexed (M7.4).
-- **Item ids:** `ItemSession` takes the authority's start value (from `next-id`, later a range, M8.5c) before any item is loaded or issued; an item whose id another live player already holds gets a new id from the authority, with a log line, whenever it arrives in a bag: at load, through a trade and through a pick-up.
+- **Item ids:** `ItemSession` takes the authority's start value (from `next-id`, later a range, M8.5c) before any item is loaded or issued; an item whose id another live player already holds gets a new id from the authority, with a log line, whenever it arrives in a bag: at load, through a trade and through a pick-up. The counterpart's in-flight copy of the same trade doesn't count as another holder (traded items keep their ids).
 - **Data limits** checked when the data loads (sanitizing with one line each): definition ids at most 64 characters, equipment slot ids at most 32 and at most 32 slots, `EnhancementTuning.MaxLevel` at most 20, `InventorySlots` at most 500; chest tables roll at most `InventorySlots` stacks (already sanitized in M6; kept).
 - **Pending chest cap:** at most 200 unopened chests per player (data, never above the backend's `Items:MaxPendingChests`, default 200); a chest past the cap isn't given and the caller gets a "chest cap" refusal to show (SR, 2026-12-23).
 
@@ -321,7 +328,7 @@ Acceptance (unit tests):
 - Duplicate ids across two loaded players: the second gets a new id and a log line; the authority's start value is respected (an item loaded at the start value minus one is accepted, and the next issued id is the start value).
 - Each data limit refuses one past its edge with one line and accepts the edge.
 - The chest cap: chest 200 is given, chest 201 is refused with the cap refusal.
-- Duplicate ids on arrival: an item arriving by trade or pick-up with an id another live player holds gets a new id; the currency read is written back unchanged.
+- Duplicate ids on arrival: an item arriving by pick-up with an id another live player holds gets a new id; an item arriving by trade keeps its id while the giver's record still holds it in that trade's phase 1; the currency read is written back unchanged.
 
 ## M8.2c: Character store and save queue (engine-free)
 
@@ -331,6 +338,7 @@ Gate: none
 - **`ICharacterStore`**: list and read (character, skills, items), and write the whole record; two implementations: over `GameServerBackendClient`, and in memory (versions, 409 on a stale version, an optional injected failure per call for tests, a log of reads and writes in order).
 - **Save queue per character** (M7.4 hand-offs): at most one write in flight per character across progress, skill and item writes; new changes wait for the next write and are never folded into one still unsettled; `Unreachable`, `UnexpectedStatus` or a cancelled write resend the exact same request with a delay (data, estimate 1 s, 2 s, 4 s, capped at 30 s) until the outcome is clear; a `Conflict` on a resend is settled by a fresh read (holds what was sent: landed). A `Conflict` the queue can't explain that way (one holder per character, Decisions) stops writing that character, keeps its state in memory, raises an alert the server logs, and never redoes from the read. A `NotFound` (the character was deleted while online) stops writing it, alerts, and the server removes the player with a notice. Any other answer to a resend stops writing that character and alerts. A level-down below 10 with a branch is the skill write clearing it, then the progress write with the returned version, retried until it lands.
 - **Release on leave:** the store tells the caller when a character's last write has settled, so the town can hand it to a dungeon (assumption 4); a server that stops waits for every queue to settle, up to a timeout (data, estimate 30 s), and logs any character still unsettled.
+- **Trade barrier** (with M8.7a): the task defines and tests a barrier across two characters' queues: no post-trade write of either side and no phase 2 until both phase-1 writes settled, and a stopped side blocks the other's phase 2.
 
 Acceptance (unit tests, in-memory store and a fake backend client):
 - Two changes while a write is out: one write in flight, the second carries both changes after the first settles; no write ever carries a change twice after a lost answer and a resend.
@@ -445,7 +453,7 @@ Gate: none
 - **Instances:** the town's instance manager hands out a port from a configured range and refuses a new instance past a maximum (data, default 4, estimate; M8.5b sets it from its measurement) with a reason the party sees; one instance per party; lifecycle starting, ready, running, ended, exited, failed, with a start timeout (data) after which the instance counts as failed.
 - **Character holders:** which characters each instance holds, released only when the instance reports each one saved (or, for a failed instance, once its process is confirmed gone).
 - **Join tokens:** one random token per roster member, one use, with an expiry (data, estimate 60 s); a fresh token can be issued for a roster character (reconnects, assumption 5); the dungeon accepts a join only with a valid token for a roster character.
-- **Control link messages** between the town and its dungeon processes (ready, player saved, player left, run ended, mute changed, id range, party chat line, shutting down; the roster carries each member's role and mutes), carried by the same codec; the instance secret on the dungeon's command line authenticates the link.
+- **Control link messages** between the town and its dungeon processes (ready, player saved, player left, run ended, mute changed, id range, party chat line, drop player with a reason (a same-account join, a Moderator kick), shutting down; the roster carries each member's role and mutes), carried by the same codec; the instance secret on the dungeon's command line authenticates the link.
 
 Acceptance (unit tests):
 - The port pool never hands one port to two live instances and gets ports back when an instance exits; the maximum refuses the next start.
@@ -532,8 +540,8 @@ Acceptance:
 Depends on: M8.5a, M8.4b, M8.2c  
 Gate: none
 
-- **Start** (assumption 6): the leader (or a solo player, a party of one) walks into the town's archway; the ready check opens (M8.4a); while it and the countdown run, the members are frozen (M8.10a: requests refused, open trades cancelled, invites, leaves and kicks wait). When everyone is ready and the countdown ends, the town saves each member's character and waits for the saves to settle (M8.2c; not settled within 15 s cancels the start with a reason and unfreezes everyone), moves the leases to the instance, starts a dungeon process (`-- --server dungeon` with the port, the instance secret and the roster on its command line), waits for its ready message, and sends each member the address and their join token.
-- **In the dungeon:** clients disconnect from the town, connect to the dungeon with their token, the dungeon loads each character through the store and spawns the players into the dungeon scene, owner-simulated with presence as in town (combat comes with M8.6b). Until M8.6c the rooms' enemies don't spawn in a dungeon process (a server test routine), so the handoff can be tested alone. Party chat runs in the dungeon with the mutes the roster carries (assumption 7). Until M8.5c, the dungeon refuses every request that would issue an item id (split, chest opening) with a reason, and drops no loot.
+- **Start** (assumption 6): the leader (or a solo player, a party of one) walks into the town's archway; the ready check opens (M8.4a); while it and the countdown run, the members are frozen (M8.10a: requests refused, open trades cancelled, invites wait; a leave, disconnect or `/remove` cancels the start, then applies). When everyone is ready and the countdown ends, the town saves each member's character and waits for the saves to settle (M8.2c; not settled within 15 s cancels the start with a reason and unfreezes everyone), moves the leases to the instance, starts a dungeon process (`-- --server dungeon` with the port, the instance secret and the roster on its command line), waits for its ready message, and sends each member the address and their join token.
+- **In the dungeon:** clients disconnect from the town, connect to the dungeon with their token, the dungeon loads each character through the store and spawns the players into the dungeon scene, owner-simulated with presence as in town (combat comes with M8.6b). Until M8.6c the rooms' enemies don't spawn in a dungeon process (a server test routine), so the handoff can be tested alone. Party chat runs in the dungeon with the mutes the roster carries (assumption 7). Until M8.5c, the dungeon refuses every request that would issue an item id (split, chest opening) with a reason, and drops no loot; until M8.6h (the thrown-slot reservation), it refuses Drop.
 - **Back:** a player sent back (until M8.5d's leave action, by a server test routine; or the dungeon ending) is saved by the dungeon, which reports it to the town; the town takes the lease back, the client reconnects to the town and joins again. The dungeon exits when the last player has left or after the end timeout (assumption 8), saving anyone still in.
 - Cost stated in the PR: boot time, memory and CPU of the town and of one solo dungeon process on this PC (measured); M8.5a's instance maximum is set from it.
 
@@ -559,20 +567,32 @@ Acceptance:
 
 ## M8.5d: Leaving, dropped players and reconnects
 
-Depends on: M8.5b  
+Depends on: M8.5b
 Gate: none
 
 - **Leave run** (assumption 18): a "Leave run" action in the system menu during a run; the player is saved and returned to town; the costs follow the assumption (the run EXP and chests part is applied by M8.6g; until then nothing is paid at the end anyway). The party's `/remove` and `/leave` during a run do the same.
-- **Dropped players** (assumption 5): a connection silent for the dead-connection timeout is dropped; the dungeon keeps the player's state for the reconnect window; a reconnect (a fresh verified join; the town routes a join for a character a dungeon holds back to that dungeon with a fresh token) brings them back with their life state (a living player at the entry of the room the party is in, a dead one dead there); after the window the dungeon saves and releases them. A newer join from the same account replaces an older connection.
-- **Failed instances:** a dungeon that doesn't start in time, exits, crashes or stops answering on the control link is killed by the town (if still alive) and confirmed gone before the town reloads its characters; its party is sent back to town with a placeholder notice.
-- **Relogin during the window:** a player whose client crashed and who logs in again while the dungeon holds the character is sent back to the dungeon (never given the pre-run save in town).
+- **Dropped players** (assumption 5): a connection silent for the dead-connection timeout, or one that says goodbye, is dropped; the dungeon keeps the player's state for the reconnect window; a reconnect (a fresh verified join; M8.5e routes it) brings them back with their life state (a living player at the entry of the room the party is in, a dead one dead there); after the window the dungeon saves and releases them, as a Leave run.
+- The task defines and tests the window rules of assumption 5: held enemy hits resolve at the drop; the run pauses while no roster player is connected and fails at the end of the last window; the window is one total per player per run; a clean disconnect counts at once.
 - After a clear, a player with no input for 2 minutes is returned to town (assumption 6).
 
 Acceptance:
-- Online scenario: a bot dropped from the dungeon (its packets stopped) and reconnected within the window is back in the same run at the room entry; a bot that dropped while dead comes back dead with the same revives left; one reconnecting after the window lands in town with the dungeon's save.
-- Online scenario `relogin_during_dungeon_window`: the client's process is killed in a dungeon and a new client logs in with the same account within the window; it is routed back to the dungeon, and the store never sees a town write for that character in between.
-- Online scenario: killing the dungeon process mid-run returns both players to town with the notice; a dungeon process that stops answering (a server test routine hangs it) is killed before its characters are reloaded; a forged token is refused by the dungeon.
+- Online scenario: a bot dropped from the dungeon (its packets stopped) and reconnected within the window is back in the same run at the room entry; a bot that dropped while dead comes back dead with the same revives left; one reconnecting after the window lands in town with the dungeon's save, and counts as a Leave run.
+- Online scenario: with both players dropped, enemies and timers stop; the run fails when the last window ends; a second drop of the same bot gets only what is left of its window.
 - Online scenario: the client uses "Leave run" and is in town; the bot stays in the run.
+
+## M8.5e: Failed instances and relogin routing
+
+Depends on: M8.5b
+Gate: none
+
+- **Failed instances:** a dungeon that doesn't start in time, exits, crashes or stops answering on the control link is killed by the town (if still alive) and confirmed gone before the town reloads its characters; its party is sent back to town with a placeholder notice.
+- **Relogin and same-account joins** (assumption 5): a join for a character a dungeon holds is routed back to that dungeon with a fresh token (never given the pre-run save in town); a same-account join for another character while one is in a dungeon makes the town send the dungeon "drop player (same-account join)" over the control link, and the dungeon saves and releases the first character before the town loads the second.
+- A Moderator kick of a player in a dungeon goes the same way ("drop player (kicked)"; M8.8b sends it).
+
+Acceptance:
+- Online scenario `relogin_during_dungeon_window`: the client's process is killed in a dungeon and a new client logs in with the same account within the window; it is routed back to the dungeon, and the store never sees a town write for that character in between.
+- Online scenario: while the bot's character is in a dungeon, the bot's account joins the town with another character; the dungeon drops and saves the first (the store's log shows its save before the town's read of the second), and the account has one character online.
+- Online scenario: killing the dungeon process mid-run returns both players to town with the notice; a dungeon process that stops answering (a server test routine hangs it) is killed before its characters are reloaded; a forged token is refused by the dungeon.
 - The instance maximum refuses a party with its reason when every slot is used.
 
 ## M8.6b: Players in the dungeon
@@ -581,7 +601,7 @@ Depends on: M8.6a, M8.5b, SR's answer to question 1
 Gate: none
 
 M8.6b owns the players' movement and the switch-off of the client's local authority; hits are M8.6d's. Written for the recommended answer (B); with (A) this task adds the server's simulation of each player from input frames and the owner's correction path instead of the owner's reports.
-- **Tick mapping:** each client keeps an estimate of the server's tick (from the ping round trip and the welcome's tick, smoothed), and stamps every input frame and report with its own tick and its view tick (question 1); the server maps them to its own and clamps them to the one latency cap (Decisions). Input and pose reports carry the last 4 input frames (data) redundantly, so a lost unreliable packet loses nothing.
+- **Tick mapping:** each client keeps an estimate of the server's tick (from the ping round trip and the welcome's tick, smoothed), and stamps every input frame and report with its own tick and its view tick (question 1); the server maps them to its own and clamps them to the one view-lag cap (Decisions). Input and pose reports carry the last 4 input frames (data) redundantly, so a lost unreliable packet loses nothing.
 - The dungeon server keeps each player's pose and motor state from the owner's reports (sequence-numbered, as in town), checks them against a speed cap per motor state (walk, sprint, dodge, charge run, launch, hover, knockback; data) counted over the client's own ticks, a dodge never lasting longer than its data, a dodge state only after a dodge press and outside its recovery, attack starts no closer together than the frame data allows, and no teleports, and sends every client the other players' snapshots; the owner's player isn't corrected unless it breaks the limits (then a server-forced state message moves it to the server's pose and cancels client actions started within the round-trip window, with a log line).
 - ADR 0004 is amended (an "Online (M8.6b)" bullet) and ADR 0005 records SR's answer to question 1: under (B) a player's server pose comes from the owner's reports, not the server's own simulation; the owner decides its movement, dodge timing, the shield charge's halt, pass-through and run end, and the ledge and enemy stops; guards, dodges and claim posture are judged at the view tick, with the hold; the server checks them within its limits and decides every outcome.
 - The client's local authority is off in a dungeon process: `HitPipeline`, `DungeonRun`, `GroundDrops` and the enemies run only on the server.
@@ -592,6 +612,7 @@ Acceptance:
 - Online scenario: a report breaking the speed cap, and a dodge reported longer than its data, move the owner back to the server's pose with the forced-state message and the log line.
 - Online scenario: a bot reporting dodge starts every 4 ticks gets the forced-state message and a log line.
 - Online scenario: a bot client that stalls 30 ticks (the harness holds its packets) recovers within 10 ticks (data) of resuming, with 0 forced-state messages.
+- The task defines and tests a limit on how fast a client's own tick may advance against server time: a bot whose clock runs 1.5 times fast gets forced-state messages, and the 30-tick stall still recovers.
 - Online scenario: on the client, the local `HitPipeline` opens no activation in a dungeon (its opened count stays 0) while the bot swings.
 
 ## M8.6c: Rooms and enemies on the server
@@ -599,7 +620,7 @@ Acceptance:
 Depends on: M8.6b, M8.5d  
 Gate: none
 
-- The melee grunt, the ranged and the heavy enemy (AI with `EnemyBrain`, telegraph zones, the ranged bolt as an enemy projectile), and the room flow (sealing, waves, gates) run only on the dungeon server. Clients get spawn, state snapshots, telegraph start and end, projectile spawns, gate changes and deaths (by room and enemy id, M4.4a) and show them interpolated. Telegraph zones show on receipt (slightly ahead of the interpolated caster); zone and projectile hits on a player are judged at that player's view tick with the hold, like any enemy hit (question 1). The avoidability check (`BossAvoidability`) runs for these enemies' attacks too, with the supported latency added (as M8.6i for bosses); a failing attack is listed in the PR and its tuning is a follow-up. Bosses come with M8.6i.
+- The melee grunt, the ranged and the heavy enemy (AI with `EnemyBrain`, telegraph zones, the ranged bolt as an enemy projectile), and the room flow (sealing, waves, gates) run only on the dungeon server. Clients get spawn, state snapshots, telegraph start and end, projectile spawns, gate changes and deaths (by room and enemy id, M4.4a) and show them interpolated. Telegraph zones render on the interpolated timeline, with their enemy (question 1). The enemies of this task don't hit players yet (their hits on players come with M8.6e). The avoidability check (`BossAvoidability`) runs for these enemies' attacks too, with the supported latency added (as M8.6i for bosses); a failing attack is listed in the PR and its tuning is a follow-up. Bosses come with M8.6i.
 - Rooms read the connected players inside the room, not every player in the scene; when a room seals, living connected party members outside are moved to its entry (assumption 9); enemies don't target a dropped player (assumption 5) or a dead one (assumption 15).
 - Cost stated in the PR: bytes per second per client in the busiest room (measured).
 
@@ -614,14 +635,13 @@ Depends on: M8.6c
 Gate: none
 
 - Clients' hitboxes send claims on enemies to the server (ADR 0004; under (B) from the owner's hitboxes); the server opens the activation when it accepts the attack (a basic attack or a skill, M8.6f for skills), resolves claims with its own enemy state and poses, and sends hit events to every client. An activation closes when its owner reports it closed, within a cap on its data length plus the owner's hit-stop (data), so hit-stop on the client never makes the server drop the swing's later hits. Claims and "activation closed" travel on one reliable ordered channel. Online, claims whose seen state differs from the server's (`StateMismatch`) are counted separately from solo's. Until M8.6f checks skills, the server opens a skill's activations unchecked (only basic attacks are tested here).
-- **Predicted feedback** (question 1): on its own claim tick the attacker's client shows the spark, its own hit-stop, a provisional damage number and the start of the target's reaction (its freeze and the start of its flinch or launch), all snapped to the server's event (a refused hit's number is removed). Every other client's presentation comes only from events. Each claim's target posture is judged at the claim's view tick.
+- **Predicted feedback, first part** (question 1): on its own claim tick the attacker's client shows the spark, its own hit-stop and a provisional damage number, snapped to the server's event (a refused hit's number is removed); the target's reaction comes from the event until M8.6j predicts it. Every other client's presentation comes only from events. Each claim's target posture is judged at the claim's view tick.
 - The server measures the slam height below the player in its own world; fills the knockback and pull direction from its poses; keeps its own attack table (attack ids registered on the server, a client's registration never used); keeps one combo counter per player (max combo for the grade is server data).
 
 Acceptance:
 - Online scenario: the bot's L1 chain on a grunt deals the same damage on the server as solo (same attack data), and both clients show the same damage numbers from the events.
 - Online scenario `online_juggle_latency`: with 50 ms one-way delay on the bot, the bot's launcher plus 3 air LMB on a grunt gives 4 server hit events, and the bot's first spark shows on its own claim tick.
 - Online scenario: with 50 ms one-way delay, the bot's 3-hit LMB chain, whose first hit freezes the attacker, lands all 3 hits on the server.
-- Online scenario `launch_reaction_latency`, at 0 and 50 ms one-way delay on the bot: launcher plus air LMB at solo timings, all 4 hits land on the server, and the grunt's height on the bot's own client starts rising within 2 ticks (data) of the launcher's claim.
 - Online scenario: a claim naming an activation the server never opened, or an attack other than the one opened, is dropped and counted (ADR 0004), and the attacker's provisional number for it is removed.
 - Online scenario: an air slam reported from below the minimum height (measured by the server) doesn't open; one from above does.
 - Online scenario: the combo counters of two players are separate and the grade's max combo is each player's own.
@@ -631,7 +651,8 @@ Acceptance:
 Depends on: M8.6d  
 Gate: none
 
-- Enemy attacks on players resolve on the server against the player's reported state at that tick (pose, dodging, guard, posture). Guards and dodges are judged at the press's view tick, and each enemy hit on a player is held for that player's measured delay (capped by the one latency number) before it resolves (question 1): the fresh guard press of the Guard (Q) and the guard's facing from the yaw in each input frame. Skill guard windows come with M8.6f.
+- Enemy attacks on players resolve on the server against the player's reported state at that tick (pose, dodging, guard, posture). Enemy melee, zone and projectile hits on players (the regular enemies of M8.6c) resolve here. The player's guard, dodge and pose are judged at its own tick, the enemy's attack timing at the view tick, and each enemy hit on a player is held for that player's measured view lag (capped by the view-lag number) before it resolves (question 1): the fresh guard press of the Guard (Q) and the guard's facing from the yaw in each input frame. Skill guard windows come with M8.6f.
+- The task defines and tests the order: held enemy hits and player claims resolve in view-tick order (an earlier interrupt voids a held hit; a death voids later claims); hitstun refusals apply to requests with a view tick at or after T; a cancelled action is never shown for more than 6 ticks (data).
 - **Hitstun:** while the server holds a player in hitstun from tick T, it refuses attack and skill requests stamped after T; the client applies the hit event at once and cancels any action it started after T.
 - Super armor is decided by the server's event only: the client's `CharacterMotor.TakeHit` no longer decides it on its own (M5.2e).
 - HP, damage carry (`TargetSnapshot.DamageCarry`, kept on the server and never sent to clients), knockdown, death and the 3 revives per player per run (`PlayerLife`) are the server's; the revive panel asks the server. A dead player's body doesn't collide with enemies or gates and isn't a target (assumption 15). The run fails when every connected roster player is out (assumption 5).
@@ -639,11 +660,24 @@ Gate: none
 
 Acceptance:
 - Online scenario: a grunt's hit on the bot lowers its HP on the server and on both clients by the same amount; a dodge with invulnerability at that tick avoids it.
-- Online scenario `perfect_guard_view_time`, at 0, 50 and 100 ms one-way delay on the bot: the bot presses guard 3 ticks before the impact its own client displays (keyed off its rendered telegraph end) and gets a perfect guard (the grunt staggers); a press past the cap isn't one.
+- Online scenario `perfect_guard_view_time`, at 0 and 50 ms one-way delay and at a lag of the cap minus 1 tick on the bot: the bot presses guard 3 ticks before the impact its own client displays, once keyed off the interpolated swing of a melee grunt and once off a telegraph zone's rendered end, and gets a perfect guard both times (the grunt staggers); a press past the cap isn't one. At 100 ms one-way (beyond the supported lag) the run degrades gracefully: no error and no stuck state.
 - Online scenario: with 50 ms one-way delay, a bot that starts a dodge after a grunt's hit stunned it on the server gets the forced state, and its dodge is cancelled on its own client.
 - Online scenario: the bot dies, uses a revive (asked through the server), and the revive count is 2 on both clients; while it lies dead a grunt walks through its body.
 - Online scenario: with the bot dropped (its packets stopped), the client's death fails the run.
 - Unit test or scenario: the hit event's super-armored flag alone decides the reaction on the client (a test hit marked not super-armored during a client-side super armor window flinches the player).
+
+## M8.6j: Predicted reactions
+
+Depends on: M8.6e
+Gate: none
+
+- **Attacker:** on its own claim the attacker's client also shows the start of the target's reaction (its hit-stop freeze and the start of its flinch or launch), presentation only, snapped to the server's event (question 1).
+- **Defender:** the defender's client shows its own guard, perfect-guard cue and hit reaction at the impact it renders, confirmed or corrected by the server's event.
+- The task defines and tests the timeline for follow-up claims: a claim's target posture is judged on a timeline that includes the attacker's own earlier hits on that target, so a juggle's pop count and landing tick match solo within 2 ticks (data), with no snap-back on the client.
+
+Acceptance:
+- Online scenario `launch_reaction_latency`, at 0 and 50 ms one-way delay on the bot: launcher plus air LMB at solo timings, all 4 hits land on the server, and the grunt's height on the bot's own client starts rising within 2 ticks (data) of the launcher's claim, with no snap-back.
+- Online scenario: with 50 ms one-way delay, the bot's perfect guard shows its cue at the impact it renders; a guard the server refuses (pressed past the cap) shows the hit reaction once the event arrives, and the cue is withdrawn.
 
 ## M8.6i: Bosses and projectiles on the server
 
@@ -652,7 +686,7 @@ Gate: none
 
 - The mid-boss and the final boss (phases, patterns, the break gauge, their projectiles and multi-zone attacks) run only on the dungeon server; clients show them from events and snapshots.
 - **Break gauge** scales with the number of connected party members (assumption 10), and drops back when a member leaves or drops; a resize keeps the gauge's fill fraction and never triggers a break by itself.
-- **Avoidability with latency:** the boss avoidability check (`BossAvoidability`, M4.5d) runs again with the reaction budget plus the supported latency (the one latency number, Decisions); an attack that fails it is listed in the PR, and its tuning becomes a follow-up task (not changed here).
+- **Avoidability with latency:** the boss avoidability check (`BossAvoidability`, M4.5d) runs again with the reaction budget plus the view-lag cap (Decisions); an attack that fails it is listed in the PR, and its tuning becomes a follow-up task (not changed here).
 
 Acceptance:
 - Online scenario (client and a bot): the mid-boss's telegraphs and the break gauge show the same values on both clients; a two-player boss's gauge size is the two-player value; when the bot's process is killed (it drops), the gauge drops to the solo value, and the client's death then fails the run.
@@ -661,7 +695,7 @@ Acceptance:
 
 ## M8.6f: Skills, MP, cooldowns and Wrath on the server
 
-Depends on: M8.6e  
+Depends on: M8.6e, M8.6j  
 Gate: SR playtest
 
 - Skill guards: a skill's guard and perfect-guard windows count from the skill's start at its view tick (`SkillStartTick`, not `FreshGuardPressTick`, M5.2e), with the fresh-press budget tracked from the commands.
@@ -705,7 +739,10 @@ Gate: none
 Acceptance:
 - Online scenario: an enemy's drops show on both clients at the same places; the client and the bot press R on the same tick for one drop and the nearer gets it (the M6.2a order), on both screens.
 - Online scenario: with 40 ms one-way delay on the bot, the bot pressing R one view tick before the client for one drop at equal distance gets it.
-- Unit test: two R presses from one player at the cap plus 3 and the cap plus 5 ticks give one claim (the earliest), and nothing throws; a claim before `LandedTick` and one beyond range are refused.
+- Unit test: two R presses from one player at the cap plus 3 and the cap plus 5 ticks give one claim (the earliest; equal ticks: the first to arrive), and nothing throws; a claim before `LandedTick` and one beyond range are refused.
+- The task defines and tests the settle rule: tick t settles once every player's reported view tick is past t or the hold ran out; R shows a local grab cue at once, and the item moves only on the server's answer.
+- Online scenario: the bot presses R while running into range; the claim is judged at its own tick's position and succeeds when that position was in range.
+- Online scenario `thrown_taken_then_return`: the bot throws an item, the client takes it, and the bot presses Return before the client's save settled; the store shows the client's write holding the item before the bot's write without it, and the item is in exactly one record.
 - Online scenario `thrown_slot_frozen`: while the bot's thrown item lies on the floor, a split, an enhance or an equip naming its reserved slot is refused; when the bot leaves, the floor drop is gone in the same step and the item is in its slot.
 - Online scenario: a full bag gets "Inventory full" and the drop stays for the other player.
 - Online scenario: a drop thrown by the bot can be picked up by the client (then the store holds it with the client, not the bot); a drop the bot throws and nobody takes is back in the bot's slot after it leaves.
@@ -713,7 +750,7 @@ Acceptance:
 
 ## M8.7a: Trade rules (engine-free)
 
-Depends on: M8.1a, M8.10a  
+Depends on: M8.1a, M8.10a, M8.2b, M8.2c  
 Gate: none
 
 - **Trades** (assumption 11): request and accept, each side adds and removes items from the bag (not equipped gear, placed runes or unusable items from the load rule), both lock (changes after a lock unlock both), both confirm, then the swap happens in one step if both bags have room after the swap, or is refused with a reason. Offered items are frozen for M8.10a's requests (the frozen list), and confirm re-checks every offered item is still where it was offered. Distance and town-only checks come from the caller. A disconnect, walking out of range or a ready check (M8.5b) cancels.
@@ -725,7 +762,7 @@ Acceptance (unit tests):
 - A change after both locked unlocks both; equipped gear, a placed rune and an unusable item can't be offered.
 - While offered, an enhance, split, equip or drop of the offered item is refused; an item changed anyway (a test that bypasses the freeze) fails confirm and nothing moves.
 - A cancel at any step leaves both inventories as they were.
-- Two-phase save: with the store stopping after the k-th write for k = 1 to 3, every traded item exists in at least one stored record.
+- Two-phase save: with the store stopping after the k-th write for k = 1 to 3, every traded item exists in at least one stored record; the same with an equip by one side, and with a disconnect between the phases (M8.2c's trade barrier holds phase 2).
 
 ## M8.7b: Trading in the game
 
@@ -745,7 +782,7 @@ Depends on: M8.2e, M8.3c
 Gate: none
 
 - `CommandRegistry.Gate` widens to the caller (account and role) and the arguments; each command names the lowest role allowed (Dev for spawning items and enemies, teleport, god mode, level, EXP, branch change and the other character edits; Admin for server control such as stopping the server; Moderator for the M8.8b commands); unknown roles are refused. The role is the one the join check took (assumption 12: a change applies at the next join).
-- The console exists in release builds (assumption 12) and opens only for accounts whose role allows any command; every command runs on the server (the client sends the line, the server checks the role it holds, runs it, and answers). The offline test room keeps the local console in debug builds.
+- The console exists in release builds (assumption 12) and opens only for accounts whose role allows any command; every command runs on the server (the client sends the line, the server checks the role it holds, runs it, and answers). The offline test room keeps the local console in debug builds. This PR updates `CLAUDE.md`'s "Windows build" note (dev-only code under `#if DEBUG`) to say the online console ships in release builds and runs only server-checked commands.
 - Every command run and refused is logged on the server (caller, command, arguments, outcome).
 
 Acceptance:
@@ -755,14 +792,14 @@ Acceptance:
 
 ## M8.8b: Moderator tools
 
-Depends on: M8.8a, M8.5b  
+Depends on: M8.8a, M8.5e  
 Gate: none
 
-- Kick (disconnects a player with a reason), mute and unmute (until the server restarts or a time, data; M8.3b's mute hook; the town sends mute changes to the dungeon holding the player over the control link), and logs: the server writes chat and commands to a log file on its PC (rotated by size, data, estimate 10 MB), readable by a Moderator with a `logs` command showing the last lines.
+- Kick (disconnects a player with a reason), mute and unmute (until the server restarts or a time, data; M8.3b's mute hook; the town sends mute changes to the dungeon holding the player over the control link, and a kick of a dungeon player as "drop player (kicked)", M8.5e), and logs: the server writes chat and commands to a log file on its PC (rotated by size, data, estimate 10 MB), readable by a Moderator with a `logs` command showing the last lines.
 
 Acceptance:
 - Online scenario: a Moderator kicks a bot (it is disconnected with the reason), mutes the client (its messages are refused with the mute reason), and `logs` shows those lines.
-- Online scenario: a Moderator in town mutes a bot that is in a dungeon; the bot's party messages there are refused.
+- Online scenario: a Moderator in town mutes a bot that is in a dungeon, and its party messages there are refused; then kicks it, and the dungeon drops and saves it.
 - A Player can't run any of them.
 
 ## M8.8c: Bans

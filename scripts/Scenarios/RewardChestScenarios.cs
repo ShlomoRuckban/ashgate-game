@@ -281,6 +281,7 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
     private bool _returned;
     private int _roomFrame = -1;
     private string? _listed;
+    private string? _windowFits;
     private string? _openedThere;
     private RewardChest? _oldest;
     private Dictionary<(string, Rarity), int>? _heldBefore;
@@ -309,6 +310,11 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
             {
                 ctx.Log($"test room on frame {_roomFrame}: {_listed}");
                 return _listed == $"'Pending chests: 4 · the oldest can't be opened: {InventoryWindow.Refusal(ItemRefusal.InventoryFull)}', open disabled True";
+            })
+            .Check(Last, "the inventory window with the refused oldest chest's line lies inside the screen", ctx =>
+            {
+                ctx.Log($"window: {_windowFits}");
+                return _windowFits == "inside";
             })
             .Check(Last, "after making room the oldest chest opened from the window: exactly its contents added, 3 left pending", ctx =>
             {
@@ -339,6 +345,9 @@ public sealed class RewardChestFullInventoryPendingScenario : Scenario
         if (after == 2)
         {
             _listed = $"'{window.ChestsLabel.Text}', open disabled {window.OpenChestButton.Disabled}";
+            var screen = window.GetViewport().GetVisibleRect();
+            var panel = window.Panel.GetGlobalRect();
+            _windowFits = panel.Size.X > 0 && screen.Encloses(panel) ? "inside" : $"panel {panel} outside the screen {screen}";
             SkillWindowBench.Press(window.OpenChestButton);
             if (items.PendingChests.Chests.Count != 4) _listed += " (a press opened one)";
             _oldest = items.PendingChests.Chests[0];

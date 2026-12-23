@@ -21,7 +21,7 @@ namespace Ashgate.UI;
 /// open the cursor shows and gameplay reads no input. I or Esc closes it. It never opens over the skill window, nor the skill
 /// window over it. Worn gear changes go through the player's <see cref="Equipment"/> and the player takes them up at once
 /// (<see cref="PlayerController.SyncItems"/>). The player's pending reward chests (every chest not opened on the results panel)
-/// are counted under the totals and open from there, oldest first, once they fit. Placeholder look and text (PROVENANCE.md).
+/// are counted under the bag and open from there, oldest first, once they fit. Placeholder look and text (PROVENANCE.md).
 /// </summary>
 public partial class InventoryWindow : GatedPanel
 {
@@ -718,11 +718,6 @@ public partial class InventoryWindow : GatedPanel
         left.AddChild(TotalsLabel);
         WrathLabel.AddThemeFontSizeOverride("font_size", 13);
         left.AddChild(WrathLabel);
-        left.AddChild(Header("Reward chests"));
-        ChestsLabel.AddThemeFontSizeOverride("font_size", 13);
-        left.AddChild(ChestsLabel);
-        OpenChestButton.Pressed += OpenOldestChest;
-        left.AddChild(OpenChestButton);
         middle.AddChild(left);
 
         var right = new VBoxContainer { Name = "Right", SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
@@ -736,6 +731,13 @@ public partial class InventoryWindow : GatedPanel
         _grid.AddThemeConstantOverride("v_separation", 4);
         scroll.AddChild(_grid);
         right.AddChild(scroll);
+        // Under the bag, whose scroll gives up the height: the left column is already the window's tallest.
+        right.AddChild(Header("Reward chests"));
+        ChestsLabel.AddThemeFontSizeOverride("font_size", 13);
+        right.AddChild(ChestsLabel);
+        OpenChestButton.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
+        OpenChestButton.Pressed += OpenOldestChest;
+        right.AddChild(OpenChestButton);
         middle.AddChild(right);
 
         box.AddChild(Header("Selected"));

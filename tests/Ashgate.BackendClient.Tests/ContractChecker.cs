@@ -67,6 +67,8 @@ public static class ContractChecker
     private static readonly HashSet<string> PlayerReads =
     [
         "GET /health", "GET /accounts/me", "GET /accounts", "GET /characters", "GET /characters/{id}", "GET /characters/{id}/skills",
+        // The owner's own items by id only; a player's read leaves out chest contents and the enhancement generator.
+        "GET /characters/{id}/items",
     ];
 
     private static readonly HashSet<string> KnownKeywords =

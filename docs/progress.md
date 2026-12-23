@@ -51,7 +51,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Round 3 (940ff9e): test-runner WAITING; plan-reviewer READY, 1 should-fix (assumption 9 missing from the list); designer no blockers, 1 should-fix (a connecting peer's goodbye reached the game). Handled in round 3.
   - Round 4 (0ed3b0f): test-runner WAITING; plan-reviewer READY, no should-fix; designer no blockers, 1 should-fix (the frozen layouts had no fixed-bytes test). Handled in round 4.
   - Round 5 (af86642): test-runner WAITING (PR CI then passed on af86642); plan-reviewer READY, nits; designer no blockers, 1 should-fix (no registry fuzz). Handled in round 5.
-  - Round 6: on the head after the commit that added this list; filled in after it runs.
+  - Round 6 (a777673): test-runner WAITING (the round 5 logs count for this head, which only added docs; CI pending); plan-reviewer READY, nits only; designer no blockers, no should-fix. The nits' docs fixes are in the commit after a777673.
+  - pr-reviewer: run by the orchestrator after this commit.
 - **Cost:** decoding allocates a reader and the message record per packet; `Expire` is one pass over at most 32 peers per tick (both estimates, unmeasured).
 - **Hand-offs:**
   - M8.1b: the glue calls `PeerRegistry.Connect`/`Remove` from the peer signals, `Receive` for every `PeerPacket`, `Expire` once per physics tick (a `PeerExpiry` with a goodbye: send it and close; with `ForceClose`: close at once, the registry already forgot it), sends `PeerOutcome.Reply` and then closes when `Close` is set; the server's data version is the hash computed at load. Set `SceneMultiplayer.ServerRelay` off, and use either `SceneMultiplayer`'s authentication (`AuthCallback`, `AuthTimeout`) or this registry's connecting state and handshake timeout, not both (ADR 0005). The client decodes with the same `MessageCodec` and shows a `HelloRefused` from its fields (the player-facing text is a placeholder for `PROVENANCE.md`).
@@ -59,6 +60,9 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - M8.1b: load `OnlineLimits` from the server's data or configuration (today only the code defaults exist), through `Sanitized`.
   - M8.1b: compute the data hash at load (this task only takes it as a value), with one code path on client and server; the comparison is case-sensitive.
   - M8.1b: make `PeerRegistry.Remove`, and the old session dropped by a duplicate `Connect`, return the peer's previous state, so the glue tells the game "player left" only for a joined peer and only once (no double leave events, no silent drop of a joined session). Not built here.
+  - M8.1b: `RefusedPacketLog` reports a window's skipped count only at the next refusal; add a `Flush(tick)` the glue calls next to `Expire`, so the last window of a flood is logged.
+  - M8.1b: the client needs the reverse direction check (a `ServerMaySend` on `MessageType`, or a check in the client glue), so it never accepts a client-to-server kind from the server.
+  - M8.1b: the glue checks that each kind arrives on its own ENet channel and transfer mode (reliable requests and events, unreliable ordered snapshots).
   - M8.1b: within one tick, call `Receive` for the tick's packets before `Expire`, so a hello arriving on the exact timeout tick still joins.
   - M8.1b: a duplicate `Connect` drops the registry's old session but the old transport connection stays open; the glue must close it, not only learn the previous state.
   - M8.1b: a client's `Pong` is untrusted; match it against a ping the server sent (sequence and sent tick) before using it for a round trip or a clock estimate.

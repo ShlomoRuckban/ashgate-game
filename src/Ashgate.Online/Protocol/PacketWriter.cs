@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Ashgate.Online.Protocol;
@@ -51,10 +52,16 @@ public sealed class PacketWriter
         Advance(8);
     }
 
+    /// <summary>A byte-backed enum as one byte; another backing type or an undefined value fails the writer.</summary>
     public void Enum8<T>(T value) where T : struct, Enum
     {
-        if (!Enum.IsDefined(value)) Fail(RefusalReason.OutOfRange);
-        U8(Convert.ToByte(value));
+        if (Enum.GetUnderlyingType(typeof(T)) != typeof(byte) || !Enum.IsDefined(value))
+        {
+            Fail(RefusalReason.OutOfRange);
+            U8(0);
+            return;
+        }
+        U8(Unsafe.As<T, byte>(ref value));
     }
 
     public void Text(string value, int minBytes, int maxBytes)

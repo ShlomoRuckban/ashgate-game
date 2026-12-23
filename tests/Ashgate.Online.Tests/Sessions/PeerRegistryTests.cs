@@ -67,24 +67,63 @@ public class PeerRegistryTests
     [Fact]
     public void A_peer_that_does_not_say_hello_within_the_timeout_is_dropped()
     {
-        var reg = Registry(new OnlineLimits { HandshakeTimeoutTicks = 60 });
+        var reg = Registry(new OnlineLimits { HandshakeTimeoutTicks = 60, LeavingTimeoutTicks = 1000 });
         reg.Connect(2, 100);
         reg.Connect(3, 100);
         reg.Receive(3, Bytes(new Hello(OnlineProtocol.Version, ServerData)), 101);
 
         Assert.Empty(reg.Expire(159));
-        var expired = reg.Expire(160);
-        var (peer, message) = Assert.Single(expired);
-        Assert.Equal(2, peer);
-        Assert.Equal(DisconnectReason.HandshakeTimeout, message.Reason);
+        var expiry = Assert.Single(reg.Expire(160));
+        Assert.Equal(new PeerExpiry(2, new Disconnect(DisconnectReason.HandshakeTimeout, ""), false), expiry);
         Assert.Equal(PeerState.Leaving, reg.StateOf(2));
         Assert.Equal(PeerState.Joined, reg.StateOf(3));
         Assert.Empty(reg.Expire(500));
         Assert.Equal(1, _log.Count(RefusalReason.HandshakeTimeout));
 
         // A hello after the timeout no longer joins.
-        Assert.Equal(PeerOutcome.None, reg.Receive(2, Bytes(new Hello(OnlineProtocol.Version, ServerData)), 161));
+        Assert.Equal(PeerOutcome.None, reg.Receive(2, Bytes(new Hello(OnlineProtocol.Version, ServerData)), 501));
         Assert.Equal(PeerState.Leaving, reg.StateOf(2));
+    }
+
+    [Fact]
+    public void A_leaving_peer_the_transport_never_drops_frees_its_slot_after_the_leaving_timeout()
+    {
+        var reg = Registry(new OnlineLimits { MaxPeers = 1, LeavingTimeoutTicks = 30 });
+        reg.Connect(2, 0);
+        Assert.True(reg.Receive(2, Bytes(new Hello(OnlineProtocol.Version + 1, ServerData)), 10).Close);
+        // No Remove: the transport never reported the drop.
+        Assert.Equal(RefusalReason.PeerLimit, reg.Connect(3, 20).Refusal);
+
+        Assert.Empty(reg.Expire(39));
+        Assert.Equal(new PeerExpiry(2, null, true), Assert.Single(reg.Expire(40)));
+        Assert.Null(reg.StateOf(2));
+        Assert.Equal(1, _log.Count(RefusalReason.LeavingTimeout));
+
+        Assert.Equal(PeerOutcome.None, reg.Connect(3, 41));
+        Assert.Equal(PeerState.Connecting, reg.StateOf(3));
+    }
+
+    [Fact]
+    public void A_later_hello_with_a_full_data_version_and_extra_fields_is_refused_for_its_protocol_version()
+    {
+        var reg = Registry();
+        reg.Connect(2, 0);
+        var data = new string('f', OnlineProtocol.MaxDataVersionBytes);
+        var hello = Bytes(new Hello(OnlineProtocol.Version + 1, data)).Concat(new byte[40]).ToArray();
+
+        var outcome = reg.Receive(2, hello, 1);
+        Assert.Equal(RefusalReason.WrongProtocolVersion, outcome.Refusal);
+        Assert.Equal(new HelloRefused(HandshakeRefusal.ProtocolVersion, OnlineProtocol.Version, OnlineProtocol.Version + 1, ServerData, data), outcome.Reply);
+        Assert.True(outcome.Close);
+    }
+
+    [Fact]
+    public void A_data_version_the_hello_cannot_carry_is_a_setup_error()
+    {
+        // Built here, not in InlineData: a lone surrogate given as InlineData didn't reach the test intact.
+        Assert.Throws<ArgumentException>(() => new PeerRegistry(new OnlineLimits(), "", _log));
+        Assert.Throws<ArgumentException>(() => new PeerRegistry(new OnlineLimits(), new string('\uD800', 1), _log));
+        Assert.Throws<ArgumentException>(() => new PeerRegistry(new OnlineLimits(), new string('a', OnlineProtocol.MaxDataVersionBytes + 1), _log));
     }
 
     [Fact]
@@ -153,24 +192,34 @@ public class PeerRegistryTests
     }
 
     [Fact]
-    public void A_packet_from_an_unknown_peer_or_a_second_connect_is_refused()
+    public void A_packet_from_an_unknown_peer_a_second_connect_or_a_peer_id_below_one_is_refused()
     {
         var reg = Registry();
         Assert.Equal(RefusalReason.UnexpectedMessage, reg.Receive(7, Bytes(new Ping(1, 0)), 0).Refusal);
         reg.Connect(2, 0);
-        Assert.Equal(RefusalReason.UnexpectedMessage, reg.Connect(2, 1).Refusal);
+        var again = reg.Connect(2, 1);
+        Assert.Equal(RefusalReason.BadPeerId, again.Refusal);
+        Assert.False(again.Close); // the first connection with that id stays
+        Assert.Equal(PeerState.Connecting, reg.StateOf(2));
+
+        var zero = reg.Connect(0, 1);
+        Assert.Equal(RefusalReason.BadPeerId, zero.Refusal);
+        Assert.True(zero.Close);
+        Assert.Null(reg.StateOf(0));
         Assert.Equal(1, reg.Count);
+        Assert.Equal(2, _log.Count(RefusalReason.BadPeerId));
     }
 
     [Theory]
-    [InlineData(0, 300, OnlineLimits.DefaultMaxPeers, 300)]
-    [InlineData(-5, -1, OnlineLimits.DefaultMaxPeers, OnlineLimits.DefaultHandshakeTimeoutTicks)]
-    [InlineData(100000, 1000000, OnlineLimits.MaxMaxPeers, OnlineLimits.MaxHandshakeTimeoutTicks)]
-    [InlineData(8, 30, 8, 30)]
-    public void Limits_out_of_range_fall_back(int peers, int timeout, int expectedPeers, int expectedTimeout)
+    [InlineData(0, 300, 0, OnlineLimits.DefaultMaxPeers, 300, OnlineLimits.DefaultLeavingTimeoutTicks)]
+    [InlineData(-5, -1, -1, OnlineLimits.DefaultMaxPeers, OnlineLimits.DefaultHandshakeTimeoutTicks, OnlineLimits.DefaultLeavingTimeoutTicks)]
+    [InlineData(100000, 1000000, 1000000, OnlineLimits.MaxMaxPeers, OnlineLimits.MaxHandshakeTimeoutTicks, OnlineLimits.MaxLeavingTimeoutTicks)]
+    [InlineData(8, 30, 15, 8, 30, 15)]
+    public void Limits_out_of_range_fall_back(int peers, int timeout, int leaving, int expectedPeers, int expectedTimeout, int expectedLeaving)
     {
-        var s = new OnlineLimits { MaxPeers = peers, HandshakeTimeoutTicks = timeout }.Sanitized();
+        var s = new OnlineLimits { MaxPeers = peers, HandshakeTimeoutTicks = timeout, LeavingTimeoutTicks = leaving }.Sanitized();
         Assert.Equal(expectedPeers, s.MaxPeers);
         Assert.Equal(expectedTimeout, s.HandshakeTimeoutTicks);
+        Assert.Equal(expectedLeaving, s.LeavingTimeoutTicks);
     }
 }

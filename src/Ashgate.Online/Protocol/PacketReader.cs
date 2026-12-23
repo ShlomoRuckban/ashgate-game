@@ -80,6 +80,7 @@ public sealed class PacketReader(ReadOnlyMemory<byte> packet)
     {
         value = default;
         if (!U8(out var raw)) return false;
+        if (Enum.GetUnderlyingType(typeof(T)) != typeof(byte)) return Fail(RefusalReason.OutOfRange);
         var v = (T)Enum.ToObject(typeof(T), raw);
         if (!Enum.IsDefined(v)) return Fail(RefusalReason.OutOfRange);
         value = v;

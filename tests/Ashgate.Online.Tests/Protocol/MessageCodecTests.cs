@@ -23,10 +23,12 @@ public class MessageCodecTests
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
 
-    /// <summary>Each kind's largest message, which must fill its limit exactly (a looser limit would let garbage through).</summary>
+    /// <summary>
+    /// Each kind's largest message, which must fill its limit exactly (a looser limit would let garbage through).
+    /// Hello is the exception: its limit leaves room for later versions' fields (its own test below).
+    /// </summary>
     public static TheoryData<IMessage> LargestOfEachKind() =>
     [
-        new Hello(OnlineProtocol.Version, Hash64),
         new Welcome(int.MaxValue, long.MaxValue),
         new HelloRefused(HandshakeRefusal.DataVersion, 1, 2, Hash64, Hash64),
         new Ping(uint.MaxValue, long.MaxValue),
@@ -146,6 +148,34 @@ public class MessageCodecTests
 
         var sameVersion = Encode(new Hello(OnlineProtocol.Version, "abc")).Concat(new byte[] { 9 }).ToArray();
         Assert.Equal(RefusalReason.TrailingBytes, MessageCodec.Decode(sameVersion).Refusal);
+    }
+
+    [Fact]
+    public void A_later_hello_with_a_full_data_version_and_extra_fields_up_to_the_limit_decodes()
+    {
+        var head = Encode(new Hello(OnlineProtocol.Version + 1, Hash64));
+        var full = head.Concat(new byte[Hello.MaxBytes - head.Length]).ToArray();
+        Assert.Equal(Hello.MaxBytes, full.Length);
+        Assert.Equal(new Hello(OnlineProtocol.Version + 1, Hash64), MessageCodec.Decode(full).Message);
+
+        Assert.Equal(RefusalReason.TooLarge, MessageCodec.Decode(full.Append((byte)0).ToArray()).Refusal);
+    }
+
+    private enum WideKind
+    {
+        Big = 300,
+    }
+
+    [Fact]
+    public void An_enum_not_backed_by_a_byte_fails_the_writer_and_reader_without_throwing()
+    {
+        var w = new PacketWriter();
+        w.Enum8(WideKind.Big);
+        Assert.Equal(RefusalReason.OutOfRange, w.Refusal);
+
+        var r = new PacketReader(new byte[] { 1 });
+        Assert.False(r.Enum8<WideKind>(out _));
+        Assert.Equal(RefusalReason.OutOfRange, r.Refusal);
     }
 
     [Fact]

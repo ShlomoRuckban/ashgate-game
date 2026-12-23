@@ -10,12 +10,13 @@ public static class OnlineProtocol
 }
 
 /// <summary>
-/// The client's first message. Its two fields keep this layout in every protocol version, so a server can always
-/// read them and refuse a client of another version with both values.
+/// The client's first message. Its two fields (and the data version's byte limit) keep this layout in every protocol
+/// version, so a server can always read them and refuse a client of another version with both values.
 /// </summary>
 public sealed record Hello(ushort ProtocolVersion, string DataVersion) : IMessage
 {
-    public const int MaxBytes = 1 + 2 + 2 + OnlineProtocol.MaxDataVersionBytes;
+    /// <summary>Frozen too, with room for fields a later version appends (this version's hello is at most 69 bytes).</summary>
+    public const int MaxBytes = 256;
 
     public MessageKind Kind => MessageKind.Hello;
 
@@ -56,6 +57,7 @@ public sealed record Welcome(int PeerId, long ServerTick) : IMessage
     }
 }
 
+/// <summary>Frozen with <see cref="HelloRefused"/>'s layout (a client of another version must read every value).</summary>
 public enum HandshakeRefusal : byte
 {
     ProtocolVersion = 1,
@@ -149,7 +151,7 @@ public enum DisconnectReason : byte
     ServerFull = 3,
     /// <summary>No hello within the handshake timeout.</summary>
     HandshakeTimeout = 4,
-    /// <summary>The peer sent something the server refused and the server ends the connection.</summary>
+    /// <summary>The connection ends because of what the peer sent (no rule closes a connection for this yet).</summary>
     ProtocolError = 5,
 }
 

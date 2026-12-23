@@ -53,7 +53,7 @@ Godot (not on PATH): `D:\Dev\Tools\Godot\4.8\Godot_v4.8-stable_mono_win64\Godot_
 
 ```bash
 dotnet build Ashgate.sln                       # build everything
-dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ashgate.BackendClient)
+dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ashgate.BackendClient, Ashgate.Online)
 "$GODOT" --headless --path . --import          # import assets after adding or changing them
 "$GODOT" --headless --path . --quit-after 30   # smoke run; prints "Ashgate boot OK"
 ```
@@ -137,6 +137,7 @@ build/windows/Ashgate.console.exe --headless --quit-after 30   # prints "Ashgate
 ## Code rules
 
 - `src/Ashgate.Combat` never references Godot. Rules, math, frame data and state machines go there, with xUnit tests. Godot code in `scripts/` is presentation and glue.
+- `src/Ashgate.Online` never references Godot either: the online protocol, codec, sessions and server rules (ADR 0005), with tests in `tests/Ashgate.Online.Tests`.
 - Input is turned into commands before gameplay reads it. The server will decide hits, damage and loot (M8), so don't let client-only code decide outcomes.
 - Tunable values (frame data, damage, drop chances) live in data files or exported properties, not hard-coded.
 - Scenes and resources stay text (`.tscn`, `.tres`). Nullable enabled; warnings are errors in libraries.

@@ -1,0 +1,177 @@
+using Ashgate.Online.Diagnostics;
+using Ashgate.Online.Protocol;
+
+namespace Ashgate.Online.Sessions;
+
+public enum PeerState
+{
+    /// <summary>Connected, no accepted hello yet.</summary>
+    Connecting,
+    /// <summary>The handshake is done.</summary>
+    Joined,
+    /// <summary>Being disconnected (refused, timed out or said goodbye); waiting for the transport to drop it.</summary>
+    Leaving,
+}
+
+/// <summary>
+/// What the network glue does with something a peer sent: hand <see cref="Message"/> to the game, send
+/// <see cref="Reply"/> back, then close the connection when <see cref="Close"/> is set. <see cref="Refusal"/> says
+/// why the input was refused (already counted and logged).
+/// </summary>
+public readonly record struct PeerOutcome(IMessage? Message, IMessage? Reply, bool Close, RefusalReason? Refusal)
+{
+    public static readonly PeerOutcome None = new(null, null, false, null);
+}
+
+/// <summary>
+/// A peer <see cref="PeerRegistry.Expire"/> acted on: send <see cref="Goodbye"/> and close (a handshake timeout; the
+/// peer is now leaving), or, with <see cref="ForceClose"/>, close it at once (a leaving peer past the leaving
+/// timeout, already forgotten by the registry).
+/// </summary>
+public readonly record struct PeerExpiry(int PeerId, Disconnect? Goodbye, bool ForceClose);
+
+/// <summary>
+/// The server's connected peers and their handshake. The glue calls <see cref="Connect"/> and <see cref="Remove"/>
+/// from the transport's connect and disconnect signals, <see cref="Receive"/> for every packet, and
+/// <see cref="Expire"/> once per tick. Cost per tick: one pass over at most <see cref="OnlineLimits.MaxPeers"/> peers.
+/// </summary>
+public sealed class PeerRegistry
+{
+    private sealed class Peer(long connectedTick)
+    {
+        public long ConnectedTick { get; } = connectedTick;
+        public PeerState State { get; private set; } = PeerState.Connecting;
+        public long LeavingSinceTick { get; private set; }
+
+        public void Join() => State = PeerState.Joined;
+
+        public void Leave(long tick)
+        {
+            State = PeerState.Leaving;
+            LeavingSinceTick = tick;
+        }
+    }
+
+    private readonly Dictionary<int, Peer> _peers = [];
+    private readonly OnlineLimits _limits;
+    private readonly string _dataVersion;
+    private readonly RefusedPacketLog _log;
+    private readonly MessageCatalog _catalog;
+
+    /// <summary>The server's protocol version is always <see cref="OnlineProtocol.Version"/>, the one this build's codec reads.</summary>
+    /// <exception cref="ArgumentException">The data version is empty or longer than the hello can carry (a setup error).</exception>
+    public PeerRegistry(OnlineLimits limits, string dataVersion, RefusedPacketLog log, MessageCatalog? catalog = null)
+    {
+        // The same field rules as the hello's, so every welcome and refusal can encode.
+        if (!MessageCodec.TryEncode(new Hello(OnlineProtocol.Version, dataVersion), out _, out var bad))
+            throw new ArgumentException($"The data version must be valid text of 1 to {OnlineProtocol.MaxDataVersionBytes} bytes ({bad}).", nameof(dataVersion));
+        _limits = limits.Sanitized();
+        _dataVersion = dataVersion;
+        _log = log;
+        _catalog = catalog ?? MessageCatalog.Protocol;
+    }
+
+    public OnlineLimits Limits => _limits;
+    public int Count => _peers.Count;
+
+    public PeerState? StateOf(int peerId) => _peers.TryGetValue(peerId, out var p) ? p.State : null;
+
+    /// <summary>
+    /// A transport connection opened. Over the peer limit the peer is told and closed. An id of 1 or less (1 is the
+    /// server's own) or one already held is refused and closed; a held id's old session is dropped with it.
+    /// </summary>
+    public PeerOutcome Connect(int peerId, long tick)
+    {
+        if (peerId <= 1 || _peers.ContainsKey(peerId))
+        {
+            _peers.Remove(peerId);
+            _log.Report(RefusalReason.BadPeerId, peerId, tick);
+            return new PeerOutcome(null, null, true, RefusalReason.BadPeerId);
+        }
+        if (_peers.Count >= _limits.MaxPeers)
+        {
+            _log.Report(RefusalReason.PeerLimit, peerId, tick);
+            return new PeerOutcome(null, new Disconnect(DisconnectReason.ServerFull, ""), true, RefusalReason.PeerLimit);
+        }
+        _peers[peerId] = new Peer(tick);
+        return PeerOutcome.None;
+    }
+
+    /// <summary>The transport dropped the connection.</summary>
+    public void Remove(int peerId) => _peers.Remove(peerId);
+
+    public PeerOutcome Receive(int peerId, ReadOnlyMemory<byte> packet, long tick)
+    {
+        if (!_peers.TryGetValue(peerId, out var peer)) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
+        if (peer.State == PeerState.Leaving) return PeerOutcome.None;
+        // Checked on the kind byte before decoding, so even a malformed server-only kind counts as unexpected.
+        if (packet.Length > 0 && _catalog.Find(packet.Span[0]) is { ClientMaySend: false })
+            return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
+        var decoded = MessageCodec.Decode(packet, _catalog);
+        if (decoded.Message is not { } message) return Refuse(decoded.Refusal ?? RefusalReason.OutOfRange, peerId, tick);
+
+        if (message is Disconnect bye)
+        {
+            // A client only ever says it is quitting; the other reasons (and unknown ones) are the server's.
+            if (bye.Reason != DisconnectReason.ClientQuit) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
+            // The game only hears goodbyes from peers it was told had joined.
+            var joined = peer.State == PeerState.Joined;
+            peer.Leave(tick);
+            return new PeerOutcome(joined ? message : null, null, true, null);
+        }
+        if (peer.State == PeerState.Connecting)
+        {
+            if (message is not Hello hello) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
+            if (Handshake.Check(hello, OnlineProtocol.Version, _dataVersion) is { } refused)
+            {
+                peer.Leave(tick);
+                var reason = refused.Reason == HandshakeRefusal.ProtocolVersion
+                    ? RefusalReason.WrongProtocolVersion
+                    : RefusalReason.WrongDataVersion;
+                _log.Report(reason, peerId, tick);
+                return new PeerOutcome(null, refused, true, reason);
+            }
+            peer.Join();
+            return new PeerOutcome(null, new Welcome(peerId, Math.Max(tick, 0)), false, null);
+        }
+        return message switch
+        {
+            Hello => Refuse(RefusalReason.UnexpectedMessage, peerId, tick),
+            Ping ping => new PeerOutcome(null, new Pong(ping.Sequence, ping.SentTick, Math.Max(tick, 0)), false, null),
+            _ => new PeerOutcome(message, null, false, null),
+        };
+    }
+
+    /// <summary>
+    /// Connecting peers past the handshake timeout start leaving with a goodbye; leaving peers past the leaving
+    /// timeout are forgotten (their slot is free again) and must be force-closed.
+    /// </summary>
+    public IReadOnlyList<PeerExpiry> Expire(long tick)
+    {
+        List<PeerExpiry>? expired = null;
+        foreach (var (id, peer) in _peers)
+        {
+            if (peer.State == PeerState.Connecting && tick - peer.ConnectedTick >= _limits.HandshakeTimeoutTicks)
+            {
+                peer.Leave(tick);
+                _log.Report(RefusalReason.HandshakeTimeout, id, tick);
+                (expired ??= []).Add(new PeerExpiry(id, new Disconnect(DisconnectReason.HandshakeTimeout, ""), false));
+            }
+            else if (peer.State == PeerState.Leaving && tick - peer.LeavingSinceTick >= _limits.LeavingTimeoutTicks)
+            {
+                _log.Report(RefusalReason.LeavingTimeout, id, tick);
+                (expired ??= []).Add(new PeerExpiry(id, null, true));
+            }
+        }
+        if (expired is null) return [];
+        foreach (var e in expired)
+            if (e.ForceClose) _peers.Remove(e.PeerId);
+        return expired;
+    }
+
+    private PeerOutcome Refuse(RefusalReason reason, int peerId, long tick)
+    {
+        _log.Report(reason, peerId, tick);
+        return new PeerOutcome(null, null, false, reason);
+    }
+}

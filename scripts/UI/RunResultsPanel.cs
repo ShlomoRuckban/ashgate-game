@@ -174,7 +174,7 @@ public partial class RunResultsPanel : RunEndPanel
         var atCapNow = player?.SkillProgress?.Level.AtCap ?? false;
         RewardLabel.Text = Report is null || player is null ? ""
             : RewardText(Report.Reward, Run?.RunExpOf(player), Run?.KillExpOf(player) ?? 0,
-                CappedAtStart(Run?.LevelAtStart(player), atCapNow), atCapNow, withChests: Run?.Chests is null);
+                CappedAtStart(Run?.LevelAtStart(player), atCapNow), atCapNow, withChests: false);
         LevelLabel.Text = player?.SkillProgress is { } progress ? LevelText(progress.Level.Level, Run?.LevelAtStart(player!)) : "";
         RefreshChests(player?.Items);
     }
@@ -222,7 +222,7 @@ public partial class RunResultsPanel : RunEndPanel
     public static string ChestRefusalText(ItemRefusal refusal) => refusal == ItemRefusal.InventoryFull ? PendingText : InventoryWindow.Refusal(refusal);
 
     /// <summary>Why a chest that doesn't fit waits (placeholder text).</summary>
-    public const string PendingText = "it doesn't fit the inventory, so it waits with your pending chests in the inventory window (I)";
+    public const string PendingText = "it doesn't fit, so it waits; it opens from the inventory window (I) once you have room";
 
     /// <summary>A row's short line for a chest that doesn't fit; the list's line says the rest once (placeholder text).</summary>
     public const string WaitsText = "waits (no room)";
@@ -230,9 +230,8 @@ public partial class RunResultsPanel : RunEndPanel
     /// <summary>The list's line for <paramref name="count"/> chests (placeholder text).</summary>
     public static string ChestsHeaderText(int count) => $"Reward chests ({count.ToString(CultureInfo.InvariantCulture)})";
 
-    /// <summary>The list's line for <paramref name="count"/> chests when one doesn't fit (placeholder text).</summary>
-    public static string WaitsNoteText(int count) =>
-        $"{ChestsHeaderText(count)}: the ones that don't fit wait with your pending chests in the inventory window (I)";
+    /// <summary>The list's line for <paramref name="count"/> chests when one doesn't fit, kept to one line (placeholder text).</summary>
+    public static string WaitsNoteText(int count) => $"{ChestsHeaderText(count)}: no room for some; open them later from the inventory (I)";
 
     /// <summary>A row's line for a chest that can't be opened now.</summary>
     private static string RowRefusalText(ItemRefusal refusal) => refusal == ItemRefusal.InventoryFull ? WaitsText : InventoryWindow.Refusal(refusal);
@@ -352,8 +351,8 @@ public partial class RunResultsPanel : RunEndPanel
     /// The reward line: the clear's EXP with the grade's multiplier and the run's kill EXP ("EXP +270 (x0.9) + 100 from kills"),
     /// the multiplier alone before the clear's EXP is given (<paramref name="runExp"/> null), with " (max level)" when the
     /// player is at the level cap now (<paramref name="atCapNow"/>); "EXP max" instead, as the HUD says, when the player was
-    /// already at the cap when the run started (<paramref name="cappedAtStart"/>). Then the chest count, unless the chest list
-    /// below shows it (<paramref name="withChests"/> false).
+    /// already at the cap when the run started (<paramref name="cappedAtStart"/>). Then the chest count, unless the chest line
+    /// below gives it (<paramref name="withChests"/> false; the results panel always has that line).
     /// </summary>
     public static string RewardText(GradeReward reward, int? runExp, int killExp, bool cappedAtStart, bool atCapNow, bool withChests = true)
     {

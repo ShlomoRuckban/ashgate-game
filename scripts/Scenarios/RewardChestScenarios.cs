@@ -740,13 +740,15 @@ public sealed class RewardChestsSameSeedScenario : Scenario
 
 /// <summary>
 /// The inventory window's count box follows the selected stack when a chest opened from the window adds to it: 7 stones
-/// selected (count 7, the whole stack), a pending chest of 5 stones opened, and the box's range and count are 12.
+/// selected (count 7, the whole stack), a pending chest of 5 stones opened, and the box's range and count are 12. A count typed
+/// but not committed (5, no Enter) stays when a second chest of 3 stones grows the stack to 15; only the range follows.
 /// </summary>
 public sealed class InventoryCountFollowsChestStackScenario : Scenario
 {
     private long _stackId = -1;
     private string? _before;
     private string? _after;
+    private string? _typed;
 
     public override string Name => "inventory_count_follows_chest_stack";
     public override string ScenePath => DungeonBench.TestRoom;
@@ -761,7 +763,9 @@ public sealed class InventoryCountFollowsChestStackScenario : Scenario
             var stack = items.Inventory.Ids.Issue(stone!, stone!.Rarity, 7);
             if (!items.Inventory.TryAdd(stack).Done) ScenarioContext.Fail("setup: the stones weren't added");
             _stackId = stack.Id;
-            if (items.PendingChests.Add([new RewardChest([new LootDrop(LootBench.Stone, stone.Rarity, 5)])]) != 1) ScenarioContext.Fail("setup: the chest wasn't added");
+            if (items.PendingChests.Add([new RewardChest([new LootDrop(LootBench.Stone, stone.Rarity, 5)])]) != 1
+                || items.PendingChests.Add([new RewardChest([new LootDrop(LootBench.Stone, stone.Rarity, 3)])]) != 1)
+                ScenarioContext.Fail("setup: the chests weren't added");
             InventoryBench.Window(ctx).Open();
         }, "7 stones in the bag, a pending chest of 5 stones, the window open")
         .At(1, ctx =>
@@ -779,18 +783,36 @@ public sealed class InventoryCountFollowsChestStackScenario : Scenario
             _after = $"stack {(slot >= 0 ? items.Inventory.Slots[slot]!.Count : -1)}, selected {w.SelectedId == _stackId}, max {w.CountBox.MaxValue}, count {w.CountBox.Value}, "
                 + $"text '{w.CountBox.GetLineEdit().Text}'";
         }, "read the count box")
-        .Check(4, "before: the box offered the whole stack of 7", ctx =>
+        .At(4, ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            w.CountBox.GetLineEdit().Text = "5";
+            SkillWindowBench.Press(w.OpenChestButton);
+        }, "type 5 without Enter, then open the second chest")
+        .At(5, ctx =>
+        {
+            var w = InventoryBench.Window(ctx);
+            var items = GearBench.Items(LaunchWatch.Player(ctx));
+            var slot = InventoryBench.SlotOf(items, _stackId);
+            _typed = $"stack {(slot >= 0 ? items.Inventory.Slots[slot]!.Count : -1)}, max {w.CountBox.MaxValue}, text '{w.CountBox.GetLineEdit().Text}'";
+        }, "read the count box again")
+        .Check(6, "a typed count stays when the stack grows; only the range follows", ctx =>
+        {
+            ctx.Log($"typed: {_typed}");
+            return _typed == "stack 15, max 15, text '5'";
+        })
+        .Check(6, "before: the box offered the whole stack of 7", ctx =>
         {
             ctx.Log($"before: {_before}");
             return _before == "max 7, count 7";
         })
-        .Check(4, "after the chest: the stack is 12 and the box's range and count followed it", ctx =>
+        .Check(6, "after the chest: the stack is 12 and the box's range and count followed it", ctx =>
         {
             ctx.Log($"after: {_after}");
             return _after == "stack 12, selected True, max 12, count 12, text '12'";
         })
-        .At(4, ctx => InventoryBench.Window(ctx).Close(), "close the window")
-        .End(5);
+        .At(6, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+        .End(7);
 }
 
 /// <summary>
@@ -975,4 +997,153 @@ public sealed class ResultsChestMessageClearsAfterWindowOpenScenario : Scenario
             _done = true;
         }
     }
+}
+
+/// <summary>
+/// A dungeon with no chest table gives no chests, and the results panel says so once: the chest line reads "none in this
+/// dungeon" and the reward line names no chest count that would contradict it.
+/// </summary>
+public sealed class RewardChestsNoTableOnResultsScenario : Scenario
+{
+    private const int Last = 400;
+    private readonly ChestRun _r = new();
+    private int _shownFrame = -1;
+    private string? _seen;
+
+    public override string Name => "reward_chests_no_table_on_results";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            LootBench.NoDrops();
+            var run = DungeonBench.Run(ctx);
+            run.ChestTable = null;
+            if (LootSession.ChestTableOf(run.ChestTable) is not null) ScenarioContext.Fail("setup: a chest table is still in use");
+            _r.Attach(ctx, run);
+        }, "no kill drops, no chest table, W held");
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "no chests, and the panel names no chest count beside 'none in this dungeon'", ctx =>
+            {
+                ctx.Log($"seen: {_seen}");
+                return _seen == "chests null, line 'Reward chests: none in this dungeon', reward line without chests, 0 rows";
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        _r.Step(ctx);
+        if (_r.EndFrame < 0 || _seen is not null) return;
+        var run = _r.Run!;
+        var results = ChestRun.Results(run);
+        if (_shownFrame < 0)
+        {
+            if (!results.IsOpen) return;
+            _shownFrame = ctx.Frame;
+        }
+        if (ctx.Frame - _shownFrame != 3) return;
+        var reward = results.RewardLabel.Text;
+        _seen = $"chests {(run.Chests is null ? "null" : "made")}, line '{results.ChestsLabel.Text}', "
+            + $"reward line {(reward.Contains("chest", StringComparison.OrdinalIgnoreCase) ? $"'{reward}'" : "without chests")}, {results.ShownChests.Count} rows";
+    }
+}
+
+/// <summary>
+/// The results panel in the mixed state: chests of three gear items each (a session chest table), a bag full but for exactly
+/// the slots chest 1 needs, chest 1 opened from its row, so the rest wait for room. The chest line stays on one line, every row
+/// is one row height and the list doesn't scroll, the list line, list, message and Return don't overlap, and the panel is on
+/// screen. Run with the S grade's 4 chests and with <see cref="RunResultsPanel.ChestRowsShown"/> chests.
+/// </summary>
+public class RewardChestsMixedFitOnResultsScenario : Scenario
+{
+    private const int Last = 500;
+    private readonly ChestRun _r = new();
+    private int _shownFrame = -1;
+    private string? _state;
+    private string? _layout;
+
+    /// <summary>The S grade's chest count for this run; null keeps the dungeon's.</summary>
+    protected virtual int? Chests => null;
+
+    public override string Name => "reward_chests_mixed_fit_on_results";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    private static readonly string[] Gear =
+        ["gear.worn_sword", "gear.worn_shield", "gear.worn_helm", "gear.padded_coat", "gear.leather_gloves", "gear.leather_boots"];
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            LootBench.NoDrops();
+            LootSession.SetChestTable(new DropTable
+            {
+                Rolls = 3, NothingWeight = 0, Entries = Gear.Select(id => new DropEntry { ItemId = id, Weight = 1 }).ToList(),
+                RarityWeights = [1, 1, 1, 1, 1],
+            });
+            if (LootSession.ChestTableOf(null) is null) ScenarioContext.Fail("setup: the gear chest table was refused");
+            var run = DungeonBench.Run(ctx);
+            if (Chests is { } n) run.UseGrades(run.Grades with { RewardS = run.Grades.RewardS with { Chests = n } });
+            LootBench.FillInventory(ResultsBench.Player(run));
+            _r.Attach(ctx, run);
+        }, "no kill drops, chests of three gear items, a full bag, W held");
+        for (var f = 1; f <= Last; f++) s.At(f, Step, "run");
+        s.Check(Last, "chest 1 opened and every other chest waits for room", ctx =>
+            {
+                ctx.Log($"state: {_state}");
+                var n = Chests ?? DungeonBench.Run(ctx).Grades.RewardS.Chests;
+                return _state == $"{n} chests, row 1 opened, {n - 1} wait";
+            })
+            .Check(Last, "the chest line on one line, rows one height and unscrolled, no overlap, the panel on screen", ctx =>
+            {
+                ctx.Log($"layout: {_layout}");
+                return _layout == "line one line; rows fits; parts apart; on screen";
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        _r.Step(ctx);
+        if (_r.EndFrame < 0 || _layout is not null) return;
+        var run = _r.Run!;
+        var results = ChestRun.Results(run);
+        var items = GearBench.Items(ResultsBench.Player(run));
+        if (_shownFrame < 0)
+        {
+            if (!results.IsOpen) return;
+            _shownFrame = ctx.Frame;
+        }
+        var after = ctx.Frame - _shownFrame;
+        if (after == 2)
+        {
+            if (results.ShownChests.Count < 2) ScenarioContext.Fail($"setup: {results.ShownChests.Count} chests shown");
+            var need = results.ShownChests[0].Contents.Count;
+            for (var i = 0; i < need; i++)
+                if (items.Inventory.TryTake(i, out _) != ItemRefusal.None) ScenarioContext.Fail($"setup: slot {i} couldn't be emptied");
+        }
+        if (after == 3) SkillWindowBench.Press(results.ChestButton(0)!);
+        if (after != 6) return;
+        var shown = results.ShownChests;
+        var waiting = Enumerable.Range(1, shown.Count - 1).Count(i => results.ChestRowText(i) == $"Chest {i + 1}: {RunResultsPanel.WaitsText}");
+        var opened = results.ChestRowText(0) == $"Chest 1: {RunResultsPanel.ContentsText(shown[0], items.Inventory.Catalog)}";
+        _state = $"{shown.Count} chests, row 1 {(opened ? "opened" : $"'{results.ChestRowText(0)}'")}, {waiting} wait";
+        var line = results.ChestsLabel;
+        var lineWidth = ChestRun.TextWidth(line, line.Text);
+        _layout = $"line {(lineWidth <= line.Size.X + 0.5f ? "one line" : $"'{line.Text}' {lineWidth:0} px in {line.Size.X:0} px")}; "
+            + $"rows {ChestRun.RowsFit(results)}; parts {ChestRun.Overlaps(results)}; {ChestRun.OffScreen(results) ?? "on screen"}";
+        ctx.Log($"message '{results.ChestMessage.Text}'");
+        ctx.Screenshot("mixed_fit");
+    }
+}
+
+/// <summary>The mixed state with as many chests as show before the list scrolls.</summary>
+public sealed class RewardChestsMixedFitFiveOnResultsScenario : RewardChestsMixedFitOnResultsScenario
+{
+    protected override int? Chests => RunResultsPanel.ChestRowsShown;
+    public override string Name => "reward_chests_mixed_fit_five_on_results";
 }

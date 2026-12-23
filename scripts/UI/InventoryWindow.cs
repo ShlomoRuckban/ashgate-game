@@ -381,6 +381,14 @@ public partial class InventoryWindow : GatedPanel
         var max = Mathf.Max(1, count);
         var oldMax = (int)CountBox.MaxValue;
         if (oldMax == max) return;
+        // A count typed but not committed yet stays: Drop and Split apply it. Only the range follows, if that clamps nothing.
+        if (TypedCount() != (int)CountBox.Value && (int)CountBox.Value <= max && TypedCount() <= max)
+        {
+            var typed = CountBox.GetLineEdit().Text;
+            CountBox.MaxValue = max;
+            CountBox.GetLineEdit().Text = typed;
+            return;
+        }
         var value = (int)CountBox.Value >= oldMax || (int)CountBox.Value > max ? max : (int)CountBox.Value;
         // No value signal: this runs inside a redraw, and the signal would redraw again. Lowering the max first would clamp with one.
         if (max < oldMax) CountBox.SetValueNoSignal(value);

@@ -97,6 +97,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - The handlers catch `ObjectDisposedException` next to `OperationCanceledException`, since the autoload holding the service may leave the tree before the screen at exit.
   - **New scenarios:** `login_double_enter_create` and `login_item_read_debounce`. `login_item_reads` and `login_item_cache` moved their frames for the delay. `login_offline_room` now checks that the button does nothing while a login is out, then cancels an item read by leaving from the select view.
   - **Red-first:** without the empty-name guard, `login_double_enter_create` failed at frame 18; without the delay, `login_item_read_debounce` failed at frame 30; without the busy check, `login_offline_room` failed at frame 5.
+  - **Checks run** (through `tools/run-locked.sh`, on 8b2a8c6 with changed-files 0; logs in `build/m8.2d/r3/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 530 of 530 as expected.
   - **Live check:** `login_live_backend` passed on 5d09ebb, before the review rounds. Its phases (login, create a new name, delete, logout) don't reach the create-conflict branch that rounds 1 and 2 changed, and rounds 2 and 3 changed only the screen's own handling, not the calls it sends.
 - **Hand-offs:**
   - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.

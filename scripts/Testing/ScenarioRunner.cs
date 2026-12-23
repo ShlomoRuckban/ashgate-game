@@ -44,6 +44,15 @@ public partial class ScenarioRunner : Node
     private ulong _lastProcessFrame;
     private readonly HashSet<string> _held = [];
 
+    /// <summary>The step of the current frame to go on from: a WaitUntil holds the frame there.</summary>
+    private int _resumeIndex;
+    private ulong? _waitStartedMs;
+
+    private enum Outcome { Pass, Fail, Error }
+
+    /// <summary>Exit code of a scenario that couldn't set up what it tests, or left a child process running.</summary>
+    public const int ErrorExitCode = 2;
+
     public override void _Ready()
     {
         var args = OS.GetCmdlineUserArgs();
@@ -158,6 +167,7 @@ public partial class ScenarioRunner : Node
 
     public override void _PhysicsProcess(double delta)
     {
+        ScenarioChildren.PumpAll();
         switch (_phase)
         {
             case Phase.Loading:
@@ -198,7 +208,8 @@ public partial class ScenarioRunner : Node
                     Finish(false, $"frame {_context!.Frame + 1}: physics ticks are not in step with rendered frames; run with --fixed-fps 60 (tools/run-scenarios.sh does this)");
                     return;
                 }
-                _context!.Frame++;
+                // A WaitUntil holds the frame: the game ticks on, the timeline doesn't.
+                if (_waitStartedMs is null) _context!.Frame++;
                 RunFrame();
                 break;
         }
@@ -216,14 +227,31 @@ public partial class ScenarioRunner : Node
             return;
         }
 
-        foreach (var step in _script!.StepsAt(ctx.Frame).Where(s => !IsSentEarly(s)))
+        var steps = _script!.StepsAt(ctx.Frame).Where(s => !IsSentEarly(s)).ToList();
+        for (var i = _resumeIndex; i < steps.Count; i++)
         {
+            var step = steps[i];
+            if (step.Kind == ScenarioScript.StepKind.Wait)
+            {
+                if (Wait(step, ctx) is not { } waitDone)
+                {
+                    _resumeIndex = i;
+                    return;
+                }
+                if (waitDone.Message is { } timedOut)
+                {
+                    Finish(waitDone.Outcome, $"frame {ctx.Frame}: {timedOut}");
+                    return;
+                }
+                continue;
+            }
             if (RunStep(step, ctx) is { } failure)
             {
-                Finish(false, $"frame {ctx.Frame}: {failure}");
+                Finish(failure.Outcome, $"frame {ctx.Frame}: {failure.Message}");
                 return;
             }
         }
+        _resumeIndex = 0;
         if (ctx.Frame >= _script.EndFrame)
         {
             Finish(true, $"{ctx.Frame + 1} frames");
@@ -240,7 +268,7 @@ public partial class ScenarioRunner : Node
         {
             if (RunStep(step, ctx) is { } failure)
             {
-                Finish(false, $"frame {step.Frame}: {failure}");
+                Finish(failure.Outcome, $"frame {step.Frame}: {failure.Message}");
                 return;
             }
         }
@@ -248,8 +276,47 @@ public partial class ScenarioRunner : Node
 
     private static bool IsSentEarly(ScenarioScript.Step step) => ScenarioScript.IsSentEarly(step.Kind);
 
-    /// <summary>Runs one step; returns a failure message or null.</summary>
-    private string? RunStep(ScenarioScript.Step step, ScenarioContext ctx)
+    /// <summary>
+    /// One check of a WaitUntil: null while still waiting; a result with no message once the predicate holds; a
+    /// failure (or, for a setup wait, an error) once the real-time limit passed.
+    /// </summary>
+    private (string? Message, Outcome Outcome)? Wait(ScenarioScript.Step step, ScenarioContext ctx)
+    {
+        _waitStartedMs ??= Time.GetTicksMsec();
+        bool done;
+        try
+        {
+            done = step.Predicate!(ctx);
+        }
+        catch (ScenarioSetupError e)
+        {
+            _waitStartedMs = null;
+            return ($"{step.Label}: {e.Message}", Outcome.Error);
+        }
+        catch (ScenarioFailure e)
+        {
+            _waitStartedMs = null;
+            return ($"{step.Label}: {e.Message}", Outcome.Fail);
+        }
+        catch (Exception e)
+        {
+            _waitStartedMs = null;
+            return ($"{step.Label} threw {e.GetType().Name}: {e.Message}", Outcome.Fail);
+        }
+        // Real time on purpose: the wait is for another process, which runs at its own pace, not the scenario's.
+        var waited = (Time.GetTicksMsec() - _waitStartedMs.Value) / 1000.0;
+        if (done)
+        {
+            _waitStartedMs = null;
+            return (null, Outcome.Pass);
+        }
+        if (waited < step.TimeoutSeconds) return null;
+        _waitStartedMs = null;
+        return ($"timed out after {step.TimeoutSeconds:0.#} s waiting for: {step.Label}", step.Setup ? Outcome.Error : Outcome.Fail);
+    }
+
+    /// <summary>Runs one step; returns a failure (or a setup error) or null.</summary>
+    private (string Message, Outcome Outcome)? RunStep(ScenarioScript.Step step, ScenarioContext ctx)
     {
         try
         {
@@ -260,11 +327,11 @@ public partial class ScenarioRunner : Node
                     step.Run!(ctx);
                     break;
                 case ScenarioScript.StepKind.Check:
-                    if (!step.Predicate!(ctx)) return $"check failed: {step.Label}";
+                    if (!step.Predicate!(ctx)) return ($"check failed: {step.Label}", Outcome.Fail);
                     break;
                 case ScenarioScript.StepKind.Press:
                 case ScenarioScript.StepKind.Release:
-                    if (!InputMap.HasAction(step.Label)) return $"no input action '{step.Label}' in the InputMap";
+                    if (!InputMap.HasAction(step.Label)) return ($"no input action '{step.Label}' in the InputMap", Outcome.Fail);
                     var pressed = step.Kind == ScenarioScript.StepKind.Press;
                     SendAction(step.Label, pressed);
                     if (pressed) _held.Add(step.Label);
@@ -276,13 +343,17 @@ public partial class ScenarioRunner : Node
             }
             return null;
         }
+        catch (ScenarioSetupError s)
+        {
+            return ($"{step.Label}: {s.Message}", Outcome.Error);
+        }
         catch (ScenarioFailure f)
         {
-            return $"{step.Label}: {f.Message}";
+            return ($"{step.Label}: {f.Message}", Outcome.Fail);
         }
         catch (Exception e)
         {
-            return $"{step.Label} threw {e.GetType().Name}: {e.Message}";
+            return ($"{step.Label} threw {e.GetType().Name}: {e.Message}", Outcome.Fail);
         }
     }
 
@@ -305,10 +376,14 @@ public partial class ScenarioRunner : Node
         }
     }
 
-    private async void Finish(bool passed, string detail)
+    private void Finish(bool passed, string detail) => Finish(passed ? Outcome.Pass : Outcome.Fail, detail);
+
+    private async void Finish(Outcome outcome, string detail)
     {
         if (_phase == Phase.Finishing) return;
         _phase = Phase.Finishing;
+        // Before anything that awaits, so a child is stopped even if this run is cut short now.
+        var leftRunning = ScenarioChildren.StopAll();
 
         foreach (var action in _held) SendAction(action, false);
         _held.Clear();
@@ -330,16 +405,19 @@ public partial class ScenarioRunner : Node
         GC.WaitForPendingFinalizers();
 
         // Errors logged during the last tick, while saving screenshots or while freeing the scene.
-        if (passed && _errors!.FirstError is { } error)
+        if (outcome == Outcome.Pass && _errors!.FirstError is { } error)
         {
-            passed = false;
+            outcome = Outcome.Fail;
             detail = $"error logged: {error}";
         }
 
-        var line = $"{Tag} {_scenario!.Name}: {(passed ? "PASS" : "FAIL")} ({detail})";
-        if (passed) GD.Print(line);
+        var line = $"{Tag} {_scenario!.Name}: {outcome.ToString().ToUpperInvariant()} ({detail})";
+        if (outcome == Outcome.Pass) GD.Print(line);
         else GD.PrintErr(line);
-        GetTree().Quit(passed ? 0 : 1);
+        // A child left running is a harness error, whatever the scenario's result.
+        foreach (var pid in leftRunning) GD.PrintErr($"{Tag} LEFT RUNNING: server pid {pid}");
+        var code = leftRunning.Count > 0 || outcome == Outcome.Error ? ErrorExitCode : outcome == Outcome.Pass ? 0 : 1;
+        GetTree().Quit(code);
     }
 
     /// <summary>Fails before any scenario runs (bad arguments or a broken timeline).</summary>
@@ -347,6 +425,7 @@ public partial class ScenarioRunner : Node
     {
         _phase = Phase.Finishing;
         GD.PrintErr($"{Tag} FAIL ({message})");
+        foreach (var pid in ScenarioChildren.StopAll()) GD.PrintErr($"{Tag} LEFT RUNNING: server pid {pid}");
         GetTree().Quit(1);
     }
 

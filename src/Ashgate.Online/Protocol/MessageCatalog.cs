@@ -35,6 +35,8 @@ public enum MessageDirection
 public sealed record MessageType(MessageKind Kind, int MaxBytes, MessageDirection Direction, Func<PacketReader, IMessage?> Read)
 {
     public bool ClientMaySend => Direction != MessageDirection.ServerToClient;
+
+    public bool ServerMaySend => Direction != MessageDirection.ClientToServer;
 }
 
 /// <summary>The message kinds a build knows, by id.</summary>

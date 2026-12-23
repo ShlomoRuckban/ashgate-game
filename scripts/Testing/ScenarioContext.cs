@@ -34,6 +34,10 @@ public sealed class ScenarioContext(SceneTree tree, Node scene)
     [DoesNotReturn]
     public static void Fail(string message) => throw new ScenarioFailure(message);
 
+    /// <summary>Ends the scenario as an ERROR: what it tests couldn't be set up (a server didn't start, no connection).</summary>
+    [DoesNotReturn]
+    public static void SetupError(string message) => throw new ScenarioSetupError(message);
+
     public void Log(string message) => GD.Print($"[scenario] frame {Frame}: {message}");
 
     internal System.Action<string>? ScreenshotHandler { get; set; }

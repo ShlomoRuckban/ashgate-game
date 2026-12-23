@@ -1,0 +1,211 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Godot;
+
+namespace Ashgate.Testing;
+
+/// <summary>
+/// A server child process a scenario starts: the same executable, headless, on a free localhost port, with its own
+/// configuration file. Its output is read through pipes (never mixed into the scenario's log, so its error lines
+/// can't fail the run) and kept as lines. Every started process is registered with <see cref="ScenarioChildren"/>,
+/// which the runner stops when the scenario ends, also after a failure or timeout; the server also gets
+/// <c>--exit-with-parent</c>, so it stops on its own if this run is killed.
+/// </summary>
+public sealed class ServerProcess
+{
+    private const int ReadChunk = 4096;
+
+    private readonly FileAccess _stdio;
+    private readonly FileAccess _stderr;
+    private readonly StringBuilder _partialOut = new();
+    private readonly StringBuilder _partialErr = new();
+    private readonly List<string> _lines = [];
+    private readonly string _configFile;
+    private bool _closed;
+
+    private ServerProcess(int pid, int port, string configFile, FileAccess stdio, FileAccess stderr)
+    {
+        Pid = pid;
+        Port = port;
+        _configFile = configFile;
+        _stdio = stdio;
+        _stderr = stderr;
+    }
+
+    public int Pid { get; }
+    public int Port { get; }
+
+    /// <summary>Everything the server printed so far, stdout and stderr, one entry per line.</summary>
+    public IReadOnlyList<string> Lines => _lines;
+
+    /// <summary>Whether the process is still running. Godot only knows its own children (and forgets a killed one), so this is for processes this run started.</summary>
+    public bool Running => OS.IsProcessRunning(Pid);
+
+    public int ExitCode => OS.GetProcessExitCode(Pid);
+
+    public bool Ready => _lines.Contains($"Ashgate server OK {Port}");
+
+    /// <summary>
+    /// Starts a town server with <paramref name="configJson"/> as its configuration (<c>{port}</c> is replaced by
+    /// the port). <paramref name="port"/> null picks a free one. The server stops when <paramref name="parentPid"/>
+    /// exits (default: this run). Returns null with <paramref name="error"/> when the process can't be started (a
+    /// setup error).
+    /// </summary>
+    public static ServerProcess? StartTown(string configJson, out string? error, int? port = null, int? parentPid = null)
+    {
+        error = null;
+        var chosen = port ?? FreeUdpPort();
+        var dir = "user://scenario_servers";
+        DirAccess.MakeDirRecursiveAbsolute(dir);
+        var configFile = ProjectSettings.GlobalizePath($"{dir}/town_{chosen}_{Time.GetTicksUsec()}.json");
+        System.IO.File.WriteAllText(configFile, configJson.Replace("{port}", chosen.ToString()));
+
+        var args = new List<string> { "--headless" };
+        // From the editor binary the child needs the project; an export carries it.
+        if (!OS.HasFeature("template")) args.AddRange(["--path", ProjectSettings.GlobalizePath("res://")]);
+        args.AddRange(["--", "--server", "town", "--config", configFile, "--exit-with-parent", (parentPid ?? OS.GetProcessId()).ToString()]);
+
+        var result = OS.ExecuteWithPipe(OS.GetExecutablePath(), args.ToArray(), false);
+        if (result.Count == 0 || !result.ContainsKey("pid"))
+        {
+            error = $"could not start {OS.GetExecutablePath()} as a server";
+            System.IO.File.Delete(configFile);
+            return null;
+        }
+        var process = new ServerProcess(result["pid"].AsInt32(), chosen, configFile,
+            result["stdio"].As<FileAccess>(), result["stderr"].As<FileAccess>());
+        ScenarioChildren.Add(process);
+        GD.Print($"[scenario] started server pid {process.Pid} on port {chosen}");
+        return process;
+    }
+
+    /// <summary>Reads what the server printed since the last call. The runner calls it every frame, so the pipes never fill.</summary>
+    public void Pump()
+    {
+        if (_closed) return;
+        Drain(_stdio, _partialOut);
+        Drain(_stderr, _partialErr);
+    }
+
+    /// <summary>Writes one line to the server's standard input (a command such as <c>quit</c> or a test routine).</summary>
+    public void Send(string line)
+    {
+        if (_closed) return;
+        _stdio.StoreString(line + "\n");
+        _stdio.Flush();
+    }
+
+    /// <summary>The first line holding <paramref name="text"/>, or null.</summary>
+    public string? LineWith(string text) => _lines.FirstOrDefault(l => l.Contains(text, StringComparison.Ordinal));
+
+    /// <summary>The last line starting with <paramref name="prefix"/>, or null.</summary>
+    public string? LastLineStartingWith(string prefix) => _lines.LastOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal));
+
+    /// <summary>Kills the process if it still runs and closes the pipes; true when it is gone afterwards (checked by the OS, not Godot's list).</summary>
+    public bool Stop()
+    {
+        Pump();
+        if (OS.IsProcessRunning(Pid)) OS.Kill(Pid);
+        if (!_closed)
+        {
+            _closed = true;
+            _stdio.Close();
+            _stderr.Close();
+            try
+            {
+                System.IO.File.Delete(_configFile);
+            }
+            catch (System.IO.IOException)
+            {
+            }
+        }
+        return IsGone(Pid);
+    }
+
+    /// <summary>Whether no process with this id runs, asked of the OS (Godot's own check forgets a process once it killed it).</summary>
+    public static bool IsGone(int pid)
+    {
+        try
+        {
+            using var p = System.Diagnostics.Process.GetProcessById(pid);
+            // A killed process can take a moment to go.
+            return p.WaitForExit(5000);
+        }
+        catch (ArgumentException)
+        {
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return true;
+        }
+    }
+
+    private void Drain(FileAccess pipe, StringBuilder partial)
+    {
+        while (true)
+        {
+            var chunk = pipe.GetBuffer(ReadChunk);
+            if (chunk.Length == 0) return;
+            partial.Append(Encoding.UTF8.GetString(chunk));
+            var text = partial.ToString();
+            var lastBreak = text.LastIndexOf('\n');
+            if (lastBreak < 0) continue;
+            foreach (var line in text[..lastBreak].Split('\n')) _lines.Add(line.TrimEnd('\r'));
+            partial.Clear().Append(text[(lastBreak + 1)..]);
+            if (chunk.Length < ReadChunk) return;
+        }
+    }
+
+    private static int FreeUdpPort()
+    {
+        using var probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;
+    }
+}
+
+/// <summary>The child processes of the running scenario, stopped by the runner when the scenario ends.</summary>
+public static class ScenarioChildren
+{
+    private static readonly List<ServerProcess> Processes = [];
+    private static readonly List<(int Pid, string What)> Others = [];
+
+    public static IReadOnlyList<ServerProcess> All => Processes;
+
+    public static void Add(ServerProcess process) => Processes.Add(process);
+
+    /// <summary>Another child process (started with <c>OS.CreateProcess</c>) to stop with the scenario.</summary>
+    public static void AddOther(int pid, string what) => Others.Add((pid, what));
+
+    public static void PumpAll()
+    {
+        foreach (var p in Processes) p.Pump();
+    }
+
+    /// <summary>Stops every child; returns the ids still running afterwards (each a scenario error).</summary>
+    public static List<int> StopAll()
+    {
+        var left = new List<int>();
+        foreach (var p in Processes)
+        {
+            var gone = p.Stop();
+            // The server's output, prefixed so none of its lines reads as this run's own error.
+            foreach (var line in p.Lines) GD.Print($"[scenario] server {p.Pid} | {line}");
+            if (gone) GD.Print($"[scenario] stopped server pid {p.Pid}");
+            else left.Add(p.Pid);
+        }
+        Processes.Clear();
+        foreach (var (pid, what) in Others)
+        {
+            if (OS.IsProcessRunning(pid)) OS.Kill(pid);
+            if (ServerProcess.IsGone(pid)) GD.Print($"[scenario] stopped {what} pid {pid}");
+            else left.Add(pid);
+        }
+        Others.Clear();
+        return left;
+    }
+}

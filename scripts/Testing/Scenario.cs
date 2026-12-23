@@ -52,6 +52,9 @@ public abstract class Scenario
 /// <summary>Thrown by <see cref="ScenarioContext.Fail"/> to fail the running scenario.</summary>
 public sealed class ScenarioFailure(string message) : Exception(message);
 
+/// <summary>Thrown by <see cref="ScenarioContext.SetupError"/>: the scenario couldn't set up what it tests (an ERROR, not a pass or fail).</summary>
+public sealed class ScenarioSetupError(string message) : Exception(message);
+
 /// <summary>
 /// A frame-indexed timeline. Frame 0 runs right after the scene is ready and
 /// before any gameplay physics tick; steps at frame N see the game after N
@@ -59,9 +62,10 @@ public sealed class ScenarioFailure(string message) : Exception(message);
 /// </summary>
 public sealed class ScenarioScript
 {
-    public enum StepKind { Action, Press, Release, MouseMotion, Check, Screenshot }
+    public enum StepKind { Action, Press, Release, MouseMotion, Check, Screenshot, Wait }
 
-    public sealed record Step(int Frame, StepKind Kind, string Label, Action<ScenarioContext>? Run, Func<ScenarioContext, bool>? Predicate);
+    public sealed record Step(int Frame, StepKind Kind, string Label, Action<ScenarioContext>? Run, Func<ScenarioContext, bool>? Predicate,
+        double TimeoutSeconds = 0, bool Setup = false);
 
     private readonly List<Step> _steps = [];
     private int? _endFrame;
@@ -104,6 +108,19 @@ public sealed class ScenarioScript
     /// </summary>
     public ScenarioScript MouseMotion(int frame, Godot.Vector2 relative) =>
         Add(new Step(frame, StepKind.MouseMotion, $"mouse {relative}", _ => ScenarioRunner.SendMouseMotion(relative), null));
+
+    /// <summary>
+    /// Holds the timeline on <paramref name="frame"/> until the predicate is true, checked once per physics tick (the
+    /// game keeps running meanwhile), for something outside the game's clock such as another process. After
+    /// <paramref name="timeoutSeconds"/> of real time it fails, or, with <paramref name="setup"/>, ends the scenario as
+    /// an ERROR (the setup didn't work, so nothing was tested). Later frame numbers then count scenario steps, not
+    /// physics ticks since the scene loaded.
+    /// </summary>
+    public ScenarioScript WaitUntil(int frame, string description, Func<ScenarioContext, bool> predicate, double timeoutSeconds, bool setup = false)
+    {
+        if (timeoutSeconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutSeconds), "Wait for a positive time.");
+        return Add(new Step(frame, StepKind.Wait, description, null, predicate, timeoutSeconds, setup));
+    }
 
     /// <summary>Fails the scenario with <paramref name="description"/> if the predicate is false.</summary>
     public ScenarioScript Check(int frame, string description, Func<ScenarioContext, bool> predicate) =>

@@ -7,6 +7,7 @@ config/name="Ashgate"
 config/description="Working title. Original dark-fantasy action MMO prototype."
 run/main_scene="res://scenes/Main.tscn"
 config/features=PackedStringArray("4.8", "C#", "Forward Plus")
+run/flush_stdout_on_print=true
 
 [ashgate]
 
@@ -27,6 +28,8 @@ SkillWindow="*res://scripts/UI/SkillWindow.cs"
 InventoryWindow="*res://scripts/UI/InventoryWindow.cs"
 HitPipeline="*res://scripts/Hits/HitPipeline.cs"
 HitFeedback="*res://scripts/Feedback/HitFeedback.cs"
+OnlineConnection="*res://scripts/Online/ClientConnection.cs"
+ServerBoot="*res://scripts/Online/ServerBoot.cs"
 
 [dotnet]
 

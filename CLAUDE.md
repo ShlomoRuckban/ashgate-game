@@ -60,6 +60,18 @@ dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ash
 
 Scenario tests: see "Scenarios" below.
 
+Town server (M8.1b, ADR 0005), from the editor build or the `Windows Server` export:
+
+```bash
+"$GODOT" --headless --path . -- --server town --config <file>   # prints "Ashgate server OK <port>"; type quit to stop
+"$GODOT" --headless --path . --export-release "Windows Server" build/windows-server/AshgateServer.exe
+build/windows-server/AshgateServer.exe --headless -- --server town --config <file>   # Ctrl+C stops it cleanly
+```
+
+On Windows, Ctrl+C stops a server cleanly only without Godot's console wrapper (`*.console.exe`, including `$GODOT` above): the wrapper has no Ctrl+C handler, so it exits and its job kills the server at once (checked with Godot 4.8). The `Windows Server` preset therefore exports no wrapper; stop an editor-build server with `quit`.
+
+The configuration is a JSON file outside the repo, for example `{ "port": 24650, "bind_address": "127.0.0.1", "store": "memory" }`. Settings: `port` (default 24650), `bind_address` (default `127.0.0.1`, so only this PC connects; `"*"` or an IP opens it to others), `store` (`memory`, or `backend` with `backend_url` and `key_file`, the path of a file holding the game-server key), and the limits `max_peers`, `handshake_timeout_ticks`, `leaving_timeout_ticks`. Each missing value falls back with a printed line; a bad one stops the start with a message naming it. Never commit a configuration or key file, and keep both out of `res://` (an export would ship them). The client connects to the address and port in `user://online.json` (`{ "address": "127.0.0.1", "port": 24650 }`, the defaults).
+
 Several worktrees on this PC share one machine. Run every build, `dotnet test` and Godot run as `tools/run-locked.sh <command...>` (SR's shared lock, 2026-12-19; which commands use it is the orchestrator's choice): it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it), clears a lock once its owner and the owner's command are both gone, and stops with an error after 60 min of waiting (`ASHGATE_LOCK_WAIT_MIN`). Its `run-locked: start` and `end` lines name the commit and the count of uncommitted files, which `test-runner` checks in a worker's logs. Waiting can take up to 60 min, so run every locked command in the background with a timeout of 7200000 ms and `2>&1` (its error lines go to stderr). Exit 75 means the wait timed out, not a test failure.
 
 ## Backend client
@@ -115,6 +127,8 @@ public sealed class DodgeScenario : Scenario
 - Self-tests that must fail set `ExpectFailure => true`. The script expects exit code 1 and a failed check for them (`selftest_fail` proves failures are reported).
 - The global RNG is seeded with `ScenarioRunner.RandomSeed` before the scene loads. Gameplay timing must use `delta` or tick counts, never wall-clock time (`Time.GetTicksMsec`): scenarios run much faster than real time.
 - Every run boots `Main` first, then switches to the scenario's scene (a fresh instance, even if it is `Main.tscn`). Anything `Main` sets up globally in `_Ready` is still there when the scenario starts.
+- `WaitUntil(frame, description, predicate, timeoutSeconds, setup)` holds the timeline on that frame until the predicate is true (checked every physics tick; the game runs on), for things outside the game's clock such as a server process. It fails after `timeoutSeconds` of real time; with `setup: true` it ends as an ERROR instead. `ScenarioContext.SetupError("why")` ends the scenario as an ERROR at once. An ERROR (exit code 2, `ERROR` in `tools/run-scenarios.sh`) means the setup didn't work, so nothing was tested. After a wait, frame numbers count scenario steps, not physics ticks since the scene loaded.
+- Online scenarios (`scripts/Scenarios/OnlineScenarios.cs`, debug builds only) start servers with `ServerProcess.StartTown(config, out error)`: the same executable, headless, on a free localhost port, its output read through pipes into `Lines` (it never reaches the scenario's log). The runner stops every child when the scenario ends, also after a failure, and prints `stopped server pid N`; one still running afterwards prints `LEFT RUNNING` and makes the run an ERROR. The server also gets `--exit-with-parent`, so a killed test run leaves none behind. `ServerRoutines` (debug builds only) is the server's test routine hook: a scenario writes `routine <name>` to the server's standard input and reads the `[server] routine <name> ok ...` line; tasks add the routines they need.
 
 ## Windows build
 

@@ -1,0 +1,76 @@
+using System.Text.Json;
+
+namespace Ashgate.Online.Hosting;
+
+/// <summary>Where the client connects (<c>user://online.json</c>).</summary>
+public sealed record ClientConfig
+{
+    public const string DefaultAddress = "127.0.0.1";
+
+    /// <summary>The longest host name DNS allows.</summary>
+    public const int MaxAddressLength = 253;
+
+    public string Address { get; init; } = DefaultAddress;
+    public int Port { get; init; } = OnlinePorts.DefaultTownPort;
+}
+
+/// <summary>
+/// Reads the client's connection file. The client always starts: a missing file, a missing value or a bad one takes
+/// its fallback, each with a note.
+/// </summary>
+public static class ClientConfigReader
+{
+    public const string Address = "address";
+    public const string Port = "port";
+
+    /// <summary><paramref name="json"/> null means there is no file.</summary>
+    public static ClientConfig Parse(string? json, string source, out IReadOnlyList<string> notes)
+    {
+        var lines = new List<string>();
+        notes = lines;
+        var fallback = new ClientConfig();
+        if (json is null)
+        {
+            lines.Add($"no {source}; connecting to {fallback.Address}:{fallback.Port}");
+            return fallback;
+        }
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(json, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
+        }
+        catch (JsonException)
+        {
+            lines.Add($"{source} is not valid JSON; connecting to {fallback.Address}:{fallback.Port}");
+            return fallback;
+        }
+        using (doc)
+        {
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                lines.Add($"{source} must hold one JSON object; connecting to {fallback.Address}:{fallback.Port}");
+                return fallback;
+            }
+            var root = doc.RootElement;
+
+            var address = fallback.Address;
+            if (!root.TryGetProperty(Address, out var a) || a.ValueKind == JsonValueKind.Null)
+                lines.Add($"{source}: no {Address}; using {address}");
+            else if (a.ValueKind == JsonValueKind.String && a.GetString()?.Trim() is { Length: > 0 and <= ClientConfig.MaxAddressLength } text
+                     && !text.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)))
+                address = text;
+            else
+                lines.Add($"{source}: {Address} is not a host name or IP address; using {address}");
+
+            var port = fallback.Port;
+            if (!root.TryGetProperty(Port, out var p) || p.ValueKind == JsonValueKind.Null)
+                lines.Add($"{source}: no {Port}; using {port}");
+            else if (p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var value) && value is >= 1 and <= 65535)
+                port = value;
+            else
+                lines.Add($"{source}: {Port} is not a port (1 to 65535); using {port}");
+
+            return new ClientConfig { Address = address, Port = port };
+        }
+    }
+}

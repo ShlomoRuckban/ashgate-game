@@ -330,7 +330,7 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
             })
             .WaitUntil(3, "the silent client was timed out, force-closed and forgotten", RoutineBecomes(() => _server!, "leftovers", "ok 0 0 0"), NetSeconds)
             .Check(4, "it was force-closed (the raw client never heard the disconnect)", _ => _raw!.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Connected)
-            .Check(4, "the server logged the handshake timeout and the leaving timeout", _ =>
+            .Check(4, "the server logged the handshake timeout or the leaving timeout", _ =>
                 _server!.LineWith("HandshakeTimeout") is not null || _server.LineWith("LeavingTimeout") is not null)
             .At(4, ctx =>
             {

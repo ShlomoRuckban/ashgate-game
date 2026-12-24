@@ -11,6 +11,7 @@ config/features=PackedStringArray("4.8", "C#", "Forward Plus")
 [ashgate]
 
 backend/base_url="http://127.0.0.1:5277/"
+steam/app_id=480
 window/min_size=Vector2i(1152, 648)
 
 [autoload]
@@ -18,6 +19,7 @@ window/min_size=Vector2i(1152, 648)
 InputBindings="*res://scripts/Controls/InputBindings.cs"
 ScenarioRunner="*res://scripts/Testing/ScenarioRunner.cs"
 AccountHost="*res://scripts/Login/AccountHost.cs"
+SteamHost="*res://scripts/Steam/SteamHost.cs"
 DevTools="*res://scripts/Dev/DevTools.cs"
 SystemMenu="*res://scripts/UI/SystemMenu.cs"
 RevivePanel="*res://scripts/UI/RevivePanel.cs"

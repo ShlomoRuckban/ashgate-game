@@ -49,7 +49,7 @@ public partial class HitFeedback : Node
     public override void _Ready()
     {
         ProcessPhysicsPriority = PhysicsPriority;
-        if (OS.GetCmdlineUserArgs().Contains("--scenario")) ShakeEnabled = false;
+        if (Testing.ScenarioRunner.IsTestRun) ShakeEnabled = false;
         LoadData();
         _pipeline = HitPipeline.Instance;
         if (_pipeline is null)

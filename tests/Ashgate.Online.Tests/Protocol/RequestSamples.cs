@@ -42,6 +42,8 @@ internal static class RequestSamples
         new RequestResultMessage(4, RequestKind.Split, RequestRefusal.ItemFrozen, FreezeReason.Trade, 12, -1, null, []),
         new RequestResultMessage(5, RequestKind.Enhance, RequestRefusal.None, FreezeReason.None, 13, -1, new EnhanceOutcome(false, 6, 5, 4), []),
         new RequestResultMessage(6, RequestKind.OpenChest, RequestRefusal.None, FreezeReason.None, 14, -1, null, [Item(20), Item(21) with { Count = 7, Level = 0 }]),
+        new RequestResultMessage(7, RequestKind.Equip, RequestRefusal.Unusable, FreezeReason.None, 15, -1, null, []),
+        new RequestResultMessage(8, RequestKind.OpenChest, RequestRefusal.ChestCap, FreezeReason.None, 16, -1, null, []),
         new ItemStateMessage(0, [], [], [], 0),
         new ItemStateMessage(9, [new SlotItem(0, Item(1)), new SlotItem(4, Item(2))], [new WornItem("head", Item(3))], [new SlotItem(2, Item(4))], 3),
         new SkillStateMessage(0, 1, 0, 0, null, [], new string?[9]),
@@ -54,7 +56,7 @@ internal static class RequestSamples
     [
         new PlayerRequestMessage(uint.MaxValue, new PickModifierRequest(Id('s'), Id('m'))),
         new RequestResultMessage(uint.MaxValue, RequestKind.OpenChest, RequestRefusal.Unmapped, FreezeReason.DungeonStart, long.MaxValue, int.MaxValue,
-            new EnhanceOutcome(true, 49, EnhancementTuning.MaxMaxLevel, int.MaxValue),
+            new EnhanceOutcome(true, EnhancementTuning.MaxMaxLevel, EnhancementTuning.MaxMaxLevel, int.MaxValue),
             [.. Enumerable.Range(0, RequestResultMessage.MaxOpenedItems).Select(i => Full(i))]),
         new ItemStateMessage(long.MaxValue,
             [.. Enumerable.Range(0, ItemTuning.MaxInventorySlots).Select(i => new SlotItem(i, Full(i)))],

@@ -39,6 +39,7 @@ public class RefusalMapTests
         Assert.Equal(RefusalMap.From(ItemRefusal.RunActive), RefusalMap.From(SkillTreeResult.RunActive));
         Assert.Equal(RefusalMap.From(ItemRefusal.LevelTooLow), RefusalMap.From(SkillTreeResult.LevelTooLow));
         Assert.Equal(RefusalMap.From(SkillTreeResult.NotLearned), RefusalMap.From(SkillbarResult.NotLearned));
+        Assert.Equal(RefusalMap.From(ItemRefusal.Unusable), RefusalMap.From(EnhanceRefusal.Unusable));
     }
 
     [Fact]
@@ -48,6 +49,7 @@ public class RefusalMapTests
         Assert.Equal(1, (byte)RequestRefusal.RateLimited);
         Assert.Equal(3, (byte)RequestRefusal.ItemFrozen);
         Assert.Equal(35, (byte)RequestRefusal.RunActive);
+        Assert.Equal(40, (byte)RequestRefusal.ChestCap);
         Assert.Equal(53, (byte)RequestRefusal.NotEnoughMaterials);
         Assert.Equal(72, (byte)RequestRefusal.NotABranch);
         Assert.Equal(82, (byte)RequestRefusal.SlotAlreadyEmpty);

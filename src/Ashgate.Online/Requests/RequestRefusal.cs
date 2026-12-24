@@ -58,6 +58,12 @@ public enum RequestRefusal : byte
     ThrowLimit = 37,
     NoGroundHere = 38,
 
+    /// <summary>A stored item that doesn't fit the current data (a loaded character's): it stays as stored and can't be used.</summary>
+    Unusable = 39,
+
+    /// <summary>The player already holds the most unopened reward chests.</summary>
+    ChestCap = 40,
+
     // Enhancement rules (EnhanceRefusal) not shared with the item rules.
     MaxLevel = 50,
     NoChance = 51,
@@ -130,6 +136,8 @@ public static class RefusalMap
         ItemRefusal.NoSuchChest => RequestRefusal.NoSuchChest,
         ItemRefusal.ThrowLimit => RequestRefusal.ThrowLimit,
         ItemRefusal.NoGroundHere => RequestRefusal.NoGroundHere,
+        ItemRefusal.Unusable => RequestRefusal.Unusable,
+        ItemRefusal.ChestCap => RequestRefusal.ChestCap,
         _ => RequestRefusal.Unmapped,
     };
 
@@ -146,6 +154,7 @@ public static class RefusalMap
         EnhanceRefusal.NoChance => RequestRefusal.NoChance,
         EnhanceRefusal.UnknownMaterial => RequestRefusal.UnknownMaterial,
         EnhanceRefusal.NotEnoughMaterials => RequestRefusal.NotEnoughMaterials,
+        EnhanceRefusal.Unusable => RequestRefusal.Unusable,
         _ => RequestRefusal.Unmapped,
     };
 

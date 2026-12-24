@@ -19,6 +19,7 @@ public class MessageCodecTests
         new Pong(7, 100, 160),
         new Disconnect(DisconnectReason.ClientQuit, ""),
         new Disconnect(DisconnectReason.ProtocolError, "héllo ✓"),
+        .. RequestSamples.Ordinary,
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -34,6 +35,7 @@ public class MessageCodecTests
         new Ping(uint.MaxValue, long.MaxValue),
         new Pong(uint.MaxValue, long.MaxValue, long.MaxValue),
         new Disconnect(DisconnectReason.ServerShutdown, new string('x', Disconnect.MaxDetailBytes)),
+        .. RequestSamples.Largest,
     ];
 
     private static byte[] Encode(IMessage m)
@@ -85,7 +87,7 @@ public class MessageCodecTests
 
     [Theory]
     [InlineData((byte)0)]
-    [InlineData((byte)7)]
+    [InlineData((byte)11)]
     [InlineData((byte)255)]
     public void An_unknown_kind_is_refused(byte kind) =>
         Assert.Equal(RefusalReason.UnknownKind, MessageCodec.Decode(new byte[] { kind, 1, 2, 3 }).Refusal);

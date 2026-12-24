@@ -878,7 +878,7 @@ public class PartyRegistryTests
         Assert.False(_parties.BeginLaunch(id, 0));
         Assert.True(_parties.BeginLaunch(id, start));
         Assert.False(_parties.BeginLaunch(id, start));
-        Assert.Empty(_parties.TakeEvents().Where(e => e.Kind == PartyEventKind.StartCancelled));
+        Assert.DoesNotContain(_parties.TakeEvents(), e => e.Kind == PartyEventKind.StartCancelled);
     }
 
     [Fact]

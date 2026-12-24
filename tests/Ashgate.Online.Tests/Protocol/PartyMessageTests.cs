@@ -51,14 +51,14 @@ public class PartyMessageTests
     public void A_state_with_one_member_too_many_or_members_without_a_party_is_refused()
     {
         var over = Enumerable.Range(1, PartyLimits.MaxMaxMembers + 1).Select(i => new PartyMemberEntry(i, "a", MemberPlace.Town, false, false)).ToList();
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, 1, PartyPhase.Open, over)));
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, 0, PartyPhase.Open, over.Take(2).ToList())));
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, 1, PartyPhase.Open, over.Take(1).ToList())));
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, 0, PartyPhase.ReadyCheck, [])));
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, 3, PartyPhase.Open, [])));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, 1, PartyPhase.Open, 0, over)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, 0, PartyPhase.Open, 0, over.Take(2).ToList())));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, 1, PartyPhase.Open, 0, over.Take(1).ToList())));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, 0, PartyPhase.ReadyCheck, 1, [])));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, 3, PartyPhase.Open, 0, [])));
 
         // A count byte past the limit on the wire (party id and leader set, so only the count is wrong).
-        var packet = Encode(new PartyStateMessage(0, 0, PartyPhase.Open, []));
+        var packet = Encode(new PartyStateMessage(0, 0, PartyPhase.Open, 0, []));
         packet[1] = 1;
         packet[9] = 1;
         packet[^1] = PartyLimits.MaxMaxMembers + 1;
@@ -68,7 +68,7 @@ public class PartyMessageTests
     [Fact]
     public void A_state_flag_other_than_0_or_1_is_out_of_range()
     {
-        var packet = Encode(new PartyStateMessage(2, 3, PartyPhase.Open,
+        var packet = Encode(new PartyStateMessage(2, 3, PartyPhase.Open, 0,
             [new PartyMemberEntry(3, "a", MemberPlace.Town, false, false), new PartyMemberEntry(4, "b", MemberPlace.Town, false, false)]));
         packet[^1] = 2;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
@@ -78,11 +78,26 @@ public class PartyMessageTests
     public void The_leader_must_be_one_of_the_members_both_ways()
     {
         PartyMemberEntry[] two = [new(3, "a", MemberPlace.Town, false, false), new(4, "b", MemberPlace.Town, false, false)];
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(2, 5, PartyPhase.Open, two)));
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(2, 0, PartyPhase.Open, two)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(2, 5, PartyPhase.Open, 0, two)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(2, 0, PartyPhase.Open, 0, two)));
 
-        var packet = Encode(new PartyStateMessage(2, 4, PartyPhase.Open, two));
+        var packet = Encode(new PartyStateMessage(2, 4, PartyPhase.Open, 0, two));
         packet[9] = 5;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
+    public void The_start_id_is_set_exactly_when_a_check_or_start_runs_both_ways()
+    {
+        PartyMemberEntry[] two = [new(3, "a", MemberPlace.Town, false, false), new(4, "b", MemberPlace.Town, false, false)];
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(2, 3, PartyPhase.ReadyCheck, 0, two)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(2, 3, PartyPhase.Starting, -1, two)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(2, 3, PartyPhase.Open, 7, two)));
+        Assert.Null(EncodeRefusal(new PartyStateMessage(2, 3, PartyPhase.Starting, 7, two)));
+
+        // Open with a start id on the wire: the 8 start id bytes follow the phase byte at 17.
+        var packet = Encode(new PartyStateMessage(2, 3, PartyPhase.Open, 0, two));
+        packet[18] = 7;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
     }
 

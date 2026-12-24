@@ -11,7 +11,7 @@ public readonly record struct PartyMemberState(long Player, MemberPlace Place, b
 /// from a dungeon. Players are server player ids; a player the registry hasn't seen go into a dungeon is in town. Every
 /// action takes the server tick and returns why it was refused (<see cref="PartyRefusal.None"/> when done); what it changed
 /// is queued for <see cref="TakeEvents"/>, in the order it happened. Members are kept in join order; when the leader leaves,
-/// the lead passes to the longest-standing connected member.
+/// the lead passes to the longest-standing connected member, or to a dropped one when nobody else is left.
 /// </summary>
 public sealed class PartyRegistry : IPartyLookup
 {
@@ -178,7 +178,7 @@ public sealed class PartyRegistry : IPartyLookup
         }
         Join(party, invitee);
         Emit(new PartyEvent(PartyEventKind.Joined, PublicId(party), invitee, inviter));
-        CancelWhere(i => i.Invitee == invitee || i.Inviter == invitee, PartyReason.JoinedParty);
+        CancelWhere(i => i.Invitee == invitee || i.Inviter == invitee, PartyReason.JoinedParty, invitee, tick);
         return PartyRefusal.None;
     }
 
@@ -322,7 +322,7 @@ public sealed class PartyRegistry : IPartyLookup
     /// </summary>
     public void Disconnected(long player, long tick)
     {
-        CancelWhere(i => i.Inviter == player || i.Invitee == player, PartyReason.Disconnected);
+        CancelWhere(i => i.Inviter == player || i.Invitee == player, PartyReason.Disconnected, player, tick);
         if (!_partyOf.TryGetValue(player, out var party)) return;
         var member = party.Find(player)!;
         if (_inDungeon.Contains(player))
@@ -429,11 +429,13 @@ public sealed class PartyRegistry : IPartyLookup
         Emit(new PartyEvent(PartyEventKind.InviteExpired, PartyIdOf(invite.Inviter), invite.Invitee, invite.Inviter));
     }
 
-    private void CancelWhere(Predicate<PendingInvite> match, PartyReason reason)
+    /// <summary>Cancels the matching invites; one whose inviter is <paramref name="cause"/> starts the pair's re-invite cooldown, like a decline.</summary>
+    private void CancelWhere(Predicate<PendingInvite> match, PartyReason reason, long cause = 0, long tick = 0)
     {
         foreach (var invite in _invites.FindAll(match))
         {
             _invites.Remove(invite);
+            if (cause != 0 && invite.Inviter == cause) _reinviteAfter[(invite.Inviter, invite.Invitee)] = tick + _limits.ReinviteCooldownTicks;
             Emit(new PartyEvent(PartyEventKind.InviteCancelled, PartyIdOf(invite.Inviter), invite.Invitee, invite.Inviter, reason));
         }
     }
@@ -456,7 +458,7 @@ public sealed class PartyRegistry : IPartyLookup
             if (party.Phase != PartyPhase.Open) CancelStart(party, player, reason, tick);
             return;
         }
-        CancelWhere(i => i.Inviter == player, reason);
+        CancelWhere(i => i.Inviter == player, reason, player, tick);
         if (party.Phase != PartyPhase.Open) CancelStart(party, player, reason, tick);
         party.Members.RemoveAll(m => m.Player == player);
         _partyOf.Remove(player);

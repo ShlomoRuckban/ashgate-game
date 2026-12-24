@@ -1,3 +1,4 @@
+using Ashgate.Online.Chat;
 using Ashgate.Online.Parties;
 
 namespace Ashgate.Online.Tests.Parties;
@@ -781,11 +782,45 @@ public class PartyRegistryTests
     {
         Pair(A, B);
         Pair(A, C);
-        var rules = new Ashgate.Online.Chat.ChatRules(Ashgate.Online.Chat.ChatPlace.Town, _parties);
-        var result = rules.Send(new Ashgate.Online.Chat.ChatSender(B, "b"), Ashgate.Online.Chat.ChatChannel.Party, "ready?", new Ashgate.Online.Chat.ChatContext(_tick));
+        var rules = new ChatRules(ChatPlace.Town, _parties);
+        var result = rules.Send(new ChatSender(B, "b"), ChatChannel.Party, "ready?", new ChatContext(_tick));
         Assert.True(result.Ok);
         Assert.Equal([A, B, C], Assert.Single(result.Deliveries).Recipients.Order());
-        Assert.Equal(Ashgate.Online.Chat.ChatRefusal.NotInParty,
-            rules.Send(new Ashgate.Online.Chat.ChatSender(D, "d"), Ashgate.Online.Chat.ChatChannel.Party, "hi", new Ashgate.Online.Chat.ChatContext(_tick + 1)).Refusal);
+        Assert.Equal(ChatRefusal.NotInParty,
+            rules.Send(new ChatSender(D, "d"), ChatChannel.Party, "hi", new ChatContext(_tick + 1)).Refusal);
+    }
+
+    [Fact]
+    public void Invite_cancel_by_inviter_starts_the_pair_cooldown()
+    {
+        const long F = 31, G = 32, V = 33;
+        var delivered = 0;
+        for (var round = 0; round < 2; round++)
+        {
+            var refusal = _parties.Invite(G, V, _tick);
+            if (round == 0) Ok(refusal);
+            else Assert.Equal(PartyRefusal.InviteCooldown, refusal);
+            Ok(_parties.Invite(F, G, _tick));
+            Ok(_parties.Accept(G, F, _tick));
+            Ok(_parties.Leave(G, _tick));
+            delivered += _parties.TakeEvents().Count(e => e is { Kind: PartyEventKind.InviteDelivered, Player: V });
+        }
+        Assert.Equal(1, delivered);
+        Ok(_parties.Invite(G, V, _tick + PartyLimits.DefaultReinviteCooldownTicks));
+    }
+
+    [Fact]
+    public void An_invite_cancelled_by_the_invitee_joining_or_a_handoff_leaves_no_cooldown()
+    {
+        Ok(_parties.Invite(A, C, _tick));
+        Pair(B, C);
+        Ok(_parties.Leave(C, _tick));
+        Ok(_parties.Invite(A, C, _tick));
+
+        Ok(_parties.OpenReadyCheck(A, _tick));
+        Ok(Answer(A, true, _tick));
+        Assert.True(_parties.HandOff(0, _parties.StartIdOf(A)));
+        Assert.True(_parties.LeftDungeon(A, true, _tick));
+        Ok(_parties.Invite(A, C, _tick));
     }
 }

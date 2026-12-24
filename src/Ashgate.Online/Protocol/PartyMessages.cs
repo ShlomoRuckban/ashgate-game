@@ -98,30 +98,33 @@ public sealed record PartyMemberEntry(long Player, string Name, MemberPlace Plac
 
 /// <summary>
 /// The player's party as it is now: <paramref name="PartyId"/> 0 with leader 0 and no members for none, otherwise 2 to
-/// <see cref="PartyLimits.MaxMaxMembers"/> members in join order, <paramref name="Leader"/> one of them.
+/// <see cref="PartyLimits.MaxMaxMembers"/> members in join order, <paramref name="Leader"/> one of them. <paramref name="StartId"/>
+/// is the running ready check or start (what a Ready answer names), 0 when the phase is open.
 /// </summary>
-public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Phase, IReadOnlyList<PartyMemberEntry> Members) : IMessage
+public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Phase, long StartId, IReadOnlyList<PartyMemberEntry> Members) : IMessage
 {
     private const int MemberBytes = 8 + 2 + PartyWire.MaxNameBytes + 1 + 1 + 1;
 
-    public const int MaxBytes = 1 + 8 + 8 + 1 + 1 + PartyLimits.MaxMaxMembers * MemberBytes;
+    public const int MaxBytes = 1 + 8 + 8 + 1 + 8 + 1 + PartyLimits.MaxMaxMembers * MemberBytes;
 
     public IReadOnlyList<PartyMemberEntry> Members { get; init; } = ValueList<PartyMemberEntry>.Of(Members);
 
     public MessageKind Kind => MessageKind.PartyState;
 
-    private static bool ValidShape(long partyId, long leader, PartyPhase phase, int count) =>
-        partyId == 0
+    private static bool ValidShape(long partyId, long leader, PartyPhase phase, long startId, int count) =>
+        (phase == PartyPhase.Open ? startId == 0 : startId > 0)
+        && (partyId == 0
             ? leader == 0 && count == 0 && phase == PartyPhase.Open
-            : partyId > 0 && leader > 0 && count >= 2 && count <= PartyLimits.MaxMaxMembers;
+            : partyId > 0 && leader > 0 && count >= 2 && count <= PartyLimits.MaxMaxMembers);
 
     public void Write(PacketWriter w)
     {
-        if (!ValidShape(PartyId, Leader, Phase, Members.Count) || Members.Any(m => m.Player < 1)
+        if (!ValidShape(PartyId, Leader, Phase, StartId, Members.Count) || Members.Any(m => m.Player < 1)
             || (PartyId != 0 && !Members.Any(m => m.Player == Leader))) w.Fail(RefusalReason.OutOfRange);
         w.I64(PartyId);
         w.I64(Leader);
         w.Enum8(Phase);
+        w.I64(StartId);
         ItemWire.Count(w, Members.Count, PartyLimits.MaxMaxMembers);
         foreach (var m in Members.Take(PartyLimits.MaxMaxMembers))
         {
@@ -135,9 +138,9 @@ public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Pha
 
     public static IMessage? Read(PacketReader r)
     {
-        if (!r.I64(out var partyId) || !r.I64(out var leader) || !r.Enum8<PartyPhase>(out var phase)
+        if (!r.I64(out var partyId) || !r.I64(out var leader) || !r.Enum8<PartyPhase>(out var phase) || !r.I64(out var startId)
             || !ItemWire.Count(r, PartyLimits.MaxMaxMembers, out var count)) return null;
-        if (!ValidShape(partyId, leader, phase, count)) { r.Fail(RefusalReason.OutOfRange); return null; }
+        if (!ValidShape(partyId, leader, phase, startId, count)) { r.Fail(RefusalReason.OutOfRange); return null; }
         var members = new PartyMemberEntry[count];
         for (var i = 0; i < count; i++)
         {
@@ -147,7 +150,7 @@ public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Pha
             members[i] = new PartyMemberEntry(player, name, place, dropped == 1, ready == 1);
         }
         if (partyId != 0 && !Array.Exists(members, m => m.Player == leader)) { r.Fail(RefusalReason.OutOfRange); return null; }
-        return new PartyStateMessage(partyId, leader, phase, new ValueList<PartyMemberEntry>(members));
+        return new PartyStateMessage(partyId, leader, phase, startId, new ValueList<PartyMemberEntry>(members));
     }
 }
 

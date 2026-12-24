@@ -18,7 +18,10 @@ public enum TradeRefusal : byte
     NotInTown = 4,
     /// <summary>The server has no position for a side.</summary>
     NotInWorld = 5,
-    /// <summary>The two players are farther apart than the trade range.</summary>
+    /// <summary>
+    /// The two players are farther apart than the trade range: <see cref="TradeLimits.Range"/> (5 m) to start a trade,
+    /// <see cref="TradeLimits.KeepRange"/> (8 m) at the swap check of an open one.
+    /// </summary>
     OutOfRange = 6,
     /// <summary>The player is in a trade already.</summary>
     AlreadyTrading = 7,
@@ -52,7 +55,10 @@ public enum TradeRefusal : byte
     OwnBagFull = 21,
     /// <summary>The other player's bag has no room for what they would receive, even with their offer gone.</summary>
     PartnerBagFull = 22,
-    /// <summary>The server can't save a side's trade now (its saves stopped, or wait behind an earlier trade that can't finish).</summary>
+    /// <summary>
+    /// The server can't save a side's trade now: most often a side's last trade's saves haven't finished yet (it passes in a
+    /// few ticks); else a side's saves stopped, or wait behind an earlier trade that can't finish.
+    /// </summary>
     SavesBlocked = 23,
     /// <summary>A lock or confirm for an offer revision older than the current one (an offer changed since).</summary>
     Stale = 24,
@@ -71,7 +77,7 @@ public enum TradeEnd : byte
     Cancelled = 2,
     /// <summary>A side left the server.</summary>
     Disconnected = 3,
-    /// <summary>The players moved farther apart than the trade range, or the server lost a side's position.</summary>
+    /// <summary>The players moved farther apart than <see cref="TradeLimits.KeepRange"/> (8 m), or the server lost a side's position.</summary>
     OutOfRange = 4,
     /// <summary>A side left town.</summary>
     LeftTown = 5,
@@ -178,7 +184,10 @@ public sealed record TradeResult(TradeRefusal Refusal, Trade? Trade)
 {
     public bool Done => Refusal == TradeRefusal.None;
 
-    /// <summary>A request the same player already sent to the same player and is still waiting on: nothing changed, no new prompt.</summary>
+    /// <summary>
+    /// A request the same player already sent to the same player within the prompt cooldown and is still waiting on: nothing
+    /// changed, no new prompt.
+    /// </summary>
     public bool Repeat { get; init; }
 
     public TradeEnded? Ended { get; init; }

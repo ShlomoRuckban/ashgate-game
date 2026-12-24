@@ -1,6 +1,7 @@
 using System.Numerics;
 using Ashgate.BackendClient;
 using Ashgate.Combat.Items;
+using Ashgate.Online.Protocol;
 using Ashgate.Online.Requests;
 using Ashgate.Online.Storage;
 using Ashgate.Online.Trading;
@@ -740,6 +741,62 @@ public class TradeRulesTests
         var other = w.Rules.Request(a, c, w.Context());
         Assert.False(other.Repeat);
         Assert.Equal(3, w.Rules.RequestFrom(1)!.To.PlayerId);
+    }
+
+    [Fact]
+    public void The_same_request_again_after_the_prompt_cooldown_prompts_again_and_restarts_the_timeout()
+    {
+        var (w, a, b) = Pair();
+        var first = w.Context();
+        Assert.True(w.Rules.Request(a, b, first).Done);
+        Assert.True(w.Rules.Request(a, b, w.Context()).Repeat);
+        w.Wait(TradeLimits.DefaultPromptCooldownTicks);
+
+        var later = w.Context();
+        var again = w.Rules.Request(a, b, later);
+
+        Assert.True(again.Done);
+        Assert.False(again.Repeat);
+        Assert.Equal(later.Tick, w.Rules.RequestFrom(1)!.Tick);
+        // Past the first request's timeout, within the second's.
+        w.Wait((int)(first.Tick + TradeLimits.DefaultRequestTimeoutTicks - w.Tick));
+        Assert.True(w.Rules.Accept(b, 1, w.Context()).Done);
+    }
+
+    [Fact]
+    public void A_character_in_an_open_trade_under_another_player_id_cant_start_another()
+    {
+        var (w, a, b) = Pair();
+        var replacing = w.Add(3, "Anna", Item(30, Sword));
+        var c = w.Add(4, "Cato", Item(40, Sword));
+        w.Settle();
+        w.Open(a, b);
+        // A replacing join: A's character under player id 3 while its trade under id 1 is still open.
+        var aAgain = new Trader(replacing.Player, a.CharacterId, a.Name);
+
+        Assert.Equal(TradeRefusal.AlreadyTrading, w.Rules.Request(aAgain, c, w.Context()).Refusal);
+        Assert.Equal(TradeRefusal.PartnerBusy, w.Rules.Request(c, aAgain, w.Context()).Refusal);
+    }
+
+    [Fact]
+    public void The_trade_takes_each_side_from_the_call_that_opened_it()
+    {
+        var (w, a, b) = Pair();
+        Assert.True(w.Rules.Request(a, b, w.Context()).Done);
+        var renamedB = new Trader(b.Player, b.CharacterId, "Bram the Second");
+
+        var accepted = w.Rules.Accept(renamedB, 1, w.Context());
+
+        Assert.Equal("Bram the Second", TradeViewMessage.For(accepted.Trade!, 1).PartnerName);
+        w.Rules.Cancel(1);
+
+        w.Wait(TradeLimits.DefaultPromptCooldownTicks);
+        Assert.True(w.Rules.Request(b, a, w.Context()).Done);
+        var renamedA = new Trader(a.Player, a.CharacterId, "Anna the Second");
+        var mutual = w.Rules.Request(renamedA, renamedB, w.Context());
+
+        Assert.Equal("Anna the Second", TradeViewMessage.For(mutual.Trade!, 2).PartnerName);
+        Assert.Equal("Bram the Second", TradeViewMessage.For(mutual.Trade!, 1).PartnerName);
     }
 
     [Fact]

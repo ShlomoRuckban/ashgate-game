@@ -39,7 +39,7 @@ public sealed class TradeRules
     // Keyed by character, not player id: a relog gets a new player id and must not clear these.
     private readonly Dictionary<(Guid From, Guid To), long> _declined = [];
     private readonly Dictionary<(Guid From, Guid To), long> _prompted = [];
-    private readonly Dictionary<Guid, Queue<long>> _actions = [];
+    private readonly Dictionary<Guid, RateWindow> _actions = [];
 
     public TradeRules(CharacterSaves saves, ItemSession session, TradeLimits? limits = null, Action<string>? log = null)
     {
@@ -62,8 +62,8 @@ public sealed class TradeRules
 
     /// <summary>
     /// <paramref name="from"/> asks <paramref name="to"/> to trade; a request from <paramref name="from"/> to someone else
-    /// still waiting is replaced, and the same request again changes nothing (<see cref="TradeResult.Repeat"/>: no new
-    /// prompt). Refused for a rate limit, the same player, a frozen or busy side, <paramref name="to"/> declining
+    /// still waiting is replaced. The same request again within the prompt cooldown changes nothing
+    /// (<see cref="TradeResult.Repeat"/>: no new prompt); after it, it prompts again and the request's timeout starts over. Refused for a rate limit, the same player, a frozen or busy side, <paramref name="to"/> declining
     /// <paramref name="from"/> within the cooldown, <paramref name="from"/> prompting <paramref name="to"/> again within the
     /// prompt cooldown (<see cref="TradeRefusal.AskedRecently"/>, also with a request to someone else in between), a place
     /// check (<see cref="TradeRefusal.NotInTown"/>, <see cref="TradeRefusal.NotInWorld"/>, <see cref="TradeRefusal.OutOfRange"/>,
@@ -80,14 +80,15 @@ public sealed class TradeRules
         if (from.PlayerId == to.PlayerId || from.CharacterId == to.CharacterId) return Refused(TradeRefusal.SelfTrade);
         if (CanStart(from, to, context) is var refusal and not TradeRefusal.None) return Refused(refusal);
         if (_requests.TryGetValue(to.PlayerId, out var theirs) && theirs.To.PlayerId == from.PlayerId && !Expired(theirs, context.Tick))
-            return new TradeResult(TradeRefusal.None, Open(theirs));
+            return new TradeResult(TradeRefusal.None, Open(to, from));
         var pair = (from.CharacterId, to.CharacterId);
         if (_declined.TryGetValue(pair, out var declined))
         {
             if (!Over(declined, context.Tick, Limits.DeclineCooldownTicks)) return Refused(TradeRefusal.RecentlyDeclined);
             _declined.Remove(pair);
         }
-        if (_requests.TryGetValue(from.PlayerId, out var waiting) && waiting.To.PlayerId == to.PlayerId && !Expired(waiting, context.Tick))
+        if (_requests.TryGetValue(from.PlayerId, out var waiting) && waiting.To.PlayerId == to.PlayerId && !Expired(waiting, context.Tick)
+            && _prompted.TryGetValue(pair, out var last) && !Over(last, context.Tick, Limits.PromptCooldownTicks))
             return new TradeResult(TradeRefusal.None, null) { Repeat = true };
         if (_prompted.TryGetValue(pair, out var prompted))
         {
@@ -116,15 +117,15 @@ public sealed class TradeRules
         }
         // From the answerer's side: the asker is the partner.
         if (CanStart(to, request.From, context) is var refusal and not TradeRefusal.None) return Refused(refusal);
-        return new TradeResult(TradeRefusal.None, Open(request));
+        return new TradeResult(TradeRefusal.None, Open(request.From, to));
     }
 
-    // Opens the trade a checked request asks for; both sides' waiting requests go.
-    private Trade Open(TradeRequest request)
+    // Opens a checked request's trade; both sides' waiting requests go. The answerer is the Trader of the current call.
+    private Trade Open(Trader asker, Trader answerer)
     {
-        _requests.Remove(request.From.PlayerId);
-        _requests.Remove(request.To.PlayerId);
-        var trade = new Trade(request.From, request.To);
+        _requests.Remove(asker.PlayerId);
+        _requests.Remove(answerer.PlayerId);
+        var trade = new Trade(asker, answerer);
         _trades[trade.A.PlayerId] = trade;
         _trades[trade.B.PlayerId] = trade;
         return trade;
@@ -285,8 +286,9 @@ public sealed class TradeRules
             if (Over(at, tick, Limits.DeclineCooldownTicks)) _declined.Remove(pair);
         foreach (var (pair, at) in _prompted)
             if (Over(at, tick, Limits.PromptCooldownTicks)) _prompted.Remove(pair);
-        foreach (var (character, ticks) in _actions)
+        foreach (var (character, window) in _actions)
         {
+            var ticks = window.Ticks;
             while (ticks.Count > 0 && ticks.Peek() <= tick - TradeLimits.WindowTicks) ticks.Dequeue();
             if (ticks.Count == 0) _actions.Remove(character);
         }
@@ -337,10 +339,19 @@ public sealed class TradeRules
     private TradeRefusal CanStart(Trader self, Trader partner, TradeContext context)
     {
         if (self.Player.PlayerFreeze != FreezeReason.None) return TradeRefusal.PlayerFrozen;
-        if (_trades.ContainsKey(self.PlayerId)) return TradeRefusal.AlreadyTrading;
-        if (_trades.ContainsKey(partner.PlayerId) || partner.Player.PlayerFreeze != FreezeReason.None) return TradeRefusal.PartnerBusy;
+        if (Trading(self)) return TradeRefusal.AlreadyTrading;
+        if (Trading(partner) || partner.Player.PlayerFreeze != FreezeReason.None) return TradeRefusal.PartnerBusy;
         if (Place(self, partner, context, Limits.Range) is var place and not TradeRefusal.None) return place;
         return SavesCanTrade(self.CharacterId, partner.CharacterId) ? TradeRefusal.None : TradeRefusal.SavesBlocked;
+    }
+
+    // By character too: a replacing join gives the same character a new player id while its old trade may still be open.
+    private bool Trading(Trader trader)
+    {
+        if (_trades.ContainsKey(trader.PlayerId)) return true;
+        foreach (var trade in _trades.Values)
+            if (trade.A.Trader.CharacterId == trader.CharacterId || trade.B.Trader.CharacterId == trader.CharacterId) return true;
+        return false;
     }
 
     // A side whose last trade's saves haven't finished can't start another: a chain of unsettled trades could leave an item
@@ -517,13 +528,22 @@ public sealed class TradeRules
 
     private bool TakeAction(Guid characterId, long tick)
     {
-        if (!_actions.TryGetValue(characterId, out var ticks)) _actions[characterId] = ticks = new Queue<long>();
+        if (!_actions.TryGetValue(characterId, out var window)) _actions[characterId] = window = new RateWindow();
+        var ticks = window.Ticks;
         // A tick below the newest (another server's clock) starts the window over.
-        if (ticks.Count > 0 && tick < ticks.Last()) ticks.Clear();
+        if (ticks.Count > 0 && tick < window.Newest) ticks.Clear();
         while (ticks.Count > 0 && ticks.Peek() <= tick - TradeLimits.WindowTicks) ticks.Dequeue();
         if (ticks.Count >= Limits.MaxActionsPerSecond) return false;
         ticks.Enqueue(tick);
+        window.Newest = tick;
         return true;
+    }
+
+    // The newest tick is kept beside the queue: Queue has no allocation-free way to read its last element.
+    private sealed class RateWindow
+    {
+        public readonly Queue<long> Ticks = new();
+        public long Newest;
     }
 
     private static TradeResult Refused(TradeRefusal refusal, Trade? trade = null) => new(refusal, trade);

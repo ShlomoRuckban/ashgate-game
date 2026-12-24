@@ -1055,6 +1055,24 @@ public class PartyRegistryTests
     }
 
     [Fact]
+    public void A_dropped_member_sent_back_connected_takes_a_dropped_leaders_lead()
+    {
+        Pair(A, B);
+        var id = _parties.PartyIdOf(A);
+        InDungeon(id);
+        _parties.Disconnected(B, _tick);
+        _parties.Disconnected(A, _tick);
+        Assert.Equal(A, _parties.LeaderOf(id));
+        _parties.TakeEvents();
+
+        Assert.True(_parties.LeftDungeon(B, true, _tick));
+        Assert.Equal(
+            [new PartyEvent(PartyEventKind.ReturnedToTown, id, B), new PartyEvent(PartyEventKind.LeaderChanged, id, B)],
+            _parties.TakeEvents());
+        Assert.Equal(B, _parties.LeaderOf(id));
+    }
+
+    [Fact]
     public void A_leader_in_a_dungeon_cannot_open_a_ready_check()
     {
         Pair(A, B);

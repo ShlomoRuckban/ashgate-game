@@ -61,8 +61,8 @@ public enum PartyEventKind : byte
     InviteDeclined = 3,
     InviteExpired = 4,
     /// <summary>
-    /// The invite is gone for <c>Reason</c>: a side disconnected; the inviter left, was removed or their reconnect window ended;
-    /// the invited player joined a party or the inviter joined another; or a side entered a dungeon.
+    /// The invite is gone for <c>Reason</c>: a side disconnected; the inviter left or was removed; the invited player joined a
+    /// party or the inviter joined another; or a side entered a dungeon.
     /// </summary>
     InviteCancelled = 5,
     /// <summary>A new party with <c>Player</c> leading (the inviter); <c>Other</c> joins it next. Never sent for a solo start.</summary>

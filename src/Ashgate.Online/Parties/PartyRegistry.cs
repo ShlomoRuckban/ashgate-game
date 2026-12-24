@@ -401,11 +401,7 @@ public sealed class PartyRegistry : IPartyLookup
         if (!_partyOf.TryGetValue(player, out var party) || party.Find(player) is not { Dropped: true } member) return false;
         member.Dropped = false;
         Emit(new PartyEvent(PartyEventKind.Reconnected, PublicId(party), player));
-        if (party.Leader != player && party.Find(party.Leader) is { Dropped: true })
-        {
-            party.Leader = player;
-            Emit(new PartyEvent(PartyEventKind.LeaderChanged, PublicId(party), player));
-        }
+        TakeLeadFromDroppedLeader(party, player);
         return true;
     }
 
@@ -425,7 +421,7 @@ public sealed class PartyRegistry : IPartyLookup
 
     /// <summary>
     /// The dungeon sent <paramref name="player"/> back (Return, Leave run, a removal, the dungeon closing). Connected: they are in
-    /// town, a member's drop is cleared. Not connected: as a town disconnect, a member leaves the party. The glue calls it when the
+    /// town, a member's drop is cleared, and if the party's leader is dropped the lead passes to them. Not connected: as a town disconnect, a member leaves the party. The glue calls it when the
     /// dungeon reports the player sent back. False unless the player is in a dungeon.
     /// </summary>
     public bool LeftDungeon(long player, bool connected, long tick)
@@ -441,8 +437,17 @@ public sealed class PartyRegistry : IPartyLookup
         {
             member.Dropped = false;
             Emit(new PartyEvent(PartyEventKind.ReturnedToTown, PublicId(party), player));
+            TakeLeadFromDroppedLeader(party, player);
         }
         return true;
+    }
+
+    /// <summary>The party's leader is dropped, so <paramref name="player"/>, connected again, takes the lead.</summary>
+    private void TakeLeadFromDroppedLeader(Party party, long player)
+    {
+        if (party.Leader == player || party.Find(party.Leader) is not { Dropped: true }) return;
+        party.Leader = player;
+        Emit(new PartyEvent(PartyEventKind.LeaderChanged, PublicId(party), player));
     }
 
     private void Emit(PartyEvent e) => _events.Add(e);

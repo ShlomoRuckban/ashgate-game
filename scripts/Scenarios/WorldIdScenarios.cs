@@ -355,7 +355,7 @@ public sealed class PlayerIdWarningsScenario : Scenario
 }
 
 /// <summary>
-/// A <c>PlayerId</c> change while the node is in the tree is refused with an error: the local player keeps id 1, a body
+/// A <c>PlayerId</c> change while the node is in the tree is refused with a warning: the local player keeps id 1, a body
 /// added with id 1 waits under an issued id, and an enemy hit on the local player lands on it alone.
 /// </summary>
 public sealed class PlayerIdChangeInTreeKeepsOneHolderScenario : Scenario
@@ -374,11 +374,10 @@ public sealed class PlayerIdChangeInTreeKeepsOneHolderScenario : Scenario
     public override void Build(ScenarioScript s) => s
         .At(0, ctx =>
         {
-            ctx.AllowErrorsContaining("while in the tree");
             var player = LifeBench.Player(ctx);
             DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
             player.PlayerId = 2;
-            _change = $"id {player.PlayerId}, entity {player.EntityId}, errors {ctx.LoggedContaining("PlayerId can't change from 1 to 2 while in the tree")}";
+            _change = $"id {player.PlayerId}, entity {player.EntityId}, warnings {ctx.LoggedContaining("PlayerId can't change from 1 to 2 while in the tree")}";
             _other = PlayerIdBench.Add(ctx.Scene, player, "Other", 1, LifeBench.TestRoomSpot + new Vector3(4, 0, 0));
             _strike = LifeBench.Strike(ctx, "scenario_holder_strike", Damage);
         }, "set the local player's PlayerId to 2 in the tree; add a body with id 1")
@@ -394,7 +393,7 @@ public sealed class PlayerIdChangeInTreeKeepsOneHolderScenario : Scenario
             var player = LifeBench.Player(ctx);
             var holders = ctx.Tree.GetNodesInGroup(PlayerController.Group).OfType<PlayerController>().Count(p => p.EntityId == 1);
             ctx.Log($"{_change}; holders of 1: {holders}; local HP {_hpBefore} -> {player.Life.Hp}, other HP {_otherHpBefore} -> {_other!.Life.Hp}, other entity {_other.EntityId}");
-            return _change == "id 1, entity 1, errors 1" && holders == 1 && player.Life.Hp == _hpBefore - Damage && _other.Life.Hp == _otherHpBefore
+            return _change == "id 1, entity 1, warnings 1" && holders == 1 && player.Life.Hp == _hpBefore - Damage && _other.Life.Hp == _otherHpBefore
                    && _other.EntityId >= EntityIdAuthority.FirstIssued;
         })
         .End(HitAt + 2);

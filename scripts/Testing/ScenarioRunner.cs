@@ -174,9 +174,7 @@ public partial class ScenarioRunner : Node
                             if (pressed) _held.Add(action);
                             else _held.Remove(action);
                         },
-                        LoggedContaining = _errors!.LoggedContaining,
-                        AllowErrorsContaining = _errors!.AllowErrorsContaining,
-                    };
+                        LoggedContaining = _errors!.LoggedContaining,                    };
                     var ctx = _context;
                     ctx.ScreenshotHandler = label => { if (_screenshotDir is not null) Capture(label, ctx.Frame + 1); };
                     _phase = Phase.Running;

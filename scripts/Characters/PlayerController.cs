@@ -88,7 +88,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>
     /// Which player's session progress (skills, skillbar, MP, cooldowns; <see cref="SkillSession"/>) this body uses. It
     /// stays the same across scenes, unlike the node; the one local player is 1 until online play. Set it before the node
-    /// enters the tree: a change while it is in the tree is refused (an error), since its entity id is held from entering
+    /// enters the tree: a change while it is in the tree is refused (a warning), since its entity id is held from entering
     /// until it leaves.
     /// </summary>
     [Export]
@@ -99,8 +99,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         {
             if (value != _playerId && IsInsideTree())
             {
-                GD.PushError($"[player] {Name}: PlayerId can't change from {_playerId} to {value} while in the tree; it stays {_playerId} " +
-                             "(set PlayerId before adding the node)");
+                GD.PushWarning($"[player] {Name}: PlayerId can't change from {_playerId} to {value} while in the tree; it stays {_playerId} " +
+                               "(set PlayerId before adding the node)");
                 return;
             }
             _playerId = value;

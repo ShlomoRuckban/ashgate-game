@@ -49,7 +49,10 @@ public sealed class ServerPlayer
     /// <summary>This player's enhancement generator (the server's, never the client's).</summary>
     public LootRng Enhancement { get; }
 
-    /// <summary>Goes up by one for each request or level change that changed this player's state; 0 at the start.</summary>
+    /// <summary>
+    /// Goes up by one for each request or level change that changed this player's state; 0 at the start. EXP gained straight on
+    /// the shared <see cref="Level"/> within one level isn't counted (server EXP goes through <see cref="AddExp"/>, M8.6g).
+    /// </summary>
     public long Revision { get; private set; }
 
     internal void Changed() => Revision++;

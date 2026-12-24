@@ -293,6 +293,35 @@ public class ServerContextTests
     }
 
     [Fact]
+    public void An_own_item_kept_aside_past_the_slots_is_unusable_not_someone_elses()
+    {
+        var kept = new ItemInstance(5, Ore.Id, Ore.Rarity) { Count = 10 };
+        var w = new RequestWorld(stored: new StoredItems([new StoredSlot(40, kept)], [], [], [], null));
+        Assert.True(w.Items.Holds(kept.Id));
+        var before = w.State;
+        Assert.Equal(RequestRefusal.Unusable, w.Send(new SplitRequest(kept.Id, 1)).Refusal);
+        Assert.Equal(RequestRefusal.Unusable, w.Send(new EquipRequest(kept.Id)).Refusal);
+        Assert.Equal(before, w.State);
+    }
+
+    [Fact]
+    public void Opening_the_oldest_chest_says_no_room_when_a_later_chest_lacks_only_room()
+    {
+        var w = new RequestWorld();
+        for (var i = 0; i < 9; i++) w.Give(Helm);
+        w.AddChest(new LootDrop("gear.gone", Rarity.Rare, 1));
+        w.AddChest(new LootDrop(Ore.Id, Ore.Rarity, 1), new LootDrop(Gem.Id, Gem.Rarity, 1), new LootDrop(Dust.Id, Dust.Rarity, 1));
+        Assert.Equal(1, w.Bag.FreeSlots);
+        Assert.Equal(ItemRefusal.UnknownItem, w.Items.PendingChests.CanOpen(0, w.Bag));
+        Assert.Equal(ItemRefusal.InventoryFull, w.Items.PendingChests.CanOpen(1, w.Bag));
+
+        Assert.Equal(RequestRefusal.InventoryFull, w.Send(new OpenChestRequest(null)).Refusal);
+        // A named chest keeps its own reason.
+        Assert.Equal(RequestRefusal.UnknownItem, w.Send(new OpenChestRequest(0)).Refusal);
+        Assert.Equal(2, w.Items.PendingChests.Chests.Count);
+    }
+
+    [Fact]
     public void Requests_past_the_limit_in_one_second_are_refused_and_counted_again_after_it()
     {
         var w = new RequestWorld();

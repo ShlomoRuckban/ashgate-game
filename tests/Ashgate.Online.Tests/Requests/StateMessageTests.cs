@@ -41,6 +41,39 @@ public class StateMessageTests
     }
 
     [Fact]
+    public void Loaded_items_the_data_cant_use_are_marked_and_items_kept_aside_past_the_slots_are_not_sent()
+    {
+        var gone = new ItemInstance(1, "gear.gone", Rarity.Rare);
+        var helm = new ItemInstance(2, Helm.Id, Rarity.Rare);
+        var wornOre = new ItemInstance(3, Ore.Id, Ore.Rarity);
+        var boardHelm = new ItemInstance(4, Helm.Id, Rarity.Rare);
+        var rune = new ItemInstance(5, LungeRune.Id, LungeRune.Rarity);
+        var kept = new ItemInstance(6, Ore.Id, Ore.Rarity);
+        var w = new RequestWorld(stored: new StoredItems(
+            [new StoredSlot(0, gone), new StoredSlot(1, helm), new StoredSlot(40, kept)],
+            [new StoredWorn("head", wornOre)],
+            [new StoredSlot(0, boardHelm), new StoredSlot(1, rune)],
+            [], null));
+
+        var state = PlayerStateMessages.Items(w.Player);
+        Assert.Equal([new SlotItem(0, gone, Unusable: true), new SlotItem(1, helm)], state.Bag);
+        Assert.Equal([new WornItem("head", wornOre, Unusable: true)], state.Equipment);
+        Assert.Equal([new SlotItem(0, boardHelm, Unusable: true), new SlotItem(1, rune)], state.Runes);
+        Assert.Equal(state, MessageCodec.Decode(Encode(state)).Message);
+    }
+
+    [Fact]
+    public void An_unusable_flag_other_than_0_or_1_is_refused_when_read()
+    {
+        var item = new ItemInstance(1, "gear.helm", Rarity.Common);
+        var packet = Encode(new ItemStateMessage(0, [new SlotItem(1, item, Unusable: true)], [], [], 0));
+        var flag = 11 + 2 + ItemWire.ItemBytes - ItemWire.MaxIdBytes + "gear.helm".Length;
+        Assert.Equal(1, packet[flag]);
+        packet[flag] = 2;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
     public void The_skill_state_holds_level_points_branch_learned_skills_and_the_skillbar()
     {
         var w = new RequestWorld();
@@ -89,7 +122,7 @@ public class StateMessageTests
         var good = Encode(new ItemStateMessage(0, [new SlotItem(1, item), new SlotItem(3, item)], [], [], 0));
         var swapped = (byte[])good.Clone();
         swapped[11] = 3;
-        swapped[11 + 2 + ItemWire.ItemBytes - ItemWire.MaxIdBytes + "gear.helm".Length] = 1;
+        swapped[11 + 2 + ItemWire.ItemBytes - ItemWire.MaxIdBytes + "gear.helm".Length + 1] = 1;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(swapped).Refusal);
     }
 

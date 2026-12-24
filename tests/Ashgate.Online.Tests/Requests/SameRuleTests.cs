@@ -15,10 +15,28 @@ namespace Ashgate.Online.Tests.Requests;
 public class SameRuleTests
 {
     /// <param name="Rule">What the M6 button did, straight on the rules; returns the rule's refusal.</param>
-    public sealed record Case(string Name, RequestRefusal Expected, Action<RequestWorld> Setup, Func<RequestWorld, RequestRefusal> Rule, Func<RequestWorld, PlayerRequest> Request)
+    /// <param name="Stored">When set, both worlds' player is loaded from it before <paramref name="Setup"/>.</param>
+    public sealed record Case(string Name, RequestRefusal Expected, Action<RequestWorld> Setup, Func<RequestWorld, RequestRefusal> Rule, Func<RequestWorld, PlayerRequest> Request,
+        StoredItems? Stored = null)
     {
         public override string ToString() => Name;
     }
+
+    private const long GoneId = 1, OverfullId = 2, WornOreId = 3, BoardHelmId = 4;
+
+    /// <summary>
+    /// Stored items the current data can't use, each kept in its slot as stored: an unknown definition in bag slot 0, an ore
+    /// stack over its max stack in bag slot 1, ore worn on the head, and a helm on the rune board.
+    /// </summary>
+    private static StoredItems Unusable => new(
+        [new StoredSlot(0, new ItemInstance(GoneId, "gear.gone", Rarity.Rare)), new StoredSlot(1, new ItemInstance(OverfullId, Ore.Id, Ore.Rarity) { Count = 25 })],
+        [new StoredWorn("head", new ItemInstance(WornOreId, Ore.Id, Ore.Rarity))],
+        [new StoredSlot(0, new ItemInstance(BoardHelmId, Helm.Id, Rarity.Rare))],
+        [],
+        null);
+
+    /// <summary>A chest of more stacks than the bag has slots: it can't open even into an emptied bag.</summary>
+    private static void AddUnopenableChest(RequestWorld w) => w.AddChest([.. Enumerable.Range(0, 11).Select(_ => new LootDrop(Helm.Id, Rarity.Common, 1))]);
 
     private static long Id(RequestWorld w, string definitionId) => w.Bag.Slots.First(s => s?.DefinitionId == definitionId)!.Id;
 
@@ -105,6 +123,18 @@ public class SameRuleTests
         new("remove a rune", RequestRefusal.None, w => w.Place(w.Give(LungeRune)), w => RefusalMap.From(w.Items.RuneBoard.TryRemove(0, false)), w => new RemoveRuneRequest(BoardId(w))),
         new("remove a rune into a full bag", RequestRefusal.InventoryFull, w => { w.Place(w.Give(LungeRune)); FillBag(w); },
             w => RefusalMap.From(w.Items.RuneBoard.TryRemove(0, false)), w => new RemoveRuneRequest(BoardId(w))),
+        // Loaded items and chests the current data can't use (M8.2b's load rule): the rule's own Unusable comes back.
+        new("equip an unusable item", RequestRefusal.Unusable, _ => { },
+            w => RefusalMap.From(w.Items.Equipment.TryEquip(w.SlotOf(GoneId))), _ => new EquipRequest(GoneId), Unusable),
+        new("unequip an unusable worn item", RequestRefusal.Unusable, _ => { },
+            w => RefusalMap.From(w.Items.Equipment.TryUnequip("head")), _ => new UnequipRequest(WornOreId), Unusable),
+        new("split an unusable stack", RequestRefusal.Unusable, _ => { },
+            w => RefusalMap.From(w.Bag.TrySplit(w.SlotOf(OverfullId), 5, out _)), _ => new SplitRequest(OverfullId, 5), Unusable),
+        new("enhance an unusable item", RequestRefusal.Unusable, w => w.Give(Ore, 20), w => Enhance(w, GoneId), _ => new EnhanceRequest(GoneId), Unusable),
+        new("remove an unusable rune", RequestRefusal.Unusable, _ => { },
+            w => RefusalMap.From(w.Items.RuneBoard.TryRemove(0, false)), _ => new RemoveRuneRequest(BoardHelmId), Unusable),
+        new("open a named chest that can't open", RequestRefusal.Unusable, AddUnopenableChest,
+            w => RefusalMap.From(w.Items.PendingChests.TryOpen(0, w.Bag, out _)), _ => new OpenChestRequest(0)),
         // Skill window: the tree, with the server's level and earned points.
         new("unlock", RequestRefusal.None, w => w.Player.SetLevel(5, 0),
             w => RefusalMap.From(w.Player.Tree.Unlock("warrior.stomp", w.Player.Level.Level, w.Player.Level.SkillPointsEarned)), _ => new UnlockRequest("warrior.stomp")),
@@ -167,8 +197,8 @@ public class SameRuleTests
     [MemberData(nameof(EveryCase))]
     public void A_request_has_the_same_outcome_and_state_as_the_rule_the_button_called(Case c)
     {
-        var byRule = new RequestWorld();
-        var byRequest = new RequestWorld();
+        var byRule = new RequestWorld(stored: c.Stored);
+        var byRequest = new RequestWorld(stored: c.Stored);
         c.Setup(byRule);
         c.Setup(byRequest);
         Assert.Equal(byRule.State, byRequest.State);
@@ -203,7 +233,7 @@ public class SameRuleTests
 
     private static RequestWorld Prepared(Case c)
     {
-        var w = new RequestWorld();
+        var w = new RequestWorld(stored: c.Stored);
         c.Setup(w);
         return w;
     }

@@ -93,26 +93,29 @@ public sealed record RequestResultMessage(
     }
 }
 
-/// <summary>One placed or held item and its slot (a bag or rune board slot number, 0-based).</summary>
-public sealed record SlotItem(int Slot, ItemInstance Item);
+/// <summary>
+/// One placed or held item and its slot (a bag or rune board slot number, 0-based); <paramref name="Unusable"/>: a loaded item
+/// that doesn't fit the current data, kept as stored (it can't be used, moved or counted).
+/// </summary>
+public sealed record SlotItem(int Slot, ItemInstance Item, bool Unusable = false);
 
-/// <summary>One worn item and its equipment slot id.</summary>
-public sealed record WornItem(string Slot, ItemInstance Item);
+/// <summary>One worn item and its equipment slot id; <paramref name="Unusable"/> as in <see cref="SlotItem"/>.</summary>
+public sealed record WornItem(string Slot, ItemInstance Item, bool Unusable = false);
 
 /// <summary>
 /// A player's items as the server holds them, blanked as the backend blanks them for players (assumption 19): bag, worn gear
-/// and rune board with every item's id, level and count, and the pending chests as a count only (no contents before a chest
-/// is opened, no enhancement generator). Slots are listed in increasing order, each once.
+/// and rune board with every item's id, level, count and whether it is unusable, and the pending chests as a count only (no
+/// contents before a chest is opened, no enhancement generator). Slots are listed in increasing order, each once.
 /// </summary>
 public sealed record ItemStateMessage(long Revision, IReadOnlyList<SlotItem> Bag, IReadOnlyList<WornItem> Equipment, IReadOnlyList<SlotItem> Runes, int ChestCount) : IMessage
 {
     public const int MaxEquipmentSlots = 32;
 
-    /// <summary>About 52 KB (the largest player state the M8.1a catalog limit was sized for).</summary>
+    /// <summary>About 53 KB (the largest player state the M8.1a catalog limit was sized for).</summary>
     public const int MaxBytes = 1 + 8
-        + 2 + ItemTuning.MaxInventorySlots * (2 + ItemWire.ItemBytes)
-        + 1 + MaxEquipmentSlots * (2 + ItemWire.MaxEquipmentSlotIdBytes + ItemWire.ItemBytes)
-        + 1 + ItemTuning.MaxRuneBoardSlots * (2 + ItemWire.ItemBytes)
+        + 2 + ItemTuning.MaxInventorySlots * (2 + ItemWire.ItemBytes + 1)
+        + 1 + MaxEquipmentSlots * (2 + ItemWire.MaxEquipmentSlotIdBytes + ItemWire.ItemBytes + 1)
+        + 1 + ItemTuning.MaxRuneBoardSlots * (2 + ItemWire.ItemBytes + 1)
         + 2;
 
     public IReadOnlyList<SlotItem> Bag { get; init; } = ValueList<SlotItem>.Of(Bag);
@@ -132,6 +135,7 @@ public sealed record ItemStateMessage(long Revision, IReadOnlyList<SlotItem> Bag
         {
             w.Text(worn.Slot, 1, ItemWire.MaxEquipmentSlotIdBytes);
             ItemWire.Item(w, worn.Item);
+            w.U8(worn.Unusable ? (byte)1 : (byte)0);
         }
         WriteSlots(w, Runes, ItemTuning.MaxRuneBoardSlots);
         w.U16((ushort)Math.Clamp(ChestCount, 0, ushort.MaxValue));
@@ -141,12 +145,13 @@ public sealed record ItemStateMessage(long Revision, IReadOnlyList<SlotItem> Bag
     {
         ItemWire.Count(w, slots.Count, max);
         var last = -1;
-        foreach (var (slot, item) in slots)
+        foreach (var (slot, item, unusable) in slots)
         {
             if (slot <= last || slot >= max) w.Fail(RefusalReason.OutOfRange);
             last = slot;
             w.U16((ushort)Math.Clamp(slot, 0, ushort.MaxValue));
             ItemWire.Item(w, item);
+            w.U8(unusable ? (byte)1 : (byte)0);
         }
     }
 
@@ -157,10 +162,10 @@ public sealed record ItemStateMessage(long Revision, IReadOnlyList<SlotItem> Bag
         var last = -1;
         for (var i = 0; i < count; i++)
         {
-            if (!r.U16(out var slot) || ItemWire.Item(r) is not { } item) return null;
-            if (slot <= last || slot >= max) { r.Fail(RefusalReason.OutOfRange); return null; }
+            if (!r.U16(out var slot) || ItemWire.Item(r) is not { } item || !r.U8(out var unusable)) return null;
+            if (slot <= last || slot >= max || unusable > 1) { r.Fail(RefusalReason.OutOfRange); return null; }
             last = slot;
-            slots[i] = new SlotItem(slot, item);
+            slots[i] = new SlotItem(slot, item, unusable == 1);
         }
         return new ValueList<SlotItem>(slots);
     }
@@ -175,9 +180,9 @@ public sealed record ItemStateMessage(long Revision, IReadOnlyList<SlotItem> Bag
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 0; i < wornCount; i++)
         {
-            if (!r.Text(1, ItemWire.MaxEquipmentSlotIdBytes, out var slot) || ItemWire.Item(r) is not { } item) return null;
-            if (!seen.Add(slot)) { r.Fail(RefusalReason.OutOfRange); return null; }
-            worn[i] = new WornItem(slot, item);
+            if (!r.Text(1, ItemWire.MaxEquipmentSlotIdBytes, out var slot) || ItemWire.Item(r) is not { } item || !r.U8(out var unusable)) return null;
+            if (!seen.Add(slot) || unusable > 1) { r.Fail(RefusalReason.OutOfRange); return null; }
+            worn[i] = new WornItem(slot, item, unusable == 1);
         }
         if (ReadSlots(r, ItemTuning.MaxRuneBoardSlots) is not { } runes || !r.U16(out var chests)) return null;
         return new ItemStateMessage(revision, bag, new ValueList<WornItem>(worn), runes, chests);

@@ -84,7 +84,9 @@ public sealed class RequestHandler
     /// </summary>
     private static RequestResult? CheckItem(ServerPlayer player, PlayerRequest request, long id, out Place place, out int slot, out string wornSlot, params Place[] allowed)
     {
-        if (!TryFind(player.Items, id, out place, out slot, out wornSlot)) return Refused(player, request, RequestRefusal.ItemNotHeld);
+        // The player's own item kept aside past the data's slots (Outside) is in no slot a rule can name: unusable, not someone else's.
+        if (!TryFind(player.Items, id, out place, out slot, out wornSlot))
+            return Refused(player, request, player.Items.Holds(id) ? RequestRefusal.Unusable : RequestRefusal.ItemNotHeld);
         if (!allowed.Contains(place)) return Refused(player, request, RequestRefusal.WrongPlace);
         return Frozen(player, request, id);
     }
@@ -155,20 +157,31 @@ public sealed class RequestHandler
     {
         var items = player.Items;
         var pending = items.PendingChests;
-        var index = r.Index ?? FirstOpenable(items);
+        var anyFull = false;
+        var index = r.Index ?? FirstOpenable(items, out anyFull);
         // Contents merge into bag stacks of their kind, so a chest that would open must not touch a frozen stack.
         if (pending.CanOpen(index, items.Inventory) == ItemRefusal.None
             && FrozenStackOf(player, r, pending.Chests[index].Contents.Select(c => c.DefinitionId)) is { } frozen) return frozen;
         var refusal = pending.TryOpen(index, items.Inventory, out var opened);
+        // The inventory window said "no room" when any chest was refused only for room, whatever the oldest one's reason.
+        if (r.Index is null && refusal != ItemRefusal.None && anyFull) refusal = ItemRefusal.InventoryFull;
         return Result(player, r, RefusalMap.From(refusal)) with { Opened = opened };
     }
 
-    /// <summary>The oldest pending chest that fits, else 0 (the oldest, whose refusal is then shown), as the inventory window chose.</summary>
-    private static int FirstOpenable(PlayerItems items)
+    /// <summary>
+    /// The oldest pending chest that fits, else 0 (the oldest, whose refusal is then shown), as the inventory window chose;
+    /// <paramref name="anyFull"/>: none fits and some chest is refused only for room.
+    /// </summary>
+    private static int FirstOpenable(PlayerItems items, out bool anyFull)
     {
         var pending = items.PendingChests;
+        anyFull = false;
         for (var i = 0; i < pending.Chests.Count; i++)
-            if (pending.CanOpen(i, items.Inventory) == ItemRefusal.None) return i;
+        {
+            var refusal = pending.CanOpen(i, items.Inventory);
+            if (refusal == ItemRefusal.None) { anyFull = false; return i; }
+            anyFull |= refusal == ItemRefusal.InventoryFull;
+        }
         return 0;
     }
 

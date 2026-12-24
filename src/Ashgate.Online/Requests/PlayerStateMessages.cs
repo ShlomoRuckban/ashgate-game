@@ -7,8 +7,9 @@ namespace Ashgate.Online.Requests;
 public static class PlayerStateMessages
 {
     /// <summary>
-    /// The player's items with the backend's player blanking (assumption 19): bag, worn gear and rune board, and the pending
-    /// chests as a count only, never their contents; nothing of the enhancement generator.
+    /// The player's items with the backend's player blanking (assumption 19): bag, worn gear and rune board, each item marked
+    /// when it is a loaded one that doesn't fit the current data, and the pending chests as a count only, never their contents;
+    /// nothing of the enhancement generator. Items kept aside past the data's slots (<c>Outside</c>) aren't sent (M8.10b).
     /// </summary>
     public static ItemStateMessage Items(ServerPlayer player)
     {
@@ -16,13 +17,13 @@ public static class PlayerStateMessages
         var items = player.Items;
         var bag = new List<SlotItem>();
         for (var i = 0; i < items.Inventory.Slots.Count; i++)
-            if (items.Inventory.Slots[i] is { } item) bag.Add(new SlotItem(i, item));
+            if (items.Inventory.Slots[i] is { } item) bag.Add(new SlotItem(i, item, items.Inventory.IsUnusable(i)));
         var worn = new List<WornItem>();
         foreach (var slot in items.Equipment.SlotIds)
-            if (items.Equipment.In(slot) is { } item) worn.Add(new WornItem(slot, item));
+            if (items.Equipment.In(slot) is { } item) worn.Add(new WornItem(slot, item, items.Equipment.IsUnusable(slot)));
         var runes = new List<SlotItem>();
         for (var i = 0; i < items.RuneBoard.Slots.Count; i++)
-            if (items.RuneBoard.Slots[i] is { } item) runes.Add(new SlotItem(i, item));
+            if (items.RuneBoard.Slots[i] is { } item) runes.Add(new SlotItem(i, item, items.RuneBoard.IsUnusable(i)));
         return new ItemStateMessage(player.Revision, bag, worn, runes, items.PendingChests.Chests.Count);
     }
 

@@ -46,6 +46,8 @@ internal static class RequestSamples
         new RequestResultMessage(8, RequestKind.OpenChest, RequestRefusal.ChestCap, FreezeReason.None, 16, -1, null, []),
         new ItemStateMessage(0, [], [], [], 0),
         new ItemStateMessage(9, [new SlotItem(0, Item(1)), new SlotItem(4, Item(2))], [new WornItem("head", Item(3))], [new SlotItem(2, Item(4))], 3),
+        new ItemStateMessage(10, [new SlotItem(1, Item(5), Unusable: true), new SlotItem(2, Item(6))],
+            [new WornItem("head", Item(7), Unusable: true), new WornItem("hands", Item(8))], [new SlotItem(0, Item(9), Unusable: true)], 0),
         new SkillStateMessage(0, 1, 0, 0, null, [], new string?[9]),
         new SkillStateMessage(5, 12, 340, 7, SkillSection.BranchA,
             [new LearnedSkillView("warrior.lunge", 3, ["pull"]), new LearnedSkillView("warrior.rise", 1, [])],

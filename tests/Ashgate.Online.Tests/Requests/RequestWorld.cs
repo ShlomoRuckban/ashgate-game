@@ -38,9 +38,15 @@ public sealed class RequestWorld
 
     public static readonly GroundBounds Room = new(-10, -10, 10, 10);
 
-    public RequestWorld(int inventorySlots = 10, int enhanceChance = 50)
+    public static readonly ItemData Dust = new() { Id = "material.dust", Name = "Dust", Kind = ItemKind.Material, Rarity = Rarity.Common, MaxStack = 20 };
+
+    /// <summary>The first id a world with stored items issues; stored items use ids below it.</summary>
+    public const long FirstIssuedId = 100;
+
+    /// <param name="stored">When set, this world's player is loaded from it by the load rule (the other player from nothing).</param>
+    public RequestWorld(int inventorySlots = 10, int enhanceChance = 50, StoredItems? stored = null)
     {
-        var catalog = new ItemCatalog([Ore, Gem, Helm, Cap, HighHelm, LungeRune, HighRune],
+        var catalog = new ItemCatalog([Ore, Gem, Dust, Helm, Cap, HighHelm, LungeRune, HighRune],
             new ItemTuning { InventorySlots = inventorySlots, RuneBoardSlots = 3 },
             new EnhancementTuning { MaterialId = Ore.Id, ChancePercent = [.. Enumerable.Repeat(enhanceChance, 10)] });
         Assert.Empty(catalog.Problems);
@@ -48,6 +54,12 @@ public sealed class RequestWorld
         Session = new ItemSession(catalog, () => 7, sets);
         Session.SetSeed(42);
         Floor = new GroundLoot(catalog, Session.Ids);
+        if (stored is not null)
+        {
+            Session.StartIds(FirstIssuedId);
+            Assert.True(Session.TryLoad(Me, stored, null, out _, out var problem), problem);
+            Assert.True(Session.TryLoad(Other, new StoredItems([], [], [], [], null), null, out _, out problem), problem);
+        }
         Player = NewPlayer(Me);
         OtherPlayer = NewPlayer(Other);
     }

@@ -1,0 +1,171 @@
+namespace Ashgate.Online.Instances;
+
+/// <summary>Why the town refused to start an instance; the party is shown it.</summary>
+public enum StartRefusal
+{
+    None,
+    /// <summary>Every instance slot is in use.</summary>
+    AtMaximum,
+    /// <summary>Every port of the range is held (by live instances, or failed ones not yet confirmed gone).</summary>
+    NoFreePort,
+    /// <summary>The party already has a live instance.</summary>
+    PartyHasInstance,
+    EmptyRoster,
+    RosterTooLarge,
+    /// <summary>The roster names a character twice.</summary>
+    DuplicateCharacter,
+    /// <summary>A roster character is held by another live instance.</summary>
+    CharacterHeld,
+}
+
+public readonly record struct StartResult(DungeonInstance? Instance, StartRefusal Refusal)
+{
+    public bool Ok => Instance is not null;
+}
+
+/// <summary>
+/// The town's dungeon instances: ports, the instance limit, one instance per party, each instance's lifecycle and the
+/// characters it holds (one holder per character). Engine-free: the glue starts and stops processes and reports what
+/// they did (<see cref="ProcessGone"/>); the control link reports what they said. Call <see cref="Update"/> once per
+/// tick. Cost per tick: one pass over at most <see cref="InstanceLimits.MaxInstances"/> instances.
+/// </summary>
+public sealed class InstanceManager
+{
+    private readonly Dictionary<long, DungeonInstance> _live = [];
+    private readonly Dictionary<Guid, DungeonInstance> _holders = [];
+    private readonly PortPool _ports;
+    private readonly ISecretSource _secrets;
+    private readonly Action<string>? _log;
+    private long _nextId = 1;
+
+    public InstanceManager(InstanceLimits? limits = null, ISecretSource? secrets = null, Action<string>? log = null)
+    {
+        Limits = (limits ?? new InstanceLimits()).Sanitized();
+        _ports = new PortPool(Limits.FirstPort, Limits.LastPort);
+        _secrets = secrets ?? CryptoSecretSource.Instance;
+        _log = log;
+    }
+
+    public InstanceLimits Limits { get; }
+
+    /// <summary>An instance changed state (the glue stops a <see cref="DungeonInstance.NeedsStop"/> one).</summary>
+    public event Action<DungeonInstance>? StateChanged;
+
+    /// <summary>A character is no longer held by any instance; the town may load it again.</summary>
+    public event Action<CharacterRelease>? Released;
+
+    /// <summary>Instances whose process isn't confirmed gone, in any state.</summary>
+    public IReadOnlyCollection<DungeonInstance> Live => _live.Values;
+
+    public DungeonInstance? Find(long instanceId) => _live.GetValueOrDefault(instanceId);
+
+    /// <summary>The live instance holding <paramref name="characterId"/>, if any.</summary>
+    public DungeonInstance? HolderOf(Guid characterId) => _holders.GetValueOrDefault(characterId);
+
+    public DungeonInstance? OfParty(long partyId) => _live.Values.FirstOrDefault(i => i.PartyId == partyId);
+
+    /// <summary>
+    /// Takes a port and a new secret for a party's instance, which holds every roster character from now on. The glue
+    /// then starts the process with the port, the instance id and the secret.
+    /// </summary>
+    public StartResult TryStart(long partyId, IReadOnlyList<RosterMember> roster, long tick)
+    {
+        if (roster.Count == 0) return Refuse(StartRefusal.EmptyRoster);
+        if (roster.Count > InstanceLimits.MaxRoster) return Refuse(StartRefusal.RosterTooLarge);
+        if (roster.Select(m => m.CharacterId).Distinct().Count() != roster.Count) return Refuse(StartRefusal.DuplicateCharacter);
+        if (OfParty(partyId) is not null) return Refuse(StartRefusal.PartyHasInstance);
+        if (roster.Any(m => _holders.ContainsKey(m.CharacterId))) return Refuse(StartRefusal.CharacterHeld);
+        if (_live.Count >= Limits.MaxInstances) return Refuse(StartRefusal.AtMaximum);
+        if (!_ports.TryTake(out var port)) return Refuse(StartRefusal.NoFreePort);
+
+        var instance = new DungeonInstance(_nextId++, partyId, port, Secrets.New(_secrets), roster, tick);
+        _live[instance.Id] = instance;
+        foreach (var m in roster) _holders[m.CharacterId] = instance;
+        _log?.Invoke($"[instances] {instance} starting for {roster.Count} player(s) at tick {tick}");
+        return new StartResult(instance, StartRefusal.None);
+    }
+
+    /// <summary>The dungeon reported ready over its authenticated link. False when it isn't starting.</summary>
+    public bool MarkReady(long instanceId) => Move(instanceId, InstanceState.Starting, InstanceState.Ready);
+
+    /// <summary>The town handed the members their address and tokens. False when the instance isn't ready.</summary>
+    public bool MarkRunning(long instanceId) => Move(instanceId, InstanceState.Ready, InstanceState.Running);
+
+    /// <summary>The dungeon reported its run ended. False unless it was ready or running.</summary>
+    public bool MarkRunEnded(long instanceId) =>
+        Move(instanceId, InstanceState.Running, InstanceState.Ended) || Move(instanceId, InstanceState.Ready, InstanceState.Ended);
+
+    public bool MarkShutdownAnnounced(long instanceId)
+    {
+        if (Find(instanceId) is not { State: not InstanceState.Failed } i) return false;
+        i.ShutdownAnnounced = true;
+        return true;
+    }
+
+    /// <summary>
+    /// The dungeon reported a character saved and let go: the town may load it again. False when the instance doesn't
+    /// hold it, or has failed (a failed instance's characters wait for its process to be confirmed gone).
+    /// </summary>
+    public bool PlayerSaved(long instanceId, Guid characterId)
+    {
+        if (Find(instanceId) is not { } i || i.State is InstanceState.Starting or InstanceState.Failed || !i.Release(characterId)) return false;
+        _holders.Remove(characterId);
+        Released?.Invoke(new CharacterRelease(instanceId, characterId, true));
+        return true;
+    }
+
+    /// <summary>Marks a live instance failed (the glue's call for a lost or silent link). Its port and characters stay held until <see cref="ProcessGone"/>.</summary>
+    public bool Fail(long instanceId, InstanceFailure failure)
+    {
+        if (failure == InstanceFailure.None || Find(instanceId) is not { } i || i.State == InstanceState.Failed) return false;
+        i.State = InstanceState.Failed;
+        i.Failure = failure;
+        _log?.Invoke($"[instances] {i} failed: {failure}");
+        StateChanged?.Invoke(i);
+        return true;
+    }
+
+    /// <summary>
+    /// The instance's process is confirmed gone (it exited, or the town stopped it). Frees its port. Characters it
+    /// still holds are released unsaved and the instance counts as failed; with none left it exited cleanly.
+    /// </summary>
+    public bool ProcessGone(long instanceId)
+    {
+        if (Find(instanceId) is not { } i) return false;
+        if (i.Held.Count > 0 && i.State != InstanceState.Failed)
+        {
+            i.State = InstanceState.Failed;
+            i.Failure = InstanceFailure.ProcessGone;
+        }
+        else if (i.State != InstanceState.Failed) i.State = InstanceState.Exited;
+        i.ProcessGone = true;
+        _live.Remove(instanceId);
+        _ports.Return(i.Port);
+        var unsaved = i.ReleaseAll();
+        foreach (var c in unsaved) _holders.Remove(c);
+        _log?.Invoke($"[instances] {i} process gone; {unsaved.Count} character(s) released unsaved");
+        StateChanged?.Invoke(i);
+        foreach (var c in unsaved) Released?.Invoke(new CharacterRelease(instanceId, c, false));
+        return true;
+    }
+
+    /// <summary>Fails every starting instance past the start timeout.</summary>
+    public void Update(long tick)
+    {
+        List<DungeonInstance>? late = null;
+        foreach (var i in _live.Values)
+            if (i.State == InstanceState.Starting && tick - i.StartedTick >= Limits.StartTimeoutTicks) (late ??= []).Add(i);
+        if (late is null) return;
+        foreach (var i in late) Fail(i.Id, InstanceFailure.StartTimeout);
+    }
+
+    private bool Move(long instanceId, InstanceState from, InstanceState to)
+    {
+        if (Find(instanceId) is not { } i || i.State != from) return false;
+        i.State = to;
+        StateChanged?.Invoke(i);
+        return true;
+    }
+
+    private static StartResult Refuse(StartRefusal refusal) => new(null, refusal);
+}

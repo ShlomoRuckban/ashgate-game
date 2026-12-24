@@ -58,9 +58,11 @@ public class MessageCodecTests
     [Fact]
     public void Every_kind_of_the_protocol_has_a_round_trip_case()
     {
+        // The control link's own kinds (40 to 69) are only in its catalog, with their own cases.
+        var protocolKinds = Enum.GetValues<MessageKind>().Where(k => (byte)k is < 40 or > 69).ToHashSet();
         var covered = Messages.Select(m => m.Kind).ToHashSet();
-        Assert.Equal(Enum.GetValues<MessageKind>().ToHashSet(), covered);
-        Assert.Equal(Enum.GetValues<MessageKind>().ToHashSet(), MessageCatalog.Protocol.Types.Select(t => t.Kind).ToHashSet());
+        Assert.Equal(protocolKinds, covered);
+        Assert.Equal(protocolKinds, MessageCatalog.Protocol.Types.Select(t => t.Kind).ToHashSet());
     }
 
     [Theory]

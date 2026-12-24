@@ -1,0 +1,193 @@
+using Ashgate.Online.Instances;
+
+namespace Ashgate.Online.Tests.Instances;
+
+public class InstanceManagerTests
+{
+    private static readonly InstanceLimits Small = new() { FirstPort = 30000, LastPort = 30003, MaxInstances = 4, StartTimeoutTicks = 100 };
+
+    [Fact]
+    public void Live_instances_never_share_a_port_and_a_port_comes_back_only_once_its_process_is_gone()
+    {
+        var m = InstanceWorld.Manager(Small);
+        var a = m.Start(1);
+        var b = m.Start(2);
+        var c = m.Start(3);
+        var d = m.Start(4);
+        Assert.Equal([30000, 30001, 30002, 30003], new[] { a.Port, b.Port, c.Port, d.Port });
+
+        Assert.True(m.Fail(b.Id, InstanceFailure.LinkLost));
+        Assert.Equal(StartRefusal.AtMaximum, m.TryStart(5, InstanceWorld.Roster(1), 0).Refusal);
+
+        Assert.True(m.ProcessGone(b.Id));
+        var e = m.Start(5);
+        Assert.Equal(30001, e.Port);
+        Assert.Equal(4, m.Live.Select(i => i.Port).Distinct().Count());
+    }
+
+    [Fact]
+    public void The_maximum_refuses_the_next_start_and_a_full_port_range_refuses_it_too()
+    {
+        var m = InstanceWorld.Manager(Small with { MaxInstances = 2 });
+        m.Start(1);
+        m.Start(2);
+        Assert.Equal(StartRefusal.AtMaximum, m.TryStart(3, InstanceWorld.Roster(1), 0).Refusal);
+
+        var narrow = InstanceWorld.Manager(Small with { LastPort = 30000 });
+        narrow.Start(1);
+        Assert.Equal(StartRefusal.NoFreePort, narrow.TryStart(2, InstanceWorld.Roster(1), 0).Refusal);
+    }
+
+    [Fact]
+    public void Random_starts_failures_and_exits_never_give_one_port_to_two_live_instances()
+    {
+        var rng = new Random(8501);
+        var m = InstanceWorld.Manager(Small with { MaxInstances = 4 });
+        long party = 0;
+        var starts = 0;
+        for (var step = 0; step < 5000; step++)
+        {
+            var live = m.Live.ToList();
+            switch (rng.Next(4))
+            {
+                case 0 or 1:
+                    if (m.TryStart(++party, InstanceWorld.Roster(rng.Next(1, 5)), step).Ok) starts++;
+                    break;
+                case 2 when live.Count > 0:
+                    m.Fail(live[rng.Next(live.Count)].Id, InstanceFailure.NotAnswering);
+                    break;
+                case 3 when live.Count > 0:
+                    m.ProcessGone(live[rng.Next(live.Count)].Id);
+                    break;
+            }
+            var ports = m.Live.Select(i => i.Port).ToList();
+            Assert.Equal(ports.Count, ports.Distinct().Count());
+            Assert.True(ports.Count <= 4);
+        }
+        Assert.True(starts > 500, $"only {starts} starts: the walk proves nothing");
+    }
+
+    [Fact]
+    public void A_start_that_misses_the_timeout_fails_and_frees_its_port_and_characters_only_once_its_process_is_gone()
+    {
+        var m = InstanceWorld.Manager(Small with { LastPort = 30000 });
+        var released = new List<CharacterRelease>();
+        m.Released += released.Add;
+        var i = m.Start(1, size: 2, tick: 10);
+
+        m.Update(109);
+        Assert.Equal(InstanceState.Starting, i.State);
+        m.Update(110);
+        Assert.Equal(InstanceState.Failed, i.State);
+        Assert.Equal(InstanceFailure.StartTimeout, i.Failure);
+        Assert.True(i.NeedsStop);
+
+        // Still failed but not gone: the port and both characters stay held.
+        Assert.Equal(StartRefusal.NoFreePort, m.TryStart(2, InstanceWorld.Roster(1), 200).Refusal);
+        Assert.All(i.Roster, r => Assert.Same(i, m.HolderOf(r.CharacterId)));
+        Assert.False(m.PlayerSaved(i.Id, i.Roster[0].CharacterId));
+        Assert.Empty(released);
+        Assert.False(m.MarkReady(i.Id));
+
+        Assert.True(m.ProcessGone(i.Id));
+        Assert.Equal(InstanceState.Failed, i.State);
+        Assert.Equal(i.Roster.Select(r => new CharacterRelease(i.Id, r.CharacterId, false)), released);
+        Assert.All(i.Roster, r => Assert.Null(m.HolderOf(r.CharacterId)));
+        Assert.Equal(30000, m.Start(2).Port);
+    }
+
+    [Fact]
+    public void A_ready_report_before_the_timeout_keeps_the_instance_alive()
+    {
+        var m = InstanceWorld.Manager(Small);
+        var i = m.Start(1);
+        Assert.True(m.MarkReady(i.Id));
+        m.Update(10_000);
+        Assert.Equal(InstanceState.Ready, i.State);
+    }
+
+    [Fact]
+    public void The_lifecycle_runs_starting_ready_running_ended_exited_and_releases_each_character_on_its_save()
+    {
+        var m = InstanceWorld.Manager(Small);
+        var states = new List<InstanceState>();
+        var released = new List<CharacterRelease>();
+        m.StateChanged += i => states.Add(i.State);
+        m.Released += released.Add;
+        var i = m.Start(1, size: 2);
+        var (a, b) = (i.Roster[0].CharacterId, i.Roster[1].CharacterId);
+
+        Assert.False(m.MarkRunning(i.Id));
+        Assert.True(m.MarkReady(i.Id));
+        Assert.True(m.MarkRunning(i.Id));
+        Assert.True(m.PlayerSaved(i.Id, a));
+        Assert.Null(m.HolderOf(a));
+        Assert.Same(i, m.HolderOf(b));
+        Assert.False(m.PlayerSaved(i.Id, a));
+        Assert.True(m.MarkRunEnded(i.Id));
+        Assert.True(m.PlayerSaved(i.Id, b));
+        Assert.True(m.ProcessGone(i.Id));
+
+        Assert.Equal([InstanceState.Ready, InstanceState.Running, InstanceState.Ended, InstanceState.Exited], states);
+        Assert.Equal([new CharacterRelease(i.Id, a, true), new CharacterRelease(i.Id, b, true)], released);
+        Assert.Empty(m.Live);
+    }
+
+    [Fact]
+    public void A_process_gone_while_holding_unsaved_characters_counts_as_failed_and_releases_them_unsaved()
+    {
+        var m = InstanceWorld.Manager(Small);
+        var released = new List<CharacterRelease>();
+        m.Released += released.Add;
+        var i = m.Start(1, size: 2);
+        m.MarkReady(i.Id);
+        m.MarkRunning(i.Id);
+        m.PlayerSaved(i.Id, i.Roster[0].CharacterId);
+
+        m.ProcessGone(i.Id);
+        Assert.Equal(InstanceState.Failed, i.State);
+        Assert.Equal(InstanceFailure.ProcessGone, i.Failure);
+        Assert.Equal(new CharacterRelease(i.Id, i.Roster[1].CharacterId, false), released[^1]);
+        Assert.False(m.ProcessGone(i.Id));
+    }
+
+    [Fact]
+    public void One_instance_per_party_and_one_holder_per_character()
+    {
+        var m = InstanceWorld.Manager(Small);
+        var i = m.Start(1);
+        Assert.Equal(StartRefusal.PartyHasInstance, m.TryStart(1, InstanceWorld.Roster(1), 0).Refusal);
+        Assert.Equal(StartRefusal.CharacterHeld, m.TryStart(2, [i.Roster[0]], 0).Refusal);
+
+        var twice = InstanceWorld.Member();
+        Assert.Equal(StartRefusal.DuplicateCharacter, m.TryStart(3, [twice, twice], 0).Refusal);
+        Assert.Equal(StartRefusal.EmptyRoster, m.TryStart(4, [], 0).Refusal);
+        Assert.Equal(StartRefusal.RosterTooLarge, m.TryStart(5, InstanceWorld.Roster(InstanceLimits.MaxRoster + 1), 0).Refusal);
+        // Refusals take nothing.
+        Assert.Single(m.Live);
+    }
+
+    [Fact]
+    public void Each_instance_gets_its_own_secret()
+    {
+        var m = new InstanceManager(Small, CryptoSecretSource.Instance);
+        var a = m.Start(1);
+        var b = m.Start(2);
+        Assert.Equal(Secrets.TextLength, a.Secret.Length);
+        Assert.NotEqual(a.Secret, b.Secret);
+        Assert.Matches("^[0-9a-f]{64}$", a.Secret);
+    }
+
+    [Fact]
+    public void Limits_out_of_range_fall_back_to_their_defaults()
+    {
+        var bad = new InstanceLimits { FirstPort = 30010, LastPort = 30000, MaxInstances = 0, StartTimeoutTicks = -1, TokenExpiryTicks = 0 }.Sanitized();
+        Assert.Equal(new InstanceLimits(), bad);
+        var high = new InstanceLimits { FirstPort = 0, LastPort = 70000, MaxInstances = 1000, StartTimeoutTicks = int.MaxValue }.Sanitized();
+        Assert.Equal(InstanceLimits.DefaultFirstPort, high.FirstPort);
+        Assert.Equal(InstanceLimits.DefaultLastPort, high.LastPort);
+        Assert.Equal(InstanceLimits.MaxMaxInstances, high.MaxInstances);
+        Assert.Equal(InstanceLimits.MaxTicks, high.StartTimeoutTicks);
+        Assert.Equal(new InstanceLimits { FirstPort = 5, LastPort = 5 }, new InstanceLimits { FirstPort = 5, LastPort = 5 }.Sanitized());
+    }
+}

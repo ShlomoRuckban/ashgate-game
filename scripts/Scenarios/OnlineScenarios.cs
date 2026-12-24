@@ -398,6 +398,53 @@ public sealed class OnlineServerFullScenario : OnlineScenario
     }
 }
 
+/// <summary>
+/// A client that quits while it is still connecting never joins: after the time a late connect would take, the server
+/// holds no peer, the client is still closed, and a server with room for one player welcomes the next client.
+/// </summary>
+public sealed class OnlineQuitWhileConnectingScenario : OnlineScenario
+{
+    /// <summary>Longer than a localhost connect and hello take (estimate, unmeasured: well under 1 s).</summary>
+    private const ulong LateConnectMs = 2000;
+    private ServerProcess? _server;
+    private ClientConnection? _quitter;
+    private ClientConnection? _next;
+    private ulong _quitMs;
+
+    public override string Name => "online_quit_while_connecting";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p, """{ "port": {port}, "store": "memory", "max_peers": 1 }""");
+        s.At(1, ctx =>
+            {
+                _quitter = AddClient(ctx, "Quitter");
+                _quitter.ConnectTo("127.0.0.1", _server!.Port);
+                _quitter.Quit();
+                _quitMs = Time.GetTicksMsec();
+            }, "connect a client and quit in the same step")
+            .Check(1, "the client is closed", _ => _quitter!.Status == ConnectionStatus.Closed)
+            // Real time: the absence of a late join can only be seen after the time it would take.
+            .WaitUntil(1, "a late connect had time to land", _ => Time.GetTicksMsec() - _quitMs >= LateConnectMs, NetSeconds)
+            .WaitUntil(2, "the server holds no peer", RoutineBecomes(() => _server!, "peer_count", "ok 0 0"), NetSeconds)
+            .Check(3, "the server never welcomed the quitter", _ => _quitter!.Welcome is null && _server!.LineWith("joined") is null)
+            .Check(3, "the quitter is still closed", _ => _quitter!.Status == ConnectionStatus.Closed
+                ? true
+                : throw new ScenarioFailure($"status {_quitter.Status}: {_quitter.StatusText}"))
+            .At(3, ctx =>
+            {
+                _next = AddClient(ctx, "Next");
+                _next.ConnectTo("127.0.0.1", _server!.Port);
+            }, "connect the next client")
+            .WaitUntil(3, "the next client is welcomed", _ => _next!.Status is ConnectionStatus.Connected
+                || (_next.Status is not ConnectionStatus.Connecting
+                    ? throw new ScenarioFailure($"status {_next.Status}: {_next.StatusText}, goodbye {_next.Goodbye?.Reason.ToString() ?? "none"}")
+                    : false), NetSeconds)
+            .At(4, _ => _next!.Quit(), "the next client quits")
+            .End(4);
+    }
+}
+
 /// <summary>Harness self-test: a scenario that fails while its server runs still stops the server (the runner reports it stopped, never left running).</summary>
 public sealed class SelfTestOnlineCleanupScenario : OnlineScenario
 {

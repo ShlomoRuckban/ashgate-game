@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Ashgate.Combat.Players;
 using Ashgate.Online.Sessions;
 
 namespace Ashgate.Online.Hosting;
@@ -163,6 +164,9 @@ public static class ServerConfigReader
             if (!ReadInt(root, CloseWaitMs, source, notes, out var closeRaw, ServerConfig.DefaultCloseWaitMs, out error)) return Fail(error);
             var close = Clamp(closeRaw, ServerConfig.DefaultCloseWaitMs, 0, ServerConfig.MaxCloseWaitMs);
             Note(CloseWaitMs, closeRaw, close);
+            var flushMs = flush * 1000 / MpTuning.TicksPerSecond;
+            if (flushMs > close)
+                notes.Add($"{source}: {StopFlushTicks} {flush} ({flushMs} ms) is longer than {CloseWaitMs} {close}; a console close or shutdown can end the stop before the goodbyes are flushed");
 
             return new ServerConfigResult(new ServerConfig
             {

@@ -28,7 +28,7 @@ public enum ConnectionStatus
 
 /// <summary>
 /// The client's connection to a server. The <c>OnlineConnection</c> autoload is one, idle until asked to connect (the
-/// login, M8.2d); scenarios add more. It connects to the address in <c>user://online.json</c> (or one given), sends
+/// login screen); scenarios add more. It connects to the address in <c>user://online.json</c> (or one given), sends
 /// the hello with this build's versions, and reports connected, refused (with the reason) or lost through
 /// <see cref="StatusChanged"/>. It polls its own <see cref="ENetMultiplayerPeer"/> (no <c>SceneMultiplayer</c>), and
 /// every packet goes through <see cref="ClientSession"/> with its channel and mode, which refuses anything a server may
@@ -127,12 +127,15 @@ public partial class ClientConnection : Node
     /// <summary>Says goodbye and closes.</summary>
     public void Quit()
     {
-        if (_session?.Quit() is { } bye)
+        if (_session?.Quit() is not { } bye) return;
+        if (_transportUp)
         {
             Send(bye);
             DisconnectLater();
-            SetStatus(ConnectionStatus.Closed, ConnectionText.Goodbye(bye));
         }
+        // Before ENet connects there is no one to say goodbye to; closing now keeps a late connect from joining.
+        else Close();
+        SetStatus(ConnectionStatus.Closed, ConnectionText.Goodbye(bye));
     }
 
     public override void _PhysicsProcess(double delta)
@@ -172,7 +175,7 @@ public partial class ClientConnection : Node
 
     private void OnPeerConnected(long id)
     {
-        if (id != ServerId || _session is null || _peer is null) return;
+        if (id != ServerId || _session is not { State: ClientState.Connecting } || _peer is null) return;
         _transportUp = true;
         _peer.SetTargetPeer(ServerId);
         EnetTransport.Put(_peer, _session.HelloPacket, MessageCatalog.Protocol.Find((byte)MessageKind.Hello)!);
@@ -185,8 +188,10 @@ public partial class ClientConnection : Node
 
     private void OnConnectionFailed()
     {
-        GD.Print($"{Tag} the server could not be reached");
         Close();
+        // The player already quit: the cancelled connect isn't a failure to show.
+        if (Status == ConnectionStatus.Closed) return;
+        GD.Print($"{Tag} the server could not be reached");
         SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
     }
 

@@ -109,6 +109,22 @@ public class ServerConfigTests
         Assert.Contains(result.Notes, n => n.Contains($"close_wait_ms 9000 is out of range; using {ServerConfig.MaxCloseWaitMs}"));
     }
 
+    [Theory]
+    [InlineData(240, 4000, false)]
+    [InlineData(241, 4000, true)]
+    [InlineData(600, 4500, true)]
+    [InlineData(60, 1000, false)]
+    [InlineData(1, 0, true)]
+    public void A_stop_flush_longer_than_the_close_wait_gets_one_line(int flushTicks, int closeMs, bool expected)
+    {
+        var result = Parse($$"""{ "stop_flush_ticks": {{flushTicks}}, "close_wait_ms": {{closeMs}} }""");
+        Assert.Null(result.Error);
+        var lines = result.Notes.Count(n => n.Contains("is longer than close_wait_ms"));
+        Assert.Equal(expected ? 1 : 0, lines);
+        if (expected)
+            Assert.Contains(result.Notes, n => n.Contains($"stop_flush_ticks {flushTicks} ({flushTicks * 1000 / 60} ms) is longer than close_wait_ms {closeMs}"));
+    }
+
     [Fact]
     public void No_backend_address_and_the_memory_store_starts()
     {

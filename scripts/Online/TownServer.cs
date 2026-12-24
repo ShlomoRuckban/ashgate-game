@@ -14,7 +14,7 @@ namespace Ashgate.Online;
 /// handshake through <see cref="PeerRegistry"/>, prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops
 /// cleanly on a <c>quit</c> line, a signal or its parent exiting (<see cref="ServerConsole"/>). It polls the
 /// <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c> on top, so every packet reaches the
-/// registry with its channel and transfer mode. Saving before the stop comes with the save queue (M8.2c).
+/// registry with its channel and transfer mode. Saving before the stop comes with the save queue.
 /// </summary>
 public partial class TownServer : Node
 {
@@ -38,7 +38,7 @@ public partial class TownServer : Node
 
     public ServerConfig? Config { get; private set; }
 
-    /// <summary>The game-server key, for the backend store (M8.2c); null with the memory store.</summary>
+    /// <summary>The game-server key, for the backend store; null with the memory store.</summary>
     public ServerKey? Key { get; private set; }
 
     public PeerRegistry? Registry => _registry;

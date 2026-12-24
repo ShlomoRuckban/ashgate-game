@@ -84,7 +84,7 @@ public sealed class GameServerBackendClient : IDisposable
         var result = BackendHttp.ForCharacter(
             await _http.SendAsync<CharacterResponse>(op, id, progress, Authorize, ct).ConfigureAwait(false), id, op);
         if (result.IsOk && result.Value is { } c
-            && (c.Level != progress.Level || c.Xp != progress.Xp || c.Currency != progress.Currency || c.Version == progress.Version))
+            && (!StoredState.Holds(c, progress) || c.Version == progress.Version))
         {
             return BackendHttp.NotWhatWasSent<CharacterResponse>(result, op);
         }
@@ -199,38 +199,12 @@ public sealed class GameServerBackendClient : IDisposable
 
     private static bool IsWhole(ItemState? item) => item?.DefinitionId is not null && Enum.IsDefined(item.Rarity);
 
+    // Any version other than the one sent counts as new: the backend's version (Postgres xmin) wraps, so never "greater than".
     private static bool SameItems(ItemStateResponse stored, ItemStateRequest sent) =>
-        stored.Version != sent.Version
-        && Equals(stored.EnhancementRng, sent.EnhancementRng)
-        && stored.Inventory.OrderBy(s => s.Slot).SequenceEqual(sent.Inventory.OrderBy(s => s.Slot))
-        && stored.Equipment.OrderBy(s => s.Slot, StringComparer.Ordinal).SequenceEqual(sent.Equipment.OrderBy(s => s.Slot, StringComparer.Ordinal))
-        && stored.RuneBoard.OrderBy(s => s.Slot).SequenceEqual(sent.RuneBoard.OrderBy(s => s.Slot))
-        && stored.PendingChests.Count == sent.PendingChests.Count
-        && stored.PendingChests.Zip(sent.PendingChests).All(p => p.First.Contents.SequenceEqual(p.Second.Contents));
+        stored.Version != sent.Version && StoredState.Holds(stored, sent);
 
     private static bool SameSkills(SkillStateResponse stored, SkillStateRequest sent) =>
-        stored.Version != sent.Version
-        && stored.AdvancedClass == sent.AdvancedClass
-        && Sorted(stored.Skills).SequenceEqual(Sorted(sent.Skills), SkillComparer.Instance)
-        && SortedSlots(stored.Skillbar).SequenceEqual(SortedSlots(sent.Skillbar));
-
-    private static IEnumerable<LearnedSkillState> Sorted(IEnumerable<LearnedSkillState> skills) =>
-        skills.OrderBy(s => s.SkillId, StringComparer.Ordinal).ThenBy(s => s.Rank);
-
-    private static IEnumerable<SkillbarSlot> SortedSlots(IEnumerable<SkillbarSlot> slots) =>
-        slots.OrderBy(s => s.Slot).ThenBy(s => s.SkillId, StringComparer.Ordinal);
-
-    // Same id and rank, and the same modifiers in any order; compared field by field, never through joined strings.
-    private sealed class SkillComparer : IEqualityComparer<LearnedSkillState>
-    {
-        public static readonly SkillComparer Instance = new();
-
-        public bool Equals(LearnedSkillState? a, LearnedSkillState? b) =>
-            a is not null && b is not null && string.Equals(a.SkillId, b.SkillId, StringComparison.Ordinal) && a.Rank == b.Rank
-            && a.Modifiers.Order(StringComparer.Ordinal).SequenceEqual(b.Modifiers.Order(StringComparer.Ordinal), StringComparer.Ordinal);
-
-        public int GetHashCode(LearnedSkillState s) => s.Rank;
-    }
+        stored.Version != sent.Version && StoredState.Holds(stored, sent);
 
     private void Authorize(System.Net.Http.Headers.HttpRequestHeaders headers) => headers.Add(KeyHeader, _serverKey);
 

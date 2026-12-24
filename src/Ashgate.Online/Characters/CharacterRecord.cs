@@ -102,8 +102,9 @@ public sealed class CharacterRecord
     /// a new character with none gets the basic set and an empty bar), and the items loaded into <paramref name="session"/>
     /// by the load rule (<see cref="ItemSession.TryLoad"/>). Every fix and every kept entry gets one line to
     /// <paramref name="log"/>. False, with nothing loaded and the reason in <paramref name="problem"/>, when the reads come
-    /// from different versions (a write landed between them), the class has no rules, or the item read has a shape no save
-    /// can have.
+    /// from different versions (a write landed between them), a read has a missing list or entry (or an unknown rarity),
+    /// the class has no rules, or the item read has a shape no save can have. Kept rows that could make a later write pass
+    /// the backend's list limits (<see cref="MaxStoredEquipment"/>, <see cref="MaxStoredSkills"/>) get a line.
     /// </summary>
     /// <exception cref="InvalidOperationException">The session's ids aren't started, or <paramref name="playerId"/> has items already.</exception>
     public static bool TryLoad(CharacterReads reads, CharacterRules rules, ItemSession session, long playerId, Action<string>? log,
@@ -113,6 +114,11 @@ public sealed class CharacterRecord
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(session);
         record = null;
+        if (ReadProblem(reads) is { } shape)
+        {
+            problem = $"character {reads.Character?.Id}: {shape}";
+            return false;
+        }
         var character = reads.Character;
         var name = $"character {character.Id}";
         if (reads.Skills.Version != character.Version || reads.Items.Version != character.Version)
@@ -187,12 +193,42 @@ public sealed class CharacterRecord
         }
         items.Equipment.SetLevel(progress.Level);
         items.RuneBoard.SetLevel(progress.Level);
+        // Kept rows count against the backend's list limits too, so filling the rest can make every later write fail with 400.
+        if (items.Equipment.Outside.Count > 0 && items.Equipment.Outside.Count + items.Equipment.SlotIds.Count > MaxStoredEquipment)
+            Line($"{items.Equipment.Outside.Count} worn items kept outside the data's {items.Equipment.SlotIds.Count} slots: filling every slot would pass the backend's {MaxStoredEquipment} worn items and fail the item write");
+        if (keptSkills.Count > 0 && keptSkills.Count + classRules.Tree.Entries.Count > MaxStoredSkills)
+            Line($"{keptSkills.Count} stored skills kept beside the tree's {classRules.Tree.Entries.Count}: learning them all would pass the backend's {MaxStoredSkills} skills and fail the skill write");
 
         record = new CharacterRecord(character, playerId, progress, tree, skillbar, session, items, keptSkills, keptOverDefault, keptSkillbar);
         problem = null;
         return true;
 
         void Line(string line) => log?.Invoke($"{name}: {line}");
+    }
+
+    /// <summary>The backend's most worn items in one item write (its <c>ItemLimits.MaxEquipmentSlots</c>).</summary>
+    public const int MaxStoredEquipment = 32;
+
+    /// <summary>The backend's most learned skills in one skill write (its <c>SkillLimits.MaxSkills</c>).</summary>
+    public const int MaxStoredSkills = 64;
+
+    // A read built by hand (an in-memory store) can have holes the backend client never lets through; refused, not thrown on.
+    private static string? ReadProblem(CharacterReads reads)
+    {
+        if (reads.Character is null || reads.Skills is null || reads.Items is null) return "a read is missing";
+        var s = reads.Skills;
+        if (s.Skills is null || s.Skillbar is null) return "the skill read has a missing list";
+        if (s.Skills.Any(k => k is null || k.Modifiers is null || k.Modifiers.Any(m => m is null))) return "the skill read has a missing entry";
+        if (s.Skillbar.Any(b => b?.SkillId is null)) return "the skillbar read has a missing entry";
+        var i = reads.Items;
+        if (i.Inventory is null || i.Equipment is null || i.RuneBoard is null || i.PendingChests is null) return "the item read has a missing list";
+        if (i.Inventory.Any(e => !IsWhole(e?.Item)) || i.Equipment.Any(e => e?.Slot is null || !IsWhole(e.Item)) || i.RuneBoard.Any(e => !IsWhole(e?.Item)))
+            return "the item read has a missing entry or an unknown rarity";
+        if (i.PendingChests.Any(c => c?.Contents is null || c.Contents.Any(r => r?.DefinitionId is null || !Enum.IsDefined(r.Rarity))))
+            return "the item read has a missing chest or row, or an unknown rarity";
+        return null;
+
+        static bool IsWhole(ItemState? item) => item?.DefinitionId is not null && Enum.IsDefined(item.Rarity);
     }
 
     /// <summary>The progress write at <paramref name="version"/>: level, EXP toward the next level, and the stored currency unchanged.</summary>

@@ -100,6 +100,32 @@ public sealed class AnswerLimitTests
         Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1.5), $"took {watch.Elapsed}");
     }
 
+    // A save queue settles a 409 by a fresh read and stops on a 404, so a failure body that stalls must keep its kind.
+    [Fact]
+    public async Task A_stalled_conflict_body_on_an_item_write_stays_a_conflict()
+    {
+        var fake = new FakeBackend().AnswerStream(HttpStatusCode.Conflict, new StalledStream(), "application/problem+json");
+        using var client = fake.Server(timeout: TimeSpan.FromMilliseconds(200));
+
+        var result = await client.SetItemsAsync(Samples.CharacterId, new ItemStateRequest([], [], [], [], new RngState(1, 2, 3, 4), 7))
+            .WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(BackendFailure.Conflict, result.Failure);
+        Assert.Equal(409, result.Status);
+    }
+
+    [Fact]
+    public async Task A_stalled_not_found_body_on_a_progress_write_stays_not_found()
+    {
+        var fake = new FakeBackend().AnswerStream(HttpStatusCode.NotFound, new StalledStream(), "application/problem+json");
+        using var client = fake.Server(timeout: TimeSpan.FromMilliseconds(200));
+
+        var result = await client.SetProgressAsync(Samples.CharacterId, new ProgressRequest(3, 120, 45, 7)).WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(BackendFailure.NotFound, result.Failure);
+        Assert.Equal(404, result.Status);
+    }
+
     [Fact]
     public async Task Disposing_the_client_while_a_body_is_being_read_throws_without_hanging()
     {

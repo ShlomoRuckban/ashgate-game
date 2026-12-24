@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Ashgate.BackendClient.Tests" />
+    <InternalsVisibleTo Include="Ashgate.Online.Tests" />
   </ItemGroup>
 </Project>

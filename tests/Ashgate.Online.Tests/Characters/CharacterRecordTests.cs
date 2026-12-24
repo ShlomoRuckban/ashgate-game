@@ -399,4 +399,68 @@ public class CharacterRecordTests
         Assert.Throws<ArgumentOutOfRangeException>(() => ItemStateMapping.ToBackend((GameRarity)99));
         Assert.Throws<ArgumentOutOfRangeException>(() => ItemStateMapping.ToGame((Rarity)99));
     }
+
+    // A store that builds its answers by hand (the in-memory one) can hand over holes; the load refuses them instead of throwing.
+    public static TheoryData<string> Holes => ["skills", "modifiers", "skillbar", "inventory", "item", "rarity", "equipment slot", "chest", "chest row"];
+
+    [Theory]
+    [MemberData(nameof(Holes))]
+    public void A_read_with_a_missing_list_or_entry_is_refused_with_nothing_loaded(string hole)
+    {
+        var skills = FullSkills();
+        var items = FullItems();
+        var sword = items.Inventory[1];
+        (skills, items) = hole switch
+        {
+            "skills" => (skills with { Skills = null! }, items),
+            "modifiers" => (skills with { Skills = [new LearnedSkillState("warrior.cut", 2, null!)] }, items),
+            "skillbar" => (skills with { Skillbar = [null!] }, items),
+            "inventory" => (skills, items with { Inventory = null! }),
+            "item" => (skills, items with { Inventory = [sword with { Item = null! }] }),
+            "rarity" => (skills, items with { Inventory = [sword with { Item = sword.Item with { Rarity = (Rarity)99 } }] }),
+            "equipment slot" => (skills, items with { Equipment = [items.Equipment[0] with { Slot = null! }] }),
+            "chest" => (skills, items with { PendingChests = [null!] }),
+            _ => (skills, items with { PendingChests = [new ChestState([null!])] }),
+        };
+        var session = NewSession();
+
+        Assert.False(CharacterRecord.TryLoad(new CharacterReads(Character(), skills, items), Rules, session, 1, null, out _, out var problem));
+        Assert.Contains("missing", problem);
+        Assert.Empty(session.Players);
+    }
+
+    [Fact]
+    public void Kept_worn_items_that_could_pass_the_backends_equipment_limit_get_a_line()
+    {
+        var slots = Enumerable.Range(1, 31).Select(i => $"slot{i}").Prepend("weapon").ToArray();
+        ulong seed = 50;
+        var session = new ItemSession(new ItemCatalog([Sword, Ore, Rune], new ItemTuning { EquipmentSlots = slots }), () => ++seed);
+        session.StartIds(Start);
+        var items = FullItems() with { Equipment = [new EquipmentSlotState("old_slot", Item(20, Sword.Id, Rarity.Mythic))] };
+        var log = new List<string>();
+
+        Load(new CharacterReads(Character(), FullSkills(), items), session, log: log);
+
+        Assert.Contains(log, l => l.Contains("1 worn items kept outside the data's 32 slots"));
+        log.Clear();
+        Load(new CharacterReads(Character(), FullSkills(), FullItems() with { Equipment = items.Equipment }), NewSession(), log: log);
+        Assert.DoesNotContain(log, l => l.Contains("worn items kept outside"));
+    }
+
+    [Fact]
+    public void Kept_skills_that_could_pass_the_backends_skill_limit_get_a_line()
+    {
+        var skills = Enumerable.Range(1, CharacterRecord.MaxStoredSkills).Select(i => Skill($"warrior.s{i:00}")).ToList();
+        var tree = new SkillTreeData { Entries = [.. skills.Select(s => new SkillTreeEntry { SkillId = s.Id })] };
+        var rules = new CharacterRules(new LevelTuning(), new Dictionary<CharacterClass, ClassRules> { [CharacterClass.Warrior] = new(tree, skills) });
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.gone", 1, [])], [], 7);
+        var log = new List<string>();
+
+        Assert.True(CharacterRecord.TryLoad(new CharacterReads(Character(), stored, FullItems()), rules, NewSession(), 1, log.Add, out _, out var problem), problem);
+        Assert.Contains(log, l => l.Contains($"1 stored skills kept beside the tree's {CharacterRecord.MaxStoredSkills}"));
+
+        log.Clear();
+        Load(new CharacterReads(Character(), stored, FullItems()), NewSession(), log: log);
+        Assert.DoesNotContain(log, l => l.Contains("stored skills kept beside"));
+    }
 }

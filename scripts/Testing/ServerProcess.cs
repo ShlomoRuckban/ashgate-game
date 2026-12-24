@@ -52,10 +52,11 @@ public sealed class ServerProcess
     /// <summary>Everything the server printed so far, stdout and stderr, one entry per line.</summary>
     public IReadOnlyList<string> Lines => _lines;
 
-    /// <summary>Whether the process is still running. Godot only knows its own children (and forgets a killed one), so this is for processes this run started.</summary>
-    public bool Running => OS.IsProcessRunning(Pid);
+    /// <summary>Whether the process is still running. Godot only knows its own children, so this is for processes this run started.</summary>
+    public bool Running => ScenarioChildren.IsRunning(Pid);
 
-    public int ExitCode => OS.GetProcessExitCode(Pid);
+    /// <summary>The exit code once it exited on its own; -1 while it runs or after this run killed it.</summary>
+    public int ExitCode => ScenarioChildren.ExitCode(Pid);
 
     public bool Ready => _lines.Contains($"Ashgate server OK {Port}");
 
@@ -119,7 +120,7 @@ public sealed class ServerProcess
     public bool Stop()
     {
         // Killed first, so its output has an end to read up to.
-        if (OS.IsProcessRunning(Pid)) OS.Kill(Pid);
+        if (ScenarioChildren.IsRunning(Pid)) ScenarioChildren.Kill(Pid);
         Pump();
         if (!_closed)
         {
@@ -137,7 +138,7 @@ public sealed class ServerProcess
         return IsGone(Pid);
     }
 
-    /// <summary>Whether no process with this id runs, asked of the OS (Godot's own check forgets a process once it killed it).</summary>
+    /// <summary>Whether no process with this id runs, asked of the OS (Godot's own check knows nothing of a process it killed).</summary>
     public static bool IsGone(int pid)
     {
         try
@@ -184,8 +185,24 @@ public static class ScenarioChildren
 {
     private static readonly List<ServerProcess> Processes = [];
     private static readonly List<(int Pid, string What)> Others = [];
+    private static readonly HashSet<int> Killed = [];
 
     public static IReadOnlyList<ServerProcess> All => Processes;
+
+    /// <summary>
+    /// Kills a child of this run. On Linux <c>OS.Kill</c> reaps the child but Godot still lists it as running, so a
+    /// later <c>OS.IsProcessRunning</c> or <c>OS.GetProcessExitCode</c> on it logs an engine error: a killed id is
+    /// never asked of Godot again (on Windows Godot drops it and answers "not running").
+    /// </summary>
+    public static void Kill(int pid)
+    {
+        OS.Kill(pid);
+        Killed.Add(pid);
+    }
+
+    public static bool IsRunning(int pid) => !Killed.Contains(pid) && OS.IsProcessRunning(pid);
+
+    public static int ExitCode(int pid) => Killed.Contains(pid) ? -1 : OS.GetProcessExitCode(pid);
 
     public static void Add(ServerProcess process) => Processes.Add(process);
 
@@ -222,11 +239,12 @@ public static class ScenarioChildren
         Processes.Clear();
         foreach (var (pid, what) in Others)
         {
-            if (OS.IsProcessRunning(pid)) OS.Kill(pid);
+            if (IsRunning(pid)) Kill(pid);
             if (ServerProcess.IsGone(pid)) GD.Print($"[scenario] stopped {what} pid {pid}");
             else left.Add(pid);
         }
         Others.Clear();
+        Killed.Clear();
         return left;
     }
 }

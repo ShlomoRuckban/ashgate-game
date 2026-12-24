@@ -251,7 +251,7 @@ public sealed class OnlineServerStopScenario : OnlineScenario
             }, BootSeconds, setup: true)
             .At(1, _ =>
             {
-                OS.Kill(_parentPid);
+                ScenarioChildren.Kill(_parentPid);
                 if (linux) OS.Execute("kill", ["-TERM", _signalled!.Pid.ToString()]);
             }, linux ? "kill the stand-in parent and send SIGTERM to the other server" : "kill the stand-in parent")
             .WaitUntil(1, "the servers exited", _ => !_orphan!.Running && !(_signalled?.Running ?? false), NetSeconds)

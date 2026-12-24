@@ -44,7 +44,14 @@ public class PartyRegistryTests
 
     private long StartOf(long partyId) => _parties.StartIdOf(_parties.LeaderOf(partyId));
 
-    private bool HandOff(long partyId) => _parties.HandOff(partyId, StartOf(partyId));
+    /// <summary>Begins the launch of the party's start, then hands it off.</summary>
+    private bool HandOff(long partyId) => LaunchAndHandOff(partyId, StartOf(partyId));
+
+    private bool LaunchAndHandOff(long partyId, long startId)
+    {
+        _parties.BeginLaunch(partyId, startId);
+        return _parties.HandOff(partyId, startId);
+    }
 
     private bool CancelStart(long partyId) => _parties.CancelStart(partyId, StartOf(partyId), _tick);
 
@@ -476,7 +483,7 @@ public class PartyRegistryTests
         Assert.True(_parties.Reconnected(A));
         Assert.False(_parties.ReconnectWindowEnded(A, _tick + 3600));
         Assert.Equal([A, B, C, D], _parties.Roster(id));
-        Assert.Equal(A, _parties.LeaderOf(id));
+        Assert.Equal(B, _parties.LeaderOf(id));
 
         // A member back in town who then disconnects leaves at once.
         Assert.True(_parties.LeftDungeon(B, true, _tick));
@@ -551,7 +558,7 @@ public class PartyRegistryTests
 
         Ok(Answer(E, true, _tick));
         Assert.Equal(PartyPhase.Starting, _parties.StartPhase(start));
-        Assert.True(_parties.HandOff(0, start));
+        Assert.True(LaunchAndHandOff(0, start));
         Assert.Equal(
             [new PartyEvent(PartyEventKind.ReadyCheckOpened, 0, E, StartId: start), new PartyEvent(PartyEventKind.MemberReady, 0, E, StartId: start),
              new PartyEvent(PartyEventKind.StartReady, 0, E, StartId: start), new PartyEvent(PartyEventKind.HandedOff, 0, E, StartId: start)],
@@ -569,7 +576,7 @@ public class PartyRegistryTests
     {
         Ok(_parties.OpenReadyCheck(E, _tick));
         Ok(Answer(E, true, _tick));
-        Assert.True(_parties.HandOff(0, _parties.StartIdOf(E)));
+        Assert.True(LaunchAndHandOff(0, _parties.StartIdOf(E)));
         Assert.Equal(PartyRefusal.TargetAway, _parties.Invite(A, E, _tick));
         Assert.Equal(PartyRefusal.NotInTown, _parties.Invite(E, A, _tick));
         Assert.Equal(PartyRefusal.NotInTown, _parties.OpenReadyCheck(E, _tick + 10_000));
@@ -723,7 +730,7 @@ public class PartyRegistryTests
         Assert.Equal(PartyPhase.Starting, _parties.PhaseOf(id));
         Assert.Equal(PartyPhase.Starting, _parties.StartPhase(second));
         Assert.Empty(_parties.TakeEvents());
-        Assert.True(_parties.HandOff(id, second));
+        Assert.True(LaunchAndHandOff(id, second));
     }
 
     [Fact]
@@ -819,7 +826,7 @@ public class PartyRegistryTests
 
         Ok(_parties.OpenReadyCheck(A, _tick));
         Ok(Answer(A, true, _tick));
-        Assert.True(_parties.HandOff(0, _parties.StartIdOf(A)));
+        Assert.True(LaunchAndHandOff(0, _parties.StartIdOf(A)));
         Assert.True(_parties.LeftDungeon(A, true, _tick));
         Ok(_parties.Invite(A, C, _tick));
     }
@@ -839,8 +846,10 @@ public class PartyRegistryTests
     {
         var id = ReadyCheck();
         var start = Launched(id);
-        Assert.Equal(PartyRefusal.NoReadyCheck, _parties.Answer(B, start, false, _tick));
-        Assert.Equal(PartyRefusal.NoReadyCheck, _parties.Answer(A, start, false, _tick + 1));
+        Assert.Equal(PartyRefusal.StartLaunching, _parties.Answer(B, start, false, _tick));
+        Assert.Equal(PartyRefusal.StartLaunching, _parties.Answer(A, start, false, _tick + 1));
+        Assert.Equal(PartyRefusal.StartLaunching, _parties.Answer(C, start, true, _tick + 1));
+        Assert.Equal(PartyRefusal.NoReadyCheck, _parties.Answer(B, start + 1, false, _tick + 1));
         Assert.Empty(_parties.TakeEvents());
         Assert.Equal(PartyPhase.Starting, _parties.StartPhase(start));
         Assert.True(_parties.HandOff(id, start));
@@ -889,7 +898,7 @@ public class PartyRegistryTests
         Ok(Answer(E, true, _tick));
         Assert.True(_parties.BeginLaunch(0, start));
         _parties.TakeEvents();
-        Assert.Equal(PartyRefusal.NoReadyCheck, _parties.Answer(E, start, false, _tick));
+        Assert.Equal(PartyRefusal.StartLaunching, _parties.Answer(E, start, false, _tick));
         Assert.Empty(_parties.TakeEvents());
         Assert.Equal(PartyPhase.Starting, _parties.StartPhase(start));
 
@@ -949,6 +958,91 @@ public class PartyRegistryTests
         Assert.DoesNotContain(_parties.TakeEvents(), e => e.Kind == PartyEventKind.InviteDelivered);
         Assert.Equal(PartyRefusal.InviteCooldown, _parties.Invite(B, C, _tick + 1));
         Ok(_parties.Invite(B, C, _tick + PartyLimits.DefaultReinviteCooldownTicks));
+    }
+
+    [Fact]
+    public void A_hand_off_needs_the_launch_to_have_begun()
+    {
+        var id = ReadyCheck();
+        foreach (var p in _parties.Roster(id)) Ok(Answer(p, true, _tick));
+        var start = StartOf(id);
+        _parties.TakeEvents();
+        Assert.False(_parties.HandOff(id, start));
+        Assert.Empty(_parties.TakeEvents());
+        Assert.Equal(PartyPhase.Starting, _parties.StartPhase(start));
+        Assert.True(_parties.IsFrozen(B));
+        Assert.Equal(MemberPlace.Town, _parties.PlaceOf(B));
+
+        Assert.True(_parties.BeginLaunch(id, start));
+        Assert.True(_parties.HandOff(id, start));
+        Assert.Equal(MemberPlace.Dungeon, _parties.PlaceOf(B));
+
+        Ok(_parties.OpenReadyCheck(E, _tick));
+        var solo = _parties.StartIdOf(E);
+        Ok(Answer(E, true, _tick));
+        Assert.False(_parties.HandOff(0, solo));
+        Assert.True(LaunchAndHandOff(0, solo));
+    }
+
+    [Fact]
+    public void A_dropped_leader_passes_the_lead_and_does_not_get_it_back()
+    {
+        var id = FullParty();
+        InDungeon(id);
+        _parties.Disconnected(A, _tick);
+        Assert.Equal(B, _parties.LeaderOf(id));
+        Assert.Equal(
+            [new PartyEvent(PartyEventKind.Dropped, id, A), new PartyEvent(PartyEventKind.LeaderChanged, id, B)],
+            _parties.TakeEvents());
+        Ok(_parties.Remove(B, C, _tick));
+        Assert.True(_parties.Reconnected(A));
+        Assert.Equal(B, _parties.LeaderOf(id));
+        Assert.Equal([A, B, D], _parties.Roster(id));
+    }
+
+    [Fact]
+    public void A_dropped_leader_keeps_the_lead_when_everyone_else_is_dropped()
+    {
+        Pair(A, B);
+        var id = _parties.PartyIdOf(A);
+        InDungeon(id);
+        _parties.Disconnected(B, _tick);
+        _parties.Disconnected(A, _tick);
+        Assert.Equal(A, _parties.LeaderOf(id));
+        Assert.DoesNotContain(_parties.TakeEvents(), e => e.Kind == PartyEventKind.LeaderChanged);
+    }
+
+    [Fact]
+    public void Commands_past_the_budget_are_refused_without_an_event_and_the_budget_is_pruned()
+    {
+        for (var i = 0; i < PartyLimits.DefaultCommandBudget; i++)
+            Assert.Equal(PartyRefusal.NoInvite, _parties.Decline(A, B, _tick));
+        Assert.Equal(PartyRefusal.RateLimited, _parties.Invite(A, B, _tick));
+        Assert.Equal(PartyRefusal.RateLimited, _parties.Leave(A, _tick + PartyLimits.DefaultCommandBudgetTicks - 1));
+        Assert.Equal(PartyRefusal.RateLimited, _parties.OpenReadyCheck(A, _tick));
+        Assert.Empty(_parties.TakeEvents());
+        Assert.Equal(0, _parties.PendingInviteCount);
+        Assert.Equal(0, _parties.PartyCount);
+
+        // Another player's budget is their own; a new window starts afresh.
+        Ok(_parties.Invite(B, C, _tick));
+        Ok(_parties.Invite(A, B, _tick + PartyLimits.DefaultCommandBudgetTicks));
+        Assert.Equal(2, _parties.CommandBudgetCount);
+
+        _parties.Update(_tick + 2 * PartyLimits.DefaultCommandBudgetTicks);
+        Assert.Equal(0, _parties.CommandBudgetCount);
+    }
+
+    [Fact]
+    public void Each_player_command_counts_toward_the_budget()
+    {
+        var parties = new PartyRegistry(new PartyLimits { CommandBudget = 1 });
+        Assert.Equal(PartyRefusal.NoInvite, parties.Accept(A, B, _tick));
+        Assert.Equal(PartyRefusal.RateLimited, parties.Accept(A, B, _tick));
+        Assert.Equal(PartyRefusal.NotInParty, parties.Leave(C, _tick));
+        Assert.Equal(PartyRefusal.RateLimited, parties.Remove(C, A, _tick));
+        Assert.Equal(PartyRefusal.NotInParty, parties.Answer(D, 1, true, _tick));
+        Assert.Equal(PartyRefusal.RateLimited, parties.Answer(D, 1, false, _tick));
     }
 
     [Fact]

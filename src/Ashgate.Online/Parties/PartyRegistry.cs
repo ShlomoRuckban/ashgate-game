@@ -11,7 +11,9 @@ public readonly record struct PartyMemberState(long Player, MemberPlace Place, b
 /// from a dungeon. Players are server player ids; a player the registry hasn't seen go into a dungeon is in town. Every
 /// action takes the server tick and returns why it was refused (<see cref="PartyRefusal.None"/> when done); what it changed
 /// is queued for <see cref="TakeEvents"/>, in the order it happened. Members are kept in join order; when the leader leaves,
-/// the lead passes to the longest-standing connected member, or to a dropped one when nobody else is left.
+/// the lead passes to the longest-standing connected member, or to a dropped one when nobody else is left. A leader dropped
+/// from a dungeon passes the lead the same way (kept when everyone else is dropped too) and doesn't get it back on reconnect.
+/// Player commands are counted against a per-player budget first (<see cref="PartyRefusal.RateLimited"/>, no event).
 /// </summary>
 public sealed class PartyRegistry : IPartyLookup
 {
@@ -48,7 +50,14 @@ public sealed class PartyRegistry : IPartyLookup
         public bool Live(long tick) => Held || tick < ExpiresTick;
     }
 
+    private sealed class Budget
+    {
+        public long WindowStart { get; set; }
+        public int Used { get; set; }
+    }
+
     private readonly PartyLimits _limits;
+    private readonly Dictionary<long, Budget> _budgets = [];
     private readonly Dictionary<long, Party> _parties = [];
     private readonly Dictionary<long, Party> _partyOf = [];
     private readonly HashSet<long> _inDungeon = [];
@@ -76,6 +85,9 @@ public sealed class PartyRegistry : IPartyLookup
 
     /// <summary>Players removed from a party who that party's members can't invite back yet.</summary>
     public int RemovalCooldownCount => _removedFrom.Count;
+
+    /// <summary>Players with a command budget window still running.</summary>
+    public int CommandBudgetCount => _budgets.Count;
 
     /// <summary>The events since the last call, oldest first.</summary>
     public IReadOnlyList<PartyEvent> TakeEvents()
@@ -130,6 +142,7 @@ public sealed class PartyRegistry : IPartyLookup
     /// </summary>
     public PartyRefusal Invite(long inviter, long invitee, long tick)
     {
+        if (OverBudget(inviter, tick)) return PartyRefusal.RateLimited;
         if (inviter == invitee) return PartyRefusal.Self;
         if (_inDungeon.Contains(inviter)) return PartyRefusal.NotInTown;
         if (_inDungeon.Contains(invitee)) return PartyRefusal.TargetAway;
@@ -160,6 +173,7 @@ public sealed class PartyRegistry : IPartyLookup
     /// <summary><paramref name="invitee"/> accepts <paramref name="inviter"/>'s invite and joins the inviter's party as it is now.</summary>
     public PartyRefusal Accept(long invitee, long inviter, long tick)
     {
+        if (OverBudget(invitee, tick)) return PartyRefusal.RateLimited;
         var invite = FindInvite(inviter, invitee);
         if (invite is null || invite.Held) return PartyRefusal.NoInvite;
         if (!invite.Live(tick))
@@ -192,6 +206,7 @@ public sealed class PartyRegistry : IPartyLookup
     /// <summary><paramref name="invitee"/> declines <paramref name="inviter"/>'s invite, delivered or held; the pair's re-invite cooldown starts.</summary>
     public PartyRefusal Decline(long invitee, long inviter, long tick)
     {
+        if (OverBudget(invitee, tick)) return PartyRefusal.RateLimited;
         var invite = FindInvite(inviter, invitee);
         if (invite is null) return PartyRefusal.NoInvite;
         if (!invite.Live(tick))
@@ -205,9 +220,11 @@ public sealed class PartyRegistry : IPartyLookup
         return PartyRefusal.None;
     }
 
-    /// <summary>Removes delivered invites that ran out, and cooldowns that are over.</summary>
+    /// <summary>Removes delivered invites that ran out, cooldowns that are over and ended command budget windows.</summary>
     public void Update(long tick)
     {
+        foreach (var (player, budget) in _budgets.ToArray())
+            if (tick - budget.WindowStart >= _limits.CommandBudgetTicks) _budgets.Remove(player);
         for (var i = _invites.Count - 1; i >= 0; i--)
             if (!_invites[i].Live(tick)) Expire(_invites[i]);
         foreach (var (pair, after) in _reinviteAfter.ToArray())
@@ -221,6 +238,7 @@ public sealed class PartyRegistry : IPartyLookup
     /// <summary><paramref name="player"/> leaves their party (<c>/leave</c>); during a start the start is cancelled first.</summary>
     public PartyRefusal Leave(long player, long tick)
     {
+        if (OverBudget(player, tick)) return PartyRefusal.RateLimited;
         if (!_partyOf.TryGetValue(player, out var party) || party.Solo) return PartyRefusal.NotInParty;
         RemoveMember(party, player, PartyReason.Left, tick);
         return PartyRefusal.None;
@@ -232,6 +250,7 @@ public sealed class PartyRegistry : IPartyLookup
     /// </summary>
     public PartyRefusal Remove(long leader, long target, long tick)
     {
+        if (OverBudget(leader, tick)) return PartyRefusal.RateLimited;
         if (!_partyOf.TryGetValue(leader, out var party) || party.Solo) return PartyRefusal.NotInParty;
         if (party.Leader != leader) return PartyRefusal.NotLeader;
         if (target == leader) return PartyRefusal.Self;
@@ -247,6 +266,7 @@ public sealed class PartyRegistry : IPartyLookup
     /// </summary>
     public PartyRefusal OpenReadyCheck(long leader, long tick)
     {
+        if (OverBudget(leader, tick)) return PartyRefusal.RateLimited;
         if (!_partyOf.TryGetValue(leader, out var party))
         {
             if (_inDungeon.Contains(leader)) return PartyRefusal.NotInTown;
@@ -276,13 +296,15 @@ public sealed class PartyRegistry : IPartyLookup
 
     /// <summary>
     /// A member answers ready check <paramref name="startId"/>: Ready, or "not now", which cancels the start (also after everyone
-    /// was ready) and keeps every member. An answer for another start (an earlier one) or after <see cref="BeginLaunch"/> is
-    /// refused as <see cref="PartyRefusal.NoReadyCheck"/>.
+    /// was ready) and keeps every member. An answer for another start (an earlier one) is refused as
+    /// <see cref="PartyRefusal.NoReadyCheck"/>, and one after <see cref="BeginLaunch"/> as <see cref="PartyRefusal.StartLaunching"/>.
     /// </summary>
     public PartyRefusal Answer(long player, long startId, bool ready, long tick)
     {
+        if (OverBudget(player, tick)) return PartyRefusal.RateLimited;
         if (!_partyOf.TryGetValue(player, out var party)) return PartyRefusal.NotInParty;
-        if (party.Phase == PartyPhase.Open || party.StartId != startId || party.Launched) return PartyRefusal.NoReadyCheck;
+        if (party.Phase == PartyPhase.Open || party.StartId != startId) return PartyRefusal.NoReadyCheck;
+        if (party.Launched) return PartyRefusal.StartLaunching;
         if (!ready)
         {
             CancelStart(party, player, PartyReason.NotNow, tick);
@@ -314,11 +336,12 @@ public sealed class PartyRegistry : IPartyLookup
 
     /// <summary>
     /// The dungeon took start <paramref name="startId"/>: its players are in the dungeon and thaw, and every invite they sent or
-    /// got is cancelled. False, changing nothing, unless that start runs, is ready and is <paramref name="partyId"/>'s (0 for solo).
+    /// got is cancelled. False, changing nothing, unless that start runs, its launch began (<see cref="BeginLaunch"/>) and it is
+    /// <paramref name="partyId"/>'s (0 for solo).
     /// </summary>
     public bool HandOff(long partyId, long startId)
     {
-        if (FindStart(partyId, startId) is not { Phase: PartyPhase.Starting } party) return false;
+        if (FindStart(partyId, startId) is not { Phase: PartyPhase.Starting, Launched: true } party) return false;
         EndStart(party);
         foreach (var m in party.Members)
         {
@@ -357,6 +380,11 @@ public sealed class PartyRegistry : IPartyLookup
             if (member.Dropped) return;
             member.Dropped = true;
             Emit(new PartyEvent(PartyEventKind.Dropped, PublicId(party), player));
+            if (party.Leader == player && party.Members.Find(m => !m.Dropped) is { } next)
+            {
+                party.Leader = next.Player;
+                Emit(new PartyEvent(PartyEventKind.LeaderChanged, PublicId(party), next.Player));
+            }
         }
         else RemoveMember(party, player, PartyReason.Disconnected, tick);
     }
@@ -407,6 +435,20 @@ public sealed class PartyRegistry : IPartyLookup
     }
 
     private void Emit(PartyEvent e) => _events.Add(e);
+
+    /// <summary>Counts one command of <paramref name="player"/>; true once their budget for the current window is spent.</summary>
+    private bool OverBudget(long player, long tick)
+    {
+        if (!_budgets.TryGetValue(player, out var budget)) _budgets[player] = budget = new Budget { WindowStart = tick };
+        else if (tick - budget.WindowStart >= _limits.CommandBudgetTicks || tick < budget.WindowStart)
+        {
+            budget.WindowStart = tick;
+            budget.Used = 0;
+        }
+        if (budget.Used >= _limits.CommandBudget) return true;
+        budget.Used++;
+        return false;
+    }
 
     private long PublicId(Party party) => party.Solo ? 0 : party.Id;
 

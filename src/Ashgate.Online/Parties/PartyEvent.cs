@@ -42,6 +42,10 @@ public enum PartyRefusal : byte
     TargetAway = 18,
     /// <summary>This pair's last invite was declined or ran out too recently.</summary>
     InviteCooldown = 19,
+    /// <summary>The player sent more party commands than the budget allows; try again shortly.</summary>
+    RateLimited = 20,
+    /// <summary>The start's launch began: answers no longer change it.</summary>
+    StartLaunching = 21,
 }
 
 /// <summary>What happened in the party registry. Sent to clients in notices; values never change meaning.</summary>

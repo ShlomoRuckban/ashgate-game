@@ -97,6 +97,9 @@ jobs:
           test -f build/windows/Ashgate.exe
           test -f build/windows/Ashgate.console.exe
           test -f build/windows/data_Ashgate_windows_x86_64/Ashgate.dll
+          test -f build/windows/data_Ashgate_windows_x86_64/Steamworks.NET.dll
+          # The real library, not an LFS pointer (a pointer is a ~130-byte text file).
+          test "$(stat -c %s build/windows/data_Ashgate_windows_x86_64/steam_api64.dll)" -gt 100000
 
       # On pull_request, github.sha is GitHub's temporary merge commit.
       - name: Name the build

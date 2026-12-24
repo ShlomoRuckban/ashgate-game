@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using Ashgate.BackendClient;
 using Godot;
 
@@ -38,7 +37,7 @@ public partial class AccountHost : Node
 
     private static IAccountService CreateDefault()
     {
-        if (OS.GetCmdlineUserArgs().Contains("--scenario")) return new FakeAccountService();
+        if (Testing.ScenarioRunner.IsTestRun) return new FakeAccountService();
         return new BackendAccountService(new PlayerBackendClient(new BackendClientOptions { BaseUrl = BaseUrl() }));
     }
 

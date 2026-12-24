@@ -4,15 +4,18 @@ namespace Ashgate.Online.Tests.Protocol;
 
 public class CodecFuzzTests
 {
-    private static readonly byte[][] Seeds = new IMessage[]
-    {
+    private static readonly IMessage[] SeedMessages =
+    [
         new Hello(OnlineProtocol.Version, "0123456789abcdef"),
         new Welcome(5, 1234),
         new HelloRefused(HandshakeRefusal.DataVersion, 1, 1, "aaaa", "bbbb"),
         new Ping(3, 99),
         new Pong(3, 99, 120),
         new Disconnect(DisconnectReason.ServerShutdown, "bye"),
-    }.Select(m => MessageCodec.TryEncode(m, out var p, out _) ? p : throw new InvalidOperationException()).ToArray();
+        .. RequestSamples.Ordinary,
+    ];
+
+    private static readonly byte[][] Seeds = SeedMessages.Select(m => MessageCodec.TryEncode(m, out var p, out _) ? p : throw new InvalidOperationException()).ToArray();
 
     [Fact]
     public void Ten_thousand_random_packets_never_throw_and_are_each_decoded_or_refused()
@@ -45,7 +48,7 @@ public class CodecFuzzTests
         var packet = new byte[length];
         rng.NextBytes(packet);
         // Mostly known kinds, so the payload readers see the random bytes too.
-        if (length > 0 && rng.Next(4) != 0) packet[0] = (byte)rng.Next(1, 7);
+        if (length > 0 && rng.Next(4) != 0) packet[0] = (byte)rng.Next(1, Enum.GetValues<MessageKind>().Length + 1);
         return packet;
     }
 

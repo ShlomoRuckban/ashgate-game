@@ -823,4 +823,148 @@ public class PartyRegistryTests
         Assert.True(_parties.LeftDungeon(A, true, _tick));
         Ok(_parties.Invite(A, C, _tick));
     }
+
+    /// <summary>A full party with everyone ready and the launch begun; returns the start id, events taken.</summary>
+    private long Launched(long partyId)
+    {
+        foreach (var p in _parties.Roster(partyId)) Ok(Answer(p, true, _tick));
+        var start = StartOf(partyId);
+        Assert.True(_parties.BeginLaunch(partyId, start));
+        _parties.TakeEvents();
+        return start;
+    }
+
+    [Fact]
+    public void Not_now_after_the_launch_began_is_refused_and_keeps_the_start()
+    {
+        var id = ReadyCheck();
+        var start = Launched(id);
+        Assert.Equal(PartyRefusal.NoReadyCheck, _parties.Answer(B, start, false, _tick));
+        Assert.Equal(PartyRefusal.NoReadyCheck, _parties.Answer(A, start, false, _tick + 1));
+        Assert.Empty(_parties.TakeEvents());
+        Assert.Equal(PartyPhase.Starting, _parties.StartPhase(start));
+        Assert.True(_parties.HandOff(id, start));
+    }
+
+    [Fact]
+    public void A_leave_or_the_servers_cancel_after_the_launch_began_still_cancels_the_start()
+    {
+        var id = ReadyCheck();
+        var start = Launched(id);
+        Ok(_parties.Leave(C, _tick));
+        Assert.Contains(new PartyEvent(PartyEventKind.StartCancelled, id, C, Reason: PartyReason.Left, StartId: start), _parties.TakeEvents());
+        Assert.False(_parties.HandOff(id, start));
+
+        Ok(_parties.OpenReadyCheck(A, _tick + PartyLimits.DefaultReadyCheckCooldownTicks));
+        var next = Launched(id);
+        Assert.True(_parties.CancelStart(id, next, _tick));
+        Assert.Equal(PartyPhase.Open, _parties.PhaseOf(id));
+
+        // The next start's answers count again.
+        Ok(_parties.OpenReadyCheck(A, _tick + 2 * PartyLimits.DefaultReadyCheckCooldownTicks));
+        Ok(Answer(B, false, _tick));
+    }
+
+    [Fact]
+    public void Begin_launch_needs_that_partys_ready_start_once()
+    {
+        var id = ReadyCheck();
+        var start = StartOf(id);
+        Assert.False(_parties.BeginLaunch(id, start));
+        foreach (var p in _parties.Roster(id)) Ok(Answer(p, true, _tick));
+        Assert.False(_parties.BeginLaunch(id, start + 1));
+        Assert.False(_parties.BeginLaunch(id + 1, start));
+        Assert.False(_parties.BeginLaunch(0, start));
+        Assert.False(_parties.BeginLaunch(id, 0));
+        Assert.True(_parties.BeginLaunch(id, start));
+        Assert.False(_parties.BeginLaunch(id, start));
+        Assert.Empty(_parties.TakeEvents().Where(e => e.Kind == PartyEventKind.StartCancelled));
+    }
+
+    [Fact]
+    public void A_solo_start_after_the_launch_began_refuses_not_now_but_a_disconnect_cancels()
+    {
+        Ok(_parties.OpenReadyCheck(E, _tick));
+        var start = _parties.StartIdOf(E);
+        Ok(Answer(E, true, _tick));
+        Assert.True(_parties.BeginLaunch(0, start));
+        _parties.TakeEvents();
+        Assert.Equal(PartyRefusal.NoReadyCheck, _parties.Answer(E, start, false, _tick));
+        Assert.Empty(_parties.TakeEvents());
+        Assert.Equal(PartyPhase.Starting, _parties.StartPhase(start));
+
+        _parties.Disconnected(E, _tick);
+        Assert.Equal(
+            [new PartyEvent(PartyEventKind.StartCancelled, 0, E, Reason: PartyReason.Disconnected, StartId: start)],
+            _parties.TakeEvents());
+        Assert.Equal(0, _parties.PartyCount);
+    }
+
+    [Fact]
+    public void A_removed_player_cannot_be_invited_back_by_any_member_until_the_cooldown_ends()
+    {
+        const long G = 32;
+        Pair(A, B);
+        Pair(A, C);
+        Pair(A, G);
+        Ok(_parties.Remove(A, G, _tick));
+        Assert.Equal(PartyRefusal.InviteCooldown, _parties.Invite(B, G, _tick + 1));
+        Assert.Equal(PartyRefusal.InviteCooldown, _parties.Invite(A, G, _tick + 1));
+        Ok(_parties.Invite(D, G, _tick + 1));
+        Assert.Equal(1, _parties.RemovalCooldownCount);
+
+        var after = _tick + PartyLimits.DefaultReinviteCooldownTicks;
+        Assert.Equal(PartyRefusal.InviteCooldown, _parties.Invite(C, G, after - 1));
+        Ok(_parties.Invite(B, G, after));
+        _parties.Update(after);
+        Assert.Equal(0, _parties.RemovalCooldownCount);
+    }
+
+    [Fact]
+    public void A_removal_cooldown_goes_with_its_party()
+    {
+        const long G = 32;
+        Pair(A, B);
+        Pair(A, G);
+        Ok(_parties.Remove(A, G, _tick));
+        Assert.Equal(1, _parties.RemovalCooldownCount);
+        Ok(_parties.Leave(B, _tick));
+        Assert.Equal(0, _parties.PartyCount);
+        Assert.Equal(0, _parties.RemovalCooldownCount);
+    }
+
+    [Fact]
+    public void A_held_invite_can_be_declined_and_starts_the_pair_cooldown()
+    {
+        Pair(A, B);
+        var id = _parties.PartyIdOf(A);
+        Ok(_parties.OpenReadyCheck(A, _tick));
+        Ok(_parties.Invite(B, C, _tick));
+        _parties.TakeEvents();
+
+        Ok(_parties.Decline(C, B, _tick));
+        Assert.Equal(new PartyEvent(PartyEventKind.InviteDeclined, id, C, B), Assert.Single(_parties.TakeEvents()));
+        Assert.Equal(0, _parties.PendingInviteCount);
+        Ok(Answer(A, false, _tick));
+        Assert.DoesNotContain(_parties.TakeEvents(), e => e.Kind == PartyEventKind.InviteDelivered);
+        Assert.Equal(PartyRefusal.InviteCooldown, _parties.Invite(B, C, _tick + 1));
+        Ok(_parties.Invite(B, C, _tick + PartyLimits.DefaultReinviteCooldownTicks));
+    }
+
+    [Fact]
+    public void An_accept_refused_as_full_keeps_the_invite_until_a_slot_opens()
+    {
+        Pair(A, B);
+        Pair(A, C);
+        Ok(_parties.Invite(A, D, _tick));
+        Ok(_parties.Invite(B, E, _tick));
+        Ok(_parties.Accept(D, A, _tick));
+        var id = _parties.PartyIdOf(A);
+
+        Assert.Equal(PartyRefusal.PartyFull, _parties.Accept(E, B, _tick + 1));
+        Assert.Equal(1, _parties.PendingInviteCount);
+        Ok(_parties.Leave(C, _tick + 2));
+        Ok(_parties.Accept(E, B, _tick + 3));
+        Assert.Equal([A, B, D, E], _parties.Roster(id));
+    }
 }

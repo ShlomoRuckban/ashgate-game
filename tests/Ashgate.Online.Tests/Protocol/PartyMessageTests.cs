@@ -16,9 +16,10 @@ public class PartyMessageTests
     [Fact]
     public void Party_kinds_use_ids_30_to_39_and_only_the_command_comes_from_clients()
     {
-        var party = MessageCatalog.Protocol.Types.Where(t => t.Kind.ToString().StartsWith("Party", StringComparison.Ordinal)).ToList();
-        Assert.Equal(5, party.Count);
-        Assert.All(party, t => Assert.InRange((byte)t.Kind, 30, 39));
+        var party = MessageCatalog.Protocol.Types.Where(t => (byte)t.Kind is >= 30 and <= 39).ToList();
+        Assert.Equal(
+            [MessageKind.PartyCommand, MessageKind.PartyCommandResult, MessageKind.PartyInvite, MessageKind.PartyState, MessageKind.PartyNotice],
+            party.Select(t => t.Kind).Order());
         Assert.Equal([MessageKind.PartyCommand], party.Where(t => t.ClientMaySend).Select(t => t.Kind));
     }
 

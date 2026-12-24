@@ -33,6 +33,8 @@ public sealed class PartyRegistry : IPartyLookup
         public long Leader { get; set; }
         /// <summary>The running start's id, 0 when the phase is open.</summary>
         public long StartId { get; set; }
+        /// <summary>The start's launch began (<see cref="BeginLaunch"/>): answers are refused from then on.</summary>
+        public bool Launched { get; set; }
         public Member? Find(long player) => Members.Find(m => m.Player == player);
     }
 
@@ -52,6 +54,7 @@ public sealed class PartyRegistry : IPartyLookup
     private readonly HashSet<long> _inDungeon = [];
     private readonly List<PendingInvite> _invites = [];
     private readonly Dictionary<(long Inviter, long Invitee), long> _reinviteAfter = [];
+    private readonly Dictionary<(long Party, long Player), long> _removedFrom = [];
     private readonly Dictionary<long, long> _soloCheckTick = [];
     private readonly List<PartyEvent> _events = [];
     private long _nextPartyId = 1;
@@ -70,6 +73,9 @@ public sealed class PartyRegistry : IPartyLookup
 
     /// <summary>Players the registry holds as in a dungeon.</summary>
     public int InDungeonCount => _inDungeon.Count;
+
+    /// <summary>Players removed from a party who that party's members can't invite back yet.</summary>
+    public int RemovalCooldownCount => _removedFrom.Count;
 
     /// <summary>The events since the last call, oldest first.</summary>
     public IReadOnlyList<PartyEvent> TakeEvents()
@@ -136,6 +142,7 @@ public sealed class PartyRegistry : IPartyLookup
             Expire(old);
         }
         if (_reinviteAfter.TryGetValue((inviter, invitee), out var after) && tick < after) return PartyRefusal.InviteCooldown;
+        if (party is { Solo: false } && _removedFrom.TryGetValue((party.Id, invitee), out var until) && tick < until) return PartyRefusal.InviteCooldown;
         if (_invites.Count(i => i.Inviter == inviter && i.Live(tick)) >= _limits.MaxPendingInvites
             || _invites.Count(i => i.Invitee == invitee && i.Live(tick)) >= _limits.MaxPendingInvites) return PartyRefusal.TooManyInvites;
 
@@ -182,10 +189,11 @@ public sealed class PartyRegistry : IPartyLookup
         return PartyRefusal.None;
     }
 
+    /// <summary><paramref name="invitee"/> declines <paramref name="inviter"/>'s invite, delivered or held; the pair's re-invite cooldown starts.</summary>
     public PartyRefusal Decline(long invitee, long inviter, long tick)
     {
         var invite = FindInvite(inviter, invitee);
-        if (invite is null || invite.Held) return PartyRefusal.NoInvite;
+        if (invite is null) return PartyRefusal.NoInvite;
         if (!invite.Live(tick))
         {
             Expire(invite);
@@ -204,6 +212,8 @@ public sealed class PartyRegistry : IPartyLookup
             if (!_invites[i].Live(tick)) Expire(_invites[i]);
         foreach (var (pair, after) in _reinviteAfter.ToArray())
             if (tick >= after) _reinviteAfter.Remove(pair);
+        foreach (var (removal, until) in _removedFrom.ToArray())
+            if (tick >= until) _removedFrom.Remove(removal);
         foreach (var (player, last) in _soloCheckTick.ToArray())
             if (tick - last >= _limits.ReadyCheckCooldownTicks) _soloCheckTick.Remove(player);
     }
@@ -216,7 +226,10 @@ public sealed class PartyRegistry : IPartyLookup
         return PartyRefusal.None;
     }
 
-    /// <summary>The leader removes <paramref name="target"/> (<c>/remove</c>); during a start the start is cancelled first.</summary>
+    /// <summary>
+    /// The leader removes <paramref name="target"/> (<c>/remove</c>); during a start the start is cancelled first. No member of the
+    /// party can invite them back for the re-invite cooldown.
+    /// </summary>
     public PartyRefusal Remove(long leader, long target, long tick)
     {
         if (!_partyOf.TryGetValue(leader, out var party) || party.Solo) return PartyRefusal.NotInParty;
@@ -224,6 +237,7 @@ public sealed class PartyRegistry : IPartyLookup
         if (target == leader) return PartyRefusal.Self;
         if (party.Find(target) is null) return PartyRefusal.TargetNotInParty;
         RemoveMember(party, target, PartyReason.Removed, tick);
+        if (_parties.ContainsKey(party.Id)) _removedFrom[(party.Id, target)] = tick + _limits.ReinviteCooldownTicks;
         return PartyRefusal.None;
     }
 
@@ -262,12 +276,13 @@ public sealed class PartyRegistry : IPartyLookup
 
     /// <summary>
     /// A member answers ready check <paramref name="startId"/>: Ready, or "not now", which cancels the start (also after everyone
-    /// was ready) and keeps every member. An answer for another start (an earlier one) is refused as <see cref="PartyRefusal.NoReadyCheck"/>.
+    /// was ready) and keeps every member. An answer for another start (an earlier one) or after <see cref="BeginLaunch"/> is
+    /// refused as <see cref="PartyRefusal.NoReadyCheck"/>.
     /// </summary>
     public PartyRefusal Answer(long player, long startId, bool ready, long tick)
     {
         if (!_partyOf.TryGetValue(player, out var party)) return PartyRefusal.NotInParty;
-        if (party.Phase == PartyPhase.Open || party.StartId != startId) return PartyRefusal.NoReadyCheck;
+        if (party.Phase == PartyPhase.Open || party.StartId != startId || party.Launched) return PartyRefusal.NoReadyCheck;
         if (!ready)
         {
             CancelStart(party, player, PartyReason.NotNow, tick);
@@ -283,6 +298,18 @@ public sealed class PartyRegistry : IPartyLookup
             Emit(new PartyEvent(PartyEventKind.StartReady, PublicId(party), party.Leader, StartId: party.StartId));
         }
         return PartyRefusal.None;
+    }
+
+    /// <summary>
+    /// The countdown of start <paramref name="startId"/> ended and its launch began: answers are refused from now on, so only a
+    /// leave, a disconnect, a removal or the server's cancel still ends it. False, changing nothing, unless that start is ready,
+    /// not launched yet and is <paramref name="partyId"/>'s (0 for solo).
+    /// </summary>
+    public bool BeginLaunch(long partyId, long startId)
+    {
+        if (FindStart(partyId, startId) is not { Phase: PartyPhase.Starting, Launched: false } party) return false;
+        party.Launched = true;
+        return true;
     }
 
     /// <summary>
@@ -391,6 +418,7 @@ public sealed class PartyRegistry : IPartyLookup
         _starts.Remove(party.StartId);
         party.StartId = 0;
         party.Phase = PartyPhase.Open;
+        party.Launched = false;
     }
 
     private Party NewParty(bool solo)
@@ -405,6 +433,8 @@ public sealed class PartyRegistry : IPartyLookup
         foreach (var m in party.Members) _partyOf.Remove(m.Player);
         party.Members.Clear();
         _parties.Remove(party.Id);
+        if (!party.Solo)
+            foreach (var removal in _removedFrom.Keys.Where(k => k.Party == party.Id).ToArray()) _removedFrom.Remove(removal);
     }
 
     private PendingInvite? FindInvite(long inviter, long invitee) => _invites.Find(i => i.Inviter == inviter && i.Invitee == invitee);

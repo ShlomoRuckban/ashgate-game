@@ -414,6 +414,8 @@ public sealed class MemoryCharacterStore : ICharacterStore
             return "an item's definition, level or count is out of range";
         if (s.PendingChests.Any(c => c?.Contents is null || c.Contents.Count is 0 or > MaxChestRows || c.Contents.Any(r => r is null || string.IsNullOrEmpty(r.DefinitionId) || r.Count is < 1 or > MaxCount)))
             return $"a chest holds 1 to {MaxChestRows} rows";
+        if (s.EnhancementRng is { } rng && new[] { rng.S0, rng.S1, rng.S2, rng.S3 }.Count(w => w != 0) < 2)
+            return "a generator state needs at least two non-zero words";
         return null;
     }
 }

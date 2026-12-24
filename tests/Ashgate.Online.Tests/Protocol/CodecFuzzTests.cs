@@ -14,6 +14,7 @@ public class CodecFuzzTests
         new Disconnect(DisconnectReason.ServerShutdown, "bye"),
         .. RequestSamples.Ordinary,
         .. ChatSamples.Ordinary,
+        .. TradeSamples.Ordinary,
     ];
 
     private static readonly MessageKind[] Kinds = Enum.GetValues<MessageKind>();

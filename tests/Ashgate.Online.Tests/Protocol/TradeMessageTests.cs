@@ -11,6 +11,7 @@ public class TradeMessageTests
         new TradeActionMessage(TradeAction.Offer, 0),
         new TradeActionMessage(TradeAction.Withdraw, -1),
         new TradeActionMessage(TradeAction.Lock, 5),
+        new TradeActionMessage(TradeAction.Confirm, 0, -1),
         new TradeRefusedMessage(TradeRefusal.None),
         new TradeRequestMessage(""),
         new TradeRequestMessage(new string('n', TradeWire.MaxNameBytes + 1)),
@@ -27,9 +28,10 @@ public class TradeMessageTests
 
     public static TheoryData<string> Unreadable() =>
     [
-        "49 05 01 00 00 00 00 00 00 00",                   // TradeAction Cancel with an item id
-        "49 01 00 00 00 00 00 00 00 00",                   // Offer with item id 0
-        "49 06 00 00 00 00 00 00 00 00",                   // an unknown action
+        "49 05 01 00 00 00 00 00 00 00 00 00 00 00",       // TradeAction Cancel with an item id
+        "49 01 00 00 00 00 00 00 00 00 00 00 00 00",       // Offer with item id 0
+        "49 06 00 00 00 00 00 00 00 00 00 00 00 00",       // an unknown action
+        "49 04 00 00 00 00 00 00 00 00 FF FF FF FF",       // Confirm at a negative revision
         "48 01 00 61 02",                                  // an answer that is neither 0 nor 1
         "4B 00",                                           // a refusal of None
         "4A 00 00 00 00 01 00 62 00 00 10",                // view flags above the four defined bits

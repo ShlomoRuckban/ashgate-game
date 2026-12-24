@@ -34,35 +34,36 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## 2026-12-24: M8.7a Trade rules (engine-free)
 
-PR #292, branch `feat/m8.7a-trade-rules`.
+PR #292, branch `feat/m8.7a-trade-rules`. Review round 1 fixes are in (see "Review round 1" below).
 
 - **Built** in `src/Ashgate.Online/Trading/` (no Godot glue, no server wiring yet):
   - `TradeRules` over the server's `CharacterSaves` and `ItemSession`. The flow:
-    1. `Request(from, to, context)`: a player asks another. Refused for the rate limit, the same player, a frozen player (`PlayerFrozen`), a side already trading or a frozen partner (`AlreadyTrading`, `PartnerBusy`), a side not in town, a side with no position, the players farther apart than the range, or saves that can't take a trade (`SavesBlocked`). A player's newer request replaces the one still waiting.
-    2. `Accept(to, from, context)` runs the same checks and opens the trade; `Decline` drops the request. A request expires after its timeout.
+    1. `Request(from, to, context)`: a player asks another. Refused for the rate limit, the same player, a frozen player (`PlayerFrozen`), a side already trading or a frozen partner (`AlreadyTrading`, `PartnerBusy`), a side not in town, a side with no position, the players farther apart than the range, or saves that can't take a trade (`SavesBlocked`). A player's newer request to someone else replaces the one still waiting; the same request again changes nothing and is marked `Repeat` (no new prompt).
+    2. `Accept(to, from, context)` runs the same checks and opens the trade. `Decline` drops the request, and the asker can't ask that player again for the decline cooldown (`RecentlyDeclined`; the other way round is fine). A request expires after its timeout.
     3. `Offer` and `Withdraw` add and remove bag items. Worn gear and placed runes are refused (`NotInBag`), and so are unusable stored items, in an unusable slot or kept past the bag (`Unusable`). Also refused: an item frozen for something else (`ItemFrozen`), one offered already, and an offer at its cap. An offered item is frozen with `FreezeReason.Trade`, so M8.10a's requests refuse to enhance, split, equip, drop or place it, and an enhance or a chest that would use or merge into an offered stack.
     4. `Lock`; any offer change by either side unlocks both and clears both confirms.
-    5. `Confirm` needs both locked. The second confirm checks, in order: a frozen side, nothing offered on either side, every offered item still in its slot exactly as offered (a changed one leaves the offer: `ItemChanged`), room in both bags (`OwnBagFull`, `PartnerBagFull`), and saves that can take the trade (`SavesBlocked` ends it; this is the clear reason for `CharacterSaves.BeginTrade`'s null). A refused confirm unlocks both and nothing moves. Otherwise the swap happens in one step.
+    5. `Confirm` needs both locked. `Lock` and `Confirm` name the trade revision the player saw; another one is refused as `Stale` and nothing changes, so a confirm can't land on an offer the partner swapped since. The revision goes up by one per call that changed something. A frozen player's `Offer`, `Withdraw`, `Lock` and `Confirm` are refused (`PlayerFrozen`). The second confirm checks, in order: a frozen side, both sides still in town and in range, nothing offered on either side, every offered item still in its slot exactly as offered (a changed one leaves the offer: `ItemChanged`), room in both bags (`OwnBagFull`, `PartnerBagFull`), saves that can take the trade, and both first save phases laid out (no stored slot left is a bag-full refusal). Only then does anything move. The saves refusing ends it (`SavesBlocked`; this is the clear reason for `CharacterSaves.BeginTrade`'s null). A refused confirm unlocks both and nothing moves. Otherwise the swap happens in one step.
   - The swap: received items keep their ids and each takes a bag slot of its own; a stack doesn't merge into stacks of its kind. Room means free slots plus the slots of the receiver's own offer cover what it receives. An arriving id held by another live player gets a new id (`ItemSession.Arriving`, the partner not counted), and so does one the receiver already holds itself, since `Arriving` doesn't look at the receiver (the M8.2b note on #46).
-  - Two-phase save: the first phase of each side is its record after the swap with what it gave still present. A given item goes back to its old slot when that is free, else into the first free bag slot, else the first stored slot past the bag. Then each side's save after the swap waits behind the trade barrier (`CharacterSaves.BeginTrade(a, b, itemsA, itemsB)`, a new overload that takes the first-phase items instead of the record's). The live state never holds an item twice, so a give-back while the first trade's second phase is still unsaved stores every id once.
-  - `Cancel(player, reason)` ends a trade at any step; nothing moves and every trade freeze is lifted. `Leave(player)` (a disconnect) ends it as `Disconnected` and drops the player's requests and rate window. `Watch(context)` (each tick) ends a trade when a side left town (`LeftTown`), the players are out of range or a position is missing (`OutOfRange`), a side was frozen (`ReadyCheck` for the archway's freeze, else `PlayerFrozen`), or the saves can no longer take it. It also drops expired requests.
+  - Two-phase save: the first phase of each side is its record before the swap with what it receives added. Each given item stays in its own slot; the received items take the free bag slots, then stored slots past the bag. Then each side's save after the swap waits behind the trade barrier (`CharacterSaves.BeginTrade(a, b, itemsA, itemsB, first)`, a new overload that takes the first-phase items instead of the record's). When a side's received items lie past its bag in its first phase, that side is the barrier's `First`: the other side's second phase waits until a later write of `First` settled, so the other side never stores its given items away while `First`'s only copy of them is past the bag. A `First` that stops before that write blocks the other side for good, like a stop before the first phase. The live state never holds an item twice, so a give-back while the first trade's second phase is still unsaved stores every id once.
+  - `Cancel(player, reason)` ends a trade at any step; nothing moves and every trade freeze is lifted. `Leave(player)` (a disconnect) ends it as `Disconnected` and drops the player's requests, decline cooldowns and rate window. `Watch(context)` (each tick) ends a trade when a side left town (`LeftTown`), the players are out of range or a position is missing (`OutOfRange`), a side was frozen (`ReadyCheck` for the archway's freeze, else `PlayerFrozen`), or the saves can no longer take it. It also drops expired requests and cooldowns, and returns at once without allocating when nothing is open.
   - Town, positions and range come from the caller in `TradeContext` (the players in town and their positions); the range is a 3D distance, the edge included.
   - `TradeLimits` (data, sanitized like `OnlineLimits`, all estimates):
     - range 5 m (cap 100 m)
     - 12 items per offer (cap 50, the wire's)
     - requests expire after 30 s (1,800 ticks; cap 10 min)
+    - a decline blocks the same request for 10 s (600 ticks; cap 10 min)
     - 10 trade messages a second per player (cap 600); a cancel is never limited.
 - **Combat:** `Inventory.TryPlaceWhole(items)` puts each item whole into its own free slot, lowest first, keeping its id, all or nothing.
-- **Saves:** `CharacterSaves.CanBeginTrade(a, b)`, and the `BeginTrade` overload above. `MemoryCharacterStore` now refuses an item write whose generator has fewer than two non-zero words, as the backend does (the M8.2c note on #46).
+- **Saves:** `CharacterSaves.CanBeginTrade(a, b)`, the `BeginTrade` overload above, and `TradeBarrier.First` with its ordering. `MemoryCharacterStore` now refuses an item write whose generator has fewer than two non-zero words, as the backend does (the M8.2c note on #46).
 - **Codec:** trading uses ids 70 to 79:
   - `TradeRequest` (70, client to server): a character name.
   - `TradeAsked` (71, server to client): who asks.
   - `TradeAnswer` (72, client to server): a name and accept or decline.
-  - `TradeAction` (73, client to server): offer or withdraw with an item id, or lock, confirm or cancel with id 0.
+  - `TradeAction` (73, client to server): offer or withdraw with an item id, or lock, confirm or cancel with id 0, and the trade revision the player acted on.
   - `TradeView` (74, server to client): revision, partner name, both offers (up to 50 items each) and both sides' lock and confirm. `TradeViewMessage.For(trade, player)` builds it.
   - `TradeRefused` (75) and `TradeEnded` (76), server to client: the reason.
   - Protocol version 3 to 4 (dev was at 3 when this branch started; the orchestrator gives the final number at merge).
-- **Cost:** a swap copies both players' stored items once. `Watch` checks each open trade once per call. A player's rate window holds at most 10 ticks (estimates, unmeasured).
+- **Cost:** a swap copies both players' stored items once. `Watch` runs every tick: it checks each open trade, waiting request and decline cooldown once, and returns a shared empty list without allocating when there are none. A player's rate window holds at most 10 ticks (estimates, unmeasured).
 - **Tests:** `TradeRulesTests` covers each acceptance line:
   - A stack and a gear item swap with their ids kept, and the store ends with them.
   - Either bag without room refuses the swap and nothing moves.
@@ -73,6 +74,9 @@ PR #292, branch `feat/m8.7a-trade-rules`.
   - A cancel at five steps, and walking out of range, leaving town or a ready check, leave both inventories as they were.
   - With the store stopping after the k-th write: k = 0 to 4, the same with an equip by one side, and with a disconnect between the phases. Every traded item is in a stored record and no record holds an id twice. A disconnected side's second phase waits for the other's first.
   - A give-back inside an open trade: with held writes, and with the store stopping after 1 to 5 writes.
+  - With A's bag full (its received item laid past the bag in its first phase) and the store stopping after k = 0 to 4 writes, every traded item is in a usable slot of some stored record, and no player's own item lies past the bag.
+  - A first phase with no stored slot left (a full 500-slot bag) is refused before anything moves.
+  - A lock and a confirm on a view the partner changed since are `Stale`; the revision goes up by one per change; the same request again is a `Repeat`; the decline cooldown; the swap check's range check; a frozen player's trade actions; `Watch` with nothing open.
   - Codec round trips, size limits and field rules; `Inventory.TryPlaceWhole`.
 - **Working assumptions** (for #52, each phrased so "yes" accepts):
   1. A traded item arrives whole in a slot of its own, even a stack of a kind the receiver already has, so it keeps its id (merging would retire it into the other stack's id). The room check counts one slot per received item, with the receiver's own offered slots counted as free.
@@ -82,9 +86,16 @@ PR #292, branch `feat/m8.7a-trade-rules`.
   5. Range, town and position are checked at request, at accept and by `Watch`. Any player freeze ends the trade, not only the archway's.
   6. A trade with nothing on either side is refused at confirm; a one-sided trade (a gift) is allowed.
   7. Trade messages have their own rate limit (10 a second), apart from item requests and chat.
+  8. The first save phase keeps each given item in its own slot and lays the received items in the free bag slots, then past the bag. So a crash at any write leaves every player's own items usable; a crash after both first phases keeps the trade undone with the received copies kept aside, and the second phase places them properly. A side whose received items lie past its bag saves its second phase first. The refusal rule stays the plan's "room after the swap"; a first phase that would need more than the backend's 500 stored slots is refused as a full bag. When both sides' first phases need slots past the bag, the asker saves first, and a crash between the two second-phase writes can leave the asker's given items only past the other side's bag (kept aside, not lost).
+  9. `Lock` and `Confirm` carry the trade revision the player saw; another revision is refused as `Stale`.
+  10. The same request again while it waits is a no-op (no new prompt). After a decline, the asker can't ask that player again for 10 s (estimate).
 - **Hand-offs:**
   - M8.7b (glue): resolve names to `Trader`s; send `TradeAsked` and the `TradeView` to both sides after every change; call `Watch` every tick and `Leave` on a disconnect before `CharacterSaves.Release`; after a swap, send both players' item state (their `Revision` went up). Received stacks show as separate stacks, since nothing merges them.
-  - Recovery for a chain of blocked saves (the M8.2c note on #46) is not built. New trades with a blocked side are refused (`SavesBlocked`), so a block spreads no further through new trades, but the characters already blocked stay held until the server restarts. It needs an operator tool (M8.8a) or a re-read on the next load.
+  - Recovery for a chain of blocked saves (the M8.2c note on #46) is not built. New trades with a blocked side are refused (`SavesBlocked`), so a block spreads no further through new trades, but the characters already blocked stay held until the server restarts. It needs an operator tool (M8.8a) or a re-read on the next load. This includes a side whose saves stop before its first-phase write, or before the second-phase write it saves first: it blocks its partner for good (designer nit 6, round 1).
+- **Review round 1** (head 7413625):
+  - test-runner: pending on 7413625 (queued on the lock; CI running).
+  - plan-reviewer: NOT READY. SF1 (a full bag's crash) fixed by the first-phase layout and the second-phase order; nits 2 to 6 fixed (the swap check's place check, a frozen player's actions, the layout worked out before anything moves, the revision comment, `Watch` with nothing open).
+  - designer: no blocker. Fixed: SF1 (a lock or confirm on a stale view), SF2 (the full bag's crash), SF3 (no throw after the bags changed; tested at the 500-slot cap), SF4 (repeat requests and the decline cooldown), nits 5 and 7. Recorded: nit 6 (in the recovery hand-off above). Its questions go to #52.
 
 ## 2026-12-24: M8.3b Chat rules (engine-free)
 

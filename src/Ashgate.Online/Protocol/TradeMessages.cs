@@ -70,29 +70,33 @@ public sealed record TradeAnswerMessage(string FromName, bool Accept) : IMessage
     }
 }
 
-/// <summary>An action in the player's open trade; <see cref="ItemId"/> names the item for an offer or a withdraw and is 0 otherwise.</summary>
-public sealed record TradeActionMessage(TradeAction Action, long ItemId) : IMessage
+/// <summary>
+/// An action in the player's open trade: <see cref="ItemId"/> names the item for an offer or a withdraw and is 0 otherwise;
+/// <see cref="Revision"/> is the trade view's revision the player acted on (a lock or confirm on an older one is refused).
+/// </summary>
+public sealed record TradeActionMessage(TradeAction Action, long ItemId, int Revision = 0) : IMessage
 {
-    public const int MaxBytes = 1 + 1 + 8;
+    public const int MaxBytes = 1 + 1 + 8 + 4;
 
     public MessageKind Kind => MessageKind.TradeAction;
 
     public void Write(PacketWriter w)
     {
-        if (!Valid(Action, ItemId)) w.Fail(RefusalReason.OutOfRange);
+        if (!Valid(Action, ItemId, Revision)) w.Fail(RefusalReason.OutOfRange);
         w.Enum8(Action);
         w.I64(ItemId);
+        w.I32(Revision);
     }
 
     public static IMessage? Read(PacketReader r)
     {
-        if (!r.Enum8<TradeAction>(out var action) || !r.I64(out var itemId)) return null;
-        if (!Valid(action, itemId)) { r.Fail(RefusalReason.OutOfRange); return null; }
-        return new TradeActionMessage(action, itemId);
+        if (!r.Enum8<TradeAction>(out var action) || !r.I64(out var itemId) || !r.I32(out var revision)) return null;
+        if (!Valid(action, itemId, revision)) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new TradeActionMessage(action, itemId, revision);
     }
 
-    private static bool Valid(TradeAction action, long itemId) =>
-        action is TradeAction.Offer or TradeAction.Withdraw ? itemId >= 1 : itemId == 0;
+    private static bool Valid(TradeAction action, long itemId, int revision) =>
+        revision >= 0 && (action is TradeAction.Offer or TradeAction.Withdraw ? itemId >= 1 : itemId == 0);
 }
 
 /// <summary>

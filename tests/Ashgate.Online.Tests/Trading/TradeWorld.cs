@@ -30,12 +30,12 @@ public sealed class TradeWorld
 
     private long _tick = 1000;
 
-    public TradeWorld(TradeLimits? limits = null)
+    public TradeWorld(TradeLimits? limits = null, int bagSlots = BagSlots)
     {
         Memory = new MemoryCharacterStore();
         Crash = new CrashingStore(Memory);
         Store = Crash;
-        var catalog = new ItemCatalog([Sword, Ore, Rune], new ItemTuning { InventorySlots = BagSlots, RuneBoardSlots = 3 },
+        var catalog = new ItemCatalog([Sword, Ore, Rune], new ItemTuning { InventorySlots = bagSlots, RuneBoardSlots = 3 },
             new EnhancementTuning { MaterialId = Ore.Id, ChancePercent = [.. Enumerable.Repeat(50, 10)] });
         Assert.Empty(catalog.Problems);
         var sets = new RuneSetCatalog([new RuneSetData { Id = "set.test", Name = "Test Set", Bonuses = [new ItemStats { MaxMp = 1 }, null, null, null] }]);
@@ -69,6 +69,9 @@ public sealed class TradeWorld
     public HashSet<long> InTown { get; } = [];
 
     public long Tick => _tick;
+
+    /// <summary>Lets <paramref name="ticks"/> ticks pass without a call.</summary>
+    public void Wait(int ticks) => _tick += ticks;
 
     /// <summary>Stores a character holding <paramref name="items"/> in bag slots 0, 1, ... and loads it as <paramref name="playerId"/>, in town.</summary>
     public Trader Add(long playerId, string name, params ItemState[] items) => Add(playerId, name, items.Select((item, i) => new InventorySlotState(i, item)).ToArray());
@@ -127,17 +130,23 @@ public sealed class TradeWorld
 
     public void LockBoth(Trader a, Trader b)
     {
-        Assert.Equal(TradeRefusal.None, Rules.Lock(a.PlayerId, Context()).Refusal);
-        Assert.Equal(TradeRefusal.None, Rules.Lock(b.PlayerId, Context()).Refusal);
+        Assert.Equal(TradeRefusal.None, Lock(a).Refusal);
+        Assert.Equal(TradeRefusal.None, Lock(b).Refusal);
     }
 
     /// <summary>Locks and confirms both sides; returns the second confirm's result.</summary>
     public TradeResult Complete(Trader a, Trader b)
     {
         LockBoth(a, b);
-        Assert.Equal(TradeRefusal.None, Rules.Confirm(a.PlayerId, Context()).Refusal);
-        return Rules.Confirm(b.PlayerId, Context());
+        Assert.Equal(TradeRefusal.None, Confirm(a).Refusal);
+        return Confirm(b);
     }
+
+    /// <summary>A lock at the revision the side sees now.</summary>
+    public TradeResult Lock(Trader side) => Rules.Lock(side.PlayerId, Rules.TradeOf(side.PlayerId)?.Revision ?? 0, Context());
+
+    /// <summary>A confirm at the revision the side sees now.</summary>
+    public TradeResult Confirm(Trader side) => Rules.Confirm(side.PlayerId, Rules.TradeOf(side.PlayerId)?.Revision ?? 0, Context());
 
     /// <summary>One save update per tick for <paramref name="ticks"/> ticks.</summary>
     public void Run(int ticks = 1)

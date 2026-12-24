@@ -20,6 +20,7 @@ public class MessageCodecTests
         new Disconnect(DisconnectReason.ClientQuit, ""),
         new Disconnect(DisconnectReason.ProtocolError, "héllo ✓"),
         .. RequestSamples.Ordinary,
+        .. PartySamples.Ordinary,
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -36,6 +37,7 @@ public class MessageCodecTests
         new Pong(uint.MaxValue, long.MaxValue, long.MaxValue),
         new Disconnect(DisconnectReason.ServerShutdown, new string('x', Disconnect.MaxDetailBytes)),
         .. RequestSamples.Largest,
+        .. PartySamples.Largest,
     ];
 
     private static byte[] Encode(IMessage m)

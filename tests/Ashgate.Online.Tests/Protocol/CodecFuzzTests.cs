@@ -13,6 +13,7 @@ public class CodecFuzzTests
         new Pong(3, 99, 120),
         new Disconnect(DisconnectReason.ServerShutdown, "bye"),
         .. RequestSamples.Ordinary,
+        .. PartySamples.Ordinary,
     ];
 
     private static readonly byte[][] Seeds = SeedMessages.Select(m => MessageCodec.TryEncode(m, out var p, out _) ? p : throw new InvalidOperationException()).ToArray();

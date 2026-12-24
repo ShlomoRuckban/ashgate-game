@@ -13,6 +13,11 @@ public enum MessageKind : byte
     RequestResult = 8,
     ItemState = 9,
     SkillState = 10,
+    PartyCommand = 30,
+    PartyCommandResult = 31,
+    PartyInvite = 32,
+    PartyState = 33,
+    PartyNotice = 34,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -77,6 +82,11 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.RequestResult, RequestResultMessage.MaxBytes, MessageDirection.ServerToClient, RequestResultMessage.Read),
         new MessageType(MessageKind.ItemState, ItemStateMessage.MaxBytes, MessageDirection.ServerToClient, ItemStateMessage.Read),
         new MessageType(MessageKind.SkillState, SkillStateMessage.MaxBytes, MessageDirection.ServerToClient, SkillStateMessage.Read),
+        new MessageType(MessageKind.PartyCommand, PartyCommandMessage.MaxBytes, MessageDirection.ClientToServer, PartyCommandMessage.Read),
+        new MessageType(MessageKind.PartyCommandResult, PartyCommandResultMessage.MaxBytes, MessageDirection.ServerToClient, PartyCommandResultMessage.Read),
+        new MessageType(MessageKind.PartyInvite, PartyInviteMessage.MaxBytes, MessageDirection.ServerToClient, PartyInviteMessage.Read),
+        new MessageType(MessageKind.PartyState, PartyStateMessage.MaxBytes, MessageDirection.ServerToClient, PartyStateMessage.Read),
+        new MessageType(MessageKind.PartyNotice, PartyNoticeMessage.MaxBytes, MessageDirection.ServerToClient, PartyNoticeMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

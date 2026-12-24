@@ -1,0 +1,84 @@
+using Ashgate.Online.Parties;
+using Ashgate.Online.Protocol;
+
+namespace Ashgate.Online.Tests.Protocol;
+
+public class PartyMessageTests
+{
+    private static byte[] Encode(IMessage m)
+    {
+        Assert.True(MessageCodec.TryEncode(m, out var packet, out var refusal), $"encode refused: {refusal}");
+        return packet;
+    }
+
+    private static RefusalReason? EncodeRefusal(IMessage m) => MessageCodec.TryEncode(m, out _, out var refusal) ? null : refusal;
+
+    [Fact]
+    public void Party_kinds_use_ids_30_to_39_and_only_the_command_comes_from_clients()
+    {
+        var party = MessageCatalog.Protocol.Types.Where(t => t.Kind.ToString().StartsWith("Party", StringComparison.Ordinal)).ToList();
+        Assert.Equal(5, party.Count);
+        Assert.All(party, t => Assert.InRange((byte)t.Kind, 30, 39));
+        Assert.Equal([MessageKind.PartyCommand], party.Where(t => t.ClientMaySend).Select(t => t.Kind));
+    }
+
+    [Theory]
+    [InlineData(PartyCommand.Invite, 0)]
+    [InlineData(PartyCommand.Accept, -1)]
+    [InlineData(PartyCommand.Remove, 0)]
+    [InlineData(PartyCommand.Leave, 5)]
+    [InlineData(PartyCommand.Ready, 1)]
+    public void A_command_with_a_missing_or_unexpected_target_is_out_of_range_both_ways(PartyCommand command, long target)
+    {
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyCommandMessage(1, command, target)));
+
+        var valid = PartyWire.NeedsTarget(command) ? 9 : 0;
+        var packet = Encode(new PartyCommandMessage(1, command, valid));
+        BitConverter.GetBytes(target).CopyTo(packet, 6);
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
+    public void An_unknown_command_is_out_of_range()
+    {
+        var packet = Encode(new PartyCommandMessage(1, PartyCommand.Leave, 0));
+        packet[5] = 99;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
+    public void A_state_with_one_member_too_many_or_members_without_a_party_is_refused()
+    {
+        var over = Enumerable.Range(1, PartyLimits.MaxMaxMembers + 1).Select(i => new PartyMemberEntry(i, "a", MemberPlace.Town, false, false)).ToList();
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, PartyPhase.Open, over)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, PartyPhase.Open, over.Take(2).ToList())));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, PartyPhase.Open, over.Take(1).ToList())));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, PartyPhase.ReadyCheck, [])));
+
+        // A count byte past the limit on the wire.
+        var packet = Encode(new PartyStateMessage(0, PartyPhase.Open, []));
+        packet[1] = 1;
+        packet[^1] = PartyLimits.MaxMaxMembers + 1;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
+    public void A_state_flag_other_than_0_or_1_is_out_of_range()
+    {
+        var packet = Encode(new PartyStateMessage(2, PartyPhase.Open,
+            [new PartyMemberEntry(3, "a", MemberPlace.Town, false, false), new PartyMemberEntry(4, "b", MemberPlace.Town, false, false)]));
+        packet[^1] = 2;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
+    public void Names_must_be_present_and_within_the_limit()
+    {
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyInviteMessage(3, "", 10)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyInviteMessage(3, new string('x', PartyWire.MaxNameBytes + 1), 10)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyInviteMessage(0, "a", 10)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Left, 3, "a", 0, "b")));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Left, 3, "a", 4, "")));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Left, 0, "a", 0, "")));
+    }
+}

@@ -1,0 +1,180 @@
+using Ashgate.Online.Parties;
+
+namespace Ashgate.Online.Protocol;
+
+/// <summary>What a client asks of the party registry. <c>/invite</c>, <c>/leave</c> and <c>/remove</c> in chat map to these too.</summary>
+public enum PartyCommand : byte
+{
+    Invite = 1,
+    Accept = 2,
+    Decline = 3,
+    Leave = 4,
+    Remove = 5,
+    Ready = 6,
+    NotNow = 7,
+}
+
+public static class PartyWire
+{
+    /// <summary>A character name's UTF-8 bytes on the wire.</summary>
+    public const int MaxNameBytes = 64;
+
+    public static bool NeedsTarget(PartyCommand command) =>
+        command is PartyCommand.Invite or PartyCommand.Accept or PartyCommand.Decline or PartyCommand.Remove;
+}
+
+/// <summary>
+/// A party command; <paramref name="Target"/> is the invited, inviting or removed player (at least 1), and 0 for leave, ready
+/// and "not now". The server answers with a <see cref="PartyCommandResultMessage"/> of the same sequence.
+/// </summary>
+public sealed record PartyCommandMessage(uint Sequence, PartyCommand Command, long Target) : IMessage
+{
+    public const int MaxBytes = 1 + 4 + 1 + 8;
+
+    public MessageKind Kind => MessageKind.PartyCommand;
+
+    private static bool Valid(PartyCommand command, long target) => PartyWire.NeedsTarget(command) ? target >= 1 : target == 0;
+
+    public void Write(PacketWriter w)
+    {
+        if (!Valid(Command, Target)) w.Fail(RefusalReason.OutOfRange);
+        w.U32(Sequence);
+        w.Enum8(Command);
+        w.I64(Target);
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.U32(out var sequence) || !r.Enum8<PartyCommand>(out var command) || !r.I64(out var target)) return null;
+        if (!Valid(command, target)) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new PartyCommandMessage(sequence, command, target);
+    }
+}
+
+/// <summary>The server's answer to one party command: done, or why not.</summary>
+public sealed record PartyCommandResultMessage(uint Sequence, PartyCommand Command, PartyRefusal Refusal) : IMessage
+{
+    public const int MaxBytes = 1 + 4 + 1 + 1;
+
+    public MessageKind Kind => MessageKind.PartyCommandResult;
+
+    public void Write(PacketWriter w)
+    {
+        w.U32(Sequence);
+        w.Enum8(Command);
+        w.Enum8(Refusal);
+    }
+
+    public static IMessage? Read(PacketReader r) =>
+        r.U32(out var sequence) && r.Enum8<PartyCommand>(out var command) && r.Enum8<PartyRefusal>(out var refusal)
+            ? new PartyCommandResultMessage(sequence, command, refusal)
+            : null;
+}
+
+/// <summary>The prompt to accept or decline an invite, open until the server tick <paramref name="ExpiresTick"/>.</summary>
+public sealed record PartyInviteMessage(long Inviter, string InviterName, long ExpiresTick) : IMessage
+{
+    public const int MaxBytes = 1 + 8 + 2 + PartyWire.MaxNameBytes + 8;
+
+    public MessageKind Kind => MessageKind.PartyInvite;
+
+    public void Write(PacketWriter w)
+    {
+        if (Inviter < 1 || ExpiresTick < 0) w.Fail(RefusalReason.OutOfRange);
+        w.I64(Inviter);
+        w.Text(InviterName, 1, PartyWire.MaxNameBytes);
+        w.I64(ExpiresTick);
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.I64(out var inviter) || !r.Text(1, PartyWire.MaxNameBytes, out var name) || !r.I64(out var expires)) return null;
+        if (inviter < 1 || expires < 0) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new PartyInviteMessage(inviter, name, expires);
+    }
+}
+
+/// <summary>One member as a client sees it.</summary>
+public sealed record PartyMemberEntry(long Player, string Name, MemberPlace Place, bool Dropped, bool Ready);
+
+/// <summary>
+/// The player's party as it is now: <paramref name="PartyId"/> 0 with no members for none, otherwise 2 to
+/// <see cref="PartyLimits.MaxMaxMembers"/> members in join order, the leader first.
+/// </summary>
+public sealed record PartyStateMessage(long PartyId, PartyPhase Phase, IReadOnlyList<PartyMemberEntry> Members) : IMessage
+{
+    private const int MemberBytes = 8 + 2 + PartyWire.MaxNameBytes + 1 + 1 + 1;
+
+    public const int MaxBytes = 1 + 8 + 1 + 1 + PartyLimits.MaxMaxMembers * MemberBytes;
+
+    public IReadOnlyList<PartyMemberEntry> Members { get; init; } = ValueList<PartyMemberEntry>.Of(Members);
+
+    public MessageKind Kind => MessageKind.PartyState;
+
+    private static bool ValidShape(long partyId, PartyPhase phase, int count) =>
+        partyId == 0 ? count == 0 && phase == PartyPhase.Open : partyId > 0 && count >= 2 && count <= PartyLimits.MaxMaxMembers;
+
+    public void Write(PacketWriter w)
+    {
+        if (!ValidShape(PartyId, Phase, Members.Count) || Members.Any(m => m.Player < 1)) w.Fail(RefusalReason.OutOfRange);
+        w.I64(PartyId);
+        w.Enum8(Phase);
+        ItemWire.Count(w, Members.Count, PartyLimits.MaxMaxMembers);
+        foreach (var m in Members.Take(PartyLimits.MaxMaxMembers))
+        {
+            w.I64(m.Player);
+            w.Text(m.Name, 1, PartyWire.MaxNameBytes);
+            w.Enum8(m.Place);
+            w.U8(m.Dropped ? (byte)1 : (byte)0);
+            w.U8(m.Ready ? (byte)1 : (byte)0);
+        }
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.I64(out var partyId) || !r.Enum8<PartyPhase>(out var phase) || !ItemWire.Count(r, PartyLimits.MaxMaxMembers, out var count)) return null;
+        if (!ValidShape(partyId, phase, count)) { r.Fail(RefusalReason.OutOfRange); return null; }
+        var members = new PartyMemberEntry[count];
+        for (var i = 0; i < count; i++)
+        {
+            if (!r.I64(out var player) || !r.Text(1, PartyWire.MaxNameBytes, out var name) || !r.Enum8<MemberPlace>(out var place)
+                || !r.U8(out var dropped) || !r.U8(out var ready)) return null;
+            if (player < 1 || dropped > 1 || ready > 1) { r.Fail(RefusalReason.OutOfRange); return null; }
+            members[i] = new PartyMemberEntry(player, name, place, dropped == 1, ready == 1);
+        }
+        return new PartyStateMessage(partyId, phase, new ValueList<PartyMemberEntry>(members));
+    }
+}
+
+/// <summary>
+/// A party event a client is told about (a member joined or left, the lead passed, an invite was declined, a start was cancelled
+/// and by whom). <paramref name="Other"/> is 0 with an empty name when the event has no second player.
+/// </summary>
+public sealed record PartyNoticeMessage(PartyEventKind Event, PartyReason Reason, long Player, string PlayerName, long Other, string OtherName) : IMessage
+{
+    public const int MaxBytes = 1 + 1 + 1 + 2 * (8 + 2 + PartyWire.MaxNameBytes);
+
+    public MessageKind Kind => MessageKind.PartyNotice;
+
+    private static bool Valid(long player, long other, string otherName) => player >= 1 && (other >= 1 || (other == 0 && otherName.Length == 0));
+
+    public void Write(PacketWriter w)
+    {
+        if (!Valid(Player, Other, OtherName)) w.Fail(RefusalReason.OutOfRange);
+        w.Enum8(Event);
+        w.Enum8(Reason);
+        w.I64(Player);
+        w.Text(PlayerName, 1, PartyWire.MaxNameBytes);
+        w.I64(Other);
+        w.Text(OtherName, Other == 0 ? 0 : 1, PartyWire.MaxNameBytes);
+    }
+
+    public static IMessage? Read(PacketReader r)
+    {
+        if (!r.Enum8<PartyEventKind>(out var kind) || !r.Enum8<PartyReason>(out var reason) || !r.I64(out var player)
+            || !r.Text(1, PartyWire.MaxNameBytes, out var name) || !r.I64(out var other)
+            || !r.Text(0, PartyWire.MaxNameBytes, out var otherName)) return null;
+        if (!Valid(player, other, otherName) || (other >= 1 && otherName.Length == 0)) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new PartyNoticeMessage(kind, reason, player, name, other, otherName);
+    }
+}

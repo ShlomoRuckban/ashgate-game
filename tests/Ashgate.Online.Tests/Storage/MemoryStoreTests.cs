@@ -8,8 +8,9 @@ public class MemoryStoreTests
 {
     private static ChestState Chest() => new([new ChestItemState("material.test_ore", Rarity.Common, 1)]);
 
+    // The client's type says non-null, but the backend accepts null as "no generator".
     private static ItemStateRequest Items(int chests, RngState? rng, uint version) =>
-        new([], [], [], [.. Enumerable.Range(0, chests).Select(_ => Chest())], rng, version);
+        new([], [], [], [.. Enumerable.Range(0, chests).Select(_ => Chest())], rng!, version);
 
     [Fact]
     public async Task An_item_write_with_no_enhancement_generator_is_stored_as_none()

@@ -191,13 +191,19 @@ public class InstanceManagerTests
     }
 
     [Fact]
-    public void Live_is_a_copy_that_can_be_walked_while_instances_go()
+    public void Live_is_a_copy_that_can_be_walked_while_instances_come_and_go()
     {
         var m = InstanceWorld.Manager(Small);
         m.Start(1);
         m.Start(2);
-        foreach (var i in m.Live) m.ProcessGone(i.Id);
-        Assert.Empty(m.Live);
+        long party = 10;
+        // Starting one mid-walk adds to the instances; a live view of them would throw here.
+        foreach (var i in m.Live)
+        {
+            m.ProcessGone(i.Id);
+            Assert.True(m.TryStart(++party, InstanceWorld.Roster(1), 0).Ok);
+        }
+        Assert.Equal(2, m.Live.Count);
     }
 
     [Fact]

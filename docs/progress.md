@@ -124,6 +124,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - The PR body's round 3 part now says round 4 replaced `ItemReadDelayFrames` with `ItemReadDelaySeconds`.
   - **New scenario:** `login_items_not_found_listed`. The fake gained `ItemsAlwaysNotFound`. The scenario holds item answers and releases each one a frame later, so they arrive after the busy flag cleared, as with a real backend.
   - **Red-first:** on 7b62110's `LoginScreen.cs` with the new scenario and fake, `login_items_not_found_listed` failed at frame 60 (more than 2 list or item reads), and `login_items_gone` still passed (`build/m8.2d/r5/red-first.log`).
+  - **Checks run** (through `tools/run-locked.sh`, on e366b8a with changed-files 0; logs in `build/m8.2d/r5/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 532 of 532 as expected.
 - **Hand-offs:**
   - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.
   - A way back to the login screen from the game (logout from the system menu) isn't built: it needs the town (M8.2e or later).

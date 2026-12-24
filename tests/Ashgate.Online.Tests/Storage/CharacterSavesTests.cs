@@ -643,6 +643,31 @@ public class CharacterSavesTests
     }
 
     [Fact]
+    public void Shutdown_doesnt_wait_for_a_side_blocked_for_good_by_a_trade_and_names_the_block()
+    {
+        var w = new SaveWorld();
+        var a = w.Seed();
+        var b = w.Seed(itemId: 11);
+        var ra = w.Load(a, 1);
+        var rb = w.Load(b, 2);
+        w.Memory.ForeignWrite(a);
+        w.GiveOre(ra);
+        w.GiveOre(rb);
+        var barrier = w.Saves.BeginTrade(a, b)!;
+        Assert.Equal(Ashgate.Combat.Items.ItemRefusal.None, rb.Items.Inventory.TryTake(0, out _));
+        w.Saves.Save(b);
+        w.Run(1000);
+        Assert.True(barrier.Blocked);
+
+        w.Saves.BeginShutdown(w.Tick);
+        w.Run();
+
+        Assert.True(w.Saves.ShutdownDone);
+        var alert = Assert.Single(w.Alerts, x => x.CharacterId == b && x.Kind == SaveAlertKind.UnsettledAtShutdown);
+        Assert.Contains("waits for good", alert.Text);
+    }
+
+    [Fact]
     public void A_side_waiting_for_good_behind_a_blocked_trade_cant_start_another()
     {
         var w = new SaveWorld();

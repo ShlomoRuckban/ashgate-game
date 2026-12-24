@@ -63,7 +63,7 @@ public sealed class CharacterSaves
     /// <summary>Why the character's writes stopped, or null while they run (or it isn't held).</summary>
     public string? StopReason(Guid id) => _queues.TryGetValue(id, out var q) ? q.Stop : null;
 
-    /// <summary>After <see cref="BeginShutdown"/>: every held character was released or stopped writing, or the timeout passed.</summary>
+    /// <summary>After <see cref="BeginShutdown"/>: every held character was released, stopped writing or waits for good behind a blocked trade, or the timeout passed.</summary>
     public bool ShutdownDone { get; private set; }
 
     /// <summary>
@@ -164,7 +164,7 @@ public sealed class CharacterSaves
     private void CheckShutdown()
     {
         if (_shutdownDeadline is not { } deadline || ShutdownDone) return;
-        if (_queues.Values.Any(q => q.Stop is null) && _now < deadline) return;
+        if (_queues.Values.Any(q => q.Stop is null && !q.WaitsForGood) && _now < deadline) return;
         ShutdownDone = true;
         foreach (var q in _queues.Values)
             q.Alert(SaveAlertKind.UnsettledAtShutdown, q.Stop is { } stop ? $"not saved at shutdown: writing stopped ({stop})" : $"not saved at shutdown: {q.Describe()}");
@@ -246,6 +246,9 @@ public sealed class CharacterSaves
 
         /// <summary>An earlier trade's other side stopped before its first phase settled, so this side's later writes never start.</summary>
         public bool TradeBlocked => _open.Any(b => b.Blocked);
+
+        /// <summary>Nothing is in flight and the next save waits behind a blocked trade, so it never goes out.</summary>
+        public bool WaitsForGood => _current is null && _pending.Count > 0 && _pending[0].BlockedBy.Any(b => b.Blocked);
 
         public void Enqueue(TradeBarrier? phase1Of)
         {
@@ -565,6 +568,7 @@ public sealed class CharacterSaves
             _write is not null ? $"the {Name} write is in flight (try {_tries + 1})"
             : _read is not null ? $"a read settling the {Name} write is in flight"
             : _retryAt is not null ? $"the {Name} write waits for its try {_tries + 1}"
+            : WaitsForGood ? "a save waits for good: a trade's other side stopped writing before its first phase settled"
             : _pending.Count > 0 ? (_pending[0].BlockedBy.Any(b => !b.Phase1Settled) ? "a save waits for a trade's first phase" : "a save waits")
             : "settled";
 

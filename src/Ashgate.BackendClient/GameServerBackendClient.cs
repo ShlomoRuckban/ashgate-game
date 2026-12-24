@@ -72,7 +72,8 @@ public sealed class GameServerBackendClient : IDisposable
     /// that character, keep its state in memory and alert, never redo the write from the fresh read (it could roll back or
     /// duplicate). The same goes for a Conflict on a first try that the holder's own writes can't explain.
     /// Progress, skill and item writes share the version, so keep at most one write in flight per character across all three.
-    /// Any other answer to a resend says nothing about the first try: stop writing that character until the fault is fixed.
+    /// Any other answer to a resend says nothing about the first try: stop writing that character until the fault is fixed,
+    /// except a refused server key (Unauthorized, Forbidden), which a game server resends like Unreachable (M8.2c).
     /// The client reads every 409 as a stale version. Never fold new gains
     /// into a write while an earlier one is unsettled. The values are absolute, so a new write starts from the last stored
     /// state, never from older totals.

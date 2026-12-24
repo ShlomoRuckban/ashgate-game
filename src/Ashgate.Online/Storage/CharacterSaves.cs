@@ -15,7 +15,8 @@ namespace Ashgate.Online.Storage;
 /// the parts that differ from what is stored, the progress write first, except that a level below 10 with a stored branch
 /// clears the branch with the skill write first (the backend checks a branch against the stored level). A write with no
 /// clear outcome (<see cref="BackendFailure.Unreachable"/>, <see cref="BackendFailure.UnexpectedStatus"/>, a cancelled call)
-/// is resent unchanged after a growing delay (<see cref="SaveTuning"/>); a 409 on a resend, or an answer lost after a 2xx,
+/// is resent unchanged after a growing delay (<see cref="SaveTuning"/>), and so is one met by a refused server key (401,
+/// 403), with one log alert for the process the first time; a 409 on a resend, or an answer lost after a 2xx,
 /// is settled by a fresh read of all three parts: it landed when the read holds what was sent and the other parts are as
 /// stored. Any other 409, a fresh read that doesn't match, a <see cref="BackendFailure.NotFound"/> and every other failure
 /// stop writing that character for good with an <see cref="Alerted"/> alert; its record stays in memory as it is, and the
@@ -31,6 +32,7 @@ public sealed class CharacterSaves
     private readonly Dictionary<Guid, Queue> _queues = [];
     private long _now;
     private long? _shutdownDeadline;
+    private bool _keyRefusedLogged;
 
     public CharacterSaves(ICharacterStore store, SaveTuning? tuning = null, Action<string>? log = null)
     {
@@ -48,7 +50,7 @@ public sealed class CharacterSaves
     public SaveTuning Tuning => _tuning;
 
     /// <summary>The characters held, released ones excluded.</summary>
-    public IReadOnlyCollection<Guid> Held => _queues.Keys;
+    public IReadOnlyCollection<Guid> Held => [.. _queues.Keys];
 
     public bool IsHeld(Guid id) => _queues.ContainsKey(id);
 
@@ -68,13 +70,18 @@ public sealed class CharacterSaves
     /// Loads <paramref name="reads"/> for <paramref name="playerId"/> through <see cref="CharacterRecord.TryLoad"/> and
     /// starts its queue, which first writes whatever the load changed (a new id, a seeded generator, a clamped level).
     /// Refused, with nothing loaded, when the character or the player id is already held here (a second copy would make
-    /// its items legal duplicates), or when the record's load refuses it.
+    /// its items legal duplicates), once <see cref="BeginShutdown"/> was called, or when the record's load refuses it.
     /// </summary>
     public bool TryLoad(CharacterReads reads, CharacterRules rules, ItemSession session, long playerId,
         [NotNullWhen(true)] out CharacterRecord? record, [NotNullWhen(false)] out string? problem)
     {
         ArgumentNullException.ThrowIfNull(reads);
         record = null;
+        if (_shutdownDeadline is not null)
+        {
+            problem = "the server is shutting down";
+            return false;
+        }
         if (reads.Character is null)
         {
             problem = "the character read is missing";
@@ -109,13 +116,14 @@ public sealed class CharacterSaves
     /// <summary>
     /// Starts a two-phase trade save between <paramref name="a"/> and <paramref name="b"/>: both characters' state now is
     /// their first-phase write, and every later save of either waits until both first-phase writes settled. Null when a side
-    /// isn't held or stopped writing (refuse the trade).
+    /// isn't held, stopped writing, or waits for good behind an earlier trade whose other side stopped (refuse the trade).
     /// </summary>
     /// <exception cref="ArgumentException">Both sides are the same character.</exception>
     public TradeBarrier? BeginTrade(Guid a, Guid b)
     {
         if (a == b) throw new ArgumentException("a trade needs two characters", nameof(b));
-        if (!_queues.TryGetValue(a, out var qa) || !_queues.TryGetValue(b, out var qb) || qa.Stop is not null || qb.Stop is not null) return null;
+        if (!_queues.TryGetValue(a, out var qa) || !_queues.TryGetValue(b, out var qb) || qa.Stop is not null || qb.Stop is not null
+            || qa.TradeBlocked || qb.TradeBlocked) return null;
         var barrier = new TradeBarrier(a, b);
         qa.Enqueue(barrier);
         qb.Enqueue(barrier);
@@ -164,6 +172,13 @@ public sealed class CharacterSaves
 
     private void Log(string line) => _log?.Invoke(line);
 
+    private void KeyRefused(string detail)
+    {
+        if (_keyRefusedLogged) return;
+        _keyRefusedLogged = true;
+        Log($"ALERT the backend refused this server's key ({detail}); character writes are resent until it is accepted");
+    }
+
     private enum Part
     {
         Progress,
@@ -201,6 +216,7 @@ public sealed class CharacterSaves
         private bool _retryRead;
         private bool _released;
         private bool _blockAlerted;
+        private bool _unsettledAlerted;
         private SaveAlertKind? _stopKind;
 
         public Queue(CharacterSaves owner, CharacterRecord record, ItemSession session, CharacterReads reads)
@@ -227,6 +243,9 @@ public sealed class CharacterSaves
         public bool Leaving { get; set; }
 
         public bool IsIdle => _current is null && _pending.Count == 0;
+
+        /// <summary>An earlier trade's other side stopped before its first phase settled, so this side's later writes never start.</summary>
+        public bool TradeBlocked => _open.Any(b => b.Blocked);
 
         public void Enqueue(TradeBarrier? phase1Of)
         {
@@ -273,6 +292,8 @@ public sealed class CharacterSaves
                     _blockAlerted = true;
                     Alert(SaveAlertKind.TradeBlocked, "a trade's other side stopped writing before its first phase settled; this character's later writes wait for good");
                 }
+                // This side's own waiting first phases never go out now, so their partners must see the block too.
+                foreach (var pending in _pending) pending.Phase1Of?.SideStopped(Id);
                 if (Leaving) Let(saved: false, "a trade's other side stopped writing, so this character's last changes can't be written");
                 return false;
             }
@@ -315,6 +336,7 @@ public sealed class CharacterSaves
                 };
                 _resend = false;
                 _tries = 0;
+                _unsettledAlerted = false;
                 Send();
                 return true;
             }
@@ -370,9 +392,14 @@ public sealed class CharacterSaves
                     // Answered with success, but the body never arrived: stored, with the new version unknown.
                     _owner.Log($"character {Id}: the {Name} write's answer was lost after {result.Status}; reading to settle it");
                     _tries++;
+                    AlertIfUnsettled($"the answer was lost after {result.Status}");
                     StartRead();
                     return true;
                 case BackendFailure.Unreachable or BackendFailure.UnexpectedStatus:
+                    Retry(read: false, result.ToString());
+                    return true;
+                case BackendFailure.Unauthorized or BackendFailure.Forbidden:
+                    _owner.KeyRefused(result.ToString());
                     Retry(read: false, result.ToString());
                     return true;
                 case BackendFailure.Conflict when _resend:
@@ -438,6 +465,10 @@ public sealed class CharacterSaves
                     case BackendFailure.Unreachable or BackendFailure.UnexpectedStatus or BackendFailure.Conflict:
                         Retry(read: true, outcome.Message ?? outcome.Failure.ToString());
                         break;
+                    case BackendFailure.Unauthorized or BackendFailure.Forbidden:
+                        _owner.KeyRefused(outcome.Message ?? outcome.Failure.ToString());
+                        Retry(read: true, outcome.Message ?? outcome.Failure.ToString());
+                        break;
                     default:
                         Halt(SaveAlertKind.Refused, $"the read settling the {Name} write was refused: {outcome.Message}; writing stopped");
                         break;
@@ -488,8 +519,14 @@ public sealed class CharacterSaves
             var delay = _owner._tuning.ResendDelayTicks(_tries);
             _retryAt = _owner._now + delay;
             _owner.Log($"character {Id}: the {Name} {(read ? "settling read" : "write")} has no clear outcome ({why}); try {_tries + 1} in {delay} ticks");
-            if (_tries == _owner._tuning.AlertAfterTries)
-                Alert(SaveAlertKind.StillUnsettled, $"the {Name} write is still unsettled after {_tries} tries ({why}); still trying");
+            AlertIfUnsettled(why);
+        }
+
+        private void AlertIfUnsettled(string why)
+        {
+            if (_unsettledAlerted || _tries < _owner._tuning.AlertAfterTries) return;
+            _unsettledAlerted = true;
+            Alert(SaveAlertKind.StillUnsettled, $"the {Name} write is still unsettled after {_tries} tries ({why}); still trying");
         }
 
         private void Halt(SaveAlertKind kind, string text)

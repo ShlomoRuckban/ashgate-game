@@ -47,7 +47,8 @@ public sealed record StoreInjection(StoreInjectionKind Kind, BackendFailure Fail
 /// An in-memory <see cref="ICharacterStore"/> for scenarios and CI, which have no backend. It keeps one version per
 /// character shared by the three parts and answers like the backend's game-server endpoints, in the backend's order:
 /// a write past the backend's limits is <see cref="BackendFailure.Invalid"/> (400), an unknown character
-/// <see cref="BackendFailure.NotFound"/>, a stale version <see cref="BackendFailure.Conflict"/>, and the two level rules
+/// <see cref="BackendFailure.NotFound"/>, a stale version <see cref="BackendFailure.Conflict"/>, the pending-chest cap
+/// (400, checked against the stored count as the backend does), and the two level rules
 /// <see cref="BackendFailure.Rejected"/> (422): an advanced class with a stored level below 10, and a level below 10 with
 /// a stored advanced class. Every write stores a new version (wrapping, as the backend's does). Tests can inject a failure
 /// per call (<see cref="Inject"/>), write as another server would (<see cref="ForeignWrite"/>), delete a character, and
@@ -92,7 +93,10 @@ public sealed class MemoryCharacterStore : ICharacterStore
         public ItemStateResponse Items = items;
     }
 
-    /// <summary>The backend's <c>Items:MaxPendingChests</c>: an item write with more chests is <see cref="BackendFailure.Invalid"/>.</summary>
+    /// <summary>
+    /// The backend's <c>Items:MaxPendingChests</c>: an item write with more chests than this and than the stored count is
+    /// <see cref="BackendFailure.Invalid"/> (a character already over a lowered cap can save while its count doesn't grow).
+    /// </summary>
     public int MaxPendingChests { get; init; } = DefaultMaxPendingChests;
 
     /// <summary>The calls answered so far, oldest first (at most <see cref="LogLimit"/>).</summary>
@@ -257,7 +261,9 @@ public sealed class MemoryCharacterStore : ICharacterStore
             Restamp(entry, version);
             NoteIds(sent.Inventory.Select(s => s.Item).Concat(sent.Equipment.Select(s => s.Item)).Concat(sent.RuneBoard.Select(s => s.Item)));
             return entry.Items;
-        });
+        }, entry => sent.PendingChests.Count > MaxPendingChests && sent.PendingChests.Count > entry.Items.PendingChests.Count
+            ? $"at most {MaxPendingChests} pending chests, or no more than the {entry.Items.PendingChests.Count} already stored"
+            : null);
     }
 
     private Task<BackendResult<T>> Read<T>(StoreCall call, Guid id, Func<Entry, T> part) where T : class
@@ -276,7 +282,7 @@ public sealed class MemoryCharacterStore : ICharacterStore
     }
 
     private async Task<BackendResult<T>> Write<T>(StoreCall call, Guid id, uint sentVersion, Func<string?> invalid, Func<Entry, string?> rejected,
-        Func<Entry, uint, T> store) where T : class
+        Func<Entry, uint, T> store, Func<Entry, string?>? invalidForStored = null) where T : class
     {
         TaskCompletionSource? gate = null;
         lock (_lock)
@@ -304,7 +310,7 @@ public sealed class MemoryCharacterStore : ICharacterStore
                     return Failure<T>(outcome, injection.Status, $"injected {injection.Kind}");
                 }
                 // The log keeps the outcome the store reached; the caller of a lost answer sees only the injected one.
-                var answer = Apply(call, id, sentVersion, invalid, rejected, store, out _);
+                var answer = Apply(call, id, sentVersion, invalid, rejected, store, invalidForStored, out _);
                 if (injection is null) return answer;
             }
             if (injection.Kind == StoreInjectionKind.Cancel) throw new OperationCanceledException("memory store: injected cancel after storing");
@@ -316,15 +322,17 @@ public sealed class MemoryCharacterStore : ICharacterStore
         }
     }
 
-    // The backend's order: the body's shape (400), the character (404), the version (409), the level rules (422).
+    // The backend's order: the body's shape (400), the character (404), the version (409), a limit against what is stored
+    // (400), the level rules (422).
     private BackendResult<T> Apply<T>(StoreCall call, Guid id, uint sentVersion, Func<string?> invalid, Func<Entry, string?> rejected,
-        Func<Entry, uint, T> store, out bool stored) where T : class
+        Func<Entry, uint, T> store, Func<Entry, string?>? invalidForStored, out bool stored) where T : class
     {
         stored = false;
         BackendResult<T> answer;
         if (invalid() is { } error) answer = Failure<T>(BackendFailure.Invalid, 400, error);
         else if (!_characters.TryGetValue(id, out var entry)) answer = Failure<T>(BackendFailure.NotFound, 404, "no such character");
         else if (entry.Character.Version != sentVersion) answer = Failure<T>(BackendFailure.Conflict, 409, "the character changed since it was read");
+        else if (invalidForStored?.Invoke(entry) is { } limit) answer = Failure<T>(BackendFailure.Invalid, 400, limit);
         else if (rejected(entry) is { } rule) answer = Failure<T>(BackendFailure.Rejected, 422, rule);
         else
         {
@@ -390,7 +398,6 @@ public sealed class MemoryCharacterStore : ICharacterStore
 
     private string? ItemErrors(ItemStateRequest s)
     {
-        if (s.EnhancementRng is null) return "an item write needs the enhancement generator";
         if (s.Inventory.Any(e => e?.Item is null) || s.Equipment.Any(e => e?.Item is null || string.IsNullOrEmpty(e.Slot)) || s.RuneBoard.Any(e => e?.Item is null))
             return "an entry is missing";
         if (s.Inventory.Any(e => e.Slot is < 0 or >= InventorySlots) || s.Inventory.Select(e => e.Slot).Distinct().Count() != s.Inventory.Count)
@@ -405,7 +412,6 @@ public sealed class MemoryCharacterStore : ICharacterStore
         if (items.Select(i => i.Id).Distinct().Count() != items.Count) return "an item id is held twice";
         if (items.Any(i => string.IsNullOrEmpty(i.DefinitionId) || i.Level is < 0 or > MaxItemLevel || i.Count is < 1 or > MaxCount))
             return "an item's definition, level or count is out of range";
-        if (s.PendingChests.Count > MaxPendingChests) return $"at most {MaxPendingChests} pending chests";
         if (s.PendingChests.Any(c => c?.Contents is null || c.Contents.Count is 0 or > MaxChestRows || c.Contents.Any(r => r is null || string.IsNullOrEmpty(r.DefinitionId) || r.Count is < 1 or > MaxCount)))
             return $"a chest holds 1 to {MaxChestRows} rows";
         return null;

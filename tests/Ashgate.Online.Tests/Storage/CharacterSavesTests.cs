@@ -214,6 +214,60 @@ public class CharacterSavesTests
     }
 
     [Fact]
+    public void An_answer_lost_after_a_success_status_counts_toward_the_still_unsettled_alert()
+    {
+        var w = new SaveWorld(tuning: new SaveTuning { AlertAfterTries = 1 });
+        var id = w.Seed(xp: 0);
+        var record = w.Load(id);
+        w.Memory.Inject(id, StoreCall.SetProgress, StoreInjection.LoseAnswer(200));
+        w.Memory.Inject(id, StoreCall.GetCharacter, StoreInjection.Fail(BackendFailure.Unreachable));
+        record.Progress.AddExp(5);
+        w.Saves.Save(id);
+
+        w.Run(1000);
+
+        Assert.True(w.Saves.IsSettled(id));
+        Assert.Equal(SaveAlertKind.StillUnsettled, Assert.Single(w.Alerts).Kind);
+        Assert.Equal(5, w.Memory.Stored(id)!.Value.Character.Xp);
+    }
+
+    [Theory]
+    [InlineData(BackendFailure.Unauthorized, 401)]
+    [InlineData(BackendFailure.Forbidden, 403)]
+    public void A_refused_server_key_is_resent_with_the_growing_delay_and_alerts_the_process_once(BackendFailure failure, int status)
+    {
+        var w = new SaveWorld(tuning: new SaveTuning { AlertAfterTries = 2 });
+        var a = w.Seed(xp: 0);
+        var b = w.Seed(xp: 0, itemId: 11);
+        var ra = w.Load(a, 1);
+        var rb = w.Load(b, 2);
+        for (var i = 0; i < 2; i++) w.Memory.Inject(a, StoreCall.SetProgress, StoreInjection.Fail(failure, status));
+        w.Memory.Inject(b, StoreCall.SetProgress, StoreInjection.Fail(failure, status));
+        ra.Progress.AddExp(5);
+        rb.Progress.AddExp(3);
+        w.Saves.Save(a);
+        w.Saves.Save(b);
+
+        var sentAt = new List<long>();
+        for (var i = 0; i < 2000 && !w.Saves.IsSettled(a); i++)
+        {
+            var before = w.Writes(a).Count();
+            w.Run();
+            if (w.Writes(a).Count() > before) sentAt.Add(w.Tick);
+        }
+        w.Run(1000);
+
+        Assert.Equal([60L, 120], sentAt.Zip(sentAt.Skip(1), (x, y) => y - x));
+        Assert.Null(w.Saves.StopReason(a));
+        Assert.Null(w.Saves.StopReason(b));
+        Assert.Equal(5, w.Memory.Stored(a)!.Value.Character.Xp);
+        Assert.Equal(3, w.Memory.Stored(b)!.Value.Character.Xp);
+        var alert = Assert.Single(w.Alerts);
+        Assert.Equal((a, SaveAlertKind.StillUnsettled), (alert.CharacterId, alert.Kind));
+        Assert.Single(w.Lines, l => l.Contains("refused this server's key"));
+    }
+
+    [Fact]
     public void An_unexplained_conflict_stops_writing_with_an_alert_and_leaves_the_record_as_it_is()
     {
         var w = new SaveWorld();
@@ -283,7 +337,7 @@ public class CharacterSavesTests
         var id = w.Seed(xp: 0);
         var record = w.Load(id);
         w.Memory.Inject(id, StoreCall.SetProgress, StoreInjection.Fail(BackendFailure.Unreachable));
-        w.Memory.Inject(id, StoreCall.SetProgress, StoreInjection.Fail(BackendFailure.Forbidden, 403));
+        w.Memory.Inject(id, StoreCall.SetProgress, StoreInjection.Fail(BackendFailure.Rejected, 422));
         record.Progress.AddExp(5);
         w.Saves.Save(id);
 
@@ -410,6 +464,35 @@ public class CharacterSavesTests
         var otherReads = w.ReadAll(other);
         Assert.False(w.Saves.TryLoad(otherReads, SaveWorld.Rules, w.Session, 1, out _, out problem));
         Assert.Contains("already holds", problem);
+    }
+
+    [Fact]
+    public void A_load_after_shutdown_began_is_refused_with_nothing_loaded()
+    {
+        var w = new SaveWorld();
+        var id = w.Seed();
+        var reads = w.ReadAll(id);
+        w.Saves.BeginShutdown(w.Tick);
+
+        Assert.False(w.Saves.TryLoad(reads, SaveWorld.Rules, w.Session, 4, out _, out var problem));
+        Assert.Contains("shutting down", problem);
+        Assert.False(w.Saves.IsHeld(id));
+        Assert.DoesNotContain(w.Session.Players, p => p.PlayerId == 4);
+    }
+
+    [Fact]
+    public void Held_is_a_copy_that_later_loads_dont_change()
+    {
+        var w = new SaveWorld();
+        var a = w.Seed();
+        var b = w.Seed(itemId: 11);
+        w.Load(a, 1);
+        var held = w.Saves.Held;
+
+        w.Load(b, 2);
+
+        Assert.Equal([a], held);
+        Assert.Equal(2, w.Saves.Held.Count);
     }
 
     [Fact]
@@ -557,6 +640,62 @@ public class CharacterSavesTests
         w.Run();
         Assert.False(Assert.Single(w.Releases).Saved);
         Assert.Contains(w.Session.Players, p => p.PlayerId == 2);
+    }
+
+    [Fact]
+    public void A_side_waiting_for_good_behind_a_blocked_trade_cant_start_another()
+    {
+        var w = new SaveWorld();
+        var a = w.Seed();
+        var b = w.Seed(itemId: 11);
+        var c = w.Seed(itemId: 12);
+        w.Load(a, 1);
+        var rb = w.Load(b, 2);
+        var rc = w.Load(c, 3);
+        w.GiveOre(rb);
+        w.GiveOre(rc);
+        var first = w.Saves.BeginTrade(b, c)!;
+        w.Memory.ForeignWrite(c);
+        rb.Progress.AddExp(2);
+        w.Saves.Save(b);
+
+        w.Run(1000);
+
+        Assert.True(first.Blocked);
+        Assert.Contains(w.Alerts, x => x.CharacterId == b && x.Kind == SaveAlertKind.TradeBlocked);
+        Assert.Null(w.Saves.BeginTrade(a, b));
+        Assert.Null(w.Saves.BeginTrade(b, a));
+    }
+
+    [Fact]
+    public void A_partner_of_a_side_that_becomes_blocked_picks_up_the_block_and_is_released_unsaved()
+    {
+        var w = new SaveWorld();
+        var a = w.Seed();
+        var b = w.Seed(itemId: 11);
+        var c = w.Seed(itemId: 12);
+        var ra = w.Load(a, 1);
+        var rb = w.Load(b, 2);
+        var rc = w.Load(c, 3);
+        w.GiveOre(rb);
+        w.GiveOre(rc);
+        var first = w.Saves.BeginTrade(b, c)!;
+        w.GiveOre(ra);
+        w.GiveOre(rb);
+        var second = w.Saves.BeginTrade(a, b)!;
+        w.Memory.ForeignWrite(c);
+
+        w.Run(1000);
+        w.Saves.Release(a);
+        w.Run();
+
+        Assert.True(first.Blocked);
+        Assert.True(second.Blocked);
+        Assert.Contains(w.Alerts, x => x.CharacterId == b && x.Kind == SaveAlertKind.TradeBlocked);
+        Assert.Contains(w.Alerts, x => x.CharacterId == a && x.Kind == SaveAlertKind.TradeBlocked);
+        var release = Assert.Single(w.Releases);
+        Assert.Equal((a, false), (release.CharacterId, release.Saved));
+        Assert.True(w.Saves.IsHeld(a));
     }
 
     [Fact]

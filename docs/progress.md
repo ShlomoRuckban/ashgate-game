@@ -64,8 +64,9 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The boss check's first player leaves out a node with entity id 0 (`Enemy.FirstPlayer`).
   - The scenario runner keeps the last 4096 warnings for `ScenarioContext.WarningsContaining`.
   - Tests: 1 new Combat case (`PlayerLifeTests`); scenarios `player_reentry_keeps_one_id`, `player_swap_queue_free_order`, `player_id_warnings`, `first_player_skips_unentered` and `kill_drop_landed_on_hit_tick` (a 1 HP grunt killed by a scripted hit: its drop's landed tick == the hit's tick == the world tick at the hit and at the landing).
-  - Red first: see `build/m8.6a/r3/redfirst.log`.
-  - Checks run: see `build/m8.6a/r3/`.
+  - Red first (`build/m8.6a/r3/redfirst.log`, on 5b12656 with 0 uncommitted files, each revert alone, then restored; the five new scenarios passed first): the life keeping its old id failed `player_reentry_keeps_one_id`; no hand-over on exit failed `player_swap_queue_free_order`; no warning for a change in the tree, and none for an id above the range, each failed `player_id_warnings`; the first player taking id 0 failed `first_player_skips_unentered`; the kill one tick late failed `kill_drop_landed_on_hit_tick`.
+  - Checks run (through `tools/run-locked.sh`, 0 uncommitted files): on 5b12656 (`build/m8.6a/r3/`) everything passed (scenarios 542 of 542). After merging `origin/dev` (M8.7a 639977e, M8.4a ee9f85c), on the merge commit 097e18d (`build/m8.6a/r4/`): build 0 warnings, 0 errors; import with no `ERROR` lines; unit Online 790, BackendClient 380 (1 skipped), Combat 3147 (1 skipped) passed; scenarios 542 of 542.
+  - Old freeze search: before on the merge base ee9f85c (`r4/oldsearch-before-ee9f85c.log`), after on 5b12656 (`r3/oldsearch-after-5b12656.log`) and on 097e18d (`r4/oldsearch-after-097e18d.log`): all passed, 0 jobs differ, fingerprint `CD6DB4376C760B3C`.
 
 ## 2026-12-24: M8 third task chat handover
 

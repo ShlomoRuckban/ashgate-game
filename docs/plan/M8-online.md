@@ -153,6 +153,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | `ChooseBranch`, `Unlock`, `RankUp` become authority-checked commands; `ChangeBranch` stays a Dev command (M5.5b) | M8.10a, M8.8a |
 | Inventory and skill windows apply item state every rendered frame (`SyncItems` in `Refresh`) (M6.3c, M6.5c) | M8.10b |
 | The authority sets the equipment level whenever the level changes (M6.3b) | M8.10a |
+| Build the `ServerPlayer` from the loaded character and send every server EXP and level change through it (kill and run EXP, `DungeonRun.Grant`) (M8.10a) | M8.2c (built once per character lease), M8.6g (server EXP grants), M8.10b (the window glue) |
 | Chest claim (`ClaimChests`) runs in `DungeonRun` on the client (M6.6b) | M8.6g |
 | A local player not on the run's roster sees "rolled when the grade is final" for good (M6.6b) | M8.6g (no late joiner, assumption 5; the client shows only its own server state) |
 | Return changes the scene for the whole party and wipes drops others are collecting (M6.2b note on #52) | M8.5d (leaving alone), M8.6g (the Return button; assumption 8) |
@@ -173,6 +174,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | `ItemIdAuthority` must start above the highest stored id (M6.3b, backend M7.3c) | M8.2b (start value), M8.5c (ranges for dungeons) |
 | Loaded pending chests must keep fitting an empty inventory (M6.6a, backend M7.3c load rule) | M8.2b |
 | Backend M7.3c "For the game": load rule (unusable items kept and written back, slots kept, unopenable chests), duplicate ids re-issued, data limits (definition ids ≤ 64, slot ids ≤ 32, ≤ 32 equipment slots, `MaxLevel` ≤ 20, `InventorySlots` ≤ 500), chest cap 200 never above the backend's, full-bag and chest-cap notices | M8.2b (rules), M8.10b and M8.3c (notices), M8.6g (cap at claim) |
+| Show items kept outside the slots: `ItemState` marks unusable bag, worn and board items but doesn't send the items a load kept aside past the data's slot counts (`Inventory.Outside`, `Equipment.Outside`, `RuneBoard.Outside`); requests naming them are refused `Unusable` (M8.10a review) | M8.10b |
 | M8.2b's "not issued yet" id renewal at load and `Inventory.Check`'s `Id >= Ids.Next` refusal assume one linear id counter; with id ranges a dungeon would renew, and refuse on re-add, any item the town issued above the dungeon's range (M8.2b review) | M8.5c (an "ids that may already be stored" rule in `ItemIdAuthority`, or both checks changed with the ranges) |
 | `RunChests.ClaimAll` skips a roster player with no loaded record, and `DungeonRun` claims once, so a player who dropped and was saved before the grade is final gets no chests (M8.2b review) | M8.6g with M8.5d (keep a dropped roster player's record loaded until the claim, or claim again when the player is next loaded) |
 | `SkillTree.Restore` checks neither a skill's `RequiredLevel`, the points spent against the points earned, nor the stored branch against the level (a branch stored below level 10 loads, and the backend would answer 400 on the skill write) (M8.2b review) | M8.2e (the server's join load decides whether a load refuses or fixes them) |

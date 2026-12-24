@@ -4,7 +4,7 @@ namespace Ashgate.Online.Tests.Protocol;
 
 /// <summary>
 /// The largest player item state a client is ever sent, laid out like the backend's item state (an item is its id,
-/// definition id, rarity, level and count; chests are sent as a count only), must fit one packet.
+/// definition id, rarity, level and count, plus the slot's unusable flag; chests are sent as a count only), must fit one packet.
 /// </summary>
 public class PlayerStateLimitTests
 {
@@ -12,7 +12,7 @@ public class PlayerStateLimitTests
     private const int MaxDefinitionIdBytes = 64;
     private const int MaxEquipmentSlotIdBytes = 32;
 
-    private sealed record Item(long Id, string DefinitionId, byte Rarity, byte Level, int Count);
+    private sealed record Item(long Id, string DefinitionId, byte Rarity, byte Level, int Count, bool Unusable);
 
     private sealed record TestItemState(
         IReadOnlyList<(ushort Slot, Item Item)> Bag,
@@ -40,6 +40,7 @@ public class PlayerStateLimitTests
             w.U8(item.Rarity);
             w.U8(item.Level);
             w.I32(item.Count);
+            w.U8(item.Unusable ? (byte)1 : (byte)0);
         }
 
         public static IMessage? Read(PacketReader r)
@@ -61,15 +62,15 @@ public class PlayerStateLimitTests
         }
 
         private static Item? ReadItem(PacketReader r) =>
-            r.I64(out var id) && r.Text(1, MaxDefinitionIdBytes, out var def) && r.U8(out var rarity) && r.U8(out var level) && r.I32(out var count)
-                ? new Item(id, def, rarity, level, count)
+            r.I64(out var id) && r.Text(1, MaxDefinitionIdBytes, out var def) && r.U8(out var rarity) && r.U8(out var level) && r.I32(out var count) && r.U8(out var unusable)
+                ? new Item(id, def, rarity, level, count, unusable == 1)
                 : null;
     }
 
     [Fact]
     public void The_largest_player_item_state_fits_its_kinds_limit()
     {
-        static Item Full(long id) => new(long.MaxValue - id, new string('d', MaxDefinitionIdBytes), 4, 20, int.MaxValue);
+        static Item Full(long id) => new(long.MaxValue - id, new string('d', MaxDefinitionIdBytes), 4, 20, int.MaxValue, true);
         var state = new TestItemState(
             Enumerable.Range(0, 500).Select(i => ((ushort)i, Full(i))).ToList(),
             Enumerable.Range(0, 32).Select(i => (new string((char)('a' + i % 26), MaxEquipmentSlotIdBytes), Full(1000 + i))).ToList(),

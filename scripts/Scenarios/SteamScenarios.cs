@@ -82,8 +82,8 @@ public sealed class SteamPersonaHintScenario : Scenario
         .End(20);
 }
 
-/// <summary>Callbacks that throw: one "Steam callbacks failed" line, Steam is treated as gone (the hint hides), and the
-/// fake gets no more callbacks and no shutdown call.</summary>
+/// <summary>Callbacks that throw: one "Steam callbacks failed" line, Steam is treated as gone (the hint hides), the fake
+/// gets no more callbacks, and stopping still shuts it down exactly once.</summary>
 public sealed class SteamCallbacksFailScenario : Scenario
 {
     private readonly FakeSteamApi _throwing = new(SteamStart.Running(SteamHost.DefaultAppId, 76561190000000002, "Tester"), callbacksThrow: true);
@@ -98,9 +98,50 @@ public sealed class SteamCallbacksFailScenario : Scenario
             !SteamHost.Running && SteamHost.CallbackFailureLogs == 1
             && SteamHost.Current?.Reason == "InvalidOperationException: the Steam pipe broke"
             && !ctx.Get<LoginScreen>("LoginScreen").SteamHint.Visible)
-        .Check(30, "no further callbacks, no shutdown, still one line", _ =>
+        .Check(30, "no further callbacks, no shutdown yet, still one line", _ =>
             _throwing is { Callbacks: 1, Shutdowns: 0 } && SteamHost.CallbackFailureLogs == 1)
-        .End(30);
+        .At(31, _ => SteamHost.Restart(null), "stop Steam (a start with no Steam)")
+        .Check(31, "the failed start was shut down exactly once", _ => _throwing is { Callbacks: 1, Shutdowns: 1 })
+        .Check(40, "and never again", _ => _throwing is { Callbacks: 1, Shutdowns: 1 })
+        .End(40);
+}
+
+/// <summary>The app id environment: a missing, empty, zero or non-numeric <c>SteamAppId</c> (a non-Steam shortcut may set
+/// 0) gets both variables set to the app id; a real positive id set by Steam leaves both alone.</summary>
+public sealed class SteamAppIdEnvironmentScenario : Scenario
+{
+    private string? _savedAppId;
+    private string? _savedGameId;
+
+    public override string Name => "steam_app_id_environment";
+
+    private static bool AppliedAs(string? appId, string? gameId, string? wantAppId, string? wantGameId)
+    {
+        System.Environment.SetEnvironmentVariable("SteamAppId", appId);
+        System.Environment.SetEnvironmentVariable("SteamGameId", gameId);
+        SteamworksApi.ApplyAppId(480);
+        return System.Environment.GetEnvironmentVariable("SteamAppId") == wantAppId
+            && System.Environment.GetEnvironmentVariable("SteamGameId") == wantGameId;
+    }
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _savedAppId = System.Environment.GetEnvironmentVariable("SteamAppId");
+            _savedGameId = System.Environment.GetEnvironmentVariable("SteamGameId");
+        }, "save the environment")
+        .Check(0, "missing: both set", _ => AppliedAs(null, null, "480", "480"))
+        .Check(0, "empty: both set", _ => AppliedAs("", "", "480", "480"))
+        .Check(0, "zero from a non-Steam shortcut: both set, the game id too", _ => AppliedAs("0", "1234", "480", "480"))
+        .Check(0, "not a number: both set", _ => AppliedAs("abc", null, "480", "480"))
+        .Check(0, "a real id from Steam: both left alone", _ => AppliedAs("570", "570", "570", "570"))
+        .Check(0, "a real app id with no game id: both left alone", _ => AppliedAs("570", null, "570", null))
+        .At(0, _ =>
+        {
+            System.Environment.SetEnvironmentVariable("SteamAppId", _savedAppId);
+            System.Environment.SetEnvironmentVariable("SteamGameId", _savedGameId);
+        }, "restore the environment")
+        .End(1);
 }
 
 /// <summary>

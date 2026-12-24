@@ -67,17 +67,17 @@ public partial class SteamHost : Node
         try
         {
             _api.RunCallbacks();
+            return;
         }
         catch (Exception e)
         {
-            // Steam is treated as gone: no more callbacks, and no shutdown call into a binding that just failed.
+            // Steam is treated as gone: no more callbacks. The instance stays, so Stop still shuts it down once.
             var reason = $"{e.GetType().Name}: {e.Message}";
-            _api = null;
             Current = SteamStart.Unavailable(reason);
             CallbackFailureLogs++;
             GD.Print($"[steam] Steam callbacks failed ({reason}); going on without Steam");
-            Changed?.Invoke();
         }
+        Changed?.Invoke();
     }
 
     public override void _ExitTree() => Stop();
@@ -105,9 +105,10 @@ public partial class SteamHost : Node
         Changed?.Invoke();
     }
 
+    // _api is set only by a start that returned Ok, so each such start is shut down exactly once.
     private static void Stop()
     {
-        if (Running) _api?.Shutdown();
+        _api?.Shutdown();
         _api = null;
         Current = null;
     }

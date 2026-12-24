@@ -866,7 +866,7 @@ Acceptance:
 Depends on: none  
 Gate: none
 
-- A C# Steamworks binding with a free license (for example Steamworks.NET, MIT) and Valve's Steamworks SDK redistributable (free), initialised with app 480 (the `SteamAppId` and `SteamGameId` environment variables, set by the game only when they're missing, so no `steam_appid.txt` is needed beside the exe). Steam starts only in a windowed client run or when the run passes `-- --steam`, never in a scenario run or a scenario listing; `PROVENANCE.md` and the license files record them. If Steam isn't running, or the SDK fails to start, the game logs it once and goes on without Steam (dev login).
+- A C# Steamworks binding with a free license (for example Steamworks.NET, MIT) and Valve's Steamworks SDK redistributable (free), initialised with app 480 (the `SteamAppId` and `SteamGameId` environment variables, both set by the game unless `SteamAppId` already holds a real positive id, so no `steam_appid.txt` is needed beside the exe). Steam starts only in a windowed client run or when the run passes `-- --steam`, never in a scenario run or a scenario listing, so headless server and bot runs don't start it; `PROVENANCE.md` and the license files record them. If Steam isn't running, or the SDK fails to start, the game logs it once and goes on without Steam (dev login).
 - The Steam persona name may show on the login screen as a hint; no achievements, stats, overlay features or store features.
 - Checking needs a logged-in Steam client on the PC running the check. If none is available to the worker, the PR says so and asks for a check by SR (this is not a gate: nothing about feel).
 

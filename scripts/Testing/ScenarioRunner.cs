@@ -46,7 +46,7 @@ public partial class ScenarioRunner : Node
 
     /// <summary>
     /// True in a scenario run or a scenario listing (a test or tool run): game code then skips the player's own files
-    /// and real services. The one place that tells such a run apart from a game run.
+    /// and real services. Game code uses this instead of reading the flags itself.
     /// </summary>
     public static bool IsTestRun => OS.GetCmdlineUserArgs() is var args && (args.Contains("--scenario") || args.Contains("--list-scenarios"));
 

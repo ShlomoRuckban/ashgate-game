@@ -56,11 +56,7 @@ public sealed class SteamworksApi : ISteamApi
         try
         {
             SetResolver();
-            // Steam reads the app id from these, so no steam_appid.txt is needed beside the exe (Facepunch.Steamworks
-            // does the same). Steam sets them itself when it launches the game under a real App ID: those stay.
-            var id = appId.ToString(CultureInfo.InvariantCulture);
-            SetIfMissing("SteamAppId", id);
-            SetIfMissing("SteamGameId", id);
+            ApplyAppId(appId);
             var result = SteamAPI.InitEx(out var message);
             if (result != ESteamAPIInitResult.k_ESteamAPIInitResult_OK)
                 return SteamStart.Unavailable(message is { Length: > 0 } ? $"{result}: {message}" : result.ToString());
@@ -76,9 +72,18 @@ public sealed class SteamworksApi : ISteamApi
 
     public void RunCallbacks() => SteamAPI.RunCallbacks();
 
-    private static void SetIfMissing(string name, string value)
+    /// <summary>
+    /// Steam reads the app id from <c>SteamAppId</c>/<c>SteamGameId</c>, so no steam_appid.txt is needed beside the exe
+    /// (Facepunch.Steamworks does the same). Steam sets them itself when it launches the game under a real App ID, and
+    /// those are left alone; anything else (missing, or 0 from a non-Steam shortcut) gets both set to <paramref name="appId"/>.
+    /// </summary>
+    public static void ApplyAppId(uint appId)
     {
-        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name))) Environment.SetEnvironmentVariable(name, value);
+        if (uint.TryParse(Environment.GetEnvironmentVariable("SteamAppId"), NumberStyles.None, CultureInfo.InvariantCulture, out var set) && set > 0)
+            return;
+        var id = appId.ToString(CultureInfo.InvariantCulture);
+        Environment.SetEnvironmentVariable("SteamAppId", id);
+        Environment.SetEnvironmentVariable("SteamGameId", id);
     }
 
     public void Shutdown()

@@ -19,6 +19,16 @@ public sealed class ServerProcess
 {
     private const int ReadChunk = 4096;
 
+    /// <summary>
+    /// The most a pump reads (256 KiB): a child flooding its output can't keep one frame reading forever, so the
+    /// scenario's waits still time out. The rest is read on later frames.
+    /// </summary>
+    private const int MaxChunksPerPump = 64;
+
+    /// <summary>A longer output is shown as its first and last lines when the scenario ends (all of it stays in <see cref="Lines"/>).</summary>
+    public const int ShownHead = 200;
+    public const int ShownTail = 300;
+
     private readonly FileAccess _stdio;
     private readonly FileAccess _stderr;
     private readonly StringBuilder _partialOut = new();
@@ -108,8 +118,9 @@ public sealed class ServerProcess
     /// <summary>Kills the process if it still runs and closes the pipes; true when it is gone afterwards (checked by the OS, not Godot's list).</summary>
     public bool Stop()
     {
-        Pump();
+        // Killed first, so its output has an end to read up to.
         if (OS.IsProcessRunning(Pid)) OS.Kill(Pid);
+        Pump();
         if (!_closed)
         {
             _closed = true;
@@ -147,7 +158,7 @@ public sealed class ServerProcess
 
     private void Drain(FileAccess pipe, StringBuilder partial)
     {
-        while (true)
+        for (var chunks = 0; chunks < MaxChunksPerPump; chunks++)
         {
             var chunk = pipe.GetBuffer(ReadChunk);
             if (chunk.Length == 0) return;
@@ -194,7 +205,17 @@ public static class ScenarioChildren
         {
             var gone = p.Stop();
             // The server's output, prefixed so none of its lines reads as this run's own error.
-            foreach (var line in p.Lines) GD.Print($"[scenario] server {p.Pid} | {line}");
+            var lines = p.Lines;
+            var shortOutput = lines.Count <= ServerProcess.ShownHead + ServerProcess.ShownTail;
+            for (var i = 0; i < lines.Count; i++)
+            {
+                if (!shortOutput && i == ServerProcess.ShownHead)
+                {
+                    GD.Print($"[scenario] server {p.Pid} | ... {lines.Count - ServerProcess.ShownHead - ServerProcess.ShownTail} lines not shown ...");
+                    i = lines.Count - ServerProcess.ShownTail;
+                }
+                GD.Print($"[scenario] server {p.Pid} | {lines[i]}");
+            }
             if (gone) GD.Print($"[scenario] stopped server pid {p.Pid}");
             else left.Add(p.Pid);
         }

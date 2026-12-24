@@ -85,7 +85,7 @@ public class InstanceManagerTests
         // Still failed but not gone: the port and both characters stay held.
         Assert.Equal(StartRefusal.NoFreePort, m.TryStart(2, InstanceWorld.Roster(1), 200).Refusal);
         Assert.All(i.Roster, r => Assert.Same(i, m.HolderOf(r.CharacterId)));
-        Assert.False(m.PlayerSaved(i.Id, i.Roster[0].CharacterId));
+        Assert.False(m.PlayerSaved(i.Id, i.Roster[0].CharacterId, 0));
         Assert.Empty(released);
         Assert.False(m.MarkReady(i.Id));
 
@@ -120,7 +120,7 @@ public class InstanceManagerTests
         var i = m.Start(1, size: 2);
         m.MarkReady(i.Id);
         m.MarkRunning(i.Id);
-        m.PlayerSaved(i.Id, i.Roster[0].CharacterId);
+        m.PlayerSaved(i.Id, i.Roster[0].CharacterId, 0);
         Assert.True(m.MarkShutdownAnnounced(i.Id, 1000));
         Assert.False(m.MarkShutdownAnnounced(i.Id, 1010));
 
@@ -135,6 +135,45 @@ public class InstanceManagerTests
 
         m.ProcessGone(i.Id);
         Assert.Equal(new CharacterRelease(i.Id, i.Roster[1].CharacterId, false), released[^1]);
+    }
+
+    [Fact]
+    public void An_instance_that_holds_nobody_and_never_announces_its_shutdown_fails_after_the_exit_timeout()
+    {
+        var m = InstanceWorld.Manager(Small with { ExitTimeoutTicks = 50 });
+        var released = new List<CharacterRelease>();
+        var i = m.Start(1, size: 2, tick: 100);
+        m.MarkReady(i.Id);
+        m.PlayerSaved(i.Id, i.Roster[0].CharacterId, 110);
+        m.Update(165);
+        Assert.Equal(InstanceState.Ready, i.State);
+        m.PlayerSaved(i.Id, i.Roster[1].CharacterId, 120);
+        m.Released += released.Add;
+
+        m.Update(169);
+        Assert.Equal(InstanceState.Ready, i.State);
+        m.Update(170);
+        Assert.Equal(InstanceFailure.EmptyTimeout, i.Failure);
+        Assert.True(i.NeedsStop);
+        m.ProcessGone(i.Id);
+        Assert.Empty(released);
+        Assert.Empty(m.Live);
+    }
+
+    [Fact]
+    public void A_start_with_a_bad_roster_or_party_id_is_refused_and_takes_nothing()
+    {
+        var m = InstanceWorld.Manager(Small);
+        var good = InstanceWorld.Member();
+        Assert.Equal(StartRefusal.InvalidMember, m.TryStart(1, [good, new RosterMember(Guid.NewGuid(), (Ashgate.BackendClient.AccountRole)9, false)], 0).Refusal);
+        Assert.Equal(StartRefusal.InvalidMember, m.TryStart(1, [new RosterMember(Guid.Empty, Ashgate.BackendClient.AccountRole.Player, false)], 0).Refusal);
+        Assert.Equal(StartRefusal.InvalidMember, m.TryStart(1, [good, null!], 0).Refusal);
+        Assert.Equal(StartRefusal.DuplicateCharacter, m.TryStart(1, [good, good with { Muted = true }], 0).Refusal);
+        Assert.Equal(StartRefusal.InvalidParty, m.TryStart(0, [good], 0).Refusal);
+        Assert.Equal(StartRefusal.InvalidParty, m.TryStart(-3, [good], 0).Refusal);
+        Assert.Empty(m.Live);
+        Assert.Null(m.HolderOf(good.CharacterId));
+        Assert.True(m.TryStart(1, [good], 0).Ok);
     }
 
     [Fact]
@@ -172,12 +211,12 @@ public class InstanceManagerTests
         Assert.False(m.MarkRunning(i.Id));
         Assert.True(m.MarkReady(i.Id));
         Assert.True(m.MarkRunning(i.Id));
-        Assert.True(m.PlayerSaved(i.Id, a));
+        Assert.True(m.PlayerSaved(i.Id, a, 0));
         Assert.Null(m.HolderOf(a));
         Assert.Same(i, m.HolderOf(b));
-        Assert.False(m.PlayerSaved(i.Id, a));
+        Assert.False(m.PlayerSaved(i.Id, a, 0));
         Assert.True(m.MarkRunEnded(i.Id));
-        Assert.True(m.PlayerSaved(i.Id, b));
+        Assert.True(m.PlayerSaved(i.Id, b, 0));
         Assert.True(m.ProcessGone(i.Id));
 
         Assert.Equal([InstanceState.Ready, InstanceState.Running, InstanceState.Ended, InstanceState.Exited], states);
@@ -194,7 +233,7 @@ public class InstanceManagerTests
         var i = m.Start(1, size: 2);
         m.MarkReady(i.Id);
         m.MarkRunning(i.Id);
-        m.PlayerSaved(i.Id, i.Roster[0].CharacterId);
+        m.PlayerSaved(i.Id, i.Roster[0].CharacterId, 0);
 
         m.ProcessGone(i.Id);
         Assert.Equal(InstanceState.Failed, i.State);

@@ -16,6 +16,10 @@ public enum StartRefusal
     DuplicateCharacter,
     /// <summary>A roster character is held by another live instance.</summary>
     CharacterHeld,
+    /// <summary>A roster entry is missing, names no character (an empty id) or carries a role the backend doesn't define.</summary>
+    InvalidMember,
+    /// <summary>The party id is below 1.</summary>
+    InvalidParty,
 }
 
 public readonly record struct StartResult(DungeonInstance? Instance, StartRefusal Refusal)
@@ -70,8 +74,10 @@ public sealed class InstanceManager
     /// </summary>
     public StartResult TryStart(long partyId, IReadOnlyList<RosterMember> roster, long tick)
     {
+        if (partyId < 1) return Refuse(StartRefusal.InvalidParty);
         if (roster.Count == 0) return Refuse(StartRefusal.EmptyRoster);
         if (roster.Count > InstanceLimits.MaxRoster) return Refuse(StartRefusal.RosterTooLarge);
+        if (roster.Any(m => m is null || m.CharacterId == Guid.Empty || !Enum.IsDefined(m.Role))) return Refuse(StartRefusal.InvalidMember);
         if (roster.Select(m => m.CharacterId).Distinct().Count() != roster.Count) return Refuse(StartRefusal.DuplicateCharacter);
         if (OfParty(partyId) is not null) return Refuse(StartRefusal.PartyHasInstance);
         if (roster.Any(m => _holders.ContainsKey(m.CharacterId))) return Refuse(StartRefusal.CharacterHeld);
@@ -110,10 +116,11 @@ public sealed class InstanceManager
     /// The dungeon reported a character saved and let go: the town may load it again. False when the instance doesn't
     /// hold it, or has failed (a failed instance's characters wait for its process to be confirmed gone).
     /// </summary>
-    public bool PlayerSaved(long instanceId, Guid characterId)
+    public bool PlayerSaved(long instanceId, Guid characterId, long tick)
     {
         if (Find(instanceId) is not { } i || i.State is InstanceState.Starting or InstanceState.Failed || !i.Release(characterId)) return false;
         _holders.Remove(characterId);
+        if (i.Held.Count == 0) i.EmptySinceTick = tick;
         Released?.Invoke(new CharacterRelease(instanceId, characterId, true));
         return true;
     }
@@ -153,7 +160,10 @@ public sealed class InstanceManager
         return true;
     }
 
-    /// <summary>Fails every starting instance past the start timeout, and every announced shutdown past the exit timeout.</summary>
+    /// <summary>
+    /// Fails every starting instance past the start timeout, every announced shutdown past the exit timeout, and every
+    /// instance that has held nobody for the exit timeout without announcing its shutdown (its slot comes back).
+    /// </summary>
     public void Update(long tick)
     {
         List<(DungeonInstance, InstanceFailure)>? late = null;
@@ -164,6 +174,8 @@ public sealed class InstanceManager
                 (late ??= []).Add((i, InstanceFailure.StartTimeout));
             else if (i.ShutdownAnnouncedTick is { } since && tick - since >= Limits.ExitTimeoutTicks)
                 (late ??= []).Add((i, InstanceFailure.ExitTimeout));
+            else if (!i.ShutdownAnnounced && i.EmptySinceTick is { } empty && tick - empty >= Limits.ExitTimeoutTicks)
+                (late ??= []).Add((i, InstanceFailure.EmptyTimeout));
         }
         if (late is null) return;
         foreach (var (i, failure) in late) Fail(i.Id, failure);

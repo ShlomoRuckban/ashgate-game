@@ -35,6 +35,8 @@ public enum InstanceFailure
     NotAnswering,
     /// <summary>The process announced its shutdown but wasn't confirmed gone within the exit timeout.</summary>
     ExitTimeout,
+    /// <summary>The instance held nobody for the exit timeout and never announced its shutdown.</summary>
+    EmptyTimeout,
 }
 
 /// <summary>One roster member as the dungeon needs it: the character, its account's role (taken at join) and whether it is muted.</summary>
@@ -79,6 +81,9 @@ public sealed class DungeonInstance
 
     /// <summary>When the shutdown was announced; the exit timeout counts from it.</summary>
     public long? ShutdownAnnouncedTick { get; internal set; }
+
+    /// <summary>When the instance's last held character was reported saved.</summary>
+    public long? EmptySinceTick { get; internal set; }
 
     /// <summary>The process is confirmed gone; the instance is no longer live.</summary>
     public bool ProcessGone { get; internal set; }

@@ -121,13 +121,13 @@ public class InstanceLinkTests
     }
 
     [Fact]
-    public void After_its_save_a_character_gets_no_token_or_leave_through_the_link()
+    public void After_its_save_a_character_gets_no_token_leave_or_chat_line_through_the_link()
     {
         var (link, i) = Linked();
         link.Receive(Packet(ReadyFor(i)), 1);
         var a = i.Roster[0].CharacterId;
         link.Receive(Packet(new PlayerSaved(a)), 2);
-        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.Returned) })
+        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.Returned), new PartyChatLine(a, "Rook", "hi") })
         {
             var outcome = link.Receive(Packet(m), 3);
             Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);

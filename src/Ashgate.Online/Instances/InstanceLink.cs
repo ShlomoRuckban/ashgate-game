@@ -70,7 +70,7 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
                 if (!CoversRoster(instance, ready) || !manager.MarkReady(instance.Id)) return Refuse(RefusalReason.UnexpectedMessage, tick);
                 break;
             case PlayerSaved saved:
-                if (!manager.PlayerSaved(instance.Id, saved.CharacterId)) return Refuse(RefusalReason.UnexpectedMessage, tick);
+                if (!manager.PlayerSaved(instance.Id, saved.CharacterId, tick)) return Refuse(RefusalReason.UnexpectedMessage, tick);
                 break;
             case RunEnded:
                 if (!manager.MarkRunEnded(instance.Id)) return Refuse(RefusalReason.UnexpectedMessage, tick);
@@ -78,10 +78,10 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
             case ShuttingDown:
                 if (!manager.MarkShutdownAnnounced(instance.Id, tick)) return Refuse(RefusalReason.UnexpectedMessage, tick);
                 break;
-            // A character already reported saved is the town's again: no token or leave for it may come back.
+            // A character already reported saved is the town's again: no token, leave or chat line for it may come back.
             case TokenIssued issued when !instance.Holds(issued.CharacterId):
             case PlayerLeft left when !instance.Holds(left.CharacterId):
-            case PartyChatLine line when !instance.OnRoster(line.SenderCharacterId):
+            case PartyChatLine line when !instance.Holds(line.SenderCharacterId):
             case LinkHello:
                 return Refuse(RefusalReason.UnexpectedMessage, tick);
         }

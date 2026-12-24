@@ -2,7 +2,8 @@ using Godot;
 
 namespace Ashgate;
 
-public partial class Main : Node3D
+/// <summary>The boot scene: the login screen (<see cref="Login.LoginScreen"/>), which leads on to the game.</summary>
+public partial class Main : Node
 {
     /// <summary>Project setting with the smallest window size the HUD is laid out for.</summary>
     public const string MinWindowSizeSetting = "ashgate/window/min_size";

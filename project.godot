@@ -11,12 +11,14 @@ run/flush_stdout_on_print=true
 
 [ashgate]
 
+backend/base_url="http://127.0.0.1:5277/"
 window/min_size=Vector2i(1152, 648)
 
 [autoload]
 
 InputBindings="*res://scripts/Controls/InputBindings.cs"
 ScenarioRunner="*res://scripts/Testing/ScenarioRunner.cs"
+AccountHost="*res://scripts/Login/AccountHost.cs"
 DevTools="*res://scripts/Dev/DevTools.cs"
 SystemMenu="*res://scripts/UI/SystemMenu.cs"
 RevivePanel="*res://scripts/UI/RevivePanel.cs"

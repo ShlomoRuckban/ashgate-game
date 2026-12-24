@@ -97,6 +97,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `Sanitized` clamps `MaxInstances` to the port count; the claim that the range sits just above a town default port is gone (no town port is defined on dev).
   - The idle-timeout test's saves now come before its `Update` ticks.
   - Tests: 5 new Online cases (Online 516 after the merge of M8.3b).
+  - Red first (`build/m8.5a/redfirst-round3.log`): the `Live` snapshot test now starts an instance mid-walk; all 8 round 3 reverts fail their tests (logs in `build/m8.5a/r3b/` for the commit with that test).
   - Checks run on the commit holding this line (build, import, unit, through `tools/run-locked.sh`; logs in `build/m8.5a/r3/`, results in the PR body's round 3 record).
 
 ## 2026-12-24: M8.3b Chat rules (engine-free)

@@ -19,13 +19,12 @@ public static class PartyWire
     /// <summary>A character name's UTF-8 bytes on the wire (as in chat).</summary>
     public const int MaxNameBytes = ChatWire.MaxNameBytes;
 
-    public static bool NeedsTarget(PartyCommand command) =>
-        command is PartyCommand.Invite or PartyCommand.Accept or PartyCommand.Decline or PartyCommand.Remove;
+    public static bool NeedsTarget(PartyCommand command) => command != PartyCommand.Leave;
 }
 
 /// <summary>
-/// A party command; <paramref name="Target"/> is the invited, inviting or removed player (at least 1), and 0 for leave, ready
-/// and "not now". The server answers with a <see cref="PartyCommandResultMessage"/> of the same sequence.
+/// A party command; <paramref name="Target"/> is the invited, inviting or removed player, or for ready and "not now" the start id
+/// the answer is for (from the ready check's notice); at least 1, and 0 for leave. The server answers with a <see cref="PartyCommandResultMessage"/> of the same sequence.
 /// </summary>
 public sealed record PartyCommandMessage(uint Sequence, PartyCommand Command, long Target) : IMessage
 {
@@ -155,11 +154,12 @@ public sealed record PartyStateMessage(long PartyId, long Leader, PartyPhase Pha
 /// <summary>
 /// A party event a client is told about (a member joined or left, the lead passed, an invite was declined, a start was cancelled
 /// and by whom). <paramref name="Other"/> is 0 with an empty name when the event has no second player; <paramref name="Player"/> is
-/// 0 with an empty name only for a start the server cancelled (<see cref="PartyReason.StartFailed"/>).
+/// 0 with an empty name only for a start the server cancelled (<see cref="PartyReason.StartFailed"/>). <paramref name="StartId"/>
+/// names the ready check or start for its events (the client answers a ready check with it), otherwise 0.
 /// </summary>
-public sealed record PartyNoticeMessage(PartyEventKind Event, PartyReason Reason, long Player, string PlayerName, long Other, string OtherName) : IMessage
+public sealed record PartyNoticeMessage(PartyEventKind Event, PartyReason Reason, long Player, string PlayerName, long Other, string OtherName, long StartId = 0) : IMessage
 {
-    public const int MaxBytes = 1 + 1 + 1 + 2 * (8 + 2 + PartyWire.MaxNameBytes);
+    public const int MaxBytes = 1 + 1 + 1 + 2 * (8 + 2 + PartyWire.MaxNameBytes) + 8;
 
     public MessageKind Kind => MessageKind.PartyNotice;
 
@@ -171,21 +171,22 @@ public sealed record PartyNoticeMessage(PartyEventKind Event, PartyReason Reason
 
     public void Write(PacketWriter w)
     {
-        if (!Valid(Event, Reason, Player, PlayerName, Other, OtherName)) w.Fail(RefusalReason.OutOfRange);
+        if (!Valid(Event, Reason, Player, PlayerName, Other, OtherName) || StartId < 0) w.Fail(RefusalReason.OutOfRange);
         w.Enum8(Event);
         w.Enum8(Reason);
         w.I64(Player);
         w.Text(PlayerName, 0, PartyWire.MaxNameBytes);
         w.I64(Other);
         w.Text(OtherName, 0, PartyWire.MaxNameBytes);
+        w.I64(StartId);
     }
 
     public static IMessage? Read(PacketReader r)
     {
         if (!r.Enum8<PartyEventKind>(out var kind) || !r.Enum8<PartyReason>(out var reason) || !r.I64(out var player)
             || !r.Text(0, PartyWire.MaxNameBytes, out var name) || !r.I64(out var other)
-            || !r.Text(0, PartyWire.MaxNameBytes, out var otherName)) return null;
-        if (!Valid(kind, reason, player, name, other, otherName)) { r.Fail(RefusalReason.OutOfRange); return null; }
-        return new PartyNoticeMessage(kind, reason, player, name, other, otherName);
+            || !r.Text(0, PartyWire.MaxNameBytes, out var otherName) || !r.I64(out var startId)) return null;
+        if (!Valid(kind, reason, player, name, other, otherName) || startId < 0) { r.Fail(RefusalReason.OutOfRange); return null; }
+        return new PartyNoticeMessage(kind, reason, player, name, other, otherName, startId);
     }
 }

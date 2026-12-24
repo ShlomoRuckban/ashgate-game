@@ -1,3 +1,5 @@
+using Ashgate.Combat.Players;
+
 namespace Ashgate.Online.Parties;
 
 /// <summary>Party tunables (data). <see cref="Sanitized"/> replaces a value out of range with its fallback.</summary>
@@ -6,15 +8,15 @@ public sealed record PartyLimits
     public const int DefaultMaxMembers = 4;
     /// <summary>The wire format's member list holds at most this many.</summary>
     public const int MaxMaxMembers = 8;
-    /// <summary>60 s at 60 ticks per second (estimate).</summary>
-    public const int DefaultInviteExpiryTicks = 3600;
-    public const int MaxInviteExpiryTicks = 60 * 60 * 10;
-    /// <summary>10 s at 60 ticks per second.</summary>
-    public const int DefaultReadyCheckCooldownTicks = 600;
-    public const int MaxReadyCheckCooldownTicks = 60 * 60 * 10;
-    /// <summary>30 s at 60 ticks per second (estimate).</summary>
-    public const int DefaultReinviteCooldownTicks = 1800;
-    public const int MaxReinviteCooldownTicks = 60 * 60 * 10;
+    /// <summary>60 s (estimate).</summary>
+    public const int DefaultInviteExpiryTicks = 60 * MpTuning.TicksPerSecond;
+    public const int MaxInviteExpiryTicks = 10 * 60 * MpTuning.TicksPerSecond;
+    /// <summary>10 s.</summary>
+    public const int DefaultReadyCheckCooldownTicks = 10 * MpTuning.TicksPerSecond;
+    public const int MaxReadyCheckCooldownTicks = 10 * 60 * MpTuning.TicksPerSecond;
+    /// <summary>30 s (estimate).</summary>
+    public const int DefaultReinviteCooldownTicks = 30 * MpTuning.TicksPerSecond;
+    public const int MaxReinviteCooldownTicks = 10 * 60 * MpTuning.TicksPerSecond;
     public const int DefaultMaxPendingInvites = 8;
     public const int MaxMaxPendingInvites = 64;
 

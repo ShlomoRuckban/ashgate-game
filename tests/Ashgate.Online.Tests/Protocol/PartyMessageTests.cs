@@ -27,7 +27,8 @@ public class PartyMessageTests
     [InlineData(PartyCommand.Accept, -1)]
     [InlineData(PartyCommand.Remove, 0)]
     [InlineData(PartyCommand.Leave, 5)]
-    [InlineData(PartyCommand.Ready, 1)]
+    [InlineData(PartyCommand.Ready, 0)]
+    [InlineData(PartyCommand.NotNow, -1)]
     public void A_command_with_a_missing_or_unexpected_target_is_out_of_range_both_ways(PartyCommand command, long target)
     {
         Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyCommandMessage(1, command, target)));
@@ -108,5 +109,6 @@ public class PartyMessageTests
         Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Left, 3, "a", 0, "b")));
         Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Left, 3, "a", 4, "")));
         Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Left, 0, "a", 0, "")));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.ReadyCheckOpened, PartyReason.None, 3, "a", 0, "", -1)));
     }
 }

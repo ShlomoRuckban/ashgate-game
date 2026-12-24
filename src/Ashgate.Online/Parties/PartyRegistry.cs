@@ -1,3 +1,5 @@
+using Ashgate.Online.Chat;
+
 namespace Ashgate.Online.Parties;
 
 /// <summary>One member as the registry holds it; <paramref name="Ready"/> only during a ready check or start.</summary>
@@ -11,7 +13,7 @@ public readonly record struct PartyMemberState(long Player, MemberPlace Place, b
 /// is queued for <see cref="TakeEvents"/>, in the order it happened. Members are kept in join order; when the leader leaves,
 /// the lead passes to the longest-standing connected member.
 /// </summary>
-public sealed class PartyRegistry
+public sealed class PartyRegistry : IPartyLookup
 {
     private sealed class Member(long player)
     {
@@ -98,6 +100,8 @@ public sealed class PartyRegistry
     /// </summary>
     public IReadOnlyList<long> MembersOf(long player) =>
         _partyOf.TryGetValue(player, out var p) && !p.Solo ? p.Members.ConvertAll(m => m.Player) : [];
+
+    IReadOnlyCollection<long> IPartyLookup.MembersOf(long playerId) => MembersOf(playerId);
 
     /// <summary>The members' ids in join order, or none for an unknown party.</summary>
     public IReadOnlyList<long> Roster(long partyId) =>
@@ -256,11 +260,14 @@ public sealed class PartyRegistry
         return PartyRefusal.None;
     }
 
-    /// <summary>A member answers the ready check: Ready, or "not now", which cancels the start (also after everyone was ready) and keeps every member.</summary>
-    public PartyRefusal Answer(long player, bool ready, long tick)
+    /// <summary>
+    /// A member answers ready check <paramref name="startId"/>: Ready, or "not now", which cancels the start (also after everyone
+    /// was ready) and keeps every member. An answer for another start (an earlier one) is refused as <see cref="PartyRefusal.NoReadyCheck"/>.
+    /// </summary>
+    public PartyRefusal Answer(long player, long startId, bool ready, long tick)
     {
         if (!_partyOf.TryGetValue(player, out var party)) return PartyRefusal.NotInParty;
-        if (party.Phase == PartyPhase.Open) return PartyRefusal.NoReadyCheck;
+        if (party.Phase == PartyPhase.Open || party.StartId != startId) return PartyRefusal.NoReadyCheck;
         if (!ready)
         {
             CancelStart(party, player, PartyReason.NotNow, tick);

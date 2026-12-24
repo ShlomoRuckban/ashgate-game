@@ -29,7 +29,17 @@ public partial class ComboTracker : Node
     private PlayerInput? _input;
     private HitPipeline? _pipeline;
 
-    public ComboCounter Counter { get; private set; } = new(0, new ComboTuning());
+    private ComboCounter _counter = new(0, new ComboTuning());
+
+    /// <summary>The counter, owned by the player's entity id as it is now (a body that takes over an id keeps its combo).</summary>
+    public ComboCounter Counter
+    {
+        get
+        {
+            if (_player is { } p && p.EntityId != 0 && p.EntityId != _counter.OwnerId) _counter.UseOwner(p.EntityId);
+            return _counter;
+        }
+    }
 
     public int Count => Counter.Count;
 
@@ -64,7 +74,7 @@ public partial class ComboTracker : Node
             GD.PushError($"[combo] {Name}: no player at '{PlayerPath}' or no PlayerInput at '{PlayerInputPath}'; the combo won't count");
         if (_pipeline is null) GD.PushError($"[combo] {Name}: no HitPipeline autoload; the combo won't count");
         // Id 0 is no entity, so a counter without a player never counts.
-        Counter = new ComboCounter(player is null ? 0 : Entities.Of(player), tuning);
+        _counter = new ComboCounter(player is null ? 0 : Entities.Of(player), tuning);
         // Dying ends the current combo; the max is kept.
         _player = player as PlayerController;
         if (_player is not null) _player.Died += Counter.EndCombo;

@@ -27,7 +27,10 @@ public sealed record ComboTuning
 /// </summary>
 public sealed class ComboCounter(ulong ownerId, ComboTuning tuning)
 {
-    public ulong OwnerId { get; } = ownerId;
+    public ulong OwnerId { get; private set; } = ownerId;
+
+    /// <summary>Counts hits by <paramref name="ownerId"/> from now on (the owner's body took over another id); the combo and <see cref="Max"/> stay.</summary>
+    public void UseOwner(ulong ownerId) => OwnerId = ownerId;
 
     public ComboTuning Tuning { get; } = tuning;
 

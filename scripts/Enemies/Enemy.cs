@@ -273,11 +273,6 @@ public partial class Enemy : CharacterBody3D, IHittable
         return _boss;
     }
 
-    /// <summary>
-    /// <paramref name="kind"/>'s boss tuning for <paramref name="body"/>, checked against the first player's numbers in
-    /// <paramref name="tree"/> (the defaults with no player). Kept by the kind, so only the first call per body and
-    /// player data runs the check.
-    /// </summary>
     /// <summary>The player with the lowest entity id, leaving out any that hasn't entered the tree yet (id 0).</summary>
     internal static PlayerController? FirstPlayer(System.Collections.Generic.IEnumerable<Node> players)
     {
@@ -287,6 +282,11 @@ public partial class Enemy : CharacterBody3D, IHittable
         return first;
     }
 
+    /// <summary>
+    /// <paramref name="kind"/>'s boss tuning for <paramref name="body"/>, checked against the first player's numbers in
+    /// <paramref name="tree"/> (the defaults with no player). Kept by the kind, so only the first call per body and
+    /// player data runs the check.
+    /// </summary>
     public static CheckedBossTuning CheckBoss(BossKindData kind, EnemyTuning body, SceneTree? tree)
     {
         var radius = kind.BodyRadius;

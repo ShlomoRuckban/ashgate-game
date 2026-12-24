@@ -9,8 +9,9 @@
 #
 # A scenario passes when Godot exits 0, the runner printed its own PASS line
 # (so a stray Quit(0) from game code doesn't count), and the log has no
-# "ERROR:" or "SCRIPT ERROR:" lines. The runner already fails on logged errors;
-# the grep is a second net. Self-tests that must fail need exit 1 and a failed
+# "ERROR:" or "SCRIPT ERROR:" lines, other than the ones the scenario allowed
+# (its "[scenario] allow error: <text>" lines). The runner already fails on
+# logged errors; the grep is a second net. Self-tests that must fail need exit 1 and a failed
 # check in the log, so a scene that doesn't load doesn't count as "failed as
 # expected".
 set -uo pipefail
@@ -49,6 +50,10 @@ while read -r _ name expected; do
   marker=""
   if [ "$expected" = pass ]; then
     errors=$(grep -E '^(ERROR|SCRIPT ERROR):' <<<"$log")
+    # Errors the scenario expects (ScenarioContext.AllowErrorsContaining prints each allowed text).
+    while IFS= read -r allowed; do
+      [ -n "$allowed" ] && errors=$(grep -vF -- "$allowed" <<<"$errors")
+    done < <(sed -n 's/^\[scenario\] allow error: //p' <<<"$log")
     grep -q "^\[scenario\] $name: PASS" <<<"$log" && marker=ok
   else
     grep -qE "^\[scenario\] $name: FAIL \(frame [0-9]+: check failed" <<<"$log" && marker=ok

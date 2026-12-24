@@ -31,8 +31,11 @@ public sealed class ScenarioContext(SceneTree tree, Node scene)
     /// </summary>
     public Action<string, bool> SendNextFrame { get; internal init; } = (_, _) => { };
 
-    /// <summary>How many warnings the engine logged so far in this run (the last 4096) contain the text.</summary>
-    public Func<string, int> WarningsContaining { get; internal init; } = _ => 0;
+    /// <summary>How many warnings and allowed errors the engine logged so far in this run contain the text.</summary>
+    public Func<string, int> LoggedContaining { get; internal init; } = _ => 0;
+
+    /// <summary>From now on, errors containing the text don't fail the scenario (it checks them with <see cref="LoggedContaining"/>).</summary>
+    public Action<string> AllowErrorsContaining { get; internal init; } = _ => { };
 
     [DoesNotReturn]
     public static void Fail(string message) => throw new ScenarioFailure(message);

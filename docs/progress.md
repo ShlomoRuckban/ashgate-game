@@ -53,11 +53,12 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Cost:** one dictionary lookup per claim, hit and id read; the tables hold one entry per live node that was asked for an id, pruned when they double (estimate, unmeasured).
 - **Hand-offs:**
   - M8.6b: point `WorldClock.Tick` at the server tick. `Entities` has no way to bind a server-assigned id to a client node, so online the client must take every non-player id from the server and never issue its own.
-  - Join code (M8.2e, M8.5b): set `PlayerId` before adding the node; a change while it is in the tree logs a warning and leaves it out of the run until it enters again.
+  - Join code (M8.2e, M8.5b): set `PlayerId` before adding the node; a change while it is in the tree is refused with an error (review round 2).
+  - M8.6b and M8.6d: a takeover removes the waiting node's issued id from `Entities`, so held claims or projectiles aimed at that issued id lose their target.
   - M8.6h: kill drops land on `hit.Tick` (`Enemy.AnyDied`). Under option B `hit.Tick` can be a past tick, so kill drops would get a back-dated `LandedTick`.
   - M8.6g and M8.6h: the roster and `GroundDrops` claims already key on `PlayerId`.
 - **Recorded only** (review round 1): two killing hits on the same tick resolve for the lower `PlayerId` (the other is `PassedOver`, with no combo or Wrath); the guard test doesn't look for `GetProcessFrames` or `Time.GetTicks*` (none exist in game code today); some scenarios still pass `Engine.GetPhysicsFrames()` into gameplay `HitEvent`s (`FinalBossScenarios.cs:36`, `MidBossScenarios.cs:140`), which will drift once the clock is the server's; `DungeonRun.cs:352`'s `PlayerId >= 1` check is redundant now (left as is: dead-code cleanup is its own step).
-- **Review round 1** (on d043f6c; test-runner pending its verdict; plan-reviewer READY, its comments 1 and 2 are designer SF1 and SF2, 3 fixed; designer SF1, SF2 and nits 3 to 6 fixed, 7 to 10 recorded above):
+- **Review round 1** (on d043f6c; test-runner WAITING, all logs PASS on 097e18d; plan-reviewer READY, its comments 1 and 2 are designer SF1 and SF2, 3 fixed; designer SF1, SF2 and nits 3 to 6 fixed, 7 to 10 recorded above):
   - A player node's life is renamed with its entity id (`PlayerLife.UseId`), so `EntityId == Life.PlayerId` after every entry.
   - When the node holding a `PlayerId` leaves the tree, the first node still there that entered while it held the id takes it over (a new body added before the old one is freed; that order still logs the shared-id warning once, so join code should free the old body first).
   - Setting `PlayerId` while the node is in the tree logs a warning; a `PlayerId` above 2^62 − 1 logs a warning like one below 1 (both now when the node is ready, so body-only nodes warn too).
@@ -67,6 +68,14 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Red first (`build/m8.6a/r3/redfirst.log`, on 5b12656 with 0 uncommitted files, each revert alone, then restored; the five new scenarios passed first): the life keeping its old id failed `player_reentry_keeps_one_id`; no hand-over on exit failed `player_swap_queue_free_order`; no warning for a change in the tree, and none for an id above the range, each failed `player_id_warnings`; the first player taking id 0 failed `first_player_skips_unentered`; the kill one tick late failed `kill_drop_landed_on_hit_tick`.
   - Checks run (through `tools/run-locked.sh`, 0 uncommitted files): on 5b12656 (`build/m8.6a/r3/`) everything passed (scenarios 542 of 542). After merging `origin/dev` (M8.7a 639977e, M8.4a ee9f85c), on the merge commit 097e18d (`build/m8.6a/r4/`): build 0 warnings, 0 errors; import with no `ERROR` lines; unit Online 790, BackendClient 380 (1 skipped), Combat 3147 (1 skipped) passed; scenarios 542 of 542.
   - Old freeze search: before on the merge base ee9f85c (`r4/oldsearch-before-ee9f85c.log`), after on 5b12656 (`r3/oldsearch-after-5b12656.log`) and on 097e18d (`r4/oldsearch-after-097e18d.log`): all passed, 0 jobs differ, fingerprint `CD6DB4376C760B3C`.
+- **Review round 2** (on 26bfdb2; test-runner WAITING, logs PASS; plan-reviewer READY, nits 1 to 3 fixed; designer SF1 to SF3 and nit 5 fixed, nit 4 handed off above):
+  - A `PlayerId` change while the node is in the tree is refused (the old value stays, an error is logged), and a holder keeps its id until it leaves the tree (`Entities.EnterPlayer` no longer checks the holder's current `PlayerId`).
+  - `ComboTracker.Counter` follows the player's entity id as it is now (`ComboCounter.UseOwner`), so a body that takes over an id keeps counting, and the run gets its max combo under that id.
+  - A body that takes a run player's id (a takeover, or a new body after the old one was freed) is lined up with the run (`PlayerLife.MatchRun`): dead at 0 HP if the run counts the player dead, out if out.
+  - The scenario runner counts warnings per text for the whole run (`ScenarioContext.LoggedContaining`), and a scenario can allow errors containing a text (`AllowErrorsContaining`); the runner prints each allowed text, and `tools/run-scenarios.sh` leaves those errors out of its own log check. CLAUDE.md's "any error fails a scenario" line doesn't mention this exception yet (left for the orchestrator).
+  - `player_id_warnings` keeps only the out-of-range ids; the change in the tree moved to `player_id_change_in_tree_keeps_one_holder`.
+  - Recorded only: projectiles and telegraph zones capture the caster's id for one cast.
+  - Tests: 2 new Combat cases (`ComboCounterTests`, `PlayerLifeTests`); scenarios `player_id_change_in_tree_keeps_one_holder`, `player_swap_keeps_combo` and `player_swap_keeps_run_death`.
 
 ## 2026-12-24: M8 third task chat handover
 

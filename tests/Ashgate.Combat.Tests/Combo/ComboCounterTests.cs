@@ -16,6 +16,18 @@ public class ComboCounterTests
         new(attacker, target, "strike", outcome == HitOutcome.Hit ? 10 : 0, outcome, 0);
 
     [Fact]
+    public void A_new_owner_id_keeps_the_combo_and_counts_only_its_hits()
+    {
+        var c = Counter();
+        c.Register(Hit(), 10);
+        c.UseOwner(Stranger);
+        Assert.False(c.Register(Hit(), 20));
+        Assert.True(c.Register(Hit(attacker: Stranger), 30));
+        Assert.Equal(2, c.Count);
+        Assert.Equal(2, c.Max);
+    }
+
+    [Fact]
     public void Each_hit_from_the_owner_adds_one()
     {
         var c = Counter();

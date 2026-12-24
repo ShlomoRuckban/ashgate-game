@@ -211,6 +211,22 @@ public sealed class PlayerLife
         return true;
     }
 
+    /// <summary>
+    /// Lines this life up with what a running <paramref name="run"/> counts for its id (a new body for a run player): dead at
+    /// 0 HP if the run counts the player dead, out if out. Never brings a player back, and leaves an out player out.
+    /// </summary>
+    public LifeEvents MatchRun(RunTracker? run)
+    {
+        if (run is not { Outcome: RunOutcome.Running } || run.StatsOf(PlayerId) is not { } stats || State == LifeState.Out) return LifeEvents.None;
+        var state = stats.IsOut ? LifeState.Out : stats.IsDead ? LifeState.Dead : LifeState.Living;
+        if (state == LifeState.Living || state == State) return LifeEvents.None;
+        State = state;
+        Hp = 0;
+        ReviveInvulnerableTicksLeft = 0;
+        _reviveStepPending = false;
+        return state == LifeState.Out ? LifeEvents.Died | LifeEvents.Out : LifeEvents.Died;
+    }
+
     /// <summary>This player's stats in a run that is still running, or null (no run, a run that is over, or not in it).</summary>
     private PlayerRunStats? InRun(RunTracker? run)
     {

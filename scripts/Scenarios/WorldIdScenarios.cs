@@ -4,6 +4,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
+using Ashgate.Combat.Players;
 using Ashgate.Combat.Run;
 using Ashgate.Controls;
 using Ashgate.Dungeon;
@@ -192,6 +193,25 @@ internal static class PlayerIdBench
         return player;
     }
 
+    /// <summary>Like <see cref="Add"/>, but a full body: it reads the scene's input (so it builds its motor and attacks) and has a hurtbox.</summary>
+    public static PlayerController AddFull(Node parent, PlayerController like, string name, long playerId, Vector3 at)
+    {
+        var player = new PlayerController
+        {
+            Name = name, PlayerId = playerId, CollisionLayer = like.CollisionLayer, CollisionMask = like.CollisionMask,
+            DodgeFrames = like.DodgeFrames, Attacks = like.Attacks, GuardFrames = like.GuardFrames, Reactions = like.Reactions,
+            ReceivedFreezeBudget = like.ReceivedFreezeBudget, LifeData = like.LifeData, PlayerInputPath = like.PlayerInputPath,
+        };
+        player.AddChild(new CollisionShape3D { Name = "Collision", Shape = like.GetNode<CollisionShape3D>("Collision").Shape, Position = new Vector3(0, 0.9f, 0) });
+        var likeHurtbox = like.GetNode<Hurtbox>("Hurtbox");
+        var hurtbox = new Hurtbox { Name = "Hurtbox", CollisionLayer = likeHurtbox.CollisionLayer, CollisionMask = likeHurtbox.CollisionMask, Monitoring = false };
+        hurtbox.AddChild(new CollisionShape3D { Name = "Shape", Shape = likeHurtbox.GetNode<CollisionShape3D>("Shape").Shape, Position = new Vector3(0, 0.9f, 0) });
+        player.AddChild(hurtbox);
+        parent.AddChild(player);
+        player.Teleport(at);
+        return player;
+    }
+
     public static string Ids(PlayerController p) => $"{p.Name}: entity {p.EntityId}, life {p.Life.PlayerId}";
 }
 
@@ -307,10 +327,7 @@ public sealed class PlayerSwapQueueFreeOrderScenario : Scenario
         .End(3);
 }
 
-/// <summary>
-/// <c>PlayerId</c> outside 1 to 2^62 − 1 warns when the node is ready, and changing it while the node is in the tree warns each
-/// time it changes (join code must set it before adding the node).
-/// </summary>
+/// <summary><c>PlayerId</c> outside 1 to 2^62 − 1 warns once when the node is ready, and the node is no run player.</summary>
 public sealed class PlayerIdWarningsScenario : Scenario
 {
     private string? _seen;
@@ -322,27 +339,188 @@ public sealed class PlayerIdWarningsScenario : Scenario
         .At(0, ctx =>
         {
             var player = DodgeSetup.Player(ctx);
-            int Changed() => ctx.WarningsContaining("while in the tree");
-            var before = Changed();
-            player.PlayerId = 1;
-            var same = Changed() - before;
-            player.PlayerId = 7;
-            player.PlayerId = 1;
-            var changed = Changed() - before - same;
             var high = PlayerIdBench.Add(ctx.Scene, player, "High", Combat.Damage.EntityIdAuthority.MaxPlayerId + 1, LifeBench.TestRoomSpot);
             var low = PlayerIdBench.Add(ctx.Scene, player, "Low", 0, LifeBench.TestRoomSpot + new Vector3(2, 0, 0));
-            _seen = $"same {same}, changed {changed}, set before entering {Changed() - before - same - changed}, " +
-                    $"above {ctx.WarningsContaining("High: PlayerId 4611686018427387904 is above")}, below {ctx.WarningsContaining("Low: PlayerId 0 is below 1")}, " +
+            _seen = $"above {ctx.LoggedContaining("High: PlayerId 4611686018427387904 is above")}, below {ctx.LoggedContaining("Low: PlayerId 0 is below 1")}, " +
                     $"run players {Entities.IsRunPlayer(high)} {Entities.IsRunPlayer(low)} {Entities.IsRunPlayer(player)}";
             high.QueueFree();
             low.QueueFree();
-        }, "set the local player's id while in the tree; add nodes with ids above and below the player range")
-        .Check(1, "two warnings for the two changes in the tree, none for an unchanged or early id; one each for the ids out of range", ctx =>
+        }, "add nodes with ids above and below the player range")
+        .Check(1, "one warning each for the ids out of range; neither node is a run player", ctx =>
         {
             ctx.Log(_seen ?? "none");
-            return _seen == "same 0, changed 2, set before entering 0, above 1, below 1, run players False False True";
+            return _seen == "above 1, below 1, run players False False True";
         })
         .End(1);
+}
+
+/// <summary>
+/// A <c>PlayerId</c> change while the node is in the tree is refused with an error: the local player keeps id 1, a body
+/// added with id 1 waits under an issued id, and an enemy hit on the local player lands on it alone.
+/// </summary>
+public sealed class PlayerIdChangeInTreeKeepsOneHolderScenario : Scenario
+{
+    private const int HitAt = 2;
+    private const int Damage = 10;
+
+    private Hitbox? _strike;
+    private PlayerController? _other;
+    private int _hpBefore, _otherHpBefore;
+    private string? _change;
+
+    public override string Name => "player_id_change_in_tree_keeps_one_holder";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            ctx.AllowErrorsContaining("while in the tree");
+            var player = LifeBench.Player(ctx);
+            DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
+            player.PlayerId = 2;
+            _change = $"id {player.PlayerId}, entity {player.EntityId}, errors {ctx.LoggedContaining("PlayerId can't change from 1 to 2 while in the tree")}";
+            _other = PlayerIdBench.Add(ctx.Scene, player, "Other", 1, LifeBench.TestRoomSpot + new Vector3(4, 0, 0));
+            _strike = LifeBench.Strike(ctx, "scenario_holder_strike", Damage);
+        }, "set the local player's PlayerId to 2 in the tree; add a body with id 1")
+        .At(HitAt, ctx =>
+        {
+            var player = LifeBench.Player(ctx);
+            _hpBefore = player.Life.Hp;
+            _otherHpBefore = _other!.Life.Hp;
+            LifeBench.HitNow(_strike!, player);
+        }, "a scripted enemy hit on the local player")
+        .Check(HitAt + 2, "the change was refused once, one node holds entity id 1, and the hit took HP from the local player alone", ctx =>
+        {
+            var player = LifeBench.Player(ctx);
+            var holders = ctx.Tree.GetNodesInGroup(PlayerController.Group).OfType<PlayerController>().Count(p => p.EntityId == 1);
+            ctx.Log($"{_change}; holders of 1: {holders}; local HP {_hpBefore} -> {player.Life.Hp}, other HP {_otherHpBefore} -> {_other!.Life.Hp}, other entity {_other.EntityId}");
+            return _change == "id 1, entity 1, errors 1" && holders == 1 && player.Life.Hp == _hpBefore - Damage && _other.Life.Hp == _otherHpBefore
+                   && _other.EntityId >= EntityIdAuthority.FirstIssued;
+        })
+        .End(HitAt + 2);
+}
+
+/// <summary>
+/// Player 2's new body (with its own combo tracker) is added while the old body holds id 2, then the old one is freed: the
+/// new body takes id 2 over, its three hits make combo 3, and the run's max combo for player 2 is 3.
+/// </summary>
+public sealed class PlayerSwapKeepsComboScenario : Scenario
+{
+    private const int Last = 400;
+
+    private int _startFrame = -1;
+    private PlayerController? _fresh;
+    private ComboTracker? _combo;
+    private string? _seen;
+
+    public override string Name => "player_swap_keeps_combo";
+    public override string ScenePath => DungeonRun.DungeonScene;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+        {
+            LootBench.NoDrops();
+            var run = DungeonBench.Run(ctx);
+            PlayerIdBench.Add(run, ResultsBench.Player(run), "Second", 2, new Vector3(0, 0, 20));
+        }, "player 2's body far from the start");
+        s.Press(1, InputActions.MoveForward);
+        for (var f = 2; f < Last; f++) s.At(f, Step, "start the run, swap player 2's body, land three hits");
+        s.Check(Last, "the new body took id 2 and kept counting: combo 3 and the run's max combo for player 2 is 3", ctx =>
+            {
+                ctx.Log(_seen ?? $"run started on frame {_startFrame}");
+                return _seen == "entity 2, combo 3, run max 3";
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
+
+    private void Step(ScenarioContext ctx)
+    {
+        var run = DungeonBench.Run(ctx);
+        if (_startFrame < 0)
+        {
+            if (!run.Flow.Started) return;
+            _startFrame = ctx.Frame;
+            ctx.SendNextFrame(InputActions.MoveForward, false);
+            if (run.Run?.StatsOf(2) is null) ScenarioContext.Fail("setup: the run has no player 2");
+            var old = run.GetNode<PlayerController>("Second");
+            _fresh = PlayerIdBench.AddFull(run, ResultsBench.Player(run), "SecondNew", 2, new Vector3(0, 0, 20));
+            _combo = new ComboTracker { Name = "SecondCombo", PlayerPath = _fresh.GetPath() };
+            run.AddChild(_combo);
+            old.QueueFree();
+            return;
+        }
+        if (ctx.Frame == _startFrame + 2)
+        {
+            var target = EntityIdAuthority.FirstIssued + 1_000_000;
+            for (var i = 0; i < 3; i++)
+                _combo!.Counter.Register(new HitEvent(_fresh!.EntityId, target, "scenario_hit", 1, HitOutcome.Hit, WorldClock.Tick), _combo.PlayerTick);
+        }
+        if (ctx.Frame == _startFrame + 4)
+            _seen = $"entity {_fresh!.EntityId}, combo {_combo!.Max}, run max {run.Run?.StatsOf(2)?.MaxCombo}";
+    }
+}
+
+/// <summary>
+/// Player 2 (one revive per run) dies, and a new body takes its place by the free-first swap: it is dead too. Revived, then
+/// killed again, player 2 is out in the run.
+/// </summary>
+public sealed class PlayerSwapKeepsRunDeathScenario : Scenario
+{
+    private const int Last = 200;
+    private static readonly Vector3 Spot = LifeBench.TestRoomSpot + new Vector3(5, 0, 0);
+
+    private Hitbox? _strike;
+    private PlayerController? _fresh;
+    private string? _afterSwap;
+    private bool _revived;
+    private int _secondHitAt = -1;
+
+    public override string Name => "player_swap_keeps_run_death";
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, ctx =>
+            {
+                var player = LifeBench.Player(ctx);
+                DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
+                var second = PlayerIdBench.AddFull(ctx.Scene, player, "Second", 2, Spot);
+                RunState.Start(WorldClock.Tick, [1, 2], 1);
+                _strike = LifeBench.Strike(ctx, "scenario_swap_kill", second.Life.MaxHp * 10);
+            }, "a run with players 1 and 2 and one revive each; a scripted enemy hit of ten times player 2's max HP")
+            .At(2, ctx => LifeBench.HitNow(_strike!, ctx.Get<PlayerController>("Second")), "kill player 2")
+            .At(3, ctx =>
+            {
+                var old = ctx.Get<PlayerController>("Second");
+                if (RunState.Current?.StatsOf(2) is not { IsDead: true }) ScenarioContext.Fail("setup: player 2 isn't dead in the run");
+                ctx.Scene.RemoveChild(old);
+                old.QueueFree();
+                _fresh = PlayerIdBench.AddFull(ctx.Scene, LifeBench.Player(ctx), "SecondNew", 2, Spot);
+            }, "free the old body, then add player 2's new one")
+            .At(5, _ =>
+            {
+                _afterSwap = $"entity {_fresh!.EntityId}, living {_fresh.Life.IsLiving}, can revive {_fresh.Life.CanRevive}, hp {_fresh.Life.Hp}";
+                _revived = _fresh.Revive();
+            }, "look at the new body, then revive it");
+        for (var f = 6; f < Last; f++)
+            s.At(f, ctx =>
+            {
+                if (_secondHitAt >= 0 || _fresh is not { } p || !p.Life.IsLiving || p.Life.IsInvulnerable) return;
+                _secondHitAt = ctx.Frame;
+                LifeBench.HitNow(_strike!, p);
+            }, "kill it again once the revive's window is over");
+        s.Check(Last, "the new body was dead like player 2; after a revive and a second death player 2 is out", ctx =>
+            {
+                var stats = RunState.Current?.StatsOf(2);
+                ctx.Log($"{_afterSwap}; revived {_revived}; second hit on frame {_secondHitAt}; state {_fresh?.Life.State}, run out {stats?.IsOut}");
+                return _afterSwap == "entity 2, living False, can revive True, hp 0" && _revived && _secondHitAt > 0
+                       && _fresh!.Life.State == LifeState.Out && stats is { IsOut: true };
+            })
+            .At(Last, _ => RunState.Leave(), "leave the run")
+            .End(Last);
+    }
 }
 
 /// <summary>The boss check's first player leaves out a node that hasn't entered the tree yet (entity id 0).</summary>

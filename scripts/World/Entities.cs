@@ -56,8 +56,7 @@ public static class Entities
     {
         var playerId = player.PlayerId;
         if (!EntityIdAuthority.IsPlayerIdUsable(playerId)) return IssuedTo(player);
-        if (Holders.TryGetValue(playerId, out var holder) && holder != player && GodotObject.IsInstanceValid(holder) && holder.IsInsideTree()
-            && holder.PlayerId == playerId)
+        if (Holders.TryGetValue(playerId, out var holder) && holder != player && GodotObject.IsInstanceValid(holder) && holder.IsInsideTree())
         {
             var issued = IssuedTo(player);
             if (!Waiting.TryGetValue(playerId, out var queue)) Waiting[playerId] = queue = [];
@@ -74,11 +73,12 @@ public static class Entities
     }
 
     /// <summary>
-    /// Called by a player node leaving the tree, with the <c>PlayerId</c> it entered with: that id is free, and the first node still in the tree waiting
+    /// Called by a player node leaving the tree: its <c>PlayerId</c> is free, and the first node still in the tree waiting
     /// for it (entered while this one held it) takes it over (<see cref="PlayerController.TakeEntityId"/>).
     /// </summary>
-    internal static void ExitPlayer(PlayerController player, long playerId, ulong entityId)
+    internal static void ExitPlayer(PlayerController player, ulong entityId)
     {
+        var playerId = player.PlayerId;
         if (Waiting.TryGetValue(playerId, out var queue))
         {
             queue.Remove(player);

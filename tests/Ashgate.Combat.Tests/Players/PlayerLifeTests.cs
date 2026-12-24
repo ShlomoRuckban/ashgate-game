@@ -189,6 +189,28 @@ public class PlayerLifeTests
     }
 
     [Fact]
+    public void A_new_life_takes_the_runs_death_and_out_for_its_id()
+    {
+        var run = Run(1, P1, P2);
+        Kill(Life(), 150, run);
+        var fresh = Life();
+        Assert.Equal(LifeEvents.Died, fresh.MatchRun(run));
+        Assert.True(fresh.CanRevive);
+        Assert.Equal(0, fresh.Hp);
+        Assert.Equal(LifeEvents.None, fresh.MatchRun(run));
+        Assert.Equal(LifeEvents.Revived, fresh.Revive(160, run));
+        Assert.Equal(LifeEvents.None, fresh.MatchRun(run));
+        Kill(fresh, 300, run);
+        var last = Life();
+        Assert.Equal(LifeEvents.Died | LifeEvents.Out, last.MatchRun(run));
+        Assert.Equal(LifeState.Out, last.State);
+        var other = Life(id: P2);
+        Assert.Equal(LifeEvents.None, other.MatchRun(run));
+        Assert.True(other.IsLiving);
+        Assert.Equal(LifeEvents.None, Life().MatchRun(null));
+    }
+
+    [Fact]
     public void A_running_run_that_does_not_know_the_player_is_reported()
     {
         var life = Life(id: P2);

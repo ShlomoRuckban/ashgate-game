@@ -88,7 +88,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>
     /// Which player's session progress (skills, skillbar, MP, cooldowns; <see cref="SkillSession"/>) this body uses. It
     /// stays the same across scenes, unlike the node; the one local player is 1 until online play. Set it before the node
-    /// enters the tree: the entity id is taken on entering.
+    /// enters the tree: a change while it is in the tree is refused (an error), since its entity id is held from entering
+    /// until it leaves.
     /// </summary>
     [Export]
     public long PlayerId
@@ -97,15 +98,16 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         set
         {
             if (value != _playerId && IsInsideTree())
-                GD.PushWarning($"[player] {Name}: PlayerId changed from {_playerId} to {value} while in the tree; it keeps entity id {EntityId} " +
-                               "and is left out of the run until it enters the tree again (set PlayerId before adding the node)");
+            {
+                GD.PushError($"[player] {Name}: PlayerId can't change from {_playerId} to {value} while in the tree; it stays {_playerId} " +
+                             "(set PlayerId before adding the node)");
+                return;
+            }
             _playerId = value;
         }
     }
 
     private long _playerId = 1;
-    // The PlayerId this node entered the tree with, which Entities holds it under until it leaves.
-    private long _enteredPlayerId;
 
     /// <summary>
     /// The id hit claims, hit events and the run name this player by (<see cref="Entities"/>): its <see cref="PlayerId"/> while
@@ -121,6 +123,15 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         EntityId = id;
         Life.UseId(id);
+        MatchRun();
+    }
+
+    /// <summary>A body taking a run player's id is dead or out when the run counts that player so (no motor yet: <see cref="BuildMotor"/> does it).</summary>
+    private void MatchRun()
+    {
+        if (_motor is null) return;
+        var life = Life.MatchRun(RunState.Current);
+        if ((life & LifeEvents.Died) != 0) OnDied((life & LifeEvents.Out) != 0);
     }
 
     /// <summary>How far past this tick's attack motion the ledge probe looks for floor.</summary>
@@ -575,7 +586,6 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     public override void _EnterTree()
     {
-        _enteredPlayerId = PlayerId;
         UseEntityId(Entities.EnterPlayer(this));
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
         RunState.Started += OnRunStarted;
@@ -598,7 +608,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _separatingFromMovementSkill.Clear();
         if (Local == this) Local = null;
         if (_input is not null) _input.BufferCleared -= DropPendingGuardPress;
-        Entities.ExitPlayer(this, _enteredPlayerId, EntityId);
+        Entities.ExitPlayer(this, EntityId);
     }
 
     /// <summary>A Q press kept through hit-stop is a buffered press too: clearing the input buffer drops it.</summary>
@@ -657,6 +667,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
         _downAttackActions = new BufferedDownAttackActions(input.Buffer, attacks.BufferTicks);
         BuildHitboxes(attacks);
+        MatchRun();
     }
 
     /// <summary>

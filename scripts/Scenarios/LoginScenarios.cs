@@ -498,6 +498,38 @@ public sealed class LoginItemsGoneScenario : Scenario
         .End(18);
 }
 
+/// <summary>A backend that answers NotFound to every item read for a character it still lists (one without the item
+/// route, for example): the screen reads the list again once, then stops, instead of looping. Item answers are held
+/// and released a frame later, so each arrives after the screen's busy action ended, as with a real backend.</summary>
+public sealed class LoginItemsNotFoundListedScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_items_not_found_listed";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.ItemsAlwaysNotFound(_fake.Seed("tester", "Hero").Id);
+            _fake.Hold(FakeAccountService.Items);
+        }, "use the fake backend: Hero, whose item reads always answer NotFound, held");
+        s.At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in");
+        for (var f = 2; f < 60; f++)
+            s.At(f, _ =>
+            {
+                if (_fake.Waiting(FakeAccountService.Items) == 0) return;
+                _fake.Release(FakeAccountService.Items);
+                _fake.Hold(FakeAccountService.Items);
+            }, "answer the held item read");
+        s.Check(60, "at most 2 list reads and 2 item reads, and not busy", ctx =>
+                _fake.Calls(FakeAccountService.List) <= 2 && _fake.Calls(FakeAccountService.Items) <= 2
+                && !LoginSteps.Screen(ctx).Busy)
+            .End(60);
+    }
+}
+
 /// <summary>
 /// Live check against a running backend (CLAUDE.md, "Backend client"): with <c>ASHGATE_BACKEND_URL</c> set, the screens
 /// log in through the real client, create a character, see it listed, delete it after the confirm and log out. Without

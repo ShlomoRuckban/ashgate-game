@@ -68,6 +68,9 @@ public partial class LoginScreen : CanvasLayer
     private List<CharacterResponse> _characters = [];
     // Item summaries read since the list was last read, so going back to a character doesn't read again.
     private readonly Dictionary<Guid, string> _summaries = [];
+    // Characters whose NotFound item read already read the list again; a second NotFound doesn't, so a backend that
+    // always answers NotFound for a listed character can't loop. Cleared by the next list read the player starts.
+    private readonly HashSet<Guid> _goneRefreshed = [];
     private CharacterResponse? _readNext;
     private double _readInSeconds;
 
@@ -122,6 +125,7 @@ public partial class LoginScreen : CanvasLayer
         SwitchView(View.Select);
         AccountLabel.Text = $"Account: {account.Name}";
         SelectMessage.Text = "";
+        _goneRefreshed.Clear();
         FillList(characters, null);
         FocusLater(_characters.Count > 0 ? CharacterList : NewNameField, View.Select);
     }
@@ -349,7 +353,7 @@ public partial class LoginScreen : CanvasLayer
         SetBusy(true);
         try
         {
-            await Refresh(null, ct);
+            await Refresh(null, ct, afterGone: true);
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {
@@ -361,13 +365,14 @@ public partial class LoginScreen : CanvasLayer
     }
 
     // Reads the list again after a change; keeps the old list on a failure.
-    private async System.Threading.Tasks.Task Refresh(Guid? select, CancellationToken ct)
+    private async System.Threading.Tasks.Task Refresh(Guid? select, CancellationToken ct, bool afterGone = false)
     {
         var keep = select ?? Selected?.Id;
         var list = await Service.ListCharactersAsync(ct);
         if (ct.IsCancellationRequested) return;
         if (list.IsOk)
         {
+            if (!afterGone) _goneRefreshed.Clear();
             FillList(list.Value!, keep);
             return;
         }
@@ -396,6 +401,7 @@ public partial class LoginScreen : CanvasLayer
         else
         {
             StopItemRead();
+            HideConfirm();
             Summary.Text = "No characters yet. Create one below.";
         }
         UpdateButtons();
@@ -471,11 +477,13 @@ public partial class LoginScreen : CanvasLayer
                 ShowLogin(LogInAgainText);
                 return;
             }
-            if (items.Failure == BackendFailure.NotFound)
+            if (items.Failure == BackendFailure.NotFound && !_goneRefreshed.Contains(character.Id))
             {
                 // Deleted elsewhere (the same account on another PC): the list says what is left.
                 SelectMessage.Text = $"{character.Name} is no longer on this account.";
-                if (!Busy) await RefreshAfterGone(viewCt);
+                if (Busy) return;
+                _goneRefreshed.Add(character.Id);
+                await RefreshAfterGone(viewCt);
                 return;
             }
             Summary.Text = $"{character.Name}: items can't be read now. {FailureText(items.Failure)}";

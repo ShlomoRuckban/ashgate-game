@@ -20,6 +20,7 @@ public sealed class FakeAccountService : IAccountService
     private readonly Dictionary<string, BackendFailure> _failNext = [];
     private readonly Dictionary<string, BackendFailure> _storeThenFail = [];
     private readonly HashSet<string> _held = [];
+    private readonly HashSet<Guid> _itemsNotFound = [];
     private readonly Dictionary<string, List<TaskCompletionSource>> _waiting = [];
     private readonly Dictionary<string, int> _calls = [];
     private readonly Dictionary<string, int> _cancelled = [];
@@ -54,6 +55,9 @@ public sealed class FakeAccountService : IAccountService
     /// <summary>Removes a stored character without a call, as if deleted from another PC.</summary>
     public void RemoveStored(string account, string name) =>
         AccountList(account).RemoveAll(s => string.Equals(s.Character.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>From now on every item read for <paramref name="characterId"/> answers NotFound while it stays listed, like a backend without the item route.</summary>
+    public void ItemsAlwaysNotFound(Guid characterId) => _itemsNotFound.Add(characterId);
 
     /// <summary>The next call to <paramref name="op"/> answers <paramref name="failure"/> and changes nothing (logout: see <see cref="LogoutAsync"/>).</summary>
     public void FailNext(string op, BackendFailure failure) => _failNext[op] = failure;
@@ -129,7 +133,7 @@ public sealed class FakeAccountService : IAccountService
     {
         if (await Begin(Items, ct) is { } failure) return AccountResult<ItemStateResponse>.Fail(failure);
         var stored = AccountList(_session!).FirstOrDefault(s => s.Character.Id == characterId);
-        return stored is null
+        return stored is null || _itemsNotFound.Contains(characterId)
             ? AccountResult<ItemStateResponse>.Fail(BackendFailure.NotFound)
             : AccountResult<ItemStateResponse>.Ok(stored.Items);
     }

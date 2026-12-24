@@ -71,6 +71,8 @@ tools/sync-backend-contract.sh            # refresh the copy from ashgate-backen
 ASHGATE_BACKEND_URL=http://127.0.0.1:5290 ASHGATE_BACKEND_SERVER_KEY=<key> dotnet test tests/Ashgate.BackendClient.Tests   # live check
 ```
 
+- The game boots into the login screen (`scripts/Login/`), which reaches the backend at the project setting `ashgate/backend/base_url` (an `override.cfg` next to the game can change it). Scenario runs never reach the network: they get `FakeAccountService` unless a scenario puts another service in place.
+- The screens' live check is the scenario `login_live_backend`: with `ASHGATE_BACKEND_URL` set it logs in, creates, lists, deletes and logs out through the real client (run it raw, as under "Scenarios", with the variable set); without it, it only logs that it was skipped.
 - The live check (`LiveBackendTests`) is skipped unless `ASHGATE_BACKEND_URL` is set. It needs a running backend with dev login on and `<key>` in its `GameServers:Keys` (backend `CLAUDE.md`, "Local setup"). Each run leaves one `live_<hex>` account behind (the backend has no account delete).
 
 ## Scenarios

@@ -107,6 +107,9 @@ public sealed record LinkHello(long InstanceId, string Secret) : IMessage
 
     public MessageKind Kind => MessageKind.LinkHello;
 
+    // Secrets and tokens never reach a log through a record's printout.
+    public override string ToString() => $"LinkHello {{ InstanceId = {InstanceId}, Secret = (hidden) }}";
+
     public void Write(PacketWriter w)
     {
         if (InstanceId < 1) w.Fail(RefusalReason.OutOfRange);
@@ -161,7 +164,10 @@ public sealed record RosterMessage(long InstanceId, long PartyId, IReadOnlyList<
 }
 
 /// <summary>One roster character's first join token.</summary>
-public sealed record JoinTokenEntry(Guid CharacterId, string Token);
+public sealed record JoinTokenEntry(Guid CharacterId, string Token)
+{
+    public override string ToString() => $"JoinTokenEntry {{ CharacterId = {CharacterId}, Token = (hidden) }}";
+}
 
 /// <summary>The dungeon is up and accepts joins: one join token per roster character, for the town to hand out.</summary>
 public sealed record InstanceReady(IReadOnlyList<JoinTokenEntry> Tokens) : IMessage
@@ -172,6 +178,8 @@ public sealed record InstanceReady(IReadOnlyList<JoinTokenEntry> Tokens) : IMess
     public IReadOnlyList<JoinTokenEntry> Tokens { get; init; } = ValueList<JoinTokenEntry>.Of(Tokens);
 
     public MessageKind Kind => MessageKind.InstanceReady;
+
+    public override string ToString() => $"InstanceReady {{ Tokens = [{string.Join(", ", Tokens)}] }}";
 
     public void Write(PacketWriter w)
     {
@@ -214,6 +222,8 @@ public sealed record TokenIssued(Guid CharacterId, string? Token) : IMessage
     public const int MaxBytes = 1 + LinkWire.GuidBytes + 1 + LinkWire.TokenField;
 
     public MessageKind Kind => MessageKind.TokenIssued;
+
+    public override string ToString() => $"TokenIssued {{ CharacterId = {CharacterId}, Token = {(Token is null ? "none" : "(hidden)")} }}";
 
     public void Write(PacketWriter w)
     {

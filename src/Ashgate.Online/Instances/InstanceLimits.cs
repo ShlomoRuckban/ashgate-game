@@ -16,6 +16,8 @@ public sealed record InstanceLimits
     public const int DefaultStartTimeoutTicks = 30 * 60;
     /// <summary>60 s (estimate).</summary>
     public const int DefaultTokenExpiryTicks = 60 * 60;
+    /// <summary>30 s (estimate): from the shutdown announcement to the process being gone.</summary>
+    public const int DefaultExitTimeoutTicks = 30 * 60;
     public const int MaxTicks = 10 * 60 * 60;
     /// <summary>The most characters one instance may hold (a full party is 4; room for a larger party size in data).</summary>
     public const int MaxRoster = 16;
@@ -35,6 +37,9 @@ public sealed record InstanceLimits
     /// <summary>Ticks a join token stays valid after it is issued.</summary>
     public int TokenExpiryTicks { get; init; } = DefaultTokenExpiryTicks;
 
+    /// <summary>Ticks an instance that announced its shutdown has to be confirmed gone before it counts as failed.</summary>
+    public int ExitTimeoutTicks { get; init; } = DefaultExitTimeoutTicks;
+
     public InstanceLimits Sanitized()
     {
         var rangeOk = FirstPort is >= 1 and <= 65535 && LastPort is >= 1 and <= 65535 && FirstPort <= LastPort;
@@ -45,6 +50,7 @@ public sealed record InstanceLimits
             MaxInstances = Clamp(MaxInstances, DefaultMaxInstances, MaxMaxInstances),
             StartTimeoutTicks = Clamp(StartTimeoutTicks, DefaultStartTimeoutTicks, MaxTicks),
             TokenExpiryTicks = Clamp(TokenExpiryTicks, DefaultTokenExpiryTicks, MaxTicks),
+            ExitTimeoutTicks = Clamp(ExitTimeoutTicks, DefaultExitTimeoutTicks, MaxTicks),
         };
     }
 

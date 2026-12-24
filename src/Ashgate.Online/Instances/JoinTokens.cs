@@ -19,7 +19,10 @@ public enum JoinCheck
 /// </summary>
 public sealed class JoinTokens
 {
-    private readonly record struct Open(string Token, long ExpiresAtTick);
+    private readonly record struct Open(string Token, long ExpiresAtTick)
+    {
+        public override string ToString() => $"Open {{ Token = (hidden), ExpiresAtTick = {ExpiresAtTick} }}";
+    }
 
     private readonly HashSet<Guid> _roster;
     private readonly Dictionary<Guid, Open> _open = [];
@@ -42,6 +45,16 @@ public sealed class JoinTokens
         var token = Secrets.New(_secrets);
         _open[characterId] = new Open(token, tick + _expiryTicks);
         return token;
+    }
+
+    /// <summary>
+    /// Takes a character off the roster with its open token (call it once the dungeon reported the character saved),
+    /// so it can never join this dungeon again. False when it wasn't on the roster.
+    /// </summary>
+    public bool Remove(Guid characterId)
+    {
+        _open.Remove(characterId);
+        return _roster.Remove(characterId);
     }
 
     /// <summary>The tick an open token for the character stops working, or null when none is open.</summary>

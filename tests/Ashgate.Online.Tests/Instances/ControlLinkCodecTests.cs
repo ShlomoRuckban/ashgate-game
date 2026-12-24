@@ -130,6 +130,28 @@ public class ControlLinkCodecTests
     }
 
     [Fact]
+    public void Printing_a_message_never_shows_a_secret_or_token()
+    {
+        var secret = Secrets.New(new SeededSecrets());
+        object[] holders =
+        [
+            new LinkHello(4, secret),
+            new JoinTokenEntry(C, secret),
+            new InstanceReady([new JoinTokenEntry(C, secret)]),
+            new TokenIssued(C, secret),
+        ];
+        foreach (var h in holders)
+        {
+            var text = h.ToString()!;
+            Assert.DoesNotContain(secret, text);
+            Assert.Contains("(hidden)", text);
+        }
+        Assert.Contains(C.ToString(), new InstanceReady([new JoinTokenEntry(C, secret)]).ToString());
+        var instance = InstanceWorld.Manager().Start(1);
+        Assert.DoesNotContain(instance.Secret, instance.ToString());
+    }
+
+    [Fact]
     public void Out_of_range_values_on_the_wire_are_refused_when_read()
     {
         var bool2 = Encode(new MuteChanged(C, true));

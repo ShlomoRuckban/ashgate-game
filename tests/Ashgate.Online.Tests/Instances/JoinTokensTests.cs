@@ -81,6 +81,20 @@ public class JoinTokensTests
     }
 
     [Fact]
+    public void A_removed_character_gets_no_token_and_cannot_join_again()
+    {
+        var t = Tokens();
+        Assert.Equal(JoinCheck.Accepted, t.TryJoin(A, t.Issue(A, 0)!, 1));
+        var open = t.Issue(A, 2)!;
+        Assert.True(t.Remove(A));
+        Assert.Null(t.Issue(A, 3));
+        Assert.Equal(JoinCheck.NotOnRoster, t.TryJoin(A, open, 3));
+        Assert.Null(t.ExpiresAt(A));
+        Assert.False(t.Remove(A));
+        Assert.NotNull(t.Issue(B, 3));
+    }
+
+    [Fact]
     public void Tokens_come_from_the_injected_source_and_the_real_one_gives_distinct_hex()
     {
         var source = new SeededSecrets(9);

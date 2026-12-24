@@ -97,6 +97,58 @@ public class InstanceManagerTests
     }
 
     [Fact]
+    public void Ports_go_round_robin_so_a_port_given_back_is_not_handed_out_again_at_once()
+    {
+        var m = InstanceWorld.Manager(Small);
+        var a = m.Start(1);
+        Assert.Equal(30000, a.Port);
+        m.Fail(a.Id, InstanceFailure.StartTimeout);
+        m.ProcessGone(a.Id);
+        Assert.Equal(30001, m.Start(2).Port);
+        Assert.Equal(30002, m.Start(3).Port);
+        Assert.Equal(30003, m.Start(4).Port);
+        // Wrapped: the first free port after the last one handed out.
+        Assert.Equal(30000, m.Start(5).Port);
+    }
+
+    [Fact]
+    public void An_announced_shutdown_whose_process_never_goes_fails_after_the_exit_timeout_and_keeps_its_characters()
+    {
+        var m = InstanceWorld.Manager(Small with { ExitTimeoutTicks = 50 });
+        var released = new List<CharacterRelease>();
+        m.Released += released.Add;
+        var i = m.Start(1, size: 2);
+        m.MarkReady(i.Id);
+        m.MarkRunning(i.Id);
+        m.PlayerSaved(i.Id, i.Roster[0].CharacterId);
+        Assert.True(m.MarkShutdownAnnounced(i.Id, 1000));
+        Assert.False(m.MarkShutdownAnnounced(i.Id, 1010));
+
+        m.Update(1049);
+        Assert.Equal(InstanceState.Running, i.State);
+        m.Update(1050);
+        Assert.Equal(InstanceState.Failed, i.State);
+        Assert.Equal(InstanceFailure.ExitTimeout, i.Failure);
+        Assert.True(i.NeedsStop);
+        Assert.Same(i, m.HolderOf(i.Roster[1].CharacterId));
+        Assert.Single(released);
+
+        m.ProcessGone(i.Id);
+        Assert.Equal(new CharacterRelease(i.Id, i.Roster[1].CharacterId, false), released[^1]);
+    }
+
+    [Fact]
+    public void A_shutdown_announced_before_ready_or_after_a_failure_is_refused()
+    {
+        var m = InstanceWorld.Manager(Small);
+        var i = m.Start(1);
+        Assert.False(m.MarkShutdownAnnounced(i.Id, 0));
+        m.Fail(i.Id, InstanceFailure.NotAnswering);
+        Assert.False(m.MarkShutdownAnnounced(i.Id, 0));
+        Assert.Null(i.ShutdownAnnouncedTick);
+    }
+
+    [Fact]
     public void A_ready_report_before_the_timeout_keeps_the_instance_alive()
     {
         var m = InstanceWorld.Manager(Small);
@@ -181,7 +233,7 @@ public class InstanceManagerTests
     [Fact]
     public void Limits_out_of_range_fall_back_to_their_defaults()
     {
-        var bad = new InstanceLimits { FirstPort = 30010, LastPort = 30000, MaxInstances = 0, StartTimeoutTicks = -1, TokenExpiryTicks = 0 }.Sanitized();
+        var bad = new InstanceLimits { FirstPort = 30010, LastPort = 30000, MaxInstances = 0, StartTimeoutTicks = -1, TokenExpiryTicks = 0, ExitTimeoutTicks = -5 }.Sanitized();
         Assert.Equal(new InstanceLimits(), bad);
         var high = new InstanceLimits { FirstPort = 0, LastPort = 70000, MaxInstances = 1000, StartTimeoutTicks = int.MaxValue }.Sanitized();
         Assert.Equal(InstanceLimits.DefaultFirstPort, high.FirstPort);

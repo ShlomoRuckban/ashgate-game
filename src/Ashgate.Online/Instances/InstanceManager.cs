@@ -65,7 +65,7 @@ public sealed class InstanceManager
     public DungeonInstance? OfParty(long partyId) => _live.Values.FirstOrDefault(i => i.PartyId == partyId);
 
     /// <summary>
-    /// Takes a port and a new secret for a party's instance, which holds every roster character from now on. The glue
+    /// Takes a port (round robin over the range) and a new secret for a party's instance, which holds every roster character from now on. The glue
     /// then starts the process with the port, the instance id and the secret.
     /// </summary>
     public StartResult TryStart(long partyId, IReadOnlyList<RosterMember> roster, long tick)
@@ -95,10 +95,14 @@ public sealed class InstanceManager
     public bool MarkRunEnded(long instanceId) =>
         Move(instanceId, InstanceState.Running, InstanceState.Ended) || Move(instanceId, InstanceState.Ready, InstanceState.Ended);
 
-    public bool MarkShutdownAnnounced(long instanceId)
+    /// <summary>
+    /// The dungeon said it is exiting; its process must then be gone within the exit timeout. False before ready, for
+    /// a failed instance, and for a second announcement.
+    /// </summary>
+    public bool MarkShutdownAnnounced(long instanceId, long tick)
     {
-        if (Find(instanceId) is not { State: not InstanceState.Failed } i) return false;
-        i.ShutdownAnnounced = true;
+        if (Find(instanceId) is not { State: not (InstanceState.Starting or InstanceState.Failed), ShutdownAnnounced: false } i) return false;
+        i.ShutdownAnnouncedTick = tick;
         return true;
     }
 
@@ -149,14 +153,20 @@ public sealed class InstanceManager
         return true;
     }
 
-    /// <summary>Fails every starting instance past the start timeout.</summary>
+    /// <summary>Fails every starting instance past the start timeout, and every announced shutdown past the exit timeout.</summary>
     public void Update(long tick)
     {
-        List<DungeonInstance>? late = null;
+        List<(DungeonInstance, InstanceFailure)>? late = null;
         foreach (var i in _live.Values)
-            if (i.State == InstanceState.Starting && tick - i.StartedTick >= Limits.StartTimeoutTicks) (late ??= []).Add(i);
+        {
+            if (i.State == InstanceState.Failed) continue;
+            if (i.State == InstanceState.Starting && tick - i.StartedTick >= Limits.StartTimeoutTicks)
+                (late ??= []).Add((i, InstanceFailure.StartTimeout));
+            else if (i.ShutdownAnnouncedTick is { } since && tick - since >= Limits.ExitTimeoutTicks)
+                (late ??= []).Add((i, InstanceFailure.ExitTimeout));
+        }
         if (late is null) return;
-        foreach (var i in late) Fail(i.Id, InstanceFailure.StartTimeout);
+        foreach (var (i, failure) in late) Fail(i.Id, failure);
     }
 
     private bool Move(long instanceId, InstanceState from, InstanceState to)

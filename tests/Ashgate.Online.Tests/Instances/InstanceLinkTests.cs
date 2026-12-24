@@ -121,6 +121,60 @@ public class InstanceLinkTests
     }
 
     [Fact]
+    public void After_its_save_a_character_gets_no_token_or_leave_through_the_link()
+    {
+        var (link, i) = Linked();
+        link.Receive(Packet(ReadyFor(i)), 1);
+        var a = i.Roster[0].CharacterId;
+        link.Receive(Packet(new PlayerSaved(a)), 2);
+        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.Returned) })
+        {
+            var outcome = link.Receive(Packet(m), 3);
+            Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
+            Assert.Null(outcome.Message);
+        }
+        // The other member is still held, so its reports pass.
+        Assert.NotNull(link.Receive(Packet(new TokenIssued(i.Roster[1].CharacterId, null)), 3).Message);
+    }
+
+    [Fact]
+    public void A_failed_instance_is_answered_only_to_pings_and_goodbyes()
+    {
+        var (link, i) = Linked();
+        link.Receive(Packet(ReadyFor(i)), 1);
+        _manager.Fail(i.Id, InstanceFailure.NotAnswering);
+        var a = i.Roster[0].CharacterId;
+        IMessage[] refused =
+        [
+            new TokenIssued(a, new string('d', Secrets.TextLength)),
+            new PlayerSaved(a),
+            new PlayerLeft(a, LeaveReason.LeftRun),
+            new PartyChatLine(a, "Rook", "hi"),
+            new RunEnded(RunOutcome.Cleared),
+            new ShuttingDown(ShutdownReason.RunOver),
+        ];
+        foreach (var m in refused)
+        {
+            var outcome = link.Receive(Packet(m), 2);
+            Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
+            Assert.Null(outcome.Message);
+        }
+        Assert.Same(i, _manager.HolderOf(a));
+        Assert.Equal(new Pong(1, 2, 3), link.Receive(Packet(new Ping(1, 2)), 3).Reply);
+        Assert.True(link.Receive(Packet(new Disconnect(DisconnectReason.ServerShutdown, "")), 4).Close);
+    }
+
+    [Fact]
+    public void A_shutdown_before_ready_is_refused()
+    {
+        var (link, i) = Linked();
+        Assert.Equal(RefusalReason.UnexpectedMessage, link.Receive(Packet(new ShuttingDown(ShutdownReason.RunOver)), 1).Refusal);
+        Assert.False(i.ShutdownAnnounced);
+        link.Closed();
+        Assert.Equal(InstanceFailure.LinkLost, i.Failure);
+    }
+
+    [Fact]
     public void A_save_before_ready_is_refused()
     {
         var (link, i) = Linked();

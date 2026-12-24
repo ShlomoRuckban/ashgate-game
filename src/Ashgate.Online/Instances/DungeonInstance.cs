@@ -33,6 +33,8 @@ public enum InstanceFailure
     LinkLost,
     /// <summary>The link stopped answering.</summary>
     NotAnswering,
+    /// <summary>The process announced its shutdown but wasn't confirmed gone within the exit timeout.</summary>
+    ExitTimeout,
 }
 
 /// <summary>One roster member as the dungeon needs it: the character, its account's role (taken at join) and whether it is muted.</summary>
@@ -73,7 +75,10 @@ public sealed class DungeonInstance
     public bool Linked { get; internal set; }
 
     /// <summary>The process said it is shutting down, so its link closing next is no failure.</summary>
-    public bool ShutdownAnnounced { get; internal set; }
+    public bool ShutdownAnnounced => ShutdownAnnouncedTick is not null;
+
+    /// <summary>When the shutdown was announced; the exit timeout counts from it.</summary>
+    public long? ShutdownAnnouncedTick { get; internal set; }
 
     /// <summary>The process is confirmed gone; the instance is no longer live.</summary>
     public bool ProcessGone { get; internal set; }

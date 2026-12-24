@@ -5,6 +5,7 @@ public sealed class PortPool
 {
     private readonly int _first;
     private readonly bool[] _taken;
+    private int _next;
 
     public PortPool(int firstPort, int lastPort)
     {
@@ -17,14 +18,19 @@ public sealed class PortPool
     public int Size => _taken.Length;
     public int InUse { get; private set; }
 
-    /// <summary>The lowest free port, now taken; false when every port is in use.</summary>
+    /// <summary>
+    /// The next free port after the last one handed out (wrapping), now taken; false when every port is in use.
+    /// Round robin, so a port given back is reused as late as possible (a stray packet for its old instance finds nobody).
+    /// </summary>
     public bool TryTake(out int port)
     {
-        for (var i = 0; i < _taken.Length; i++)
+        for (var n = 0; n < _taken.Length; n++)
         {
+            var i = (_next + n) % _taken.Length;
             if (_taken[i]) continue;
             _taken[i] = true;
             InUse++;
+            _next = (i + 1) % _taken.Length;
             port = _first + i;
             return true;
         }

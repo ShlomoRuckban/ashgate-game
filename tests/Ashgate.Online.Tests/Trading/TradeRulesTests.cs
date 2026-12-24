@@ -1,0 +1,576 @@
+using System.Numerics;
+using Ashgate.BackendClient;
+using Ashgate.Combat.Items;
+using Ashgate.Online.Requests;
+using Ashgate.Online.Storage;
+using Ashgate.Online.Trading;
+using static Ashgate.Online.Tests.Trading.TradeWorld;
+
+namespace Ashgate.Online.Tests.Trading;
+
+/// <summary>The trade rules: requests, offers, locks, the swap in one step, the freeze, cancels and the two-phase save.</summary>
+public class TradeRulesTests
+{
+    private static (TradeWorld W, Trader A, Trader B) Pair(ItemState[]? a = null, ItemState[]? b = null, TradeLimits? limits = null)
+    {
+        var w = new TradeWorld(limits);
+        var ta = w.Add(1, "Anna", a ?? [Item(10, Ore, 5), Item(11, Sword)]);
+        var tb = w.Add(2, "Bram", b ?? [Item(20, Sword), Item(21, Ore, 3)]);
+        w.Settle();
+        return (w, ta, tb);
+    }
+
+    private static int WriteCount(TradeWorld w) => w.Memory.Log.Count(e => e.Call is StoreCall.SetProgress or StoreCall.SetSkills or StoreCall.SetItems);
+
+    [Fact]
+    public void A_swap_of_a_stack_and_a_gear_item_lands_in_one_step_with_the_ids_kept()
+    {
+        var (w, a, b) = Pair();
+        w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+
+        var done = w.Complete(a, b);
+
+        Assert.Equal(TradeRefusal.None, done.Refusal);
+        Assert.Equal(TradeEnd.Completed, done.Ended!.Reason);
+        Assert.Equal([20L], done.Swap!.ReceivedByA.Select(i => i.Id));
+        Assert.Equal([10L], done.Swap.ReceivedByB.Select(i => i.Id));
+        Assert.Equal([11L, 20L], Bag(a).Select(i => i.Id).Order());
+        // The ore arrives whole beside B's own ore stack: no merge, so it keeps its id and count.
+        Assert.Contains(Bag(b), i => i is { Id: 10, Count: 5 });
+        Assert.Contains(Bag(b), i => i is { Id: 21, Count: 3 });
+        Assert.DoesNotContain(Bag(b), i => i.Id == 20);
+        Assert.Null(w.Rules.TradeOf(1));
+        Assert.Empty(a.Player.FrozenItems);
+        Assert.Empty(b.Player.FrozenItems);
+        Assert.Equal(1, a.Player.Revision);
+        Assert.Equal(1, b.Player.Revision);
+
+        w.Run(20);
+        Assert.Empty(w.Alerts);
+        Assert.Equal([11L, 20L], w.StoredIds(a).Order());
+        Assert.Equal([10L, 21L], w.StoredIds(b).Order());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_swap_that_wouldnt_fit_a_bag_is_refused_and_nothing_moves(bool aIsFull)
+    {
+        // The full side gives one item and would receive two.
+        ItemState[] full = [Item(10, Sword), Item(11, Sword), Item(12, Sword), Item(13, Sword), Item(14, Sword), Item(15, Sword)];
+        ItemState[] other = [Item(20, Sword), Item(21, Sword)];
+        var (w, a, b) = aIsFull ? Pair(full, other) : Pair(other.Select(i => i with { Id = i.Id - 10 }).ToArray(), full.Select(i => i with { Id = i.Id + 10 }).ToArray());
+        var fullSide = aIsFull ? a : b;
+        var otherSide = aIsFull ? b : a;
+        var before = (State(a), State(b));
+        var writes = WriteCount(w);
+        var trade = w.Open(a, b);
+        w.Offer(fullSide, Bag(fullSide)[0].Id);
+        w.Offer(otherSide, Bag(otherSide)[0].Id);
+        w.Offer(otherSide, Bag(otherSide)[1].Id);
+
+        var refused = w.Complete(a, b);
+
+        // B confirms second, so A's full bag is the partner's.
+        Assert.Equal(aIsFull ? TradeRefusal.PartnerBagFull : TradeRefusal.OwnBagFull, refused.Refusal);
+        Assert.Null(refused.Ended);
+        Assert.Same(trade, w.Rules.TradeOf(1));
+        Assert.False(trade.A.Locked || trade.B.Locked || trade.A.Confirmed || trade.B.Confirmed);
+        Assert.Equal(before, (State(a), State(b)));
+        w.Run(20);
+        Assert.Equal(writes, WriteCount(w));
+    }
+
+    [Fact]
+    public void A_bag_with_room_only_once_its_own_offer_is_gone_takes_the_swap()
+    {
+        ItemState[] full = [Item(10, Sword), Item(11, Sword), Item(12, Sword), Item(13, Sword), Item(14, Sword), Item(15, Sword)];
+        var (w, a, b) = Pair(full, [Item(20, Sword)]);
+        w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+
+        Assert.Equal(TradeRefusal.None, w.Complete(a, b).Refusal);
+
+        Assert.Contains(Bag(a), i => i.Id == 20);
+        Assert.Equal(TradeWorld.BagSlots, Bag(a).Count);
+        w.Run(20);
+        Assert.Empty(w.Alerts);
+    }
+
+    [Fact]
+    public void A_change_after_both_locked_unlocks_both()
+    {
+        var (w, a, b) = Pair();
+        var trade = w.Open(a, b);
+        w.Offer(a, 10);
+        w.LockBoth(a, b);
+        Assert.Equal(TradeRefusal.None, w.Rules.Confirm(1, w.Context()).Refusal);
+        Assert.True(trade.A.Confirmed);
+
+        w.Offer(b, 20);
+
+        Assert.False(trade.A.Locked || trade.B.Locked || trade.A.Confirmed);
+        Assert.Equal(TradeRefusal.NotLocked, w.Rules.Confirm(2, w.Context()).Refusal);
+        w.LockBoth(a, b);
+        Assert.Equal(TradeRefusal.None, w.Rules.Withdraw(1, 10, w.Context()).Refusal);
+        Assert.False(trade.A.Locked || trade.B.Locked);
+        Assert.Equal(FreezeReason.None, a.Player.ItemFreeze(10));
+    }
+
+    [Fact]
+    public void Worn_gear_a_placed_rune_and_unusable_items_cant_be_offered()
+    {
+        var w = new TradeWorld();
+        var a = w.Add(1, "Anna",
+            [
+                new InventorySlotState(0, Item(10, Sword)),
+                new InventorySlotState(1, Item(11, Rune)),
+                new InventorySlotState(2, new ItemState(12, "gear.gone", Ashgate.BackendClient.Rarity.Rare, 0, 1)),
+                new InventorySlotState(TradeWorld.BagSlots + 3, Item(13, Sword)),
+            ]);
+        var b = w.Add(2, "Bram", Item(20, Sword));
+        w.Settle();
+        Assert.Equal(ItemRefusal.None, a.Player.Items.Equipment.TryEquip(0));
+        Assert.Equal(ItemRefusal.None, a.Player.Items.RuneBoard.TryPlace(1, false, out _));
+        w.Open(a, b);
+
+        Assert.Equal(TradeRefusal.NotInBag, w.Rules.Offer(1, 10, w.Context()).Refusal);
+        Assert.Equal(TradeRefusal.NotInBag, w.Rules.Offer(1, 11, w.Context()).Refusal);
+        Assert.Equal(TradeRefusal.Unusable, w.Rules.Offer(1, 12, w.Context()).Refusal);
+        Assert.Equal(TradeRefusal.Unusable, w.Rules.Offer(1, 13, w.Context()).Refusal);
+        Assert.Equal(TradeRefusal.ItemNotHeld, w.Rules.Offer(1, 20, w.Context()).Refusal);
+        Assert.Empty(w.Rules.TradeOf(1)!.A.Offer);
+        Assert.Empty(a.Player.FrozenItems);
+    }
+
+    [Fact]
+    public void An_item_offered_twice_frozen_for_something_else_or_past_the_offer_cap_is_refused()
+    {
+        var (w, a, b) = Pair(limits: new TradeLimits { MaxOfferItems = 1 });
+        w.Open(a, b);
+        a.Player.FreezeItem(11, FreezeReason.ThrownDrop);
+
+        Assert.Equal(TradeRefusal.ItemFrozen, w.Rules.Offer(1, 11, w.Context()).Refusal);
+        w.Offer(a, 10);
+        Assert.Equal(TradeRefusal.AlreadyOffered, w.Rules.Offer(1, 10, w.Context()).Refusal);
+        a.Player.ThawItem(11, FreezeReason.ThrownDrop);
+        Assert.Equal(TradeRefusal.OfferFull, w.Rules.Offer(1, 11, w.Context()).Refusal);
+        Assert.Equal(TradeRefusal.NotOffered, w.Rules.Withdraw(1, 11, w.Context()).Refusal);
+    }
+
+    [Fact]
+    public void While_offered_an_enhance_split_equip_or_drop_of_the_item_is_refused()
+    {
+        var (w, a, b) = Pair();
+        var handler = new RequestHandler();
+        w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(a, 11);
+        var before = State(a);
+        var tick = 5000L;
+        RequestResult Send(PlayerRequest r) => handler.Handle(a.Player, r, new RequestContext(tick += 60) { InTown = true });
+
+        foreach (var request in new PlayerRequest[] { new EnhanceRequest(11), new SplitRequest(10, 2), new EquipRequest(11), new DropRequest(10, 1) })
+        {
+            var result = Send(request);
+            Assert.Equal(RequestRefusal.ItemFrozen, result.Refusal);
+            Assert.Equal(FreezeReason.Trade, result.Freeze);
+        }
+        // An enhance of another item would use up the offered ore stack.
+        Assert.Equal(ItemRefusal.None, a.Player.Items.Inventory.TryAdd(w.Session.Ids.Issue(Sword, Ashgate.Combat.Items.Rarity.Rare)).Refusal);
+        var other = Bag(a).Single(i => i.Id >= TradeWorld.StartId).Id;
+        Assert.Equal(RequestRefusal.ItemFrozen, Send(new EnhanceRequest(other)).Refusal);
+
+        w.Rules.Cancel(1);
+        Assert.Equal(RequestRefusal.None, Send(new SplitRequest(10, 2)).Refusal);
+        Assert.NotEqual(before, State(a));
+    }
+
+    public static TheoryData<string> Bypasses() => ["split", "move", "enhance level"];
+
+    [Theory]
+    [MemberData(nameof(Bypasses))]
+    public void An_offered_item_changed_anyway_fails_confirm_and_nothing_moves(string bypass)
+    {
+        var (w, a, b) = Pair();
+        var trade = w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(a, 11);
+        w.Offer(b, 20);
+        var bag = a.Player.Items.Inventory;
+        // Straight on the inventory, past the request freeze.
+        switch (bypass)
+        {
+            case "split":
+                Assert.Equal(ItemRefusal.None, bag.TrySplit(0, 2, out _));
+                break;
+            case "move":
+                Assert.Equal(ItemRefusal.None, bag.TryMove(0, 4));
+                break;
+            default:
+                Assert.Equal(ItemRefusal.None, bag.TryTake(1, out var sword));
+                Assert.True(bag.TryAdd(sword! with { Level = 1 }).Done);
+                break;
+        }
+        var before = (State(a), State(b));
+        var writes = WriteCount(w);
+
+        var refused = w.Complete(a, b);
+
+        Assert.Equal(TradeRefusal.ItemChanged, refused.Refusal);
+        Assert.Equal(before, (State(a), State(b)));
+        var changed = bypass == "enhance level" ? 11L : 10L;
+        Assert.DoesNotContain(trade.A.Offer, o => o.Item.Id == changed);
+        Assert.Equal(FreezeReason.None, a.Player.ItemFreeze(changed));
+        Assert.False(trade.A.Locked || trade.B.Locked);
+        w.Run(20);
+        Assert.Equal(writes, WriteCount(w));
+    }
+
+    public static TheoryData<string> CancelPoints() => ["requested", "accepted", "offered", "locked", "one confirmed"];
+
+    [Theory]
+    [MemberData(nameof(CancelPoints))]
+    public void A_cancel_at_any_step_leaves_both_inventories_as_they_were(string point)
+    {
+        var (w, a, b) = Pair();
+        var before = (State(a), State(b));
+        var writes = WriteCount(w);
+        Assert.True(w.Rules.Request(a, b, w.Context()).Done);
+        if (point != "requested")
+        {
+            Assert.True(w.Rules.Accept(b, 1, w.Context()).Done);
+            if (point != "accepted")
+            {
+                w.Offer(a, 10);
+                w.Offer(b, 20);
+            }
+            if (point is "locked" or "one confirmed") w.LockBoth(a, b);
+            if (point == "one confirmed") Assert.True(w.Rules.Confirm(1, w.Context()).Done);
+        }
+
+        var ended = w.Rules.Leave(2);
+
+        Assert.Equal(point == "requested" ? null : TradeEnd.Disconnected, ended?.Reason);
+        Assert.Null(w.Rules.RequestFrom(1));
+        Assert.Null(w.Rules.TradeOf(1));
+        Assert.Equal(before, (State(a), State(b)));
+        Assert.Empty(a.Player.FrozenItems);
+        Assert.Empty(b.Player.FrozenItems);
+        w.Run(20);
+        Assert.Equal(writes, WriteCount(w));
+    }
+
+    [Fact]
+    public void Walking_out_of_range_leaving_town_or_a_ready_check_ends_the_trade_and_nothing_moves()
+    {
+        var (w, a, b) = Pair();
+        var before = (State(a), State(b));
+
+        var trade = w.Open(a, b);
+        w.Offer(a, 10);
+        Assert.Empty(w.Rules.Watch(w.Context()));
+        w.Positions[2] = new Vector3(1 + TradeLimits.DefaultRange + 0.01f, 0, 0);
+        Assert.Equal(TradeEnd.OutOfRange, Assert.Single(w.Rules.Watch(w.Context())).Reason);
+        Assert.Empty(a.Player.FrozenItems);
+
+        w.Positions[2] = new Vector3(2, 0, 0);
+        w.Open(a, b);
+        w.InTown.Remove(1);
+        var left = Assert.Single(w.Rules.Watch(w.Context()));
+        Assert.Equal((TradeEnd.LeftTown, 1L), (left.Reason, left.By!.Value));
+        w.InTown.Add(1);
+
+        w.Open(a, b);
+        b.Player.Freeze(FreezeReason.DungeonStart);
+        var ready = Assert.Single(w.Rules.Watch(w.Context()));
+        Assert.Equal((TradeEnd.ReadyCheck, 2L), (ready.Reason, ready.By!.Value));
+
+        Assert.NotSame(trade, ready.Trade);
+        Assert.Equal(before, (State(a), State(b)));
+    }
+
+    [Fact]
+    public void A_request_needs_two_free_players_in_town_and_in_range()
+    {
+        var (w, a, b) = Pair();
+        var c = w.Add(3, "Cato", Item(30, Sword));
+        w.Settle();
+
+        Assert.Equal(TradeRefusal.SelfTrade, w.Rules.Request(a, a, w.Context()).Refusal);
+        w.InTown.Remove(2);
+        Assert.Equal(TradeRefusal.NotInTown, w.Rules.Request(a, b, w.Context()).Refusal);
+        w.InTown.Add(2);
+        w.Positions.Remove(2);
+        Assert.Equal(TradeRefusal.NotInWorld, w.Rules.Request(a, b, w.Context()).Refusal);
+        w.Positions[2] = new Vector3(1 + TradeLimits.DefaultRange, 0, 0);
+        Assert.True(w.Rules.Request(a, b, w.Context()).Done, "the range's edge counts as in range");
+        w.Positions[2] = new Vector3(1 + TradeLimits.DefaultRange + 0.01f, 0, 0);
+        Assert.Equal(TradeRefusal.OutOfRange, w.Rules.Request(a, b, w.Context()).Refusal);
+        w.Positions[2] = new Vector3(2, 0, 0);
+        a.Player.Freeze(FreezeReason.DungeonStart);
+        Assert.Equal(TradeRefusal.PlayerFrozen, w.Rules.Request(a, b, w.Context()).Refusal);
+        a.Player.Thaw(FreezeReason.DungeonStart);
+
+        w.Open(a, b);
+        Assert.Equal(TradeRefusal.AlreadyTrading, w.Rules.Request(a, c, w.Context()).Refusal);
+        Assert.Equal(TradeRefusal.PartnerBusy, w.Rules.Request(c, b, w.Context()).Refusal);
+    }
+
+    [Fact]
+    public void A_request_can_be_accepted_once_declined_and_expires()
+    {
+        var (w, a, b) = Pair();
+
+        Assert.Equal(TradeRefusal.NoSuchRequest, w.Rules.Accept(b, 1, w.Context()).Refusal);
+        Assert.True(w.Rules.Request(a, b, w.Context()).Done);
+        Assert.Equal(TradeRefusal.NoSuchRequest, w.Rules.Accept(a, 2, w.Context()).Refusal);
+        Assert.Equal(TradeRefusal.None, w.Rules.Decline(2, 1));
+        Assert.Equal(TradeRefusal.NoSuchRequest, w.Rules.Accept(b, 1, w.Context()).Refusal);
+
+        Assert.True(w.Rules.Request(a, b, w.Context()).Done);
+        var late = new TradeContext(w.Tick + TradeLimits.DefaultRequestTimeoutTicks + 1) { InTown = w.InTown, Positions = w.Positions };
+        Assert.Equal(TradeRefusal.NoSuchRequest, w.Rules.Accept(b, 1, late).Refusal);
+
+        Assert.True(w.Rules.Request(a, b, w.Context()).Done);
+        var watched = new TradeContext(w.Tick + TradeLimits.DefaultRequestTimeoutTicks + 1) { InTown = w.InTown, Positions = w.Positions };
+        w.Rules.Watch(watched);
+        Assert.Null(w.Rules.RequestFrom(1));
+    }
+
+    [Fact]
+    public void Trade_messages_past_the_rate_limit_are_refused_and_a_cancel_still_goes_through()
+    {
+        var (w, a, b) = Pair();
+        w.Open(a, b);
+        var context = w.Context();
+        for (var i = 0; i < TradeLimits.DefaultMaxActionsPerSecond; i++) w.Rules.Lock(1, context);
+
+        Assert.Equal(TradeRefusal.RateLimited, w.Rules.Lock(1, context).Refusal);
+        Assert.NotNull(w.Rules.Cancel(1));
+    }
+
+    [Fact]
+    public void Nothing_offered_on_either_side_is_refused_at_confirm()
+    {
+        var (w, a, b) = Pair();
+        w.Open(a, b);
+
+        Assert.Equal(TradeRefusal.NothingOffered, w.Complete(a, b).Refusal);
+    }
+
+    [Fact]
+    public void Saves_that_cant_take_the_trade_refuse_it_with_a_reason_and_end_it()
+    {
+        var (w, a, b) = Pair();
+        var before = (State(a), State(b));
+        w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+        // Another writer: B's next write meets a 409 and its saves stop for good.
+        w.Memory.ForeignWrite(b.CharacterId);
+        b.Player.Items.Inventory.TryMove(1, 5);
+        w.Saves.Save(b.CharacterId);
+        w.Run(5);
+        Assert.NotNull(w.Saves.StopReason(b.CharacterId));
+        b.Player.Items.Inventory.TryMove(5, 1);
+
+        var refused = w.Complete(a, b);
+
+        Assert.Equal(TradeRefusal.SavesBlocked, refused.Refusal);
+        Assert.Equal(TradeEnd.SavesBlocked, refused.Ended!.Reason);
+        Assert.Equal(before, (State(a), State(b)));
+        Assert.Empty(a.Player.FrozenItems);
+        Assert.Equal(TradeRefusal.SavesBlocked, w.Rules.Request(a, b, w.Context()).Refusal);
+    }
+
+    [Fact]
+    public void A_received_item_whose_id_the_receiver_already_holds_gets_a_new_id()
+    {
+        var (w, a, b) = Pair();
+        // A duplicate made by hand: B holds a copy of A's sword id.
+        Assert.True(b.Player.Items.Inventory.TryAdd(new ItemInstance(11, Sword.Id, Ashgate.Combat.Items.Rarity.Rare)).Done);
+        w.Open(a, b);
+        w.Offer(a, 11);
+
+        var done = w.Complete(a, b);
+
+        var arrived = Assert.Single(done.Swap!.ReceivedByB);
+        Assert.True(arrived.Id >= TradeWorld.StartId);
+        Assert.Single(Bag(b), i => i.Id == 11);
+        Assert.Contains(w.Lines, l => l.Contains("traded item 11") && l.Contains($"given id {arrived.Id}"));
+        w.Run(20);
+        Assert.DoesNotContain(w.Alerts, x => x.Kind == SaveAlertKind.Refused);
+    }
+
+    // Two-phase save. Writes: the first phase of A and of B, then the second phase of each (plus what follows).
+
+    private static void AssertNothingLost(TradeWorld w, Trader a, Trader b, params long[] traded)
+    {
+        var stored = w.StoredIds(a).Concat(w.StoredIds(b)).ToList();
+        foreach (var id in traded) Assert.Contains(id, stored);
+        Assert.Equal(w.StoredIds(a).Count, w.StoredIds(a).Distinct().Count());
+        Assert.Equal(w.StoredIds(b).Count, w.StoredIds(b).Distinct().Count());
+        Assert.DoesNotContain(w.Alerts, x => x.Kind is SaveAlertKind.Refused or SaveAlertKind.UnexplainedConflict);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void With_the_store_stopping_after_the_kth_write_every_traded_item_is_in_a_stored_record(int k)
+    {
+        var (w, a, b) = Pair();
+        w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+        w.Crash.Arm(k);
+
+        Assert.True(w.Complete(a, b).Done);
+        w.Run(50);
+
+        AssertNothingLost(w, a, b, 10, 20);
+        if (k == 2)
+        {
+            // Both first phases landed: each record holds what it gave and what it received.
+            Assert.Contains(10L, w.StoredIds(a));
+            Assert.Contains(20L, w.StoredIds(a));
+            Assert.Contains(10L, w.StoredIds(b));
+            Assert.Contains(20L, w.StoredIds(b));
+        }
+        if (k == 4)
+        {
+            Assert.Equal([11L, 20L], w.StoredIds(a).Order());
+            Assert.Equal([10L, 21L], w.StoredIds(b).Order());
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void With_an_equip_by_one_side_and_the_store_stopping_after_the_kth_write_every_traded_item_is_in_a_stored_record(int k)
+    {
+        var (w, a, b) = Pair();
+        w.Open(a, b);
+        w.Offer(a, 11);
+        w.Offer(b, 21);
+        w.Crash.Arm(k);
+        Assert.True(w.Complete(a, b).Done);
+
+        var equip = new RequestHandler().Handle(b.Player, new EquipRequest(11), new RequestContext(w.Tick) { InTown = true });
+        Assert.Equal(RequestRefusal.None, equip.Refusal);
+        w.Saves.Save(b.CharacterId);
+        w.Run(50);
+
+        AssertNothingLost(w, a, b, 11, 21);
+        if (k == 4)
+        {
+            Assert.Equal([10L, 21L], w.StoredIds(a).Order());
+            Assert.Equal(11L, Assert.Single(w.Memory.Stored(b.CharacterId)!.Value.Items.Equipment).Item.Id);
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void With_a_disconnect_between_the_phases_and_the_store_stopping_after_the_kth_write_every_traded_item_is_in_a_stored_record(int k)
+    {
+        var (w, a, b) = Pair();
+        w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+        w.Crash.Arm(k);
+        Assert.True(w.Complete(a, b).Done);
+        w.Run();
+
+        w.Rules.Leave(1);
+        w.Saves.Release(a.CharacterId);
+        w.Run(50);
+
+        AssertNothingLost(w, a, b, 10, 20);
+    }
+
+    [Fact]
+    public void A_disconnected_sides_second_phase_waits_for_the_others_first_phase()
+    {
+        var (w, a, b) = Pair();
+        w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+        w.Memory.Inject(b.CharacterId, StoreCall.SetItems, StoreInjection.Fail(BackendFailure.Unreachable));
+        Assert.True(w.Complete(a, b).Done);
+        w.Rules.Leave(1);
+        w.Saves.Release(a.CharacterId);
+
+        w.Run(w.Saves.Tuning.FirstResendDelayTicks - 1);
+
+        // A's first phase landed; its second waits for B's first phase, so A still holds what it gave.
+        Assert.Contains(10L, w.StoredIds(a));
+        Assert.True(w.Saves.IsHeld(a.CharacterId));
+        w.Run(50);
+        Assert.False(w.Saves.IsHeld(a.CharacterId));
+        Assert.Equal([11L, 20L], w.StoredIds(a).Order());
+        Assert.Equal([10L, 21L], w.StoredIds(b).Order());
+        Assert.DoesNotContain(w.Alerts, x => x.Kind is SaveAlertKind.Refused or SaveAlertKind.UnexplainedConflict);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void A_give_back_inside_an_open_trade_never_stores_an_id_twice_and_loses_nothing(int? k)
+    {
+        var (w, a, b) = Pair();
+        if (k is { } writes) w.Crash.Arm(writes);
+        else w.Memory.HoldWrites();
+        w.Open(a, b);
+        w.Offer(a, 11);
+        w.Offer(b, 21);
+        Assert.True(w.Complete(a, b).Done);
+        // Before the first trade's second phase is stored, B gives the sword back.
+        w.Run();
+        w.Open(b, a);
+        w.Offer(b, 11);
+        Assert.True(w.Complete(b, a).Done);
+        Assert.Single(Bag(a), i => i.Id == 11);
+        Assert.DoesNotContain(Bag(b), i => i.Id == 11);
+
+        if (k is null)
+        {
+            w.Memory.ReleaseHeld();
+            w.RunUntilSettled();
+        }
+        w.Run(100);
+
+        AssertNothingLost(w, a, b, 11, 21);
+        if (k is null)
+        {
+            Assert.Empty(w.Alerts);
+            Assert.Equal([10L, 11L, 21L], w.StoredIds(a).Order());
+            Assert.Equal([20L], w.StoredIds(b));
+        }
+    }
+
+    [Fact]
+    public void Bad_limits_fall_back_to_their_defaults_and_big_ones_are_capped()
+    {
+        var bad = new TradeLimits { Range = float.NaN, MaxOfferItems = 0, RequestTimeoutTicks = -1, MaxActionsPerSecond = 0 }.Sanitized();
+        Assert.Equal(new TradeLimits(), bad);
+
+        var big = new TradeLimits { Range = 1e9f, MaxOfferItems = 1000, RequestTimeoutTicks = int.MaxValue, MaxActionsPerSecond = int.MaxValue }.Sanitized();
+        Assert.Equal((TradeLimits.MaxRange, TradeLimits.MaxMaxOfferItems, TradeLimits.MaxRequestTimeoutTicks, TradeLimits.MaxMaxActionsPerSecond),
+            (big.Range, big.MaxOfferItems, big.RequestTimeoutTicks, big.MaxActionsPerSecond));
+    }
+}

@@ -172,6 +172,40 @@ public class InventoryTests
     }
 
     [Fact]
+    public void Placing_whole_puts_each_item_in_its_own_free_slot_with_its_id_and_never_merges()
+    {
+        var inventory = New();
+        Assert.True(inventory.TryAdd(NewOre(inventory, 5)).Done);
+        var ore = NewOre(inventory, 7);
+        var sword = NewSword(inventory);
+
+        Assert.Equal(ItemRefusal.None, inventory.TryPlaceWhole([ore, sword]));
+
+        Assert.Equal([5, 7, 1, 0], Counts(inventory));
+        Assert.Equal(ore, inventory.Slots[1]);
+        Assert.Equal(sword, inventory.Slots[2]);
+    }
+
+    [Fact]
+    public void Placing_whole_is_all_or_nothing()
+    {
+        var inventory = New();
+        Fill(inventory, free: 1);
+        var before = inventory.Slots.ToList();
+        var revision = inventory.Revision;
+
+        Assert.Equal(ItemRefusal.InventoryFull, inventory.TryPlaceWhole([NewSword(inventory), NewSword(inventory)]));
+        var held = before[0]!;
+        Assert.Equal(ItemRefusal.AlreadyHeld, inventory.TryPlaceWhole([NewSword(inventory), held]));
+        var twice = NewSword(inventory);
+        Assert.Equal(ItemRefusal.AlreadyHeld, inventory.TryPlaceWhole([twice, twice]));
+        Assert.Equal(ItemRefusal.InvalidItem, inventory.TryPlaceWhole([new ItemInstance(inventory.Ids.Next, ItemDataTests.Sword.Id, Rarity.Rare)]));
+
+        Assert.Equal(before, inventory.Slots);
+        Assert.Equal(revision, inventory.Revision);
+    }
+
+    [Fact]
     public void Forged_id_above_counter_is_refused()
     {
         var inventory = New();

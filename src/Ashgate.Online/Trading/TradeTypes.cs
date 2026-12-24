@@ -58,6 +58,8 @@ public enum TradeRefusal : byte
     Stale = 24,
     /// <summary>The other player declined this player's request within the cooldown.</summary>
     RecentlyDeclined = 25,
+    /// <summary>This player already asked the same player within the prompt cooldown (<see cref="TradeLimits.PromptCooldownTicks"/>).</summary>
+    AskedRecently = 26,
 }
 
 /// <summary>How a trade ended. Its values are on the wire.</summary>

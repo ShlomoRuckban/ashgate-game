@@ -18,6 +18,9 @@ public sealed record TradeLimits
     /// <summary>10 s (estimate): after a decline, the asker can't ask the same player again for this long.</summary>
     public const int DefaultDeclineCooldownTicks = 10 * MpTuning.TicksPerSecond;
     public const int MaxDeclineCooldownTicks = 10 * 60 * MpTuning.TicksPerSecond;
+    /// <summary>5 s (estimate): after a prompt, the asker can't prompt the same player again for this long.</summary>
+    public const int DefaultPromptCooldownTicks = 5 * MpTuning.TicksPerSecond;
+    public const int MaxPromptCooldownTicks = 10 * 60 * MpTuning.TicksPerSecond;
     /// <summary>One second of server ticks: the window <see cref="MaxActionsPerSecond"/> counts over.</summary>
     public const int WindowTicks = MpTuning.TicksPerSecond;
     /// <summary>10 a second (estimate): above what a player clicks, low enough that a flood of offer changes costs little.</summary>
@@ -33,7 +36,12 @@ public sealed record TradeLimits
 
     public int DeclineCooldownTicks { get; init; } = DefaultDeclineCooldownTicks;
 
-    /// <summary>Requests, answers and trade actions (refused ones included) one player may send in any one second; a cancel always goes through.</summary>
+    public int PromptCooldownTicks { get; init; } = DefaultPromptCooldownTicks;
+
+    /// <summary>
+    /// Requests, answers and trade actions (refused ones included, except one sent outside a trade) one character may send in
+    /// any one second; a cancel always goes through.
+    /// </summary>
     public int MaxActionsPerSecond { get; init; } = DefaultMaxActionsPerSecond;
 
     public TradeLimits Sanitized() => new()
@@ -42,6 +50,7 @@ public sealed record TradeLimits
         MaxOfferItems = Clamp(MaxOfferItems, DefaultMaxOfferItems, MaxMaxOfferItems),
         RequestTimeoutTicks = Clamp(RequestTimeoutTicks, DefaultRequestTimeoutTicks, MaxRequestTimeoutTicks),
         DeclineCooldownTicks = Clamp(DeclineCooldownTicks, DefaultDeclineCooldownTicks, MaxDeclineCooldownTicks),
+        PromptCooldownTicks = Clamp(PromptCooldownTicks, DefaultPromptCooldownTicks, MaxPromptCooldownTicks),
         MaxActionsPerSecond = Clamp(MaxActionsPerSecond, DefaultMaxActionsPerSecond, MaxMaxActionsPerSecond),
     };
 

@@ -19,10 +19,12 @@ namespace Ashgate.Online.Trading;
 /// <see cref="CharacterSaves.BeginTrade(Guid, Guid, StoredItems, StoredItems, Guid?)"/>: first each record as it was with
 /// the received items added (each given item stays in its slot, the received ones take the free bag slots, then stored
 /// slots past the bag), then both after the swap. A side whose received items needed slots past the bag saves its second
-/// phase first, so a crash anywhere leaves every traded item in a usable slot of some stored record, twice at worst.
-/// Not thread-safe (the server's main thread). Cost: a confirm copies both players' stored items once; <see cref="Watch"/>
-/// (each tick) checks each open trade, request and decline cooldown once, and allocates nothing when there are none
-/// (estimates, unmeasured).
+/// phase first, and a swap that would put both sides' received items past their bags is refused, so a crash anywhere
+/// leaves every traded item in a usable slot of some stored record, twice at worst. Cooldowns and the rate limit count
+/// per character, so a relog (a new player id) doesn't clear them. Not thread-safe (the server's main thread). Cost: a
+/// confirm copies both players' stored items once; <see cref="Watch"/> (each tick) checks each open trade, request and
+/// cooldown once and each rate window (at most <see cref="TradeLimits.MaxActionsPerSecond"/> ticks) of a character that
+/// acted in the last second, copies nothing, and allocates nothing when there are none (estimates, unmeasured).
 /// </summary>
 public sealed class TradeRules
 {
@@ -31,8 +33,10 @@ public sealed class TradeRules
     private readonly Action<string>? _log;
     private readonly Dictionary<long, Trade> _trades = [];
     private readonly Dictionary<long, TradeRequest> _requests = [];
-    private readonly Dictionary<(long From, long To), long> _declined = [];
-    private readonly Dictionary<long, Queue<long>> _actions = [];
+    // Keyed by character, not player id: a relog gets a new player id and must not clear these.
+    private readonly Dictionary<(Guid From, Guid To), long> _declined = [];
+    private readonly Dictionary<(Guid From, Guid To), long> _prompted = [];
+    private readonly Dictionary<Guid, Queue<long>> _actions = [];
 
     public TradeRules(CharacterSaves saves, ItemSession session, TradeLimits? limits = null, Action<string>? log = null)
     {
@@ -57,7 +61,8 @@ public sealed class TradeRules
     /// <paramref name="from"/> asks <paramref name="to"/> to trade; a request from <paramref name="from"/> to someone else
     /// still waiting is replaced, and the same request again changes nothing (<see cref="TradeResult.Repeat"/>: no new
     /// prompt). Refused for a rate limit, the same player, a frozen or busy side, <paramref name="to"/> declining
-    /// <paramref name="from"/> within the cooldown, a place check (<see cref="TradeRefusal.NotInTown"/>,
+    /// <paramref name="from"/> within the cooldown, <paramref name="from"/> prompting <paramref name="to"/> again within the
+    /// prompt cooldown (<see cref="TradeRefusal.AskedRecently"/>, also with a request to someone else in between), a place check (<see cref="TradeRefusal.NotInTown"/>,
     /// <see cref="TradeRefusal.NotInWorld"/>, <see cref="TradeRefusal.OutOfRange"/>) or a side the saves can't trade.
     /// </summary>
     public TradeResult Request(Trader from, Trader to, TradeContext context)
@@ -65,17 +70,24 @@ public sealed class TradeRules
         ArgumentNullException.ThrowIfNull(from);
         ArgumentNullException.ThrowIfNull(to);
         ArgumentNullException.ThrowIfNull(context);
-        if (!TakeAction(from.PlayerId, context.Tick)) return Refused(TradeRefusal.RateLimited);
+        if (!TakeAction(from.CharacterId, context.Tick)) return Refused(TradeRefusal.RateLimited);
         if (from.PlayerId == to.PlayerId || from.CharacterId == to.CharacterId) return Refused(TradeRefusal.SelfTrade);
-        if (_declined.TryGetValue((from.PlayerId, to.PlayerId), out var at))
+        var pair = (from.CharacterId, to.CharacterId);
+        if (_declined.TryGetValue(pair, out var declined))
         {
-            if (!DeclineOver(at, context.Tick)) return Refused(TradeRefusal.RecentlyDeclined);
-            _declined.Remove((from.PlayerId, to.PlayerId));
+            if (!Over(declined, context.Tick, Limits.DeclineCooldownTicks)) return Refused(TradeRefusal.RecentlyDeclined);
+            _declined.Remove(pair);
         }
         if (CanStart(from, to, context) is var refusal and not TradeRefusal.None) return Refused(refusal);
         if (_requests.TryGetValue(from.PlayerId, out var waiting) && waiting.To.PlayerId == to.PlayerId && !Expired(waiting, context.Tick))
             return new TradeResult(TradeRefusal.None, null) { Repeat = true };
+        if (_prompted.TryGetValue(pair, out var prompted))
+        {
+            if (!Over(prompted, context.Tick, Limits.PromptCooldownTicks)) return Refused(TradeRefusal.AskedRecently);
+            _prompted.Remove(pair);
+        }
         _requests[from.PlayerId] = new TradeRequest(from, to, context.Tick);
+        _prompted[pair] = context.Tick;
         return new TradeResult(TradeRefusal.None, null);
     }
 
@@ -87,7 +99,7 @@ public sealed class TradeRules
     {
         ArgumentNullException.ThrowIfNull(to);
         ArgumentNullException.ThrowIfNull(context);
-        if (!TakeAction(to.PlayerId, context.Tick)) return Refused(TradeRefusal.RateLimited);
+        if (!TakeAction(to.CharacterId, context.Tick)) return Refused(TradeRefusal.RateLimited);
         if (!_requests.TryGetValue(fromPlayer, out var request) || request.To.PlayerId != to.PlayerId) return Refused(TradeRefusal.NoSuchRequest);
         if (Expired(request, context.Tick))
         {
@@ -106,13 +118,16 @@ public sealed class TradeRules
 
     /// <summary>
     /// <paramref name="to"/> turns down the waiting request from <paramref name="fromPlayer"/>, who can't ask
-    /// <paramref name="to"/> again until the cooldown (<see cref="TradeLimits.DeclineCooldownTicks"/>) passed.
+    /// <paramref name="to"/> again until the cooldown (<see cref="TradeLimits.DeclineCooldownTicks"/>) passed. Counts toward
+    /// <paramref name="to"/>'s rate limit.
     /// </summary>
-    public TradeRefusal Decline(long to, long fromPlayer, long tick)
+    public TradeRefusal Decline(Trader to, long fromPlayer, long tick)
     {
-        if (!_requests.TryGetValue(fromPlayer, out var request) || request.To.PlayerId != to) return TradeRefusal.NoSuchRequest;
+        ArgumentNullException.ThrowIfNull(to);
+        if (!TakeAction(to.CharacterId, tick)) return TradeRefusal.RateLimited;
+        if (!_requests.TryGetValue(fromPlayer, out var request) || request.To.PlayerId != to.PlayerId) return TradeRefusal.NoSuchRequest;
         _requests.Remove(fromPlayer);
-        _declined[(fromPlayer, to)] = tick;
+        _declined[(request.From.CharacterId, to.CharacterId)] = tick;
         return TradeRefusal.None;
     }
 
@@ -179,8 +194,9 @@ public sealed class TradeRules
     /// The player confirms what they saw at <paramref name="revision"/> (another revision: <see cref="TradeRefusal.Stale"/>),
     /// once both sides locked. The second confirm swaps the items (<see cref="TradeResult.Swap"/>, the trade ends
     /// <see cref="TradeEnd.Completed"/>) or is refused, nothing moving: a frozen side, a side out of town or range, nothing
-    /// offered, an offered item changed (it leaves the offer), a bag without room (after the swap, or for the first save
-    /// phase), or saves that can't take the trade (the trade ends). A refused swap unlocks both sides.
+    /// offered, an offered item changed (it leaves the offer), a bag without room (after the swap, for the first save phase,
+    /// or both bags too full to take the received items in their first phases), or saves that can't take the trade (the
+    /// trade ends). A refused swap unlocks both sides and issues no item id.
     /// </summary>
     public TradeResult Confirm(long playerId, int revision, TradeContext context)
     {
@@ -208,8 +224,9 @@ public sealed class TradeRules
             trade.Revision++;
             return Refused(refusal, trade);
         }
+        // The swap check just asked CanBeginTrade, so a refusal here is a broken invariant (nothing moved yet).
         if (_saves.BeginTrade(trade.A.Trader.CharacterId, trade.B.Trader.CharacterId, plan!.FirstA, plan.FirstB, plan.SavesFirst) is null)
-            return Refused(TradeRefusal.SavesBlocked, trade) with { Ended = End(trade, TradeEnd.SavesBlocked, null) };
+            throw new InvalidOperationException("the saves refused a checked trade");
         var swap = Swap(trade, plan);
         return new TradeResult(TradeRefusal.None, trade) { Ended = End(trade, TradeEnd.Completed, null), Swap = swap };
     }
@@ -222,35 +239,37 @@ public sealed class TradeRules
     }
 
     /// <summary>
-    /// The player leaves the server: their open trade ends <see cref="TradeEnd.Disconnected"/>, and their requests (sent and
-    /// received), decline cooldowns and rate window go, so nothing of them stays behind.
+    /// The player leaves the server: their open trade ends <see cref="TradeEnd.Disconnected"/> and their requests (sent and
+    /// received) go. Their cooldowns and rate window stay (by character, so a relog doesn't clear them) until
+    /// <see cref="Watch"/> finds them over.
     /// </summary>
     public TradeEnded? Leave(long playerId)
     {
         var ended = Cancel(playerId, TradeEnd.Disconnected);
-        foreach (var (from, request) in _requests.ToList())
+        foreach (var (from, request) in _requests)
             if (from == playerId || request.To.PlayerId == playerId) _requests.Remove(from);
-        foreach (var pair in _declined.Keys.ToList())
-            if (pair.From == playerId || pair.To == playerId) _declined.Remove(pair);
-        _actions.Remove(playerId);
         return ended;
     }
 
     /// <summary>
     /// Once per tick or on movement: ends every open trade whose sides are no longer both in town, in the world and in range,
-    /// were frozen (<see cref="TradeEnd.ReadyCheck"/> for the archway's), or can no longer be saved; drops expired requests
-    /// and decline cooldowns.
+    /// were frozen (<see cref="TradeEnd.ReadyCheck"/> for the archway's), or can no longer be saved; drops expired requests,
+    /// cooldowns that passed and rate windows with nothing left in them.
     /// </summary>
     public IReadOnlyList<TradeEnded> Watch(TradeContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        if (_trades.Count == 0 && _requests.Count == 0 && _declined.Count == 0) return [];
-        if (_requests.Count > 0)
-            foreach (var (from, request) in _requests.ToList())
-                if (Expired(request, context.Tick)) _requests.Remove(from);
-        if (_declined.Count > 0)
-            foreach (var (pair, at) in _declined.ToList())
-                if (DeclineOver(at, context.Tick)) _declined.Remove(pair);
+        var tick = context.Tick;
+        if (_trades.Count == 0 && _requests.Count == 0 && _declined.Count == 0 && _prompted.Count == 0 && _actions.Count == 0) return [];
+        // Removing while enumerating a dictionary leaves the enumerator valid, so nothing is copied.
+        foreach (var (from, request) in _requests)
+            if (Expired(request, tick)) _requests.Remove(from);
+        foreach (var (pair, at) in _declined)
+            if (Over(at, tick, Limits.DeclineCooldownTicks)) _declined.Remove(pair);
+        foreach (var (pair, at) in _prompted)
+            if (Over(at, tick, Limits.PromptCooldownTicks)) _prompted.Remove(pair);
+        foreach (var (character, ticks) in _actions)
+            if (ticks.Count == 0 || Over(ticks.Last(), tick, TradeLimits.WindowTicks)) _actions.Remove(character);
         if (_trades.Count == 0) return [];
         var ended = new List<TradeEnded>();
         foreach (var trade in Trades)
@@ -276,13 +295,14 @@ public sealed class TradeRules
         return _saves.CanBeginTrade(trade.A.Trader.CharacterId, trade.B.Trader.CharacterId) ? null : (TradeEnd.SavesBlocked, null);
     }
 
-    // The checks every action in a trade starts with: the rate limit, a frozen player, an open trade.
+    // The checks every action in a trade starts with: an open trade (outside one there's no character to count it for),
+    // the rate limit, a frozen player.
     private TradeResult? Acting(long playerId, TradeContext context, out Trade? trade)
     {
         ArgumentNullException.ThrowIfNull(context);
         trade = TradeOf(playerId);
-        if (!TakeAction(playerId, context.Tick)) return Refused(TradeRefusal.RateLimited, trade);
         if (trade is null) return Refused(TradeRefusal.NotTrading);
+        if (!TakeAction(trade.SideOf(playerId).Trader.CharacterId, context.Tick)) return Refused(TradeRefusal.RateLimited, trade);
         if (trade.SideOf(playerId).Trader.Player.PlayerFreeze != FreezeReason.None) return Refused(TradeRefusal.PlayerFrozen, trade);
         return null;
     }
@@ -308,8 +328,8 @@ public sealed class TradeRules
 
     private bool Expired(TradeRequest request, long tick) => tick - request.Tick > Limits.RequestTimeoutTicks;
 
-    // A tick below the decline's (another server's clock) ends the cooldown too.
-    private bool DeclineOver(long at, long tick) => tick - at >= Limits.DeclineCooldownTicks || tick < at;
+    // A tick below the cooldown's start (another server's clock) ends it too.
+    private static bool Over(long at, long tick, int ticks) => tick - at >= ticks || tick < at;
 
     /// <summary>A checked swap: the items each side receives (with their ids now) and both first save phases.</summary>
     private sealed record SwapPlan(IReadOnlyList<ItemInstance> ToA, IReadOnlyList<ItemInstance> ToB, StoredItems FirstA, StoredItems FirstB, Guid? SavesFirst);
@@ -327,17 +347,26 @@ public sealed class TradeRules
         if (changed) return TradeRefusal.ItemChanged;
         if (!HasRoom(confirming, partner)) return TradeRefusal.OwnBagFull;
         if (!HasRoom(partner, confirming)) return TradeRefusal.PartnerBagFull;
+
+        var storedA = _session.Save(trade.A.PlayerId);
+        var storedB = _session.Save(trade.B.PlayerId);
+        var slotsA = FirstPhaseSlots(trade.A, storedA, trade.B.Offered.Count, out var pastBagA);
+        var slotsB = FirstPhaseSlots(trade.B, storedB, trade.A.Offered.Count, out var pastBagB);
+        if (slotsA is null || slotsB is null)
+            return (slotsA is null) == (confirming == trade.A) ? TradeRefusal.OwnBagFull : TradeRefusal.PartnerBagFull;
+        // Both past their bags: whichever second phase goes first, a crash after it leaves the other side's received items
+        // only past a bag. Named for the side with fewer free slots (the confirming one on a tie).
+        if (pastBagA && pastBagB)
+            return partner.Trader.Player.Items.Inventory.FreeSlots < confirming.Trader.Player.Items.Inventory.FreeSlots
+                ? TradeRefusal.PartnerBagFull : TradeRefusal.OwnBagFull;
         if (!_saves.CanBeginTrade(trade.A.Trader.CharacterId, trade.B.Trader.CharacterId)) return TradeRefusal.SavesBlocked;
 
+        // Every refusal is behind us: only now are new ids issued (and logged).
         var toA = trade.B.Offered.Select(o => Arriving(trade.A, o.Item, trade.B)).ToList();
         var toB = trade.A.Offered.Select(o => Arriving(trade.B, o.Item, trade.A)).ToList();
-        var firstA = FirstPhase(trade.A, toA, out var pastBagA);
-        var firstB = FirstPhase(trade.B, toB, out var pastBagB);
-        if (firstA is null || firstB is null)
-            return (firstA is null) == (confirming == trade.A) ? TradeRefusal.OwnBagFull : TradeRefusal.PartnerBagFull;
         // A side whose received items lie past its bag in its first phase can't use them, so its second phase goes first.
         var savesFirst = pastBagA ? trade.A.Trader.CharacterId : pastBagB ? trade.B.Trader.CharacterId : (Guid?)null;
-        plan = new SwapPlan(toA, toB, firstA, firstB, savesFirst);
+        plan = new SwapPlan(toA, toB, FirstPhase(storedA, slotsA, toA), FirstPhase(storedB, slotsB, toB), savesFirst);
         return TradeRefusal.None;
     }
 
@@ -359,25 +388,31 @@ public sealed class TradeRules
         receiver.Trader.Player.Items.Inventory.FreeSlots + receiver.Offered.Count >= giver.Offered.Count;
 
     /// <summary>
-    /// The side's first save phase: its items as they are (each given item in its own slot) with <paramref name="received"/>
-    /// in the free bag slots, then in stored slots past the bag (<paramref name="pastBag"/>); null when the stored slots run out.
+    /// The stored slots the side's first save phase lays <paramref name="count"/> received items in: its items stay as they
+    /// are (each given item in its own slot), the received ones take the free bag slots, then stored slots past the bag
+    /// (<paramref name="pastBag"/>); null when the stored slots run out.
     /// </summary>
-    private StoredItems? FirstPhase(TradeSide side, IReadOnlyList<ItemInstance> received, out bool pastBag)
+    private static List<int>? FirstPhaseSlots(TradeSide side, StoredItems stored, int count, out bool pastBag)
     {
         pastBag = false;
-        var stored = _session.Save(side.PlayerId);
-        var inventory = stored.Inventory.ToList();
-        var taken = inventory.Select(s => s.Slot).ToHashSet();
+        var taken = stored.Inventory.Select(s => s.Slot).ToHashSet();
         var bagSize = side.Trader.Player.Items.Inventory.Slots.Count;
+        var slots = new List<int>(count);
         var next = 0;
-        foreach (var item in received)
+        for (var i = 0; i < count; i++)
         {
             while (next < ItemTuning.MaxInventorySlots && taken.Contains(next)) next++;
             if (next >= ItemTuning.MaxInventorySlots) return null;
             pastBag |= next >= bagSize;
-            taken.Add(next);
-            inventory.Add(new StoredSlot(next, item));
+            slots.Add(next++);
         }
+        return slots;
+    }
+
+    private static StoredItems FirstPhase(StoredItems stored, List<int> slots, IReadOnlyList<ItemInstance> received)
+    {
+        var inventory = stored.Inventory.ToList();
+        for (var i = 0; i < received.Count; i++) inventory.Add(new StoredSlot(slots[i], received[i]));
         inventory.Sort((x, y) => x.Slot.CompareTo(y.Slot));
         return stored with { Inventory = inventory };
     }
@@ -445,9 +480,9 @@ public sealed class TradeRules
         return new TradeEnded(trade, reason, by);
     }
 
-    private bool TakeAction(long playerId, long tick)
+    private bool TakeAction(Guid characterId, long tick)
     {
-        if (!_actions.TryGetValue(playerId, out var ticks)) _actions[playerId] = ticks = new Queue<long>();
+        if (!_actions.TryGetValue(characterId, out var ticks)) _actions[characterId] = ticks = new Queue<long>();
         // A tick below the newest (another server's clock) starts the window over.
         if (ticks.Count > 0 && tick < ticks.Last()) ticks.Clear();
         while (ticks.Count > 0 && ticks.Peek() <= tick - TradeLimits.WindowTicks) ticks.Dequeue();

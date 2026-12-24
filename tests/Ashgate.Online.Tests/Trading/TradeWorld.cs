@@ -117,9 +117,10 @@ public sealed class TradeWorld
         }
     }
 
-    /// <summary>Opens a trade between <paramref name="a"/> (asking) and <paramref name="b"/>.</summary>
+    /// <summary>Opens a trade between <paramref name="a"/> (asking) and <paramref name="b"/>, once the last prompt's cooldown passed.</summary>
     public Trade Open(Trader a, Trader b)
     {
+        Wait(Rules.Limits.PromptCooldownTicks);
         Assert.Equal(TradeRefusal.None, Rules.Request(a, b, Context()).Refusal);
         var accepted = Rules.Accept(b, a.PlayerId, Context());
         Assert.Equal(TradeRefusal.None, accepted.Refusal);

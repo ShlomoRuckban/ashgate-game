@@ -328,7 +328,7 @@ public class TradeRulesTests
         Assert.Equal(TradeRefusal.NoSuchRequest, w.Rules.Accept(b, 1, w.Context()).Refusal);
         Assert.True(w.Rules.Request(a, b, w.Context()).Done);
         Assert.Equal(TradeRefusal.NoSuchRequest, w.Rules.Accept(a, 2, w.Context()).Refusal);
-        Assert.Equal(TradeRefusal.None, w.Rules.Decline(2, 1, w.Tick));
+        Assert.Equal(TradeRefusal.None, w.Rules.Decline(b, 1, w.Tick));
         Assert.Equal(TradeRefusal.NoSuchRequest, w.Rules.Accept(b, 1, w.Context()).Refusal);
         w.Wait(TradeLimits.DefaultDeclineCooldownTicks);
 
@@ -336,6 +336,7 @@ public class TradeRulesTests
         var late = new TradeContext(w.Tick + TradeLimits.DefaultRequestTimeoutTicks + 1) { InTown = w.InTown, Positions = w.Positions };
         Assert.Equal(TradeRefusal.NoSuchRequest, w.Rules.Accept(b, 1, late).Refusal);
 
+        w.Wait(TradeLimits.DefaultPromptCooldownTicks);
         Assert.True(w.Rules.Request(a, b, w.Context()).Done);
         var watched = new TradeContext(w.Tick + TradeLimits.DefaultRequestTimeoutTicks + 1) { InTown = w.InTown, Positions = w.Positions };
         w.Rules.Watch(watched);
@@ -637,7 +638,7 @@ public class TradeRulesTests
     {
         var (w, a, b) = Pair();
         Assert.True(w.Rules.Request(a, b, w.Context()).Done);
-        Assert.Equal(TradeRefusal.None, w.Rules.Decline(2, 1, w.Tick));
+        Assert.Equal(TradeRefusal.None, w.Rules.Decline(b, 1, w.Tick));
 
         Assert.Equal(TradeRefusal.RecentlyDeclined, w.Rules.Request(a, b, w.Context()).Refusal);
         Assert.True(w.Rules.Request(b, a, w.Context()).Done, "the cooldown is for the asker of the declined request only");
@@ -747,17 +748,156 @@ public class TradeRulesTests
         Assert.Equal(writes, WriteCount(w));
     }
 
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 1)]
+    [InlineData(2, 1)]
+    [InlineData(3, 1)]
+    [InlineData(4, 1)]
+    [InlineData(3, 2)]
+    public void With_both_bags_full_a_swap_is_refused_before_any_id_or_write_and_nothing_moves(int k, int count)
+    {
+        // Both bags full, each side swaps count for count: both first phases would lay the received items past the bag.
+        var (w, a, b) = Pair([Item(10, Sword), Item(11, Sword), Item(12, Sword), Item(13, Sword), Item(14, Sword), Item(15, Sword)],
+            [Item(20, Sword), Item(21, Sword), Item(22, Sword), Item(23, Sword), Item(24, Sword)]);
+        // B's sixth item is a hand-made copy of A's sword 15, so its arrival at A would need a new id.
+        Assert.True(b.Player.Items.Inventory.TryAdd(new ItemInstance(15, Sword.Id, Ashgate.Combat.Items.Rarity.Rare)).Done);
+        var trade = w.Open(a, b);
+        for (var i = 0; i < count; i++) w.Offer(a, 10 + i);
+        w.Offer(b, 15);
+        if (count == 2) w.Offer(b, 20);
+        var before = (State(a), State(b));
+        var writes = WriteCount(w);
+        var next = w.Session.Ids.Next;
+        w.Crash.Arm(k);
+
+        var refused = w.Complete(a, b);
+
+        // Equal free slots (none): named for the confirming side, B.
+        Assert.Equal(TradeRefusal.OwnBagFull, refused.Refusal);
+        Assert.Null(refused.Ended);
+        Assert.Same(trade, w.Rules.TradeOf(1));
+        Assert.False(trade.A.Locked || trade.B.Locked);
+        Assert.Equal(before, (State(a), State(b)));
+        Assert.Equal(next, w.Session.Ids.Next);
+        Assert.DoesNotContain(w.Lines, l => l.Contains("given id"));
+        w.Run(20);
+        Assert.Equal(writes, WriteCount(w));
+    }
+
+    [Fact]
+    public void With_both_bags_too_full_the_refusal_names_the_side_with_fewer_free_slots()
+    {
+        // A is full; B has one free slot. Each gives two and receives two, so both first phases go past the bag.
+        var (w, a, b) = Pair([Item(10, Sword), Item(11, Sword), Item(12, Sword), Item(13, Sword), Item(14, Sword), Item(15, Sword)],
+            [Item(20, Sword), Item(21, Sword), Item(22, Sword), Item(23, Sword), Item(24, Sword)]);
+        w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(a, 11);
+        w.Offer(b, 20);
+        w.Offer(b, 21);
+
+        Assert.Equal(TradeRefusal.PartnerBagFull, w.Complete(a, b).Refusal);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void With_the_receivers_bag_full_on_the_second_side_and_the_store_stopping_after_the_kth_write_every_traded_item_stays_usable(int k)
+    {
+        // B's bag is full and A's has room, so only B's first phase lays its received item past the bag. B is loaded first:
+        // the saves then step A's queue last, so unless B is made to save first, A's second phase would go first.
+        var w = new TradeWorld();
+        var b = w.Add(2, "Bram", Item(20, Sword), Item(21, Sword), Item(22, Sword), Item(23, Sword), Item(24, Sword), Item(25, Sword));
+        var a = w.Add(1, "Anna", Item(10, Ore, 4), Item(11, Sword));
+        w.Settle();
+        w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+        w.Crash.Arm(k);
+
+        Assert.True(w.Complete(a, b).Done);
+        w.Run(50);
+
+        foreach (var id in new long[] { 10, 20 })
+            Assert.True(UsablyStored(w, a, id) || UsablyStored(w, b, id), $"item {id} is in no usable stored slot after {k} writes");
+        AssertNothingLost(w, a, b, 10, 20);
+    }
+
+    [Fact]
+    public void Asking_someone_else_in_between_doesnt_prompt_the_same_player_again_within_the_prompt_cooldown()
+    {
+        var (w, a, b) = Pair(limits: new TradeLimits { MaxActionsPerSecond = TradeLimits.MaxMaxActionsPerSecond });
+        var c = w.Add(3, "Cato", Item(30, Sword));
+        w.Settle();
+        var start = w.Tick + 1;
+        var promptsToB = 0;
+
+        for (var tick = start; tick < start + TradeLimits.DefaultPromptCooldownTicks; tick++)
+        {
+            var context = new TradeContext(tick) { InTown = w.InTown, Positions = w.Positions };
+            var to = (tick - start) % 2 == 0 ? b : c;
+            var result = w.Rules.Request(a, to, context);
+            if (to == b && result.Done && !result.Repeat) promptsToB++;
+            else if (to == b) Assert.Equal(TradeRefusal.AskedRecently, result.Refusal);
+        }
+
+        Assert.Equal(1, promptsToB);
+        var after = new TradeContext(start + TradeLimits.DefaultPromptCooldownTicks) { InTown = w.InTown, Positions = w.Positions };
+        Assert.True(w.Rules.Request(a, b, after).Done);
+    }
+
+    [Fact]
+    public void A_decline_counts_toward_the_rate_limit()
+    {
+        var (w, a, b) = Pair();
+        Assert.True(w.Rules.Request(a, b, w.Context()).Done);
+        var context = w.Context();
+        for (var i = 0; i < TradeLimits.DefaultMaxActionsPerSecond; i++) w.Rules.Accept(b, 99, context);
+
+        Assert.Equal(TradeRefusal.RateLimited, w.Rules.Decline(b, 1, context.Tick));
+        Assert.NotNull(w.Rules.RequestFrom(1));
+    }
+
+    [Fact]
+    public void A_relog_with_a_new_player_id_keeps_the_decline_cooldown_and_the_rate_window()
+    {
+        var (w, a, b) = Pair();
+        var other = w.Add(3, "Cato", Item(30, Sword));
+        w.Settle();
+        Assert.True(w.Rules.Request(a, b, w.Context()).Done);
+        Assert.Equal(TradeRefusal.None, w.Rules.Decline(b, 1, w.Tick));
+        w.Rules.Leave(1);
+        // The same character back under another player id.
+        var relogged = new Trader(other.Player, a.CharacterId, a.Name);
+
+        Assert.Equal(TradeRefusal.RecentlyDeclined, w.Rules.Request(relogged, b, w.Context()).Refusal);
+
+        var context = w.Context();
+        for (var i = 0; i < TradeLimits.DefaultMaxActionsPerSecond; i++) w.Rules.Accept(b, 99, context);
+        w.Rules.Leave(2);
+        var bRelogged = new Trader(other.Player, b.CharacterId, b.Name);
+        Assert.Equal(TradeRefusal.RateLimited, w.Rules.Accept(bRelogged, 1, context).Refusal);
+    }
+
     [Fact]
     public void Bad_limits_fall_back_to_their_defaults_and_big_ones_are_capped()
     {
-        var bad = new TradeLimits { Range = float.NaN, MaxOfferItems = 0, RequestTimeoutTicks = -1, MaxActionsPerSecond = 0, DeclineCooldownTicks = -5 }.Sanitized();
+        var bad = new TradeLimits
+        {
+            Range = float.NaN, MaxOfferItems = 0, RequestTimeoutTicks = -1, MaxActionsPerSecond = 0, DeclineCooldownTicks = -5, PromptCooldownTicks = 0,
+        }.Sanitized();
         Assert.Equal(new TradeLimits(), bad);
 
         var big = new TradeLimits
         {
             Range = 1e9f, MaxOfferItems = 1000, RequestTimeoutTicks = int.MaxValue, MaxActionsPerSecond = int.MaxValue, DeclineCooldownTicks = int.MaxValue,
+            PromptCooldownTicks = int.MaxValue,
         }.Sanitized();
-        Assert.Equal((TradeLimits.MaxRange, TradeLimits.MaxMaxOfferItems, TradeLimits.MaxRequestTimeoutTicks, TradeLimits.MaxMaxActionsPerSecond, TradeLimits.MaxDeclineCooldownTicks),
-            (big.Range, big.MaxOfferItems, big.RequestTimeoutTicks, big.MaxActionsPerSecond, big.DeclineCooldownTicks));
+        Assert.Equal((TradeLimits.MaxRange, TradeLimits.MaxMaxOfferItems, TradeLimits.MaxRequestTimeoutTicks, TradeLimits.MaxMaxActionsPerSecond, TradeLimits.MaxDeclineCooldownTicks, TradeLimits.MaxPromptCooldownTicks),
+            (big.Range, big.MaxOfferItems, big.RequestTimeoutTicks, big.MaxActionsPerSecond, big.DeclineCooldownTicks, big.PromptCooldownTicks));
     }
 }

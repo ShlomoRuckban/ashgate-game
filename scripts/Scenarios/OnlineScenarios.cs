@@ -276,6 +276,9 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
 {
     private const int Junk = 400;
     private const int WrongChannel = 40;
+    // ENet's defaults (ENET_PEER_PACKET_THROTTLE_INTERVAL and _ACCELERATION).
+    private const int ThrottleIntervalMs = 5000;
+    private const int ThrottleAcceleration = 2;
     private ServerProcess? _server;
     private ENetMultiplayerPeer? _raw;
     private bool _rawPolling = true;
@@ -301,8 +304,10 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
             }, NetSeconds, setup: true)
             .At(2, ctx =>
             {
-                DiagThrottle("before send");
-                _raw!.SetTargetPeer(1);
+                // ENet drops unreliable packets as its throttle falls, and the flood's own ack delays can drop it to 0
+                // (measured), so the pings must not depend on it: no deceleration keeps every unreliable packet sent.
+                _raw!.GetPeer(1).ThrottleConfigure(ThrottleIntervalMs, ThrottleAcceleration, 0);
+                _raw.SetTargetPeer(1);
                 _raw.TransferChannel = 0;
                 _raw.TransferMode = MultiplayerPeer.TransferModeEnum.Reliable;
                 for (var i = 0; i < Junk / 4; i++)
@@ -319,7 +324,6 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
                 _raw.TransferMode = MultiplayerPeer.TransferModeEnum.Reliable;
                 _raw.TransferChannel = 2;
                 for (var i = 0; i < WrongChannel / 2; i++) _raw.PutPacket(ping);
-                DiagThrottle("queued");
             }, $"send {Junk} junk packets and {WrongChannel} pings on the wrong channel or delivery")
             .WaitUntil(2, "the server counted every packet as refused", RoutineBecomes(() => _server!, "refused", $"ok {Junk + WrongChannel}", PollRaw), NetSeconds)
             // From here the raw client is silent: it never acknowledges the server's goodbye.
@@ -353,21 +357,8 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
     private void PollRaw()
     {
         // Polling a closed peer logs an engine error, so only an open one is polled.
-        if (_rawPolling && _raw is not null && _raw.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Disconnected) { _raw.Poll(); DiagThrottle("poll"); }
+        if (_rawPolling && _raw is not null && _raw.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Disconnected) _raw.Poll();
     }
-
-    private string _diagLast = "";
-    private int _diagLines;
-    private void DiagThrottle(string where)
-    {
-        if (_raw?.GetPeer(1) is not { } p || _diagLines > 60) return;
-        var t = $"throttle {p.GetStatistic(ENetPacketPeer.PeerStatistic.PacketThrottle)} limit {p.GetStatistic(ENetPacketPeer.PeerStatistic.PacketThrottleLimit)} rtt {p.GetStatistic(ENetPacketPeer.PeerStatistic.RoundTripTime)} lastRtt {p.GetStatistic(ENetPacketPeer.PeerStatistic.LastRoundTripTime)} lastVar {p.GetStatistic(ENetPacketPeer.PeerStatistic.LastRoundTripTimeVariance)}";
-        if (t == _diagLast && where == "poll") return;
-        _diagLast = t;
-        _diagLines++;
-        GD.Print($"[scenario] DIAG flood {where} t={Time.GetTicksMsec()} {t}");
-    }
-
 }
 
 /// <summary>

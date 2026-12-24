@@ -79,7 +79,6 @@ while read -r _ name expected; do
     fi
     grep -E '^\[scenario\]|^(ERROR|SCRIPT ERROR):' <<<"$log" | tail -20 | sed 's/^/      /'
   fi
-  if [[ $name == online_* ]]; then grep 'DIAG' <<<"$log" | sed 's/^/      /'; [ "$code" -ne "$want" ] && grep -v '^\[scenario\] server' <<<"$log" | tail -120 | sed 's/^/      full| /'; fi
 done <<<"$list"
 
 echo "$((ran - failed)) of $ran scenarios as expected"

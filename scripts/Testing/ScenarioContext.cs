@@ -31,6 +31,9 @@ public sealed class ScenarioContext(SceneTree tree, Node scene)
     /// </summary>
     public Action<string, bool> SendNextFrame { get; internal init; } = (_, _) => { };
 
+    /// <summary>How many warnings the engine logged so far in this run (the last 4096) contain the text.</summary>
+    public Func<string, int> WarningsContaining { get; internal init; } = _ => 0;
+
     [DoesNotReturn]
     public static void Fail(string message) => throw new ScenarioFailure(message);
 

@@ -176,6 +176,19 @@ public class PlayerLifeTests
     }
 
     [Fact]
+    public void A_renamed_life_keeps_its_hp_and_reports_to_the_run_under_the_new_id()
+    {
+        var life = Life(id: P2);
+        life.TakeDamage(40, 150, null);
+        var run = Run(3, P1);
+        life.UseId(P1);
+        Assert.Equal(P1, life.PlayerId);
+        Assert.Equal(60, life.Hp);
+        Kill(life, 200, run);
+        Assert.True(run.StatsOf(P1)!.IsDead);
+    }
+
+    [Fact]
     public void A_running_run_that_does_not_know_the_player_is_reported()
     {
         var life = Life(id: P2);

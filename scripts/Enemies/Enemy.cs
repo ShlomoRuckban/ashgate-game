@@ -278,13 +278,19 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <paramref name="tree"/> (the defaults with no player). Kept by the kind, so only the first call per body and
     /// player data runs the check.
     /// </summary>
+    /// <summary>The player with the lowest entity id, leaving out any that hasn't entered the tree yet (id 0).</summary>
+    internal static PlayerController? FirstPlayer(System.Collections.Generic.IEnumerable<Node> players)
+    {
+        PlayerController? first = null;
+        foreach (var node in players)
+            if (node is PlayerController { EntityId: not 0 } p && (first is null || p.EntityId < first.EntityId)) first = p;
+        return first;
+    }
+
     public static CheckedBossTuning CheckBoss(BossKindData kind, EnemyTuning body, SceneTree? tree)
     {
         var radius = kind.BodyRadius;
-        PlayerController? first = null;
-        if (tree is not null)
-            foreach (var node in tree.GetNodesInGroup(PlayerController.Group))
-                if (node is PlayerController p && (first is null || p.EntityId < first.EntityId)) first = p;
+        var first = tree is null ? null : FirstPlayer(tree.GetNodesInGroup(PlayerController.Group));
         var rules = first?.AvoidabilityRules(radius) ?? new BossAvoidabilityRules { CasterBodyRadius = radius };
         var result = kind.Checked(body, rules, out var ran);
         if (ran) GD.Print($"[boss] {kind.ResourcePath}: avoidability check took {kind.LastCheckMilliseconds:0} ms");

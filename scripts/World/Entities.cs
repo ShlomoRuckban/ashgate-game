@@ -13,7 +13,9 @@ namespace Ashgate.World;
 /// that id, so its id stays the same when its node changes (a new scene, a new body). Every other node (enemies, dummies,
 /// hazards, projectiles) gets an id from <see cref="EntityIdAuthority"/> on first use and keeps it while it lives. A second
 /// player node entering the tree with a <c>PlayerId</c> another node there holds, or with one outside the player range, gets
-/// an issued id and is no run player (<see cref="IsRunPlayer"/>); the shared id logs one warning per pair of nodes.
+/// an issued id and is no run player (<see cref="IsRunPlayer"/>); the shared id logs one warning per pair of nodes. When the
+/// holder leaves the tree, the first such node still there takes the <c>PlayerId</c> over (a new body added before the old
+/// one is freed).
 /// </summary>
 public static class Entities
 {
@@ -24,6 +26,8 @@ public static class Entities
     private static readonly Dictionary<ulong, ulong> Issued = [];
     private static readonly Dictionary<ulong, GodotObject> ById = [];
     private static readonly Dictionary<long, PlayerController> Holders = [];
+    // In-tree nodes that entered while another node held their PlayerId, in entry order.
+    private static readonly Dictionary<long, List<PlayerController>> Waiting = [];
     private static readonly HashSet<(ulong Holder, ulong Second)> WarnedPairs = [];
     private static int _pruneAt = PruneMin;
 
@@ -56,6 +60,8 @@ public static class Entities
             && holder.PlayerId == playerId)
         {
             var issued = IssuedTo(player);
+            if (!Waiting.TryGetValue(playerId, out var queue)) Waiting[playerId] = queue = [];
+            if (!queue.Contains(player)) queue.Add(player);
             if (WarnedPairs.Add((holder.GetInstanceId(), player.GetInstanceId())))
             {
                 SharedPlayerIdWarnings++;
@@ -64,17 +70,42 @@ public static class Entities
             }
             return issued;
         }
+        return Hold(player, playerId);
+    }
+
+    /// <summary>
+    /// Called by a player node leaving the tree, with the <c>PlayerId</c> it entered with: that id is free, and the first node still in the tree waiting
+    /// for it (entered while this one held it) takes it over (<see cref="PlayerController.TakeEntityId"/>).
+    /// </summary>
+    internal static void ExitPlayer(PlayerController player, long playerId, ulong entityId)
+    {
+        if (Waiting.TryGetValue(playerId, out var queue))
+        {
+            queue.Remove(player);
+            if (queue.Count == 0) Waiting.Remove(playerId);
+        }
+        if (ById.TryGetValue(entityId, out var node) && node == player && EntityIdAuthority.IsPlayer(entityId)) ById.Remove(entityId);
+        if (!Holders.TryGetValue(playerId, out var holder) || holder != player) return;
+        Holders.Remove(playerId);
+        if (queue is null) return;
+        while (queue.Count > 0)
+        {
+            var next = queue[0];
+            queue.RemoveAt(0);
+            if (!GodotObject.IsInstanceValid(next) || !next.IsInsideTree() || next.PlayerId != playerId) continue;
+            if (Issued.Remove(next.GetInstanceId(), out var issued)) ById.Remove(issued);
+            next.TakeEntityId(Hold(next, playerId));
+            break;
+        }
+        if (queue.Count == 0) Waiting.Remove(playerId);
+    }
+
+    private static ulong Hold(PlayerController player, long playerId)
+    {
         Holders[playerId] = player;
         var id = EntityIdAuthority.ForPlayer(playerId);
         ById[id] = player;
         return id;
-    }
-
-    /// <summary>Called by a player node leaving the tree: its <c>PlayerId</c> is free for another node.</summary>
-    internal static void ExitPlayer(PlayerController player, ulong entityId)
-    {
-        if (Holders.TryGetValue(player.PlayerId, out var holder) && holder == player) Holders.Remove(player.PlayerId);
-        if (ById.TryGetValue(entityId, out var node) && node == player && EntityIdAuthority.IsPlayer(entityId)) ById.Remove(entityId);
     }
 
     private static ulong IssuedTo(GodotObject node)

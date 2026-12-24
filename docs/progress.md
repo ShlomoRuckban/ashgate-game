@@ -43,15 +43,29 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Working assumptions** (for #52, each phrased so "yes" accepts):
   1. "After the scene switch" is tested as a player's node replaced by a new node with the same `PlayerId` mid-run; the run's EXP, grade and chests go to the new node. The camera's own player can't be swapped mid-run in a scenario, so the swap is on a second player.
   2. A node with a `PlayerId` below 1 (or above 2^62 − 1) gets an issued id and is left out of the run (before, the run tracked it by instance id).
-  3. A duplicate node still takes hits under its issued id and still picks up drops into the shared inventory; only the run leaves it out.
-  4. A player node that leaves and re-enters the tree keeps its entity id; if its id status changed meanwhile, it keeps the old one and logs a warning.
+  3. A duplicate node still takes hits under its issued id, still picks up drops into the shared inventory, and still feeds the holder's Wrath and MP (they are per `PlayerId`); only the run leaves it out.
+  4. A player node holds its `PlayerId` whenever no other node in the tree does: on entering the tree, or when the holder leaves (the first node still waiting takes it over, review round 1); otherwise it has an issued id. Its life always carries its current entity id, so deaths, damage and revives count under it.
   5. Claims on one tick are now ordered by entity id instead of instance id (ADR 0004's order is unchanged).
 - **Tests:** 14 new Combat cases (`EntityIdAuthorityTests`, `WorldClockGuardTests` with a self-test); scenarios `ground_drop_landed_on_claim_tick` (a sword picked up on the tick it lands: landed tick == claim tick) and `run_rewards_follow_player_id` (two players, a shadow node with player 1's id warns once and stays out of the run, re-entry doesn't warn again, player 2's node is swapped mid-run and the new node gets id 2; each player gets grade S, its run EXP once and its chests). `dungeon_run_resets_combo` now hits an issued id, since id 1 is player 1's own now.
 - **Red first** (`build/m8.6a/redfirst.log`, on bb8f8f9, each revert alone, then restored): the throw's tick from the process frame count, and one tick late, failed the landed-tick scenario; the run started by instance id, a warning on every entry, and the run taking every in-tree player node each failed the run rewards scenario.
 - **Checks run** (through `tools/run-locked.sh`, 0 uncommitted files, logs in the worktree's `build/m8.6a/`): on 6990dd1 (`r2/`): build 0 warnings, 0 errors; import with no `ERROR` lines; unit Online 516, BackendClient 380 (1 skipped), Combat 3144 (1 skipped) passed; scenarios 537 of 537. On bb8f8f9 the scenarios were 536 of 537 (`dungeon_run_resets_combo`, fixed in 6990dd1, a scenario-only change).
 - **Old freeze search** (M6.9 rule, `src/Ashgate.Combat` changed): before on 437a3f6 (`oldsearch-before-437a3f6.log`) and after on bb8f8f9 (`oldsearch-after-bb8f8f9.log`): both passed, 0 jobs differ, fingerprint `CD6DB4376C760B3C`, same per-set numbers.
 - **Cost:** one dictionary lookup per claim, hit and id read; the tables hold one entry per live node that was asked for an id, pruned when they double (estimate, unmeasured).
-- **Hand-offs:** M8.6b: point `WorldClock.Tick` at the server tick, and give the server its own `Entities` (players by `PlayerId`, other entities from the town's id range, M8.5c). M8.6g and M8.6h: the roster and `GroundDrops` claims already key on `PlayerId`.
+- **Hand-offs:**
+  - M8.6b: point `WorldClock.Tick` at the server tick. `Entities` has no way to bind a server-assigned id to a client node, so online the client must take every non-player id from the server and never issue its own.
+  - Join code (M8.2e, M8.5b): set `PlayerId` before adding the node; a change while it is in the tree logs a warning and leaves it out of the run until it enters again.
+  - M8.6h: kill drops land on `hit.Tick` (`Enemy.AnyDied`). Under option B `hit.Tick` can be a past tick, so kill drops would get a back-dated `LandedTick`.
+  - M8.6g and M8.6h: the roster and `GroundDrops` claims already key on `PlayerId`.
+- **Recorded only** (review round 1): two killing hits on the same tick resolve for the lower `PlayerId` (the other is `PassedOver`, with no combo or Wrath); the guard test doesn't look for `GetProcessFrames` or `Time.GetTicks*` (none exist in game code today); some scenarios still pass `Engine.GetPhysicsFrames()` into gameplay `HitEvent`s (`FinalBossScenarios.cs:36`, `MidBossScenarios.cs:140`), which will drift once the clock is the server's; `DungeonRun.cs:352`'s `PlayerId >= 1` check is redundant now (left as is: dead-code cleanup is its own step).
+- **Review round 1** (on d043f6c; test-runner pending its verdict; plan-reviewer READY, its comments 1 and 2 are designer SF1 and SF2, 3 fixed; designer SF1, SF2 and nits 3 to 6 fixed, 7 to 10 recorded above):
+  - A player node's life is renamed with its entity id (`PlayerLife.UseId`), so `EntityId == Life.PlayerId` after every entry.
+  - When the node holding a `PlayerId` leaves the tree, the first node still there that entered while it held the id takes it over (a new body added before the old one is freed; that order still logs the shared-id warning once, so join code should free the old body first).
+  - Setting `PlayerId` while the node is in the tree logs a warning; a `PlayerId` above 2^62 − 1 logs a warning like one below 1 (both now when the node is ready, so body-only nodes warn too).
+  - The boss check's first player leaves out a node with entity id 0 (`Enemy.FirstPlayer`).
+  - The scenario runner keeps the last 4096 warnings for `ScenarioContext.WarningsContaining`.
+  - Tests: 1 new Combat case (`PlayerLifeTests`); scenarios `player_reentry_keeps_one_id`, `player_swap_queue_free_order`, `player_id_warnings`, `first_player_skips_unentered` and `kill_drop_landed_on_hit_tick` (a 1 HP grunt killed by a scripted hit: its drop's landed tick == the hit's tick == the world tick at the hit and at the landing).
+  - Red first: see `build/m8.6a/r3/redfirst.log`.
+  - Checks run: see `build/m8.6a/r3/`.
 
 ## 2026-12-24: M8 third task chat handover
 

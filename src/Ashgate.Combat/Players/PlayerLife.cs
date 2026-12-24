@@ -53,7 +53,10 @@ public sealed class PlayerLife
         Hp = Tuning.MaxHp;
     }
 
-    public ulong PlayerId { get; }
+    public ulong PlayerId { get; private set; }
+
+    /// <summary>Names this life by another id from now on (its body took over its player id, or lost it); HP and state stay.</summary>
+    public void UseId(ulong playerId) => PlayerId = playerId;
 
     public PlayerLifeTuning Tuning { get; }
 

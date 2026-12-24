@@ -87,15 +87,41 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>
     /// Which player's session progress (skills, skillbar, MP, cooldowns; <see cref="SkillSession"/>) this body uses. It
-    /// stays the same across scenes, unlike the node; the one local player is 1 until online play.
+    /// stays the same across scenes, unlike the node; the one local player is 1 until online play. Set it before the node
+    /// enters the tree: the entity id is taken on entering.
     /// </summary>
-    [Export] public long PlayerId { get; set; } = 1;
+    [Export]
+    public long PlayerId
+    {
+        get => _playerId;
+        set
+        {
+            if (value != _playerId && IsInsideTree())
+                GD.PushWarning($"[player] {Name}: PlayerId changed from {_playerId} to {value} while in the tree; it keeps entity id {EntityId} " +
+                               "and is left out of the run until it enters the tree again (set PlayerId before adding the node)");
+            _playerId = value;
+        }
+    }
+
+    private long _playerId = 1;
+    // The PlayerId this node entered the tree with, which Entities holds it under until it leaves.
+    private long _enteredPlayerId;
 
     /// <summary>
     /// The id hit claims, hit events and the run name this player by (<see cref="Entities"/>): its <see cref="PlayerId"/> while
-    /// it is the one node in the tree holding it, else an issued id; 0 before it first enters the tree.
+    /// it is the node in the tree holding it, else an issued id; 0 before it first enters the tree. <see cref="Life"/> always
+    /// carries the same id.
     /// </summary>
     public ulong EntityId { get; private set; }
+
+    /// <summary>Called by <see cref="Entities"/> when this node takes over its <see cref="PlayerId"/> from a node that left.</summary>
+    internal void TakeEntityId(ulong id) => UseEntityId(id);
+
+    private void UseEntityId(ulong id)
+    {
+        EntityId = id;
+        Life.UseId(id);
+    }
 
     /// <summary>How far past this tick's attack motion the ledge probe looks for floor.</summary>
     [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float LedgeProbeMargin { get; set; } = 0.1f;
@@ -515,6 +541,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _Ready()
     {
         AddToGroup(Group);
+        if (PlayerId < 1) GD.PushWarning($"[player] {Name}: PlayerId {PlayerId} is below 1; this player holds no items and is left out of the run");
+        else if (!EntityIdAuthority.IsPlayerIdUsable(PlayerId))
+            GD.PushWarning($"[player] {Name}: PlayerId {PlayerId} is above {EntityIdAuthority.MaxPlayerId}; this player is left out of the run");
         _input = GetNodeOrNull<PlayerInput>(PlayerInputPath);
         if (_input is null)
         {
@@ -546,10 +575,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     public override void _EnterTree()
     {
-        var previous = EntityId;
-        EntityId = Entities.EnterPlayer(this);
-        if (previous != 0 && previous != EntityId)
-            GD.PushWarning($"[player] {Name}: entity id changed from {previous} to {EntityId} on entering the tree again; its life keeps the old id");
+        _enteredPlayerId = PlayerId;
+        UseEntityId(Entities.EnterPlayer(this));
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
         RunState.Started += OnRunStarted;
         // On first entry _Ready sets it (the input is found there); this restores it when the player re-enters the tree.
@@ -571,7 +598,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _separatingFromMovementSkill.Clear();
         if (Local == this) Local = null;
         if (_input is not null) _input.BufferCleared -= DropPendingGuardPress;
-        Entities.ExitPlayer(this, EntityId);
+        Entities.ExitPlayer(this, _enteredPlayerId, EntityId);
     }
 
     /// <summary>A Q press kept through hit-stop is a buffered press too: clearing the input buffer drops it.</summary>
@@ -660,7 +687,6 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch,
             wrathFull: () => progress.Wrath.Gauge.IsFull, movementSkillId: movement.FirstOrDefault());
         progress.Wrath.OnNewBody();
-        if (PlayerId < 1) GD.PushWarning($"[player] {Name}: PlayerId {PlayerId} is below 1; this player holds no items and is left out of the run");
         SyncPassives();
         SyncItems();
         SyncWrath();

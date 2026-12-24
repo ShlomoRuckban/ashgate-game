@@ -268,8 +268,8 @@ public sealed class OnlineServerStopScenario : OnlineScenario
 
 /// <summary>
 /// A raw ENet client (no hello, not this game's client) floods the server with junk: bytes another multiplayer layer
-/// would treat as its own commands ([3], [7]), unknown kinds, and real kinds on the wrong channel or delivery. Every
-/// packet is refused through the throttled log, the engine logs no error, the silent client is force-closed with
+/// would treat as its own commands ([3], [7]; [7] is now also a player request sent before the hello), unknown kinds,
+/// and real kinds on the wrong channel or delivery. Every packet is refused through the throttled log, the engine logs no error, the silent client is force-closed with
 /// nothing left behind, and a normal client is still welcomed.
 /// </summary>
 public sealed class OnlineRawCommandFloodScenario : OnlineScenario
@@ -306,7 +306,11 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
             {
                 // ENet drops unreliable packets as its throttle falls, and the flood's own ack delays can drop it to 0
                 // (measured), so the pings must not depend on it: no deceleration keeps every unreliable packet sent.
-                _raw!.GetPeer(1).ThrottleConfigure(ThrottleIntervalMs, ThrottleAcceleration, 0);
+                var peer = _raw!.GetPeer(1);
+                peer.ThrottleConfigure(ThrottleIntervalMs, ThrottleAcceleration, 0);
+                // That keeps the throttle from falling but doesn't raise it: one the connect already lowered would drop pings.
+                var throttle = (int)peer.GetStatistic(ENetPacketPeer.PeerStatistic.PacketThrottle);
+                if (throttle != ENetPacketPeer.PacketThrottleScale) ScenarioContext.SetupError($"raw client throttle already at {throttle} before the flood");
                 _raw.SetTargetPeer(1);
                 _raw.TransferChannel = 0;
                 _raw.TransferMode = MultiplayerPeer.TransferModeEnum.Reliable;

@@ -214,7 +214,8 @@ public class RewardChestTests
         Assert.Equal(4, chests.Claim(Node1, Final, Holder(Player1)).Count);
         var given = chests.ClaimAll(Final + 30, Holder);
         Assert.Equal(Player2, Assert.Single(given.Keys));
-        Assert.Equal(2, given[Player2].Count);
+        Assert.Equal(2, given[Player2].Given.Count);
+        Assert.Equal(0, given[Player2].RefusedForCap);
         Assert.Equal(2, Holder(Player2).Chests.Count);
         Assert.Equal(4, Holder(Player1).Chests.Count);
         Assert.Empty(chests.ClaimAll(Final + 60, Holder));
@@ -240,8 +241,55 @@ public class RewardChestTests
         var catalog = Catalog();
         var chests = new RunChests(run, Tuning, Table(catalog), catalog, Seed, new Dictionary<ulong, long> { [10] = Player1 });
         var given = chests.ClaimAll(Final, PendingFor);
-        Assert.Equal(4, given[Player1].Count);
+        Assert.Equal(4, given[Player1].Given.Count);
         Assert.Empty(chests.Claim(11, Final, PendingFor(Player1)));
+    }
+
+    [Fact]
+    public void A_claim_past_the_chest_cap_reports_only_the_chests_given_and_counts_the_refused_ones()
+    {
+        // Grade A gives 3 chests; player 1 holds 199 of 200 already, player 2 none.
+        var chests = Chests(Cleared((Node1, 20), (Node2, 20)));
+        var full = PendingFor(Player1);
+        for (var i = 0; i < 199; i++) Assert.Equal(ItemRefusal.None, full.TryAdd(new RewardChest([new(InventoryTests.Ore.Id, Rarity.Uncommon, 1)])));
+        var empty = PendingFor(Player2);
+
+        var given = chests.ClaimAll(Final, id => id == Player1 ? full : empty);
+        var one = Assert.Single(given[Player1].Given);
+        Assert.Equal(2, given[Player1].RefusedForCap);
+        Assert.Equal(200, full.Chests.Count);
+        Assert.Same(one, full.Chests[^1]);
+        Assert.Same(one, Assert.Single(chests.ClaimedChests(Player1)!));
+        Assert.Equal(2, chests.ClaimedRefusedForCap(Player1));
+        Assert.Equal(3, given[Player2].Given.Count);
+        Assert.Equal(0, given[Player2].RefusedForCap);
+        Assert.Null(chests.ClaimedRefusedForCap(99));
+    }
+
+    [Fact]
+    public void Claim_all_on_a_server_skips_a_roster_player_with_no_record_and_the_others_still_get_their_chests()
+    {
+        const ulong node3 = 103;
+        var run = Cleared((Node1, 50), (node3, 50), (Node2, 0));
+        var catalog = Catalog();
+        var roster = new Dictionary<ulong, long> { [Node1] = Player1, [node3] = 3, [Node2] = Player2 };
+        var chests = new RunChests(run, Tuning, Table(catalog), catalog, Seed, roster);
+        ulong seed = 7000;
+        var session = new ItemSession(catalog, () => ++seed);
+        session.StartIds(1);
+        foreach (var id in new[] { Player1, Player2 })
+            Assert.True(session.TryLoad(id, new StoredItems([], [], [], [], new LootRngState(1, 2, 3, 4)), null, out _, out var problem), problem);
+
+        // Player 3 left and was saved before the clear: no record, so no chests, and no throw for the players after them.
+        var given = chests.ClaimAll(Final, session.LoadedPendingChestsFor);
+        Assert.Equal([Player1, Player2], given.Keys.Order());
+        Assert.Equal(4, given[Player1].Given.Count);
+        Assert.Equal(2, given[Player2].Given.Count);
+        Assert.False(chests.HasClaimed(3));
+
+        Assert.Empty(chests.ClaimAll(Final + 1, session.LoadedPendingChestsFor));
+        Assert.Equal(4, session.For(Player1).PendingChests.Chests.Count);
+        Assert.Equal(2, session.For(Player2).PendingChests.Chests.Count);
     }
 
     [Fact]

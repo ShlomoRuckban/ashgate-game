@@ -110,8 +110,12 @@ public sealed class Skillbar
         _slots[slot - 1] = skillId;
         _stamps[slot - 1] = Tree.LearnedStamp(skillId);
         _revision++;
+        Assigned?.Invoke(slot, skillId);
         return SkillbarResult.Done;
     }
+
+    /// <summary>Raised with the slot and the skill after <see cref="Assign"/> put a skill in a slot.</summary>
+    public event Action<int, string>? Assigned;
 
     /// <summary>Empties <paramref name="slot"/>; false when it was already empty or isn't a slot.</summary>
     public bool Clear(int slot)

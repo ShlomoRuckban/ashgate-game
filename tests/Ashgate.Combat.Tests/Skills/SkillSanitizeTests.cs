@@ -656,6 +656,27 @@ public class SkillSanitizeTests
     }
 
     [Fact]
+    public void A_modifier_id_of_64_characters_is_kept_and_one_of_65_drops_its_milestone_with_one_line()
+    {
+        SkillData With(string id) => Lunge with { Milestones = [new() { Rank = 3, Options = [new() { Id = id }, new() { Id = "ok" }] }] };
+        var edge = new string('m', 64);
+        Assert.Equal(edge, With(edge).Sanitized(out var none).Milestones.Single().Options[0].Id);
+        Assert.Empty(none);
+        Assert.Empty(With(edge + "m").Sanitized(out var problems).Milestones);
+        Assert.Single(problems);
+    }
+
+    [Fact]
+    public void A_skill_id_of_64_characters_is_kept_and_one_of_65_falls_back_with_one_line()
+    {
+        string Id(int length) => "warrior." + new string('a', length - "warrior.".Length);
+        Assert.Equal(Id(64), (Lunge with { Id = Id(64), CancelInto = [] }).Sanitized(out var none).Id);
+        Assert.Empty(none);
+        Assert.Equal("skill", (Lunge with { Id = Id(65), CancelInto = [] }).Sanitized(out var problems).Id);
+        Assert.Single(problems);
+    }
+
+    [Fact]
     public void Bad_modifier_values_are_fixed()
     {
         var m = new SkillModifier

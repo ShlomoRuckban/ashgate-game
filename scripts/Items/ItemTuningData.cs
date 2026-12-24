@@ -34,6 +34,9 @@ public partial class ItemTuningData : Resource
     /// <summary>In percent of the Wrath gauge.</summary>
     [Export(PropertyHint.Range, "0,100,1,suffix:%")] public int WrathRollHighCapPercent { get; set; } = Defaults.WrathRollHighCapPercent;
 
+    /// <summary>Most unopened reward chests per player; never above the backend's <c>Items:MaxPendingChests</c> (200).</summary>
+    [Export(PropertyHint.Range, "1,200,1")] public int MaxPendingChests { get; set; } = Defaults.MaxPendingChests;
+
     /// <summary>The values as they are in the file, not sanitized yet.</summary>
     public ItemTuning ToTuning() => new()
     {
@@ -46,5 +49,6 @@ public partial class ItemTuningData : Resource
         RuneBoardSlots = RuneBoardSlots,
         WrathRollLowCapPercent = WrathRollLowCapPercent,
         WrathRollHighCapPercent = WrathRollHighCapPercent,
+        MaxPendingChests = MaxPendingChests,
     };
 }

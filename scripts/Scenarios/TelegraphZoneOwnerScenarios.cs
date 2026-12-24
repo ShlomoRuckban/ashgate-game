@@ -244,6 +244,6 @@ public sealed class ZoneOverSpawningAndDeadEnemiesScenario : Scenario
     private void OnHit(HitEvent hit)
     {
         foreach (var c in _cases)
-            if (hit.TargetId == c.Enemy.GetInstanceId()) c.Hits.Add(hit);
+            if (hit.TargetId == c.Enemy.AsEntityId()) c.Hits.Add(hit);
     }
 }

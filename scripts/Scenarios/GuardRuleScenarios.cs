@@ -59,7 +59,7 @@ public sealed class GuardCancelLoopDpsScenario : Scenario
                 var player = DodgeSetup.Player(ctx);
                 DummySetup.Dummy(ctx).HitReceived += hit =>
                 {
-                    if (hit.AttackerId == player.GetInstanceId()) _hits.Add((_frame, hit.Damage));
+                    if (hit.AttackerId == player.AsEntityId()) _hits.Add((_frame, hit.Damage));
                 };
             }, "dummy against the north wall, the player 1.5 m in front of it facing it")
             .Check(Begin - 1, "the player stands still with the shipped data", ctx =>

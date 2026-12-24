@@ -364,7 +364,7 @@ public sealed class DownAttackHitStopDoesNotExtendDownedScenario : Scenario
                 _launcher = Scripted(ctx, "ScenarioRelaunch", "scenario_relaunch", AttackKind.Launcher, 0);
                 for (var i = 0; i < Strikes; i++)
                     _strikes.Add(Scripted(ctx, $"ScenarioDownStrike{i}", "scenario_down_strike", AttackKind.DownAttack, StrikeHitStop));
-                var ids = _strikes.Select(h => h.GetInstanceId()).ToHashSet();
+                var ids = _strikes.Select(h => h.AsEntityId()).ToHashSet();
                 dummy.HitReceived += hit => { if (ids.Contains(hit.AttackerId)) _scriptedHits.Add(hit); };
             }, "player 1 m in front of the dummy; a scripted launcher and four scripted down attackers on the dummy");
         DownAttackWatch.EveryFrame(s, _w, Begin, Last, Drive);

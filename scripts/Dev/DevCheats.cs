@@ -12,6 +12,7 @@ using Ashgate.Enemies;
 using Ashgate.Items;
 using Ashgate.Run;
 using Ashgate.Skills;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Dev;
@@ -608,7 +609,7 @@ public static class DevCheats
     public static int KillAllEnemies(SceneTree tree)
     {
         if (tree.CurrentScene is not { } scene) return 0;
-        var tick = (long)Engine.GetPhysicsFrames();
+        var tick = WorldClock.Tick;
         var killed = 0;
         foreach (var enemy in EnemiesUnder(scene))
             if (enemy.Kill(tick)) killed++;

@@ -37,8 +37,8 @@ public sealed class RunChests
     /// <param name="catalog">The item list the table was sanitized against.</param>
     /// <param name="runSeed">The run's loot seed.</param>
     /// <param name="roster">
-    /// The run's players by stable <c>PlayerId</c> (1 or more, one entry per player): each one's id in the tracker (the node
-    /// instance id, which changes with each scene) to that <c>PlayerId</c>. Every key must be a player of the tracker; a
+    /// The run's players by stable <c>PlayerId</c> (1 or more, one entry per player): each one's id in the tracker (its entity
+    /// id, which the game makes the <c>PlayerId</c> itself; <see cref="Damage.EntityIdAuthority"/>) to that <c>PlayerId</c>. Every key must be a player of the tracker; a
     /// tracker player left off the roster (a second node of one player) gets nothing. Fixed for the run, so a claim can't
     /// pair a run id with the wrong player.
     /// </param>

@@ -305,10 +305,10 @@ public sealed class HitStopOncePerSwingScenario : Scenario
         AttackWatch.EveryFrame(s, _w, Begin, Last, Drive);
         s.Check(Last, "L3 hit A, then B on a later tick of the same swing", ctx =>
             {
-                ctx.Log($"hits: {string.Join(", ", _hits.Select(h => $"{h.Hit.AttackId}->{(h.Hit.TargetId == _b!.GetInstanceId() ? "B" : "A")}@{h.Hit.Tick} stops {h.Hit.StopsAttacker}"))}");
+                ctx.Log($"hits: {string.Join(", ", _hits.Select(h => $"{h.Hit.AttackId}->{(h.Hit.TargetId == _b!.AsEntityId() ? "B" : "A")}@{h.Hit.Tick} stops {h.Hit.StopsAttacker}"))}");
                 var l3 = _hits.Where(h => h.Hit.AttackId.EndsWith(".L3")).ToList();
-                return _placed && l3.Count == 2 && l3[0].Hit.TargetId == AttackWatch.Dummy(ctx).GetInstanceId()
-                    && l3[1].Hit.TargetId == _b!.GetInstanceId() && l3[1].Hit.Tick > l3[0].Hit.Tick && _hits.Count == 2;
+                return _placed && l3.Count == 2 && l3[0].Hit.TargetId == AttackWatch.Dummy(ctx).AsEntityId()
+                    && l3[1].Hit.TargetId == _b!.AsEntityId() && l3[1].Hit.Tick > l3[0].Hit.Tick && _hits.Count == 2;
             })
             .Check(Last, "only the swing's first landed hit stops the attacker", _ => _hits[0].Hit.StopsAttacker && !_hits[1].Hit.StopsAttacker)
             .Check(Last, "the player's clock held for L3's hit-stop once, not once per target", ctx =>

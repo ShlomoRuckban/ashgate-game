@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -50,7 +51,7 @@ public static class BodyContacts
     }
 
     /// <summary>
-    /// Call after <c>MoveAndSlide</c>: whether the last move ran head on into one of <paramref name="colliders"/> (instance ids)
+    /// Call after <c>MoveAndSlide</c>: whether the last move ran head on into one of <paramref name="colliders"/> (entity ids, <see cref="Entities"/>)
     /// in <paramref name="layers"/>: its contact normal against <paramref name="forward"/> (a ground direction) with a cosine of
     /// at least <paramref name="minCos"/>.
     /// </summary>
@@ -63,7 +64,7 @@ public static class BodyContacts
         {
             // Freed here, not by the GC (see Probe).
             using var hit = body.GetSlideCollision(i);
-            if (hit.GetCollider() is not CollisionObject3D other || (other.CollisionLayer & layers) == 0 || !colliders.Contains(other.GetInstanceId())) continue;
+            if (hit.GetCollider() is not CollisionObject3D other || (other.CollisionLayer & layers) == 0 || !colliders.Contains(Entities.Peek(other))) continue;
             // The unit normal's ground part, not normalized: a near-vertical contact (a body brushed from below) stays short of minCos.
             var normal = hit.GetNormal().Normalized() with { Y = 0 };
             if (normal.Dot(forward) <= -minCos) return true;

@@ -6,6 +6,7 @@ using Ashgate.Combat.Targets;
 using Ashgate.Combat.Telegraphs;
 using Ashgate.Hits;
 using Ashgate.Telegraphs;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -177,7 +178,7 @@ public partial class SparringPost : Node3D
     /// <summary>Perfect guards come from the resolver's events, never from what the client saw.</summary>
     private void OnHitResolved(HitEvent hit)
     {
-        if (hit.AttackerId == GetInstanceId() && hit.Outcome == HitOutcome.PerfectGuard) Stagger();
+        if (hit.AttackerId == Entities.Of(this) && hit.Outcome == HitOutcome.PerfectGuard) Stagger();
     }
 
     /// <summary>

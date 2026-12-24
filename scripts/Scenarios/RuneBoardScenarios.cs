@@ -482,7 +482,7 @@ public sealed class RuneBoardLockedDuringRunScenario : Scenario
             _ids[0] = GearBench.Give(items, "rune.launcher_lift").Id;
             _ids[1] = GearBench.Give(items, "rune.whirl_storm").Id;
             RuneBench.Place(player, _ids[0]);
-            RunState.Start(ResultsBench.Tick, [player.GetInstanceId()], 3);
+            RunState.Start(ResultsBench.Tick, [player.AsEntityId()], 3);
         }, "the launcher rune placed, the whirl rune in the inventory; a run starts")
         .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
         .At(3, ctx =>
@@ -551,7 +551,7 @@ public sealed class RuneBoardLockedLineVisibleScrolledScenario : Scenario
             player.SyncItems();
             var items = GearBench.Items(player);
             for (var i = 0; i < 20; i++) GearBench.Give(items, "rune.launcher_lift");
-            RunState.Start(ResultsBench.Tick, [player.GetInstanceId()], 3);
+            RunState.Start(ResultsBench.Tick, [player.AsEntityId()], 3);
         }, "20 runes in the inventory; a run starts")
         .At(2, ctx => RuneWindowBench.OpenBoard(ctx), "open the skill window on its rune board tab")
         .At(4, ctx =>

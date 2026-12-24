@@ -494,14 +494,14 @@ public sealed class RunStartRefillsMpScenario : Scenario
         var second = run.GetNode<PlayerController>(SecondName);
         var start = run.GetNode<Area3D>("RunStart");
         var (mp1, mp2) = (GearBench.Mp(player), GearBench.Mp(second));
-        var tracked = run.Run is { } tracker && tracker.StatsOf(player.GetInstanceId()) is not null && tracker.StatsOf(second.GetInstanceId()) is not null;
+        var tracked = run.Run is { } tracker && tracker.StatsOf(player.AsEntityId()) is not null && tracker.StatsOf(second.AsEntityId()) is not null;
         var crossed = start.OverlapsBody(second);
         _atStart = $"first {mp1.Current}/{mp1.Max}, second {mp2.Current}/{mp2.Max} at {second.GlobalPosition}, both tracked {tracked}, second on the start {crossed}";
         _refilled = tracked && !crossed && mp1.ItemMax == GearBench.MpHelmMax && mp1.Current == mp1.Max && mp2.Current == mp2.Max && mp2.Max > 0;
         var dead = run.GetNode<PlayerController>(DeadName);
         var mp3 = GearBench.Mp(dead);
-        _deadAtStart = $"dead player living {dead.IsLiving}, tracked {run.Run?.StatsOf(dead.GetInstanceId()) is not null}, MP {mp3.Current}/{mp3.Max}";
-        _deadKeptEmpty = !dead.IsLiving && run.Run?.StatsOf(dead.GetInstanceId()) is not null && mp3.Current < mp3.Max;
+        _deadAtStart = $"dead player living {dead.IsLiving}, tracked {run.Run?.StatsOf(dead.AsEntityId()) is not null}, MP {mp3.Current}/{mp3.Max}";
+        _deadKeptEmpty = !dead.IsLiving && run.Run?.StatsOf(dead.AsEntityId()) is not null && mp3.Current < mp3.Max;
     }
 
     private static void AddPlayer(DungeonRun run, PlayerController like, string name, int playerId, Vector3 at)

@@ -162,7 +162,7 @@ public sealed class DownedDummyHurtboxLiesFlatScenario : Scenario
     {
         var sparks = ctx.Tree.GetNodesInGroup(HitSpark.Group).OfType<HitSpark>().ToList();
         _sparks = sparks.Count;
-        if (sparks.Count == 0 || HitFeedback.TargetBounds(dummy.GetInstanceId()) is not { } bounds) return;
+        if (sparks.Count == 0 || HitFeedback.TargetBounds(dummy.AsEntityId()) is not { } bounds) return;
         var lying = LyingHurtbox.LyingDirection(dummy);
         var face = float.MinValue;
         for (var i = 0; i < 8; i++) face = Mathf.Max(face, (bounds.GetEndpoint(i) - _feet).Dot(lying));
@@ -329,7 +329,7 @@ public sealed class DownedEnemyHitAtHeadEndScenario : Scenario
                 var player = DodgeSetup.Player(ctx);
                 _enemy.HitReceived += hit =>
                 {
-                    if (hit.AttackerId == player.GetInstanceId()) _hits.Add((hit, _state));
+                    if (hit.AttackerId == player.AsEntityId()) _hits.Add((hit, _state));
                 };
                 _launcher = LyingHurtbox.Scripted("scenario_launcher", AttackKind.Launcher, feet + Vector3.Up, new Vector3(1.6f, 1.8f, 1.6f));
                 ctx.Scene.AddChild(_launcher);

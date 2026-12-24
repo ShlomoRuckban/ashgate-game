@@ -287,7 +287,7 @@ public sealed class DungeonRunResetsComboScenario : Scenario
     {
         s.At(0, ctx =>
         {
-            var attacker = ctx.Get<PlayerController>("Player").GetInstanceId();
+            var attacker = ctx.Get<PlayerController>("Player").AsEntityId();
             var combo = Combo(ctx);
             for (var i = 0; i < 3; i++)
                 combo.Counter.Register(new HitEvent(attacker, 1, "scenario_hit", 1, HitOutcome.Hit, i), combo.PlayerTick);
@@ -359,13 +359,13 @@ public sealed class DungeonFirstRoomRealHitScenario : Scenario
         {
             var player = Player(ctx);
             player.GodMode = true;
-            _playerId = player.GetInstanceId();
+            _playerId = player.AsEntityId();
             // 0 (no target) if the player has no working hurtbox: then no hit can match.
             _hurtboxTargetId = player.GetNodeOrNull<Hurtbox>("Hurtbox")?.TargetId ?? 0;
             _listener = hit =>
             {
                 if (_onEnemy is null && hit.AttackerId == _playerId && hit.Outcome == HitOutcome.Hit
-                    && GodotObject.IsInstanceIdValid(hit.TargetId) && GodotObject.InstanceFromId(hit.TargetId) is Enemy)
+                    && World.Entities.Find(hit.TargetId) is Enemy)
                 {
                     _onEnemy = hit;
                     _onEnemyFrame = ctx.Frame;
@@ -393,7 +393,7 @@ public sealed class DungeonFirstRoomRealHitScenario : Scenario
             .Check(Last, "a real left click landed on a grunt: its HP dropped and the combo went up", ctx =>
             {
                 ctx.Log($"hit {_onEnemy?.AttackId} for {_onEnemy?.Damage}: grunt HP {_hpBefore} -> {_hpAfter}, combo {_comboBefore} -> {_comboAfter}");
-                return _onEnemy is { } hit && _target is not null && hit.TargetId == _target.GetInstanceId()
+                return _onEnemy is { } hit && _target is not null && hit.TargetId == _target.AsEntityId()
                     && _hpAfter >= 0 && _hpAfter < _hpBefore && _comboAfter > _comboBefore;
             })
             .Check(Last, "with god mode off, a grunt's swing landed on the player's hurtbox", ctx =>
@@ -493,7 +493,7 @@ public sealed class DungeonRunStateScenario : Scenario
             var run = DungeonBench.Run(ctx);
             var player = DungeonBench.PlayerIn(run)!;
             player.GodMode = true;
-            _playerId = player.GetInstanceId();
+            _playerId = player.AsEntityId();
             _strike = LifeBench.Strike(ctx, "scenario_dungeon_strike", StrikeDamage);
             run.RunStarted += _ =>
             {
@@ -625,7 +625,7 @@ public sealed class DungeonDeadPlayerNoStartScenario : Scenario
                 if (ctx.Frame > ReviveAt && run.Flow.Started && _startFrame < 0)
                 {
                     _startFrame = ctx.Frame;
-                    _tracked = RunState.Current is { } tracker && tracker == run.Run && tracker.StatsOf(player.GetInstanceId()) is not null;
+                    _tracked = RunState.Current is { } tracker && tracker == run.Run && tracker.StatsOf(player.AsEntityId()) is not null;
                 }
             }, "watch");
         s.Check(Last, "the dead player lay on the start trigger with the revive panel open", _ => _deadOnTrigger)

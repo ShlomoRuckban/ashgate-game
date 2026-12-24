@@ -1063,7 +1063,7 @@ public sealed class GruntTurnedRoomScenario : Scenario
             };
             HitPipeline.Instance!.HitResolved += hit =>
             {
-                if (hit.AttackId == GruntBench.SwingId && hit.TargetId == RoomBench.Player(ctx).GetInstanceId() && hit.Outcome == HitOutcome.Hit) _swingHits++;
+                if (hit.AttackId == GruntBench.SwingId && hit.TargetId == RoomBench.Player(ctx).AsEntityId() && hit.Outcome == HitOutcome.Hit) _swingHits++;
             };
         }, "turn the room 70°, the player just inside the trigger");
         _b.EveryFrame(s, 1, Last, ctx =>

@@ -74,7 +74,7 @@ internal sealed class RangedBench
         var player = Player(ctx);
         player.Teleport(at, yaw);
         PlayerMovementScenario.Camera(ctx).SetLook(yaw, Mathf.DegToRad(-22));
-        var playerId = player.GetInstanceId();
+        var playerId = player.AsEntityId();
         _listener = hit =>
         {
             if (hit.AttackId != BoltId) return;
@@ -130,7 +130,7 @@ internal sealed class RangedBench
     {
         if (shot is null || shot.EndFrame >= 0 || shot.Flight.Done) return null;
         var player = Player(ctx);
-        if (Hurtbox.ForTarget(player.GetInstanceId()) is not { } hurtbox || !hurtbox.TryFootprint(out var feet, out _, out var radius)) return null;
+        if (Hurtbox.ForTarget(player.AsEntityId()) is not { } hurtbox || !hurtbox.TryFootprint(out var feet, out _, out var radius)) return null;
         var f = shot.Flight;
         var along = System.Numerics.Vector2.Dot(feet - f.Origin, f.Forward);
         var gap = along - radius - f.Travelled;

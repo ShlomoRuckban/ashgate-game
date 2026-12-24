@@ -2,6 +2,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Combo;
 using Ashgate.Combat.Damage;
 using Ashgate.Controls;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Hits;
@@ -62,8 +63,8 @@ public partial class ComboTracker : Node
         if (_input is null || player is null)
             GD.PushError($"[combo] {Name}: no player at '{PlayerPath}' or no PlayerInput at '{PlayerInputPath}'; the combo won't count");
         if (_pipeline is null) GD.PushError($"[combo] {Name}: no HitPipeline autoload; the combo won't count");
-        // Id 0 is no Godot object, so a counter without a player never counts.
-        Counter = new ComboCounter(player?.GetInstanceId() ?? 0, tuning);
+        // Id 0 is no entity, so a counter without a player never counts.
+        Counter = new ComboCounter(player is null ? 0 : Entities.Of(player), tuning);
         // Dying ends the current combo; the max is kept.
         _player = player as PlayerController;
         if (_player is not null) _player.Died += Counter.EndCombo;

@@ -37,7 +37,7 @@ design.md: "the server decides hits, damage and loot", and `Ashgate.Combat` is s
 ## Consequences
 
 - Every attack needs an `AttackSpec` (id and damage) that the resolver knows; a hitbox registers its own on `_Ready` for now. Before M8 the attack data moves to a format the server can load.
-- Ids are Godot instance ids in solo; M8 replaces them with server entity ids. Nothing in the resolver depends on what an id means.
+- Ids are entity ids the authority assigns (since M8.6a; Godot instance ids before): a player is named by its stable `PlayerId`, every other entity by an id the authority issues from 2^62 up (`EntityIdAuthority`), so a player keeps its id when its node changes. The game's `Entities` hands them out in solo; the dungeon server does in M8. Nothing in the resolver depends on what an id means.
 - A claim whose target is gone, or that fails the activation checks above, is dropped and logged (rate-limited to one line per second, with a count of the rest).
 - An attack id stands for one set of data. Registering the same id with different data is an error in every build, and that hitbox refuses to hit. A skill hit's id stands for its skill data; the per-use numbers come from the use snapshot (above), not from a second registration.
 - A target takes damage, flinches or reacts to a hit only through hit events, so presentation and gameplay can't drift from the resolver.

@@ -89,6 +89,9 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Recorded only (plan-reviewer): `run_rewards_follow_player_id` checks the game's shared-id warning counter rather than the logged line; `LoggedContaining` counts warnings only.
   - Red first (`build/m8.6a/r7/redfirst.log`, on d4166f4): the old skip on `_motor is null` failed `player_swap_keeps_run_death` (deaths 2). Restored.
   - Checks run (through `tools/run-locked.sh`, on d4166f4 with 0 uncommitted files, logs in `build/m8.6a/r7/`): build 0 warnings, 0 errors; import with no `ERROR` lines; unit Online 790, BackendClient 380 (1 skipped), Combat 3149 (1 skipped) passed; scenarios 550 of 550. Nothing in `src/Ashgate.Combat` changed, so no old freeze search.
+- **Review round 4** (on 34fb8d7; plan-reviewer and designer: one should-fix, two nits):
+  - Scenarios `player_takeover_dead_into_out_goes_out_once` and `player_takeover_living_into_out_dies_once`: player 2's new body waits under an issued id, the old body is killed (out in the run, no revives) and freed, and the new body takes id 2 over. Dead first (killed under its issued id) or living, it ends out with `Deaths` 1, one `Died` and one `WentOut`.
+  - The `WentOut` summary says it also fires when a body already dead takes over a player the run counts out; `_motorBuilt` notes that a body without input is never lined up with the run.
 
 ## 2026-12-24: M8.9a The client under Steam's test app 480
 

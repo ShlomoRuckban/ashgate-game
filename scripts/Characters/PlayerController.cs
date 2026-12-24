@@ -144,6 +144,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         }
     }
 
+    // Stays false for a body without input (BuildMotor never runs), so such a body is never lined up with the run.
     private bool _motorBuilt;
 
     /// <summary>How far past this tick's attack motion the ledge probe looks for floor.</summary>
@@ -293,7 +294,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Raised on the tick HP reaches 0 (before <see cref="WentOut"/> when it was the last revive).</summary>
     public event Action? Died;
 
-    /// <summary>Raised when a death used the run's last revive: the player stays out.</summary>
+    /// <summary>
+    /// Raised when a death used the run's last revive, or when a body already dead takes over a player the run counts out:
+    /// the player stays out.
+    /// </summary>
     public event Action? WentOut;
 
     public event Action? Revived;

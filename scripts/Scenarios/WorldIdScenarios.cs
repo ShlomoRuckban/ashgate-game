@@ -608,3 +608,77 @@ public sealed class KillDropLandedOnHitTickScenario : Scenario
             .End(Last);
     }
 }
+
+/// <summary>
+/// A takeover into a player the run counts out (no revives): player 2's new body waits under an issued id while the old one
+/// holds id 2, the old one is killed (out in the run), then freed, and the new body takes id 2 over. It ends out, with one
+/// death and one "out" whatever it was before.
+/// </summary>
+public abstract class PlayerTakeoverIntoOutScenario : Scenario
+{
+    private const int Last = 10;
+    private static readonly Vector3 OldSpot = LifeBench.TestRoomSpot + new Vector3(5, 0, 0);
+    private static readonly Vector3 NewSpot = LifeBench.TestRoomSpot + new Vector3(-5, 0, 0);
+
+    private Hitbox? _killOld, _killNew;
+    private PlayerController? _fresh;
+    private int _died, _wentOut;
+    private string? _beforeTakeover;
+
+    /// <summary>Whether the new body is killed (under its issued id) before it takes the id over.</summary>
+    protected abstract bool NewBodyDeadFirst { get; }
+
+    public override string ScenePath => DungeonBench.TestRoom;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, ctx =>
+        {
+            var player = LifeBench.Player(ctx);
+            DodgeSetup.Place(ctx, LifeBench.TestRoomSpot);
+            var old = PlayerIdBench.AddFull(ctx.Scene, player, "Second", 2, OldSpot);
+            RunState.Start(WorldClock.Tick, [1, 2], 0);
+            _fresh = PlayerIdBench.AddFull(ctx.Scene, player, "SecondNew", 2, NewSpot);
+            _fresh.Died += () => _died++;
+            _fresh.WentOut += () => _wentOut++;
+            if (_fresh.EntityId < EntityIdAuthority.FirstIssued) ScenarioContext.Fail("setup: the new body didn't wait under an issued id");
+            _killOld = LifeBench.Strike(ctx, "scenario_takeover_kill_old", old.Life.MaxHp * 10);
+            _killNew = LifeBench.Strike(ctx, "scenario_takeover_kill_new", _fresh.Life.MaxHp * 10);
+        }, "a run with players 1 and 2 and no revives; player 2's new body waits beside the old one")
+        .At(2, _ =>
+        {
+            if (NewBodyDeadFirst) LifeBench.HitNow(_killNew!, _fresh!);
+        }, "kill the waiting new body (it isn't in the run, so it can be revived)")
+        .At(4, ctx => LifeBench.HitNow(_killOld!, ctx.Get<PlayerController>("Second")), "kill the old body: player 2 is out in the run")
+        .At(6, ctx =>
+        {
+            var old = ctx.Get<PlayerController>("Second");
+            if (RunState.Current?.StatsOf(2) is not { IsOut: true }) ScenarioContext.Fail("setup: player 2 isn't out in the run");
+            _beforeTakeover = $"state {_fresh!.Life.State}, deaths {_fresh.Deaths}";
+            ctx.Scene.RemoveChild(old);
+            old.QueueFree();
+        }, "free the old body: the new one takes id 2 over")
+        .Check(Last, "the new body holds id 2 and is out, with one death and one \"out\"", ctx =>
+        {
+            var f = _fresh!;
+            var seen = $"entity {f.EntityId}, state {f.Life.State}, deaths {f.Deaths}, died {_died}, went out {_wentOut}";
+            ctx.Log($"before the takeover {_beforeTakeover}; after {seen}");
+            var before = NewBodyDeadFirst ? "state Dead, deaths 1" : "state Living, deaths 0";
+            return _beforeTakeover == before && seen == "entity 2, state Out, deaths 1, died 1, went out 1";
+        })
+        .At(Last, _ => RunState.Leave(), "leave the run")
+        .End(Last);
+}
+
+/// <summary>The new body died under its issued id before the takeover: it only goes out.</summary>
+public sealed class PlayerTakeoverDeadIntoOutGoesOutOnceScenario : PlayerTakeoverIntoOutScenario
+{
+    public override string Name => "player_takeover_dead_into_out_goes_out_once";
+    protected override bool NewBodyDeadFirst => true;
+}
+
+/// <summary>The new body is living at the takeover: it dies once and goes out.</summary>
+public sealed class PlayerTakeoverLivingIntoOutDiesOnceScenario : PlayerTakeoverIntoOutScenario
+{
+    public override string Name => "player_takeover_living_into_out_dies_once";
+    protected override bool NewBodyDeadFirst => false;
+}

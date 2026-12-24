@@ -134,7 +134,7 @@ public class InstanceLinkTests
             Assert.Null(outcome.Message);
         }
         // The other member is still held, so its reports pass.
-        Assert.NotNull(link.Receive(Packet(new TokenIssued(i.Roster[1].CharacterId, null)), 3).Message);
+        Assert.NotNull(link.Receive(Packet(new TokenIssued(i.Roster[1].CharacterId, new string('d', Secrets.TextLength))), 3).Message);
     }
 
     [Fact]
@@ -210,10 +210,35 @@ public class InstanceLinkTests
     public void Reports_about_roster_characters_are_handed_on_and_a_ping_is_answered()
     {
         var (link, i) = Linked();
+        link.Receive(Packet(ReadyFor(i)), 1);
         var a = i.Roster[0].CharacterId;
         IMessage[] passed = [new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi")];
         foreach (var m in passed) Assert.Equal(m, link.Receive(Packet(m), 1).Message);
         Assert.Equal(new Pong(4, 9, 12), link.Receive(Packet(new Ping(4, 9)), 12).Reply);
+    }
+
+    [Fact]
+    public void Before_ready_no_token_leave_or_chat_line_is_handed_on()
+    {
+        var (link, i) = Linked();
+        var a = i.Roster[0].CharacterId;
+        foreach (var m in new IMessage[] { new TokenIssued(a, new string('d', Secrets.TextLength)), new PlayerLeft(a, LeaveReason.LeftRun), new PartyChatLine(a, "Rook", "hi") })
+        {
+            var outcome = link.Receive(Packet(m), 1);
+            Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
+            Assert.Null(outcome.Message);
+        }
+        Assert.Equal(InstanceState.Starting, i.State);
+    }
+
+    [Fact]
+    public void A_token_answer_of_none_for_a_held_character_is_refused()
+    {
+        var (link, i) = Linked();
+        link.Receive(Packet(ReadyFor(i)), 1);
+        var outcome = link.Receive(Packet(new TokenIssued(i.Roster[0].CharacterId, null)), 2);
+        Assert.Equal(RefusalReason.UnexpectedMessage, outcome.Refusal);
+        Assert.Null(outcome.Message);
     }
 
     [Fact]

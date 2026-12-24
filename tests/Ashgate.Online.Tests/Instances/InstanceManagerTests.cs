@@ -33,9 +33,11 @@ public class InstanceManagerTests
         m.Start(2);
         Assert.Equal(StartRefusal.AtMaximum, m.TryStart(3, InstanceWorld.Roster(1), 0).Refusal);
 
+        // A maximum above the port count is clamped to it, so the range never runs out first.
         var narrow = InstanceWorld.Manager(Small with { LastPort = 30000 });
+        Assert.Equal(1, narrow.Limits.MaxInstances);
         narrow.Start(1);
-        Assert.Equal(StartRefusal.NoFreePort, narrow.TryStart(2, InstanceWorld.Roster(1), 0).Refusal);
+        Assert.Equal(StartRefusal.AtMaximum, narrow.TryStart(2, InstanceWorld.Roster(1), 0).Refusal);
     }
 
     [Fact]
@@ -70,10 +72,11 @@ public class InstanceManagerTests
     [Fact]
     public void A_start_that_misses_the_timeout_fails_and_frees_its_port_and_characters_only_once_its_process_is_gone()
     {
-        var m = InstanceWorld.Manager(Small with { LastPort = 30000 });
+        var m = InstanceWorld.Manager(Small with { LastPort = 30001 });
         var released = new List<CharacterRelease>();
         m.Released += released.Add;
         var i = m.Start(1, size: 2, tick: 10);
+        Assert.Equal(30000, i.Port);
 
         m.Update(109);
         Assert.Equal(InstanceState.Starting, i.State);
@@ -83,7 +86,9 @@ public class InstanceManagerTests
         Assert.True(i.NeedsStop);
 
         // Still failed but not gone: the port and both characters stay held.
-        Assert.Equal(StartRefusal.NoFreePort, m.TryStart(2, InstanceWorld.Roster(1), 200).Refusal);
+        var other = m.Start(2, tick: 200);
+        Assert.Equal(30001, other.Port);
+        Assert.Equal(StartRefusal.AtMaximum, m.TryStart(3, InstanceWorld.Roster(1), 200).Refusal);
         Assert.All(i.Roster, r => Assert.Same(i, m.HolderOf(r.CharacterId)));
         Assert.False(m.PlayerSaved(i.Id, i.Roster[0].CharacterId, 0));
         Assert.Empty(released);
@@ -93,7 +98,7 @@ public class InstanceManagerTests
         Assert.Equal(InstanceState.Failed, i.State);
         Assert.Equal(i.Roster.Select(r => new CharacterRelease(i.Id, r.CharacterId, false)), released);
         Assert.All(i.Roster, r => Assert.Null(m.HolderOf(r.CharacterId)));
-        Assert.Equal(30000, m.Start(2).Port);
+        Assert.Equal(30000, m.Start(3).Port);
     }
 
     [Fact]
@@ -145,7 +150,8 @@ public class InstanceManagerTests
         var i = m.Start(1, size: 2, tick: 100);
         m.MarkReady(i.Id);
         m.PlayerSaved(i.Id, i.Roster[0].CharacterId, 110);
-        m.Update(165);
+        // Someone is still held: no idle clock yet.
+        m.Update(115);
         Assert.Equal(InstanceState.Ready, i.State);
         m.PlayerSaved(i.Id, i.Roster[1].CharacterId, 120);
         m.Released += released.Add;
@@ -157,6 +163,40 @@ public class InstanceManagerTests
         Assert.True(i.NeedsStop);
         m.ProcessGone(i.Id);
         Assert.Empty(released);
+        Assert.Empty(m.Live);
+    }
+
+    [Fact]
+    public void The_default_exit_timeout_outlasts_the_dungeons_worst_save_chain()
+    {
+        // A thrower flush plus the thrower's save, each up to the 15 s save-settle limit (plan working assumption 17).
+        const int saveSettleTicks = 15 * 60;
+        Assert.True(InstanceLimits.DefaultExitTimeoutTicks > 2 * saveSettleTicks);
+        Assert.Equal(InstanceLimits.DefaultExitTimeoutTicks, new InstanceLimits().Sanitized().ExitTimeoutTicks);
+    }
+
+    [Fact]
+    public void A_throwing_state_handler_leaves_no_character_held_when_the_process_is_gone()
+    {
+        var m = InstanceWorld.Manager(Small);
+        var released = new List<CharacterRelease>();
+        m.Released += released.Add;
+        var i = m.Start(1, size: 2);
+        m.StateChanged += _ => throw new InvalidOperationException("handler bug");
+
+        Assert.Throws<InvalidOperationException>(() => m.ProcessGone(i.Id));
+        Assert.Equal(2, released.Count);
+        Assert.All(i.Roster, r => Assert.Null(m.HolderOf(r.CharacterId)));
+        Assert.Empty(m.Live);
+    }
+
+    [Fact]
+    public void Live_is_a_copy_that_can_be_walked_while_instances_go()
+    {
+        var m = InstanceWorld.Manager(Small);
+        m.Start(1);
+        m.Start(2);
+        foreach (var i in m.Live) m.ProcessGone(i.Id);
         Assert.Empty(m.Live);
     }
 
@@ -277,8 +317,12 @@ public class InstanceManagerTests
         var high = new InstanceLimits { FirstPort = 0, LastPort = 70000, MaxInstances = 1000, StartTimeoutTicks = int.MaxValue }.Sanitized();
         Assert.Equal(InstanceLimits.DefaultFirstPort, high.FirstPort);
         Assert.Equal(InstanceLimits.DefaultLastPort, high.LastPort);
-        Assert.Equal(InstanceLimits.MaxMaxInstances, high.MaxInstances);
+        // 1,000 is clamped to the cap, then to the 20 ports of the default range.
+        Assert.Equal(InstanceLimits.DefaultLastPort - InstanceLimits.DefaultFirstPort + 1, high.MaxInstances);
+        Assert.Equal(InstanceLimits.MaxMaxInstances, new InstanceLimits { FirstPort = 1, LastPort = 1000, MaxInstances = 1000 }.Sanitized().MaxInstances);
         Assert.Equal(InstanceLimits.MaxTicks, high.StartTimeoutTicks);
-        Assert.Equal(new InstanceLimits { FirstPort = 5, LastPort = 5 }, new InstanceLimits { FirstPort = 5, LastPort = 5 }.Sanitized());
+        var one = new InstanceLimits { FirstPort = 5, LastPort = 5 }.Sanitized();
+        Assert.Equal(new InstanceLimits { FirstPort = 5, LastPort = 5, MaxInstances = 1 }, one);
+        Assert.Equal(one, one.Sanitized());
     }
 }

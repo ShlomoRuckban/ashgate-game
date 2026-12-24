@@ -59,7 +59,8 @@ public sealed class InstanceManager
     public event Action<CharacterRelease>? Released;
 
     /// <summary>Instances whose process isn't confirmed gone, in any state.</summary>
-    public IReadOnlyCollection<DungeonInstance> Live => _live.Values;
+    /// <summary>A copy, so a caller may change instances while walking it.</summary>
+    public IReadOnlyCollection<DungeonInstance> Live => [.. _live.Values];
 
     public DungeonInstance? Find(long instanceId) => _live.GetValueOrDefault(instanceId);
 
@@ -155,8 +156,9 @@ public sealed class InstanceManager
         var unsaved = i.ReleaseAll();
         foreach (var c in unsaved) _holders.Remove(c);
         _log?.Invoke($"[instances] {i} process gone; {unsaved.Count} character(s) released unsaved");
-        StateChanged?.Invoke(i);
+        // Every change is made before any handler runs, so a throwing handler can't leave a character held.
         foreach (var c in unsaved) Released?.Invoke(new CharacterRelease(instanceId, c, false));
+        StateChanged?.Invoke(i);
         return true;
     }
 

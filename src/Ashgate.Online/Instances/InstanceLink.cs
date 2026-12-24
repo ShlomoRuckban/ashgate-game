@@ -82,6 +82,10 @@ public sealed class InstanceLink(InstanceManager manager, RefusedPacketLog log, 
             case TokenIssued issued when !instance.Holds(issued.CharacterId):
             case PlayerLeft left when !instance.Holds(left.CharacterId):
             case PartyChatLine line when !instance.Holds(line.SenderCharacterId):
+            // A dungeon can always issue a token for a character it holds, so "none" for one is a fault.
+            case TokenIssued { Token: null }:
+            // Before ready no player is in the dungeon, so no token, leave or line can come from it yet.
+            case TokenIssued or PlayerLeft or PartyChatLine when instance.State == InstanceState.Starting:
             case LinkHello:
                 return Refuse(RefusalReason.UnexpectedMessage, tick);
         }

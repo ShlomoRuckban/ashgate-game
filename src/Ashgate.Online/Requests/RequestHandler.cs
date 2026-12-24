@@ -26,9 +26,12 @@ public sealed class RequestHandler
         ArgumentNullException.ThrowIfNull(player);
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(context);
-        if (!player.TakeRequest(context.Tick, Limits.MaxPerSecond)) return Refused(player, request, RequestRefusal.RateLimited);
+        // The live game grants EXP on the shared LevelProgress, so the item level is caught up here whichever path changed it.
+        var levelMoved = player.CatchUpItemLevel();
+        if (!player.TakeRequest(context.Tick, Limits.MaxPerSecond))
+            return Refused(player, request, RequestRefusal.RateLimited) with { Changed = levelMoved };
         if (player.PlayerFreeze is var frozen and not FreezeReason.None)
-            return Refused(player, request, RequestRefusal.PlayerFrozen) with { Freeze = frozen };
+            return Refused(player, request, RequestRefusal.PlayerFrozen) with { Freeze = frozen, Changed = levelMoved };
 
         var before = Stamp(player);
         var result = request switch
@@ -52,7 +55,7 @@ public sealed class RequestHandler
         };
         var changed = !Stamp(player).Equals(before);
         if (changed) player.Changed();
-        return result with { Revision = player.Revision, Changed = changed };
+        return result with { Revision = player.Revision, Changed = changed || levelMoved };
     }
 
     private static RequestResult Result(ServerPlayer player, PlayerRequest request, RequestRefusal refusal) => new(request.Kind, refusal, player.Revision);

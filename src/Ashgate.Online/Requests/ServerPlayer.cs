@@ -9,7 +9,8 @@ namespace Ashgate.Online.Requests;
 /// The server's own state of one player that requests act on: their items (in the server's <see cref="ItemSession"/>), level,
 /// skill tree, skillbar and enhancement generator, plus what the server froze. <see cref="Revision"/> goes up once for each
 /// request or level change that changed something, so the client can tell a new state from the one it has. Level changes
-/// go through <see cref="AddExp"/> or <see cref="SetLevel"/>, which set the equipment's and rune board's level at once.
+/// go through <see cref="AddExp"/> or <see cref="SetLevel"/>, which set the equipment's and rune board's level at once; a
+/// level changed straight on <see cref="Level"/> reaches them at the player's next request (<see cref="RequestHandler.Handle"/>).
 /// </summary>
 public sealed class ServerPlayer
 {
@@ -38,7 +39,7 @@ public sealed class ServerPlayer
 
     public PlayerItems Items { get; }
 
-    /// <summary>Read it freely; change it only through <see cref="AddExp"/> and <see cref="SetLevel"/>, so the items follow.</summary>
+    /// <summary>Change it through <see cref="AddExp"/> and <see cref="SetLevel"/> so the items follow at once; a change made on it straight is caught up at the next request.</summary>
     public LevelProgress Level { get; }
 
     public SkillTree Tree { get; }
@@ -77,6 +78,18 @@ public sealed class ServerPlayer
         if ((Level.Level, Level.Exp) == before) return;
         SyncItemLevel();
         Changed();
+    }
+
+    /// <summary>
+    /// Gives the equipment and the rune board <see cref="Level"/>'s level if they don't have it yet (a level changed straight on
+    /// the shared <see cref="LevelProgress"/>), raising <see cref="Revision"/>; true when it did.
+    /// </summary>
+    internal bool CatchUpItemLevel()
+    {
+        if (Items.Equipment.Level == Level.Level && Items.RuneBoard.Level == Level.Level) return false;
+        SyncItemLevel();
+        Changed();
+        return true;
     }
 
     private void SyncItemLevel()

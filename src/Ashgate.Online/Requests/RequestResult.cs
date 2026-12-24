@@ -6,8 +6,8 @@ namespace Ashgate.Online.Requests;
 
 /// <summary>
 /// What a request did. <see cref="Refusal"/> is <see cref="RequestRefusal.None"/> when it was done; <see cref="Changed"/> says
-/// whether it changed the player's state (a refused request never does, and some done ones don't, such as putting a skill
-/// in the slot it is already in). <see cref="Revision"/> is the player's revision after it.
+/// whether the player's state changed (a refused request never changes it, and some done ones don't, such as putting a skill
+/// in the slot it is already in; a level the handler caught up first counts too). <see cref="Revision"/> is the player's revision after it.
 /// </summary>
 public sealed record RequestResult(RequestKind Kind, RequestRefusal Refusal, long Revision)
 {

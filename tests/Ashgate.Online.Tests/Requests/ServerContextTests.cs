@@ -88,6 +88,34 @@ public class ServerContextTests
     }
 
     [Fact]
+    public void A_level_gained_straight_on_the_shared_level_progress_reaches_the_items_at_the_next_request()
+    {
+        var w = new RequestWorld();
+        var helm = w.Give(HighHelm);
+        var rune = w.Give(HighRune);
+        var levels = w.Player.Level.Tuning;
+        w.Player.Level.AddExp(levels.ExpToReachFromStart(5));
+        Assert.Equal(5, w.Player.Level.Level);
+        Assert.Equal(0, w.Player.Revision);
+
+        var equip = w.Send(new EquipRequest(helm.Id));
+        Assert.True(equip.Done, equip.Refusal.ToString());
+        Assert.True(equip.Changed);
+        Assert.True(equip.Revision > 0);
+        Assert.Equal(5, PlayerStateMessages.Skills(w.Player).Level);
+        Assert.True(w.Send(new PlaceRuneRequest(rune.Id)).Done);
+
+        // A level gained between requests also moves the revision of a request that changes nothing else.
+        w.Player.Level.AddExp(levels.ExpToReachFromStart(6) - levels.ExpToReachFromStart(5));
+        var revision = w.Player.Revision;
+        var refused = w.Send(new EquipRequest(helm.Id));
+        Assert.False(refused.Done);
+        Assert.True(refused.Changed);
+        Assert.True(refused.Revision > revision);
+        Assert.Equal((6, 6), (w.Items.Equipment.Level, w.Items.RuneBoard.Level));
+    }
+
+    [Fact]
     public void Set_level_moves_the_item_levels_both_ways_and_an_unchanged_level_changes_no_revision()
     {
         var w = new RequestWorld();

@@ -289,8 +289,10 @@ public sealed class DungeonRunResetsComboScenario : Scenario
         {
             var attacker = ctx.Get<PlayerController>("Player").AsEntityId();
             var combo = Combo(ctx);
+            // An issued id: 1 is player 1's own id now, and hits on yourself never count.
+            var target = Combat.Damage.EntityIdAuthority.FirstIssued + 1_000_000;
             for (var i = 0; i < 3; i++)
-                combo.Counter.Register(new HitEvent(attacker, 1, "scenario_hit", 1, HitOutcome.Hit, i), combo.PlayerTick);
+                combo.Counter.Register(new HitEvent(attacker, target, "scenario_hit", 1, HitOutcome.Hit, i), combo.PlayerTick);
         }, "land three hits");
         s.Check(1, "the combo max is 3 before the run", ctx => Combo(ctx).Max == 3 && !DungeonBench.Run(ctx).Flow.Started);
         s.Press(2, InputActions.MoveForward);

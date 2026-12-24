@@ -238,11 +238,12 @@ public class SkillTreeTests
     }
 
     [Fact]
-    public void The_advanced_level_is_data()
+    public void The_advanced_level_stays_at_the_level_the_backend_stores_a_branch_from()
     {
         var tree = new SkillTree(Data with { AdvancedLevel = 12 }, Skills);
-        Assert.Equal(SkillTreeResult.LevelTooLow, tree.ChooseBranch(SkillSection.BranchA, 11));
-        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchA, 12));
+        Assert.Contains(tree.Problems, p => p.Contains(nameof(SkillTreeData.AdvancedLevel)));
+        Assert.Equal(SkillTreeResult.LevelTooLow, tree.ChooseBranch(SkillSection.BranchA, SkillTreeData.StoredAdvancedLevel - 1));
+        Assert.Equal(SkillTreeResult.Done, tree.ChooseBranch(SkillSection.BranchA, SkillTreeData.StoredAdvancedLevel));
     }
 
     [Fact]

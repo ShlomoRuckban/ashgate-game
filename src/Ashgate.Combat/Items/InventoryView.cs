@@ -5,7 +5,7 @@ public sealed record InventorySlotRow(int Slot, ItemInstance? Item, ItemData? De
 
 /// <summary>
 /// One equipment slot as the window shows it: the worn item (null when empty), why it can't be taken off now, and whether it
-/// adds its stats (false while the player's level is below its required level).
+/// adds its stats (false while the player's level is below its required level, and for an unusable stored item).
 /// </summary>
 public sealed record WornSlotRow(string Slot, ItemInstance? Item, ItemData? Definition, ItemRefusal Unequip, bool Counts);
 
@@ -49,7 +49,7 @@ public static class InventoryView
         {
             var item = equipment.In(slot);
             var definition = item is not null && catalog.TryGet(item.DefinitionId, out var d) ? d : null;
-            var counts = item is not null && definition is not null && equipment.Level >= definition.RequiredLevel;
+            var counts = item is not null && definition is not null && !equipment.IsUnusable(slot) && equipment.Level >= definition.RequiredLevel;
             worn.Add(new WornSlotRow(slot, item, definition, equipment.CanUnequip(slot), counts));
         }
         var capped = catalog.Tuning.Capped(equipment.Effects, RuneBoardEffects.None, baseMaxMp).Stats;

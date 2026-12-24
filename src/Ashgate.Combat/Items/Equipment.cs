@@ -8,10 +8,15 @@ namespace Ashgate.Combat.Items;
 /// its item into the inventory slot the new one came from, as one change. <see cref="Effects"/> is the worn items' stats sum
 /// (uncapped: the caller caps it with <see cref="ItemTuning.Capped"/>), recomputed only after a change, which also raises
 /// <see cref="Revision"/> by one. An item whose required level is above <see cref="Level"/> stays worn but adds nothing.
+/// A loaded worn item that doesn't fit the current data stays in its slot as stored (<see cref="IsUnusable"/>: it adds
+/// nothing and can't be taken off or swapped out), and one worn in a slot the data no longer has is kept aside
+/// (<see cref="Outside"/>); both are saved back unchanged.
 /// </summary>
 public sealed class Equipment
 {
     private readonly Dictionary<string, ItemInstance?> _worn = [];
+    private readonly HashSet<string> _unusable = new(StringComparer.Ordinal);
+    private readonly List<StoredWorn> _outside = [];
 
     public Equipment(Inventory inventory, int level = 1)
     {
@@ -42,7 +47,35 @@ public sealed class Equipment
     /// <summary>The item worn in <paramref name="slot"/>, or null (also for an unknown slot).</summary>
     public ItemInstance? In(string slot) => slot is not null && _worn.TryGetValue(slot, out var item) ? item : null;
 
-    internal bool Holds(long id) => _worn.Values.Any(i => i?.Id == id);
+    /// <summary>Stored worn items in slots the data doesn't have: kept as stored, unusable, saved back.</summary>
+    public IReadOnlyList<StoredWorn> Outside => _outside;
+
+    /// <summary>True when the item worn in <paramref name="slot"/> is a stored one that doesn't fit the current data.</summary>
+    public bool IsUnusable(string slot) => slot is not null && _unusable.Contains(slot);
+
+    internal bool Holds(long id) => _worn.Values.Any(i => i?.Id == id) || _outside.Any(o => o.Item.Id == id);
+
+    internal bool HoldsUnusable(long id) => _unusable.Any(slot => _worn[slot]?.Id == id) || _outside.Any(o => o.Item.Id == id);
+
+    /// <summary>Every worn item and every item kept outside, usable or not.</summary>
+    internal IEnumerable<ItemInstance> AllItems() => _worn.Values.OfType<ItemInstance>().Concat(_outside.Select(o => o.Item));
+
+    /// <summary>Wears a loaded item in its known, empty <paramref name="slot"/>, marked unusable when <paramref name="unusable"/>.</summary>
+    internal void Load(string slot, ItemInstance item, bool unusable)
+    {
+        if (!_worn.TryGetValue(slot, out var worn)) throw new ArgumentException($"no equipment slot '{slot}'", nameof(slot));
+        if (worn is not null) throw new InvalidOperationException($"equipment slot '{slot}' is taken already");
+        _worn[slot] = item;
+        if (unusable) _unusable.Add(slot);
+        Changed();
+    }
+
+    /// <summary>Keeps a loaded worn item whose slot the data doesn't have, as stored.</summary>
+    internal void KeepOutside(StoredWorn stored)
+    {
+        _outside.Add(stored);
+        Revision++;
+    }
 
     /// <summary>Why the item in <paramref name="inventorySlot"/> can't be equipped now, or <see cref="ItemRefusal.None"/>.</summary>
     public ItemRefusal CanEquip(int inventorySlot) => CanEquip(inventorySlot, out _);
@@ -63,6 +96,7 @@ public sealed class Equipment
     {
         if (slot is null || !_worn.TryGetValue(slot, out var item)) return ItemRefusal.UnknownEquipmentSlot;
         if (item is null) return ItemRefusal.EmptySlot;
+        if (_unusable.Contains(slot)) return ItemRefusal.Unusable;
         return Inventory.FirstFree < 0 ? ItemRefusal.InventoryFull : ItemRefusal.None;
     }
 
@@ -112,6 +146,7 @@ public sealed class Equipment
         item = null;
         if (slot is null || !_worn.TryGetValue(slot, out var worn)) return ItemRefusal.UnknownEquipmentSlot;
         if (worn is null) return ItemRefusal.EmptySlot;
+        if (_unusable.Contains(slot)) return ItemRefusal.Unusable;
         if (!Inventory.Catalog.TryGet(worn.DefinitionId, out var definition)) return ItemRefusal.UnknownItem;
         if (definition.Kind != ItemKind.Gear) return ItemRefusal.NotGear;
         item = worn with { Level = Math.Clamp(level, 0, Inventory.Catalog.Enhancement.MaxLevel) };
@@ -127,6 +162,8 @@ public sealed class Equipment
         if (!Inventory.Catalog.TryGet(item.DefinitionId, out definition)) return ItemRefusal.UnknownItem;
         if (definition.Kind != ItemKind.Gear) return ItemRefusal.NotGear;
         if (!_worn.ContainsKey(definition.Slot)) return ItemRefusal.UnknownEquipmentSlot;
+        // Equipping swaps the worn item out, and an unusable one must stay where it is.
+        if (_unusable.Contains(definition.Slot)) return ItemRefusal.Unusable;
         return Level < definition.RequiredLevel ? ItemRefusal.LevelTooLow : ItemRefusal.None;
     }
 
@@ -139,10 +176,9 @@ public sealed class Equipment
     private ItemStats Sum()
     {
         var sum = ItemStats.None;
-        foreach (var item in _worn.Values)
+        foreach (var (slot, item) in _worn)
         {
-            // Never skips in practice: items are worn only from the inventory, which admits catalog items only, and the catalog doesn't change.
-            if (item is null || !Inventory.Catalog.TryGet(item.DefinitionId, out var definition)) continue;
+            if (item is null || _unusable.Contains(slot) || !Inventory.Catalog.TryGet(item.DefinitionId, out var definition)) continue;
             if (definition.RequiredLevel <= Level) sum = sum.Plus(item.Stats(definition, Inventory.Catalog.Enhancement));
         }
         return sum;

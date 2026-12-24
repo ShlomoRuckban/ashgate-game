@@ -13,3 +13,4 @@ SetMaxMpCapPercent = 5
 RuneBoardSlots = 9
 WrathRollLowCapPercent = 10
 WrathRollHighCapPercent = 18
+MaxPendingChests = 200

@@ -16,7 +16,13 @@ public sealed partial record ItemData
 
     public const int MaxStackLimit = 9999;
 
-    /// <summary>Lower case segments of letters, digits and underscores joined by dots (<c>gear.iron_sword</c>); unique.</summary>
+    /// <summary>Longest id (the backend stores definition ids of at most 64 characters).</summary>
+    public const int MaxIdLength = 64;
+
+    /// <summary>
+    /// Lower case segments of letters, digits and underscores joined by dots (<c>gear.iron_sword</c>), at most
+    /// <see cref="MaxIdLength"/> characters; unique.
+    /// </summary>
     public string Id { get; init; } = "item";
 
     /// <summary>Placeholder name shown to the player; the id when empty.</summary>
@@ -56,6 +62,9 @@ public sealed partial record ItemData
 
     public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
 
+    /// <summary>A valid id (<see cref="IsValidId"/>) of at most <see cref="MaxIdLength"/> characters: what an item definition's id must be.</summary>
+    public static bool IsValidDefinitionId(string? id) => id is { Length: <= MaxIdLength } && IsValidId(id);
+
     /// <summary>The stats of an instance of this item at <paramref name="rarity"/> (none for materials and runes); an unknown rarity reads as Common.</summary>
     public ItemStats StatsAt(Rarity rarity)
     {
@@ -79,9 +88,9 @@ public sealed partial record ItemData
         var found = new List<string>();
         problems = found;
         item = null;
-        if (!IsValidId(Id))
+        if (!IsValidDefinitionId(Id))
         {
-            found.Add($"item id '{Id}' must be dot-separated lower case segments (letters, digits, _); refused");
+            found.Add($"item id '{Id}' must be dot-separated lower case segments (letters, digits, _) of at most {MaxIdLength} characters; refused");
             return false;
         }
 

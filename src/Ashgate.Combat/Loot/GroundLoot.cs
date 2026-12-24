@@ -138,6 +138,13 @@ public sealed class GroundLoot
     /// <summary>The session's id counter; every inventory that claims or drops here must use this one.</summary>
     public ItemIdAuthority Ids { get; }
 
+    /// <summary>
+    /// What a picked-up item becomes as it arrives in the claimant's bag (player id, item): a server sets it to
+    /// <see cref="ItemSession.Arriving"/>, so an item whose id another live player holds gets a new one. Asked only when the
+    /// whole item is about to be added (a part taken gets a new id or merges anyway). Null: unchanged.
+    /// </summary>
+    public Func<long, ItemInstance, ItemInstance>? Arriving { get; set; }
+
     public GroundLootTuning Tuning { get; }
 
     /// <summary>
@@ -325,7 +332,11 @@ public sealed class GroundLoot
         var refused = new HashSet<long>();
         while (Nearest(claimant, d => !refused.Contains(d.Id)) is { } drop)
         {
-            var result = claim.Inventory.TryAddPart(drop.Item);
+            var arriving = drop.Item;
+            // Only an item taken whole keeps its id (a part gets a new one or merges), and only an add that will succeed may issue one.
+            if (Arriving is not null && claim.Inventory.AddRefusal(arriving) == ItemRefusal.None && claim.Inventory.RoomFor(arriving) >= arriving.Count)
+                arriving = Arriving(claim.PlayerId, arriving);
+            var result = claim.Inventory.TryAddPart(arriving);
             if (!result.Done)
             {
                 refused.Add(drop.Id);
@@ -333,7 +344,8 @@ public sealed class GroundLoot
             }
             var index = _drops.IndexOf(drop);
             if (result.Left is null) _drops.RemoveAt(index);
-            else _drops[index] = drop with { Item = result.Left };
+            // The part left on the floor keeps the drop's own id, also when the part taken got a new one on arrival.
+            else _drops[index] = drop with { Item = drop.Item with { Count = result.Left.Count } };
             return new ClaimOutcome(claim.PlayerId, tick, ClaimResult.Took, drop, result.Taken);
         }
         return new ClaimOutcome(claim.PlayerId, tick, sawUnfit || refused.Count > 0 ? ClaimResult.Full : ClaimResult.Nothing);

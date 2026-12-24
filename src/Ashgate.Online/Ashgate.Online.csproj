@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Ashgate.Combat\Ashgate.Combat.csproj" />
+    <ProjectReference Include="..\Ashgate.BackendClient\Ashgate.BackendClient.csproj" />
   </ItemGroup>
 </Project>

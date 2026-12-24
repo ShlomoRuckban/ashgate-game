@@ -6,6 +6,9 @@ public sealed record OnlineLimits
     /// <summary>ENet's most connections one host takes (<c>ENET_PROTOCOL_MAXIMUM_PEER_ID</c>); more fails to create the host.</summary>
     public const int EnetMaxClients = 4095;
 
+    /// <summary>Server physics ticks per second, which the tick limits below are counted in.</summary>
+    public const int TicksPerSecond = 60;
+
     public const int DefaultSpareConnections = 4;
     public const int MaxSpareConnections = 64;
     public const int DefaultMaxPeers = 32;

@@ -189,7 +189,7 @@ public partial class ClientConnection : Node
     private void OnConnectionFailed()
     {
         Close();
-        // The player already quit: the cancelled connect isn't a failure to show.
+        // Defensive: a quit closes the peer at once, so no failure should follow it; if one does, it isn't shown.
         if (Status == ConnectionStatus.Closed) return;
         GD.Print($"{Tag} the server could not be reached");
         SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);

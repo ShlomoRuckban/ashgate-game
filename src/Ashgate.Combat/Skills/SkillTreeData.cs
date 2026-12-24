@@ -49,8 +49,11 @@ public sealed record SkillTreeData
 
     public string ClassId { get; init; } = "warrior";
 
-    /// <summary>The level the advanced branch can be chosen from (design.md, Leveling: level 10).</summary>
-    public int AdvancedLevel { get; init; } = 10;
+    /// <summary>The only level the data may give <see cref="AdvancedLevel"/>: the backend stores a branch only from level 10.</summary>
+    public const int StoredAdvancedLevel = 10;
+
+    /// <summary>The level the advanced branch can be chosen from (design.md, Leveling: level 10); must be <see cref="StoredAdvancedLevel"/>.</summary>
+    public int AdvancedLevel { get; init; } = StoredAdvancedLevel;
 
     /// <summary>Skill points an unlock or a rank-up costs.</summary>
     public int PointsPerRank { get; init; } = 1;
@@ -89,7 +92,12 @@ public sealed record SkillTreeData
             return fallback;
         }
 
-        var advancedLevel = Range(AdvancedLevel, 1, LevelTuning.LevelCap, d.AdvancedLevel, nameof(AdvancedLevel));
+        var advancedLevel = AdvancedLevel;
+        if (advancedLevel != StoredAdvancedLevel)
+        {
+            found.Add($"{nameof(AdvancedLevel)} {advancedLevel} must be {StoredAdvancedLevel} (the backend stores a branch only from there); using {StoredAdvancedLevel}");
+            advancedLevel = StoredAdvancedLevel;
+        }
         var pointsPerRank = Range(PointsPerRank, 1, MaxPointsPerRank, d.PointsPerRank, nameof(PointsPerRank));
 
         var byId = new Dictionary<string, SkillData>(StringComparer.Ordinal);

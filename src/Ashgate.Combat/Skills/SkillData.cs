@@ -107,6 +107,9 @@ public sealed record SkillData
 
     private static readonly Regex ModifierIdPattern = new(@"^(?![rh]\d+$)[a-z0-9_]+$", RegexOptions.CultureInvariant);
 
+    /// <summary>Longest skill id or modifier id: the backend refuses a skill write carrying a longer one.</summary>
+    public const int MaxIdLength = 64;
+
     /// <summary>Unique id, also the start of every attack id the skill's hits get.</summary>
     public string Id { get; init; } = "skill";
 
@@ -597,8 +600,8 @@ public sealed record SkillData
         var found = new List<string>();
         limits = (limits ?? new SkillLimits()).Sanitized(out var limitProblems);
         found.AddRange(limitProblems.Select(line => $"limits: {line}"));
-        var id = Id is not null && IdPattern.IsMatch(Id) ? Id : d.Id;
-        if (id != Id) found.Add($"{nameof(Id)} '{Id}' must be dot-separated lower case segments (letters, digits, _), none like r3 or h1; using '{id}'");
+        var id = Id is { Length: <= MaxIdLength } && IdPattern.IsMatch(Id) ? Id : d.Id;
+        if (id != Id) found.Add($"{nameof(Id)} '{Id}' must be dot-separated lower case segments (letters, digits, _) of at most {MaxIdLength} characters, none like r3 or h1; using '{id}'");
 
         void Add(string line) => found.Add($"{id} {line}");
 
@@ -942,10 +945,10 @@ public sealed record SkillData
                 continue;
             }
             var sanitized = options.Select(o => SanitizeModifier(o, $"milestone rank {m.Rank}", Add, HitList)).ToList();
-            var duplicate = sanitized.FirstOrDefault(o => !ModifierIdPattern.IsMatch(o.Id) || modifierIds.Contains(o.Id) || sanitized.Count(x => x.Id == o.Id) > 1);
+            var duplicate = sanitized.FirstOrDefault(o => o.Id.Length > MaxIdLength || !ModifierIdPattern.IsMatch(o.Id) || modifierIds.Contains(o.Id) || sanitized.Count(x => x.Id == o.Id) > 1);
             if (duplicate is not null)
             {
-                Add($"milestone rank {m.Rank} modifier id '{duplicate.Id}' must be unique in the skill and lower case letters, digits and _ (not like r3 or h1); dropped");
+                Add($"milestone rank {m.Rank} modifier id '{duplicate.Id}' must be unique in the skill and at most {MaxIdLength} lower case letters, digits and _ (not like r3 or h1); dropped");
                 continue;
             }
             if (milestones.Count == limits.MaxMilestones)

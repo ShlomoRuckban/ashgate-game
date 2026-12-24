@@ -9,8 +9,8 @@ namespace Ashgate.Combat.Items;
 /// </summary>
 public sealed record EnhancementTuning
 {
-    /// <summary>Highest <see cref="MaxLevel"/>.</summary>
-    public const int MaxMaxLevel = 50;
+    /// <summary>Highest <see cref="MaxLevel"/> (the backend stores enhancement levels up to 20).</summary>
+    public const int MaxMaxLevel = 20;
 
     /// <summary>Highest <see cref="LevelLossFromTarget"/> (anything above <see cref="MaxLevel"/> means a failure never costs a level).</summary>
     public const int MaxLevelLossFromTarget = 1000;
@@ -79,7 +79,7 @@ public sealed record EnhancementTuning
 
         var maxLevel = Range(MaxLevel, 1, MaxMaxLevel, d.MaxLevel, nameof(MaxLevel));
         var materialId = MaterialId;
-        if (!ItemData.IsValidId(materialId))
+        if (!ItemData.IsValidDefinitionId(materialId))
         {
             found.Add($"{nameof(MaterialId)} '{materialId}' is not a valid item id; using '{d.MaterialId}'");
             materialId = d.MaterialId;

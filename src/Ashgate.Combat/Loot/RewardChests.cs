@@ -7,9 +7,13 @@ namespace Ashgate.Combat.Loot;
 /// <summary>One reward chest: its contents, rolled when the run's grade became final, shown and given when it is opened.</summary>
 public sealed record RewardChest(IReadOnlyList<LootDrop> Contents);
 
+/// <summary>What one player's claim gave: the chests added to their pending chests, and how many the cap refused.</summary>
+public sealed record ChestClaim(IReadOnlyList<RewardChest> Given, int RefusedForCap);
+
 /// <summary>
 /// The reward chests of one dungeon run: once the grade is final, each player of a cleared run gets the chest count of their
-/// own final grade, also a player who was out of revives at the clear or has left the scene; a failed run gives none. Each
+/// own final grade, also a player who was out of revives at the clear or has left the scene while their record is still
+/// held (on a server, one saved and gone by the claim gets none: <see cref="ClaimAll"/> skips them); a failed run gives none. Each
 /// player's chests are rolled from the chest table with that player's own generator, seeded from the run's loot seed and
 /// the stable <c>PlayerId</c> (<see cref="LootStream.Chest"/>), so one player's chests never depend on another's. Claimed
 /// once per player, straight into that player's <see cref="PendingChests"/>. Create one per run, with that run's tracker
@@ -25,7 +29,7 @@ public sealed class RunChests
     private readonly Dictionary<ulong, long> _roster;
     private readonly Dictionary<long, Claimed> _claimed = [];
 
-    private sealed record Claimed(GradeReport Report, IReadOnlyList<RewardChest> Chests);
+    private sealed record Claimed(GradeReport Report, IReadOnlyList<RewardChest> Chests, int RefusedForCap);
 
     /// <param name="tracker">The run's tracker; the grades are read from it.</param>
     /// <param name="tuning">The dungeon's sanitized grade tuning (the chest count per grade).</param>
@@ -112,8 +116,11 @@ public sealed class RunChests
     /// <summary>True once the player with this stable <c>PlayerId</c> has claimed.</summary>
     public bool HasClaimed(long playerId) => _claimed.ContainsKey(playerId);
 
-    /// <summary>What the player's claim gave, or null before they claimed.</summary>
+    /// <summary>What the player's claim gave (the chests added, not those the cap refused), or null before they claimed.</summary>
     public IReadOnlyList<RewardChest>? ClaimedChests(long playerId) => _claimed.GetValueOrDefault(playerId)?.Chests;
+
+    /// <summary>How many of the player's rolled chests the cap refused (<see cref="ItemRefusal.ChestCap"/>), or null before they claimed.</summary>
+    public int? ClaimedRefusedForCap(long playerId) => _claimed.GetValueOrDefault(playerId)?.RefusedForCap;
 
     /// <summary>
     /// The overall grade the player's chests were counted from, or null before they claimed. A late event can still change
@@ -127,8 +134,9 @@ public sealed class RunChests
     /// <summary>
     /// Claims the chests of the roster player <paramref name="runPlayerId"/> (the tracker's id; the stable id comes from the
     /// roster), the first time it is asked once the grade is final on <paramref name="worldTick"/>, and adds them to
-    /// <paramref name="into"/>. Gives nothing and claims nothing before the grade is final (running, failed, or still open),
-    /// for a player not on the roster, or a second time.
+    /// <paramref name="into"/>. Returns the chests added; one past <paramref name="into"/>'s cap isn't given and is counted in
+    /// <see cref="ClaimedRefusedForCap"/>. Gives nothing and claims nothing before the grade is final (running, failed, or
+    /// still open), for a player not on the roster, or a second time.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="into"/> belongs to another player.</exception>
     public IReadOnlyList<RewardChest> Claim(ulong runPlayerId, long worldTick, PendingChests into)
@@ -140,27 +148,38 @@ public sealed class RunChests
         var grade = _tracker.FinalGrade(runPlayerId, _tuning);
         if (grade is null) return [];
         var rng = new LootRng(LootRng.Derive(_runSeed, playerId, LootStream.Chest));
-        var chests = new RewardChest[Math.Max(0, grade.Reward.Chests)];
-        for (var i = 0; i < chests.Length; i++) chests[i] = new RewardChest(_table.Roll(rng, _catalog));
-        _claimed.Add(playerId, new Claimed(grade, chests));
-        into.Add(chests);
+        var count = Math.Max(0, grade.Reward.Chests);
+        var given = new List<RewardChest>(count);
+        var refused = 0;
+        for (var i = 0; i < count; i++)
+        {
+            var chest = new RewardChest(_table.Roll(rng, _catalog));
+            if (into.TryAdd(chest) == ItemRefusal.None) given.Add(chest);
+            else refused++;
+        }
+        var chests = given.AsReadOnly();
+        _claimed.Add(playerId, new Claimed(grade, chests, refused));
         return chests;
     }
 
     /// <summary>
     /// <see cref="Claim"/> for every roster player, in the scene or not, each into <paramref name="pendingFor"/>'s holder for
-    /// their stable id. Returns what each player got this call, by stable id (players who got nothing are left out).
+    /// their stable id. A player it gives no holder for (null: a server player saved and gone) is skipped, unclaimed, and the
+    /// others still claim. Returns what each player's claim gave this call, by stable id (players who got nothing and had
+    /// nothing refused are left out).
     /// </summary>
-    public IReadOnlyDictionary<long, IReadOnlyList<RewardChest>> ClaimAll(long worldTick, Func<long, PendingChests> pendingFor)
+    public IReadOnlyDictionary<long, ChestClaim> ClaimAll(long worldTick, Func<long, PendingChests?> pendingFor)
     {
         ArgumentNullException.ThrowIfNull(pendingFor);
-        var given = new Dictionary<long, IReadOnlyList<RewardChest>>();
+        var given = new Dictionary<long, ChestClaim>();
         if (!_tracker.IsGradeFinal(worldTick)) return given;
         foreach (var (runPlayerId, playerId) in _roster)
         {
             if (_claimed.ContainsKey(playerId)) continue;
-            var chests = Claim(runPlayerId, worldTick, pendingFor(playerId));
-            if (chests.Count > 0) given.Add(playerId, chests);
+            if (pendingFor(playerId) is not { } into) continue;
+            var chests = Claim(runPlayerId, worldTick, into);
+            var refused = ClaimedRefusedForCap(playerId) ?? 0;
+            if (chests.Count > 0 || refused > 0) given.Add(playerId, new ChestClaim(chests, refused));
         }
         return given;
     }
@@ -169,8 +188,10 @@ public sealed class RunChests
 /// <summary>
 /// One player's unopened reward chests, kept for the session: claimed chests wait here until they are opened, on the
 /// results panel or later from the inventory window. Opening puts a chest's whole contents into the inventory, or nothing:
-/// a chest that doesn't fit is refused and stays. The session holder must open them only into the owner's own inventory
-/// (<see cref="OwnerId"/>); the inventory doesn't know its player.
+/// a chest that doesn't fit is refused and stays, and so does a loaded chest the current data can't open (an item it doesn't
+/// know or can't hold, more stacks than the inventory has slots, or no rows). The session holder must open them only into the
+/// owner's own inventory (<see cref="OwnerId"/>); the inventory doesn't know its player. At most <see cref="Cap"/> chests are
+/// given; a loaded character keeps every stored chest, even past it.
 /// </summary>
 public sealed class PendingChests
 {
@@ -180,15 +201,20 @@ public sealed class PendingChests
 
     /// <param name="ownerId">The stable <c>PlayerId</c> of the player these chests belong to.</param>
     /// <param name="ids">The session's one id authority; every inventory a chest opens into must use it.</param>
-    public PendingChests(long ownerId, ItemIdAuthority ids)
+    /// <param name="cap">Most chests given (<see cref="ItemTuning.MaxPendingChests"/>); kept to 1 to <see cref="ItemTuning.MaxPendingChestsLimit"/>.</param>
+    public PendingChests(long ownerId, ItemIdAuthority ids, int cap = ItemTuning.MaxPendingChestsLimit)
     {
         ArgumentNullException.ThrowIfNull(ids);
         OwnerId = ownerId;
         _ids = ids;
+        Cap = Math.Clamp(cap, 1, ItemTuning.MaxPendingChestsLimit);
         Chests = _chests.AsReadOnly();
     }
 
     public long OwnerId { get; }
+
+    /// <summary>Most unopened chests this player is given; a chest past it is refused (<see cref="ItemRefusal.ChestCap"/>).</summary>
+    public int Cap { get; }
 
     /// <summary>The unopened chests, oldest first.</summary>
     public IReadOnlyList<RewardChest> Chests { get; }
@@ -197,23 +223,43 @@ public sealed class PendingChests
     public int Revision { get; private set; }
 
     /// <summary>
-    /// Adds the chests not already here or already opened from here (the same chest object), so handing one chest over
-    /// twice can't give its items twice. Returns how many were added. Public because chests loaded from a save come in here
-    /// too, so this guard stays even though claims already deliver each chest once.
+    /// Gives one chest: refused with <see cref="ItemRefusal.ChestCap"/> once <see cref="Cap"/> chests are pending (the caller
+    /// shows the refusal), and with <see cref="ItemRefusal.AlreadyHeld"/> for a chest already here or already opened from here
+    /// (the same chest object), so handing one chest over twice can't give its items twice.
+    /// </summary>
+    public ItemRefusal TryAdd(RewardChest chest)
+    {
+        ArgumentNullException.ThrowIfNull(chest);
+        if (_seen.Contains(chest)) return ItemRefusal.AlreadyHeld;
+        if (_chests.Count >= Cap) return ItemRefusal.ChestCap;
+        _seen.Add(chest);
+        _chests.Add(chest);
+        Revision++;
+        return ItemRefusal.None;
+    }
+
+    /// <summary>
+    /// <see cref="TryAdd"/> for each chest in order: those already here or opened from here are skipped, and those past
+    /// <see cref="Cap"/> aren't given. Returns how many were added.
     /// </summary>
     public int Add(IEnumerable<RewardChest> chests)
     {
         ArgumentNullException.ThrowIfNull(chests);
         var added = 0;
         foreach (var chest in chests)
+            if (TryAdd(chest) == ItemRefusal.None) added++;
+        return added;
+    }
+
+    /// <summary>A loaded character's stored chests, oldest first, all kept (also past <see cref="Cap"/>: nothing stored is dropped).</summary>
+    internal void Load(IEnumerable<RewardChest> chests)
+    {
+        foreach (var chest in chests)
         {
-            ArgumentNullException.ThrowIfNull(chest);
             if (!_seen.Add(chest)) continue;
             _chests.Add(chest);
-            added++;
         }
-        if (added > 0) Revision++;
-        return added;
+        Revision++;
     }
 
     /// <summary>Why opening chest <paramref name="index"/> into <paramref name="inventory"/> would be refused now, or <see cref="ItemRefusal.None"/>.</summary>
@@ -250,6 +296,8 @@ public sealed class PendingChests
         definitions = [];
         if (index < 0 || index >= _chests.Count) return ItemRefusal.NoSuchChest;
         var contents = _chests[index].Contents;
+        // A chest with no rows exists only as a player's blanked read; opening it would give nothing and lose it.
+        if (contents.Count == 0) return ItemRefusal.InvalidItem;
         definitions = new ItemData[contents.Count];
         for (var i = 0; i < contents.Count; i++)
         {
@@ -259,6 +307,10 @@ public sealed class PendingChests
             if (new ItemInstance(1, definitionId, rarity) { Count = count }.Problem(definition) is not null) return ItemRefusal.InvalidItem;
             definitions[i] = definition;
         }
-        return inventory.HasRoomFor(contents.Select(d => (d.DefinitionId, d.Rarity, d.Count))) ? ItemRefusal.None : ItemRefusal.InventoryFull;
+        var rows = contents.Select(d => (d.DefinitionId, d.Rarity, d.Count));
+        if (inventory.HasRoomFor(rows)) return ItemRefusal.None;
+        // A loaded chest may not fit even a bag emptied of all it can move (stored before the bag shrank, or beside unusable
+        // items): making room can't help, so it isn't "full".
+        return inventory.HasRoomOnceEmptied(rows) ? ItemRefusal.InventoryFull : ItemRefusal.Unusable;
     }
 }

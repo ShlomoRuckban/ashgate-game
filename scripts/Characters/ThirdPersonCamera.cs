@@ -1,4 +1,3 @@
-using System.Linq;
 using Ashgate.Controls;
 using Godot;
 
@@ -187,7 +186,7 @@ public partial class ThirdPersonCamera : Node3D, IMouseCapture
         _zoomTarget = Mathf.Clamp(Distance, MinDistance, MaxDistance);
         _probe.Radius = CollisionRadius;
         // Scenarios must neither depend on nor overwrite the player's saved side.
-        LoadSettings(OS.GetCmdlineUserArgs().Contains("--scenario") ? null : CameraSettings.UserPath);
+        LoadSettings(Testing.ScenarioRunner.IsTestRun ? null : CameraSettings.UserPath);
         PublishYaw();
         // A scene loaded under the open menu or console leaves the cursor to them.
         if (!LookBlocked) ApplyMouseMode();

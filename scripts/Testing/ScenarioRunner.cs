@@ -44,6 +44,12 @@ public partial class ScenarioRunner : Node
     private ulong _lastProcessFrame;
     private readonly HashSet<string> _held = [];
 
+    /// <summary>
+    /// True in a scenario run or a scenario listing (a test or tool run): game code then skips the player's own files
+    /// and real services. The one place that tells such a run apart from a game run.
+    /// </summary>
+    public static bool IsTestRun => OS.GetCmdlineUserArgs() is var args && (args.Contains("--scenario") || args.Contains("--list-scenarios"));
+
     public override void _Ready()
     {
         var args = OS.GetCmdlineUserArgs();

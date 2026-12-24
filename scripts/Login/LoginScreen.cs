@@ -39,7 +39,7 @@ public partial class LoginScreen : CanvasLayer
     public Label LoginMessage { get; } = new() { Name = "LoginMessage", AutowrapMode = TextServer.AutowrapMode.WordSmart };
 
     /// <summary>The Steam persona name as a hint, shown only while Steam runs (<see cref="Steam.SteamHost"/>).</summary>
-    public Label SteamHint { get; } = new() { Name = "SteamHint", Visible = false, TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis };
+    public Label SteamHint { get; } = Hint("", "SteamHint");
 
     /// <summary>Into the offline test room; null in release builds.</summary>
     public Button? OfflineButton { get; private set; }
@@ -95,7 +95,6 @@ public partial class LoginScreen : CanvasLayer
         AddToGroup(Group);
         BuildUi();
         ShowSteamHint();
-        Steam.SteamHost.Changed += ShowSteamHint;
         ShowLogin("");
         Input.MouseMode = Input.MouseModeEnum.Visible;
         GD.Print($"[login] login screen ready (offline test room button: {(OfflineButton is null ? "no" : "yes")})");
@@ -111,6 +110,8 @@ public partial class LoginScreen : CanvasLayer
         ReadItems(character);
     }
 
+    public override void _EnterTree() => Steam.SteamHost.Changed += ShowSteamHint;
+
     public override void _ExitTree()
     {
         Steam.SteamHost.Changed -= ShowSteamHint;
@@ -123,6 +124,7 @@ public partial class LoginScreen : CanvasLayer
         var persona = Steam.SteamHost.PersonaName;
         SteamHint.Visible = persona is not null;
         SteamHint.Text = persona is null ? "" : $"Steam: {persona}";
+        SteamHint.TooltipText = persona ?? "";
     }
 
     private void ShowLogin(string message)
@@ -592,6 +594,10 @@ public partial class LoginScreen : CanvasLayer
         var login = Panel(_loginView, 360);
         login.AddChild(Title("Ashgate"));
         login.AddChild(SteamHint);
+        // One line, cut with an ellipsis; the tooltip has the whole name (labels ignore the mouse by default).
+        SteamHint.AutowrapMode = TextServer.AutowrapMode.Off;
+        SteamHint.TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis;
+        SteamHint.MouseFilter = Control.MouseFilterEnum.Pass;
         login.AddChild(NameField);
         login.AddChild(Hint("Dev login. 3 to 16 letters (A-Z, a-z), digits or _. A new name makes a new account."));
         login.AddChild(LoginButton);
@@ -673,9 +679,9 @@ public partial class LoginScreen : CanvasLayer
         return label;
     }
 
-    private static Label Hint(string text)
+    private static Label Hint(string text, string name = "Hint")
     {
-        var label = new Label { Name = "Hint", Text = text, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        var label = new Label { Name = name, Text = text, AutowrapMode = TextServer.AutowrapMode.WordSmart };
         label.AddThemeColorOverride("font_color", new Color(0.62f, 0.62f, 0.66f));
         label.AddThemeFontSizeOverride("font_size", 13);
         return label;

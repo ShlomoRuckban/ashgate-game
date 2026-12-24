@@ -14,7 +14,7 @@ public interface ISteamApi
     /// <summary>Starts Steam for <paramref name="appId"/>. Never throws: any failure comes back as <see cref="SteamStart.Unavailable"/>.</summary>
     SteamStart Start(uint appId);
 
-    /// <summary>Called once a frame while started.</summary>
+    /// <summary>Called once a frame while started. May throw: <see cref="SteamHost"/> then treats Steam as gone.</summary>
     void RunCallbacks();
 
     /// <summary>Called once, after a start that returned Ok.</summary>

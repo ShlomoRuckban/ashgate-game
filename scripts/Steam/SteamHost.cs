@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Ashgate.Testing;
 using Godot;
 
 namespace Ashgate.Steam;
@@ -8,7 +9,8 @@ namespace Ashgate.Steam;
 /// Autoload. Starts Steam once at boot under <see cref="AppIdSetting"/> (Valve's free test app 480 by default) and
 /// logs the result once: the Steam user's id, or "Steam not available" with the reason, after which the game goes on
 /// without Steam (dev login). Only the user id and persona name are read: no achievements, stats, overlay or store
-/// features. A scenario run never touches the real Steam client; scenarios pass a fake to <see cref="Restart"/>.
+/// features. Steam starts only in a windowed run or with <c>-- --steam</c>, never in a test or tool run
+/// (<see cref="ScenarioRunner.IsTestRun"/>); scenarios pass a fake to <see cref="Restart"/>.
 /// </summary>
 public partial class SteamHost : Node
 {
@@ -18,9 +20,14 @@ public partial class SteamHost : Node
     /// <summary>Used when <see cref="AppIdSetting"/> is missing or not a positive whole number: Valve's test app.</summary>
     public const uint DefaultAppId = 480;
 
+    /// <summary>User argument that starts Steam in a headless run.</summary>
+    public const string SteamArg = "--steam";
+
     public const string NotAvailableText = "Steam not available";
 
-    public const string ScenarioRunReason = "scenario run";
+    public const string TestRunReason = "test run";
+
+    public const string HeadlessReason = "headless run without -- --steam";
 
     /// <summary>The last start's result; null before the first.</summary>
     public static SteamStart? Current { get; private set; }
@@ -33,31 +40,57 @@ public partial class SteamHost : Node
     /// <summary>"Steam not available" lines logged by this process (one per failed start).</summary>
     public static int NotAvailableLogs { get; private set; }
 
-    /// <summary>Raised after every start (the boot one included), so a screen already up can show the new state.</summary>
+    /// <summary>"Steam callbacks failed" lines logged by this process (one per start whose callbacks threw).</summary>
+    public static int CallbackFailureLogs { get; private set; }
+
+    /// <summary>Raised after every start (the boot one included) and when callbacks fail, so a screen already up can
+    /// show the new state.</summary>
     public static event Action? Changed;
 
     private static ISteamApi? _api;
+
+    /// <summary>Why this run doesn't start Steam, or null if it does.</summary>
+    public static string? SkipReason(bool testRun, bool headless, bool steamArg) =>
+        testRun ? TestRunReason : headless && !steamArg ? HeadlessReason : null;
 
     public override void _Ready()
     {
         // Callbacks keep flowing while the tree is paused (the system menu).
         ProcessMode = ProcessModeEnum.Always;
-        Restart(OS.GetCmdlineUserArgs().Contains("--scenario") ? null : new SteamworksApi());
+        var skip = SkipReason(ScenarioRunner.IsTestRun, DisplayServer.GetName() == "headless", OS.GetCmdlineUserArgs().Contains(SteamArg));
+        Restart(skip is null ? new SteamworksApi() : null, skip);
     }
 
     public override void _Process(double delta)
     {
-        if (Running) _api?.RunCallbacks();
+        if (!Running || _api is null) return;
+        try
+        {
+            _api.RunCallbacks();
+        }
+        catch (Exception e)
+        {
+            // Steam is treated as gone: no more callbacks, and no shutdown call into a binding that just failed.
+            var reason = $"{e.GetType().Name}: {e.Message}";
+            _api = null;
+            Current = SteamStart.Unavailable(reason);
+            CallbackFailureLogs++;
+            GD.Print($"[steam] Steam callbacks failed ({reason}); going on without Steam");
+            Changed?.Invoke();
+        }
     }
 
     public override void _ExitTree() => Stop();
 
-    /// <summary>Shuts down the current start, if any, and starts <paramref name="api"/>; null means "no Steam in this run".</summary>
-    public static void Restart(ISteamApi? api)
+    /// <summary>
+    /// Shuts down the current start, if any, and starts <paramref name="api"/>; null means "no Steam in this run", for
+    /// <paramref name="skipReason"/> (a test run by default).
+    /// </summary>
+    public static void Restart(ISteamApi? api, string? skipReason = null)
     {
         Stop();
         var appId = AppId();
-        var start = api?.Start(appId) ?? SteamStart.Unavailable(ScenarioRunReason);
+        var start = api?.Start(appId) ?? SteamStart.Unavailable(skipReason ?? TestRunReason);
         _api = start.Ok ? api : null;
         Current = start;
         if (start.Ok)

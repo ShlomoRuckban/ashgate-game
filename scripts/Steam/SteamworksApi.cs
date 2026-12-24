@@ -17,6 +17,7 @@ public sealed class SteamworksApi : ISteamApi
     public const string NativeLibraryName = "steam_api64";
 
     private static bool _resolverSet;
+    private static IntPtr _native;
 
     /// <summary>
     /// Loads the native library from the folder the build and the export put it in (the app base, beside Ashgate.dll),
@@ -41,8 +42,13 @@ public sealed class SteamworksApi : ISteamApi
         NativeLibrary.SetDllImportResolver(typeof(SteamAPI).Assembly, Resolve);
     }
 
-    private static IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath) =>
-        name == NativeLibraryName && TryLoadNative(out var handle) ? handle : IntPtr.Zero;
+    // Kept for the process's life, so later P/Invokes don't search again.
+    private static IntPtr Resolve(string name, Assembly assembly, DllImportSearchPath? searchPath)
+    {
+        if (name != NativeLibraryName) return IntPtr.Zero;
+        if (_native == IntPtr.Zero && TryLoadNative(out var handle)) _native = handle;
+        return _native;
+    }
 
     public SteamStart Start(uint appId)
     {
@@ -50,11 +56,11 @@ public sealed class SteamworksApi : ISteamApi
         try
         {
             SetResolver();
-            // Steam reads the app id from these when the game wasn't launched by Steam, so no steam_appid.txt is
-            // needed beside the exe (the same way Facepunch.Steamworks starts an app).
+            // Steam reads the app id from these, so no steam_appid.txt is needed beside the exe (Facepunch.Steamworks
+            // does the same). Steam sets them itself when it launches the game under a real App ID: those stay.
             var id = appId.ToString(CultureInfo.InvariantCulture);
-            Environment.SetEnvironmentVariable("SteamAppId", id);
-            Environment.SetEnvironmentVariable("SteamGameId", id);
+            SetIfMissing("SteamAppId", id);
+            SetIfMissing("SteamGameId", id);
             var result = SteamAPI.InitEx(out var message);
             if (result != ESteamAPIInitResult.k_ESteamAPIInitResult_OK)
                 return SteamStart.Unavailable(message is { Length: > 0 } ? $"{result}: {message}" : result.ToString());
@@ -68,16 +74,11 @@ public sealed class SteamworksApi : ISteamApi
         }
     }
 
-    public void RunCallbacks()
+    public void RunCallbacks() => SteamAPI.RunCallbacks();
+
+    private static void SetIfMissing(string name, string value)
     {
-        try
-        {
-            SteamAPI.RunCallbacks();
-        }
-        catch (Exception)
-        {
-            // Nothing in the game waits on a callback; a failing pump must not stop the frame.
-        }
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name))) Environment.SetEnvironmentVariable(name, value);
     }
 
     public void Shutdown()

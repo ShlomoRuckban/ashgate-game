@@ -7,7 +7,7 @@ using Godot;
 namespace Ashgate.Scenarios;
 
 /// <summary>An <see cref="ISteamApi"/> that answers with a fixed start and counts the calls.</summary>
-internal sealed class FakeSteamApi(SteamStart answer) : ISteamApi
+internal sealed class FakeSteamApi(SteamStart answer, bool callbacksThrow = false) : ISteamApi
 {
     public int Starts { get; private set; }
     public int Callbacks { get; private set; }
@@ -21,20 +21,30 @@ internal sealed class FakeSteamApi(SteamStart answer) : ISteamApi
         return answer;
     }
 
-    public void RunCallbacks() => Callbacks++;
+    public void RunCallbacks()
+    {
+        Callbacks++;
+        if (callbacksThrow) throw new System.InvalidOperationException("the Steam pipe broke");
+    }
 
     public void Shutdown() => Shutdowns++;
 }
 
 /// <summary>A scenario run (like CI, which has no Steam) boots without Steam, says so once, and the login screen shows no
-/// Steam hint.</summary>
+/// Steam hint. Also the start rule: never in a test or tool run, and headless only with <c>-- --steam</c>.</summary>
 public sealed class SteamNotAvailableScenario : Scenario
 {
     public override string Name => "steam_not_available";
 
     public override void Build(ScenarioScript s) => s
         .Check(0, "Steam isn't running in a scenario run, for the scenario-run reason", _ =>
-            SteamHost.Current is { Ok: false, Reason: SteamHost.ScenarioRunReason } && !SteamHost.Running && SteamHost.PersonaName is null)
+            SteamHost.Current is { Ok: false, Reason: SteamHost.TestRunReason } && !SteamHost.Running && SteamHost.PersonaName is null)
+        .Check(0, "the start rule: never in a test run (even with --steam), headless only with --steam, windowed always", _ =>
+            SteamHost.SkipReason(testRun: true, headless: false, steamArg: true) == SteamHost.TestRunReason
+            && SteamHost.SkipReason(testRun: true, headless: true, steamArg: true) == SteamHost.TestRunReason
+            && SteamHost.SkipReason(testRun: false, headless: true, steamArg: false) == SteamHost.HeadlessReason
+            && SteamHost.SkipReason(testRun: false, headless: true, steamArg: true) is null
+            && SteamHost.SkipReason(testRun: false, headless: false, steamArg: false) is null)
         .Check(0, "'Steam not available' was logged exactly once", _ => SteamHost.NotAvailableLogs == 1)
         .Check(0, "the login view is up without a Steam hint", ctx =>
             ctx.Get<LoginScreen>("LoginScreen") is { Shown: LoginScreen.View.Login, SteamHint.Visible: false })
@@ -59,7 +69,7 @@ public sealed class SteamPersonaHintScenario : Scenario
         .Check(0, "Steam runs as the fake user, asked for app 480", _ =>
             SteamHost.Running && SteamHost.Current?.UserId == UserId && _running is { Starts: 1, AskedAppId: SteamHost.DefaultAppId })
         .Check(0, "the login screen shows the persona name as a hint", ctx =>
-            ctx.Get<LoginScreen>("LoginScreen").SteamHint is { Visible: true, Text: "Steam: Tester" })
+            ctx.Get<LoginScreen>("LoginScreen").SteamHint is { Visible: true, Text: "Steam: Tester", TooltipText: "Tester" })
         .Check(0, "no new 'Steam not available' line", _ => SteamHost.NotAvailableLogs == 1)
         .At(1, _ => _callbacksAt = _running.Callbacks, "note the callback count")
         .Check(11, "callbacks ran once a frame", _ => _running.Callbacks - _callbacksAt == 10)
@@ -70,6 +80,27 @@ public sealed class SteamPersonaHintScenario : Scenario
         .Check(12, "the hint is hidden again", ctx => !ctx.Get<LoginScreen>("LoginScreen").SteamHint.Visible)
         .Check(20, "the failed start gets no callbacks and no shutdown", _ => _failing is { Callbacks: 0, Shutdowns: 0 })
         .End(20);
+}
+
+/// <summary>Callbacks that throw: one "Steam callbacks failed" line, Steam is treated as gone (the hint hides), and the
+/// fake gets no more callbacks and no shutdown call.</summary>
+public sealed class SteamCallbacksFailScenario : Scenario
+{
+    private readonly FakeSteamApi _throwing = new(SteamStart.Running(SteamHost.DefaultAppId, 76561190000000002, "Tester"), callbacksThrow: true);
+
+    public override string Name => "steam_callbacks_fail";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ => SteamHost.Restart(_throwing), "start the fake Steam whose callbacks throw")
+        .Check(0, "Steam runs and the hint shows before the first callback", ctx =>
+            SteamHost.Running && _throwing.Callbacks == 0 && ctx.Get<LoginScreen>("LoginScreen").SteamHint.Visible)
+        .Check(5, "the first callback threw: Steam is gone, logged once, the hint is hidden", ctx =>
+            !SteamHost.Running && SteamHost.CallbackFailureLogs == 1
+            && SteamHost.Current?.Reason == "InvalidOperationException: the Steam pipe broke"
+            && !ctx.Get<LoginScreen>("LoginScreen").SteamHint.Visible)
+        .Check(30, "no further callbacks, no shutdown, still one line", _ =>
+            _throwing is { Callbacks: 1, Shutdowns: 0 } && SteamHost.CallbackFailureLogs == 1)
+        .End(30);
 }
 
 /// <summary>

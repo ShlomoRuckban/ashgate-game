@@ -12,7 +12,8 @@ public readonly record struct PartyMemberState(long Player, MemberPlace Place, b
 /// action takes the server tick and returns why it was refused (<see cref="PartyRefusal.None"/> when done); what it changed
 /// is queued for <see cref="TakeEvents"/>, in the order it happened. Members are kept in join order; when the leader leaves,
 /// the lead passes to the longest-standing connected member, or to a dropped one when nobody else is left. A leader dropped
-/// from a dungeon passes the lead the same way (kept when everyone else is dropped too) and doesn't get it back on reconnect.
+/// from a dungeon passes the lead the same way (kept when everyone else is dropped too) and doesn't get it back on reconnect;
+/// a member reconnecting while the leader is dropped takes the lead.
 /// Player commands are counted against a per-player budget first (<see cref="PartyRefusal.RateLimited"/>, no event).
 /// </summary>
 public sealed class PartyRegistry : IPartyLookup
@@ -246,7 +247,8 @@ public sealed class PartyRegistry : IPartyLookup
 
     /// <summary>
     /// The leader removes <paramref name="target"/> (<c>/remove</c>); during a start the start is cancelled first. No member of the
-    /// party can invite them back for the re-invite cooldown.
+    /// party can invite them back for the re-invite cooldown; that entry goes when the party dissolves (in a party of two the
+    /// removal dissolves it, so there is none).
     /// </summary>
     public PartyRefusal Remove(long leader, long target, long tick)
     {
@@ -280,6 +282,7 @@ public sealed class PartyRegistry : IPartyLookup
         {
             if (party.Solo) return PartyRefusal.PartyStarting;
             if (party.Leader != leader) return PartyRefusal.NotLeader;
+            if (_inDungeon.Contains(leader)) return PartyRefusal.NotInTown;
             if (party.Phase != PartyPhase.Open) return PartyRefusal.PartyStarting;
             if (party.Members.Exists(m => _inDungeon.Contains(m.Player) || m.Dropped)) return PartyRefusal.MembersAway;
             if (party.LastCheckTick is { } last && tick - last < _limits.ReadyCheckCooldownTicks) return PartyRefusal.ReadyCheckCooldown;
@@ -389,12 +392,20 @@ public sealed class PartyRegistry : IPartyLookup
         else RemoveMember(party, player, PartyReason.Disconnected, tick);
     }
 
-    /// <summary>A dropped member is back in the dungeon within its window. False unless the player is a dropped member.</summary>
+    /// <summary>
+    /// A dropped member is back in the dungeon within its window; if the party's leader is dropped, the lead passes to them.
+    /// False unless the player is a dropped member.
+    /// </summary>
     public bool Reconnected(long player)
     {
         if (!_partyOf.TryGetValue(player, out var party) || party.Find(player) is not { Dropped: true } member) return false;
         member.Dropped = false;
         Emit(new PartyEvent(PartyEventKind.Reconnected, PublicId(party), player));
+        if (party.Leader != player && party.Find(party.Leader) is { Dropped: true })
+        {
+            party.Leader = player;
+            Emit(new PartyEvent(PartyEventKind.LeaderChanged, PublicId(party), player));
+        }
         return true;
     }
 

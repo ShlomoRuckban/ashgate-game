@@ -1013,6 +1013,60 @@ public class PartyRegistryTests
     }
 
     [Fact]
+    public void A_disconnect_after_the_hand_off_drops_the_leader_and_passes_the_lead()
+    {
+        Pair(A, B);
+        Pair(A, C);
+        var id = _parties.PartyIdOf(A);
+        Ok(_parties.OpenReadyCheck(A, _tick));
+        foreach (var p in _parties.Roster(id)) Ok(Answer(p, true, _tick));
+        var start = StartOf(id);
+        Assert.True(_parties.BeginLaunch(id, start));
+        Assert.True(_parties.HandOff(id, start));
+        _parties.TakeEvents();
+
+        _parties.Disconnected(A, _tick);
+        Assert.Equal(
+            [new PartyEvent(PartyEventKind.Dropped, id, A), new PartyEvent(PartyEventKind.LeaderChanged, id, B)],
+            _parties.TakeEvents());
+        Assert.Equal(B, _parties.LeaderOf(id));
+    }
+
+    [Fact]
+    public void A_member_reconnecting_while_the_leader_is_dropped_takes_the_lead()
+    {
+        Pair(A, B);
+        Pair(A, C);
+        var id = _parties.PartyIdOf(A);
+        InDungeon(id);
+        _parties.Disconnected(A, _tick);
+        Assert.Equal(B, _parties.LeaderOf(id));
+        _parties.Disconnected(B, _tick);
+        Assert.Equal(C, _parties.LeaderOf(id));
+        _parties.Disconnected(C, _tick);
+        Assert.Equal(C, _parties.LeaderOf(id));
+        _parties.TakeEvents();
+
+        Assert.True(_parties.Reconnected(A));
+        Assert.Equal(
+            [new PartyEvent(PartyEventKind.Reconnected, id, A), new PartyEvent(PartyEventKind.LeaderChanged, id, A)],
+            _parties.TakeEvents());
+        Assert.Equal(A, _parties.LeaderOf(id));
+    }
+
+    [Fact]
+    public void A_leader_in_a_dungeon_cannot_open_a_ready_check()
+    {
+        Pair(A, B);
+        var id = _parties.PartyIdOf(A);
+        InDungeon(id);
+        Assert.Equal(PartyRefusal.NotInTown, _parties.OpenReadyCheck(A, _tick + 10_000));
+        Assert.True(_parties.LeftDungeon(B, true, _tick));
+        Assert.Equal(PartyRefusal.NotInTown, _parties.OpenReadyCheck(A, _tick + 10_000));
+        Assert.Equal(PartyPhase.Open, _parties.PhaseOf(id));
+    }
+
+    [Fact]
     public void Commands_past_the_budget_are_refused_without_an_event_and_the_budget_is_pruned()
     {
         for (var i = 0; i < PartyLimits.DefaultCommandBudget; i++)

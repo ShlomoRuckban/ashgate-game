@@ -40,7 +40,10 @@ public enum PartyRefusal : byte
     NotInTown = 17,
     /// <summary>The other player (invited or inviting) isn't in town.</summary>
     TargetAway = 18,
-    /// <summary>This pair's last invite was declined or ran out too recently.</summary>
+    /// <summary>
+    /// This pair's last invite was declined, ran out or was cancelled by the inviter (left, removed, disconnected, window ended,
+    /// joined a party) too recently, or the invited player was removed from the inviter's party too recently.
+    /// </summary>
     InviteCooldown = 19,
     /// <summary>The player sent more party commands than the budget allows; try again shortly.</summary>
     RateLimited = 20,
@@ -57,7 +60,10 @@ public enum PartyEventKind : byte
     InviteHeld = 2,
     InviteDeclined = 3,
     InviteExpired = 4,
-    /// <summary>The invite is gone for <c>Reason</c> (a side disconnected, or the invited player joined a party).</summary>
+    /// <summary>
+    /// The invite is gone for <c>Reason</c>: a side disconnected; the inviter left, was removed or their reconnect window ended;
+    /// the invited player joined a party or the inviter joined another; or a side entered a dungeon.
+    /// </summary>
     InviteCancelled = 5,
     /// <summary>A new party with <c>Player</c> leading (the inviter); <c>Other</c> joins it next. Never sent for a solo start.</summary>
     Formed = 6,

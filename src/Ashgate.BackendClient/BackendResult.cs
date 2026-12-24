@@ -65,9 +65,11 @@ public class BackendResult
     /// <summary>Field errors from the failure answer's problem body, by field name (mostly an <see cref="BackendFailure.Invalid"/> answer's).</summary>
     public IReadOnlyDictionary<string, string[]> Errors { get; }
 
-    internal static BackendResult Ok(int status) => new(BackendFailure.None, status, null, null);
+    /// <summary>A success with <paramref name="status"/>. Public so a store that stands in for the backend (tests, scenarios) answers the same way.</summary>
+    public static BackendResult Ok(int status) => new(BackendFailure.None, status, null, null);
 
-    internal static BackendResult Fail(BackendFailure failure, int? status, string? message, IReadOnlyDictionary<string, string[]>? errors = null) =>
+    /// <summary>A failure of <paramref name="failure"/>; public for the same reason as <see cref="Ok(int)"/>.</summary>
+    public static BackendResult Fail(BackendFailure failure, int? status, string? message, IReadOnlyDictionary<string, string[]>? errors = null) =>
         new(failure, status, message, errors);
 
     public override string ToString() => IsOk ? $"Ok ({Status})" : $"{Failure} ({Status?.ToString() ?? "no answer"}): {Message}";
@@ -84,8 +86,9 @@ public sealed class BackendResult<T> : BackendResult where T : class
 
     public T? Value { get; }
 
-    internal static BackendResult<T> Ok(T value, int status) => new(value, BackendFailure.None, status, null, null);
+    public static BackendResult<T> Ok(T value, int status) => new(value, BackendFailure.None, status, null, null);
 
-    internal static BackendResult<T> From(BackendResult failed) =>
+    /// <summary>The failure <paramref name="failed"/> with no value.</summary>
+    public static BackendResult<T> From(BackendResult failed) =>
         new(null, failed.Failure, failed.Status, failed.Message, failed.Errors);
 }

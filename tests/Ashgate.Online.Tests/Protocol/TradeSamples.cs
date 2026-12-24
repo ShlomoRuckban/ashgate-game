@@ -21,10 +21,12 @@ internal static class TradeSamples
         new TradeActionMessage(TradeAction.Lock, 0, 3),
         new TradeActionMessage(TradeAction.Confirm, 0, int.MaxValue),
         new TradeActionMessage(TradeAction.Cancel, 0),
-        new TradeViewMessage(0, "Bram", ValueList<ItemInstance>.Empty, ValueList<ItemInstance>.Empty, false, false, false, false),
-        new TradeViewMessage(7, "Bram", new([Item(1), Item(2, "material.ore", 9)]), new([Item(3, level: 4)]), true, false, true, true),
+        new TradeViewMessage(0, 0, "Bram", ValueList<ItemInstance>.Empty, ValueList<ItemInstance>.Empty, false, false, false, false),
+        new TradeViewMessage(7, 3, "Bram", new([Item(1), Item(2, "material.ore", 9)]), new([Item(3, level: 4)]), true, false, true, true),
         new TradeRefusedMessage(TradeRefusal.OutOfRange),
         new TradeRefusedMessage(TradeRefusal.SavesBlocked),
+        new TradeRefusedMessage(TradeRefusal.Stale, TradeAction.Lock),
+        new TradeRefusedMessage(TradeRefusal.OwnBagFull, TradeAction.Confirm),
         new TradeEndedMessage(TradeEnd.Completed),
         new TradeEndedMessage(TradeEnd.SavesBlocked),
     ];
@@ -42,8 +44,8 @@ internal static class TradeSamples
                 new TradeAskedMessage(name),
                 new TradeAnswerMessage(name, true),
                 new TradeActionMessage(TradeAction.Offer, long.MaxValue, int.MaxValue),
-                new TradeViewMessage(int.MaxValue, name, offer, offer, true, true, true, true),
-                new TradeRefusedMessage(TradeRefusal.SavesBlocked),
+                new TradeViewMessage(int.MaxValue, int.MaxValue, name, offer, offer, true, true, true, true),
+                new TradeRefusedMessage(TradeRefusal.SavesBlocked, TradeAction.Withdraw),
                 new TradeEndedMessage(TradeEnd.SavesBlocked),
             ];
         }

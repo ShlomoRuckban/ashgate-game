@@ -9,22 +9,25 @@ namespace Ashgate.Online.Trading;
 /// Trades between two players on one server (plan assumption 11): a request and its answer, then each side offers and
 /// withdraws bag items (not worn gear, placed runes or unusable stored items), both lock (any offer change unlocks both),
 /// both confirm, and the items swap in one step when both bags have room for what they receive once their own offer is
-/// gone; else the confirm is refused with a reason and both sides are unlocked. A lock or confirm names the trade revision
-/// the client saw, so one sent before the other side's last change is refused (<see cref="TradeRefusal.Stale"/>). Items
+/// gone; else the confirm is refused with a reason and both sides are unlocked. A lock or confirm names the offer revision
+/// the client saw, so one sent before the last offer change is refused (<see cref="TradeRefusal.Stale"/>). Items
 /// keep their ids and arrive whole (a stack doesn't merge into stacks of its kind). An offered item is frozen
 /// (<see cref="FreezeReason.Trade"/>), so the item requests refuse to change it, and confirm re-checks every offered item
-/// is still in its slot as offered. Town, position and range come from the caller (<see cref="TradeContext"/>);
+/// is still in its slot as offered. Town, position and range come from the caller (<see cref="TradeContext"/>): a trade
+/// starts within <see cref="TradeLimits.Range"/> and stays open within <see cref="TradeLimits.KeepRange"/>;
 /// <see cref="Watch"/> ends a trade whose sides left town, moved apart or were frozen, and <see cref="Leave"/> ends a
 /// leaving player's. A swap saves both characters in two phases through
 /// <see cref="CharacterSaves.BeginTrade(Guid, Guid, StoredItems, StoredItems, Guid?)"/>: first each record as it was with
 /// the received items added (each given item stays in its slot, the received ones take the free bag slots, then stored
 /// slots past the bag), then both after the swap. A side whose received items needed slots past the bag saves its second
 /// phase first, and a swap that would put both sides' received items past their bags is refused, so a crash anywhere
-/// leaves every traded item in a usable slot of some stored record, twice at worst. Cooldowns and the rate limit count
-/// per character, so a relog (a new player id) doesn't clear them. Not thread-safe (the server's main thread). Cost: a
-/// confirm copies both players' stored items once; <see cref="Watch"/> (each tick) checks each open trade, request and
-/// cooldown once and each rate window (at most <see cref="TradeLimits.MaxActionsPerSecond"/> ticks) of a character that
-/// acted in the last second, copies nothing, and allocates nothing when there are none (estimates, unmeasured).
+/// leaves every traded item in a usable slot of some stored record. A side can't start a trade until its last trade's
+/// saves finished, so an item is in at most two stored records (its giver's and its receiver's). Cooldowns and the rate
+/// limit count per character, so a relog (a new player id) doesn't clear them. Not thread-safe (the server's main
+/// thread). Cost: a confirm copies both players' stored items once; <see cref="Watch"/> (each tick) checks each open
+/// trade, request and cooldown once and drops the old ticks of each character's rate window (at most
+/// <see cref="TradeLimits.MaxActionsPerSecond"/>), copies nothing, and allocates only the list of trades it ended
+/// (estimates, unmeasured).
 /// </summary>
 public sealed class TradeRules
 {
@@ -62,8 +65,11 @@ public sealed class TradeRules
     /// still waiting is replaced, and the same request again changes nothing (<see cref="TradeResult.Repeat"/>: no new
     /// prompt). Refused for a rate limit, the same player, a frozen or busy side, <paramref name="to"/> declining
     /// <paramref name="from"/> within the cooldown, <paramref name="from"/> prompting <paramref name="to"/> again within the
-    /// prompt cooldown (<see cref="TradeRefusal.AskedRecently"/>, also with a request to someone else in between), a place check (<see cref="TradeRefusal.NotInTown"/>,
-    /// <see cref="TradeRefusal.NotInWorld"/>, <see cref="TradeRefusal.OutOfRange"/>) or a side the saves can't trade.
+    /// prompt cooldown (<see cref="TradeRefusal.AskedRecently"/>, also with a request to someone else in between), a place
+    /// check (<see cref="TradeRefusal.NotInTown"/>, <see cref="TradeRefusal.NotInWorld"/>, <see cref="TradeRefusal.OutOfRange"/>,
+    /// at <see cref="TradeLimits.Range"/>) or a side the saves can't trade (also one whose last trade's saves haven't
+    /// finished). When <paramref name="to"/>'s own request to <paramref name="from"/> is waiting, this accepts it: the
+    /// trade opens, with <paramref name="to"/> as its asker (<see cref="TradeResult.Trade"/>).
     /// </summary>
     public TradeResult Request(Trader from, Trader to, TradeContext context)
     {
@@ -72,13 +78,15 @@ public sealed class TradeRules
         ArgumentNullException.ThrowIfNull(context);
         if (!TakeAction(from.CharacterId, context.Tick)) return Refused(TradeRefusal.RateLimited);
         if (from.PlayerId == to.PlayerId || from.CharacterId == to.CharacterId) return Refused(TradeRefusal.SelfTrade);
+        if (CanStart(from, to, context) is var refusal and not TradeRefusal.None) return Refused(refusal);
+        if (_requests.TryGetValue(to.PlayerId, out var theirs) && theirs.To.PlayerId == from.PlayerId && !Expired(theirs, context.Tick))
+            return new TradeResult(TradeRefusal.None, Open(theirs));
         var pair = (from.CharacterId, to.CharacterId);
         if (_declined.TryGetValue(pair, out var declined))
         {
             if (!Over(declined, context.Tick, Limits.DeclineCooldownTicks)) return Refused(TradeRefusal.RecentlyDeclined);
             _declined.Remove(pair);
         }
-        if (CanStart(from, to, context) is var refusal and not TradeRefusal.None) return Refused(refusal);
         if (_requests.TryGetValue(from.PlayerId, out var waiting) && waiting.To.PlayerId == to.PlayerId && !Expired(waiting, context.Tick))
             return new TradeResult(TradeRefusal.None, null) { Repeat = true };
         if (_prompted.TryGetValue(pair, out var prompted))
@@ -108,12 +116,18 @@ public sealed class TradeRules
         }
         // From the answerer's side: the asker is the partner.
         if (CanStart(to, request.From, context) is var refusal and not TradeRefusal.None) return Refused(refusal);
-        _requests.Remove(fromPlayer);
-        _requests.Remove(to.PlayerId);
-        var trade = new Trade(request.From, to);
+        return new TradeResult(TradeRefusal.None, Open(request));
+    }
+
+    // Opens the trade a checked request asks for; both sides' waiting requests go.
+    private Trade Open(TradeRequest request)
+    {
+        _requests.Remove(request.From.PlayerId);
+        _requests.Remove(request.To.PlayerId);
+        var trade = new Trade(request.From, request.To);
         _trades[trade.A.PlayerId] = trade;
         _trades[trade.B.PlayerId] = trade;
-        return new TradeResult(TradeRefusal.None, trade);
+        return trade;
     }
 
     /// <summary>
@@ -156,6 +170,7 @@ public sealed class TradeRules
         player.FreezeItem(itemId, FreezeReason.Trade);
         Unlock(trade);
         trade.Revision++;
+        trade.OfferRevision++;
         return new TradeResult(TradeRefusal.None, trade);
     }
 
@@ -170,17 +185,18 @@ public sealed class TradeRules
         side.Trader.Player.ThawItem(itemId, FreezeReason.Trade);
         Unlock(trade);
         trade.Revision++;
+        trade.OfferRevision++;
         return new TradeResult(TradeRefusal.None, trade);
     }
 
     /// <summary>
-    /// The player locks their side (again: nothing changes). <paramref name="revision"/> is the <see cref="Trade.Revision"/>
-    /// the player saw; another one is refused as <see cref="TradeRefusal.Stale"/>.
+    /// The player locks their side (again: nothing changes). <paramref name="revision"/> is the
+    /// <see cref="Trade.OfferRevision"/> the player saw; another one is refused as <see cref="TradeRefusal.Stale"/>.
     /// </summary>
     public TradeResult Lock(long playerId, int revision, TradeContext context)
     {
         if (Acting(playerId, context, out var trade) is { } refused) return refused;
-        if (trade!.Revision != revision) return Refused(TradeRefusal.Stale, trade);
+        if (trade!.OfferRevision != revision) return Refused(TradeRefusal.Stale, trade);
         var side = trade.SideOf(playerId);
         if (!side.Locked)
         {
@@ -191,8 +207,8 @@ public sealed class TradeRules
     }
 
     /// <summary>
-    /// The player confirms what they saw at <paramref name="revision"/> (another revision: <see cref="TradeRefusal.Stale"/>),
-    /// once both sides locked. The second confirm swaps the items (<see cref="TradeResult.Swap"/>, the trade ends
+    /// The player confirms the offers they saw at <paramref name="revision"/> (another <see cref="Trade.OfferRevision"/>:
+    /// <see cref="TradeRefusal.Stale"/>), once both sides locked. The second confirm swaps the items (<see cref="TradeResult.Swap"/>, the trade ends
     /// <see cref="TradeEnd.Completed"/>) or is refused, nothing moving: a frozen side, a side out of town or range, nothing
     /// offered, an offered item changed (it leaves the offer), a bag without room (after the swap, for the first save phase,
     /// or both bags too full to take the received items in their first phases), or saves that can't take the trade (the
@@ -201,7 +217,7 @@ public sealed class TradeRules
     public TradeResult Confirm(long playerId, int revision, TradeContext context)
     {
         if (Acting(playerId, context, out var trade) is { } refused) return refused;
-        if (trade!.Revision != revision) return Refused(TradeRefusal.Stale, trade);
+        if (trade!.OfferRevision != revision) return Refused(TradeRefusal.Stale, trade);
         if (!trade.A.Locked || !trade.B.Locked) return Refused(TradeRefusal.NotLocked, trade);
         var side = trade.SideOf(playerId);
         if (!trade.PartnerOf(playerId).Confirmed)
@@ -252,9 +268,10 @@ public sealed class TradeRules
     }
 
     /// <summary>
-    /// Once per tick or on movement: ends every open trade whose sides are no longer both in town, in the world and in range,
-    /// were frozen (<see cref="TradeEnd.ReadyCheck"/> for the archway's), or can no longer be saved; drops expired requests,
-    /// cooldowns that passed and rate windows with nothing left in them.
+    /// Once per tick or on movement: ends every open trade whose sides are no longer both in town, in the world and within
+    /// <see cref="TradeLimits.KeepRange"/>, were frozen (<see cref="TradeEnd.ReadyCheck"/> for the archway's), or can no
+    /// longer be saved; drops expired requests, cooldowns that passed and rate windows with nothing left in them. Allocates
+    /// only the list of trades it ended (none: a shared empty list).
     /// </summary>
     public IReadOnlyList<TradeEnded> Watch(TradeContext context)
     {
@@ -269,23 +286,26 @@ public sealed class TradeRules
         foreach (var (pair, at) in _prompted)
             if (Over(at, tick, Limits.PromptCooldownTicks)) _prompted.Remove(pair);
         foreach (var (character, ticks) in _actions)
-            if (ticks.Count == 0 || Over(ticks.Last(), tick, TradeLimits.WindowTicks)) _actions.Remove(character);
-        if (_trades.Count == 0) return [];
-        var ended = new List<TradeEnded>();
-        foreach (var trade in Trades)
         {
-            if (WatchEnd(trade, context) is not { } end) continue;
-            ended.Add(End(trade, end.Reason, end.By));
+            while (ticks.Count > 0 && ticks.Peek() <= tick - TradeLimits.WindowTicks) ticks.Dequeue();
+            if (ticks.Count == 0) _actions.Remove(character);
         }
+        if (_trades.Count == 0) return [];
+        List<TradeEnded>? ended = null;
+        // Each trade is listed under both players; it's looked at under its asker's id only.
+        foreach (var (playerId, trade) in _trades)
+        {
+            if (playerId != trade.A.PlayerId || WatchEnd(trade, context) is not { } end) continue;
+            (ended ??= []).Add(End(trade, end.Reason, end.By));
+        }
+        if (ended is null) return [];
         return ended;
     }
 
     private (TradeEnd Reason, long? By)? WatchEnd(Trade trade, TradeContext context)
     {
-        foreach (var side in new[] { trade.A, trade.B })
-            if (side.Trader.Player.PlayerFreeze is var freeze and not FreezeReason.None)
-                return (freeze == FreezeReason.DungeonStart ? TradeEnd.ReadyCheck : TradeEnd.PlayerFrozen, side.PlayerId);
-        switch (Place(trade.A.Trader, trade.B.Trader, context))
+        if ((Frozen(trade.A) ?? Frozen(trade.B)) is { } frozen) return frozen;
+        switch (Place(trade.A.Trader, trade.B.Trader, context, Limits.KeepRange))
         {
             case TradeRefusal.NotInTown:
                 return (TradeEnd.LeftTown, context.InTown.Contains(trade.A.PlayerId) ? trade.B.PlayerId : trade.A.PlayerId);
@@ -293,6 +313,13 @@ public sealed class TradeRules
                 return (TradeEnd.OutOfRange, null);
         }
         return _saves.CanBeginTrade(trade.A.Trader.CharacterId, trade.B.Trader.CharacterId) ? null : (TradeEnd.SavesBlocked, null);
+
+        static (TradeEnd Reason, long? By)? Frozen(TradeSide side) => side.Trader.Player.PlayerFreeze switch
+        {
+            FreezeReason.None => null,
+            FreezeReason.DungeonStart => (TradeEnd.ReadyCheck, side.PlayerId),
+            _ => (TradeEnd.PlayerFrozen, side.PlayerId),
+        };
     }
 
     // The checks every action in a trade starts with: an open trade (outside one there's no character to count it for),
@@ -312,16 +339,20 @@ public sealed class TradeRules
         if (self.Player.PlayerFreeze != FreezeReason.None) return TradeRefusal.PlayerFrozen;
         if (_trades.ContainsKey(self.PlayerId)) return TradeRefusal.AlreadyTrading;
         if (_trades.ContainsKey(partner.PlayerId) || partner.Player.PlayerFreeze != FreezeReason.None) return TradeRefusal.PartnerBusy;
-        if (Place(self, partner, context) is var place and not TradeRefusal.None) return place;
-        return _saves.CanBeginTrade(self.CharacterId, partner.CharacterId) ? TradeRefusal.None : TradeRefusal.SavesBlocked;
+        if (Place(self, partner, context, Limits.Range) is var place and not TradeRefusal.None) return place;
+        return SavesCanTrade(self.CharacterId, partner.CharacterId) ? TradeRefusal.None : TradeRefusal.SavesBlocked;
     }
 
-    private TradeRefusal Place(Trader a, Trader b, TradeContext context)
+    // A side whose last trade's saves haven't finished can't start another: a chain of unsettled trades could leave an item
+    // in three stored records after a crash (and a blocked save would spread along the chain).
+    private bool SavesCanTrade(Guid a, Guid b) => _saves.CanBeginTrade(a, b) && !_saves.InOpenTrade(a) && !_saves.InOpenTrade(b);
+
+    private static TradeRefusal Place(Trader a, Trader b, TradeContext context, float range)
     {
         if (!context.InTown.Contains(a.PlayerId) || !context.InTown.Contains(b.PlayerId)) return TradeRefusal.NotInTown;
         if (!context.Positions.TryGetValue(a.PlayerId, out var pa) || !context.Positions.TryGetValue(b.PlayerId, out var pb)
             || !Finite(pa) || !Finite(pb)) return TradeRefusal.NotInWorld;
-        return Vector3.DistanceSquared(pa, pb) <= Limits.Range * Limits.Range ? TradeRefusal.None : TradeRefusal.OutOfRange;
+        return Vector3.DistanceSquared(pa, pb) <= range * range ? TradeRefusal.None : TradeRefusal.OutOfRange;
 
         static bool Finite(Vector3 v) => float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);
     }
@@ -341,10 +372,14 @@ public sealed class TradeRules
         var partner = confirming == trade.A ? trade.B : trade.A;
         if (trade.A.Trader.Player.PlayerFreeze != FreezeReason.None || trade.B.Trader.Player.PlayerFreeze != FreezeReason.None)
             return confirming.Trader.Player.PlayerFreeze != FreezeReason.None ? TradeRefusal.PlayerFrozen : TradeRefusal.PartnerBusy;
-        if (Place(trade.A.Trader, trade.B.Trader, context) is var place and not TradeRefusal.None) return place;
+        if (Place(trade.A.Trader, trade.B.Trader, context, Limits.KeepRange) is var place and not TradeRefusal.None) return place;
         if (trade.A.Offered.Count == 0 && trade.B.Offered.Count == 0) return TradeRefusal.NothingOffered;
         var changed = DropChanged(trade.A) | DropChanged(trade.B);
-        if (changed) return TradeRefusal.ItemChanged;
+        if (changed)
+        {
+            trade.OfferRevision++;
+            return TradeRefusal.ItemChanged;
+        }
         if (!HasRoom(confirming, partner)) return TradeRefusal.OwnBagFull;
         if (!HasRoom(partner, confirming)) return TradeRefusal.PartnerBagFull;
 
@@ -359,7 +394,7 @@ public sealed class TradeRules
         if (pastBagA && pastBagB)
             return partner.Trader.Player.Items.Inventory.FreeSlots < confirming.Trader.Player.Items.Inventory.FreeSlots
                 ? TradeRefusal.PartnerBagFull : TradeRefusal.OwnBagFull;
-        if (!_saves.CanBeginTrade(trade.A.Trader.CharacterId, trade.B.Trader.CharacterId)) return TradeRefusal.SavesBlocked;
+        if (!SavesCanTrade(trade.A.Trader.CharacterId, trade.B.Trader.CharacterId)) return TradeRefusal.SavesBlocked;
 
         // Every refusal is behind us: only now are new ids issued (and logged).
         var toA = trade.B.Offered.Select(o => Arriving(trade.A, o.Item, trade.B)).ToList();

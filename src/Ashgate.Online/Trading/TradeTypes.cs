@@ -54,7 +54,7 @@ public enum TradeRefusal : byte
     PartnerBagFull = 22,
     /// <summary>The server can't save a side's trade now (its saves stopped, or wait behind an earlier trade that can't finish).</summary>
     SavesBlocked = 23,
-    /// <summary>A lock or confirm for a trade revision older than the current one (the other side changed something since).</summary>
+    /// <summary>A lock or confirm for an offer revision older than the current one (an offer changed since).</summary>
     Stale = 24,
     /// <summary>The other player declined this player's request within the cooldown.</summary>
     RecentlyDeclined = 25,
@@ -143,9 +143,15 @@ public sealed class Trade
 
     /// <summary>
     /// Goes up by one for each call that changed what either side can see (an offer, a withdraw, a lock, a confirm, a refused
-    /// swap unlocking both); a lock or confirm names the revision its player saw.
+    /// swap unlocking both), so a client can order the views it gets.
     /// </summary>
     public int Revision { get; internal set; }
+
+    /// <summary>
+    /// Goes up by one for each change to either offer (an offer, a withdraw, a changed item leaving its offer); a lock or
+    /// confirm names the offer revision its player saw, so the partner's own lock or confirm doesn't make it stale.
+    /// </summary>
+    public int OfferRevision { get; internal set; }
 
     /// <exception cref="ArgumentException"><paramref name="playerId"/> isn't in this trade.</exception>
     public TradeSide SideOf(long playerId) =>

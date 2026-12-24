@@ -30,6 +30,8 @@ public sealed class CharacterSaves
     private readonly SaveTuning _tuning;
     private readonly Action<string>? _log;
     private readonly Dictionary<Guid, Queue> _queues = [];
+    // Trades begun here that aren't finished yet; one whose side stopped stays (that side stays held too).
+    private readonly List<TradeBarrier> _barriers = [];
     private long _now;
     private long? _shutdownDeadline;
     private bool _keyRefusedLogged;
@@ -135,7 +137,20 @@ public sealed class CharacterSaves
         if (!CanBeginTrade(a, b)) return null;
         _queues[a].Enqueue(barrier, itemsA);
         _queues[b].Enqueue(barrier, itemsB);
+        _barriers.Add(barrier);
         return barrier;
+    }
+
+    /// <summary>
+    /// The character is a side of a trade begun here that isn't <see cref="TradeBarrier.Finished"/> (a side's write after its
+    /// first phase hasn't settled yet, or never will), so a stored record may still hold what its side gave.
+    /// </summary>
+    public bool InOpenTrade(Guid id)
+    {
+        _barriers.RemoveAll(b => b.Finished);
+        foreach (var barrier in _barriers)
+            if (barrier.A == id || barrier.B == id) return true;
+        return false;
     }
 
     /// <summary>Whether <see cref="BeginTrade(Guid, Guid)"/> would start a trade between <paramref name="a"/> and <paramref name="b"/> now.</summary>

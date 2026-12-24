@@ -14,6 +14,8 @@ public sealed class TradeBarrier
     private bool _settledA;
     private bool _settledB;
     private bool _firstSecondSettled;
+    private bool _wroteAfterA;
+    private bool _wroteAfterB;
 
     internal TradeBarrier(Guid a, Guid b, Guid? first = null)
     {
@@ -36,6 +38,9 @@ public sealed class TradeBarrier
     /// <summary>Nothing of either side waits on this barrier any more.</summary>
     public bool Done => Phase1Settled && (First is null || _firstSecondSettled);
 
+    /// <summary>Both sides saved a write after their first phases, so neither stored record still holds what its side gave.</summary>
+    public bool Finished => Phase1Settled && _wroteAfterA && _wroteAfterB;
+
     /// <summary>A side stopped writing before what the other side waits for settled; the other side's later writes never start.</summary>
     public bool Blocked { get; private set; }
 
@@ -51,7 +56,10 @@ public sealed class TradeBarrier
     /// <summary>A write of <paramref name="side"/> that waited on this barrier settled.</summary>
     internal void SideWroteAfter(Guid side)
     {
-        if (side == First && Phase1Settled) _firstSecondSettled = true;
+        if (!Phase1Settled) return;
+        if (side == A) _wroteAfterA = true;
+        else if (side == B) _wroteAfterB = true;
+        if (side == First) _firstSecondSettled = true;
     }
 
     internal void SideStopped(Guid side)

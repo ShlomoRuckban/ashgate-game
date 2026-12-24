@@ -143,11 +143,11 @@ public sealed class TradeWorld
         return Confirm(b);
     }
 
-    /// <summary>A lock at the revision the side sees now.</summary>
-    public TradeResult Lock(Trader side) => Rules.Lock(side.PlayerId, Rules.TradeOf(side.PlayerId)?.Revision ?? 0, Context());
+    /// <summary>A lock at the offer revision the side sees now.</summary>
+    public TradeResult Lock(Trader side) => Rules.Lock(side.PlayerId, Rules.TradeOf(side.PlayerId)?.OfferRevision ?? 0, Context());
 
-    /// <summary>A confirm at the revision the side sees now.</summary>
-    public TradeResult Confirm(Trader side) => Rules.Confirm(side.PlayerId, Rules.TradeOf(side.PlayerId)?.Revision ?? 0, Context());
+    /// <summary>A confirm at the offer revision the side sees now.</summary>
+    public TradeResult Confirm(Trader side) => Rules.Confirm(side.PlayerId, Rules.TradeOf(side.PlayerId)?.OfferRevision ?? 0, Context());
 
     /// <summary>One save update per tick for <paramref name="ticks"/> ticks.</summary>
     public void Run(int ticks = 1)

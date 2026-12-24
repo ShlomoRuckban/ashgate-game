@@ -273,7 +273,7 @@ public class TradeRulesTests
         var trade = w.Open(a, b);
         w.Offer(a, 10);
         Assert.Empty(w.Rules.Watch(w.Context()));
-        w.Positions[2] = new Vector3(1 + TradeLimits.DefaultRange + 0.01f, 0, 0);
+        w.Positions[2] = new Vector3(1 + TradeLimits.DefaultKeepRange + 0.01f, 0, 0);
         Assert.Equal(TradeEnd.OutOfRange, Assert.Single(w.Rules.Watch(w.Context())).Reason);
         Assert.Empty(a.Player.FrozenItems);
 
@@ -349,9 +349,9 @@ public class TradeRulesTests
         var (w, a, b) = Pair();
         w.Open(a, b);
         var context = w.Context();
-        for (var i = 0; i < TradeLimits.DefaultMaxActionsPerSecond; i++) w.Rules.Lock(1, w.Rules.TradeOf(1)!.Revision, context);
+        for (var i = 0; i < TradeLimits.DefaultMaxActionsPerSecond; i++) w.Rules.Lock(1, w.Rules.TradeOf(1)!.OfferRevision, context);
 
-        Assert.Equal(TradeRefusal.RateLimited, w.Rules.Lock(1, w.Rules.TradeOf(1)!.Revision, context).Refusal);
+        Assert.Equal(TradeRefusal.RateLimited, w.Rules.Lock(1, w.Rules.TradeOf(1)!.OfferRevision, context).Refusal);
         Assert.NotNull(w.Rules.Cancel(1));
     }
 
@@ -532,7 +532,7 @@ public class TradeRulesTests
     [InlineData(3)]
     [InlineData(4)]
     [InlineData(5)]
-    public void A_give_back_inside_an_open_trade_never_stores_an_id_twice_and_loses_nothing(int? k)
+    public void A_give_back_waits_for_the_first_trades_saves_and_never_stores_an_id_twice_or_loses_anything(int? k)
     {
         var (w, a, b) = Pair();
         if (k is { } writes) w.Crash.Arm(writes);
@@ -541,13 +541,9 @@ public class TradeRulesTests
         w.Offer(a, 11);
         w.Offer(b, 21);
         Assert.True(w.Complete(a, b).Done);
-        // Before the first trade's second phase is stored, B gives the sword back.
-        w.Run();
-        w.Open(b, a);
-        w.Offer(b, 11);
-        Assert.True(w.Complete(b, a).Done);
-        Assert.Single(Bag(a), i => i.Id == 11);
-        Assert.DoesNotContain(Bag(b), i => i.Id == 11);
+        // Before the first trade's saves finished, B can't give the sword back.
+        w.Wait(w.Rules.Limits.PromptCooldownTicks);
+        Assert.Equal(TradeRefusal.SavesBlocked, w.Rules.Request(b, a, w.Context()).Refusal);
 
         if (k is null)
         {
@@ -555,6 +551,19 @@ public class TradeRulesTests
             w.RunUntilSettled();
         }
         w.Run(100);
+        var finished = !w.Saves.InOpenTrade(a.CharacterId) && !w.Saves.InOpenTrade(b.CharacterId);
+        // A store that stopped before both second phases keeps the first trade open for good, so the give-back stays refused.
+        Assert.Equal(k is null or >= 4, finished);
+        if (finished)
+        {
+            w.Open(b, a);
+            w.Offer(b, 11);
+            Assert.True(w.Complete(b, a).Done);
+            Assert.Single(Bag(a), i => i.Id == 11);
+            Assert.DoesNotContain(Bag(b), i => i.Id == 11);
+            if (k is null) w.RunUntilSettled();
+            w.Run(100);
+        }
 
         AssertNothingLost(w, a, b, 11, 21);
         if (k is null)
@@ -566,6 +575,68 @@ public class TradeRulesTests
     }
 
     [Fact]
+    public void A_chained_trade_waits_until_the_first_trades_saves_finished_so_an_item_is_never_in_three_records()
+    {
+        var (w, a, b) = Pair();
+        var c = w.Add(3, "Cato", Item(30, Sword));
+        w.Settle();
+        w.Memory.HoldWrites();
+        // B gives sword 20 to A; before those saves land, A tries to pass it on to C.
+        w.Open(b, a);
+        w.Offer(b, 20);
+        Assert.True(w.Complete(b, a).Done);
+        w.Wait(w.Rules.Limits.PromptCooldownTicks);
+
+        Assert.Equal(TradeRefusal.SavesBlocked, w.Rules.Request(a, c, w.Context()).Refusal);
+        Assert.Equal(TradeRefusal.SavesBlocked, w.Rules.Request(c, b, w.Context()).Refusal);
+        Assert.True(w.Saves.InOpenTrade(a.CharacterId) && w.Saves.InOpenTrade(b.CharacterId));
+        Assert.False(w.Saves.InOpenTrade(c.CharacterId));
+
+        w.Memory.ReleaseHeld();
+        w.RunUntilSettled();
+        w.Open(a, c);
+        w.Offer(a, 20);
+        Assert.True(w.Complete(a, c).Done);
+        w.Run(100);
+
+        Assert.Equal([c.CharacterId], new[] { a, b, c }.Where(t => w.StoredIds(t).Contains(20)).Select(t => t.CharacterId));
+    }
+
+    [Fact]
+    public void Mutual_requests_open_the_trade()
+    {
+        var (w, a, b) = Pair();
+        Assert.True(w.Rules.Request(a, b, w.Context()).Done);
+
+        var mutual = w.Rules.Request(b, a, w.Context());
+
+        Assert.True(mutual.Done);
+        var trade = Assert.IsType<Trade>(mutual.Trade);
+        Assert.Equal((1L, 2L), (trade.A.PlayerId, trade.B.PlayerId));
+        Assert.Same(trade, w.Rules.TradeOf(1));
+        Assert.Same(trade, w.Rules.TradeOf(2));
+        Assert.Null(w.Rules.RequestFrom(1));
+        Assert.Null(w.Rules.RequestFrom(2));
+    }
+
+    [Fact]
+    public void Watch_with_an_open_trade_that_stays_open_allocates_nothing()
+    {
+        var (w, a, b) = Pair();
+        w.Open(a, b);
+        w.Offer(a, 10);
+        var context = w.Context();
+        w.Rules.Watch(context);
+
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var i = 0; i < 100; i++) w.Rules.Watch(context);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+
+        Assert.Equal(0, allocated);
+        Assert.NotNull(w.Rules.TradeOf(1));
+    }
+
+    [Fact]
     public void A_lock_or_confirm_for_a_view_the_partner_changed_since_is_stale_and_nothing_moves()
     {
         var (w, a, b) = Pair();
@@ -574,7 +645,7 @@ public class TradeRulesTests
         w.Offer(b, 20);
         w.LockBoth(a, b);
         Assert.True(w.Confirm(a).Done);
-        var seenByB = trade.Revision;
+        var seenByB = trade.OfferRevision;
         var before = (State(a), State(b));
 
         // A swaps the ore for the sword and locks again before B's client shows it.
@@ -590,28 +661,66 @@ public class TradeRulesTests
     }
 
     [Fact]
-    public void The_trade_revision_goes_up_by_one_per_change()
+    public void The_trade_revision_goes_up_by_one_per_change_and_the_offer_revision_per_offer_change()
     {
         var (w, a, b) = Pair();
         var trade = w.Open(a, b);
-        var seen = new List<int> { trade.Revision };
+        var seen = new List<(int, int)> { (trade.Revision, trade.OfferRevision) };
 
         w.Offer(a, 10);
-        seen.Add(trade.Revision);
+        seen.Add((trade.Revision, trade.OfferRevision));
         w.Offer(b, 20);
-        seen.Add(trade.Revision);
+        seen.Add((trade.Revision, trade.OfferRevision));
         w.Lock(a);
-        seen.Add(trade.Revision);
+        seen.Add((trade.Revision, trade.OfferRevision));
         w.Lock(a);
-        seen.Add(trade.Revision);
+        seen.Add((trade.Revision, trade.OfferRevision));
         w.Lock(b);
-        seen.Add(trade.Revision);
+        seen.Add((trade.Revision, trade.OfferRevision));
         w.Confirm(a);
-        seen.Add(trade.Revision);
+        seen.Add((trade.Revision, trade.OfferRevision));
         w.Rules.Withdraw(1, 10, w.Context());
-        seen.Add(trade.Revision);
+        seen.Add((trade.Revision, trade.OfferRevision));
 
-        Assert.Equal([0, 1, 2, 3, 3, 4, 5, 6], seen);
+        Assert.Equal([(0, 0), (1, 1), (2, 2), (3, 2), (3, 2), (4, 2), (5, 2), (6, 3)], seen);
+    }
+
+    [Fact]
+    public void Both_locking_and_both_confirming_on_the_same_view_pass_and_the_swap_completes()
+    {
+        var (w, a, b) = Pair();
+        var trade = w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+        // Both clients show the same view and click in the same round trip.
+        var view = trade.OfferRevision;
+
+        Assert.True(w.Rules.Lock(1, view, w.Context()).Done);
+        Assert.True(w.Rules.Lock(2, view, w.Context()).Done);
+        Assert.True(w.Rules.Confirm(1, view, w.Context()).Done);
+        var done = w.Rules.Confirm(2, view, w.Context());
+
+        Assert.Equal(TradeEnd.Completed, done.Ended!.Reason);
+        Assert.Contains(Bag(a), i => i.Id == 20);
+        Assert.Contains(Bag(b), i => i.Id == 10);
+    }
+
+    [Fact]
+    public void A_changed_item_leaving_its_offer_makes_older_views_stale()
+    {
+        var (w, a, b) = Pair();
+        var trade = w.Open(a, b);
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+        w.LockBoth(a, b);
+        Assert.True(w.Confirm(a).Done);
+        var view = trade.OfferRevision;
+        // A split made past the freeze (as in the bypass test) changes A's offered ore.
+        Assert.Equal(ItemRefusal.None, a.Player.Items.Inventory.TrySplit(0, 2, out _));
+
+        Assert.Equal(TradeRefusal.ItemChanged, w.Confirm(b).Refusal);
+        Assert.Equal(view + 1, trade.OfferRevision);
+        Assert.Equal(TradeRefusal.Stale, w.Rules.Lock(2, view, w.Context()).Refusal);
     }
 
     [Fact]
@@ -662,6 +771,28 @@ public class TradeRulesTests
         Assert.Equal(before, (State(a), State(b)));
         Assert.Same(trade, w.Rules.TradeOf(1));
         Assert.False(trade.A.Locked || trade.B.Locked);
+    }
+
+    [Fact]
+    public void A_trade_opened_at_the_edge_of_the_range_stays_open_until_the_keep_range()
+    {
+        var (w, a, b) = Pair();
+        w.Positions[2] = new Vector3(1 + 4.9f, 0, 0);
+        var trade = w.Open(a, b);
+
+        w.Positions[2] = new Vector3(1 + 5.5f, 0, 0);
+        Assert.Empty(w.Rules.Watch(w.Context()));
+        Assert.Same(trade, w.Rules.TradeOf(1));
+        w.Offer(a, 10);
+        w.Offer(b, 20);
+        Assert.True(w.Complete(a, b).Done, "the swap check uses the keep range too");
+        w.Settle();
+
+        w.Positions[2] = new Vector3(1 + 4.9f, 0, 0);
+        var second = w.Open(a, b);
+        w.Positions[2] = new Vector3(1 + 8.1f, 0, 0);
+        var ended = Assert.Single(w.Rules.Watch(w.Context()));
+        Assert.Equal((TradeEnd.OutOfRange, second), (ended.Reason, ended.Trade));
     }
 
     [Fact]
@@ -888,9 +1019,12 @@ public class TradeRulesTests
     {
         var bad = new TradeLimits
         {
-            Range = float.NaN, MaxOfferItems = 0, RequestTimeoutTicks = -1, MaxActionsPerSecond = 0, DeclineCooldownTicks = -5, PromptCooldownTicks = 0,
+            Range = float.NaN, KeepRange = float.PositiveInfinity, MaxOfferItems = 0, RequestTimeoutTicks = -1, MaxActionsPerSecond = 0,
+            DeclineCooldownTicks = -5, PromptCooldownTicks = 0,
         }.Sanitized();
         Assert.Equal(new TradeLimits(), bad);
+        Assert.Equal(20f, new TradeLimits { Range = 20f, KeepRange = 8f }.Sanitized().KeepRange);
+        Assert.Equal(TradeLimits.MaxRange, new TradeLimits { KeepRange = 1e9f }.Sanitized().KeepRange);
 
         var big = new TradeLimits
         {

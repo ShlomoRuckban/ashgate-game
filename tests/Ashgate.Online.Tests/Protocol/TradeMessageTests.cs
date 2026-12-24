@@ -12,10 +12,12 @@ public class TradeMessageTests
         new TradeActionMessage(TradeAction.Withdraw, -1),
         new TradeActionMessage(TradeAction.Lock, 5),
         new TradeActionMessage(TradeAction.Confirm, 0, -1),
+        new TradeActionMessage(TradeAction.None, 0),
         new TradeRefusedMessage(TradeRefusal.None),
         new TradeRequestMessage(""),
         new TradeRequestMessage(new string('n', TradeWire.MaxNameBytes + 1)),
-        new TradeViewMessage(-1, "Bram", ValueList<Ashgate.Combat.Items.ItemInstance>.Empty, ValueList<Ashgate.Combat.Items.ItemInstance>.Empty, false, false, false, false),
+        new TradeViewMessage(-1, 0, "Bram", ValueList<Ashgate.Combat.Items.ItemInstance>.Empty, ValueList<Ashgate.Combat.Items.ItemInstance>.Empty, false, false, false, false),
+        new TradeViewMessage(0, -1, "Bram", ValueList<Ashgate.Combat.Items.ItemInstance>.Empty, ValueList<Ashgate.Combat.Items.ItemInstance>.Empty, false, false, false, false),
     ];
 
     [Theory]
@@ -32,10 +34,13 @@ public class TradeMessageTests
         "49 01 00 00 00 00 00 00 00 00 00 00 00 00",       // Offer with item id 0
         "49 06 00 00 00 00 00 00 00 00 00 00 00 00",       // an unknown action
         "49 04 00 00 00 00 00 00 00 00 FF FF FF FF",       // Confirm at a negative revision
+        "49 00 00 00 00 00 00 00 00 00 00 00 00 00",       // an action of None
         "48 01 00 61 02",                                  // an answer that is neither 0 nor 1
-        "4B 00",                                           // a refusal of None
-        "4A 00 00 00 00 01 00 62 00 00 10",                // view flags above the four defined bits
-        "4A 00 00 00 00 01 00 62 33 00 00",                // more items than an offer can hold
+        "4B 00 00",                                        // a refusal of None
+        "4B 01 06",                                        // a refusal echoing an unknown action
+        "4A 00 00 00 00 00 00 00 00 01 00 62 00 00 10",    // view flags above the four defined bits
+        "4A 00 00 00 00 00 00 00 00 01 00 62 33 00 00",    // more items than an offer can hold
+        "4A 00 00 00 00 FF FF FF FF 01 00 62 00 00 00",    // a negative offer revision
     ];
 
     [Theory]

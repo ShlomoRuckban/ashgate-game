@@ -8,6 +8,8 @@ public sealed record TradeLimits
     /// <summary>Metres (plan assumption 11, estimate).</summary>
     public const float DefaultRange = 5f;
     public const float MaxRange = 100f;
+    /// <summary>Metres (estimate): wider than <see cref="DefaultRange"/>, so a trade opened at the edge survives a small step.</summary>
+    public const float DefaultKeepRange = 8f;
     /// <summary>Items one side may offer at once (estimate).</summary>
     public const int DefaultMaxOfferItems = 12;
     /// <summary>The wire carries at most this many items per side (<see cref="Protocol.TradeWire.MaxOfferItems"/>).</summary>
@@ -27,8 +29,11 @@ public sealed record TradeLimits
     public const int DefaultMaxActionsPerSecond = 10;
     public const int MaxMaxActionsPerSecond = 600;
 
-    /// <summary>Both players are at most this far apart (3D, the edge included) to start a trade and to keep it open.</summary>
+    /// <summary>Both players are at most this far apart (3D, the edge included) to start a trade.</summary>
     public float Range { get; init; } = DefaultRange;
+
+    /// <summary>An open trade ends once the players are farther apart than this (3D, the edge included); never below <see cref="Range"/>.</summary>
+    public float KeepRange { get; init; } = DefaultKeepRange;
 
     public int MaxOfferItems { get; init; } = DefaultMaxOfferItems;
 
@@ -44,15 +49,22 @@ public sealed record TradeLimits
     /// </summary>
     public int MaxActionsPerSecond { get; init; } = DefaultMaxActionsPerSecond;
 
-    public TradeLimits Sanitized() => new()
+    public TradeLimits Sanitized()
     {
-        Range = float.IsFinite(Range) && Range > 0f ? Math.Min(Range, MaxRange) : DefaultRange,
-        MaxOfferItems = Clamp(MaxOfferItems, DefaultMaxOfferItems, MaxMaxOfferItems),
-        RequestTimeoutTicks = Clamp(RequestTimeoutTicks, DefaultRequestTimeoutTicks, MaxRequestTimeoutTicks),
-        DeclineCooldownTicks = Clamp(DeclineCooldownTicks, DefaultDeclineCooldownTicks, MaxDeclineCooldownTicks),
-        PromptCooldownTicks = Clamp(PromptCooldownTicks, DefaultPromptCooldownTicks, MaxPromptCooldownTicks),
-        MaxActionsPerSecond = Clamp(MaxActionsPerSecond, DefaultMaxActionsPerSecond, MaxMaxActionsPerSecond),
-    };
+        var range = Metres(Range, DefaultRange);
+        return new()
+        {
+            Range = range,
+            KeepRange = Math.Max(Metres(KeepRange, DefaultKeepRange), range),
+            MaxOfferItems = Clamp(MaxOfferItems, DefaultMaxOfferItems, MaxMaxOfferItems),
+            RequestTimeoutTicks = Clamp(RequestTimeoutTicks, DefaultRequestTimeoutTicks, MaxRequestTimeoutTicks),
+            DeclineCooldownTicks = Clamp(DeclineCooldownTicks, DefaultDeclineCooldownTicks, MaxDeclineCooldownTicks),
+            PromptCooldownTicks = Clamp(PromptCooldownTicks, DefaultPromptCooldownTicks, MaxPromptCooldownTicks),
+            MaxActionsPerSecond = Clamp(MaxActionsPerSecond, DefaultMaxActionsPerSecond, MaxMaxActionsPerSecond),
+        };
+    }
+
+    private static float Metres(float value, float fallback) => float.IsFinite(value) && value > 0f ? Math.Min(value, MaxRange) : fallback;
 
     private static int Clamp(int value, int fallback, int max) => value < 1 ? fallback : Math.Min(value, max);
 }

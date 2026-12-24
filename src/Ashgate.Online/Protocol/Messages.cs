@@ -3,7 +3,7 @@ namespace Ashgate.Online.Protocol;
 /// <summary>The protocol version. Bump it whenever any message's layout or meaning changes.</summary>
 public static class OnlineProtocol
 {
-    public const ushort Version = 6;
+    public const ushort Version = 5;
 
     /// <summary>A data version is a hash in text form (hex SHA-256 is 64 characters).</summary>
     public const int MaxDataVersionBytes = 64;

@@ -76,7 +76,7 @@ PR #292, branch `feat/m8.7a-trade-rules`. The fixes of review rounds 1 to 4 are 
   - `TradeView` (74, server to client): revision, offer revision, partner name, both offers (up to 50 items each) and both sides' lock and confirm. `TradeViewMessage.For(trade, player)` builds it.
   - `TradeRefused` (75), server to client: the reason and the refused action (`TradeAction.None` for a request or an answer).
   - `TradeEnded` (76), server to client: the reason.
-  - Protocol version 6, set by hand at the merge of `origin/dev` (ed2a211, M8.5a took 4; M8.4a, still open, takes 5), as the orchestrator asked.
+  - Protocol version 5, after M8.5a's 4 (set by hand: this PR merges before M8.4a, #291, which then takes 6).
 - **Cost:** a swap copies both players' stored items once. `Watch` runs every tick: it checks each open trade, waiting request, decline and prompt cooldown once, and drops the old ticks of each character's rate window (at most 10 each). It copies nothing and allocates only the list of trades it ended; with none ended it returns a shared empty list (estimates, unmeasured; a test measures 0 bytes allocated over 100 calls with a trade open).
 - **Tests:** `TradeRulesTests` covers each acceptance line:
   - A stack and a gear item swap with their ids kept, and the store ends with them.

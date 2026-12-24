@@ -126,6 +126,7 @@ PR #292, branch `feat/m8.7a-trade-rules`. The fixes of review rounds 1 to 4 are 
   - `Watch` loops over the open trades without copying and allocates nothing while no trade ends.
   - Mutual requests open the trade.
   - The player text for the both-bags refusal (M8.7b hand-off) and the SR questions are posted by the orchestrator.
+- **Review round 4** (head 291d8ff; plan-reviewer READY, nits 1 to 4 fixed, 5 comment only; designer no blocker: should-fix 1 and nits 2, 3 and 5 fixed, nit 4 handed off to M8.7b), fixed in a899b15: a character already in an open trade under another player id (a replacing join) can't ask or be asked; the same request after the prompt cooldown prompts again; `Accept` and a mutual request take each side from the current call; the rate window reads its newest tick without LINQ; the M8.7b hand-off gains `Leave` on a replacing join and the missing idle timeout of an open trade. Red first (`build/m8.7a/r4/redfirst.log`): each of the three fixes reverted alone fails its own new test only. Checks on a899b15 (through `tools/run-locked.sh`, logs in `build/m8.7a/r4/`): build 0 warnings, 0 errors; import with no `ERROR` lines; unit tests Online 660, BackendClient 380 (1 skipped), Combat 3132 (1 skipped), all pass; the old freeze search passes (0 jobs differ, fingerprint `CD6DB4376C760B3C`, as before).
 
 ## 2026-12-24: M8.5a Dungeon instance rules (engine-free)
 

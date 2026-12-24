@@ -153,7 +153,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | `ChooseBranch`, `Unlock`, `RankUp` become authority-checked commands; `ChangeBranch` stays a Dev command (M5.5b) | M8.10a, M8.8a |
 | Inventory and skill windows apply item state every rendered frame (`SyncItems` in `Refresh`) (M6.3c, M6.5c) | M8.10b |
 | The authority sets the equipment level whenever the level changes (M6.3b) | M8.10a |
-| Build the `ServerPlayer` from the loaded character and send every server EXP and level change through it (kill and run EXP, `DungeonRun.Grant`) (M8.10a) | M8.2c (built once per character lease), M8.6g (server EXP grants), M8.10b (the window glue) |
+| Build the `ServerPlayer` from the loaded character and send every server EXP and level change through it (kill and run EXP, `DungeonRun.Grant`) (M8.10a) | M8.2e (built once per character lease, at the join load; M8.2c doesn't build it), M8.6g (server EXP grants), M8.10b (the window glue) |
 | Chest claim (`ClaimChests`) runs in `DungeonRun` on the client (M6.6b) | M8.6g |
 | A local player not on the run's roster sees "rolled when the grade is final" for good (M6.6b) | M8.6g (no late joiner, assumption 5; the client shows only its own server state) |
 | Return changes the scene for the whole party and wipes drops others are collecting (M6.2b note on #52) | M8.5d (leaving alone), M8.6g (the Return button; assumption 8) |

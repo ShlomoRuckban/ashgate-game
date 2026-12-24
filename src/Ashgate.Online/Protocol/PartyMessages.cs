@@ -16,8 +16,8 @@ public enum PartyCommand : byte
 
 public static class PartyWire
 {
-    /// <summary>A character name's UTF-8 bytes on the wire.</summary>
-    public const int MaxNameBytes = 64;
+    /// <summary>A character name's UTF-8 bytes on the wire (as in chat).</summary>
+    public const int MaxNameBytes = 32;
 
     public static bool NeedsTarget(PartyCommand command) =>
         command is PartyCommand.Invite or PartyCommand.Accept or PartyCommand.Decline or PartyCommand.Remove;

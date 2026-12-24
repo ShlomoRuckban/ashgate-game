@@ -36,6 +36,12 @@ public enum PartyRefusal : byte
     NoReadyCheck = 15,
     /// <summary>The member already answered Ready.</summary>
     AlreadyReady = 16,
+    /// <summary>The caller isn't in town.</summary>
+    NotInTown = 17,
+    /// <summary>The other player (invited or inviting) isn't in town.</summary>
+    TargetAway = 18,
+    /// <summary>This pair's last invite was declined or ran out too recently.</summary>
+    InviteCooldown = 19,
 }
 
 /// <summary>What happened in the party registry. Sent to clients in notices; values never change meaning.</summary>
@@ -49,7 +55,7 @@ public enum PartyEventKind : byte
     InviteExpired = 4,
     /// <summary>The invite is gone for <c>Reason</c> (a side disconnected, or the invited player joined a party).</summary>
     InviteCancelled = 5,
-    /// <summary>A new party with <c>Player</c> leading (the inviter); <c>Other</c> joins it next.</summary>
+    /// <summary>A new party with <c>Player</c> leading (the inviter); <c>Other</c> joins it next. Never sent for a solo start.</summary>
     Formed = 6,
     Joined = 7,
     /// <summary><c>Player</c> is out of the party for <c>Reason</c>.</summary>
@@ -70,7 +76,7 @@ public enum PartyEventKind : byte
     /// <summary><c>Player</c> dropped from the dungeon and stays a member while its reconnect window runs.</summary>
     Dropped = 16,
     Reconnected = 17,
-    /// <summary><c>Player</c> is back in town from the dungeon.</summary>
+    /// <summary><c>Player</c>, a member, is back in town from the dungeon.</summary>
     ReturnedToTown = 18,
 }
 
@@ -87,8 +93,10 @@ public enum PartyReason : byte
     NotNow = 5,
     /// <summary>The server cancelled the start (for example, saves didn't settle in time).</summary>
     StartFailed = 6,
-    /// <summary>The invited player joined a party.</summary>
+    /// <summary>The invited player joined a party, or the inviter joined another party.</summary>
     JoinedParty = 7,
+    /// <summary>The inviting or invited player went into a dungeon.</summary>
+    EnteredDungeon = 8,
 }
 
 /// <summary>
@@ -104,7 +112,7 @@ public enum MemberPlace : byte
     Dungeon = 1,
 }
 
-/// <summary>A party's start state.</summary>
+/// <summary>A party's start state. A player in no party starts through a solo start: a one-member party that exists only from its ready check to its handoff or cancel.</summary>
 public enum PartyPhase : byte
 {
     /// <summary>No start running.</summary>

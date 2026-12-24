@@ -21,15 +21,16 @@ internal static class PartySamples
         new PartyCommandResultMessage(10, PartyCommand.Ready, PartyRefusal.AlreadyReady),
         new PartyInviteMessage(3, "Rook", 3600),
         new PartyInviteMessage(4, "Ünä ✓", 0),
-        new PartyStateMessage(0, PartyPhase.Open, []),
-        new PartyStateMessage(5, PartyPhase.ReadyCheck,
+        new PartyStateMessage(0, 0, PartyPhase.Open, []),
+        new PartyStateMessage(5, 3, PartyPhase.ReadyCheck,
             [new PartyMemberEntry(3, "Rook", MemberPlace.Town, false, true), new PartyMemberEntry(7, "Vale", MemberPlace.Town, false, false)]),
-        new PartyStateMessage(6, PartyPhase.Open,
+        new PartyStateMessage(6, 8, PartyPhase.Open,
             [new PartyMemberEntry(3, "Rook", MemberPlace.Dungeon, true, false), new PartyMemberEntry(7, "Vale", MemberPlace.Town, false, false),
              new PartyMemberEntry(8, "Ash", MemberPlace.Dungeon, false, false)]),
         new PartyNoticeMessage(PartyEventKind.Left, PartyReason.Removed, 7, "Vale", 0, ""),
         new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.NotNow, 7, "Vale", 3, "Rook"),
         new PartyNoticeMessage(PartyEventKind.InviteDeclined, PartyReason.None, 9, "Ash", 3, "Rook"),
+        new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.StartFailed, 0, "", 0, ""),
     ];
 
     public static IMessage[] Largest =>
@@ -37,7 +38,7 @@ internal static class PartySamples
         new PartyCommandMessage(uint.MaxValue, PartyCommand.Remove, long.MaxValue),
         new PartyCommandResultMessage(uint.MaxValue, PartyCommand.NotNow, PartyRefusal.AlreadyReady),
         new PartyInviteMessage(long.MaxValue, LongName, long.MaxValue),
-        new PartyStateMessage(long.MaxValue, PartyPhase.Starting,
+        new PartyStateMessage(long.MaxValue, PartyLimits.MaxMaxMembers, PartyPhase.Starting,
             [.. Enumerable.Range(1, PartyLimits.MaxMaxMembers).Select(i => new PartyMemberEntry(i, LongName, MemberPlace.Dungeon, true, true))]),
         new PartyNoticeMessage(PartyEventKind.ReturnedToTown, PartyReason.JoinedParty, long.MaxValue, LongName, long.MaxValue, LongName),
     ];

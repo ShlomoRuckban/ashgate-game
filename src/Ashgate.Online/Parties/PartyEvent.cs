@@ -67,7 +67,7 @@ public enum PartyEventKind : byte
     /// <summary><c>Player</c> (the leader) opened a ready check: from here the members are frozen until the start ends.</summary>
     ReadyCheckOpened = 11,
     MemberReady = 12,
-    /// <summary>Every member is ready: the dungeon start goes ahead with <see cref="PartyRegistry.Roster"/>.</summary>
+    /// <summary>Every member is ready: the dungeon start goes ahead with <see cref="PartyRegistry.StartRoster"/>.</summary>
     StartReady = 13,
     /// <summary>The ready check or the start ended without a handoff, caused by <c>Player</c> for <c>Reason</c>; the members thaw.</summary>
     StartCancelled = 14,
@@ -100,10 +100,12 @@ public enum PartyReason : byte
 }
 
 /// <summary>
-/// One thing that happened. <paramref name="PartyId"/> is 0 for an invite between players in no party; <paramref name="Other"/>
-/// and <paramref name="ExpiresTick"/> are 0 when the kind doesn't use them.
+/// One thing that happened. <paramref name="PartyId"/> is 0 for an invite between players in no party and for a solo start;
+/// <paramref name="StartId"/> names the ready check or start for its events (opened, ready, start ready, cancelled, handed off).
+/// <paramref name="Other"/>, <paramref name="ExpiresTick"/> and <paramref name="StartId"/> are 0 when the kind doesn't use them.
 /// </summary>
-public readonly record struct PartyEvent(PartyEventKind Kind, long PartyId, long Player, long Other = 0, PartyReason Reason = PartyReason.None, long ExpiresTick = 0);
+public readonly record struct PartyEvent(
+    PartyEventKind Kind, long PartyId, long Player, long Other = 0, PartyReason Reason = PartyReason.None, long ExpiresTick = 0, long StartId = 0);
 
 /// <summary>Where a member is.</summary>
 public enum MemberPlace : byte

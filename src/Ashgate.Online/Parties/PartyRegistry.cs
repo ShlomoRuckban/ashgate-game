@@ -29,6 +29,8 @@ public sealed class PartyRegistry
         public PartyPhase Phase { get; set; } = PartyPhase.Open;
         public long? LastCheckTick { get; set; }
         public long Leader { get; set; }
+        /// <summary>The running start's id, 0 when the phase is open.</summary>
+        public long StartId { get; set; }
         public Member? Find(long player) => Members.Find(m => m.Player == player);
     }
 
@@ -51,6 +53,8 @@ public sealed class PartyRegistry
     private readonly Dictionary<long, long> _soloCheckTick = [];
     private readonly List<PartyEvent> _events = [];
     private long _nextPartyId = 1;
+    private long _nextStartId = 1;
+    private readonly Dictionary<long, Party> _starts = [];
 
     public PartyRegistry(PartyLimits? limits = null) => _limits = (limits ?? new PartyLimits()).Sanitized();
 
@@ -75,8 +79,18 @@ public sealed class PartyRegistry
 
     public MemberPlace PlaceOf(long player) => _inDungeon.Contains(player) ? MemberPlace.Dungeon : MemberPlace.Town;
 
-    /// <summary>The id of <paramref name="player"/>'s party or solo start, or 0.</summary>
-    public long PartyIdOf(long player) => _partyOf.TryGetValue(player, out var p) ? p.Id : 0;
+    /// <summary>The id of <paramref name="player"/>'s party, or 0 (also during a solo start).</summary>
+    public long PartyIdOf(long player) => _partyOf.TryGetValue(player, out var p) && !p.Solo ? p.Id : 0;
+
+    /// <summary>The id of the ready check or start <paramref name="player"/> is in (their party's or their solo start), or 0.</summary>
+    public long StartIdOf(long player) => _partyOf.TryGetValue(player, out var p) ? p.StartId : 0;
+
+    /// <summary>The players of a running ready check or start in join order, or none: the roster for a dungeon start.</summary>
+    public IReadOnlyList<long> StartRoster(long startId) =>
+        _starts.TryGetValue(startId, out var p) ? p.Members.ConvertAll(m => m.Player) : [];
+
+    /// <summary>A start's phase; <see cref="PartyPhase.Open"/> once it ended or for an unknown id.</summary>
+    public PartyPhase StartPhase(long startId) => _starts.TryGetValue(startId, out var p) ? p.Phase : PartyPhase.Open;
 
     /// <summary>
     /// Every member of <paramref name="player"/>'s party (the player included) in join order, or none (also during a solo start):
@@ -85,7 +99,7 @@ public sealed class PartyRegistry
     public IReadOnlyList<long> MembersOf(long player) =>
         _partyOf.TryGetValue(player, out var p) && !p.Solo ? p.Members.ConvertAll(m => m.Player) : [];
 
-    /// <summary>The members' ids in join order, or none for an unknown party: the roster for a dungeon start.</summary>
+    /// <summary>The members' ids in join order, or none for an unknown party.</summary>
     public IReadOnlyList<long> Roster(long partyId) =>
         _parties.TryGetValue(partyId, out var p) ? p.Members.ConvertAll(m => m.Player) : [];
 
@@ -115,7 +129,7 @@ public sealed class PartyRegistry
         if (FindInvite(inviter, invitee) is { } old)
         {
             if (old.Live(tick)) return PartyRefusal.AlreadyInvited;
-            Expire(old, tick);
+            Expire(old);
         }
         if (_reinviteAfter.TryGetValue((inviter, invitee), out var after) && tick < after) return PartyRefusal.InviteCooldown;
         if (_invites.Count(i => i.Inviter == inviter && i.Live(tick)) >= _limits.MaxPendingInvites
@@ -139,7 +153,7 @@ public sealed class PartyRegistry
         if (invite is null || invite.Held) return PartyRefusal.NoInvite;
         if (!invite.Live(tick))
         {
-            Expire(invite, tick);
+            Expire(invite);
             return PartyRefusal.InviteExpired;
         }
         if (_inDungeon.Contains(invitee)) return PartyRefusal.NotInTown;
@@ -155,11 +169,11 @@ public sealed class PartyRegistry
             party = NewParty(solo: false);
             Join(party, inviter);
             party.Leader = inviter;
-            Emit(new PartyEvent(PartyEventKind.Formed, party.Id, inviter, invitee));
+            Emit(new PartyEvent(PartyEventKind.Formed, PublicId(party), inviter, invitee));
             CancelWhere(i => i.Invitee == inviter, PartyReason.JoinedParty);
         }
         Join(party, invitee);
-        Emit(new PartyEvent(PartyEventKind.Joined, party.Id, invitee, inviter));
+        Emit(new PartyEvent(PartyEventKind.Joined, PublicId(party), invitee, inviter));
         CancelWhere(i => i.Invitee == invitee || i.Inviter == invitee, PartyReason.JoinedParty);
         return PartyRefusal.None;
     }
@@ -170,7 +184,7 @@ public sealed class PartyRegistry
         if (invite is null || invite.Held) return PartyRefusal.NoInvite;
         if (!invite.Live(tick))
         {
-            Expire(invite, tick);
+            Expire(invite);
             return PartyRefusal.InviteExpired;
         }
         _invites.Remove(invite);
@@ -183,7 +197,7 @@ public sealed class PartyRegistry
     public void Update(long tick)
     {
         for (var i = _invites.Count - 1; i >= 0; i--)
-            if (!_invites[i].Live(tick)) Expire(_invites[i], tick);
+            if (!_invites[i].Live(tick)) Expire(_invites[i]);
         foreach (var (pair, after) in _reinviteAfter.ToArray())
             if (tick >= after) _reinviteAfter.Remove(pair);
         foreach (var (player, last) in _soloCheckTick.ToArray())
@@ -235,8 +249,10 @@ public sealed class PartyRegistry
 
         party.Phase = PartyPhase.ReadyCheck;
         party.LastCheckTick = tick;
+        party.StartId = _nextStartId++;
+        _starts.Add(party.StartId, party);
         foreach (var m in party.Members) m.Ready = false;
-        Emit(new PartyEvent(PartyEventKind.ReadyCheckOpened, party.Id, leader));
+        Emit(new PartyEvent(PartyEventKind.ReadyCheckOpened, PublicId(party), leader, StartId: party.StartId));
         return PartyRefusal.None;
     }
 
@@ -253,38 +269,41 @@ public sealed class PartyRegistry
         var member = party.Find(player)!;
         if (member.Ready) return PartyRefusal.AlreadyReady;
         member.Ready = true;
-        Emit(new PartyEvent(PartyEventKind.MemberReady, party.Id, player));
+        Emit(new PartyEvent(PartyEventKind.MemberReady, PublicId(party), player, StartId: party.StartId));
         if (party.Members.TrueForAll(m => m.Ready))
         {
             party.Phase = PartyPhase.Starting;
-            Emit(new PartyEvent(PartyEventKind.StartReady, party.Id, party.Leader));
+            Emit(new PartyEvent(PartyEventKind.StartReady, PublicId(party), party.Leader, StartId: party.StartId));
         }
         return PartyRefusal.None;
     }
 
     /// <summary>
-    /// The dungeon took the party: the members are in the dungeon and thaw, and every invite they sent or got is cancelled. A solo
-    /// start ends here. False unless the party's start is ready.
+    /// The dungeon took start <paramref name="startId"/>: its players are in the dungeon and thaw, and every invite they sent or
+    /// got is cancelled. False, changing nothing, unless that start runs, is ready and is <paramref name="partyId"/>'s (0 for solo).
     /// </summary>
-    public bool HandOff(long partyId)
+    public bool HandOff(long partyId, long startId)
     {
-        if (!_parties.TryGetValue(partyId, out var party) || party.Phase != PartyPhase.Starting) return false;
-        party.Phase = PartyPhase.Open;
+        if (FindStart(partyId, startId) is not { Phase: PartyPhase.Starting } party) return false;
+        EndStart(party);
         foreach (var m in party.Members)
         {
             _inDungeon.Add(m.Player);
             m.Ready = false;
         }
-        Emit(new PartyEvent(PartyEventKind.HandedOff, party.Id, party.Leader));
+        Emit(new PartyEvent(PartyEventKind.HandedOff, PublicId(party), party.Leader, StartId: startId));
         CancelWhere(i => party.Find(i.Inviter) is not null || party.Find(i.Invitee) is not null, PartyReason.EnteredDungeon);
         if (party.Solo) Drop(party);
         return true;
     }
 
-    /// <summary>The server cancels a ready check or start (for example, saves that didn't settle). False when none runs.</summary>
-    public bool CancelStart(long partyId, long tick)
+    /// <summary>
+    /// The server cancels start <paramref name="startId"/> of <paramref name="partyId"/> (0 for solo), for example for saves that
+    /// didn't settle. False, changing nothing, unless that start runs.
+    /// </summary>
+    public bool CancelStart(long partyId, long startId, long tick)
     {
-        if (!_parties.TryGetValue(partyId, out var party) || party.Phase == PartyPhase.Open) return false;
+        if (FindStart(partyId, startId) is not { } party) return false;
         CancelStart(party, 0, PartyReason.StartFailed, tick);
         return true;
     }
@@ -303,7 +322,7 @@ public sealed class PartyRegistry
         {
             if (member.Dropped) return;
             member.Dropped = true;
-            Emit(new PartyEvent(PartyEventKind.Dropped, party.Id, player));
+            Emit(new PartyEvent(PartyEventKind.Dropped, PublicId(party), player));
         }
         else RemoveMember(party, player, PartyReason.Disconnected, tick);
     }
@@ -313,7 +332,7 @@ public sealed class PartyRegistry
     {
         if (!_partyOf.TryGetValue(player, out var party) || party.Find(player) is not { Dropped: true } member) return false;
         member.Dropped = false;
-        Emit(new PartyEvent(PartyEventKind.Reconnected, party.Id, player));
+        Emit(new PartyEvent(PartyEventKind.Reconnected, PublicId(party), player));
         return true;
     }
 
@@ -348,7 +367,7 @@ public sealed class PartyRegistry
         if (party?.Find(player) is { } member)
         {
             member.Dropped = false;
-            Emit(new PartyEvent(PartyEventKind.ReturnedToTown, party.Id, player));
+            Emit(new PartyEvent(PartyEventKind.ReturnedToTown, PublicId(party), player));
         }
         return true;
     }
@@ -356,6 +375,16 @@ public sealed class PartyRegistry
     private void Emit(PartyEvent e) => _events.Add(e);
 
     private long PublicId(Party party) => party.Solo ? 0 : party.Id;
+
+    private Party? FindStart(long partyId, long startId) =>
+        startId != 0 && _starts.TryGetValue(startId, out var p) && PublicId(p) == partyId ? p : null;
+
+    private void EndStart(Party party)
+    {
+        _starts.Remove(party.StartId);
+        party.StartId = 0;
+        party.Phase = PartyPhase.Open;
+    }
 
     private Party NewParty(bool solo)
     {
@@ -386,10 +415,10 @@ public sealed class PartyRegistry
         Emit(new PartyEvent(PartyEventKind.InviteDelivered, PartyIdOf(invite.Inviter), invite.Invitee, invite.Inviter, ExpiresTick: invite.ExpiresTick));
     }
 
-    private void Expire(PendingInvite invite, long tick)
+    private void Expire(PendingInvite invite)
     {
         _invites.Remove(invite);
-        _reinviteAfter[(invite.Inviter, invite.Invitee)] = tick + _limits.ReinviteCooldownTicks;
+        _reinviteAfter[(invite.Inviter, invite.Invitee)] = invite.ExpiresTick + _limits.ReinviteCooldownTicks;
         Emit(new PartyEvent(PartyEventKind.InviteExpired, PartyIdOf(invite.Inviter), invite.Invitee, invite.Inviter));
     }
 
@@ -404,10 +433,11 @@ public sealed class PartyRegistry
 
     private void CancelStart(Party party, long cause, PartyReason reason, long tick)
     {
-        party.Phase = PartyPhase.Open;
+        var startId = party.StartId;
+        EndStart(party);
         foreach (var m in party.Members) m.Ready = false;
         var held = _invites.FindAll(i => i.Held && party.Find(i.Inviter) is not null);
-        Emit(new PartyEvent(PartyEventKind.StartCancelled, party.Id, cause, Reason: reason));
+        Emit(new PartyEvent(PartyEventKind.StartCancelled, PublicId(party), cause, Reason: reason, StartId: startId));
         if (party.Solo) Drop(party);
         foreach (var invite in held) Deliver(invite, tick);
     }
@@ -423,17 +453,17 @@ public sealed class PartyRegistry
         if (party.Phase != PartyPhase.Open) CancelStart(party, player, reason, tick);
         party.Members.RemoveAll(m => m.Player == player);
         _partyOf.Remove(player);
-        Emit(new PartyEvent(PartyEventKind.Left, party.Id, player, Reason: reason));
+        Emit(new PartyEvent(PartyEventKind.Left, PublicId(party), player, Reason: reason));
         if (party.Members.Count == 1)
         {
             var last = party.Members[0].Player;
             Drop(party);
-            Emit(new PartyEvent(PartyEventKind.Dissolved, party.Id, last));
+            Emit(new PartyEvent(PartyEventKind.Dissolved, PublicId(party), last));
         }
         else if (party.Leader == player)
         {
             party.Leader = (party.Members.Find(m => !m.Dropped) ?? party.Members[0]).Player;
-            Emit(new PartyEvent(PartyEventKind.LeaderChanged, party.Id, party.Leader));
+            Emit(new PartyEvent(PartyEventKind.LeaderChanged, PublicId(party), party.Leader));
         }
     }
 }

@@ -50,14 +50,16 @@ public class PartyMessageTests
     public void A_state_with_one_member_too_many_or_members_without_a_party_is_refused()
     {
         var over = Enumerable.Range(1, PartyLimits.MaxMaxMembers + 1).Select(i => new PartyMemberEntry(i, "a", MemberPlace.Town, false, false)).ToList();
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, PartyPhase.Open, over)));
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, PartyPhase.Open, over.Take(2).ToList())));
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, PartyPhase.Open, over.Take(1).ToList())));
-        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, PartyPhase.ReadyCheck, [])));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, 1, PartyPhase.Open, over)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, 0, PartyPhase.Open, over.Take(2).ToList())));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(1, 1, PartyPhase.Open, over.Take(1).ToList())));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, 0, PartyPhase.ReadyCheck, [])));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(0, 3, PartyPhase.Open, [])));
 
-        // A count byte past the limit on the wire.
-        var packet = Encode(new PartyStateMessage(0, PartyPhase.Open, []));
+        // A count byte past the limit on the wire (party id and leader set, so only the count is wrong).
+        var packet = Encode(new PartyStateMessage(0, 0, PartyPhase.Open, []));
         packet[1] = 1;
+        packet[9] = 1;
         packet[^1] = PartyLimits.MaxMaxMembers + 1;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
     }
@@ -65,9 +67,35 @@ public class PartyMessageTests
     [Fact]
     public void A_state_flag_other_than_0_or_1_is_out_of_range()
     {
-        var packet = Encode(new PartyStateMessage(2, PartyPhase.Open,
+        var packet = Encode(new PartyStateMessage(2, 3, PartyPhase.Open,
             [new PartyMemberEntry(3, "a", MemberPlace.Town, false, false), new PartyMemberEntry(4, "b", MemberPlace.Town, false, false)]));
         packet[^1] = 2;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
+    public void The_leader_must_be_one_of_the_members_both_ways()
+    {
+        PartyMemberEntry[] two = [new(3, "a", MemberPlace.Town, false, false), new(4, "b", MemberPlace.Town, false, false)];
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(2, 5, PartyPhase.Open, two)));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyStateMessage(2, 0, PartyPhase.Open, two)));
+
+        var packet = Encode(new PartyStateMessage(2, 4, PartyPhase.Open, two));
+        packet[9] = 5;
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+    }
+
+    [Fact]
+    public void Only_a_start_the_server_cancelled_may_name_no_player()
+    {
+        Assert.Null(EncodeRefusal(new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.StartFailed, 0, "", 0, "")));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.NotNow, 0, "", 0, "")));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.Left, PartyReason.StartFailed, 0, "", 0, "")));
+        Assert.Equal(RefusalReason.OutOfRange, EncodeRefusal(new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.StartFailed, 0, "x", 0, "")));
+
+        // The reason byte changed on the wire from StartFailed to NotNow.
+        var packet = Encode(new PartyNoticeMessage(PartyEventKind.StartCancelled, PartyReason.StartFailed, 0, "", 0, ""));
+        packet[2] = (byte)PartyReason.NotNow;
         Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
     }
 

@@ -38,6 +38,15 @@ public class PartyRegistryTests
         return id;
     }
 
+    private long StartOf(long partyId) => _parties.StartIdOf(_parties.LeaderOf(partyId));
+
+    private bool HandOff(long partyId) => _parties.HandOff(partyId, StartOf(partyId));
+
+    private bool CancelStart(long partyId) => _parties.CancelStart(partyId, StartOf(partyId), _tick);
+
+    /// <summary>The events with their start ids cleared, for tests that don't check them.</summary>
+    private static PartyEvent[] NoStartIds(IEnumerable<PartyEvent> events) => [.. events.Select(e => e with { StartId = 0 })];
+
     private static PartyEventKind[] Kinds(IEnumerable<PartyEvent> events) => [.. events.Select(e => e.Kind)];
 
     [Fact]
@@ -231,7 +240,7 @@ public class PartyRegistryTests
         Assert.Equal([A, B, C, D], _parties.Roster(id));
         Assert.False(_parties.IsFrozen(A));
         Assert.All(_parties.Members(id), m => Assert.False(m.Ready));
-        Assert.Equal(new PartyEvent(PartyEventKind.StartCancelled, id, C, Reason: PartyReason.NotNow), _parties.TakeEvents()[^1]);
+        Assert.Equal(new PartyEvent(PartyEventKind.StartCancelled, id, C, Reason: PartyReason.NotNow), NoStartIds(_parties.TakeEvents())[^1]);
     }
 
     [Fact]
@@ -243,11 +252,11 @@ public class PartyRegistryTests
         Ok(_parties.Answer(C, true, _tick));
 
         Assert.Equal(PartyPhase.Starting, _parties.PhaseOf(id));
-        Assert.Equal(new PartyEvent(PartyEventKind.StartReady, id, A), _parties.TakeEvents()[^1]);
+        Assert.Equal(new PartyEvent(PartyEventKind.StartReady, id, A), NoStartIds(_parties.TakeEvents())[^1]);
         Assert.True(_parties.IsFrozen(D));
         Assert.Equal(PartyRefusal.AlreadyReady, _parties.Answer(C, true, _tick));
 
-        Assert.True(_parties.HandOff(id));
+        Assert.True(HandOff(id));
         Assert.False(_parties.IsFrozen(D));
         Assert.All(_parties.Members(id), m => Assert.Equal(MemberPlace.Dungeon, m.Place));
         Assert.Equal(PartyEventKind.HandedOff, Assert.Single(_parties.TakeEvents()).Kind);
@@ -257,11 +266,11 @@ public class PartyRegistryTests
     public void A_hand_off_needs_a_ready_start_and_a_server_cancel_needs_a_running_one()
     {
         var id = ReadyCheck();
-        Assert.False(_parties.HandOff(id));
-        Assert.False(_parties.HandOff(999));
-        Assert.True(_parties.CancelStart(id, _tick));
-        Assert.Equal(new PartyEvent(PartyEventKind.StartCancelled, id, 0, Reason: PartyReason.StartFailed), Assert.Single(_parties.TakeEvents()));
-        Assert.False(_parties.CancelStart(id, _tick));
+        Assert.False(HandOff(id));
+        Assert.False(HandOff(999));
+        Assert.True(CancelStart(id));
+        Assert.Equal(new PartyEvent(PartyEventKind.StartCancelled, id, 0, Reason: PartyReason.StartFailed), Assert.Single(NoStartIds(_parties.TakeEvents())));
+        Assert.False(CancelStart(id));
         Assert.False(_parties.IsFrozen(A));
     }
 
@@ -272,7 +281,7 @@ public class PartyRegistryTests
         foreach (var p in new[] { A, B, C, D }) Ok(_parties.Answer(p, true, _tick));
         Ok(_parties.Answer(B, false, _tick));
         Assert.Equal(PartyPhase.Open, _parties.PhaseOf(id));
-        Assert.False(_parties.HandOff(id));
+        Assert.False(HandOff(id));
     }
 
     [Fact]
@@ -283,7 +292,7 @@ public class PartyRegistryTests
         Ok(_parties.Leave(D, _tick));
         Assert.Equal(
             [new PartyEvent(PartyEventKind.StartCancelled, id, D, Reason: PartyReason.Left), new PartyEvent(PartyEventKind.Left, id, D, Reason: PartyReason.Left)],
-            _parties.TakeEvents().Skip(1));
+            NoStartIds(_parties.TakeEvents()).Skip(1));
         Assert.Equal(PartyPhase.Open, _parties.PhaseOf(id));
         Assert.Equal([A, B, C], _parties.Roster(id));
     }
@@ -296,7 +305,7 @@ public class PartyRegistryTests
         _parties.TakeEvents();
         Ok(_parties.Leave(A, _tick));
         Assert.Equal([PartyEventKind.StartCancelled, PartyEventKind.Left, PartyEventKind.LeaderChanged], Kinds(_parties.TakeEvents()));
-        Assert.False(_parties.HandOff(id));
+        Assert.False(HandOff(id));
     }
 
     [Fact]
@@ -306,7 +315,7 @@ public class PartyRegistryTests
         Ok(_parties.Remove(A, B, _tick));
         Assert.Equal(
             [new PartyEvent(PartyEventKind.StartCancelled, id, B, Reason: PartyReason.Removed), new PartyEvent(PartyEventKind.Left, id, B, Reason: PartyReason.Removed)],
-            _parties.TakeEvents());
+            NoStartIds(_parties.TakeEvents()));
         Assert.Equal(PartyPhase.Open, _parties.PhaseOf(id));
         Assert.Equal([A, C, D], _parties.Roster(id));
     }
@@ -318,7 +327,7 @@ public class PartyRegistryTests
         _parties.Disconnected(C, _tick);
         Assert.Equal(
             [new PartyEvent(PartyEventKind.StartCancelled, id, C, Reason: PartyReason.Disconnected), new PartyEvent(PartyEventKind.Left, id, C, Reason: PartyReason.Disconnected)],
-            _parties.TakeEvents());
+            NoStartIds(_parties.TakeEvents()));
         Assert.Equal([A, B, D], _parties.Roster(id));
     }
 
@@ -342,7 +351,7 @@ public class PartyRegistryTests
         Ok(_parties.OpenReadyCheck(A, _tick));
         Assert.Equal(PartyRefusal.PartyStarting, _parties.OpenReadyCheck(A, _tick + 1000));
         foreach (var p in new[] { A, B, C, D }) Ok(_parties.Answer(p, true, _tick));
-        Assert.True(_parties.HandOff(id));
+        Assert.True(HandOff(id));
 
         Assert.True(_parties.LeftDungeon(A, true, _tick));
         Assert.True(_parties.LeftDungeon(B, true, _tick));
@@ -372,7 +381,7 @@ public class PartyRegistryTests
         Assert.Equal(
             [new PartyEvent(PartyEventKind.StartCancelled, id, A, Reason: PartyReason.NotNow),
              new PartyEvent(PartyEventKind.InviteDelivered, id, C, B, ExpiresTick: later + PartyLimits.DefaultInviteExpiryTicks)],
-            _parties.TakeEvents());
+            NoStartIds(_parties.TakeEvents()));
         Ok(_parties.Accept(C, B, later));
         Assert.Equal([A, B, C], _parties.Roster(id));
     }
@@ -387,10 +396,10 @@ public class PartyRegistryTests
         Ok(_parties.Answer(A, true, _tick));
         Ok(_parties.Answer(B, true, _tick));
         _parties.TakeEvents();
-        Assert.True(_parties.HandOff(id));
+        Assert.True(HandOff(id));
         Assert.Equal(
             [new PartyEvent(PartyEventKind.HandedOff, id, A), new PartyEvent(PartyEventKind.InviteCancelled, id, C, A, PartyReason.EnteredDungeon)],
-            _parties.TakeEvents());
+            NoStartIds(_parties.TakeEvents()));
         Assert.Equal(0, _parties.PendingInviteCount);
     }
 
@@ -437,7 +446,7 @@ public class PartyRegistryTests
         var id = FullParty();
         Ok(_parties.OpenReadyCheck(A, _tick));
         foreach (var p in new[] { A, B, C, D }) Ok(_parties.Answer(p, true, _tick));
-        Assert.True(_parties.HandOff(id));
+        Assert.True(HandOff(id));
         _parties.TakeEvents();
 
         _parties.Disconnected(C, _tick + 10);
@@ -457,7 +466,7 @@ public class PartyRegistryTests
         var id = FullParty();
         Ok(_parties.OpenReadyCheck(A, _tick));
         foreach (var p in new[] { A, B, C, D }) Ok(_parties.Answer(p, true, _tick));
-        Assert.True(_parties.HandOff(id));
+        Assert.True(HandOff(id));
         _parties.Disconnected(A, _tick);
         Assert.False(_parties.Reconnected(B));
         Assert.True(_parties.Reconnected(A));
@@ -503,7 +512,7 @@ public class PartyRegistryTests
     {
         Ok(_parties.OpenReadyCheck(_parties.LeaderOf(partyId), _tick));
         foreach (var p in _parties.Roster(partyId)) Ok(_parties.Answer(p, true, _tick));
-        Assert.True(_parties.HandOff(partyId));
+        Assert.True(HandOff(partyId));
         _parties.TakeEvents();
     }
 
@@ -526,9 +535,10 @@ public class PartyRegistryTests
     public void A_solo_start_opens_a_ready_check_of_one_and_hands_off()
     {
         Ok(_parties.OpenReadyCheck(E, _tick));
-        var id = _parties.PartyIdOf(E);
-        Assert.NotEqual(0, id);
-        Assert.Equal([E], _parties.Roster(id));
+        var start = _parties.StartIdOf(E);
+        Assert.NotEqual(0, start);
+        Assert.Equal(0, _parties.PartyIdOf(E));
+        Assert.Equal([E], _parties.StartRoster(start));
         Assert.True(_parties.IsFrozen(E));
         Assert.Empty(_parties.MembersOf(E));
         Assert.Equal(PartyRefusal.NotInParty, _parties.Leave(E, _tick));
@@ -536,12 +546,14 @@ public class PartyRegistryTests
         Assert.Equal(PartyRefusal.PartyStarting, _parties.Invite(A, E, _tick));
 
         Ok(_parties.Answer(E, true, _tick));
-        Assert.Equal(PartyPhase.Starting, _parties.PhaseOf(id));
-        Assert.True(_parties.HandOff(id));
+        Assert.Equal(PartyPhase.Starting, _parties.StartPhase(start));
+        Assert.True(_parties.HandOff(0, start));
         Assert.Equal(
-            [new PartyEvent(PartyEventKind.ReadyCheckOpened, id, E), new PartyEvent(PartyEventKind.MemberReady, id, E),
-             new PartyEvent(PartyEventKind.StartReady, id, E), new PartyEvent(PartyEventKind.HandedOff, id, E)],
+            [new PartyEvent(PartyEventKind.ReadyCheckOpened, 0, E, StartId: start), new PartyEvent(PartyEventKind.MemberReady, 0, E, StartId: start),
+             new PartyEvent(PartyEventKind.StartReady, 0, E, StartId: start), new PartyEvent(PartyEventKind.HandedOff, 0, E, StartId: start)],
             _parties.TakeEvents());
+        Assert.Equal(PartyPhase.Open, _parties.StartPhase(start));
+        Assert.Empty(_parties.StartRoster(start));
         Assert.Equal(0, _parties.PartyCount);
         Assert.Equal(0, _parties.PartyIdOf(E));
         Assert.False(_parties.IsFrozen(E));
@@ -553,7 +565,7 @@ public class PartyRegistryTests
     {
         Ok(_parties.OpenReadyCheck(E, _tick));
         Ok(_parties.Answer(E, true, _tick));
-        Assert.True(_parties.HandOff(_parties.PartyIdOf(E)));
+        Assert.True(_parties.HandOff(0, _parties.StartIdOf(E)));
         Assert.Equal(PartyRefusal.TargetAway, _parties.Invite(A, E, _tick));
         Assert.Equal(PartyRefusal.NotInTown, _parties.Invite(E, A, _tick));
         Assert.Equal(PartyRefusal.NotInTown, _parties.OpenReadyCheck(E, _tick + 10_000));
@@ -566,11 +578,11 @@ public class PartyRegistryTests
     {
         Ok(_parties.OpenReadyCheck(E, _tick));
         Ok(_parties.Invite(E, A, _tick));
-        var id = _parties.PartyIdOf(E);
+        var start = _parties.StartIdOf(E);
         _parties.TakeEvents();
         Ok(_parties.Answer(E, false, _tick));
         Assert.Equal(
-            [new PartyEvent(PartyEventKind.StartCancelled, id, E, Reason: PartyReason.NotNow),
+            [new PartyEvent(PartyEventKind.StartCancelled, 0, E, Reason: PartyReason.NotNow, StartId: start),
              new PartyEvent(PartyEventKind.InviteDelivered, 0, A, E, ExpiresTick: _tick + PartyLimits.DefaultInviteExpiryTicks)],
             _parties.TakeEvents());
         Assert.Equal(0, _parties.PartyCount);
@@ -678,5 +690,62 @@ public class PartyRegistryTests
         _parties.Disconnected(D, _tick);
         Ok(_parties.Leave(C, _tick));
         Assert.Equal(B, _parties.LeaderOf(id));
+    }
+
+    [Fact]
+    public void A_hand_off_or_cancel_for_an_earlier_start_is_refused_and_changes_nothing()
+    {
+        var id = FullParty();
+        Ok(_parties.OpenReadyCheck(A, _tick));
+        var first = _parties.StartIdOf(A);
+        foreach (var p in new[] { A, B, C, D }) Ok(_parties.Answer(p, true, _tick));
+        Ok(_parties.Leave(D, _tick));
+        Assert.Equal(0, _parties.StartIdOf(A));
+
+        var later = _tick + PartyLimits.DefaultReadyCheckCooldownTicks;
+        Ok(_parties.OpenReadyCheck(A, later));
+        var second = _parties.StartIdOf(A);
+        Assert.NotEqual(first, second);
+        foreach (var p in new[] { A, B, C }) Ok(_parties.Answer(p, true, later));
+        var events = _parties.TakeEvents();
+        Assert.Contains(new PartyEvent(PartyEventKind.ReadyCheckOpened, id, A, StartId: second), events);
+        Assert.Contains(new PartyEvent(PartyEventKind.StartReady, id, A, StartId: second), events);
+        Assert.Contains(new PartyEvent(PartyEventKind.StartCancelled, id, D, Reason: PartyReason.Left, StartId: first), events);
+
+        Assert.False(_parties.HandOff(id, first));
+        Assert.False(_parties.CancelStart(id, first, later));
+        Assert.False(_parties.HandOff(999, second));
+        Assert.False(_parties.HandOff(id, 0));
+        Assert.Equal(PartyPhase.Starting, _parties.PhaseOf(id));
+        Assert.Equal(PartyPhase.Starting, _parties.StartPhase(second));
+        Assert.Empty(_parties.TakeEvents());
+        Assert.True(_parties.HandOff(id, second));
+    }
+
+    [Fact]
+    public void A_solo_start_is_known_by_its_start_id_only()
+    {
+        Ok(_parties.OpenReadyCheck(E, _tick));
+        var start = _parties.StartIdOf(E);
+        Assert.Equal(0, _parties.PartyIdOf(E));
+        Assert.False(_parties.HandOff(1, start));
+        Assert.True(_parties.CancelStart(0, start, _tick));
+        Assert.Equal(new PartyEvent(PartyEventKind.StartCancelled, 0, 0, Reason: PartyReason.StartFailed, StartId: start), _parties.TakeEvents()[^1]);
+        Assert.Equal(0, _parties.StartIdOf(E));
+    }
+
+    [Fact]
+    public void The_reinvite_cooldown_after_an_expiry_counts_from_the_expiry_tick()
+    {
+        Ok(_parties.Invite(A, B, 0));
+        var expires = (long)PartyLimits.DefaultInviteExpiryTicks;
+        _parties.Update(6000);
+        Assert.Contains(_parties.TakeEvents(), e => e is { Kind: PartyEventKind.InviteExpired, Player: B, Other: A });
+        Assert.True(6000 >= expires + PartyLimits.DefaultReinviteCooldownTicks);
+        Ok(_parties.Invite(A, B, 6000));
+
+        Ok(_parties.Invite(C, D, 0));
+        Assert.Equal(PartyRefusal.InviteCooldown, _parties.Invite(C, D, expires + PartyLimits.DefaultReinviteCooldownTicks - 1));
+        Ok(_parties.Invite(C, D, expires + PartyLimits.DefaultReinviteCooldownTicks));
     }
 }

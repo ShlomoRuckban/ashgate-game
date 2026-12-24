@@ -43,6 +43,17 @@ internal static class LoginSteps
 
     public static string[] Names(ScenarioContext ctx) => [.. Screen(ctx).Characters.Select(c => c.Name)];
 
+    /// <summary>The stop after a NotFound whose list read still lists <paramref name="name"/>, after exactly these reads.</summary>
+    public static bool ShowsUnreadableItems(ScenarioContext ctx, FakeAccountService fake, string name, int lists, int reads)
+    {
+        var screen = Screen(ctx);
+        return screen.Shown == LoginScreen.View.Select && !screen.Busy
+            && fake.Calls(FakeAccountService.List) == lists && fake.Calls(FakeAccountService.Items) == reads
+            && Names(ctx).Contains(name) && screen.Selected?.Name == name
+            && screen.Summary.Text.StartsWith($"{name}: items can't be read now.", System.StringComparison.Ordinal)
+            && screen.SelectMessage.Text == $"{name}'s items can't be read now.";
+    }
+
     public static string[] Stored(FakeAccountService fake, string account) => [.. fake.CharactersOf(account).Select(c => c.Name)];
 }
 
@@ -523,9 +534,53 @@ public sealed class LoginItemsNotFoundListedScenario : Scenario
                 _fake.Release(FakeAccountService.Items);
                 _fake.Hold(FakeAccountService.Items);
             }, "answer the held item read");
-        s.Check(60, "at most 2 list reads and 2 item reads, and not busy", ctx =>
-                _fake.Calls(FakeAccountService.List) <= 2 && _fake.Calls(FakeAccountService.Items) <= 2
-                && !LoginSteps.Screen(ctx).Busy)
+        s.Check(60, "one list read again, then stopped: Hero listed and selected, and the screen says its items can't be read", ctx =>
+                LoginSteps.ShowsUnreadableItems(ctx, _fake, "Hero", lists: 2, reads: 2))
+            .End(60);
+    }
+}
+
+/// <summary>The list read after an item read's NotFound fails (Unreachable): picking the character again reads the
+/// list again, since the failed read didn't settle whether the character is still there.</summary>
+public sealed class LoginItemsGoneListFailedScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_items_gone_list_failed";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.ItemsAlwaysNotFound(_fake.Seed("tester", "Hero").Id);
+            _fake.Hold(FakeAccountService.Items);
+        }, "use the fake backend: Hero, whose item reads always answer NotFound, held");
+        s.At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in");
+        s.Check(3, "on Select, one list read, Hero's item read out", ctx =>
+            LoginSteps.Screen(ctx).Shown == LoginScreen.View.Select && _fake.Calls(FakeAccountService.List) == 1
+            && _fake.Waiting(FakeAccountService.Items) == 1);
+        s.At(3, _ =>
+        {
+            _fake.FailNext(FakeAccountService.List, BackendFailure.Unreachable);
+            _fake.Release(FakeAccountService.Items);
+            _fake.Hold(FakeAccountService.Items);
+        }, "the next list read fails; answer the item read (NotFound)");
+        s.Check(8, "the list was read again and failed: Hero still listed, the screen says both", ctx =>
+            _fake.Calls(FakeAccountService.List) == 2 && _fake.Calls(FakeAccountService.Items) == 1
+            && LoginSteps.Names(ctx).SequenceEqual(["Hero"]) && !LoginSteps.Screen(ctx).Busy
+            && LoginSteps.Screen(ctx).SelectMessage.Text
+                == "Hero is no longer on this account. The list couldn't be read again. Can't reach the server. Try again.");
+        s.At(9, ctx => LoginSteps.Select(ctx, 0), "pick Hero again");
+        for (var f = 10; f < 60; f++)
+            s.At(f, _ =>
+            {
+                if (_fake.Waiting(FakeAccountService.Items) == 0) return;
+                _fake.Release(FakeAccountService.Items);
+                _fake.Hold(FakeAccountService.Items);
+            }, "answer the held item read");
+        s.Check(60, "the new NotFound read the list again, then stopped", ctx =>
+                LoginSteps.ShowsUnreadableItems(ctx, _fake, "Hero", lists: 3, reads: 3))
             .End(60);
     }
 }

@@ -347,16 +347,17 @@ public partial class LoginScreen : CanvasLayer
     }
 #endif
 
-    // A list read as its own busy action, for a character found gone outside one.
-    private async System.Threading.Tasks.Task RefreshAfterGone(CancellationToken ct)
+    // A list read as its own busy action, for a character found gone outside one. False if the list wasn't read.
+    private async System.Threading.Tasks.Task<bool> RefreshAfterGone(CancellationToken ct)
     {
         SetBusy(true);
         try
         {
-            await Refresh(null, ct, afterGone: true);
+            return await Refresh(null, ct, afterGone: true);
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
         {
+            return false;
         }
         finally
         {
@@ -364,25 +365,26 @@ public partial class LoginScreen : CanvasLayer
         }
     }
 
-    // Reads the list again after a change; keeps the old list on a failure.
-    private async System.Threading.Tasks.Task Refresh(Guid? select, CancellationToken ct, bool afterGone = false)
+    // Reads the list again after a change; keeps the old list on a failure. True if the list was read.
+    private async System.Threading.Tasks.Task<bool> Refresh(Guid? select, CancellationToken ct, bool afterGone = false)
     {
         var keep = select ?? Selected?.Id;
         var list = await Service.ListCharactersAsync(ct);
-        if (ct.IsCancellationRequested) return;
+        if (ct.IsCancellationRequested) return false;
         if (list.IsOk)
         {
             if (!afterGone) _goneRefreshed.Clear();
             FillList(list.Value!, keep);
-            return;
+            return true;
         }
         Log("list", list);
         if (list.Failure == BackendFailure.Unauthorized)
         {
             ShowLogin(LogInAgainText);
-            return;
+            return false;
         }
         SelectMessage.Text += $" The list couldn't be read again. {FailureText(list.Failure)}";
+        return false;
     }
 
     private void FillList(IReadOnlyList<CharacterResponse> characters, Guid? select)
@@ -477,14 +479,20 @@ public partial class LoginScreen : CanvasLayer
                 ShowLogin(LogInAgainText);
                 return;
             }
-            if (items.Failure == BackendFailure.NotFound && !_goneRefreshed.Contains(character.Id))
+            if (items.Failure == BackendFailure.NotFound)
             {
-                // Deleted elsewhere (the same account on another PC): the list says what is left.
-                SelectMessage.Text = $"{character.Name} is no longer on this account.";
-                if (Busy) return;
-                _goneRefreshed.Add(character.Id);
-                await RefreshAfterGone(viewCt);
-                return;
+                if (!_goneRefreshed.Contains(character.Id))
+                {
+                    // Deleted elsewhere (the same account on another PC): the list says what is left.
+                    SelectMessage.Text = $"{character.Name} is no longer on this account.";
+                    if (Busy) return;
+                    // Added before the read: its answer re-reads this character's items, and that NotFound must stop.
+                    _goneRefreshed.Add(character.Id);
+                    if (!await RefreshAfterGone(viewCt)) _goneRefreshed.Remove(character.Id);
+                    return;
+                }
+                // The list read after the first NotFound still lists it: it is here, its items aren't readable.
+                SelectMessage.Text = $"{character.Name}'s items can't be read now.";
             }
             Summary.Text = $"{character.Name}: items can't be read now. {FailureText(items.Failure)}";
         }

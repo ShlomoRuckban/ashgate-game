@@ -77,7 +77,7 @@ public sealed record ChatResult(ChatRefusal Refusal, IReadOnlyList<ChatDelivery>
     public bool Ok => Refusal == ChatRefusal.None;
 }
 
-/// <summary>A parsed <c>/</c> command: the lower-case name and the whitespace-separated arguments after it.</summary>
+/// <summary>A parsed <c>/</c> command: the lower-case ASCII name and the whitespace-separated arguments after it.</summary>
 public sealed record ChatCommand(long SenderId, string SenderName, string Name, IReadOnlyList<string> Arguments, long Tick)
 {
     public IReadOnlyList<string> Arguments { get; init; } = ValueList<string>.Of(Arguments);
@@ -105,6 +105,8 @@ public sealed class ChatSender(long playerId, string name)
 
     private static bool Take(Queue<long> ticks, long tick, int max, int windowTicks)
     {
+        // A tick below the newest one is another server's clock (a handoff): its window means nothing here.
+        if (ticks.Count > 0 && tick < ticks.Last()) ticks.Clear();
         while (ticks.Count > 0 && (ticks.Count > max || ticks.Peek() <= tick - windowTicks))
             ticks.Dequeue();
         if (ticks.Count >= max) return false;

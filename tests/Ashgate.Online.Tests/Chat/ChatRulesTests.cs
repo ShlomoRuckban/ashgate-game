@@ -278,6 +278,22 @@ public class ChatRulesTests
     }
 
     [Fact]
+    public void A_sender_carried_to_an_earlier_clock_is_not_locked_out()
+    {
+        var rules = new ChatRules(ChatPlace.Dungeon, new Parties());
+        rules.Commands.Register("leave", _ => []);
+        var ana = Sender(Ana);
+        for (var i = 0; i < 5; i++) Assert.True(rules.Send(ana, ChatChannel.Party, $"line {i}", At(1_000_000 + i)).Ok);
+        for (var i = 0; i < 10; i++) Assert.True(rules.Send(ana, ChatChannel.Party, "/leave", At(1_000_000 + i)).Ok);
+        Assert.Equal(ChatRefusal.RateLimited, rules.Send(ana, ChatChannel.Party, "sixth", At(1_000_005)).Refusal);
+        Assert.True(rules.Send(ana, ChatChannel.Party, "after the handoff", At(10)).Ok);
+        Assert.True(rules.Send(ana, ChatChannel.Party, "/leave", At(10)).Ok);
+        // The fresh window still counts on the new clock.
+        for (var i = 0; i < 4; i++) Assert.True(rules.Send(ana, ChatChannel.Party, $"again {i}", At(11 + i)).Ok);
+        Assert.Equal(ChatRefusal.RateLimited, rules.Send(ana, ChatChannel.Party, "sixth again", At(20)).Refusal);
+    }
+
+    [Fact]
     public void Commands_have_their_own_rate_window_apart_from_chat_lines()
     {
         var rules = new ChatRules(ChatPlace.Dungeon, new Parties());
@@ -359,6 +375,18 @@ public class ChatRulesTests
 
         var delivery = Single(rules.Send(Sender(Ana), ChatChannel.Nearby, text, At(0, Town((Ana, 0f), (Bram, 1f)))));
         Assert.Equal(new ChatLineMessage(ChatChannel.System, "", ChatRules.UnknownCommandText(name)), delivery.Line);
+        Assert.Equal([Ana], delivery.Recipients);
+    }
+
+    [Fact]
+    public void A_command_name_with_a_non_ascii_character_is_unknown_even_if_it_lower_cases_to_a_known_one()
+    {
+        var rules = new ChatRules(ChatPlace.Town, new Parties());
+        rules.Commands.Register("kick", _ => throw new InvalidOperationException("not this one"));
+        var kelvin = char.ConvertFromUtf32(0x212A);
+        Assert.Equal("k", kelvin.ToLowerInvariant());
+        var delivery = Single(rules.Send(Sender(Ana), ChatChannel.Nearby, "/" + kelvin + "ick Bram", At(0, Town((Ana, 0f)))));
+        Assert.Equal(new ChatLineMessage(ChatChannel.System, "", ChatRules.UnknownCommandText(kelvin + "ick")), delivery.Line);
         Assert.Equal([Ana], delivery.Recipients);
     }
 

@@ -88,8 +88,11 @@ public sealed class ChatRules
     private ChatResult Command(ChatSender sender, string line, long tick, bool muted)
     {
         var parts = line[1..].Split((char[]?)null, StringSplitOptions.None);
-        var name = parts[0].ToLowerInvariant();
-        if (name.Length == 0) return new ChatResult(ChatRefusal.None, [SystemLine(sender.PlayerId, NoCommandNameText)]);
+        var typed = parts[0];
+        if (typed.Length == 0) return new ChatResult(ChatRefusal.None, [SystemLine(sender.PlayerId, NoCommandNameText)]);
+        // Checked before lower-casing, which maps some non-ASCII letters to ASCII (the Kelvin sign to k).
+        if (!typed.All(char.IsAscii)) return new ChatResult(ChatRefusal.None, [SystemLine(sender.PlayerId, UnknownCommandText(typed))]);
+        var name = typed.ToLowerInvariant();
         var arguments = parts.Skip(1).Where(a => a.Length > 0).ToArray();
         if (!Commands.TryGet(name, out var command)) return new ChatResult(ChatRefusal.None, [SystemLine(sender.PlayerId, UnknownCommandText(name))]);
         if (muted && !command.AllowWhenMuted) return ChatResult.Refused(ChatRefusal.Muted);

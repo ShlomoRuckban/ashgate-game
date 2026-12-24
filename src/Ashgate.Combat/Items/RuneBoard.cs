@@ -34,6 +34,9 @@ public enum RuneSlotStatus
 
     /// <summary>The rune's skill isn't learned (another branch's skill, or one the class doesn't have, never is).</summary>
     SkillNotLearned,
+
+    /// <summary>A stored rune that doesn't fit the current data (a loaded character's): it stays placed as stored and never counts.</summary>
+    Unusable,
 }
 
 /// <summary>One of a set's bonuses in the preview: reached once <see cref="Pieces"/> runes of the set count.</summary>
@@ -48,11 +51,15 @@ public sealed record RuneSetPreview(string SetId, string Name, int Count, IReadO
 /// and toward its set) only while its skill is learned and the player's <see cref="Level"/> reaches its required level; a
 /// rune that doesn't count stays placed and does nothing. Changes are refused during a dungeon run. <see cref="Revision"/>
 /// goes up with every change to the placed runes or the level; what counts also depends on the skill tree, which the caller
-/// passes to <see cref="Effects"/> and <see cref="Preview"/>.
+/// passes to <see cref="Effects"/> and <see cref="Preview"/>. A loaded rune that doesn't fit the current data stays in its
+/// slot as stored (<see cref="IsUnusable"/>), and one placed past the slot count is kept aside (<see cref="Outside"/>);
+/// neither counts or can be removed, and both are saved back unchanged.
 /// </summary>
 public sealed class RuneBoard
 {
     private readonly ItemInstance?[] _slots;
+    private readonly HashSet<int> _unusable = [];
+    private readonly List<StoredSlot> _outside = [];
 
     public RuneBoard(Inventory inventory, RuneSetCatalog sets, int level = 1)
     {
@@ -80,7 +87,38 @@ public sealed class RuneBoard
     /// <summary>Goes up by one with every change to the placed runes or the level.</summary>
     public int Revision { get; private set; }
 
-    internal bool Holds(long id) => _slots.Any(s => s?.Id == id);
+    /// <summary>Stored runes whose board slot is at or past the slot count (the data shrank): kept as stored, unusable, saved back.</summary>
+    public IReadOnlyList<StoredSlot> Outside => _outside;
+
+    /// <summary>True when <paramref name="boardSlot"/> holds a stored rune that doesn't fit the current data.</summary>
+    public bool IsUnusable(int boardSlot) => _unusable.Contains(boardSlot);
+
+    internal bool Holds(long id) => _slots.Any(s => s?.Id == id) || _outside.Any(o => o.Item.Id == id);
+
+    internal bool HoldsUnusable(long id) => _unusable.Any(slot => _slots[slot]?.Id == id) || _outside.Any(o => o.Item.Id == id);
+
+    /// <summary>Every placed rune and every rune kept outside, usable or not.</summary>
+    internal IEnumerable<ItemInstance> AllItems() => _slots.OfType<ItemInstance>().Concat(_outside.Select(o => o.Item));
+
+    /// <summary>True when a usable rune for <paramref name="skillId"/> sits in a slot other than <paramref name="exceptSlot"/> (one rune per skill).</summary>
+    internal bool HasUsableRuneFor(string skillId, int exceptSlot = -1) =>
+        Enumerable.Range(0, _slots.Length).Any(i => i != exceptSlot && _slots[i] is { } s && !_unusable.Contains(i) && RuneOf(s)?.SkillId == skillId);
+
+    /// <summary>Places a loaded rune in its empty <paramref name="boardSlot"/>, marked unusable when <paramref name="unusable"/>.</summary>
+    internal void Load(int boardSlot, ItemInstance item, bool unusable)
+    {
+        if (_slots[boardSlot] is not null) throw new InvalidOperationException($"rune board slot {boardSlot} is taken already");
+        _slots[boardSlot] = item;
+        if (unusable) _unusable.Add(boardSlot);
+        Revision++;
+    }
+
+    /// <summary>Keeps a loaded rune whose board slot is past the slot count, as stored.</summary>
+    internal void KeepOutside(StoredSlot stored)
+    {
+        _outside.Add(stored);
+        Revision++;
+    }
 
     /// <summary>Why the item in <paramref name="inventorySlot"/> can't be placed now, or <see cref="ItemRefusal.None"/>.</summary>
     public ItemRefusal CanPlace(int inventorySlot, bool runActive)
@@ -91,7 +129,7 @@ public sealed class RuneBoard
         if (!Inventory.Catalog.TryGet(item.DefinitionId, out var definition)) return ItemRefusal.UnknownItem;
         if (definition.Kind != ItemKind.Rune || definition.Rune is not { } rune) return ItemRefusal.NotRune;
         if (Level < definition.RequiredLevel) return ItemRefusal.LevelTooLow;
-        if (_slots.Any(s => s is not null && RuneOf(s)?.SkillId == rune.SkillId)) return ItemRefusal.SkillOnBoard;
+        if (HasUsableRuneFor(rune.SkillId)) return ItemRefusal.SkillOnBoard;
         return Array.IndexOf(_slots, null) < 0 ? ItemRefusal.BoardFull : ItemRefusal.None;
     }
 
@@ -113,6 +151,7 @@ public sealed class RuneBoard
         if (runActive) return ItemRefusal.RunActive;
         if (boardSlot < 0 || boardSlot >= _slots.Length) return ItemRefusal.NoSuchSlot;
         if (_slots[boardSlot] is null) return ItemRefusal.EmptySlot;
+        if (_unusable.Contains(boardSlot)) return ItemRefusal.Unusable;
         return Inventory.FirstFree < 0 ? ItemRefusal.InventoryFull : ItemRefusal.None;
     }
 
@@ -161,7 +200,8 @@ public sealed class RuneBoard
     {
         ArgumentNullException.ThrowIfNull(isLearned);
         var counts = Effects(isLearned).SetCounts;
-        var placed = _slots.Where(s => s is not null).Select(s => RuneOf(s!)?.SetId).OfType<string>().Distinct().Order(StringComparer.Ordinal);
+        var placed = _slots.Where((s, i) => s is not null && !_unusable.Contains(i)).Select(s => RuneOf(s!)?.SetId).OfType<string>()
+            .Distinct().Order(StringComparer.Ordinal);
         var previews = new List<RuneSetPreview>();
         foreach (var setId in placed)
         {
@@ -177,20 +217,23 @@ public sealed class RuneBoard
     public RuneSlotStatus SlotStatus(int boardSlot, Func<string, bool> isLearned)
     {
         ArgumentNullException.ThrowIfNull(isLearned);
-        return boardSlot >= 0 && boardSlot < _slots.Length ? Status(_slots[boardSlot], isLearned, out _) : RuneSlotStatus.Empty;
+        return boardSlot >= 0 && boardSlot < _slots.Length ? Status(boardSlot, isLearned, out _) : RuneSlotStatus.Empty;
     }
 
     private IEnumerable<CountedRune> Counted(Func<string, bool> isLearned)
     {
-        foreach (var item in _slots)
-            if (Status(item, isLearned, out var rune) == RuneSlotStatus.Counts) yield return new CountedRune(item!, rune!);
+        for (var i = 0; i < _slots.Length; i++)
+            if (Status(i, isLearned, out var rune) == RuneSlotStatus.Counts) yield return new CountedRune(_slots[i]!, rune!);
     }
 
-    private RuneSlotStatus Status(ItemInstance? item, Func<string, bool> isLearned, out RuneData? rune)
+    private RuneSlotStatus Status(int boardSlot, Func<string, bool> isLearned, out RuneData? rune)
     {
         rune = null;
-        // Placed runes passed CanPlace, so every one has a catalog definition with rune data.
-        if (item is null || !Inventory.Catalog.TryGet(item.DefinitionId, out var definition) || definition.Rune is null) return RuneSlotStatus.Empty;
+        var item = _slots[boardSlot];
+        if (item is null) return RuneSlotStatus.Empty;
+        if (_unusable.Contains(boardSlot)) return RuneSlotStatus.Unusable;
+        // Usable placed runes passed CanPlace or the load checks, so every one has a catalog definition with rune data.
+        if (!Inventory.Catalog.TryGet(item.DefinitionId, out var definition) || definition.Rune is null) return RuneSlotStatus.Empty;
         rune = definition.Rune;
         if (definition.RequiredLevel > Level) return RuneSlotStatus.LevelTooLow;
         return isLearned(rune.SkillId) ? RuneSlotStatus.Counts : RuneSlotStatus.SkillNotLearned;

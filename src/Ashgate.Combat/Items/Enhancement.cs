@@ -36,6 +36,9 @@ public enum EnhanceRefusal
 
     /// <summary>The inventory holds fewer materials than the attempt costs.</summary>
     NotEnoughMaterials,
+
+    /// <summary>The item is a stored one that doesn't fit the current data (<see cref="ItemRefusal.Unusable"/>): it stays as stored.</summary>
+    Unusable,
 }
 
 /// <summary>
@@ -144,7 +147,8 @@ public static class Enhancement
         var catalog = inventory.Catalog;
         var tuning = catalog.Enhancement;
         if (runActive) return EnhanceRefusal.DuringRun;
-        // Never refused in practice: the inventory and equipment hold catalog items only, and the catalog doesn't change.
+        if (inventory.IsUnusableItem(item.Id)) return EnhanceRefusal.Unusable;
+        // Never refused in practice: usable items are catalog items only, and the catalog doesn't change.
         if (!catalog.TryGet(item.DefinitionId, out var definition)) return EnhanceRefusal.UnknownItem;
         if (definition.Kind != ItemKind.Gear) return EnhanceRefusal.NotGear;
         if (item.Level >= tuning.MaxLevel) return EnhanceRefusal.MaxLevel;

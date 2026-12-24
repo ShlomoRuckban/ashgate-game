@@ -257,6 +257,7 @@ public partial class RunResultsPanel : RunEndPanel
         if (claimed is not null) _shownChests.AddRange(claimed);
         ChestsLabel.Text = chests is null ? "Reward chests: none in this dungeon"
             : claimed is null ? "Reward chests: rolled when the grade is final"
+            : claimed.Count == 0 && chests.ClaimedRefusedForCap(items!.PlayerId) > 0 ? "Reward chests: none, too many unopened chests"
             : claimed.Count == 0 ? "Reward chests: none for this grade"
             : ChestsHeaderText(claimed.Count);
         var waits = false;

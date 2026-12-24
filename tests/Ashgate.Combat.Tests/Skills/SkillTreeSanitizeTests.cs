@@ -147,11 +147,20 @@ public class SkillTreeSanitizeTests
 
     [Theory]
     [InlineData(0)]
+    [InlineData(9)]
+    [InlineData(11)]
     [InlineData(21)]
     public void A_bad_advanced_level_falls_back_to_10(int level)
     {
         Assert.Equal(10, Fix(new SkillTreeData { AdvancedLevel = level, Entries = BasicSet }, out var problems).AdvancedLevel);
         Assert.Single(problems);
+    }
+
+    [Fact]
+    public void An_advanced_level_of_10_is_kept_without_a_line()
+    {
+        Assert.Equal(10, Fix(new SkillTreeData { AdvancedLevel = 10, Entries = BasicSet }, out var problems).AdvancedLevel);
+        Assert.Empty(problems);
     }
 
     [Theory]
@@ -299,9 +308,9 @@ public class SkillTreeSanitizeTests
     [Fact]
     public void A_branch_skill_below_the_advanced_level_is_raised_to_it()
     {
-        var data = Only(new SkillTreeEntry { SkillId = "warrior.wall", RequiredLevel = 4 }, new SkillTreeEntry { SkillId = "warrior.flurry", RequiredLevel = 12 }) with { AdvancedLevel = 11 };
+        var data = Only(new SkillTreeEntry { SkillId = "warrior.wall", RequiredLevel = 4 }, new SkillTreeEntry { SkillId = "warrior.flurry", RequiredLevel = 12 });
         var fixedData = Fix(data, out var problems);
-        Assert.Equal(11, fixedData.Entries[0].RequiredLevel);
+        Assert.Equal(10, fixedData.Entries[0].RequiredLevel);
         Assert.Equal(12, fixedData.Entries[1].RequiredLevel);
         Assert.Contains("warrior.wall", Assert.Single(problems));
     }

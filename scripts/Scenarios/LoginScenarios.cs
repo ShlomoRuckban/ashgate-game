@@ -571,6 +571,8 @@ public sealed class LoginItemsGoneListFailedScenario : Scenario
             && LoginSteps.Names(ctx).SequenceEqual(["Hero"]) && !LoginSteps.Screen(ctx).Busy
             && LoginSteps.Screen(ctx).SelectMessage.Text
                 == "Hero is no longer on this account. The list couldn't be read again. Can't reach the server. Try again.");
+        s.Check(8, "the summary no longer says the items are being read", ctx =>
+            LoginSteps.Screen(ctx).Summary.Text == "Hero: items can't be read now.");
         s.At(9, ctx => LoginSteps.Select(ctx, 0), "pick Hero again");
         for (var f = 10; f < 60; f++)
             s.At(f, _ =>
@@ -583,6 +585,95 @@ public sealed class LoginItemsGoneListFailedScenario : Scenario
                 LoginSteps.ShowsUnreadableItems(ctx, _fake, "Hero", lists: 3, reads: 3))
             .End(60);
     }
+}
+
+/// <summary>With one character whose item read failed, a real mouse click on its (already selected) row reads its
+/// items again after the pick delay. The click goes through <c>Input</c>, so the list's own reselect rule applies.</summary>
+public sealed class LoginReselectRetriesItemsScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+    private int _clicks;
+
+    public override string Name => "login_reselect_retries_items";
+
+    // Window coordinates of the row's centre: the event is moved into the viewport by the inverse of its final transform.
+    private static Vector2 RowCentre(ItemList list, int index) =>
+        list.GetViewport().GetFinalTransform() * (list.GetGlobalTransformWithCanvas() * list.GetItemRect(index).GetCenter());
+
+    private static void Click(ItemList list, int index, bool pressed)
+    {
+        var at = RowCentre(list, index);
+        Input.ParseInputEvent(new InputEventMouseButton
+        {
+            ButtonIndex = MouseButton.Left, ButtonMask = pressed ? MouseButtonMask.Left : default, Pressed = pressed,
+            Position = at, GlobalPosition = at,
+        });
+    }
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero");
+            _fake.FailNext(FakeAccountService.Items, BackendFailure.Unreachable);
+        }, "use the fake backend: Hero; the next item read fails")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in (Hero is selected and read)")
+        .Check(5, "Hero is selected and its items can't be read, after one item read", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select } screen && screen.Selected?.Name == "Hero"
+            && screen.Summary.Text.StartsWith("Hero: items can't be read now.", System.StringComparison.Ordinal)
+            && _fake.Calls(FakeAccountService.Items) == 1)
+        .At(5, ctx =>
+        {
+            var list = LoginSteps.Screen(ctx).CharacterList;
+            var local = list.GetItemRect(0).GetCenter();
+            if (list.GetItemAtPosition(local, true) != 0) ScenarioContext.Fail($"row 0 isn't under {local}");
+            list.ItemClicked += (_, _, _) => _clicks++;
+        }, "row 0's centre is on row 0; count clicks the list receives")
+        .At(6, ctx => Click(LoginSteps.Screen(ctx).CharacterList, 0, true), "press the left button on Hero's row")
+        .At(7, ctx => Click(LoginSteps.Screen(ctx).CharacterList, 0, false), "release it")
+        .Check(8, "the list received the click and Hero is still selected", ctx =>
+            _clicks == 1 && LoginSteps.Screen(ctx).Selected?.Name == "Hero")
+        .At(20, _ =>
+        {
+            if (_fake.Calls(FakeAccountService.Items) is var reads and not 2)
+                ScenarioContext.Fail($"{reads} item reads after the click, want 2");
+        }, "after the pick delay, Hero's items were read again")
+        .Check(20, "the summary shows Hero's items", ctx =>
+            LoginSteps.Screen(ctx).Summary.Text == "Hero: wearing nothing · reward chests waiting: 0")
+        .End(21);
+}
+
+/// <summary>A pick made while the list is read again after a NotFound is kept when the list arrives.</summary>
+public sealed class LoginPickDuringGoneRefreshScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_pick_during_gone_refresh";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.ItemsAlwaysNotFound(_fake.Seed("tester", "Hero").Id);
+            _fake.Seed("tester", "Alt");
+            _fake.Hold(FakeAccountService.Items);
+        }, "use the fake backend: Hero (item reads always NotFound) and Alt; hold item reads")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in (Hero is selected and read)")
+        .At(2, _ =>
+        {
+            _fake.Hold(FakeAccountService.List);
+            _fake.Release(FakeAccountService.Items);
+            _fake.Hold(FakeAccountService.Items);
+        }, "hold list reads; answer Hero's item read (NotFound)")
+        .Check(4, "Hero's NotFound started a list read, which is held", ctx =>
+            _fake.Calls(FakeAccountService.List) == 2 && _fake.Waiting(FakeAccountService.List) == 1
+            && LoginSteps.Screen(ctx).Busy && LoginSteps.Screen(ctx).Selected?.Name == "Hero")
+        .At(4, ctx => LoginSteps.Select(ctx, 1), "pick Alt")
+        .At(5, _ => _fake.Release(FakeAccountService.List), "answer the list read")
+        .Check(8, "the list was read and Alt stays picked", ctx =>
+            _fake.Calls(FakeAccountService.List) == 2 && !LoginSteps.Screen(ctx).Busy
+            && LoginSteps.Names(ctx).SequenceEqual(["Hero", "Alt"]) && LoginSteps.Screen(ctx).Selected?.Name == "Alt")
+        .End(9);
 }
 
 /// <summary>

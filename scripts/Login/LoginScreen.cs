@@ -42,7 +42,8 @@ public partial class LoginScreen : CanvasLayer
     public Button? OfflineButton { get; private set; }
 
     public Label AccountLabel { get; } = new() { Name = "AccountLabel" };
-    public ItemList CharacterList { get; } = new() { Name = "CharacterList", CustomMinimumSize = new Vector2(560, 150) };
+    // AllowReselect: clicking the selected row again picks it again, so a failed item read can be retried.
+    public ItemList CharacterList { get; } = new() { Name = "CharacterList", CustomMinimumSize = new Vector2(560, 150), AllowReselect = true };
     public Label Summary { get; } = new() { Name = "Summary", AutowrapMode = TextServer.AutowrapMode.WordSmart };
     public Button EnterWorldButton { get; } = new() { Name = "EnterWorldButton", Text = "Enter world" };
     public Button DeleteButton { get; } = new() { Name = "DeleteButton", Text = "Delete" };
@@ -368,13 +369,13 @@ public partial class LoginScreen : CanvasLayer
     // Reads the list again after a change; keeps the old list on a failure. True if the list was read.
     private async System.Threading.Tasks.Task<bool> Refresh(Guid? select, CancellationToken ct, bool afterGone = false)
     {
-        var keep = select ?? Selected?.Id;
         var list = await Service.ListCharactersAsync(ct);
         if (ct.IsCancellationRequested) return false;
         if (list.IsOk)
         {
             if (!afterGone) _goneRefreshed.Clear();
-            FillList(list.Value!, keep);
+            // Read after the answer: the player may have picked another character while the list was read.
+            FillList(list.Value!, select ?? Selected?.Id);
             return true;
         }
         Log("list", list);
@@ -488,7 +489,12 @@ public partial class LoginScreen : CanvasLayer
                     if (Busy) return;
                     // Added before the read: its answer re-reads this character's items, and that NotFound must stop.
                     _goneRefreshed.Add(character.Id);
-                    if (!await RefreshAfterGone(viewCt)) _goneRefreshed.Remove(character.Id);
+                    if (!await RefreshAfterGone(viewCt))
+                    {
+                        _goneRefreshed.Remove(character.Id);
+                        if (!viewCt.IsCancellationRequested && Selected?.Id == character.Id)
+                            Summary.Text = $"{character.Name}: items can't be read now.";
+                    }
                     return;
                 }
                 // The list read after the first NotFound still lists it: it is here, its items aren't readable.

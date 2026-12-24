@@ -20,13 +20,13 @@ public enum ChatRefusal : byte
     None = 0,
     /// <summary>More lines than the limit within the rate window.</summary>
     RateLimited = 1,
-    /// <summary>Nothing but whitespace.</summary>
+    /// <summary>No visible character (only whitespace, joiners, marks, format or filler characters).</summary>
     Empty = 2,
     /// <summary>More characters than the limit.</summary>
     TooLong = 3,
     /// <summary>A control, format or line-break character (zero-width joiners excepted).</summary>
     ControlCharacters = 4,
-    /// <summary>The sender is muted.</summary>
+    /// <summary>The sender is muted (a chat line, or a command not registered to allow it).</summary>
     Muted = 5,
     /// <summary>A party line from a player in town who is in no party.</summary>
     NotInParty = 6,
@@ -34,6 +34,8 @@ public enum ChatRefusal : byte
     NotInWorld = 7,
     /// <summary>A channel a client can't send on.</summary>
     WrongChannel = 8,
+    /// <summary>More combining marks in a row than the limit.</summary>
+    TooManyMarks = 9,
 }
 
 /// <summary>Which kind of server routes the lines: the town (nearby and party) or a dungeon (party only).</summary>
@@ -79,26 +81,34 @@ public sealed record ChatResult(ChatRefusal Refusal, IReadOnlyList<ChatDelivery>
 public sealed record ChatCommand(long SenderId, string SenderName, string Name, IReadOnlyList<string> Arguments, long Tick)
 {
     public IReadOnlyList<string> Arguments { get; init; } = ValueList<string>.Of(Arguments);
+
+    /// <summary>The sender is muted (only commands registered to allow it run then).</summary>
+    public bool SenderMuted { get; init; }
 }
 
 /// <summary>
-/// One player's chat state on a server: the id and name lines go out under, and the sender's rate window. The session
+/// One player's chat state on a server: the id and name lines go out under, and the sender's rate windows (lines, commands). The session
 /// holding the player owns it, so it goes when the player does.
 /// </summary>
 public sealed class ChatSender(long playerId, string name)
 {
     private readonly Queue<long> _lineTicks = new();
+    private readonly Queue<long> _commandTicks = new();
 
     public long PlayerId { get; } = playerId;
 
     public string Name { get; } = name ?? throw new ArgumentNullException(nameof(name));
 
-    internal bool TakeLine(long tick, int max, int windowTicks)
+    internal bool TakeLine(long tick, int max, int windowTicks) => Take(_lineTicks, tick, max, windowTicks);
+
+    internal bool TakeCommand(long tick, int max, int windowTicks) => Take(_commandTicks, tick, max, windowTicks);
+
+    private static bool Take(Queue<long> ticks, long tick, int max, int windowTicks)
     {
-        while (_lineTicks.Count > 0 && (_lineTicks.Count > max || _lineTicks.Peek() <= tick - windowTicks))
-            _lineTicks.Dequeue();
-        if (_lineTicks.Count >= max) return false;
-        _lineTicks.Enqueue(tick);
+        while (ticks.Count > 0 && (ticks.Count > max || ticks.Peek() <= tick - windowTicks))
+            ticks.Dequeue();
+        if (ticks.Count >= max) return false;
+        ticks.Enqueue(tick);
         return true;
     }
 }

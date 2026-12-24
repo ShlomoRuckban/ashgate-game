@@ -5,8 +5,11 @@ namespace Ashgate.Online.Protocol;
 /// <summary>Byte limits of the chat fields.</summary>
 public static class ChatWire
 {
-    /// <summary>The most characters a line can ever hold, 4 UTF-8 bytes each, so a long line reaches the rules and gets their reason.</summary>
-    public const int MaxTextBytes = ChatLimits.MaxMaxMessageChars * 4;
+    /// <summary>Characters of room above the rules' highest cap, so a line just over it reaches the rules and gets their reason.</summary>
+    public const int MarginChars = 16;
+
+    /// <summary>The rules' highest character cap plus the margin, 4 UTF-8 bytes each.</summary>
+    public const int MaxTextBytes = (ChatLimits.MaxMaxMessageChars + MarginChars) * 4;
 
     /// <summary>Character names are 3 to 12 ASCII characters (backend rule), with room to spare.</summary>
     public const int MaxNameBytes = 32;

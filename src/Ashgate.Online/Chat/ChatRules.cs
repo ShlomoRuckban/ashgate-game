@@ -8,9 +8,10 @@ namespace Ashgate.Online.Chat;
 
 /// <summary>
 /// Checks and routes the lines players send. Every line first takes a place in the sender's rate window (refused ones
-/// too), then is refused for control characters, for being empty or for its length (after trimming its outer whitespace).
-/// A line starting with <c>/</c> is a command for <see cref="Commands"/> (mutes don't stop commands); any other line is
-/// refused for a muted sender, then routed: in town a nearby line reaches every player within range of the sender, a
+/// too; <c>/</c> commands have their own window), then is refused for control characters, for having no visible
+/// character, for too many combining marks on one character or for its length (after trimming its outer whitespace).
+/// A command goes to <see cref="Commands"/> (a muted sender's only if it was registered to allow that); any other line
+/// is refused for a muted sender, then routed: in town a nearby line reaches every player within range of the sender, a
 /// party line every member of the sender's party wherever they are (members outside this server are the caller's to
 /// forward); in a dungeon every line goes to the party, and the sender always gets its own line.
 /// </summary>
@@ -37,6 +38,9 @@ public sealed class ChatRules
     /// <summary>The answer to an unknown command (placeholder text).</summary>
     public static string UnknownCommandText(string name) => $"Unknown command: /{name}";
 
+    /// <summary>The answer to a <c>/</c> with no command name right after it (placeholder text).</summary>
+    public const string NoCommandNameText = "Type the command name right after the /, for example /invite name.";
+
     /// <summary>A server line to one player.</summary>
     public static ChatDelivery SystemLine(long playerId, string text) =>
         new(new ChatLineMessage(ChatChannel.System, "", text), [playerId]);
@@ -46,14 +50,20 @@ public sealed class ChatRules
         ArgumentNullException.ThrowIfNull(sender);
         ArgumentNullException.ThrowIfNull(text);
         ArgumentNullException.ThrowIfNull(context);
-        if (!sender.TakeLine(context.Tick, Limits.MaxPerWindow, Limits.RateWindowTicks)) return ChatResult.Refused(ChatRefusal.RateLimited);
+        var isCommand = text.AsSpan().TrimStart() is [ '/', .. ];
+        var taken = isCommand
+            ? sender.TakeCommand(context.Tick, Limits.MaxCommandsPerWindow, Limits.CommandWindowTicks)
+            : sender.TakeLine(context.Tick, Limits.MaxPerWindow, Limits.RateWindowTicks);
+        if (!taken) return ChatResult.Refused(ChatRefusal.RateLimited);
         if (channel is not (ChatChannel.Nearby or ChatChannel.Party)) return ChatResult.Refused(ChatRefusal.WrongChannel);
         if (HasControlCharacters(text)) return ChatResult.Refused(ChatRefusal.ControlCharacters);
         var line = text.Trim();
-        if (line.Length == 0) return ChatResult.Refused(ChatRefusal.Empty);
+        if (!HasVisibleCharacter(line)) return ChatResult.Refused(ChatRefusal.Empty);
+        if (LongestMarkRun(line) > Limits.MaxCombiningMarks) return ChatResult.Refused(ChatRefusal.TooManyMarks);
         if (CountChars(line) > Limits.MaxMessageChars) return ChatResult.Refused(ChatRefusal.TooLong);
-        if (line[0] == '/') return Command(sender, line, context.Tick);
-        if (_mutes?.IsMuted(sender.PlayerId, context.Tick) == true) return ChatResult.Refused(ChatRefusal.Muted);
+        var muted = _mutes?.IsMuted(sender.PlayerId, context.Tick) == true;
+        if (isCommand) return Command(sender, line, context.Tick, muted);
+        if (muted) return ChatResult.Refused(ChatRefusal.Muted);
 
         if (Place == ChatPlace.Dungeon) return Deliver(sender, ChatChannel.Party, line, WithSender(_parties.MembersOf(sender.PlayerId), sender.PlayerId));
         if (channel == ChatChannel.Party)
@@ -75,13 +85,15 @@ public sealed class ChatRules
         return Deliver(sender, ChatChannel.Nearby, line, recipients);
     }
 
-    private ChatResult Command(ChatSender sender, string line, long tick)
+    private ChatResult Command(ChatSender sender, string line, long tick, bool muted)
     {
         var parts = line[1..].Split((char[]?)null, StringSplitOptions.None);
         var name = parts[0].ToLowerInvariant();
+        if (name.Length == 0) return new ChatResult(ChatRefusal.None, [SystemLine(sender.PlayerId, NoCommandNameText)]);
         var arguments = parts.Skip(1).Where(a => a.Length > 0).ToArray();
-        if (!Commands.TryGet(name, out var handler)) return new ChatResult(ChatRefusal.None, [SystemLine(sender.PlayerId, UnknownCommandText(name))]);
-        return new ChatResult(ChatRefusal.None, handler(new ChatCommand(sender.PlayerId, sender.Name, name, arguments, tick)));
+        if (!Commands.TryGet(name, out var command)) return new ChatResult(ChatRefusal.None, [SystemLine(sender.PlayerId, UnknownCommandText(name))]);
+        if (muted && !command.AllowWhenMuted) return ChatResult.Refused(ChatRefusal.Muted);
+        return new ChatResult(ChatRefusal.None, command.Handler(new ChatCommand(sender.PlayerId, sender.Name, name, arguments, tick) { SenderMuted = muted }));
     }
 
     private static ChatResult Deliver(ChatSender sender, ChatChannel channel, string line, IReadOnlyList<long> recipients) =>
@@ -103,6 +115,35 @@ public sealed class ChatRules
         return count;
     }
 
+    private static bool IsJoiner(Rune rune) => rune.Value is 0x200C or 0x200D;
+
+    private static bool IsMark(Rune rune) =>
+        Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+
+    private static bool HasVisibleCharacter(string text)
+    {
+        foreach (var rune in text.EnumerateRunes())
+        {
+            if (Rune.IsWhiteSpace(rune) || IsJoiner(rune) || rune.Value is 0x3164 or 0x115F or 0x1160 or 0xFFA0 or 0x2800) continue;
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.EnclosingMark or UnicodeCategory.Format) continue;
+            return true;
+        }
+        return false;
+    }
+
+    private static int LongestMarkRun(string text)
+    {
+        int run = 0, longest = 0;
+        foreach (var rune in text.EnumerateRunes())
+        {
+            // A joiner between marks would otherwise restart the count while they still stack on one character.
+            if (IsJoiner(rune)) continue;
+            run = IsMark(rune) ? run + 1 : 0;
+            longest = Math.Max(longest, run);
+        }
+        return longest;
+    }
+
     private static bool HasControlCharacters(string text)
     {
         var rest = text.AsSpan();
@@ -112,7 +153,7 @@ public sealed class ChatRules
             if (Rune.DecodeFromUtf16(rest, out var rune, out var used) != OperationStatus.Done) return true;
             rest = rest[used..];
             // Zero-width joiner and non-joiner are format characters that emoji and some scripts need.
-            if (rune.Value is 0x200C or 0x200D) continue;
+            if (IsJoiner(rune)) continue;
             if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format
                 or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) return true;
         }

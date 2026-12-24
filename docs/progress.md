@@ -6,7 +6,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 - **M8: Online is planned** (M8.0, #39, PR #273 merged): `plan/M8-online.md`, 38 tasks in four orchestrator chats (its "Chat split"), started with `/run-milestone M8`. PR #248 (the contract refresh M8.2a needed) is merged.
   - **Plan's first chat of tasks** (in progress; the third task chat takes over from "2026-12-24: M8 second task chat handover" below). Merged: M8.2a (PR #281, f1c4b77), M8.1a (PR #280, df782e4), M8.2b (PR #283, 61b66c1), M8.2d (PR #282, 75b0db3), M8.10a (PR #286, e6968c3) and M8.2c (PR #287, 89b0706). In review, labelled `needs-SR`: M8.1b #284 (#249). Not started: M8.1c (#274, after M8.1b; read its issue notes first), M8.2e (#253, after M8.1c, M8.2c and M8.2d), M8.3a (#42, after M8.2e).
-  - **Plan's second chat of tasks:** M8.3b chat rules (#255) in review, branch `feat/m8.3b-chat-rules` (entry "2026-12-24: M8.3b Chat rules" below); M8.3c builds on it.
+  - **Plan's second chat of tasks:** M8.3b chat rules (#255) in review as PR #289, branch `feat/m8.3b-chat-rules` (entry "2026-12-24: M8.3b Chat rules" below); M8.3c builds on it.
   - **Questions:** the plan's 22 questions are on #52 (comments starting "M8 plan: question"). Only question 1 (who simulates a player in a dungeon, and how latency is handled) blocks anything: M8.6b to M8.6f (#260 carries `needs-SR`). The task PRs' working assumptions and designer questions are on #52 too (prefixes "M8.1a (#280)", "M8.2d (#282)", "M8.2b (#283)", "M8.1b (#284)", "M8.10a (#286)", "M8.2c (#287)"); none blocks.
   - **Backend requests** are on `ashgate-backend`: BE-1 player verification #29 (M8.2f), BE-3 account bans #30 (M8.8c), BE-4 Steam login #31 (M8.9b), and #32 (the item write contract requires `enhancementRng` but the endpoint accepts null; filed by M8.2a).
   - **Notes for task chats** are comments on their issues: M8.6e #263 (hitstun walk window details), M8.1c #274 (the bot doesn't log in yet), M8.10b #272 (the `ServerPlayer` it takes; the debounced save), M8.6h #266 (Drop until the reserved slot), M8.8a #47 (the level command steps), M8.5b #258 (the start's save and the dungeon's `ServerPlayer`), M8.2e #253 (building the one `ServerPlayer` per lease; a disposed `PlayerTokenClient` mid-check; the backend address config; the join hand-offs from M8.2d's review).
@@ -33,23 +33,66 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## 2026-12-24: M8.3b Chat rules (engine-free)
 
+PR #289. Review round 1 fixes are in (see "Review round 1" below).
+
 - **Built** in `src/Ashgate.Online/Chat/` (no Godot glue, no server wiring yet):
-  - `ChatRules.Send(sender, channel, text, context)`: every line first takes a place in the sender's rate window (refused lines and commands count too), then is refused for a client sending on the system channel (`WrongChannel`), for control or format characters (`ControlCharacters`), for being empty after trimming its outer whitespace (`Empty`), or for its length in characters (Unicode scalar values) after trimming (`TooLong`). A line starting with `/` is a command; any other line is refused for a muted sender (`Muted`), then routed. Town: nearby reaches every player within range of the sender (3D distance from the server's positions in `ChatContext.Positions`, the edge included; a sender with no position is `NotInWorld`), party reaches every member of the sender's party wherever they are (a sender in no party is `NotInParty`). Dungeon: every line goes to the party, whatever channel it names. The sender always receives its own line. The result is either a refusal (the glue sends `ChatRefusedMessage`) or deliveries (a line and the player ids it goes to). `ChatRules.SystemLine(player, text)` makes a system line for one player.
-  - `IPartyLookup.MembersOf(player)` (the party rules provide it; members outside this server are the caller's to forward, for example over the control link) and `IMuteLookup.IsMuted(player, tick)` (the Moderator tools provide it).
-  - `ChatCommands`: a registry by lower-case name (1 to 32 of a-z, 0-9, _; a duplicate throws). A command is parsed into its name (the text after `/` up to the first whitespace, lower-cased) and its whitespace-separated arguments; its handler returns the lines it sends. An unknown command answers the sender with the system line `Unknown command: /name` (placeholder, in `PROVENANCE.md`).
-  - `ChatSender`: one player's id, name and rate window, owned by the session holding the player, so nothing per player stays behind when they leave.
-  - `ChatLimits` (data, sanitized like `OnlineLimits`): 200 characters (cap 500), 5 lines per 600 ticks (10 s; estimate), nearby range 30 m (estimate; cap 1,000 m).
-- **Codec:** `ChatSend` (20, client to server: nearby or party and the text; the system channel is out of range), `ChatLine` (21, server to client: channel, sender name up to 32 bytes, text) and `ChatRefused` (22, server to client: the reason). Chat uses ids 20 to 29. The text field holds up to 2,000 bytes (500 characters of 4 bytes), so a line over the rules' limit still reaches the rules and gets their reason instead of a codec refusal. Protocol version 2 to 3. The codec fuzz test now picks random kinds from the defined ids (the old `1..count` range would have skipped ids above 10).
-- **Cost:** a nearby line checks every player in the town once (32 peers at most: estimate, unmeasured, well under a microsecond each); the rate window holds at most 5 ticks per player.
+  - `ChatRules.Send(sender, channel, text, context)` checks a line in this order:
+    1. The sender's rate window. Chat lines and `/` commands have separate windows, and refused lines count in theirs.
+    2. A client sending on the system channel (`WrongChannel`).
+    3. Control or format characters (`ControlCharacters`).
+    4. No visible character after trimming the outer whitespace (`Empty`). Whitespace, joiners, Mn, Me and Cf characters, and the filler code points U+3164, U+115F, U+1160, U+FFA0 and U+2800 don't count as visible.
+    5. More combining marks in a row than the limit (`TooManyMarks`; joiners between the marks don't restart the count).
+    6. Length in characters (Unicode scalar values) after trimming (`TooLong`).
+    7. A muted sender: a chat line is `Muted`; so is a command unless it was registered with `allowWhenMuted`.
+  - Routing:
+    - Town nearby: every player within range of the sender, by 3D distance from the server's positions in `ChatContext.Positions`, the edge included. A sender with no position is `NotInWorld`.
+    - Town party: every member of the sender's party wherever they are. A sender in no party is `NotInParty`.
+    - Dungeon: every line goes to the party, whatever channel it names.
+    - The sender always receives its own line.
+  - The result is either a refusal (the glue sends `ChatRefusedMessage`) or deliveries (a line and the player ids it goes to). `ChatRules.SystemLine(player, text)` makes a system line for one player.
+  - `IPartyLookup.MembersOf(player)` and `IMuteLookup.IsMuted(player, tick)`. The party rules provide the first; members outside this server are the caller's to forward, for example over the control link. The Moderator tools provide the second.
+  - `ChatCommands` is a registry by lower-case name (1 to 32 of a-z, 0-9 and _; a duplicate throws). `Register(name, handler, allowWhenMuted = false)`.
+    - A command is parsed into its name (the text right after `/` up to the first whitespace, lower-cased) and its whitespace-separated arguments. Its handler returns the lines it sends, and `ChatCommand.SenderMuted` tells it whether the sender is muted.
+    - An unknown command answers the sender with the system line `Unknown command: /name`.
+    - A `/` with no name right after it (a bare `/`, or `/ invite`) answers with "Type the command name right after the /, for example /invite name." Both texts are placeholders, recorded in `PROVENANCE.md`.
+  - `ChatSender` holds one player's id, name and two rate windows. The session holding the player owns it, so nothing per player stays behind when they leave.
+  - `ChatLimits` (data, sanitized like `OnlineLimits`):
+    - 200 characters (cap 500)
+    - 5 lines per 600 ticks (10 s; estimate)
+    - 10 commands per 600 ticks (estimate)
+    - 4 combining marks in a row (estimate; cap 16)
+    - nearby range 30 m (estimate; cap 1,000 m)
+- **Codec:** chat uses ids 20 to 29.
+  - `ChatSend` (20, client to server): nearby or party, and the text. The system channel is out of range.
+  - `ChatLine` (21, server to client): channel, sender name (up to 32 bytes) and text.
+  - `ChatRefused` (22, server to client): the reason.
+  - The text field holds up to 2,064 bytes: the rules' highest cap (500 characters) plus a 16-character margin, 4 bytes each. A line just over the cap therefore still reaches the rules and gets `TooLong` instead of a codec refusal.
+  - Protocol version 2 to 3.
+  - The codec fuzz test now picks random kinds from the defined ids (the old `1..count` range would have skipped ids above 10).
+- **Cost:** a nearby line checks every player in the town once (32 peers at most: estimate, unmeasured). The rate windows hold at most 5 and 10 ticks per player.
 - **Working assumptions** (for #52, each phrased so "yes" accepts):
-  1. Every line counts against the rate limit, refused ones and commands included (like item requests), so a flood of bad lines is limited too.
-  2. A muted player's commands still run (`/leave`, `/invite`, trades); only chat lines are refused.
-  3. Control, format and line-break characters are refused (tabs and newlines included), except the zero-width joiner and non-joiner that emoji and some scripts need; leading and trailing whitespace is trimmed and a line of only whitespace is empty.
-  4. Length counts characters (Unicode scalar values), so an emoji is one character.
+  1. Chat lines and commands have separate rate windows (5 lines and 10 commands per 10 s), so commands don't use up the chat budget and chat doesn't use up commands. Refused lines count in their window too, like item requests.
+  2. A muted player's command runs only if its registration allows it (`allowWhenMuted`, default no); otherwise it is refused as muted. Handlers see `SenderMuted`.
+  3. Control, format and line-break characters are refused, tabs and newlines included. The exceptions are the zero-width joiner and non-joiner, which emoji and some scripts need. Tag characters (U+E0020 to U+E007F) are format characters, so subdivision flag emoji are refused. Private-use and unassigned code points pass. Leading and trailing whitespace is trimmed, and a line with no visible character is empty. More than 4 combining marks in a row are refused.
+  4. Length counts characters (Unicode scalar values), so an emoji counts as one.
   5. The sender gets its own line back from the server (nearby, party and dungeon), so the client shows only what the server accepted.
-  6. Nearby range is a 3D distance.
-  7. A line naming nearby in a dungeon goes to the party, not refused.
-  8. Refusals go to the client as a reason code (the client words them); the unknown command answer is a server-written system line.
+  6. The nearby range is a 3D distance.
+  7. A line naming nearby in a dungeon goes to the party. It is not refused.
+  8. Refusals reach the client as a reason code, and the client words them. The answers to an unknown command and to a `/` with no name are system lines the server writes.
+- **Hand-offs:**
+  - M8.3c and M8.5b: a `ChatSender` is per session, so its rate windows start over when a player reconnects or moves between town and dungeon. Keep one per player for the life of a connection, and consider carrying it across a handoff.
+  - M8.8a: role-gated GM commands may need their own exemption from the command rate window. It is left to M8.8a.
+  - M8.8b: a handler's system text isn't length-checked by the rules. Over the wire's 2,064 bytes, `TryEncode` refuses it, so handlers (Moderator notices, log lines) keep their text short or split it.
+  - Command arguments are split on whitespace, so a handler never sees the raw argument text (for example a mute reason with spaces). Add a raw-text field if a command needs it.
+  - Command names are ASCII only, so a homoglyph name is just an unknown command. Role checks stay in the handlers.
+  - The chat id range (20 to 29) is recorded only in a comment in `MessageCatalog.cs` and in this entry.
+- **Review round 1** (designer and plan-reviewer findings, each fixed):
+  - Invisible-only lines count as empty, and combining-mark stacks are capped.
+  - `allowWhenMuted` and `SenderMuted` for commands.
+  - Commands have their own rate window.
+  - A clear answer for a `/` with no name.
+  - The wire text limit is derived from the rules' cap plus a margin.
+  - Tag characters are named in assumption 3.
 
 ## 2026-12-24: M8 second task chat handover
 

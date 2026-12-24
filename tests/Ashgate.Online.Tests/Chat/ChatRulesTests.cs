@@ -186,6 +186,69 @@ public class ChatRulesTests
         Assert.True(rules.Send(Sender(Ana), ChatChannel.Party, text, At(0)).Ok);
     }
 
+    /// <summary>The text of a code point, repeated (keeps invisible characters out of the source as raw characters).</summary>
+    private static string S(int codePoint, int times = 1) => string.Concat(Enumerable.Repeat(char.ConvertFromUtf32(codePoint), times));
+
+    public static TheoryData<string> Invisible() =>
+    [
+        S(0x200D),
+        S(0x200C) + S(0x200D),
+        S(0x3164),
+        S(0x115F) + S(0x1160),
+        S(0xFFA0),
+        S(0x2800, 3),
+        " " + S(0x0301) + " ",
+        S(0x20DD),
+        S(0x3164) + " " + S(0x200D) + S(0x0336),
+    ];
+
+    [Theory]
+    [MemberData(nameof(Invisible))]
+    public void A_line_with_no_visible_character_is_empty(string text)
+    {
+        var rules = new ChatRules(ChatPlace.Dungeon, new Parties());
+        Assert.Equal(ChatRefusal.Empty, rules.Send(Sender(Ana), ChatChannel.Party, text, At(0)).Refusal);
+    }
+
+    [Fact]
+    public void Too_many_combining_marks_on_one_character_are_refused()
+    {
+        var rules = new ChatRules(ChatPlace.Dungeon, new Parties());
+        Assert.Equal(4, rules.Limits.MaxCombiningMarks);
+        Assert.Equal(ChatRefusal.TooManyMarks, rules.Send(Sender(Ana), ChatChannel.Party, "a" + S(0x0336, 50), At(0)).Refusal);
+        Assert.Equal(ChatRefusal.TooManyMarks, rules.Send(Sender(Bram), ChatChannel.Party, "a" + S(0x0336, 5), At(0)).Refusal);
+        // Joiners between the marks don't restart the count.
+        Assert.Equal(ChatRefusal.TooManyMarks, rules.Send(Sender(Cato), ChatChannel.Party, "a" + string.Concat(Enumerable.Repeat(S(0x0336) + S(0x200D), 5)), At(0)).Refusal);
+        Assert.True(rules.Send(Sender(Dov), ChatChannel.Party, "a" + S(0x0336, 4) + "b" + S(0x0336, 4), At(0)).Ok);
+    }
+
+    public static TheoryData<string> Visible() =>
+    [
+        S(0x1F44D) + S(0xFE0F),
+        "e" + S(0x0301),
+        S(0xE9),
+        S(0xE000),
+        S(0x0378),
+        "a" + S(0x3164),
+    ];
+
+    [Theory]
+    [MemberData(nameof(Visible))]
+    public void Emoji_accents_private_use_and_unassigned_code_points_go_through(string text)
+    {
+        var rules = new ChatRules(ChatPlace.Dungeon, new Parties());
+        Assert.True(rules.Send(Sender(Ana), ChatChannel.Party, text, At(0)).Ok);
+    }
+
+    [Fact]
+    public void Tag_characters_are_refused_so_subdivision_flags_are_too()
+    {
+        var rules = new ChatRules(ChatPlace.Dungeon, new Parties());
+        var england = S(0x1F3F4) + S(0xE0067) + S(0xE0062) + S(0xE0065) + S(0xE006E) + S(0xE0067) + S(0xE007F);
+        Assert.Equal(ChatRefusal.ControlCharacters, rules.Send(Sender(Ana), ChatChannel.Party, england, At(0)).Refusal);
+        Assert.Equal(ChatRefusal.ControlCharacters, rules.Send(Sender(Bram), ChatChannel.Party, "a" + S(0xE0020), At(0)).Refusal);
+    }
+
     [Fact]
     public void A_sixth_line_inside_the_rate_window_is_refused_and_one_after_it_goes_out()
     {
@@ -201,34 +264,63 @@ public class ChatRulesTests
     }
 
     [Fact]
-    public void Refused_lines_and_commands_count_against_the_rate_and_each_sender_has_its_own_window()
+    public void Refused_lines_count_against_the_rate_and_each_sender_has_its_own_window()
     {
         var rules = new ChatRules(ChatPlace.Dungeon, new Parties());
         var ana = Sender(Ana);
         rules.Send(ana, ChatChannel.Party, "", At(0));
         rules.Send(ana, ChatChannel.Party, new string('a', 201), At(1));
-        rules.Send(ana, ChatChannel.Party, "a\u0007", At(2));
-        rules.Send(ana, ChatChannel.Party, "/nothing", At(3));
+        rules.Send(ana, ChatChannel.Party, "a" + S(0x07), At(2));
+        rules.Send(ana, ChatChannel.Party, "a" + S(0x0336, 5), At(3));
         Assert.True(rules.Send(ana, ChatChannel.Party, "fifth", At(4)).Ok);
-        Assert.Equal(ChatRefusal.RateLimited, rules.Send(ana, ChatChannel.Party, "/nothing", At(5)).Refusal);
+        Assert.Equal(ChatRefusal.RateLimited, rules.Send(ana, ChatChannel.Party, "sixth", At(5)).Refusal);
         Assert.True(rules.Send(Sender(Bram), ChatChannel.Party, "mine", At(5)).Ok);
     }
 
     [Fact]
-    public void A_muted_sender_is_refused_but_its_commands_still_run()
+    public void Commands_have_their_own_rate_window_apart_from_chat_lines()
+    {
+        var rules = new ChatRules(ChatPlace.Dungeon, new Parties());
+        Assert.Equal(10, rules.Limits.MaxCommandsPerWindow);
+        Assert.Equal(600, rules.Limits.CommandWindowTicks);
+        var ran = 0;
+        rules.Commands.Register("invite", _ => { ran++; return []; });
+        var ana = Sender(Ana);
+        for (var i = 0; i < 5; i++) Assert.True(rules.Send(ana, ChatChannel.Party, "/invite x", At(i)).Ok);
+        Assert.True(rules.Send(ana, ChatChannel.Party, "hi", At(5)).Ok);
+        // Refused and unknown commands count in the command window too.
+        Assert.True(rules.Send(ana, ChatChannel.Party, "/nothing", At(6)).Ok);
+        Assert.Equal(ChatRefusal.ControlCharacters, rules.Send(ana, ChatChannel.Party, "/invite" + S(0x07), At(7)).Refusal);
+        for (var i = 0; i < 3; i++) Assert.True(rules.Send(ana, ChatChannel.Party, " /invite x", At(8 + i)).Ok);
+        Assert.Equal(8, ran);
+        Assert.Equal(ChatRefusal.RateLimited, rules.Send(ana, ChatChannel.Party, "/invite x", At(599)).Refusal);
+        Assert.Equal(8, ran);
+        for (var i = 0; i < 4; i++) Assert.True(rules.Send(ana, ChatChannel.Party, $"line {i}", At(100 + i)).Ok);
+        Assert.Equal(ChatRefusal.RateLimited, rules.Send(ana, ChatChannel.Party, "sixth line", At(200)).Refusal);
+        Assert.True(rules.Send(ana, ChatChannel.Party, "/invite x", At(600)).Ok);
+    }
+
+    [Fact]
+    public void A_muted_sender_is_refused_for_lines_and_commands_unless_the_command_allows_it()
     {
         var mutes = new Mutes(Ana);
         var rules = new ChatRules(ChatPlace.Town, new Parties().With(Ana, Bram), mutes: mutes);
-        var ran = 0;
-        rules.Commands.Register("leave", _ => { ran++; return []; });
+        var seen = new List<ChatCommand>();
+        rules.Commands.Register("leave", c => { seen.Add(c); return []; }, allowWhenMuted: true);
+        rules.Commands.Register("invite", c => { seen.Add(c); return []; });
         var town = Town((Ana, 0f), (Bram, 1f));
 
         Assert.Equal(ChatRefusal.Muted, rules.Send(Sender(Ana), ChatChannel.Nearby, "hi", At(42, town)).Refusal);
         Assert.Equal(ChatRefusal.Muted, rules.Send(Sender(Ana), ChatChannel.Party, "hi", At(43, town)).Refusal);
         Assert.Equal((Ana, 43L), mutes.Asked[^1]);
-        Assert.True(rules.Send(Sender(Ana), ChatChannel.Nearby, "/leave", At(44, town)).Ok);
-        Assert.Equal(1, ran);
-        Assert.True(rules.Send(Sender(Bram), ChatChannel.Nearby, "hi", At(45, town)).Ok);
+        Assert.Equal(ChatRefusal.Muted, rules.Send(Sender(Ana), ChatChannel.Nearby, "/invite Bram", At(44, town)).Refusal);
+        Assert.Empty(seen);
+        Assert.True(rules.Send(Sender(Ana), ChatChannel.Nearby, "/leave", At(45, town)).Ok);
+        Assert.True(Assert.Single(seen).SenderMuted);
+
+        Assert.True(rules.Send(Sender(Bram), ChatChannel.Nearby, "hi", At(46, town)).Ok);
+        Assert.True(rules.Send(Sender(Bram), ChatChannel.Nearby, "/invite Ana", At(47, town)).Ok);
+        Assert.False(seen[^1].SenderMuted);
     }
 
     [Fact]
@@ -260,8 +352,6 @@ public class ChatRulesTests
     [Theory]
     [InlineData("/dance", "dance")]
     [InlineData("/Dance wildly", "dance")]
-    [InlineData("/", "")]
-    [InlineData("/ invite Bram", "")]
     public void An_unknown_command_answers_the_sender_with_a_system_line(string text, string name)
     {
         var rules = new ChatRules(ChatPlace.Town, new Parties().With(Ana, Bram));
@@ -269,6 +359,19 @@ public class ChatRulesTests
 
         var delivery = Single(rules.Send(Sender(Ana), ChatChannel.Nearby, text, At(0, Town((Ana, 0f), (Bram, 1f)))));
         Assert.Equal(new ChatLineMessage(ChatChannel.System, "", ChatRules.UnknownCommandText(name)), delivery.Line);
+        Assert.Equal([Ana], delivery.Recipients);
+    }
+
+    [Theory]
+    [InlineData("/")]
+    [InlineData("  /  ")]
+    [InlineData("/ invite Bram")]
+    public void A_slash_without_a_command_name_right_after_it_answers_with_its_own_system_line(string text)
+    {
+        var rules = new ChatRules(ChatPlace.Town, new Parties());
+        rules.Commands.Register("invite", _ => throw new InvalidOperationException("not this one"));
+        var delivery = Single(rules.Send(Sender(Ana), ChatChannel.Nearby, text, At(0, Town((Ana, 0f)))));
+        Assert.Equal(new ChatLineMessage(ChatChannel.System, "", ChatRules.NoCommandNameText), delivery.Line);
         Assert.Equal([Ana], delivery.Recipients);
     }
 
@@ -312,17 +415,28 @@ public class ChatRulesTests
     [Fact]
     public void Limits_out_of_range_fall_back_or_are_capped()
     {
-        var bad = new ChatLimits { MaxMessageChars = 0, MaxPerWindow = -3, RateWindowTicks = 0, NearbyRange = float.NaN }.Sanitized();
+        var bad = new ChatLimits
+        {
+            MaxMessageChars = 0, MaxPerWindow = -3, RateWindowTicks = 0, MaxCommandsPerWindow = 0, CommandWindowTicks = -1, MaxCombiningMarks = 0,
+            NearbyRange = float.NaN,
+        }.Sanitized();
         Assert.Equal(Limits, bad);
         var negative = new ChatLimits { NearbyRange = -1f }.Sanitized();
         Assert.Equal(ChatLimits.DefaultNearbyRange, negative.NearbyRange);
         Assert.Equal(ChatLimits.DefaultNearbyRange, new ChatLimits { NearbyRange = float.PositiveInfinity }.Sanitized().NearbyRange);
-        var huge = new ChatLimits { MaxMessageChars = int.MaxValue, MaxPerWindow = int.MaxValue, RateWindowTicks = int.MaxValue, NearbyRange = 1e9f }.Sanitized();
+        var huge = new ChatLimits
+        {
+            MaxMessageChars = int.MaxValue, MaxPerWindow = int.MaxValue, RateWindowTicks = int.MaxValue, MaxCommandsPerWindow = int.MaxValue,
+            CommandWindowTicks = int.MaxValue, MaxCombiningMarks = int.MaxValue, NearbyRange = 1e9f,
+        }.Sanitized();
         Assert.Equal(new ChatLimits
         {
             MaxMessageChars = ChatLimits.MaxMaxMessageChars,
             MaxPerWindow = ChatLimits.MaxMaxPerWindow,
             RateWindowTicks = ChatLimits.MaxRateWindowTicks,
+            MaxCommandsPerWindow = ChatLimits.MaxMaxCommandsPerWindow,
+            CommandWindowTicks = ChatLimits.MaxRateWindowTicks,
+            MaxCombiningMarks = ChatLimits.MaxMaxCombiningMarks,
             NearbyRange = ChatLimits.MaxNearbyRange,
         }, huge);
     }
@@ -347,6 +461,16 @@ public class ChatRulesTests
         var rules = new ChatRules(ChatPlace.Dungeon, new Parties(), new ChatLimits { MaxMessageChars = int.MaxValue });
         var delivery = Single(rules.Send(Sender(Ana), ChatChannel.Party, widest, At(0)));
         Assert.True(MessageCodec.TryEncode(delivery.Line, out _, out var r2), $"{r2}");
+    }
+
+    [Fact]
+    public void A_line_just_over_the_highest_cap_in_its_widest_characters_still_reaches_the_rules()
+    {
+        var over = S(0x1F600, ChatLimits.MaxMaxMessageChars + 1);
+        Assert.True(MessageCodec.TryEncode(new ChatSendMessage(ChatChannel.Party, "  " + over + "  "), out var packet, out var refusal), $"{refusal}");
+        var decoded = Assert.IsType<ChatSendMessage>(MessageCodec.Decode(packet).Message);
+        var rules = new ChatRules(ChatPlace.Dungeon, new Parties(), new ChatLimits { MaxMessageChars = ChatLimits.MaxMaxMessageChars });
+        Assert.Equal(ChatRefusal.TooLong, rules.Send(Sender(Ana), decoded.Channel, decoded.Text, At(0)).Refusal);
     }
 
     [Fact]

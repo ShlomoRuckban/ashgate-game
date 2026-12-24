@@ -59,7 +59,7 @@ public class PeerRegistryLeaveTests
         reg.Connect(2, 0);
         // A server-only kind is unexpected and an unknown kind unknown, on any channel; an empty packet is empty.
         Assert.Equal(RefusalReason.UnexpectedMessage, reg.Receive(2, new byte[] { (byte)MessageKind.HelloRefused }, 3, PacketDelivery.Unreliable, 1).Refusal);
-        Assert.Equal(RefusalReason.UnknownKind, reg.Receive(2, new byte[] { 7 }, 3, PacketDelivery.Unreliable, 1).Refusal);
+        Assert.Equal(RefusalReason.UnknownKind, reg.Receive(2, new byte[] { 255 }, 3, PacketDelivery.Unreliable, 1).Refusal);
         Assert.Equal(RefusalReason.Empty, reg.Receive(2, Array.Empty<byte>(), 3, PacketDelivery.Unreliable, 1).Refusal);
         Assert.Equal(3, _log.Total);
     }

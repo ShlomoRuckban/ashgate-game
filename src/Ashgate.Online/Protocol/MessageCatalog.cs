@@ -17,6 +17,12 @@ public enum MessageKind : byte
     ChatSend = 20,
     ChatLine = 21,
     ChatRefused = 22,
+    // Parties use 30 to 39.
+    PartyCommand = 30,
+    PartyCommandResult = 31,
+    PartyInvite = 32,
+    PartyState = 33,
+    PartyNotice = 34,
 
     // The control link between the town and its dungeon processes (ids 40 to 69); only ControlLink.Catalog reads them.
     LinkHello = 40,
@@ -107,6 +113,11 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.ChatSend, ChatSendMessage.MaxBytes, MessageDirection.ClientToServer, ChatSendMessage.Read),
         new MessageType(MessageKind.ChatLine, ChatLineMessage.MaxBytes, MessageDirection.ServerToClient, ChatLineMessage.Read),
         new MessageType(MessageKind.ChatRefused, ChatRefusedMessage.MaxBytes, MessageDirection.ServerToClient, ChatRefusedMessage.Read),
+        new MessageType(MessageKind.PartyCommand, PartyCommandMessage.MaxBytes, MessageDirection.ClientToServer, PartyCommandMessage.Read),
+        new MessageType(MessageKind.PartyCommandResult, PartyCommandResultMessage.MaxBytes, MessageDirection.ServerToClient, PartyCommandResultMessage.Read),
+        new MessageType(MessageKind.PartyInvite, PartyInviteMessage.MaxBytes, MessageDirection.ServerToClient, PartyInviteMessage.Read),
+        new MessageType(MessageKind.PartyState, PartyStateMessage.MaxBytes, MessageDirection.ServerToClient, PartyStateMessage.Read),
+        new MessageType(MessageKind.PartyNotice, PartyNoticeMessage.MaxBytes, MessageDirection.ServerToClient, PartyNoticeMessage.Read),
         new MessageType(MessageKind.TradeRequest, TradeRequestMessage.MaxBytes, MessageDirection.ClientToServer, TradeRequestMessage.Read),
         new MessageType(MessageKind.TradeAsked, TradeAskedMessage.MaxBytes, MessageDirection.ServerToClient, TradeAskedMessage.Read),
         new MessageType(MessageKind.TradeAnswer, TradeAnswerMessage.MaxBytes, MessageDirection.ClientToServer, TradeAnswerMessage.Read),

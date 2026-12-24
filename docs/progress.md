@@ -55,6 +55,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Should-fix (plan): the hand-offs for building the `ServerPlayer` from the loaded character and sending server EXP through it were only in this entry. Fixed: a "Hand-off ledger" row in `docs/plan/M8-online.md` (M8.2c, M8.6g, M8.10b).
   - Nits: the rate-limit wording above (only rate-limited requests aren't counted) and "Next up" (PR #286 open). Fixed.
   - Red first: the new test failed on 0393507 with only the test added (`LevelTooLow` at the equip; `build/M8.10a/r1/redfirst.log`, 1 failed, 21 passed).
+  - Checks on 5e42fc0, each through `tools/run-locked.sh` in `build/M8.10a/r1/` with 0 uncommitted files: build 0 warnings (`build.log`), import no errors (`import.log`), unit tests (`unit.log`) Online 218, BackendClient 378 (1 skipped), Combat 3066 passed with 1 failure: `SoloFreezeDensityTests`' densest solo string, a `NullReferenceException` inside `InputBuffer` (`NewestFirstEnumerator.MoveNext` under `SkillInput.ReadKey`, in the parallel freeze search). One rerun of `SoloFreezeDensityTests` (`unit-rerun.log`) failed the same test the same way (10 passed, 1 skipped). Not settled whether this is the known intermittent or a new failure: no A/B run against dev was made. This branch changes nothing in `Ashgate.Combat`.
   - Declined, handed to later tasks as issue comments: wire limits vs data checks, the open-oldest chest's early stop, full state per result, rebuilding the `ServerPlayer` on reconnect, the thrower's frozen stack pick-up.
 
 ## 2026-12-24: M8 first task chat handover

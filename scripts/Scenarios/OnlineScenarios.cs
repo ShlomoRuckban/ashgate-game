@@ -301,6 +301,7 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
             }, NetSeconds, setup: true)
             .At(2, ctx =>
             {
+                DiagThrottle("before send");
                 _raw!.SetTargetPeer(1);
                 _raw.TransferChannel = 0;
                 _raw.TransferMode = MultiplayerPeer.TransferModeEnum.Reliable;
@@ -318,6 +319,7 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
                 _raw.TransferMode = MultiplayerPeer.TransferModeEnum.Reliable;
                 _raw.TransferChannel = 2;
                 for (var i = 0; i < WrongChannel / 2; i++) _raw.PutPacket(ping);
+                DiagThrottle("queued");
             }, $"send {Junk} junk packets and {WrongChannel} pings on the wrong channel or delivery")
             .WaitUntil(2, "the server counted every packet as refused", RoutineBecomes(() => _server!, "refused", $"ok {Junk + WrongChannel}", PollRaw), NetSeconds)
             // From here the raw client is silent: it never acknowledges the server's goodbye.
@@ -351,8 +353,21 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
     private void PollRaw()
     {
         // Polling a closed peer logs an engine error, so only an open one is polled.
-        if (_rawPolling && _raw is not null && _raw.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Disconnected) _raw.Poll();
+        if (_rawPolling && _raw is not null && _raw.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Disconnected) { _raw.Poll(); DiagThrottle("poll"); }
     }
+
+    private string _diagLast = "";
+    private int _diagLines;
+    private void DiagThrottle(string where)
+    {
+        if (_raw?.GetPeer(1) is not { } p || _diagLines > 60) return;
+        var t = $"throttle {p.GetStatistic(ENetPacketPeer.PeerStatistic.PacketThrottle)} limit {p.GetStatistic(ENetPacketPeer.PeerStatistic.PacketThrottleLimit)} rtt {p.GetStatistic(ENetPacketPeer.PeerStatistic.RoundTripTime)} lastRtt {p.GetStatistic(ENetPacketPeer.PeerStatistic.LastRoundTripTime)} lastVar {p.GetStatistic(ENetPacketPeer.PeerStatistic.LastRoundTripTimeVariance)}";
+        if (t == _diagLast && where == "poll") return;
+        _diagLast = t;
+        _diagLines++;
+        GD.Print($"[scenario] DIAG flood {where} t={Time.GetTicksMsec()} {t}");
+    }
+
 }
 
 /// <summary>

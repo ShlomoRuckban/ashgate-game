@@ -23,6 +23,21 @@ public enum MessageKind : byte
     PartyInvite = 32,
     PartyState = 33,
     PartyNotice = 34,
+
+    // The control link between the town and its dungeon processes (ids 40 to 69); only ControlLink.Catalog reads them.
+    LinkHello = 40,
+    Roster = 41,
+    InstanceReady = 42,
+    TokenRequest = 43,
+    TokenIssued = 44,
+    PlayerSaved = 45,
+    PlayerLeft = 46,
+    RunEnded = 47,
+    MuteChanged = 48,
+    IdRange = 49,
+    PartyChatLine = 50,
+    DropPlayer = 51,
+    ShuttingDown = 52,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>

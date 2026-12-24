@@ -9,6 +9,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - **Questions:** the plan's 22 questions are on #52 (comments starting "M8 plan: question"). Only question 1 (who simulates a player in a dungeon, and how latency is handled) blocks anything: M8.6b to M8.6f (#260 carries `needs-SR`). The task PRs' working assumptions and designer questions are on #52 too (prefixes "M8.1a (#280)", "M8.2d (#282)", "M8.2b (#283)", "M8.1b (#284)"); none blocks.
   - **Backend requests** are on `ashgate-backend`: BE-1 player verification #29 (M8.2f), BE-3 account bans #30 (M8.8c), BE-4 Steam login #31 (M8.9b), and #32 (the item write contract requires `enhancementRng` but the endpoint accepts null; filed by M8.2a).
   - **Notes for task chats** are comments on their issues: M8.6e #263 (hitstun walk window details), M8.1c #274 (the bot doesn't log in yet), M8.2c #251 (Unreachable with status 200, stalled failure bodies, the version compare; refuse a character loaded twice; backend list limits), M8.2e #253 (a disposed `PlayerTokenClient` mid-check; the backend address config; the join hand-offs from M8.2d's review).
+  - **M8.2d** (login and character select, #252): PR open (its entry below).
 - **M6: Loot is done** (plan `plan/M6-loot.md`, all 17 issues closed; merged PRs: M6.0 #224, M6.1a #225, M6.1b #226, M6.1c #232, M6.2a #230, M6.2b #239, M6.3a #227, M6.3b #235, M6.3c #241, M6.4a #229, M6.4b #242, M6.5a #228, M6.5b #233, M6.5c #238, M6.6a #231, M6.6b #244, M6.9 #237). **Released:** Release M5: Skills (#246) and Release M6: Loot (#247) are merged into `main` by SR (2026-12-23), tagged `v0.5.0` and `v0.6.0`.
   - What M6 delivered: items with five rarities, drop tables and a seeded loot generator; ground drops with rarity beams, a loot banner and pick-up; equipment slots and gear stats feeding skill numbers, MP and the Wrath roll (with caps); the inventory window (I: equip, drop, split, stacks); one gear item per slot (6 items, all needing level 1) in five rarities; enhancement up to +10 with stones and falling chances (a failure from +5 up loses one level, never below +0; items are never destroyed); the rune board (9 slots) with runes that change a skill, set bonuses at 3 to 6 pieces, and Mythic runes (one real variant, Storm Circle; the other Mythic runes are Epic's change with higher stats); reward chests by run grade, opened on the results panel, or later from the inventory window for any chest not opened there (for example when the bag was full); a faster solo freeze search (M6.9). Names, numbers and layouts are placeholders. Screenshots: `docs/screenshots/m6.*.png`.
   - M7 is released in `ashgate-backend` ("Release M7: Backend", backend PR #28, merged by SR; `main` tagged `v0.7.0` there).
@@ -79,6 +80,147 @@ The first M8 task chat (the second M8 orchestrator chat, after the plan chat's h
 - **Card states:** #249, #250 and #252 are In Review; #251, #253, #271, #274 and #42 are Todo; #40 and #41 are Done.
 - **dev CI** is green on df782e4.
 - **Run notes:** pr-reviewer wants a "Review agents" record per round (the three verdicts) in both the PR body and the progress entry, so have the worker write it before pr-reviewer runs. Workers never edit files while a locked run of theirs is going (test-runner rejects a log whose start or end line shows uncommitted files). Each round has found new should-fixes; to keep rounds from running on, hand finer points to later tasks as issue comments rather than another push.
+
+## 2026-12-23: M8.2d Login and character select
+
+- **Screenshots** (orchestrator, one windowed run on 1247156, SR warned): `docs/screenshots/m8.2d-login.png` (`boot` frame 30), `m8.2d-character-select.png` (`login_item_reads` frame 3), `m8.2d-delete-confirm.png` (`login_create_delete` frame 18); the two login scenarios gained `Screenshot` steps for them (no effect headless).
+- **Built:** `Main.tscn` no longer holds the test room. It boots into `LoginScreen` (`scripts/Login/`), in release and debug builds. Login is the dev login by name, with the backend's name rule as a placeholder hint. Then comes the character select view: the account's characters as `name · class · level N · branch`, the selected one's worn gear and waiting chest count from the player's item read, create (name, Warrior only), delete behind a confirm row, Enter world, which says "Not connected." until M8.2e, and log out. Debug builds add an "Offline test room" button, at the bottom left of both views (since review round 3), which opens `scenes/TestRoom.tscn`. Release builds compile it out (`#if DEBUG`). Scenarios still switch straight to their scene. `Ashgate.csproj` now references `Ashgate.BackendClient`.
+- **Client rules:** the screens talk to `IAccountService`, never to the client directly. `BackendAccountService` wraps one long-lived `PlayerBackendClient`, held by the new `AccountHost` autoload and disposed when the game exits. The base URL comes from the project setting `ashgate/backend/base_url` (`http://127.0.0.1:5277/`, the backend's local default; `override.cfg` can change it). A missing or unusable value falls back to that address with a warning that doesn't print the value. One user action is out at a time: a press while one is out sends nothing, and the buttons are disabled. The account comes from the login's answer, and the list is read only after that answer. `Unauthorized` from the list, a create, a delete or an item read returns to the login view with "Please log in again.". Logout returns to the login view whatever it answers. A view change, or the screen leaving the tree, cancels its calls, and the cancellation is caught.
+- **Fake:** `FakeAccountService` (scenarios) keeps the backend's name rules, its case-blind unique names and a character limit. It counts calls per operation and can fail the next call or hold calls until released. Every scenario run gets it by default, so no scenario reaches the network.
+- **Working assumptions** (for #52):
+  1. Logout returns to the login view even when the backend doesn't confirm it (unreachable, for example). The client then keeps the old session until the next login replaces it.
+  2. A create whose answer is unclear (unreachable, bad answer) reads the list again, since the backend may have stored it. So does a create answered "name taken" (since review round 1), and when the player's own list then holds the name, the message says it is already on this account.
+  3. Enter world cancels the item read that is out, and the summary says the items weren't read. Since review round 2, each character's item summary is kept until the list is read again, so going back to a character doesn't read its items again. Reads restart after every list read: a login, a create or a delete. From M8.2e the screen leaves on joining, which ends its reads.
+- **Scenarios** (new): `login_create_delete`, `login_unauthorized`, `login_single_call`, `login_offline_room`, `login_item_reads` and `login_live_backend` (skipped unless `ASHGATE_BACKEND_URL` is set). `boot` now checks that Main shows the login view with no player and, in a debug build, the offline button.
+- **Red-first:** reverting each rule failed its scenario at the check that measures it:
+  - the busy guard: `login_single_call`, frame 4;
+  - the Enter world cancel: `login_item_reads`, frame 7;
+  - `Unauthorized` on the list after a create: `login_unauthorized`, frame 9;
+  - logout on 401: `login_unauthorized`, frame 15;
+  - `Unauthorized` on an item read: `login_unauthorized`, frame 18;
+  - delete without the confirm: `login_create_delete`, frame 18;
+  - the cancel when the screen leaves: `login_offline_room`, frame 10.
+
+  `login_live_backend` against a dead port failed with "Can't reach the server. Try again.".
+- **Checks run** (through `tools/run-locked.sh`, on 5d09ebb with changed-files 0; logs in the worktree's `build/m8.2d/`): `dotnet build` 0 warnings, 0 errors; headless import with no `ERROR` lines; `dotnet test` 378 backend client tests (1 skipped: the live test) and 3067 combat tests (1 skipped) passed; `tools/run-scenarios.sh` 524 of 524 as expected. After that, `origin/dev` (M8.1a, df782e4) was merged in; the only conflict was `Ashgate.csproj` (both project references kept).
+- **Release export (local check):** `Windows Desktop` exported with no `ERROR` lines. `Ashgate.console.exe --headless --quit-after 30` printed `[login] login screen ready (offline test room button: no)` and then `Ashgate boot OK`, so it booted to the login screen, not the test room.
+- **Live check: passed.** It ran `login_live_backend` against a throwaway copy of `ashgate-backend` `dev` 7c18fe2: a detached worktree with its own database `ashgate_m82d_live` and role, a fresh game server key, Development, port 5291. The screens logged in, created a character and saw it listed, deleted it after the confirm and logged out. The database then held the `lv…` account and no character. The copy, the database, the role and the key were removed afterwards.
+- **Review round 1** (head 38e659a):
+  - **Review agents:**
+    - test-runner: WAITING. Import, unit tests and the smoke run passed on 38e659a. Its scenario run printed 524 of 524, but it didn't count, because round 1's edits landed in the worktree during it (changed-files 3). The round 1 runs below replace it. In CI, freeze-search passed and build-test was still pending.
+    - plan-reviewer: READY with 5 nits. Nits 1, 3 and 5 are handled. Nit 2 stays (the fake in a release build's scenario run follows the `ScenarioRunner` decision), and so does nit 4 (the name limits in the hints are the backend's limits).
+    - designer: no blockers, 2 should-fix and some nits, handled as below. One open question is posted on #52.
+  - **Should-fix:**
+    - The select view now takes keyboard focus after a login: the character list when there are characters, else the new name field.
+    - A create answered "name taken" reads the list again, so a character stored by an earlier create whose answer was lost shows up (and is named as the player's own). The fake gained `StoreThenFail` (it stores, then answers a failure).
+  - **Nits:**
+    - An item read cancelled by Enter world now shows `name: items not read.` instead of "reading items...".
+    - The logout text no longer claims a local logout: "The server didn't confirm the logout; the next login replaces the session."
+    - Delete moves focus to "Keep it"; "Keep it" returns it to Delete, and confirming moves it to the list.
+    - `OnOfflinePressed` and `TestRoomScene` are under `#if DEBUG`.
+    - `login_live_backend` says its frame cap is a wall-clock budget.
+  - **New scenarios:** `login_select_focus` and `login_lost_create`. `login_item_reads` now checks the "items not read" text, and `login_create_delete` counts the list read after the "name taken" answer.
+  - **Red-first:** removing the select-view focus failed `login_select_focus` at frame 5; removing the re-read after "name taken" failed `login_lost_create` at frame 8; removing the cancel text failed `login_item_reads` at frame 70.
+  - **Checks run** (through `tools/run-locked.sh`, on 6046a1c with changed-files 0; logs in `build/m8.2d/r1/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 526 of 526 as expected.
+- **Review round 2** (head af53b6d):
+  - **Review agents:**
+    - test-runner: WAITING (CI was pending on af53b6d; the local logs on 6046a1c were fine).
+    - plan-reviewer: READY with 1 should-fix and 3 nits, all fixed.
+    - designer: no blocker; 1 should-fix and 2 nits. The should-fix and the summary nit are fixed. The nit about the fake's `AccountId` using `string.GetHashCode` is left as is: nothing compares ids across runs.
+  - **Fixes:**
+    - Both name boxes keep edit mode on Enter (`KeepEditingOnTextSubmit`), so after a refused name the player can type again at once.
+    - Each character's item summary is kept until the next list read, so going back to a character sends no item read.
+    - `FillList` with an empty list drops the current read (`_itemsCts = null`), so a late answer or cancel can't overwrite the empty-list text.
+    - The PR body's playtest note now gives the "is already on this account" wording, and its scenario count is corrected.
+  - **New scenarios:** `login_retype_after_failure` (a real Enter key through `Input`, since a bare `TextSubmitted` signal skips the box's own handling) and `login_item_cache` (four selections between two characters make 2 item reads).
+  - **Red-first:** without `KeepEditingOnTextSubmit`, `login_retype_after_failure` failed at frame 6; without the summary cache, `login_item_cache` failed at frame 8.
+  - **Checks run** (through `tools/run-locked.sh`, on f58c7d0 with changed-files 0; logs in `build/m8.2d/r2/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 528 of 528 as expected.
+- **Review round 3** (head 6c1ce2a):
+  - **Review agents:**
+    - test-runner: WAITING (CI pending on 6c1ce2a; the round 2 local logs count).
+    - plan-reviewer: READY with 1 should-fix and 2 nits, all in the PR body and fixed there.
+    - designer: no blocker; 2 should-fix and 4 nits. Both should-fix are fixed, and so are two nits: the Offline button is disabled while busy, and `ObjectDisposedException` is caught. Two nits are handed to M8.2e: a click on the list's empty area changes the selection, and the client's 10 s timeout has no cancel.
+  - **Fixes:**
+    - An empty name box sends nothing on Enter and keeps the current message. This stops a second Enter after a create (the box was cleared) from replacing "Hero was created." with the name-rule error. It is not a client-side name check.
+    - A character the player picks has its items read only after it has stayed selected for about 150 ms (in round 3 counted as 9 rendered frames; since round 4, `ItemReadDelaySeconds`, 0.15, counted from frame deltas), so stepping through the list with a slow backend doesn't send a read per step. A list read (login, create, delete) still reads its selected character at once. Enter world also drops a read that hasn't started yet.
+    - The Offline test room button is disabled, and does nothing, while a call is out. It moved to the bottom left of both views, so a debug build can leave from the select view too.
+    - The handlers catch `ObjectDisposedException` next to `OperationCanceledException`, since the autoload holding the service may leave the tree before the screen at exit.
+  - **New scenarios:** `login_double_enter_create` and `login_item_read_debounce`. `login_item_reads` and `login_item_cache` moved their frames for the delay. `login_offline_room` now checks that the button does nothing while a login is out, then cancels an item read by leaving from the select view.
+  - **Red-first:** without the empty-name guard, `login_double_enter_create` failed at frame 18; without the delay, `login_item_read_debounce` failed at frame 30; without the busy check, `login_offline_room` failed at frame 5.
+  - **Checks run** (through `tools/run-locked.sh`, on 8b2a8c6 with changed-files 0; logs in `build/m8.2d/r3/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 530 of 530 as expected.
+  - **Live check:** `login_live_backend` passed on 5d09ebb, before the review rounds. Its phases (login, create a new name, delete, logout) don't reach the create-conflict branch that rounds 1 and 2 changed, and rounds 2 and 3 changed only the screen's own handling, not the calls it sends.
+- **Review round 4** (head 3d4930b):
+  - **Review agents:**
+    - test-runner: WAITING (CI pending on 3d4930b).
+    - plan-reviewer: READY with 1 should-fix (the live check was stale) and 1 nit.
+    - designer: no blocker; 2 should-fix, both fixed; 3 nits, handed off below.
+  - **Fixes:**
+    - An item read answered NotFound (the character was deleted elsewhere, for example the same account on another PC) now says `name is no longer on this account.` and reads the list again as a busy action. The gone character is then no longer listed or enterable. The fake gained `RemoveStored`.
+    - The pick delay counts frame deltas against the exported `ItemReadDelaySeconds` (0.15, with a fallback for a negative or non-number value), so it is 150 ms at any frame rate.
+    - The live check ran again on the new head (below).
+    - This entry's "Built" line now says the Offline button is on both views.
+  - **New scenario:** `login_items_gone`.
+  - **Red-first:** without the NotFound handling, `login_items_gone` failed at frame 17; with the delay set to 0, `login_item_read_debounce` failed at frame 30.
+  - **Checks run** (through `tools/run-locked.sh`, on efac1ad with changed-files 0; logs in `build/m8.2d/r4/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 531 of 531 as expected.
+  - **Live check again: passed** on efac1ad (`build/m8.2d/r4/live.log`), against a fresh throwaway copy of `ashgate-backend` `dev` 7c18fe2 set up as on 5d09ebb: a detached worktree, a new database `ashgate_m82d_live2` and its own role, a fresh game server key, port 5291. It went through login, create, list, delete and logout. The database then held one account and no character. The copy, the database, the role and the key were removed afterwards.
+- **Review round 5** (head 7b62110):
+  - **Review agents:**
+    - test-runner: PASS.
+    - plan-reviewer: READY with two nits: PR body wording, and the screenshots, which wait for the orchestrator's windowed run.
+    - designer: 1 should-fix and 3 nits. The should-fix and the confirm-row nit are fixed. The other two are recorded and left: a NotFound during a busy action leaves the summary at "reading items..." (it heals on the next pick), and Esc can't reach the system menu on the login view while the name field has focus.
+  - **Fixes:**
+    - Should-fix: against a backend that answers NotFound to every item read for a character it still lists (one without the item route, for example), round 4's gone-refresh looped: the refresh selected the character again, read its items again, got NotFound again and refreshed again, because the busy flag was clear by the time each answer came back. Now a character's NotFound reads the list again only once per list read the player starts (a login, a create or a delete). A second NotFound for it shows `name: items can't be read now.` instead.
+    - Nit: a gone-refresh that empties the list now hides the delete confirm row.
+    - The PR body's round 3 part now says round 4 replaced `ItemReadDelayFrames` with `ItemReadDelaySeconds`.
+  - **New scenario:** `login_items_not_found_listed`. The fake gained `ItemsAlwaysNotFound`. The scenario holds item answers and releases each one a frame later, so they arrive after the busy flag cleared, as with a real backend.
+  - **Red-first:** on 7b62110's `LoginScreen.cs` with the new scenario and fake, `login_items_not_found_listed` failed at frame 60 (more than 2 list or item reads), and `login_items_gone` still passed (`build/m8.2d/r5/red-first.log`).
+  - **Checks run** (through `tools/run-locked.sh`, on e366b8a with changed-files 0; logs in `build/m8.2d/r5/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 532 of 532 as expected.
+- **Review round 6** (head 5daa1bb; fixes in 3a85028, then `origin/dev` merged as 5eb5fb0):
+  - **Review agents:**
+    - test-runner: WAITING (logs pass on e366b8a, no CI run yet).
+    - plan-reviewer: READY (2 nits, both fixed).
+    - designer: 1 should-fix and 2 nits (all fixed).
+  - **Fixes** (all in round 5's NotFound loop guard):
+    - Should-fix (test): `login_items_not_found_listed` only checked at most 2 list reads, at most 2 item reads and not busy, which also passed if login never reached Select or no item read happened. It now checks the exact state: the Select view, not busy, exactly 2 list reads and 2 item reads, Hero listed and selected, the summary starting `Hero: items can't be read now.` and the message `Hero's items can't be read now.`.
+    - Nit: a character was marked as refreshed before its after-gone list read ran, so when that read failed (Unreachable, for example), picking the character again never read the list again until a login, create or delete. The mark is now removed when the after-gone list read fails.
+    - Nit: after the guarded stop, the message still said `<name> is no longer on this account.` while the character was listed. The second NotFound now replaces it with `<name>'s items can't be read now.` (placeholder, in `PROVENANCE.md`).
+  - **New scenario:** `login_items_gone_list_failed`: an item read's NotFound, then the list read fails (Unreachable; Hero stays listed and the message says both), then picking Hero again reads the list again (3 list reads, 3 item reads) and ends in the same stop as above.
+  - **Red-first** (through `tools/run-locked.sh`, `login_items_not_found_listed`, `login_items_gone_list_failed` and `login_items_gone`; logs `build/m8.2d/r6/red-*`): on 7b62110's `LoginScreen.cs` (the loop) both new checks failed at frame 60 and `login_items_gone` passed; with a variant that skips the gone-refresh while the character is still listed (1 list read), `login_items_not_found_listed` failed at frame 60 (and the other two failed too); with a variant that keeps the mark after a failed list read, only `login_items_gone_list_failed` failed (frame 60); with the fix all three passed. A first attempt is void: the variant copies sat under `build/`, which the project compiles, so every build failed (`build/m8.2d/r6/attempt1/`).
+  - **Merge of `dev`:** GitHub showed the PR as conflicting after #285 (f7d213a, docs only). Merged `origin/dev` as 5eb5fb0 (no rebase); the only conflict was this file: "Next up" takes dev's lines plus this task's line, and the handover entry sits above this one. No conflict markers left.
+  - **Checks run** (through `tools/run-locked.sh`, on 5eb5fb0 with changed-files 0; logs in `build/m8.2d/r6/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online, 378 backend client (1 skipped) and 3067 combat (1 skipped) tests passed; `tools/run-scenarios.sh` 533 of 533 as expected.
+- **Review round 7** (head 689f195; fixes in 4251364, then `origin/dev` merged as 3a86aec):
+  - **Review agents:**
+    - test-runner: not run separately (worker r6 logs on 5eb5fb0; CI on 689f195 run 51500566444).
+    - plan-reviewer: READY (1 nit, declined: duplicate wording between the message and the summary; the text is a placeholder).
+    - designer: 1 should-fix and 2 nits (all fixed).
+  - **Declined:** the duplicate wording between the select message and the summary; a busy action's message overwriting the one before it.
+  - **Fixes:**
+    - Should-fix: the character list now has `AllowReselect` on. Without it Godot's `ItemList` sends no `ItemSelected` for a click on the row that is already selected, so with one character a failed item read couldn't be retried by clicking it, and round 6's "picking the character again reads the list again" couldn't happen. A click on the selected row now picks it again: a stored summary shows at once, an uncached one gets one delayed read per click.
+    - Nit: when the list read after a NotFound fails, the summary no longer stays at `<name>: reading items...`; it says `<name>: items can't be read now.` (only while that character is still selected and the view is still shown; placeholder, in `PROVENANCE.md`).
+    - Nit: a list read with no character to select now takes the current pick after its answer, not before, so a pick made during the after-NotFound list read is kept.
+  - **New scenarios:** `login_reselect_retries_items` (one character whose first item read fails; a real left-button press and release through `Input.ParseInputEvent` at the centre of `CharacterList.GetItemRect(0)`, moved into window coordinates by the viewport's final transform; it checks the list received the click, then 2 item reads after the pick delay) and `login_pick_during_gone_refresh` (Hero always NotFound, the list read after it held, Alt picked, then the list answers: Alt stays picked). `login_items_gone_list_failed` now checks the summary at frame 8.
+  - **Red-first** (through `tools/run-locked.sh`, on 689f195's `LoginScreen.cs` with the new scenarios; the variant copy sat in the scratchpad, outside the project; logs `build/m8.2d/r7/red-689f195-b.log`, fixed `focused-fixed-b.log`): `login_reselect_retries_items` failed at frame 20 with "1 item reads after the click, want 2" (its frame 8 check, that the list received the click, passed); `login_pick_during_gone_refresh` failed at frame 8 (Hero selected again); `login_items_gone_list_failed` failed at frame 8 (the summary). `login_items_gone` and `login_items_not_found_listed` passed. With the fix all five passed.
+  - **Merge of `dev`:** `origin/dev` moved (M8.2b, #283, 61b66c1); merged as 3a86aec (no rebase). The only conflict was this file: this entry and M8.2b's entry, both kept. No conflict markers left.
+  - **Checks run** (through `tools/run-locked.sh`, changed-files 0):
+    - On 4251364 (logs `build/m8.2d/r7/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 75 online and 378 backend client (1 skipped) passed, the Debug combat test host crashed in `SoloFreezeDensityTests` on the run and its one re-run (the known intermittent on this PC), and Release combat passed 3067 (1 skipped); `tools/run-scenarios.sh` 533 of 535: `dungeon_walkthrough` and `results_clear_on_last_out_tick` exited 139 (the known native crash while another worktree's runs shared the PC), and both passed on their one re-run (`scenarios-rerun.log`).
+    - On the merge 3a86aec (logs `build/m8.2d/r7/merge/`): build 0 warnings, 0 errors; import with no `ERROR` lines; `dotnet test` 90 online and 378 backend client (1 skipped) passed; Debug combat failed only in `SoloFreezeDensityTests` (1, then 2 on its one re-run: the known `InputBuffer.Chain` NullReferenceException and a PLINQ index error in its parallel search), and Release combat passed 3130 (1 skipped); `tools/run-scenarios.sh` 535 of 535 as expected.
+- **Hand-offs:**
+  - M8.2e replaces Enter world's "Not connected." in `LoginScreen.OnEnterWorldPressed` with the join, and changes the scene on success, which cancels the screen's calls.
+  - A way back to the login screen from the game (logout from the system menu) isn't built: it needs the town (M8.2e or later).
+  - The login screen sets the mouse visible when it opens. A scene that returns to it from the game relies on that.
+  - M8.2e: Enter world becomes a busy action, and Delete and Log out are blocked while a join is out.
+  - M8.2e: `IAccountService` exposes no session token, and `PlayerBackendClient.SessionToken` is internal. The join needs an accessor that is never logged.
+  - M8.2e: the join's own call stays off the screen's view token, so the scene change on success doesn't cancel it.
+  - M8.2e: returning to the login screen from the town must clear `PlayerController.Local`.
+  - M8.2e: double-click or Enter on a character enters the world.
+  - M8.2e: a click on the character list's empty area changes the selection.
+  - M8.2e: the client's 10 s call timeout can't be cancelled by the player (no Cancel button while a call is out).
+  - M8.2e: hide the delete confirm row on join.
+  - M8.2e: the test room can hold a live session (Offline from the select view).
+  - M8.10b or UI polish: Esc, then the system menu, then closing it leaves no focused control on the login screen; take the focus back when the input gate empties.
+  - UI polish: the select panel re-centres when its labels change height (fixed minimum heights, or anchor it to the top).
+  - UI polish: the first item summary loads `ItemLibrary` lazily on the main thread; warm it in `_Ready` (cost estimate, unmeasured).
+  - A login whose list read then fails leaves a session on the client, which the next login replaces (dev login only).
 
 ## 2026-12-23: M8.2b Character load and save rules (engine-free)
 

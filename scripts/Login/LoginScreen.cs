@@ -1,0 +1,669 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Ashgate.BackendClient;
+using Godot;
+
+namespace Ashgate.Login;
+
+/// <summary>
+/// The boot screens (in <c>Main.tscn</c>): dev login by name, then the account's characters with create, delete (after a
+/// confirm) and Enter world. Talks only to <see cref="AccountHost.Service"/>. One user action is out at a time (a press
+/// while one is out does nothing); item reads for the selected character run beside it, the newest replacing the last.
+/// Every call is cancelled when the view changes or the screen leaves the tree, and the cancellation is caught.
+/// An <see cref="BackendFailure.Unauthorized"/> answer returns to the login view; logout returns there whatever it answers.
+/// Debug builds add a button into the offline test room. Placeholder look and text (PROVENANCE.md).
+/// </summary>
+public partial class LoginScreen : CanvasLayer
+{
+    public const string Group = "login_screen";
+
+#if DEBUG
+    public const string TestRoomScene = "res://scenes/TestRoom.tscn";
+#endif
+
+    public const string LogInAgainText = "Please log in again.";
+
+    public const string NotConnectedText = "Not connected.";
+
+    public enum View { Login, Select }
+
+    public View Shown { get; private set; } = View.Login;
+
+    /// <summary>True while a login, list, create, delete or logout call is out.</summary>
+    public bool Busy { get; private set; }
+
+    public LineEdit NameField { get; } = new() { Name = "NameField", PlaceholderText = "Account name", MaxLength = 16 };
+    public Button LoginButton { get; } = new() { Name = "LoginButton", Text = "Log in" };
+    public Label LoginMessage { get; } = new() { Name = "LoginMessage", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+
+    /// <summary>Into the offline test room; null in release builds.</summary>
+    public Button? OfflineButton { get; private set; }
+
+    public Label AccountLabel { get; } = new() { Name = "AccountLabel" };
+    // AllowReselect: clicking the selected row again picks it again, so a failed item read can be retried.
+    public ItemList CharacterList { get; } = new() { Name = "CharacterList", CustomMinimumSize = new Vector2(560, 150), AllowReselect = true };
+    public Label Summary { get; } = new() { Name = "Summary", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+    public Button EnterWorldButton { get; } = new() { Name = "EnterWorldButton", Text = "Enter world" };
+    public Button DeleteButton { get; } = new() { Name = "DeleteButton", Text = "Delete" };
+    public Button LogoutButton { get; } = new() { Name = "LogoutButton", Text = "Log out" };
+    public Label ConfirmLabel { get; } = new() { Name = "ConfirmLabel", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+    public Button ConfirmDeleteButton { get; } = new() { Name = "ConfirmDeleteButton", Text = "Delete for good" };
+    public Button CancelDeleteButton { get; } = new() { Name = "CancelDeleteButton", Text = "Keep it" };
+    public LineEdit NewNameField { get; } = new() { Name = "NewNameField", PlaceholderText = "New character name", MaxLength = 12 };
+    public Button CreateButton { get; } = new() { Name = "CreateButton", Text = "Create" };
+    public Label SelectMessage { get; } = new() { Name = "SelectMessage", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+
+    /// <summary>The characters listed, in list order.</summary>
+    public IReadOnlyList<CharacterResponse> Characters => _characters;
+
+    public CharacterResponse? Selected => CharacterList.GetSelectedItems() is [var i] && i < _characters.Count ? _characters[i] : null;
+
+    /// <summary>True while the delete confirm row is shown.</summary>
+    public bool ConfirmingDelete => _confirmRow.Visible;
+
+    private readonly Control _loginView = new() { Name = "LoginView" };
+    private readonly Control _selectView = new() { Name = "SelectView" };
+    private readonly HBoxContainer _confirmRow = new() { Name = "ConfirmRow", Visible = false };
+    private List<CharacterResponse> _characters = [];
+    // Item summaries read since the list was last read, so going back to a character doesn't read again.
+    private readonly Dictionary<Guid, string> _summaries = [];
+    // Characters whose NotFound item read already read the list again; a second NotFound doesn't, so a backend that
+    // always answers NotFound for a listed character can't loop. Cleared by the next list read the player starts.
+    private readonly HashSet<Guid> _goneRefreshed = [];
+    private CharacterResponse? _readNext;
+    private double _readInSeconds;
+
+    /// <summary>Used when <see cref="ItemReadDelaySeconds"/> is negative or not a number.</summary>
+    public const double DefaultItemReadDelaySeconds = 0.15;
+
+    /// <summary>How long a picked character must stay selected before its items are read, so stepping through the list doesn't send a read per step. Counted from frame deltas, so it holds at any frame rate.</summary>
+    [Export] public double ItemReadDelaySeconds { get; set; } = DefaultItemReadDelaySeconds;
+    private CharacterResponse? _pendingDelete;
+    private CancellationTokenSource _viewCts = new();
+    private CancellationTokenSource? _itemsCts;
+
+    private static IAccountService Service => AccountHost.Service;
+
+    public override void _Ready()
+    {
+        Layer = 20; // under the HUDs, menus and the dev console, which are hidden or closed here
+        AddToGroup(Group);
+        BuildUi();
+        ShowLogin("");
+        Input.MouseMode = Input.MouseModeEnum.Visible;
+        GD.Print($"[login] login screen ready (offline test room button: {(OfflineButton is null ? "no" : "yes")})");
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_readNext is null) return;
+        _readInSeconds -= delta;
+        if (_readInSeconds > 0) return;
+        var character = _readNext;
+        _readNext = null;
+        ReadItems(character);
+    }
+
+    public override void _ExitTree()
+    {
+        _itemsCts?.Cancel();
+        _viewCts.Cancel();
+    }
+
+    private void ShowLogin(string message)
+    {
+        SwitchView(View.Login);
+        _characters = [];
+        CharacterList.Clear();
+        LoginMessage.Text = message;
+        FocusLater(NameField, View.Login);
+    }
+
+    private void ShowSelect(AccountResponse account, IReadOnlyList<CharacterResponse> characters)
+    {
+        SwitchView(View.Select);
+        AccountLabel.Text = $"Account: {account.Name}";
+        SelectMessage.Text = "";
+        _goneRefreshed.Clear();
+        FillList(characters, null);
+        FocusLater(_characters.Count > 0 ? CharacterList : NewNameField, View.Select);
+    }
+
+    // Deferred, and only if still shown: a scene change can take the screen out of the tree first.
+    private void FocusLater(Control control, View view) => Callable.From(() =>
+    {
+        if (IsInstanceValid(control) && control.IsVisibleInTree() && Shown == view) control.GrabFocus();
+    }).CallDeferred();
+
+    // Cancels every call of the view being left, so none of them touches the next one.
+    private void SwitchView(View view)
+    {
+        _readNext = null;
+        _itemsCts?.Cancel();
+        _itemsCts?.Dispose();
+        _itemsCts = null;
+        _viewCts.Cancel();
+        _viewCts.Dispose();
+        _viewCts = new CancellationTokenSource();
+        Shown = view;
+        _loginView.Visible = view == View.Login;
+        _selectView.Visible = view == View.Select;
+        HideConfirm();
+        Busy = false;
+        UpdateButtons();
+    }
+
+    private async void OnLoginPressed()
+    {
+        if (Busy || Shown != View.Login) return; // a second login while one is out sends nothing
+        var name = NameField.Text.StripEdges();
+        if (name.Length == 0) return; // a stray Enter in an empty box sends nothing and keeps the message
+        var ct = _viewCts.Token;
+        SetBusy(true);
+        LoginMessage.Text = "Logging in...";
+        try
+        {
+            var login = await Service.DevLoginAsync(name, ct);
+            if (ct.IsCancellationRequested) return;
+            if (!login.IsOk)
+            {
+                Log("login", login);
+                LoginMessage.Text = login.Failure switch
+                {
+                    BackendFailure.Invalid => "That name isn't allowed: 3 to 16 letters (A-Z, a-z), digits or _.",
+                    BackendFailure.NotFound => "This server has no dev login.",
+                    _ => FailureText(login.Failure),
+                };
+                return;
+            }
+            // The account and its characters are read only from answers that came back.
+            var list = await Service.ListCharactersAsync(ct);
+            if (ct.IsCancellationRequested) return;
+            if (!list.IsOk)
+            {
+                Log("list", list);
+                LoginMessage.Text = list.Failure == BackendFailure.Unauthorized
+                    ? LogInAgainText
+                    : $"Logged in, but the characters couldn't be read. {FailureText(list.Failure)}";
+                return;
+            }
+            ShowSelect(login.Value!, list.Value!);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) // the service may be disposed at exit first
+        {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested) SetBusy(false);
+        }
+    }
+
+    private async void OnCreatePressed()
+    {
+        if (Busy || Shown != View.Select) return;
+        var name = NewNameField.Text.StripEdges();
+        if (name.Length == 0) return; // a second Enter after a create finds the box cleared
+        var ct = _viewCts.Token;
+        SetBusy(true);
+        SelectMessage.Text = "Creating...";
+        try
+        {
+            var created = await Service.CreateCharacterAsync(name, CharacterClass.Warrior, ct);
+            if (ct.IsCancellationRequested) return;
+            if (!created.IsOk) Log("create", created);
+            switch (created.Failure)
+            {
+                case BackendFailure.None:
+                    NewNameField.Text = "";
+                    SelectMessage.Text = $"{created.Value!.Name} was created.";
+                    await Refresh(created.Value.Id, ct);
+                    return;
+                case BackendFailure.Unauthorized:
+                    ShowLogin(LogInAgainText);
+                    return;
+                case BackendFailure.Conflict:
+                    // An earlier create whose answer was lost may hold the name: the list says.
+                    SelectMessage.Text = "That name is taken.";
+                    await Refresh(null, ct);
+                    if (!ct.IsCancellationRequested
+                        && _characters.Find(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) is { } mine)
+                        SelectMessage.Text = $"{mine.Name} is already on this account.";
+                    return;
+                case BackendFailure.Rejected:
+                    SelectMessage.Text = "This account has reached its character limit.";
+                    return;
+                case BackendFailure.Invalid:
+                    SelectMessage.Text = "That name isn't allowed: 3 to 12 letters (A-Z, a-z), digits or _.";
+                    return;
+                default:
+                    // The character may have been created anyway: the list says.
+                    SelectMessage.Text = FailureText(created.Failure);
+                    await Refresh(null, ct);
+                    return;
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested) SetBusy(false);
+        }
+    }
+
+    private void OnDeletePressed()
+    {
+        if (Busy || Shown != View.Select || Selected is not { } character) return;
+        _pendingDelete = character;
+        ConfirmLabel.Text = $"Delete {character.Name}? Its items go with it. This can't be undone.";
+        _confirmRow.Visible = true;
+        UpdateButtons();
+        CancelDeleteButton.GrabFocus(); // Delete just disabled itself; keeping is the safe default
+    }
+
+    private async void OnConfirmDeletePressed()
+    {
+        if (Busy || Shown != View.Select || _pendingDelete is not { } character) return;
+        HideConfirm();
+        CharacterList.GrabFocus();
+        var ct = _viewCts.Token;
+        SetBusy(true);
+        SelectMessage.Text = $"Deleting {character.Name}...";
+        try
+        {
+            var deleted = await Service.DeleteCharacterAsync(character.Id, ct);
+            if (ct.IsCancellationRequested) return;
+            if (!deleted.IsOk) Log("delete", deleted);
+            if (deleted.Failure == BackendFailure.Unauthorized)
+            {
+                ShowLogin(LogInAgainText);
+                return;
+            }
+            SelectMessage.Text = deleted.Failure switch
+            {
+                BackendFailure.None => $"{character.Name} was deleted.",
+                BackendFailure.NotFound => $"{character.Name} was already gone.",
+                _ => FailureText(deleted.Failure),
+            };
+            await Refresh(null, ct);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested) SetBusy(false);
+        }
+    }
+
+    private void OnCancelDeletePressed()
+    {
+        HideConfirm();
+        UpdateButtons();
+        DeleteButton.GrabFocus();
+    }
+
+    private void OnEnterWorldPressed()
+    {
+        if (Busy || Shown != View.Select || Selected is null) return;
+        // Item reads from the backend stop here: in the world, item state comes only from the game server.
+        if (_readNext is { } waiting) Summary.Text = $"{waiting.Name}: items not read.";
+        _readNext = null;
+        _itemsCts?.Cancel();
+        SelectMessage.Text = NotConnectedText;
+    }
+
+    private async void OnLogoutPressed()
+    {
+        if (Busy || Shown != View.Select) return;
+        var ct = _viewCts.Token;
+        SetBusy(true);
+        SelectMessage.Text = "Logging out...";
+        try
+        {
+            var result = await Service.LogoutAsync(ct);
+            if (ct.IsCancellationRequested) return;
+            if (!result.IsOk) Log("logout", result);
+            ShowLogin(result.IsOk || result.Failure == BackendFailure.Unauthorized
+                ? "Logged out."
+                : $"The server didn't confirm the logout; the next login replaces the session. {FailureText(result.Failure)}");
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested) SetBusy(false);
+        }
+    }
+
+#if DEBUG
+    private void OnOfflinePressed()
+    {
+        if (Busy) return; // a login still out would leave the service logged in behind the test room
+        var err = SceneCache.ChangeTo(GetTree(), TestRoomScene);
+        if (err != Error.Ok) GD.PushError($"[login] could not open {TestRoomScene}: {err}");
+    }
+#endif
+
+    // A list read as its own busy action, for a character found gone outside one. False if the list wasn't read.
+    private async System.Threading.Tasks.Task<bool> RefreshAfterGone(CancellationToken ct)
+    {
+        SetBusy(true);
+        try
+        {
+            return await Refresh(null, ct, afterGone: true);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested) SetBusy(false);
+        }
+    }
+
+    // Reads the list again after a change; keeps the old list on a failure. True if the list was read.
+    private async System.Threading.Tasks.Task<bool> Refresh(Guid? select, CancellationToken ct, bool afterGone = false)
+    {
+        var list = await Service.ListCharactersAsync(ct);
+        if (ct.IsCancellationRequested) return false;
+        if (list.IsOk)
+        {
+            if (!afterGone) _goneRefreshed.Clear();
+            // Read after the answer: the player may have picked another character while the list was read.
+            FillList(list.Value!, select ?? Selected?.Id);
+            return true;
+        }
+        Log("list", list);
+        if (list.Failure == BackendFailure.Unauthorized)
+        {
+            ShowLogin(LogInAgainText);
+            return false;
+        }
+        SelectMessage.Text += $" The list couldn't be read again. {FailureText(list.Failure)}";
+        return false;
+    }
+
+    private void FillList(IReadOnlyList<CharacterResponse> characters, Guid? select)
+    {
+        _characters = [.. characters];
+        _summaries.Clear();
+        CharacterList.Clear();
+        foreach (var c in _characters) CharacterList.AddItem(LineOf(c));
+        var index = select is { } id ? _characters.FindIndex(c => c.Id == id) : -1;
+        if (index < 0 && _characters.Count > 0) index = 0;
+        if (index >= 0)
+        {
+            CharacterList.Select(index);
+            Choose(index, immediate: true);
+        }
+        else
+        {
+            StopItemRead();
+            HideConfirm();
+            Summary.Text = "No characters yet. Create one below.";
+        }
+        UpdateButtons();
+    }
+
+    private void OnCharacterSelected(long index) => Choose(index, immediate: false);
+
+    // A list read selects at once; the player's picks wait until the selection settles.
+    private void Choose(long index, bool immediate)
+    {
+        if (index < 0 || index >= _characters.Count) return;
+        if (_pendingDelete is { } pending && pending.Id != _characters[(int)index].Id) HideConfirm();
+        var character = _characters[(int)index];
+        if (_summaries.TryGetValue(character.Id, out var summary))
+        {
+            StopItemRead();
+            Summary.Text = summary;
+        }
+        else if (immediate)
+        {
+            StopItemRead();
+            ReadItems(character);
+        }
+        else
+        {
+            StopItemRead();
+            _readNext = character;
+            _readInSeconds = double.IsFinite(ItemReadDelaySeconds) && ItemReadDelaySeconds >= 0 ? ItemReadDelaySeconds : DefaultItemReadDelaySeconds;
+            Summary.Text = $"{character.Name}: reading items...";
+        }
+        UpdateButtons();
+    }
+
+    // Cancels the item read that is out; with no current read, a late answer or its cancel can't change the summary.
+    private void StopItemRead()
+    {
+        _readNext = null;
+        _itemsCts?.Cancel();
+        _itemsCts?.Dispose();
+        _itemsCts = null;
+    }
+
+    // The selected character's worn gear and waiting chests, from the player's item read (chest contents are hidden).
+    private async void ReadItems(CharacterResponse character)
+    {
+        _itemsCts?.Cancel();
+        _itemsCts?.Dispose();
+        var mine = _itemsCts = CancellationTokenSource.CreateLinkedTokenSource(_viewCts.Token);
+        var ct = mine.Token;
+        var viewCt = _viewCts.Token;
+        Summary.Text = $"{character.Name}: reading items...";
+        // Cancelled by Enter world (not by a newer read or a view change): say so instead of "reading" for good.
+        void Cancelled()
+        {
+            if (ReferenceEquals(_itemsCts, mine) && !viewCt.IsCancellationRequested) Summary.Text = $"{character.Name}: items not read.";
+        }
+        try
+        {
+            var items = await Service.GetItemsAsync(character.Id, ct);
+            if (ct.IsCancellationRequested)
+            {
+                Cancelled();
+                return;
+            }
+            if (items.IsOk)
+            {
+                Summary.Text = _summaries[character.Id] = SummaryOf(character, items.Value!);
+                return;
+            }
+            Log("items", items);
+            if (items.Failure == BackendFailure.Unauthorized)
+            {
+                ShowLogin(LogInAgainText);
+                return;
+            }
+            if (items.Failure == BackendFailure.NotFound)
+            {
+                if (!_goneRefreshed.Contains(character.Id))
+                {
+                    // Deleted elsewhere (the same account on another PC): the list says what is left.
+                    SelectMessage.Text = $"{character.Name} is no longer on this account.";
+                    if (Busy) return;
+                    // Added before the read: its answer re-reads this character's items, and that NotFound must stop.
+                    _goneRefreshed.Add(character.Id);
+                    if (!await RefreshAfterGone(viewCt))
+                    {
+                        _goneRefreshed.Remove(character.Id);
+                        if (!viewCt.IsCancellationRequested && Selected?.Id == character.Id)
+                            Summary.Text = $"{character.Name}: items can't be read now.";
+                    }
+                    return;
+                }
+                // The list read after the first NotFound still lists it: it is here, its items aren't readable.
+                SelectMessage.Text = $"{character.Name}'s items can't be read now.";
+            }
+            Summary.Text = $"{character.Name}: items can't be read now. {FailureText(items.Failure)}";
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+            Cancelled();
+        }
+    }
+
+    private void HideConfirm()
+    {
+        _pendingDelete = null;
+        _confirmRow.Visible = false;
+    }
+
+    private void SetBusy(bool busy)
+    {
+        Busy = busy;
+        UpdateButtons();
+    }
+
+    private void UpdateButtons()
+    {
+        var none = Selected is null;
+        LoginButton.Disabled = Busy;
+        CreateButton.Disabled = Busy;
+        LogoutButton.Disabled = Busy;
+        EnterWorldButton.Disabled = Busy || none;
+        DeleteButton.Disabled = Busy || none || ConfirmingDelete;
+        ConfirmDeleteButton.Disabled = Busy;
+        if (OfflineButton is not null) OfflineButton.Disabled = Busy;
+    }
+
+    public static string LineOf(CharacterResponse c) => $"{c.Name} · {c.Class} · level {c.Level} · {BranchOf(c.AdvancedClass)}";
+
+    public static string BranchOf(string? advancedClass) => advancedClass switch
+    {
+        null => "no branch",
+        nameof(AdvancedBranch.BranchA) => "Branch A",
+        nameof(AdvancedBranch.BranchB) => "Branch B",
+        _ => advancedClass,
+    };
+
+    public static string SummaryOf(CharacterResponse character, ItemStateResponse items)
+    {
+        var catalog = Ashgate.Items.ItemLibrary.Current.Catalog;
+        var worn = items.Equipment.Select(e =>
+        {
+            var name = catalog.TryGet(e.Item.DefinitionId, out var data) && data.Name.Length > 0 ? data.Name : e.Item.DefinitionId;
+            return e.Item.Level > 0 ? $"{name} +{e.Item.Level}" : name;
+        }).ToList();
+        var gear = worn.Count == 0 ? "nothing" : string.Join(", ", worn);
+        return $"{character.Name}: wearing {gear} · reward chests waiting: {items.PendingChests.Count}";
+    }
+
+    public static string FailureText(BackendFailure failure) => failure switch
+    {
+        BackendFailure.Unreachable => "Can't reach the server. Try again.",
+        BackendFailure.Unauthorized => LogInAgainText,
+        _ => $"Something went wrong ({failure}). Try again.",
+    };
+
+    private static void Log(string op, AccountResult result) => GD.Print($"[login] {op}: {result.Failure} {result.Detail}");
+
+    private void BuildUi()
+    {
+        var back = new ColorRect { Name = "Back", Color = new Color(0.05f, 0.05f, 0.07f) };
+        back.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        AddChild(back);
+
+        foreach (var view in new[] { _loginView, _selectView })
+        {
+            view.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+            view.MouseFilter = Control.MouseFilterEnum.Ignore;
+            AddChild(view);
+        }
+
+        var login = Panel(_loginView, 360);
+        login.AddChild(Title("Ashgate"));
+        login.AddChild(NameField);
+        login.AddChild(Hint("Dev login. 3 to 16 letters (A-Z, a-z), digits or _. A new name makes a new account."));
+        login.AddChild(LoginButton);
+        login.AddChild(LoginMessage);
+        // Enter keeps the box in edit mode, so after a refused name the player can type again at once.
+        NameField.KeepEditingOnTextSubmit = true;
+        NewNameField.KeepEditingOnTextSubmit = true;
+        NameField.TextSubmitted += _ => OnLoginPressed();
+        LoginButton.Pressed += OnLoginPressed;
+
+        var select = Panel(_selectView, 600);
+        select.AddChild(Title("Characters"));
+        select.AddChild(AccountLabel);
+        select.AddChild(CharacterList);
+        select.AddChild(Summary);
+        var actions = new HBoxContainer { Name = "Actions" };
+        actions.AddThemeConstantOverride("separation", 10);
+        actions.AddChild(EnterWorldButton);
+        actions.AddChild(DeleteButton);
+        actions.AddChild(LogoutButton);
+        select.AddChild(actions);
+        _confirmRow.AddThemeConstantOverride("separation", 10);
+        ConfirmLabel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        _confirmRow.AddChild(ConfirmLabel);
+        _confirmRow.AddChild(ConfirmDeleteButton);
+        _confirmRow.AddChild(CancelDeleteButton);
+        select.AddChild(_confirmRow);
+        select.AddChild(new HSeparator());
+        var create = new HBoxContainer { Name = "CreateRow" };
+        create.AddThemeConstantOverride("separation", 10);
+        NewNameField.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
+        create.AddChild(NewNameField);
+        create.AddChild(new Label { Name = "ClassLabel", Text = "Class: Warrior" });
+        create.AddChild(CreateButton);
+        select.AddChild(create);
+        select.AddChild(Hint("3 to 12 letters (A-Z, a-z), digits or _. Names are unique across all players, ignoring case."));
+        select.AddChild(SelectMessage);
+        CharacterList.ItemSelected += OnCharacterSelected;
+        EnterWorldButton.Pressed += OnEnterWorldPressed;
+        DeleteButton.Pressed += OnDeletePressed;
+        ConfirmDeleteButton.Pressed += OnConfirmDeletePressed;
+        CancelDeleteButton.Pressed += OnCancelDeletePressed;
+        LogoutButton.Pressed += OnLogoutPressed;
+        NewNameField.TextSubmitted += _ => OnCreatePressed();
+        CreateButton.Pressed += OnCreatePressed;
+
+#if DEBUG
+        OfflineButton = new Button { Name = "OfflineButton", Text = "Offline test room" };
+        OfflineButton.Pressed += OnOfflinePressed;
+        // Bottom left, outside both panels, so it is there on both views.
+        AddChild(OfflineButton);
+        OfflineButton.GrowVertical = Control.GrowDirection.Begin;
+        OfflineButton.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomLeft, Control.LayoutPresetMode.Minsize, 24);
+#endif
+    }
+
+    private static VBoxContainer Panel(Control view, float width)
+    {
+        var center = new CenterContainer { Name = "Center", MouseFilter = Control.MouseFilterEnum.Ignore };
+        center.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        view.AddChild(center);
+        var panel = new PanelContainer { Name = "Panel" };
+        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.09f, 0.09f, 0.11f, 0.97f),
+            ContentMarginLeft = 24, ContentMarginRight = 24, ContentMarginTop = 18, ContentMarginBottom = 18,
+        });
+        center.AddChild(panel);
+        var box = new VBoxContainer { Name = "Box", CustomMinimumSize = new Vector2(width, 0) };
+        box.AddThemeConstantOverride("separation", 10);
+        panel.AddChild(box);
+        return box;
+    }
+
+    private static Label Title(string text)
+    {
+        var label = new Label { Name = "Title", Text = text, HorizontalAlignment = HorizontalAlignment.Center };
+        label.AddThemeFontSizeOverride("font_size", 26);
+        return label;
+    }
+
+    private static Label Hint(string text)
+    {
+        var label = new Label { Name = "Hint", Text = text, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+        label.AddThemeColorOverride("font_color", new Color(0.62f, 0.62f, 0.66f));
+        label.AddThemeFontSizeOverride("font_size", 13);
+        return label;
+    }
+}

@@ -9,6 +9,10 @@ public enum MessageKind : byte
     Ping = 4,
     Pong = 5,
     Disconnect = 6,
+    PlayerRequest = 7,
+    RequestResult = 8,
+    ItemState = 9,
+    SkillState = 10,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -69,6 +73,10 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.Ping, Ping.MaxBytes, MessageDirection.Both, Ping.Read),
         new MessageType(MessageKind.Pong, Pong.MaxBytes, MessageDirection.Both, Pong.Read),
         new MessageType(MessageKind.Disconnect, Disconnect.MaxBytes, MessageDirection.Both, Disconnect.Read),
+        new MessageType(MessageKind.PlayerRequest, PlayerRequestMessage.MaxBytes, MessageDirection.ClientToServer, PlayerRequestMessage.Read),
+        new MessageType(MessageKind.RequestResult, RequestResultMessage.MaxBytes, MessageDirection.ServerToClient, RequestResultMessage.Read),
+        new MessageType(MessageKind.ItemState, ItemStateMessage.MaxBytes, MessageDirection.ServerToClient, ItemStateMessage.Read),
+        new MessageType(MessageKind.SkillState, SkillStateMessage.MaxBytes, MessageDirection.ServerToClient, SkillStateMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

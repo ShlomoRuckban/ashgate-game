@@ -105,6 +105,7 @@ public sealed class LoginCreateDeleteScenario : Scenario
         .Check(18, "Delete only asks: the confirm row names Hero and nothing is deleted", ctx =>
             LoginSteps.Screen(ctx) is { ConfirmingDelete: true } screen && screen.ConfirmLabel.Text.Contains("Delete Hero?")
             && _fake.Calls(FakeAccountService.Delete) == 0 && LoginSteps.Names(ctx).SequenceEqual(["Hero", "Second"]))
+        .Screenshot(18, "delete_confirm")
         .At(19, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).CancelDeleteButton), "press Keep it")
         .Check(21, "keeping it sends no delete", ctx =>
             !LoginSteps.Screen(ctx).ConfirmingDelete && _fake.Calls(FakeAccountService.Delete) == 0
@@ -272,6 +273,7 @@ public sealed class LoginItemReadsScenario : Scenario
             && screen.CharacterList.GetItemText(0) == "Hero · Warrior · level 7 · Branch A"
             && screen.Summary.Text == "Hero: wearing Worn Sword +3, Worn Shield · reward chests waiting: 2"
             && _fake.Calls(FakeAccountService.Items) == 1)
+        .Screenshot(3, "select_items")
         .At(4, ctx =>
         {
             _fake.Hold(FakeAccountService.Items);

@@ -4,7 +4,7 @@ using Ashgate.Online.Storage;
 
 namespace Ashgate.Online.Tests.Storage;
 
-/// <summary>The save queue (M8 plan, M8.2c) over the in-memory store: one write in flight, resends, settling and stopping.</summary>
+/// <summary>The save queue over the in-memory store: one write in flight, resends, settling and stopping.</summary>
 public class CharacterSavesTests
 {
     private static IReadOnlyList<StoreCall> Calls(SaveWorld w, Guid id) => [.. w.Memory.Log.Where(e => e.Id == id).Select(e => e.Call)];

@@ -143,7 +143,7 @@ public sealed class CharacterSaves
         return true;
     }
 
-    /// <summary>The server stops: every held character is released, and <see cref="ShutdownDone"/> turns true once all settled or after the timeout.</summary>
+    /// <summary>The server stops: every held character is released, and <see cref="ShutdownDone"/> turns true once each settled, stopped writing or waits for good behind a blocked trade, or after the timeout.</summary>
     public void BeginShutdown(long tick)
     {
         if (_shutdownDeadline is not null) return;

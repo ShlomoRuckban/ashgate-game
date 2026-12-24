@@ -30,6 +30,8 @@ public sealed class CharacterSaves
     private readonly SaveTuning _tuning;
     private readonly Action<string>? _log;
     private readonly Dictionary<Guid, Queue> _queues = [];
+    // Trades begun here that aren't finished yet; one whose side stopped stays (that side stays held too).
+    private readonly List<TradeBarrier> _barriers = [];
     private long _now;
     private long? _shutdownDeadline;
     private bool _keyRefusedLogged;
@@ -119,16 +121,42 @@ public sealed class CharacterSaves
     /// isn't held, stopped writing, or waits for good behind an earlier trade whose other side stopped (refuse the trade).
     /// </summary>
     /// <exception cref="ArgumentException">Both sides are the same character.</exception>
-    public TradeBarrier? BeginTrade(Guid a, Guid b)
+    public TradeBarrier? BeginTrade(Guid a, Guid b) => BeginTrade(a, b, null, null);
+
+    /// <summary>
+    /// <see cref="BeginTrade(Guid, Guid)"/>, with each side's first-phase items given (<paramref name="itemsA"/>,
+    /// <paramref name="itemsB"/>; null: the record's items now) instead of taken from the record, so the first phase can be
+    /// laid out before the swap. With <paramref name="first"/>, the other side's later writes also wait for a later write of
+    /// <paramref name="first"/> (<see cref="TradeBarrier.First"/>).
+    /// </summary>
+    /// <exception cref="ArgumentException">Both sides are the same character, or <paramref name="first"/> is neither.</exception>
+    public TradeBarrier? BeginTrade(Guid a, Guid b, StoredItems? itemsA, StoredItems? itemsB, Guid? first = null)
     {
         if (a == b) throw new ArgumentException("a trade needs two characters", nameof(b));
-        if (!_queues.TryGetValue(a, out var qa) || !_queues.TryGetValue(b, out var qb) || qa.Stop is not null || qb.Stop is not null
-            || qa.TradeBlocked || qb.TradeBlocked) return null;
-        var barrier = new TradeBarrier(a, b);
-        qa.Enqueue(barrier);
-        qb.Enqueue(barrier);
+        var barrier = new TradeBarrier(a, b, first);
+        if (!CanBeginTrade(a, b)) return null;
+        _queues[a].Enqueue(barrier, itemsA);
+        _queues[b].Enqueue(barrier, itemsB);
+        _barriers.Add(barrier);
         return barrier;
     }
+
+    /// <summary>
+    /// The character is a side of a trade begun here that isn't <see cref="TradeBarrier.Finished"/> (a side's write after its
+    /// first phase hasn't settled yet, or never will), so a stored record may still hold what its side gave.
+    /// </summary>
+    public bool InOpenTrade(Guid id)
+    {
+        _barriers.RemoveAll(b => b.Finished);
+        foreach (var barrier in _barriers)
+            if (barrier.A == id || barrier.B == id) return true;
+        return false;
+    }
+
+    /// <summary>Whether <see cref="BeginTrade(Guid, Guid)"/> would start a trade between <paramref name="a"/> and <paramref name="b"/> now.</summary>
+    public bool CanBeginTrade(Guid a, Guid b) =>
+        a != b && _queues.TryGetValue(a, out var qa) && _queues.TryGetValue(b, out var qb) && qa.Stop is null && qb.Stop is null
+        && !qa.TradeBlocked && !qb.TradeBlocked;
 
     /// <summary>
     /// The character leaves: its state now is saved, and once its last write settled it is let go (its items leave the
@@ -250,17 +278,18 @@ public sealed class CharacterSaves
         /// <summary>Nothing is in flight and the next save waits behind a blocked trade, so it never goes out.</summary>
         public bool WaitsForGood => _current is null && _pending.Count > 0 && _pending[0].BlockedBy.Any(b => b.Blocked);
 
-        public void Enqueue(TradeBarrier? phase1Of)
+        public void Enqueue(TradeBarrier? phase1Of, StoredItems? items = null)
         {
-            _open.RemoveAll(b => b.Phase1Settled);
+            _open.RemoveAll(b => b.Done);
             var blockedBy = _open.ToArray();
             // A waiting save is replaced by the newer one (absolute values), unless it is a trade's first phase.
             if (_pending.Count > 0 && _pending[^1] is { Phase1Of: null } last && last.BlockedBy.SequenceEqual(blockedBy)) _pending.RemoveAt(_pending.Count - 1);
-            _pending.Add(new Pending(Take(), phase1Of, blockedBy));
+            _pending.Add(new Pending(Take(items), phase1Of, blockedBy));
             if (phase1Of is not null) _open.Add(phase1Of);
         }
 
-        private Snapshot Take() => new(Record.ProgressWrite(0), Record.SkillWrite(0), Record.ItemWrite(0));
+        private Snapshot Take(StoredItems? items) =>
+            new(Record.ProgressWrite(0), Record.SkillWrite(0), items is null ? Record.ItemWrite(0) : ItemStateMapping.ToRequest(items, 0));
 
         public void Step()
         {
@@ -297,10 +326,11 @@ public sealed class CharacterSaves
                 }
                 // This side's own waiting first phases never go out now, so their partners must see the block too.
                 foreach (var pending in _pending) pending.Phase1Of?.SideStopped(Id);
+                foreach (var open in _open) open.SideStopped(Id);
                 if (Leaving) Let(saved: false, "a trade's other side stopped writing, so this character's last changes can't be written");
                 return false;
             }
-            if (head.BlockedBy.Any(b => !b.Phase1Settled)) return false;
+            if (head.BlockedBy.Any(b => !b.MayStart(Id))) return false;
             _pending.RemoveAt(0);
             _current = head;
             foreach (var part in Order(head.Snapshot)) _parts.Enqueue(part);
@@ -346,6 +376,7 @@ public sealed class CharacterSaves
             var done = _current!;
             _current = null;
             done.Phase1Of?.SideSettled(Id);
+            foreach (var barrier in done.BlockedBy) barrier.SideWroteAfter(Id);
             return true;
         }
 
@@ -538,6 +569,7 @@ public sealed class CharacterSaves
             _stopKind = kind;
             if (_current?.Phase1Of is { } barrier) barrier.SideStopped(Id);
             foreach (var pending in _pending) pending.Phase1Of?.SideStopped(Id);
+            foreach (var open in _open) open.SideStopped(Id);
             _pending.Clear();
             _parts.Clear();
             _current = null;
@@ -569,7 +601,7 @@ public sealed class CharacterSaves
             : _read is not null ? $"a read settling the {Name} write is in flight"
             : _retryAt is not null ? $"the {Name} write waits for its try {_tries + 1}"
             : WaitsForGood ? "a save waits for good: a trade's other side stopped writing before its first phase settled"
-            : _pending.Count > 0 ? (_pending[0].BlockedBy.Any(b => !b.Phase1Settled) ? "a save waits for a trade's first phase" : "a save waits")
+            : _pending.Count > 0 ? (_pending[0].BlockedBy.Any(b => !b.MayStart(Id)) ? "a save waits for a trade's earlier phase" : "a save waits")
             : "settled";
 
         private string Name => _part switch

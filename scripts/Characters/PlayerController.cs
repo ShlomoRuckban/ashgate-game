@@ -126,13 +126,25 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         MatchRun();
     }
 
-    /// <summary>A body taking a run player's id is dead or out when the run counts that player so (no motor yet: <see cref="BuildMotor"/> does it).</summary>
+    /// <summary>
+    /// A body taking a run player's id is dead or out when the run counts that player so. Before the motor is built this
+    /// waits: <see cref="BuildMotor"/> makes a new life and does it then. A body already dead only goes out.
+    /// </summary>
     private void MatchRun()
     {
-        if (_motor is null) return;
+        if (!_motorBuilt) return;
+        var wasDead = Life.State == LifeState.Dead;
         var life = Life.MatchRun(RunState.Current);
-        if ((life & LifeEvents.Died) != 0) OnDied((life & LifeEvents.Out) != 0);
+        if ((life & LifeEvents.Died) == 0) return;
+        if (!wasDead) OnDied((life & LifeEvents.Out) != 0);
+        else if ((life & LifeEvents.Out) != 0)
+        {
+            UpdateVisual();
+            WentOut?.Invoke();
+        }
     }
+
+    private bool _motorBuilt;
 
     /// <summary>How far past this tick's attack motion the ledge probe looks for floor.</summary>
     [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float LedgeProbeMargin { get; set; } = 0.1f;
@@ -667,6 +679,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
         _downAttackActions = new BufferedDownAttackActions(input.Buffer, attacks.BufferTicks);
         BuildHitboxes(attacks);
+        _motorBuilt = true;
         MatchRun();
     }
 

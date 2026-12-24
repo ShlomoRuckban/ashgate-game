@@ -500,7 +500,7 @@ public sealed class PlayerSwapKeepsRunDeathScenario : Scenario
             }, "free the old body, then add player 2's new one")
             .At(5, _ =>
             {
-                _afterSwap = $"entity {_fresh!.EntityId}, living {_fresh.Life.IsLiving}, can revive {_fresh.Life.CanRevive}, hp {_fresh.Life.Hp}";
+                _afterSwap = $"entity {_fresh!.EntityId}, living {_fresh.Life.IsLiving}, can revive {_fresh.Life.CanRevive}, hp {_fresh.Life.Hp}, deaths {_fresh.Deaths}";
                 _revived = _fresh.Revive();
             }, "look at the new body, then revive it");
         for (var f = 6; f < Last; f++)
@@ -514,7 +514,7 @@ public sealed class PlayerSwapKeepsRunDeathScenario : Scenario
             {
                 var stats = RunState.Current?.StatsOf(2);
                 ctx.Log($"{_afterSwap}; revived {_revived}; second hit on frame {_secondHitAt}; state {_fresh?.Life.State}, run out {stats?.IsOut}");
-                return _afterSwap == "entity 2, living False, can revive True, hp 0" && _revived && _secondHitAt > 0
+                return _afterSwap == "entity 2, living False, can revive True, hp 0, deaths 1" && _revived && _secondHitAt > 0
                        && _fresh!.Life.State == LifeState.Out && stats is { IsOut: true };
             })
             .At(Last, _ => RunState.Leave(), "leave the run")

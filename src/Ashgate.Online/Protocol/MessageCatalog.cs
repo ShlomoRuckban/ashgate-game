@@ -38,6 +38,14 @@ public enum MessageKind : byte
     PartyChatLine = 50,
     DropPlayer = 51,
     ShuttingDown = 52,
+    // Trading uses 70 to 79.
+    TradeRequest = 70,
+    TradeAsked = 71,
+    TradeAnswer = 72,
+    TradeAction = 73,
+    TradeView = 74,
+    TradeRefused = 75,
+    TradeEnded = 76,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -110,6 +118,13 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.PartyInvite, PartyInviteMessage.MaxBytes, MessageDirection.ServerToClient, PartyInviteMessage.Read),
         new MessageType(MessageKind.PartyState, PartyStateMessage.MaxBytes, MessageDirection.ServerToClient, PartyStateMessage.Read),
         new MessageType(MessageKind.PartyNotice, PartyNoticeMessage.MaxBytes, MessageDirection.ServerToClient, PartyNoticeMessage.Read),
+        new MessageType(MessageKind.TradeRequest, TradeRequestMessage.MaxBytes, MessageDirection.ClientToServer, TradeRequestMessage.Read),
+        new MessageType(MessageKind.TradeAsked, TradeAskedMessage.MaxBytes, MessageDirection.ServerToClient, TradeAskedMessage.Read),
+        new MessageType(MessageKind.TradeAnswer, TradeAnswerMessage.MaxBytes, MessageDirection.ClientToServer, TradeAnswerMessage.Read),
+        new MessageType(MessageKind.TradeAction, TradeActionMessage.MaxBytes, MessageDirection.ClientToServer, TradeActionMessage.Read),
+        new MessageType(MessageKind.TradeView, TradeViewMessage.MaxBytes, MessageDirection.ServerToClient, TradeViewMessage.Read),
+        new MessageType(MessageKind.TradeRefused, TradeRefusedMessage.MaxBytes, MessageDirection.ServerToClient, TradeRefusedMessage.Read),
+        new MessageType(MessageKind.TradeEnded, TradeEndedMessage.MaxBytes, MessageDirection.ServerToClient, TradeEndedMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

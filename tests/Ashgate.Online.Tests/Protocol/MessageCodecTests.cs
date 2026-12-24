@@ -22,6 +22,7 @@ public class MessageCodecTests
         .. RequestSamples.Ordinary,
         .. ChatSamples.Ordinary,
         .. PartySamples.Ordinary,
+        .. TradeSamples.Ordinary,
     ];
 
     public static TheoryData<IMessage> EveryMessage() => new(Messages);
@@ -40,6 +41,7 @@ public class MessageCodecTests
         .. RequestSamples.Largest,
         .. ChatSamples.Largest,
         .. PartySamples.Largest,
+        .. TradeSamples.Largest,
     ];
 
     private static byte[] Encode(IMessage m)

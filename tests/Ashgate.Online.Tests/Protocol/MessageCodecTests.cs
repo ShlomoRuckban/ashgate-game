@@ -21,6 +21,7 @@ public class MessageCodecTests
         new Disconnect(DisconnectReason.ProtocolError, "héllo ✓"),
         .. RequestSamples.Ordinary,
         .. ChatSamples.Ordinary,
+        .. PartySamples.Ordinary,
         .. TradeSamples.Ordinary,
     ];
 
@@ -39,6 +40,7 @@ public class MessageCodecTests
         new Disconnect(DisconnectReason.ServerShutdown, new string('x', Disconnect.MaxDetailBytes)),
         .. RequestSamples.Largest,
         .. ChatSamples.Largest,
+        .. PartySamples.Largest,
         .. TradeSamples.Largest,
     ];
 

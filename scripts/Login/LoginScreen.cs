@@ -38,6 +38,9 @@ public partial class LoginScreen : CanvasLayer
     public Button LoginButton { get; } = new() { Name = "LoginButton", Text = "Log in" };
     public Label LoginMessage { get; } = new() { Name = "LoginMessage", AutowrapMode = TextServer.AutowrapMode.WordSmart };
 
+    /// <summary>The Steam persona name as a hint, shown only while Steam runs (<see cref="Steam.SteamHost"/>).</summary>
+    public Label SteamHint { get; } = new() { Name = "SteamHint", Visible = false, TextOverrunBehavior = TextServer.OverrunBehavior.TrimEllipsis };
+
     /// <summary>Into the offline test room; null in release builds.</summary>
     public Button? OfflineButton { get; private set; }
 
@@ -91,6 +94,8 @@ public partial class LoginScreen : CanvasLayer
         Layer = 20; // under the HUDs, menus and the dev console, which are hidden or closed here
         AddToGroup(Group);
         BuildUi();
+        ShowSteamHint();
+        Steam.SteamHost.Changed += ShowSteamHint;
         ShowLogin("");
         Input.MouseMode = Input.MouseModeEnum.Visible;
         GD.Print($"[login] login screen ready (offline test room button: {(OfflineButton is null ? "no" : "yes")})");
@@ -108,8 +113,16 @@ public partial class LoginScreen : CanvasLayer
 
     public override void _ExitTree()
     {
+        Steam.SteamHost.Changed -= ShowSteamHint;
         _itemsCts?.Cancel();
         _viewCts.Cancel();
+    }
+
+    private void ShowSteamHint()
+    {
+        var persona = Steam.SteamHost.PersonaName;
+        SteamHint.Visible = persona is not null;
+        SteamHint.Text = persona is null ? "" : $"Steam: {persona}";
     }
 
     private void ShowLogin(string message)
@@ -578,6 +591,7 @@ public partial class LoginScreen : CanvasLayer
 
         var login = Panel(_loginView, 360);
         login.AddChild(Title("Ashgate"));
+        login.AddChild(SteamHint);
         login.AddChild(NameField);
         login.AddChild(Hint("Dev login. 3 to 16 letters (A-Z, a-z), digits or _. A new name makes a new account."));
         login.AddChild(LoginButton);

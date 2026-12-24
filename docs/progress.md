@@ -87,6 +87,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `player_swap_keeps_run_death` checks `Deaths == 1` on the new body.
   - Hand-off to M8.6e: a body dead in the scene while the run counts the player living (a waiting duplicate that died under its issued id, then took the id over) stays dead with a free revive (`RecordRevive` is refused and its answer ignored). The orchestrator posts it on #263.
   - Recorded only (plan-reviewer): `run_rewards_follow_player_id` checks the game's shared-id warning counter rather than the logged line; `LoggedContaining` counts warnings only.
+  - Red first (`build/m8.6a/r7/redfirst.log`, on d4166f4): the old skip on `_motor is null` failed `player_swap_keeps_run_death` (deaths 2). Restored.
+  - Checks run (through `tools/run-locked.sh`, on d4166f4 with 0 uncommitted files, logs in `build/m8.6a/r7/`): build 0 warnings, 0 errors; import with no `ERROR` lines; unit Online 790, BackendClient 380 (1 skipped), Combat 3149 (1 skipped) passed; scenarios 550 of 550. Nothing in `src/Ashgate.Combat` changed, so no old freeze search.
 
 ## 2026-12-24: M8.9a The client under Steam's test app 480
 

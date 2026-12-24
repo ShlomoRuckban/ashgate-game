@@ -76,6 +76,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `player_id_warnings` keeps only the out-of-range ids; the change in the tree moved to `player_id_change_in_tree_keeps_one_holder`.
   - Recorded only: projectiles and telegraph zones capture the caster's id for one cast.
   - Tests: 2 new Combat cases (`ComboCounterTests`, `PlayerLifeTests`); scenarios `player_id_change_in_tree_keeps_one_holder`, `player_swap_keeps_combo` and `player_swap_keeps_run_death`.
+  - Red first (`build/m8.6a/r5/redfirst.log`, on cfd7ff8 with 0 uncommitted files, each revert alone, then restored; the three new scenarios passed first): a change in the tree accepted failed `player_id_change_in_tree_keeps_one_holder`; the combo owner fixed at `_Ready` failed `player_swap_keeps_combo`; no match with the run failed `player_swap_keeps_run_death`.
+  - Checks run (through `tools/run-locked.sh`, on cfd7ff8 with 0 uncommitted files, logs in `build/m8.6a/r5/`): build 0 warnings, 0 errors; import with no `ERROR` lines; unit Online 790, BackendClient 380 (1 skipped), Combat 3149 (1 skipped) passed; scenarios 545 of 545. Old freeze search after on cfd7ff8 (`r5/oldsearch-after-cfd7ff8.log`; before is `r4/oldsearch-before-ee9f85c.log`, still dev's tip): passed, 0 jobs differ, fingerprint `CD6DB4376C760B3C`.
 
 ## 2026-12-24: M8 third task chat handover
 

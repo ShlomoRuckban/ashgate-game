@@ -235,6 +235,28 @@ public sealed class Inventory
         return ItemRefusal.None;
     }
 
+    /// <summary>
+    /// Puts each item of <paramref name="items"/> whole into its own free slot, lowest first, keeping its id: a stack doesn't
+    /// merge into stacks of its kind (a traded item keeps its id). None go in when any is refused as <see cref="TryAddAll"/>
+    /// refuses it, or when there are fewer free slots than items (<see cref="ItemRefusal.InventoryFull"/>).
+    /// </summary>
+    public ItemRefusal TryPlaceWhole(IReadOnlyList<ItemInstance> items)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        if (items.Count == 0) return ItemRefusal.None;
+        var ids = new HashSet<long>();
+        foreach (var item in items)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            if (Check(item, out _) is var refusal and not ItemRefusal.None) return refusal;
+            if (!ids.Add(item.Id)) return ItemRefusal.AlreadyHeld;
+        }
+        if (FreeSlots < items.Count) return ItemRefusal.InventoryFull;
+        foreach (var item in items) _slots[FirstFree] = item;
+        Revision++;
+        return ItemRefusal.None;
+    }
+
     /// <summary>Takes the whole item out of <paramref name="slot"/>; it keeps its id.</summary>
     public ItemRefusal TryTake(int slot, out ItemInstance? item)
     {

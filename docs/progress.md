@@ -70,6 +70,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `OnlineProtocol.Version` is 3 (the orchestrator sets the final number at merge time; other open PRs also set 3).
   - Tests: 8 new Online cases (116 new in all; Online 418).
   - Red first (`build/m8.5a/redfirst-round1.log`; the port revert's first form didn't compile, its rerun is `redfirst-round1-port.log`): 7 reverts on 64360a2, each alone (a removed character kept on the roster, the link checking the roster instead of the holds, no exit timeout, a failed instance's reports handed on, lowest free port instead of round robin, a shutdown accepted before ready, the default printout of `LinkHello`), each failed its own test. Restored.
+  - Checks run (through `tools/run-locked.sh`, on ffe10ed with 0 uncommitted files; logs in `build/m8.5a/r1/`): build 0 warnings, 0 errors; Online 418 and BackendClient 380 (1 skipped) passed; Combat failed only `SoloFreezeDensityTests` (1 test, the known local crash above).
   - Hand-offs, added:
     - M8.5b: call `JoinTokens.Remove` right after sending a character's `PlayerSaved`. When reading the server configuration, check that the dungeon port range doesn't hold the town's own port (posted on #258 with the roster-over-the-link note).
     - M8.5e: a write from a killed dungeon process can land after the town's reload; wait a settle margin before reloading a failed instance's characters, or read again on the first 409.

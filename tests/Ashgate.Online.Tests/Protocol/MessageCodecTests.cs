@@ -20,6 +20,7 @@ public class MessageCodecTests
         new Disconnect(DisconnectReason.ClientQuit, ""),
         new Disconnect(DisconnectReason.ProtocolError, "héllo ✓"),
         .. RequestSamples.Ordinary,
+        .. ChatSamples.Ordinary,
         .. PartySamples.Ordinary,
     ];
 
@@ -37,6 +38,7 @@ public class MessageCodecTests
         new Pong(uint.MaxValue, long.MaxValue, long.MaxValue),
         new Disconnect(DisconnectReason.ServerShutdown, new string('x', Disconnect.MaxDetailBytes)),
         .. RequestSamples.Largest,
+        .. ChatSamples.Largest,
         .. PartySamples.Largest,
     ];
 

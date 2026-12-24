@@ -76,6 +76,18 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
     - M8.5e: a write from a killed dungeon process can land after the town's reload; wait a settle margin before reloading a failed instance's characters, or read again on the first 409.
     - M8.5c: seed the instance id counter from the reattach file, so a restarted town never reuses a live instance's id.
     - Recorded only: `ShuttingDown(TownStopping)` sent by a dungeon means nothing to the town; roles are fixed at the start (a later role change applies from the player's next join); the secret on the dungeon's command line is readable by local processes, so it is never logged.
+- **Review round 2** (on fcf9372; test-runner PASS on fcf9372 with CI 51573233366 green, the local Combat `SoloFreezeDensityTests` crash known, build, import and filtered unit tests re-run by test-runner; plan-reviewer READY, nit 1 fixed in the PR body, nit 2 fixed with designer SF3, nit 3 a hand-off; designer no blocker, SF2, SF3 and nit 4 fixed in f72d77d, SF1 and nits 5 to 9 hand-offs, its question to #52):
+  - An instance in `Ready`, `Running` or `Ended` that holds nobody and hasn't announced its shutdown fails after `ExitTimeoutTicks` from its last `PlayerSaved` (`InstanceFailure.EmptyTimeout`; nothing to release), so its slot comes back. `PlayerSaved` now takes the tick.
+  - A party chat line's sender must still be held by the instance (`Holds`, like `TokenIssued` and `PlayerLeft`).
+  - `TryStart` refuses a party id below 1 (`InvalidParty`) and a missing roster entry, an empty character id or an undefined role (`InvalidMember`), before anything is taken.
+  - Tests: 2 new Online cases (118 new in all; Online 420).
+  - Red first (`build/m8.5a/redfirst-round2.log`): 4 reverts on f72d77d, each alone (no empty timeout, chat senders checked against the roster, no member check, no party id check), each failed its own test. Restored.
+  - Checks run on the commit holding this line (build, import, unit, through `tools/run-locked.sh`; logs in `build/m8.5a/r2/`, results in the PR body's round 2 record).
+  - Hand-offs, added:
+    - M8.5b: the dungeon makes sure its last messages are sent before it quits, and the town calls `ProcessGone` for a linked instance only after its link closed or a short drain time, so a clean exit ends `Exited` with `Saved = true`, never `Failed` (scenario: a solo return ends `Exited` with `Saved == true`). Keep this exit timeout apart from M8.5b's run end timeout (assumption 8). Check the dungeon port range against the town's control-link port as well as its game port.
+    - M8.4b and M8.5b: a party of one (a solo start) gets its own party id (`TryStart` refuses ids below 1); M8.4a's registry has a solo ready check.
+    - M8.5e: match each `TokenIssued` to an open request, and give up a relogin waiting on a token that never comes, with a reason; log loudly and retry a failed kill; skip the "party sent back" notice for a failed instance that holds nobody.
+    - M8.3c: the town shows its own name for a party line's sender, never the message's `SenderName`.
 
 ## 2026-12-24: M8 second task chat handover
 

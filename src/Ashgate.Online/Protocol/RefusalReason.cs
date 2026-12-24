@@ -34,4 +34,6 @@ public enum RefusalReason : byte
     BadPeerId,
     /// <summary>A leaving peer the transport didn't drop within the leaving timeout; the server forgets it and force-closes it.</summary>
     LeavingTimeout,
+    /// <summary>A control link hello naming no instance that awaits a link, or with the wrong instance secret.</summary>
+    BadLinkHello,
 }

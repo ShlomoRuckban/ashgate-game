@@ -1,0 +1,63 @@
+namespace Ashgate.Online.Instances;
+
+/// <summary>
+/// Dungeon instance limits (data; code defaults until the server's configuration carries them). <see cref="Sanitized"/>
+/// replaces a value out of range with its fallback. Ticks are the server's physics ticks, 60 per second.
+/// </summary>
+public sealed record InstanceLimits
+{
+    /// <summary>Estimate: unused by common local services. The town's own ports must stay outside this range.</summary>
+    public const int DefaultFirstPort = 24651;
+    public const int DefaultLastPort = 24670;
+    /// <summary>Estimate until the dungeon handoff measures one process's memory and CPU on SR's PC.</summary>
+    public const int DefaultMaxInstances = 4;
+    public const int MaxMaxInstances = 64;
+    /// <summary>30 s (estimate): a headless Godot boot plus loading the dungeon scene.</summary>
+    public const int DefaultStartTimeoutTicks = 30 * 60;
+    /// <summary>60 s (estimate).</summary>
+    public const int DefaultTokenExpiryTicks = 60 * 60;
+    /// <summary>
+    /// 45 s (estimate): from the shutdown announcement to the process being gone. It outlasts the dungeon's worst save
+    /// chain, a thrower flush plus the thrower's save, each up to the 15 s save-settle limit.
+    /// </summary>
+    public const int DefaultExitTimeoutTicks = 45 * 60;
+    public const int MaxTicks = 10 * 60 * 60;
+    /// <summary>The most characters one instance may hold (a full party is 4; room for a larger party size in data).</summary>
+    public const int MaxRoster = 16;
+
+    /// <summary>The first port of the dungeon range (inclusive).</summary>
+    public int FirstPort { get; init; } = DefaultFirstPort;
+
+    /// <summary>The last port of the dungeon range (inclusive).</summary>
+    public int LastPort { get; init; } = DefaultLastPort;
+
+    /// <summary>Live instances at once (starting, ready, running, ended, or failed and not yet confirmed gone); at most one per port.</summary>
+    public int MaxInstances { get; init; } = DefaultMaxInstances;
+
+    /// <summary>Ticks a starting instance has to report ready before it counts as failed.</summary>
+    public int StartTimeoutTicks { get; init; } = DefaultStartTimeoutTicks;
+
+    /// <summary>Ticks a join token stays valid after it is issued.</summary>
+    public int TokenExpiryTicks { get; init; } = DefaultTokenExpiryTicks;
+
+    /// <summary>Ticks an instance that announced its shutdown has to be confirmed gone before it counts as failed.</summary>
+    public int ExitTimeoutTicks { get; init; } = DefaultExitTimeoutTicks;
+
+    public InstanceLimits Sanitized()
+    {
+        var rangeOk = FirstPort is >= 1 and <= 65535 && LastPort is >= 1 and <= 65535 && FirstPort <= LastPort;
+        var first = rangeOk ? FirstPort : DefaultFirstPort;
+        var last = rangeOk ? LastPort : DefaultLastPort;
+        return new()
+        {
+            FirstPort = first,
+            LastPort = last,
+            MaxInstances = Math.Min(Clamp(MaxInstances, DefaultMaxInstances, MaxMaxInstances), last - first + 1),
+            StartTimeoutTicks = Clamp(StartTimeoutTicks, DefaultStartTimeoutTicks, MaxTicks),
+            TokenExpiryTicks = Clamp(TokenExpiryTicks, DefaultTokenExpiryTicks, MaxTicks),
+            ExitTimeoutTicks = Clamp(ExitTimeoutTicks, DefaultExitTimeoutTicks, MaxTicks),
+        };
+    }
+
+    private static int Clamp(int value, int fallback, int max) => value < 1 ? fallback : Math.Min(value, max);
+}

@@ -13,6 +13,10 @@ public enum MessageKind : byte
     RequestResult = 8,
     ItemState = 9,
     SkillState = 10,
+    // Chat uses 20 to 29.
+    ChatSend = 20,
+    ChatLine = 21,
+    ChatRefused = 22,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -77,6 +81,9 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.RequestResult, RequestResultMessage.MaxBytes, MessageDirection.ServerToClient, RequestResultMessage.Read),
         new MessageType(MessageKind.ItemState, ItemStateMessage.MaxBytes, MessageDirection.ServerToClient, ItemStateMessage.Read),
         new MessageType(MessageKind.SkillState, SkillStateMessage.MaxBytes, MessageDirection.ServerToClient, SkillStateMessage.Read),
+        new MessageType(MessageKind.ChatSend, ChatSendMessage.MaxBytes, MessageDirection.ClientToServer, ChatSendMessage.Read),
+        new MessageType(MessageKind.ChatLine, ChatLineMessage.MaxBytes, MessageDirection.ServerToClient, ChatLineMessage.Read),
+        new MessageType(MessageKind.ChatRefused, ChatRefusedMessage.MaxBytes, MessageDirection.ServerToClient, ChatRefusedMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

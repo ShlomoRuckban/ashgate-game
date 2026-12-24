@@ -13,7 +13,10 @@ public class CodecFuzzTests
         new Pong(3, 99, 120),
         new Disconnect(DisconnectReason.ServerShutdown, "bye"),
         .. RequestSamples.Ordinary,
+        .. ChatSamples.Ordinary,
     ];
+
+    private static readonly MessageKind[] Kinds = Enum.GetValues<MessageKind>();
 
     private static readonly byte[][] Seeds = SeedMessages.Select(m => MessageCodec.TryEncode(m, out var p, out _) ? p : throw new InvalidOperationException()).ToArray();
 
@@ -48,7 +51,7 @@ public class CodecFuzzTests
         var packet = new byte[length];
         rng.NextBytes(packet);
         // Mostly known kinds, so the payload readers see the random bytes too.
-        if (length > 0 && rng.Next(4) != 0) packet[0] = (byte)rng.Next(1, Enum.GetValues<MessageKind>().Length + 1);
+        if (length > 0 && rng.Next(4) != 0) packet[0] = (byte)Kinds[rng.Next(Kinds.Length)];
         return packet;
     }
 

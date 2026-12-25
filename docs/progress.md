@@ -77,6 +77,7 @@ The sixth M8 task chat stopped close to its context limit (no compaction), at a 
 - **Protocol version:** dev is at 7; neither open PR changes the codec.
 - **Card states:** #274 and #300 In Review, #302 Todo, the other open M8 issues Todo.
 - **dev CI** is green on 6ced64a (run 51805660213).
+- **Review of this handover PR (#303):** on 327ba9d, test-runner PASS (CI run 51842999489 green; local build, filtered unit tests, import and smoke passed); plan-reviewer READY (every claim checked against git and GitHub; notes: #301's CI run will read stale once it finishes, so the next chat confirms its result); designer not run (docs only, no feature to break); pr-reviewer round 1 asked for this review record.
 - **Run notes:** stopping a test-runner mid-run can leave a stale `.scenario-lock`; `run-locked.sh` clears it once the owner is gone. Engine-behaviour claims from reviewers were checked against Godot 4.8-stable source this chat (one, "ENet replies leave a tick late", was false: `put_packet` flushes after every send).
 
 ## 2026-12-25: M8 fifth task chat handover

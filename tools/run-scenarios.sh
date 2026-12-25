@@ -77,8 +77,13 @@ while read -r _ name expected; do
     else
       echo "FAIL  $name (exited 1, but not from a failed check)"
     fi
-    # The run's own last lines (warnings too: a refusal's details are one), then every child process line (the runner caps those).
-    grep -E '^\[scenario\]|^(ERROR|SCRIPT ERROR|WARNING):' <<<"$log" | grep -vE '^\[scenario\] [a-z]+ [0-9]+ \| ' | tail -20 | sed 's/^/      /'
+    # The run's own last lines and tagged warnings (a refusal's details are one), without child process lines or Godot's
+    # exit-time leak lines, which would crowd them out of the tail; then every child process line (the runner caps those).
+    leaks='^(ERROR|WARNING): (.* at exit|Leaked instance dependency)'
+    grep -E '^\[scenario\]|^(ERROR|SCRIPT ERROR):|^WARNING: \[' <<<"$log" | grep -vE '^\[scenario\] [a-z]+ [0-9]+ \| ' \
+      | grep -vE "$leaks" | tail -20 | sed 's/^/      /'
+    leaked=$(grep -cE "$leaks" <<<"$log")
+    [ "$leaked" -gt 0 ] && echo "      ($leaked exit-time leak lines left out)"
     grep -E '^\[scenario\] [a-z]+ [0-9]+ \| ' <<<"$log" | sed 's/^/      /'
   fi
 done <<<"$list"

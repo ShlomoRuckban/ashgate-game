@@ -33,8 +33,8 @@ public partial class TownServer : Node
 
     public const int MaxWarnedDataVersions = 8;
 
-    /// <summary>How long the data refusal warnings stay deduplicated: 10 minutes of 60 server ticks a second.</summary>
-    public const long DataWarnWindowTicks = 10 * 60 * 60;
+    /// <summary>How long the data refusal warnings stay deduplicated: 10 minutes of server ticks.</summary>
+    public const long DataWarnWindowTicks = 10 * 60 * OnlineLimits.TicksPerSecond;
 
     private readonly HashSet<string> _warnedDataVersions = new(StringComparer.Ordinal);
     private long _dataWarnWindowStart;

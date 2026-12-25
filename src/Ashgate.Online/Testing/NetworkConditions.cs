@@ -11,7 +11,8 @@ namespace Ashgate.Online.Testing;
 /// </summary>
 public sealed record NetworkConditions(int OneWayDelayMs, int JitterMs, double UnreliableDropRate, ulong Seed)
 {
-    // A round trip at both caps (8 s) stays under the client's default 10 s answer timeout.
+    // At both caps a hello (4 s one way) beats the server's 5 s handshake timeout (OnlineLimits.DefaultHandshakeTimeoutTicks)
+    // and a round trip (8 s) the client's 10 s answer timeout (ClientConfig.DefaultAnswerTimeoutMs).
     public const int MaxDelayMs = 2000;
     public const int MaxJitterMs = 2000;
 

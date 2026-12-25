@@ -219,4 +219,9 @@ public class NetworkConditionsTests
     [Fact]
     public void A_round_trip_at_the_caps_stays_under_the_answer_timeout() =>
         Assert.True(2 * (NetworkConditions.MaxDelayMs + NetworkConditions.MaxJitterMs) < Ashgate.Online.Hosting.ClientConfig.DefaultAnswerTimeoutMs);
+
+    [Fact]
+    public void A_hello_at_the_caps_reaches_the_server_inside_its_handshake_timeout() =>
+        Assert.True(NetworkConditions.MaxDelayMs + NetworkConditions.MaxJitterMs
+            < Ashgate.Online.Sessions.OnlineLimits.DefaultHandshakeTimeoutTicks * 1000 / Ashgate.Online.Sessions.OnlineLimits.TicksPerSecond);
 }

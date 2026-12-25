@@ -30,6 +30,12 @@ public abstract class Scenario
     /// </summary>
     public virtual bool ExpectSetupError => false;
 
+    /// <summary>
+    /// With <see cref="ExpectSetupError"/>: text the runner's ERROR detail must contain, so a self-test can't pass on
+    /// another setup error. The runner turns an ERROR without it into a FAIL. Null: any setup error.
+    /// </summary>
+    public virtual string? ExpectedErrorDetail => null;
+
     /// <summary>Describes the scenario's timeline. Called once before the scene loads.</summary>
     public abstract void Build(ScenarioScript script);
 

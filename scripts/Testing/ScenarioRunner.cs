@@ -542,6 +542,13 @@ public partial class ScenarioRunner : Node
                 : $"frame {_context?.Frame ?? 0}: {BotEndedCheck} ({bot.Description})";
         }
 
+        if (outcome == Outcome.Error && _scenario!.ExpectSetupError && _scenario.ExpectedErrorDetail is { } want
+            && !detail.Contains(want, StringComparison.Ordinal))
+        {
+            outcome = Outcome.Fail;
+            detail = $"ended as an ERROR without the expected \"{want}\": {detail}";
+        }
+
         var line = $"{Tag} {_scenario!.Name}: {outcome.ToString().ToUpperInvariant()} ({detail})";
         if (outcome == Outcome.Pass) GD.Print(line);
         else if (!printed) GD.PrintErr(line);

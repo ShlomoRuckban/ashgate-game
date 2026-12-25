@@ -50,16 +50,19 @@ while read -r _ name expected; do
   [ "$expected" = error ] && want=2
   errors=""
   marker=""
+  leftover=""
   if [ "$expected" = pass ]; then
     errors=$(grep -E '^(ERROR|SCRIPT ERROR):' <<<"$log")
     grep -q "^\[scenario\] $name: PASS" <<<"$log" && marker=ok
   elif [ "$expected" = error ]; then
     grep -qE "^\[scenario\] $name: ERROR \(" <<<"$log" && marker=ok
+    # A child left running also exits 2; it is never the setup error a self-test expects.
+    grep -q '^\[scenario\] LEFT RUNNING: ' <<<"$log" && leftover=yes
   else
     grep -qE "^\[scenario\] $name: FAIL \(frame [0-9]+: check failed" <<<"$log" && marker=ok
   fi
 
-  if [ "$code" -eq "$want" ] && [ -z "$errors" ] && [ -n "$marker" ]; then
+  if [ "$code" -eq "$want" ] && [ -z "$errors" ] && [ -n "$marker" ] && [ -z "$leftover" ]; then
     if [ "$expected" = fail ]; then
       echo "PASS  $name (failed as expected)"
     elif [ "$expected" = error ]; then
@@ -79,6 +82,8 @@ while read -r _ name expected; do
       echo "FAIL  $name (exit code $code, expected $want)"
     elif [ -n "$errors" ]; then
       echo "FAIL  $name (errors in the log)"
+    elif [ -n "$leftover" ]; then
+      echo "FAIL  $name (exited 2, but it left a child process running)"
     elif [ "$expected" = pass ]; then
       echo "FAIL  $name (exited 0 without the runner's PASS line; did game code quit early?)"
     elif [ "$expected" = error ]; then

@@ -259,6 +259,7 @@ public sealed class SelftestOnlineBotNeverReportsScenario : OnlineBotScenario
 
     public override string Name => "selftest_online_bot_never_reports";
     public override bool ExpectSetupError => true;
+    public override string ExpectedErrorDetail => "timed out after 5 s waiting for: the bot reported never_sent";
 
     public override void Build(ScenarioScript s)
     {
@@ -387,6 +388,22 @@ public sealed class SelftestOnlineBotQuitEarlyScenario : OnlineBotScenario
     }
 }
 
+/// <summary>Expected to fail: a bot that exits without its verdict just before its scenario ends is gone, not a pass.</summary>
+public sealed class SelftestOnlineBotDiesAtEndScenario : OnlineBotScenario
+{
+    private BotProcess? _bot;
+
+    public override string Name => "selftest_online_bot_dies_at_end";
+    public override bool ExpectFailure => true;
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "quit_early", b => _bot = b);
+        s.WaitUntil(0, "the bot process exited", _ => !_bot!.Running, 20)
+            .End(1);
+    }
+}
+
 /// <summary>Expected to end as an ERROR: a bot that can't set up its routine (here, no server to connect to) makes its scenario a setup error.</summary>
 public sealed class SelftestOnlineBotSetupErrorScenario : OnlineBotScenario
 {
@@ -394,6 +411,7 @@ public sealed class SelftestOnlineBotSetupErrorScenario : OnlineBotScenario
 
     public override string Name => "selftest_online_bot_setup_error";
     public override bool ExpectSetupError => true;
+    public override string ExpectedErrorDetail => "a bot couldn't set up its routine";
 
     public override void Build(ScenarioScript s)
     {

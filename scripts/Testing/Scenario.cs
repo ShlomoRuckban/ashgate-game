@@ -24,18 +24,38 @@ public abstract class Scenario
     /// </summary>
     public virtual bool ExpectFailure => false;
 
+    /// <summary>
+    /// Harness self-tests that prove a setup error is reported set this to true: the runner exits 2 for them and
+    /// <c>tools/run-scenarios.sh</c> counts that, with the runner's ERROR line, as the expected result.
+    /// </summary>
+    public virtual bool ExpectSetupError => false;
+
+    /// <summary>
+    /// With <see cref="ExpectSetupError"/>: text the runner's ERROR detail must contain, so a self-test can't pass on
+    /// another setup error. The runner turns an ERROR without it into a FAIL. Required with
+    /// <see cref="ExpectSetupError"/>: <see cref="All"/> refuses a self-test that expects a setup error without it.
+    /// </summary>
+    public virtual string? ExpectedErrorDetail => null;
+
+    /// <summary>
+    /// With <see cref="ExpectFailure"/>: text the runner's FAIL detail must contain, so a self-test can't pass on
+    /// another failure. The runner rewrites a FAIL without it so it no longer reads as a failed check. Required with
+    /// <see cref="ExpectFailure"/>: <see cref="All"/> refuses a self-test that expects a failure without it.
+    /// </summary>
+    public virtual string? ExpectedFailDetail => null;
+
     /// <summary>Describes the scenario's timeline. Called once before the scene loads.</summary>
     public abstract void Build(ScenarioScript script);
 
     /// <summary>
-    /// Every scenario in the game assembly, sorted by name. Throws if a name is
-    /// used twice or isn't lower_snake_case, so a copied class can't silently
-    /// shadow another.
+    /// Every scenario in the game assembly, sorted by name (bot routines are
+    /// not scenarios). Throws if a name is used twice or isn't
+    /// lower_snake_case, so a copied class can't silently shadow another.
     /// </summary>
     public static IReadOnlyList<Scenario> All()
     {
         var all = typeof(Scenario).Assembly.GetTypes()
-            .Where(t => !t.IsAbstract && typeof(Scenario).IsAssignableFrom(t))
+            .Where(t => !t.IsAbstract && typeof(Scenario).IsAssignableFrom(t) && !typeof(BotRoutine).IsAssignableFrom(t))
             .Select(t => (Scenario)Activator.CreateInstance(t)!)
             .OrderBy(s => s.Name, StringComparer.Ordinal)
             .ToList();
@@ -43,6 +63,11 @@ public abstract class Scenario
             throw new InvalidOperationException($"scenario name '{s.Name}' ({s.GetType().Name}) must be lower_snake_case");
         foreach (var dup in all.GroupBy(s => s.Name).Where(g => g.Count() > 1))
             throw new InvalidOperationException($"scenario name '{dup.Key}' is used by {string.Join(" and ", dup.Select(s => s.GetType().Name))}");
+        // tools/run-scenarios.sh accepts any failed check, timed-out wait or ERROR line for a self-test; only these texts pin the cause.
+        foreach (var s in all.Where(s => s.ExpectFailure && string.IsNullOrEmpty(s.ExpectedFailDetail)))
+            throw new InvalidOperationException($"scenario '{s.Name}' ({s.GetType().Name}) expects a failure but names no ExpectedFailDetail");
+        foreach (var s in all.Where(s => s.ExpectSetupError && string.IsNullOrEmpty(s.ExpectedErrorDetail)))
+            throw new InvalidOperationException($"scenario '{s.Name}' ({s.GetType().Name}) expects a setup error but names no ExpectedErrorDetail");
         return all;
     }
 
@@ -65,7 +90,7 @@ public sealed class ScenarioScript
     public enum StepKind { Action, Press, Release, MouseMotion, Check, Screenshot, Wait }
 
     public sealed record Step(int Frame, StepKind Kind, string Label, Action<ScenarioContext>? Run, Func<ScenarioContext, bool>? Predicate,
-        double TimeoutSeconds = 0, bool Setup = false);
+        double TimeoutSeconds = 0, bool Setup = false, Func<bool>? SetupWhile = null);
 
     private readonly List<Step> _steps = [];
     private int? _endFrame;
@@ -120,6 +145,16 @@ public sealed class ScenarioScript
     {
         if (timeoutSeconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutSeconds), "Wait for a positive time.");
         return Add(new Step(frame, StepKind.Wait, description, null, predicate, timeoutSeconds, setup));
+    }
+
+    /// <summary>
+    /// As <see cref="WaitUntil(int, string, Func{ScenarioContext, bool}, double, bool)"/>, but a timeout is a setup
+    /// ERROR only while <paramref name="setupWhile"/> is true when it happens, and a failure after that.
+    /// </summary>
+    public ScenarioScript WaitUntil(int frame, string description, Func<ScenarioContext, bool> predicate, double timeoutSeconds, Func<bool> setupWhile)
+    {
+        if (timeoutSeconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutSeconds), "Wait for a positive time.");
+        return Add(new Step(frame, StepKind.Wait, description, null, predicate, timeoutSeconds, SetupWhile: setupWhile));
     }
 
     /// <summary>Fails the scenario with <paramref name="description"/> if the predicate is false.</summary>

@@ -1,0 +1,279 @@
+#if DEBUG
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Controls;
+using Ashgate.Online;
+using Ashgate.Online.Protocol;
+using Ashgate.Testing;
+using Godot;
+
+namespace Ashgate.Scenarios;
+
+/// <summary>Shared parts of the bot routines: the bot's own client, connected to the server it was told to use.</summary>
+public abstract class OnlineBotRoutine : BotRoutine
+{
+    protected const double NetSeconds = 20;
+
+    protected ClientConnection? Client { get; private set; }
+
+    /// <summary>On <paramref name="frame"/>: connects a client under the bot's conditions, then waits for the welcome.</summary>
+    protected void Connect(ScenarioScript s, int frame) => s
+        .At(frame, ctx =>
+        {
+            var (host, port) = Server();
+            Client = new ClientConnection { Name = "BotClient", Conditions = Conditions() };
+            ctx.Scene.AddChild(Client);
+            // Served between paced frames too, so delays and pings aren't rounded to whole frames.
+            Action service = Client.Service;
+            ScenarioRunner.BetweenFrames += service;
+            Client.TreeExiting += () => ScenarioRunner.BetweenFrames -= service;
+            Client.ConnectTo(host, port);
+        }, "connect to the server")
+        .WaitUntil(frame, "the bot is welcomed", _ => Client!.Status is ConnectionStatus.Connected
+            || (Client.Status is not ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {Client.Status}: {Client.StatusText}") : false), NetSeconds)
+        .At(frame, _ => Report("connected", Client!.Welcome!.PeerId.ToString(CultureInfo.InvariantCulture)), "report the welcome");
+
+    /// <summary>Says goodbye; the server then logs this bot's leave.</summary>
+    protected void Quit(ScenarioScript s, int frame) => s.At(frame, _ => Client!.Quit(), "say goodbye");
+
+    protected static string Ms(double value) => value.ToString("0.0", CultureInfo.InvariantCulture);
+}
+
+/// <summary>Connects, walks a two-leg path in the test room (W, then D) and reports each leg, then pings once and leaves.</summary>
+public sealed class WalkPathBot : OnlineBotRoutine
+{
+    private const int FirstLeg = 1;
+    private const int SecondLeg = 61;
+    private const int Stop = 91;
+    private const int ReportAt = 110;
+    private readonly List<Vector3> _corners = [];
+
+    public override string Name => "walk_path";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
+
+    public override void Build(ScenarioScript s)
+    {
+        Connect(s, 0);
+        s.At(0, ctx => _corners.Add(ctx.Get<PlayerController>("Player").GlobalPosition), "note the start")
+            .Press(FirstLeg, InputActions.MoveForward)
+            .Release(SecondLeg, InputActions.MoveForward)
+            .Press(SecondLeg, InputActions.MoveRight)
+            .At(SecondLeg, ctx => _corners.Add(ctx.Get<PlayerController>("Player").GlobalPosition), "note the first corner")
+            .Release(Stop, InputActions.MoveRight)
+            .At(ReportAt, ctx =>
+            {
+                _corners.Add(ctx.Get<PlayerController>("Player").GlobalPosition);
+                var legs = _corners.Zip(_corners.Skip(1), (a, b) => b - a).ToList();
+                Report("legs", string.Join(" ", legs.Select(l => string.Create(CultureInfo.InvariantCulture, $"{l.X:0.00},{l.Z:0.00}"))));
+                Report("status", Client!.Status.ToString());
+            }, "report the path walked")
+            .Check(ReportAt, "a ping can be sent", _ => Client!.SendPing())
+            .WaitUntil(ReportAt, "the pong came back", _ => Client!.RoundTripMs is not null, NetSeconds)
+            .At(ReportAt + 1, _ => Report("ping_ms", Ms(Client!.RoundTripMs!.Value)), "report the ping");
+        Quit(s, ReportAt + 1);
+        s.At(ReportAt + 2, _ => Report("done", "walk_path"), "report done").End(ReportAt + 2);
+    }
+}
+
+/// <summary>Connects and sends 20 pings one after another, reporting each round trip in real time.</summary>
+public sealed class PingRttBot : OnlineBotRoutine
+{
+    public const int Pings = 20;
+    private readonly List<double> _rtts = [];
+    private bool _waiting;
+    private int _handedBetweenFrames;
+
+    public override string Name => "ping_rtt";
+
+    public override void Build(ScenarioScript s)
+    {
+        Connect(s, 0);
+        s.At(1, _ => Client!.MessageReceived += m =>
+            {
+                if (ScenarioRunner.IsBetweenFrames) _handedBetweenFrames++;
+                if (m is not Pong) return;
+                _rtts.Add(Client.RoundTripMs ?? -1);
+                _waiting = false;
+            }, "watch the pongs")
+            .WaitUntil(1, $"{Pings} pings came back one after another", _ =>
+            {
+                if (_rtts.Count >= Pings) return true;
+                if (!_waiting && Client!.SendPing()) _waiting = true;
+                return false;
+            }, NetSeconds)
+            .At(2, _ =>
+            {
+                Report("rtt_ms", string.Join(",", _rtts.Select(Ms)));
+                Report("rtt_median_ms", Ms(Median(_rtts)));
+                Report("handed_between_frames", _handedBetweenFrames.ToString(CultureInfo.InvariantCulture));
+            }, "report the round trips");
+        Quit(s, 2);
+        s.At(3, _ => Report("done", Name), "report done").End(3);
+    }
+
+    public static double Median(IReadOnlyList<double> values)
+    {
+        var sorted = values.OrderBy(v => v).ToList();
+        return sorted.Count % 2 == 1 ? sorted[sorted.Count / 2] : (sorted[sorted.Count / 2 - 1] + sorted[sorted.Count / 2]) / 2;
+    }
+}
+
+/// <summary>
+/// Connects and sends 100 reliable pings (at most 8 waiting at a time), each with two unreliable probes next to it,
+/// then reports the pongs in the order they arrived and what its network conditions dropped.
+/// </summary>
+public sealed class ReliableStreamBot : OnlineBotRoutine
+{
+    public const int Pings = 100;
+    private const int Window = 8;
+    private readonly List<uint> _arrived = [];
+    private int _sent;
+
+    public override string Name => "reliable_stream";
+
+    public override void Build(ScenarioScript s)
+    {
+        Connect(s, 0);
+        s.At(1, _ => Client!.MessageReceived += m =>
+            {
+                if (m is Pong pong) _arrived.Add(pong.Sequence);
+            }, "watch the pongs")
+            .WaitUntil(1, $"{Pings} pongs came back", _ =>
+            {
+                if (_arrived.Count >= Pings) return true;
+                while (_sent < Pings && _sent - _arrived.Count < Window && Client!.SendPing())
+                {
+                    _sent++;
+                    Client.SendUnreliableProbe();
+                    Client.SendUnreliableProbe();
+                }
+                return false;
+            }, NetSeconds)
+            .At(2, _ =>
+            {
+                Report("pongs", string.Join(",", _arrived));
+                var (unreliable, dropped) = Client!.ConditionedUnreliable;
+                Report("unreliable", $"{unreliable} {dropped}");
+                Report("refused", Client.RefusedPackets.ToString(CultureInfo.InvariantCulture));
+            }, "report the stream");
+        Quit(s, 2);
+        s.At(3, _ => Report("done", Name), "report done").End(3);
+    }
+}
+
+/// <summary>Connects and holds the connection until it ends (up to 90 s), then reports how it ended and the server's goodbye (or none).</summary>
+public sealed class HoldBot : OnlineBotRoutine
+{
+    public override string Name => "hold";
+
+    public override void Build(ScenarioScript s)
+    {
+        Connect(s, 0);
+        s.WaitUntil(1, "the connection ends", _ => Client!.Status is not ConnectionStatus.Connected, 90)
+            .At(2, _ =>
+            {
+                Report("ended", Client!.Status.ToString());
+                Report("goodbye", Client.Goodbye?.Reason.ToString() ?? "none");
+            }, "report the end")
+            .End(2);
+    }
+}
+
+/// <summary>
+/// Connects, then closes its client's transport under it as a socket error does (no disconnect signal), and reports
+/// how the connection ended; it must end within 1 s.
+/// </summary>
+public sealed class TransportClosedBot : OnlineBotRoutine
+{
+    public override string Name => "transport_closed";
+
+    public override void Build(ScenarioScript s)
+    {
+        Connect(s, 0);
+        s.At(1, _ => Client!.CloseTransportForTest(), "close the transport under the client")
+            .WaitUntil(1, "the connection ends", _ => Client!.Status is not ConnectionStatus.Connected, 1)
+            .At(2, _ => Report("ended", Client!.Status.ToString()), "report the end")
+            .End(2);
+    }
+}
+
+/// <summary>Connects to nothing; reports that it started and then waits (up to 60 s), for a bot a self-test kills.</summary>
+public sealed class IdleBot : BotRoutine
+{
+    public override string Name => "idle";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ => Report("started", "idle"), "report the start")
+        .WaitUntil(1, "nothing (killed before this times out)", _ => false, 60)
+        .End(1);
+}
+
+/// <summary>Reports that it started, runs 300 frames and reports how long they took in real time, for the check that a bot is paced.</summary>
+public sealed class PaceBot : BotRoutine
+{
+    public const int Frames = 300;
+    private ulong _startMs;
+
+    public override string Name => "pace";
+
+    private int _services;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _startMs = Time.GetTicksMsec();
+            ScenarioRunner.BetweenFrames += () => _services++;
+            Report("started", "pace");
+        }, "note the start, count the services between frames and report the start")
+        .At(Frames, _ =>
+        {
+            Report("wall_ms", (Time.GetTicksMsec() - _startMs).ToString(CultureInfo.InvariantCulture));
+            Report("services", _services.ToString(CultureInfo.InvariantCulture));
+        }, "report the wall time and the services")
+        .End(Frames);
+}
+
+/// <summary>Quits with exit code 0 on frame 1, without its routine's verdict, for the self-test that such a bot isn't a pass.</summary>
+public sealed class QuitEarlyBot : BotRoutine
+{
+    public override string Name => "quit_early";
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, ctx => ctx.Tree.Quit(0), "quit without a verdict")
+        .End(30);
+}
+
+/// <summary>Reports <c>x</c> and fails a check on the same frame, for the self-test that a bot failing as its scenario ends still fails it.</summary>
+public sealed class FailAtEndBot : BotRoutine
+{
+    public override string Name => "fail_at_end";
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, _ => Report("x", "1"), "report x")
+        .Check(1, "nothing (fails on purpose, scenario self-test)", _ => false)
+        .End(2);
+}
+
+/// <summary>Fails a check described like an ERROR verdict, for the self-test that such a bot still counts as failed.</summary>
+public sealed class FailLikeErrorBot : BotRoutine
+{
+    public override string Name => "fail_like_error";
+
+    public override void Build(ScenarioScript s) => s
+        .Check(1, "x: ERROR (y), fails on purpose (scenario self-test)", _ => false)
+        .End(2);
+}
+
+/// <summary>Logs one engine error, for the self-test that a bot's engine error fails its scenario.</summary>
+public sealed class EngineErrorBot : BotRoutine
+{
+    public override string Name => "engine_error";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ => GD.PushError("[bot] engine error logged on request (scenario self-test)"), "log an engine error")
+        .End(5);
+}
+#endif

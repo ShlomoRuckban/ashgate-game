@@ -11,6 +11,7 @@ public sealed class SelfTestFailScenario : Scenario
 {
     public override string Name => "selftest_fail";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "check failed: deliberately false";
 
     public override void Build(ScenarioScript s) => s
         .Check(5, "deliberately false", _ => false)

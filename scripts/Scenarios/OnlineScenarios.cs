@@ -574,6 +574,7 @@ public sealed class SelfTestOnlineCleanupScenario : OnlineScenario
 
     public override string Name => "selftest_online_cleanup";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "check failed: deliberate failure while the server runs (expected)";
 
     public override void Build(ScenarioScript s)
     {
@@ -594,6 +595,7 @@ public sealed class SelftestOnlineServerErrorScenario : OnlineScenario
 
     public override string Name => "selftest_online_server_error";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "[server] engine error logged on request";
 
     public override void Build(ScenarioScript s)
     {

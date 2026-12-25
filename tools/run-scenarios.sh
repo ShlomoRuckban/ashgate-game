@@ -11,9 +11,11 @@
 # (so a stray Quit(0) from game code doesn't count), and the log has no
 # "ERROR:" or "SCRIPT ERROR:" lines. The runner already fails on logged errors;
 # the grep is a second net. Self-tests that must fail need exit 1 and a failed
-# check in the log, so a scene that doesn't load doesn't count as "failed as
-# expected". Exit code 2 is an ERROR: the scenario couldn't set up what it
-# tests (a server child didn't start), or left a child process running.
+# check (or a timed-out wait) in the log, so a scene that doesn't load doesn't
+# count as "failed as expected". Exit code 2 is an ERROR: the scenario couldn't
+# set up what it tests (a server child didn't start), or left a child process
+# running.
+# Self-tests that must end as an ERROR need exit 2 and the runner's ERROR line.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -46,26 +48,35 @@ while read -r _ name expected; do
 
   want=0
   [ "$expected" = fail ] && want=1
+  [ "$expected" = error ] && want=2
   errors=""
   marker=""
+  leftover=""
   if [ "$expected" = pass ]; then
     errors=$(grep -E '^(ERROR|SCRIPT ERROR):' <<<"$log")
     grep -q "^\[scenario\] $name: PASS" <<<"$log" && marker=ok
+  elif [ "$expected" = error ]; then
+    grep -qE "^\[scenario\] $name: ERROR \(" <<<"$log" && marker=ok
+    # A child left running also exits 2; it is never the setup error a self-test expects.
+    grep -q '^\[scenario\] LEFT RUNNING: ' <<<"$log" && leftover=yes
   else
-    grep -qE "^\[scenario\] $name: FAIL \(frame [0-9]+: check failed" <<<"$log" && marker=ok
+    grep -qE "^\[scenario\] $name: FAIL \(frame [0-9]+: (check failed|timed out after)" <<<"$log" && marker=ok
   fi
 
-  if [ "$code" -eq "$want" ] && [ -z "$errors" ] && [ -n "$marker" ]; then
+  if [ "$code" -eq "$want" ] && [ -z "$errors" ] && [ -n "$marker" ] && [ -z "$leftover" ]; then
     if [ "$expected" = fail ]; then
       echo "PASS  $name (failed as expected)"
+    elif [ "$expected" = error ]; then
+      echo "PASS  $name (setup error as expected)"
     else
       echo "PASS  $name"
     fi
+    grep -E '^\[scenario\] frame [0-9]+: measured: ' <<<"$log" | sed 's/^\[scenario\] frame [0-9]*: /      /'
   else
     failed=$((failed + 1))
     if [ "$code" -eq 124 ]; then
       echo "FAIL  $name (timed out after ${TIMEOUT}s)"
-    elif [ "$code" -eq 2 ]; then
+    elif [ "$code" -eq 2 ] && [ "$expected" != error ]; then
       # The runner's exit code for a setup that didn't work or a child process left running: nothing was tested.
       echo "ERROR $name (setup error or a child process left running)"
     elif [ "$code" -ne "$want" ]; then
@@ -74,10 +85,14 @@ while read -r _ name expected; do
       echo "FAIL  $name (errors in the log)"
       # The cause, leak lines included: they often come after the PASS line, and the tail below leaves them out.
       awk '!seen[$0]++' <<<"$errors" | head -10 | sed 's/^/      /'
+    elif [ -n "$leftover" ]; then
+      echo "FAIL  $name (exited 2, but it left a child process running)"
     elif [ "$expected" = pass ]; then
       echo "FAIL  $name (exited 0 without the runner's PASS line; did game code quit early?)"
+    elif [ "$expected" = error ]; then
+      echo "FAIL  $name (exited 2, but without the runner's ERROR line)"
     else
-      echo "FAIL  $name (exited 1, but not from a failed check)"
+      echo "FAIL  $name (exited 1, but not from the expected failed check)"
     fi
     # The run's own last lines and tagged warnings (a refusal's details are one), without child process lines or Godot's
     # exit-time leak lines, which would crowd them out of the tail; then every child process line (the runner caps those).

@@ -14,11 +14,34 @@ namespace Ashgate.Testing;
 /// logged during the run fails it. With <c>--screenshot &lt;dir&gt;</c> it also saves
 /// PNGs at the scenario's marked frames (needs a window, so don't pass
 /// <c>--headless</c>). <c>--list-scenarios</c> prints every scenario and its
-/// expected result.
+/// expected result. With <c>-- --bot &lt;name&gt;</c> it plays a <see cref="BotRoutine"/>
+/// the same way, as a bot child of another scenario (its lines tagged <c>[bot]</c>).
 /// </summary>
 public partial class ScenarioRunner : Node
 {
-    private const string Tag = "[scenario]";
+    private static readonly string Tag = IsBotRun ? BotArgs.Tag : "[scenario]";
+
+    /// <summary>
+    /// A bot's frame time (60 Hz, like the server). <c>--fixed-fps</c> skips the engine's frame delay, so a bot paces
+    /// itself to real time; otherwise it would spin a core and tick about ten times faster than the server.
+    /// </summary>
+    private const ulong BotFrameUsec = 1_000_000 / 60;
+
+    /// <summary>The slice a bot sleeps between services of its connections while it waits for its next frame.</summary>
+    private const ulong BotSliceUsec = 1000;
+
+    /// <summary>
+    /// Called in a bot run while it waits for its next frame, about once a millisecond, so its connections can send and
+    /// hand on packets as they come due instead of once a frame (debug glue, see <c>ClientConnection.Service</c>).
+    /// </summary>
+    public static event Action? BetweenFrames;
+
+    /// <summary>True while <see cref="BetweenFrames"/> runs, for the check that gameplay sees nothing then.</summary>
+    public static bool IsBetweenFrames { get; private set; }
+
+    private bool _botRun;
+    private ulong _nextFrameUsec;
+    private ShortSleep? _sleep;
 
     /// <summary>Frames to wait for the scenario's scene before giving up.</summary>
     private const int LoadTimeoutFrames = 600;
@@ -47,11 +70,17 @@ public partial class ScenarioRunner : Node
     /// <summary>The step of the current frame to go on from: a WaitUntil holds the frame there.</summary>
     private int _resumeIndex;
     private ulong? _waitStartedMs;
+    private System.Diagnostics.Process? _parent;
+    private volatile bool _stopAsked;
 
-    private enum Outcome { Pass, Fail, Error }
+    /// <summary>Stopped: a bot its scenario asked to stop before its routine ended (exit code 0, never read as a pass).</summary>
+    private enum Outcome { Pass, Fail, Error, Stopped }
 
-    /// <summary>The implicit check on server children: an engine error a server logs fails the scenario like a failed check.</summary>
-    private const string ServerErrorCheck = "check failed: no server logged an engine error";
+    /// <summary>The implicit check on child processes: an engine error a server or bot logs fails the scenario like a failed check.</summary>
+    private const string ChildErrorCheck = "check failed: no child process logged an engine error";
+
+    /// <summary>The implicit check on bots: one that failed or went away fails the scenario, unless it may (<see cref="BotProcess.MayEndEarly"/>).</summary>
+    private const string BotEndedCheck = "check failed: no bot failed or went away";
 
     /// <summary>Exit code of a scenario that couldn't set up what it tests, or left a child process running.</summary>
     public const int ErrorExitCode = 2;
@@ -60,7 +89,10 @@ public partial class ScenarioRunner : Node
     /// True in a scenario run or a scenario listing (a test or tool run): game code then skips the player's own files
     /// and real services. Game code uses this instead of reading the flags itself.
     /// </summary>
-    public static bool IsTestRun => OS.GetCmdlineUserArgs() is var args && (args.Contains("--scenario") || args.Contains("--list-scenarios"));
+    public static bool IsTestRun => OS.GetCmdlineUserArgs() is var args && (args.Contains("--scenario") || args.Contains("--list-scenarios") || BotArgs.IsBotRun(args));
+
+    /// <summary>True in a bot run (<c>-- --bot</c>), a test run too.</summary>
+    public static bool IsBotRun => BotArgs.IsBotRun(OS.GetCmdlineUserArgs());
 
     public override void _Ready()
     {
@@ -71,7 +103,7 @@ public partial class ScenarioRunner : Node
             try
             {
                 foreach (var s in Scenario.All())
-                    GD.Print($"SCENARIO {s.Name} {(s.ExpectFailure ? "fail" : "pass")}");
+                    GD.Print($"SCENARIO {s.Name} {(s.ExpectSetupError ? "error" : s.ExpectFailure ? "fail" : "pass")}");
                 GetTree().Quit(0);
             }
             catch (Exception e)
@@ -81,7 +113,8 @@ public partial class ScenarioRunner : Node
             return;
         }
 
-        if (!args.Contains("--scenario"))
+        var botRun = BotArgs.IsBotRun(args);
+        if (!args.Contains("--scenario") && !botRun)
         {
             SetProcessInput(false); // Normal game run.
             return;
@@ -97,17 +130,17 @@ public partial class ScenarioRunner : Node
         _errors = new ScenarioErrorLogger();
         OS.AddLogger(_errors);
 
-        var name = ValueAfter(args, "--scenario");
+        var name = ValueAfter(args, botRun ? BotArgs.Bot : "--scenario");
         if (name is null)
         {
-            Abort("--scenario needs a name (see --list-scenarios)");
+            Abort(botRun ? "--bot needs a routine name" : "--scenario needs a name (see --list-scenarios)");
             return;
         }
 
         IReadOnlyList<Scenario> all;
         try
         {
-            all = Scenario.All();
+            all = botRun ? BotRoutine.All() : Scenario.All();
         }
         catch (Exception e)
         {
@@ -118,8 +151,30 @@ public partial class ScenarioRunner : Node
         _scenario = all.FirstOrDefault(s => s.Name == name);
         if (_scenario is null)
         {
-            Abort($"unknown scenario '{name}'. Known: {string.Join(", ", all.Select(s => s.Name))}");
+            Abort($"unknown {(botRun ? "bot routine" : "scenario")} '{name}'. Known: {string.Join(", ", all.Select(s => s.Name))}");
             return;
+        }
+
+        if (botRun)
+        {
+            _botRun = true;
+            _sleep = new ShortSleep();
+            if (!_sleep.Fine) GD.Print($"{Tag} no high-resolution timer: a bot serves its connections once a frame");
+            // Its scenario asks it to stop with a line on standard input, so a verdict it is printing isn't cut off by a kill.
+            new System.Threading.Thread(ReadStopRequests) { IsBackground = true, Name = "bot stop requests" }.Start();
+            // A bot outlives no scenario: it ends when the run that started it does (checked once a frame).
+            if (Ashgate.Online.OnlineArgs.ParentPid(args) is { } parentPid)
+            {
+                try
+                {
+                    _parent = parentPid > 0 ? System.Diagnostics.Process.GetProcessById(parentPid) : throw new ArgumentException("not a number");
+                }
+                catch (ArgumentException)
+                {
+                    Abort($"parent process {parentPid} is not running");
+                    return;
+                }
+            }
         }
 
         var shots = ValueAfter(args, "--screenshot");
@@ -176,7 +231,18 @@ public partial class ScenarioRunner : Node
 
     public override void _PhysicsProcess(double delta)
     {
+        if (_botRun && _phase is Phase.Loading or Phase.Running) PaceBotFrame();
         ScenarioChildren.PumpAll();
+        if (_parent is { HasExited: true } && _phase is Phase.Loading or Phase.Running)
+        {
+            Finish(false, $"the parent process {_parent.Id} exited");
+            return;
+        }
+        if (_stopAsked && _phase is Phase.Loading or Phase.Running)
+        {
+            Finish(Outcome.Stopped, $"frame {_context?.Frame ?? 0}: stopped by its scenario");
+            return;
+        }
         switch (_phase)
         {
             case Phase.Loading:
@@ -225,6 +291,28 @@ public partial class ScenarioRunner : Node
         }
     }
 
+    /// <summary>Waits until this bot frame's real-time start, serving its connections meanwhile.</summary>
+    private void PaceBotFrame()
+    {
+        var now = Time.GetTicksUsec();
+        // Too far behind (a slow load) starts the clock again instead of racing to catch up.
+        if (_nextFrameUsec == 0 || now > _nextFrameUsec + 10 * BotFrameUsec) _nextFrameUsec = now;
+        while ((now = Time.GetTicksUsec()) < _nextFrameUsec)
+        {
+            IsBetweenFrames = true;
+            try
+            {
+                BetweenFrames?.Invoke();
+            }
+            finally
+            {
+                IsBetweenFrames = false;
+            }
+            _sleep!.Sleep(Math.Min(BotSliceUsec, _nextFrameUsec - now));
+        }
+        _nextFrameUsec += BotFrameUsec;
+    }
+
     private void RunFrame()
     {
         _lastProcessFrame = Engine.GetProcessFrames();
@@ -236,9 +324,16 @@ public partial class ScenarioRunner : Node
             Finish(false, $"frame {ctx.Frame}: error logged: {error}");
             return;
         }
-        if (ScenarioChildren.FirstUnexpectedEngineError() is { } serverError)
+        if (ScenarioChildren.FirstUnexpectedEngineError() is { } childError)
         {
-            Finish(false, $"frame {ctx.Frame}: {ServerErrorCheck} ({serverError})");
+            Finish(false, $"frame {ctx.Frame}: {ChildErrorCheck} ({childError})");
+            return;
+        }
+        if (ScenarioChildren.FirstEndedBot() is { } endedBot)
+        {
+            // A bot that couldn't set up tested nothing, so neither did this scenario.
+            if (endedBot.Setup) Finish(Outcome.Error, $"frame {ctx.Frame}: a bot couldn't set up its routine ({endedBot.Description})");
+            else Finish(false, $"frame {ctx.Frame}: {BotEndedCheck} ({endedBot.Description})");
             return;
         }
 
@@ -327,7 +422,8 @@ public partial class ScenarioRunner : Node
         }
         if (waited < step.TimeoutSeconds) return null;
         _waitStartedMs = null;
-        return ($"timed out after {step.TimeoutSeconds:0.#} s waiting for: {step.Label}", step.Setup ? Outcome.Error : Outcome.Fail);
+        var setup = step.SetupWhile?.Invoke() ?? step.Setup;
+        return ($"timed out after {step.TimeoutSeconds:0.#} s waiting for: {step.Label}", setup ? Outcome.Error : Outcome.Fail);
     }
 
     /// <summary>Runs one step; returns a failure (or a setup error) or null.</summary>
@@ -398,7 +494,15 @@ public partial class ScenarioRunner : Node
         if (_phase == Phase.Finishing) return;
         _phase = Phase.Finishing;
         // Before anything that awaits, so a child is stopped even if this run is cut short now.
-        var (leftRunning, serverError) = ScenarioChildren.StopAll();
+        var (leftRunning, childError, failedBot) = ScenarioChildren.StopAll();
+        // A FAIL or ERROR is final (only a pass can still turn), and a bot's parent may kill it during the shutdown
+        // below, so a bot prints it now.
+        var printed = _botRun && outcome != Outcome.Pass;
+        if (printed) GD.PrintErr($"{Tag} {_scenario!.Name}: {outcome.ToString().ToUpperInvariant()} ({detail})");
+        _parent?.Dispose();
+        _sleep?.Dispose();
+        _sleep = null;
+        _parent = null;
 
         foreach (var action in _held) SendAction(action, false);
         _held.Clear();
@@ -425,19 +529,52 @@ public partial class ScenarioRunner : Node
             outcome = Outcome.Fail;
             detail = $"error logged: {error}";
         }
-        else if (outcome == Outcome.Pass && serverError is not null)
+        else if (outcome == Outcome.Pass && childError is not null)
         {
             outcome = Outcome.Fail;
-            detail = $"frame {_context?.Frame ?? 0}: {ServerErrorCheck} ({serverError})";
+            detail = $"frame {_context?.Frame ?? 0}: {ChildErrorCheck} ({childError})";
+        }
+        // A bot's FAIL or ERROR read only by the last pump, or while it was still shutting down.
+        else if (outcome == Outcome.Pass && failedBot is { } bot)
+        {
+            outcome = bot.Setup ? Outcome.Error : Outcome.Fail;
+            detail = bot.Setup
+                ? $"frame {_context?.Frame ?? 0}: a bot couldn't set up its routine ({bot.Description})"
+                : $"frame {_context?.Frame ?? 0}: {BotEndedCheck} ({bot.Description})";
+        }
+
+        if (outcome == Outcome.Error && _scenario!.ExpectSetupError && _scenario.ExpectedErrorDetail is { } want
+            && !detail.Contains(want, StringComparison.Ordinal))
+        {
+            outcome = Outcome.Fail;
+            detail = $"ended as an ERROR without the expected \"{want}\": {detail}";
+        }
+        else if (outcome == Outcome.Fail && _scenario!.ExpectFailure && _scenario.ExpectedFailDetail is { } wantFail
+            && !detail.Contains(wantFail, StringComparison.Ordinal))
+        {
+            detail = $"failed without the expected \"{wantFail}\": {detail}";
         }
 
         var line = $"{Tag} {_scenario!.Name}: {outcome.ToString().ToUpperInvariant()} ({detail})";
         if (outcome == Outcome.Pass) GD.Print(line);
-        else GD.PrintErr(line);
+        else if (!printed) GD.PrintErr(line);
         // A child left running is a harness error, whatever the scenario's result.
-        foreach (var pid in leftRunning) GD.PrintErr($"{Tag} LEFT RUNNING: server pid {pid}");
-        var code = leftRunning.Count > 0 || outcome == Outcome.Error ? ErrorExitCode : outcome == Outcome.Pass ? 0 : 1;
+        foreach (var pid in leftRunning) GD.PrintErr($"{Tag} LEFT RUNNING: child pid {pid}");
+        var code = leftRunning.Count > 0 || outcome == Outcome.Error ? ErrorExitCode : outcome is Outcome.Pass or Outcome.Stopped ? 0 : 1;
         GetTree().Quit(code);
+    }
+
+    private void ReadStopRequests()
+    {
+        try
+        {
+            while (Console.In.ReadLine() is { } line)
+                if (line.Trim() == BotArgs.StopLine) _stopAsked = true;
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // No usable standard input: the scenario's kill and the parent watch remain.
+        }
     }
 
     /// <summary>Fails before any scenario runs (bad arguments or a broken timeline).</summary>
@@ -445,7 +582,7 @@ public partial class ScenarioRunner : Node
     {
         _phase = Phase.Finishing;
         GD.PrintErr($"{Tag} FAIL ({message})");
-        foreach (var pid in ScenarioChildren.StopAll().Left) GD.PrintErr($"{Tag} LEFT RUNNING: server pid {pid}");
+        foreach (var pid in ScenarioChildren.StopAll().Left) GD.PrintErr($"{Tag} LEFT RUNNING: child pid {pid}");
         GetTree().Quit(1);
     }
 

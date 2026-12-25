@@ -11,7 +11,8 @@ namespace Ashgate.Steam;
 /// logs the result once: the Steam user's id, or "Steam not available" with the reason, after which the game goes on
 /// without Steam (dev login). Only the user id and persona name are read: no achievements, stats, overlay or store
 /// features. Steam starts only in a windowed run or with <c>-- --steam</c>, never in a test or tool run
-/// (<see cref="ScenarioRunner.IsTestRun"/>) or a server run (<c>-- --server</c>); scenarios pass a fake to <see cref="Restart"/>.
+/// (<see cref="ScenarioRunner.IsTestRun"/>), a bot run (<c>-- --bot</c>) or a server run (<c>-- --server</c>); scenarios pass a
+/// fake to <see cref="Restart"/>.
 /// </summary>
 public partial class SteamHost : Node
 {
@@ -29,6 +30,8 @@ public partial class SteamHost : Node
     public const string TestRunReason = "test run";
 
     public const string ServerRunReason = "server run";
+
+    public const string BotRunReason = "bot run";
 
     public const string HeadlessReason = "headless run without -- --steam";
 
@@ -53,15 +56,16 @@ public partial class SteamHost : Node
     private static ISteamApi? _api;
 
     /// <summary>Why this run doesn't start Steam, or null if it does.</summary>
-    public static string? SkipReason(bool testRun, bool serverRun, bool headless, bool steamArg) =>
-        testRun ? TestRunReason : serverRun ? ServerRunReason : headless && !steamArg ? HeadlessReason : null;
+    public static string? SkipReason(bool testRun, bool serverRun, bool botRun, bool headless, bool steamArg) =>
+        botRun ? BotRunReason : testRun ? TestRunReason : serverRun ? ServerRunReason : headless && !steamArg ? HeadlessReason : null;
 
     public override void _Ready()
     {
         // Callbacks keep flowing while the tree is paused (the system menu).
         ProcessMode = ProcessModeEnum.Always;
         var args = OS.GetCmdlineUserArgs();
-        var skip = SkipReason(ScenarioRunner.IsTestRun, OnlineArgs.ServerKind(args) is not null, DisplayServer.GetName() == "headless", args.Contains(SteamArg));
+        var skip = SkipReason(ScenarioRunner.IsTestRun, OnlineArgs.ServerKind(args) is not null, ScenarioRunner.IsBotRun,
+            DisplayServer.GetName() == "headless", args.Contains(SteamArg));
         Restart(skip is null ? new SteamworksApi() : null, skip);
     }
 

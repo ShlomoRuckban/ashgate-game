@@ -12,7 +12,8 @@
 # "ERROR:" or "SCRIPT ERROR:" lines. The runner already fails on logged errors;
 # the grep is a second net. Self-tests that must fail need exit 1 and a failed
 # check in the log, so a scene that doesn't load doesn't count as "failed as
-# expected".
+# expected". Exit code 2 is an ERROR: the scenario couldn't set up what it
+# tests (a server child didn't start), or left a child process running.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -64,6 +65,9 @@ while read -r _ name expected; do
     failed=$((failed + 1))
     if [ "$code" -eq 124 ]; then
       echo "FAIL  $name (timed out after ${TIMEOUT}s)"
+    elif [ "$code" -eq 2 ]; then
+      # The runner's exit code for a setup that didn't work or a child process left running: nothing was tested.
+      echo "ERROR $name (setup error or a child process left running)"
     elif [ "$code" -ne "$want" ]; then
       echo "FAIL  $name (exit code $code, expected $want)"
     elif [ -n "$errors" ]; then

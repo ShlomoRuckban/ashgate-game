@@ -16,11 +16,15 @@ public enum PeerState
 /// <summary>
 /// What the network glue does with something a peer sent: hand <see cref="Message"/> to the game, send
 /// <see cref="Reply"/> back, then close the connection when <see cref="Close"/> is set. <see cref="Refusal"/> says
-/// why the input was refused (already counted and logged).
+/// why the input was refused (already counted and logged). <see cref="Dropped"/> is the state of a session the
+/// registry dropped or ended with this outcome (a duplicate connect's old session, a server-side leave), so the glue
+/// tells the game "player left" only for a joined one.
 /// </summary>
 public readonly record struct PeerOutcome(IMessage? Message, IMessage? Reply, bool Close, RefusalReason? Refusal)
 {
     public static readonly PeerOutcome None = new(null, null, false, null);
+
+    public PeerState? Dropped { get; init; }
 }
 
 /// <summary>
@@ -78,15 +82,16 @@ public sealed class PeerRegistry
 
     /// <summary>
     /// A transport connection opened. Over the peer limit the peer is told and closed. An id of 1 or less (1 is the
-    /// server's own) or one already held is refused and closed; a held id's old session is dropped with it.
+    /// server's own) or one already held is refused and closed; a held id's old session is dropped with it (its state
+    /// in <see cref="PeerOutcome.Dropped"/>).
     /// </summary>
     public PeerOutcome Connect(int peerId, long tick)
     {
         if (peerId <= 1 || _peers.ContainsKey(peerId))
         {
-            _peers.Remove(peerId);
+            PeerState? dropped = _peers.Remove(peerId, out var old) ? old.State : null;
             _log.Report(RefusalReason.BadPeerId, peerId, tick);
-            return new PeerOutcome(null, null, true, RefusalReason.BadPeerId);
+            return new PeerOutcome(null, null, true, RefusalReason.BadPeerId) { Dropped = dropped };
         }
         if (_peers.Count >= _limits.MaxPeers)
         {
@@ -97,16 +102,40 @@ public sealed class PeerRegistry
         return PeerOutcome.None;
     }
 
-    /// <summary>The transport dropped the connection.</summary>
-    public void Remove(int peerId) => _peers.Remove(peerId);
+    /// <summary>The transport dropped the connection. Returns the peer's state before, or null if it wasn't held (already forgotten).</summary>
+    public PeerState? Remove(int peerId) => _peers.Remove(peerId, out var peer) ? peer.State : null;
 
-    public PeerOutcome Receive(int peerId, ReadOnlyMemory<byte> packet, long tick)
+    /// <summary>
+    /// The server ends a session (a shutdown, later a protocol error or a newer join): the peer starts leaving and the
+    /// outcome carries the goodbye to send before closing, and the state it had. Nothing for a peer not held or
+    /// already leaving.
+    /// </summary>
+    public PeerOutcome Leave(int peerId, DisconnectReason reason, long tick)
+    {
+        if (reason is DisconnectReason.Unknown or DisconnectReason.ClientQuit)
+            throw new ArgumentOutOfRangeException(nameof(reason), reason, "The server never sends this reason.");
+        if (!_peers.TryGetValue(peerId, out var peer) || peer.State == PeerState.Leaving) return PeerOutcome.None;
+        var before = peer.State;
+        peer.Leave(tick);
+        return new PeerOutcome(null, new Disconnect(reason, ""), true, null) { Dropped = before };
+    }
+
+    /// <summary>The ids held now, in any state.</summary>
+    public IEnumerable<int> PeerIds => _peers.Keys;
+
+    /// <summary>A packet that arrived reliable on channel 0 (how every handshake kind travels).</summary>
+    public PeerOutcome Receive(int peerId, ReadOnlyMemory<byte> packet, long tick) =>
+        Receive(peerId, packet, 0, PacketDelivery.Reliable, tick);
+
+    /// <summary>A packet with the channel and delivery the transport reported for it.</summary>
+    public PeerOutcome Receive(int peerId, ReadOnlyMemory<byte> packet, int channel, PacketDelivery delivery, long tick)
     {
         if (!_peers.TryGetValue(peerId, out var peer)) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
         if (peer.State == PeerState.Leaving) return PeerOutcome.None;
         // Checked on the kind byte before decoding, so even a malformed server-only kind counts as unexpected.
-        if (packet.Length > 0 && _catalog.Find(packet.Span[0]) is { ClientMaySend: false })
-            return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
+        var type = packet.Length > 0 ? _catalog.Find(packet.Span[0]) : null;
+        if (type is { ClientMaySend: false }) return Refuse(RefusalReason.UnexpectedMessage, peerId, tick);
+        if (type is not null && !type.ArrivedAsSent(channel, delivery)) return Refuse(RefusalReason.WrongChannel, peerId, tick);
         var decoded = MessageCodec.Decode(packet, _catalog);
         if (decoded.Message is not { } message) return Refuse(decoded.Refusal ?? RefusalReason.OutOfRange, peerId, tick);
 

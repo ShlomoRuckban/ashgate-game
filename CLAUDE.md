@@ -60,6 +60,22 @@ dotnet test Ashgate.sln                        # unit tests (Ashgate.Combat, Ash
 
 Scenario tests: see "Scenarios" below.
 
+Town server (M8.1b, ADR 0005), from the editor build or the `Windows Server` export:
+
+```bash
+"$GODOT" --headless --path . -- --server town --config <absolute file>   # prints "Ashgate server OK <port>"; type quit to stop
+"$GODOT" --headless --path . --export-release "Windows Server" build/windows-server/AshgateServer.exe
+build/windows-server/AshgateServer.exe --headless -- --server town --config <absolute file>   # Ctrl+C stops it cleanly
+```
+
+Pass `--config` an absolute path: the export reads a relative one from the exe's folder, not from the folder you started it in (checked with Godot 4.8).
+
+On Windows, Ctrl+C stops a server cleanly only without Godot's console wrapper (`*.console.exe`, including `$GODOT` above): the wrapper has no Ctrl+C handler, so it exits and its job kills the server at once (checked with Godot 4.8). The `Windows Server` preset therefore exports no wrapper; stop an editor-build server with `quit`.
+
+`AshgateServer.exe` is a GUI-subsystem program (no console wrapper; its PE header says so), so shells treat it unlike `*.console.exe`. Measured from scripts: `cmd /c` waits for it and shows its output, while PowerShell's `&` returns at once and shows none, and the server keeps running in the background (stop it with Task Manager, or start it with `--exit-with-parent <pid>`). An interactive prompt was not tried. Start it from `cmd`, or from PowerShell through `cmd /c`.
+
+The configuration is a JSON file outside the repo, for example `{ "port": 24650, "bind_address": "127.0.0.1", "store": "memory" }`. Settings: `port` (default 24650), `bind_address` (default `127.0.0.1`, so only this PC connects; `"*"`, an IPv6 address or a full four-part IPv4 address such as `192.168.1.20` opens it to others; short forms like `127.1` are refused), `store` (`memory`, or `backend` with `backend_url` and `key_file`; with `backend_url` set and no `store` it falls back to `backend`, otherwise to `memory`), `key_file` (the path of a file holding the game-server key; a relative path is read from the configuration file's folder), the limits `max_peers` (at most 4095 minus `spare_connections`), `spare_connections`, `handshake_timeout_ticks`, `leaving_timeout_ticks`, and the stop's `stop_flush_ticks` and `close_wait_ms`. Each missing value falls back with a printed line, an out-of-range limit is clamped with a line, and any other bad value stops the start with a message naming it. Never commit a configuration or key file, and keep both outside the project folder (an export would ship a `.json` found there; see "Windows build"). The client connects to the address and port in `user://online.json` (`{ "address": "127.0.0.1", "port": 24650, "answer_timeout_ms": 10000 }`, the defaults).
+
 Several worktrees on this PC share one machine. Run every build, `dotnet test` and Godot run as `tools/run-locked.sh <command...>` (SR's shared lock, 2026-12-19; which commands use it is the orchestrator's choice): it waits for the shared lock (`D:\Dev\Ashgate\.scenario-lock`, `ASHGATE_LOCK` overrides it), clears a lock once its owner and the owner's command are both gone, and stops with an error after 60 min of waiting (`ASHGATE_LOCK_WAIT_MIN`). Its `run-locked: start` and `end` lines name the commit and the count of uncommitted files, which `test-runner` checks in a worker's logs. Waiting can take up to 60 min, so run every locked command in the background with a timeout of 7200000 ms and `2>&1` (its error lines go to stderr). Exit 75 means the wait timed out, not a test failure.
 
 ## Backend client
@@ -87,7 +103,7 @@ tools/run-scenarios.sh boot               # only some
 "$GODOT" --path . --fixed-fps 60 -- --scenario boot --screenshot <dir>   # also save PNGs (needs a window, no --headless)
 ```
 
-`--fixed-fps 60` is required: the runner fails the scenario if physics ticks and rendered frames drift apart. Any error the engine logs during a scenario fails it, including C# exceptions in node callbacks (Godot logs those instead of crashing). `tools/run-scenarios.sh` additionally requires the runner's own `PASS` line, so game code calling `Quit(0)` early doesn't count as a pass.
+`--fixed-fps 60` is required: the runner fails the scenario if physics ticks and rendered frames drift apart. Any error the engine logs during a scenario fails it, including C# exceptions in node callbacks (Godot logs those instead of crashing), and so does an `ERROR:` or `SCRIPT ERROR:` line from a server child (`ServerProcess`), unless the scenario names that one line in `ExpectedEngineError`. `tools/run-scenarios.sh` additionally requires the runner's own `PASS` line, so game code calling `Quit(0)` early doesn't count as a pass.
 
 Writing one: add a class in `scripts/Scenarios/` deriving from `Ashgate.Testing.Scenario`. It's found by reflection, so there's nothing to register.
 
@@ -117,6 +133,8 @@ public sealed class DodgeScenario : Scenario
 - Self-tests that must fail set `ExpectFailure => true`. The script expects exit code 1 and a failed check for them (`selftest_fail` proves failures are reported).
 - The global RNG is seeded with `ScenarioRunner.RandomSeed` before the scene loads. Gameplay timing must use `delta` or tick counts, never wall-clock time (`Time.GetTicksMsec`): scenarios run much faster than real time.
 - Every run boots `Main` first, then switches to the scenario's scene (a fresh instance, even if it is `Main.tscn`). Anything `Main` sets up globally in `_Ready` is still there when the scenario starts.
+- `WaitUntil(frame, description, predicate, timeoutSeconds, setup)` holds the timeline on that frame until the predicate is true (checked every physics tick; the game runs on), for things outside the game's clock such as a server process. It fails after `timeoutSeconds` of real time; with `setup: true` it ends as an ERROR instead. `ScenarioContext.SetupError("why")` ends the scenario as an ERROR at once. An ERROR (exit code 2, `ERROR` in `tools/run-scenarios.sh`) means the setup didn't work, so nothing was tested. After a wait, frame numbers count scenario steps, not physics ticks since the scene loaded.
+- Online scenarios (`scripts/Scenarios/OnlineScenarios.cs`, debug builds only) start servers with `ServerProcess.StartTown(config, out error)`: the same executable, headless, on a free localhost port, its output read through pipes into `Lines` (it never reaches the scenario's log). The runner stops every child when the scenario ends, also after a failure, and prints `stopped server pid N`; one still running afterwards prints `LEFT RUNNING` and makes the run an ERROR. The server also gets `--exit-with-parent`, so a killed test run leaves none behind. `ServerRoutines` (debug builds only) is the server's test routine hook: a scenario writes `routine <name>` to the server's standard input and reads the `[server] routine <name> ok ...` line; tasks add the routines they need.
 
 ## Windows build
 
@@ -128,6 +146,7 @@ dotnet build Ashgate.sln && "$GODOT" --headless --path . --import
 build/windows/Ashgate.console.exe --headless --quit-after 30   # prints "Ashgate boot OK"
 ```
 
+- Both presets (`Windows Desktop`, `Windows Server`) exclude `build/*`: an export packs every resource under the project, `.json` files included, so a configuration or an earlier build's files lying there would ship (seen in M8.1b). Keep server configurations and key files outside the project folder.
 - Needs the official Godot 4.8 .NET export templates (free) in `%APPDATA%\Godot\export_templates\4.8.stable.mono\`: from `Godot_v4.8-stable_mono_export_templates.tpz` on the Godot GitHub release, `version.txt`, `windows_release_x86_64.exe` and `windows_release_x86_64_console.exe` are enough. `build/` is git-ignored.
 - CI: `.github/workflows/windows-build.yml` (`ubuntu-latest`) runs on PRs into `main` (release PRs), by hand (`gh workflow run windows-build.yml --ref <branch>`), and on `v0.*` tags. The build is the run's `Ashgate-<sha>-windows` artifact (kept 1 day: artifact storage on a private repo has a 500 MB free quota, and a release week of 74 MB builds used it up); on a tag, `Ashgate-<tag>-windows.zip` is also attached to the GitHub Release. The job fails if the Godot import or export log has `ERROR:` or `SCRIPT ERROR`.
 - Cache scope: editor and templates are cached, but a cache saved on a PR (`refs/pull/N/merge`) or a tag can't be restored by other refs. Only caches saved on the default branch (`dev`) are shared, and unused caches go after 7 days. A cold run downloads the 1.2 GB templates again. Optional warm-up before a release: `gh workflow run windows-build.yml --ref dev`.

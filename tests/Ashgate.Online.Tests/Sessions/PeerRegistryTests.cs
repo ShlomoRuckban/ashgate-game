@@ -278,4 +278,21 @@ public class PeerRegistryTests
         Assert.Equal(expectedTimeout, s.HandshakeTimeoutTicks);
         Assert.Equal(expectedLeaving, s.LeavingTimeoutTicks);
     }
+
+    [Theory]
+    [InlineData(4091, 4, 4091)]
+    [InlineData(4092, 4, 4091)]
+    [InlineData(4095, 4, 4091)]
+    [InlineData(4096, 4, 4091)]
+    [InlineData(5000, 64, 4031)]
+    [InlineData(4095, 1, 4094)]
+    [InlineData(4095, 0, 4091)]   // spare below 1 takes its default (4)
+    [InlineData(4095, 100, 4031)] // spare capped at 64
+    public void The_transport_never_asks_ENet_for_more_than_4095_connections(int peers, int spare, int expectedPeers)
+    {
+        var s = new OnlineLimits { MaxPeers = peers, SpareConnections = spare }.Sanitized();
+        Assert.Equal(expectedPeers, s.MaxPeers);
+        Assert.True(s.TransportConnections <= OnlineLimits.EnetMaxClients, $"{s.TransportConnections} connections");
+        Assert.InRange(s.SpareConnections, 1, OnlineLimits.MaxSpareConnections);
+    }
 }

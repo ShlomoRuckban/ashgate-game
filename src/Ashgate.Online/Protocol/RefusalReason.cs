@@ -36,4 +36,6 @@ public enum RefusalReason : byte
     LeavingTimeout,
     /// <summary>A control link hello naming no instance that awaits a link, or with the wrong instance secret.</summary>
     BadLinkHello,
+    /// <summary>A known kind arrived on another channel or with another delivery than its kind is always sent with.</summary>
+    WrongChannel,
 }

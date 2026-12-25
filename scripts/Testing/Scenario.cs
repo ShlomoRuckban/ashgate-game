@@ -36,6 +36,12 @@ public abstract class Scenario
     /// </summary>
     public virtual string? ExpectedErrorDetail => null;
 
+    /// <summary>
+    /// With <see cref="ExpectFailure"/>: text the runner's FAIL detail must contain, so a self-test can't pass on
+    /// another failure. The runner rewrites a FAIL without it so it no longer reads as a failed check. Null: any failed check.
+    /// </summary>
+    public virtual string? ExpectedFailDetail => null;
+
     /// <summary>Describes the scenario's timeline. Called once before the scene loads.</summary>
     public abstract void Build(ScenarioScript script);
 

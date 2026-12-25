@@ -548,6 +548,11 @@ public partial class ScenarioRunner : Node
             outcome = Outcome.Fail;
             detail = $"ended as an ERROR without the expected \"{want}\": {detail}";
         }
+        else if (outcome == Outcome.Fail && _scenario!.ExpectFailure && _scenario.ExpectedFailDetail is { } wantFail
+            && !detail.Contains(wantFail, StringComparison.Ordinal))
+        {
+            detail = $"failed without the expected \"{wantFail}\": {detail}";
+        }
 
         var line = $"{Tag} {_scenario!.Name}: {outcome.ToString().ToUpperInvariant()} ({detail})";
         if (outcome == Outcome.Pass) GD.Print(line);

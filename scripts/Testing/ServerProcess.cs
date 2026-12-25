@@ -313,6 +313,9 @@ public sealed class BotProcess : ChildProcess
     /// </summary>
     public bool MayEndEarly { get; set; }
 
+    /// <summary>Set when the scenario's end asked it to stop and it was still running after the wait (then killed).</summary>
+    public bool IgnoredStop { get; set; }
+
     /// <summary>The routine's PASS or FAIL line once printed, else null.</summary>
     public string? Verdict => _verdict;
 
@@ -491,7 +494,10 @@ public static class ScenarioChildren
             OS.DelayUsec(1000);
         }
         foreach (var bot in running.Where(b => b.Running))
+        {
+            bot.IgnoredStop = true;
             GD.Print($"[scenario] bot {bot.Pid} ({bot.Routine}) didn't stop within {BotStopWaitMs} ms; killing it");
+        }
     }
 
     /// <summary>
@@ -511,6 +517,9 @@ public static class ScenarioChildren
             if (p.FirstEngineError is { } line) engineError ??= $"{p.Kind} {p.Pid}: {line}";
             if (p is BotProcess { MayEndEarly: false, FailedVerdict: { } verdict } bot)
                 failedBot ??= (bot.Describe(), verdict == BotOutcome.SetupError);
+            // Even a bot allowed to end early must answer the stop line: one that doesn't hides a broken stop path.
+            else if (p is BotProcess { IgnoredStop: true } deaf)
+                failedBot ??= ($"bot {deaf.Pid} ({deaf.Routine}) didn't answer the stop line within {BotStopWaitMs} ms", false);
             else if (p is BotProcess { MayEndEarly: false, EndedWithoutVerdict: true } goneBot)
                 failedBot ??= (goneBot.DescribeGone(), false);
             // The child's output, prefixed so none of its lines reads as this run's own error.

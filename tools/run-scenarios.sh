@@ -89,7 +89,7 @@ while read -r _ name expected; do
     elif [ "$expected" = error ]; then
       echo "FAIL  $name (exited 2, but without the runner's ERROR line)"
     else
-      echo "FAIL  $name (exited 1, but not from a failed check)"
+      echo "FAIL  $name (exited 1, but not from the expected failed check)"
     fi
     grep -E '^\[scenario\]|^(ERROR|SCRIPT ERROR):' <<<"$log" | tail -20 | sed 's/^/      /'
   fi

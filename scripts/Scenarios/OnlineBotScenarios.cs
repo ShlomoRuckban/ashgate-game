@@ -251,6 +251,7 @@ public sealed class SelftestOnlineBotStoppedMidRoutineScenario : OnlineBotScenar
 
     public override string Name => "selftest_online_bot_stopped_mid_routine";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "stopped before its routine ended";
 
     public override void Build(ScenarioScript s)
     {
@@ -260,13 +261,14 @@ public sealed class SelftestOnlineBotStoppedMidRoutineScenario : OnlineBotScenar
     }
 }
 
-/// <summary>Expected to fail: a bot whose routine fails as the scenario ends (its FAIL line read only while it shuts down) fails the scenario.</summary>
+/// <summary>Expected to fail: a bot whose routine fails on the frame its scenario ends fails the scenario.</summary>
 public sealed class SelftestOnlineBotFailAtEndScenario : OnlineBotScenario
 {
     private BotProcess? _bot;
 
     public override string Name => "selftest_online_bot_fail_at_end";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "failed: [bot] fail_at_end: FAIL (frame 1: check failed: nothing";
 
     public override void Build(ScenarioScript s)
     {
@@ -281,6 +283,7 @@ public sealed class SelftestOnlineBotFailLikeErrorScenario : OnlineBotScenario
 {
     public override string Name => "selftest_online_bot_fail_like_error";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "failed: [bot] fail_like_error: FAIL (";
 
     public override void Build(ScenarioScript s)
     {
@@ -315,6 +318,7 @@ public sealed class SelftestOnlineBotGoneScenario : OnlineBotScenario
 
     public override string Name => "selftest_online_bot_gone";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "is gone (exit code -1)";
 
     public override void Build(ScenarioScript s)
     {
@@ -334,6 +338,7 @@ public sealed class SelftestOnlineBotErrorScenario : OnlineBotScenario
 
     public override string Name => "selftest_online_bot_error";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "engine error logged on request";
 
     public override void Build(ScenarioScript s)
     {
@@ -417,6 +422,7 @@ public sealed class SelftestOnlineBotQuitEarlyScenario : OnlineBotScenario
 
     public override string Name => "selftest_online_bot_quit_early";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "is gone (exit code 0)";
 
     public override void Build(ScenarioScript s)
     {
@@ -434,6 +440,7 @@ public sealed class SelftestOnlineBotDiesAtEndScenario : OnlineBotScenario
 
     public override string Name => "selftest_online_bot_dies_at_end";
     public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "is gone (exit code 0)";
 
     public override void Build(ScenarioScript s)
     {

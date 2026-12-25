@@ -543,6 +543,96 @@ public class CharacterSavesTests
     }
 
     [Fact]
+    public void A_release_called_off_before_the_save_settled_keeps_the_character_held_and_the_save_still_lands()
+    {
+        var w = new SaveWorld();
+        var id = w.Seed();
+        var record = w.Load(id, playerId: 3);
+        w.Memory.HoldWrites();
+        w.GiveOre(record);
+        w.Saves.Release(id);
+        w.Run();
+
+        Assert.True(w.Saves.KeepHeld(id));
+        w.Memory.ReleaseHeld();
+        w.UpdateUntil(() => w.Saves.IsSettled(id));
+        w.Run(5);
+
+        Assert.Empty(w.Releases);
+        Assert.True(w.Saves.IsHeld(id));
+        Assert.Contains(w.Session.Players, p => p.PlayerId == 3);
+        Assert.Equal(StoreCall.SetItems, w.Writes(id).Last().Call);
+        Assert.True(w.Writes(id).Last().Stored);
+    }
+
+    [Fact]
+    public void A_release_cant_be_called_off_once_writing_stopped_or_the_character_was_let_go()
+    {
+        var w = new SaveWorld();
+        var stopped = w.Seed();
+        var stoppedRecord = w.Load(stopped, playerId: 3);
+        w.Memory.ForeignWrite(stopped);
+        stoppedRecord.Progress.AddExp(5);
+        w.Saves.Save(stopped);
+        w.Run();
+        Assert.NotNull(w.Saves.StopReason(stopped));
+        Assert.False(w.Saves.KeepHeld(stopped));
+
+        var gone = w.Seed();
+        w.Load(gone, playerId: 4);
+        w.Saves.Release(gone);
+        w.Run();
+        Assert.False(w.Saves.KeepHeld(gone));
+        Assert.False(w.Saves.KeepHeld(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void A_store_answering_success_without_its_answer_stops_writing_instead_of_throwing()
+    {
+        var w = new SaveWorld(new EmptySuccessStore(new MemoryCharacterStore()));
+        var inner = ((EmptySuccessStore)w.Store).Inner;
+        var id = Guid.NewGuid();
+        inner.Add(
+            new CharacterResponse(id, "Tester", CharacterClass.Warrior, null, 5, 0, 55, DateTimeOffset.UnixEpoch, 7),
+            new SkillStateResponse(null, [new LearnedSkillState("warrior.rise", 1, [])], [], 7),
+            new ItemStateResponse([], [], [], [], SaveWorld.Generator, 7));
+        var record = w.Load(id, playerId: 3);
+        record.Progress.AddExp(5);
+
+        w.Saves.Save(id);
+        w.Run();
+
+        var alert = Assert.Single(w.Alerts);
+        Assert.Equal(SaveAlertKind.Refused, alert.Kind);
+        Assert.Contains("without its answer", alert.Text);
+        Assert.NotNull(w.Saves.StopReason(id));
+    }
+
+    /// <summary>A store whose progress writes store and answer success with no value, which no backend answer can be.</summary>
+    private sealed class EmptySuccessStore(MemoryCharacterStore inner) : ICharacterStore
+    {
+        public MemoryCharacterStore Inner { get; } = inner;
+
+        public Task<BackendResult<CharacterResponse>> GetCharacterAsync(Guid id, CancellationToken ct = default) => Inner.GetCharacterAsync(id, ct);
+
+        public Task<BackendResult<SkillStateResponse>> GetSkillsAsync(Guid id, CancellationToken ct = default) => Inner.GetSkillsAsync(id, ct);
+
+        public Task<BackendResult<ItemStateResponse>> GetItemsAsync(Guid id, CancellationToken ct = default) => Inner.GetItemsAsync(id, ct);
+
+        public async Task<BackendResult<CharacterResponse>> SetProgressAsync(Guid id, ProgressRequest progress, CancellationToken ct = default)
+        {
+            var stored = await Inner.SetProgressAsync(id, progress, ct);
+            return stored.IsOk ? BackendResult<CharacterResponse>.Ok(null!, 200) : stored;
+        }
+
+        public Task<BackendResult<SkillStateResponse>> SetSkillsAsync(Guid id, SkillStateRequest skills, CancellationToken ct = default) => Inner.SetSkillsAsync(id, skills, ct);
+
+        public Task<BackendResult<ItemStateResponse>> SetItemsAsync(Guid id, ItemStateRequest items, CancellationToken ct = default) => Inner.SetItemsAsync(id, items, ct);
+
+        public Task<BackendResult<NextItemIdResponse>> GetNextItemIdAsync(CancellationToken ct = default) => Inner.GetNextItemIdAsync(ct);
+    }
+
+    [Fact]
     public void Shutdown_waits_for_the_queues_up_to_the_timeout_and_logs_what_didnt_settle()
     {
         var w = new SaveWorld(tuning: new SaveTuning { ShutdownTimeoutTicks = 600 });

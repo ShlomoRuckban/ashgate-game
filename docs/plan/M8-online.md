@@ -153,7 +153,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | `ChooseBranch`, `Unlock`, `RankUp` become authority-checked commands; `ChangeBranch` stays a Dev command (M5.5b) | M8.10a, M8.8a |
 | Inventory and skill windows apply item state every rendered frame (`SyncItems` in `Refresh`) (M6.3c, M6.5c) | M8.10b |
 | The authority sets the equipment level whenever the level changes (M6.3b) | M8.10a |
-| Build the `ServerPlayer` from the loaded character and send every server EXP and level change through it (kill and run EXP, `DungeonRun.Grant`) (M8.10a) | M8.2e (built once per character lease, at the join load; M8.2c doesn't build it), M8.5b (the dungeon's load, same rules), M8.6g (server EXP grants), M8.10b (the window glue) |
+| Build the `ServerPlayer` from the loaded character and send every server EXP and level change through it (kill and run EXP, `DungeonRun.Grant`) (M8.10a) | M8.2e1 (built once per character lease, at the join load; M8.2c doesn't build it), M8.5b (the dungeon's load, same rules), M8.6g (server EXP grants), M8.10b (the window glue) |
 | Chest claim (`ClaimChests`) runs in `DungeonRun` on the client (M6.6b) | M8.6g |
 | A local player not on the run's roster sees "rolled when the grade is final" for good (M6.6b) | M8.6g (no late joiner, assumption 5; the client shows only its own server state) |
 | Return changes the scene for the whole party and wipes drops others are collecting (M6.2b note on #52) | M8.5d (leaving alone), M8.6g (the Return button; assumption 8) |
@@ -177,19 +177,19 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | The test link's conditions act above ENet, so ENet never sees loss and never resends: ENet's resends, its peer timeout and keepalive, and the 10 s dead-connection timeout (assumption 5) can't be tested with this harness (M8.1c) | M8.5d |
 | A goodbye followed by a forced close in the same tick is lost: a client drops the packets that arrive in the poll that sees the disconnect (ENet resets the peer's queues on a disconnect, and Godot's client-mode `close()` clears the packets not yet read), so it ends `Lost` with no goodbye. Today's goodbyes arrive because the server closes with disconnect-later. Kicks and forced closes must send the goodbye with disconnect-later, or at least a tick before the forced close. Proof: a server routine sends a `Disconnect` and force-closes in the same tick, and a connected bot reports `Lost` with the goodbye's reason (M8.1c) | M8.5d |
 | A reconnect from inside a packet handler: `ClientConnection.HandOnArrived` and `ReleaseIn` copy their packets and hand each one to whatever `_session` is current, so a handler that calls `ConnectTo` mid-loop can feed the old connection's packets (even a stale `Welcome`) to the new session. Fix then: capture `_session` before the loop and stop once it changes, in both (M8.1c) | M8.5d |
-| A scenario can't release a bot: a bot's standard input carries only `stop`, which now fails the scenario (a bot stopped before its routine ended). A task that needs a bot to hold while the scenario checks the server adds a `signal <name>` input line and a routine-side wait for it, and keeps `stop` for bots a scenario forgot (M8.1c) | M8.2e |
+| A scenario can't release a bot: a bot's standard input carries only `stop`, which now fails the scenario (a bot stopped before its routine ended). A task that needs a bot to hold while the scenario checks the server adds a `signal <name>` input line and a routine-side wait for it, and keeps `stop` for bots a scenario forgot (M8.1c) | M8.2e3 |
 | A bot can't expect an engine error: a server's `ExpectedEngineError` lets its scenario expect one, but a bot's own runner fails its routine on any engine error it logs, so such a bot can only set `MayEndEarly`. Fix then: pass the expected text to the bot (for example `--expect-engine-error <text>`) and let its runner skip that one (M8.1c) | The first task that needs a bot to log an expected engine error |
-| A bot doesn't log in yet: M8.1c's "log in with the in-memory store" bot step waits for the login flow (#274 note) | M8.2e |
-| A bot's login under test: a bot run is a test run, so `AccountHost` gives bots `FakeAccountService`. When the bot login lands, separate "bot" from "test run" there if the bot must use the real client login path (M8.1c) | M8.2e |
+| A bot doesn't log in yet: M8.1c's "log in with the in-memory store" bot step waits for the login flow (#274 note) | M8.2e3 |
+| A bot's login under test: a bot run is a test run, so `AccountHost` gives bots `FakeAccountService`. When the bot login lands, separate "bot" from "test run" there if the bot must use the real client login path (M8.1c) | M8.2e3 |
 | A leave under latency: `ClientConnection.Quit` calls `ReleaseOut(all: true)` under test conditions, so the goodbye and anything sent before it skip the one-way delay, and the server logs the leave about 50 ms early. Before any "leave under latency" check, hold the disconnect until the out-link has drained (M8.1c) | M8.5d |
-| A throwing bot `BetweenFrames` handler: in `ScenarioRunner._PhysicsProcess`, `PaceBotFrame()` runs before the parent-exit and stop checks, so a handler that throws skips the sleep and those checks; the bot spins at full speed and, if its parent was killed, stays orphaned using a core on the shared PC. Fix then: run the parent and stop checks first, and turn a handler exception into `Finish(Outcome.Fail, ...)` (M8.1c) | The next task that adds a bot routine with its own `BetweenFrames` handler (M8.2e or later) |
+| A throwing bot `BetweenFrames` handler: in `ScenarioRunner._PhysicsProcess`, `PaceBotFrame()` runs before the parent-exit and stop checks, so a handler that throws skips the sleep and those checks; the bot spins at full speed and, if its parent was killed, stays orphaned using a core on the shared PC. Fix then: run the parent and stop checks first, and turn a handler exception into `Finish(Outcome.Fail, ...)` (M8.1c) | The next task that adds a bot routine with its own `BetweenFrames` handler (M8.2e3 or later) |
 | Non-ASCII child output: `ChildProcess.Drain` decodes each 4 KiB chunk on its own with `Encoding.UTF8.GetString`, so a multi-byte character split across a chunk edge is corrupted. Fix then: one `Encoding.UTF8.GetDecoder()` per pipe (M8.1c) | M8.3a, M8.3c (the first non-ASCII server text) |
 | A bot's `RoundTripMs` stamps the pong while it serves its connection between frames (about 1 ms late), a release client at the tick's poll (up to a frame, about 16.7 ms, later): a player reads up to a frame more than a bot on the same link (M8.1c) | The first task that shows ping to players |
-| A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | M8.2e, M8.5d |
-| `DataVersion.Current` is worked out lazily on the client's main thread at its first connect. It was measured at 143 to 153 ms on a client and 179 ms on a server child, in fresh processes, so the first connect hitches about 9 frames (M8.12 review) | M8.2e (work it out during boot or behind a loading screen) |
-| The client's data refusal warning has no cap; that is fine while nothing retries a refused connection automatically (M8.12 review) | M8.2e (give it the server's cap once retries arrive) |
-| The server's data refusal warning budget (8 versions per `DataWarnWindowTicks`) is shared by all peers, so one client sending junk versions can keep a real mismatched player from being named in that window (M8.12 review) | M8.2e (consider a budget per peer address, or always naming a well-formed 64-hex version) |
-| Child process lines are printed only by `ServerProcess.StopAll`, so a scenario that times out (exit 124) or crashes (exit 139) shows no server output (M8.12 review) | M8.2e |
+| A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | M8.2e3, M8.5d |
+| `DataVersion.Current` is worked out lazily on the client's main thread at its first connect. It was measured at 143 to 153 ms on a client and 179 ms on a server child, in fresh processes, so the first connect hitches about 9 frames (M8.12 review) | M8.2e2 (work it out during boot or behind a loading screen) |
+| The client's data refusal warning has no cap; that is fine while nothing retries a refused connection automatically (M8.12 review) | M8.2e3 (give it the server's cap once retries arrive) |
+| The server's data refusal warning budget (8 versions per `DataWarnWindowTicks`) is shared by all peers, so one client sending junk versions can keep a real mismatched player from being named in that window (M8.12 review) | M8.2e3 (consider a budget per peer address, or always naming a well-formed 64-hex version) |
+| Child process lines are printed only by `ServerProcess.StopAll`, so a scenario that times out (exit 124) or crashes (exit 139) shows no server output (M8.12 review) | M8.2e3 |
 | The server sends no pings yet, so no server-side pong matching exists (M8.1b) | The first task whose server pings |
 | A dead body collides with enemies and gates (M4.6a, a question for SR before M8) | Assumption 15, question 12, M8.6e |
 | `GroundDrop.LandedTick` on a different clock from claims and throws (M6.2b) | M8.6a |
@@ -201,11 +201,11 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | Show items kept outside the slots: `ItemState` marks unusable bag, worn and board items but doesn't send the items a load kept aside past the data's slot counts (`Inventory.Outside`, `Equipment.Outside`, `RuneBoard.Outside`); requests naming them are refused `Unusable` (M8.10a review) | M8.10b |
 | M8.2b's "not issued yet" id renewal at load and `Inventory.Check`'s `Id >= Ids.Next` refusal assume one linear id counter; with id ranges a dungeon would renew, and refuse on re-add, any item the town issued above the dungeon's range (M8.2b review) | M8.5c (an "ids that may already be stored" rule in `ItemIdAuthority`, or both checks changed with the ranges) |
 | `RunChests.ClaimAll` skips a roster player with no loaded record, and `DungeonRun` claims once, so a player who dropped and was saved before the grade is final gets no chests (M8.2b review) | M8.6g with M8.5d (keep a dropped roster player's record loaded until the claim, or claim again when the player is next loaded) |
-| `SkillTree.Restore` checks neither a skill's `RequiredLevel`, the points spent against the points earned, nor the stored branch against the level (a branch stored below level 10 loads, and the backend would answer 400 on the skill write) (M8.2b review) | M8.2e (the server's join load decides whether a load refuses or fixes them) |
+| `SkillTree.Restore` checks neither a skill's `RequiredLevel`, the points spent against the points earned, nor the stored branch against the level (a branch stored below level 10 loads, and the backend would answer 400 on the skill write) (M8.2b review) | M8.2e1: the join load keeps a skill above the level or without its prerequisite as stored, clears a branch stored below the advanced level (its skills kept as stored), and logs points spent over those earned |
 | M7.4: reference `Ashgate.BackendClient`, base URL from config, character create and delete with conformance entries, one long-lived client per process, `Unauthorized` means log in again, block a second login while one is out (M7.4) | M8.2a, M8.2d |
 | M7.4: server key from the server's own config, out of the zip and depot; lost-answer resend rules; one write in flight per character across progress, skill and item writes; never fold new gains into an unsettled write; clamp out-of-range reads; level-down below 10 is two writes (M7.4) | M8.1b (key), M8.2c (queue and rules) |
 | M7.4: `Conflict` re-reads and redoes from the fresh read | Changed in M8.2c: one holder per character, so an unexplained 409 stops writing that character and alerts instead (Decisions) |
-| M7.4: servers can't verify a joining player (M7.4, backend #9) | M8.2e (the player's own session), BE-1 and M8.2f later |
+| M7.4: servers can't verify a joining player (M7.4, backend #9) | M8.2e1 (the check with the player's own session), M8.2e2 (wired into the town), BE-1 and M8.2f later |
 | M7.4: progress saving (`LevelProgress`) belongs to game servers (M5.7b, M7.4) | M8.2b, M8.2c |
 | M7.4: enum strictness makes older builds read new enum values as bad responses | Deferred: a contract rule for the backend (asked on #52 by M7.4); M8.1a's version checks cover game-to-game mismatches |
 | M7.4: plain `http://` to a remote backend (asked on #52) | Deferred to SR's answer; the backend runs on the server's own PC in M8, so the servers use `http://127.0.0.1` |
@@ -252,8 +252,8 @@ M8.1a                          ──► M8.1b, M8.10a, M8.3b, M8.4a, M8.5a, M8.
 M8.1b                          ──► M8.1c
 M8.2a                          ──► M8.2b, M8.2d
 M8.2b                          ──► M8.2c
-M8.1c + M8.2c + M8.2d          ──► M8.2e
-M8.2e                          ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
+M8.1c + M8.2c + M8.2d          ──► M8.2e (M8.2e1 needs only M8.2c and M8.10a; M8.2e1 ──► M8.2e2 ──► M8.2e3)
+M8.2e (all three parts)        ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
 M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e
@@ -415,6 +415,44 @@ Acceptance:
 - Online scenario: a client that disconnects is saved (the in-memory store's version rose and holds the state) and removed from the town.
 - Online scenario: after joining, the client's item state comes only from the server (assumption 13): the fake player backend's item read count stays the same while the player is in town, and the items shown are the server's.
 - Live check recorded in the PR against a local backend: join, a join with another account's character refused, quit, and the backend shows the saved state.
+
+**Split** (M8.2e task chat, 2026-12-26): too big for one PR, so it runs as three, engine-free part first, each with its own issue. Together they cover the list and acceptance above; a task that depends on M8.2e waits for all three.
+
+### M8.2e1: Join rules (engine-free)
+
+Depends on: M8.2c, M8.10a  
+Gate: none  
+Issue: #253
+
+- **Join messages** in the codec (protocol version 8): the client's join (session token and character id; its text form never shows the token) and the town's answer (joined, with the player id, character id and name, or a refusal saying why). New goodbye reasons: replaced by a newer join, character deleted while online.
+- **Join check** above the backend client: with the backend, the player's own session through a `PlayerTokenClient`, disposed after the check (which drops the token); a backend that doesn't answer refuses the join. For the in-memory store, a check faked like the backend's (sessions with their account and characters). There is no unchecked join (`trustJoins` isn't built: the faked check covers every scenario).
+- **Joins and leases** (`TownJoins`): check, read all three parts, load under a new server player id (`CharacterSaves.TryLoad`), and make the one `ServerPlayer` per lease from the record and the session's generator. One character online per account: a newer checked join ends the older connection (told why); for the same character it takes over the held lease without reading it again, even while its leave save is out (`CharacterSaves.KeepHeld`); for another character the first leaves before the second is read. A leave freezes the player (`FreezeReason.Leaving`), saves it and ends the lease once the save settled; one whose save can't go through stays held and frozen and refuses joins until the server restarts; one deleted while online is removed with a notice. Item ids start from the store's next id before the first join is taken. A shutdown refuses joins still being checked and saves every player.
+- **Join load checks** (the M8.2b review hand-off): a stored skill above the character's level or without its prerequisite is kept as stored, not learned; a branch stored below the advanced level is cleared, its skills kept as stored; skills costing more points than the level earns are kept with a log line.
+
+Acceptance:
+- Unit tests: the join messages round-trip, fill their limits and refuse bad shapes; the session check against a fake backend (joined with the account and role, another account's character refused, 401, unreachable, a cancelled check, no detail holds the token, the token client disposed); `TownJoins` (a join loads once and sends the player's state; joins wait for the item id start; another account's character, a bad session and an unreachable check are refused with nothing read; a second join on one connection; a leave freezes, saves and lets go; requests handled by the `ServerPlayer` are what the leave save stores, the generator included; a newer join for the same character reads nothing, also while the leave save is out; one for another character reads only that one; a join still being read is replaced by a newer one; a connection that leaves mid-check loads nothing; a held character refuses joins; a character deleted while online is removed; a shutdown); the load checks.
+
+### M8.2e2: The town scene and joining in the game
+
+Depends on: M8.2e1, M8.1c, M8.2d  
+Gate: none  
+Issue: #304
+
+- The town scene, the town server's glue (`TownJoins` in `TownServer`; the store and the join check from the configuration, `SaveTuning` from it with logged fallbacks; the stop waits for the saves, and a second Ctrl+C forces it), the client's Enter world (the login's session token, connect, join, the server's state into the local session holders, load the town, take control of the player), and the HUD in town. The bullets of M8.2e above, except the second join and the live check.
+- The in-memory store refuses what the backend refuses on writes (M8.2c review), so town scenarios can't pass writes the backend would stop.
+- The join hand-offs on #253 from M8.2d's and M8.1b's reviews (Enter world while the delete confirm is open, a deleted character on join, the list locked while a join is out, a fresh press for Enter world; a failed connect ends the session; host names resolved off the main thread; `DataVersion.Current` worked out at boot; the server boot skips the login screen).
+
+Acceptance: the `town_join` scenario, the refused join for another account's character, the disconnect that is saved and removed, and the item reads that stop in town (M8.2e acceptance 1, the first half of 2, 3 and 4).
+
+### M8.2e3: Replacing joins, bot logins and the live check
+
+Depends on: M8.2e2  
+Gate: none  
+Issue: #305
+
+- Bots log in and join (a bot is a test run that must use the client's join path; a `signal <name>` input line so a scenario can hold a bot), and the scenario where a second join from the same account replaces the first (M8.2e acceptance 2, second half).
+- Retrying a refused or failed join (a `ServerShutdown` goodbye before the welcome is worth retrying), with the data refusal warnings capped like the server's and the server's warning budget per peer address; child-process lines printed when a scenario times out or crashes; the backend address in `user://online.json` with the project setting as the fallback.
+- The live check against a local backend (M8.2e acceptance 5).
 
 ## M8.2f: Verification through the backend's server check
 

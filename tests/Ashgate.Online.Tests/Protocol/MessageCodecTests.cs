@@ -20,6 +20,7 @@ public class MessageCodecTests
         new Disconnect(DisconnectReason.ClientQuit, ""),
         new Disconnect(DisconnectReason.ProtocolError, "héllo ✓"),
         .. RequestSamples.Ordinary,
+        .. JoinSamples.Ordinary,
         .. ChatSamples.Ordinary,
         .. PartySamples.Ordinary,
         .. TradeSamples.Ordinary,
@@ -39,6 +40,7 @@ public class MessageCodecTests
         new Pong(uint.MaxValue, long.MaxValue, long.MaxValue),
         new Disconnect(DisconnectReason.ServerShutdown, new string('x', Disconnect.MaxDetailBytes)),
         .. RequestSamples.Largest,
+        .. JoinSamples.Largest,
         .. ChatSamples.Largest,
         .. PartySamples.Largest,
         .. TradeSamples.Largest,
@@ -95,7 +97,7 @@ public class MessageCodecTests
 
     [Theory]
     [InlineData((byte)0)]
-    [InlineData((byte)11)]
+    [InlineData((byte)19)]
     [InlineData((byte)255)]
     public void An_unknown_kind_is_refused(byte kind) =>
         Assert.Equal(RefusalReason.UnknownKind, MessageCodec.Decode(new byte[] { kind, 1, 2, 3 }).Refusal);
@@ -223,5 +225,38 @@ public class MessageCodecTests
         var hello = MessageCatalog.Protocol.Find((byte)MessageKind.Hello)!;
         Assert.Throws<ArgumentException>(() => new MessageCatalog([hello, hello]));
         Assert.Throws<ArgumentException>(() => new MessageCatalog([hello with { MaxBytes = MessageCatalog.MaxPacketBytes + 1 }]));
+    }
+
+    [Fact]
+    public void A_join_never_prints_its_session_token()
+    {
+        var join = new JoinTownMessage("session-token-SECRET", JoinSamples.Character);
+        var text = join.ToString();
+        Assert.DoesNotContain("SECRET", text, StringComparison.Ordinal);
+        Assert.Contains(JoinSamples.Character.ToString(), text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_join_result_names_a_player_and_character_exactly_when_it_joined()
+    {
+        foreach (var bad in new[]
+        {
+            new JoinResultMessage(JoinRefusal.None, 0, JoinSamples.Character, "Ember"),
+            new JoinResultMessage(JoinRefusal.None, 1, Guid.Empty, "Ember"),
+            new JoinResultMessage(JoinRefusal.None, 1, JoinSamples.Character, ""),
+            new JoinResultMessage(JoinRefusal.BadSession, 1, Guid.Empty, ""),
+            new JoinResultMessage(JoinRefusal.BadSession, 0, JoinSamples.Character, ""),
+            new JoinResultMessage(JoinRefusal.BadSession, 0, Guid.Empty, "Ember"),
+        })
+        {
+            Assert.False(MessageCodec.TryEncode(bad, out _, out var refusal), bad.ToString());
+            Assert.Equal(RefusalReason.OutOfRange, refusal);
+        }
+
+        var packet = Encode(new JoinResultMessage(JoinRefusal.None, 5, JoinSamples.Character, "Ember"));
+        packet[2] = 0; // the player id's low byte: 5 becomes 0
+        Assert.Equal(RefusalReason.OutOfRange, MessageCodec.Decode(packet).Refusal);
+        Assert.False(MessageCodec.TryEncode(new JoinTownMessage("t", Guid.Empty), out _, out _));
+        Assert.False(MessageCodec.TryEncode(new JoinTownMessage("", JoinSamples.Character), out _, out _));
     }
 }

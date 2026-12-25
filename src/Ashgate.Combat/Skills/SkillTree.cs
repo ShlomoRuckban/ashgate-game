@@ -391,9 +391,12 @@ public sealed class SkillTree
     /// branch skill outside <paramref name="branch"/>, a rank outside 1 to its max, or a pick that isn't one of its reached
     /// milestones' options, or a second pick for one milestone) is refused before any table is indexed and returned with the
     /// reason, for the caller to keep as stored. Basic-set skills not stored are learned at rank 1, as for a new character.
+    /// With <paramref name="level"/> (a server loading a character), a skill whose tree entry needs a higher level is refused
+    /// too, and so is a skill whose prerequisite isn't learned at its rank once the rest is restored (checked again until
+    /// nothing more is refused, since refusing one can take another's prerequisite away); basic-set skills are always known.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="branch"/> is neither null nor a branch.</exception>
-    public IReadOnlyList<(LearnedSkill Skill, string Reason)> Restore(SkillSection? branch, IEnumerable<LearnedSkill> stored)
+    public IReadOnlyList<(LearnedSkill Skill, string Reason)> Restore(SkillSection? branch, IEnumerable<LearnedSkill> stored, int? level = null)
     {
         ArgumentNullException.ThrowIfNull(stored);
         if (branch is { } b && b is not (SkillSection.BranchA or SkillSection.BranchB)) throw new ArgumentException($"{b} is not a branch", nameof(branch));
@@ -403,22 +406,47 @@ public sealed class SkillTree
         PointsSpent = 0;
         Branch = branch;
         var refused = new List<(LearnedSkill, string)>();
+        var restored = new Dictionary<string, LearnedSkill>(StringComparer.Ordinal);
         foreach (var skill in stored)
         {
             ArgumentNullException.ThrowIfNull(skill);
-            if (RestoreProblem(skill) is { } reason)
+            if ((RestoreProblem(skill) ?? LevelProblem(skill, level)) is { } reason)
             {
                 refused.Add((skill, reason));
                 continue;
             }
             Learn(skill);
-            PointsSpent += (_skills[skill.SkillId].Role == SkillRole.BasicSet ? skill.Rank - 1 : skill.Rank) * Data.PointsPerRank;
+            restored[skill.SkillId] = skill;
+            PointsSpent += Cost(skill);
         }
         foreach (var entry in Data.Entries)
             if (_skills[entry.SkillId].Role == SkillRole.BasicSet && !_learned.ContainsKey(entry.SkillId)) Learn(new LearnedSkill(entry.SkillId));
+        if (level is not null)
+        {
+            for (var dropped = true; dropped;)
+            {
+                dropped = false;
+                foreach (var (id, skill) in restored.OrderBy(r => r.Key, StringComparer.Ordinal).ToList())
+                {
+                    if (_skills[id].Role == SkillRole.BasicSet || _entries[id].Prerequisite is not { } pre || (Find(pre.SkillId)?.Rank ?? 0) >= pre.Rank) continue;
+                    refused.Add((skill, $"its prerequisite {pre.SkillId} at rank {pre.Rank} isn't learned"));
+                    restored.Remove(id);
+                    _learned.Remove(id);
+                    _stamps.Remove(id);
+                    PointsSpent -= Cost(skill);
+                    dropped = true;
+                }
+            }
+            PassivesChanged();
+        }
         Revision++;
         return refused;
+
+        int Cost(LearnedSkill skill) => (_skills[skill.SkillId].Role == SkillRole.BasicSet ? skill.Rank - 1 : skill.Rank) * Data.PointsPerRank;
     }
+
+    private string? LevelProblem(LearnedSkill skill, int? level) =>
+        level is { } l && _entries[skill.SkillId].RequiredLevel is var needed && l < needed ? $"it needs level {needed}, above level {l}" : null;
 
     private string? RestoreProblem(LearnedSkill skill)
     {

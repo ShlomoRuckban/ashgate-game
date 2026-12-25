@@ -70,6 +70,55 @@ public class SkillTreeRestoreTests
     }
 
     [Fact]
+    public void At_a_level_a_skill_needing_a_higher_one_is_refused_and_the_rest_cost_their_points()
+    {
+        var tree = NewTree();
+        var stomp = new LearnedSkill("warrior.stomp", 2);
+        var refused = Assert.Single(tree.Restore(null, [stomp, new LearnedSkill("warrior.rise", 2), new LearnedSkill("warrior.lunge", 1)], level: 4));
+
+        Assert.Same(stomp, refused.Skill);
+        Assert.Equal("it needs level 5, above level 4", refused.Reason);
+        Assert.False(tree.IsLearned("warrior.stomp"));
+        Assert.True(tree.IsLearned("warrior.lunge"));
+        Assert.Equal(1 + 1, tree.PointsSpent);
+        Assert.Empty(tree.Restore(null, [stomp], level: 5));
+    }
+
+    [Fact]
+    public void At_a_level_a_skill_whose_prerequisite_isnt_learned_is_refused_with_its_points()
+    {
+        var tree = NewTree();
+        var lunge = new LearnedSkill("warrior.lunge", 3);
+        var refused = Assert.Single(tree.Restore(null, [lunge], level: 10));
+
+        Assert.Same(lunge, refused.Skill);
+        Assert.Equal("its prerequisite warrior.rise at rank 2 isn't learned", refused.Reason);
+        Assert.False(tree.IsLearned("warrior.lunge"));
+        Assert.Equal(0, tree.PointsSpent);
+    }
+
+    [Fact]
+    public void A_refused_prerequisite_takes_the_skill_needing_it_with_it()
+    {
+        var tree = NewTree();
+        // Rise above its max rank is refused and learned at rank 1, so lunge's rank 2 prerequisite is gone too.
+        var refused = tree.Restore(null, [new LearnedSkill("warrior.rise", 9), new LearnedSkill("warrior.lunge", 1)], level: 10);
+
+        Assert.Equal(["warrior.lunge", "warrior.rise"], refused.Select(r => r.Skill.SkillId).Order());
+        Assert.Equal(1, tree.Find("warrior.rise")!.Rank);
+        Assert.False(tree.IsLearned("warrior.lunge"));
+        Assert.Equal(0, tree.PointsSpent);
+    }
+
+    [Fact]
+    public void Without_a_level_the_level_and_prerequisite_checks_stay_off()
+    {
+        var tree = NewTree();
+        Assert.Empty(tree.Restore(null, [new LearnedSkill("warrior.stomp", 1), new LearnedSkill("warrior.lunge", 1)]));
+        Assert.True(tree.IsLearned("warrior.lunge"));
+    }
+
+    [Fact]
     public void A_refused_basic_set_skill_is_learned_at_rank_1_instead()
     {
         var tree = NewTree();

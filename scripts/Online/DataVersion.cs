@@ -68,8 +68,8 @@ public static class DataVersion
         var builder = new DataVersionBuilder();
         foreach (var path in ListTres(DataDir))
         {
-            // Not from the cache: a cached resource whose C# wrapper was collected can come back empty or with its
-            // class defaults, and the hash must only ever see the file.
+            // Not from the cache: a cached resource whose C# wrapper was collected can come back empty or with its class
+            // defaults. Other files it references still come from the cache, so those must stay kept by their loaders.
             var resource = ResourceLoader.Load(path, "", ResourceLoader.CacheMode.Ignore);
             if (resource is null)
             {

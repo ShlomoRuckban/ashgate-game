@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Feedback;
 using Ashgate.Online;
+using Ashgate.Online.Protocol;
 using Ashgate.Testing;
 using Godot;
 
@@ -53,24 +54,93 @@ public sealed class DataVersionReadsTheFilesScenario : Scenario
         .End(1);
 }
 
-/// <summary>Every data file loaded at boot (and the hit feedback numbers) stays loaded through a full garbage collection.</summary>
+/// <summary>
+/// A client that keeps reconnecting with wrong data versions can't flood the server's log: one warning per distinct
+/// version up to the cap, and the server's file digests only in the first.
+/// </summary>
+public sealed class OnlineDataRefusalLogCappedScenario : OnlineScenario
+{
+    private const int Attempts = 30;
+    private const int DistinctVersions = TownServer.MaxWarnedDataVersions + 4;
+    private ServerProcess? _server;
+    private ClientConnection? _client;
+    private int _refused;
+
+    public override string Name => "online_data_refusal_log_capped";
+
+    private void Connect()
+    {
+        _client!.DataVersionOverride = (_refused % DistinctVersions).ToString("x64");
+        _client.ConnectTo("127.0.0.1", _server!.Port);
+    }
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p);
+        s.At(1, ctx =>
+            {
+                _client = AddClient(ctx, "WrongData");
+                Connect();
+            }, "connect with a wrong data version")
+            .WaitUntil(1, $"{Attempts} hellos were refused for their data", _ =>
+            {
+                if (_client!.Status == ConnectionStatus.Connecting) return false;
+                if (_client.Refusal is not { Reason: HandshakeRefusal.DataVersion })
+                    ScenarioContext.Fail($"attempt {_refused + 1}: status {_client.Status}, not a data version refusal");
+                if (++_refused == Attempts) return true;
+                Connect();
+                return false;
+            }, NetSeconds * 2)
+            .At(2, _ => _server!.Send("quit"), "stop the server, so all its output is read")
+            .WaitUntil(2, "the server exited", _ =>
+            {
+                _server!.Pump();
+                return !_server.Running;
+            }, NetSeconds)
+            .Check(3, $"the server warned once per version up to {TownServer.MaxWarnedDataVersions}, the digests once", ctx =>
+            {
+                _server!.Pump();
+                var warned = _server.Lines.Count(l => l.Contains("refused: its data version", StringComparison.Ordinal));
+                var listed = _server.Lines.Count(l => l.Contains(" files): ", StringComparison.Ordinal));
+                ctx.Log($"{_refused} refusals; server warnings {warned}, with the file digests {listed}");
+                return warned == TownServer.MaxWarnedDataVersions && listed == 1;
+            })
+            .End(3);
+    }
+}
+
+/// <summary>
+/// Every data file the item library, the skill catalog and the hit feedback load stays loaded through a full garbage
+/// collection, and so does every other data file loaded at boot.
+/// </summary>
 public sealed class DataFilesStayLoadedScenario : Scenario
 {
     public override string Name => "data_files_stay_loaded";
     public override string ScenePath => "res://scenes/scenarios/OnlineBlank.tscn";
 
+    private static IEnumerable<string> InDir(string dir) =>
+        ResourceLoader.ListDirectory(dir).Where(f => f.EndsWith(".tres", StringComparison.Ordinal)).Select(f => $"{dir}/{f}");
+
     public override void Build(ScenarioScript s) => s
         .At(0, ctx =>
         {
             if (HitFeedback.Instance is null) ScenarioContext.SetupError("no HitFeedback autoload");
-            var loaded = DataVersion.Files().Where(p => ResourceLoader.HasCached(p)).Append(HitFeedback.DataPath).Distinct().ToList();
+            _ = Items.ItemLibrary.Current;
+            _ = Skills.SkillCatalog.Current;
+            var kept = new[] { Items.ItemLibrary.ItemsDir, Items.ItemLibrary.EnemiesDir, Items.ItemLibrary.LootDir, Skills.SkillCatalog.SkillsDir }
+                .SelectMany(InDir)
+                .Concat([Items.ItemLibrary.TuningPath, Items.ItemLibrary.EnhancementPath, Skills.SkillCatalog.InputPath, Skills.SkillCatalog.MpPath,
+                    Skills.SkillCatalog.LimitsPath, Skills.SkillCatalog.LevelsPath, Skills.SkillCatalog.WrathPath, Skills.SkillCatalog.GuardPath, HitFeedback.DataPath])
+                .ToList();
+            if (kept.Count < 40) ScenarioContext.SetupError($"only {kept.Count} data files listed for the loaders");
+            var loaded = kept.Concat(DataVersion.Files().Where(p => ResourceLoader.HasCached(p))).Distinct().ToList();
             for (var i = 0; i < 2; i++)
             {
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
             }
             var lost = loaded.Where(p => !ResourceLoader.HasCached(p)).ToList();
-            ctx.Log($"{loaded.Count} data files loaded at boot; lost after a full collection: [{string.Join(", ", lost)}]");
+            ctx.Log($"{loaded.Count} data files ({kept.Count} from the loaders); lost after a full collection: [{string.Join(", ", lost)}]");
             if (lost.Count > 0) ScenarioContext.Fail($"{lost.Count} data files were collected: {string.Join(", ", lost)}");
         }, "collect and check the loaded data files")
         .End(1);

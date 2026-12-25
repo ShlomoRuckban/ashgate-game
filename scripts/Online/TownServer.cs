@@ -30,6 +30,9 @@ public partial class TownServer : Node
     // Ids ENet holds a connection for (its signals, minus force-closes): the glue never asks ENet about any other.
     private readonly HashSet<int> _connected = [];
     private readonly HashSet<int> _closing = [];
+
+    public const int MaxWarnedDataVersions = 8;
+    private readonly HashSet<string> _warnedDataVersions = new(StringComparer.Ordinal);
     // Disconnects seen during a poll are applied after that poll's packets, so a goodbye queued before the drop is read.
     private readonly List<int> _dropped = [];
     private long _tick;
@@ -244,12 +247,22 @@ public partial class TownServer : Node
     private void Apply(int id, PeerOutcome outcome)
     {
         if (outcome.Message is null && outcome.Reply is Welcome) GD.Print($"{Tag} peer {id} joined");
-        if (outcome.Reply is HelloRefused { Reason: HandshakeRefusal.DataVersion } refused)
-            GD.PushWarning($"{Tag} peer {id} refused: its data version {LogText.Clean(refused.ClientDataVersion)} differs; this server's {DataVersion.Describe()}");
+        if (outcome.Reply is HelloRefused { Reason: HandshakeRefusal.DataVersion } refused) WarnDataRefusal(id, refused.ClientDataVersion);
         if (outcome.Dropped == PeerState.Joined && outcome.Reply is Disconnect { Reason: DisconnectReason.ServerShutdown })
             GD.Print($"{Tag} peer {id} left (server stopping)");
         if (outcome.Reply is { } reply) Send(id, reply);
         if (outcome.Close) CloseLater(id);
+    }
+
+    /// <summary>
+    /// One warning per distinct client data version, up to <see cref="MaxWarnedDataVersions"/>, the first with this
+    /// server's file digests; the refused-packet log counts every refusal.
+    /// </summary>
+    private void WarnDataRefusal(int id, string clientVersion)
+    {
+        if (_warnedDataVersions.Count >= MaxWarnedDataVersions || !_warnedDataVersions.Add(clientVersion)) return;
+        var server = _warnedDataVersions.Count == 1 ? DataVersion.Describe() : $"data version {DataVersion.Current} ({DataVersion.FileCount} files)";
+        GD.PushWarning($"{Tag} peer {id} refused: its data version {LogText.Clean(clientVersion)} differs; this server's {server}");
     }
 
     private void Send(int id, IMessage message)

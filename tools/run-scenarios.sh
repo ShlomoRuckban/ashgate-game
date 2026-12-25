@@ -77,9 +77,9 @@ while read -r _ name expected; do
     else
       echo "FAIL  $name (exited 1, but not from a failed check)"
     fi
-    # The run's own last lines (warnings too: a refusal's details are one), then every server child line (the runner caps those).
-    grep -E '^\[scenario\]|^(ERROR|SCRIPT ERROR|WARNING):' <<<"$log" | grep -vE '^\[scenario\] server [0-9]+ \| ' | tail -20 | sed 's/^/      /'
-    grep -E '^\[scenario\] server [0-9]+ \| ' <<<"$log" | sed 's/^/      /'
+    # The run's own last lines (warnings too: a refusal's details are one), then every child process line (the runner caps those).
+    grep -E '^\[scenario\]|^(ERROR|SCRIPT ERROR|WARNING):' <<<"$log" | grep -vE '^\[scenario\] [a-z]+ [0-9]+ \| ' | tail -20 | sed 's/^/      /'
+    grep -E '^\[scenario\] [a-z]+ [0-9]+ \| ' <<<"$log" | sed 's/^/      /'
   fi
 done <<<"$list"
 

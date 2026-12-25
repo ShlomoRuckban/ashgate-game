@@ -38,7 +38,7 @@ public abstract class DummyRefillScenario : Scenario
     /// <summary>The player's landed hits on the dummy, as the pipeline reported them.</summary>
     protected List<HitEvent> PlayerHits(ScenarioContext ctx) =>
         _rig.Events.Select(e => e.Hit)
-            .Where(h => h.AttackerId == LaunchWatch.Player(ctx).GetInstanceId() && h.TargetId == LaunchWatch.Dummy(ctx).GetInstanceId()
+            .Where(h => h.AttackerId == LaunchWatch.Player(ctx).AsEntityId() && h.TargetId == LaunchWatch.Dummy(ctx).AsEntityId()
                 && h.Outcome.Lands())
             .ToList();
 
@@ -80,7 +80,7 @@ public abstract class DummyRefillScenario : Scenario
     {
         var dummy = LaunchWatch.Dummy(ctx);
         foreach (var n in ctx.Tree.GetNodesInGroup(DamageNumber.Group).OfType<DamageNumber>())
-            if (n.TargetId == dummy.GetInstanceId() && _seenNumbers.Add(n.GetInstanceId())) Numbers.Add(n.Damage);
+            if (n.TargetId == dummy.AsEntityId() && _seenNumbers.Add(n.GetInstanceId())) Numbers.Add(n.Damage);
         var hits = PlayerHits(ctx).Count;
         if (dummy.Health.Hp == 0) _emptied = true;
         if (_emptied && !Refilled && dummy.Health.Hp == dummy.Health.MaxHp) _hitsAtRefill = hits;

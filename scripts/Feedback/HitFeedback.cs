@@ -3,6 +3,7 @@ using Ashgate.Characters;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Feedback;
 using Ashgate.Hits;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Feedback;
@@ -78,7 +79,7 @@ public partial class HitFeedback : Node
 
     private void OnHitResolved(HitEvent hit)
     {
-        var localPlayer = PlayerController.Local?.GetInstanceId();
+        var localPlayer = PlayerController.Local?.EntityId;
         if (ShakeEnabled) Shake.Trigger(HitFeedbackRules.ShakeStrength(hit, localPlayer, Shake.Tuning));
         if (HitFeedbackRules.GuardFlashFor(hit) is var flash and not GuardFlash.None)
         {
@@ -124,7 +125,7 @@ public partial class HitFeedback : Node
         var center = bounds.GetCenter();
         var outward = Outward(center, hit.AttackerId);
         Vector3 spot;
-        if (GodotObject.IsInstanceIdValid(hit.TargetId) && GodotObject.InstanceFromId(hit.TargetId) is PlayerController pc && pc.GetNodeOrNull<Node3D>(pc.ShieldSocketPath) is { } shield)
+        if (Entities.Find(hit.TargetId) is PlayerController pc && pc.GetNodeOrNull<Node3D>(pc.ShieldSocketPath) is { } shield)
         {
             var face = -pc.GlobalBasis.Z;
             face.Y = 0;
@@ -179,7 +180,7 @@ public partial class HitFeedback : Node
             }
             if (box is not null) return box;
         }
-        if (!GodotObject.IsInstanceIdValid(targetId) || GodotObject.InstanceFromId(targetId) is not Node3D node || !node.IsInsideTree())
+        if (Entities.Find(targetId) is not Node3D node || !node.IsInsideTree())
             return null;
         return new Aabb(node.GlobalPosition + new Vector3(-0.3f, 0, -0.3f), new Vector3(0.6f, FallbackHeight, 0.6f));
     }
@@ -211,7 +212,7 @@ public partial class HitFeedback : Node
     /// <summary>Horizontal direction from the target toward the attacker, or toward the camera when the attacker sits inside it.</summary>
     private Vector3 Outward(Vector3 center, ulong attackerId)
     {
-        if (GodotObject.IsInstanceIdValid(attackerId) && GodotObject.InstanceFromId(attackerId) is Node3D attacker && attacker.IsInsideTree())
+        if (Entities.Find(attackerId) is Node3D attacker && attacker.IsInsideTree())
         {
             var d = attacker.GlobalPosition - center;
             d.Y = 0;

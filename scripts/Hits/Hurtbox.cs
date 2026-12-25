@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Hits;
@@ -28,10 +29,12 @@ public partial class Hurtbox : Area3D
 
     public IHittable? Target { get; private set; }
 
-    /// <summary>The target's instance id, which hit claims and events use.</summary>
-    public ulong TargetId { get; private set; }
+    private Node? _targetNode;
 
-    /// <summary>The first hurtbox in the tree whose target has this instance id, or null.</summary>
+    /// <summary>The target's entity id (<see cref="Entities"/>), which hit claims and events use; 0 without a target.</summary>
+    public ulong TargetId => _targetNode is null ? 0 : Entities.Of(_targetNode);
+
+    /// <summary>The first hurtbox in the tree whose target has this entity id, or null.</summary>
     public static Hurtbox? ForTarget(ulong targetId)
     {
         foreach (var h in InTree)
@@ -93,6 +96,7 @@ public partial class Hurtbox : Area3D
     /// </summary>
     public static void SyncTransforms()
     {
+        // The engine's physics step, not the world clock: this syncs physics server state once per step.
         var tick = Engine.GetPhysicsFrames();
         if (tick == _syncedTick) return;
         _syncedTick = tick;
@@ -113,6 +117,6 @@ public partial class Hurtbox : Area3D
             return;
         }
         Target = target;
-        TargetId = node.GetInstanceId();
+        _targetNode = node;
     }
 }

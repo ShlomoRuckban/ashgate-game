@@ -7,6 +7,7 @@ using Ashgate.Combat.Targets;
 using Ashgate.Combat.Timing;
 using Ashgate.Hits;
 using Ashgate.UI;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Enemies;
@@ -266,10 +267,19 @@ public partial class Enemy : CharacterBody3D, IHittable
     {
         if (_boss is not null || Kind is not BossKindData kind || !IsInsideTree()) return _boss;
         var tuning = CheckBoss(kind, ReadTuning(), GetTree());
-        _boss = new Boss(GetInstanceId(), tuning, EnemySlots.For(this));
+        _boss = new Boss(Entities.Of(this), tuning, EnemySlots.For(this));
         _life = _boss.Life;
         foreach (var p in _boss.Problems) GD.PushWarning($"[boss] {Name}: {p}");
         return _boss;
+    }
+
+    /// <summary>The player with the lowest entity id, leaving out any that hasn't entered the tree yet (id 0).</summary>
+    internal static PlayerController? FirstPlayer(System.Collections.Generic.IEnumerable<Node> players)
+    {
+        PlayerController? first = null;
+        foreach (var node in players)
+            if (node is PlayerController { EntityId: not 0 } p && (first is null || p.EntityId < first.EntityId)) first = p;
+        return first;
     }
 
     /// <summary>
@@ -280,10 +290,7 @@ public partial class Enemy : CharacterBody3D, IHittable
     public static CheckedBossTuning CheckBoss(BossKindData kind, EnemyTuning body, SceneTree? tree)
     {
         var radius = kind.BodyRadius;
-        PlayerController? first = null;
-        if (tree is not null)
-            foreach (var node in tree.GetNodesInGroup(PlayerController.Group))
-                if (node is PlayerController p && (first is null || p.GetInstanceId() < first.GetInstanceId())) first = p;
+        var first = tree is null ? null : FirstPlayer(tree.GetNodesInGroup(PlayerController.Group));
         var rules = first?.AvoidabilityRules(radius) ?? new BossAvoidabilityRules { CasterBodyRadius = radius };
         var result = kind.Checked(body, rules, out var ran);
         if (ran) GD.Print($"[boss] {kind.ResourcePath}: avoidability check took {kind.LastCheckMilliseconds:0} ms");
@@ -311,7 +318,7 @@ public partial class Enemy : CharacterBody3D, IHittable
     public override void _PhysicsProcess(double delta)
     {
         if (_removed) return;
-        State.Frozen = _hitStop.Holds((long)Engine.GetPhysicsFrames());
+        State.Frozen = _hitStop.Holds(WorldClock.Tick);
         var wasSpawning = IsSpawning;
         var tick = State.Tick;
         State.Step((float)delta);
@@ -439,7 +446,7 @@ public partial class Enemy : CharacterBody3D, IHittable
         if (IsDead || _removed) return false;
         // A boss's phase floor would stop it; a scripted kill also leaves its break gauge alone.
         if (_boss is not null) Health.MinHp = 0;
-        ApplyHit(new HitEvent(0, GetInstanceId(), ScriptedKillAttackId, Health.Hp, HitOutcome.Hit, worldTick, new HitReaction(0, 0f, 1), BreakDamage: 0));
+        ApplyHit(new HitEvent(0, Entities.Of(this), ScriptedKillAttackId, Health.Hp, HitOutcome.Hit, worldTick, new HitReaction(0, 0f, 1), BreakDamage: 0));
         return IsDead;
     }
 
@@ -653,7 +660,7 @@ public partial class Enemy : CharacterBody3D, IHittable
     /// <summary>The horizontal direction from the attacker to the enemy; the attacker's facing when they share a spot, zero when the attacker is gone.</summary>
     private System.Numerics.Vector3 AwayFrom(ulong attackerId)
     {
-        if (!IsInstanceIdValid(attackerId) || InstanceFromId(attackerId) is not Node3D attacker) return default;
+        if (Entities.Find(attackerId) is not Node3D attacker) return default;
         var away = GlobalPosition - attacker.GlobalPosition;
         away.Y = 0;
         if (away.LengthSquared() < 1e-6f) away = -attacker.GlobalBasis.Z with { Y = 0 };

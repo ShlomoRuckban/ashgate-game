@@ -72,7 +72,7 @@ internal sealed class LaunchWatch
         _floorY = dummy.GlobalPosition.Y;
         dummy.HitReceived += hit =>
         {
-            if (hit.AttackerId != player.GetInstanceId()) return;
+            if (hit.AttackerId != player.AsEntityId()) return;
             Hits.Add((hit, _state));
             if (hit.Kind != AttackKind.Launcher || dummy.State.State != TargetState.Airborne) return;
             LaunchOwnTick = dummy.State.Tick;

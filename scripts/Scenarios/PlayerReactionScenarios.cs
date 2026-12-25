@@ -42,8 +42,8 @@ internal static class ReactionSetup
 
         public void Start(ScenarioContext ctx, params Node[] attackers)
         {
-            _player = DodgeSetup.Player(ctx).GetInstanceId();
-            foreach (var a in attackers) _attackers.Add(a.GetInstanceId());
+            _player = DodgeSetup.Player(ctx).AsEntityId();
+            foreach (var a in attackers) _attackers.Add(a.AsEntityId());
             HitPipeline.Instance!.HitResolved += OnHit;
         }
 

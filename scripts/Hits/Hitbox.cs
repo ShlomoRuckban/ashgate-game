@@ -1,5 +1,6 @@
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Diagnostics;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Hits;
@@ -116,7 +117,7 @@ public partial class Hitbox : Area3D
 
     public long ActivationId => _lifetime.ActivationId;
 
-    private ulong AttackerId => (Attacker ?? this).GetInstanceId();
+    private ulong AttackerId => Entities.Of(Attacker ?? this);
 
 #if DEBUG
     /// <summary>Dev overlay hook: the shape was live this tick, even on the last live tick, which turns it off again before the tick ends.</summary>
@@ -268,7 +269,7 @@ public partial class Hitbox : Area3D
     {
         Hurtbox.SyncTransforms();
         _query.Transform = _shapeNode!.GlobalTransform;
-        var tick = (long)Engine.GetPhysicsFrames();
+        var tick = WorldClock.Tick;
         var attacker = _openAttacker;
         var space = GetWorld3D().DirectSpaceState;
         var cap = QueryCap;

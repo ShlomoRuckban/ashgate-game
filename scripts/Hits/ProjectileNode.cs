@@ -4,6 +4,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Telegraphs;
 using Ashgate.Telegraphs;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Hits;
@@ -86,11 +87,11 @@ public partial class ProjectileNode : Node3D
         foreach (var p in flight.Problems) GD.PushWarning($"[projectile] {Name}: {p}");
         Flight = flight;
         AttackId = spec.Id;
-        AttackerId = caster.GetInstanceId();
+        AttackerId = Entities.Of(caster);
         Team = team;
         _zone = zone;
         _zoneRun = zone?.Run;
-        _firedTick = (long)Engine.GetPhysicsFrames();
+        _firedTick = WorldClock.Tick;
         ProcessPhysicsPriority = Hitbox.PhysicsPriority;
         TopLevel = true;
         GlobalTransform = new Transform3D(new Basis(Vector3.Up, aim.Yaw), PointAt(flight.Travelled));
@@ -98,7 +99,7 @@ public partial class ProjectileNode : Node3D
         AddChild(MakeBolt(flight.Spec.Radius));
 
         var id = _pipeline.NewActivationId();
-        if (!_pipeline.BeginActivation(AttackerId, spec.Id, id, team, sourceId: GetInstanceId())) return false;
+        if (!_pipeline.BeginActivation(AttackerId, spec.Id, id, team, sourceId: Entities.Of(this))) return false;
         _activation = id;
         _pipeline.HitResolved += OnHitResolved;
         _listening = true;
@@ -122,7 +123,7 @@ public partial class ProjectileNode : Node3D
     public override void _PhysicsProcess(double delta)
     {
         if (Flight is not { Done: false } flight || _pipeline is null) return;
-        var tick = (long)Engine.GetPhysicsFrames();
+        var tick = WorldClock.Tick;
         // The firing tick shows it at the muzzle; it moves from the next tick.
         if (tick <= _firedTick) return;
         var from = flight.Travelled;

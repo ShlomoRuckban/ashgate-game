@@ -267,7 +267,7 @@ public sealed class PassiveLearnOnHitTickScenario : Scenario
         .At(1, ctx =>
         {
             var player = LaunchWatch.Player(ctx);
-            var id = player.GetInstanceId();
+            var id = player.AsEntityId();
             _listener = hit =>
             {
                 if (hit.TargetId != id || _hitTick >= 0) return;

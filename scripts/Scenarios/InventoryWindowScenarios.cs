@@ -777,7 +777,7 @@ public sealed class InventoryDropRefusedAfterRunFailedScenario : Scenario
         if (_scriptFrame < 0 && ctx.Frame == _b.StartFrame + 2)
         {
             var tracker = run.Run!;
-            var id = ResultsBench.Player(run).GetInstanceId();
+            var id = ResultsBench.Player(run).AsEntityId();
             var tick = ResultsBench.Tick;
             for (var i = 0; i < tracker.RevivesPerRun; i++)
                 if (!tracker.RecordDied(id, tick) || !tracker.RecordRevive(id, tick)) ScenarioContext.Fail("the run refused a scripted death or revive");

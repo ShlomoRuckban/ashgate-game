@@ -265,7 +265,7 @@ public sealed class SkillWindowResetScenario : Scenario
         .At(9, ctx =>
         {
             SkillWindowBench.Press(SkillWindowBench.Row(ctx, SkillWindowBench.TestId).UnlockButton);
-            RunState.Start((long)Engine.GetPhysicsFrames(), [LaunchWatch.Player(ctx).GetInstanceId()], 3);
+            RunState.Start((long)Engine.GetPhysicsFrames(), [LaunchWatch.Player(ctx).AsEntityId()], 3);
         }, "unlock the test skill again, then a dungeon run starts")
         .Check(11, "in the run the reset button is disabled", ctx => SkillWindowBench.Window(ctx).ResetButton.Disabled)
         .At(12, ctx => SkillWindowBench.Press(SkillWindowBench.Window(ctx).ResetButton), "press Reset anyway")

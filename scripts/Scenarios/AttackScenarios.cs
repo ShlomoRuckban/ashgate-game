@@ -54,7 +54,7 @@ internal sealed class AttackWatch
         var player = Player(ctx);
         Dummy(ctx).HitReceived += hit =>
         {
-            if (hit.AttackerId == player.GetInstanceId()) Hits.Add(hit);
+            if (hit.AttackerId == player.AsEntityId()) Hits.Add(hit);
         };
     }
 

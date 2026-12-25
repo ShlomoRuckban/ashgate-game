@@ -754,8 +754,8 @@ public sealed class UltimateBSuperArmorCoversFlurryScenario : Scenario
             WrathBench.Branch(ctx, SkillSection.BranchB);
             var player = WrathBench.Player(ctx);
             player.UseLifeTuning(player.Life.Tuning with { MaxHp = 1000 });
-            _player = player.GetInstanceId();
-            _post = SparringSetup.Post(ctx).GetInstanceId();
+            _player = player.AsEntityId();
+            _post = SparringSetup.Post(ctx).AsEntityId();
             HitPipeline.Instance!.HitResolved += OnHit;
         }, "branch B, its ultimate on key 9, 1000 HP plus the level's; the post quiet");
         for (var f = 1; f < Last; f++) s.At(f, Watch, "each round: place, run the post's cycle, fire the flurry to meet its swing");
@@ -783,7 +783,7 @@ public sealed class UltimateBSuperArmorCoversFlurryScenario : Scenario
     private void OnHit(HitEvent hit)
     {
         if (hit.TargetId != _player || hit.AttackerId != _post) return;
-        if (GodotObject.InstanceFromId(_player) is not PlayerController player) return;
+        if (World.Entities.Find(_player) is not PlayerController player) return;
         var inUltimate = WrathBench.InUltimate(player);
         _postHits.Add((_round, inUltimate ? player.Motor.Chain.Tick : -1, inUltimate, hit.SuperArmored, hit.Outcome));
     }
@@ -884,13 +884,13 @@ public sealed class UltimateALaunchesWhatItPullsScenario : Scenario
             {
                 _frame = ctx.Frame + 1;
                 foreach (var (id, frame) in _launchFrame)
-                    if (ctx.Frame == frame + 1 && _enemies.First(e => e.GetInstanceId() == id).State.State == TargetState.Airborne) _airborneAfter.Add(id);
+                    if (ctx.Frame == frame + 1 && _enemies.First(e => e.AsEntityId() == id).State.State == TargetState.Airborne) _airborneAfter.Add(id);
             }, "watch the pull and the launch");
         s.Check(Last, "the pull hit all eight, and every pulled enemy was launched and airborne on the frame after", ctx =>
             {
                 ctx.Log(string.Join("; ", _enemies.Select(e =>
                 {
-                    var id = e.GetInstanceId();
+                    var id = e.AsEntityId();
                     return $"{e.Name} pulled {_pulled.Contains(id)} launched at {(_launchFrame.TryGetValue(id, out var f) ? f : -1)} airborne after {_airborneAfter.Contains(id)}";
                 })));
                 return _pulled.Count == _enemies.Count && _pulled.All(_airborneAfter.Contains);

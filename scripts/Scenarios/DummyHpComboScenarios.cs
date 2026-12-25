@@ -125,8 +125,8 @@ public sealed class DummyHpComboScenario : Scenario
 
     private void OnEvent(ScenarioContext ctx, TrainingDummy dummy, ComboTracker tracker, HitEvent hit)
     {
-        var playerId = DodgeSetup.Player(ctx).GetInstanceId();
-        if (hit.Outcome != HitOutcome.Hit || hit.TargetId != dummy.GetInstanceId())
+        var playerId = DodgeSetup.Player(ctx).AsEntityId();
+        if (hit.Outcome != HitOutcome.Hit || hit.TargetId != dummy.AsEntityId())
             ScenarioContext.Fail($"unexpected event {hit}");
         var expectedHp = System.Math.Max(0, _hpBefore - hit.Damage);
         if (dummy.Health.Hp != expectedHp)

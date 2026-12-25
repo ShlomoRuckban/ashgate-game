@@ -146,7 +146,7 @@ public sealed class SparringPostSwingsScenario : Scenario
                 _swings.Count >= Swings && _lead!.ActiveFramesChecked >= Swings * _post!.ActiveTicks)
             .Check(LastFrame, "exactly one hit event on the player per swing, with that swing's attack", ctx =>
             {
-                var player = DodgeSetup.Player(ctx).GetInstanceId();
+                var player = DodgeSetup.Player(ctx).AsEntityId();
                 for (var i = 0; i < _swings.Count; i++)
                 {
                     var hits = _hits.Where(h => h.Swing == i).Select(h => h.Hit).ToList();
@@ -189,7 +189,7 @@ public sealed class SparringPostSwingsScenario : Scenario
 
     private void OnHit(HitEvent hit)
     {
-        if (hit.AttackerId == _post!.GetInstanceId()) _hits.Add((_swings.Count - 1, hit));
+        if (hit.AttackerId == _post!.AsEntityId()) _hits.Add((_swings.Count - 1, hit));
     }
 }
 
@@ -254,7 +254,7 @@ public sealed class SparringMarkerHonestScenario : Scenario
 
     private void OnHit(HitEvent hit)
     {
-        if (hit.AttackerId == _post!.GetInstanceId()) _hits++;
+        if (hit.AttackerId == _post!.AsEntityId()) _hits++;
     }
 }
 
@@ -295,7 +295,7 @@ public sealed class SparringIgnoresDummyScenario : Scenario
 
     private void OnHit(HitEvent hit)
     {
-        if (hit.AttackerId == _post!.GetInstanceId()) _postHits++;
+        if (hit.AttackerId == _post!.AsEntityId()) _postHits++;
     }
 }
 
@@ -480,6 +480,6 @@ public sealed class SparringPostStaggerScenario : Scenario
 
     private void OnHit(HitEvent hit)
     {
-        if (hit.AttackerId == _post!.GetInstanceId()) _hits++;
+        if (hit.AttackerId == _post!.AsEntityId()) _hits++;
     }
 }

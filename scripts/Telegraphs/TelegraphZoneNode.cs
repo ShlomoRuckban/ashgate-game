@@ -3,6 +3,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Sparring;
 using Ashgate.Combat.Telegraphs;
 using Ashgate.Hits;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Telegraphs;
@@ -151,8 +152,8 @@ public partial class TelegraphZoneNode : Node3D
         Run = run;
         AttackId = spec.Id;
         Team = team;
-        _attackerId = caster.GetInstanceId();
-        _startTick = (long)Engine.GetPhysicsFrames();
+        _attackerId = Entities.Of(caster);
+        _startTick = WorldClock.Tick;
         TopLevel = true;
         var zone = run.Zone;
         var lift = run.Data.Colour == WarningColour.Orange ? OrangeLift : RedLift;
@@ -179,10 +180,10 @@ public partial class TelegraphZoneNode : Node3D
             return;
         }
         if (Run is not { Phase: not TelegraphPhase.Done } run) return;
-        var tick = (long)Engine.GetPhysicsFrames();
+        var tick = WorldClock.Tick;
         // The creating tick is already the lead's first tick.
         if (tick == _startTick) return;
-        if (run.Phase == TelegraphPhase.Lead && !GodotObject.IsInstanceIdValid(_attackerId))
+        if (run.Phase == TelegraphPhase.Lead && Entities.Find(_attackerId) is null)
         {
             CasterInterrupted();
             return;
@@ -237,7 +238,7 @@ public partial class TelegraphZoneNode : Node3D
     private void Claim()
     {
         if (Run is not { } run || _pipeline is null || AttackId is null) return;
-        var tick = (long)Engine.GetPhysicsFrames();
+        var tick = WorldClock.Tick;
         foreach (var hurtbox in Hurtbox.All)
         {
             if (hurtbox.Target is not { } target || hurtbox.TargetId == _attackerId) continue;

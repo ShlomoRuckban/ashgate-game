@@ -264,7 +264,7 @@ public sealed class PlayerDeathEnemyHitsScenario : Scenario
         }
         if (dead && ctx.Frame > died + 1)
         {
-            if (ai.Brain?.TargetId == player.GetInstanceId()) _lastTargetedFrame = ctx.Frame;
+            if (ai.Brain?.TargetId == player.AsEntityId()) _lastTargetedFrame = ctx.Frame;
             _hitWhileDead |= _g.PlayerHits.Any(h => h.Frame > died && h.Hit.Outcome == HitOutcome.Hit);
             _readsKeysWhileDead |= LifeBench.Pi(ctx).ReadsKeys;
             if (ctx.Frame == died + 5) _b.Keys.Tap(ctx, InputActions.AttackLeft);
@@ -548,11 +548,11 @@ public sealed class GruntIgnoresDeadPlayerScenario : Scenario
             var ai = GruntBench.AI(_grunt!);
             if (ctx.Frame < ReviveAt)
             {
-                _targetedWhileDead |= ai.Brain?.TargetId == player.GetInstanceId();
+                _targetedWhileDead |= ai.Brain?.TargetId == player.AsEntityId();
                 _attacksWhileDead = ai.AttacksStarted;
             }
             if (ctx.Frame == ReviveAt) player.Revive();
-            if (ctx.Frame > ReviveAt && _targetedAfterRevive < 0 && ai.Brain?.TargetId == player.GetInstanceId()) _targetedAfterRevive = ctx.Frame;
+            if (ctx.Frame > ReviveAt && _targetedAfterRevive < 0 && ai.Brain?.TargetId == player.AsEntityId()) _targetedAfterRevive = ctx.Frame;
         });
         s.Check(Last, "while the player was dead the grunt never targeted them, attacked or hit", ctx =>
             {

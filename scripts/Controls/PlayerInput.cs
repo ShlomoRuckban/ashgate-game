@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Combat.Input;
 using Ashgate.Combat.Timing;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Controls;
@@ -136,7 +137,7 @@ public partial class PlayerInput : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        if (Clock.Advance((long)Engine.GetPhysicsFrames()) && (HoldsPressAge?.Invoke() ?? false)) _heldTicks++;
+        if (Clock.Advance(WorldClock.Tick) && (HoldsPressAge?.Invoke() ?? false)) _heldTicks++;
         var active = ReadsKeys;
         // A guard key held through a gate (a panel, death) must not raise the guard when input comes back: only a fresh press does.
         if (active && !Active && Input.IsActionPressed(GuardAction) && !Input.IsActionJustPressed(GuardAction)) _dropped.Add(GuardAction);

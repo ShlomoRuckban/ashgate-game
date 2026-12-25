@@ -131,7 +131,7 @@ public sealed class EnemySpawnInScenario : Scenario
 
     private void OnHit(HitEvent hit)
     {
-        if (_enemy is not null && GodotObject.IsInstanceValid(_enemy) && hit.TargetId == _enemy.GetInstanceId()) _events.Add(hit);
+        if (_enemy is not null && GodotObject.IsInstanceValid(_enemy) && hit.TargetId == _enemy.AsEntityId()) _events.Add(hit);
     }
 }
 
@@ -180,7 +180,7 @@ public sealed class EnemyDeathScenario : Scenario
                     e.DespawnTicks = DespawnTicks;
                     e.FadeTicks = FadeTicks;
                 });
-                _enemyId = _enemy.GetInstanceId();
+                _enemyId = _enemy.AsEntityId();
                 _enemy.Died += (e, tick) => _deaths.Add((e, tick));
                 _hitbox = EnemySetup.HitboxOn(ctx, _enemy, "scenario_enemy_kill", Damage, byPlayer: true);
                 HitPipeline.Instance!.HitResolved += OnHit;
@@ -234,7 +234,7 @@ public sealed class EnemyDeathScenario : Scenario
             s.At(f, ctx =>
             {
                 if (_removedFrame >= 0) return;
-                if (!GodotObject.IsInstanceIdValid(_enemyId))
+                if (World.Entities.Find(_enemyId) is null)
                 {
                     _removedFrame = ctx.Frame;
                     return;
@@ -297,7 +297,7 @@ public sealed class EnemyAirDeathScenario : Scenario
                     e.DespawnTicks = 30;
                     e.FadeTicks = 30;
                 });
-                _enemyId = _enemy.GetInstanceId();
+                _enemyId = _enemy.AsEntityId();
                 _launcher = EnemySetup.HitboxOn(ctx, _enemy, "scenario_enemy_launch", 10, kind: AttackKind.Launcher);
                 _air = EnemySetup.HitboxOn(ctx, _enemy, "scenario_enemy_air_kill", 25);
             }, "a 30 HP enemy, a launcher and an air hitbox")
@@ -320,7 +320,7 @@ public sealed class EnemyAirDeathScenario : Scenario
             s.At(f, ctx =>
             {
                 if (_removedFrame >= 0) return;
-                if (!GodotObject.IsInstanceIdValid(_enemyId))
+                if (World.Entities.Find(_enemyId) is null)
                 {
                     _removedFrame = ctx.Frame;
                     return;
@@ -601,7 +601,7 @@ public sealed class EnemyWedgedBodyFadesScenario : Scenario
                     e.WedgedFadeAfterTicks = WedgedAfter;
                     e.FadeTicks = FadeTicks;
                 });
-                _enemyId = _enemy.GetInstanceId();
+                _enemyId = _enemy.AsEntityId();
                 _launcher = EnemySetup.HitboxOn(ctx, _enemy, "scenario_enemy_wedge_launch", 1, kind: AttackKind.Launcher);
             }, "a low-gravity enemy and a launcher")
             .At(LaunchAt, _ => _launcher!.Activate(2), "launch it")
@@ -617,7 +617,7 @@ public sealed class EnemyWedgedBodyFadesScenario : Scenario
             s.At(f, ctx =>
             {
                 if (_removedFrame >= 0) return;
-                if (!GodotObject.IsInstanceIdValid(_enemyId))
+                if (World.Entities.Find(_enemyId) is null)
                 {
                     _removedFrame = ctx.Frame;
                     return;

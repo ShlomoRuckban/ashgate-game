@@ -136,7 +136,7 @@ public sealed class RoomWaitingEnemyAtWallScenario : Scenario
                 room.Load(RoomBench.OneWave(("grunt", "A")));
                 _b.Start(ctx, RoomBench.OnTrigger);
                 // Two holders that never let go fill the player's melee slots.
-                var player = RoomBench.Player(ctx).GetInstanceId();
+                var player = RoomBench.Player(ctx).AsEntityId();
                 room.Slots.Request(1, player);
                 room.Slots.Request(2, player);
             }, "one grunt; the player's slots taken; the player on the trigger")

@@ -67,7 +67,7 @@ internal sealed class ChargeWatch
     /// <summary>Starts recording the player's resolved hits with the charge's attack id.</summary>
     public void Listen(ScenarioContext ctx)
     {
-        _player = DodgeSetup.Player(ctx).GetInstanceId();
+        _player = DodgeSetup.Player(ctx).AsEntityId();
         HitPipeline.Instance!.HitResolved += OnHit;
     }
 
@@ -610,7 +610,7 @@ public sealed class ShieldChargePushesGruntAsideScenario : Scenario
         s.Check(Last, "one charge hit landed on the grunt and pushed it aside, to the right of the line (+X), by at least 1.5 m", ctx =>
             {
                 ctx.Log($"{_w.Text()}; grunt at the charge {_gruntAtCharge}, farthest x {_gruntMaxX:0.00}; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} {h.Damage} push {h.Push}"))}");
-                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _w.Hits[0].Outcome == HitOutcome.Hit && _w.Hits[0].TargetId == _grunt!.GetInstanceId()
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _w.Hits[0].Outcome == HitOutcome.Hit && _w.Hits[0].TargetId == _grunt!.AsEntityId()
                     && _w.Hits[0].Push.X > 0.99f && _gruntMaxX - PlayerAt.X > 1.5f;
             })
             .Check(Last, "the charge ran its full 5 m along -Z past the grunt, never stopped by its body", ctx =>
@@ -670,7 +670,7 @@ public abstract class ShieldChargePointBlankGruntScenario : Scenario
         s.Check(Last, "one charge hit pushed the grunt at least 1.5 m off the line", ctx =>
             {
                 ctx.Log($"{_w.Text()}; grunt off the line {_gruntOffLine:0.00} m; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} {h.Damage} push {h.Push}"))}");
-                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _w.Hits[0].Outcome == HitOutcome.Hit && _w.Hits[0].TargetId == _grunt!.GetInstanceId()
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _w.Hits[0].Outcome == HitOutcome.Hit && _w.Hits[0].TargetId == _grunt!.AsEntityId()
                     && _gruntOffLine >= 1.5f;
             })
             .Check(Last, "the charge was never halted and covered its 5 m (within 0.1 m) in its 28 ticks", _ =>
@@ -744,7 +744,7 @@ public sealed class ShieldChargeStopsAtHeavyScenario : Scenario
             {
                 var gap = ChargeWatch.Flat(_heavyAtCharge - _w.AtChargeEnd).Length();
                 ctx.Log($"{_w.Text()}; heavy moved {_heavyMoved:0.000} m; gap to the heavy at the end {gap:0.00} m; hits {string.Join(", ", _w.Hits.Select(h => $"{h.Outcome} {h.Damage}"))}");
-                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _w.Hits[0].TargetId == _heavy!.GetInstanceId() && _heavyMoved < 0.05f
+                return _w.ChargeFrame > 0 && _w.Hits.Count == 1 && _w.Hits[0].TargetId == _heavy!.AsEntityId() && _heavyMoved < 0.05f
                     && _w.Halted && _w.ChargeDistance < 3f && gap < 1.5f;
             })
             .Check(Last, "the halted charge skipped to its 8-tick recovery and ended before its 28 ticks", ctx =>
@@ -1466,7 +1466,7 @@ public sealed class ShieldChargeGruntPushedIntoGruntScenario : Scenario
             {
                 ctx.Log($"{_w.Text()}; hits {string.Join(", ", _w.Hits.Select(h => $"{h.TargetId} {h.Outcome} push {h.Push}"))}");
                 return _w.ChargeFrame > 0 && _w.ChargeEndFrame > 0 && _w.Hits.Count == 1
-                    && _w.Hits[0].TargetId == _first!.GetInstanceId() && _w.Hits[0].Push.X > 0.5f;
+                    && _w.Hits[0].TargetId == _first!.AsEntityId() && _w.Hits[0].Push.X > 0.5f;
             })
             .Check(Last, "the charge wasn't halted and ran its full 5 m (within 0.1 m)", ctx =>
             {

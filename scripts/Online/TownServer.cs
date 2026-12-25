@@ -30,6 +30,20 @@ public partial class TownServer : Node
     // Ids ENet holds a connection for (its signals, minus force-closes): the glue never asks ENet about any other.
     private readonly HashSet<int> _connected = [];
     private readonly HashSet<int> _closing = [];
+
+    public const int MaxWarnedDataVersions = 8;
+
+    /// <summary>How long the data refusal warnings stay deduplicated: 10 minutes of server ticks.</summary>
+    public const long DataWarnWindowTicks = 10 * 60 * OnlineLimits.TicksPerSecond;
+
+    private readonly HashSet<string> _warnedDataVersions = new(StringComparer.Ordinal);
+    private long _dataWarnWindowStart;
+
+#if DEBUG
+    /// <summary>Test only: a shorter data refusal warning window, in ticks.</summary>
+    public long? DataWarnWindowOverride { get; set; }
+#endif
+
     // Disconnects seen during a poll are applied after that poll's packets, so a goodbye queued before the drop is read.
     private readonly List<int> _dropped = [];
     private long _tick;
@@ -244,10 +258,32 @@ public partial class TownServer : Node
     private void Apply(int id, PeerOutcome outcome)
     {
         if (outcome.Message is null && outcome.Reply is Welcome) GD.Print($"{Tag} peer {id} joined");
+        if (outcome.Reply is HelloRefused { Reason: HandshakeRefusal.DataVersion } refused) WarnDataRefusal(id, refused.ClientDataVersion);
         if (outcome.Dropped == PeerState.Joined && outcome.Reply is Disconnect { Reason: DisconnectReason.ServerShutdown })
             GD.Print($"{Tag} peer {id} left (server stopping)");
         if (outcome.Reply is { } reply) Send(id, reply);
         if (outcome.Close) CloseLater(id);
+    }
+
+    /// <summary>
+    /// One warning per distinct client data version, up to <see cref="MaxWarnedDataVersions"/> per
+    /// <see cref="DataWarnWindowTicks"/>, the window's first with this server's file digests; the refused-packet log
+    /// counts every refusal.
+    /// </summary>
+    private void WarnDataRefusal(int id, string clientVersion)
+    {
+        var window = DataWarnWindowTicks;
+#if DEBUG
+        window = DataWarnWindowOverride ?? window;
+#endif
+        if (_tick - _dataWarnWindowStart >= window)
+        {
+            _warnedDataVersions.Clear();
+            _dataWarnWindowStart = _tick;
+        }
+        if (_warnedDataVersions.Count >= MaxWarnedDataVersions || !_warnedDataVersions.Add(clientVersion)) return;
+        var server = _warnedDataVersions.Count == 1 ? DataVersion.Describe() : $"data version {DataVersion.Current} ({DataVersion.FileCount} files)";
+        GD.PushWarning($"{Tag} peer {id} refused: its data version {LogText.Clean(clientVersion)} differs; this server's {server}");
     }
 
     private void Send(int id, IMessage message)

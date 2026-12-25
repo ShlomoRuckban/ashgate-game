@@ -41,6 +41,14 @@ public static class ServerRoutines
                 GD.PushError("[server] engine error logged on request (scenario self-test)");
                 return "logged";
             },
+            // Sets the data refusal warning window to <ticks> (at least 1); answers the window now in force.
+            ["data_warn_window"] = (server, args) =>
+            {
+                if (args.Length != 1 || !long.TryParse(args[0], out var ticks) || ticks < 1)
+                    throw new ArgumentException("expected one whole number of ticks, at least 1");
+                server.DataWarnWindowOverride = ticks;
+                return $"{ticks}";
+            },
             // "<held> <connected> <closing>": the registry's peers, ENet's connections and those being closed; "0 0 0" once all are gone.
             ["leftovers"] = (server, _) =>
             {

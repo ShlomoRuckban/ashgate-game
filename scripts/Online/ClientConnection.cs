@@ -49,6 +49,16 @@ public partial class ClientConnection : Node
     private bool _transportUp;
     private bool _serverGone;
     private RefusedPacketLog? _log;
+
+    // The file digests go out once per process; later data refusals log the short line.
+    private static bool _dataDescribed;
+
+    private static void WarnDataRefusal()
+    {
+        var data = _dataDescribed ? $"data version {DataVersion.Current} ({DataVersion.FileCount} files)" : DataVersion.Describe();
+        _dataDescribed = true;
+        GD.PushWarning($"{Tag} refused for its data; this client's {data}");
+    }
     private ulong _helloSentMs;
     private long _tick;
     private readonly Dictionary<uint, ulong> _pingSentUs = [];
@@ -350,6 +360,7 @@ public partial class ClientConnection : Node
                 break;
             case HelloRefused refused:
                 GD.Print($"{Tag} refused: {refused.Reason} (server protocol {refused.ServerProtocolVersion}, data {LogText.Clean(refused.ServerDataVersion)})");
+                if (refused.Reason == HandshakeRefusal.DataVersion) WarnDataRefusal();
                 SetStatus(ConnectionStatus.Refused, ConnectionText.Refused(refused));
                 break;
             case Disconnect bye:

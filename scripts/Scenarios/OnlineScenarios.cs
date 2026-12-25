@@ -183,6 +183,13 @@ public sealed class OnlineVersionRefusedScenario : OnlineScenario
             .Check(3, "the server never welcomed either", _ => _protocol!.Welcome is null && _data!.Welcome is null && _server!.LineWith("joined") is null)
             // The refusal log prints at most one line a second, so the second refusal may only be counted.
             .Check(3, "the server logged a version refusal", _ => _server!.LineWith("WrongProtocolVersion") is not null || _server.LineWith("WrongDataVersion") is not null)
+            .Check(3, "both sides logged their data version, file count and file digests", ctx =>
+            {
+                var described = $"data version {DataVersion.Current} ({DataVersion.FileCount} files): ";
+                var server = _server!.LineWith($"this server's {described}");
+                return server is not null && server.Contains(" hit_feedback.tres=", StringComparison.Ordinal)
+                    && ctx.LoggedContaining($"this client's {described}") == 1;
+            })
             .End(3);
     }
 }

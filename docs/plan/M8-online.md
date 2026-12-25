@@ -184,6 +184,10 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | A leave under latency: `ClientConnection.Quit` calls `ReleaseOut(all: true)` under test conditions, so the goodbye and anything sent before it skip the one-way delay, and the server logs the leave about 50 ms early. Before any "leave under latency" check, hold the disconnect until the out-link has drained (M8.1c) | M8.5d |
 | A bot's `RoundTripMs` stamps the pong while it serves its connection between frames (about 1 ms late), a release client at the tick's poll (up to a frame, about 16.7 ms, later): a player reads up to a frame more than a bot on the same link (M8.1c) | The first task that shows ping to players |
 | A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | M8.2e, M8.5d |
+| `DataVersion.Current` is worked out lazily on the client's main thread at its first connect. It was measured at 143 to 153 ms on a client and 179 ms on a server child, in fresh processes, so the first connect hitches about 9 frames (M8.12 review) | M8.2e (work it out during boot or behind a loading screen) |
+| The client's data refusal warning has no cap; that is fine while nothing retries a refused connection automatically (M8.12 review) | M8.2e (give it the server's cap once retries arrive) |
+| The server's data refusal warning budget (8 versions per `DataWarnWindowTicks`) is shared by all peers, so one client sending junk versions can keep a real mismatched player from being named in that window (M8.12 review) | M8.2e (consider a budget per peer address, or always naming a well-formed 64-hex version) |
+| Child process lines are printed only by `ServerProcess.StopAll`, so a scenario that times out (exit 124) or crashes (exit 139) shows no server output (M8.12 review) | M8.2e |
 | The server sends no pings yet, so no server-side pong matching exists (M8.1b) | The first task whose server pings |
 | A dead body collides with enemies and gates (M4.6a, a question for SR before M8) | Assumption 15, question 12, M8.6e |
 | `GroundDrop.LandedTick` on a different clock from claims and throws (M6.2b) | M8.6a |

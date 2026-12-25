@@ -290,12 +290,14 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
     private byte[] _ping = [];
     private int _unreliableSent;
     private int _refusedMark = -1;
+    private bool _askedAfterTimeout;
+    private bool _timedOut;
 
     public override string Name => "online_raw_command_flood";
 
     // The silent client is timed out, then force-closed when it never acknowledges the goodbye. The handshake timeout
-    // (4 s) leaves the two flood steps time (a timeout before they end is a setup ERROR) and must end before ENet's own
-    // peer timeout (at least 5 s after the client goes silent) closes the connection without a refusal (measured at 10 s).
+    // (4 s) leaves the two flood steps time and must end before ENet's own peer timeout (at least 5 s after the client
+    // goes silent) closes the connection without a refusal (measured with 10 s).
     private const string Config = """{ "port": {port}, "store": "memory", "handshake_timeout_ticks": 240, "leaving_timeout_ticks": 30 }""";
 
     public override void Build(ScenarioScript s)
@@ -329,8 +331,7 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
                 _raw.TransferChannel = 2;
                 for (var i = 0; i < ReliablePings; i++) _raw.PutPacket(_ping);
             }, $"send {Junk} reliable junk packets and {ReliablePings} reliable pings on channel 2")
-            .WaitUntil(2, $"the server refused all {Junk + ReliablePings}, the {ReliablePings} pings as WrongChannel (answer \"<refused> <wrong channel>\")",
-                RoutineBecomes(() => _server!, "refused", $"ok {Junk + ReliablePings} {ReliablePings}", PollRawUntilTimedOut), NetSeconds)
+            .WaitUntil(2, $"the server refused all {Junk + ReliablePings} packets, the {ReliablePings} pings as WrongChannel", _ => ReliablePacketsRefused(), NetSeconds)
             .At(3, _ =>
             {
                 _raw!.TransferChannel = 0;
@@ -367,36 +368,72 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
             .End(6);
     }
 
+    /// <summary>True once the server has refused exactly the reliable packets; more, or other counts once the handshake timeout ends the flood, fail.</summary>
+    private bool ReliablePacketsRefused()
+    {
+        if (NextCounts() is not { } counts) return false;
+        var (packets, wrong, final) = counts;
+        if (packets == Junk + ReliablePings && wrong == ReliablePings)
+        {
+            if (final) ScenarioContext.SetupError("the handshake timeout ended the flood before the scenario saw the count");
+            return true;
+        }
+        if (final || packets > Junk + ReliablePings || wrong > ReliablePings)
+            throw new ScenarioFailure($"the server refused {packets} packets, {wrong} as WrongChannel{(final ? ", final (the handshake timeout ended the flood)" : "")}; "
+                + $"expected {Junk + ReliablePings}, {ReliablePings}");
+        return false;
+    }
+
     /// <summary>
-    /// Sends one unreliable ping per frame up to the cap and asks the server's counts after each answer; true once a
-    /// WrongChannel refusal beyond the reliable pings is counted. Any other new refusal, or more than were sent, fails.
+    /// Sends one unreliable ping per frame up to the cap; true once the server has refused one more as WrongChannel and
+    /// nothing else. Another refusal, more than were sent, or none once the handshake timeout ends the flood fails.
     /// </summary>
     private bool UnreliablePingRefused()
     {
-        PollRawUntilTimedOut();
-        if (_unreliableSent < UnreliablePingCap)
+        if (!_timedOut && _unreliableSent < UnreliablePingCap)
         {
             _raw!.PutPacket(_ping);
             _unreliableSent++;
         }
-        if (_refusedMark < 0) _refusedMark = AskRoutine(_server!, "refused");
-        if (RoutineReply(_server!, _refusedMark, "refused") is not { } reply) return false;
-        _refusedMark = -1;
-        var counts = reply.Split(' ');
-        if (counts.Length != 3 || counts[0] != "ok" || !long.TryParse(counts[1], out var total) || !long.TryParse(counts[2], out var wrong))
-            throw new ScenarioFailure($"unexpected answer '{reply}'");
+        if (NextCounts() is not { } counts) return false;
+        var (packets, wrong, final) = counts;
         var newWrong = wrong - ReliablePings;
-        if (total - (Junk + ReliablePings) != newWrong)
-            throw new ScenarioFailure($"refused {total}, {wrong} as WrongChannel: something other than the unreliable pings was refused");
+        if (packets - (Junk + ReliablePings) != newWrong)
+            throw new ScenarioFailure($"the server refused {packets} packets, {wrong} as WrongChannel: something other than the unreliable pings was refused");
         if (newWrong > _unreliableSent) throw new ScenarioFailure($"{newWrong} unreliable pings refused, only {_unreliableSent} sent");
+        if (final)
+        {
+            if (newWrong == 0) throw new ScenarioFailure($"none of {_unreliableSent} unreliable pings was refused before the handshake timeout ended the flood");
+            ScenarioContext.SetupError("the handshake timeout ended the flood before the scenario saw the count");
+        }
         return newWrong >= 1;
     }
 
-    /// <summary>Polls the raw client; the server's goodbye reaching it means the handshake timeout ran out mid-flood.</summary>
-    private void PollRawUntilTimedOut()
+    /// <summary>
+    /// Polls the raw client and asks the server's <c>refused</c> routine again after each answer. Returns the packets
+    /// refused (connection timeouts left out), those refused as WrongChannel, and whether the answer was asked after the
+    /// server's handshake timeout goodbye (its counts are then final); null between answers.
+    /// </summary>
+    private (long Packets, long Wrong, bool Final)? NextCounts()
     {
         PollRaw();
-        if (_raw!.GetAvailablePacketCount() > 0) ScenarioContext.SetupError("the server timed the raw client out before the flood steps ended");
+        while (_raw!.GetAvailablePacketCount() > 0)
+        {
+            var packet = _raw.GetPacket();
+            if (MessageCodec.Decode(packet).Message is Disconnect { Reason: DisconnectReason.HandshakeTimeout }) _timedOut = true;
+            else throw new ScenarioFailure($"the server sent the raw client a packet of kind {(packet.Length > 0 ? packet[0] : -1)}");
+        }
+        if (_refusedMark < 0)
+        {
+            _refusedMark = AskRoutine(_server!, "refused");
+            _askedAfterTimeout = _timedOut;
+        }
+        if (RoutineReply(_server!, _refusedMark, "refused") is not { } reply) return null;
+        _refusedMark = -1;
+        var n = reply.Split(' ');
+        if (n.Length != 4 || n[0] != "ok" || !long.TryParse(n[1], out var total) || !long.TryParse(n[2], out var wrong) || !long.TryParse(n[3], out var timeouts))
+            throw new ScenarioFailure($"unexpected answer '{reply}'");
+        return (total - timeouts, wrong, _askedAfterTimeout);
     }
 
     private void PollRaw()

@@ -83,7 +83,7 @@ public sealed class ScenarioScript
     public enum StepKind { Action, Press, Release, MouseMotion, Check, Screenshot, Wait }
 
     public sealed record Step(int Frame, StepKind Kind, string Label, Action<ScenarioContext>? Run, Func<ScenarioContext, bool>? Predicate,
-        double TimeoutSeconds = 0, bool Setup = false);
+        double TimeoutSeconds = 0, bool Setup = false, Func<bool>? SetupWhile = null);
 
     private readonly List<Step> _steps = [];
     private int? _endFrame;
@@ -138,6 +138,16 @@ public sealed class ScenarioScript
     {
         if (timeoutSeconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutSeconds), "Wait for a positive time.");
         return Add(new Step(frame, StepKind.Wait, description, null, predicate, timeoutSeconds, setup));
+    }
+
+    /// <summary>
+    /// As <see cref="WaitUntil(int, string, Func{ScenarioContext, bool}, double, bool)"/>, but a timeout is a setup
+    /// ERROR only while <paramref name="setupWhile"/> is true when it happens, and a failure after that.
+    /// </summary>
+    public ScenarioScript WaitUntil(int frame, string description, Func<ScenarioContext, bool> predicate, double timeoutSeconds, Func<bool> setupWhile)
+    {
+        if (timeoutSeconds <= 0) throw new ArgumentOutOfRangeException(nameof(timeoutSeconds), "Wait for a positive time.");
+        return Add(new Step(frame, StepKind.Wait, description, null, predicate, timeoutSeconds, SetupWhile: setupWhile));
     }
 
     /// <summary>Fails the scenario with <paramref name="description"/> if the predicate is false.</summary>

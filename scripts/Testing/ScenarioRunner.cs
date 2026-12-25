@@ -422,7 +422,8 @@ public partial class ScenarioRunner : Node
         }
         if (waited < step.TimeoutSeconds) return null;
         _waitStartedMs = null;
-        return ($"timed out after {step.TimeoutSeconds:0.#} s waiting for: {step.Label}", step.Setup ? Outcome.Error : Outcome.Fail);
+        var setup = step.SetupWhile?.Invoke() ?? step.Setup;
+        return ($"timed out after {step.TimeoutSeconds:0.#} s waiting for: {step.Label}", setup ? Outcome.Error : Outcome.Fail);
     }
 
     /// <summary>Runs one step; returns a failure (or a setup error) or null.</summary>

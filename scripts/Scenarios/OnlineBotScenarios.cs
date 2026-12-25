@@ -27,7 +27,8 @@ public abstract class OnlineBotScenario : OnlineScenario
 
     /// <summary>
     /// Waits until the bot reports <paramref name="key"/>. A bot that ends first fails the wait at once with what
-    /// happened to it (gone is never a pass); a bot that never reports (it didn't boot) is a setup ERROR at the timeout.
+    /// happened to it (gone is never a pass). At the timeout, a bot that hasn't reported <c>connected</c> (welcomed by
+    /// the server) or <c>started</c> (a routine that connects to nothing) yet is a setup ERROR; one that has, fails.
     /// </summary>
     protected static ScenarioScript WaitForReport(ScenarioScript s, int frame, Func<BotProcess> bot, string key, double seconds = BootSeconds) =>
         s.WaitUntil(frame, $"the bot reported {key}", _ =>
@@ -37,7 +38,7 @@ public abstract class OnlineBotScenario : OnlineScenario
             if (b.Outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe()}, before it reported {key}");
             if (b.Outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe()}, before it reported {key}");
             return false;
-        }, seconds, setup: true);
+        }, seconds, setupWhile: () => bot().Report("connected") is null && bot().Report("started") is null);
 
     /// <summary>Waits until the bot exits on its own and checks that it passed.</summary>
     protected static ScenarioScript WaitForPass(ScenarioScript s, int frame, Func<BotProcess> bot) =>
@@ -294,14 +295,14 @@ public sealed class SelftestOnlineBotFailLikeErrorScenario : OnlineBotScenario
     }
 }
 
-/// <summary>Expected to end as an ERROR: a bot that never reports what its scenario waits for (here, a key it never sends) is a setup error at the timeout.</summary>
+/// <summary>Expected to fail: a bot that started but never reports what its scenario waits for (here, a key it never sends) fails at the timeout, not as a setup error.</summary>
 public sealed class SelftestOnlineBotNeverReportsScenario : OnlineBotScenario
 {
     private BotProcess? _bot;
 
     public override string Name => "selftest_online_bot_never_reports";
-    public override bool ExpectSetupError => true;
-    public override string ExpectedErrorDetail => "timed out after 5 s waiting for: the bot reported never_sent";
+    public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => "timed out after 5 s waiting for: the bot reported never_sent";
 
     public override void Build(ScenarioScript s)
     {
@@ -352,7 +353,7 @@ public sealed class SelftestOnlineBotErrorScenario : OnlineBotScenario
     }
 }
 
-/// <summary>A bot runs paced to real time: 300 frames take at least 4.5 s (5 s at 60 frames a second).</summary>
+/// <summary>A bot runs paced to real time: 300 frames take between 4.5 s and 6 s (5 s at 60 frames a second).</summary>
 public sealed class OnlineBotPacingScenario : OnlineBotScenario
 {
     private BotProcess? _bot;
@@ -363,10 +364,11 @@ public sealed class OnlineBotPacingScenario : OnlineBotScenario
     {
         StartBot(s, 0, "pace", b => _bot = b);
         WaitForReport(s, 0, () => _bot!, "wall_ms");
-        s.Check(1, $"{PaceBot.Frames} bot frames took at least 4.5 s of real time", ctx =>
+        // 5 s at 60 frames a second (4997 ms measured); the 6 s cap is an estimate with room for slow frames, and 30 Hz takes 10 s.
+        s.Check(1, $"{PaceBot.Frames} bot frames took between 4.5 s and 6 s of real time", ctx =>
         {
             ctx.Log($"{PaceBot.Frames} bot frames took {_bot!.Report("wall_ms")} ms");
-            return long.Parse(_bot.Report("wall_ms")!, CultureInfo.InvariantCulture) >= 4500;
+            return long.Parse(_bot.Report("wall_ms")!, CultureInfo.InvariantCulture) is >= 4500 and <= 6000;
         })
             // About 16 at 1 ms slices; a sleep rounded up to a whole frame (a coarse system timer) would give about 1.
             .Check(1, "the bot served its connections at least 4 times a frame while it waited", ctx =>

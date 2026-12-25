@@ -55,7 +55,7 @@ public partial class ClientConnection : Node
 
     public event Action<ConnectionStatus>? StatusChanged;
 
-    /// <summary>Every message the session accepted from the server, in the order it was handed on.</summary>
+    /// <summary>Every message the session accepted from the server, in the order it was handed on, except pings it answers.</summary>
     public event Action<IMessage>? MessageReceived;
 
     public ConnectionStatus Status { get; private set; } = ConnectionStatus.Idle;

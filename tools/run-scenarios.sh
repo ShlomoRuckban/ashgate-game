@@ -11,9 +11,10 @@
 # (so a stray Quit(0) from game code doesn't count), and the log has no
 # "ERROR:" or "SCRIPT ERROR:" lines. The runner already fails on logged errors;
 # the grep is a second net. Self-tests that must fail need exit 1 and a failed
-# check in the log, so a scene that doesn't load doesn't count as "failed as
-# expected". Exit code 2 is an ERROR: the scenario couldn't set up what it
-# tests (a server child didn't start), or left a child process running.
+# check (or a timed-out wait) in the log, so a scene that doesn't load doesn't
+# count as "failed as expected". Exit code 2 is an ERROR: the scenario couldn't
+# set up what it tests (a server child didn't start), or left a child process
+# running.
 # Self-tests that must end as an ERROR need exit 2 and the runner's ERROR line.
 set -uo pipefail
 
@@ -59,7 +60,7 @@ while read -r _ name expected; do
     # A child left running also exits 2; it is never the setup error a self-test expects.
     grep -q '^\[scenario\] LEFT RUNNING: ' <<<"$log" && leftover=yes
   else
-    grep -qE "^\[scenario\] $name: FAIL \(frame [0-9]+: check failed" <<<"$log" && marker=ok
+    grep -qE "^\[scenario\] $name: FAIL \(frame [0-9]+: (check failed|timed out after)" <<<"$log" && marker=ok
   fi
 
   if [ "$code" -eq "$want" ] && [ -z "$errors" ] && [ -n "$marker" ] && [ -z "$leftover" ]; then

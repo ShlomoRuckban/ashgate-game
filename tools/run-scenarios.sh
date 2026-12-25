@@ -72,6 +72,8 @@ while read -r _ name expected; do
       echo "FAIL  $name (exit code $code, expected $want)"
     elif [ -n "$errors" ]; then
       echo "FAIL  $name (errors in the log)"
+      # The cause, leak lines included: they often come after the PASS line, and the tail below leaves them out.
+      awk '!seen[$0]++' <<<"$errors" | head -10 | sed 's/^/      /'
     elif [ "$expected" = pass ]; then
       echo "FAIL  $name (exited 0 without the runner's PASS line; did game code quit early?)"
     else
@@ -79,7 +81,7 @@ while read -r _ name expected; do
     fi
     # The run's own last lines and tagged warnings (a refusal's details are one), without child process lines or Godot's
     # exit-time leak lines, which would crowd them out of the tail; then every child process line (the runner caps those).
-    leaks='^(ERROR|WARNING): (.* at exit|Leaked instance dependency)'
+    leaks='^(ERROR|WARNING): ([0-9]+ RID allocations of type .* were leaked at exit\.$|Pages in use exist at exit in PagedAllocator: |[0-9]+ resources still in use at exit |[0-9]+ ObjectDB instances were leaked at exit |Leaked instance dependency: )'
     grep -E '^\[scenario\]|^(ERROR|SCRIPT ERROR):|^WARNING: \[' <<<"$log" | grep -vE '^\[scenario\] [a-z]+ [0-9]+ \| ' \
       | grep -vE "$leaks" | tail -20 | sed 's/^/      /'
     leaked=$(grep -cE "$leaks" <<<"$log")

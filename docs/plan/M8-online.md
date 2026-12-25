@@ -172,6 +172,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | An ENet packet size cap (M8.1b) | Deferred: Godot 4.8 exposes no setting for it; the codec refuses a packet over its kind's limit before parsing it |
 | The client's ping round trip is counted in client physics ticks, which scenarios run faster than real time (M8.1b) | M8.1c (measure it in real time, or pace the bots at real time, for the "100 ms ± 2 ticks" check) |
 | A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | M8.2e, M8.5d |
+| `DataVersion.Current` is worked out lazily on the client's main thread at its first connect. It was measured at 143 to 153 ms on a client and 179 ms on a server child, in fresh processes, so the first connect hitches about 9 frames (M8.12 review) | M8.2e (work it out during boot or behind a loading screen) |
 | The server sends no pings yet, so no server-side pong matching exists (M8.1b) | The first task whose server pings |
 | A dead body collides with enemies and gates (M4.6a, a question for SR before M8) | Assumption 15, question 12, M8.6e |
 | `GroundDrop.LandedTick` on a different clock from claims and throws (M6.2b) | M8.6a |

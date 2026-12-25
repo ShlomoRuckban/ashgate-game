@@ -102,10 +102,79 @@ public sealed class OnlineDataRefusalLogCappedScenario : OnlineScenario
                 _server!.Pump();
                 var warned = _server.Lines.Count(l => l.Contains("refused: its data version", StringComparison.Ordinal));
                 var listed = _server.Lines.Count(l => l.Contains(" files): ", StringComparison.Ordinal));
-                ctx.Log($"{_refused} refusals; server warnings {warned}, with the file digests {listed}");
-                return warned == TownServer.MaxWarnedDataVersions && listed == 1;
+                var client = ctx.LoggedContaining("this client's data version");
+                var clientListed = ctx.LoggedContaining($"this client's data version {DataVersion.Current} ({DataVersion.FileCount} files): ");
+                ctx.Log($"{_refused} refusals; server warnings {warned}, with the file digests {listed}; client warnings {client}, with the digests {clientListed}");
+                return warned == TownServer.MaxWarnedDataVersions && listed == 1 && client == Attempts && clientListed == 1;
             })
             .End(3);
+    }
+}
+
+/// <summary>
+/// After a data refusal warning window ends, a new wrong data version is warned again, with the server's file
+/// digests, although the window before it had reached the cap.
+/// </summary>
+public sealed class OnlineDataRefusalWarningsRenewScenario : OnlineScenario
+{
+    private ServerProcess? _server;
+    private ClientConnection? _client;
+    private int _refused;
+    private int _mark;
+
+    public override string Name => "online_data_refusal_warnings_renew";
+
+    private static string Version(int i) => i.ToString("x64");
+
+    private Func<ScenarioContext, bool> RefusedUpTo(int count) => _ =>
+    {
+        if (_client!.Status == ConnectionStatus.Connecting) return false;
+        if (_client.Refusal is not { Reason: HandshakeRefusal.DataVersion })
+            ScenarioContext.Fail($"attempt {_refused + 1}: status {_client.Status}, not a data version refusal");
+        if (++_refused == count) return true;
+        Connect(_refused);
+        return false;
+    };
+
+    private void Connect(int i)
+    {
+        _client!.DataVersionOverride = Version(i);
+        _client.ConnectTo("127.0.0.1", _server!.Port);
+    }
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p);
+        s.At(1, ctx =>
+            {
+                _client = AddClient(ctx, "WrongData");
+                Connect(0);
+            }, "connect with a wrong data version")
+            .WaitUntil(1, $"versions 0 to {TownServer.MaxWarnedDataVersions - 1} were refused", RefusedUpTo(TownServer.MaxWarnedDataVersions), NetSeconds * 2)
+            .At(2, _ => _mark = AskRoutine(_server!, "data_warn_window 1"), "shorten the warning window to one tick")
+            .WaitUntil(2, "the server took the shorter window", _ => RoutineReply(_server!, _mark, "data_warn_window") switch
+            {
+                null => false,
+                "ok 1" => true,
+                var other => throw new ScenarioSetupError($"data_warn_window answered '{other}'"),
+            }, NetSeconds)
+            .At(3, _ => Connect(_refused), $"connect with version {TownServer.MaxWarnedDataVersions}")
+            .WaitUntil(3, $"version {TownServer.MaxWarnedDataVersions} was refused", RefusedUpTo(TownServer.MaxWarnedDataVersions + 1), NetSeconds)
+            .At(4, _ => _server!.Send("quit"), "stop the server, so all its output is read")
+            .WaitUntil(4, "the server exited", _ =>
+            {
+                _server!.Pump();
+                return !_server.Running;
+            }, NetSeconds)
+            .Check(5, $"version {TownServer.MaxWarnedDataVersions} was warned after the window, with the file digests", ctx =>
+            {
+                _server!.Pump();
+                var line = _server.LineWith($"its data version {Version(TownServer.MaxWarnedDataVersions)} differs");
+                var listed = _server.Lines.Count(l => l.Contains(" files): ", StringComparison.Ordinal));
+                ctx.Log($"version {TownServer.MaxWarnedDataVersions}'s warning: {(line is null ? "none" : "logged")}; warnings with the digests {listed}");
+                return line is not null && line.Contains(" files): ", StringComparison.Ordinal) && listed == 2;
+            })
+            .End(5);
     }
 }
 

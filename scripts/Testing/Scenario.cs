@@ -24,6 +24,12 @@ public abstract class Scenario
     /// </summary>
     public virtual bool ExpectFailure => false;
 
+    /// <summary>
+    /// Harness self-tests that prove a setup error is reported set this to true: the runner exits 2 for them and
+    /// <c>tools/run-scenarios.sh</c> counts that, with the runner's ERROR line, as the expected result.
+    /// </summary>
+    public virtual bool ExpectSetupError => false;
+
     /// <summary>Describes the scenario's timeline. Called once before the scene loads.</summary>
     public abstract void Build(ScenarioScript script);
 

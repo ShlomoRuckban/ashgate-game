@@ -14,6 +14,7 @@
 # check in the log, so a scene that doesn't load doesn't count as "failed as
 # expected". Exit code 2 is an ERROR: the scenario couldn't set up what it
 # tests (a server child didn't start), or left a child process running.
+# Self-tests that must end as an ERROR need exit 2 and the runner's ERROR line.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -46,11 +47,14 @@ while read -r _ name expected; do
 
   want=0
   [ "$expected" = fail ] && want=1
+  [ "$expected" = error ] && want=2
   errors=""
   marker=""
   if [ "$expected" = pass ]; then
     errors=$(grep -E '^(ERROR|SCRIPT ERROR):' <<<"$log")
     grep -q "^\[scenario\] $name: PASS" <<<"$log" && marker=ok
+  elif [ "$expected" = error ]; then
+    grep -qE "^\[scenario\] $name: ERROR \(" <<<"$log" && marker=ok
   else
     grep -qE "^\[scenario\] $name: FAIL \(frame [0-9]+: check failed" <<<"$log" && marker=ok
   fi
@@ -58,6 +62,8 @@ while read -r _ name expected; do
   if [ "$code" -eq "$want" ] && [ -z "$errors" ] && [ -n "$marker" ]; then
     if [ "$expected" = fail ]; then
       echo "PASS  $name (failed as expected)"
+    elif [ "$expected" = error ]; then
+      echo "PASS  $name (setup error as expected)"
     else
       echo "PASS  $name"
     fi
@@ -65,7 +71,7 @@ while read -r _ name expected; do
     failed=$((failed + 1))
     if [ "$code" -eq 124 ]; then
       echo "FAIL  $name (timed out after ${TIMEOUT}s)"
-    elif [ "$code" -eq 2 ]; then
+    elif [ "$code" -eq 2 ] && [ "$expected" != error ]; then
       # The runner's exit code for a setup that didn't work or a child process left running: nothing was tested.
       echo "ERROR $name (setup error or a child process left running)"
     elif [ "$code" -ne "$want" ]; then
@@ -74,6 +80,8 @@ while read -r _ name expected; do
       echo "FAIL  $name (errors in the log)"
     elif [ "$expected" = pass ]; then
       echo "FAIL  $name (exited 0 without the runner's PASS line; did game code quit early?)"
+    elif [ "$expected" = error ]; then
+      echo "FAIL  $name (exited 2, but without the runner's ERROR line)"
     else
       echo "FAIL  $name (exited 1, but not from a failed check)"
     fi

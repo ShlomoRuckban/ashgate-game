@@ -192,15 +192,45 @@ public partial class ClientConnection : Node
         SetStatus(ConnectionStatus.Closed, ConnectionText.Goodbye(bye));
     }
 
+#if DEBUG
+    /// <summary>
+    /// Test only: sends, polls and hands on what is due between two ticks (a paced bot calls it while it waits for its
+    /// next frame), so the test conditions' delay isn't rounded up to whole frames. Disconnects wait for the next tick.
+    /// </summary>
+    public void Service()
+    {
+        if (_peer is null || _session is null) return;
+        Exchange();
+    }
+#endif
+
     public override void _PhysicsProcess(double delta)
     {
         if (_peer is null || _session is null) return;
         _tick++;
+        Exchange();
+        if (_peer is null) return;
+        if (_serverGone) OnServerDisconnected();
+        // A connect that fails emits no signal: ENet just closes, so the status says it.
+        else if (!_transportUp && _peer.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Disconnected) OnConnectionFailed();
+        if (_peer is null) return;
+        _log!.Flush(_tick);
+        if (Status == ConnectionStatus.Connecting && Time.GetTicksMsec() - _helloSentMs > (ulong)AnswerTimeoutMs)
+        {
+            GD.Print($"{Tag} no answer from the server within {AnswerTimeoutMs / 1000} s");
+            Close();
+            SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
+        }
+    }
+
+    /// <summary>Sends what is due, polls ENet and hands on the packets that arrived (and, under test conditions, those now due).</summary>
+    private void Exchange()
+    {
 #if DEBUG
         // Before the poll, so what is due goes out in it.
         ReleaseOut(all: false);
 #endif
-        _peer.Poll();
+        _peer!.Poll();
         // ENet stores the packets and closes on a drop within the poll, so the packets still queued are read first.
         while (_peer is not null && _peer.GetAvailablePacketCount() > 0)
         {
@@ -221,18 +251,6 @@ public partial class ClientConnection : Node
         // Once the server is gone, what the test conditions still hold is handed on at once, so its goodbye isn't lost.
         ReleaseIn(all: _serverGone);
 #endif
-        if (_peer is null) return;
-        if (_serverGone) OnServerDisconnected();
-        // A connect that fails emits no signal: ENet just closes, so the status says it.
-        else if (!_transportUp && _peer.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Disconnected) OnConnectionFailed();
-        if (_peer is null) return;
-        _log!.Flush(_tick);
-        if (Status == ConnectionStatus.Connecting && Time.GetTicksMsec() - _helloSentMs > (ulong)AnswerTimeoutMs)
-        {
-            GD.Print($"{Tag} no answer from the server within {AnswerTimeoutMs / 1000} s");
-            Close();
-            SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
-        }
     }
 
     public override void _ExitTree()

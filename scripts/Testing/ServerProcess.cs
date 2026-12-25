@@ -267,6 +267,11 @@ public enum BotOutcome
     Passed,
     /// <summary>Exited with code 1 after its routine's FAIL line.</summary>
     Failed,
+    /// <summary>
+    /// Couldn't set up its routine: the routine's ERROR line with exit code 2, or the runner's own refusal before any
+    /// routine ran (<c>[bot] FAIL (...)</c>: a bad argument, an unknown routine). Nothing was tested.
+    /// </summary>
+    SetupError,
     /// <summary>Ended any other way: killed, crashed, or exited without its routine's verdict. Never a pass.</summary>
     Gone,
 }
@@ -279,6 +284,9 @@ public enum BotOutcome
 public sealed class BotProcess : ChildProcess
 {
     public const string ReportPrefix = "[bot] report ";
+
+    /// <summary>The runner's refusal before any routine runs.</summary>
+    private const string AbortPrefix = BotArgs.Tag + " FAIL (";
 
     /// <summary>
     /// How long a bot that exited without a verdict line read yet counts as still running: its last output can reach
@@ -319,6 +327,9 @@ public sealed class BotProcess : ChildProcess
             var code = ExitCode;
             if (code == 0 && _verdict?.Contains(": PASS (", StringComparison.Ordinal) == true) return BotOutcome.Passed;
             if (code == 1 && _verdict?.Contains(": FAIL (", StringComparison.Ordinal) == true) return BotOutcome.Failed;
+            if ((code == 2 && _verdict?.Contains(": ERROR (", StringComparison.Ordinal) == true)
+                || (code == 1 && _verdict?.StartsWith(AbortPrefix, StringComparison.Ordinal) == true))
+                return BotOutcome.SetupError;
             // A bot this run killed has nothing more to say.
             if (_verdict is null && code != -1)
             {
@@ -335,6 +346,7 @@ public sealed class BotProcess : ChildProcess
         BotOutcome.Running => $"bot {Pid} ({Routine}) is running",
         BotOutcome.Passed => $"bot {Pid} ({Routine}) passed",
         BotOutcome.Failed => $"bot {Pid} ({Routine}) failed: {_verdict}",
+        BotOutcome.SetupError => $"bot {Pid} ({Routine}) couldn't set up its routine: {_verdict}",
         _ => $"bot {Pid} ({Routine}) is gone (exit code {ExitCode}) without passing; last lines: {Tail()}",
     };
 
@@ -343,13 +355,14 @@ public sealed class BotProcess : ChildProcess
     /// the routine doesn't connect) under <paramref name="conditions"/>. Null with <paramref name="error"/> when the
     /// process can't be started (a setup error).
     /// </summary>
-    public static BotProcess? Start(string routine, out string? error, int? port = null, Ashgate.Online.Testing.NetworkConditions? conditions = null)
+    public static BotProcess? Start(string routine, out string? error, int? port = null, Ashgate.Online.Testing.NetworkConditions? conditions = null,
+        int? parentPid = null)
     {
         var args = new List<string> { BotArgs.Bot, routine };
         if (port is { } p) args.AddRange([BotArgs.Connect, $"127.0.0.1:{p}"]);
         if (conditions is { IsNone: false }) args.AddRange(conditions.ToArgs());
-        args.AddRange([Ashgate.Online.OnlineArgs.ExitWithParent, OS.GetProcessId().ToString()]);
-        // Its scenario runner needs one physics tick per frame, like every scenario run.
+        args.AddRange([Ashgate.Online.OnlineArgs.ExitWithParent, (parentPid ?? OS.GetProcessId()).ToString()]);
+        // Its scenario runner needs one physics tick per frame, like every scenario run; it paces itself to real time.
         var launched = Launch("bot", ["--fixed-fps", "60"], args, out error);
         if (launched is not { } l) return null;
         var process = new BotProcess(l.Pid, routine, l.Stdio, l.Stderr);
@@ -368,7 +381,9 @@ public sealed class BotProcess : ChildProcess
             else _reports[rest[..space]] = rest[(space + 1)..];
         }
         else if (line.StartsWith($"{BotArgs.Tag} {Routine}: PASS (", StringComparison.Ordinal)
-            || line.StartsWith($"{BotArgs.Tag} {Routine}: FAIL (", StringComparison.Ordinal))
+            || line.StartsWith($"{BotArgs.Tag} {Routine}: FAIL (", StringComparison.Ordinal)
+            || line.StartsWith($"{BotArgs.Tag} {Routine}: ERROR (", StringComparison.Ordinal)
+            || line.StartsWith(AbortPrefix, StringComparison.Ordinal))
         {
             _verdict ??= line;
         }
@@ -414,13 +429,17 @@ public static class ScenarioChildren
         Processes.Select(p => p.FirstEngineError is { } line ? $"{p.Kind} {p.Pid}: {line}" : null)
             .FirstOrDefault(e => e is not null);
 
-    /// <summary>The first bot that failed or went away without its scenario allowing it, described, or null.</summary>
-    public static string? FirstEndedBot()
+    /// <summary>
+    /// The first bot that failed, went away or couldn't set up without its scenario allowing it, described, and whether
+    /// it was a setup error (the scenario then ends as an ERROR); null when none.
+    /// </summary>
+    public static (string Description, bool Setup)? FirstEndedBot()
     {
         foreach (var p in Processes)
         {
             if (p is not BotProcess { MayEndEarly: false } bot || bot.Running) continue;
-            if (bot.Outcome is BotOutcome.Failed or BotOutcome.Gone) return bot.Describe();
+            if (bot.Outcome is BotOutcome.Failed or BotOutcome.Gone or BotOutcome.SetupError)
+                return (bot.Describe(), bot.Outcome == BotOutcome.SetupError);
         }
         return null;
     }

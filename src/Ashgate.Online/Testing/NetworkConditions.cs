@@ -88,8 +88,9 @@ public sealed record NetworkConditions(int OneWayDelayMs, int JitterMs, double U
 /// <summary>
 /// One direction of a test link under <see cref="NetworkConditions"/>: packets go in with their delivery and channel
 /// and come out when they are due. Ordered packets (reliable and unreliable-ordered) leave in the order they came in
-/// on their channel, as ENet keeps them; unreliable ones may overtake. Deterministic: the drop choices depend only on
-/// the seed and how many unreliable packets came before, the jitter only on the seed and how many packets came before.
+/// on their channel, as ENet keeps them; unreliable ones may overtake. The choices are seeded: a drop depends only on
+/// the seed and how many unreliable packets came before, a jitter only on the seed and how many packets came before.
+/// The due times come from the caller's clock (real time in the game), so when a packet leaves is not repeatable.
 /// </summary>
 public sealed class ConditionedLink<T>
 {
@@ -136,9 +137,11 @@ public sealed class ConditionedLink<T>
             var span = _conditions.JitterMs * 1000L;
             delayUs += (long)(_jitterRng.NextDouble() * (2 * span + 1)) - span;
         }
+        // A jitter larger than the delay is cut at no delay, so such a link's spread is lopsided.
         var due = nowUs + Math.Max(delayUs, 0);
         if (delivery != PacketDelivery.Unreliable)
         {
+            // Unreliable-ordered packets wait behind the channel's reliable ones here; ENet would drop a stale one instead.
             if (_lastOrderedDue.TryGetValue(channel, out var last)) due = Math.Max(due, last);
             _lastOrderedDue[channel] = due;
         }

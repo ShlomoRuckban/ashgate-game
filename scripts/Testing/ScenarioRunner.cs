@@ -21,8 +21,24 @@ public partial class ScenarioRunner : Node
 {
     private static readonly string Tag = IsBotRun ? BotArgs.Tag : "[scenario]";
 
-    /// <summary>A bot's frame cap: real time is what its network conditions and ping measure, so it needn't spin a core.</summary>
-    private const int BotMaxFps = 240;
+    /// <summary>
+    /// A bot's frame time (60 Hz, like the server). <c>--fixed-fps</c> skips the engine's frame delay, so a bot paces
+    /// itself to real time; otherwise it would spin a core and tick about ten times faster than the server.
+    /// </summary>
+    private const ulong BotFrameUsec = 1_000_000 / 60;
+
+    /// <summary>The slice a bot sleeps between services of its connections while it waits for its next frame.</summary>
+    private const ulong BotSliceUsec = 1000;
+
+    /// <summary>
+    /// Called in a bot run while it waits for its next frame, about once a millisecond, so its connections can send and
+    /// hand on packets as they come due instead of once a frame (debug glue, see <c>ClientConnection.Service</c>).
+    /// </summary>
+    public static event Action? BetweenFrames;
+
+    private bool _botRun;
+    private ulong _nextFrameUsec;
+    private ShortSleep? _sleep;
 
     /// <summary>Frames to wait for the scenario's scene before giving up.</summary>
     private const int LoadTimeoutFrames = 600;
@@ -82,7 +98,7 @@ public partial class ScenarioRunner : Node
             try
             {
                 foreach (var s in Scenario.All())
-                    GD.Print($"SCENARIO {s.Name} {(s.ExpectFailure ? "fail" : "pass")}");
+                    GD.Print($"SCENARIO {s.Name} {(s.ExpectSetupError ? "error" : s.ExpectFailure ? "fail" : "pass")}");
                 GetTree().Quit(0);
             }
             catch (Exception e)
@@ -136,8 +152,10 @@ public partial class ScenarioRunner : Node
 
         if (botRun)
         {
-            Engine.MaxFps = BotMaxFps;
-            // A bot outlives no scenario: it ends when the run that started it does.
+            _botRun = true;
+            _sleep = new ShortSleep();
+            if (!_sleep.Fine) GD.Print($"{Tag} no high-resolution timer: a bot serves its connections once a frame");
+            // A bot outlives no scenario: it ends when the run that started it does (checked once a frame).
             if (Ashgate.Online.OnlineArgs.ParentPid(args) is { } parentPid)
             {
                 try
@@ -206,6 +224,7 @@ public partial class ScenarioRunner : Node
 
     public override void _PhysicsProcess(double delta)
     {
+        if (_botRun && _phase is Phase.Loading or Phase.Running) PaceBotFrame();
         ScenarioChildren.PumpAll();
         if (_parent is { HasExited: true } && _phase is Phase.Loading or Phase.Running)
         {
@@ -260,6 +279,20 @@ public partial class ScenarioRunner : Node
         }
     }
 
+    /// <summary>Waits until this bot frame's real-time start, serving its connections meanwhile.</summary>
+    private void PaceBotFrame()
+    {
+        var now = Time.GetTicksUsec();
+        // Too far behind (a slow load) starts the clock again instead of racing to catch up.
+        if (_nextFrameUsec == 0 || now > _nextFrameUsec + 10 * BotFrameUsec) _nextFrameUsec = now;
+        while ((now = Time.GetTicksUsec()) < _nextFrameUsec)
+        {
+            BetweenFrames?.Invoke();
+            _sleep!.Sleep(Math.Min(BotSliceUsec, _nextFrameUsec - now));
+        }
+        _nextFrameUsec += BotFrameUsec;
+    }
+
     private void RunFrame()
     {
         _lastProcessFrame = Engine.GetProcessFrames();
@@ -278,7 +311,9 @@ public partial class ScenarioRunner : Node
         }
         if (ScenarioChildren.FirstEndedBot() is { } endedBot)
         {
-            Finish(false, $"frame {ctx.Frame}: {BotEndedCheck} ({endedBot})");
+            // A bot that couldn't set up tested nothing, so neither did this scenario.
+            if (endedBot.Setup) Finish(Outcome.Error, $"frame {ctx.Frame}: a bot couldn't set up its routine ({endedBot.Description})");
+            else Finish(false, $"frame {ctx.Frame}: {BotEndedCheck} ({endedBot.Description})");
             return;
         }
 
@@ -440,6 +475,8 @@ public partial class ScenarioRunner : Node
         // Before anything that awaits, so a child is stopped even if this run is cut short now.
         var (leftRunning, childError) = ScenarioChildren.StopAll();
         _parent?.Dispose();
+        _sleep?.Dispose();
+        _sleep = null;
         _parent = null;
 
         foreach (var action in _held) SendAction(action, false);

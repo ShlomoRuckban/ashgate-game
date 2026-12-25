@@ -34,6 +34,7 @@ public abstract class OnlineBotScenario : OnlineScenario
         {
             var b = bot();
             if (b.Report(key) is not null) return true;
+            if (b.Outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe()}, before it reported {key}");
             if (b.Outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe()}, before it reported {key}");
             return false;
         }, seconds);
@@ -219,6 +220,101 @@ public sealed class SelftestOnlineBotErrorScenario : OnlineBotScenario
             b.MayEndEarly = true;
         });
         s.WaitUntil(0, "the bot ended", _ => _bot!.Outcome != BotOutcome.Running, BootSeconds)
+            .End(1);
+    }
+}
+
+/// <summary>A bot runs paced to real time: 300 frames take at least 4.5 s (5 s at 60 frames a second).</summary>
+public sealed class OnlineBotPacingScenario : OnlineBotScenario
+{
+    private BotProcess? _bot;
+
+    public override string Name => "online_bot_pacing";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "pace", b => _bot = b);
+        WaitForReport(s, 0, () => _bot!, "wall_ms");
+        s.Check(1, $"{PaceBot.Frames} bot frames took at least 4.5 s of real time", ctx =>
+        {
+            ctx.Log($"{PaceBot.Frames} bot frames took {_bot!.Report("wall_ms")} ms");
+            return long.Parse(_bot.Report("wall_ms")!, CultureInfo.InvariantCulture) >= 4500;
+        })
+            // About 16 at 1 ms slices; a sleep rounded up to a whole frame (a coarse system timer) would give about 1.
+            .Check(1, "the bot served its connections at least 4 times a frame while it waited", ctx =>
+            {
+                ctx.Log($"{_bot!.Report("services")} services between {PaceBot.Frames} frames");
+                return long.Parse(_bot.Report("services")!, CultureInfo.InvariantCulture) >= 4 * PaceBot.Frames;
+            });
+        WaitForPass(s, 1, () => _bot!);
+        s.End(2);
+    }
+}
+
+/// <summary>A bot stops on its own when its parent process exits: its routine fails with the parent's exit, and its process is gone.</summary>
+public sealed class OnlineBotParentExitScenario : OnlineBotScenario
+{
+    private int _parentPid = -1;
+    private BotProcess? _bot;
+
+    public override string Name => "online_bot_parent_exit";
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, _ =>
+        {
+            // A stand-in parent that only waits: killing it plays a test run killed from outside.
+            _parentPid = OperatingSystem.IsWindows()
+                ? OS.CreateProcess("C:/Windows/System32/waitfor.exe", ["/t", "300", "AshgateScenarioNeverSignalled"])
+                : OS.CreateProcess("sleep", ["300"]);
+            if (_parentPid <= 0) ScenarioContext.SetupError("could not start the stand-in parent");
+            ScenarioChildren.AddOther(_parentPid, "stand-in parent");
+            _bot = BotProcess.Start("idle", out var error, parentPid: _parentPid);
+            if (_bot is null) ScenarioContext.SetupError(error ?? "the bot did not start");
+            _bot.MayEndEarly = true;
+        }, "start an idle bot whose parent is a stand-in process");
+        WaitForReport(s, 0, () => _bot!, "started");
+        s.At(1, _ => ScenarioChildren.Kill(_parentPid), "kill the stand-in parent")
+            .WaitUntil(1, "the bot ended", _ => _bot!.Outcome != BotOutcome.Running, NetSeconds)
+            .Check(2, "it ended because its parent exited", ctx =>
+            {
+                ctx.Log(_bot!.Describe());
+                return _bot.Outcome == BotOutcome.Failed && _bot.Verdict!.Contains($"the parent process {_parentPid} exited", StringComparison.Ordinal);
+            })
+            .Check(2, "the bot process is gone", _ => ChildProcess.IsGone(_bot!.Pid))
+            .End(2);
+    }
+}
+
+/// <summary>Expected to fail: a bot that quits with exit code 0 but without its routine's verdict is gone, not a pass.</summary>
+public sealed class SelftestOnlineBotQuitEarlyScenario : OnlineBotScenario
+{
+    private BotProcess? _bot;
+
+    public override string Name => "selftest_online_bot_quit_early";
+    public override bool ExpectFailure => true;
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "quit_early", b => _bot = b);
+        // Only the harness's own check can end this before the timeout, with "is gone (exit code 0)".
+        s.WaitUntil(0, "nothing (the harness fails the scenario first)", _ => false, BootSeconds)
+            .End(1);
+    }
+}
+
+/// <summary>Expected to end as an ERROR: a bot that can't set up its routine (here, no server to connect to) makes its scenario a setup error.</summary>
+public sealed class SelftestOnlineBotSetupErrorScenario : OnlineBotScenario
+{
+    private BotProcess? _bot;
+
+    public override string Name => "selftest_online_bot_setup_error";
+    public override bool ExpectSetupError => true;
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "walk_path", b => _bot = b);
+        s.WaitUntil(0, "nothing (the harness ends the scenario first)", _ => false, BootSeconds)
             .End(1);
     }
 }

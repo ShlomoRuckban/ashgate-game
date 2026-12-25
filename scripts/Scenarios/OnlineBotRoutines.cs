@@ -26,6 +26,10 @@ public abstract class OnlineBotRoutine : BotRoutine
             var (host, port) = Server();
             Client = new ClientConnection { Name = "BotClient", Conditions = Conditions() };
             ctx.Scene.AddChild(Client);
+            // Served between paced frames too, so delays and pings aren't rounded to whole frames.
+            Action service = Client.Service;
+            ScenarioRunner.BetweenFrames += service;
+            Client.TreeExiting += () => ScenarioRunner.BetweenFrames -= service;
             Client.ConnectTo(host, port);
         }, "connect to the server")
         .WaitUntil(frame, "the bot is welcomed", _ => Client!.Status is ConnectionStatus.Connected
@@ -180,6 +184,40 @@ public sealed class IdleBot : BotRoutine
         .At(0, _ => Report("started", "idle"), "report the start")
         .WaitUntil(1, "nothing (killed before this times out)", _ => false, 60)
         .End(1);
+}
+
+/// <summary>Runs 300 frames and reports how long they took in real time, for the check that a bot is paced.</summary>
+public sealed class PaceBot : BotRoutine
+{
+    public const int Frames = 300;
+    private ulong _startMs;
+
+    public override string Name => "pace";
+
+    private int _services;
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _startMs = Time.GetTicksMsec();
+            ScenarioRunner.BetweenFrames += () => _services++;
+        }, "note the start and count the services between frames")
+        .At(Frames, _ =>
+        {
+            Report("wall_ms", (Time.GetTicksMsec() - _startMs).ToString(CultureInfo.InvariantCulture));
+            Report("services", _services.ToString(CultureInfo.InvariantCulture));
+        }, "report the wall time and the services")
+        .End(Frames);
+}
+
+/// <summary>Quits with exit code 0 on frame 1, without its routine's verdict, for the self-test that such a bot isn't a pass.</summary>
+public sealed class QuitEarlyBot : BotRoutine
+{
+    public override string Name => "quit_early";
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, ctx => ctx.Tree.Quit(0), "quit without a verdict")
+        .End(30);
 }
 
 /// <summary>Logs one engine error, for the self-test that a bot's engine error fails its scenario.</summary>

@@ -11,8 +11,9 @@ namespace Ashgate.Online.Testing;
 /// </summary>
 public sealed record NetworkConditions(int OneWayDelayMs, int JitterMs, double UnreliableDropRate, ulong Seed)
 {
-    public const int MaxDelayMs = 5000;
-    public const int MaxJitterMs = 5000;
+    // A round trip at both caps (8 s) stays under the client's default 10 s answer timeout.
+    public const int MaxDelayMs = 2000;
+    public const int MaxJitterMs = 2000;
 
     public const string DelayArg = "--net-delay";
     public const string JitterArg = "--net-jitter";

@@ -18,6 +18,9 @@ public static class BotArgs
     public const string Connect = "--connect";
     public const string Tag = "[bot]";
 
+    /// <summary>The line a scenario writes to a bot's standard input to stop it at its next frame.</summary>
+    public const string StopLine = "stop";
+
     public static bool IsBotRun(IReadOnlyList<string> args) => args.Contains(Bot);
 
     /// <summary>The server to connect to; null with no <c>--connect</c> (<paramref name="error"/> null) or a bad one (<paramref name="error"/> set).</summary>

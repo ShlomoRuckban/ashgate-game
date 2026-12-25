@@ -27,7 +27,7 @@ public abstract class OnlineBotScenario : OnlineScenario
 
     /// <summary>
     /// Waits until the bot reports <paramref name="key"/>. A bot that ends first fails the wait at once with what
-    /// happened to it (gone is never a pass).
+    /// happened to it (gone is never a pass); a bot that never reports (it didn't boot) is a setup ERROR at the timeout.
     /// </summary>
     protected static ScenarioScript WaitForReport(ScenarioScript s, int frame, Func<BotProcess> bot, string key, double seconds = BootSeconds) =>
         s.WaitUntil(frame, $"the bot reported {key}", _ =>
@@ -37,7 +37,7 @@ public abstract class OnlineBotScenario : OnlineScenario
             if (b.Outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe()}, before it reported {key}");
             if (b.Outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe()}, before it reported {key}");
             return false;
-        }, seconds);
+        }, seconds, setup: true);
 
     /// <summary>Waits until the bot exits on its own and checks that it passed.</summary>
     protected static ScenarioScript WaitForPass(ScenarioScript s, int frame, Func<BotProcess> bot) =>
@@ -107,15 +107,19 @@ public sealed class OnlineBotDelayScenario : OnlineBotScenario
         s.Check(2, $"each bot measured {PingRttBot.Pings} round trips", _ =>
                 Numbers(_plain!.Report("rtt_ms")).Length == PingRttBot.Pings && Numbers(_delayed!.Report("rtt_ms")).Length == PingRttBot.Pings)
             .Check(2, "the delayed bot's link says 50 ms of one-way delay", _ => _delayed!.LineWith("test link conditions: delay 50 ms") is not null)
+            .Check(2, "neither bot handed a message on between its frames (only on a tick, as a real client)", _ =>
+                _plain!.Report("handed_between_frames") == "0" && _delayed!.Report("handed_between_frames") == "0")
             .Check(2, "no delayed round trip is under the 100 ms the delay adds", _ => Numbers(_delayed!.Report("rtt_ms")).Min() >= 100)
-            .Check(2, "the delayed bot's median ping is 100 ms ± 2 ticks", _ => Math.Abs(PingRttBot.Median(Numbers(_delayed!.Report("rtt_ms"))) - 100) <= 2 * TickMs)
-            .Check(2, "the 50 ms one-way delay adds 100 ms ± 2 ticks to the median round trip", ctx =>
+            .At(2, ctx =>
             {
-                var plain = PingRttBot.Median(Numbers(_plain!.Report("rtt_ms")));
-                var delayed = PingRttBot.Median(Numbers(_delayed!.Report("rtt_ms")));
-                ctx.Log($"median round trip {delayed:0.0} ms delayed, {plain:0.0} ms without delay (the server's own tick is in both)");
-                return Math.Abs(delayed - plain - 100) <= 2 * TickMs;
-            });
+                var plain = Numbers(_plain!.Report("rtt_ms"));
+                var delayed = Numbers(_delayed!.Report("rtt_ms"));
+                ctx.Measured($"median round trip {PingRttBot.Median(delayed):0.0} ms delayed (max {delayed.Max():0.0}), "
+                    + $"{PingRttBot.Median(plain):0.0} ms without delay (max {plain.Max():0.0}); bounds 100 ± {2 * TickMs:0.0} ms");
+            }, "print both medians")
+            .Check(2, "the delayed bot's median ping is 100 ms ± 2 ticks", _ => Math.Abs(PingRttBot.Median(Numbers(_delayed!.Report("rtt_ms"))) - 100) <= 2 * TickMs)
+            .Check(2, "the 50 ms one-way delay adds 100 ms ± 2 ticks to the median round trip", _ =>
+                Math.Abs(PingRttBot.Median(Numbers(_delayed!.Report("rtt_ms"))) - PingRttBot.Median(Numbers(_plain!.Report("rtt_ms"))) - 100) <= 2 * TickMs);
         WaitForPass(s, 2, () => _plain!);
         WaitForPass(s, 3, () => _delayed!);
         s.End(4);
@@ -182,6 +186,68 @@ public sealed class OnlineBotKilledScenario : OnlineBotScenario
             .Check(3, "it never printed its routine's verdict or its last report", _ => _bot!.Verdict is null && _bot.Report("ended") is null)
             .Check(3, "the bot process is gone", _ => ChildProcess.IsGone(_bot!.Pid))
             .End(3);
+    }
+}
+
+/// <summary>
+/// The server quits under a connected bot: the bot's connection ends as lost with the server's shutdown goodbye, the
+/// bot passes its routine, and no child logs an engine error.
+/// </summary>
+public sealed class OnlineBotServerQuitsScenario : OnlineBotScenario
+{
+    private ServerProcess? _server;
+    private BotProcess? _bot;
+
+    public override string Name => "online_bot_server_quits";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p);
+        StartBot(s, 1, "hold", b => _bot = b, () => _server!.Port);
+        WaitForReport(s, 1, () => _bot!, "connected");
+        s.At(2, _ => _server!.Send("quit"), "tell the server to quit");
+        WaitForReport(s, 2, () => _bot!, "goodbye");
+        s.Check(3, "the bot's connection ended as lost, with the server's shutdown goodbye", ctx =>
+            {
+                ctx.Log($"bot ended {_bot!.Report("ended")}, goodbye {_bot.Report("goodbye")}");
+                return _bot.Report("ended") == nameof(Ashgate.Online.ConnectionStatus.Lost)
+                    && _bot.Report("goodbye") == nameof(Ashgate.Online.Protocol.DisconnectReason.ServerShutdown);
+            });
+        WaitForPass(s, 3, () => _bot!);
+        s.WaitUntil(4, "the server process exited", _ => !OS.IsProcessRunning(_server!.Pid), NetSeconds)
+            .End(5);
+    }
+}
+
+/// <summary>Expected to fail: a bot whose routine fails as the scenario ends (its FAIL line read only while it shuts down) fails the scenario.</summary>
+public sealed class SelftestOnlineBotFailAtEndScenario : OnlineBotScenario
+{
+    private BotProcess? _bot;
+
+    public override string Name => "selftest_online_bot_fail_at_end";
+    public override bool ExpectFailure => true;
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "fail_at_end", b => _bot = b);
+        WaitForReport(s, 0, () => _bot!, "x");
+        s.End(1);
+    }
+}
+
+/// <summary>Expected to end as an ERROR: a bot that never reports what its scenario waits for (here, a key it never sends) is a setup error at the timeout.</summary>
+public sealed class SelftestOnlineBotNeverReportsScenario : OnlineBotScenario
+{
+    private BotProcess? _bot;
+
+    public override string Name => "selftest_online_bot_never_reports";
+    public override bool ExpectSetupError => true;
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "idle", b => _bot = b);
+        WaitForReport(s, 0, () => _bot!, "never_sent", seconds: 5);
+        s.End(1);
     }
 }
 
@@ -275,7 +341,8 @@ public sealed class OnlineBotParentExitScenario : OnlineBotScenario
         }, "start an idle bot whose parent is a stand-in process");
         WaitForReport(s, 0, () => _bot!, "started");
         s.At(1, _ => ScenarioChildren.Kill(_parentPid), "kill the stand-in parent")
-            .WaitUntil(1, "the bot ended", _ => _bot!.Outcome != BotOutcome.Running, NetSeconds)
+            // Its process, not only its verdict: the FAIL line is read before the bot has shut down.
+            .WaitUntil(1, "the bot ended", _ => !_bot!.Running, NetSeconds)
             .Check(2, "it ended because its parent exited", ctx =>
             {
                 ctx.Log(_bot!.Describe());

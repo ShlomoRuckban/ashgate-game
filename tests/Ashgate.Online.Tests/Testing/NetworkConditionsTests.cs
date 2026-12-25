@@ -182,9 +182,9 @@ public class NetworkConditionsTests
 
     [Theory]
     [InlineData("--net-delay", "-1")]
-    [InlineData("--net-delay", "5001")]
+    [InlineData("--net-delay", "2001")]
     [InlineData("--net-delay", "fast")]
-    [InlineData("--net-jitter", "5001")]
+    [InlineData("--net-jitter", "2001")]
     [InlineData("--net-drop", "1.01")]
     [InlineData("--net-drop", "-0.1")]
     [InlineData("--net-drop", "NaN")]
@@ -205,7 +205,8 @@ public class NetworkConditionsTests
     }
 
     [Theory]
-    [InlineData("--net-delay", "5000")]
+    [InlineData("--net-delay", "2000")]
+    [InlineData("--net-jitter", "2000")]
     [InlineData("--net-jitter", "0")]
     [InlineData("--net-drop", "1")]
     [InlineData("--net-drop", "0")]
@@ -214,4 +215,8 @@ public class NetworkConditionsTests
         Assert.NotNull(NetworkConditions.Parse([flag, value], out var error));
         Assert.Null(error);
     }
+
+    [Fact]
+    public void A_round_trip_at_the_caps_stays_under_the_answer_timeout() =>
+        Assert.True(2 * (NetworkConditions.MaxDelayMs + NetworkConditions.MaxJitterMs) < Ashgate.Online.Hosting.ClientConfig.DefaultAnswerTimeoutMs);
 }

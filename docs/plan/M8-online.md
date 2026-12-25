@@ -171,6 +171,8 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | The dead-connection timeout (10 s, assumption 5) on the servers: ENet's own peer timeout is not tuned yet (M8.1b) | M8.5d |
 | An ENet packet size cap (M8.1b) | Deferred: Godot 4.8 exposes no setting for it; the codec refuses a packet over its kind's limit before parsing it |
 | The client's ping round trip is counted in client physics ticks, which scenarios run faster than real time (M8.1b) | M8.1c (measure it in real time, or pace the bots at real time, for the "100 ms ± 2 ticks" check) |
+| `online_bot_drop` sends 200 unreliable probes the server refuses, in about 1 s, next to 100 pings: re-check it against the per-peer packet rate limit (M8.1c) | M8.5d |
+| `online_bot_drop`'s unreliable traffic is probe pings the server refuses, since every message kind travels reliable so far: replace them with the first real unreliable kind (M8.1c) | The first task that adds an unreliable message kind |
 | A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | M8.2e, M8.5d |
 | The server sends no pings yet, so no server-side pong matching exists (M8.1b) | The first task whose server pings |
 | A dead body collides with enemies and gates (M4.6a, a question for SR before M8) | Assumption 15, question 12, M8.6e |

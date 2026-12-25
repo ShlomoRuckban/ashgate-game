@@ -67,6 +67,7 @@ while read -r _ name expected; do
     else
       echo "PASS  $name"
     fi
+    grep -E '^\[scenario\] frame [0-9]+: measured: ' <<<"$log" | sed 's/^\[scenario\] frame [0-9]*: /      /'
   else
     failed=$((failed + 1))
     if [ "$code" -eq 124 ]; then

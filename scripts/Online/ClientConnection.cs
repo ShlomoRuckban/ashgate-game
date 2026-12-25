@@ -93,6 +93,10 @@ public partial class ClientConnection : Node
     private ConditionedLink<Held>? _inLink;
     private readonly List<Held> _due = [];
 
+    // Read by Service between ticks, stamped with their arrival, and handed to the session on the next tick.
+    private readonly List<(Held Packet, ulong ArrivedUs)> _arrived = [];
+    private bool _servicing;
+
     private readonly record struct Held(int From, byte[] Packet, int Channel, PacketDelivery Delivery);
 
     /// <summary>Test only: unreliable packets that went through <see cref="Conditions"/>, and those it dropped, both ways.</summary>
@@ -140,6 +144,7 @@ public partial class ClientConnection : Node
         _pingSentUs.Clear();
         RoundTripMs = null;
 #if DEBUG
+        _arrived.Clear();
         _outLink = Conditions is { IsNone: false } c ? new ConditionedLink<Held>(c, 1) : null;
         _inLink = Conditions is { IsNone: false } d ? new ConditionedLink<Held>(d, 2) : null;
         if (Conditions is { IsNone: false }) GD.Print($"{Tag} test link conditions: {Conditions}");
@@ -194,13 +199,33 @@ public partial class ClientConnection : Node
 
 #if DEBUG
     /// <summary>
-    /// Test only: sends, polls and hands on what is due between two ticks (a paced bot calls it while it waits for its
-    /// next frame), so the test conditions' delay isn't rounded up to whole frames. Disconnects wait for the next tick.
+    /// Test only: sends what is due and polls between two ticks (a paced bot calls it while it waits for its next
+    /// frame), so the test conditions' delay isn't rounded up to whole frames. What arrives is stamped with its arrival
+    /// time (for <see cref="RoundTripMs"/>) and handed to the session on the next tick, as a real client reads it.
+    /// Disconnects wait for the next tick too.
     /// </summary>
     public void Service()
     {
-        if (_peer is null || _session is null) return;
-        Exchange();
+        if (_peer is null || _session is null || _serverGone) return;
+        _servicing = true;
+        try
+        {
+            Exchange();
+        }
+        finally
+        {
+            _servicing = false;
+        }
+    }
+
+    private void HandOnArrived()
+    {
+        if (_arrived.Count == 0) return;
+        // Copied: a handler may quit or reconnect, which clears the list.
+        var arrived = _arrived.ToArray();
+        _arrived.Clear();
+        foreach (var (h, arrivedUs) in arrived)
+            if (_session is not null) OnPacket(h.From, h.Packet, h.Channel, h.Delivery, arrivedUs);
     }
 #endif
 
@@ -208,6 +233,10 @@ public partial class ClientConnection : Node
     {
         if (_peer is null || _session is null) return;
         _tick++;
+#if DEBUG
+        HandOnArrived();
+        if (_peer is null) return;
+#endif
         Exchange();
         if (_peer is null) return;
         if (_serverGone) OnServerDisconnected();
@@ -244,8 +273,13 @@ public partial class ClientConnection : Node
                 _inLink.Submit(new Held(from, packet, channel, delivery), delivery, channel, (long)Time.GetTicksUsec());
                 continue;
             }
+            if (_servicing)
+            {
+                _arrived.Add((new Held(from, packet, channel, delivery), Time.GetTicksUsec()));
+                continue;
+            }
 #endif
-            OnPacket(from, packet, channel, delivery);
+            OnPacket(from, packet, channel, delivery, Time.GetTicksUsec());
         }
 #if DEBUG
         // Once the server is gone, what the test conditions still hold is handed on at once, so its goodbye isn't lost.
@@ -292,7 +326,7 @@ public partial class ClientConnection : Node
         if (state == ClientState.Lost) SetStatus(ConnectionStatus.Lost, ConnectionText.Lost);
     }
 
-    private void OnPacket(int id, byte[] packet, int channel, PacketDelivery delivery)
+    private void OnPacket(int id, byte[] packet, int channel, PacketDelivery delivery, ulong arrivedUs)
     {
         if (_session is null || id != ServerId) return;
         var outcome = _session.Receive(packet, channel, delivery, _tick);
@@ -313,7 +347,7 @@ public partial class ClientConnection : Node
                 SetStatus(_session.State == ClientState.Refused ? ConnectionStatus.Refused : ConnectionStatus.Lost, ConnectionText.Goodbye(bye));
                 break;
             case Pong pong when _pingSentUs.Remove(pong.Sequence, out var sentUs):
-                RoundTripMs = (Time.GetTicksUsec() - sentUs) / 1000.0;
+                RoundTripMs = (arrivedUs - sentUs) / 1000.0;
                 break;
         }
         if (outcome.Message is { } accepted) MessageReceived?.Invoke(accepted);
@@ -368,9 +402,13 @@ public partial class ClientConnection : Node
         _due.Clear();
         if (all) _inLink.TakeAll(_due);
         else _inLink.TakeDue((long)Time.GetTicksUsec(), _due);
+        var now = Time.GetTicksUsec();
         // Copied: a status handler may quit, and a reconnect would reuse the list.
         foreach (var h in _due.ToArray())
-            if (_session is not null) OnPacket(h.From, h.Packet, h.Channel, h.Delivery);
+        {
+            if (_servicing) _arrived.Add((h, now));
+            else if (_session is not null) OnPacket(h.From, h.Packet, h.Channel, h.Delivery, now);
+        }
     }
 #endif
 

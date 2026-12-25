@@ -317,19 +317,27 @@ public sealed class BotProcess : ChildProcess
     /// <summary>The last value reported for <paramref name="key"/>, or null.</summary>
     public string? Report(string key) => _reports.GetValueOrDefault(key);
 
+    /// <summary>
+    /// Failed or SetupError as soon as the routine's FAIL or ERROR line (or the runner's refusal) is read, even while
+    /// the bot is still shutting down; null otherwise.
+    /// </summary>
+    public BotOutcome? FailedVerdict =>
+        _verdict is null ? null
+        : _verdict.StartsWith(AbortPrefix, StringComparison.Ordinal) || _verdict.Contains(": ERROR (", StringComparison.Ordinal) ? BotOutcome.SetupError
+        : _verdict.Contains(": FAIL (", StringComparison.Ordinal) ? BotOutcome.Failed
+        : null;
+
     public BotOutcome Outcome
     {
         get
         {
+            if (FailedVerdict is { } failed) return failed;
             if (Running) return BotOutcome.Running;
             // Its last lines may still be in the pipe.
             Pump();
+            if (FailedVerdict is { } late) return late;
             var code = ExitCode;
             if (code == 0 && _verdict?.Contains(": PASS (", StringComparison.Ordinal) == true) return BotOutcome.Passed;
-            if (code == 1 && _verdict?.Contains(": FAIL (", StringComparison.Ordinal) == true) return BotOutcome.Failed;
-            if ((code == 2 && _verdict?.Contains(": ERROR (", StringComparison.Ordinal) == true)
-                || (code == 1 && _verdict?.StartsWith(AbortPrefix, StringComparison.Ordinal) == true))
-                return BotOutcome.SetupError;
             // A bot this run killed has nothing more to say.
             if (_verdict is null && code != -1)
             {
@@ -437,25 +445,52 @@ public static class ScenarioChildren
     {
         foreach (var p in Processes)
         {
-            if (p is not BotProcess { MayEndEarly: false } bot || bot.Running) continue;
+            if (p is not BotProcess { MayEndEarly: false } bot) continue;
             if (bot.Outcome is BotOutcome.Failed or BotOutcome.Gone or BotOutcome.SetupError)
                 return (bot.Describe(), bot.Outcome == BotOutcome.SetupError);
         }
         return null;
     }
 
+    /// <summary>How long the running bots get to stop on their own before they are killed (estimate, unmeasured).</summary>
+    private const ulong BotStopWaitMs = 5000;
+
     /// <summary>
-    /// Stops every child; returns the ids still running afterwards (each a scenario error) and the first engine error a
-    /// child logged without expecting it (its last output is read by the stop).
+    /// Asks every running bot to stop and waits until each has exited (at most <see cref="BotStopWaitMs"/>): a bot
+    /// failing as its scenario ends finishes printing its verdict instead of being killed mid-line.
     /// </summary>
-    public static (List<int> Left, string? EngineError) StopAll()
+    private static void StopBots()
+    {
+        var running = Processes.OfType<BotProcess>().Where(b => b.Running).ToList();
+        if (running.Count == 0) return;
+        foreach (var bot in running) bot.Send(BotArgs.StopLine);
+        var deadline = Time.GetTicksMsec() + BotStopWaitMs;
+        while (running.Any(b => b.Running) && Time.GetTicksMsec() < deadline)
+        {
+            PumpAll();
+            OS.DelayUsec(1000);
+        }
+        foreach (var bot in running.Where(b => b.Running))
+            GD.Print($"[scenario] bot {bot.Pid} ({bot.Routine}) didn't stop within {BotStopWaitMs} ms; killing it");
+    }
+
+    /// <summary>
+    /// Stops every child; returns the ids still running afterwards (each a scenario error), the first engine error a
+    /// child logged without expecting it, and the first bot whose routine failed or couldn't set up without its
+    /// scenario allowing it (the last output of each is read by the stop).
+    /// </summary>
+    public static (List<int> Left, string? EngineError, (string Description, bool Setup)? FailedBot) StopAll()
     {
         var left = new List<int>();
         string? engineError = null;
+        (string Description, bool Setup)? failedBot = null;
+        StopBots();
         foreach (var p in Processes)
         {
             var gone = p.Stop();
             if (p.FirstEngineError is { } line) engineError ??= $"{p.Kind} {p.Pid}: {line}";
+            if (p is BotProcess { MayEndEarly: false, FailedVerdict: { } verdict } bot)
+                failedBot ??= (bot.Describe(), verdict == BotOutcome.SetupError);
             // The child's output, prefixed so none of its lines reads as this run's own error.
             var lines = p.Lines;
             var shortOutput = lines.Count <= ChildProcess.ShownHead + ChildProcess.ShownTail;
@@ -480,6 +515,6 @@ public static class ScenarioChildren
         }
         Others.Clear();
         Killed.Clear();
-        return (left, engineError);
+        return (left, engineError, failedBot);
     }
 }

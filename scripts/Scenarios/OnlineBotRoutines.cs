@@ -84,6 +84,7 @@ public sealed class PingRttBot : OnlineBotRoutine
     public const int Pings = 20;
     private readonly List<double> _rtts = [];
     private bool _waiting;
+    private int _handedBetweenFrames;
 
     public override string Name => "ping_rtt";
 
@@ -92,6 +93,7 @@ public sealed class PingRttBot : OnlineBotRoutine
         Connect(s, 0);
         s.At(1, _ => Client!.MessageReceived += m =>
             {
+                if (ScenarioRunner.IsBetweenFrames) _handedBetweenFrames++;
                 if (m is not Pong) return;
                 _rtts.Add(Client.RoundTripMs ?? -1);
                 _waiting = false;
@@ -106,6 +108,7 @@ public sealed class PingRttBot : OnlineBotRoutine
             {
                 Report("rtt_ms", string.Join(",", _rtts.Select(Ms)));
                 Report("rtt_median_ms", Ms(Median(_rtts)));
+                Report("handed_between_frames", _handedBetweenFrames.ToString(CultureInfo.InvariantCulture));
             }, "report the round trips");
         Quit(s, 2);
         s.At(3, _ => Report("done", Name), "report done").End(3);
@@ -161,7 +164,7 @@ public sealed class ReliableStreamBot : OnlineBotRoutine
     }
 }
 
-/// <summary>Connects and holds the connection until it ends (up to 90 s), for a bot a scenario kills.</summary>
+/// <summary>Connects and holds the connection until it ends (up to 90 s), then reports how it ended and the server's goodbye (or none).</summary>
 public sealed class HoldBot : OnlineBotRoutine
 {
     public override string Name => "hold";
@@ -170,7 +173,11 @@ public sealed class HoldBot : OnlineBotRoutine
     {
         Connect(s, 0);
         s.WaitUntil(1, "the connection ends", _ => Client!.Status is not ConnectionStatus.Connected, 90)
-            .At(2, _ => Report("ended", Client!.Status.ToString()), "report the end")
+            .At(2, _ =>
+            {
+                Report("ended", Client!.Status.ToString());
+                Report("goodbye", Client.Goodbye?.Reason.ToString() ?? "none");
+            }, "report the end")
             .End(2);
     }
 }
@@ -218,6 +225,17 @@ public sealed class QuitEarlyBot : BotRoutine
     public override void Build(ScenarioScript s) => s
         .At(1, ctx => ctx.Tree.Quit(0), "quit without a verdict")
         .End(30);
+}
+
+/// <summary>Reports <c>x</c> and fails a check on the same frame, for the self-test that a bot failing as its scenario ends still fails it.</summary>
+public sealed class FailAtEndBot : BotRoutine
+{
+    public override string Name => "fail_at_end";
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, _ => Report("x", "1"), "report x")
+        .Check(1, "nothing (fails on purpose, scenario self-test)", _ => false)
+        .End(2);
 }
 
 /// <summary>Logs one engine error, for the self-test that a bot's engine error fails its scenario.</summary>

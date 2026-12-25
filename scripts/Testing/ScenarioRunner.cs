@@ -36,6 +36,9 @@ public partial class ScenarioRunner : Node
     /// </summary>
     public static event Action? BetweenFrames;
 
+    /// <summary>True while <see cref="BetweenFrames"/> runs, for the check that gameplay sees nothing then.</summary>
+    public static bool IsBetweenFrames { get; private set; }
+
     private bool _botRun;
     private ulong _nextFrameUsec;
     private ShortSleep? _sleep;
@@ -68,8 +71,10 @@ public partial class ScenarioRunner : Node
     private int _resumeIndex;
     private ulong? _waitStartedMs;
     private System.Diagnostics.Process? _parent;
+    private volatile bool _stopAsked;
 
-    private enum Outcome { Pass, Fail, Error }
+    /// <summary>Stopped: a bot its scenario asked to stop before its routine ended (exit code 0, never read as a pass).</summary>
+    private enum Outcome { Pass, Fail, Error, Stopped }
 
     /// <summary>The implicit check on child processes: an engine error a server or bot logs fails the scenario like a failed check.</summary>
     private const string ChildErrorCheck = "check failed: no child process logged an engine error";
@@ -155,6 +160,8 @@ public partial class ScenarioRunner : Node
             _botRun = true;
             _sleep = new ShortSleep();
             if (!_sleep.Fine) GD.Print($"{Tag} no high-resolution timer: a bot serves its connections once a frame");
+            // Its scenario asks it to stop with a line on standard input, so a verdict it is printing isn't cut off by a kill.
+            new System.Threading.Thread(ReadStopRequests) { IsBackground = true, Name = "bot stop requests" }.Start();
             // A bot outlives no scenario: it ends when the run that started it does (checked once a frame).
             if (Ashgate.Online.OnlineArgs.ParentPid(args) is { } parentPid)
             {
@@ -231,6 +238,11 @@ public partial class ScenarioRunner : Node
             Finish(false, $"the parent process {_parent.Id} exited");
             return;
         }
+        if (_stopAsked && _phase is Phase.Loading or Phase.Running)
+        {
+            Finish(Outcome.Stopped, $"frame {_context?.Frame ?? 0}: stopped by its scenario");
+            return;
+        }
         switch (_phase)
         {
             case Phase.Loading:
@@ -287,7 +299,15 @@ public partial class ScenarioRunner : Node
         if (_nextFrameUsec == 0 || now > _nextFrameUsec + 10 * BotFrameUsec) _nextFrameUsec = now;
         while ((now = Time.GetTicksUsec()) < _nextFrameUsec)
         {
-            BetweenFrames?.Invoke();
+            IsBetweenFrames = true;
+            try
+            {
+                BetweenFrames?.Invoke();
+            }
+            finally
+            {
+                IsBetweenFrames = false;
+            }
             _sleep!.Sleep(Math.Min(BotSliceUsec, _nextFrameUsec - now));
         }
         _nextFrameUsec += BotFrameUsec;
@@ -473,7 +493,11 @@ public partial class ScenarioRunner : Node
         if (_phase == Phase.Finishing) return;
         _phase = Phase.Finishing;
         // Before anything that awaits, so a child is stopped even if this run is cut short now.
-        var (leftRunning, childError) = ScenarioChildren.StopAll();
+        var (leftRunning, childError, failedBot) = ScenarioChildren.StopAll();
+        // A FAIL or ERROR is final (only a pass can still turn), and a bot's parent may kill it during the shutdown
+        // below, so a bot prints it now.
+        var printed = _botRun && outcome != Outcome.Pass;
+        if (printed) GD.PrintErr($"{Tag} {_scenario!.Name}: {outcome.ToString().ToUpperInvariant()} ({detail})");
         _parent?.Dispose();
         _sleep?.Dispose();
         _sleep = null;
@@ -509,14 +533,35 @@ public partial class ScenarioRunner : Node
             outcome = Outcome.Fail;
             detail = $"frame {_context?.Frame ?? 0}: {ChildErrorCheck} ({childError})";
         }
+        // A bot's FAIL or ERROR read only by the last pump, or while it was still shutting down.
+        else if (outcome == Outcome.Pass && failedBot is { } bot)
+        {
+            outcome = bot.Setup ? Outcome.Error : Outcome.Fail;
+            detail = bot.Setup
+                ? $"frame {_context?.Frame ?? 0}: a bot couldn't set up its routine ({bot.Description})"
+                : $"frame {_context?.Frame ?? 0}: {BotEndedCheck} ({bot.Description})";
+        }
 
         var line = $"{Tag} {_scenario!.Name}: {outcome.ToString().ToUpperInvariant()} ({detail})";
         if (outcome == Outcome.Pass) GD.Print(line);
-        else GD.PrintErr(line);
+        else if (!printed) GD.PrintErr(line);
         // A child left running is a harness error, whatever the scenario's result.
         foreach (var pid in leftRunning) GD.PrintErr($"{Tag} LEFT RUNNING: child pid {pid}");
-        var code = leftRunning.Count > 0 || outcome == Outcome.Error ? ErrorExitCode : outcome == Outcome.Pass ? 0 : 1;
+        var code = leftRunning.Count > 0 || outcome == Outcome.Error ? ErrorExitCode : outcome is Outcome.Pass or Outcome.Stopped ? 0 : 1;
         GetTree().Quit(code);
+    }
+
+    private void ReadStopRequests()
+    {
+        try
+        {
+            while (Console.In.ReadLine() is { } line)
+                if (line.Trim() == BotArgs.StopLine) _stopAsked = true;
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
+        {
+            // No usable standard input: the scenario's kill and the parent watch remain.
+        }
     }
 
     /// <summary>Fails before any scenario runs (bad arguments or a broken timeline).</summary>

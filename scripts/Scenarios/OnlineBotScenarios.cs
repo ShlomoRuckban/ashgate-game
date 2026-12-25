@@ -88,7 +88,7 @@ public sealed class OnlineBotWalkScenario : OnlineBotScenario
 /// <summary>
 /// Two bots ping one server at the same time, one with no conditions and one with 50 ms of one-way delay: the delayed
 /// bot's median ping is 100 ms ± 2 ticks, the delay adds 100 ms ± 2 ticks over the plain bot's (the server's own
-/// tick is in both), and no delayed round trip is under 100 ms.
+/// tick is in both), and every delayed round trip is between 100 ms and 100 ms + 2 ticks.
 /// </summary>
 public sealed class OnlineBotDelayScenario : OnlineBotScenario
 {
@@ -111,6 +111,7 @@ public sealed class OnlineBotDelayScenario : OnlineBotScenario
             .Check(2, "neither bot handed a message on between its frames (only on a tick, as a real client)", _ =>
                 _plain!.Report("handed_between_frames") == "0" && _delayed!.Report("handed_between_frames") == "0")
             .Check(2, "no delayed round trip is under the 100 ms the delay adds", _ => Numbers(_delayed!.Report("rtt_ms")).Min() >= 100)
+            .Check(2, "no delayed round trip is over 100 ms + 2 ticks", _ => Numbers(_delayed!.Report("rtt_ms")).Max() <= 100 + 2 * TickMs)
             .At(2, ctx =>
             {
                 var plain = Numbers(_plain!.Report("rtt_ms"));
@@ -459,7 +460,8 @@ public sealed class SelftestOnlineBotSetupErrorScenario : OnlineBotScenario
 
     public override string Name => "selftest_online_bot_setup_error";
     public override bool ExpectSetupError => true;
-    public override string ExpectedErrorDetail => "a bot couldn't set up its routine";
+    public override string ExpectedErrorDetail =>
+        $"couldn't set up its routine: [bot] walk_path: ERROR (frame 0: connect to the server: this routine needs {BotArgs.Connect} <host>:<port>)";
 
     public override void Build(ScenarioScript s)
     {

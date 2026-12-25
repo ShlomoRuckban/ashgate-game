@@ -211,7 +211,7 @@ public sealed class IdleBot : BotRoutine
         .End(1);
 }
 
-/// <summary>Runs 300 frames and reports how long they took in real time, for the check that a bot is paced.</summary>
+/// <summary>Reports that it started, runs 300 frames and reports how long they took in real time, for the check that a bot is paced.</summary>
 public sealed class PaceBot : BotRoutine
 {
     public const int Frames = 300;
@@ -226,7 +226,8 @@ public sealed class PaceBot : BotRoutine
         {
             _startMs = Time.GetTicksMsec();
             ScenarioRunner.BetweenFrames += () => _services++;
-        }, "note the start and count the services between frames")
+            Report("started", "pace");
+        }, "note the start, count the services between frames and report the start")
         .At(Frames, _ =>
         {
             Report("wall_ms", (Time.GetTicksMsec() - _startMs).ToString(CultureInfo.InvariantCulture));

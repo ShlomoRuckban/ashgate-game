@@ -38,7 +38,8 @@ public abstract class Scenario
 
     /// <summary>
     /// With <see cref="ExpectFailure"/>: text the runner's FAIL detail must contain, so a self-test can't pass on
-    /// another failure. The runner rewrites a FAIL without it so it no longer reads as a failed check. Null: any failed check.
+    /// another failure. The runner rewrites a FAIL without it so it no longer reads as a failed check. Required with
+    /// <see cref="ExpectFailure"/>: <see cref="All"/> refuses a self-test that expects a failure without it.
     /// </summary>
     public virtual string? ExpectedFailDetail => null;
 
@@ -61,6 +62,9 @@ public abstract class Scenario
             throw new InvalidOperationException($"scenario name '{s.Name}' ({s.GetType().Name}) must be lower_snake_case");
         foreach (var dup in all.GroupBy(s => s.Name).Where(g => g.Count() > 1))
             throw new InvalidOperationException($"scenario name '{dup.Key}' is used by {string.Join(" and ", dup.Select(s => s.GetType().Name))}");
+        // tools/run-scenarios.sh accepts any failed check or timed-out wait for an expected FAIL; only this text pins the cause.
+        foreach (var s in all.Where(s => s.ExpectFailure && string.IsNullOrEmpty(s.ExpectedFailDetail)))
+            throw new InvalidOperationException($"scenario '{s.Name}' ({s.GetType().Name}) expects a failure but names no ExpectedFailDetail");
         return all;
     }
 

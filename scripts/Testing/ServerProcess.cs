@@ -296,6 +296,7 @@ public sealed class BotProcess : ChildProcess
 
     private readonly Dictionary<string, string> _reports = new(StringComparer.Ordinal);
     private string? _verdict;
+    private BotOutcome? _verdictKind;
     private ulong? _exitSeenMs;
 
     private BotProcess(int pid, string routine, FileAccess stdio, FileAccess stderr) : base("bot", pid, null, stdio, stderr)
@@ -321,11 +322,7 @@ public sealed class BotProcess : ChildProcess
     /// Failed or SetupError as soon as the routine's FAIL or ERROR line (or the runner's refusal) is read, even while
     /// the bot is still shutting down; null otherwise.
     /// </summary>
-    public BotOutcome? FailedVerdict =>
-        _verdict is null ? null
-        : _verdict.StartsWith(AbortPrefix, StringComparison.Ordinal) || _verdict.Contains(": ERROR (", StringComparison.Ordinal) ? BotOutcome.SetupError
-        : _verdict.Contains(": FAIL (", StringComparison.Ordinal) ? BotOutcome.Failed
-        : null;
+    public BotOutcome? FailedVerdict => _verdictKind is BotOutcome.Failed or BotOutcome.SetupError ? _verdictKind : null;
 
     public BotOutcome Outcome
     {
@@ -337,7 +334,7 @@ public sealed class BotProcess : ChildProcess
             Pump();
             if (FailedVerdict is { } late) return late;
             var code = ExitCode;
-            if (code == 0 && _verdict?.Contains(": PASS (", StringComparison.Ordinal) == true) return BotOutcome.Passed;
+            if (code == 0 && _verdictKind == BotOutcome.Passed) return BotOutcome.Passed;
             // A bot this run killed has nothing more to say.
             if (_verdict is null && code != -1)
             {
@@ -388,13 +385,21 @@ public sealed class BotProcess : ChildProcess
             if (space < 0) _reports[rest] = "";
             else _reports[rest[..space]] = rest[(space + 1)..];
         }
-        else if (line.StartsWith($"{BotArgs.Tag} {Routine}: PASS (", StringComparison.Ordinal)
-            || line.StartsWith($"{BotArgs.Tag} {Routine}: FAIL (", StringComparison.Ordinal)
-            || line.StartsWith($"{BotArgs.Tag} {Routine}: ERROR (", StringComparison.Ordinal)
-            || line.StartsWith(AbortPrefix, StringComparison.Ordinal))
+        else if (_verdict is null && VerdictKind(line) is { } kind)
         {
-            _verdict ??= line;
+            _verdict = line;
+            _verdictKind = kind;
         }
+    }
+
+    /// <summary>The verdict a line starts with (the line's detail can quote other verdict words), or null.</summary>
+    private BotOutcome? VerdictKind(string line)
+    {
+        var routine = $"{BotArgs.Tag} {Routine}: ";
+        if (line.StartsWith(routine + "PASS (", StringComparison.Ordinal)) return BotOutcome.Passed;
+        if (line.StartsWith(routine + "FAIL (", StringComparison.Ordinal)) return BotOutcome.Failed;
+        if (line.StartsWith(routine + "ERROR (", StringComparison.Ordinal)) return BotOutcome.SetupError;
+        return line.StartsWith(AbortPrefix, StringComparison.Ordinal) ? BotOutcome.SetupError : null;
     }
 }
 

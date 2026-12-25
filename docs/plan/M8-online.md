@@ -173,6 +173,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | The client's ping round trip is counted in client physics ticks, which scenarios run faster than real time (M8.1b) | M8.1c (measure it in real time, or pace the bots at real time, for the "100 ms ± 2 ticks" check) |
 | `online_bot_drop` sends 200 unreliable probes the server refuses, in about 1 s, next to 100 pings: re-check it against the per-peer packet rate limit (M8.1c) | M8.5d |
 | `online_bot_drop`'s unreliable traffic is probe pings the server refuses, since every message kind travels reliable so far: replace them with the first real unreliable kind (M8.1c) | The first task that adds an unreliable message kind |
+| A bot's `RoundTripMs` stamps the pong while it serves its connection between frames (about 1 ms late), a release client at the tick's poll (up to a frame, about 16.7 ms, later): a player reads up to a frame more than a bot on the same link (M8.1c) | The first task that shows ping to players |
 | A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | M8.2e, M8.5d |
 | The server sends no pings yet, so no server-side pong matching exists (M8.1b) | The first task whose server pings |
 | A dead body collides with enemies and gates (M4.6a, a question for SR before M8) | Assumption 15, question 12, M8.6e |

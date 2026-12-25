@@ -238,6 +238,16 @@ public sealed class FailAtEndBot : BotRoutine
         .End(2);
 }
 
+/// <summary>Fails a check described like an ERROR verdict, for the self-test that such a bot still counts as failed.</summary>
+public sealed class FailLikeErrorBot : BotRoutine
+{
+    public override string Name => "fail_like_error";
+
+    public override void Build(ScenarioScript s) => s
+        .Check(1, "x: ERROR (y), fails on purpose (scenario self-test)", _ => false)
+        .End(2);
+}
+
 /// <summary>Logs one engine error, for the self-test that a bot's engine error fails its scenario.</summary>
 public sealed class EngineErrorBot : BotRoutine
 {

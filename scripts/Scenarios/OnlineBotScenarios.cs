@@ -128,10 +128,11 @@ public sealed class OnlineBotDelayScenario : OnlineBotScenario
 
 /// <summary>
 /// A bot under a 10% drop of unreliable packets (with delay and jitter) sends 100 reliable pings and unreliable probes
-/// next to them: every pong arrives, in order, while the drop took some of the probes.
+/// next to them: every pong arrives, in order, while the drop took between half and twice its rate of the probes.
 /// </summary>
 public sealed class OnlineBotDropScenario : OnlineBotScenario
 {
+    private static readonly NetworkConditions Link = new(20, 10, 0.1, 274);
     private ServerProcess? _server;
     private BotProcess? _bot;
 
@@ -140,7 +141,7 @@ public sealed class OnlineBotDropScenario : OnlineBotScenario
     public override void Build(ScenarioScript s)
     {
         StartServer(s, 0, p => _server = p);
-        StartBot(s, 1, "reliable_stream", b => _bot = b, () => _server!.Port, new NetworkConditions(20, 10, 0.1, 274));
+        StartBot(s, 1, "reliable_stream", b => _bot = b, () => _server!.Port, Link);
         WaitForReport(s, 1, () => _bot!, "done");
         s.Check(2, $"all {ReliableStreamBot.Pings} reliable pongs arrived, in the order they were sent", ctx =>
             {
@@ -148,10 +149,11 @@ public sealed class OnlineBotDropScenario : OnlineBotScenario
                 ctx.Log($"{pongs.Length} pongs; unreliable through the link and dropped: {_bot.Report("unreliable")}; refused by the bot: {_bot.Report("refused")}");
                 return pongs.SequenceEqual(Enumerable.Range(1, ReliableStreamBot.Pings).Select(i => (double)i));
             })
-            .Check(2, "the drop took some unreliable probes, not all (about 10%)", _ =>
+            .Check(2, $"the drop took between {Link.UnreliableDropRate * 50:0}% and {Link.UnreliableDropRate * 200:0}% of the unreliable probes (rate {Link.UnreliableDropRate * 100:0}%)", _ =>
             {
                 var parts = _bot!.Report("unreliable")!.Split(' ').Select(long.Parse).ToArray();
-                return parts[0] > 0 && parts[1] > 0 && parts[1] < parts[0];
+                var expected = parts[0] * Link.UnreliableDropRate;
+                return parts[0] > 0 && parts[1] >= expected / 2 && parts[1] <= expected * 2;
             })
             .Check(2, "the bot refused nothing the server sent", _ => _bot!.Report("refused") == "0");
         WaitForPass(s, 2, () => _bot!);
@@ -232,6 +234,21 @@ public sealed class SelftestOnlineBotFailAtEndScenario : OnlineBotScenario
         StartBot(s, 0, "fail_at_end", b => _bot = b);
         WaitForReport(s, 0, () => _bot!, "x");
         s.End(1);
+    }
+}
+
+/// <summary>Expected to fail, not to end as an ERROR: a bot's FAIL whose check description reads like an ERROR verdict is still a FAIL.</summary>
+public sealed class SelftestOnlineBotFailLikeErrorScenario : OnlineBotScenario
+{
+    public override string Name => "selftest_online_bot_fail_like_error";
+    public override bool ExpectFailure => true;
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "fail_like_error", _ => { });
+        // Only the harness's own check can end this before the timeout.
+        s.WaitUntil(0, "nothing (the harness fails the scenario first)", _ => false, BootSeconds)
+            .End(1);
     }
 }
 

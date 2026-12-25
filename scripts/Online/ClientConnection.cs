@@ -69,6 +69,10 @@ public partial class ClientConnection : Node
     public long? RoundTripTicks => _session?.LastRoundTripTicks;
 
     /// <summary>The last matched ping's round trip in real time (scenarios run faster than real time, so ticks can't say it).</summary>
+    /// <remarks>
+    /// A bot stamps the pong in its test-only <c>Service</c> call (about 1 ms late); a client without Service stamps it at the
+    /// tick's poll, so it reads up to a frame (about 16.7 ms) higher on the same link.
+    /// </remarks>
     public double? RoundTripMs { get; private set; }
 
     public long RefusedPackets => _log?.Total ?? 0;

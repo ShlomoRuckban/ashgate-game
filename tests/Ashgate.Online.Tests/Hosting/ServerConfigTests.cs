@@ -141,6 +141,13 @@ public class ServerConfigTests
     [InlineData("""{ "port": 1.5 }""", "port must be a whole number")]
     [InlineData("""{ "bind_address": "localhost" }""", "bind_address 'localhost'")]
     [InlineData("""{ "bind_address": "" }""", "bind_address must be a non-empty text")]
+    [InlineData("""{ "bind_address": "127.1" }""", "bind_address '127.1'")]
+    [InlineData("""{ "bind_address": "1" }""", "bind_address '1'")]
+    [InlineData("""{ "bind_address": "2130706433" }""", "bind_address '2130706433'")]
+    [InlineData("""{ "bind_address": "0x7f.0.0.1" }""", "bind_address '0x7f.0.0.1'")]
+    [InlineData("""{ "bind_address": "127.0.0.01" }""", "bind_address '127.0.0.01'")]
+    [InlineData("""{ "bind_address": "127.0.0.256" }""", "bind_address '127.0.0.256'")]
+    [InlineData("""{ "bind_address": "[::1]" }""", "bind_address '[::1]'")]
     [InlineData("""{ "backend_url": "ftp://x" }""", "backend_url 'ftp://x'")]
     [InlineData("""{ "backend_url": "not a url" }""", "backend_url 'not a url'")]
     [InlineData("""{ "store": "disk" }""", "store 'disk'")]
@@ -156,6 +163,21 @@ public class ServerConfigTests
         Assert.NotNull(result.Error);
         Assert.Contains(expected, result.Error);
         Assert.StartsWith(Source, result.Error);
+    }
+
+    [Theory]
+    [InlineData("*")]
+    [InlineData("127.0.0.1")]
+    [InlineData("0.0.0.0")]
+    [InlineData("192.168.255.10")]
+    [InlineData("::1")]
+    [InlineData("::")]
+    [InlineData("fe80::1")]
+    public void A_full_address_or_star_is_a_bind_address(string bind)
+    {
+        var result = Parse($$"""{ "bind_address": "{{bind}}", "store": "memory" }""");
+        Assert.Null(result.Error);
+        Assert.Equal(bind, result.Config!.BindAddress);
     }
 
     [Fact]

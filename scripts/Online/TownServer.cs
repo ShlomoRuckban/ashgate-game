@@ -108,11 +108,13 @@ public partial class TownServer : Node
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
 
-        _peer = new ENetMultiplayerPeer();
-        _peer.SetBindIP(config.BindAddress);
-        var err = _peer.CreateServer(config.Port, config.Limits.TransportConnections, MessageCatalog.MaxChannel);
+        // Kept only once it listens: _ExitTree then disconnects only signals that were connected.
+        var peer = new ENetMultiplayerPeer();
+        peer.SetBindIP(config.BindAddress);
+        var err = peer.CreateServer(config.Port, config.Limits.TransportConnections, MessageCatalog.MaxChannel);
         if (err != Error.Ok)
-            return $"port {config.Port} on {config.BindAddress} can't be opened ({err}); is another server using it?";
+            return $"port {config.Port} on {config.BindAddress} can't be opened ({err}); is another server using it, or is the address not one of this PC's?";
+        _peer = peer;
         _peer.PeerConnected += OnPeerConnected;
         _peer.PeerDisconnected += OnPeerDisconnected;
 

@@ -52,6 +52,17 @@ public sealed class ServerProcess
     /// <summary>Everything the server printed so far, stdout and stderr, one entry per line.</summary>
     public IReadOnlyList<string> Lines => _lines;
 
+    /// <summary>
+    /// Set by a scenario that expects this server to log one particular engine error: lines containing it are allowed.
+    /// Any other <c>ERROR:</c> or <c>SCRIPT ERROR:</c> line from the server fails the scenario, as the run's own errors do.
+    /// </summary>
+    public string? ExpectedEngineError { get; set; }
+
+    /// <summary>The first engine error line the server printed that isn't the expected one, or null.</summary>
+    public string? FirstEngineError => _lines.FirstOrDefault(l =>
+        (l.StartsWith("ERROR:", StringComparison.Ordinal) || l.StartsWith("SCRIPT ERROR:", StringComparison.Ordinal))
+        && !(ExpectedEngineError is { } expected && l.Contains(expected, StringComparison.Ordinal)));
+
     /// <summary>Whether the process is still running. Godot only knows its own children, so this is for processes this run started.</summary>
     public bool Running => ScenarioChildren.IsRunning(Pid);
 
@@ -214,13 +225,23 @@ public static class ScenarioChildren
         foreach (var p in Processes) p.Pump();
     }
 
-    /// <summary>Stops every child; returns the ids still running afterwards (each a scenario error).</summary>
-    public static List<int> StopAll()
+    /// <summary>The first engine error a server child logged that its scenario didn't expect, as "server &lt;pid&gt;: &lt;line&gt;", or null.</summary>
+    public static string? FirstUnexpectedEngineError() =>
+        Processes.Select(p => p.FirstEngineError is { } line ? $"server {p.Pid}: {line}" : null)
+            .FirstOrDefault(e => e is not null);
+
+    /// <summary>
+    /// Stops every child; returns the ids still running afterwards (each a scenario error) and the first engine error a
+    /// server logged without expecting it (its last output is read by the stop).
+    /// </summary>
+    public static (List<int> Left, string? EngineError) StopAll()
     {
         var left = new List<int>();
+        string? engineError = null;
         foreach (var p in Processes)
         {
             var gone = p.Stop();
+            if (p.FirstEngineError is { } line) engineError ??= $"server {p.Pid}: {line}";
             // The server's output, prefixed so none of its lines reads as this run's own error.
             var lines = p.Lines;
             var shortOutput = lines.Count <= ServerProcess.ShownHead + ServerProcess.ShownTail;
@@ -245,6 +266,6 @@ public static class ScenarioChildren
         }
         Others.Clear();
         Killed.Clear();
-        return left;
+        return (left, engineError);
     }
 }

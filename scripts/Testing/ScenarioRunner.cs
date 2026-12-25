@@ -50,6 +50,9 @@ public partial class ScenarioRunner : Node
 
     private enum Outcome { Pass, Fail, Error }
 
+    /// <summary>The implicit check on server children: an engine error a server logs fails the scenario like a failed check.</summary>
+    private const string ServerErrorCheck = "check failed: no server logged an engine error";
+
     /// <summary>Exit code of a scenario that couldn't set up what it tests, or left a child process running.</summary>
     public const int ErrorExitCode = 2;
 
@@ -233,6 +236,11 @@ public partial class ScenarioRunner : Node
             Finish(false, $"frame {ctx.Frame}: error logged: {error}");
             return;
         }
+        if (ScenarioChildren.FirstUnexpectedEngineError() is { } serverError)
+        {
+            Finish(false, $"frame {ctx.Frame}: {ServerErrorCheck} ({serverError})");
+            return;
+        }
 
         var steps = _script!.StepsAt(ctx.Frame).Where(s => !IsSentEarly(s)).ToList();
         for (var i = _resumeIndex; i < steps.Count; i++)
@@ -390,7 +398,7 @@ public partial class ScenarioRunner : Node
         if (_phase == Phase.Finishing) return;
         _phase = Phase.Finishing;
         // Before anything that awaits, so a child is stopped even if this run is cut short now.
-        var leftRunning = ScenarioChildren.StopAll();
+        var (leftRunning, serverError) = ScenarioChildren.StopAll();
 
         foreach (var action in _held) SendAction(action, false);
         _held.Clear();
@@ -417,6 +425,11 @@ public partial class ScenarioRunner : Node
             outcome = Outcome.Fail;
             detail = $"error logged: {error}";
         }
+        else if (outcome == Outcome.Pass && serverError is not null)
+        {
+            outcome = Outcome.Fail;
+            detail = $"frame {_context?.Frame ?? 0}: {ServerErrorCheck} ({serverError})";
+        }
 
         var line = $"{Tag} {_scenario!.Name}: {outcome.ToString().ToUpperInvariant()} ({detail})";
         if (outcome == Outcome.Pass) GD.Print(line);
@@ -432,7 +445,7 @@ public partial class ScenarioRunner : Node
     {
         _phase = Phase.Finishing;
         GD.PrintErr($"{Tag} FAIL ({message})");
-        foreach (var pid in ScenarioChildren.StopAll()) GD.PrintErr($"{Tag} LEFT RUNNING: server pid {pid}");
+        foreach (var pid in ScenarioChildren.StopAll().Left) GD.PrintErr($"{Tag} LEFT RUNNING: server pid {pid}");
         GetTree().Quit(1);
     }
 

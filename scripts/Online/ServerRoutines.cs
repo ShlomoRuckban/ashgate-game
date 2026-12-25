@@ -35,6 +35,12 @@ public static class ServerRoutines
             // known kinds that arrived on another channel or delivery, and the handshake and leaving timeouts.
             ["refused"] = (server, _) => $"{server.RefusedTotal} {server.RefusedCount(RefusalReason.WrongChannel)} "
                 + $"{server.RefusedCount(RefusalReason.HandshakeTimeout) + server.RefusedCount(RefusalReason.LeavingTimeout)}",
+            // Logs one engine error, for the harness self-test that a server's engine error fails its scenario.
+            ["engine_error"] = (_, _) =>
+            {
+                GD.PushError("[server] engine error logged on request (scenario self-test)");
+                return "logged";
+            },
             // "<held> <connected> <closing>": the registry's peers, ENet's connections and those being closed; "0 0 0" once all are gone.
             ["leftovers"] = (server, _) =>
             {

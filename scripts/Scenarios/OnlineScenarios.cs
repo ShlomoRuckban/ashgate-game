@@ -81,6 +81,7 @@ public abstract class OnlineScenario : Scenario
         {
             each?.Invoke();
             var s = server();
+            if (!s.Running) throw new ScenarioFailure($"the server exited with code {s.ExitCode}; last lines: {Tail(s)}");
             if (mark < 0) mark = AskRoutine(s, routine);
             var reply = RoutineReply(s, mark, routine);
             if (reply is null) return false;
@@ -206,6 +207,8 @@ public sealed class OnlinePortTakenScenario : OnlineScenario
             {
                 _second = ServerProcess.StartTown(MemoryConfig, out var error, _first!.Port);
                 if (_second is null) ScenarioContext.SetupError(error ?? "the second server did not start");
+                // Godot's ENet logs this engine error itself when the port can't be opened; the server then stops with its own message.
+                _second.ExpectedEngineError = "Couldn't create an ENet host.";
             }, "start a second server on the same port")
             .WaitUntil(1, "the second server stopped", _ => !_second!.Running, BootSeconds)
             .Check(2, "it stopped with an error exit code", _ => _second!.ExitCode == 1)
@@ -214,6 +217,29 @@ public sealed class OnlinePortTakenScenario : OnlineScenario
             .Check(2, "the first server still runs", _ => _first!.Running)
             .End(2);
     }
+}
+
+/// <summary>
+/// A short IPv4 form such as "127.1", which .NET parses but Godot's bind refuses (and then binds every address),
+/// stops the start with a message naming <c>bind_address</c>, before anything listens.
+/// </summary>
+public sealed class OnlineBindShorthandRefusedScenario : OnlineScenario
+{
+    private ServerProcess? _server;
+
+    public override string Name => "online_bind_shorthand_refused";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _server = ServerProcess.StartTown("""{ "port": {port}, "bind_address": "127.1", "store": "memory" }""", out var error);
+            if (_server is null) ScenarioContext.SetupError(error ?? "the server did not start");
+        }, "start a server with bind_address \"127.1\"")
+        .WaitUntil(0, "the server stopped", _ => !_server!.Running, BootSeconds)
+        .Check(1, "it stopped with an error exit code", _ => _server!.ExitCode == 1)
+        .Check(1, "its message names bind_address", _ => _server!.LineWith("cannot start:") is { } line && line.Contains("bind_address '127.1'"))
+        .Check(1, "it never printed the ready line", _ => !_server!.Ready)
+        .End(1);
 }
 
 /// <summary>
@@ -423,6 +449,7 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
             if (MessageCodec.Decode(packet).Message is Disconnect { Reason: DisconnectReason.HandshakeTimeout }) _timedOut = true;
             else throw new ScenarioFailure($"the server sent the raw client a packet of kind {(packet.Length > 0 ? packet[0] : -1)}");
         }
+        if (!_server!.Running) throw new ScenarioFailure($"the server exited with code {_server.ExitCode}; last lines: {Tail(_server)}");
         if (_refusedMark < 0)
         {
             _refusedMark = AskRoutine(_server!, "refused");
@@ -547,6 +574,26 @@ public sealed class SelfTestOnlineCleanupScenario : OnlineScenario
         s.Check(1, "the server is running", _ => _server!.Running)
             .Check(1, "deliberate failure while the server runs (expected)", _ => false)
             .End(1);
+    }
+}
+/// <summary>
+/// Expected to fail: the server logs one engine error on request and the scenario otherwise passes, so only the
+/// harness's check on server errors can fail it.
+/// </summary>
+public sealed class SelftestOnlineServerErrorScenario : OnlineScenario
+{
+    private ServerProcess? _server;
+    private int _mark;
+
+    public override string Name => "selftest_online_server_error";
+    public override bool ExpectFailure => true;
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p);
+        s.At(1, _ => _mark = AskRoutine(_server!, "engine_error"), "ask the server to log an engine error")
+            .WaitUntil(1, "the server answered", _ => RoutineReply(_server!, _mark, "engine_error") is not null, NetSeconds)
+            .End(3);
     }
 }
 #endif

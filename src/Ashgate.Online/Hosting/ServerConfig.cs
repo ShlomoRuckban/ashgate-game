@@ -117,7 +117,8 @@ public static class ServerConfigReader
             if (port is < 1 or > 65535) return Fail($"{source}: {Port} {port} is not a port (1 to 65535)");
 
             if (!ReadText(root, BindAddress, source, notes, out var bind, ServerConfig.DefaultBindAddress, out error)) return Fail(error);
-            if (bind != "*" && !IPAddress.TryParse(bind, out _)) return Fail($"{source}: {BindAddress} '{bind}' is not an IP address or \"*\"");
+            if (!IsBindAddress(bind!))
+                return Fail($"{source}: {BindAddress} '{bind}' is not \"*\", an IPv6 address or four dotted numbers 0 to 255");
 
             if (!ReadText(root, BackendUrl, source, notes, out var urlText, null, out error)) return Fail(error);
             Uri? url = null;
@@ -190,6 +191,19 @@ public static class ServerConfigReader
 
     /// <summary>Below <paramref name="min"/> takes the fallback, above <paramref name="max"/> the cap (the limits' rule).</summary>
     private static int Clamp(int value, int fallback, int min, int max) => value < min ? fallback : Math.Min(value, max);
+
+    /// <summary>
+    /// "*", an IPv6 address, or exactly four dotted decimal parts 0 to 255 without leading zeros. Godot's bind only reads
+    /// those; .NET also parses short and hex IPv4 forms ("127.1", "0x7f.0.0.1"), which Godot refuses and then binds every address.
+    /// </summary>
+    public static bool IsBindAddress(string text)
+    {
+        if (text == "*") return true;
+        if (text.Contains(':'))
+            return text.IndexOfAny(['[', ']', '%']) < 0 && IPAddress.TryParse(text, out var v6) && v6.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6;
+        var parts = text.Split('.');
+        return parts.Length == 4 && parts.All(p => p.Length is >= 1 and <= 3 && p.All(char.IsAsciiDigit) && (p.Length == 1 || p[0] != '0') && int.Parse(p) <= 255);
+    }
 
     private static bool ReadInt(JsonElement root, string name, string source, List<string> notes, out int value, int fallback, out string error)
     {

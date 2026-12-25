@@ -182,6 +182,24 @@ public sealed class HoldBot : OnlineBotRoutine
     }
 }
 
+/// <summary>
+/// Connects, then closes its client's transport under it as a socket error does (no disconnect signal), and reports
+/// how the connection ended; it must end within 1 s.
+/// </summary>
+public sealed class TransportClosedBot : OnlineBotRoutine
+{
+    public override string Name => "transport_closed";
+
+    public override void Build(ScenarioScript s)
+    {
+        Connect(s, 0);
+        s.At(1, _ => Client!.CloseTransportForTest(), "close the transport under the client")
+            .WaitUntil(1, "the connection ends", _ => Client!.Status is not ConnectionStatus.Connected, 1)
+            .At(2, _ => Report("ended", Client!.Status.ToString()), "report the end")
+            .End(2);
+    }
+}
+
 /// <summary>Connects to nothing; reports that it started and then waits (up to 60 s), for a bot a self-test kills.</summary>
 public sealed class IdleBot : BotRoutine
 {

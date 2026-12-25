@@ -222,6 +222,9 @@ public partial class ClientConnection : Node
         }
     }
 
+    /// <summary>Test only: closes the transport under the client, as a socket error does (no disconnect signal).</summary>
+    public void CloseTransportForTest() => _peer?.Close();
+
     private void HandOnArrived()
     {
         if (_arrived.Count == 0) return;
@@ -243,7 +246,8 @@ public partial class ClientConnection : Node
 #endif
         Exchange();
         if (_peer is null) return;
-        if (_serverGone) OnServerDisconnected();
+        // A socket error closes the peer without the disconnect signal, so a closed peer after the connect is a loss too.
+        if (_serverGone || (_transportUp && _peer.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Disconnected)) OnServerDisconnected();
         // A connect that fails emits no signal: ENet just closes, so the status says it.
         else if (!_transportUp && _peer.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Disconnected) OnConnectionFailed();
         if (_peer is null) return;
@@ -260,7 +264,7 @@ public partial class ClientConnection : Node
     private void Exchange()
     {
 #if DEBUG
-        // Before the poll, so what is due goes out in it.
+        // What the test link now releases goes out at once: every send flushes ENet.
         ReleaseOut(all: false);
 #endif
         // ENet closes the peer on a drop or a failed connect, and polling a closed peer logs an engine error; a bot's
@@ -386,9 +390,10 @@ public partial class ClientConnection : Node
 
     private void PutNow(byte[] packet, PacketDelivery delivery, int channel)
     {
-        if (_peer is null) return;
-        _peer.SetTargetPeer(ServerId);
-        EnetTransport.Put(_peer, packet, delivery, channel);
+        // A packet the test link held past a silent close has no one to go to (sending on a closed peer logs an error).
+        if (_peer is not { } peer || peer.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Connected) return;
+        peer.SetTargetPeer(ServerId);
+        EnetTransport.Put(peer, packet, delivery, channel);
     }
 
 #if DEBUG

@@ -221,6 +221,45 @@ public sealed class OnlineBotServerQuitsScenario : OnlineBotScenario
     }
 }
 
+/// <summary>A bot whose transport closes without the disconnect signal (a socket error) ends its connection as lost.</summary>
+public sealed class OnlineBotTransportClosedScenario : OnlineBotScenario
+{
+    private ServerProcess? _server;
+    private BotProcess? _bot;
+
+    public override string Name => "online_bot_transport_closed";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p);
+        StartBot(s, 1, "transport_closed", b => _bot = b, () => _server!.Port);
+        WaitForReport(s, 1, () => _bot!, "ended");
+        s.Check(2, "the bot's connection ended as lost", ctx =>
+        {
+            ctx.Log($"bot ended {_bot!.Report("ended")}");
+            return _bot.Report("ended") == nameof(Ashgate.Online.ConnectionStatus.Lost);
+        });
+        WaitForPass(s, 2, () => _bot!);
+        s.End(3);
+    }
+}
+
+/// <summary>Expected to fail: a bot stopped by the scenario's end before its routine ended fails the scenario (it was never waited for).</summary>
+public sealed class SelftestOnlineBotStoppedMidRoutineScenario : OnlineBotScenario
+{
+    private BotProcess? _bot;
+
+    public override string Name => "selftest_online_bot_stopped_mid_routine";
+    public override bool ExpectFailure => true;
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "idle", b => _bot = b);
+        WaitForReport(s, 0, () => _bot!, "started");
+        s.End(1);
+    }
+}
+
 /// <summary>Expected to fail: a bot whose routine fails as the scenario ends (its FAIL line read only while it shuts down) fails the scenario.</summary>
 public sealed class SelftestOnlineBotFailAtEndScenario : OnlineBotScenario
 {

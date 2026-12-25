@@ -41,7 +41,7 @@ public sealed class ScenarioContext(SceneTree tree, Node scene)
     [DoesNotReturn]
     public static void SetupError(string message) => throw new ScenarioSetupError(message);
 
-    public void Log(string message) => GD.Print($"[scenario] frame {Frame}: {message}");
+    public void Log(string message) => GD.Print($"{(ScenarioRunner.IsBotRun ? BotArgs.Tag : "[scenario]")} frame {Frame}: {message}");
 
     /// <summary>Logs a measured value; <c>tools/run-scenarios.sh</c> prints these under the scenario's PASS line too.</summary>
     public void Measured(string message) => Log($"{MeasuredPrefix}{message}");

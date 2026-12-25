@@ -399,11 +399,13 @@ public sealed class BotProcess : ChildProcess
 
     /// <summary>
     /// For <see cref="ScenarioChildren.StopAll"/> once the bot is stopped and its pipes are drained: it ended with no
-    /// verdict and without answering the stop line, so it is gone at once (no settle wait).
+    /// verdict, so it is gone at once (no settle wait), also when it answered the stop line before its routine ended.
     /// </summary>
-    public bool EndedWithoutVerdict => !Running && _verdictKind is null && !_answeredStop;
+    public bool EndedWithoutVerdict => !Running && _verdictKind is null;
 
-    public string DescribeGone() => $"bot {Pid} ({Routine}) is gone (exit code {ExitCode}) without passing; last lines: {Tail()}";
+    public string DescribeGone() => _answeredStop
+        ? $"bot {Pid} ({Routine}) was stopped before its routine ended"
+        : $"bot {Pid} ({Routine}) is gone (exit code {ExitCode}) without passing; last lines: {Tail()}";
 
     /// <summary>The verdict a line starts with (the line's detail can quote other verdict words), or null.</summary>
     private BotOutcome? VerdictKind(string line)
@@ -495,7 +497,7 @@ public static class ScenarioChildren
     /// <summary>
     /// Stops every child; returns the ids still running afterwards (each a scenario error), the first engine error a
     /// child logged without expecting it, and the first bot whose routine failed, couldn't set up or ended without a
-    /// verdict (and didn't answer the stop line) without its scenario allowing it (the last output of each is read by the stop).
+    /// verdict (stopped mid-routine included) without its scenario allowing it (the last output of each is read by the stop).
     /// </summary>
     public static (List<int> Left, string? EngineError, (string Description, bool Setup)? FailedBot) StopAll()
     {

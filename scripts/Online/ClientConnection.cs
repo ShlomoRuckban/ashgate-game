@@ -259,7 +259,9 @@ public partial class ClientConnection : Node
         // Before the poll, so what is due goes out in it.
         ReleaseOut(all: false);
 #endif
-        _peer!.Poll();
+        // ENet closes the peer on a drop or a failed connect, and polling a closed peer logs an engine error; a bot's
+        // Service can poll again before the next tick handles the close.
+        if (_peer!.GetConnectionStatus() != MultiplayerPeer.ConnectionStatus.Disconnected) _peer.Poll();
         // ENet stores the packets and closes on a drop within the poll, so the packets still queued are read first.
         while (_peer is not null && _peer.GetAvailablePacketCount() > 0)
         {

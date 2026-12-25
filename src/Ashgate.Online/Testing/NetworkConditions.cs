@@ -90,8 +90,10 @@ public sealed record NetworkConditions(int OneWayDelayMs, int JitterMs, double U
 /// <summary>
 /// One direction of a test link under <see cref="NetworkConditions"/>: packets go in with their delivery and channel
 /// and come out when they are due. Ordered packets (reliable and unreliable-ordered) leave in the order they came in
-/// on their channel, as ENet keeps them; unreliable ones may overtake. The choices are seeded: a drop depends only on
-/// the seed and how many unreliable packets came before, a jitter only on the seed and how many packets came before.
+/// on their channel; unreliable ones may overtake. That matches ENet only for reliable packets: ENet orders
+/// unreliable-ordered ones against reliable ones only on a Godot channel above 0, and drops a stale one instead of
+/// holding it. The choices are seeded: a drop depends only on the seed and how many unreliable packets came before,
+/// a jitter only on the seed and how many packets came before.
 /// The due times come from the caller's clock (real time in the game), so when a packet leaves is not repeatable.
 /// </summary>
 public sealed class ConditionedLink<T>
@@ -143,7 +145,7 @@ public sealed class ConditionedLink<T>
         var due = nowUs + Math.Max(delayUs, 0);
         if (delivery != PacketDelivery.Unreliable)
         {
-            // Unreliable-ordered packets wait behind the channel's reliable ones here; ENet would drop a stale one instead.
+            // Unreliable-ordered packets wait behind the channel's reliable ones here (ENet differs, see the summary).
             if (_lastOrderedDue.TryGetValue(channel, out var last)) due = Math.Max(due, last);
             _lastOrderedDue[channel] = due;
         }

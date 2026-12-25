@@ -217,6 +217,7 @@ public partial class ClientConnection : Node
                 break;
             case HelloRefused refused:
                 GD.Print($"{Tag} refused: {refused.Reason} (server protocol {refused.ServerProtocolVersion}, data {LogText.Clean(refused.ServerDataVersion)})");
+                if (refused.Reason == HandshakeRefusal.DataVersion) GD.PushWarning($"{Tag} refused for its data; this client's {DataVersion.Describe()}");
                 SetStatus(ConnectionStatus.Refused, ConnectionText.Refused(refused));
                 break;
             case Disconnect bye:

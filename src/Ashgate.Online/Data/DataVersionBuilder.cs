@@ -33,6 +33,13 @@ public sealed class DataVersionBuilder
         return Convert.ToHexStringLower(sha.GetHashAndReset());
     }
 
+    /// <summary>
+    /// Each file's path with the first 8 hex characters of a SHA-256 over its content, in path order: logged on a
+    /// refusal, so comparing both sides' lists names the file that differs.
+    /// </summary>
+    public IReadOnlyList<(string Path, string Digest)> FileDigests() =>
+        _files.Select(f => (f.Key, Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(f.Value)))[..8])).ToList();
+
     private static void Append(IncrementalHash sha, string text)
     {
         var bytes = Encoding.UTF8.GetBytes(text);

@@ -53,6 +53,24 @@ public class DataVersionBuilderTests
     }
 
     [Fact]
+    public void File_digests_are_listed_in_path_order_and_differ_only_where_the_content_differs()
+    {
+        var a = new DataVersionBuilder();
+        a.Add("res://config/b.tres", "id=3");
+        a.Add("res://config/a.tres", "damage=10");
+        var b = new DataVersionBuilder();
+        b.Add("res://config/a.tres", "damage=11");
+        b.Add("res://config/b.tres", "id=3");
+
+        var left = a.FileDigests();
+        var right = b.FileDigests();
+        Assert.Equal(["res://config/a.tres", "res://config/b.tres"], left.Select(f => f.Path));
+        Assert.All(left, f => Assert.Matches("^[0-9a-f]{8}$", f.Digest));
+        Assert.NotEqual(left[0].Digest, right[0].Digest);
+        Assert.Equal(left[1].Digest, right[1].Digest);
+    }
+
+    [Fact]
     public void The_version_of_known_content_is_pinned()
     {
         // Pinned so a change to the hashing itself (which would refuse every older client) is a visible test change.

@@ -44,6 +44,9 @@ public partial class HitFeedback : Node
     private HitPipeline? _pipeline;
     private Camera3D? _shakenCamera;
 
+    // Kept for the session, so the loaded file is never owned by its C# wrapper alone (see SceneCache).
+    private static HitFeedbackData? _kept;
+
     public override void _EnterTree() => Instance = this;
 
     public override void _Ready()
@@ -251,6 +254,7 @@ public partial class HitFeedback : Node
             GD.PushWarning($"[feedback] no {DataPath}; using the default hit feedback numbers");
             data = new HitFeedbackData();
         }
+        _kept = data;
         var tuning = data.ToShakeTuning().Sanitized(out var problems);
         foreach (var p in problems) GD.PushWarning($"[feedback] shake {p}");
         Shake = new ScreenShake(tuning);

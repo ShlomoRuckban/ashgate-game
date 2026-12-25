@@ -18,23 +18,59 @@ public static class DataVersion
     public const string DataDir = "res://config";
 
     private static string? _current;
+    private static IReadOnlyList<(string Path, string Digest)> _digests = [];
 
-    // Loaded resources stay referenced for the session, so none is ever owned by a C# wrapper alone (see SceneCache).
+    // Kept for the session, so a file they reference (that one comes from the cache) is never owned by a C# wrapper
+    // alone (see SceneCache).
     private static readonly List<Resource> Kept = [];
 
     /// <summary>The data version (64 lowercase hex characters).</summary>
-    public static string Current => _current ??= Compute();
+    public static string Current
+    {
+        get
+        {
+            if (_current is not null) return _current;
+            var started = Time.GetTicksUsec();
+            var builder = Compute();
+            FileCount = builder.Count;
+            _digests = builder.FileDigests();
+            _current = builder.Build();
+            GD.Print($"[online] data version {_current} ({FileCount} files, {(Time.GetTicksUsec() - started) / 1000.0:0.#} ms)");
+            return _current;
+        }
+    }
 
-    /// <summary>Data files hashed in the last computation.</summary>
+    /// <summary>Data files hashed for <see cref="Current"/>.</summary>
     public static int FileCount { get; private set; }
 
-    private static string Compute()
+    /// <summary>
+    /// One line for a data version refusal: this build's version, file count and each file's short digest, so the
+    /// server's and the client's lines name the file that differs.
+    /// </summary>
+    public static string Describe()
     {
-        var started = Time.GetTicksUsec();
+        var version = Current;
+        var prefix = $"{DataDir}/";
+        var files = _digests.Select(f => $"{(f.Path.StartsWith(prefix, System.StringComparison.Ordinal) ? f.Path[prefix.Length..] : f.Path)}={f.Digest}");
+        return $"data version {version} ({FileCount} files): {string.Join(' ', files)}";
+    }
+
+#if DEBUG
+    /// <summary>Test only: the version worked out again from the files now, leaving <see cref="Current"/> as it is.</summary>
+    internal static string ComputeAgain() => Compute().Build();
+
+    /// <summary>Test only: the data files the version covers.</summary>
+    internal static IEnumerable<string> Files() => ListTres(DataDir);
+#endif
+
+    private static DataVersionBuilder Compute()
+    {
         var builder = new DataVersionBuilder();
         foreach (var path in ListTres(DataDir))
         {
-            var resource = ResourceLoader.Load(path);
+            // Not from the cache: a cached resource whose C# wrapper was collected can come back empty or with its
+            // class defaults, and the hash must only ever see the file.
+            var resource = ResourceLoader.Load(path, "", ResourceLoader.CacheMode.Ignore);
             if (resource is null)
             {
                 // Still part of the version: a client missing a file must not match a server that has it.
@@ -46,10 +82,7 @@ public static class DataVersion
             Write(resource, text, 0);
             builder.Add(path, text.ToString());
         }
-        FileCount = builder.Count;
-        var version = builder.Build();
-        GD.Print($"[online] data version {version} ({FileCount} files, {(Time.GetTicksUsec() - started) / 1000.0:0.#} ms)");
-        return version;
+        return builder;
     }
 
     /// <summary>Every <c>.tres</c> under <paramref name="dir"/>, recursively, in path order (export remaps resolved).</summary>

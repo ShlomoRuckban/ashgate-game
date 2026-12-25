@@ -244,6 +244,8 @@ public partial class TownServer : Node
     private void Apply(int id, PeerOutcome outcome)
     {
         if (outcome.Message is null && outcome.Reply is Welcome) GD.Print($"{Tag} peer {id} joined");
+        if (outcome.Reply is HelloRefused { Reason: HandshakeRefusal.DataVersion } refused)
+            GD.PushWarning($"{Tag} peer {id} refused: its data version {LogText.Clean(refused.ClientDataVersion)} differs; this server's {DataVersion.Describe()}");
         if (outcome.Dropped == PeerState.Joined && outcome.Reply is Disconnect { Reason: DisconnectReason.ServerShutdown })
             GD.Print($"{Tag} peer {id} left (server stopping)");
         if (outcome.Reply is { } reply) Send(id, reply);

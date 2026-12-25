@@ -72,7 +72,7 @@ public abstract class ShieldBlastOnDummyScenario : Scenario
                 var player = LaunchWatch.Player(ctx);
                 LaunchWatch.Dummy(ctx).HitReceived += hit =>
                 {
-                    if (hit.AttackerId == player.GetInstanceId()) _hits.Add(hit);
+                    if (hit.AttackerId == player.AsEntityId()) _hits.Add(hit);
                 };
             }, "player in front of the dummy")
             .Press(Press, InputActions.MoveBack)
@@ -304,7 +304,7 @@ public abstract class SideSwingScenario : Scenario
                 var player = LaunchWatch.Player(ctx);
                 LaunchWatch.Dummy(ctx).HitReceived += hit =>
                 {
-                    if (hit.AttackerId == player.GetInstanceId()) _hits.Add(hit);
+                    if (hit.AttackerId == player.AsEntityId()) _hits.Add(hit);
                 };
             }, "player 1.6 m beside the dummy, facing -Z")
             .Press(Press, SideAction)

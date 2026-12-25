@@ -5,6 +5,7 @@ using Ashgate.Combat.Items;
 using Ashgate.Combat.Loot;
 using Ashgate.Enemies;
 using Ashgate.Rooms;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Items;
@@ -153,13 +154,13 @@ public partial class GroundDrops : Node3D
         {
             if (!IsInstanceValid(player) || !player.IsInsideTree() || !player.PickUpPressed || !player.CanPickUp) continue;
             if (player.Items is not { } items) continue;
-            // Two nodes sharing one id share one inventory: only the first claims (M8 warns about shared ids).
+            // Two nodes sharing one id share one inventory: only the first claims (Entities warns about the shared id).
             if (!_claimIds.Add(player.PlayerId)) continue;
             _claims.Add(new GroundClaim(player.PlayerId, items.Inventory, ToNumerics(player.GlobalPosition)));
             if (player == PlayerController.Local) local = player;
         }
         if (_claims.Count == 0) return;
-        var tick = (long)Engine.GetPhysicsFrames();
+        var tick = WorldClock.Tick;
         var outcomes = floor.Claim(tick, _claims);
         LastClaims = outcomes;
         LastClaimTick = tick;
@@ -182,7 +183,7 @@ public partial class GroundDrops : Node3D
         if (player.Items is not { } items) throw new ArgumentException($"player {player.Name} (id {player.PlayerId}) holds no items", nameof(player));
         var feet = player.GlobalPosition;
         if (Areas().AreaAt(feet.X, feet.Z, out _) is not { } area) return ItemRefusal.NoGroundHere;
-        var refusal = floor.DropFromInventory(player.PlayerId, items.Inventory, slot, count, ToNumerics(feet), area, (long)Engine.GetPhysicsFrames(), out drop);
+        var refusal = floor.DropFromInventory(player.PlayerId, items.Inventory, slot, count, ToNumerics(feet), area, WorldClock.Tick, out drop);
         if (refusal != ItemRefusal.None || drop is null) return refusal;
         drop = SettleAndShow(drop);
         return ItemRefusal.None;

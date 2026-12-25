@@ -28,7 +28,7 @@ public partial class InputBindings : Node
 
         var bindings = defaults;
         // Scenarios must not depend on a player's local rebinds.
-        if (!OS.GetCmdlineUserArgs().Contains("--scenario") && FileAccess.FileExists(UserPath))
+        if (!Testing.ScenarioRunner.IsTestRun && FileAccess.FileExists(UserPath))
         {
             var user = Parse(FileAccess.GetFileAsString(UserPath), out var userProblems);
             foreach (var p in userProblems) GD.PushWarning($"[input] {UserPath}: {p} (default kept)");

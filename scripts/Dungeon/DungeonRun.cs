@@ -11,6 +11,7 @@ using Ashgate.Items;
 using Ashgate.Rooms;
 using Ashgate.Run;
 using Ashgate.Skills;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Dungeon;
@@ -64,13 +65,13 @@ public partial class DungeonRun : Node3D
     private readonly List<string> _problems = [];
     private readonly List<(Room Room, Action<RoomEvent> Handler)> _hooks = [];
     private readonly List<(Room Room, Action<Enemy, long> Handler)> _killHooks = [];
-    // Keyed by session record (PlayerController.PlayerId), where the EXP goes; the run's roster uses node instance ids.
+    // Keyed by session record (PlayerController.PlayerId), where the EXP goes; the run knows each player by the same id.
     private readonly Dictionary<long, int> _levelAtStart = [];
     private readonly Dictionary<long, int> _killExp = [];
     private readonly Dictionary<long, int> _runExpPaid = [];
     private RunExp? _runExp;
     private RunChests? _chests;
-    // Run player (node instance id) to PlayerId, taken when the run starts.
+    // Run player (its entity id, which is its PlayerId) to PlayerId, taken when the run starts.
     private readonly Dictionary<ulong, long> _roster = [];
     private DungeonRunFlow _flow = new(new DungeonRunData());
     private Area3D? _start;
@@ -149,7 +150,7 @@ public partial class DungeonRun : Node3D
     public override void _ExitTree()
     {
         // Leaving before the grade is final still hands the chests over: nothing in this run can change the grade any more.
-        if (_run is { Outcome: RunOutcome.Cleared } run) ClaimChests(Math.Max((long)Engine.GetPhysicsFrames(), run.EndTick + 2));
+        if (_run is { Outcome: RunOutcome.Cleared } run) ClaimChests(Math.Max(WorldClock.Tick, run.EndTick + 2));
         if (Current == this) Current = null;
         if (_run is not null && RunState.Current == _run) RunState.Leave();
         if (LootSeed is { } seed && LootSession.Current.RunSeed == seed) LootSession.Current.EndRun();
@@ -198,7 +199,7 @@ public partial class DungeonRun : Node3D
 
     public override void _PhysicsProcess(double delta)
     {
-        var tick = (long)Engine.GetPhysicsFrames();
+        var tick = WorldClock.Tick;
         if (_start is not null && !_flow.Started)
             foreach (var body in _start.GetOverlappingBodies())
                 if (body is PlayerController player) _flow.PlayerPassedStart(player.IsLiving, tick, _events);
@@ -212,11 +213,10 @@ public partial class DungeonRun : Node3D
     }
 
     /// <summary>
-    /// The scene's players, one node per session record, so two nodes sharing a <see cref="PlayerController.PlayerId"/> never get
-    /// EXP or chests twice.
+    /// The scene's run players (<see cref="Entities.RunPlayers"/>), one node per session record, so two nodes sharing a
+    /// <see cref="PlayerController.PlayerId"/> never get EXP or chests twice: the second one is left out (and warned about).
     /// </summary>
-    public IEnumerable<PlayerController> Players() =>
-        GetTree().GetNodesInGroup(PlayerController.Group).OfType<PlayerController>().GroupBy(p => p.PlayerId).Select(g => g.First());
+    public IEnumerable<PlayerController> Players() => Entities.RunPlayers(GetTree());
 
     /// <summary>Gives <paramref name="player"/> <paramref name="exp"/> in their session record and applies the level's gains at once.</summary>
     private void Grant(PlayerController player, int exp, bool fromRun, long tick)
@@ -231,7 +231,7 @@ public partial class DungeonRun : Node3D
     private void OnEnemyKilled(Enemy enemy, long tick)
     {
         foreach (var player in Players())
-            Grant(player, RunExp.ForKill(_run, player.GetInstanceId(), enemy.KillExp, tick), false, tick);
+            Grant(player, RunExp.ForKill(_run, player.EntityId, enemy.KillExp, tick), false, tick);
     }
 
     /// <summary>Each player's run EXP, once the grade is final; <see cref="RunExp"/> pays each player once.</summary>
@@ -240,7 +240,7 @@ public partial class DungeonRun : Node3D
         if (_runExp is null || _run is null || !_run.IsGradeFinal(tick)) return;
         foreach (var player in Players())
         {
-            var id = player.GetInstanceId();
+            var id = player.EntityId;
             if (_runExp.HasClaimed(id)) continue;
             var exp = _runExp.Claim(id, tick);
             if (!_runExp.HasClaimed(id)) continue;
@@ -279,10 +279,10 @@ public partial class DungeonRun : Node3D
 
     /// <summary>The grade <paramref name="player"/> would get if the run ended now (the HUD badge), or null outside a running run.</summary>
     public GradeReport? LiveGrade(PlayerController player) =>
-        _run?.LiveGrade(player.GetInstanceId(), (long)Engine.GetPhysicsFrames(), _grades);
+        _run?.LiveGrade(player.EntityId, WorldClock.Tick, _grades);
 
     /// <summary><paramref name="player"/>'s grades for the cleared run, or null unless the run was cleared.</summary>
-    public GradeReport? FinalGrade(PlayerController player) => _run?.FinalGrade(player.GetInstanceId(), _grades);
+    public GradeReport? FinalGrade(PlayerController player) => _run?.FinalGrade(player.EntityId, _grades);
 
     private void MakePlayersImmune()
     {
@@ -349,7 +349,7 @@ public partial class DungeonRun : Node3D
                     _roster.Clear();
                     if (_run is not null)
                         foreach (var player in Players())
-                            if (player.PlayerId >= 1 && _run.StatsOf(player.GetInstanceId()) is not null) _roster[player.GetInstanceId()] = player.PlayerId;
+                            if (player.PlayerId >= 1 && _run.StatsOf(player.EntityId) is not null) _roster[player.EntityId] = player.PlayerId;
                     _levelAtStart.Clear();
                     _killExp.Clear();
                     _runExpPaid.Clear();

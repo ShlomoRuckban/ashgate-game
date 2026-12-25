@@ -379,7 +379,7 @@ public sealed class LevelDownResetsSkillsScenario : Scenario
         .At(2, ctx =>
         {
             var player = DodgeSetup.Player(ctx);
-            Run.RunState.Start(ResultsBench.Tick, [player.GetInstanceId()], 3);
+            Run.RunState.Start(ResultsBench.Tick, [player.AsEntityId()], 3);
             var ok = Submit(ctx, "level 1");
             _inRun = $"ok {ok}, {State(ctx)}";
             Run.RunState.Leave();

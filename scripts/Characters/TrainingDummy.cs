@@ -4,6 +4,7 @@ using Ashgate.Combat.Damage;
 using Ashgate.Combat.Targets;
 using Ashgate.Combat.Timing;
 using Ashgate.Hits;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -174,7 +175,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
 
     public override void _PhysicsProcess(double delta)
     {
-        _state.Frozen = _hitStop.Holds((long)Engine.GetPhysicsFrames());
+        _state.Frozen = _hitStop.Holds(WorldClock.Tick);
         var tick = _state.Tick;
         _state.Step((float)delta);
         if (_state.Tick != tick) Health.Step();
@@ -327,7 +328,7 @@ public partial class TrainingDummy : CharacterBody3D, IHittable
     /// </summary>
     private System.Numerics.Vector3 AwayFrom(ulong attackerId)
     {
-        if (!IsInstanceIdValid(attackerId) || InstanceFromId(attackerId) is not Node3D attacker) return default;
+        if (Entities.Find(attackerId) is not Node3D attacker) return default;
         var away = GlobalPosition - attacker.GlobalPosition;
         away.Y = 0;
         if (away.LengthSquared() < 1e-6f) away = -attacker.GlobalBasis.Z with { Y = 0 };

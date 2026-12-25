@@ -8,6 +8,7 @@ using Ashgate.Combat.Targets;
 using Ashgate.Combat.Telegraphs;
 using Ashgate.Hits;
 using Ashgate.Telegraphs;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Enemies;
@@ -152,7 +153,7 @@ public partial class EnemyAI : Node
     private void BuildBrain()
     {
         _slots = EnemySlots.For(_enemy!);
-        _brain = new EnemyBrain(_enemy!.GetInstanceId(), _tuning!, _slots, _tactics);
+        _brain = new EnemyBrain(Entities.Of(_enemy!), _tuning!, _slots, _tactics);
     }
 
     public override void _EnterTree()
@@ -195,7 +196,7 @@ public partial class EnemyAI : Node
         if (_enemy is null || _brain is null || !_enemy.IsInsideTree()) return;
         if (_brain.Phase == BrainPhase.Dead && !AnyZoneShown()) return;
         var state = _enemy.State;
-        var frame = (long)Engine.GetPhysicsFrames();
+        var frame = WorldClock.Tick;
         // The body sets its Frozen flag from the same hit-stop later this tick; read it now so brain, zones and body agree.
         var ticked = !_enemy.HitStop.Holds(frame);
         var pose = PoseOf(_enemy);
@@ -398,7 +399,7 @@ public partial class EnemyAI : Node
         foreach (var player in PlayersThisTick(GetTree()))
         {
             var p = player.GlobalPosition;
-            _players.Add(new BrainPlayer(player.GetInstanceId(), new System.Numerics.Vector2(p.X, p.Z), Living: PlayerController.IsLivingPlayer(player),
+            _players.Add(new BrainPlayer(Entities.Of(player),new System.Numerics.Vector2(p.X, p.Z), Living: PlayerController.IsLivingPlayer(player),
                 LineOfSight: InSight(eye, p + Vector3.Up * TargetHeight)));
         }
         // The brain keeps the first of two equally near players: sort by id so that doesn't depend on group order.
@@ -411,7 +412,7 @@ public partial class EnemyAI : Node
     /// <summary>The players in the scene, gathered once per physics tick for every enemy.</summary>
     private static List<Node3D> PlayersThisTick(SceneTree tree)
     {
-        var frame = (long)Engine.GetPhysicsFrames();
+        var frame = WorldClock.Tick;
         if (frame == _playersFrame && PlayerNodes.TrueForAll(IsInstanceValid)) return PlayerNodes;
         _playersFrame = frame;
         PlayerNodes.Clear();
@@ -438,7 +439,7 @@ public partial class EnemyAI : Node
     /// <summary>Perfect guards come from the resolver's events: one against its attack staggers it (design.md).</summary>
     private void OnHitResolved(HitEvent hit)
     {
-        if (_enemy is null || _enemy.IsDead || hit.AttackerId != _enemy.GetInstanceId() || hit.Outcome != HitOutcome.PerfectGuard) return;
+        if (_enemy is null || _enemy.IsDead || hit.AttackerId != Entities.Of(_enemy) || hit.Outcome != HitOutcome.PerfectGuard) return;
         // A boss staggers for its boss stagger length and its break gauge drops by the perfect-guard chunk.
         if (_boss is { } boss) boss.PerfectGuarded();
         else _enemy.State.Stagger();

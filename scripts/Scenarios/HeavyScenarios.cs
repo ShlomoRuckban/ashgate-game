@@ -51,11 +51,11 @@ internal sealed class HeavyBench
         var player = GruntBench.Player(ctx);
         player.Teleport(at, yaw);
         PlayerMovementScenario.Camera(ctx).SetLook(yaw, Mathf.DegToRad(-22));
-        var playerId = player.GetInstanceId();
+        var playerId = player.AsEntityId();
         _listener = hit =>
         {
             if (hit.TargetId == playerId && hit.AttackId is SlamId or SwingId) PlayerHits.Add((Frame, hit));
-            else if (GodotObject.IsInstanceIdValid(hit.TargetId) && GodotObject.InstanceFromId(hit.TargetId) is Enemy) HeavyHits.Add((Frame, hit));
+            else if (World.Entities.Find(hit.TargetId) is Enemy) HeavyHits.Add((Frame, hit));
         };
         HitPipeline.Instance!.HitResolved += _listener;
     }

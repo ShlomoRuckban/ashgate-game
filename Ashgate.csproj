@@ -15,4 +15,13 @@
     <ProjectReference Include="src/Ashgate.BackendClient/Ashgate.BackendClient.csproj" />
     <ProjectReference Include="src/Ashgate.Online/Ashgate.Online.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Steamworks.NET (MIT) and Valve's redistributable, both from the Steamworks.NET 2025.165.0 standalone release
+         (PROVENANCE.md). The native library lands next to Ashgate.dll in the build and the export; without it the
+         game goes on without Steam (scripts/Steam/SteamHost.cs). -->
+    <Reference Include="Steamworks.NET">
+      <HintPath>lib/steamworks/win-x64/Steamworks.NET.dll</HintPath>
+    </Reference>
+    <None Include="lib/steamworks/win-x64/steam_api64.dll" Link="steam_api64.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -74,11 +74,11 @@ internal sealed class GruntBench
         var player = Player(ctx);
         player.Teleport(at, yaw);
         PlayerMovementScenario.Camera(ctx).SetLook(yaw, Mathf.DegToRad(-22));
-        var playerId = player.GetInstanceId();
+        var playerId = player.AsEntityId();
         _listener = hit =>
         {
             if (hit.TargetId == playerId && hit.AttackId == SwingId) PlayerHits.Add((Frame, hit));
-            else if (GodotObject.IsInstanceIdValid(hit.TargetId) && GodotObject.InstanceFromId(hit.TargetId) is Enemy) GruntHits.Add((Frame, hit));
+            else if (World.Entities.Find(hit.TargetId) is Enemy) GruntHits.Add((Frame, hit));
         };
         HitPipeline.Instance!.HitResolved += _listener;
     }
@@ -815,7 +815,7 @@ public sealed class SlotsFreeOnInterruptScenario : Scenario
             if (_launchAt < 0)
             {
                 var holders = _grunts.Where(g => GruntBench.Brain(g).HoldsSlot).ToList();
-                var waiting = _grunts.Where(g => EnemySlots.For(g).IsWaiting(g.GetInstanceId())).ToList();
+                var waiting = _grunts.Where(g => EnemySlots.For(g).IsWaiting(g.AsEntityId())).ToList();
                 var target = holders.FirstOrDefault(g => g.SpawnGraceTicksLeft == 0 && g.State.State == TargetState.Standing
                     && !GruntBench.Brain(g).InUninterruptibleTail && GruntBench.Brain(g).Phase is BrainPhase.Chase or BrainPhase.Windup);
                 if (holders.Count == 2 && waiting.Count == 1 && target is not null)
@@ -1043,8 +1043,8 @@ public sealed class GruntLeavesMidWindupScenario : GruntCloseScenario
                 _startsBefore = ai.AttacksStarted;
                 ctx.Scene.RemoveChild(g);
                 var zone = GruntBench.Zone(g)!;
-                _afterRemoval = $"zone shown {zone.IsShown}, armor {g.WindupArmor}, holds slot {_slots.HoldsAny(g.GetInstanceId())}, phase {ai.Brain.Phase}";
-                _cleanAfterRemoval = !zone.IsShown && !g.WindupArmor && !_slots.HoldsAny(g.GetInstanceId()) && ai.Brain.Phase == BrainPhase.Idle;
+                _afterRemoval = $"zone shown {zone.IsShown}, armor {g.WindupArmor}, holds slot {_slots.HoldsAny(g.AsEntityId())}, phase {ai.Brain.Phase}";
+                _cleanAfterRemoval = !zone.IsShown && !g.WindupArmor && !_slots.HoldsAny(g.AsEntityId()) && ai.Brain.Phase == BrainPhase.Idle;
             }
             if (_removedAt > 0 && ctx.Frame == _removedAt + OutTicks) ctx.Scene.AddChild(g);
             if (_removedAt > 0 && _rewoundAt < 0 && g.IsInsideTree() && ai.AttacksStarted > _startsBefore) _rewoundAt = ctx.Frame;

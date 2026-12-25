@@ -405,7 +405,7 @@ public sealed class BranchConsoleScenario : Scenario
         .Check(5, "the shield rests on the back", ctx => LaunchWatch.Player(ctx).ShieldOnBack)
         .At(6, ctx =>
         {
-            Run.RunState.Start(ResultsBench.Tick, [LaunchWatch.Player(ctx).GetInstanceId()], 3);
+            Run.RunState.Start(ResultsBench.Tick, [LaunchWatch.Player(ctx).AsEntityId()], 3);
             Submit(ctx, "branch a");
             Run.RunState.Leave();
         }, "a scripted run going: branch a")

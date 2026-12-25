@@ -8,6 +8,7 @@ using Ashgate.Combat.Progress;
 using Ashgate.Combat.Run;
 using Ashgate.Dungeon;
 using Ashgate.Items;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.UI;
@@ -133,7 +134,7 @@ public partial class RunResultsPanel : RunEndPanel
     /// </summary>
     protected override bool WaitsAsBanner()
     {
-        var now = (long)Engine.GetPhysicsFrames();
+        var now = WorldClock.Tick;
         var left = DropsLeft();
         if (left > 0) _emptySinceTick = -1;
         else if (BannerShownOnTick >= 0 && _emptySinceTick < 0) _emptySinceTick = now;

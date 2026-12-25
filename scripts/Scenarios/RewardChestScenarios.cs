@@ -60,7 +60,7 @@ internal sealed class ChestRun
             if (GradeS)
             {
                 var combo = (int)Math.Ceiling(run.Grades.MaxCombo.S);
-                if (run.Run is not { } tracker || !tracker.RecordMaxCombo(ResultsBench.Player(run).GetInstanceId(), combo, Tick))
+                if (run.Run is not { } tracker || !tracker.RecordMaxCombo(ResultsBench.Player(run).AsEntityId(), combo, Tick))
                     ScenarioContext.Fail($"setup: the run refused the scripted combo max {combo}");
             }
             ResultsBench.IntoRoom(run, ResultsBench.FinalRoom);
@@ -369,7 +369,7 @@ public sealed class RewardChestsNoneOnFailedRunScenario : Scenario
         if (ctx.Frame == _r.StartFrame + 2) ResultsBench.IntoRoom(run, ResultsBench.FinalRoom);
         if (_scriptFrame >= 0 || ResultsBench.Standing(run.Rooms[ResultsBench.FinalRoom]) is null) return;
         var tracker = run.Run!;
-        var id = ResultsBench.Player(run).GetInstanceId();
+        var id = ResultsBench.Player(run).AsEntityId();
         var before = ChestRun.Tick - 1;
         for (var i = 0; i < tracker.RevivesPerRun; i++)
             if (!tracker.RecordDied(id, before) || !tracker.RecordRevive(id, before)) ScenarioContext.Fail("setup: the run refused a scripted death or revive");

@@ -62,7 +62,7 @@ internal sealed class ResultsBench
         LootBench.NoDrops();
         var run = DungeonBench.Run(ctx);
         Run = run;
-        var id = Player(run).GetInstanceId();
+        var id = Player(run).AsEntityId();
         run.RunStarted += tick => (StartFrame, StartTick) = (ctx.Frame, tick);
         run.RunEnded += tick =>
         {
@@ -305,7 +305,7 @@ public sealed class RunGradeBadgeResultsScenario : Scenario
         if (after == 3)
         {
             ctx.Screenshot("results");
-            var stats = run.Run?.StatsOf(player.GetInstanceId());
+            var stats = run.Run?.StatsOf(player.AsEntityId());
             // Against the max HP when the hit landed (level 1); the run's EXP has raised it since.
             var damage = (double)StrikeDamage / player.Life.Tuning.MaxHp;
             _stats = stats is not null && stats.MaxCombo == 0 && Math.Abs(stats.DamageTaken - damage) < 1e-9 && stats.RevivesUsed == 0
@@ -445,7 +445,7 @@ public sealed class RunFailedPanelScenario : Scenario
             _secondStartFrame = ctx.Frame;
             ctx.SendNextFrame(InputActions.MoveForward, false);
             var player = ResultsBench.Player(second);
-            var stats = RunState.Current?.StatsOf(player.GetInstanceId());
+            var stats = RunState.Current?.StatsOf(player.AsEntityId());
             _secondRun = $"new run {RunState.Current is not null && RunState.Current == second.Run && RunState.Current != _b.Run?.Run}, "
                 + $"revives left {stats?.RevivesLeft} of {RunState.Current?.RevivesPerRun}, used {stats?.RevivesUsed}, "
                 + $"combo max {second.GetNode<ComboTracker>("ComboTracker").Max}, tracker combo {stats?.MaxCombo}";
@@ -479,7 +479,7 @@ public sealed class RunFailedPanelScenario : Scenario
         if (!_backInHall)
         {
             if (ctx.Frame < _lastComboHit + 3) return;
-            _comboMaxInRun = run.Run?.StatsOf(player.GetInstanceId())?.MaxCombo ?? -1;
+            _comboMaxInRun = run.Run?.StatsOf(player.AsEntityId())?.MaxCombo ?? -1;
             // Back in the entrance hall, away from the room's grunts, then god mode off for the deaths.
             player.Teleport(new Vector3(0, 0, 21), 0f);
             player.GodMode = false;
@@ -698,7 +698,7 @@ public sealed class ResultsLastHitComboScenario : Scenario
         {
             var shown = _b.ShownFrame(ctx, ResultsBench.Results(run));
             if (shown < 0 || ctx.Frame != shown + 3) return;
-            var tracker = run.Run?.StatsOf(ResultsBench.Player(run).GetInstanceId())?.MaxCombo;
+            var tracker = run.Run?.StatsOf(ResultsBench.Player(run).AsEntityId())?.MaxCombo;
             _shown = $"{ResultsBench.Results(run).RowText(GradeCategory.MaxCombo)}, tracker {tracker}";
             return;
         }
@@ -791,7 +791,7 @@ public sealed class ResultsClearOnLastOutTickScenario : Scenario
         if (ctx.Frame == _b.StartFrame + 2)
         {
             // Every revive used up: three deaths and revives recorded straight into the run.
-            var id = player.GetInstanceId();
+            var id = player.AsEntityId();
             for (var i = 0; i < run.Run!.RevivesPerRun; i++)
                 if (!run.Run.RecordDied(id, ResultsBench.Tick) || !run.Run.RecordRevive(id, ResultsBench.Tick))
                     ScenarioContext.Fail("the run refused a scripted death or revive");
@@ -802,7 +802,7 @@ public sealed class ResultsClearOnLastOutTickScenario : Scenario
         {
             _boss = boss;
             player.GodMode = false;
-            player.ApplyHit(new HitEvent(0, player.GetInstanceId(), "scenario_tie_kill", player.Life.Hp, HitOutcome.Hit, ResultsBench.Tick, new HitReaction(0, 0f, 1)));
+            player.ApplyHit(new HitEvent(0, player.AsEntityId(), "scenario_tie_kill", player.Life.Hp, HitOutcome.Hit, ResultsBench.Tick, new HitReaction(0, 0f, 1)));
             ResultsBench.StrikeNow(_finisher!, boss);
             _strikeFrame = ctx.Frame;
         }
@@ -811,7 +811,7 @@ public sealed class ResultsClearOnLastOutTickScenario : Scenario
             var results = ResultsBench.Results(run);
             var revive = LifeBench.Panel(ctx);
             _atEnd = $"results {results.IsOpen}, report {results.Report is not null}, revives row '{results.RowText(GradeCategory.RevivesUsed)}', "
-                + $"combo row '{results.RowText(GradeCategory.MaxCombo)}', tracker combo {run.Run?.StatsOf(player.GetInstanceId())?.MaxCombo}, "
+                + $"combo row '{results.RowText(GradeCategory.MaxCombo)}', tracker combo {run.Run?.StatsOf(player.AsEntityId())?.MaxCombo}, "
                 + $"outcome {run.Run?.Outcome}, life {player.Life.State}, revive panel open {revive.IsOpen}, shown {revive.Shown}, '{revive.DetailLabel.Text}'";
             ctx.Screenshot("results_while_out");
         }
@@ -939,7 +939,7 @@ public sealed class NoDamageAfterClearScenario : Scenario
             var player = ResultsBench.Player(ctx.Scene);
             player.GodMode = true;
             DungeonBench.Run(ctx).RunEnded += _ => _immuneAtEnd = player.ImmuneAfterRun ? 1 : 0;
-            var id = player.GetInstanceId();
+            var id = player.AsEntityId();
             HitPipeline.Instance!.HitResolved += hit =>
             {
                 if (hit.TargetId == id && hit.AttackId == RangedBench.BoltId) _playerHits.Add($"{hit.Outcome}@{ctx.Frame}");
@@ -1061,7 +1061,7 @@ public sealed class RunClearAfterFailureFailsScenario : Scenario
         if (_scriptFrame >= 0 || ResultsBench.Standing(run.Rooms[ResultsBench.FinalRoom]) is null) return;
         // Every revive used and the player out, stamped on the tick before; then the final room's enemy dies on this tick.
         var tracker = run.Run!;
-        var id = ResultsBench.Player(run).GetInstanceId();
+        var id = ResultsBench.Player(run).AsEntityId();
         var before = ResultsBench.Tick - 1;
         for (var i = 0; i < tracker.RevivesPerRun; i++)
             if (!tracker.RecordDied(id, before) || !tracker.RecordRevive(id, before)) ScenarioContext.Fail("the run refused a scripted death or revive");

@@ -33,7 +33,7 @@ internal static class BossDrive
         if (core.PhaseIndex >= phase || next >= core.Tuning.Phases.Count) return null;
         var damage = core.Life.Health.Hp - core.Tuning.Phases[next].ThresholdHp(core.Life.Health.MaxHp);
         if (damage <= 0) return null;
-        boss.ApplyHit(new HitEvent(0, boss.GetInstanceId(), "scenario_phase_strike", damage, HitOutcome.Hit, (long)Engine.GetPhysicsFrames(),
+        boss.ApplyHit(new HitEvent(0, boss.AsEntityId(), "scenario_phase_strike", damage, HitOutcome.Hit, (long)Engine.GetPhysicsFrames(),
             new HitReaction(0, 0f, 1), BreakDamage: 0));
         return damage;
     }

@@ -88,11 +88,11 @@ internal sealed class BossBench(string roomPath = BossBench.RoomPath)
         var trigger = RoomNode(ctx).GetNode<Node3D>("EntryTrigger").GlobalPosition;
         player.Teleport(trigger with { Y = 0 }, 0f);
         PlayerMovementScenario.Camera(ctx).SetLook(0f, Mathf.DegToRad(-22));
-        var playerId = player.GetInstanceId();
+        var playerId = player.AsEntityId();
         _listener = hit =>
         {
             if (Boss is null || !GodotObject.IsInstanceValid(Boss)) return;
-            var bossId = Boss.GetInstanceId();
+            var bossId = Boss.AsEntityId();
             if (hit.AttackerId == bossId && hit.TargetId == playerId) PlayerHits.Add((Frame, hit));
             else if (hit.TargetId == bossId) BossHits.Add((Frame, hit));
         };
@@ -137,7 +137,7 @@ internal sealed class BossBench(string roomPath = BossBench.RoomPath)
 
     /// <summary>A scripted hit straight on the boss (not through the pipeline), with its own break value.</summary>
     public void Strike(int damage, int breakDamage) =>
-        Boss!.ApplyHit(new HitEvent(0, Boss.GetInstanceId(), "scenario_boss_strike", damage, HitOutcome.Hit, (long)Engine.GetPhysicsFrames(),
+        Boss!.ApplyHit(new HitEvent(0, Boss.AsEntityId(), "scenario_boss_strike", damage, HitOutcome.Hit, (long)Engine.GetPhysicsFrames(),
             new HitReaction(0, 0f, 1), BreakDamage: breakDamage));
 
     /// <summary>
@@ -355,7 +355,7 @@ public sealed class MidBossPatternPhasesScenario : Scenario
                 var core = _b.Core;
                 _afterFloorHit = (core.Life.Health.Hp, core.Gauge.Current, _b.Boss!.DamageTaken);
                 _floorZeroShown = ctx.Tree.GetNodesInGroup(DamageNumber.Group).OfType<DamageNumber>()
-                    .Any(n => n.TargetId == _b.Boss.GetInstanceId() && n.Damage == 0);
+                    .Any(n => n.TargetId == _b.Boss.AsEntityId() && n.Damage == 0);
             }
         });
         s.Check(Last, "phase 1 played cleave, thrust, slam, cleave, thrust in order", ctx =>

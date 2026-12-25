@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Ashgate.Combat.Damage;
 using Ashgate.Combat.Diagnostics;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Hits;
@@ -117,18 +118,16 @@ public partial class HitPipeline : Node
         _ended.Clear();
     }
 
-    private static IHittable? Target(ulong id) =>
-        GodotObject.IsInstanceIdValid(id) ? GodotObject.InstanceFromId(id) as IHittable : null;
+    private static IHittable? Target(ulong id) => Entities.Find(id) as IHittable;
 
     private static TargetSnapshot? StateOf(ulong id) => Target(id)?.HitState;
 
-    private static int DamagePercentOf(ulong id) =>
-        GodotObject.IsInstanceIdValid(id) && GodotObject.InstanceFromId(id) is IDamageDealer dealer ? dealer.DamagePercent : 0;
+    private static int DamagePercentOf(ulong id) => Entities.Find(id) is IDamageDealer dealer ? dealer.DamagePercent : 0;
 
     /// <summary>Where an attacker or target stands and faces, from the scene (the local simulation is the authority in solo).</summary>
     private static BodyPose? PoseOf(ulong id)
     {
-        if (!GodotObject.IsInstanceIdValid(id) || GodotObject.InstanceFromId(id) is not Node3D { } body || !body.IsInsideTree()) return null;
+        if (Entities.Find(id) is not Node3D { } body || !body.IsInsideTree()) return null;
         var p = body.GlobalPosition;
         return new BodyPose(new System.Numerics.Vector2(p.X, p.Z), body.GlobalRotation.Y);
     }
@@ -148,7 +147,7 @@ public partial class HitPipeline : Node
             PassedOverCount++;
             return;
         }
-        if (!_problemLog.ShouldLog((long)Engine.GetPhysicsFrames(), out var skipped)) return;
+        if (!_problemLog.ShouldLog(WorldClock.Tick, out var skipped)) return;
         // Expected online (latency, stale claims), so logged, not raised as an error.
         var c = p.Claim;
         GD.Print($"[hits] claim {p.Kind}: attack '{c.AttackId}' activation {c.ActivationId} attacker {c.AttackerId} target {c.TargetId} " +

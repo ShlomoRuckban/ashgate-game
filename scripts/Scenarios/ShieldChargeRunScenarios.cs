@@ -44,7 +44,7 @@ internal sealed class RunWatch
 
     public void Listen(ScenarioContext ctx)
     {
-        _player = DodgeSetup.Player(ctx).GetInstanceId();
+        _player = DodgeSetup.Player(ctx).AsEntityId();
         HitPipeline.Instance!.HitResolved += OnHit;
     }
 
@@ -56,7 +56,7 @@ internal sealed class RunWatch
     }
 
     /// <summary>The blasts that hit <paramref name="target"/>.</summary>
-    public List<(int Frame, HitEvent Hit)> On(Node target) => Blasts.Where(b => b.Hit.TargetId == target.GetInstanceId()).ToList();
+    public List<(int Frame, HitEvent Hit)> On(Node target) => Blasts.Where(b => b.Hit.TargetId == target.AsEntityId()).ToList();
 
     /// <summary>Call on every watched frame.</summary>
     public void Watch(ScenarioContext ctx)
@@ -206,7 +206,7 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
                     GruntBench.AI(grunt).ProcessMode = Node.ProcessModeEnum.Disabled;
                     _grunts[name] = grunt;
                 }
-                _player = DodgeSetup.Player(ctx).GetInstanceId();
+                _player = DodgeSetup.Player(ctx).AsEntityId();
                 HitPipeline.Instance!.HitResolved += OnHit;
             }, "player in the lane; grunts on the line ahead, off the line ahead and beside the run's start, AI off")
             .Check(Press - 1, "the grunts are past their spawn grace and stand where they were put", ctx =>
@@ -322,7 +322,7 @@ public sealed class ShieldChargeRunBlastsScenario : Scenario
 
     private void OnHit(HitEvent hit)
     {
-        if (hit.AttackerId == _player && _grunts.TryGetValue("Behind", out var behind) && hit.TargetId == behind.GetInstanceId()) _anyOnBehind.Add(hit);
+        if (hit.AttackerId == _player && _grunts.TryGetValue("Behind", out var behind) && hit.TargetId == behind.AsEntityId()) _anyOnBehind.Add(hit);
     }
 }
 

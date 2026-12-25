@@ -256,7 +256,7 @@ public sealed class HitFeedbackSparksNumbersScenario : Scenario
         _rig.Collect(ctx);
         var now = (long)Engine.GetPhysicsFrames();
         var dummyNode = FeedbackRig.Dummy(ctx);
-        var dummyId = dummyNode.GetInstanceId();
+        var dummyId = dummyNode.AsEntityId();
         var landed = 0;
         var numbered = 0;
         foreach (var (hit, tick) in _rig.Events)

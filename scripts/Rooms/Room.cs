@@ -6,6 +6,7 @@ using Ashgate.Combat.Enemies;
 using Ashgate.Combat.Rooms;
 using Ashgate.Combat.Targets;
 using Ashgate.Enemies;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Rooms;
@@ -250,7 +251,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
 
     public override void _PhysicsProcess(double delta)
     {
-        var tick = (long)Engine.GetPhysicsFrames();
+        var tick = WorldClock.Tick;
         ReportLeft();
         foreach (var id in _lost) _flow.EnemyDied(id, tick, _events);
         _lost.Clear();
@@ -264,7 +265,7 @@ public partial class Room : Node3D, IAttackSlotsOwner
 
     private void OnEntryGateClosed(RoomGate gate)
     {
-        _flow.EntryGateClosed(LivingPlayerInside(), (long)Engine.GetPhysicsFrames(), _events);
+        _flow.EntryGateClosed(LivingPlayerInside(), WorldClock.Tick, _events);
         Handle();
     }
 

@@ -16,6 +16,7 @@ using Ashgate.Combat.Items;
 using Ashgate.Items;
 using Ashgate.Run;
 using Ashgate.Skills;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.Characters;
@@ -86,9 +87,65 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     /// <summary>
     /// Which player's session progress (skills, skillbar, MP, cooldowns; <see cref="SkillSession"/>) this body uses. It
-    /// stays the same across scenes, unlike the node; the one local player is 1 until online play.
+    /// stays the same across scenes, unlike the node; the one local player is 1 until online play. Set it before the node
+    /// enters the tree: a change while it is in the tree is refused (a warning), since its entity id is held from entering
+    /// until it leaves.
     /// </summary>
-    [Export] public long PlayerId { get; set; } = 1;
+    [Export]
+    public long PlayerId
+    {
+        get => _playerId;
+        set
+        {
+            if (value != _playerId && IsInsideTree())
+            {
+                GD.PushWarning($"[player] {Name}: PlayerId can't change from {_playerId} to {value} while in the tree; it stays {_playerId} " +
+                               "(set PlayerId before adding the node)");
+                return;
+            }
+            _playerId = value;
+        }
+    }
+
+    private long _playerId = 1;
+
+    /// <summary>
+    /// The id hit claims, hit events and the run name this player by (<see cref="Entities"/>): its <see cref="PlayerId"/> while
+    /// it is the node in the tree holding it, else an issued id; 0 before it first enters the tree. <see cref="Life"/> always
+    /// carries the same id.
+    /// </summary>
+    public ulong EntityId { get; private set; }
+
+    /// <summary>Called by <see cref="Entities"/> when this node takes over its <see cref="PlayerId"/> from a node that left.</summary>
+    internal void TakeEntityId(ulong id) => UseEntityId(id);
+
+    private void UseEntityId(ulong id)
+    {
+        EntityId = id;
+        Life.UseId(id);
+        MatchRun();
+    }
+
+    /// <summary>
+    /// A body taking a run player's id is dead or out when the run counts that player so. Before the motor is built this
+    /// waits: <see cref="BuildMotor"/> makes a new life and does it then. A body already dead only goes out.
+    /// </summary>
+    private void MatchRun()
+    {
+        if (!_motorBuilt) return;
+        var wasDead = Life.State == LifeState.Dead;
+        var life = Life.MatchRun(RunState.Current);
+        if ((life & LifeEvents.Died) == 0) return;
+        if (!wasDead) OnDied((life & LifeEvents.Out) != 0);
+        else if ((life & LifeEvents.Out) != 0)
+        {
+            UpdateVisual();
+            WentOut?.Invoke();
+        }
+    }
+
+    // Stays false for a body without input (BuildMotor never runs), so such a body is never lined up with the run.
+    private bool _motorBuilt;
 
     /// <summary>How far past this tick's attack motion the ledge probe looks for floor.</summary>
     [Export(PropertyHint.Range, "0,1,0.01,suffix:m")] public float LedgeProbeMargin { get; set; } = 0.1f;
@@ -237,7 +294,10 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Raised on the tick HP reaches 0 (before <see cref="WentOut"/> when it was the last revive).</summary>
     public event Action? Died;
 
-    /// <summary>Raised when a death used the run's last revive: the player stays out.</summary>
+    /// <summary>
+    /// Raised when a death used the run's last revive, or when a body already dead takes over a player the run counts out:
+    /// the player stays out.
+    /// </summary>
     public event Action? WentOut;
 
     public event Action? Revived;
@@ -309,7 +369,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if ((events & WrathEvents.UltimateFired) != 0)
         {
             UltimatesFired++;
-            LastUltimateTick = (long)Engine.GetPhysicsFrames();
+            LastUltimateTick = WorldClock.Tick;
             ShowUltimateFlash(_motor.Chain.Skill);
         }
         SyncWrath();
@@ -508,6 +568,9 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public override void _Ready()
     {
         AddToGroup(Group);
+        if (PlayerId < 1) GD.PushWarning($"[player] {Name}: PlayerId {PlayerId} is below 1; this player holds no items and is left out of the run");
+        else if (!EntityIdAuthority.IsPlayerIdUsable(PlayerId))
+            GD.PushWarning($"[player] {Name}: PlayerId {PlayerId} is above {EntityIdAuthority.MaxPlayerId}; this player is left out of the run");
         _input = GetNodeOrNull<PlayerInput>(PlayerInputPath);
         if (_input is null)
         {
@@ -539,6 +602,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     public override void _EnterTree()
     {
+        UseEntityId(Entities.EnterPlayer(this));
         if (HitPipeline.Instance is { } pipeline) pipeline.HitResolved += OnHitResolved;
         RunState.Started += OnRunStarted;
         // On first entry _Ready sets it (the input is found there); this restores it when the player re-enters the tree.
@@ -560,6 +624,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _separatingFromMovementSkill.Clear();
         if (Local == this) Local = null;
         if (_input is not null) _input.BufferCleared -= DropPendingGuardPress;
+        Entities.ExitPlayer(this, EntityId);
     }
 
     /// <summary>A Q press kept through hit-stop is a buffered press too: clearing the input buffer drops it.</summary>
@@ -572,7 +637,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     private void OnRunStarted(Ashgate.Combat.Run.RunTracker run)
     {
-        if (run.StatsOf(GetInstanceId()) is null || _skillProgress is not { } progress) return;
+        if (run.StatsOf(EntityId) is null || _skillProgress is not { } progress) return;
         progress.Wrath.OnRunStart();
         SyncWrath();
         SyncItems();
@@ -618,6 +683,8 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _launchActions = new BufferedLaunchActions(input.Buffer, attacks.BufferTicks);
         _downAttackActions = new BufferedDownAttackActions(input.Buffer, attacks.BufferTicks);
         BuildHitboxes(attacks);
+        _motorBuilt = true;
+        MatchRun();
     }
 
     /// <summary>
@@ -648,7 +715,6 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         _skillActions = new BufferedSkillActions(input.Buffer, skillInput, progress.User, progress.Bar.SkillAt, launch,
             wrathFull: () => progress.Wrath.Gauge.IsFull, movementSkillId: movement.FirstOrDefault());
         progress.Wrath.OnNewBody();
-        if (PlayerId < 1) GD.PushWarning($"[player] {Name}: PlayerId {PlayerId} is below 1; this player holds no items");
         SyncPassives();
         SyncItems();
         SyncWrath();
@@ -803,7 +869,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         var id = target.TargetId;
         if (_runBlastReached.TryGetValue(id, out var first) && !(_runBlastMoved.TryGetValue(id, out var moved) && moved >= first)) return;
-        _runBlastReached[id] = (long)Engine.GetPhysicsFrames();
+        _runBlastReached[id] = WorldClock.Tick;
     }
 
     /// <summary>The hitbox of a skill hit's attack id (<c>warrior.launcher.h1</c>), or null when that hit has none.</summary>
@@ -839,7 +905,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var input = _input!;
         var frame = input.Frame;
         // A Q press made while the clock is paused (hit-stop) is kept for the next step, with the world tick it was made on.
-        if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = (long)Engine.GetPhysicsFrames();
+        if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = WorldClock.Tick;
         ApplyLevelGains();
         // Every world tick, hit-stop included: a freeze can't stretch the revive window.
         Life.Step();
@@ -893,7 +959,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         StepWrath();
         if ((LastEvents & MotorEvents.SkillStarted) != 0)
         {
-            SkillStartTick = (long)Engine.GetPhysicsFrames();
+            SkillStartTick = WorldClock.Tick;
             _unmovedByMovementSkill.Clear();
             EndPassThrough();
         }
@@ -1109,7 +1175,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
 
     private void OnHitResolved(HitEvent hit)
     {
-        if (hit.AttackerId != GetInstanceId()) return;
+        if (hit.AttackerId != EntityId) return;
         if (hit.Outcome.Lands())
         {
             HitsDealt++;
@@ -1121,11 +1187,11 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (IsMovementSkillHit(hit))
         {
             if (!PushedBy(hit)) _unmovedByMovementSkill.Add(hit.TargetId);
-            else if (InstanceFromId(hit.TargetId) is PhysicsBody3D body)
+            else if (Entities.Find(hit.TargetId) is PhysicsBody3D body)
             {
                 // A later blast that moves it (its poise gave) means it no longer stops the run.
                 _unmovedByMovementSkill.Remove(hit.TargetId);
-                if (_motor.IsRunning) _runBlastMoved[hit.TargetId] = (long)Engine.GetPhysicsFrames();
+                if (_motor.IsRunning) _runBlastMoved[hit.TargetId] = WorldClock.Tick;
                 var pushed = new PushedBody(body, body.GlobalPosition, new Vector3(hit.Push.X, 0f, hit.Push.Y), hit.Reaction.KnockbackDistance,
                     Math.Max(1, hit.Reaction.KnockbackTicks));
                 // A run blast pushing a body again is judged for pinning from where this push starts.
@@ -1181,7 +1247,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             if (moved >= MovementSkillPinnedShare * pushed.Distance * elapsed / pushed.Ticks) continue;
             if (!BlockedByStaticWorld(pushed)) continue;
             _pushedByMovementSkill.RemoveAt(i);
-            _unmovedByMovementSkill.Add(pushed.Body.GetInstanceId());
+            _unmovedByMovementSkill.Add(Entities.Of(pushed.Body));
             if (!Overlaps(pushed.Body))
             {
                 DropCollisionException(pushed.Body);
@@ -1208,7 +1274,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             _runBlastMoved.Clear();
             return false;
         }
-        var now = (long)Engine.GetPhysicsFrames();
+        var now = WorldClock.Tick;
         var minWall = Mathf.Cos(FloorMaxAngle);
         for (var i = 0; i < GetSlideCollisionCount(); i++)
         {
@@ -1220,7 +1286,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
                 if ((other.CollisionLayer & StaticWorldLayers) != 0) return true;
                 continue;
             }
-            var id = other.GetInstanceId();
+            var id = Entities.Peek(other);
             if (_runBlastReached.TryGetValue(id, out var reached) && reached <= now - RunBlastResolveTicks
                 &&!(_runBlastMoved.TryGetValue(id, out var moved) && moved >= reached)) return true;
         }
@@ -1305,7 +1371,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// Whether this hit moved its target and started its knockback (the target applies the hit before this event), not an
     /// older slide still running on a target that absorbed it.
     /// </summary>
-    private static bool PushedBy(HitEvent hit) => InstanceFromId(hit.TargetId) switch
+    private static bool PushedBy(HitEvent hit) => Entities.Find(hit.TargetId) switch
     {
         Enemy enemy => enemy.State.LastHitPushed,
         TrainingDummy dummy => dummy.State.LastHitPushed,
@@ -1320,7 +1386,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     }
 
     /// <summary>Whether the gameplay clock is frozen by hit-stop on the current physics tick.</summary>
-    public bool InHitStop => _input is { } input && input.Clock.HitStop.Holds((long)Engine.GetPhysicsFrames());
+    public bool InHitStop => _input is { } input && input.Clock.HitStop.Holds(WorldClock.Tick);
 
     /// <summary>
     /// A resolved hit on the player. A landed one freezes the clock for its hit-stop under the freeze budget, then
@@ -1404,7 +1470,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     public bool Revive()
     {
         if (!Life.CanRevive) return false;
-        Life.Revive((long)Engine.GetPhysicsFrames(), RunState.Current);
+        Life.Revive(WorldClock.Tick, RunState.Current);
         _motor.Revive();
         if (_skillProgress?.User.Mp is { Tuning.RefillOnRevive: true } mp) mp.Refill();
         Revives++;
@@ -1425,7 +1491,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     private void UseLife(PlayerLifeTuning tuning)
     {
         var name = Name;
-        Life = new PlayerLife(GetInstanceId(), tuning) { Warn = message => GD.PushWarning($"[player] {name}: {message}") };
+        Life = new PlayerLife(EntityId, tuning) { Warn = message => GD.PushWarning($"[player] {name}: {message}") };
         foreach (var p in Life.Problems) GD.PushWarning($"[player] {Name}: life {p}");
         // A new life starts full, the level's and the learned passives' max HP included.
         ApplyLevelGains();
@@ -1481,7 +1547,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     {
         ReviveCueRunning = Life.IsInvulnerable;
         var blink = Math.Max(1, ReviveBlinkFrames);
-        var faded = ReviveCueRunning && (long)Engine.GetPhysicsFrames() / blink % 2 == 1;
+        var faded = ReviveCueRunning && WorldClock.Tick / blink % 2 == 1;
         if (faded == BodyFaded) return;
         BodyFaded = faded;
         foreach (var mesh in _bodyMeshes)

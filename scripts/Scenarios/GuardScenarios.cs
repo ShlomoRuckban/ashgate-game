@@ -51,7 +51,7 @@ internal sealed class PostHitLog
 
     private void OnHit(HitEvent hit)
     {
-        if (hit.AttackerId == _post!.GetInstanceId() && hit.TargetId == _player!.GetInstanceId()) Hits.Add((_frame, hit));
+        if (hit.AttackerId == _post!.AsEntityId() && hit.TargetId == _player!.AsEntityId()) Hits.Add((_frame, hit));
     }
 }
 

@@ -87,8 +87,8 @@ internal sealed class ZoneBench
 
     private void OnHit(HitEvent hit)
     {
-        if (Caster is not null && hit.AttackerId == Caster.GetInstanceId() && hit.TargetId == _player!.GetInstanceId())
-            Hits.Add((hit, _player.GlobalPosition.Y));
+        if (Caster is not null && hit.AttackerId == Caster.AsEntityId() && hit.TargetId == _player!.AsEntityId())
+            Hits.Add((hit, _player!.GlobalPosition.Y));
     }
 }
 
@@ -549,6 +549,6 @@ public sealed class ZonePracticeShapesScenario : Scenario
 
     private void OnHit(HitEvent hit)
     {
-        if (hit.AttackerId == _practice!.GetInstanceId()) _hits++;
+        if (hit.AttackerId == _practice!.AsEntityId()) _hits++;
     }
 }

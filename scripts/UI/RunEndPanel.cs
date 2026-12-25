@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Ashgate.Dungeon;
+using Ashgate.World;
 using Godot;
 
 namespace Ashgate.UI;
@@ -70,7 +71,7 @@ public partial class RunEndPanel : GatedPanel
 
     public override void _PhysicsProcess(double delta)
     {
-        if (!IsOpen && ShowAtTick >= 0 && ShownOnTick < 0 && (long)Engine.GetPhysicsFrames() >= ShowAtTick)
+        if (!IsOpen && ShowAtTick >= 0 && ShownOnTick < 0 && WorldClock.Tick >= ShowAtTick)
         {
             TryShowForRunEnd();
             return;
@@ -118,7 +119,7 @@ public partial class RunEndPanel : GatedPanel
     private void ShowForRunEnd()
     {
         if (IsOpen) return;
-        ShownOnTick = (long)Engine.GetPhysicsFrames();
+        ShownOnTick = WorldClock.Tick;
         OpenFrames = 0;
         ReturnButton.Disabled = ButtonDelayFrames > 0;
         Refresh();
@@ -137,7 +138,7 @@ public partial class RunEndPanel : GatedPanel
     private void OnReturnButton()
     {
         if (ReturnButton.Disabled || !IsOpen || Run is null) return;
-        ReturnedOnTick = (long)Engine.GetPhysicsFrames();
+        ReturnedOnTick = WorldClock.Tick;
         Run.ReturnToTestRoom();
     }
 

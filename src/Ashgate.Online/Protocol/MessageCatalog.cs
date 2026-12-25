@@ -13,6 +13,39 @@ public enum MessageKind : byte
     RequestResult = 8,
     ItemState = 9,
     SkillState = 10,
+    // Chat uses 20 to 29.
+    ChatSend = 20,
+    ChatLine = 21,
+    ChatRefused = 22,
+    // Parties use 30 to 39.
+    PartyCommand = 30,
+    PartyCommandResult = 31,
+    PartyInvite = 32,
+    PartyState = 33,
+    PartyNotice = 34,
+
+    // The control link between the town and its dungeon processes (ids 40 to 69); only ControlLink.Catalog reads them.
+    LinkHello = 40,
+    Roster = 41,
+    InstanceReady = 42,
+    TokenRequest = 43,
+    TokenIssued = 44,
+    PlayerSaved = 45,
+    PlayerLeft = 46,
+    RunEnded = 47,
+    MuteChanged = 48,
+    IdRange = 49,
+    PartyChatLine = 50,
+    DropPlayer = 51,
+    ShuttingDown = 52,
+    // Trading uses 70 to 79.
+    TradeRequest = 70,
+    TradeAsked = 71,
+    TradeAnswer = 72,
+    TradeAction = 73,
+    TradeView = 74,
+    TradeRefused = 75,
+    TradeEnded = 76,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -103,6 +136,21 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.RequestResult, RequestResultMessage.MaxBytes, MessageDirection.ServerToClient, RequestResultMessage.Read),
         new MessageType(MessageKind.ItemState, ItemStateMessage.MaxBytes, MessageDirection.ServerToClient, ItemStateMessage.Read),
         new MessageType(MessageKind.SkillState, SkillStateMessage.MaxBytes, MessageDirection.ServerToClient, SkillStateMessage.Read),
+        new MessageType(MessageKind.ChatSend, ChatSendMessage.MaxBytes, MessageDirection.ClientToServer, ChatSendMessage.Read),
+        new MessageType(MessageKind.ChatLine, ChatLineMessage.MaxBytes, MessageDirection.ServerToClient, ChatLineMessage.Read),
+        new MessageType(MessageKind.ChatRefused, ChatRefusedMessage.MaxBytes, MessageDirection.ServerToClient, ChatRefusedMessage.Read),
+        new MessageType(MessageKind.PartyCommand, PartyCommandMessage.MaxBytes, MessageDirection.ClientToServer, PartyCommandMessage.Read),
+        new MessageType(MessageKind.PartyCommandResult, PartyCommandResultMessage.MaxBytes, MessageDirection.ServerToClient, PartyCommandResultMessage.Read),
+        new MessageType(MessageKind.PartyInvite, PartyInviteMessage.MaxBytes, MessageDirection.ServerToClient, PartyInviteMessage.Read),
+        new MessageType(MessageKind.PartyState, PartyStateMessage.MaxBytes, MessageDirection.ServerToClient, PartyStateMessage.Read),
+        new MessageType(MessageKind.PartyNotice, PartyNoticeMessage.MaxBytes, MessageDirection.ServerToClient, PartyNoticeMessage.Read),
+        new MessageType(MessageKind.TradeRequest, TradeRequestMessage.MaxBytes, MessageDirection.ClientToServer, TradeRequestMessage.Read),
+        new MessageType(MessageKind.TradeAsked, TradeAskedMessage.MaxBytes, MessageDirection.ServerToClient, TradeAskedMessage.Read),
+        new MessageType(MessageKind.TradeAnswer, TradeAnswerMessage.MaxBytes, MessageDirection.ClientToServer, TradeAnswerMessage.Read),
+        new MessageType(MessageKind.TradeAction, TradeActionMessage.MaxBytes, MessageDirection.ClientToServer, TradeActionMessage.Read),
+        new MessageType(MessageKind.TradeView, TradeViewMessage.MaxBytes, MessageDirection.ServerToClient, TradeViewMessage.Read),
+        new MessageType(MessageKind.TradeRefused, TradeRefusedMessage.MaxBytes, MessageDirection.ServerToClient, TradeRefusedMessage.Read),
+        new MessageType(MessageKind.TradeEnded, TradeEndedMessage.MaxBytes, MessageDirection.ServerToClient, TradeEndedMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

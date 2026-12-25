@@ -53,6 +53,12 @@ public partial class ScenarioRunner : Node
     /// <summary>Exit code of a scenario that couldn't set up what it tests, or left a child process running.</summary>
     public const int ErrorExitCode = 2;
 
+    /// <summary>
+    /// True in a scenario run or a scenario listing (a test or tool run): game code then skips the player's own files
+    /// and real services. Game code uses this instead of reading the flags itself.
+    /// </summary>
+    public static bool IsTestRun => OS.GetCmdlineUserArgs() is var args && (args.Contains("--scenario") || args.Contains("--list-scenarios"));
+
     public override void _Ready()
     {
         var args = OS.GetCmdlineUserArgs();
@@ -184,6 +190,7 @@ public partial class ScenarioRunner : Node
                             if (pressed) _held.Add(action);
                             else _held.Remove(action);
                         },
+                        LoggedContaining = _errors!.LoggedContaining,
                     };
                     var ctx = _context;
                     ctx.ScreenshotHandler = label => { if (_screenshotDir is not null) Capture(label, ctx.Frame + 1); };

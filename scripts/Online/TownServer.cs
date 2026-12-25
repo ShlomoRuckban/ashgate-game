@@ -48,6 +48,9 @@ public partial class TownServer : Node
     /// <summary>Packets and connections refused so far, logged or not.</summary>
     public long RefusedTotal => _log?.Total ?? 0;
 
+    /// <summary>Refusals so far for one reason.</summary>
+    public long RefusedCount(RefusalReason reason) => _log?.Count(reason) ?? 0;
+
     /// <summary>Connections ENet holds, and those being closed: both 0 once every peer is gone.</summary>
     public (int Connected, int Closing) TransportCounts => (_connected.Count, _closing.Count);
 

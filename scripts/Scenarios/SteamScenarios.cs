@@ -31,7 +31,7 @@ internal sealed class FakeSteamApi(SteamStart answer, bool callbacksThrow = fals
 }
 
 /// <summary>A scenario run (like CI, which has no Steam) boots without Steam, says so once, and the login screen shows no
-/// Steam hint. Also the start rule: never in a test or tool run, and headless only with <c>-- --steam</c>.</summary>
+/// Steam hint. Also the start rule: never in a test or tool run or a server run, and headless only with <c>-- --steam</c>.</summary>
 public sealed class SteamNotAvailableScenario : Scenario
 {
     public override string Name => "steam_not_available";
@@ -39,12 +39,14 @@ public sealed class SteamNotAvailableScenario : Scenario
     public override void Build(ScenarioScript s) => s
         .Check(0, "Steam isn't running in a scenario run, for the scenario-run reason", _ =>
             SteamHost.Current is { Ok: false, Reason: SteamHost.TestRunReason } && !SteamHost.Running && SteamHost.PersonaName is null)
-        .Check(0, "the start rule: never in a test run (even with --steam), headless only with --steam, windowed always", _ =>
-            SteamHost.SkipReason(testRun: true, headless: false, steamArg: true) == SteamHost.TestRunReason
-            && SteamHost.SkipReason(testRun: true, headless: true, steamArg: true) == SteamHost.TestRunReason
-            && SteamHost.SkipReason(testRun: false, headless: true, steamArg: false) == SteamHost.HeadlessReason
-            && SteamHost.SkipReason(testRun: false, headless: true, steamArg: true) is null
-            && SteamHost.SkipReason(testRun: false, headless: false, steamArg: false) is null)
+        .Check(0, "the start rule: never in a test run or a server run (even with --steam), headless only with --steam, windowed always", _ =>
+            SteamHost.SkipReason(testRun: true, serverRun: false, headless: false, steamArg: true) == SteamHost.TestRunReason
+            && SteamHost.SkipReason(testRun: true, serverRun: false, headless: true, steamArg: true) == SteamHost.TestRunReason
+            && SteamHost.SkipReason(testRun: false, serverRun: true, headless: false, steamArg: true) == SteamHost.ServerRunReason
+            && SteamHost.SkipReason(testRun: false, serverRun: true, headless: true, steamArg: true) == SteamHost.ServerRunReason
+            && SteamHost.SkipReason(testRun: false, serverRun: false, headless: true, steamArg: false) == SteamHost.HeadlessReason
+            && SteamHost.SkipReason(testRun: false, serverRun: false, headless: true, steamArg: true) is null
+            && SteamHost.SkipReason(testRun: false, serverRun: false, headless: false, steamArg: false) is null)
         .Check(0, "'Steam not available' was logged exactly once", _ => SteamHost.NotAvailableLogs == 1)
         .Check(0, "the login view is up without a Steam hint", ctx =>
             ctx.Get<LoginScreen>("LoginScreen") is { Shown: LoginScreen.View.Login, SteamHint.Visible: false })

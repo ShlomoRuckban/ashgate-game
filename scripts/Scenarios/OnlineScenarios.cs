@@ -3,6 +3,7 @@ using System;
 using System.Linq;
 using Ashgate.Online;
 using Ashgate.Online.Protocol;
+using Ashgate.Steam;
 using Ashgate.Testing;
 using Godot;
 
@@ -114,6 +115,8 @@ public sealed class OnlineConnectScenario : OnlineScenario
             .WaitUntil(1, "the client is welcomed", _ => _client!.Status is ConnectionStatus.Connected
                 || (_client.Status is not ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {_client.Status}: {_client.StatusText}") : false), NetSeconds)
             .Check(2, "the welcome names this client's peer id (above the server's 1)", _ => _client!.Welcome is { PeerId: > 1 })
+            .Check(2, "the server didn't start Steam, for the server-run reason", _ =>
+                _server!.LineWith($"{SteamHost.NotAvailableText} ({SteamHost.ServerRunReason})") is not null)
             .Check(2, "a ping can be sent", _ => _client!.SendPing())
             .WaitUntil(2, "the ping's pong came back", _ => _client!.RoundTripTicks is not null, NetSeconds)
             .Check(3, "the round trip was measured from this client's own ping", _ => _client!.RoundTripTicks >= 0)
@@ -269,49 +272,50 @@ public sealed class OnlineServerStopScenario : OnlineScenario
 /// <summary>
 /// A raw ENet client (no hello, not this game's client) floods the server with junk: bytes another multiplayer layer
 /// would treat as its own commands ([3], [7]; [7] is now also a player request sent before the hello), unknown kinds,
-/// and real kinds on the wrong channel or delivery. Every packet is refused through the throttled log, the engine logs no error, the silent client is force-closed with
-/// nothing left behind, and a normal client is still welcomed.
+/// and pings on the wrong channel or delivery. Every reliable packet is refused, the reliable channel-2 pings as
+/// <see cref="RefusalReason.WrongChannel"/>, and unreliable pings are refused the same way (ENet doesn't promise they
+/// arrive, so at least one must). The refusals go through the throttled log, the engine logs no error, the silent
+/// client is force-closed with nothing left behind, and a normal client is still welcomed.
 /// </summary>
 public sealed class OnlineRawCommandFloodScenario : OnlineScenario
 {
     private const int Junk = 400;
-    private const int WrongChannel = 40;
-    // ENet's defaults (ENET_PEER_PACKET_THROTTLE_INTERVAL and _ACCELERATION).
-    private const int ThrottleIntervalMs = 5000;
-    private const int ThrottleAcceleration = 2;
+    private const int ReliablePings = 20;
+    /// <summary>Unreliable pings sent at most, one per frame until one is refused (ENet's lowest throttle still lets 1 in 32 out).</summary>
+    private const int UnreliablePingCap = 200;
     private ServerProcess? _server;
     private ENetMultiplayerPeer? _raw;
     private bool _rawPolling = true;
     private ClientConnection? _client;
+    private byte[] _ping = [];
+    private int _unreliableSent;
+    private int _refusedMark = -1;
 
     public override string Name => "online_raw_command_flood";
 
-    // Short timeouts: the silent client is timed out, then force-closed when it never acknowledges the goodbye.
-    private const string Config = """{ "port": {port}, "store": "memory", "handshake_timeout_ticks": 120, "leaving_timeout_ticks": 30 }""";
+    // The silent client is timed out, then force-closed when it never acknowledges the goodbye. The handshake timeout
+    // (4 s) leaves the two flood steps time (a timeout before they end is a setup ERROR) and must end before ENet's own
+    // peer timeout (at least 5 s after the client goes silent) closes the connection without a refusal (measured at 10 s).
+    private const string Config = """{ "port": {port}, "store": "memory", "handshake_timeout_ticks": 240, "leaving_timeout_ticks": 30 }""";
 
     public override void Build(ScenarioScript s)
     {
         StartServer(s, 0, p => _server = p, Config);
-        s.At(1, _ =>
+        s.At(1, ctx =>
             {
                 _raw = new ENetMultiplayerPeer();
                 if (_raw.CreateClient("127.0.0.1", _server!.Port) != Error.Ok) ScenarioContext.SetupError("the raw client could not be created");
+                MessageCodec.TryEncode(new Ping(1, 0), out var ping, out _);
+                _ping = ping;
             }, "connect a raw ENet client")
             .WaitUntil(1, "the raw client is connected", _ =>
             {
                 PollRaw();
                 return _raw!.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Connected;
             }, NetSeconds, setup: true)
-            .At(2, ctx =>
+            .At(2, _ =>
             {
-                // ENet drops unreliable packets as its throttle falls, and the flood's own ack delays can drop it to 0
-                // (measured), so the pings must not depend on it: no deceleration keeps every unreliable packet sent.
-                var peer = _raw!.GetPeer(1);
-                peer.ThrottleConfigure(ThrottleIntervalMs, ThrottleAcceleration, 0);
-                // That keeps the throttle from falling but doesn't raise it: one the connect already lowered would drop pings.
-                var throttle = (int)peer.GetStatistic(ENetPacketPeer.PeerStatistic.PacketThrottle);
-                if (throttle != ENetPacketPeer.PacketThrottleScale) ScenarioContext.SetupError($"raw client throttle already at {throttle} before the flood");
-                _raw.SetTargetPeer(1);
+                _raw!.SetTargetPeer(1);
                 _raw.TransferChannel = 0;
                 _raw.TransferMode = MultiplayerPeer.TransferModeEnum.Reliable;
                 for (var i = 0; i < Junk / 4; i++)
@@ -321,41 +325,78 @@ public sealed class OnlineRawCommandFloodScenario : OnlineScenario
                     _raw.PutPacket([0, 1, 2]);
                     _raw.PutPacket([7, 1, 0, 0, 0, 0]);
                 }
-                // A real kind sent another way than its kind is: unreliable on channel 0, then reliable on channel 2.
-                MessageCodec.TryEncode(new Ping(1, 0), out var ping, out _);
-                _raw.TransferMode = MultiplayerPeer.TransferModeEnum.Unreliable;
-                for (var i = 0; i < WrongChannel / 2; i++) _raw.PutPacket(ping);
-                _raw.TransferMode = MultiplayerPeer.TransferModeEnum.Reliable;
+                // A real kind sent another way than its kind is (reliable on channel 0): reliable on channel 2.
                 _raw.TransferChannel = 2;
-                for (var i = 0; i < WrongChannel / 2; i++) _raw.PutPacket(ping);
-            }, $"send {Junk} junk packets and {WrongChannel} pings on the wrong channel or delivery")
-            .WaitUntil(2, "the server counted every packet as refused", RoutineBecomes(() => _server!, "refused", $"ok {Junk + WrongChannel}", PollRaw), NetSeconds)
+                for (var i = 0; i < ReliablePings; i++) _raw.PutPacket(_ping);
+            }, $"send {Junk} reliable junk packets and {ReliablePings} reliable pings on channel 2")
+            .WaitUntil(2, $"the server refused all {Junk + ReliablePings}, the {ReliablePings} pings as WrongChannel (answer \"<refused> <wrong channel>\")",
+                RoutineBecomes(() => _server!, "refused", $"ok {Junk + ReliablePings} {ReliablePings}", PollRawUntilTimedOut), NetSeconds)
+            .At(3, _ =>
+            {
+                _raw!.TransferChannel = 0;
+                _raw.TransferMode = MultiplayerPeer.TransferModeEnum.Unreliable;
+            }, "switch the raw client to unreliable on channel 0")
+            .WaitUntil(3, "an unreliable ping was refused as WrongChannel, and nothing else was refused", _ => UnreliablePingRefused(), NetSeconds)
             // From here the raw client is silent: it never acknowledges the server's goodbye.
-            .At(3, _ => _rawPolling = false, "stop the raw client")
-            .Check(3, "the server logged no engine error", _ => !_server!.Lines.Any(l => l.Contains("ERROR:")))
-            .Check(3, "the refusals went through the throttled log (a few lines, not one per packet)", _ =>
+            .At(4, _ => _rawPolling = false, "stop the raw client")
+            .Check(4, "the server logged no engine error", _ => !_server!.Lines.Any(l => l.Contains("ERROR:")))
+            .Check(4, "the refusals went through the throttled log (a few lines, not one per packet)", _ =>
             {
                 var lines = _server!.Lines.Count(l => l.Contains("[online] refused"));
                 return lines is >= 1 and <= 10 ? true : throw new ScenarioFailure($"{lines} refusal lines");
             })
-            .WaitUntil(3, "the silent client was timed out, force-closed and forgotten", RoutineBecomes(() => _server!, "leftovers", "ok 0 0 0"), NetSeconds)
-            .Check(4, "it was force-closed (the raw client never heard the disconnect)", _ => _raw!.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Connected)
-            .Check(4, "the server logged the handshake timeout or the leaving timeout", _ =>
-                _server!.LineWith("HandshakeTimeout") is not null || _server.LineWith("LeavingTimeout") is not null)
-            .At(4, ctx =>
+            .WaitUntil(4, "the silent client was timed out, force-closed and forgotten", RoutineBecomes(() => _server!, "leftovers", "ok 0 0 0"), NetSeconds)
+            .Check(5, "it was force-closed (the raw client never heard the disconnect)", _ => _raw!.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Connected)
+            .Check(5, "the server logged the handshake timeout or the leaving timeout", _ =>
+                _server!.LineWith("HandshakeTimeout") is not null || _server.LineWith("LeavingTimeout") is not null
+                    ? true
+                    : throw new ScenarioFailure($"refusal lines: {string.Join(" | ", _server.Lines.Where(l => l.Contains("[online]")))}"))
+            .At(5, ctx =>
             {
                 _client = AddClient(ctx, "Client");
                 _client.ConnectTo("127.0.0.1", _server!.Port);
             }, "connect a normal client")
-            .WaitUntil(4, "the normal client is welcomed", _ => _client!.Status is ConnectionStatus.Connected
+            .WaitUntil(5, "the normal client is welcomed", _ => _client!.Status is ConnectionStatus.Connected
                 || (_client.Status is not ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {_client.Status}: {_client.StatusText}") : false), NetSeconds)
-            .Check(5, "still no engine error on the server", _ => !_server!.Lines.Any(l => l.Contains("ERROR:")))
-            .At(5, _ =>
+            .Check(6, "still no engine error on the server", _ => !_server!.Lines.Any(l => l.Contains("ERROR:")))
+            .At(6, _ =>
             {
                 _raw!.Close();
                 _client!.Quit();
             }, "close both clients")
-            .End(5);
+            .End(6);
+    }
+
+    /// <summary>
+    /// Sends one unreliable ping per frame up to the cap and asks the server's counts after each answer; true once a
+    /// WrongChannel refusal beyond the reliable pings is counted. Any other new refusal, or more than were sent, fails.
+    /// </summary>
+    private bool UnreliablePingRefused()
+    {
+        PollRawUntilTimedOut();
+        if (_unreliableSent < UnreliablePingCap)
+        {
+            _raw!.PutPacket(_ping);
+            _unreliableSent++;
+        }
+        if (_refusedMark < 0) _refusedMark = AskRoutine(_server!, "refused");
+        if (RoutineReply(_server!, _refusedMark, "refused") is not { } reply) return false;
+        _refusedMark = -1;
+        var counts = reply.Split(' ');
+        if (counts.Length != 3 || counts[0] != "ok" || !long.TryParse(counts[1], out var total) || !long.TryParse(counts[2], out var wrong))
+            throw new ScenarioFailure($"unexpected answer '{reply}'");
+        var newWrong = wrong - ReliablePings;
+        if (total - (Junk + ReliablePings) != newWrong)
+            throw new ScenarioFailure($"refused {total}, {wrong} as WrongChannel: something other than the unreliable pings was refused");
+        if (newWrong > _unreliableSent) throw new ScenarioFailure($"{newWrong} unreliable pings refused, only {_unreliableSent} sent");
+        return newWrong >= 1;
+    }
+
+    /// <summary>Polls the raw client; the server's goodbye reaching it means the handshake timeout ran out mid-flood.</summary>
+    private void PollRawUntilTimedOut()
+    {
+        PollRaw();
+        if (_raw!.GetAvailablePacketCount() > 0) ScenarioContext.SetupError("the server timed the raw client out before the flood steps ended");
     }
 
     private void PollRaw()

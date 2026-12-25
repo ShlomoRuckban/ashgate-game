@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Ashgate.Online.Diagnostics;
+using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
 using Godot;
 
@@ -30,8 +31,9 @@ public static class ServerRoutines
                 var joined = reg.PeerIds.Count(id => reg.StateOf(id) == PeerState.Joined);
                 return $"{reg.Count} {joined}";
             },
-            // "<refused>": packets and connections refused so far, logged or not.
-            ["refused"] = (server, _) => server.RefusedTotal.ToString(),
+            // "<refused> <wrong channel>": packets and connections refused so far, logged or not, and of those the
+            // packets of a known kind that arrived on another channel or delivery.
+            ["refused"] = (server, _) => $"{server.RefusedTotal} {server.RefusedCount(RefusalReason.WrongChannel)}",
             // "<held> <connected> <closing>": the registry's peers, ENet's connections and those being closed; "0 0 0" once all are gone.
             ["leftovers"] = (server, _) =>
             {

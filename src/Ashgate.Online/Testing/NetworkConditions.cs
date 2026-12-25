@@ -1,0 +1,185 @@
+using System.Globalization;
+using Ashgate.Online.Protocol;
+
+namespace Ashgate.Online.Testing;
+
+/// <summary>
+/// A test link's conditions (scenario harness only): every packet is held back by <see cref="OneWayDelayMs"/> plus or
+/// minus up to <see cref="JitterMs"/> in each direction, and a packet sent unreliable (either unreliable mode) is
+/// dropped with <see cref="UnreliableDropRate"/>. Reliable packets are never dropped: the transport already
+/// delivered them, so a drop here would be a loss ENet can't repair. Every choice comes from <see cref="Seed"/>.
+/// </summary>
+public sealed record NetworkConditions(int OneWayDelayMs, int JitterMs, double UnreliableDropRate, ulong Seed)
+{
+    public const int MaxDelayMs = 5000;
+    public const int MaxJitterMs = 5000;
+
+    public const string DelayArg = "--net-delay";
+    public const string JitterArg = "--net-jitter";
+    public const string DropArg = "--net-drop";
+    public const string SeedArg = "--net-seed";
+
+    public static NetworkConditions None { get; } = new(0, 0, 0, 0);
+
+    public bool IsNone => OneWayDelayMs == 0 && JitterMs == 0 && UnreliableDropRate == 0;
+
+    /// <summary>The command-line form, read back by <see cref="Parse"/>.</summary>
+    public IEnumerable<string> ToArgs() =>
+    [
+        DelayArg, OneWayDelayMs.ToString(CultureInfo.InvariantCulture),
+        JitterArg, JitterMs.ToString(CultureInfo.InvariantCulture),
+        DropArg, UnreliableDropRate.ToString("R", CultureInfo.InvariantCulture),
+        SeedArg, Seed.ToString(CultureInfo.InvariantCulture),
+    ];
+
+    public override string ToString() =>
+        $"delay {OneWayDelayMs} ms, jitter {JitterMs} ms, unreliable drop {UnreliableDropRate.ToString("0.###", CultureInfo.InvariantCulture)}, seed {Seed}";
+
+    /// <summary>
+    /// Reads the conditions from command-line arguments. A missing setting is 0 (no delay, no jitter, no drop, seed
+    /// 0); a setting given with a bad or out-of-range value returns null with <paramref name="error"/> naming it.
+    /// </summary>
+    public static NetworkConditions? Parse(IReadOnlyList<string> args, out string? error)
+    {
+        error = null;
+        if (!Int(args, DelayArg, MaxDelayMs, out var delay, ref error)
+            || !Int(args, JitterArg, MaxJitterMs, out var jitter, ref error)) return null;
+        var drop = 0.0;
+        if (ValueOf(args, DropArg, out var dropText))
+        {
+            if (!double.TryParse(dropText, NumberStyles.Float, CultureInfo.InvariantCulture, out drop) || double.IsNaN(drop) || drop < 0 || drop > 1)
+            {
+                error = $"{DropArg} '{dropText}' must be a number from 0 to 1";
+                return null;
+            }
+        }
+        ulong seed = 0;
+        if (ValueOf(args, SeedArg, out var seedText) && !ulong.TryParse(seedText, NumberStyles.None, CultureInfo.InvariantCulture, out seed))
+        {
+            error = $"{SeedArg} '{seedText}' must be a whole number from 0 to {ulong.MaxValue}";
+            return null;
+        }
+        return new NetworkConditions(delay, jitter, drop, seed);
+    }
+
+    private static bool Int(IReadOnlyList<string> args, string flag, int max, out int value, ref string? error)
+    {
+        value = 0;
+        if (!ValueOf(args, flag, out var text)) return true;
+        if (int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) && value <= max) return true;
+        error = $"{flag} '{text}' must be a whole number of milliseconds from 0 to {max}";
+        return false;
+    }
+
+    /// <summary>False when the flag is absent; a flag with no value after it reads as an empty (bad) value.</summary>
+    private static bool ValueOf(IReadOnlyList<string> args, string flag, out string value)
+    {
+        value = "";
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] != flag) continue;
+            value = i + 1 < args.Count && !args[i + 1].StartsWith("--", StringComparison.Ordinal) ? args[i + 1] : "";
+            return true;
+        }
+        return false;
+    }
+}
+
+/// <summary>
+/// One direction of a test link under <see cref="NetworkConditions"/>: packets go in with their delivery and channel
+/// and come out when they are due. Ordered packets (reliable and unreliable-ordered) leave in the order they came in
+/// on their channel, as ENet keeps them; unreliable ones may overtake. Deterministic: the drop choices depend only on
+/// the seed and how many unreliable packets came before, the jitter only on the seed and how many packets came before.
+/// </summary>
+public sealed class ConditionedLink<T>
+{
+    private readonly NetworkConditions _conditions;
+    private readonly SplitMix _dropRng;
+    private readonly SplitMix _jitterRng;
+    private readonly List<(long DueUs, long Order, T Item)> _held = [];
+    private readonly Dictionary<int, long> _lastOrderedDue = [];
+    private long _order;
+
+    /// <param name="salt">Tells the two directions of one link apart, so they don't make the same choices.</param>
+    public ConditionedLink(NetworkConditions conditions, ulong salt)
+    {
+        _conditions = conditions;
+        _dropRng = new SplitMix(conditions.Seed ^ salt ^ 0xD1B54A32D192ED03UL);
+        _jitterRng = new SplitMix(conditions.Seed ^ salt ^ 0x9E3779B97F4A7C15UL);
+    }
+
+    public NetworkConditions Conditions => _conditions;
+
+    public long Submitted { get; private set; }
+    public long SubmittedUnreliable { get; private set; }
+    public long Dropped { get; private set; }
+
+    /// <summary>Packets held back, not yet due.</summary>
+    public int Held => _held.Count;
+
+    /// <summary>Takes a packet in at <paramref name="nowUs"/>; false when it is dropped (never for a reliable one).</summary>
+    public bool Submit(T item, PacketDelivery delivery, int channel, long nowUs)
+    {
+        Submitted++;
+        if (delivery != PacketDelivery.Reliable)
+        {
+            SubmittedUnreliable++;
+            if (_conditions.UnreliableDropRate > 0 && _dropRng.NextDouble() < _conditions.UnreliableDropRate)
+            {
+                Dropped++;
+                return false;
+            }
+        }
+        var delayUs = _conditions.OneWayDelayMs * 1000L;
+        if (_conditions.JitterMs > 0)
+        {
+            var span = _conditions.JitterMs * 1000L;
+            delayUs += (long)(_jitterRng.NextDouble() * (2 * span + 1)) - span;
+        }
+        var due = nowUs + Math.Max(delayUs, 0);
+        if (delivery != PacketDelivery.Unreliable)
+        {
+            if (_lastOrderedDue.TryGetValue(channel, out var last)) due = Math.Max(due, last);
+            _lastOrderedDue[channel] = due;
+        }
+        var entry = (due, _order++, item);
+        var at = _held.Count;
+        while (at > 0 && Later(_held[at - 1], entry)) at--;
+        _held.Insert(at, entry);
+        return true;
+    }
+
+    /// <summary>Moves every packet due by <paramref name="nowUs"/> into <paramref name="into"/>, in order.</summary>
+    public void TakeDue(long nowUs, List<T> into)
+    {
+        var n = 0;
+        while (n < _held.Count && _held[n].DueUs <= nowUs) into.Add(_held[n++].Item);
+        _held.RemoveRange(0, n);
+    }
+
+    /// <summary>Moves every held packet into <paramref name="into"/> in order, due or not (the link is closing).</summary>
+    public void TakeAll(List<T> into)
+    {
+        foreach (var h in _held) into.Add(h.Item);
+        _held.Clear();
+    }
+
+    private static bool Later((long DueUs, long Order, T Item) a, (long DueUs, long Order, T Item) b) =>
+        a.DueUs > b.DueUs || (a.DueUs == b.DueUs && a.Order > b.Order);
+
+    /// <summary>SplitMix64: small, fast and the same on every platform and .NET version.</summary>
+    private sealed class SplitMix(ulong state)
+    {
+        private ulong _state = state;
+
+        public double NextDouble() => (Next() >> 11) * (1.0 / (1UL << 53));
+
+        private ulong Next()
+        {
+            var z = _state += 0x9E3779B97F4A7C15UL;
+            z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9UL;
+            z = (z ^ (z >> 27)) * 0x94D049BB133111EBUL;
+            return z ^ (z >> 31);
+        }
+    }
+}

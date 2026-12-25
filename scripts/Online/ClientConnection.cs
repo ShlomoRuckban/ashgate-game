@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Hosting;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
+#if DEBUG
+using Ashgate.Online.Testing;
+#endif
 using Godot;
 
 namespace Ashgate.Online;
@@ -47,8 +51,12 @@ public partial class ClientConnection : Node
     private RefusedPacketLog? _log;
     private ulong _helloSentMs;
     private long _tick;
+    private readonly Dictionary<uint, ulong> _pingSentUs = [];
 
     public event Action<ConnectionStatus>? StatusChanged;
+
+    /// <summary>Every message the session accepted from the server, in the order it was handed on.</summary>
+    public event Action<IMessage>? MessageReceived;
 
     public ConnectionStatus Status { get; private set; } = ConnectionStatus.Idle;
 
@@ -59,6 +67,10 @@ public partial class ClientConnection : Node
     public HelloRefused? Refusal => _session?.Refusal;
     public Disconnect? Goodbye => _session?.Goodbye;
     public long? RoundTripTicks => _session?.LastRoundTripTicks;
+
+    /// <summary>The last matched ping's round trip in real time (scenarios run faster than real time, so ticks can't say it).</summary>
+    public double? RoundTripMs { get; private set; }
+
     public long RefusedPackets => _log?.Total ?? 0;
 
     /// <summary>How long the hello waits for its answer, in real time (<see cref="ClientConfig.AnswerTimeoutMs"/>).</summary>
@@ -70,6 +82,34 @@ public partial class ClientConnection : Node
 
     /// <summary>Test only: send this data version instead of the computed one (a refusal check).</summary>
     public string? DataVersionOverride { get; set; }
+
+    /// <summary>
+    /// Test only: delay, jitter and drop on this client's packets, both ways (set before connecting). Applied between
+    /// the session and ENet, so ENet itself still sees a clean link.
+    /// </summary>
+    public NetworkConditions? Conditions { get; set; }
+
+    private ConditionedLink<Held>? _outLink;
+    private ConditionedLink<Held>? _inLink;
+    private readonly List<Held> _due = [];
+
+    private readonly record struct Held(int From, byte[] Packet, int Channel, PacketDelivery Delivery);
+
+    /// <summary>Test only: unreliable packets that went through <see cref="Conditions"/>, and those it dropped, both ways.</summary>
+    public (long Unreliable, long Dropped) ConditionedUnreliable =>
+        ((_outLink?.SubmittedUnreliable ?? 0) + (_inLink?.SubmittedUnreliable ?? 0), (_outLink?.Dropped ?? 0) + (_inLink?.Dropped ?? 0));
+
+    /// <summary>
+    /// Test only: sends a ping unreliable on channel 0, for traffic the drop can act on (every message kind travels
+    /// reliable so far). The server refuses it as sent the wrong way, and it is never matched to a pong.
+    /// </summary>
+    public bool SendUnreliableProbe()
+    {
+        if (_session is not { State: ClientState.Joined }
+            || !MessageCodec.TryEncode(new Ping(0, 0), out var bytes, out _)) return false;
+        Put(bytes, PacketDelivery.Unreliable, 0);
+        return true;
+    }
 #endif
 
     public override void _Ready() => SetPhysicsProcess(false);
@@ -97,6 +137,13 @@ public partial class ClientConnection : Node
         data = DataVersionOverride ?? data;
 #endif
         _session = new ClientSession(protocol, data, _log);
+        _pingSentUs.Clear();
+        RoundTripMs = null;
+#if DEBUG
+        _outLink = Conditions is { IsNone: false } c ? new ConditionedLink<Held>(c, 1) : null;
+        _inLink = Conditions is { IsNone: false } d ? new ConditionedLink<Held>(d, 2) : null;
+        if (Conditions is { IsNone: false }) GD.Print($"{Tag} test link conditions: {Conditions}");
+#endif
         _peer = new ENetMultiplayerPeer();
         var err = _peer.CreateClient(address, port, MessageCatalog.MaxChannel);
         if (err != Error.Ok)
@@ -120,6 +167,9 @@ public partial class ClientConnection : Node
     public bool SendPing()
     {
         if (_session?.NextPing(_tick) is not { } ping) return false;
+        // As many as the session remembers, so a forgotten ping's time goes with it.
+        if (_pingSentUs.Count >= ClientSession.MaxPendingPings) _pingSentUs.Remove(System.Linq.Enumerable.Min(_pingSentUs.Keys));
+        _pingSentUs[ping.Sequence] = Time.GetTicksUsec();
         Send(ping);
         return true;
     }
@@ -131,6 +181,10 @@ public partial class ClientConnection : Node
         if (_transportUp)
         {
             Send(bye);
+#if DEBUG
+            // The connection closes right after the goodbye, so nothing held back by the test conditions waits longer.
+            ReleaseOut(all: true);
+#endif
             DisconnectLater();
         }
         // Before ENet connects there is no one to say goodbye to; closing now keeps a late connect from joining.
@@ -142,6 +196,10 @@ public partial class ClientConnection : Node
     {
         if (_peer is null || _session is null) return;
         _tick++;
+#if DEBUG
+        // Before the poll, so what is due goes out in it.
+        ReleaseOut(all: false);
+#endif
         _peer.Poll();
         // ENet stores the packets and closes on a drop within the poll, so the packets still queued are read first.
         while (_peer is not null && _peer.GetAvailablePacketCount() > 0)
@@ -149,8 +207,20 @@ public partial class ClientConnection : Node
             var from = _peer.GetPacketPeer();
             var channel = _peer.GetPacketChannel();
             var delivery = EnetTransport.ToDelivery(_peer.GetPacketMode());
-            OnPacket(from, _peer.GetPacket(), channel, delivery);
+            var packet = _peer.GetPacket();
+#if DEBUG
+            if (_inLink is not null)
+            {
+                _inLink.Submit(new Held(from, packet, channel, delivery), delivery, channel, (long)Time.GetTicksUsec());
+                continue;
+            }
+#endif
+            OnPacket(from, packet, channel, delivery);
         }
+#if DEBUG
+        // Once the server is gone, what the test conditions still hold is handed on at once, so its goodbye isn't lost.
+        ReleaseIn(all: _serverGone);
+#endif
         if (_peer is null) return;
         if (_serverGone) OnServerDisconnected();
         // A connect that fails emits no signal: ENet just closes, so the status says it.
@@ -177,8 +247,8 @@ public partial class ClientConnection : Node
     {
         if (id != ServerId || _session is not { State: ClientState.Connecting } || _peer is null) return;
         _transportUp = true;
-        _peer.SetTargetPeer(ServerId);
-        EnetTransport.Put(_peer, _session.HelloPacket, MessageCatalog.Protocol.Find((byte)MessageKind.Hello)!);
+        var hello = MessageCatalog.Protocol.Find((byte)MessageKind.Hello)!;
+        Put(_session.HelloPacket, hello.Delivery, hello.Channel);
     }
 
     private void OnPeerDisconnected(long id)
@@ -224,7 +294,11 @@ public partial class ClientConnection : Node
                 // Before the welcome the goodbye turns this client away (the session says refused); after it, the connection is lost.
                 SetStatus(_session.State == ClientState.Refused ? ConnectionStatus.Refused : ConnectionStatus.Lost, ConnectionText.Goodbye(bye));
                 break;
+            case Pong pong when _pingSentUs.Remove(pong.Sequence, out var sentUs):
+                RoundTripMs = (Time.GetTicksUsec() - sentUs) / 1000.0;
+                break;
         }
+        if (outcome.Message is { } accepted) MessageReceived?.Invoke(accepted);
         if (outcome.Close) DisconnectLater();
     }
 
@@ -236,9 +310,51 @@ public partial class ClientConnection : Node
             GD.PushError($"{Tag} could not encode {message.Kind}: {refusal}");
             return;
         }
-        _peer.SetTargetPeer(ServerId);
-        EnetTransport.Put(_peer, bytes, type);
+        Put(bytes, type.Delivery, type.Channel);
     }
+
+    private void Put(byte[] packet, PacketDelivery delivery, int channel)
+    {
+#if DEBUG
+        if (_outLink is not null)
+        {
+            _outLink.Submit(new Held(ServerId, packet, channel, delivery), delivery, channel, (long)Time.GetTicksUsec());
+            return;
+        }
+#endif
+        PutNow(packet, delivery, channel);
+    }
+
+    private void PutNow(byte[] packet, PacketDelivery delivery, int channel)
+    {
+        if (_peer is null) return;
+        _peer.SetTargetPeer(ServerId);
+        EnetTransport.Put(_peer, packet, delivery, channel);
+    }
+
+#if DEBUG
+    private void ReleaseOut(bool all)
+    {
+        if (_outLink is null) return;
+        _due.Clear();
+        if (all) _outLink.TakeAll(_due);
+        else _outLink.TakeDue((long)Time.GetTicksUsec(), _due);
+        // A packet whose connection closed while it was held is gone, as it would be on a real link.
+        foreach (var h in _due)
+            if (_peer?.GetConnectionStatus() == MultiplayerPeer.ConnectionStatus.Connected) PutNow(h.Packet, h.Delivery, h.Channel);
+    }
+
+    private void ReleaseIn(bool all)
+    {
+        if (_inLink is null) return;
+        _due.Clear();
+        if (all) _inLink.TakeAll(_due);
+        else _inLink.TakeDue((long)Time.GetTicksUsec(), _due);
+        // Copied: a status handler may quit, and a reconnect would reuse the list.
+        foreach (var h in _due.ToArray())
+            if (_session is not null) OnPacket(h.From, h.Packet, h.Channel, h.Delivery);
+    }
+#endif
 
     private void DisconnectLater()
     {

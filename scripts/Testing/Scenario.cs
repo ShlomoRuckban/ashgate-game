@@ -28,14 +28,14 @@ public abstract class Scenario
     public abstract void Build(ScenarioScript script);
 
     /// <summary>
-    /// Every scenario in the game assembly, sorted by name. Throws if a name is
-    /// used twice or isn't lower_snake_case, so a copied class can't silently
-    /// shadow another.
+    /// Every scenario in the game assembly, sorted by name (bot routines are
+    /// not scenarios). Throws if a name is used twice or isn't
+    /// lower_snake_case, so a copied class can't silently shadow another.
     /// </summary>
     public static IReadOnlyList<Scenario> All()
     {
         var all = typeof(Scenario).Assembly.GetTypes()
-            .Where(t => !t.IsAbstract && typeof(Scenario).IsAssignableFrom(t))
+            .Where(t => !t.IsAbstract && typeof(Scenario).IsAssignableFrom(t) && !typeof(BotRoutine).IsAssignableFrom(t))
             .Select(t => (Scenario)Activator.CreateInstance(t)!)
             .OrderBy(s => s.Name, StringComparer.Ordinal)
             .ToList();

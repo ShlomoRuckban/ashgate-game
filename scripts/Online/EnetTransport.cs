@@ -31,10 +31,13 @@ public static class EnetTransport
     }
 
     /// <summary>Sends to the peer's current target with the kind's delivery and channel.</summary>
-    public static void Put(ENetMultiplayerPeer peer, byte[] packet, MessageType type)
+    public static void Put(ENetMultiplayerPeer peer, byte[] packet, MessageType type) => Put(peer, packet, type.Delivery, type.Channel);
+
+    /// <summary>Sends with the given delivery and channel (a kind's own, or a test's deliberately other one).</summary>
+    public static void Put(ENetMultiplayerPeer peer, byte[] packet, PacketDelivery delivery, int channel)
     {
-        peer.TransferMode = ToMode(type.Delivery);
-        peer.TransferChannel = type.Channel;
+        peer.TransferMode = ToMode(delivery);
+        peer.TransferChannel = channel;
         peer.PutPacket(packet);
     }
 }

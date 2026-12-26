@@ -60,8 +60,8 @@ The default rule from CLAUDE.md applies (the M3 to M6 exception does not carry o
 
 ## Chat split
 
-M8 has 38 tasks, so it runs in four orchestrator chats, one after another:
-1. **First chat** (online core, login, the town): M8.1a, M8.2a, M8.10a, M8.1b, M8.1c, M8.2b, M8.2c, M8.2d, M8.2e, M8.3a.
+M8 has 39 tasks, so it runs in four orchestrator chats, one after another:
+1. **First chat** (online core, login, the town): M8.1a, M8.2a, M8.10a, M8.1b, M8.1c, M8.2b, M8.2c, M8.2d, M8.2e, M8.2g, M8.3a.
 2. **Second chat** (requests, social and the dungeon handoff): M8.10b, M8.3b, M8.4a, M8.5a, M8.3c, M8.4b, M8.5b, M8.5c, M8.5d, M8.5e.
 3. **Third chat** (combat online; needs SR's answer to question 1 before M8.6b): M8.6a, M8.6b, M8.6c, M8.6d, M8.6e, M8.6j, M8.6i, M8.6f (gated), M8.6g, M8.6h.
 4. **Fourth chat** (trading, roles, Steam, release): M8.7a, M8.7b, M8.8a, M8.8b, M8.8c, M8.9a, M8.9b, M8.2f, then the milestone summary docs PR and the release PR `Release M8: Online`.
@@ -258,7 +258,8 @@ M8.1b                          ──► M8.1c
 M8.2a                          ──► M8.2b, M8.2d
 M8.2b                          ──► M8.2c
 M8.1c + M8.2c + M8.2d          ──► M8.2e (M8.2e1 needs only M8.2c and M8.10a; M8.2e1 ──► M8.2e2a ──► M8.2e2b1 ──► M8.2e3, and M8.2e2b1 ──► M8.2e2b2)
-M8.2e (all four parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
+M8.2e3                         ──► M8.2g
+M8.2e (all five parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
 M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e
@@ -513,6 +514,20 @@ Issue: #305
 - A character write the backend always refuses (a deterministic 4xx other than 404 and 409, for example more than 64 skill rows) kicks with "can't be saved right now" and holds the character until restart, then again after each restart: tell it apart in the notice and the log, and consider refusing the load when the kept rows already pass the backend's limit (M8.2e1 review round 6, #304).
 - M8.12 round 5 leftovers (#253): every config loader keeps what it loads, and `data_files_stay_loaded` checks every cached config file, not only the listed paths; a cap on child-process lines per run in `tools/run-scenarios.sh` (full lines for the first one or two failures); non-leak ERROR lines printed once on an "errors in the log" failure; `ClientConnection.WarnDataRefusal` logs the version the hello carried, not `DataVersion.Current`.
 - M8.1c round 12 (#253): `online_bot_delay`'s comment says the ping includes up to one server tick, and its relative check is dropped or states its real spread (90.4 to 114.5 ms over 8 CI runs).
+
+## M8.2g: Server select
+
+Depends on: M8.2e3 (it builds on the `user://online.json` that M8.2e3 extends with the backend address)  
+Gate: none  
+Issue: #314
+
+The connection flow SR set on 2026-12-26 (design.md, "Connection flow"): login, server select, character select, then the town.
+- After login, a server select screen lists the servers and is shown even when only one is listed. Picking a server leads to the character select screen, and Enter world joins the picked server's town. It replaces the single configured town address.
+- An account's characters are the same on every server, so the character list doesn't depend on the server picked.
+- The list comes from the client configuration, with one server for now (a list from the backend later). Player-facing text is a placeholder, recorded in `PROVENANCE.md`.
+- Entering in the town a character was last in waits for a second town (design.md). With one town, Enter world keeps today's spawn point.
+
+Acceptance: a scenario logs in with the fake, sees the server select screen with one server, picks it, sees the character select screen, and Enter world joins that server's town (the `town_join` path). Every existing scenario passes, with the ones that go through login updated for the server select step. Where a return from town lands (server select or character select) and where the debug build's offline button goes are not decided: the task records its choice as a working assumption.
 
 ## M8.2f: Verification through the backend's server check
 

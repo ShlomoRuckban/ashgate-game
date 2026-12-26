@@ -129,6 +129,7 @@ The layout follows the classic action-MMO defaults (WASD, mouse combos, number-r
 - **Online only.** Even solo play connects to the server.
 - **Hosting:** everything on SR's PC first, a VPS later if needed.
 - **Login:** a dev login during development, the Steam account later.
+- **Connection flow** (SR, 2026-12-26): launch, then login, then the **server select** screen (shown even when only one server is listed), then the **character select** screen. Only then does the player enter the game, in the town they were last in, at its spawn point. A server is a game world to connect to, and an account's characters are the same on every server. For now there is one server, and the vertical slice has one town, so the town a character was last in is stored only once a second town exists.
 - **Roles:** Admin (everything, assigns roles, server control), Dev (game-master tools: spawn items and enemies, teleport, god mode, edit characters), Moderator (kick, mute, ban, logs; no item creation or character edits), Player. A local cheat console exists in dev builds from milestone 2. Roles live in the backend from milestone 7 and are enforced by the servers from milestone 8.
 - **Anti-cheat:** not needed now. Everyone knows each other.
 

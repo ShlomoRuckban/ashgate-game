@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using Ashgate.BackendClient;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Storage;
 using Ashgate.Online.Town;
 
 namespace Ashgate.Online.Tests.Town;
@@ -146,7 +147,9 @@ public class JoinCheckTests
     [Fact]
     public async Task The_memory_check_answers_like_the_backend()
     {
-        var check = new MemoryJoinCheck();
+        var store = new MemoryCharacterStore();
+        store.AddNew(Mine, "Ember");
+        var check = new MemoryJoinCheck(store);
         var ann = new JoinedAccount(Guid.NewGuid(), "ann", AccountRole.Player);
         check.Add("token_ann", ann, [Mine]);
 
@@ -157,5 +160,23 @@ public class JoinCheckTests
         Assert.Equal(JoinRefusal.CheckUnavailable, (await check.CheckAsync("token_ann", Mine, CancellationToken.None)).Refusal);
         Assert.Equal(ann, (await check.CheckAsync("token_ann", Mine, CancellationToken.None)).Account);
         Assert.Equal(5, check.Checks);
+    }
+
+    [Fact]
+    public async Task A_character_deleted_after_the_session_started_is_refused_by_both_checks_alike()
+    {
+        var store = new MemoryCharacterStore();
+        store.AddNew(Mine, "Ember");
+        var memory = new MemoryJoinCheck(store);
+        memory.Add(Token, new JoinedAccount(AccountId, "Rowan", AccountRole.Moderator), [Mine]);
+        store.Delete(Mine);
+        // The backend's list after the delete holds no character.
+        var backend = new Backend().Answer(HttpStatusCode.OK, Account).Answer(HttpStatusCode.OK, "[]");
+
+        var fromMemory = await memory.CheckAsync(Token, Mine, CancellationToken.None);
+        var fromBackend = await backend.Check().CheckAsync(Token, Mine, CancellationToken.None);
+
+        Assert.Equal(JoinRefusal.NotYourCharacter, fromBackend.Refusal);
+        Assert.Equal(fromBackend.Refusal, fromMemory.Refusal);
     }
 }

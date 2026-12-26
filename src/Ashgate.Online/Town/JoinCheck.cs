@@ -1,5 +1,6 @@
 using Ashgate.BackendClient;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Storage;
 
 namespace Ashgate.Online.Town;
 
@@ -69,13 +70,15 @@ public sealed class SessionJoinCheck : IJoinCheck
 
 /// <summary>
 /// The check for the in-memory store (scenarios and CI, which have no backend), answering as <see cref="SessionJoinCheck"/>
-/// does against the backend: an unknown token is a bad session, a character not on the token's account is refused, and an
-/// injected failure answers as an unreachable backend. Safe to call from several tasks at once.
+/// does against the backend: an unknown token is a bad session, a character not on the token's account in the store's list
+/// at check time is refused (as the backend's GET /characters answers on every join), and an injected failure answers as an
+/// unreachable backend. Safe to call from several tasks at once.
 /// </summary>
-public sealed class MemoryJoinCheck : IJoinCheck
+public sealed class MemoryJoinCheck(MemoryCharacterStore store) : IJoinCheck
 {
+    private readonly MemoryCharacterStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly object _lock = new();
-    private readonly Dictionary<string, (JoinedAccount Account, HashSet<Guid> Characters)> _sessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, JoinedAccount> _sessions = new(StringComparer.Ordinal);
     private int _failNext;
     private int _checks;
 
@@ -85,14 +88,15 @@ public sealed class MemoryJoinCheck : IJoinCheck
         get { lock (_lock) return _checks; }
     }
 
-    /// <summary>Adds (or replaces) a session: its token, its account and the account's characters.</summary>
+    /// <summary>Adds (or replaces) a session: its token and its account, which owns <paramref name="characters"/> in the store.</summary>
     /// <exception cref="ArgumentException">The token isn't one a session can have.</exception>
     public void Add(string sessionToken, JoinedAccount account, IEnumerable<Guid> characters)
     {
         ArgumentNullException.ThrowIfNull(account);
         ArgumentNullException.ThrowIfNull(characters);
         if (!PlayerTokenClient.IsUsableToken(sessionToken)) throw new ArgumentException("not a usable session token", nameof(sessionToken));
-        lock (_lock) _sessions[sessionToken] = (account, [.. characters]);
+        foreach (var id in characters) _store.SetOwner(id, account.AccountId);
+        lock (_lock) _sessions[sessionToken] = account;
     }
 
     /// <summary>The next <paramref name="count"/> checks answer as an unreachable backend.</summary>
@@ -112,11 +116,11 @@ public sealed class MemoryJoinCheck : IJoinCheck
                 _failNext--;
                 return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.CheckUnavailable, "the account read failed: Unreachable (injected)"));
             }
-            if (!PlayerTokenClient.IsUsableToken(sessionToken) || !_sessions.TryGetValue(sessionToken, out var session))
+            if (!PlayerTokenClient.IsUsableToken(sessionToken) || !_sessions.TryGetValue(sessionToken, out var account))
                 return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.BadSession, "the account read failed: Unauthorized"));
-            return Task.FromResult(session.Characters.Contains(characterId)
-                ? JoinCheckResult.Ok(session.Account)
-                : JoinCheckResult.Refused(JoinRefusal.NotYourCharacter, $"account {session.Account.AccountId} has no character {characterId}"));
+            return Task.FromResult(_store.CharactersOf(account.AccountId).Contains(characterId)
+                ? JoinCheckResult.Ok(account)
+                : JoinCheckResult.Refused(JoinRefusal.NotYourCharacter, $"account {account.AccountId} has no character {characterId}"));
         }
     }
 }

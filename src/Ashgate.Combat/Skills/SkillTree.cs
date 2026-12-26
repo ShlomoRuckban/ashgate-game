@@ -76,10 +76,11 @@ public sealed class SkillTree
     public IEnumerable<LearnedSkill> Learned => _learned.Values;
 
     /// <summary>
-    /// Points the stored rows <see cref="Restore"/> refused still cost (a refused basic-set skill: its ranks above 1), held
-    /// while the caller keeps those rows as stored; a skill's share goes once the player changes that skill.
+    /// Points the stored rows <see cref="Restore"/> refused still cost (a known skill's ranks up to its max, the basic set's
+    /// rank 1 free; an unknown id's every rank), held while the caller keeps those rows as stored; a skill's share goes once
+    /// the player changes that skill.
     /// </summary>
-    public int ReservedPoints => (int)Math.Min(MaxReserved, _reserved.Values.Sum(v => (long)v));
+    public int ReservedPoints => ReservedExcept(null);
 
     // A stored rank comes from outside; the cap keeps the sums below from overflowing.
     private const int MaxReserved = int.MaxValue / 4;
@@ -87,9 +88,16 @@ public sealed class SkillTree
     /// <summary>Points left to spend, the reserved ones taken off; 0 when the level was set below what was already spent.</summary>
     public int AvailablePoints(int pointsEarned) => Math.Max(0, pointsEarned - PointsSpent - ReservedPoints);
 
-    // Changing a skill drops its kept row for good, so its own reservation doesn't count against that change.
-    private int AvailableFor(string skillId, int pointsEarned) =>
-        Math.Max(0, pointsEarned - PointsSpent - ReservedPoints + _reserved.GetValueOrDefault(skillId));
+    // Changing a skill drops its kept row for good, so only the other skills' reservations count against that change.
+    private int AvailableFor(string skillId, int pointsEarned) => Math.Max(0, pointsEarned - PointsSpent - ReservedExcept(skillId));
+
+    private int ReservedExcept(string? skillId)
+    {
+        long sum = 0;
+        foreach (var (id, points) in _reserved)
+            if (id != skillId) sum += points;
+        return (int)Math.Min(MaxReserved, sum);
+    }
 
     private void Release(string skillId) => _reserved.Remove(skillId);
 
@@ -464,8 +472,11 @@ public sealed class SkillTree
         {
             // A row also restored (listed twice) isn't kept; an unknown id's rank counts as plain ranks.
             if (skill.SkillId is null || restored.ContainsKey(skill.SkillId)) continue;
-            var free = _skills.TryGetValue(skill.SkillId, out var data) && data.Role == SkillRole.BasicSet ? 1 : 0;
-            var points = (int)Math.Min(MaxReserved, Math.Max(0L, (long)skill.Rank - free) * Data.PointsPerRank);
+            var known = _skills.TryGetValue(skill.SkillId, out var data);
+            var free = known && data!.Role == SkillRole.BasicSet ? 1 : 0;
+            // A known skill can't cost more than its max rank; an unknown id's max isn't known.
+            var rank = known ? Math.Min(skill.Rank, data!.MaxRank) : skill.Rank;
+            var points = (int)Math.Min(MaxReserved, Math.Max(0L, (long)rank - free) * Data.PointsPerRank);
             _reserved[skill.SkillId] = Math.Max(points, _reserved.GetValueOrDefault(skill.SkillId));
         }
         Revision++;

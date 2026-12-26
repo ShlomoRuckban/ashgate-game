@@ -33,6 +33,7 @@ public sealed class TownWorld : IDisposable
             new ItemStateResponse([new InventorySlotState(0, new ItemState(NextItemId - 1, Ore.Id, Rarity.Uncommon, 0, 1))], [], [], [], null, 1));
         if (idStart is not null) Store.Inject(Guid.Empty, StoreCall.NextItemId, idStart);
         Reads = new GatedStore(Store);
+        Check = new MemoryJoinCheck(Store);
         Joins = new TownJoins(Reads, Check, Session, SaveWorld.Rules, tuning, Lines.Add);
         if (idStart is not null) return;
         Run();
@@ -45,7 +46,7 @@ public sealed class TownWorld : IDisposable
     /// <summary>The store as the town sees it, whose character reads can be held.</summary>
     public GatedStore Reads { get; }
 
-    public MemoryJoinCheck Check { get; } = new();
+    public MemoryJoinCheck Check { get; }
 
     public ItemSession Session { get; }
 

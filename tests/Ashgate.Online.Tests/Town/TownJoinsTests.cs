@@ -155,10 +155,15 @@ public class TownJoinsTests
                     new InventorySlotState(0, new ItemState(21, SaveWorld.Sword.Id, Rarity.Rare, 0, 1)),
                 ], [], [], [], null, 2));
         var (token, _) = world.Account("ann", gone, broken);
-        world.Store.Delete(gone);
 
+        // Deleted after the check passed, before its read: the read finds it gone.
+        world.Reads.HoldReads();
         world.Join(2, token, gone);
         world.Run();
+        Assert.Equal(1, world.Joins.PendingJoins);
+        world.Store.Delete(gone);
+        world.Reads.ReleaseReads();
+        world.RunUntil(() => world.Events.OfType<JoinRefused>().Any());
         world.Join(3, token, broken);
         world.Run();
 
@@ -167,6 +172,30 @@ public class TownJoinsTests
         Assert.Equal(JoinRefusal.CharacterUnavailable, refusals[3]);
         Assert.Empty(world.Joins.Leases);
         Assert.Equal(0, world.Joins.PendingJoins);
+    }
+
+    [Fact]
+    public void A_character_deleted_before_the_join_is_refused_by_the_check_as_the_backends_list_would()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, account) = world.Account("ann", hero);
+        world.Store.Delete(hero);
+
+        world.Join(2, token, hero);
+        world.Run();
+
+        // The backend's GET /characters no longer lists it, so SessionJoinCheck refuses it the same way.
+        Assert.Equal(JoinRefusal.NotYourCharacter, world.Single<JoinRefused>().Result.Refusal);
+        Assert.Equal(0, world.ReadsOf(hero));
+
+        // A character made for the account after its session started is listed at the next check.
+        var made = Guid.NewGuid();
+        world.Store.AddNew(made, "Made");
+        world.Store.SetOwner(made, account.AccountId);
+        world.Join(3, token, made);
+        world.Run();
+        Assert.Equal(3, world.Single<PlayerJoined>().PeerId);
     }
 
     [Fact]

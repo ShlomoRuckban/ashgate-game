@@ -62,6 +62,11 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - (4) to (6) M8.2e2 gains two bullets: every closed peer reaches `Leave` (check the Godot 4.8 `disconnect_peer` signal first), and `PlayerId` is set before the node is added. The per-address ledger row now answers M8.2a's "rate-limit join checks per connection".
   - (8) M8.9b carries the Cancel button.
   - Logs: `build/m8.2e/r2/`.
+- **Review round 3** (on e548852, no blockers):
+  - (1) `MemoryJoinCheck` copied the account's characters once, at `Add`. It now reads the store's list at each check: `MemoryCharacterStore.SetOwner` and `CharactersOf`, where a deleted character drops out. So a character deleted before the join is refused `NotYourCharacter`, as the backend's check refuses it. M8.2e2's client treats that the same as `CharacterGone`.
+  - (2) A known skill's held points stop at its max rank. Unlocking or ranking a skill counts the other skills' held points, each share summed under the cap, not the capped total plus its own share.
+  - A tree reset keeps the kept rows and their held points (asked of SR; working assumption 11).
+  - Logs: `build/m8.2e/r3/`. Online 1004, Combat 3158 (1 skipped). Red first for the copied list, the uncapped share, and the share added back.
 
 ## 2026-12-25: M8.1c Bots and network conditions for online scenarios
 

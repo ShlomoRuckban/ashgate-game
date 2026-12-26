@@ -159,17 +159,31 @@ public class SkillTreeRestoreTests
     }
 
     [Fact]
-    public void A_refused_basic_set_skill_holds_its_ranks_above_1()
+    public void A_refused_basic_set_skill_holds_its_ranks_above_1_up_to_its_max()
     {
         var tree = NewTree();
         Assert.Single(tree.Restore(null, [new LearnedSkill("warrior.rise", 9)], level: 10));
 
         Assert.Equal(1, tree.Find("warrior.rise")!.Rank);
-        Assert.Equal(8, tree.ReservedPoints);
-        Assert.Equal(2, tree.AvailablePoints(10));
+        // Stored at rank 9, but Rise can cost no more than its max rank 5: ranks 2 to 5.
+        Assert.Equal(4, tree.ReservedPoints);
+        Assert.Equal(6, tree.AvailablePoints(10));
         Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 10, 10));
         Assert.Equal(0, tree.ReservedPoints);
         Assert.Equal(9, tree.AvailablePoints(10));
+    }
+
+    [Fact]
+    public void Changing_a_skill_frees_only_its_own_share_even_when_the_reservations_reach_the_cap()
+    {
+        var tree = NewTree();
+        // Lunge kept for the level (5 points); an id the data doesn't have at a huge rank takes the reservation to its cap.
+        tree.Restore(null, [new LearnedSkill("warrior.rise", 2), new LearnedSkill("warrior.lunge", 5), new LearnedSkill("warrior.retired", int.MaxValue)], level: 2);
+        var capped = tree.ReservedPoints;
+        Assert.True(capped > 5);
+
+        // The other row alone holds more than is earned, so Lunge can't be learned with those points.
+        Assert.Equal(SkillTreeResult.NotEnoughPoints, tree.CanUnlock("warrior.lunge", 3, capped - 1));
     }
 
     [Fact]

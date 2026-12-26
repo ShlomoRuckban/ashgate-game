@@ -11,6 +11,8 @@ public sealed class BackendAccountService(PlayerBackendClient client) : IAccount
 {
     public AccountResponse? Account => client.IsLoggedIn ? client.Account : null;
 
+    public string? SessionToken => client.SessionToken;
+
     public async Task<AccountResult<AccountResponse>> DevLoginAsync(string name, CancellationToken ct) =>
         AccountResult<AccountResponse>.From(await client.DevLoginAsync(name, ct));
 

@@ -163,6 +163,27 @@ public class JoinCheckTests
     }
 
     [Fact]
+    public async Task A_held_memory_check_answers_only_once_released()
+    {
+        var store = new MemoryCharacterStore();
+        store.AddNew(Mine, "Ember");
+        var check = new MemoryJoinCheck(store);
+        var ann = new JoinedAccount(Guid.NewGuid(), "ann", AccountRole.Player);
+        check.Add("token_ann", ann, [Mine]);
+
+        check.HoldChecks();
+        var held = check.CheckAsync("token_ann", Mine, CancellationToken.None);
+        await Task.Delay(50);
+        Assert.False(held.IsCompleted);
+        Assert.Equal(0, check.Checks);
+
+        check.ReleaseHeld();
+        Assert.Equal(ann, (await held.WaitAsync(TimeSpan.FromSeconds(5))).Account);
+        Assert.True(check.CheckAsync("token_ann", Mine, CancellationToken.None).IsCompletedSuccessfully);
+        Assert.Equal(2, check.Checks);
+    }
+
+    [Fact]
     public async Task A_character_deleted_after_the_session_started_is_refused_by_both_checks_alike()
     {
         var store = new MemoryCharacterStore();

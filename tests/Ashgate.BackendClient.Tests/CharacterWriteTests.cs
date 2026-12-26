@@ -197,7 +197,10 @@ public sealed class TokenClientTests
         Assert.Equal(["Dispose", "GetMeAsync", "ListCharactersAsync"], methods);
         Assert.Empty(properties);
         Assert.Empty(typeof(PlayerTokenClient).GetConstructors());
-        Assert.DoesNotContain(typeof(PlayerBackendClient).GetMethods(), m => m.IsPublic && m.Name.Contains("Token", StringComparison.Ordinal));
+        // The game reads its own session's token to send the join; nothing public builds a client from a token.
+        Assert.DoesNotContain(typeof(PlayerBackendClient).GetMethods(), m => m.IsPublic && m.Name.Contains("Token", StringComparison.Ordinal)
+            && m.Name != "get_SessionToken");
+        Assert.False(typeof(PlayerBackendClient).GetProperty(nameof(PlayerBackendClient.SessionToken))!.CanWrite);
     }
 
     [Fact]

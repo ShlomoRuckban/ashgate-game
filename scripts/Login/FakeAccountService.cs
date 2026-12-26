@@ -31,6 +31,11 @@ public sealed class FakeAccountService : IAccountService
 
     public AccountResponse? Account { get; private set; }
 
+    public string? SessionToken => _session is null ? null : TokenOf(_session);
+
+    /// <summary>The session token a login as <paramref name="account"/> gets, so a scenario can give a town server the same session.</summary>
+    public static string TokenOf(string account) => $"fake_session_{account.ToLowerInvariant()}";
+
     /// <summary>Calls made to <paramref name="op"/> so far, held or cancelled ones included.</summary>
     public int Calls(string op) => _calls.GetValueOrDefault(op);
 
@@ -45,9 +50,9 @@ public sealed class FakeAccountService : IAccountService
         _accounts.TryGetValue(account, out var list) ? list.Select(s => s.Character).ToList() : [];
 
     /// <summary>Stores a character for <paramref name="account"/> (creating the account), as if made earlier.</summary>
-    public CharacterResponse Seed(string account, string name, int level = 1, string? advancedClass = null, ItemStateResponse? items = null)
+    public CharacterResponse Seed(string account, string name, int level = 1, string? advancedClass = null, ItemStateResponse? items = null, Guid? id = null)
     {
-        var character = new CharacterResponse(Guid.NewGuid(), name, CharacterClass.Warrior, advancedClass, level, 0, 0, DateTimeOffset.UnixEpoch, 1);
+        var character = new CharacterResponse(id ?? Guid.NewGuid(), name, CharacterClass.Warrior, advancedClass, level, 0, 0, DateTimeOffset.UnixEpoch, 1);
         AccountList(account).Add(new Stored(character, items ?? EmptyItems));
         return character;
     }

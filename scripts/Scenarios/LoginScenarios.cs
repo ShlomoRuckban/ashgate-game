@@ -236,6 +236,8 @@ public sealed class LoginOfflineRoomScenario : Scenario
             && ctx.Tree.GetNodesInGroup(PlayerController.Group).Count == 1)
         .Check(16, "closing the screen cancelled the item read", _ =>
             _fake.Cancelled(FakeAccountService.Items) == 1 && _fake.Waiting(FakeAccountService.Items) == 0)
+        .Check(16, "Offline from the select view logged the session out first", _ =>
+            _fake.Calls(FakeAccountService.Logout) == 1 && _fake.Account is null)
         .At(17, _ => _fake.Release(FakeAccountService.Items), "release item reads (none waits)")
         .Check(46, "still in the test room; no further call happened", ctx =>
             ctx.Tree.CurrentScene?.SceneFilePath == LoginScreen.TestRoomScene
@@ -248,8 +250,107 @@ public sealed class LoginOfflineRoomScenario : Scenario
 #endif
 }
 
+/// <summary>
+/// The Enter that submits the login, held: its key repeats reach the character list once it has focus, and none of them
+/// enters the world (Godot's ItemList activates on repeats too), well past the activation grace.
+/// </summary>
+public sealed class LoginHeldEnterNoJoinScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_held_enter_no_join";
+
+    private static void Enter(bool pressed, bool echo) =>
+        Input.ParseInputEvent(new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = pressed, Echo = echo });
+
+    private static Online.ClientConnection Connection(ScenarioContext ctx) =>
+        Online.WorldEntry.Connection(ctx.Tree) ?? throw new ScenarioSetupError("no OnlineConnection autoload");
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, _ =>
+            {
+                _fake = LoginSteps.Use(new FakeAccountService());
+                _fake.Seed("tester", "Hero");
+            }, "use the fake backend, answering at once")
+            .At(1, ctx =>
+            {
+                var screen = LoginSteps.Screen(ctx);
+                screen.NameField.Text = "tester";
+                screen.NameField.GrabFocus();
+            }, "type the account name")
+            .At(2, _ => Enter(true, false), "press Enter in the name box")
+            .WaitUntil(2, "the select view shows Hero with the list focused", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected.Name: "Hero" } screen
+                && ctx.Tree.Root.GetViewport().GuiGetFocusOwner() == screen.CharacterList, 5, setup: true)
+            .Check(3, "the connection is idle before the repeats", ctx => Connection(ctx).Status == Online.ConnectionStatus.Idle);
+        for (var i = 0; i < 30; i++) s.At(4 + 2 * i, _ => Enter(true, true), "a key repeat of the held Enter");
+        s.At(64, _ => Enter(false, false), "release Enter")
+            .Check(66, "no join: not joining, not busy, still on the select view", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null })
+            .Check(66, "no connect was attempted", ctx => Connection(ctx).Status == Online.ConnectionStatus.Idle)
+            .Check(66, "the login ran once", _ => _fake.Calls(FakeAccountService.Login) == 1)
+            .At(67, ctx =>
+            {
+                var connection = Connection(ctx);
+                connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
+                connection.AnswerTimeoutMs = 500;
+            }, "point Enter world at a closed port")
+            .At(68, _ => Enter(true, false), "a fresh Enter press")
+            .At(69, _ => Enter(false, false), "release it")
+            .Check(69, "the fresh press enters the world as Hero", ctx => LoginSteps.Screen(ctx).Joining?.Name == "Hero")
+            .WaitUntil(70, "that join failed to connect and the list is unlocked", ctx => JoinFailed(ctx), 20)
+            .At(71, ctx => DoubleClickRow0(ctx, false), "click Hero's row")
+            .At(72, ctx => DoubleClickRow0(ctx, true), "double-click Hero's row")
+            .Check(73, "the double-click enters the world as Hero", ctx => LoginSteps.Screen(ctx).Joining?.Name == "Hero")
+            .WaitUntil(74, "that join failed to connect too", ctx => JoinFailed(ctx), 20)
+            .End(75);
+    }
+
+    private static bool JoinFailed(ScenarioContext ctx) =>
+        LoginSteps.Screen(ctx) is { Busy: false, Joining: null } screen
+        && screen.SelectMessage.Text == Online.Sessions.ConnectionText.CouldNotConnect
+        && screen.CharacterList.MouseFilter == Control.MouseFilterEnum.Stop;
+
+    // A press and release at the middle of row 0; the second press of a double-click carries DoubleClick.
+    public static void DoubleClickRow0(ScenarioContext ctx, bool doubleClick)
+    {
+        var list = LoginSteps.Screen(ctx).CharacterList;
+        var at = list.GetGlobalTransformWithCanvas() * list.GetItemRect(0).GetCenter();
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, DoubleClick = doubleClick, Position = at, GlobalPosition = at });
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = at, GlobalPosition = at });
+    }
+}
+
+/// <summary>
+/// The second click of a double-click whose first click came before the select view showed (mashing the mouse while sent
+/// back from the town): it lands on Hero's row flagged as a double-click, well past the grace, and enters nothing.
+/// </summary>
+public sealed class SelectIgnoresCarriedDoubleClickScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "select_ignores_carried_double_click";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero");
+        }, "use the fake backend, answering at once")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in")
+        .WaitUntil(1, "the select view shows Hero, not busy", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected.Name: "Hero" }, 5, setup: true)
+        .At(21, ctx => LoginHeldEnterNoJoinScenario.DoubleClickRow0(ctx, true), "only the double-click press on Hero's row, and its release")
+        .Check(23, "no join", ctx => LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null })
+        .Check(23, "no connect was attempted", ctx =>
+            (Online.WorldEntry.Connection(ctx.Tree) ?? throw new ScenarioSetupError("no OnlineConnection autoload")).Status == Online.ConnectionStatus.Idle)
+        .End(23);
+}
+
 /// <summary>Item reads happen only on the select screen: one per selection, and Enter world cancels the one out and
-/// reads nothing more (in the world, item state comes from the game server). Until joining exists it says "not connected".</summary>
+/// reads nothing more (in the world, item state comes from the game server). With no town to reach, the join fails and
+/// says so.</summary>
 public sealed class LoginItemReadsScenario : Scenario
 {
     private FakeAccountService _fake = new();
@@ -282,13 +383,27 @@ public sealed class LoginItemReadsScenario : Scenario
         .Check(16, "once the pick settled, Alt's item read is out", ctx =>
             _fake.Calls(FakeAccountService.Items) == 2 && _fake.Waiting(FakeAccountService.Items) == 1
             && LoginSteps.Screen(ctx).Summary.Text == "Alt: reading items...")
-        .At(17, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
-        .Check(18, "Enter world says not connected and cancelled the item read", ctx =>
-            LoginSteps.Screen(ctx).SelectMessage.Text == LoginScreen.NotConnectedText
+        .At(17, ctx =>
+        {
+#if DEBUG
+            // No town listens there, so the join ends as a failed connect.
+            var connection = Online.WorldEntry.Connection(ctx.Tree)!;
+            connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
+            connection.AnswerTimeoutMs = 500;
+#endif
+            LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
+        }, "press Enter world")
+        .Check(18, "Enter world is joining as Alt with the list locked, and cancelled the item read", ctx =>
+            LoginSteps.Screen(ctx) is { Busy: true, Joining.Name: "Alt" } screen
+            && screen.SelectMessage.Text == $"{LoginScreen.EnteringPrefix}Alt..."
+            && screen.CharacterList.MouseFilter == Control.MouseFilterEnum.Ignore
             && _fake.Cancelled(FakeAccountService.Items) == 1 && _fake.Waiting(FakeAccountService.Items) == 0)
         .At(19, _ => _fake.Release(FakeAccountService.Items), "release item reads")
-        .Check(80, "no item read after Enter world, and the cancelled one says it wasn't read", ctx =>
-            _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Alt: items not read.")
+        .WaitUntil(19, "the join ended: the town couldn't be reached", ctx =>
+            LoginSteps.Screen(ctx) is { Busy: false, Joining: null } screen && screen.SelectMessage.Text == Online.Sessions.ConnectionText.CouldNotConnect, 20)
+        .Check(80, "no item read after Enter world, the cancelled one says it wasn't read, and the list is unlocked", ctx =>
+            _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Alt: items not read."
+            && LoginSteps.Screen(ctx).CharacterList.MouseFilter == Control.MouseFilterEnum.Stop)
         .End(80);
 }
 

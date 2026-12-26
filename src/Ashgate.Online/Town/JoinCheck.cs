@@ -91,6 +91,7 @@ public sealed class MemoryJoinCheck(MemoryCharacterStore store) : IJoinCheck
     private readonly Dictionary<string, JoinedAccount> _sessions = new(StringComparer.Ordinal);
     private int _failNext;
     private int _checks;
+    private TaskCompletionSource? _hold;
 
     /// <summary>The checks answered so far.</summary>
     public int Checks
@@ -115,22 +116,53 @@ public sealed class MemoryJoinCheck(MemoryCharacterStore store) : IJoinCheck
         lock (_lock) _failNext += Math.Max(0, count);
     }
 
+    /// <summary>Every later check waits until <see cref="ReleaseHeld"/>, then answers from the sessions and store as they are then.</summary>
+    public void HoldChecks()
+    {
+        lock (_lock) _hold ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>Lets the held checks answer; later checks answer at once.</summary>
+    public void ReleaseHeld()
+    {
+        TaskCompletionSource? hold;
+        lock (_lock)
+        {
+            hold = _hold;
+            _hold = null;
+        }
+        hold?.TrySetResult();
+    }
+
     public Task<JoinCheckResult> CheckAsync(string sessionToken, Guid characterId, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        Task? held;
+        lock (_lock) held = _hold?.Task;
+        return held is null ? Task.FromResult(Answer(sessionToken, characterId)) : AfterHold(held, sessionToken, characterId, ct);
+    }
+
+    private async Task<JoinCheckResult> AfterHold(Task held, string sessionToken, Guid characterId, CancellationToken ct)
+    {
+        await held.WaitAsync(ct).ConfigureAwait(false);
+        return Answer(sessionToken, characterId);
+    }
+
+    private JoinCheckResult Answer(string sessionToken, Guid characterId)
+    {
         lock (_lock)
         {
             _checks++;
             if (_failNext > 0)
             {
                 _failNext--;
-                return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.CheckUnavailable, "the account read failed: Unreachable (injected)"));
+                return JoinCheckResult.Refused(JoinRefusal.CheckUnavailable, "the account read failed: Unreachable (injected)");
             }
             if (!PlayerTokenClient.IsUsableToken(sessionToken) || !_sessions.TryGetValue(sessionToken, out var account))
-                return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.BadSession, "no such session in the in-memory store"));
-            return Task.FromResult(_store.CharactersOf(account.AccountId).Contains(characterId)
+                return JoinCheckResult.Refused(JoinRefusal.BadSession, "no such session in the in-memory store");
+            return _store.CharactersOf(account.AccountId).Contains(characterId)
                 ? JoinCheckResult.Ok(account)
-                : JoinCheckResult.Refused(JoinRefusal.NotYourCharacter, $"account {account.AccountId} has no character {characterId}"));
+                : JoinCheckResult.Refused(JoinRefusal.NotYourCharacter, $"account {account.AccountId} has no character {characterId}");
         }
     }
 }

@@ -18,9 +18,16 @@ public sealed record ClientConfig
     public const int MinAnswerTimeoutMs = 1_000;
     public const int MaxAnswerTimeoutMs = 120_000;
 
+    /// <summary>
+    /// How long a join waits for the town's answer, in real time (estimate): the town checks the session with the backend
+    /// (two calls of up to 10 s each) and reads the character before it answers.
+    /// </summary>
+    public const int DefaultJoinTimeoutMs = 30_000;
+
     public string Address { get; init; } = DefaultAddress;
     public int Port { get; init; } = OnlinePorts.DefaultTownPort;
     public int AnswerTimeoutMs { get; init; } = DefaultAnswerTimeoutMs;
+    public int JoinTimeoutMs { get; init; } = DefaultJoinTimeoutMs;
 }
 
 /// <summary>
@@ -32,6 +39,7 @@ public static class ClientConfigReader
     public const string Address = "address";
     public const string Port = "port";
     public const string AnswerTimeoutMs = "answer_timeout_ms";
+    public const string JoinTimeoutMs = "join_timeout_ms";
 
     /// <summary><paramref name="json"/> null means there is no file.</summary>
     public static ClientConfig Parse(string? json, string source, out IReadOnlyList<string> notes)
@@ -88,7 +96,15 @@ public static class ClientConfigReader
             else
                 lines.Add($"{source}: {AnswerTimeoutMs} is not {ClientConfig.MinAnswerTimeoutMs} to {ClientConfig.MaxAnswerTimeoutMs} ms; using {timeout}");
 
-            return new ClientConfig { Address = address, Port = port, AnswerTimeoutMs = timeout };
+            var join = fallback.JoinTimeoutMs;
+            if (!root.TryGetProperty(JoinTimeoutMs, out var j) || j.ValueKind == JsonValueKind.Null)
+                lines.Add($"{source}: no {JoinTimeoutMs}; using {join}");
+            else if (j.ValueKind == JsonValueKind.Number && j.TryGetInt32(out var jms) && jms is >= ClientConfig.MinAnswerTimeoutMs and <= ClientConfig.MaxAnswerTimeoutMs)
+                join = jms;
+            else
+                lines.Add($"{source}: {JoinTimeoutMs} is not {ClientConfig.MinAnswerTimeoutMs} to {ClientConfig.MaxAnswerTimeoutMs} ms; using {join}");
+
+            return new ClientConfig { Address = address, Port = port, AnswerTimeoutMs = timeout, JoinTimeoutMs = join };
         }
     }
 }

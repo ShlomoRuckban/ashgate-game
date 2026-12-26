@@ -92,6 +92,17 @@ public static class SkillSession
         return Players[playerId] = new PlayerSkills(skills, tree ?? data.TreeOf(DefaultClass), mp ?? data.Mp, data.Levels, data.Wrath);
     }
 
+    /// <summary>
+    /// A fresh record for <paramref name="playerId"/> with the level, skills and skillbar the game server sent
+    /// (<paramref name="state"/>), for display in the online world. Returns the lines for what the client's data couldn't take.
+    /// </summary>
+    public static IReadOnlyList<string> UseServerState(long playerId, Online.Protocol.SkillStateMessage state)
+    {
+        Players.Remove(playerId);
+        var record = For(playerId);
+        return Online.Requests.OwnState.ApplySkills(state, record.Level, record.Tree, record.Bar);
+    }
+
     /// <summary>Forgets every player's progress (the defaults again on next use).</summary>
     public static void Reset() => Players.Clear();
 }

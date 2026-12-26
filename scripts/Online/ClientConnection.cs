@@ -18,8 +18,9 @@ public enum ConnectionStatus
     /// <summary>Welcomed by the server.</summary>
     Connected,
     /// <summary>
-    /// The server refused the hello (<see cref="ClientConnection.Refusal"/>) or turned the connection away before the
-    /// welcome (<see cref="ClientConnection.Goodbye"/>: server full, handshake timeout). Not worth retrying as is.
+    /// The server refused the hello (<see cref="ClientConnection.Refusal"/>), turned the connection away before the
+    /// welcome (<see cref="ClientConnection.Goodbye"/>: server full, handshake timeout), or refused the join and closed the
+    /// connection (<see cref="ClientConnection.JoinResult"/>). Not worth retrying as is.
     /// </summary>
     Refused,
     /// <summary>The server couldn't be reached, or didn't answer the hello in time.</summary>
@@ -89,7 +90,8 @@ public partial class ClientConnection : Node
 
     /// <summary>
     /// The town's answer to this connection's join, or null before it came. A join answer after the join is ignored: the town
-    /// keeps the connection for up to <c>TownJoins.MaxExtraJoins</c> extra joins and closes it on the next one.
+    /// keeps the connection for up to <c>TownJoins.MaxExtraJoins</c> extra joins and closes it on the next one. So is an
+    /// <see cref="JoinRefusal.AlreadyJoining"/> refusal, which answers an extra join, never the first.
     /// </summary>
     public JoinResultMessage? JoinResult { get; private set; }
 
@@ -103,11 +105,25 @@ public partial class ClientConnection : Node
     public int IgnoredJoinAnswers { get; private set; }
 
     private bool _joinSent;
+    private ulong _joinSentMs;
+
+    // A host name being looked up off the main thread before the connect (IP's resolver queue), or -1.
+    private int _resolveId = -1;
+    private int _resolvePort;
 
     /// <summary>How long the hello waits for its answer, in real time (<see cref="ClientConfig.AnswerTimeoutMs"/>).</summary>
     public int AnswerTimeoutMs { get; set; } = ClientConfig.DefaultAnswerTimeoutMs;
 
+    /// <summary>How long a join waits for the town's answer, in real time (<see cref="ClientConfig.JoinTimeoutMs"/>).</summary>
+    public int JoinTimeoutMs { get; set; } = ClientConfig.DefaultJoinTimeoutMs;
+
 #if DEBUG
+    /// <summary>
+    /// Test only: where <see cref="ConnectConfigured"/> connects instead of reading the file (a scenario's server); the timeouts
+    /// stay as set.
+    /// </summary>
+    public (string Address, int Port)? ConfiguredTargetForTest { get; set; }
+
     /// <summary>Test only: send this protocol version instead of the build's (a refusal check).</summary>
     public ushort? ProtocolVersionOverride { get; set; }
 
@@ -152,14 +168,23 @@ public partial class ClientConnection : Node
     /// <summary>Connects to the address and port in <see cref="ConfigPath"/> (or the defaults).</summary>
     public void ConnectConfigured()
     {
+#if DEBUG
+        if (ConfiguredTargetForTest is var (testAddress, testPort))
+        {
+            ConnectTo(testAddress, testPort);
+            return;
+        }
+#endif
         string? json = null;
         if (FileAccess.FileExists(ConfigPath)) json = FileAccess.GetFileAsString(ConfigPath);
         var config = ClientConfigReader.Parse(json, ConfigPath, out var notes);
         foreach (var note in notes) GD.Print($"{Tag} {note}");
         AnswerTimeoutMs = config.AnswerTimeoutMs;
+        JoinTimeoutMs = config.JoinTimeoutMs;
         ConnectTo(config.Address, config.Port);
     }
 
+    /// <summary>Connects to <paramref name="address"/>: an IP address at once, a host name once it is looked up off the main thread.</summary>
     public void ConnectTo(string address, int port)
     {
         Close();
@@ -185,25 +210,73 @@ public partial class ClientConnection : Node
         _inLink = Conditions is { IsNone: false } d ? new ConditionedLink<Held>(d, 2) : null;
         if (Conditions is { IsNone: false }) GD.Print($"{Tag} test link conditions: {Conditions}");
 #endif
+        _helloSentMs = Time.GetTicksMsec();
+        if (address.IsValidIPAddress())
+        {
+            Open(address, port);
+            return;
+        }
+        // CreateClient would look a name up on the main thread (a frozen screen during DNS).
+        _resolveId = IP.ResolveHostnameQueueItem(address, IP.Type.Ipv4);
+        _resolvePort = port;
+        if (_resolveId < 0)
+        {
+            GD.Print($"{Tag} can't look up the server's address (the resolver is busy)");
+            FailConnect();
+            return;
+        }
+        SetPhysicsProcess(true);
+        GD.Print($"{Tag} looking up the server's address");
+        SetStatus(ConnectionStatus.Connecting, "");
+    }
+
+    private void Open(string address, int port)
+    {
         _peer = new ENetMultiplayerPeer();
         var err = _peer.CreateClient(address, port, MessageCatalog.MaxChannel);
         if (err != Error.Ok)
         {
             GD.Print($"{Tag} can't connect to {address}:{port} ({err})");
             _peer = null;
-            // Ended, so a later Quit has no goodbye to send and keeps this status.
-            _session.TransportClosed();
-            SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
+            FailConnect();
             return;
         }
         _transportUp = false;
         _serverGone = false;
         _peer.PeerConnected += OnPeerConnected;
         _peer.PeerDisconnected += OnPeerDisconnected;
-        _helloSentMs = Time.GetTicksMsec();
         SetPhysicsProcess(true);
         GD.Print($"{Tag} connecting to {address}:{port}");
         SetStatus(ConnectionStatus.Connecting, "");
+    }
+
+    private void FailConnect()
+    {
+        // Ended, so a later Quit has no goodbye to send and keeps this status.
+        _session?.TransportClosed();
+        Close();
+        SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
+    }
+
+    private void PollResolve()
+    {
+        switch (IP.GetResolveItemStatus(_resolveId))
+        {
+            case IP.ResolverStatus.Waiting:
+                if (Time.GetTicksMsec() - _helloSentMs <= (ulong)AnswerTimeoutMs) return;
+                GD.Print($"{Tag} the server's address wasn't found within {AnswerTimeoutMs / 1000} s");
+                FailConnect();
+                return;
+            case IP.ResolverStatus.Done when IP.GetResolveItemAddress(_resolveId) is { Length: > 0 } resolved:
+                IP.EraseResolveItem(_resolveId);
+                _resolveId = -1;
+                Open(resolved, _resolvePort);
+                return;
+            default:
+                GD.Print($"{Tag} the server's address wasn't found");
+                FailConnect();
+                return;
+        }
     }
 
     /// <summary>Sends a ping; its round trip shows in <see cref="RoundTripTicks"/> when the pong comes back. False unless connected.</summary>
@@ -224,7 +297,13 @@ public partial class ClientConnection : Node
     public bool SendJoin(string sessionToken, Guid characterId)
     {
         if (Status != ConnectionStatus.Connected || _joinSent) return false;
+        if (!BackendClient.PlayerTokenClient.IsUsableToken(sessionToken) || characterId == Guid.Empty)
+        {
+            GD.Print($"{Tag} join not sent: the session token or the character id can't be sent");
+            return false;
+        }
         _joinSent = true;
+        _joinSentMs = Time.GetTicksMsec();
         Send(new JoinTownMessage(sessionToken, characterId));
         GD.Print($"{Tag} asked to join as character {characterId}");
         return true;
@@ -288,6 +367,11 @@ public partial class ClientConnection : Node
 
     public override void _PhysicsProcess(double delta)
     {
+        if (_resolveId >= 0)
+        {
+            PollResolve();
+            return;
+        }
         if (_peer is null || _session is null) return;
         _tick++;
 #if DEBUG
@@ -308,6 +392,19 @@ public partial class ClientConnection : Node
             _session.TransportClosed();
             Close();
             SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
+        }
+        // A joined answer without the player's item or skill state is no answer: the game can't show the town without both.
+        else if (Status == ConnectionStatus.Connected && _joinSent && (JoinResult is null || (JoinResult.Joined && (OwnItems is null || OwnSkills is null)))
+                 && Time.GetTicksMsec() - _joinSentMs > (ulong)JoinTimeoutMs)
+        {
+            GD.Print($"{Tag} no full answer to the join within {JoinTimeoutMs / 1000} s (answer {JoinResult is not null}, items {OwnItems is not null}, skills {OwnSkills is not null})");
+            if (_session.Quit() is { } bye && _transportUp)
+            {
+                Send(bye);
+                DisconnectLater();
+            }
+            else Close();
+            SetStatus(ConnectionStatus.Failed, ConnectionText.JoinNoAnswer);
         }
     }
 
@@ -385,8 +482,11 @@ public partial class ClientConnection : Node
         _session?.TransportClosed();
         var state = _session?.State;
         Close();
-        // A refusal or goodbye already set the status; a drop without either is a loss.
-        if (state == ClientState.Lost) SetStatus(ConnectionStatus.Lost, ConnectionText.Lost);
+        // A refusal or goodbye already set the status; a drop without either is a loss, unless the town refused the join and
+        // closed the connection quietly.
+        if (state != ClientState.Lost) return;
+        if (JoinResult is { Joined: false } refused) SetStatus(ConnectionStatus.Refused, ConnectionText.JoinRefused(refused.Refusal));
+        else SetStatus(ConnectionStatus.Lost, ConnectionText.Lost);
     }
 
     private void OnPacket(int id, byte[] packet, int channel, PacketDelivery delivery, ulong arrivedUs)
@@ -413,9 +513,9 @@ public partial class ClientConnection : Node
             case Pong pong when _pingSentUs.Remove(pong.Sequence, out var sentUs):
                 RoundTripMs = (arrivedUs - sentUs) / 1000.0;
                 break;
-            case JoinResultMessage result when JoinResult is { Joined: true }:
-                // An extra join on a joined connection is refused; the first join goes on unless the extra joins closed the connection.
-                GD.Print($"{Tag} join answer {result.Refusal} ignored: this connection already joined");
+            case JoinResultMessage result when JoinResult is { Joined: true } || result.Refusal == JoinRefusal.AlreadyJoining:
+                // An extra join is refused; the first join goes on unless the extra joins closed the connection.
+                GD.Print($"{Tag} join answer {result.Refusal} ignored: {(JoinResult is { Joined: true } ? "this connection already joined" : "it answers an extra join")}");
                 IgnoredJoinAnswers++;
                 return;
             case JoinResultMessage result:
@@ -503,6 +603,11 @@ public partial class ClientConnection : Node
     private void Close()
     {
         SetPhysicsProcess(false);
+        if (_resolveId >= 0)
+        {
+            IP.EraseResolveItem(_resolveId);
+            _resolveId = -1;
+        }
         if (_peer is not null)
         {
             _peer.PeerConnected -= OnPeerConnected;

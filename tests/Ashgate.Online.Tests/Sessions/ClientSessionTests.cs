@@ -235,4 +235,14 @@ public class ClientSessionTests
         foreach (var reason in Enum.GetValues<DisconnectReason>().Where(r => r != DisconnectReason.Unknown))
             Assert.NotEqual(fallback, ConnectionText.Goodbye(new Disconnect(reason, "")));
     }
+
+    [Fact]
+    public void Every_join_refusal_a_player_can_see_has_its_own_text()
+    {
+        // AlreadyJoining answers an extra join, which the client ignores; None is a join.
+        var fallback = ConnectionText.JoinRefused((JoinRefusal)200);
+        foreach (var refusal in Enum.GetValues<JoinRefusal>().Where(r => r is not (JoinRefusal.None or JoinRefusal.AlreadyJoining)))
+            Assert.NotEqual(fallback, ConnectionText.JoinRefused(refusal));
+        Assert.Equal(ConnectionText.JoinRefused(JoinRefusal.NotYourCharacter), ConnectionText.JoinRefused(JoinRefusal.CharacterGone));
+    }
 }

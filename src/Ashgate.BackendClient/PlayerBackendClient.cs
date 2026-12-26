@@ -39,8 +39,11 @@ public sealed class PlayerBackendClient : IDisposable
 
     public bool IsLoggedIn => _session is not null;
 
-    /// <summary>For the live check's raw calls only; never logged.</summary>
-    internal string? SessionToken => _session?.Token;
+    /// <summary>
+    /// The current session's token, for the game's join to a game server (which checks it with the backend) and the live
+    /// check's raw calls. Never log it or show it.
+    /// </summary>
+    public string? SessionToken => _session?.Token;
 
     /// <summary>The account of the current session, as the login returned it.</summary>
     public AccountResponse? Account => _session?.Account;

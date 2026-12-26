@@ -346,9 +346,21 @@ public class ClientConfigTests
     [Fact]
     public void A_file_is_read()
     {
-        var config = ClientConfigReader.Parse("""{ "address": "192.0.2.10", "port": 25000, "answer_timeout_ms": 3000 }""", Source, out var notes);
-        Assert.Equal(new ClientConfig { Address = "192.0.2.10", Port = 25000, AnswerTimeoutMs = 3000 }, config);
+        var config = ClientConfigReader.Parse("""{ "address": "192.0.2.10", "port": 25000, "answer_timeout_ms": 3000, "join_timeout_ms": 45000 }""", Source, out var notes);
+        Assert.Equal(new ClientConfig { Address = "192.0.2.10", Port = 25000, AnswerTimeoutMs = 3000, JoinTimeoutMs = 45000 }, config);
         Assert.Empty(notes);
+    }
+
+    [Theory]
+    [InlineData("""{ "join_timeout_ms": 999 }""", "join_timeout_ms is not 1000 to 120000 ms")]
+    [InlineData("""{ "join_timeout_ms": 120001 }""", "join_timeout_ms is not 1000 to 120000 ms")]
+    [InlineData("""{ "join_timeout_ms": "later" }""", "join_timeout_ms is not 1000 to 120000 ms")]
+    [InlineData("""{ }""", "no join_timeout_ms; using 30000")]
+    public void The_join_timeout_falls_back_with_a_note(string json, string expected)
+    {
+        var config = ClientConfigReader.Parse(json, Source, out var notes);
+        Assert.Equal(ClientConfig.DefaultJoinTimeoutMs, config.JoinTimeoutMs);
+        Assert.Contains(notes, n => n.Contains(expected));
     }
 
     [Theory]

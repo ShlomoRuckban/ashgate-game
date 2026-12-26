@@ -127,6 +127,50 @@ public sealed class TownJoinServerScenario : TownJoinScenario
 }
 
 /// <summary>
+/// A second join sent right behind the first, while the town still checks the first: the town refuses the second with
+/// <see cref="JoinRefusal.AlreadyJoining"/> before it answers the first, and the client never takes that refusal as its answer.
+/// </summary>
+public sealed class TownJoinExtraBeforeAnswerScenario : TownJoinScenario
+{
+    private const string Token = "token_town_extra_ann";
+    private Guid _hero;
+    private ClientConnection? _client;
+    private bool _sawRefusal;
+
+    public override string Name => "town_join_extra_before_answer";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0);
+        Seed(s, 1, "ann", Token, "Eager", 3, 0, id => _hero = id);
+        Connect(s, 2, "Client", c => _client = c);
+        WaitRoutine(s, 2, () => "hold_checks", r => r == "ok holding", "the town's join checks wait");
+        s.Check(3, "the join is sent", _ => _client!.SendJoin(Token, _hero))
+            .At(3, _ => _client!.SendJoinAgainForTest(Token, _hero), "send a second join right behind it")
+            .WaitUntil(3, "the server refused the second join and kept the connection", _ =>
+                Server!.LineWith("join refused (AlreadyJoining), connection kept") is not null, NetSeconds)
+            .WaitUntil(3, "the client heard the refusal and holds no join answer yet", _ =>
+                _client!.IgnoredJoinAnswers == 1 && _client.JoinResult is null, NetSeconds);
+        WaitRoutine(s, 3, () => "release_checks", r => r == "ok released", "the join checks answer");
+        s.WaitUntil(4, "the client heard both answers", _ =>
+            {
+                if (_client!.JoinResult is { Joined: false }) _sawRefusal = true;
+                return _client.JoinResult is { Joined: true } && _client.IgnoredJoinAnswers == 1;
+            }, NetSeconds)
+            .WaitUntil(4, "the server logged the join", _ => Server!.LineWith("joined the town as player") is not null, NetSeconds)
+            .Check(5, "the town refused the second join before it answered the first", _ =>
+                Server!.Lines.ToList() is var lines
+                && lines.FindIndex(l => l.Contains("join refused (AlreadyJoining)", StringComparison.Ordinal))
+                    < lines.FindIndex(l => l.Contains("joined the town as player", StringComparison.Ordinal)))
+            .Check(5, "the client never held the refusal as its join answer", _ => !_sawRefusal)
+            .Check(5, "the client is joined as Eager and connected", _ =>
+                _client!.JoinResult is { Joined: true, CharacterName: "Eager" } && _client.Status == ConnectionStatus.Connected);
+        WaitLeases(s, 5, "1 0 0 0 0", "the town holds one online lease");
+        s.End(6);
+    }
+}
+
+/// <summary>
 /// A join for another account's character is refused (the check faked like the backend's) with nothing read, the server
 /// closes the connection, and the town hears that close: no lease, no join pending and no connection it still waits for.
 /// </summary>
@@ -190,6 +234,41 @@ public sealed class TownDisconnectSavedScenario : TownJoinScenario
             "the leave save stored the 10 EXP with a version above the load's, keeping level 7 and the two items");
         s.WaitUntil(9, "the server logged the save", _ => Server!.LineWith("saved and let go") is not null, NetSeconds)
             .End(9);
+    }
+}
+
+/// <summary>
+/// A joined client that drops without a goodbye (its transport closed, as on a socket error) is saved and removed too: EXP
+/// gained after the load's writes reaches the store with a newer version once the lease ended.
+/// </summary>
+public sealed class TownDropSavedScenario : TownJoinScenario
+{
+    private const string Token = "token_town_drop_ann";
+    private Guid _hero;
+    private uint _loadVersion;
+    private ClientConnection? _client;
+
+    public override string Name => "town_drop_saved";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0);
+        Seed(s, 1, "ann", Token, "Dropper", 7, 2, id => _hero = id);
+        Connect(s, 2, "Client", c => _client = c);
+        Join(s, 3, () => _client!, Token, () => _hero);
+        s.Check(4, "joined", _ => _client!.JoinResult is { Joined: true });
+        WaitLeases(s, 4, "1 0 0 0 0", "the town holds the player");
+        WaitRoutine(s, 4, () => $"settled {_hero}", r => r == "ok yes", "the load's own writes settled");
+        WaitRoutine(s, 4, () => $"store {_hero}", r => r.Split(' ') is ["ok", var v, "7", "0", "2"] && uint.TryParse(v, out _loadVersion),
+            "the store holds the load's writes, with no EXP");
+        WaitRoutine(s, 5, () => $"add_exp {_hero} 10", r => r == "ok 7 10", "the player gains 10 EXP");
+        s.At(6, _ => _client!.CloseTransportForTest(), "the client's transport closes, with no goodbye")
+            .WaitUntil(6, "the server saw the connection close without a goodbye", _ => Server!.LineWith("left (connection closed)") is not null, NetSeconds)
+            .Check(7, "no goodbye reached the server", _ => Server!.LineWith("left (said goodbye)") is null);
+        WaitLeases(s, 7, "0 0 0 0 0", "the player left and its lease ended");
+        WaitRoutine(s, 8, () => $"store {_hero}", r => r.Split(' ') is ["ok", var v, "7", "10", "2"] && uint.TryParse(v, out var version) && version > _loadVersion,
+            "the leave save stored the 10 EXP with a version above the load's");
+        s.End(9);
     }
 }
 
@@ -367,6 +446,40 @@ public sealed class TownForceClosedRefusalScenario : TownJoinScenario
         WaitLeases(s, 5, "0 0 0 0 0", "no lease, no pending join, and the town waits for no closing peer");
         WaitRoutine(s, 6, () => "leftovers", r => r == "ok 0 0 0", "the server holds no connection");
         s.End(7);
+    }
+}
+
+/// <summary>
+/// A host name is looked up off the main thread before the connect: "localhost" reaches the server, and a name that doesn't
+/// exist fails as an unreachable server.
+/// </summary>
+public sealed class OnlineConnectHostNameScenario : OnlineScenario
+{
+    private ServerProcess? _server;
+    private ClientConnection? _named;
+    private ClientConnection? _missing;
+
+    public override string Name => "online_connect_host_name";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p);
+        s.At(1, ctx =>
+            {
+                _named = AddClient(ctx, "Named");
+                _named.ConnectTo("localhost", _server!.Port);
+                _missing = AddClient(ctx, "Missing");
+                _missing.AnswerTimeoutMs = 5000;
+                _missing.ConnectTo("no-such-host.invalid", _server.Port);
+            }, "connect to localhost, and to a name that doesn't exist")
+            .Check(1, "both start as connecting while the names are looked up", _ =>
+                _named!.Status == ConnectionStatus.Connecting && _missing!.Status == ConnectionStatus.Connecting)
+            .WaitUntil(1, "localhost is welcomed", _ => _named!.Status == ConnectionStatus.Connected
+                || (_named.Status != ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {_named.Status}: {_named.StatusText}") : false), NetSeconds)
+            .WaitUntil(2, "the missing name fails", _ => _missing!.Status == ConnectionStatus.Failed
+                || (_missing.Status != ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {_missing.Status}") : false), NetSeconds)
+            .Check(3, "as could not connect", _ => _missing!.StatusText == ConnectionText.CouldNotConnect)
+            .End(3);
     }
 }
 

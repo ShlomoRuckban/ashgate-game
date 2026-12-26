@@ -111,6 +111,33 @@ public class SkillTreeRestoreTests
     }
 
     [Fact]
+    public void A_refused_prerequisite_takes_a_skill_checked_before_it_too()
+    {
+        // Lunge needs Stomp, which needs Rise at rank 2: Lunge is checked first, so only a second pass finds it.
+        var data = SkillTreeTests.Data with
+        {
+            Entries =
+            [
+                new() { SkillId = "warrior.rise" },
+                new() { SkillId = "warrior.bulwark" },
+                new() { SkillId = "warrior.lunge", RequiredLevel = 3, Prerequisite = new("warrior.stomp") },
+                new() { SkillId = "warrior.stomp", RequiredLevel = 5, Prerequisite = new("warrior.rise", 2) },
+                new() { SkillId = "warrior.wall", RequiredLevel = 10 },
+                new() { SkillId = "warrior.flurry", RequiredLevel = 10 },
+            ],
+        };
+        var tree = new SkillTree(data, SkillTreeTests.Skills);
+        Assert.Empty(tree.Problems);
+
+        var refused = tree.Restore(null, [new LearnedSkill("warrior.rise", 9), new LearnedSkill("warrior.stomp", 1), new LearnedSkill("warrior.lunge", 1)], level: 10);
+
+        Assert.Equal(["warrior.lunge", "warrior.rise", "warrior.stomp"], refused.Select(r => r.Skill.SkillId).Order());
+        Assert.False(tree.IsLearned("warrior.stomp"));
+        Assert.False(tree.IsLearned("warrior.lunge"));
+        Assert.Equal(0, tree.PointsSpent);
+    }
+
+    [Fact]
     public void Without_a_level_the_level_and_prerequisite_checks_stay_off()
     {
         var tree = NewTree();

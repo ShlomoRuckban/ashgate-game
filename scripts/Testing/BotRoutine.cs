@@ -62,14 +62,6 @@ public abstract class BotRoutine : Scenario
         return target.Value;
     }
 
-    /// <summary>
-    /// Holds the routine on <paramref name="frame"/> until its scenario sends <c>signal &lt;name&gt;</c>
-    /// (<see cref="BotProcess.Signal"/>), for at most <paramref name="timeoutSeconds"/>, and reports <c>waiting &lt;name&gt;</c> first
-    /// so the scenario knows the bot got there.
-    /// </summary>
-    protected static ScenarioScript WaitForSignal(ScenarioScript s, int frame, string name, double timeoutSeconds = 60) => s
-        .At(frame, _ => Report("waiting", name), $"report waiting for signal {name}")
-        .WaitUntil(frame, $"the scenario's signal {name}", _ => ScenarioRunner.HasSignal(name), timeoutSeconds);
 
     /// <summary>The value after <paramref name="flag"/> on the bot's command line; a missing one is a setup error.</summary>
     protected static string Arg(string flag)

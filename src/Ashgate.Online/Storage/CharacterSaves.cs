@@ -488,8 +488,12 @@ public sealed class CharacterSaves
                 case BackendFailure.NotFound:
                     Halt(SaveAlertKind.NotFound, $"the {Name} write found no character: deleted while online; writing stopped, the player must be removed");
                     return true;
-                default:
+                case BackendFailure.Invalid or BackendFailure.Rejected:
                     Halt(SaveAlertKind.Rejected, $"the {Name} write{(_resend ? " (a resend)" : "")} was refused: {Describe(result)}; the backend refuses this data on every try, so writing stopped");
+                    return true;
+                default:
+                    // A bad answer (a contract or proxy fault) says nothing about the data: the backend may even have stored it.
+                    Halt(SaveAlertKind.Refused, $"the {Name} write{(_resend ? " (a resend)" : "")} was refused: {Describe(result)}; writing stopped");
                     return true;
             }
         }

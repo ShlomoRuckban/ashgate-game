@@ -424,7 +424,7 @@ public sealed class TownJoins : IDisposable
             return;
         }
 
-        // The newest checked join of an account wins: one still being checked or read for it is refused.
+        // This is the account's newest join sent (checked above): an older one still being checked or read for it is refused.
         foreach (var other in _pending.Values.Where(p => p != pending && p.Account?.AccountId == account.AccountId).ToList())
         {
             Drop(other);

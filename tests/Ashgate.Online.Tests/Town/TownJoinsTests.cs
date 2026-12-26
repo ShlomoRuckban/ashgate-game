@@ -662,6 +662,30 @@ public class TownJoinsTests
     }
 
     [Fact]
+    public void A_bad_answer_to_a_write_is_not_taken_for_a_data_refusal()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, _) = world.Account("ann", hero);
+        world.Join(2, token, hero);
+        world.Run();
+        var lease = world.Single<PlayerJoined>().Lease;
+        Assert.NotNull(lease.Player.AddExp(10));
+        world.Store.Inject(hero, StoreCall.SetProgress, StoreInjection.Fail(BackendFailure.BadResponse, 200));
+        var alerts = new List<SaveAlert>();
+        world.Joins.Saves.Alerted += alerts.Add;
+
+        world.Joins.Saves.Save(hero);
+        world.Run(100);
+
+        // A contract or proxy fault says nothing about the data, so it is "not saved right now", not "refused for good".
+        var alert = Assert.Single(alerts);
+        Assert.Equal(SaveAlertKind.Refused, alert.Kind);
+        Assert.DoesNotContain("on every try", alert.Text, StringComparison.Ordinal);
+        Assert.Equal(new PeerKicked(2, DisconnectReason.ProgressNotSaved), world.Single<PeerKicked>());
+    }
+
+    [Fact]
     public void A_kicked_connection_cannot_join_again_before_it_closes()
     {
         using var world = new TownWorld();

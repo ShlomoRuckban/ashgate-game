@@ -56,7 +56,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `data_files_stay_loaded` runs in the test room and checks every cached config file.
 - **Harness:**
   - The `login_join` bot logs in on the game's login screen and presses Enter world.
-  - A `signal <name>` stdin line lets a bot waiting in `WaitForSignal` go on.
+  - A `signal <name>` stdin line is seen by `ScenarioRunner.HasSignal` in the bot, so a routine can hold until its scenario says go (the `login_join` bot waits for `leave`).
   - A throwing `BetweenFrames` handler fails a bot.
   - New server routines `seed_alt` and `fail_checks`.
   - Child processes write `<kind>-<pid>.log` to `ASHGATE_CHILD_LOG_DIR`. `run-scenarios.sh` shows their last 100 lines on a timeout or crash, all child lines for the first 2 failures and only the last 20 after that, and each ERROR line once.
@@ -76,6 +76,13 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Unit, 15 tests failing in all: the newest-sent rule removed, the address and pending caps removed, `ReplacedByNewerJoin` made retryable, the per-source warning cap removed, the load's `BackendLimits` check removed, `Rejected` written as `Refused`.
   - Scenarios: the bot's signal parse broken (`town_join_replaced` timed out waiting for the bot's `left`), the refusal retry removed (`town_join_retry`).
 - **#305 hand-offs left:** listed with their reasons in the PR body (stop and console handling, the questions on #52, join churn beyond the per-address limit, later tasks' items, the small client lows and test gaps).
+- **Review round 1** (on c5c0301):
+  - Merged `origin/dev` (#315, docs only). Dev's "Next up" wording and its connection flow entry are kept, and this entry stays on top. #316 hadn't merged, so the protocol stays 9.
+  - Fix: a write answered `BadResponse` (a contract or proxy fault) fell into `Took`'s default, which this PR had made `Rejected`. Only `Invalid` and `Rejected` give `Rejected` now. Every other failure is `Refused` with the `ProgressNotSaved` goodbye, as before. New unit test `A_bad_answer_to_a_write_is_not_taken_for_a_data_refusal`; red-first: it fails with the old default (`build/m8.2e3/r2/red-first/`).
+  - The plan ledger's M8.2e3 rows are marked settled, each saying where it was built. The read-failure row records the decision: the client retries `CharacterUnavailable`, and the old character isn't given back.
+  - New ledger rows for the hand-offs this PR leaves: the idle welcomed peer goes to M8.5d, the `ServerPlayer.Level` guard bypass to M8.6g, and drop in town to M8.10b. The untargeted ones go to the follow-up issue #318 (board: Todo): stop and console handling, client lows, test gaps, and the round's lows (a) to (k).
+  - Cheap fixes: `TownJoins`' comment on the newest join, and the unused `BotRoutine.WaitForSignal` is dropped (the bot reads `ScenarioRunner.HasSignal`).
+  - Checks: CHECKS_R2
 
 ## 2026-12-26: The connection flow (SR)
 

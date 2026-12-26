@@ -330,7 +330,7 @@ public partial class ScenarioRunner : Node
 
     /// <summary>
     /// In a bot run: whether its scenario sent <c>signal &lt;name&gt;</c> on standard input, so a routine can hold at a point
-    /// until the scenario checked the server (<see cref="BotRoutine.WaitForSignal"/>).
+    /// until the scenario checked the server (the <c>login_join</c> bot waits for <c>leave</c>).
     /// </summary>
     public static bool HasSignal(string name)
     {

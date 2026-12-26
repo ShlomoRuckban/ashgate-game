@@ -346,7 +346,7 @@ public sealed class BotProcess : ChildProcess
     /// <summary>The last value reported for <paramref name="key"/>, or null.</summary>
     public string? Report(string key) => _reports.GetValueOrDefault(key);
 
-    /// <summary>Lets the routine waiting for <paramref name="name"/> go on (<c>BotRoutine.WaitForSignal</c>).</summary>
+    /// <summary>Lets the routine waiting for <paramref name="name"/> go on (<see cref="ScenarioRunner.HasSignal"/>).</summary>
     public void Signal(string name) => Send(BotArgs.SignalPrefix + name);
 
     /// <summary>

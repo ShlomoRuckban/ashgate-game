@@ -110,6 +110,12 @@ public sealed class MemoryJoinCheck(MemoryCharacterStore store) : IJoinCheck
         lock (_lock) _sessions[sessionToken] = account;
     }
 
+    /// <summary>The account of the session <paramref name="sessionToken"/>, or null for an unknown one.</summary>
+    public JoinedAccount? AccountOf(string sessionToken)
+    {
+        lock (_lock) return _sessions.GetValueOrDefault(sessionToken);
+    }
+
     /// <summary>The next <paramref name="count"/> checks answer as an unreachable backend.</summary>
     public void FailNext(int count = 1)
     {

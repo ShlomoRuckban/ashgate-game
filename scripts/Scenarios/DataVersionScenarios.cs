@@ -55,8 +55,9 @@ public sealed class DataVersionReadsTheFilesScenario : Scenario
 }
 
 /// <summary>
-/// A client that keeps reconnecting with wrong data versions can't flood the server's log: one warning per distinct
-/// version up to the cap, and the server's file digests only in the first.
+/// A client that keeps reconnecting with wrong data versions can't flood either log: the server warns once per distinct
+/// version up to its cap for one address, with its file digests only in the first, and the client warns once for the one
+/// server version it was refused by.
 /// </summary>
 public sealed class OnlineDataRefusalLogCappedScenario : OnlineScenario
 {
@@ -97,15 +98,16 @@ public sealed class OnlineDataRefusalLogCappedScenario : OnlineScenario
                 _server!.Pump();
                 return !_server.Running;
             }, NetSeconds)
-            .Check(3, $"the server warned once per version up to {TownServer.MaxWarnedDataVersions}, the digests once", ctx =>
+            .Check(3, $"the server warned once per version up to its {TownServer.MaxWarnedDataVersionsPerAddress} for one address, the digests once; "
+                + "the client warned once for the one server version, naming the version its first hello carried", ctx =>
             {
                 _server!.Pump();
                 var warned = _server.Lines.Count(l => l.Contains("refused: its data version", StringComparison.Ordinal));
                 var listed = _server.Lines.Count(l => l.Contains(" files): ", StringComparison.Ordinal));
                 var client = ctx.LoggedContaining("this client's data version");
-                var clientListed = ctx.LoggedContaining($"this client's data version {DataVersion.Current} ({DataVersion.FileCount} files): ");
+                var clientListed = ctx.LoggedContaining($"this client's data version {0.ToString("x64")} ({DataVersion.FileCount} files): ");
                 ctx.Log($"{_refused} refusals; server warnings {warned}, with the file digests {listed}; client warnings {client}, with the digests {clientListed}");
-                return warned == TownServer.MaxWarnedDataVersions && listed == 1 && client == Attempts && clientListed == 1;
+                return warned == TownServer.MaxWarnedDataVersionsPerAddress && listed == 1 && client == 1 && clientListed == 1;
             })
             .End(3);
     }
@@ -180,12 +182,15 @@ public sealed class OnlineDataRefusalWarningsRenewScenario : OnlineScenario
 
 /// <summary>
 /// Every data file the item library, the skill catalog and the hit feedback load stays loaded through a full garbage
-/// collection, and so does every other data file loaded at boot.
+/// collection, and so does every other cached file under <c>res://config</c>, among them those the test room's nodes hold.
 /// </summary>
 public sealed class DataFilesStayLoadedScenario : Scenario
 {
+    // Files only the test room's scene references, so the check covers files no loader lists.
+    private static readonly string[] SceneHeld = ["res://config/dodge.tres", "res://config/player_life.tres", "res://config/warrior_attacks.tres"];
+
     public override string Name => "data_files_stay_loaded";
-    public override string ScenePath => "res://scenes/scenarios/OnlineBlank.tscn";
+    public override string ScenePath => "res://scenes/TestRoom.tscn";
 
     private static IEnumerable<string> InDir(string dir) =>
         ResourceLoader.ListDirectory(dir).Where(f => f.EndsWith(".tres", StringComparison.Ordinal)).Select(f => $"{dir}/{f}");
@@ -202,14 +207,16 @@ public sealed class DataFilesStayLoadedScenario : Scenario
                     Skills.SkillCatalog.LimitsPath, Skills.SkillCatalog.LevelsPath, Skills.SkillCatalog.WrathPath, Skills.SkillCatalog.GuardPath, HitFeedback.DataPath])
                 .ToList();
             if (kept.Count < 40) ScenarioContext.SetupError($"only {kept.Count} data files listed for the loaders");
-            var loaded = kept.Concat(DataVersion.Files().Where(p => ResourceLoader.HasCached(p))).Distinct().ToList();
+            var cached = DataVersion.Files().Where(p => ResourceLoader.HasCached(p)).ToList();
+            if (SceneHeld.Except(cached).ToList() is [_, ..] missing) ScenarioContext.SetupError($"the test room's data files aren't cached: {string.Join(", ", missing)}");
+            var loaded = kept.Concat(cached).Distinct().ToList();
             for (var i = 0; i < 2; i++)
             {
                 GC.Collect();
                 GC.WaitForPendingFinalizers();
             }
             var lost = loaded.Where(p => !ResourceLoader.HasCached(p)).ToList();
-            ctx.Log($"{loaded.Count} data files ({kept.Count} from the loaders); lost after a full collection: [{string.Join(", ", lost)}]");
+            ctx.Log($"{loaded.Count} data files ({kept.Count} from the loaders, {cached.Count} cached); lost after a full collection: [{string.Join(", ", lost)}]");
             if (lost.Count > 0) ScenarioContext.Fail($"{lost.Count} data files were collected: {string.Join(", ", lost)}");
         }, "collect and check the loaded data files")
         .End(1);

@@ -18,8 +18,11 @@ public static class BotArgs
     public const string Connect = "--connect";
     public const string Tag = "[bot]";
 
-    /// <summary>The line a scenario writes to a bot's standard input to stop it at its next frame.</summary>
+    /// <summary>The line a scenario writes to a bot's standard input to stop it at its next frame (a bot it forgot).</summary>
     public const string StopLine = "stop";
+
+    /// <summary>A line <c>signal &lt;name&gt;</c> on a bot's standard input lets a routine waiting for that name go on.</summary>
+    public const string SignalPrefix = "signal ";
 
     public static bool IsBotRun(IReadOnlyList<string> args) => args.Contains(Bot);
 
@@ -57,6 +60,25 @@ public abstract class BotRoutine : Scenario
         var target = BotArgs.ConnectTo(OS.GetCmdlineUserArgs(), out var error);
         if (target is null) ScenarioContext.SetupError(error ?? $"this routine needs {BotArgs.Connect} <host>:<port>");
         return target.Value;
+    }
+
+    /// <summary>
+    /// Holds the routine on <paramref name="frame"/> until its scenario sends <c>signal &lt;name&gt;</c>
+    /// (<see cref="BotProcess.Signal"/>), for at most <paramref name="timeoutSeconds"/>, and reports <c>waiting &lt;name&gt;</c> first
+    /// so the scenario knows the bot got there.
+    /// </summary>
+    protected static ScenarioScript WaitForSignal(ScenarioScript s, int frame, string name, double timeoutSeconds = 60) => s
+        .At(frame, _ => Report("waiting", name), $"report waiting for signal {name}")
+        .WaitUntil(frame, $"the scenario's signal {name}", _ => ScenarioRunner.HasSignal(name), timeoutSeconds);
+
+    /// <summary>The value after <paramref name="flag"/> on the bot's command line; a missing one is a setup error.</summary>
+    protected static string Arg(string flag)
+    {
+        var args = OS.GetCmdlineUserArgs();
+        var i = Array.IndexOf(args, flag);
+        if (i < 0 || i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal))
+            ScenarioContext.SetupError($"this routine needs {flag} <value>");
+        return args[i + 1];
     }
 
     /// <summary>The network conditions this bot was given (none by default); a bad setting is a setup error.</summary>

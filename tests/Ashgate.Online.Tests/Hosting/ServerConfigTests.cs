@@ -52,7 +52,8 @@ public class ServerConfigTests
         Assert.Equal(new ServerConfig(), result.Config);
         foreach (var name in new[] { "port", "bind_address", "backend_url", "key_file", "store", "max_peers", "handshake_timeout_ticks", "leaving_timeout_ticks",
                      "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
-                     "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks" })
+                     "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks", "max_pending_joins", "joins_per_address",
+                     "join_window_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
         Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
@@ -78,7 +79,8 @@ public class ServerConfigTests
             { "port": 25000, "bind_address": "*", "backend_url": "http://127.0.0.1:5290", "key_file": "{{AbsoluteKey}}",
               "store": "backend", "max_peers": 8, "handshake_timeout_ticks": 120, "leaving_timeout_ticks": 60,
               "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000, "save_first_resend_delay_ticks": 30,
-              "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 60, "id_start_retry_ticks": 120 }
+              "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 60, "id_start_retry_ticks": 120,
+              "max_pending_joins": 4, "joins_per_address": 6, "join_window_ticks": 300 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -91,7 +93,21 @@ public class ServerConfigTests
         Assert.Equal(30, c.StopFlushTicks);
         Assert.Equal(1000, c.CloseWaitMs);
         Assert.Equal(new SaveTuning { FirstResendDelayTicks = 30, MaxResendDelayTicks = 600, AlertAfterTries = 3, ShutdownTimeoutTicks = 60, IdStartRetryTicks = 120 }, c.Save);
+        Assert.Equal(new Ashgate.Online.Town.JoinLimits { MaxPendingJoins = 4, JoinsPerAddress = 6, JoinWindowTicks = 300 }, c.Joins);
         Assert.Empty(result.Notes);
+    }
+
+    [Fact]
+    public void Join_limits_out_of_range_are_sanitized_with_a_note()
+    {
+        var result = Parse("""{ "max_pending_joins": 0, "joins_per_address": 999999, "join_window_ticks": -1 }""");
+        Assert.Null(result.Error);
+        var joins = result.Config!.Joins;
+        Assert.Equal(Ashgate.Online.Town.JoinLimits.DefaultMaxPendingJoins, joins.MaxPendingJoins);
+        Assert.Equal(Ashgate.Online.Town.JoinLimits.MaxJoinsPerAddress, joins.JoinsPerAddress);
+        Assert.Equal(Ashgate.Online.Town.JoinLimits.DefaultJoinWindowTicks, joins.JoinWindowTicks);
+        foreach (var name in new[] { "max_pending_joins", "joins_per_address", "join_window_ticks" })
+            Assert.Contains(result.Notes, n => n.Contains($"{name} ") && n.Contains("is out of range"));
     }
 
     [Fact]
@@ -346,9 +362,29 @@ public class ClientConfigTests
     [Fact]
     public void A_file_is_read()
     {
-        var config = ClientConfigReader.Parse("""{ "address": "192.0.2.10", "port": 25000, "answer_timeout_ms": 3000, "join_timeout_ms": 45000 }""", Source, out var notes);
-        Assert.Equal(new ClientConfig { Address = "192.0.2.10", Port = 25000, AnswerTimeoutMs = 3000, JoinTimeoutMs = 45000 }, config);
+        var config = ClientConfigReader.Parse(
+            """{ "address": "192.0.2.10", "port": 25000, "answer_timeout_ms": 3000, "join_timeout_ms": 45000, "backend_url": "https://backend.example:5277/" }""",
+            Source, out var notes);
+        Assert.Equal(new ClientConfig
+        {
+            Address = "192.0.2.10", Port = 25000, AnswerTimeoutMs = 3000, JoinTimeoutMs = 45000, BackendUrl = new Uri("https://backend.example:5277/"),
+        }, config);
         Assert.Empty(notes);
+    }
+
+    [Theory]
+    [InlineData("""{ }""", "no backend_url; using the game's setting")]
+    [InlineData("""{ "backend_url": "ftp://backend.example/" }""", "backend_url is not an absolute http or https address")]
+    [InlineData("""{ "backend_url": "https://user:secret@backend.example/" }""", "backend_url is not an absolute http or https address")]
+    [InlineData("""{ "backend_url": "https://backend.example/?key=secret" }""", "backend_url is not an absolute http or https address")]
+    [InlineData("""{ "backend_url": "relative/path" }""", "backend_url is not an absolute http or https address")]
+    [InlineData("""{ "backend_url": 5 }""", "backend_url is not an absolute http or https address")]
+    public void A_missing_or_bad_backend_address_leaves_the_games_setting_with_a_note_that_never_quotes_it(string json, string expected)
+    {
+        var config = ClientConfigReader.Parse(json, Source, out var notes);
+        Assert.Null(config.BackendUrl);
+        Assert.Contains(notes, n => n.Contains(expected));
+        Assert.DoesNotContain(notes, n => n.Contains("secret"));
     }
 
     [Theory]

@@ -16,6 +16,8 @@
 # set up what it tests (a server child didn't start), or left a child process
 # running.
 # Self-tests that must end as an ERROR need exit 2 and the runner's ERROR line.
+# A failure shows the child processes' (servers', bots') lines: all of them for the first two failures, the last few
+# after that; a run that timed out or crashed shows the last lines its children wrote to $ASHGATE_CHILD_LOG_DIR.
 set -uo pipefail
 
 cd "$(dirname "$0")/.."
@@ -40,10 +42,17 @@ done
 
 failed=0
 ran=0
+# Full child-process lines for the first failures only; later ones get their last lines, so one regression can't flood the log.
+FULL_CHILD_FAILURES=2
+CHILD_TAIL=20
+EARLY_TAIL=100
 while read -r _ name expected; do
   if [ $# -gt 0 ] && [[ ! " $* " == *" $name "* ]]; then continue; fi
   ran=$((ran + 1))
-  log=$(timeout "$TIMEOUT" "$GODOT" "${GODOT_ARGS[@]}" -- --scenario "$name" 2>&1 | tr -d '\r')
+  # Each child process's lines are copied here as they are read, for a run that times out or crashes before printing them.
+  child_dir=$(mktemp -d)
+  child_dir_native=$(cygpath -w "$child_dir" 2>/dev/null || echo "$child_dir")
+  log=$(ASHGATE_CHILD_LOG_DIR="$child_dir_native" timeout "$TIMEOUT" "$GODOT" "${GODOT_ARGS[@]}" -- --scenario "$name" 2>&1 | tr -d '\r')
   code=$?   # Godot's exit code (pipefail), or 124 on timeout
 
   want=0
@@ -85,6 +94,7 @@ while read -r _ name expected; do
       echo "FAIL  $name (errors in the log)"
       # The cause, leak lines included: they often come after the PASS line, and the tail below leaves them out.
       awk '!seen[$0]++' <<<"$errors" | head -10 | sed 's/^/      /'
+      shown_errors=yes
     elif [ -n "$leftover" ]; then
       echo "FAIL  $name (exited 2, but it left a child process running)"
     elif [ "$expected" = pass ]; then
@@ -97,12 +107,32 @@ while read -r _ name expected; do
     # The run's own last lines and tagged warnings (a refusal's details are one), without child process lines or Godot's
     # exit-time leak lines, which would crowd them out of the tail; then every child process line (the runner caps those).
     leaks='^(ERROR|WARNING): ([0-9]+ RID allocations of type .* were leaked at exit\.$|Pages in use exist at exit in PagedAllocator: |[0-9]+ resources still in use at exit |[0-9]+ ObjectDB instances were leaked at exit |Leaked instance dependency: )'
-    grep -E '^\[scenario\]|^(ERROR|SCRIPT ERROR):|^WARNING: \[' <<<"$log" | grep -vE '^\[scenario\] [a-z]+ [0-9]+ \| ' \
+    # The error lines were printed once above; the tail leaves them out then.
+    shown='^\[scenario\] [a-z]+ [0-9]+ \| '
+    [ "${shown_errors:-}" = yes ] && shown="$shown|^(ERROR|SCRIPT ERROR):"
+    grep -E '^\[scenario\]|^(ERROR|SCRIPT ERROR):|^WARNING: \[' <<<"$log" | grep -vE "$shown" \
       | grep -vE "$leaks" | tail -20 | sed 's/^/      /'
     leaked=$(grep -cE "$leaks" <<<"$log")
     [ "$leaked" -gt 0 ] && echo "      ($leaked exit-time leak lines left out)"
-    grep -E '^\[scenario\] [a-z]+ [0-9]+ \| ' <<<"$log" | sed 's/^/      /'
+    child_lines=$(grep -E '^\[scenario\] [a-z]+ [0-9]+ \| ' <<<"$log")
+    if [ "$failed" -le "$FULL_CHILD_FAILURES" ]; then
+      [ -n "$child_lines" ] && sed 's/^/      /' <<<"$child_lines"
+    elif [ -n "$child_lines" ]; then
+      echo "      (failure $failed: only the last $CHILD_TAIL child-process lines; the first $FULL_CHILD_FAILURES failures show them all)"
+      tail -n "$CHILD_TAIL" <<<"$child_lines" | sed 's/^/      /'
+    fi
+    # A run cut short (timed out, or a crash such as 139) never printed its children's lines: show what was copied.
+    if [ -z "$child_lines" ] && { [ "$code" -eq 124 ] || [ "$code" -ge 128 ]; }; then
+      for f in "$child_dir"/*.log; do
+        [ -e "$f" ] || continue
+        child=$(basename "$f" .log)
+        echo "      (the run ended early; the last $EARLY_TAIL lines of ${child/-/ } as copied)"
+        tail -n "$EARLY_TAIL" "$f" | tr -d '\r' | sed "s/^/      [child ${child}] | /"
+      done
+    fi
   fi
+  shown_errors=""
+  rm -rf "$child_dir"
 done <<<"$list"
 
 echo "$((ran - failed)) of $ran scenarios as expected"

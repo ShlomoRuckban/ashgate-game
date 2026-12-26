@@ -40,6 +40,14 @@ public abstract class ChildProcess
     private int _scannedForErrors;
     private string? _firstEngineError;
 
+    /// <summary>
+    /// Environment variable naming a folder (set by <c>tools/run-scenarios.sh</c>): each child's lines are also written there as
+    /// they are read, one file per child, so a run that times out or crashes before the scenario's end still leaves them.
+    /// </summary>
+    public const string LogDirVariable = "ASHGATE_CHILD_LOG_DIR";
+
+    private readonly System.IO.StreamWriter? _logFile;
+
     protected ChildProcess(string kind, int pid, string? tempFile, FileAccess stdio, FileAccess stderr)
     {
         Kind = kind;
@@ -47,6 +55,17 @@ public abstract class ChildProcess
         _tempFile = tempFile;
         _stdio = stdio;
         _stderr = stderr;
+        if (System.Environment.GetEnvironmentVariable(LogDirVariable) is { Length: > 0 } dir && System.IO.Directory.Exists(dir))
+        {
+            try
+            {
+                _logFile = new System.IO.StreamWriter(System.IO.Path.Combine(dir, $"{kind}-{pid}.log")) { AutoFlush = true };
+            }
+            catch (Exception e) when (e is System.IO.IOException or UnauthorizedAccessException)
+            {
+                GD.Print($"[scenario] {kind} {pid}: its lines can't be copied to {dir} ({e.GetType().Name})");
+            }
+        }
     }
 
     /// <summary>"server" or "bot", for log lines.</summary>
@@ -129,6 +148,7 @@ public abstract class ChildProcess
             _closed = true;
             _stdio.Close();
             _stderr.Close();
+            _logFile?.Dispose();
             if (_tempFile is not null)
             {
                 try
@@ -207,6 +227,7 @@ public abstract class ChildProcess
             {
                 var line = raw.TrimEnd('\r');
                 _lines.Add(line);
+                _logFile?.WriteLine(line);
                 OnLine(line);
             }
             partial.Clear().Append(text[(lastBreak + 1)..]);
@@ -325,6 +346,9 @@ public sealed class BotProcess : ChildProcess
     /// <summary>The last value reported for <paramref name="key"/>, or null.</summary>
     public string? Report(string key) => _reports.GetValueOrDefault(key);
 
+    /// <summary>Lets the routine waiting for <paramref name="name"/> go on (<c>BotRoutine.WaitForSignal</c>).</summary>
+    public void Signal(string name) => Send(BotArgs.SignalPrefix + name);
+
     /// <summary>
     /// Failed or SetupError as soon as the routine's FAIL or ERROR line (or the runner's refusal) is read, even while
     /// the bot is still shutting down; null otherwise.
@@ -368,11 +392,12 @@ public sealed class BotProcess : ChildProcess
     /// process can't be started (a setup error).
     /// </summary>
     public static BotProcess? Start(string routine, out string? error, int? port = null, Ashgate.Online.Testing.NetworkConditions? conditions = null,
-        int? parentPid = null)
+        int? parentPid = null, IEnumerable<string>? routineArgs = null)
     {
         var args = new List<string> { BotArgs.Bot, routine };
         if (port is { } p) args.AddRange([BotArgs.Connect, $"127.0.0.1:{p}"]);
         if (conditions is { IsNone: false }) args.AddRange(conditions.ToArgs());
+        if (routineArgs is not null) args.AddRange(routineArgs);
         args.AddRange([Ashgate.Online.OnlineArgs.ExitWithParent, (parentPid ?? OS.GetProcessId()).ToString()]);
         // Its scenario runner needs one physics tick per frame, like every scenario run; it paces itself to real time.
         var launched = Launch("bot", ["--fixed-fps", "60"], args, out error);

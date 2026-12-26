@@ -28,6 +28,20 @@ public sealed record ClientConfig
     public int Port { get; init; } = OnlinePorts.DefaultTownPort;
     public int AnswerTimeoutMs { get; init; } = DefaultAnswerTimeoutMs;
     public int JoinTimeoutMs { get; init; } = DefaultJoinTimeoutMs;
+
+    /// <summary>The backend's address for the login, or null: the game's project setting is used then.</summary>
+    public Uri? BackendUrl { get; init; }
+
+    /// <summary>An absolute http or https address without user info, query or fragment (a key pasted in by mistake has none of those shapes).</summary>
+    public static bool TryBackendUrl(string? text, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Uri? url)
+    {
+        url = null;
+        if (text is null || !Uri.TryCreate(text, UriKind.Absolute, out var parsed)) return false;
+        if (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps) return false;
+        if (parsed.UserInfo.Length > 0 || parsed.Query.Length > 0 || parsed.Fragment.Length > 0) return false;
+        url = parsed;
+        return true;
+    }
 }
 
 /// <summary>
@@ -40,6 +54,7 @@ public static class ClientConfigReader
     public const string Port = "port";
     public const string AnswerTimeoutMs = "answer_timeout_ms";
     public const string JoinTimeoutMs = "join_timeout_ms";
+    public const string BackendUrl = "backend_url";
 
     /// <summary><paramref name="json"/> null means there is no file.</summary>
     public static ClientConfig Parse(string? json, string source, out IReadOnlyList<string> notes)
@@ -104,7 +119,14 @@ public static class ClientConfigReader
             else
                 lines.Add($"{source}: {JoinTimeoutMs} is not {ClientConfig.MinAnswerTimeoutMs} to {ClientConfig.MaxAnswerTimeoutMs} ms; using {join}");
 
-            return new ClientConfig { Address = address, Port = port, AnswerTimeoutMs = timeout, JoinTimeoutMs = join };
+            Uri? backend = null;
+            if (!root.TryGetProperty(BackendUrl, out var b) || b.ValueKind == JsonValueKind.Null)
+                lines.Add($"{source}: no {BackendUrl}; using the game's setting");
+            else if (b.ValueKind != JsonValueKind.String || !ClientConfig.TryBackendUrl(b.GetString()?.Trim(), out backend))
+                // The value isn't quoted: a key pasted in by mistake would land in the log.
+                lines.Add($"{source}: {BackendUrl} is not an absolute http or https address without user info, query or fragment; using the game's setting");
+
+            return new ClientConfig { Address = address, Port = port, AnswerTimeoutMs = timeout, JoinTimeoutMs = join, BackendUrl = backend };
         }
     }
 }

@@ -38,6 +38,9 @@ public enum JoinRefusal : byte
 
     /// <summary>A newer join for the same account came in while this one was being checked.</summary>
     Replaced = 10,
+
+    /// <summary>The character's stored data is something the backend never accepts back, so its saves could never go through.</summary>
+    CantBeSaved = 11,
 }
 
 /// <summary>

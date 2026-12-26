@@ -87,8 +87,9 @@ public sealed class OnlineBotWalkScenario : OnlineBotScenario
 
 /// <summary>
 /// Two bots ping one server at the same time, one with no conditions and one with 50 ms of one-way delay: the delayed
-/// bot's median ping is 100 ms ± 2 ticks, the delay adds 100 ms ± 2 ticks over the plain bot's (the server's own
-/// tick is in both), no delayed round trip is under 100 ms, and the 90th percentile is at most 100 ms + 2 ticks.
+/// bot's median ping is 100 ms ± 2 ticks, no delayed round trip is under 100 ms, and the 90th percentile is at most
+/// 100 ms + 2 ticks. Each ping also waits up to one server tick for the pong. The difference between the two medians is
+/// only printed: over 8 CI runs it spread from 90.4 to 114.5 ms, too wide to bound usefully.
 /// </summary>
 public sealed class OnlineBotDelayScenario : OnlineBotScenario
 {
@@ -119,9 +120,7 @@ public sealed class OnlineBotDelayScenario : OnlineBotScenario
             }, "print both medians and the delayed maximum")
             .Check(2, "no delayed round trip is under the 100 ms the delay adds", _ => Numbers(_delayed!.Report("rtt_ms")).Min() >= 100)
             .Check(2, "the delayed bot's 90th-percentile round trip is at most 100 ms + 2 ticks", _ => Percentile90(Numbers(_delayed!.Report("rtt_ms"))) <= 100 + 2 * TickMs)
-            .Check(2, "the delayed bot's median ping is 100 ms ± 2 ticks", _ => Math.Abs(PingRttBot.Median(Numbers(_delayed!.Report("rtt_ms"))) - 100) <= 2 * TickMs)
-            .Check(2, "the 50 ms one-way delay adds 100 ms ± 2 ticks to the median round trip", _ =>
-                Math.Abs(PingRttBot.Median(Numbers(_delayed!.Report("rtt_ms"))) - PingRttBot.Median(Numbers(_plain!.Report("rtt_ms"))) - 100) <= 2 * TickMs);
+            .Check(2, "the delayed bot's median ping is 100 ms ± 2 ticks", _ => Math.Abs(PingRttBot.Median(Numbers(_delayed!.Report("rtt_ms"))) - 100) <= 2 * TickMs);
         WaitForPass(s, 2, () => _plain!);
         WaitForPass(s, 3, () => _delayed!);
         s.End(4);

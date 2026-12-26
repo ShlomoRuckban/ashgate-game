@@ -47,9 +47,12 @@ public static class DataVersion
     /// One line for a data version refusal: this build's version, file count and each file's short digest, so the
     /// server's and the client's lines name the file that differs.
     /// </summary>
-    public static string Describe()
+    public static string Describe() => Describe(Current);
+
+    /// <summary>As <see cref="Describe()"/>, naming <paramref name="version"/> (the one a hello carried) with this build's file digests.</summary>
+    public static string Describe(string version)
     {
-        var version = Current;
+        _ = Current;
         var prefix = $"{DataDir}/";
         var files = _digests.Select(f => $"{(f.Path.StartsWith(prefix, System.StringComparison.Ordinal) ? f.Path[prefix.Length..] : f.Path)}={f.Digest}");
         return $"data version {version} ({FileCount} files): {string.Join(' ', files)}";

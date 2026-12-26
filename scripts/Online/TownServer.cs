@@ -57,17 +57,23 @@ public partial class TownServer : Node
     private readonly HashSet<int> _connected = [];
     private readonly HashSet<int> _closing = [];
 
-    public const int MaxWarnedDataVersions = 8;
+    public const int MaxWarnedDataVersions = DataRefusalWarnings.DefaultMaxPerWindow;
+
+    /// <summary>Distinct data versions warned per peer address in one window.</summary>
+    public const int MaxWarnedDataVersionsPerAddress = DataRefusalWarnings.DefaultMaxPerSource;
 
     /// <summary>How long the data refusal warnings stay deduplicated: 10 minutes of server ticks.</summary>
     public const long DataWarnWindowTicks = 10 * 60 * OnlineLimits.TicksPerSecond;
 
-    private readonly HashSet<string> _warnedDataVersions = new(StringComparer.Ordinal);
-    private long _dataWarnWindowStart;
+    private readonly DataRefusalWarnings _dataWarnings = new(DataWarnWindowTicks);
 
 #if DEBUG
     /// <summary>Test only: a shorter data refusal warning window, in ticks.</summary>
-    public long? DataWarnWindowOverride { get; set; }
+    public long? DataWarnWindowOverride
+    {
+        get => _dataWarnings.WindowTicks == DataWarnWindowTicks ? null : _dataWarnings.WindowTicks;
+        set => _dataWarnings.WindowTicks = value ?? DataWarnWindowTicks;
+    }
 
     /// <summary>Test only: the next join answer goes out without the player's item state.</summary>
     public bool DropNextItemState { get; set; }
@@ -181,7 +187,7 @@ public partial class TownServer : Node
             GD.Print($"{Tag} store: memory (nothing is saved when the server stops)");
             if (config.StoreWarning(IsDebugBuild) is { } warning) GD.PushWarning($"{Tag} {warning}");
         }
-        _joins = new TownJoins(store, check, LootSession.Current, Rules(), config.Save, line => GD.Print($"{Tag} {line}"));
+        _joins = new TownJoins(store, check, LootSession.Current, Rules(), config.Save, line => GD.Print($"{Tag} {line}"), config.Joins);
         _joins.Saves.Alerted += OnSaveAlert;
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
@@ -309,8 +315,10 @@ public partial class TownServer : Node
         _joins.BeginShutdown(_tick);
         ApplyJoinEvents();
         foreach (var id in new List<int>(_registry.PeerIds)) Apply(id, _registry.Leave(id, DisconnectReason.ServerShutdown, _tick));
-        if (_joins.Saves.Held.Count > 0)
-            GD.Print($"{Tag} {WaitingLine} {_joins.Saves.Held.Count} characters (up to {_joins.Saves.Tuning.ShutdownTimeoutTicks / (double)OnlineLimits.TicksPerSecond:0.#} s); stop again to force it");
+        // Characters held until restart aren't saved by the stop, so they aren't counted as waited for.
+        var waiting = _joins.Leases.Count(l => l.State == LeaseState.Leaving);
+        if (waiting > 0)
+            GD.Print($"{Tag} {WaitingLine} {waiting} characters (up to {_joins.Saves.Tuning.ShutdownTimeoutTicks / (double)OnlineLimits.TicksPerSecond:0.#} s); stop again to force it");
     }
 
     private void FinishStop(int exitCode)
@@ -426,7 +434,7 @@ public partial class TownServer : Node
         var outcome = _registry!.Receive(id, packet, channel, delivery, _tick);
         if (outcome.Message is Disconnect) GD.Print($"{Tag} peer {id} left (said goodbye)");
         Apply(id, outcome);
-        if (outcome.Message is JoinTownMessage join) _joins!.Join(id, join, _tick);
+        if (outcome.Message is JoinTownMessage join) _joins!.Join(id, join, _tick, AddressOf(id));
         // A goodbye is the player leaving; its connection closes after it.
         else if (outcome.Message is Disconnect) _joins!.Leave(id, _tick);
     }
@@ -443,24 +451,19 @@ public partial class TownServer : Node
 
     /// <summary>
     /// One warning per distinct client data version, up to <see cref="MaxWarnedDataVersions"/> per
-    /// <see cref="DataWarnWindowTicks"/>, the window's first with this server's file digests; the refused-packet log
-    /// counts every refusal.
+    /// <see cref="DataWarnWindowTicks"/> and <see cref="MaxWarnedDataVersionsPerAddress"/> of them per peer address, the
+    /// window's first with this server's file digests; the refused-packet log counts every refusal.
     /// </summary>
     private void WarnDataRefusal(int id, string clientVersion)
     {
-        var window = DataWarnWindowTicks;
-#if DEBUG
-        window = DataWarnWindowOverride ?? window;
-#endif
-        if (_tick - _dataWarnWindowStart >= window)
-        {
-            _warnedDataVersions.Clear();
-            _dataWarnWindowStart = _tick;
-        }
-        if (_warnedDataVersions.Count >= MaxWarnedDataVersions || !_warnedDataVersions.Add(clientVersion)) return;
-        var server = _warnedDataVersions.Count == 1 ? DataVersion.Describe() : $"data version {DataVersion.Current} ({DataVersion.FileCount} files)";
+        if (!_dataWarnings.ShouldWarn(AddressOf(id) ?? $"peer {id}", clientVersion, _tick, out var withDigests)) return;
+        var server = withDigests ? DataVersion.Describe() : $"data version {DataVersion.Current} ({DataVersion.FileCount} files)";
         GD.PushWarning($"{Tag} peer {id} refused: its data version {LogText.Clean(clientVersion)} differs; this server's {server}");
     }
+
+    /// <summary>The connection's remote IP address, or null when ENet doesn't hold it.</summary>
+    private string? AddressOf(int id) =>
+        _connected.Contains(id) && _peer?.GetPeer(id) is { } enet && enet.GetRemoteAddress() is { Length: > 0 } address ? address : null;
 
     private void Send(int id, IMessage message)
     {
@@ -487,10 +490,10 @@ public partial class TownServer : Node
     /// </summary>
     private void ForceClose(int id)
     {
-        GD.Print($"{Tag} peer {id} {ForceClosedLine}");
         _joins!.Leave(id, _tick);
         _closing.Remove(id);
         if (!_connected.Remove(id)) return;
+        GD.Print($"{Tag} peer {id} {ForceClosedLine}");
         var enet = _peer!.GetPeer(id);
         _peer.DisconnectPeer(id, true);
         enet?.PeerDisconnectNow();

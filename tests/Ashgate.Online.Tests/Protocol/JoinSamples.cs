@@ -16,6 +16,7 @@ internal static class JoinSamples
         new JoinResultMessage(JoinRefusal.None, long.MaxValue, Character, "Bram_12"),
         JoinResultMessage.Refused(JoinRefusal.NotYourCharacter),
         JoinResultMessage.Refused(JoinRefusal.Replaced),
+        JoinResultMessage.Refused(JoinRefusal.CantBeSaved),
     ];
 
     public static IMessage[] Largest =>

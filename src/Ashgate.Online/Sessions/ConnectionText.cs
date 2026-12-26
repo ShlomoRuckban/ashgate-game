@@ -23,6 +23,7 @@ public static class ConnectionText
         DisconnectReason.ReplacedByNewerJoin => "Your account joined the game from somewhere else.",
         DisconnectReason.CharacterGone => "Your character no longer exists.",
         DisconnectReason.ProgressNotSaved => "Your progress can't be saved right now.",
+        DisconnectReason.SaveRefused => "The server can't save this character's data. Ask an admin for help.",
         DisconnectReason.ClientQuit => "Disconnected.",
         _ => "Disconnected by the server.",
     };
@@ -37,6 +38,7 @@ public static class ConnectionText
         JoinRefusal.ServerStopping => "The server is shutting down.",
         JoinRefusal.ServerStarting => "The server is starting. Try again shortly.",
         JoinRefusal.Replaced => "Your account joined the game from somewhere else.",
+        JoinRefusal.CantBeSaved => "The server can't save this character's data. Ask an admin for help.",
         _ => "The town refused the join.",
     };
 

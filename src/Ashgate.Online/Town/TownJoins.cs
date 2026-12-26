@@ -47,6 +47,9 @@ public sealed class TownLease
     /// <summary>The connection playing the character; null once it left.</summary>
     public int? PeerId { get; internal set; }
 
+    /// <summary>When the join that attached <see cref="PeerId"/> arrived (the town's arrival order); an older join is never let in over it.</summary>
+    internal long JoinArrival { get; set; }
+
     public LeaseState State { get; internal set; } = LeaseState.Online;
 }
 
@@ -116,6 +119,13 @@ public sealed class TownJoins : IDisposable
     // Closing peers whose ignored join was logged: one line per connection, however many it sends.
     private readonly HashSet<int> _ignoredLogged = [];
     private readonly List<Pending> _stepping = [];
+    private readonly JoinLimits _limits;
+    // Joins per address in its current window; entries whose window passed are dropped once per window.
+    private readonly Dictionary<string, AddressWindow> _byAddress = new(StringComparer.Ordinal);
+    private long _addressesPrunedAt;
+    // Refusals at the caps are summed into one line per second, so a flood can't flood the log.
+    private int _quietRefused;
+    private long _quietLoggedAt;
     private List<TownEvent> _events = [];
     private Task<BackendResult<NextItemIdResponse>>? _idStart;
     private long _idRetryAt;
@@ -134,22 +144,35 @@ public sealed class TownJoins : IDisposable
         public Task<JoinCheckResult>? Check { get; set; } = check;
         public JoinedAccount? Account { get; set; }
         public Task<CharacterReadOutcome>? Read { get; set; }
+
+        /// <summary>The account its check found: kept once taken, or peeked from a check that finished and isn't taken yet.</summary>
+        public Guid? AccountId => Account?.AccountId ?? (Check is { IsCompletedSuccessfully: true } done ? done.Result.Account?.AccountId : null);
+    }
+
+    private sealed class AddressWindow(long start)
+    {
+        public long Start { get; set; } = start;
+        public int Count { get; set; }
     }
 
     public TownJoins(ICharacterStore store, IJoinCheck check, ItemSession session, CharacterRules rules, SaveTuning? tuning = null,
-        Action<string>? log = null)
+        Action<string>? log = null, JoinLimits? limits = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _check = check ?? throw new ArgumentNullException(nameof(check));
         _session = session ?? throw new ArgumentNullException(nameof(session));
         _rules = rules ?? throw new ArgumentNullException(nameof(rules));
         _log = log;
+        _limits = (limits ?? new JoinLimits()).Sanitized();
         Saves = new CharacterSaves(store, tuning, log);
         Saves.Released += OnReleased;
         Saves.Alerted += OnAlerted;
     }
 
     public CharacterSaves Saves { get; }
+
+    /// <summary>The caps on joins in force (sanitized).</summary>
+    public JoinLimits Limits => _limits;
 
     /// <summary>Item ids are started, so joins are taken.</summary>
     public bool Ready { get; private set; }
@@ -184,9 +207,11 @@ public sealed class TownJoins : IDisposable
     /// <summary>
     /// <paramref name="peerId"/> asks to join. Refused at once while ids aren't started, while stopping, or when the
     /// connection already joined or is joining (after <see cref="MaxExtraJoins"/> such refusals the next one also closes the
-    /// connection); otherwise the check starts, and the answer comes from a later <see cref="Update"/>.
+    /// connection); refused with <see cref="JoinRefusal.CheckUnavailable"/> while <see cref="JoinLimits.MaxPendingJoins"/>
+    /// joins are being checked or read, or once <paramref name="address"/> sent <see cref="JoinLimits.JoinsPerAddress"/>
+    /// joins in the current window (null: not counted); otherwise the check starts, and the answer comes from a later <see cref="Update"/>.
     /// </summary>
-    public void Join(int peerId, JoinTownMessage join, long tick)
+    public void Join(int peerId, JoinTownMessage join, long tick, string? address = null)
     {
         ArgumentNullException.ThrowIfNull(join);
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -218,6 +243,16 @@ public sealed class TownJoins : IDisposable
         if (!Ready)
         {
             Refuse(peerId, JoinRefusal.ServerStarting, "item ids aren't started yet");
+            return;
+        }
+        if (address is not null && !CountAddress(address))
+        {
+            RefuseQuietly(peerId, $"more than {_limits.JoinsPerAddress} joins from {address} in {_limits.JoinWindowTicks} ticks");
+            return;
+        }
+        if (_pending.Count >= _limits.MaxPendingJoins)
+        {
+            RefuseQuietly(peerId, $"{_pending.Count} joins are being checked already");
             return;
         }
         var cts = new CancellationTokenSource();
@@ -259,6 +294,39 @@ public sealed class TownJoins : IDisposable
             if (IsCurrent(pending) && pending.Read is { IsCompleted: true } read) Loaded(pending, read);
         _stepping.Clear();
         Saves.Update(tick);
+        if (_quietRefused > 0 && tick - _quietLoggedAt >= Sessions.OnlineLimits.TicksPerSecond)
+        {
+            Log($"{_quietRefused} joins refused (CheckUnavailable) at the join caps in the last second or more");
+            _quietRefused = 0;
+            _quietLoggedAt = tick;
+        }
+        if (tick - _addressesPrunedAt >= _limits.JoinWindowTicks)
+        {
+            _addressesPrunedAt = tick;
+            foreach (var key in _byAddress.Where(e => tick - e.Value.Start >= _limits.JoinWindowTicks).Select(e => e.Key).ToList()) _byAddress.Remove(key);
+        }
+    }
+
+    // False once the address used up its joins for the window.
+    private bool CountAddress(string address)
+    {
+        if (!_byAddress.TryGetValue(address, out var window) || _tick - window.Start >= _limits.JoinWindowTicks)
+            _byAddress[address] = window = new AddressWindow(_tick);
+        window.Count++;
+        return window.Count <= _limits.JoinsPerAddress;
+    }
+
+    // Closes like any refusal; the log gets a count once a second instead of a line each.
+    private void RefuseQuietly(int peerId, string detail)
+    {
+        if (_quietRefused++ == 0 && _tick - _quietLoggedAt >= Sessions.OnlineLimits.TicksPerSecond)
+        {
+            _quietLoggedAt = _tick;
+            Log($"peer {peerId} join refused (CheckUnavailable): {detail}; more such refusals are counted once a second");
+            _quietRefused = 0;
+        }
+        _closing.Add(peerId);
+        Add(new JoinRefused(peerId, JoinResultMessage.Refused(JoinRefusal.CheckUnavailable), detail));
     }
 
     /// <summary>The server stops: joins being checked are refused, every lease's player is frozen and saved (<see cref="ShutdownDone"/> says when it settled).</summary>
@@ -336,6 +404,15 @@ public sealed class TownJoins : IDisposable
             Refuse(pending.PeerId, check.Refusal == JoinRefusal.None ? JoinRefusal.CheckUnavailable : check.Refusal, check.Detail ?? "the join check refused it");
             return;
         }
+        // The newest join sent wins, not the newest checked: an older one whose check finished on the same tick as a newer one's,
+        // or after a newer one went online, is refused without ever being attached.
+        if ((_online.TryGetValue(account.AccountId, out var newerOnline) && newerOnline.JoinArrival > pending.Arrival)
+            || _pending.Values.Any(p => p != pending && p.Arrival > pending.Arrival && p.AccountId == account.AccountId))
+        {
+            Drop(pending);
+            Refuse(pending.PeerId, JoinRefusal.Replaced, $"a newer join for account {account.AccountId} came in first");
+            return;
+        }
         pending.Account = account;
 
         // Refused before anything is replaced, so a join for a held character can't take the account's online one away.
@@ -368,7 +445,7 @@ public sealed class TownJoins : IDisposable
         if (held is not null)
         {
             Drop(pending);
-            Resume(pending.PeerId, account, held);
+            Resume(pending.PeerId, account, held, pending.Arrival);
             return;
         }
         var id = pending.CharacterId;
@@ -376,7 +453,7 @@ public sealed class TownJoins : IDisposable
     }
 
     // The held lease goes on with the new connection: no read, no second ServerPlayer.
-    private void Resume(int peerId, JoinedAccount account, TownLease lease)
+    private void Resume(int peerId, JoinedAccount account, TownLease lease, long arrival)
     {
         if (lease.State == LeaseState.Held)
         {
@@ -393,7 +470,7 @@ public sealed class TownJoins : IDisposable
             lease.Player.Thaw(FreezeReason.Leaving);
             lease.State = LeaseState.Online;
         }
-        Attach(peerId, account, lease);
+        Attach(peerId, account, lease, arrival);
         Add(Joined(peerId, lease, resumed: true));
     }
 
@@ -427,20 +504,23 @@ public sealed class TownJoins : IDisposable
         var playerId = _nextPlayerId++;
         if (!Saves.TryLoad(reads, _rules, _session, playerId, out var record, out var problem))
         {
-            Refuse(pending.PeerId, JoinRefusal.CharacterUnavailable, $"character {id} can't be loaded: {problem}");
+            var unsavable = problem.StartsWith(CharacterSaves.CantBeSavedPrefix, StringComparison.Ordinal);
+            Refuse(pending.PeerId, unsavable ? JoinRefusal.CantBeSaved : JoinRefusal.CharacterUnavailable,
+                $"character {id} can't be loaded: {problem}{(unsavable ? " (the backend refuses this data; fix it before the character can play)" : "")}");
             return;
         }
         var player = new ServerPlayer(record.Items, record.Progress, record.Tree, record.Skillbar, _session.EnhancementOf(playerId));
         var lease = new TownLease(pending.Account!, record, player);
         _leases[id] = lease;
-        Attach(pending.PeerId, pending.Account!, lease);
+        Attach(pending.PeerId, pending.Account!, lease, pending.Arrival);
         Add(Joined(pending.PeerId, lease, resumed: false));
     }
 
-    private void Attach(int peerId, JoinedAccount account, TownLease lease)
+    private void Attach(int peerId, JoinedAccount account, TownLease lease, long arrival)
     {
         lease.Account = account;
         lease.PeerId = peerId;
+        lease.JoinArrival = arrival;
         _byPeer[peerId] = lease;
         _online[account.AccountId] = lease;
         Log($"peer {peerId} plays character {lease.CharacterId} as player {lease.PlayerId} (account {account.AccountId}, {account.Role})");
@@ -486,6 +566,8 @@ public sealed class TownJoins : IDisposable
         {
             SaveAlertKind.NotFound => DisconnectReason.CharacterGone,
             SaveAlertKind.Refused or SaveAlertKind.UnexplainedConflict => DisconnectReason.ProgressNotSaved,
+            // Not "right now": the backend refuses this data on every try, also after the server restarts.
+            SaveAlertKind.Rejected => DisconnectReason.SaveRefused,
             _ => DisconnectReason.Unknown,
         };
         if (reason == DisconnectReason.Unknown || !_leases.TryGetValue(alert.CharacterId, out var lease) || lease.State != LeaseState.Online) return;

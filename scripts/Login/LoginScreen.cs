@@ -49,6 +49,15 @@ public partial class LoginScreen : CanvasLayer
     private CharacterResponse? _join;
     private string? _joinToken;
     private bool _joinAsked;
+    private int _joinAttempt;
+    // Seconds until the next attempt of a join being retried (Online.Sessions.JoinRetry), or 0 when none waits.
+    private double _retryIn;
+
+    /// <summary>The attempt the join that is out is on (1 for the first), or 0 with no join out.</summary>
+    public int JoinAttempt => _join is null ? 0 : _joinAttempt;
+
+    /// <summary>True while a failed attempt waits to be tried again.</summary>
+    public bool JoinRetryWaiting => _join is not null && _retryIn > 0;
     private double _activationGraceLeft;
     private bool _inputEcho;
     private bool _inputDoubleClick;
@@ -184,7 +193,7 @@ public partial class LoginScreen : CanvasLayer
     public override void _Process(double delta)
     {
         if (_activationGraceLeft > 0) _activationGraceLeft -= delta;
-        if (_join is not null) StepJoin();
+        if (_join is not null) StepJoin(delta);
         if (_readNext is null) return;
         _readInSeconds -= delta;
         if (_readInSeconds > 0) return;
@@ -197,6 +206,8 @@ public partial class LoginScreen : CanvasLayer
 
     public override void _ExitTree()
     {
+        // A join still out would go on in the autoload connection and hold the character with no town shown.
+        if (_join is not null) Online.WorldEntry.Connection(GetTree())?.Quit();
         Steam.SteamHost.Changed -= ShowSteamHint;
         _itemsCts?.Cancel();
         _viewCts.Cancel();
@@ -430,6 +441,8 @@ public partial class LoginScreen : CanvasLayer
         _join = character;
         _joinToken = token;
         _joinAsked = false;
+        _joinAttempt = 1;
+        _retryIn = 0;
         LockList(true);
         SetBusy(true);
         SelectMessage.Text = $"{EnteringPrefix}{character.Name}...";
@@ -439,15 +452,31 @@ public partial class LoginScreen : CanvasLayer
 
     // Run every frame while a join is out, after the frame's packets were handled, so a goodbye sent with the join's answer
     // stops the town from loading.
-    private void StepJoin()
+    private void StepJoin(double delta)
     {
         if (Online.WorldEntry.Connection(GetTree()) is not { } connection || _join is not { } character)
         {
             EndJoin("The game can't connect to the town.");
             return;
         }
+        if (_retryIn > 0)
+        {
+            _retryIn -= delta;
+            if (_retryIn > 0) return;
+            _retryIn = 0;
+            _joinAsked = false;
+            GD.Print($"[login] entering the world as character {character.Id}, attempt {_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts}");
+            connection.ConnectConfigured();
+            return;
+        }
         if (connection.JoinResult is { Joined: false } refused)
         {
+            if (Online.Sessions.JoinRetry.ShouldRetry(_joinAttempt, Online.Sessions.JoinEnd.JoinRefused, refusal: refused.Refusal))
+            {
+                GD.Print($"[login] the town refused the join: {refused.Refusal}; trying again");
+                RetryLater(connection, character, Online.Sessions.ConnectionText.JoinRefused(refused.Refusal));
+                return;
+            }
             JoinRefused(character, refused.Refusal);
             return;
         }
@@ -473,9 +502,36 @@ public partial class LoginScreen : CanvasLayer
                 }
                 return;
             default:
-                EndJoin(connection.StatusText.Length > 0 ? connection.StatusText : Online.Sessions.ConnectionText.Lost);
+                var text = connection.StatusText.Length > 0 ? connection.StatusText : Online.Sessions.ConnectionText.Lost;
+                var (end, goodbye) = HowItEnded(connection);
+                if (Online.Sessions.JoinRetry.ShouldRetry(_joinAttempt, end, goodbye))
+                {
+                    GD.Print($"[login] attempt {_joinAttempt} ended ({end}{(end == Online.Sessions.JoinEnd.Goodbye ? $" {goodbye}" : "")}); trying again");
+                    RetryLater(connection, character, text);
+                    return;
+                }
+                EndJoin(text);
                 return;
         }
+    }
+
+    private static (Online.Sessions.JoinEnd End, Online.Protocol.DisconnectReason Goodbye) HowItEnded(Online.ClientConnection connection) =>
+        connection switch
+        {
+            { Goodbye: { } bye } => (Online.Sessions.JoinEnd.Goodbye, bye.Reason),
+            { Refusal: not null } => (Online.Sessions.JoinEnd.HelloRefused, default),
+            { Status: Online.ConnectionStatus.Failed, StatusText: Online.Sessions.ConnectionText.JoinNoAnswer } => (Online.Sessions.JoinEnd.JoinTimedOut, default),
+            { Status: Online.ConnectionStatus.Failed } => (Online.Sessions.JoinEnd.CouldNotConnect, default),
+            _ => (Online.Sessions.JoinEnd.Lost, default),
+        };
+
+    // The connection is closed and opened again after the policy's delay; the list stays locked and the screen busy meanwhile.
+    private void RetryLater(Online.ClientConnection connection, CharacterResponse character, string why)
+    {
+        connection.Quit();
+        _retryIn = Online.Sessions.JoinRetry.DelayAfter(_joinAttempt);
+        _joinAttempt++;
+        SelectMessage.Text = $"{why} Trying again ({_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts})...";
     }
 
     private void JoinRefused(CharacterResponse character, Online.Protocol.JoinRefusal refusal)
@@ -523,6 +579,7 @@ public partial class LoginScreen : CanvasLayer
     {
         _join = null;
         _joinToken = null;
+        _retryIn = 0;
         Online.WorldEntry.Connection(GetTree())?.Quit();
         LockList(false);
         SetBusy(false);

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using Ashgate.Characters;
 using Ashgate.Controls;
+using Ashgate.Login;
 using Ashgate.Online;
 using Ashgate.Online.Protocol;
 using Ashgate.Testing;
@@ -197,6 +198,76 @@ public sealed class TransportClosedBot : OnlineBotRoutine
             .WaitUntil(1, "the connection ends", _ => Client!.Status is not ConnectionStatus.Connected, 1)
             .At(2, _ => Report("ended", Client!.Status.ToString()), "report the end")
             .End(2);
+    }
+}
+
+/// <summary>
+/// A second game of an account: logs in on the game's own login screen (the fake backend, listing <c>--character &lt;id&gt;</c>
+/// as <c>--name</c> at <c>--level</c> for <c>--account</c>) and presses Enter world, so it joins through the client's join path.
+/// It reports <c>joined &lt;player id&gt;</c>, then waits until the connection ends or its scenario signals <c>leave</c>.
+/// Sent back by a goodbye, it reports <c>goodbye &lt;reason&gt;</c>, and two seconds later <c>after</c> with whether a join is
+/// out again (it must not be after a replacement); on <c>leave</c> it says goodbye and reports <c>left</c>.
+/// </summary>
+public sealed class LoginJoinBot : BotRoutine
+{
+    public const string Leave = "leave";
+    private const double NetSeconds = 20;
+    private bool _sentBack;
+
+    public override string Name => "login_join";
+    public override string ScenePath => "res://scenes/Main.tscn";
+
+    private static LoginScreen? Screen(ScenarioContext ctx) => ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen");
+
+    private static ClientConnection Connection(ScenarioContext ctx) =>
+        WorldEntry.Connection(ctx.Tree) ?? throw new ScenarioSetupError("no OnlineConnection autoload");
+
+    public override void Build(ScenarioScript s)
+    {
+        var account = "";
+        var name = "";
+        var id = Guid.Empty;
+        var level = 1;
+        s.At(0, ctx =>
+            {
+                account = Arg("--account");
+                name = Arg("--name");
+                if (!Guid.TryParse(Arg("--character"), out id) || !int.TryParse(Arg("--level"), out level)) ScenarioContext.SetupError("--character must be a guid and --level a number");
+                LoginSteps.Use(new FakeAccountService()).Seed(account, name, level, id: id);
+                var (host, port) = Server();
+                Connection(ctx).ConfiguredTargetForTest = (host, port);
+            }, "list the character in the fake account, and point Enter world at the server")
+            .At(1, ctx => LoginSteps.LogIn(ctx, account), "log in")
+            .WaitUntil(1, "the select view shows the character with its item read done", ctx =>
+                Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected: { } selected } screen && selected.Id == id
+                && !screen.Summary.Text.Contains("reading"), NetSeconds, setup: true)
+            .At(2, ctx => LoginSteps.Press(Screen(ctx)!.EnterWorldButton), "press Enter world")
+            .WaitUntil(2, "the town is loaded with the player", ctx =>
+                ctx.Tree.CurrentScene?.SceneFilePath == WorldEntry.TownScene && PlayerController.Local is { } p && p.IsNodeReady(), NetSeconds)
+            .At(3, ctx => Report("joined", Connection(ctx).JoinResult!.PlayerId.ToString(CultureInfo.InvariantCulture)), "report the join")
+            .WaitUntil(3, $"sent back to the select view, or the scenario's signal {Leave}", ctx =>
+            {
+                if (ScenarioRunner.HasSignal(Leave)) return true;
+                _sentBack = Screen(ctx) is { Shown: LoginScreen.View.Select } && !WorldEntry.InTown;
+                return _sentBack;
+            }, 120)
+            .At(4, ctx =>
+            {
+                if (!_sentBack)
+                {
+                    Connection(ctx).Quit();
+                    return;
+                }
+                Report("goodbye", Connection(ctx).Goodbye?.Reason.ToString() ?? "none");
+                Report("message", Screen(ctx)!.SelectMessage.Text);
+            }, "say goodbye on the signal, or report the goodbye heard")
+            .At(124, ctx =>
+            {
+                if (_sentBack) Report("after", $"joining={Screen(ctx)?.Joining is not null} status={Connection(ctx).Status}");
+                else if (Connection(ctx).Status is not ConnectionStatus.Closed) ScenarioContext.Fail($"the goodbye didn't close the connection: {Connection(ctx).Status}");
+                else Report("left", "yes");
+            }, "report what came after")
+            .End(125);
     }
 }
 

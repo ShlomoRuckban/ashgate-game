@@ -57,6 +57,15 @@ public sealed class CharacterSaves
 
     public bool IsHeld(Guid id) => _queues.ContainsKey(id);
 
+    /// <summary>How a <see cref="TryLoad"/> problem starts when the record loads but the backend would refuse to store it.</summary>
+    public const string CantBeSavedPrefix = "it can't be saved: ";
+
+    // The backend's own 400 checks (they don't look at the version) on the writes the record's first save would send.
+    private static string? Unsavable(CharacterRecord record) =>
+        BackendLimits.SkillErrors(record.SkillWrite(1)) is { } skills ? $"its skill write: {skills}"
+        : BackendLimits.ItemErrors(record.ItemWrite(1)) is { } items ? $"its item write: {items}"
+        : null;
+
     /// <summary>The character's record, or null when it isn't held.</summary>
     public CharacterRecord? RecordOf(Guid id) => _queues.TryGetValue(id, out var q) ? q.Record : null;
 
@@ -73,7 +82,9 @@ public sealed class CharacterSaves
     /// Loads <paramref name="reads"/> for <paramref name="playerId"/> through <see cref="CharacterRecord.TryLoad"/> and
     /// starts its queue, which first writes whatever the load changed (a new id, a seeded generator, a clamped level).
     /// Refused, with nothing loaded, when the character or the player id is already held here (a second copy would make
-    /// its items legal duplicates), once <see cref="BeginShutdown"/> was called, or when the record's load refuses it.
+    /// its items legal duplicates), once <see cref="BeginShutdown"/> was called, when the record's load refuses it, or when
+    /// the loaded record's skill or item write is one the backend refuses (<paramref name="problem"/> then starts with
+    /// <see cref="CantBeSavedPrefix"/>).
     /// </summary>
     public bool TryLoad(CharacterReads reads, CharacterRules rules, ItemSession session, long playerId,
         [NotNullWhen(true)] out CharacterRecord? record, [NotNullWhen(false)] out string? problem)
@@ -102,6 +113,14 @@ public sealed class CharacterSaves
             return false;
         }
         if (!CharacterRecord.TryLoad(reads, rules, session, playerId, _log, out record, out problem)) return false;
+        // A record the backend would refuse to store (kept rows past its limits) is never played: no save of it could go through.
+        if (Unsavable(record) is { } why)
+        {
+            session.Remove(playerId);
+            record = null;
+            problem = $"{CantBeSavedPrefix}{why}";
+            return false;
+        }
         var queue = new Queue(this, record, session, reads);
         _queues.Add(id, queue);
         queue.Enqueue(null);
@@ -470,7 +489,7 @@ public sealed class CharacterSaves
                     Halt(SaveAlertKind.NotFound, $"the {Name} write found no character: deleted while online; writing stopped, the player must be removed");
                     return true;
                 default:
-                    Halt(SaveAlertKind.Refused, $"the {Name} write{(_resend ? " (a resend)" : "")} was refused: {Describe(result)}; writing stopped");
+                    Halt(SaveAlertKind.Rejected, $"the {Name} write{(_resend ? " (a resend)" : "")} was refused: {Describe(result)}; the backend refuses this data on every try, so writing stopped");
                     return true;
             }
         }

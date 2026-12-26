@@ -1,6 +1,10 @@
 #if DEBUG
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Threading.Tasks;
+using Ashgate.BackendClient;
 using Ashgate.Characters;
 using Ashgate.Login;
 using Ashgate.Online;
@@ -55,6 +59,255 @@ public abstract class EnterWorldScenario : TownJoinScenario
     protected static void EnterTown(ScenarioScript s, int frame) => s
         .At(frame, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
         .WaitUntil(frame, "the town is loaded with the player", InTown, NetSeconds);
+
+    /// <summary>The login screen of the current scene (the one the game came back to), or null.</summary>
+    protected static LoginScreen? CurrentScreen(ScenarioContext ctx) => ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen");
+
+    /// <summary>Starts a <see cref="LoginJoinBot"/>: a second game logging in as <paramref name="account"/> and entering the world as <paramref name="character"/>.</summary>
+    protected static void StartLoginBot(ScenarioScript s, int frame, Func<ServerProcess> server, string account, string name, int level, Func<Guid> character,
+        Action<BotProcess> keep) =>
+        s.At(frame, _ =>
+        {
+            var bot = BotProcess.Start("login_join", out var error, server().Port, routineArgs:
+                ["--account", account, "--character", character().ToString(), "--name", name, "--level", level.ToString(CultureInfo.InvariantCulture)]);
+            if (bot is null) ScenarioContext.SetupError(error ?? "the bot did not start");
+            keep(bot);
+        }, $"start a second game of {account} entering the world as {name}");
+
+    /// <summary>Waits until the bot reports <paramref name="key"/>; a bot that ends first fails the wait with what happened to it.</summary>
+    protected static ScenarioScript WaitForBot(ScenarioScript s, int frame, Func<BotProcess> bot, string key, double seconds = BootSeconds) =>
+        s.WaitUntil(frame, $"the bot reported {key}", _ =>
+        {
+            var b = bot();
+            if (b.Report(key) is not null) return true;
+            if (b.Outcome == BotOutcome.SetupError) ScenarioContext.SetupError($"{b.Describe()}, before it reported {key}");
+            if (b.Outcome != BotOutcome.Running) throw new ScenarioFailure($"{b.Describe()}, before it reported {key}");
+            return false;
+        }, seconds);
+
+    /// <summary>The game is back on the select view with the replaced goodbye's text, and no join is out or waiting.</summary>
+    protected static bool SentBackReplaced(ScenarioContext ctx) =>
+        CurrentScreen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null } screen
+        && screen.SelectMessage.Text == ConnectionText.Goodbye(new Disconnect(DisconnectReason.ReplacedByNewerJoin, ""))
+        && !WorldEntry.InTown && PlayerController.Local is null;
+}
+
+/// <summary>
+/// A second game of the account enters the world as the same character while the first is in town: the first game is told
+/// why (the replaced goodbye) and comes back to the select view without joining again, the second plays on the same lease
+/// with no new character read, and the town holds one player for it.
+/// </summary>
+public sealed class TownJoinReplacedScenario : EnterWorldScenario
+{
+    private BotProcess? _bot;
+    private string _botPlayer = "";
+
+    public override string Name => "town_join_replaced";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "rex", "Twin", 3, 1);
+        EnterTown(s, 4);
+        WaitRoutine(s, 5, () => $"reads {Hero}", r => r == "ok 3", "the character was read once (its three parts)");
+        StartLoginBot(s, 5, () => Server!, "rex", "Twin", 3, () => Hero, b => _bot = b);
+        WaitForBot(s, 5, () => _bot!, "joined");
+        s.WaitUntil(6, "the first game is back on the select view with the replaced text", SentBackReplaced, NetSeconds)
+            .Check(7, "it heard the replaced goodbye", ctx => Connection(ctx).Goodbye?.Reason == DisconnectReason.ReplacedByNewerJoin)
+            .At(7, _ => _botPlayer = _bot!.Report("joined")!, "note the second game's player id")
+            .Check(127, "two seconds later it still hasn't joined again", ctx =>
+                SentBackReplaced(ctx) && Connection(ctx).Status is ConnectionStatus.Closed && !CurrentScreen(ctx)!.JoinRetryWaiting);
+        WaitRoutine(s, 127, () => $"reads {Hero}", r => r == "ok 3", "the second game took the lease without a new read");
+        WaitRoutine(s, 127, () => "players", r => r == $"ok 1 {_botPlayer}:{Hero}", "the town holds one player, the second game's");
+        WaitLeases(s, 127, "1 0 0 0 0", "one online lease");
+        s.At(128, _ => _bot!.Signal(LoginJoinBot.Leave), "let the second game leave");
+        WaitForBot(s, 128, () => _bot!, "left", NetSeconds);
+        s.WaitUntil(129, "the second game passed", _ => _bot!.Outcome == BotOutcome.Passed || (_bot.Outcome != BotOutcome.Running
+                ? throw new ScenarioFailure(_bot.Describe()) : false), NetSeconds);
+        WaitLeases(s, 130, "0 0 0 0 0", "the character was saved and let go");
+        s.End(130);
+    }
+}
+
+/// <summary>
+/// A second game of the account enters the world as another character while the first is in town with an unsaved change, and
+/// the save is held: the first game is sent back, its character leaves with the save pending and isn't read again. The first
+/// game then enters as its character again while that save is still pending: it takes the leaving lease back with no read,
+/// and the second game is sent back with the replaced goodbye and doesn't join again.
+/// </summary>
+public sealed class TownJoinReplacedOtherCharacterScenario : EnterWorldScenario
+{
+    private const string Account = "sol";
+    private BotProcess? _bot;
+    private Guid _alt;
+
+    public override string Name => "town_join_replaced_other_character";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, Account, "Alpha", 3, 1);
+        var mark = -1;
+        s.At(4, _ => mark = AskRoutine(Server!, $"seed_alt {FakeAccountService.TokenOf(Account)} Beta 2 0"), "seed Beta on the same account")
+            .WaitUntil(4, "Beta is seeded", _ =>
+            {
+                if (RoutineReply(Server!, mark, "seed_alt") is not { } reply) return false;
+                var parts = reply.Split(' ');
+                if (parts.Length != 3 || parts[0] != "ok" || !Guid.TryParse(parts[2], out _alt)) throw new ScenarioSetupError($"seed_alt answered '{reply}'");
+                return true;
+            }, NetSeconds, setup: true);
+        EnterTown(s, 5);
+        WaitRoutine(s, 6, () => $"add_exp {Hero} 5", r => r.StartsWith("ok ", StringComparison.Ordinal), "Alpha has a change the next save must write");
+        WaitRoutine(s, 6, () => "hold_writes", r => r == "ok holding", "the character writes wait");
+        StartLoginBot(s, 6, () => Server!, Account, "Beta", 2, () => _alt, b => _bot = b);
+        WaitForBot(s, 6, () => _bot!, "joined");
+        s.WaitUntil(7, "the first game is back on the select view with the replaced text", SentBackReplaced, NetSeconds);
+        WaitLeases(s, 7, "1 1 0 0 0", "Beta is online and Alpha leaves with its save pending");
+        WaitRoutine(s, 7, () => $"store {Hero}", r => r.StartsWith("ok 1 ", StringComparison.Ordinal), "Alpha's save hasn't landed (still version 1)");
+        s.Check(8, "the select view still selects Alpha", ctx => CurrentScreen(ctx)!.Selected?.Id == Hero)
+            .At(8, ctx => LoginSteps.Press(CurrentScreen(ctx)!.EnterWorldButton), "enter the world as Alpha again")
+            .WaitUntil(8, "the town is loaded with Alpha", InTown, NetSeconds)
+            .Check(9, "joined as Alpha", ctx => Connection(ctx).JoinResult is { Joined: true } r && r.CharacterId == Hero);
+        WaitRoutine(s, 9, () => $"reads {Hero}", r => r == "ok 3", "Alpha took its leaving lease back without a read while its save was pending");
+        WaitForBot(s, 9, () => _bot!, "goodbye", NetSeconds);
+        s.Check(10, "the second game heard the replaced goodbye", _ => _bot!.Report("goodbye") == nameof(DisconnectReason.ReplacedByNewerJoin));
+        WaitForBot(s, 10, () => _bot!, "after", NetSeconds);
+        s.Check(11, "two seconds later the second game hasn't joined again", _ => _bot!.Report("after") == "joining=False status=Closed");
+        WaitRoutine(s, 11, () => "release_writes", r => r == "ok released", "let the writes through");
+        WaitLeases(s, 11, "1 0 0 0 0", "Beta was saved and let go; Alpha is online");
+        WaitRoutine(s, 12, () => $"reads {Hero}", r => r == "ok 3", "Alpha still wasn't read again");
+        s.WaitUntil(12, "the second game passed", _ => _bot!.Outcome == BotOutcome.Passed || (_bot.Outcome != BotOutcome.Running
+                ? throw new ScenarioFailure(_bot.Describe()) : false), NetSeconds)
+            .End(13);
+    }
+}
+
+/// <summary>
+/// The live check against a running backend (skipped unless <c>ASHGATE_BACKEND_URL</c> and <c>ASHGATE_BACKEND_SERVER_KEY</c>
+/// are set; the backend needs dev login on and the key in its <c>GameServers:Keys</c>): a new account logs in on the game's
+/// login screen, creates a character and enters the world on a town server using the backend store. A join with that
+/// account's session for another account's character is refused, the player gains EXP and logs out, the town saves, and
+/// the backend then lists the character with the EXP. Both characters are deleted at the end; the two accounts stay.
+/// </summary>
+public sealed class TownJoinLiveScenario : EnterWorldScenario
+{
+    private const string UrlVariable = "ASHGATE_BACKEND_URL";
+    private const string KeyVariable = "ASHGATE_BACKEND_SERVER_KEY";
+    private const long Exp = 25;
+    private string _keyFile = "";
+    private PlayerBackendClient? _other;
+    private PlayerBackendClient? _reader;
+    private Task<BackendResult<CharacterResponse>>? _otherCreate;
+    private Task<BackendResult<IReadOnlyList<CharacterResponse>>>? _read;
+    private Task<BackendResult[]>? _deletes;
+    private Guid _otherCharacter;
+    private ClientConnection? _intruder;
+
+    public override string Name => "town_join_live";
+
+    public override void Build(ScenarioScript s)
+    {
+        var url = System.Environment.GetEnvironmentVariable(UrlVariable);
+        var key = System.Environment.GetEnvironmentVariable(KeyVariable);
+        if (string.IsNullOrEmpty(url) || string.IsNullOrEmpty(key) || !Online.Hosting.ClientConfig.TryBackendUrl(url, out var backend))
+        {
+            s.At(0, ctx => ctx.Log($"skipped: {UrlVariable} (an http address) and {KeyVariable} are not both set"), "skip without a backend").End(0);
+            return;
+        }
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        var account = "lv" + suffix;
+        var name = "lc" + suffix;
+        _keyFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"ashgate_live_key_{suffix}.txt").Replace('\\', '/');
+        s.At(0, _ => System.IO.File.WriteAllText(_keyFile, key), "write the server key to a temp file");
+        StartTown(s, 0, $$"""{ "port": {port}, "store": "backend", "backend_url": "{{backend}}", "key_file": "{{_keyFile}}" }""");
+        s.At(1, ctx =>
+            {
+                // The server read the key at boot.
+                System.IO.File.Delete(_keyFile);
+                AccountHost.Use(new BackendAccountService(new PlayerBackendClient(new BackendClientOptions { BaseUrl = backend })));
+                Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
+                LoginSteps.LogIn(ctx, account);
+            }, $"use the real backend client and log in as {account}")
+            .WaitUntil(1, "the select view is shown", ctx => LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false }, NetSeconds, setup: true)
+            .At(2, ctx => LoginSteps.Create(ctx, name), $"create {name}")
+            .WaitUntil(2, "the character is created and selected with its item read done", ctx =>
+                LoginSteps.Screen(ctx) is { Busy: false, Selected: { } c } screen && c.Name == name && !screen.Summary.Text.Contains("reading")
+                && (Hero = c.Id) != Guid.Empty, NetSeconds, setup: true)
+            .At(3, _ =>
+            {
+                _other = new PlayerBackendClient(new BackendClientOptions { BaseUrl = backend });
+                _otherCreate = _other.DevLoginAsync("lw" + suffix).ContinueWith(t => t.Result.IsOk
+                    ? _other.CreateCharacterAsync("lo" + suffix, CharacterClass.Warrior) : Task.FromResult(BackendResult<CharacterResponse>.From(t.Result))).Unwrap();
+            }, "another account creates its own character")
+            .WaitUntil(3, "the other account's character exists", _ =>
+            {
+                if (_otherCreate is not { IsCompleted: true } t) return false;
+                if (t.Result is not { IsOk: true, Value: { } c }) throw new ScenarioSetupError($"the other account's character: {t.Result}");
+                _otherCharacter = c.Id;
+                return true;
+            }, NetSeconds, setup: true);
+        EnterTown(s, 4);
+        s.Check(5, "joined the town as the new character", ctx => Connection(ctx).JoinResult is { Joined: true } r && r.CharacterId == Hero);
+        Connect(s, 5, "Intruder", c => _intruder = c);
+        Join(s, 5, () => _intruder!, AccountHost.Service.SessionToken ?? "", () => _otherCharacter);
+        s.Check(6, "a join with this session for the other account's character is refused", _ =>
+                _intruder!.JoinResult is { Joined: false, Refusal: JoinRefusal.NotYourCharacter })
+            .Check(6, "the player is still in town", ctx => InTown(ctx) && Connection(ctx).Status == ConnectionStatus.Connected);
+        WaitRoutine(s, 6, () => $"add_exp {Hero} {Exp}", r => r.StartsWith("ok ", StringComparison.Ordinal), $"the player gains {Exp} EXP");
+        s.At(7, ctx =>
+            {
+                var menu = (SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group);
+                menu.Open();
+                LoginSteps.Press(menu.LogoutButton);
+            }, "log out from the system menu")
+            .WaitUntil(7, "the login view is back, logged out", ctx =>
+                CurrentScreen(ctx) is { Shown: LoginScreen.View.Login, Busy: false } screen && screen.LoginMessage.Text == "Logged out.", NetSeconds)
+            .WaitUntil(7, "the town saved the character and let it go", _ => Server!.LineWith($"character {Hero} ") is { } line
+                && line.Contains("saved and let go", StringComparison.Ordinal), NetSeconds)
+            .At(8, _ =>
+            {
+                _reader = new PlayerBackendClient(new BackendClientOptions { BaseUrl = backend });
+                _read = _reader.DevLoginAsync(account).ContinueWith(t => t.Result.IsOk
+                    ? _reader.ListCharactersAsync() : Task.FromResult(BackendResult<IReadOnlyList<CharacterResponse>>.From(t.Result))).Unwrap();
+            }, "read the account's characters from the backend")
+            .WaitUntil(8, "the backend answered", _ => _read is { IsCompleted: true }, NetSeconds)
+            .Check(9, $"the backend holds the character with the {Exp} EXP and a newer version", ctx =>
+            {
+                if (_read!.Result is not { IsOk: true, Value: { } list } || list.FirstOrDefault(c => c.Id == Hero) is not { } c)
+                    return false;
+                ctx.Log($"backend: {c.Name} level {c.Level} xp {c.Xp} version {c.Version}");
+                return (c.Xp > 0 || c.Level > 1) && c.Version > 1;
+            })
+            .At(9, _ => _deletes = Task.WhenAll(_reader!.DeleteCharacterAsync(Hero), _other!.DeleteCharacterAsync(_otherCharacter)), "delete both characters")
+            .WaitUntil(9, "both deletes answered", _ => _deletes is { IsCompleted: true }, NetSeconds)
+            .Check(10, "both characters were deleted", _ => _deletes!.Result.All(r => r.IsOk))
+            .At(10, _ => Server!.Send("quit"), "stop the server")
+            .WaitUntil(10, "the server stopped", _ => !Server!.Running, NetSeconds)
+            .End(10);
+    }
+}
+
+/// <summary>
+/// The town's account check fails once (the backend unreachable): Enter world says so and tries again by itself, and the
+/// second attempt enters the town. The server refused the first one as a check it couldn't make.
+/// </summary>
+public sealed class TownJoinRetryScenario : EnterWorldScenario
+{
+    public override string Name => "town_join_retry";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "ray", "Again", 2, 0);
+        WaitRoutine(s, 4, () => "fail_checks 1", r => r == "ok failing 1", "the next join check fails");
+        s.At(4, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
+            .WaitUntil(4, "the first attempt is refused and waits to try again", ctx =>
+                LoginSteps.Screen(ctx) is { JoinRetryWaiting: true, JoinAttempt: 2, Busy: true } screen
+                && screen.SelectMessage.Text == $"{ConnectionText.JoinRefused(JoinRefusal.CheckUnavailable)} Trying again (2 of {JoinRetry.MaxAttempts})...", NetSeconds)
+            .WaitUntil(4, "the second attempt enters the town", InTown, NetSeconds)
+            .Check(5, "joined as Again", ctx => Connection(ctx).JoinResult is { Joined: true } r && r.CharacterId == Hero)
+            .Check(5, "the server refused the first attempt as a check it couldn't make", _ =>
+                Server!.LineWith("join refused (CheckUnavailable)") is not null);
+        WaitLeases(s, 5, "1 0 0 0 0", "one online lease");
+        s.End(6);
+    }
 }
 
 /// <summary>

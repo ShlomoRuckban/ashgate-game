@@ -218,11 +218,12 @@ public sealed class TownJoinLiveScenario : EnterWorldScenario
         var name = "lc" + suffix;
         _keyFile = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"ashgate_live_key_{suffix}.txt").Replace('\\', '/');
         s.At(0, _ => System.IO.File.WriteAllText(_keyFile, key), "write the server key to a temp file");
-        StartTown(s, 0, $$"""{ "port": {port}, "store": "backend", "backend_url": "{{backend}}", "key_file": "{{_keyFile}}" }""");
-        s.At(1, ctx =>
+        StartServer(s, 0, p => Server = p, $$"""{ "port": {port}, "store": "backend", "backend_url": "{{backend}}", "key_file": "{{_keyFile}}" }""");
+        // The server reads the key before its ready line. A server that never gets ready leaves the file in the temp folder.
+        s.At(0, _ => System.IO.File.Delete(_keyFile), "delete the key file")
+            .WaitUntil(0, "the town takes joins", RoutineBecomes(() => Server!, "joins_ready", "ok yes"), NetSeconds, setup: true)
+            .At(1, ctx =>
             {
-                // The server read the key at boot.
-                System.IO.File.Delete(_keyFile);
                 AccountHost.Use(new BackendAccountService(new PlayerBackendClient(new BackendClientOptions { BaseUrl = backend })));
                 Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
                 LoginSteps.LogIn(ctx, account);

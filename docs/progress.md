@@ -65,7 +65,16 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `town_join_replaced_other_character`: writes held; the first character's save is pending and it is taken back with no read; the bot doesn't join again.
   - `town_join_retry`: one failed check, then a join on attempt 2.
   - `town_join_live`: skipped unless `ASHGATE_BACKEND_URL` and `ASHGATE_BACKEND_SERVER_KEY` are set.
-- **Checks:** CHECKS_PROGRESS
+- **Checks** (logs in the worktree's `build/m8.2e3/`, the numbers on the PR head; the PR body has the commit):
+  - Build: 0 warnings.
+  - Import: no `ERROR` lines.
+  - Unit: Online 1081, BackendClient 380 (1 skipped), Combat 3158 (1 skipped).
+  - Scenarios: 608 of 608.
+  - Live check (`5-live.log`): a throwaway database and backend at backend `origin/dev`, dropped afterwards. `town_join_live` passed, and the backend listed the character with the 25 EXP and a newer version. Neither the database password nor the key appears in the backend log.
+  - First full run: `town_join_replaced` and `town_join_replaced_other_character` failed. A server goodbye leaves the connection `Lost`, not `Closed`. The load's own writes had already raised the stored version, and the EXP was added before the writes were held. Both were fixed in the scenarios.
+- **Red-first** (`build/m8.2e3/red-first/`): each revert failed its check.
+  - Unit, 15 tests failing in all: the newest-sent rule removed, the address and pending caps removed, `ReplacedByNewerJoin` made retryable, the per-source warning cap removed, the load's `BackendLimits` check removed, `Rejected` written as `Refused`.
+  - Scenarios: the bot's signal parse broken (`town_join_replaced` timed out waiting for the bot's `left`), the refusal retry removed (`town_join_retry`).
 - **#305 hand-offs left:** listed with their reasons in the PR body (stop and console handling, the questions on #52, join churn beyond the per-address limit, later tasks' items, the small client lows and test gaps).
 
 ## 2026-12-26: M8.2e2b1 The town scene and Enter world

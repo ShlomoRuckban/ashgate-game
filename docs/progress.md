@@ -82,7 +82,11 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The plan ledger's M8.2e3 rows are marked settled, each saying where it was built. The read-failure row records the decision: the client retries `CharacterUnavailable`, and the old character isn't given back.
   - New ledger rows for the hand-offs this PR leaves: the idle welcomed peer goes to M8.5d, the `ServerPlayer.Level` guard bypass to M8.6g, and drop in town to M8.10b. The untargeted ones go to the follow-up issue #318 (board: Todo): stop and console handling, client lows, test gaps, and the round's lows (a) to (k).
   - Cheap fixes: `TownJoins`' comment on the newest join, and the unused `BotRoutine.WaitForSignal` is dropped (the bot reads `ScenarioRunner.HasSignal`).
-  - Checks: CHECKS_R2
+  - Checks on code commit 27579a4 (`build/m8.2e3/r2/`, 0 changed files in each `run-locked` line):
+    - Build: 0 warnings.
+    - Import: no `ERROR` lines.
+    - Unit: Online 1082, BackendClient 380 (1 skipped), Combat 3158 (1 skipped).
+    - Scenarios: 607 of 608. `player_swap_keeps_combo` hit a `NullReferenceException` at frame 0 while loading Dungeon.tscn. It passed on one rerun (`4b-rerun.log`) and in this branch's three earlier full runs.
 
 ## 2026-12-26: The connection flow (SR)
 

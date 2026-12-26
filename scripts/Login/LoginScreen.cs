@@ -25,14 +25,32 @@ public partial class LoginScreen : CanvasLayer
 
     public const string LogInAgainText = "Please log in again.";
 
-    public const string NotConnectedText = "Not connected.";
+    public const string EnteringPrefix = "Entering the world as ";
 
     public enum View { Login, Select }
 
     public View Shown { get; private set; } = View.Login;
 
-    /// <summary>True while a login, list, create, delete or logout call is out.</summary>
+    /// <summary>True while a login, list, create, delete or logout call is out, or a join (Enter world).</summary>
     public bool Busy { get; private set; }
+
+    /// <summary>The character Enter world is joining as, while the join is out; the list is locked meanwhile.</summary>
+    public CharacterResponse? Joining => _join;
+
+    /// <summary>Used when <see cref="ActivationGraceSeconds"/> is negative or not a number.</summary>
+    public const double DefaultActivationGraceSeconds = 0.3;
+
+    /// <summary>
+    /// How long after the select view shows a double-click or Enter on the list is ignored, so the click or Enter that sent
+    /// the login can't also enter the world (key repeats never do). Counted from frame deltas.
+    /// </summary>
+    [Export] public double ActivationGraceSeconds { get; set; } = DefaultActivationGraceSeconds;
+
+    private CharacterResponse? _join;
+    private string? _joinToken;
+    private bool _joinAsked;
+    private double _activationGraceLeft;
+    private bool _inputEcho;
 
     public LineEdit NameField { get; } = new() { Name = "NameField", PlaceholderText = "Account name", MaxLength = 16 };
     public Button LoginButton { get; } = new() { Name = "LoginButton", Text = "Log in" };
@@ -112,10 +130,59 @@ public partial class LoginScreen : CanvasLayer
         ShowLogin("");
         Input.MouseMode = Input.MouseModeEnum.Visible;
         GD.Print($"[login] login screen ready (offline test room button: {(OfflineButton is null ? "no" : "yes")})");
+        if (Online.WorldEntry.TakeReturn() is { } back) Returned(back.Message, back.Logout);
+        // Worked out here, behind the screen, instead of at the first connect (a hitch of about 9 frames). Scenario runs skip
+        // it: each one boots this screen, and the ones that connect work it out then.
+        else if (!Testing.ScenarioRunner.IsTestRun) Callable.From(() => _ = Online.DataVersion.Current).CallDeferred();
+    }
+
+    // Back from the town: logged out, or still logged in with the list read again.
+    private async void Returned(string message, bool logout)
+    {
+        if (Service.Account is null)
+        {
+            ShowLogin(message);
+            return;
+        }
+        var ct = _viewCts.Token;
+        SetBusy(true);
+        LoginMessage.Text = logout ? "Logging out..." : message;
+        try
+        {
+            if (logout)
+            {
+                var result = await Service.LogoutAsync(ct);
+                if (ct.IsCancellationRequested) return;
+                if (!result.IsOk) Log("logout", result);
+                ShowLogin(result.IsOk || result.Failure == BackendFailure.Unauthorized
+                    ? message
+                    : $"{message} The server didn't confirm the logout; the next login replaces the session. {FailureText(result.Failure)}");
+                return;
+            }
+            var list = await Service.ListCharactersAsync(ct);
+            if (ct.IsCancellationRequested) return;
+            if (!list.IsOk)
+            {
+                Log("list", list);
+                ShowLogin(list.Failure == BackendFailure.Unauthorized ? LogInAgainText : $"{message} {FailureText(list.Failure)}");
+                return;
+            }
+            ShowSelect(Service.Account!, list.Value!);
+            SelectMessage.Text = message;
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested) SetBusy(false);
+        }
     }
 
     public override void _Process(double delta)
     {
+        if (_activationGraceLeft > 0) _activationGraceLeft -= delta;
+        if (_join is not null) StepJoin();
         if (_readNext is null) return;
         _readInSeconds -= delta;
         if (_readInSeconds > 0) return;
@@ -156,6 +223,7 @@ public partial class LoginScreen : CanvasLayer
         AccountLabel.Text = $"Account: {account.Name}";
         SelectMessage.Text = "";
         _goneRefreshed.Clear();
+        _activationGraceLeft = double.IsFinite(ActivationGraceSeconds) && ActivationGraceSeconds >= 0 ? ActivationGraceSeconds : DefaultActivationGraceSeconds;
         FillList(characters, null);
         FocusLater(_characters.Count > 0 ? CharacterList : NewNameField, View.Select);
     }
@@ -180,6 +248,7 @@ public partial class LoginScreen : CanvasLayer
         _loginView.Visible = view == View.Login;
         _selectView.Visible = view == View.Select;
         HideConfirm();
+        if (_join is not null) EndJoin("");
         Busy = false;
         UpdateButtons();
     }
@@ -334,14 +403,130 @@ public partial class LoginScreen : CanvasLayer
         DeleteButton.GrabFocus();
     }
 
+    // Enter world: connect to the town, join with the session token, and once the town answered with the player's state,
+    // load the town. The character is taken at the press; the list is locked until the join ends.
     private void OnEnterWorldPressed()
     {
-        if (Busy || Shown != View.Select || Selected is null) return;
+        if (Busy || Shown != View.Select || Selected is not { } character) return;
         // Item reads from the backend stop here: in the world, item state comes only from the game server.
         if (_readNext is { } waiting) Summary.Text = $"{waiting.Name}: items not read.";
         _readNext = null;
         _itemsCts?.Cancel();
-        SelectMessage.Text = NotConnectedText;
+        HideConfirm();
+        if (Service.SessionToken is not { } token)
+        {
+            ShowLogin(LogInAgainText);
+            return;
+        }
+        if (Online.WorldEntry.Connection(GetTree()) is not { } connection)
+        {
+            GD.PushError($"[login] no connection node at {Online.WorldEntry.ConnectionPath}");
+            SelectMessage.Text = "The game can't connect to the town.";
+            return;
+        }
+        _join = character;
+        _joinToken = token;
+        _joinAsked = false;
+        LockList(true);
+        SetBusy(true);
+        SelectMessage.Text = $"{EnteringPrefix}{character.Name}...";
+        GD.Print($"[login] entering the world as character {character.Id}");
+        connection.ConnectConfigured();
+    }
+
+    // Run every frame while a join is out, after the frame's packets were handled, so a goodbye sent with the join's answer
+    // stops the town from loading.
+    private void StepJoin()
+    {
+        if (Online.WorldEntry.Connection(GetTree()) is not { } connection || _join is not { } character)
+        {
+            EndJoin("The game can't connect to the town.");
+            return;
+        }
+        if (connection.JoinResult is { Joined: false } refused)
+        {
+            JoinRefused(character, refused.Refusal);
+            return;
+        }
+        switch (connection.Status)
+        {
+            case Online.ConnectionStatus.Connecting:
+                return;
+            case Online.ConnectionStatus.Connected:
+                if (!_joinAsked)
+                {
+                    _joinAsked = true;
+                    if (!connection.SendJoin(_joinToken!, character.Id)) EndJoin("The join couldn't be sent. Try again.");
+                    return;
+                }
+                if (connection.JoinResult is not { } joined || connection.OwnItems is not { } items || connection.OwnSkills is not { } skills) return;
+                var tree = GetTree();
+                _join = null;
+                _joinToken = null;
+                if (!Online.WorldEntry.Enter(tree, joined, items, skills, out var problem))
+                {
+                    GD.PushError($"[login] the town can't be shown: {problem}");
+                    EndJoin("The town can't be shown. Try again.");
+                }
+                return;
+            default:
+                EndJoin(connection.StatusText.Length > 0 ? connection.StatusText : Online.Sessions.ConnectionText.Lost);
+                return;
+        }
+    }
+
+    private void JoinRefused(CharacterResponse character, Online.Protocol.JoinRefusal refusal)
+    {
+        GD.Print($"[login] the town refused the join: {refusal}");
+        switch (refusal)
+        {
+            case Online.Protocol.JoinRefusal.BadSession:
+                EndJoin("");
+                ShowLogin(LogInAgainText);
+                return;
+            case Online.Protocol.JoinRefusal.NotYourCharacter or Online.Protocol.JoinRefusal.CharacterGone:
+                // Deleted elsewhere: the list says what is left.
+                EndJoin($"{character.Name} is no longer on this account.");
+                _ = RefreshAfterGone(_viewCts.Token);
+                return;
+            default:
+                EndJoin(Online.Sessions.ConnectionText.JoinRefused(refusal));
+                return;
+        }
+    }
+
+    // Ends the join that is out (the connection says goodbye if it is still up) and unlocks the screen.
+    private void EndJoin(string message)
+    {
+        _join = null;
+        _joinToken = null;
+        Online.WorldEntry.Connection(GetTree())?.Quit();
+        LockList(false);
+        SetBusy(false);
+        if (message.Length > 0) SelectMessage.Text = message;
+    }
+
+    private void LockList(bool locked)
+    {
+        CharacterList.MouseFilter = locked ? Control.MouseFilterEnum.Ignore : Control.MouseFilterEnum.Stop;
+        CharacterList.FocusMode = locked ? Control.FocusModeEnum.None : Control.FocusModeEnum.All;
+    }
+
+    // _Input sees each event before the GUI does, so this is the event that activated the list.
+    public override void _Input(InputEvent @event) => _inputEcho = @event.IsEcho();
+
+    private void OnCharacterActivated(long index)
+    {
+        // ItemList activates on key repeats too (Godot 4.8 item_list.cpp): only a fresh press enters the world.
+        if (_inputEcho || _activationGraceLeft > 0 || Busy || index < 0 || index >= _characters.Count || Selected?.Id != _characters[(int)index].Id) return;
+        OnEnterWorldPressed();
+    }
+
+    // A click on the list's empty area may clear the selection without ItemSelected.
+    private void OnListEmptyClicked(Vector2 position, long button)
+    {
+        if (Selected is null) StopItemRead();
+        UpdateButtons();
     }
 
     private async void OnLogoutPressed()
@@ -369,9 +554,30 @@ public partial class LoginScreen : CanvasLayer
     }
 
 #if DEBUG
-    private void OnOfflinePressed()
+    private async void OnOfflinePressed()
     {
         if (Busy) return; // a login still out would leave the service logged in behind the test room
+        // From the select view, the session is logged out first: the test room never plays online, so it holds none.
+        if (Shown == View.Select && Service.Account is not null)
+        {
+            var ct = _viewCts.Token;
+            SetBusy(true);
+            SelectMessage.Text = "Logging out...";
+            try
+            {
+                var result = await Service.LogoutAsync(ct);
+                if (ct.IsCancellationRequested) return;
+                if (!result.IsOk) Log("logout", result);
+            }
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+            {
+                return;
+            }
+            finally
+            {
+                if (!ct.IsCancellationRequested) SetBusy(false);
+            }
+        }
         var err = SceneCache.ChangeTo(GetTree(), TestRoomScene);
         if (err != Error.Ok) GD.PushError($"[login] could not open {TestRoomScene}: {err}");
     }
@@ -439,7 +645,11 @@ public partial class LoginScreen : CanvasLayer
         UpdateButtons();
     }
 
-    private void OnCharacterSelected(long index) => Choose(index, immediate: false);
+    private void OnCharacterSelected(long index)
+    {
+        if (_join is not null) return; // the list is locked while a join is out
+        Choose(index, immediate: false);
+    }
 
     // A list read selects at once; the player's picks wait until the selection settles.
     private void Choose(long index, bool immediate)
@@ -650,6 +860,8 @@ public partial class LoginScreen : CanvasLayer
         select.AddChild(Hint("3 to 12 letters (A-Z, a-z), digits or _. Names are unique across all players, ignoring case."));
         select.AddChild(SelectMessage);
         CharacterList.ItemSelected += OnCharacterSelected;
+        CharacterList.ItemActivated += OnCharacterActivated;
+        CharacterList.EmptyClicked += OnListEmptyClicked;
         EnterWorldButton.Pressed += OnEnterWorldPressed;
         DeleteButton.Pressed += OnDeletePressed;
         ConfirmDeleteButton.Pressed += OnConfirmDeletePressed;

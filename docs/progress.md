@@ -37,7 +37,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 
 ## 2026-12-26: The connection flow (SR)
 
-SR set the connection flow on 2026-12-26: launch, login, server select (shown even with one server), character select, then the game, in the town the character was last in. SR's answers to the three questions it raised:
+SR set the connection flow on 2026-12-26: launch, login, server select (shown even with one server), character select, then the game, in the town the character was last in. SR's answers to the three questions Claude asked about it:
 1. A server is a game world to connect to, and an account's characters are the same on every server.
 2. Login comes before server select.
 3. The rule "the town a character was last in" is written down now and built when a second town exists. Until then, Enter world keeps today's spawn point.

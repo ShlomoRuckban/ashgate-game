@@ -314,10 +314,16 @@ public sealed class TownForceClosedRefusalScenario : TownJoinScenario
         Seed(s, 1, "ann", AnnToken, "Hers", 5, 0, id => _hers = id);
         Seed(s, 1, "bob", BobToken, "Mine", 5, 0, _ => { });
         Connect(s, 2, "Bob", c => _client = c);
-        Join(s, 3, () => _client!, BobToken, () => _hers);
-        s.Check(4, "refused: not the account's character", _ => _client!.JoinResult is { Joined: false, Refusal: JoinRefusal.NotYourCharacter })
-            // It stops polling, so ENet never answers the close; closing its transport instead sends the server a disconnect.
-            .At(4, _ => _client!.SetPhysicsProcess(false), "the client stops answering")
+        // It stops polling on the tick it sees the refusal, before ENet can answer the close that follows the refusal's
+        // acknowledgement; closing its transport instead sends the server a disconnect.
+        s.Check(3, "the join is sent", _ => _client!.SendJoin(BobToken, _hers))
+            .WaitUntil(3, "the town answered the join, and the client stops answering", _ =>
+            {
+                if (_client!.JoinResult is null) return false;
+                _client.SetPhysicsProcess(false);
+                return true;
+            }, NetSeconds)
+            .Check(4, "refused: not the account's character", _ => _client!.JoinResult is { Joined: false, Refusal: JoinRefusal.NotYourCharacter })
             .WaitUntil(4, "the server force-closed the connection", _ => Server!.LineWith(TownServer.ForceClosedLine) is not null, NetSeconds);
         WaitLeases(s, 5, "0 0 0 0 0", "no lease, no pending join, and the town waits for no closing peer");
         WaitRoutine(s, 6, () => "leftovers", r => r == "ok 0 0 0", "the server holds no connection");

@@ -132,14 +132,14 @@ public partial class LoginScreen : CanvasLayer
         ShowLogin("");
         Input.MouseMode = Input.MouseModeEnum.Visible;
         GD.Print($"[login] login screen ready (offline test room button: {(OfflineButton is null ? "no" : "yes")})");
-        if (Online.WorldEntry.TakeReturn() is { } back) Returned(back.Message, back.Logout);
+        if (Online.WorldEntry.TakeReturn() is { } back) Returned(back.Message, back.Logout, back.CharacterId);
         // Worked out here, behind the screen, instead of at the first connect (a hitch of about 9 frames). Scenario runs skip
         // it: each one boots this screen, and the ones that connect work it out then.
         else if (!Testing.ScenarioRunner.IsTestRun) Callable.From(() => _ = Online.DataVersion.Current).CallDeferred();
     }
 
-    // Back from the town: logged out, or still logged in with the list read again.
-    private async void Returned(string message, bool logout)
+    // Back from the town: logged out, or still logged in with the list read again and the character just played selected.
+    private async void Returned(string message, bool logout, Guid? played)
     {
         if (Service.Account is null)
         {
@@ -169,7 +169,7 @@ public partial class LoginScreen : CanvasLayer
                 ShowLogin(list.Failure == BackendFailure.Unauthorized ? LogInAgainText : $"{message} {FailureText(list.Failure)}");
                 return;
             }
-            ShowSelect(Service.Account!, list.Value!);
+            ShowSelect(Service.Account!, list.Value!, played);
             SelectMessage.Text = message;
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
@@ -219,7 +219,7 @@ public partial class LoginScreen : CanvasLayer
         FocusLater(NameField, View.Login);
     }
 
-    private void ShowSelect(AccountResponse account, IReadOnlyList<CharacterResponse> characters)
+    private void ShowSelect(AccountResponse account, IReadOnlyList<CharacterResponse> characters, Guid? select = null)
     {
         SwitchView(View.Select);
         AccountLabel.Text = $"Account: {account.Name}";
@@ -227,7 +227,7 @@ public partial class LoginScreen : CanvasLayer
         _goneRefreshed.Clear();
         _listClickedFirst = false;
         _activationGraceLeft = double.IsFinite(ActivationGraceSeconds) && ActivationGraceSeconds >= 0 ? ActivationGraceSeconds : DefaultActivationGraceSeconds;
-        FillList(characters, null);
+        FillList(characters, select);
         FocusLater(_characters.Count > 0 ? CharacterList : NewNameField, View.Select);
     }
 

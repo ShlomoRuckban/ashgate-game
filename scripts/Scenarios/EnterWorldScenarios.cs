@@ -30,16 +30,18 @@ public abstract class EnterWorldScenario : TownJoinScenario
 
     /// <summary>
     /// Starts the town, seeds <paramref name="name"/> on it for <paramref name="account"/>, lists it in the fake account
-    /// (<paramref name="listedId"/>, or the seeded id), points Enter world at the server, logs in and waits for the select view.
+    /// (<paramref name="listedId"/>, or the seeded id) after <paramref name="listedFirst"/> (a character only the fake lists),
+    /// points Enter world at the server, logs in and waits for the select view.
     /// </summary>
     protected void SetUpAndLogIn(ScenarioScript s, string account, string name, int level, int items, Func<Guid>? listedId = null,
-        string? serverToken = null)
+        string? serverToken = null, string? listedFirst = null)
     {
         StartTown(s, 0);
         Seed(s, 1, account, serverToken ?? FakeAccountService.TokenOf(account), name, level, items, id => Hero = id);
         s.At(2, ctx =>
             {
                 Fake = LoginSteps.Use(new FakeAccountService());
+                if (listedFirst is not null) Fake.Seed(account, listedFirst, 1);
                 Fake.Seed(account, name, level, id: listedId?.Invoke() ?? Hero);
                 Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
             }, $"the fake account lists {name}, and Enter world goes to the server")
@@ -168,6 +170,38 @@ public sealed class TownServerStopReturnsScenario : EnterWorldScenario
             .Check(6, "the system menu closed with the town", ctx => !SystemMenu.IsOpenIn(ctx.Tree))
             .WaitUntil(6, "the server stopped", _ => !Server!.Running, NetSeconds)
             .End(6);
+    }
+}
+
+/// <summary>
+/// Sent back from the town with two characters listed: the select view selects the character just played (the second one),
+/// not the first, so a habitual Enter joins as the same character again.
+/// </summary>
+public sealed class TownReturnKeepsSelectionScenario : EnterWorldScenario
+{
+    public override string Name => "town_return_keeps_selection";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "gil", "Hero", 3, 0, listedFirst: "Alpha");
+        s.Check(4, "Alpha is listed first and selected", ctx =>
+                LoginSteps.Names(ctx) is ["Alpha", "Hero"] && LoginSteps.Screen(ctx).Selected?.Name == "Alpha")
+            .At(4, ctx => LoginSteps.Select(ctx, 1), "select Hero")
+            .WaitUntil(4, "Hero is selected with its item read done", ctx =>
+                LoginSteps.Screen(ctx) is { Busy: false } screen && screen.Selected?.Id == Hero
+                && Fake.Calls(FakeAccountService.Items) == 2 && !screen.Summary.Text.Contains("reading"), NetSeconds, setup: true);
+        EnterTown(s, 5);
+        s.Check(6, "joined as Hero", ctx => Connection(ctx).JoinResult is { Joined: true } r && r.CharacterId == Hero)
+            .At(6, _ => Server!.Send("quit"), "stop the server")
+            .WaitUntil(6, "the select view is back with the shutdown text and the list read again", ctx =>
+                ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen") is { Shown: LoginScreen.View.Select, Busy: false } screen
+                && screen.SelectMessage.Text == ConnectionText.Goodbye(new Disconnect(DisconnectReason.ServerShutdown, ""))
+                && Fake.Calls(FakeAccountService.List) == 2, NetSeconds)
+            .Check(7, "the character just played, Hero, is selected", ctx =>
+                ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen") is { } screen && screen.Selected?.Id == Hero
+                && screen.CharacterList.GetSelectedItems() is [1] && screen.Characters.Select(c => c.Name).SequenceEqual(["Alpha", "Hero"]))
+            .WaitUntil(7, "the server stopped", _ => !Server!.Running, NetSeconds)
+            .End(7);
     }
 }
 

@@ -1,3 +1,4 @@
+using System;
 using Ashgate.Characters;
 using Ashgate.Items;
 using Ashgate.Online.Protocol;
@@ -25,11 +26,17 @@ public static class WorldEntry
 
     public static bool InTown => PlayerId > 0;
 
-    /// <summary>What the login screen shows when it next opens after the town (null: nothing), and whether it logs out first.</summary>
-    public static (string Message, bool Logout)? Return { get; private set; }
+    /// <summary>The character played in town; null outside it.</summary>
+    public static Guid? CharacterId { get; private set; }
+
+    /// <summary>
+    /// What the login screen shows when it next opens after the town (null: nothing), whether it logs out first, and the
+    /// character just played, which the select view selects again.
+    /// </summary>
+    public static (string Message, bool Logout, Guid? CharacterId)? Return { get; private set; }
 
     /// <summary>Takes <see cref="Return"/>, so it is shown once.</summary>
-    public static (string Message, bool Logout)? TakeReturn()
+    public static (string Message, bool Logout, Guid? CharacterId)? TakeReturn()
     {
         var r = Return;
         Return = null;
@@ -69,6 +76,7 @@ public static class WorldEntry
         player.PlayerId = playerId;
         if (town.GetNodeOrNull<Node3D>("SpawnPoint") is { } spawn) player.Transform = spawn.Transform;
         PlayerId = playerId;
+        CharacterId = joined.CharacterId;
         SystemMenu.CloseIn(tree);
         var old = tree.CurrentScene;
         tree.Root.AddChild(town);
@@ -86,9 +94,10 @@ public static class WorldEntry
     {
         GD.Print($"{Tag} leaving the town{(logout ? " (log out)" : "")}: {message}");
         Connection(tree)?.Quit();
+        var played = CharacterId;
         Reset();
         SystemMenu.CloseIn(tree);
-        Return = (message, logout);
+        Return = (message, logout, played);
         var err = SceneCache.ChangeTo(tree, MainScene);
         if (err != Error.Ok) GD.PushError($"{Tag} could not open {MainScene}: {err}");
     }
@@ -96,6 +105,7 @@ public static class WorldEntry
     private static void Reset()
     {
         PlayerId = 0;
+        CharacterId = null;
         LootSession.Reset();
         SkillSession.Reset();
     }

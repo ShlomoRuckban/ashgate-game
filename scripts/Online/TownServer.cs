@@ -1,31 +1,57 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using Ashgate.BackendClient;
+using Ashgate.Items;
+using Ashgate.Online.Characters;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Hosting;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
+using Ashgate.Online.Storage;
+using Ashgate.Online.Town;
+using Ashgate.Skills;
 using Godot;
 
 namespace Ashgate.Online;
 
 /// <summary>
 /// The town server (<c>-- --server town</c>, ADR 0005): reads its configuration, listens with ENet, runs the
-/// handshake through <see cref="PeerRegistry"/>, prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops
-/// cleanly on a <c>quit</c> line, a signal or its parent exiting (<see cref="ServerConsole"/>). It polls the
-/// <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c> on top, so every packet reaches the
-/// registry with its channel and transfer mode. Saving before the stop comes with the save queue.
+/// handshake through <see cref="PeerRegistry"/>, takes joins through <see cref="TownJoins"/> (the store and the join check
+/// from the configuration), prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
+/// a signal or its parent exiting (<see cref="ServerConsole"/>): the stop waits for every held character's save, and a
+/// second stop request forces it. It polls the <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c>
+/// on top, so every packet reaches the registry with its channel and transfer mode.
 /// </summary>
 public partial class TownServer : Node
 {
     public const string ReadyLine = "Ashgate server OK";
     public const string StoppedLine = "Ashgate server stopped";
+    public const string WaitingLine = "waiting for the saves of";
+    public const string NotSavedLine = "NOT SAVED:";
+    public const string ForceClosedLine = "force-closed (no answer to the close in time)";
+
+    /// <summary>The memory store's first item id: the ids below it are left for characters a scenario adds to the store.</summary>
+    public const long MemoryFirstItemId = 1_000_000;
+
+    /// <summary>The exit code of a stop forced before the saves settled.</summary>
+    public const int ForcedExitCode = 1;
     private const string Tag = "[server]";
+
+    // The C# DEBUG symbol, not OS.IsDebugBuild: the routines that add memory-store sessions are compiled by it.
+#if DEBUG
+    private const bool IsDebugBuild = true;
+#else
+    private const bool IsDebugBuild = false;
+#endif
 
     private ENetMultiplayerPeer? _peer;
     private PeerRegistry? _registry;
     private RefusedPacketLog? _log;
     private ServerConsole? _console;
+    private TownJoins? _joins;
+    private GameServerBackendClient? _backend;
 
     // Ids ENet holds a connection for (its signals, minus force-closes): the glue never asks ENet about any other.
     private readonly HashSet<int> _connected = [];
@@ -48,6 +74,8 @@ public partial class TownServer : Node
     private readonly List<int> _dropped = [];
     private long _tick;
     private long? _stopTick;
+    private long? _savedTick;
+    private int _signalsAtStop;
     private bool _done;
 
     public ServerConfig? Config { get; private set; }
@@ -56,6 +84,19 @@ public partial class TownServer : Node
     public ServerKey? Key { get; private set; }
 
     public PeerRegistry? Registry => _registry;
+
+    /// <summary>The town's joins and leases; null until the server started.</summary>
+    public TownJoins? Joins => _joins;
+
+#if DEBUG
+    /// <summary>Test only: the in-memory store and its join check (null with the backend store), for the scenarios' routines.</summary>
+    public MemoryCharacterStore? MemoryStore { get; private set; }
+
+    public MemoryJoinCheck? MemoryCheck { get; private set; }
+
+    /// <summary>Test only: server ticks since the stop began; null before it.</summary>
+    public long? TicksSinceStop => _stopTick is { } since ? _tick - since : null;
+#endif
 
     public long Tick => _tick;
 
@@ -108,16 +149,33 @@ public partial class TownServer : Node
         Config = config;
         _console = new ServerConsole(parent, config.CloseWaitMs);
 
+        ICharacterStore store;
+        IJoinCheck check;
         if (config.Store == StoreKind.Backend)
         {
             Key = ServerKey.Read(config.KeyFile!, out var keyError);
             if (Key is null) return keyError;
+            var options = new BackendClientOptions { BaseUrl = config.BackendUrl };
+            _backend = new GameServerBackendClient(options, Key.Value);
+            store = new BackendCharacterStore(_backend);
+            check = new SessionJoinCheck(options);
             GD.Print($"{Tag} store: backend at {config.BackendUrl}; key read from {config.KeyFile}");
         }
         else
         {
+            var memory = new MemoryCharacterStore { FirstItemId = MemoryFirstItemId };
+            var memoryCheck = new MemoryJoinCheck(memory);
+            store = memory;
+            check = memoryCheck;
+#if DEBUG
+            MemoryStore = memory;
+            MemoryCheck = memoryCheck;
+#endif
             GD.Print($"{Tag} store: memory (nothing is saved when the server stops)");
+            if (config.StoreWarning(IsDebugBuild) is { } warning) GD.PushWarning($"{Tag} {warning}");
         }
+        _joins = new TownJoins(store, check, LootSession.Current, Rules(), config.Save, line => GD.Print($"{Tag} {line}"));
+        _joins.Saves.Alerted += OnSaveAlert;
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
@@ -153,6 +211,8 @@ public partial class TownServer : Node
         }
         foreach (var id in _dropped) Forget(id);
         _dropped.Clear();
+        _joins!.Update(_tick);
+        ApplyJoinEvents();
 
         foreach (var expiry in _registry.Expire(_tick))
         {
@@ -166,13 +226,19 @@ public partial class TownServer : Node
         _log!.Flush(_tick);
 
         while (_console!.TryReadLine(out var line)) RunCommand(line);
+        if (_done) return;
         if (_stopTick is null && _console.StopReason is { } reason) BeginStop(reason);
-        if (_stopTick is { } since && (_registry.Count == 0 || _tick - since >= Config!.StopFlushTicks)) FinishStop();
+        else if (_stopTick is not null && _console.ForceReason is { } force) BeginStop(force);
+        else if (_stopTick is not null && _console.SignalCount > _signalsAtStop) BeginStop($"second stop request: {_console.LastSignal}");
+        if (_done || _stopTick is null || !_joins.ShutdownDone) return;
+        // The goodbyes get their flush time once the saves are done.
+        _savedTick ??= _tick;
+        if (_registry.Count == 0 || _tick - _savedTick >= Config!.StopFlushTicks) FinishStop(0);
     }
 
     public override void _Notification(int what)
     {
-        if (what == NotificationWMCloseRequest) BeginStop("close request");
+        if (what == NotificationWMCloseRequest) BeginStop(_stopTick is null ? "close request" : "second close request");
     }
 
     public override void _ExitTree()
@@ -183,7 +249,20 @@ public partial class TownServer : Node
             _peer.PeerDisconnected -= OnPeerDisconnected;
             _peer.Close();
         }
+        if (_joins is not null) _joins.Saves.Alerted -= OnSaveAlert;
+        _joins?.Dispose();
+        _backend?.Dispose();
         _console?.Dispose();
+    }
+
+    /// <summary>The level curve and the Warrior's skills as the game loads them, so characters load by the rules the client plays by.</summary>
+    private static CharacterRules Rules()
+    {
+        var skills = SkillCatalog.Current;
+        return new CharacterRules(skills.Levels, new Dictionary<CharacterClass, ClassRules>
+        {
+            [CharacterClass.Warrior] = new(skills.TreeOf(SkillSession.DefaultClass), skills.SkillsOf(SkillSession.DefaultClass)),
+        });
     }
 
     private void RunCommand(string line)
@@ -191,7 +270,7 @@ public partial class TownServer : Node
         if (line.Length == 0) return;
         if (line == "quit")
         {
-            BeginStop("quit command");
+            BeginStop(_stopTick is null ? "quit command" : "second quit command");
             return;
         }
 #if DEBUG
@@ -204,16 +283,30 @@ public partial class TownServer : Node
         GD.Print($"{Tag} unknown command '{LogText.Clean(line)}' (type quit to stop the server)");
     }
 
+    /// <summary>The first request stops cleanly (saves first); a second one while the saves are out forces the stop.</summary>
     private void BeginStop(string reason)
     {
-        if (_stopTick is not null || _done || _registry is null) return;
+        if (_done || _registry is null || _joins is null) return;
+        if (_stopTick is not null)
+        {
+            if (_joins.ShutdownDone) return;
+            var unsaved = _joins.Saves.Held.Where(id => !_joins.Saves.IsSettled(id)).ToList();
+            GD.PushWarning($"{Tag} stop forced ({reason}): {unsaved.Count} characters may not be saved{(unsaved.Count > 0 ? ": " + string.Join(", ", unsaved) : "")}");
+            FinishStop(ForcedExitCode);
+            return;
+        }
         GD.Print($"{Tag} stopping ({reason})");
         _stopTick = _tick;
+        _signalsAtStop = _console!.SignalCount;
         _peer!.RefuseNewConnections = true;
+        _joins.BeginShutdown(_tick);
+        ApplyJoinEvents();
         foreach (var id in new List<int>(_registry.PeerIds)) Apply(id, _registry.Leave(id, DisconnectReason.ServerShutdown, _tick));
+        if (_joins.Saves.Held.Count > 0)
+            GD.Print($"{Tag} {WaitingLine} {_joins.Saves.Held.Count} characters (up to {_joins.Saves.Tuning.ShutdownTimeoutTicks / (double)OnlineLimits.TicksPerSecond:0.#} s); stop again to force it");
     }
 
-    private void FinishStop()
+    private void FinishStop(int exitCode)
     {
         _done = true;
         _peer!.Close();
@@ -221,7 +314,54 @@ public partial class TownServer : Node
         _closing.Clear();
         GD.Print(StoppedLine);
         _console!.MarkStopped();
-        GetTree().Quit(0);
+        GetTree().Quit(exitCode);
+    }
+
+    // Every alert is logged; one at shutdown is the notice that a character's last changes may not be stored.
+    private void OnSaveAlert(SaveAlert alert)
+    {
+        if (alert.Kind == SaveAlertKind.UnsettledAtShutdown)
+            GD.PushWarning($"{Tag} {NotSavedLine} character {alert.CharacterId} (player {alert.PlayerId}): {alert.Text}");
+        else GD.Print($"{Tag} ALERT {alert.Kind}: character {alert.CharacterId} (player {alert.PlayerId}): {alert.Text}");
+    }
+
+    /// <summary>Sends what the joins decided: join answers with the player's state, refusals, and goodbyes for ended connections.</summary>
+    private void ApplyJoinEvents()
+    {
+        foreach (var e in _joins!.TakeEvents())
+        {
+            switch (e)
+            {
+                case PlayerJoined joined:
+                    GD.Print($"{Tag} peer {joined.PeerId} joined the town as player {joined.Lease.PlayerId}{(joined.Resumed ? " (resumed)" : "")}");
+                    Send(joined.PeerId, joined.Result);
+                    Send(joined.PeerId, joined.Items);
+                    Send(joined.PeerId, joined.Skills);
+                    break;
+                case JoinRefused refused:
+                    Send(refused.PeerId, refused.Result);
+                    if (!refused.Close)
+                    {
+                        GD.Print($"{Tag} peer {refused.PeerId} join refused ({refused.Result.Refusal}), connection kept: {refused.Detail}");
+                        break;
+                    }
+                    if (_registry!.EndQuietly(refused.PeerId, _tick)) CloseLater(refused.PeerId);
+                    // Gone or already closing: a gone one is told to the joins now, or they would wait for it forever.
+                    else if (_registry.StateOf(refused.PeerId) is null) _joins.Leave(refused.PeerId, _tick);
+                    break;
+                case PeerKicked kicked:
+                    if (_registry!.StateOf(kicked.PeerId) is null) _joins.Leave(kicked.PeerId, _tick);
+                    else Apply(kicked.PeerId, _registry.Leave(kicked.PeerId, kicked.Reason, _tick));
+                    break;
+                case PlayerDeparted departed:
+                    GD.Print($"{Tag} player {departed.Lease.PlayerId} left the town; saving character {departed.Lease.CharacterId}");
+                    break;
+                case LeaseEnded ended:
+                    GD.Print($"{Tag} character {ended.Lease.CharacterId} (player {ended.Lease.PlayerId}) "
+                        + (ended.Saved ? "saved and let go" : $"not saved: {ended.Problem}{(ended.Lease.State == LeaseState.Held ? "; held until the server restarts" : "")}"));
+                    break;
+            }
+        }
     }
 
     private void OnPeerConnected(long id)
@@ -229,6 +369,8 @@ public partial class TownServer : Node
         _connected.Add((int)id);
         var outcome = _registry!.Connect((int)id, _tick);
         if (outcome.Dropped == PeerState.Joined) GD.Print($"{Tag} peer {id} left (replaced by a new connection with its id)");
+        // The old session with this id is gone, and so is anything it joined.
+        if (outcome.Dropped is not null) _joins!.Leave((int)id, _tick);
         Apply((int)id, outcome);
     }
 
@@ -244,6 +386,7 @@ public partial class TownServer : Node
         if (_connected.Contains(id)) return; // reconnected with the same id in the same poll
         _closing.Remove(id);
         if (_registry!.Remove(id) == PeerState.Joined) GD.Print($"{Tag} peer {id} left (connection closed)");
+        _joins!.Leave(id, _tick);
     }
 
     private void OnPacket(int id, byte[] packet, int channel, PacketDelivery delivery)
@@ -253,6 +396,9 @@ public partial class TownServer : Node
         var outcome = _registry!.Receive(id, packet, channel, delivery, _tick);
         if (outcome.Message is Disconnect) GD.Print($"{Tag} peer {id} left (said goodbye)");
         Apply(id, outcome);
+        if (outcome.Message is JoinTownMessage join) _joins!.Join(id, join, _tick);
+        // A goodbye is the player leaving; its connection closes after it.
+        else if (outcome.Message is Disconnect) _joins!.Leave(id, _tick);
     }
 
     private void Apply(int id, PeerOutcome outcome)
@@ -305,9 +451,14 @@ public partial class TownServer : Node
         _peer!.GetPeer(id)?.PeerDisconnectLater();
     }
 
-    /// <summary>Drops a connection the registry already forgot, freeing its ENet slot at once (no disconnect signal follows).</summary>
+    /// <summary>
+    /// Drops a connection the registry already forgot, freeing its ENet slot at once. No disconnect signal follows: Godot 4.8's
+    /// forced <c>disconnect_peer</c> erases the peer, and its later disconnect event is skipped for a peer it no longer holds.
+    /// </summary>
     private void ForceClose(int id)
     {
+        GD.Print($"{Tag} peer {id} {ForceClosedLine}");
+        _joins!.Leave(id, _tick);
         _closing.Remove(id);
         if (!_connected.Remove(id)) return;
         var enet = _peer!.GetPeer(id);

@@ -37,6 +37,9 @@ public partial class AccountHost : Node
 
     private static IAccountService CreateDefault()
     {
+        // A server never acts as a player: it reads characters with its own key, and checks joins with the joining player's session.
+        if (Online.OnlineArgs.IsServerRun(Online.OnlineArgs.UserArgs()))
+            throw new InvalidOperationException("a server process never builds a player backend client (AccountHost.Service)");
         if (Testing.ScenarioRunner.IsTestRun) return new FakeAccountService();
         return new BackendAccountService(new PlayerBackendClient(new BackendClientOptions { BaseUrl = BaseUrl() }));
     }

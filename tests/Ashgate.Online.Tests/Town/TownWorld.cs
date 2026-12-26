@@ -20,7 +20,8 @@ public sealed class TownWorld : IDisposable
     public static readonly ItemData Ore = new() { Id = "material.test_ore", Name = "Test Ore", Kind = ItemKind.Material, Rarity = GameRarity.Uncommon, MaxStack = 99 };
 
     /// <param name="idStart">Injected into the store's first next-id read (null: it answers); the world then doesn't wait for the start.</param>
-    public TownWorld(SaveTuning? tuning = null, StoreInjection? idStart = null)
+    /// <param name="wrapCheck">Puts another check around the in-memory one (null: the town uses it as is).</param>
+    public TownWorld(SaveTuning? tuning = null, StoreInjection? idStart = null, Func<MemoryJoinCheck, IJoinCheck>? wrapCheck = null)
     {
         var catalog = new ItemCatalog([SaveWorld.Sword, Ore], null,
             new EnhancementTuning { MaterialId = Ore.Id, ChancePercent = [.. Enumerable.Repeat(50, 10)] });
@@ -34,7 +35,7 @@ public sealed class TownWorld : IDisposable
         if (idStart is not null) Store.Inject(Guid.Empty, StoreCall.NextItemId, idStart);
         Reads = new GatedStore(Store);
         Check = new MemoryJoinCheck(Store);
-        Joins = new TownJoins(Reads, Check, Session, SaveWorld.Rules, tuning, Lines.Add);
+        Joins = new TownJoins(Reads, wrapCheck?.Invoke(Check) ?? Check, Session, SaveWorld.Rules, tuning, Lines.Add);
         if (idStart is not null) return;
         Run();
         Assert.True(Joins.Ready, "setup: the item ids didn't start");
@@ -70,10 +71,48 @@ public sealed class TownWorld : IDisposable
         return (token, account);
     }
 
-    /// <summary>Stores a character at <paramref name="level"/> holding a sword and 5 ore, as its record writes it back.</summary>
-    public Guid Character(string name = "Tester", int level = 7, uint version = 3)
+/// <summary>A check that hands each call's token to <see cref="Tokens"/>, then answers as the inner one, or waits for <see cref="Release"/> while held.</summary>
+    public sealed class TokenCheck(IJoinCheck inner) : IJoinCheck
     {
-        var id = Guid.NewGuid();
+        private TaskCompletionSource? _gate;
+
+        public List<CancellationToken> Tokens { get; } = [];
+
+        public void Hold() => _gate ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release()
+        {
+            _gate?.SetResult();
+            _gate = null;
+        }
+
+        public async Task<JoinCheckResult> CheckAsync(string sessionToken, Guid characterId, CancellationToken ct)
+        {
+            Tokens.Add(ct);
+            if (_gate is { } gate) await gate.Task.ConfigureAwait(false);
+            return await inner.CheckAsync(sessionToken, characterId, CancellationToken.None).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Whether <paramref name="token"/>'s source was disposed (its wait handle can't be had any more).</summary>
+    public static bool IsDisposed(CancellationToken token)
+    {
+        try
+        {
+            _ = token.WaitHandle;
+            return false;
+        }
+        catch (ObjectDisposedException)
+        {
+            return true;
+        }
+    }
+
+    /// <summary>Stores a character at <paramref name="level"/> holding a sword and 5 ore, as its record writes it back.</summary>
+    public Guid Character(string name = "Tester", int level = 7, uint version = 3) => Character(Guid.NewGuid(), name, level, version);
+
+    public Guid Character(Guid id, string name, int level = 7, uint version = 3)
+    {
         Store.Add(
             new CharacterResponse(id, name, CharacterClass.Warrior, null, level, 0, 0, DateTimeOffset.UnixEpoch, version),
             new SkillStateResponse(null, [new LearnedSkillState("warrior.rise", 1, [])], [], version),

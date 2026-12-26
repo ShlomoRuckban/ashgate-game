@@ -2,10 +2,15 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Ashgate.BackendClient;
+using Ashgate.Combat.Items;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
+using Ashgate.Online.Storage;
+using Ashgate.Online.Town;
 using Godot;
+using BackendRarity = Ashgate.BackendClient.Rarity;
 
 namespace Ashgate.Online;
 
@@ -55,7 +60,87 @@ public static class ServerRoutines
                 var (connected, closing) = server.TransportCounts;
                 return $"{server.Registry?.Count ?? 0} {connected} {closing}";
             },
+            // "seed <account> <token> <name> <level> <items>": stores a Warrior at <level> holding the first <items> gear items of
+            // the loaded data, owned by a new account whose session is <token>; answers "<account id> <character id>".
+            ["seed"] = (server, args) =>
+            {
+                if (args.Length != 5 || !int.TryParse(args[3], out var level) || !int.TryParse(args[4], out var count) || count < 0)
+                    throw new ArgumentException("expected <account> <token> <name> <level> <items>");
+                var (store, check) = Memory(server);
+                var gear = Items.ItemLibrary.Current.Catalog.Items.Where(i => i.Kind == ItemKind.Gear).OrderBy(i => i.Id, StringComparer.Ordinal).Take(count).ToList();
+                if (gear.Count < count) throw new ArgumentException($"the data has only {gear.Count} gear items");
+                if (SeedItemIds + count >= TownServer.MemoryFirstItemId) throw new InvalidOperationException("no seed item ids left");
+                var id = Guid.NewGuid();
+                var inventory = gear.Select((g, i) => new InventorySlotState(i, new ItemState(SeedItemIds + i, g.Id, Enum.Parse<BackendRarity>(g.Rarity.ToString()), 0, 1))).ToList();
+                store.Add(new CharacterResponse(id, args[2], CharacterClass.Warrior, null, level, 0, 0, DateTimeOffset.UnixEpoch, 1),
+                    new SkillStateResponse(null, [], [], 1), new ItemStateResponse(inventory, [], [], [], null, 1));
+                var account = new JoinedAccount(Guid.NewGuid(), args[0], AccountRole.Player);
+                check.Add(args[1], account, [id]);
+                SeedItemIds += count;
+                return $"{account.AccountId} {id}";
+            },
+            // "store <character id>": "<version> <level> <xp> <inventory stacks>" as the store holds it, or "missing".
+            ["store"] = (server, args) =>
+            {
+                var (store, _) = Memory(server);
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
+                return store.Stored(id) is { } s ? $"{s.Character.Version} {s.Character.Level} {s.Character.Xp} {s.Items.Inventory.Count}" : "missing";
+            },
+            // "reads <character id>": how many character reads the store answered for it.
+            ["reads"] = (server, args) =>
+            {
+                var (store, _) = Memory(server);
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
+                return $"{store.Log.Count(e => e.Id == id && e.Call is StoreCall.GetCharacter or StoreCall.GetSkills or StoreCall.GetItems)}";
+            },
+            // "<online> <leaving> <held> <pending joins> <closing peers>": the town's leases by state, joins still being checked
+            // or read, and ended or refused connections the town still waits to hear closed.
+            ["leases"] = (server, _) =>
+            {
+                var joins = server.Joins ?? throw new InvalidOperationException("the server has no joins");
+                return $"{joins.Leases.Count(l => l.State == LeaseState.Online)} {joins.Leases.Count(l => l.State == LeaseState.Leaving)} "
+                    + $"{joins.Leases.Count(l => l.State == LeaseState.Held)} {joins.PendingJoins} {joins.ClosingPeers}";
+            },
+            // "settled <character id>": "yes" once the character is held with no write out or waiting, else "no".
+            ["settled"] = (server, args) =>
+            {
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
+                var joins = server.Joins ?? throw new InvalidOperationException("the server has no joins");
+                return joins.Saves.IsSettled(id) ? "yes" : "no";
+            },
+            // "stop_ticks": server ticks since the stop began, or "none" before it.
+            ["stop_ticks"] = (server, _) => server.TicksSinceStop is { } ticks ? $"{ticks}" : "none",
+            // "yes" once the town takes joins (its item ids started), else "no".
+            ["joins_ready"] = (server, _) => server.Joins?.Ready == true ? "yes" : "no",
+            // "add_exp <character id> <amount>": EXP for the online player (a change the next save must write); answers "<level> <exp>".
+            ["add_exp"] = (server, args) =>
+            {
+                if (args.Length != 2 || !Guid.TryParse(args[0], out var id) || !long.TryParse(args[1], out var amount))
+                    throw new ArgumentException("expected <character id> <amount>");
+                var lease = server.Joins?.Leases.FirstOrDefault(l => l.CharacterId == id) ?? throw new InvalidOperationException("no lease for that character");
+                if (lease.Player.AddExp(amount) is null) throw new InvalidOperationException("refused: the player is leaving");
+                return $"{lease.Player.Level.Level} {lease.Player.Level.Exp}";
+            },
+            // Every later character write waits until "release_writes".
+            ["hold_writes"] = (server, _) =>
+            {
+                Memory(server).Store.HoldWrites();
+                return "holding";
+            },
+            ["release_writes"] = (server, _) =>
+            {
+                Memory(server).Store.ReleaseHeld();
+                return "released";
+            },
         };
+
+    // Ids above the other seeded characters' items, as the item ids a store hands out start above every stored one.
+    private static long SeedItemIds = 1000;
+
+    private static (MemoryCharacterStore Store, MemoryJoinCheck Check) Memory(TownServer server) =>
+        server.MemoryStore is { } store && server.MemoryCheck is { } check
+            ? (store, check)
+            : throw new InvalidOperationException("the server doesn't use the in-memory store");
 
     public static void Run(TownServer server, string line)
     {

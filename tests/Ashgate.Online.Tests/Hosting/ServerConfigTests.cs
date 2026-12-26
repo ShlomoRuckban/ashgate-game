@@ -1,5 +1,6 @@
 using Ashgate.Online.Hosting;
 using Ashgate.Online.Sessions;
+using Ashgate.Online.Storage;
 
 namespace Ashgate.Online.Tests.Hosting;
 
@@ -22,14 +23,49 @@ public class ServerConfigTests
     }
 
     [Fact]
+    public void A_release_build_on_the_memory_store_gets_a_warning_naming_the_backend_settings()
+    {
+        var config = Parse("""{ "port": 25000 }""").Config!;
+        Assert.Equal(StoreKind.Memory, config.Store);
+        var warning = config.StoreWarning(debugBuild: false);
+        Assert.NotNull(warning);
+        Assert.Contains("backend_url", warning);
+        Assert.Contains("key_file", warning);
+        Assert.Contains("every join is refused", warning);
+    }
+
+    [Fact]
+    public void A_debug_build_on_the_memory_store_or_any_build_on_the_backend_gets_no_store_warning()
+    {
+        Assert.Null(Parse("""{ "store": "memory" }""").Config!.StoreWarning(debugBuild: true));
+        var backend = ServerConfigReader.Parse("""{ "backend_url": "http://127.0.0.1:5290", "key_file": "town.key" }""", Source).Config!;
+        Assert.Equal(StoreKind.Backend, backend.Store);
+        Assert.Null(backend.StoreWarning(debugBuild: false));
+        Assert.Null(backend.StoreWarning(debugBuild: true));
+    }
+
+    [Fact]
     public void Every_missing_value_takes_its_fallback_with_a_note()
     {
         var result = Parse("{}");
         Assert.Null(result.Error);
         Assert.Equal(new ServerConfig(), result.Config);
         foreach (var name in new[] { "port", "bind_address", "backend_url", "key_file", "store", "max_peers", "handshake_timeout_ticks", "leaving_timeout_ticks",
-                     "spare_connections", "stop_flush_ticks", "close_wait_ms" })
+                     "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
+                     "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
+        // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
+        Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
+    }
+
+    [Theory]
+    [InlineData("""{ "close_wait_ms": 1000 }""")]
+    [InlineData("""{ "save_shutdown_timeout_ticks": 600 }""")]
+    public void A_save_timeout_longer_than_the_close_wait_is_told_when_the_file_set_either(string json)
+    {
+        var result = Parse(json);
+        Assert.Null(result.Error);
+        Assert.Single(result.Notes, n => n.Contains("save_shutdown_timeout_ticks") && n.Contains("is longer than close_wait_ms"));
     }
 
     // Absolute on the OS running the test (a drive path is relative on Linux).
@@ -41,7 +77,8 @@ public class ServerConfigTests
         var result = Parse($$"""
             { "port": 25000, "bind_address": "*", "backend_url": "http://127.0.0.1:5290", "key_file": "{{AbsoluteKey}}",
               "store": "backend", "max_peers": 8, "handshake_timeout_ticks": 120, "leaving_timeout_ticks": 60,
-              "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000 }
+              "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000, "save_first_resend_delay_ticks": 30,
+              "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 60, "id_start_retry_ticks": 120 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -53,6 +90,7 @@ public class ServerConfigTests
         Assert.Equal(new OnlineLimits { MaxPeers = 8, HandshakeTimeoutTicks = 120, LeavingTimeoutTicks = 60, SpareConnections = 2 }, c.Limits);
         Assert.Equal(30, c.StopFlushTicks);
         Assert.Equal(1000, c.CloseWaitMs);
+        Assert.Equal(new SaveTuning { FirstResendDelayTicks = 30, MaxResendDelayTicks = 600, AlertAfterTries = 3, ShutdownTimeoutTicks = 60, IdStartRetryTicks = 120 }, c.Save);
         Assert.Empty(result.Notes);
     }
 
@@ -109,6 +147,22 @@ public class ServerConfigTests
         Assert.Contains(result.Notes, n => n.Contains($"close_wait_ms 9000 is out of range; using {ServerConfig.MaxCloseWaitMs}"));
     }
 
+    [Fact]
+    public void Save_timings_out_of_range_are_sanitized_with_a_note()
+    {
+        var result = Parse("""{ "save_first_resend_delay_ticks": 0, "save_alert_after_tries": 5000, "save_shutdown_timeout_ticks": -1, "id_start_retry_ticks": 0 }""");
+        Assert.Null(result.Error);
+        var save = result.Config!.Save;
+        Assert.Equal(SaveTuning.DefaultFirstResendDelayTicks, save.FirstResendDelayTicks);
+        Assert.Equal(SaveTuning.MaxTries, save.AlertAfterTries);
+        Assert.Equal(SaveTuning.DefaultShutdownTimeoutTicks, save.ShutdownTimeoutTicks);
+        Assert.Equal(SaveTuning.DefaultIdStartRetryTicks, save.IdStartRetryTicks);
+        Assert.Contains(result.Notes, n => n.Contains($"save_first_resend_delay_ticks 0 is out of range; using {SaveTuning.DefaultFirstResendDelayTicks}"));
+        Assert.Contains(result.Notes, n => n.Contains($"save_alert_after_tries 5000 is out of range; using {SaveTuning.MaxTries}"));
+        Assert.Contains(result.Notes, n => n.Contains($"save_shutdown_timeout_ticks -1 is out of range; using {SaveTuning.DefaultShutdownTimeoutTicks}"));
+        Assert.Contains(result.Notes, n => n.Contains($"id_start_retry_ticks 0 is out of range; using {SaveTuning.DefaultIdStartRetryTicks}"));
+    }
+
     [Theory]
     [InlineData(240, 4000, false)]
     [InlineData(241, 4000, true)]
@@ -119,10 +173,26 @@ public class ServerConfigTests
     {
         var result = Parse($$"""{ "stop_flush_ticks": {{flushTicks}}, "close_wait_ms": {{closeMs}} }""");
         Assert.Null(result.Error);
-        var lines = result.Notes.Count(n => n.Contains("is longer than close_wait_ms"));
+        var lines = result.Notes.Count(n => n.Contains("stop_flush_ticks") && n.Contains("is longer than close_wait_ms"));
         Assert.Equal(expected ? 1 : 0, lines);
         if (expected)
             Assert.Contains(result.Notes, n => n.Contains($"stop_flush_ticks {flushTicks} ({flushTicks * 1000 / 60} ms) is longer than close_wait_ms {closeMs}"));
+    }
+
+    [Theory]
+    [InlineData(240, 4000, false)]
+    [InlineData(241, 4000, true)]
+    [InlineData(1800, 4500, true)]
+    [InlineData(60, 1000, false)]
+    [InlineData(1, 0, true)]
+    public void A_save_shutdown_timeout_longer_than_the_close_wait_gets_one_line(int saveTicks, int closeMs, bool expected)
+    {
+        var result = Parse($$"""{ "save_shutdown_timeout_ticks": {{saveTicks}}, "close_wait_ms": {{closeMs}} }""");
+        Assert.Null(result.Error);
+        var lines = result.Notes.Where(n => n.Contains("save_shutdown_timeout_ticks") && n.Contains("is longer than close_wait_ms")).ToList();
+        Assert.Equal(expected ? 1 : 0, lines.Count);
+        if (expected)
+            Assert.Contains($"save_shutdown_timeout_ticks {saveTicks} ({saveTicks * 1000 / 60} ms) is longer than close_wait_ms {closeMs}", lines[0]);
     }
 
     [Fact]

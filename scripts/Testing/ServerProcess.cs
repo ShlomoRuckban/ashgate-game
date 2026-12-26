@@ -109,6 +109,9 @@ public abstract class ChildProcess
     /// <summary>The first line holding <paramref name="text"/>, or null.</summary>
     public string? LineWith(string text) => _lines.FirstOrDefault(l => l.Contains(text, StringComparison.Ordinal));
 
+    /// <summary>How many lines hold <paramref name="text"/>.</summary>
+    public int CountLinesWith(string text) => _lines.Count(l => l.Contains(text, StringComparison.Ordinal));
+
     /// <summary>The last line starting with <paramref name="prefix"/>, or null.</summary>
     public string? LastLineStartingWith(string prefix) => _lines.LastOrDefault(l => l.StartsWith(prefix, StringComparison.Ordinal));
 
@@ -211,7 +214,7 @@ public abstract class ChildProcess
         }
     }
 
-    protected static int FreeUdpPort()
+    public static int FreeUdpPort()
     {
         using var probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;

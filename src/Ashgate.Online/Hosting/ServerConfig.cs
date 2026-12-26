@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Ashgate.Online.Sessions;
+using Ashgate.Online.Storage;
 
 namespace Ashgate.Online.Hosting;
 
@@ -38,6 +39,8 @@ public sealed record ServerConfig
     /// </summary>
     public const int DefaultCloseWaitMs = 4000;
     public const int MaxCloseWaitMs = 4500;
+    /// <summary>How long before the close wait ends the console forces a stop still waiting for saves (at most half the wait).</summary>
+    public const int CloseForceLeadMs = 500;
 
     public int Port { get; init; } = OnlinePorts.DefaultTownPort;
     public string BindAddress { get; init; } = DefaultBindAddress;
@@ -50,6 +53,18 @@ public sealed record ServerConfig
     public OnlineLimits Limits { get; init; } = new();
     public int StopFlushTicks { get; init; } = DefaultStopFlushTicks;
     public int CloseWaitMs { get; init; } = DefaultCloseWaitMs;
+
+    /// <summary>The save queue's timing and the town's item id start retry, sanitized.</summary>
+    public SaveTuning Save { get; init; } = new();
+
+    /// <summary>
+    /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
+    /// join would be refused; null when there is nothing to warn about.
+    /// </summary>
+    public string? StoreWarning(bool debugBuild) => !debugBuild && Store == StoreKind.Memory
+        ? "the in-memory store in a release build has no sessions, so every join is refused and nothing is saved. "
+          + $"For players, set {ServerConfigReader.BackendUrl} and {ServerConfigReader.KeyFile} (store \"backend\")."
+        : null;
 }
 
 /// <summary>
@@ -76,11 +91,17 @@ public static class ServerConfigReader
     public const string SpareConnections = "spare_connections";
     public const string StopFlushTicks = "stop_flush_ticks";
     public const string CloseWaitMs = "close_wait_ms";
+    public const string SaveFirstResendDelayTicks = "save_first_resend_delay_ticks";
+    public const string SaveMaxResendDelayTicks = "save_max_resend_delay_ticks";
+    public const string SaveAlertAfterTries = "save_alert_after_tries";
+    public const string SaveShutdownTimeoutTicks = "save_shutdown_timeout_ticks";
+    public const string IdStartRetryTicks = "id_start_retry_ticks";
 
     private static readonly string[] Known =
     [
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
-        SpareConnections, StopFlushTicks, CloseWaitMs,
+        SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
+        SaveShutdownTimeoutTicks, IdStartRetryTicks,
     ];
 
     /// <summary>
@@ -168,6 +189,28 @@ public static class ServerConfigReader
             if (flushMs > close)
                 notes.Add($"{source}: {StopFlushTicks} {flush} ({flushMs} ms) is longer than {CloseWaitMs} {close}; a console close or shutdown can end the stop before the goodbyes are flushed");
 
+            var rawSave = new SaveTuning();
+            if (!ReadInt(root, SaveFirstResendDelayTicks, source, notes, out var firstResend, rawSave.FirstResendDelayTicks, out error)) return Fail(error);
+            if (!ReadInt(root, SaveMaxResendDelayTicks, source, notes, out var maxResend, rawSave.MaxResendDelayTicks, out error)) return Fail(error);
+            if (!ReadInt(root, SaveAlertAfterTries, source, notes, out var alertTries, rawSave.AlertAfterTries, out error)) return Fail(error);
+            if (!ReadInt(root, SaveShutdownTimeoutTicks, source, notes, out var shutdown, rawSave.ShutdownTimeoutTicks, out error)) return Fail(error);
+            if (!ReadInt(root, IdStartRetryTicks, source, notes, out var idRetry, rawSave.IdStartRetryTicks, out error)) return Fail(error);
+            rawSave = new SaveTuning
+            {
+                FirstResendDelayTicks = firstResend, MaxResendDelayTicks = maxResend, AlertAfterTries = alertTries,
+                ShutdownTimeoutTicks = shutdown, IdStartRetryTicks = idRetry,
+            };
+            var save = rawSave.Sanitized();
+            Note(SaveFirstResendDelayTicks, rawSave.FirstResendDelayTicks, save.FirstResendDelayTicks);
+            Note(SaveMaxResendDelayTicks, rawSave.MaxResendDelayTicks, save.MaxResendDelayTicks);
+            Note(SaveAlertAfterTries, rawSave.AlertAfterTries, save.AlertAfterTries);
+            Note(SaveShutdownTimeoutTicks, rawSave.ShutdownTimeoutTicks, save.ShutdownTimeoutTicks);
+            Note(IdStartRetryTicks, rawSave.IdStartRetryTicks, save.IdStartRetryTicks);
+            var saveMs = (long)save.ShutdownTimeoutTicks * 1000 / OnlineLimits.TicksPerSecond;
+            // Only for values the file set: with both defaults it would print on every start.
+            if (saveMs > close && (Has(root, SaveShutdownTimeoutTicks) || Has(root, CloseWaitMs)))
+                notes.Add($"{source}: {SaveShutdownTimeoutTicks} {save.ShutdownTimeoutTicks} ({saveMs} ms) is longer than {CloseWaitMs} {close}; a console close or shutdown forces the stop shortly before its wait ends, naming the characters still unsaved");
+
             return new ServerConfigResult(new ServerConfig
             {
                 Port = port,
@@ -178,6 +221,7 @@ public static class ServerConfigReader
                 Limits = limits,
                 StopFlushTicks = flush,
                 CloseWaitMs = close,
+                Save = save,
             }, null, notes);
         }
 
@@ -204,6 +248,8 @@ public static class ServerConfigReader
         var parts = text.Split('.');
         return parts.Length == 4 && parts.All(p => p.Length is >= 1 and <= 3 && p.All(char.IsAsciiDigit) && (p.Length == 1 || p[0] != '0') && int.Parse(p) <= 255);
     }
+
+    private static bool Has(JsonElement root, string name) => root.TryGetProperty(name, out var e) && e.ValueKind != JsonValueKind.Null;
 
     private static bool ReadInt(JsonElement root, string name, string source, List<string> notes, out int value, int fallback, out string error)
     {

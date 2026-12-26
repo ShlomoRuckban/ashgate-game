@@ -89,8 +89,22 @@ public partial class LoginScreen : CanvasLayer
 
     private static IAccountService Service => AccountHost.Service;
 
+    public const string ServerSkipLine = "[login] server run: no login screen";
+
     public override void _Ready()
     {
+        // A server process boots Main too (ServerBoot then swaps in the server): no screen is shown and no account call made. The
+        // controls made with this node are put under it all the same, so freeing it frees them (left alone they leak at exit).
+        if (Online.OnlineArgs.IsServerRun(Online.OnlineArgs.UserArgs()))
+        {
+            GD.Print(ServerSkipLine);
+            Visible = false;
+            BuildUi();
+            Steam.SteamHost.Changed -= ShowSteamHint;
+            SetProcess(false);
+            QueueFree();
+            return;
+        }
         Layer = 20; // under the HUDs, menus and the dev console, which are hidden or closed here
         AddToGroup(Group);
         BuildUi();

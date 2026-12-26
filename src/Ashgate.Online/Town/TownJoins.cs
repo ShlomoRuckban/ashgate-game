@@ -1,3 +1,4 @@
+using System.Text;
 using Ashgate.BackendClient;
 using Ashgate.Combat.Items;
 using Ashgate.Online.Characters;
@@ -90,14 +91,15 @@ public sealed record LeaseEnded(TownLease Lease, bool Saved, string? Problem) : 
 /// its leave save is out, and for another one the older character leaves first, so it is never read while its save is
 /// pending. A leave (<see cref="Leave"/>) freezes the player (<see cref="FreezeReason.Leaving"/>), saves it and ends the
 /// lease once that save settled; a character whose save can't go through stays held, frozen, and refuses joins until the
-/// server restarts, and one whose writes stop while online is removed with a notice. Item ids start from the store's next id before the first join is taken. Driven by <see cref="Update"/>
+/// server restarts, and one whose writes stop while online is removed with a notice. Item ids start from the store's next id
+/// before the first join is taken; a join before that is refused (<see cref="JoinRefusal.ServerStarting"/>). Driven by <see cref="Update"/>
 /// once per tick from the server's main thread; store and check calls may complete on any thread. Cost: one pass over the
 /// joins being checked per tick, plus the save queue's (estimate, unmeasured).
 /// </summary>
 public sealed class TownJoins : IDisposable
 {
-    /// <summary>5 s at 60 ticks per second: the wait before the next item id start read after a failed one.</summary>
-    public const int IdStartRetryTicks = 5 * 60;
+    /// <summary>Extra joins a connection may send after its first and still keep the connection; the next one closes it.</summary>
+    public const int MaxExtraJoins = 3;
 
     private readonly ICharacterStore _store;
     private readonly IJoinCheck _check;
@@ -110,18 +112,23 @@ public sealed class TownJoins : IDisposable
     private readonly Dictionary<Guid, TownLease> _leases = [];
     // Kicked or refused-and-closed peers, until Leave says they closed.
     private readonly HashSet<int> _closing = [];
+    private readonly Dictionary<int, int> _extraJoins = [];
+    // Closing peers whose ignored join was logged: one line per connection, however many it sends.
+    private readonly HashSet<int> _ignoredLogged = [];
     private readonly List<Pending> _stepping = [];
     private List<TownEvent> _events = [];
     private Task<BackendResult<NextItemIdResponse>>? _idStart;
     private long _idRetryAt;
     private long _nextPlayerId = 1;
+    private long _nextArrival;
     private long _tick;
     private bool _stopping;
     private bool _disposed;
 
-    private sealed class Pending(int peerId, Guid characterId, CancellationTokenSource cts, Task<JoinCheckResult> check)
+    private sealed class Pending(int peerId, Guid characterId, CancellationTokenSource cts, Task<JoinCheckResult> check, long arrival)
     {
         public int PeerId { get; } = peerId;
+        public long Arrival { get; } = arrival;
         public Guid CharacterId { get; } = characterId;
         public CancellationTokenSource Cts { get; } = cts;
         public Task<JoinCheckResult>? Check { get; set; } = check;
@@ -159,6 +166,9 @@ public sealed class TownJoins : IDisposable
     /// <summary>Joins being checked or read now.</summary>
     public int PendingJoins => _pending.Count;
 
+    /// <summary>Kicked or refused connections whose close <see cref="Leave"/> hasn't reported yet; 0 once every one did.</summary>
+    public int ClosingPeers => _closing.Count;
+
     /// <summary>After <see cref="BeginShutdown"/>: every lease's save settled or can't, or the save queue's timeout passed.</summary>
     public bool ShutdownDone => _stopping && Saves.ShutdownDone;
 
@@ -173,7 +183,8 @@ public sealed class TownJoins : IDisposable
 
     /// <summary>
     /// <paramref name="peerId"/> asks to join. Refused at once while ids aren't started, while stopping, or when the
-    /// connection already joined or is joining; otherwise the check starts, and the answer comes from a later <see cref="Update"/>.
+    /// connection already joined or is joining (after <see cref="MaxExtraJoins"/> such refusals the next one also closes the
+    /// connection); otherwise the check starts, and the answer comes from a later <see cref="Update"/>.
     /// </summary>
     public void Join(int peerId, JoinTownMessage join, long tick)
     {
@@ -183,12 +194,20 @@ public sealed class TownJoins : IDisposable
         if (_closing.Contains(peerId))
         {
             // Its goodbye or refusal is out; a join from it could take the character back from the connection that replaced it.
-            Log($"peer {peerId} join ignored: the connection was ended or refused and is closing");
+            if (_ignoredLogged.Add(peerId)) Log($"peer {peerId} join ignored: the connection was ended or refused and is closing");
             return;
         }
         if (_pending.ContainsKey(peerId) || _byPeer.ContainsKey(peerId))
         {
-            Add(new JoinRefused(peerId, JoinResultMessage.Refused(JoinRefusal.AlreadyJoining), "a second join on the same connection", Close: false));
+            var extra = _extraJoins[peerId] = _extraJoins.GetValueOrDefault(peerId) + 1;
+            if (extra <= MaxExtraJoins)
+            {
+                Add(new JoinRefused(peerId, JoinResultMessage.Refused(JoinRefusal.AlreadyJoining), "a second join on the same connection", Close: false));
+                return;
+            }
+            // A client sends one join per connection; a joined player leaves through the close, as on any drop.
+            if (_pending.TryGetValue(peerId, out var joining)) Drop(joining);
+            Refuse(peerId, JoinRefusal.AlreadyJoining, $"more than {MaxExtraJoins} extra joins on the same connection");
             return;
         }
         if (_stopping)
@@ -202,7 +221,7 @@ public sealed class TownJoins : IDisposable
             return;
         }
         var cts = new CancellationTokenSource();
-        _pending[peerId] = new Pending(peerId, join.CharacterId, cts, Run(() => _check.CheckAsync(join.SessionToken, join.CharacterId, cts.Token)));
+        _pending[peerId] = new Pending(peerId, join.CharacterId, cts, Run(() => _check.CheckAsync(join.SessionToken, join.CharacterId, cts.Token)), _nextArrival++);
     }
 
     /// <summary>
@@ -213,6 +232,8 @@ public sealed class TownJoins : IDisposable
     {
         _tick = tick;
         _closing.Remove(peerId);
+        _ignoredLogged.Remove(peerId);
+        _extraJoins.Remove(peerId);
         if (_pending.TryGetValue(peerId, out var pending))
         {
             Drop(pending);
@@ -229,13 +250,13 @@ public sealed class TownJoins : IDisposable
         StartIds();
         _stepping.Clear();
         _stepping.AddRange(_pending.Values);
+        // In arrival order, and every check before any read: of two joins of one account checked on the same tick the newer wins.
+        _stepping.Sort(static (a, b) => a.Arrival.CompareTo(b.Arrival));
         foreach (var pending in _stepping)
-        {
-            if (!IsCurrent(pending)) continue;
-            if (pending.Check is { IsCompleted: true } check) Checked(pending, check);
-            // A read that answered at once finishes the join in the same tick.
+            if (IsCurrent(pending) && pending.Check is { IsCompleted: true } check) Checked(pending, check);
+        // A read that answered at once finishes the join in the same tick.
+        foreach (var pending in _stepping)
             if (IsCurrent(pending) && pending.Read is { IsCompleted: true } read) Loaded(pending, read);
-        }
         _stepping.Clear();
         Saves.Update(tick);
     }
@@ -293,9 +314,10 @@ public sealed class TownJoins : IDisposable
             Log($"item ids start at {ok.Value.NextId}; joins are taken");
             return;
         }
-        _idRetryAt = _tick + IdStartRetryTicks;
+        var retry = Saves.Tuning.IdStartRetryTicks;
+        _idRetryAt = _tick + retry;
         var why = result is null ? Fault(task) : result.IsOk ? $"next id {result.Value?.NextId} is out of range" : result.ToString();
-        Log($"the item id start couldn't be read ({why}); trying again in {IdStartRetryTicks} ticks, joins wait");
+        Log($"the item id start couldn't be read ({why}); trying again in {retry} ticks, joins are refused until then");
     }
 
     private void Checked(Pending pending, Task<JoinCheckResult> task)
@@ -396,6 +418,12 @@ public sealed class TownJoins : IDisposable
             Refuse(pending.PeerId, JoinRefusal.CharacterUnavailable, $"character {id}: the read doesn't match the join, or it is held already");
             return;
         }
+        // The join answer carries the name; one it can't encode would leave the player online with no answer sent.
+        if (reads.Character.Name is not { Length: > 0 } stored || Encoding.UTF8.GetByteCount(stored) > JoinResultMessage.MaxNameBytes)
+        {
+            Refuse(pending.PeerId, JoinRefusal.CharacterUnavailable, $"character {id}: its name is empty or longer than {JoinResultMessage.MaxNameBytes} bytes");
+            return;
+        }
         var playerId = _nextPlayerId++;
         if (!Saves.TryLoad(reads, _rules, _session, playerId, out var record, out var problem))
         {
@@ -471,13 +499,17 @@ public sealed class TownJoins : IDisposable
         Add(new PeerKicked(peerId, reason));
     }
 
-    // Cancelled, not disposed: a call still out may register on its token. Its late answer is never looked at.
     private bool IsCurrent(Pending pending) => _pending.TryGetValue(pending.PeerId, out var current) && ReferenceEquals(current, pending);
 
+    // A late answer is never looked at. The source is disposed once the call it serves ended, since that call may still register on its token.
     private void Drop(Pending pending)
     {
         _pending.Remove(pending.PeerId);
         pending.Cts.Cancel();
+        var call = (Task?)pending.Read ?? pending.Check;
+        if (call is null || call.IsCompleted) pending.Cts.Dispose();
+        else call.ContinueWith(static (_, cts) => ((CancellationTokenSource)cts!).Dispose(), pending.Cts, CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     // Closes the connection, so it is closing like a kicked one: a join sent before the close would otherwise be taken.

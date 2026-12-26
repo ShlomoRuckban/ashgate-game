@@ -120,6 +120,18 @@ public sealed class PeerRegistry
         return new PeerOutcome(null, new Disconnect(reason, ""), true, null) { Dropped = before };
     }
 
+    /// <summary>
+    /// The server closes a peer after its own last message (a refused join) instead of a goodbye: the peer starts leaving, so its
+    /// later packets are ignored and the leaving timeout frees it if the close never completes. False for a peer not held or
+    /// already leaving.
+    /// </summary>
+    public bool EndQuietly(int peerId, long tick)
+    {
+        if (!_peers.TryGetValue(peerId, out var peer) || peer.State == PeerState.Leaving) return false;
+        peer.Leave(tick);
+        return true;
+    }
+
     /// <summary>The ids held now, in any state.</summary>
     public IEnumerable<int> PeerIds => _peers.Keys;
 

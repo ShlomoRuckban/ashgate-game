@@ -51,7 +51,17 @@ public sealed class SessionJoinCheck : IJoinCheck
     public async Task<JoinCheckResult> CheckAsync(string sessionToken, Guid characterId, CancellationToken ct)
     {
         if (!PlayerTokenClient.IsUsableToken(sessionToken)) return JoinCheckResult.Refused(JoinRefusal.BadSession, "the token isn't one a session can have");
-        using var client = _create(sessionToken);
+        PlayerTokenClient client;
+        try
+        {
+            client = _create(sessionToken);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Only the type: a message could quote the token.
+            return JoinCheckResult.Refused(JoinRefusal.CheckUnavailable, $"the token client couldn't be made ({e.GetType().Name})");
+        }
+        using var _ = client;
         var me = await client.GetMeAsync(ct).ConfigureAwait(false);
         if (!me.IsOk) return Failed("account", me);
         var list = await client.ListCharactersAsync(ct).ConfigureAwait(false);
@@ -117,7 +127,7 @@ public sealed class MemoryJoinCheck(MemoryCharacterStore store) : IJoinCheck
                 return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.CheckUnavailable, "the account read failed: Unreachable (injected)"));
             }
             if (!PlayerTokenClient.IsUsableToken(sessionToken) || !_sessions.TryGetValue(sessionToken, out var account))
-                return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.BadSession, "the account read failed: Unauthorized"));
+                return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.BadSession, "no such session in the in-memory store"));
             return Task.FromResult(_store.CharactersOf(account.AccountId).Contains(characterId)
                 ? JoinCheckResult.Ok(account)
                 : JoinCheckResult.Refused(JoinRefusal.NotYourCharacter, $"account {account.AccountId} has no character {characterId}"));

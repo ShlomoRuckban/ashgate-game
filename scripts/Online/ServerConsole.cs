@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Ashgate.Online.Hosting;
 
 namespace Ashgate.Online;
 
@@ -22,6 +23,9 @@ public sealed class ServerConsole : IDisposable
     private readonly ManualResetEventSlim _stopped = new(false);
     private readonly Process? _parent;
     private volatile string? _stopReason;
+    private volatile string? _lastSignal;
+    private volatile string? _forceReason;
+    private int _signalCount;
 
     /// <param name="closeWaitMs">How long a Windows console close or shutdown holds the process for the clean stop.</param>
     public ServerConsole(int? parentPid, int closeWaitMs)
@@ -61,6 +65,15 @@ public sealed class ServerConsole : IDisposable
         }
     }
 
+    /// <summary>Signals received so far; one after the stop began asks to force it (a hung save can't keep the process up).</summary>
+    public int SignalCount => Volatile.Read(ref _signalCount);
+
+    /// <summary>The name of the last signal received, or null.</summary>
+    public string? LastSignal => _lastSignal;
+
+    /// <summary>Set when a Windows close or shutdown is about to end the process with the stop not done: force it now.</summary>
+    public string? ForceReason => _forceReason;
+
     /// <summary>The next line typed on standard input, if any.</summary>
     public bool TryReadLine(out string line) => _lines.TryDequeue(out line!);
 
@@ -79,10 +92,13 @@ public sealed class ServerConsole : IDisposable
         {
             return PosixSignalRegistration.Create(signal, context =>
             {
+                // Counted before the stop reason is set, so the stop that reason starts counts this signal as its own, not a second one.
+                Interlocked.Increment(ref _signalCount);
+                _lastSignal = name;
                 _stopReason ??= name;
                 context.Cancel = true;
                 // Windows ends the process once a close or shutdown handler returns, cancelled or not: hold it for the clean stop.
-                if (OperatingSystem.IsWindows() && signal is PosixSignal.SIGHUP or PosixSignal.SIGTERM) _stopped.Wait(_closeWaitMs);
+                if (OperatingSystem.IsWindows() && signal is PosixSignal.SIGHUP or PosixSignal.SIGTERM) HoldForStop(name);
             });
         }
         catch (Exception e) when (e is PlatformNotSupportedException or System.IO.IOException)
@@ -90,6 +106,15 @@ public sealed class ServerConsole : IDisposable
             Godot.GD.PushWarning($"[server] can't watch {name}: {e.GetType().Name}; stop the server with 'quit' instead");
             return null;
         }
+    }
+
+    // A stop still waiting for saves when the hold runs out is forced shortly before, so the characters it couldn't save are named.
+    private void HoldForStop(string name)
+    {
+        var lead = Math.Min(ServerConfig.CloseForceLeadMs, _closeWaitMs / 2);
+        if (_stopped.Wait(_closeWaitMs - lead)) return;
+        _forceReason ??= $"{name}: the close wait of {_closeWaitMs} ms ends";
+        _stopped.Wait(lead);
     }
 
     private void ReadInput()

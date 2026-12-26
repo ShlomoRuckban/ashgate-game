@@ -57,9 +57,13 @@ public sealed class ServerPlayer
 
     internal void Changed() => Revision++;
 
-    /// <summary>Adds EXP; any level gained reaches the equipment and the rune board at once. Returns the levels gained.</summary>
-    public int AddExp(long amount)
+    /// <summary>
+    /// Adds EXP; any level gained reaches the equipment and the rune board at once. Returns the levels gained, or null when refused:
+    /// the player is frozen for <see cref="FreezeReason.Leaving"/>, whose save is already taken, so the change would be lost.
+    /// </summary>
+    public int? AddExp(long amount)
     {
+        if (_frozen.Contains(FreezeReason.Leaving)) return null;
         var before = (Level.Level, Level.Exp);
         var gained = Level.AddExp(amount);
         if ((Level.Level, Level.Exp) != before)
@@ -73,14 +77,17 @@ public sealed class ServerPlayer
     /// <summary>
     /// Sets the level and EXP (<see cref="LevelProgress.SetLevel"/>); the equipment and the rune board take the new level at
     /// once. What else a lower level costs (the tree reset, the branch) stays with the caller, as the dev console's level command does.
+    /// False when refused, as <see cref="AddExp"/> refuses.
     /// </summary>
-    public void SetLevel(int level, long exp)
+    public bool SetLevel(int level, long exp)
     {
+        if (_frozen.Contains(FreezeReason.Leaving)) return false;
         var before = (Level.Level, Level.Exp);
         Level.SetLevel(level, exp);
-        if ((Level.Level, Level.Exp) == before) return;
+        if ((Level.Level, Level.Exp) == before) return true;
         SyncItemLevel();
         Changed();
+        return true;
     }
 
     /// <summary>

@@ -1,7 +1,7 @@
 namespace Ashgate.Online.Storage;
 
 /// <summary>
-/// The save queue's timing (data; code defaults until the server's configuration carries them). <see cref="Sanitized"/>
+/// The save queue's timing, and the town's wait between item id start reads (the server's configuration, with these defaults). <see cref="Sanitized"/>
 /// replaces a value out of range with its fallback. Ticks are the server's physics ticks, 60 per second.
 /// </summary>
 public sealed record SaveTuning
@@ -14,6 +14,8 @@ public sealed record SaveTuning
     public const int DefaultAlertAfterTries = 5;
     /// <summary>30 s (estimate): how long a stopping server waits for its queues to settle.</summary>
     public const int DefaultShutdownTimeoutTicks = 30 * 60;
+    /// <summary>5 s (estimate): the town's wait before the next item id start read after a failed one.</summary>
+    public const int DefaultIdStartRetryTicks = 5 * 60;
     public const int MaxDelayTicks = 10 * 60 * 60;
     public const int MaxTries = 1000;
 
@@ -25,6 +27,8 @@ public sealed record SaveTuning
 
     public int ShutdownTimeoutTicks { get; init; } = DefaultShutdownTimeoutTicks;
 
+    public int IdStartRetryTicks { get; init; } = DefaultIdStartRetryTicks;
+
     public SaveTuning Sanitized()
     {
         var first = Clamp(FirstResendDelayTicks, DefaultFirstResendDelayTicks, MaxDelayTicks);
@@ -34,6 +38,7 @@ public sealed record SaveTuning
             MaxResendDelayTicks = Math.Max(first, Clamp(MaxResendDelayTicks, DefaultMaxResendDelayTicks, MaxDelayTicks)),
             AlertAfterTries = Clamp(AlertAfterTries, DefaultAlertAfterTries, MaxTries),
             ShutdownTimeoutTicks = Clamp(ShutdownTimeoutTicks, DefaultShutdownTimeoutTicks, MaxDelayTicks),
+            IdStartRetryTicks = Clamp(IdStartRetryTicks, DefaultIdStartRetryTicks, MaxDelayTicks),
         };
     }
 

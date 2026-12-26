@@ -25,11 +25,15 @@ public abstract class TownJoinScenario : OnlineScenario
         s.WaitUntil(frame, "the town takes joins", RoutineBecomes(() => Server!, "joins_ready", "ok yes"), NetSeconds, setup: true);
     }
 
-    /// <summary>Seeds a character and its account's session; <paramref name="keep"/> gets the character id.</summary>
-    protected void Seed(ScenarioScript s, int frame, string account, string token, string name, int level, int items, Action<Guid> keep)
+    /// <summary>
+    /// Seeds a character and its account's session; <paramref name="keep"/> gets the character id. <paramref name="skills"/>
+    /// ("id:rank,...") and <paramref name="bar"/> ("slot:id,...") are stored as given; "-" stores none.
+    /// </summary>
+    protected void Seed(ScenarioScript s, int frame, string account, string token, string name, int level, int items, Action<Guid> keep,
+        string skills = "-", string bar = "-")
     {
         var mark = -1;
-        s.At(frame, _ => mark = AskRoutine(Server!, $"seed {account} {token} {name} {level} {items}"), $"seed {name}")
+        s.At(frame, _ => mark = AskRoutine(Server!, $"seed {account} {token} {name} {level} {items} {skills} {bar}"), $"seed {name}")
             .WaitUntil(frame, $"{name} is seeded", _ =>
             {
                 if (RoutineReply(Server!, mark, "seed") is not { } reply) return false;

@@ -60,12 +60,15 @@ public static class ServerRoutines
                 var (connected, closing) = server.TransportCounts;
                 return $"{server.Registry?.Count ?? 0} {connected} {closing}";
             },
-            // "seed <account> <token> <name> <level> <items>": stores a Warrior at <level> holding the first <items> gear items of
-            // the loaded data, owned by a new account whose session is <token>; answers "<account id> <character id>".
+            // "seed <account> <token> <name> <level> <items> [<skills> [<bar>]]": stores a Warrior at <level> holding the first
+            // <items> gear items of the loaded data, owned by a new account whose session is <token>; answers "<account id>
+            // <character id>". <skills> is "id:rank,..." stored as given (a row the load keeps as stored included), <bar> "slot:id,...".
             ["seed"] = (server, args) =>
             {
-                if (args.Length != 5 || !int.TryParse(args[3], out var level) || !int.TryParse(args[4], out var count) || count < 0)
-                    throw new ArgumentException("expected <account> <token> <name> <level> <items>");
+                if (args.Length is < 5 or > 7 || !int.TryParse(args[3], out var level) || !int.TryParse(args[4], out var count) || count < 0)
+                    throw new ArgumentException("expected <account> <token> <name> <level> <items> [<skills> [<bar>]]");
+                var skills = Pairs(args.Length > 5 ? args[5] : "", (id, rank) => new LearnedSkillState(id, int.Parse(rank), []));
+                var bar = Pairs(args.Length > 6 ? args[6] : "", (slot, id) => new SkillbarSlot(int.Parse(slot), id));
                 var (store, check) = Memory(server);
                 var gear = Items.ItemLibrary.Current.Catalog.Items.Where(i => i.Kind == ItemKind.Gear).OrderBy(i => i.Id, StringComparer.Ordinal).Take(count).ToList();
                 if (gear.Count < count) throw new ArgumentException($"the data has only {gear.Count} gear items");
@@ -73,7 +76,7 @@ public static class ServerRoutines
                 var id = Guid.NewGuid();
                 var inventory = gear.Select((g, i) => new InventorySlotState(i, new ItemState(SeedItemIds + i, g.Id, Enum.Parse<BackendRarity>(g.Rarity.ToString()), 0, 1))).ToList();
                 store.Add(new CharacterResponse(id, args[2], CharacterClass.Warrior, null, level, 0, 0, DateTimeOffset.UnixEpoch, 1),
-                    new SkillStateResponse(null, [], [], 1), new ItemStateResponse(inventory, [], [], [], null, 1));
+                    new SkillStateResponse(null, skills, bar, 1), new ItemStateResponse(inventory, [], [], [], null, 1));
                 var account = new JoinedAccount(Guid.NewGuid(), args[0], AccountRole.Player);
                 check.Add(args[1], account, [id]);
                 SeedItemIds += count;
@@ -159,6 +162,12 @@ public static class ServerRoutines
 
     // Ids above the other seeded characters' items, as the item ids a store hands out start above every stored one.
     private static long SeedItemIds = 1000;
+
+    // "a:b,c:d" as one entry per pair; "" or "-" is none.
+    private static List<T> Pairs<T>(string text, Func<string, string, T> make) =>
+        text is "" or "-"
+            ? []
+            : [.. text.Split(',').Select(p => p.Split(':') is [var a, var b] ? make(a, b) : throw new ArgumentException($"'{p}' isn't a:b"))];
 
     private static (MemoryCharacterStore Store, MemoryJoinCheck Check) Memory(TownServer server) =>
         server.MemoryStore is { } store && server.MemoryCheck is { } check

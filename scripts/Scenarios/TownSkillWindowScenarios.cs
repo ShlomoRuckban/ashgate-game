@@ -1,0 +1,57 @@
+#if DEBUG
+using System.Collections.Generic;
+using Ashgate.Characters;
+using Ashgate.Combat.Skills;
+using Ashgate.Skills;
+using Ashgate.Testing;
+using Ashgate.UI;
+
+namespace Ashgate.Scenarios;
+
+/// <summary>
+/// The skill window in town against the server's skill state: a level 5 character (4 points earned) stored with Rising
+/// Strike at rank 2 (1 point), Lunge at rank 1 (1 point) on skillbar slot 1, and Rising Slash at rank 2, which needs level
+/// 6, so the server keeps it as stored and holds its 2 points. The window shows the 0 points the server allows with the 2
+/// held, an affordable-looking Unlock stays disabled, the HUD shows the server's skillbar and the level's max MP, and a
+/// reset in the window gives back every point but the held ones.
+/// </summary>
+public sealed class TownSkillWindowHeldPointsScenario : EnterWorldScenario
+{
+    private const string Kept = "warrior.rising_slash";
+    private const string Lunge = "warrior.lunge";
+
+    public override string Name => "town_skill_window_held_points";
+
+    private static PlayerSkills Progress => PlayerController.Local!.SkillProgress!;
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "kim", "Keeper", 5, 0, skills: $"warrior.launcher:2,{Lunge}:1,{Kept}:2", bar: $"1:{Lunge},2:{Kept}");
+        EnterTown(s, 4);
+        s.Check(5, "the server kept Rising Slash as stored: not learned, its 2 points held", _ =>
+                !Progress.Tree.IsLearned(Kept) && Progress.Tree.Reserved.GetValueOrDefault(Kept) == 2 && Progress.Tree.ReservedPoints == 2)
+            .Check(5, "the points left are the server's: 4 earned, 2 spent, 2 held", _ =>
+                Progress.Level.SkillPointsEarned == 4 && Progress.Tree.PointsSpent == 2 && Progress.Tree.AvailablePoints(4) == 0)
+            .WaitUntil(5, "the skillbar HUD shows Lunge in slot 1 and slot 2 empty", ctx =>
+                SkillbarBench.Hud(ctx).Shown(1)?.SkillId == Lunge && SkillbarBench.Hud(ctx).Shown(2)?.SkillId is null, NetSeconds)
+            .WaitUntil(5, "the MP HUD shows the level 5 max MP", ctx =>
+                ctx.Tree.Root.GetNode<HpHud>("HpHud").ShownMp is { Max: var max } && max == Progress.User.Mp.Max
+                && Progress.User.Mp.MaxBonus == Progress.Level.MaxMpBonus && Progress.Level.MaxMpBonus > 0, NetSeconds)
+            .At(6, ctx => SkillWindowBench.Window(ctx).Open(), "open the skill window")
+            .WaitUntil(6, "the window shows 0 points with 2 held by stored skills", ctx =>
+                SkillWindowBench.Window(ctx).PointsLabel.Text == SkillWindow.PointsText(5, 0, 2), NetSeconds)
+            .Check(7, "Hook (level 3) can't be unlocked: the held points aren't free", ctx =>
+                SkillWindowBench.Row(ctx, "warrior.hook").UnlockButton is { Disabled: true } b && b.TooltipText == SkillWindow.Refusal(SkillTreeResult.NotEnoughPoints))
+            .Check(7, "Rising Slash waits for its level, so Unlock can't replace its stored rank 2", ctx =>
+                SkillWindowBench.Row(ctx, Kept).UnlockButton is { Disabled: true } b && b.TooltipText == SkillWindow.Refusal(SkillTreeResult.LevelTooLow))
+            .Screenshot(7, "skill_window_held")
+            .At(8, ctx => SkillWindowBench.Press(SkillWindowBench.Window(ctx).ResetButton), "reset the skills in the window")
+            .Check(9, "the reset gives back the 2 spent points but not the 2 held", ctx =>
+                SkillWindowBench.Window(ctx).PointsLabel.Text == SkillWindow.PointsText(5, 2, 2)
+                && SkillWindowBench.Window(ctx).Message.Text == "Skills reset: every point is back except the 2 held by stored skills.")
+            .Screenshot(9, "skill_window_after_reset")
+            .At(10, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+            .End(10);
+    }
+}
+#endif

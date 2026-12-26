@@ -322,9 +322,11 @@ public partial class SkillWindow : GatedPanel
     private void Reset()
     {
         if (Progress is not { } p) return;
-        Message.Text = p.Tree.Reset(RunActive, out _) == SkillTreeResult.Done
-            ? "Skills reset: every point is back."
-            : "Skills can't be reset during a dungeon run.";
+        Message.Text = p.Tree.Reset(RunActive, out _) != SkillTreeResult.Done
+            ? "Skills can't be reset during a dungeon run."
+            : p.Tree.ReservedPoints > 0
+                ? $"Skills reset: every point is back except the {p.Tree.ReservedPoints} held by stored skills."
+                : "Skills reset: every point is back.";
         PlayerController.Local?.SyncPassives();
         if (Selected is { } id && !p.Tree.IsLearned(id)) Selected = null;
         Refresh();
@@ -338,6 +340,16 @@ public partial class SkillWindow : GatedPanel
         Message.Text = result == SkillTreeResult.Done ? $"{NameOf(skillId)} {done}." : $"{NameOf(skillId)}: {Refusal(result)}.";
         Refresh();
     }
+
+    /// <summary>
+    /// The points line: the level and the points left, with the points stored skills hold when any do (skills the data can't
+    /// use yet, kept with their ranks until they fit or the player changes them). Placeholder text (PROVENANCE.md).
+    /// </summary>
+    public static string PointsText(int level, int available, int held) =>
+        held > 0 ? $"Level {level} · Skill points: {available} ({held} held by stored skills)" : $"Level {level} · Skill points: {available}";
+
+    /// <summary>Placeholder text (PROVENANCE.md).</summary>
+    public const string HeldTooltip = "Stored skills this character can't use yet keep their ranks and hold their points, also after a reset.";
 
     /// <summary>Placeholder text for a tree refusal (PROVENANCE.md).</summary>
     public static string Refusal(SkillTreeResult result) => result switch
@@ -385,7 +397,8 @@ public partial class SkillWindow : GatedPanel
         if (!ReferenceEquals(_builtFor, p)) BuildRows(p);
 
         var earned = p.Level.SkillPointsEarned;
-        PointsLabel.Text = $"Level {p.Level.Level} · Skill points: {p.Tree.AvailablePoints(earned)}";
+        PointsLabel.Text = PointsText(p.Level.Level, p.Tree.AvailablePoints(earned), p.Tree.ReservedPoints);
+        PointsLabel.TooltipText = p.Tree.ReservedPoints > 0 ? HeldTooltip : "";
         var view = SkillWindowView.Build(p.Bar, p.Level.Level, earned);
         var advanced = p.Tree.Data.AdvancedLevel;
         foreach (var section in view)

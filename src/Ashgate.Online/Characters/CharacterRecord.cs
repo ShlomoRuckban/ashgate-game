@@ -49,7 +49,17 @@ public sealed class CharacterRecord
         _keptSkills = keptSkills;
         _keptSkillbar = keptSkillbar;
         tree.ChangedByPlayer += DropKeptForSkill;
+        tree.KeptRowReleased += KeptRowReleased;
         skillbar.Assigned += DropKeptForSlot;
+    }
+
+    // Learned as stored, the row is the tree's now, and its stored slot comes back as a load would bring it; dropped, it goes.
+    private void KeptRowReleased(string skillId, bool restored)
+    {
+        if (restored)
+            foreach (var (slot, _) in _keptSkillbar.Where(k => k.Stamp == 0 && k.Slot.SkillId == skillId).ToList())
+                if (Skillbar.SkillAt(slot.Slot) is null && Skillbar.SlotOf(skillId) == 0) Skillbar.Assign(slot.Slot, skillId);
+        DropKeptForSkill(skillId);
     }
 
     // The player's own choice replaces a kept entry for good, so a later reset or clear can't bring the stored row back.

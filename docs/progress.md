@@ -57,7 +57,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - (5) `login_offline_room` checks that Offline from the select view logged out first.
   - (6) "Next up" and the PR body.
   - Red-first (logs in the worktree's `build/m8.2e2b/r1/red-first/`), each revert failing its scenario: the join timer stopping at the answer (`town_join_state_missing`); echoes allowed to activate (`login_held_enter_no_join`); the menu not closed on Enter (`town_logout`) or on Leave (`town_server_stop_returns`); Offline not logging out (`login_offline_room`); an `AlreadyJoining` refusal taken as the answer (`town_join_extra_before_answer`, at the new wait). Log out pressed outside the town isn't scenario-tested.
-  - Checks: R1_CHECKS
+  - Checks on 884c054 (changed-files 0, each its own `tools/run-locked.sh` run in order, logs in the worktree's `build/m8.2e2b/r1/`): build 0 warnings, 0 errors; import no `ERROR` lines; unit Online 1049, BackendClient 380 (1 skipped), and Combat's test host crashed after 3153 tests (`unit.log`, exit 1). Rerun once, the `SoloFreezeDensityTests` class alone failed with this PC's known `NullReferenceException` in `InputBuffer` (#297; 10 passed, 1 failed, 1 skipped, `unit-freeze-rerun.log`). This PR changes nothing under `src/Ashgate.Combat` or its tests. Scenarios 601 of 601.
 
 ## 2026-12-26: M8.2e2a The town server's joins
 

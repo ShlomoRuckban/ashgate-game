@@ -247,9 +247,19 @@ public sealed class TownJoinLiveScenario : EnterWorldScenario
             }, NetSeconds, setup: true);
         EnterTown(s, 4);
         s.Check(5, "joined the town as the new character", ctx => Connection(ctx).JoinResult is { Joined: true } r && r.CharacterId == Hero);
-        Connect(s, 5, "Intruder", c => _intruder = c);
-        Join(s, 5, () => _intruder!, AccountHost.Service.SessionToken ?? "", () => _otherCharacter);
-        s.Check(6, "a join with this session for the other account's character is refused", _ =>
+        // Under the town: the scene the scenario started in was freed when the town loaded.
+        s.At(5, ctx =>
+            {
+                _intruder = new ClientConnection { Name = "Intruder" };
+                ctx.Tree.CurrentScene!.AddChild(_intruder);
+                _intruder.ConnectTo("127.0.0.1", Server!.Port);
+            }, "connect another client")
+            .WaitUntil(5, "it is welcomed", _ => _intruder!.Status == ConnectionStatus.Connected
+                || (_intruder.Status != ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {_intruder.Status}: {_intruder.StatusText}") : false), NetSeconds);
+        s.Check(5, "a join with this account's session for the other account's character is sent", _ =>
+                _intruder!.SendJoin(AccountHost.Service.SessionToken ?? "", _otherCharacter))
+            .WaitUntil(5, "the town answered it", _ => _intruder!.JoinResult is not null, NetSeconds)
+            .Check(6, "a join with this session for the other account's character is refused", _ =>
                 _intruder!.JoinResult is { Joined: false, Refusal: JoinRefusal.NotYourCharacter })
             .Check(6, "the player is still in town", ctx => InTown(ctx) && Connection(ctx).Status == ConnectionStatus.Connected);
         WaitRoutine(s, 6, () => $"add_exp {Hero} {Exp}", r => r.StartsWith("ok ", StringComparison.Ordinal), $"the player gains {Exp} EXP");
@@ -261,8 +271,8 @@ public sealed class TownJoinLiveScenario : EnterWorldScenario
             }, "log out from the system menu")
             .WaitUntil(7, "the login view is back, logged out", ctx =>
                 CurrentScreen(ctx) is { Shown: LoginScreen.View.Login, Busy: false } screen && screen.LoginMessage.Text == "Logged out.", NetSeconds)
-            .WaitUntil(7, "the town saved the character and let it go", _ => Server!.LineWith($"character {Hero} ") is { } line
-                && line.Contains("saved and let go", StringComparison.Ordinal), NetSeconds)
+            .WaitUntil(7, "the town saved the character and let it go", _ => Server!.Lines.Any(l =>
+                l.Contains($"character {Hero} (player ", StringComparison.Ordinal) && l.EndsWith(") saved and let go", StringComparison.Ordinal)), NetSeconds)
             .At(8, _ =>
             {
                 _reader = new PlayerBackendClient(new BackendClientOptions { BaseUrl = backend });
@@ -274,7 +284,7 @@ public sealed class TownJoinLiveScenario : EnterWorldScenario
             {
                 if (_read!.Result is not { IsOk: true, Value: { } list } || list.FirstOrDefault(c => c.Id == Hero) is not { } c)
                     return false;
-                ctx.Log($"backend: {c.Name} level {c.Level} xp {c.Xp} version {c.Version}");
+                ctx.Measured($"backend lists {c.Name} at level {c.Level}, xp {c.Xp}, version {c.Version} (created at level 1, xp 0, version 1)");
                 return (c.Xp > 0 || c.Level > 1) && c.Version > 1;
             })
             .At(9, _ => _deletes = Task.WhenAll(_reader!.DeleteCharacterAsync(Hero), _other!.DeleteCharacterAsync(_otherCharacter)), "delete both characters")

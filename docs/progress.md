@@ -5,7 +5,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 ## Next up
 
 - **M8: Online is planned** (M8.0, #39, PR #273 merged): `plan/M8-online.md`, 38 tasks in four orchestrator chats (its "Chat split"), started with `/run-milestone M8`. PR #248 (the contract refresh M8.2a needed) is merged.
-  - **Next:** M8.2e2 was split in two (plan, "M8.2e2", "Split"): M8.2e2a the town server's joins (#304) is merged (PR #309, e0cbef1; its worktree is removed); see "2026-12-26: M8.2e2a The town server's joins" below. M8.2e2b is split in two as well (plan, "M8.2e2b", "Split"): M8.2e2b1 the town scene and Enter world (#308) is merged (PR #312; see "2026-12-26: M8.2e2b1 The town scene and Enter world" below). Remove its worktree `.claude/worktrees/agent-a1a984368ad7f9c07` and its branches (`feat/m8.2e2b-town-scene-enter-world`, `worktree-agent-a1a984368ad7f9c07`). Next are M8.2e3 (#305) and M8.2e2b2 the skill window against the server's skill state (#311), both of which depend only on M8.2e2b1 and can run side by side, and M8.3a (#42) and M8.10b (#272) once all of M8.2e is merged. Every M8.6 task after M8.6a still waits on plan question 1 (#260), and M8.9b on backend BE-4.
+  - **Next:** M8.2e2 was split in two (plan, "M8.2e2", "Split"): M8.2e2a the town server's joins (#304) is merged (PR #309, e0cbef1; its worktree is removed); see "2026-12-26: M8.2e2a The town server's joins" below. M8.2e2b is split in two as well (plan, "M8.2e2b", "Split"): M8.2e2b1 the town scene and Enter world (#308) is merged (PR #312; see "2026-12-26: M8.2e2b1 The town scene and Enter world" below). Remove its worktree `.claude/worktrees/agent-a1a984368ad7f9c07` and its branches (`feat/m8.2e2b-town-scene-enter-world`, `worktree-agent-a1a984368ad7f9c07`). M8.2e3 (#305) has its PR open (see "2026-12-26: M8.2e3 Replacing joins, bot logins and the live check" below). M8.2e2b2 the skill window against the server's skill state (#311) runs side by side with it. Next are M8.3a (#42) and M8.10b (#272) once all of M8.2e is merged. Every M8.6 task after M8.6a still waits on plan question 1 (#260), and M8.9b on backend BE-4.
   - **Plan's first chat of tasks** (in progress). Merged: M8.2a (PR #281, f1c4b77), M8.1a (PR #280, df782e4), M8.2b (PR #283, 61b66c1), M8.2d (PR #282, 75b0db3), M8.10a (PR #286, e6968c3), M8.2c (PR #287, 89b0706), M8.1b (PR #284, c447da6, `OnlineProtocol.Version` 7) and M8.1c (#274, PR #298, bots and network conditions; no codec change, the version stays 7) and M8.2e1 (#253, PR #306, join rules, `OnlineProtocol.Version` 8) and M8.2e2a (#304, the town server's joins; no codec change, the version stays 8) and M8.2e2b1 (#308, PR #312, the town scene and Enter world). M8.2e is split into M8.2e1 (merged; see "2026-12-26: M8.2e1 Join rules" below), M8.2e2a (merged, PR #309, e0cbef1), M8.2e2b1 (merged, PR #312), M8.2e2b2 (#311) and M8.2e3 (#305). Not started: M8.2e2b2, M8.2e3, and M8.3a (#42, after M8.2e).
   - **Bug fixes outside the plan:** M8.12 data version mismatch (#300, PR #301, 86d3315) is merged; M8.13 the mismatch's unexplained cause (#302) still waits for a repeat in CI.
   - **Later chats' tasks run early** (the plan allows tasks whose dependencies are merged): M8.3b chat rules (#255, PR #289, 4cb2b69), M8.5a dungeon instance rules (#44, PR #290, ed2a211), M8.7a trade rules (#46, PR #292, 639977e) and M8.4a party rules (#43, PR #291, ee9f85c) are merged. M8.3c, M8.5b, M8.4b and M8.7b build on them.
@@ -34,6 +34,39 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - What M4 delivered: enemy life, death, poise and reactions; telegraph zones (circle, ring, rectangle, cone; red guardable, orange not); the grunt, ranged and heavy enemies driven by an engine-free brain; rooms that seal and spawn waves; a five-room dungeon reached through the test room's archway; a mid-boss and a three-phase final boss with a load-time avoidability check; player HP, deaths and 3 revives per run; run grades with a badge and a results or run failed screen; a stacked input gate for UI panels. Screenshots: `docs/screenshots/m4.*.png`.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
+
+## 2026-12-26: M8.2e3 Replacing joins, bot logins and the live check
+
+- **Protocol 9:** `DisconnectReason.SaveRefused` and `JoinRefusal.CantBeSaved` are new. #311 runs in parallel: whichever of the two merges second bumps `OnlineProtocol.Version` again if both change it.
+- **Replacing joins** (`TownJoins`): the newest join *sent* wins. An older join of the same account is refused `Replaced`, never attached, when its check finishes in the same `Update` as a newer one's or after a newer one went online (`TownLease.JoinArrival`; two unit tests).
+- **Join caps** (`Town/JoinLimits.cs`, server keys `max_pending_joins` 16, `joins_per_address` 10 and `join_window_ticks` 600): a town-wide cap on join checks in flight, and a join rate limit per peer address. A join refused at a cap gets `CheckUnavailable` and its connection is closed; the first refusal is logged and the rest are counted in one line a second.
+- **A write the backend always refuses:** a 400, 413 or 422 answer, or an item write too big to send, is `SaveAlertKind.Rejected`. The player gets the `SaveRefused` goodbye, and the log says the backend refuses this data on every try. A character whose kept rows already break `BackendLimits` is refused `CantBeSaved` at load, and nothing is held.
+- **Client retries** (`Sessions/JoinRetry.cs`, `LoginScreen`):
+  - 3 attempts per Enter world press, after 1 s and then 2 s.
+  - Retried: a server that can't be reached; a `ServerShutdown`, `ServerFull` or `HandshakeTimeout` goodbye before the town loads; a `ServerStarting`, `ServerStopping`, `CheckUnavailable` or `CharacterUnavailable` refusal.
+  - Never retried: `ReplacedByNewerJoin`, `Replaced`, version refusals, join timeouts or lost links.
+  - `LoginScreen._ExitTree` quits a join that is still out.
+- **Data refusal warnings** (`Diagnostics/DataRefusalWarnings.cs`): capped on the client too. On the server the budget is per peer address (2 versions from one address, 8 per window). The client's line names the version its hello carried.
+- **Other fixes:**
+  - `backend_url` in `user://online.json` comes before the project setting.
+  - "Waiting for the saves of N" counts only leaving leases.
+  - The force-close line is logged only for a connection ENet held.
+  - `town_stop_forced` and `town_stop_waits_for_saves` use `save_shutdown_timeout_ticks` 36000.
+  - `online_bot_delay` drops its check on the difference between the medians.
+  - `data_files_stay_loaded` runs in the test room and checks every cached config file.
+- **Harness:**
+  - The `login_join` bot logs in on the game's login screen and presses Enter world.
+  - A `signal <name>` stdin line lets a bot waiting in `WaitForSignal` go on.
+  - A throwing `BetweenFrames` handler fails a bot.
+  - New server routines `seed_alt` and `fail_checks`.
+  - Child processes write `<kind>-<pid>.log` to `ASHGATE_CHILD_LOG_DIR`. `run-scenarios.sh` shows their last 100 lines on a timeout or crash, all child lines for the first 2 failures and only the last 20 after that, and each ERROR line once.
+- **Scenarios:**
+  - `town_join_replaced`: same character, no new read, the first game doesn't join again.
+  - `town_join_replaced_other_character`: writes held; the first character's save is pending and it is taken back with no read; the bot doesn't join again.
+  - `town_join_retry`: one failed check, then a join on attempt 2.
+  - `town_join_live`: skipped unless `ASHGATE_BACKEND_URL` and `ASHGATE_BACKEND_SERVER_KEY` are set.
+- **Checks:** CHECKS_PROGRESS
+- **#305 hand-offs left:** listed with their reasons in the PR body (stop and console handling, the questions on #52, join churn beyond the per-address limit, later tasks' items, the small client lows and test gaps).
 
 ## 2026-12-26: M8.2e2b1 The town scene and Enter world
 

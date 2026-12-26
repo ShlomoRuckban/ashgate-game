@@ -103,8 +103,8 @@ public sealed class TownJoinServerScenario : TownJoinScenario
     public override void Build(ScenarioScript s)
     {
         StartTown(s, 0);
-        s.Check(1, "the server boot skipped the login screen", _ => Server!.LineWith(LoginScreen.ServerSkipLine) is not null
-            && Server.LineWith("login screen ready") is null);
+        s.WaitUntil(1, "the server boot skipped the login screen", _ => Server!.LineWith(LoginScreen.ServerSkipLine) is not null, NetSeconds)
+            .Check(1, "the server's login screen never got ready", _ => Server!.LineWith("login screen ready") is null);
         Seed(s, 1, "ann", Token, "Hero", 7, 2, id => _hero = id);
         Connect(s, 2, "Client", c => _client = c);
         Join(s, 3, () => _client!, Token, () => _hero);
@@ -114,10 +114,10 @@ public sealed class TownJoinServerScenario : TownJoinScenario
             .Check(5, "the skill state says level 7", _ => _client!.OwnSkills!.Level == 7)
             .Check(5, "the item state lists the two items and no chest", _ => _client!.OwnItems!.Bag.Count == 2 && _client.OwnItems.ChestCount == 0)
             .Check(5, "the client is still connected", _ => _client!.Status == ConnectionStatus.Connected)
-            .Check(5, "the server logged the town join", _ => Server!.LineWith("joined the town as player") is not null)
+            .WaitUntil(5, "the server logged the town join", _ => Server!.LineWith("joined the town as player") is not null, NetSeconds)
             .At(5, _ => _client!.SendJoinAgainForTest(Token, _hero), "send a second join on the joined connection anyway")
             .WaitUntil(5, "the client heard the town's refusal of it", _ => _client!.IgnoredJoinAnswers == 1, NetSeconds)
-            .Check(6, "the town refused it and kept the connection", _ => Server!.LineWith("join refused (AlreadyJoining), connection kept") is not null)
+            .WaitUntil(6, "the town refused it and kept the connection", _ => Server!.LineWith("join refused (AlreadyJoining), connection kept") is not null, NetSeconds)
             .Check(6, "the client ignored it: still joined as Hero and connected", _ => _client!.JoinResult is { Joined: true, CharacterName: "Hero" }
                 && _client.Status == ConnectionStatus.Connected);
         WaitLeases(s, 6, "1 0 0 0 0", "the town holds one online lease");
@@ -188,7 +188,7 @@ public sealed class TownDisconnectSavedScenario : TownJoinScenario
         WaitLeases(s, 7, "0 0 0 0 0", "the player left and its lease ended");
         WaitRoutine(s, 8, () => $"store {_hero}", r => r.Split(' ') is ["ok", var v, "7", "10", "2"] && uint.TryParse(v, out var version) && version > _loadVersion,
             "the leave save stored the 10 EXP with a version above the load's, keeping level 7 and the two items");
-        s.Check(9, "the server logged the save", _ => Server!.LineWith("saved and let go") is not null)
+        s.WaitUntil(9, "the server logged the save", _ => Server!.LineWith("saved and let go") is not null, NetSeconds)
             .End(9);
     }
 }
@@ -223,7 +223,7 @@ public sealed class TownStopForcedScenario : TownJoinScenario
             .At(8, _ => Server!.Send("quit"), "quit again")
             .WaitUntil(8, "the server exited", _ => !Server!.Running, NetSeconds)
             .Check(9, "it exited with the forced code", _ => Server!.ExitCode == TownServer.ForcedExitCode)
-            .Check(9, "it named the character that may not be saved", _ => Server!.LineWith("stop forced") is { } line && line.Contains(_hero.ToString()))
+            .WaitUntil(9, "it named the character that may not be saved", _ => Server!.LineWith("stop forced") is { } line && line.Contains(_hero.ToString()), NetSeconds)
             .End(9);
     }
 }
@@ -259,7 +259,8 @@ public sealed class TownStopWaitsForSavesScenario : TownJoinScenario
         // Sent without waiting for the answer: the server may exit right after it.
         s.At(8, _ => AskRoutine(Server!, "release_writes"), "the store lets the writes through")
             .WaitUntil(9, "the server exited", _ => !Server!.Running, NetSeconds)
-            .Check(10, "it stopped cleanly", _ => Server!.ExitCode == 0 && Server.Lines.Contains(TownServer.StoppedLine))
+            .Check(10, "it exited with code 0", _ => Server!.ExitCode == 0)
+            .WaitUntil(10, "it printed the stopped line", _ => Server!.Lines.Contains(TownServer.StoppedLine), NetSeconds)
             .Check(10, "it gave no not-saved notice", _ => Server!.LineWith(TownServer.NotSavedLine) is null)
             .End(10);
     }
@@ -285,8 +286,9 @@ public sealed class TownStopSaveTimeoutScenario : TownJoinScenario
         WaitRoutine(s, 4, () => "hold_writes", r => r == "ok holding", "the store holds every write");
         s.At(5, _ => Server!.Send("quit"), "quit once")
             .WaitUntil(5, "the server exited by itself", _ => !Server!.Running, NetSeconds)
-            .Check(6, "it stopped cleanly", _ => Server!.ExitCode == 0 && Server.Lines.Contains(TownServer.StoppedLine))
-            .Check(6, "it gave the not-saved notice for the character", _ => Server!.LineWith(TownServer.NotSavedLine) is { } line && line.Contains(_hero.ToString()))
+            .Check(6, "it exited with code 0", _ => Server!.ExitCode == 0)
+            .WaitUntil(6, "it printed the stopped line", _ => Server!.Lines.Contains(TownServer.StoppedLine), NetSeconds)
+            .WaitUntil(6, "it gave the not-saved notice for the character", _ => Server!.LineWith(TownServer.NotSavedLine) is { } line && line.Contains(_hero.ToString()), NetSeconds)
             .Check(6, "it wasn't forced", _ => Server!.LineWith("stop forced") is null)
             .End(6);
     }
@@ -319,11 +321,11 @@ public sealed class TownJoinFloodScenario : TownJoinScenario
             }, $"send {Extra} extra joins in one frame")
             .WaitUntil(5, "the server closed the connection", _ => _client!.Status is not ConnectionStatus.Connected, NetSeconds);
         WaitLeases(s, 6, "0 0 0 0 0", "the player left and its lease ended");
-        s.Check(7, "the last answered extra join closed the connection", _ => Server!.LineWith($"more than {TownJoins.MaxExtraJoins} extra joins") is not null)
+        s.WaitUntil(7, "the last answered extra join closed the connection", _ => Server!.LineWith($"more than {TownJoins.MaxExtraJoins} extra joins") is not null, NetSeconds)
             .Check(7, $"the server logged {TownJoins.MaxExtraJoins + 2} lines at most about the extra joins", _ =>
                 Server!.CountLinesWith("join refused (AlreadyJoining)") + Server.CountLinesWith("join ignored") <= TownJoins.MaxExtraJoins + 2)
             .Check(7, "the client got a few answers at most", _ => _client!.IgnoredJoinAnswers <= TownJoins.MaxExtraJoins + 1)
-            .Check(7, "the player was let go after its save", _ => Server!.LineWith("saved and let go") is not null);
+            .WaitUntil(7, "the player was let go after its save", _ => Server!.LineWith("saved and let go") is not null, NetSeconds);
         WaitRoutine(s, 8, () => "leftovers", r => r == "ok 0 0 0", "the server holds no connection");
         s.End(9);
     }

@@ -44,10 +44,12 @@ The seventh M8 task chat stopped close to its context limit (no compaction), at 
   - The PR edits "Next up" in this file too: merge `origin/dev` into it after this handover PR merges.
 - **Posted on #52 this chat:** M8.1c's seven working assumptions; M8.2e1's ten working assumptions (assumption 11, a tree reset keeps rows kept as stored, is in the PR body but not posted yet: post it once #306 is approved); and designer questions from M8.12 (hold the M8 release until #302 explains the mismatch), M8.2e1 (the "progress can't be saved" goodbye, Held characters locked until restart, the held and refunded skill points, the reset keeping kept rows, the session token over plain ENet). None blocks.
 - **Hand-offs posted this chat:** low review items from #301 and #298 on #253 (each is now an M8.2e2 or M8.2e3 bullet, or a ledger row, in #306), and #306's plan-reviewer round 3 nits on #304 (the logout path, the shutdown `Update` loop, the branch clear using the data's advanced level, the stored limits' source). A `CacheMode.IgnoreDeep` lead is on #302.
+- **Split not yet on dev:** the M8.2e1/e2/e3 split is in #306's plan file and the #253 comment only; `docs/plan/M8-online.md` on dev shows it once #306 merges.
 - **Ready next:** after #306 merges, M8.2e2 (#304); then M8.2e3 (#305), M8.3a (#42) and M8.10b (#272), checking each one's `Depends on` line against the split. M8.13 (#302) still waits for a repeat in CI.
 - **Protocol version:** dev is at 7; #306 takes 8.
 - **Card states:** #253 In Review; #304, #305 and #302 Todo; #274 and #300 Done.
 - **Run notes:** a test-runner stopped while waiting on the lock or on CI leaves nothing behind (checked each time with `ps`). A PR body or title edit doesn't change the head, so its CI still counts. pr-reviewer blocks when the body has no test-runner verdict for the head, so record it there before pr-reviewer runs.
+- **Review of this handover PR (#307):** on c224926, test-runner PASS (CI run 51881083222 green, 583 of 583 scenarios; local build, unit tests, import and smoke run passed); plan-reviewer READY (every claim checked against git and GitHub; it asked for this review line and the note that the split isn't on dev yet, both added); designer not run (docs only, no feature to break).
 
 ## 2026-12-25: M8.1c Bots and network conditions for online scenarios
 

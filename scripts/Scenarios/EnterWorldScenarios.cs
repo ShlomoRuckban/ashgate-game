@@ -63,16 +63,25 @@ public sealed class TownJoinEnterWorldScenario : EnterWorldScenario
 {
     private int _itemReads;
     private long _playerId;
+    private Guid _other;
+    private ClientConnection? _bot;
 
     public override string Name => "town_join";
 
     public override void Build(ScenarioScript s)
     {
         SetUpAndLogIn(s, "ann", "Hero", 7, 2);
+        // Another player joins and leaves first, so the hero's server id isn't the offline player's 1.
+        Seed(s, 4, "zed", "token_town_join_zed", "Other", 1, 0, id => _other = id);
+        Connect(s, 4, "Other", c => _bot = c);
+        Join(s, 4, () => _bot!, "token_town_join_zed", () => _other);
+        s.Check(4, "the other player took player id 1", _ => _bot!.JoinResult is { Joined: true, PlayerId: 1 })
+            .At(4, _ => _bot!.Quit(), "the other player leaves");
+        WaitLeases(s, 4, "0 0 0 0 0", "the other player's lease ended");
         s.At(4, _ => _itemReads = Fake.Calls(FakeAccountService.Items), "count the item reads before Enter world");
         EnterTown(s, 4);
         s.Check(5, "joined as Hero under a server player id", ctx =>
-                Connection(ctx).JoinResult is { Joined: true, PlayerId: >= 1, CharacterName: "Hero" } r && r.CharacterId == Hero && (_playerId = r.PlayerId) > 0)
+                Connection(ctx).JoinResult is { Joined: true, PlayerId: 2, CharacterName: "Hero" } r && r.CharacterId == Hero && (_playerId = r.PlayerId) > 0)
             .Check(5, "the local player plays under the server's player id", _ => PlayerController.Local!.PlayerId == _playerId)
             .Check(5, "the player's record is the server's: level 7", _ => PlayerController.Local!.SkillProgress?.Level.Level == 7)
             .WaitUntil(5, "the level HUD shows level 7", ctx => ctx.Tree.Root.GetNode<LevelHud>("LevelHud").Shown?.Level == 7, NetSeconds)

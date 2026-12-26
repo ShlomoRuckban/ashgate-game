@@ -127,6 +127,48 @@ public sealed class TownJoinServerScenario : TownJoinScenario
 }
 
 /// <summary>
+/// A second join sent right behind the first, while the town still checks the first: the town refuses the second with
+/// <see cref="JoinRefusal.AlreadyJoining"/> before it answers the first, and the client never takes that refusal as its answer.
+/// </summary>
+public sealed class TownJoinExtraBeforeAnswerScenario : TownJoinScenario
+{
+    private const string Token = "token_town_extra_ann";
+    private Guid _hero;
+    private ClientConnection? _client;
+    private bool _sawRefusal;
+
+    public override string Name => "town_join_extra_before_answer";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0);
+        Seed(s, 1, "ann", Token, "Eager", 3, 0, id => _hero = id);
+        Connect(s, 2, "Client", c => _client = c);
+        WaitRoutine(s, 2, () => "hold_checks", r => r == "ok holding", "the town's join checks wait");
+        s.Check(3, "the join is sent", _ => _client!.SendJoin(Token, _hero))
+            .At(3, _ => _client!.SendJoinAgainForTest(Token, _hero), "send a second join right behind it")
+            .WaitUntil(3, "the server refused the second join and kept the connection", _ =>
+                Server!.LineWith("join refused (AlreadyJoining), connection kept") is not null, NetSeconds);
+        WaitRoutine(s, 3, () => "release_checks", r => r == "ok released", "the join checks answer");
+        s.WaitUntil(4, "the client heard both answers", _ =>
+            {
+                if (_client!.JoinResult is { Joined: false }) _sawRefusal = true;
+                return _client.JoinResult is { Joined: true } && _client.IgnoredJoinAnswers == 1;
+            }, NetSeconds)
+            .WaitUntil(4, "the server logged the join", _ => Server!.LineWith("joined the town as player") is not null, NetSeconds)
+            .Check(5, "the town refused the second join before it answered the first", _ =>
+                Server!.Lines.ToList() is var lines
+                && lines.FindIndex(l => l.Contains("join refused (AlreadyJoining)", StringComparison.Ordinal))
+                    < lines.FindIndex(l => l.Contains("joined the town as player", StringComparison.Ordinal)))
+            .Check(5, "the client never held the refusal as its join answer", _ => !_sawRefusal)
+            .Check(5, "the client is joined as Eager and connected", _ =>
+                _client!.JoinResult is { Joined: true, CharacterName: "Eager" } && _client.Status == ConnectionStatus.Connected);
+        WaitLeases(s, 5, "1 0 0 0 0", "the town holds one online lease");
+        s.End(6);
+    }
+}
+
+/// <summary>
 /// A join for another account's character is refused (the check faked like the backend's) with nothing read, the server
 /// closes the connection, and the town hears that close: no lease, no join pending and no connection it still waits for.
 /// </summary>

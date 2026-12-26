@@ -138,6 +138,17 @@ public static class ServerRoutines
                 Memory(server).Store.ReleaseHeld();
                 return "released";
             },
+            // Every later join check waits until "release_checks".
+            ["hold_checks"] = (server, _) =>
+            {
+                Memory(server).Check.HoldChecks();
+                return "holding";
+            },
+            ["release_checks"] = (server, _) =>
+            {
+                Memory(server).Check.ReleaseHeld();
+                return "released";
+            },
         };
 
     // Ids above the other seeded characters' items, as the item ids a store hands out start above every stored one.

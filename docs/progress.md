@@ -62,7 +62,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - (1) `login_held_enter_no_join` now proves the echo filter is what blocks: after the echoes, a fresh Enter press enters the world as Hero, and after that join fails to connect (a closed port), a double-click on Hero's row enters it again. That also covers the M8.2d hand-off "double-click or Enter on a character enters the world". Red-first (`build/m8.2e2b/r2/red-first/`): activation blocked entirely fails at the fresh-press check; echoes allowed still fail the no-join check.
   - (2) The `HeldUntilRestart` text no longer blames the account (the town holds the lease per character): "This character's last save didn't go through, so it can't join until the server restarts. Another character can." PROVENANCE matches. No unit test pins the text.
   - (3) `town_logout` checks the menu is open at frame 4 (without Log out) before Enter world, and after the return reopens it on the login screen and checks Log out is hidden. `town_server_stop_returns` checks the menu is open in town, with Log out, before the stop.
-  - Checks: R2_CHECKS
+  - Checks: Checks on fb227ee (changed-files 0, each its own `tools/run-locked.sh` run in order, logs in the worktree's `build/m8.2e2b/r2/`): build 0 warnings, 0 errors; import no `ERROR` lines; unit Online 1049, BackendClient 380 (1 skipped), Combat 3158 (1 skipped); scenarios 601 of 601.
 
 ## 2026-12-26: M8.2e2a The town server's joins
 

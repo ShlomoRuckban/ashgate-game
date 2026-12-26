@@ -335,11 +335,36 @@ public partial class SkillWindow : GatedPanel
     private void Act(string skillId, System.Func<PlayerSkills, SkillTreeResult> action, string done)
     {
         if (Progress is not { } p) return;
-        var result = action(p);
+        // A prerequisite's rank can take a kept row's held points, which lets that row go; the player is told which.
+        var heldBefore = new Dictionary<string, int>(p.Tree.Reserved);
+        var letGo = new List<string>();
+        void OnReleased(string id, bool restored)
+        {
+            if (!restored) letGo.Add(id);
+        }
+        p.Tree.KeptRowReleased += OnReleased;
+        SkillTreeResult result;
+        try
+        {
+            result = action(p);
+        }
+        finally
+        {
+            p.Tree.KeptRowReleased -= OnReleased;
+        }
         PlayerController.Local?.SyncPassives();
         Message.Text = result == SkillTreeResult.Done ? $"{NameOf(skillId)} {done}." : $"{NameOf(skillId)}: {Refusal(result)}.";
+        foreach (var id in letGo)
+            Message.Text += " " + LetGoText(NameOf(id), StoredRank(p.Tree, id, heldBefore.GetValueOrDefault(id)));
         Refresh();
     }
+
+    /// <summary>The message for a kept row a prerequisite's rank let go. Placeholder text (PROVENANCE.md).</summary>
+    public static string LetGoText(string name, int storedRank) => $"{name}'s stored rank {storedRank} was let go: its points are free again.";
+
+    // A kept row holds its ranks' points, a basic-set skill's rank 1 being free.
+    private static int StoredRank(SkillTree tree, string id, int held) =>
+        held / System.Math.Max(1, tree.Data.PointsPerRank) + (tree.SkillOf(id)?.Role == SkillRole.BasicSet ? 1 : 0);
 
     /// <summary>
     /// The points line: the level and the points left, with the points stored skills hold when any do (skills the data can't

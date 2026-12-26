@@ -54,4 +54,36 @@ public sealed class TownSkillWindowHeldPointsScenario : EnterWorldScenario
             .End(10);
     }
 }
+
+/// <summary>
+/// A prerequisite's rank-up that takes a kept row's held points says so: a level 6 character (5 points earned) stored with
+/// Rising Strike at rank 1 and Rising Slash at rank 5, which needs Rising Strike at rank 2, so every point is held and none
+/// is free. Ranking Rising Strike up uses Rising Slash's points, which lets that row go, and the window names it.
+/// </summary>
+public sealed class TownSkillWindowLetGoScenario : EnterWorldScenario
+{
+    private const string Kept = "warrior.rising_slash";
+    private const string Launcher = "warrior.launcher";
+
+    public override string Name => "town_skill_window_let_go";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "lee", "Lender", 6, 0, skills: $"{Launcher}:1,{Kept}:5");
+        EnterTown(s, 4);
+        s.At(5, ctx => SkillWindowBench.Window(ctx).Open(), "open the skill window")
+            .WaitUntil(5, "the window shows 0 points with 5 held", ctx =>
+                SkillWindowBench.Window(ctx).PointsLabel.Text == SkillWindow.PointsText(6, 0, 5), NetSeconds)
+            .Check(6, "Rising Strike can still rank up, with Rising Slash's held points", ctx =>
+                SkillWindowBench.Row(ctx, Launcher).RankUpButton is { Disabled: false })
+            .At(6, ctx => SkillWindowBench.Press(SkillWindowBench.Row(ctx, Launcher).RankUpButton), "rank Rising Strike up")
+            .Check(7, "the message names Rising Slash and its stored rank 5", ctx =>
+                SkillWindowBench.Window(ctx).Message.Text.Contains(SkillWindow.LetGoText(SkillCatalog.Current.NameOf(Kept), 5), System.StringComparison.Ordinal))
+            .Check(7, "4 points are free and none held", ctx =>
+                SkillWindowBench.Window(ctx).PointsLabel.Text == SkillWindow.PointsText(6, 4, 0))
+            .Screenshot(7, "skill_window_let_go")
+            .At(8, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+            .End(8);
+    }
+}
 #endif

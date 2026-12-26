@@ -51,6 +51,8 @@ public partial class LoginScreen : CanvasLayer
     private bool _joinAsked;
     private double _activationGraceLeft;
     private bool _inputEcho;
+    private bool _inputDoubleClick;
+    private bool _listClickedFirst;
 
     public LineEdit NameField { get; } = new() { Name = "NameField", PlaceholderText = "Account name", MaxLength = 16 };
     public Button LoginButton { get; } = new() { Name = "LoginButton", Text = "Log in" };
@@ -223,6 +225,7 @@ public partial class LoginScreen : CanvasLayer
         AccountLabel.Text = $"Account: {account.Name}";
         SelectMessage.Text = "";
         _goneRefreshed.Clear();
+        _listClickedFirst = false;
         _activationGraceLeft = double.IsFinite(ActivationGraceSeconds) && ActivationGraceSeconds >= 0 ? ActivationGraceSeconds : DefaultActivationGraceSeconds;
         FillList(characters, null);
         FocusLater(_characters.Count > 0 ? CharacterList : NewNameField, View.Select);
@@ -483,6 +486,7 @@ public partial class LoginScreen : CanvasLayer
             case Online.Protocol.JoinRefusal.BadSession:
                 EndJoin("");
                 ShowLogin(LogInAgainText);
+                _ = DropSession();
                 return;
             case Online.Protocol.JoinRefusal.NotYourCharacter or Online.Protocol.JoinRefusal.CharacterGone:
                 // Deleted elsewhere: the list says what is left.
@@ -492,6 +496,25 @@ public partial class LoginScreen : CanvasLayer
             default:
                 EndJoin(Online.Sessions.ConnectionText.JoinRefused(refusal));
                 return;
+        }
+    }
+
+    // The town says the session is no good: log it out (the answer doesn't matter), so the login view holds none. Busy
+    // meanwhile, so a new login can't be logged out by it.
+    private async System.Threading.Tasks.Task DropSession()
+    {
+        SetBusy(true);
+        try
+        {
+            var result = await Service.LogoutAsync(CancellationToken.None);
+            if (!result.IsOk) Log("logout", result);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            if (IsInstanceValid(this) && IsInsideTree()) SetBusy(false);
         }
     }
 
@@ -512,13 +535,27 @@ public partial class LoginScreen : CanvasLayer
         CharacterList.FocusMode = locked ? Control.FocusModeEnum.None : Control.FocusModeEnum.All;
     }
 
-    // _Input sees each event before the GUI does, so this is the event that activated the list.
-    public override void _Input(InputEvent @event) => _inputEcho = @event.IsEcho();
+    // _Input sees each event before the GUI does, so these describe the event that activated the list.
+    public override void _Input(InputEvent @event)
+    {
+        _inputEcho = @event.IsEcho();
+        if (@event is not InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } press)
+        {
+            if (@event is InputEventKey) _inputDoubleClick = false;
+            return;
+        }
+        _inputDoubleClick = press.DoubleClick;
+        if (!press.DoubleClick) _listClickedFirst = OnList(press.Position);
+    }
+
+    private bool OnList(Vector2 viewportPosition) =>
+        new Rect2(Vector2.Zero, CharacterList.Size).HasPoint(CharacterList.GetGlobalTransformWithCanvas().AffineInverse() * viewportPosition);
 
     private void OnCharacterActivated(long index)
     {
-        // ItemList activates on key repeats too (Godot 4.8 item_list.cpp): only a fresh press enters the world.
-        if (_inputEcho || _activationGraceLeft > 0 || Busy || index < 0 || index >= _characters.Count || Selected?.Id != _characters[(int)index].Id) return;
+        // ItemList activates on key repeats too (Godot 4.8 item_list.cpp): only a fresh press enters the world. It also
+        // takes any press flagged as a double-click, so the pair's first click must have landed on the list since it showed.
+        if (_inputEcho || (_inputDoubleClick && !_listClickedFirst) || _activationGraceLeft > 0 || Busy || index < 0 || index >= _characters.Count || Selected?.Id != _characters[(int)index].Id) return;
         OnEnterWorldPressed();
     }
 

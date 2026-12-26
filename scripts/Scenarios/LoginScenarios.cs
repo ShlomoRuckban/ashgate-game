@@ -313,13 +313,39 @@ public sealed class LoginHeldEnterNoJoinScenario : Scenario
         && screen.CharacterList.MouseFilter == Control.MouseFilterEnum.Stop;
 
     // A press and release at the middle of row 0; the second press of a double-click carries DoubleClick.
-    private static void DoubleClickRow0(ScenarioContext ctx, bool doubleClick)
+    public static void DoubleClickRow0(ScenarioContext ctx, bool doubleClick)
     {
         var list = LoginSteps.Screen(ctx).CharacterList;
         var at = list.GetGlobalTransformWithCanvas() * list.GetItemRect(0).GetCenter();
         Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, DoubleClick = doubleClick, Position = at, GlobalPosition = at });
         Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = at, GlobalPosition = at });
     }
+}
+
+/// <summary>
+/// The second click of a double-click whose first click came before the select view showed (mashing the mouse while sent
+/// back from the town): it lands on Hero's row flagged as a double-click, well past the grace, and enters nothing.
+/// </summary>
+public sealed class SelectIgnoresCarriedDoubleClickScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "select_ignores_carried_double_click";
+
+    public override void Build(ScenarioScript s) => s
+        .At(0, _ =>
+        {
+            _fake = LoginSteps.Use(new FakeAccountService());
+            _fake.Seed("tester", "Hero");
+        }, "use the fake backend, answering at once")
+        .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in")
+        .WaitUntil(1, "the select view shows Hero, not busy", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected.Name: "Hero" }, 5, setup: true)
+        .At(21, ctx => LoginHeldEnterNoJoinScenario.DoubleClickRow0(ctx, true), "only the double-click press on Hero's row, and its release")
+        .Check(23, "no join", ctx => LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null })
+        .Check(23, "no connect was attempted", ctx =>
+            (Online.WorldEntry.Connection(ctx.Tree) ?? throw new ScenarioSetupError("no OnlineConnection autoload")).Status == Online.ConnectionStatus.Idle)
+        .End(23);
 }
 
 /// <summary>Item reads happen only on the select screen: one per selection, and Enter world cancels the one out and

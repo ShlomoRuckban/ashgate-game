@@ -32,10 +32,11 @@ public abstract class EnterWorldScenario : TownJoinScenario
     /// Starts the town, seeds <paramref name="name"/> on it for <paramref name="account"/>, lists it in the fake account
     /// (<paramref name="listedId"/>, or the seeded id), points Enter world at the server, logs in and waits for the select view.
     /// </summary>
-    protected void SetUpAndLogIn(ScenarioScript s, string account, string name, int level, int items, Func<Guid>? listedId = null)
+    protected void SetUpAndLogIn(ScenarioScript s, string account, string name, int level, int items, Func<Guid>? listedId = null,
+        string? serverToken = null)
     {
         StartTown(s, 0);
-        Seed(s, 1, account, FakeAccountService.TokenOf(account), name, level, items, id => Hero = id);
+        Seed(s, 1, account, serverToken ?? FakeAccountService.TokenOf(account), name, level, items, id => Hero = id);
         s.At(2, ctx =>
             {
                 Fake = LoginSteps.Use(new FakeAccountService());
@@ -167,6 +168,29 @@ public sealed class TownServerStopReturnsScenario : EnterWorldScenario
             .Check(6, "the system menu closed with the town", ctx => !SystemMenu.IsOpenIn(ctx.Tree))
             .WaitUntil(6, "the server stopped", _ => !Server!.Running, NetSeconds)
             .End(6);
+    }
+}
+
+/// <summary>
+/// The town doesn't know the game's session (it expired on the backend): the join is refused as a bad session, the login
+/// view asks to log in again, and the session is logged out, so nothing on the login view runs with it.
+/// </summary>
+public sealed class TownJoinBadSessionScenario : EnterWorldScenario
+{
+    public override string Name => "town_join_bad_session";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "fay", "Stale", 2, 0, serverToken: "token_town_bad_session_other");
+        s.At(4, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
+            .WaitUntil(4, "the login view asks to log in again", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login, Joining: null } screen
+                && screen.LoginMessage.Text == LoginScreen.LogInAgainText, NetSeconds)
+            .Check(5, "the town refused it as a bad session", ctx => Connection(ctx).JoinResult is { Joined: false, Refusal: JoinRefusal.BadSession })
+            .WaitUntil(5, "the session was logged out and the screen isn't busy", ctx =>
+                Fake.Calls(FakeAccountService.Logout) == 1 && Fake.Account is null && !LoginSteps.Screen(ctx).Busy, NetSeconds);
+        WaitLeases(s, 6, "0 0 0 0 0", "no lease and no pending join");
+        s.End(6);
     }
 }
 

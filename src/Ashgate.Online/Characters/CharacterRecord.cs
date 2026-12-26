@@ -156,9 +156,11 @@ public sealed class CharacterRecord
             _ => (SkillSection?)null,
         };
         // The backend refuses a skill write with a branch below the advanced level, which would stop every write for this character.
-        if (branch is not null && progress.Level < classRules.Tree.AdvancedLevel)
+        if (branch is { } cleared && progress.Level < classRules.Tree.AdvancedLevel)
         {
-            Line($"stored branch {branch} at level {progress.Level}, below the advanced level {classRules.Tree.AdvancedLevel}: the branch is cleared and its skills are kept as stored");
+            // As a level-down does (SkillTree.KeepBranchFor): the branch's skills go, their points refunded.
+            var dropped = restorable.RemoveAll(r => tree.SkillOf(r.Skill.SkillId)?.Section == cleared);
+            Line($"stored branch {cleared} at level {progress.Level}, below the advanced level {classRules.Tree.AdvancedLevel}: the branch is cleared and its {dropped} stored skills dropped with their points refunded");
             branch = null;
         }
         var refusedSkills = tree.Restore(branch, restorable.Select(r => r.Skill), progress.Level);

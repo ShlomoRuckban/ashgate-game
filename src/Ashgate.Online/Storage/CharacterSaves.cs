@@ -179,10 +179,13 @@ public sealed class CharacterSaves
     /// </summary>
     public bool KeepHeld(Guid id)
     {
-        if (_shutdownDeadline is not null || !_queues.TryGetValue(id, out var q) || q.Stop is not null) return false;
-        q.Leaving = false;
+        if (!CanKeepHeld(id)) return false;
+        _queues[id].Leaving = false;
         return true;
     }
+
+    /// <summary>Whether <see cref="KeepHeld"/> would succeed now, changing nothing.</summary>
+    public bool CanKeepHeld(Guid id) => _shutdownDeadline is null && _queues.TryGetValue(id, out var q) && q.Stop is null;
 
     /// <summary>The server stops: every held character is released, and <see cref="ShutdownDone"/> turns true once each settled, stopped writing or waits for good behind a blocked trade, or after the timeout.</summary>
     public void BeginShutdown(long tick)

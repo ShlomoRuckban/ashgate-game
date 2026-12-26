@@ -108,7 +108,8 @@ public sealed class TownJoins : IDisposable
     private readonly Dictionary<int, TownLease> _byPeer = [];
     private readonly Dictionary<Guid, TownLease> _online = [];
     private readonly Dictionary<Guid, TownLease> _leases = [];
-    private readonly HashSet<int> _kicked = [];
+    // Kicked or refused-and-closed peers, until Leave says they closed.
+    private readonly HashSet<int> _closing = [];
     private readonly List<Pending> _stepping = [];
     private List<TownEvent> _events = [];
     private Task<BackendResult<NextItemIdResponse>>? _idStart;
@@ -179,10 +180,10 @@ public sealed class TownJoins : IDisposable
         ArgumentNullException.ThrowIfNull(join);
         ObjectDisposedException.ThrowIf(_disposed, this);
         _tick = tick;
-        if (_kicked.Contains(peerId))
+        if (_closing.Contains(peerId))
         {
-            // Its goodbye is out; a join from it could take the character back from the connection that replaced it.
-            Log($"peer {peerId} join ignored: the connection was ended and is closing");
+            // Its goodbye or refusal is out; a join from it could take the character back from the connection that replaced it.
+            Log($"peer {peerId} join ignored: the connection was ended or refused and is closing");
             return;
         }
         if (_pending.ContainsKey(peerId) || _byPeer.ContainsKey(peerId))
@@ -211,7 +212,7 @@ public sealed class TownJoins : IDisposable
     public void Leave(int peerId, long tick)
     {
         _tick = tick;
-        _kicked.Remove(peerId);
+        _closing.Remove(peerId);
         if (_pending.TryGetValue(peerId, out var pending))
         {
             Drop(pending);
@@ -315,6 +316,15 @@ public sealed class TownJoins : IDisposable
         }
         pending.Account = account;
 
+        // Refused before anything is replaced, so a join for a held character can't take the account's online one away.
+        _leases.TryGetValue(pending.CharacterId, out var held);
+        if (held is { State: LeaseState.Held } || (held is { State: LeaseState.Leaving } && !Saves.CanKeepHeld(held.CharacterId)))
+        {
+            Drop(pending);
+            Refuse(pending.PeerId, JoinRefusal.HeldUntilRestart, $"character {held.CharacterId} wasn't saved or its writes stopped; it stays held until the server restarts");
+            return;
+        }
+
         // The newest checked join of an account wins: one still being checked or read for it is refused.
         foreach (var other in _pending.Values.Where(p => p != pending && p.Account?.AccountId == account.AccountId).ToList())
         {
@@ -333,7 +343,7 @@ public sealed class TownJoins : IDisposable
             if (current.CharacterId != pending.CharacterId) Depart(current);
         }
 
-        if (_leases.TryGetValue(pending.CharacterId, out var held))
+        if (held is not null)
         {
             Drop(pending);
             Resume(pending.PeerId, account, held);
@@ -457,7 +467,7 @@ public sealed class TownJoins : IDisposable
 
     private void Kick(int peerId, DisconnectReason reason)
     {
-        _kicked.Add(peerId);
+        _closing.Add(peerId);
         Add(new PeerKicked(peerId, reason));
     }
 
@@ -470,8 +480,10 @@ public sealed class TownJoins : IDisposable
         pending.Cts.Cancel();
     }
 
+    // Closes the connection, so it is closing like a kicked one: a join sent before the close would otherwise be taken.
     private void Refuse(int peerId, JoinRefusal refusal, string detail)
     {
+        _closing.Add(peerId);
         Log($"peer {peerId} join refused ({refusal}): {detail}");
         Add(new JoinRefused(peerId, JoinResultMessage.Refused(refusal), detail));
     }

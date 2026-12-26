@@ -240,7 +240,7 @@ public class CharacterRecordTests
     }
 
     [Fact]
-    public void A_branch_stored_below_the_advanced_level_is_cleared_and_its_skills_kept_as_stored()
+    public void A_branch_stored_below_the_advanced_level_is_cleared_and_its_skills_refunded()
     {
         var log = new List<string>();
         var record = Load(new CharacterReads(Character(level: 9), FullSkills(), FullItems()), NewSession(), log: log);
@@ -248,10 +248,24 @@ public class CharacterRecordTests
         Assert.Null(record.Tree.Branch);
         Assert.False(record.Tree.IsLearned("warrior.wall"));
         Assert.Contains(log, l => l.Contains("stored branch BranchA at level 9"));
+        // Like a level-down: the branch skill goes with its points, so nothing holds them back.
+        Assert.Equal(0, record.Tree.ReservedPoints);
+        Assert.DoesNotContain(record.KeptSkills, s => s.SkillId == "warrior.wall");
         var write = record.SkillWrite(7);
-        // The backend refuses a branch below level 10; the branch skill itself is written back as stored.
+        // The backend refuses a branch below level 10.
         Assert.Null(write.AdvancedClass);
-        Assert.Contains(write.Skills, s => s.SkillId == "warrior.wall" && s.Rank == 2);
+        Assert.DoesNotContain(write.Skills, s => s.SkillId == "warrior.wall");
+    }
+
+    [Fact]
+    public void A_stored_skill_the_data_no_longer_has_keeps_holding_its_points()
+    {
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.retired", 3, [])], [], 7);
+        var record = Load(new CharacterReads(Character(level: 5), stored, FullItems()), NewSession());
+
+        // A data change could bring the skill back at its stored rank, so its points stay held.
+        Assert.Equal(3, record.Tree.ReservedPoints);
+        Assert.Contains(record.SkillWrite(7).Skills, s => s.SkillId == "warrior.retired" && s.Rank == 3);
     }
 
     [Fact]

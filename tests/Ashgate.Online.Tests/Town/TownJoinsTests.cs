@@ -524,6 +524,62 @@ public class TownJoinsTests
     }
 
     [Fact]
+    public void A_join_for_a_held_character_doesnt_kick_the_accounts_other_character()
+    {
+        using var world = new TownWorld();
+        var held = world.Character("Held");
+        var other = world.Character("Other");
+        var (token, account) = world.Account("ann", held, other);
+        world.Join(1, token, held);
+        world.Run();
+        GiveOre(world.Single<PlayerJoined>().Lease, world);
+        world.Store.Inject(held, StoreCall.SetItems, StoreInjection.Fail(BackendFailure.Invalid, 400));
+        world.Leave(1);
+        world.Run();
+        Assert.Equal(LeaseState.Held, world.Single<LeaseEnded>().Lease.State);
+        world.Join(2, token, other);
+        world.Run();
+        var online = world.Events.OfType<PlayerJoined>().Last().Lease;
+        world.Events.Clear();
+
+        world.Join(3, token, held);
+        world.Run();
+
+        var refused = world.Single<JoinRefused>();
+        Assert.Equal((3, JoinRefusal.HeldUntilRestart), (refused.PeerId, refused.Result.Refusal));
+        Assert.Empty(world.Events.OfType<PeerKicked>());
+        Assert.Empty(world.Events.OfType<PlayerDeparted>());
+        Assert.Same(online, world.Joins.OnlineLeaseOf(account.AccountId));
+        Assert.Equal(2, online.PeerId);
+        Assert.Equal(LeaseState.Online, online.State);
+    }
+
+    [Fact]
+    public void A_refused_connection_cannot_join_again_before_it_closes()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, _) = world.Account("ann", hero);
+        world.Check.FailNext(1);
+        world.Join(2, token, hero);
+        world.Run();
+        Assert.Equal(JoinRefusal.CheckUnavailable, world.Single<JoinRefused>().Result.Refusal);
+        var checks = world.Check.Checks;
+
+        // The refusal closes the connection; a join sent before the close is ignored, not checked.
+        world.Join(2, token, hero);
+        world.Run();
+        Assert.Equal(checks, world.Check.Checks);
+        Assert.Empty(world.Events.OfType<PlayerJoined>());
+        Assert.Single(world.Events.OfType<JoinRefused>());
+
+        world.Leave(2);
+        world.Join(2, token, hero);
+        world.Run();
+        Assert.Equal(2, world.Single<PlayerJoined>().PeerId);
+    }
+
+    [Fact]
     public void A_shutdown_refuses_joins_being_checked_and_saves_every_player()
     {
         using var world = new TownWorld();

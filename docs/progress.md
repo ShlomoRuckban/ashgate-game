@@ -53,7 +53,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Review round 1** (on ccac18e; `origin/dev` with #315 merged in as 627892a, docs only):
   - (designer, should-fix) A prerequisite's rank-up that takes a kept row's held points let the row go silently. The skill window now names it (`Rising Slash's stored rank 5 was let go: its points are free again.`, placeholder, `PROVENANCE.md`), from `KeptRowReleased` with `restored` false; the stored rank is worked out from the row's held points. New scenario `town_skill_window_let_go` (level 6, Rising Strike 1 and Rising Slash 5 waiting on Rising Strike rank 2, 0 free: Rising Strike's Rank up stays enabled, and after it the message names Rising Slash and the points line shows 4 free, none held; screenshot frame 7 `skill_window_let_go`). The review's example used test ids (`warrior.rise`, `warrior.lunge`); the shipped data's pair is Rising Strike and Rising Slash. The optional rank-up tooltip warning wasn't added. Red-first: with the message left out, the scenario failed at frame 7 (`build/m8.2e2b2/r2/red-first/`). `SkillTree.cs` is unchanged in this round, so the freeze search isn't rerun.
   - (test-runner, log) the "before" freeze search redone clean (see "Freeze search").
-  - Checks: see "Round 2 checks".
+  - Checks on 01fb682 (on top of the merge; changed-files 0, each its own `tools/run-locked.sh` run in order, logs in the worktree's `build/m8.2e2b2/r2/`): `build.log` 0 warnings, 0 errors; `import.log` no `ERROR` lines; `unit.log` Online 1059, BackendClient 380 (1 skipped), Combat 3170 (1 skipped); `scenarios.log` 606 of 606 as expected.
 
 ## 2026-12-26: The connection flow (SR)
 

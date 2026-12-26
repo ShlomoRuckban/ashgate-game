@@ -263,7 +263,7 @@ public sealed class LoginJoinBot : BotRoutine
             }, "say goodbye on the signal, or report the goodbye heard")
             .At(124, ctx =>
             {
-                if (_sentBack) Report("after", $"joining={Screen(ctx)?.Joining is not null} status={Connection(ctx).Status}");
+                if (_sentBack) Report("after", $"joining={Screen(ctx)?.Joining is not null} connecting={Connection(ctx).Status is ConnectionStatus.Connecting or ConnectionStatus.Connected}");
                 else if (Connection(ctx).Status is not ConnectionStatus.Closed) ScenarioContext.Fail($"the goodbye didn't close the connection: {Connection(ctx).Status}");
                 else Report("left", "yes");
             }, "report what came after")

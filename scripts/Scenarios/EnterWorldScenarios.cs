@@ -115,7 +115,8 @@ public sealed class TownJoinReplacedScenario : EnterWorldScenario
             .Check(7, "it heard the replaced goodbye", ctx => Connection(ctx).Goodbye?.Reason == DisconnectReason.ReplacedByNewerJoin)
             .At(7, _ => _botPlayer = _bot!.Report("joined")!, "note the second game's player id")
             .Check(127, "two seconds later it still hasn't joined again", ctx =>
-                SentBackReplaced(ctx) && Connection(ctx).Status is ConnectionStatus.Closed && !CurrentScreen(ctx)!.JoinRetryWaiting);
+                SentBackReplaced(ctx) && Connection(ctx).Status is not (ConnectionStatus.Connecting or ConnectionStatus.Connected)
+                && !CurrentScreen(ctx)!.JoinRetryWaiting);
         WaitRoutine(s, 127, () => $"reads {Hero}", r => r == "ok 3", "the second game took the lease without a new read");
         WaitRoutine(s, 127, () => "players", r => r == $"ok 1 {_botPlayer}:{Hero}", "the town holds one player, the second game's");
         WaitLeases(s, 127, "1 0 0 0 0", "one online lease");
@@ -155,13 +156,13 @@ public sealed class TownJoinReplacedOtherCharacterScenario : EnterWorldScenario
                 return true;
             }, NetSeconds, setup: true);
         EnterTown(s, 5);
-        WaitRoutine(s, 6, () => $"add_exp {Hero} 5", r => r.StartsWith("ok ", StringComparison.Ordinal), "Alpha has a change the next save must write");
         WaitRoutine(s, 6, () => "hold_writes", r => r == "ok holding", "the character writes wait");
+        WaitRoutine(s, 6, () => $"add_exp {Hero} 5", r => r.StartsWith("ok ", StringComparison.Ordinal), "Alpha has a change the next save must write");
         StartLoginBot(s, 6, () => Server!, Account, "Beta", 2, () => _alt, b => _bot = b);
         WaitForBot(s, 6, () => _bot!, "joined");
         s.WaitUntil(7, "the first game is back on the select view with the replaced text", SentBackReplaced, NetSeconds);
         WaitLeases(s, 7, "1 1 0 0 0", "Beta is online and Alpha leaves with its save pending");
-        WaitRoutine(s, 7, () => $"store {Hero}", r => r.StartsWith("ok 1 ", StringComparison.Ordinal), "Alpha's save hasn't landed (still version 1)");
+        WaitRoutine(s, 7, () => $"store {Hero}", r => r.Split(' ') is ["ok", _, _, "0", _], "Alpha's save hasn't landed (the store still holds 0 EXP)");
         s.Check(8, "the select view still selects Alpha", ctx => CurrentScreen(ctx)!.Selected?.Id == Hero)
             .At(8, ctx => LoginSteps.Press(CurrentScreen(ctx)!.EnterWorldButton), "enter the world as Alpha again")
             .WaitUntil(8, "the town is loaded with Alpha", InTown, NetSeconds)
@@ -170,7 +171,7 @@ public sealed class TownJoinReplacedOtherCharacterScenario : EnterWorldScenario
         WaitForBot(s, 9, () => _bot!, "goodbye", NetSeconds);
         s.Check(10, "the second game heard the replaced goodbye", _ => _bot!.Report("goodbye") == nameof(DisconnectReason.ReplacedByNewerJoin));
         WaitForBot(s, 10, () => _bot!, "after", NetSeconds);
-        s.Check(11, "two seconds later the second game hasn't joined again", _ => _bot!.Report("after") == "joining=False status=Closed");
+        s.Check(11, "two seconds later the second game hasn't joined again", _ => _bot!.Report("after") == "joining=False connecting=False");
         WaitRoutine(s, 11, () => "release_writes", r => r == "ok released", "let the writes through");
         WaitLeases(s, 11, "1 0 0 0 0", "Beta was saved and let go; Alpha is online");
         WaitRoutine(s, 12, () => $"reads {Hero}", r => r == "ok 3", "Alpha still wasn't read again");

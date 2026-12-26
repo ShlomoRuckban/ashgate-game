@@ -258,6 +258,7 @@ M8.1b                          ──► M8.1c
 M8.2a                          ──► M8.2b, M8.2d
 M8.2b                          ──► M8.2c
 M8.1c + M8.2c + M8.2d          ──► M8.2e (M8.2e1 needs only M8.2c and M8.10a; M8.2e1 ──► M8.2e2a ──► M8.2e2b1 ──► M8.2e3, and M8.2e2b1 ──► M8.2e2b2)
+M8.2e3                         ──► M8.2g
 M8.2e (all four parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
@@ -272,7 +273,7 @@ M8.8a + M8.5e                  ──► M8.8b ──► M8.8c (+ BE-3)
 M8.9a + M8.2d + BE-4           ──► M8.9b
 ```
 
-**Known merge overlaps** (the task that merges second merges `origin/dev` and combines): M8.1a, M8.10a, M8.3b, M8.4a, M8.5a and M8.7a all add message records to the codec; M8.2d and M8.2e share the boot flow in `Main`; M8.10b, M8.7b and M8.3c touch the inventory window and the chat; M8.5b and M8.5d share the control link and the town's leases; M8.6c to M8.6i all touch `DungeonRun`, `Room` and the dungeon server's tick; M8.6a touches `DungeonRun`'s roster and `GroundDrops`, which M8.6g and M8.6h change again.
+**Known merge overlaps** (the task that merges second merges `origin/dev` and combines): M8.1a, M8.10a, M8.3b, M8.4a, M8.5a and M8.7a all add message records to the codec; M8.2d and M8.2e share the boot flow in `Main`; M8.2e3 and M8.2g both change the client configuration's server address (M8.2g turns it into a server list); M8.10b, M8.7b and M8.3c touch the inventory window and the chat; M8.5b and M8.5d share the control link and the town's leases; M8.6c to M8.6i all touch `DungeonRun`, `Room` and the dungeon server's tick; M8.6a touches `DungeonRun`'s roster and `GroundDrops`, which M8.6g and M8.6h change again.
 
 ## M8.1a: Online core (engine-free)
 

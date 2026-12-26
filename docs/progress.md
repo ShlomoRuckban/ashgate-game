@@ -77,6 +77,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Red-first** (`build/m8.2e3/red-first/`): each revert failed its check.
   - Unit, 15 tests failing in all: the newest-sent rule removed, the address and pending caps removed, `ReplacedByNewerJoin` made retryable, the per-source warning cap removed, the load's `BackendLimits` check removed, `Rejected` written as `Refused`.
   - Scenarios: the bot's signal parse broken (`town_join_replaced` timed out waiting for the bot's `left`), the refusal retry removed (`town_join_retry`).
+- **Enter world time budget** (a designer should-fix after review round 1; checks in `build/m8.2e3/r3/`): Enter world's retries could keep the select view locked for about 33 s (town or backend down) to 63 s (slow backend), estimate from the timeouts. Fixed with the time budget per press above (`enter_world_budget_ms`). Red-first (`build/m8.2e3/r3/red-first/`, `revert.diff`): with the budget check never firing, `town_join_retry_budget` failed (a later attempt entered the town); with the key not read, 7 `ClientConfigTests` failed.
 - **#305 hand-offs left:** listed with their reasons in the PR body (stop and console handling, the questions on #52, join churn beyond the per-address limit, later tasks' items, the small client lows and test gaps).
 - **Review round 1** (on c5c0301):
   - Merged `origin/dev` (#315, docs only). Dev's "Next up" wording and its connection flow entry are kept, and this entry stays on top. #316 hadn't merged, so the protocol stays 9.

@@ -361,6 +361,8 @@ public sealed class TownJoinRetryBudgetScenario : EnterWorldScenario
             }, "the budget runs out half a second from now, inside the 1 s wait")
             .WaitUntil(5, "Enter world gives up", ctx =>
             {
+                // The town scene replaces the login screen, so look for it before the screen.
+                if (InTown(ctx) || ctx.Tree.CurrentScene != ctx.Scene) ScenarioContext.Fail("a later attempt entered the town");
                 if (LoginSteps.Screen(ctx) is not { Joining: not null } screen) return true;
                 _lastJoinSeconds = screen.JoinSeconds;
                 _waitedToTheEnd = screen is { JoinRetryWaiting: true, JoinAttempt: 2 };

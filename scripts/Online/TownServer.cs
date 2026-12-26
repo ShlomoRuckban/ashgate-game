@@ -30,6 +30,7 @@ public partial class TownServer : Node
     public const string StoppedLine = "Ashgate server stopped";
     public const string WaitingLine = "waiting for the saves of";
     public const string NotSavedLine = "NOT SAVED:";
+    public const string ForceClosedLine = "force-closed (no answer to the close in time)";
 
     /// <summary>The memory store's first item id: the ids below it are left for characters a scenario adds to the store.</summary>
     public const long MemoryFirstItemId = 1_000_000;
@@ -216,6 +217,7 @@ public partial class TownServer : Node
         while (_console!.TryReadLine(out var line)) RunCommand(line);
         if (_done) return;
         if (_stopTick is null && _console.StopReason is { } reason) BeginStop(reason);
+        else if (_stopTick is not null && _console.ForceReason is { } force) BeginStop(force);
         else if (_stopTick is not null && _console.SignalCount > _signalsAtStop) BeginStop($"second stop request: {_console.LastSignal}");
         if (_done || _stopTick is null || !_joins.ShutdownDone) return;
         // The goodbyes get their flush time once the saves are done.
@@ -444,6 +446,7 @@ public partial class TownServer : Node
     /// </summary>
     private void ForceClose(int id)
     {
+        GD.Print($"{Tag} peer {id} {ForceClosedLine}");
         _joins!.Leave(id, _tick);
         _closing.Remove(id);
         if (!_connected.Remove(id)) return;

@@ -76,7 +76,7 @@ public static class ServerRoutines
                     new SkillStateResponse(null, [], [], 1), new ItemStateResponse(inventory, [], [], [], null, 1));
                 var account = new JoinedAccount(Guid.NewGuid(), args[0], AccountRole.Player);
                 check.Add(args[1], account, [id]);
-                SeedItemIds += 100;
+                SeedItemIds += count;
                 return $"{account.AccountId} {id}";
             },
             // "store <character id>": "<version> <level> <xp> <inventory stacks>" as the store holds it, or "missing".
@@ -100,6 +100,13 @@ public static class ServerRoutines
                 var joins = server.Joins ?? throw new InvalidOperationException("the server has no joins");
                 return $"{joins.Leases.Count(l => l.State == LeaseState.Online)} {joins.Leases.Count(l => l.State == LeaseState.Leaving)} "
                     + $"{joins.Leases.Count(l => l.State == LeaseState.Held)} {joins.PendingJoins} {joins.ClosingPeers}";
+            },
+            // "settled <character id>": "yes" once the character is held with no write out or waiting, else "no".
+            ["settled"] = (server, args) =>
+            {
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
+                var joins = server.Joins ?? throw new InvalidOperationException("the server has no joins");
+                return joins.Saves.IsSettled(id) ? "yes" : "no";
             },
             // "yes" once the town takes joins (its item ids started), else "no".
             ["joins_ready"] = (server, _) => server.Joins?.Ready == true ? "yes" : "no",

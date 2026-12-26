@@ -220,6 +220,50 @@ public class TownJoinsTests
     }
 
     [Fact]
+    public void A_flood_of_extra_joins_from_a_joined_player_gets_a_few_answers_then_closes_the_connection_and_logs_once()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, _) = world.Account("ann", hero);
+        world.Join(2, token, hero);
+        world.Run();
+        Assert.True(world.Single<PlayerJoined>().Result.Joined);
+        var linesBefore = world.Lines.Count;
+
+        for (var i = 0; i < 500; i++) world.Join(2, token, hero);
+
+        var already = world.Events.OfType<JoinRefused>().ToList();
+        Assert.Equal(TownJoins.MaxExtraJoins + 1, already.Count);
+        Assert.All(already, r => Assert.Equal(JoinRefusal.AlreadyJoining, r.Result.Refusal));
+        Assert.All(already.Take(TownJoins.MaxExtraJoins), r => Assert.False(r.Close));
+        Assert.True(already[^1].Close);
+        Assert.True(world.Lines.Count - linesBefore <= 2, string.Join(" | ", world.Lines.Skip(linesBefore)));
+        Assert.Equal(1, world.Check.Checks);
+        // The player is still held until the close reaches the town, then it leaves as on any drop.
+        Assert.NotNull(world.Joins.LeaseOf(2));
+        world.Leave(2);
+        world.Run();
+        Assert.Single(world.Events.OfType<PlayerDeparted>());
+        Assert.Equal(0, world.Joins.ClosingPeers);
+    }
+
+    [Fact]
+    public void A_flood_of_extra_joins_while_joining_drops_the_join_and_closes_the_connection()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, _) = world.Account("ann", hero);
+
+        for (var i = 0; i <= TownJoins.MaxExtraJoins + 1; i++) world.Join(2, token, hero);
+        world.Run();
+
+        Assert.Single(world.Events.OfType<JoinRefused>(), r => r.Close);
+        Assert.Empty(world.Events.OfType<PlayerJoined>());
+        Assert.Equal(0, world.Joins.PendingJoins);
+        Assert.Equal(0, world.ReadsOf(hero));
+    }
+
+    [Fact]
     public void Each_joins_cancellation_source_is_disposed_once_its_call_ended()
     {
         TownWorld.TokenCheck? check = null;

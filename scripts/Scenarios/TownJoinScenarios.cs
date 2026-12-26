@@ -5,6 +5,7 @@ using Ashgate.Login;
 using Ashgate.Online;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
+using Ashgate.Online.Town;
 using Ashgate.Testing;
 
 namespace Ashgate.Scenarios;
@@ -157,11 +158,15 @@ public sealed class TownJoinOtherAccountScenario : TownJoinScenario
     }
 }
 
-/// <summary>A joined client that disconnects is saved (the store's version rose and holds the state) and removed from the town.</summary>
+/// <summary>
+/// A joined client that disconnects is saved and removed from the town: EXP gained after the load's own write (the seed has no
+/// item generator, so the load stores one) reaches the store with a newer version.
+/// </summary>
 public sealed class TownDisconnectSavedScenario : TownJoinScenario
 {
     private const string Token = "token_town_leave_ann";
     private Guid _hero;
+    private uint _loadVersion;
     private ClientConnection? _client;
 
     public override string Name => "town_disconnect_saved";
@@ -175,12 +180,16 @@ public sealed class TownDisconnectSavedScenario : TownJoinScenario
         Join(s, 4, () => _client!, Token, () => _hero);
         s.Check(5, "joined", _ => _client!.JoinResult is { Joined: true });
         WaitLeases(s, 5, "1 0 0 0 0", "the town holds the player");
-        s.At(6, _ => _client!.Quit(), "the client quits");
-        WaitLeases(s, 6, "0 0 0 0 0", "the player left and its lease ended");
-        WaitRoutine(s, 7, () => $"store {_hero}", r => r.StartsWith("ok ", StringComparison.Ordinal) && r.Split(' ') is [_, var v, "7", "0", "2"]
-            && uint.TryParse(v, out var version) && version > 1, "the leave save raised the version and kept level 7 and the two items");
-        s.Check(8, "the server logged the save", _ => Server!.LineWith("saved and let go") is not null)
-            .End(8);
+        WaitRoutine(s, 5, () => $"settled {_hero}", r => r == "ok yes", "the load's own writes settled");
+        WaitRoutine(s, 5, () => $"store {_hero}", r => r.Split(' ') is ["ok", var v, "7", "0", "2"] && uint.TryParse(v, out _loadVersion) && _loadVersion > 1,
+            "the store holds the load's writes (a newer version, still level 7, no EXP, two items)");
+        WaitRoutine(s, 6, () => $"add_exp {_hero} 10", r => r == "ok 7 10", "the player gains 10 EXP and stays level 7");
+        s.At(7, _ => _client!.Quit(), "the client quits");
+        WaitLeases(s, 7, "0 0 0 0 0", "the player left and its lease ended");
+        WaitRoutine(s, 8, () => $"store {_hero}", r => r.Split(' ') is ["ok", var v, "7", "10", "2"] && uint.TryParse(v, out var version) && version > _loadVersion,
+            "the leave save stored the 10 EXP with a version above the load's, keeping level 7 and the two items");
+        s.Check(9, "the server logged the save", _ => Server!.LineWith("saved and let go") is not null)
+            .End(9);
     }
 }
 
@@ -243,6 +252,76 @@ public sealed class TownStopSaveTimeoutScenario : TownJoinScenario
             .Check(6, "it gave the not-saved notice for the character", _ => Server!.LineWith(TownServer.NotSavedLine) is { } line && line.Contains(_hero.ToString()))
             .Check(6, "it wasn't forced", _ => Server!.LineWith("stop forced") is null)
             .End(6);
+    }
+}
+
+/// <summary>
+/// A joined client that sends a flood of extra joins in one frame gets a few answers, then the town closes the connection.
+/// The server logs a few lines about them, not one per join, and the player leaves and is let go as on any drop.
+/// </summary>
+public sealed class TownJoinFloodScenario : TownJoinScenario
+{
+    private const string Token = "token_town_flood_ann";
+    private const int Extra = 500;
+    private Guid _hero;
+    private ClientConnection? _client;
+
+    public override string Name => "town_join_flood";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0);
+        Seed(s, 1, "ann", Token, "Flooder", 3, 0, id => _hero = id);
+        Connect(s, 2, "Client", c => _client = c);
+        Join(s, 3, () => _client!, Token, () => _hero);
+        s.Check(4, "joined", _ => _client!.JoinResult is { Joined: true });
+        WaitLeases(s, 4, "1 0 0 0 0", "the town holds the player");
+        s.At(5, _ =>
+            {
+                for (var i = 0; i < Extra; i++) _client!.SendJoinAgainForTest(Token, _hero);
+            }, $"send {Extra} extra joins in one frame")
+            .WaitUntil(5, "the server closed the connection", _ => _client!.Status is not ConnectionStatus.Connected, NetSeconds);
+        WaitLeases(s, 6, "0 0 0 0 0", "the player left and its lease ended");
+        s.Check(7, "the last answered extra join closed the connection", _ => Server!.LineWith($"more than {TownJoins.MaxExtraJoins} extra joins") is not null)
+            .Check(7, $"the server logged {TownJoins.MaxExtraJoins + 2} lines at most about the extra joins", _ =>
+                Server!.CountLinesWith("join refused (AlreadyJoining)") + Server.CountLinesWith("join ignored") <= TownJoins.MaxExtraJoins + 2)
+            .Check(7, "the client got a few answers at most", _ => _client!.IgnoredJoinAnswers <= TownJoins.MaxExtraJoins + 1)
+            .Check(7, "the player was let go after its save", _ => Server!.LineWith("saved and let go") is not null);
+        WaitRoutine(s, 8, () => "leftovers", r => r == "ok 0 0 0", "the server holds no connection");
+        s.End(9);
+    }
+}
+
+/// <summary>
+/// A refused join whose client stops answering the close: the leaving timeout force-closes the connection, and
+/// the town hears it there (no disconnect signal follows a forced close), so it waits for no closing peer.
+/// </summary>
+public sealed class TownForceClosedRefusalScenario : TownJoinScenario
+{
+    private const string AnnToken = "token_town_force_ann";
+    private const string BobToken = "token_town_force_bob";
+    private Guid _hers;
+    private ClientConnection? _client;
+
+    public override string Name => "town_force_closed_refusal";
+
+    // The leaving timeout (0.5 s) must end before ENet's own peer timeout (at least 5 s) would close the connection.
+    private const string Config = """{ "port": {port}, "store": "memory", "leaving_timeout_ticks": 30 }""";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0, Config);
+        Seed(s, 1, "ann", AnnToken, "Hers", 5, 0, id => _hers = id);
+        Seed(s, 1, "bob", BobToken, "Mine", 5, 0, _ => { });
+        Connect(s, 2, "Bob", c => _client = c);
+        Join(s, 3, () => _client!, BobToken, () => _hers);
+        s.Check(4, "refused: not the account's character", _ => _client!.JoinResult is { Joined: false, Refusal: JoinRefusal.NotYourCharacter })
+            // It stops polling, so ENet never answers the close; closing its transport instead sends the server a disconnect.
+            .At(4, _ => _client!.SetPhysicsProcess(false), "the client stops answering")
+            .WaitUntil(4, "the server force-closed the connection", _ => Server!.LineWith(TownServer.ForceClosedLine) is not null, NetSeconds);
+        WaitLeases(s, 5, "0 0 0 0 0", "no lease, no pending join, and the town waits for no closing peer");
+        WaitRoutine(s, 6, () => "leftovers", r => r == "ok 0 0 0", "the server holds no connection");
+        s.End(7);
     }
 }
 

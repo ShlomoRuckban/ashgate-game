@@ -257,7 +257,7 @@ M8.1b                          ──► M8.1c
 M8.2a                          ──► M8.2b, M8.2d
 M8.2b                          ──► M8.2c
 M8.1c + M8.2c + M8.2d          ──► M8.2e (M8.2e1 needs only M8.2c and M8.10a; M8.2e1 ──► M8.2e2a ──► M8.2e2b ──► M8.2e3)
-M8.2e (all three parts)        ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
+M8.2e (all four parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
 M8.5a + M8.4b + M8.2c          ──► M8.5b ──► M8.5c, M8.5d, M8.5e
@@ -483,6 +483,7 @@ Issue: #305
 - Bots log in and join (a bot is a test run that must use the client's join path; a `signal <name>` input line so a scenario can hold a bot), and the scenario where a second join from the same account replaces the first (M8.2e acceptance 2, second half).
 - Retrying a refused or failed join (a `ServerShutdown` goodbye before the welcome is worth retrying; an automatic retry never follows a `ReplacedByNewerJoin` goodbye, or two clients of one account would take the character from each other), with the data refusal warnings capped like the server's and the server's warning budget per peer address; child-process lines printed when a scenario times out or crashes; the backend address in `user://online.json` with the project setting as the fallback.
 - The live check against a local backend (M8.2e acceptance 5).
+- A town-wide cap on join checks in flight, and a join rate limit per peer address (M8.2e2a review round 1, #305; the per-connection budget of extra joins is in M8.2e2a).
 - A character write the backend always refuses (a deterministic 4xx other than 404 and 409, for example more than 64 skill rows) kicks with "can't be saved right now" and holds the character until restart, then again after each restart: tell it apart in the notice and the log, and consider refusing the load when the kept rows already pass the backend's limit (M8.2e1 review round 6, #304).
 - M8.12 round 5 leftovers (#253): every config loader keeps what it loads, and `data_files_stay_loaded` checks every cached config file, not only the listed paths; a cap on child-process lines per run in `tools/run-scenarios.sh` (full lines for the first one or two failures); non-leak ERROR lines printed once on an "errors in the log" failure; `ClientConnection.WarnDataRefusal` logs the version the hello carried, not `DataVersion.Current`.
 - M8.1c round 12 (#253): `online_bot_delay`'s comment says the ping includes up to one server tick, and its relative check is dropped or states its real spread (90.4 to 114.5 ms over 8 CI runs).

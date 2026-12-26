@@ -98,6 +98,9 @@ public sealed record LeaseEnded(TownLease Lease, bool Saved, string? Problem) : 
 /// </summary>
 public sealed class TownJoins : IDisposable
 {
+    /// <summary>Extra joins a connection may send after its first and still keep the connection; the next one closes it.</summary>
+    public const int MaxExtraJoins = 3;
+
     private readonly ICharacterStore _store;
     private readonly IJoinCheck _check;
     private readonly ItemSession _session;
@@ -109,6 +112,9 @@ public sealed class TownJoins : IDisposable
     private readonly Dictionary<Guid, TownLease> _leases = [];
     // Kicked or refused-and-closed peers, until Leave says they closed.
     private readonly HashSet<int> _closing = [];
+    private readonly Dictionary<int, int> _extraJoins = [];
+    // Closing peers whose ignored join was logged: one line per connection, however many it sends.
+    private readonly HashSet<int> _ignoredLogged = [];
     private readonly List<Pending> _stepping = [];
     private List<TownEvent> _events = [];
     private Task<BackendResult<NextItemIdResponse>>? _idStart;
@@ -175,7 +181,8 @@ public sealed class TownJoins : IDisposable
 
     /// <summary>
     /// <paramref name="peerId"/> asks to join. Refused at once while ids aren't started, while stopping, or when the
-    /// connection already joined or is joining; otherwise the check starts, and the answer comes from a later <see cref="Update"/>.
+    /// connection already joined or is joining (after <see cref="MaxExtraJoins"/> such refusals the next one also closes the
+    /// connection); otherwise the check starts, and the answer comes from a later <see cref="Update"/>.
     /// </summary>
     public void Join(int peerId, JoinTownMessage join, long tick)
     {
@@ -185,12 +192,20 @@ public sealed class TownJoins : IDisposable
         if (_closing.Contains(peerId))
         {
             // Its goodbye or refusal is out; a join from it could take the character back from the connection that replaced it.
-            Log($"peer {peerId} join ignored: the connection was ended or refused and is closing");
+            if (_ignoredLogged.Add(peerId)) Log($"peer {peerId} join ignored: the connection was ended or refused and is closing");
             return;
         }
         if (_pending.ContainsKey(peerId) || _byPeer.ContainsKey(peerId))
         {
-            Add(new JoinRefused(peerId, JoinResultMessage.Refused(JoinRefusal.AlreadyJoining), "a second join on the same connection", Close: false));
+            var extra = _extraJoins[peerId] = _extraJoins.GetValueOrDefault(peerId) + 1;
+            if (extra <= MaxExtraJoins)
+            {
+                Add(new JoinRefused(peerId, JoinResultMessage.Refused(JoinRefusal.AlreadyJoining), "a second join on the same connection", Close: false));
+                return;
+            }
+            // A client sends one join per connection; a joined player leaves through the close, as on any drop.
+            if (_pending.TryGetValue(peerId, out var joining)) Drop(joining);
+            Refuse(peerId, JoinRefusal.AlreadyJoining, $"more than {MaxExtraJoins} extra joins on the same connection");
             return;
         }
         if (_stopping)
@@ -215,6 +230,8 @@ public sealed class TownJoins : IDisposable
     {
         _tick = tick;
         _closing.Remove(peerId);
+        _ignoredLogged.Remove(peerId);
+        _extraJoins.Remove(peerId);
         if (_pending.TryGetValue(peerId, out var pending))
         {
             Drop(pending);

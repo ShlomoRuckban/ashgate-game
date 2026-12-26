@@ -39,6 +39,8 @@ public sealed record ServerConfig
     /// </summary>
     public const int DefaultCloseWaitMs = 4000;
     public const int MaxCloseWaitMs = 4500;
+    /// <summary>How long before the close wait ends the console forces a stop still waiting for saves (at most half the wait).</summary>
+    public const int CloseForceLeadMs = 500;
 
     public int Port { get; init; } = OnlinePorts.DefaultTownPort;
     public string BindAddress { get; init; } = DefaultBindAddress;
@@ -195,6 +197,9 @@ public static class ServerConfigReader
             Note(SaveAlertAfterTries, rawSave.AlertAfterTries, save.AlertAfterTries);
             Note(SaveShutdownTimeoutTicks, rawSave.ShutdownTimeoutTicks, save.ShutdownTimeoutTicks);
             Note(IdStartRetryTicks, rawSave.IdStartRetryTicks, save.IdStartRetryTicks);
+            var saveMs = (long)save.ShutdownTimeoutTicks * 1000 / OnlineLimits.TicksPerSecond;
+            if (saveMs > close)
+                notes.Add($"{source}: {SaveShutdownTimeoutTicks} {save.ShutdownTimeoutTicks} ({saveMs} ms) is longer than {CloseWaitMs} {close}; a console close or shutdown forces the stop shortly before its wait ends, naming the characters still unsaved");
 
             return new ServerConfigResult(new ServerConfig
             {

@@ -60,10 +60,16 @@ public abstract record TownEvent;
 public sealed record PlayerJoined(int PeerId, TownLease Lease, bool Resumed, JoinResultMessage Result, ItemStateMessage Items, SkillStateMessage Skills)
     : TownEvent;
 
-/// <summary>A join was refused: send <see cref="Result"/> to <see cref="PeerId"/> and close it. <see cref="Detail"/> is for the log.</summary>
-public sealed record JoinRefused(int PeerId, JoinResultMessage Result, string Detail) : TownEvent;
+/// <summary>
+/// A join was refused: send <see cref="Result"/> to <see cref="PeerId"/>, and close it when <see cref="Close"/> (not for a
+/// second join on one connection, whose first join goes on). <see cref="Detail"/> is for the log.
+/// </summary>
+public sealed record JoinRefused(int PeerId, JoinResultMessage Result, string Detail, bool Close = true) : TownEvent;
 
-/// <summary>The town ends <see cref="PeerId"/>'s connection: send a goodbye with <see cref="Reason"/> and close it.</summary>
+/// <summary>
+/// The town ends <see cref="PeerId"/>'s connection: send a goodbye with <see cref="Reason"/> and close it. Its joins are
+/// ignored until <see cref="TownJoins.Leave"/> says it closed.
+/// </summary>
 public sealed record PeerKicked(int PeerId, DisconnectReason Reason) : TownEvent;
 
 /// <summary>The player left the town (its node goes); its leave save is out, and <see cref="LeaseEnded"/> follows once it settled.</summary>
@@ -84,7 +90,7 @@ public sealed record LeaseEnded(TownLease Lease, bool Saved, string? Problem) : 
 /// its leave save is out, and for another one the older character leaves first, so it is never read while its save is
 /// pending. A leave (<see cref="Leave"/>) freezes the player (<see cref="FreezeReason.Leaving"/>), saves it and ends the
 /// lease once that save settled; a character whose save can't go through stays held, frozen, and refuses joins until the
-/// server restarts. Item ids start from the store's next id before the first join is taken. Driven by <see cref="Update"/>
+/// server restarts, and one whose writes stop while online is removed with a notice. Item ids start from the store's next id before the first join is taken. Driven by <see cref="Update"/>
 /// once per tick from the server's main thread; store and check calls may complete on any thread. Cost: one pass over the
 /// joins being checked per tick, plus the save queue's (estimate, unmeasured).
 /// </summary>
@@ -102,6 +108,7 @@ public sealed class TownJoins : IDisposable
     private readonly Dictionary<int, TownLease> _byPeer = [];
     private readonly Dictionary<Guid, TownLease> _online = [];
     private readonly Dictionary<Guid, TownLease> _leases = [];
+    private readonly HashSet<int> _kicked = [];
     private readonly List<Pending> _stepping = [];
     private List<TownEvent> _events = [];
     private Task<BackendResult<NextItemIdResponse>>? _idStart;
@@ -172,10 +179,15 @@ public sealed class TownJoins : IDisposable
         ArgumentNullException.ThrowIfNull(join);
         ObjectDisposedException.ThrowIf(_disposed, this);
         _tick = tick;
+        if (_kicked.Contains(peerId))
+        {
+            // Its goodbye is out; a join from it could take the character back from the connection that replaced it.
+            Log($"peer {peerId} join ignored: the connection was ended and is closing");
+            return;
+        }
         if (_pending.ContainsKey(peerId) || _byPeer.ContainsKey(peerId))
         {
-            // The first join goes on; only this message is answered.
-            Add(new JoinRefused(peerId, JoinResultMessage.Refused(JoinRefusal.AlreadyJoining), "a second join on the same connection"));
+            Add(new JoinRefused(peerId, JoinResultMessage.Refused(JoinRefusal.AlreadyJoining), "a second join on the same connection", Close: false));
             return;
         }
         if (_stopping)
@@ -199,6 +211,7 @@ public sealed class TownJoins : IDisposable
     public void Leave(int peerId, long tick)
     {
         _tick = tick;
+        _kicked.Remove(peerId);
         if (_pending.TryGetValue(peerId, out var pending))
         {
             Drop(pending);
@@ -239,7 +252,11 @@ public sealed class TownJoins : IDisposable
         }
         foreach (var lease in _leases.Values.Where(l => l.State == LeaseState.Online).ToList())
         {
-            if (lease.PeerId is { } peer) _byPeer.Remove(peer);
+            if (lease.PeerId is { } peer)
+            {
+                _byPeer.Remove(peer);
+                Kick(peer, DisconnectReason.ServerShutdown);
+            }
             lease.PeerId = null;
             _online.Remove(lease.Account.AccountId);
             lease.State = LeaseState.Leaving;
@@ -310,7 +327,7 @@ public sealed class TownJoins : IDisposable
             {
                 _byPeer.Remove(old);
                 current.PeerId = null;
-                Add(new PeerKicked(old, DisconnectReason.ReplacedByNewerJoin));
+                Kick(old, DisconnectReason.ReplacedByNewerJoin);
                 Log($"peer {old} replaced by peer {pending.PeerId}: account {account.AccountId} joined again");
             }
             if (current.CharacterId != pending.CharacterId) Depart(current);
@@ -425,10 +442,23 @@ public sealed class TownJoins : IDisposable
 
     private void OnAlerted(SaveAlert alert)
     {
-        if (alert.Kind != SaveAlertKind.NotFound || !_leases.TryGetValue(alert.CharacterId, out var lease) || lease.State != LeaseState.Online) return;
-        // Deleted while online: the player is removed with a notice; the release lets the deleted character go.
-        if (lease.PeerId is { } peer) Add(new PeerKicked(peer, DisconnectReason.CharacterGone));
+        // Writing stopped, so nothing more the player does would be stored: deleted (the release lets it go), or refused or
+        // written by someone else (the release keeps it held until restart).
+        var reason = alert.Kind switch
+        {
+            SaveAlertKind.NotFound => DisconnectReason.CharacterGone,
+            SaveAlertKind.Refused or SaveAlertKind.UnexplainedConflict => DisconnectReason.ProgressNotSaved,
+            _ => DisconnectReason.Unknown,
+        };
+        if (reason == DisconnectReason.Unknown || !_leases.TryGetValue(alert.CharacterId, out var lease) || lease.State != LeaseState.Online) return;
+        if (lease.PeerId is { } peer) Kick(peer, reason);
         Depart(lease);
+    }
+
+    private void Kick(int peerId, DisconnectReason reason)
+    {
+        _kicked.Add(peerId);
+        Add(new PeerKicked(peerId, reason));
     }
 
     // Cancelled, not disposed: a call still out may register on its token. Its late answer is never looked at.

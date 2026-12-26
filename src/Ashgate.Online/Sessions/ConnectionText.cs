@@ -22,6 +22,7 @@ public static class ConnectionText
         DisconnectReason.ProtocolError => "The server closed the connection.",
         DisconnectReason.ReplacedByNewerJoin => "Your account joined the game from somewhere else.",
         DisconnectReason.CharacterGone => "Your character no longer exists.",
+        DisconnectReason.ProgressNotSaved => "Your progress can't be saved right now.",
         DisconnectReason.ClientQuit => "Disconnected.",
         _ => "Disconnected by the server.",
     };

@@ -175,8 +175,8 @@ public sealed class CharacterRecord
             if (!accepted.Contains(skill.SkillId) && learnedAtLoad.Contains(skill.SkillId)) keptOverDefault.TryAdd(skill.SkillId, stored);
         }
         // Kept: no rank is taken away; the player spends nothing more until the level earns the points.
-        if (tree.PointsSpent > progress.SkillPointsEarned)
-            Line($"the restored skills cost {tree.PointsSpent} points, above the {progress.SkillPointsEarned} level {progress.Level} earns; kept, nothing more can be spent until then");
+        if (tree.PointsSpent + tree.ReservedPoints > progress.SkillPointsEarned)
+            Line($"the restored skills cost {tree.PointsSpent} points and the kept ones {tree.ReservedPoints}, above the {progress.SkillPointsEarned} level {progress.Level} earns; kept, nothing more can be spent until then");
 
         var skillbar = new Skillbar(tree);
         var keptSkillbar = new List<(SkillbarSlot, int)>();

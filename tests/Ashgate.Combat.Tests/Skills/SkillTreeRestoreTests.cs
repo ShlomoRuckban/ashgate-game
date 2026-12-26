@@ -138,6 +138,50 @@ public class SkillTreeRestoreTests
     }
 
     [Fact]
+    public void A_skill_kept_as_stored_holds_its_points_until_the_player_changes_it()
+    {
+        var tree = NewTree();
+        // Lunge needs level 3: at level 2 its stored rank 2 is kept as stored, and its 2 points can't be spent elsewhere.
+        var refused = tree.Restore(null, [new LearnedSkill("warrior.rise", 2), new LearnedSkill("warrior.lunge", 2)], level: 2);
+
+        Assert.Equal("warrior.lunge", Assert.Single(refused).Skill.SkillId);
+        Assert.Equal(1, tree.PointsSpent);
+        Assert.Equal(2, tree.ReservedPoints);
+        Assert.Equal(1, tree.AvailablePoints(4));
+        Assert.Equal(SkillTreeResult.NotEnoughPoints, tree.RankUp("warrior.rise", 2, 3));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 2, 4));
+        Assert.Equal(0, tree.AvailablePoints(4));
+
+        // Learning Lunge anew replaces its kept row, so its own reservation goes with that change.
+        Assert.Equal(SkillTreeResult.Done, tree.Unlock("warrior.lunge", 3, 4));
+        Assert.Equal(0, tree.ReservedPoints);
+        Assert.Equal(3, tree.PointsSpent);
+    }
+
+    [Fact]
+    public void A_refused_basic_set_skill_holds_its_ranks_above_1()
+    {
+        var tree = NewTree();
+        Assert.Single(tree.Restore(null, [new LearnedSkill("warrior.rise", 9)], level: 10));
+
+        Assert.Equal(1, tree.Find("warrior.rise")!.Rank);
+        Assert.Equal(8, tree.ReservedPoints);
+        Assert.Equal(2, tree.AvailablePoints(10));
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 10, 10));
+        Assert.Equal(0, tree.ReservedPoints);
+        Assert.Equal(9, tree.AvailablePoints(10));
+    }
+
+    [Fact]
+    public void A_skill_listed_twice_reserves_nothing_for_its_second_row()
+    {
+        var tree = NewTree();
+        Assert.Single(tree.Restore(null, [new LearnedSkill("warrior.stomp", 2), new LearnedSkill("warrior.stomp", 3)], level: 10));
+        Assert.Equal(2, tree.PointsSpent);
+        Assert.Equal(0, tree.ReservedPoints);
+    }
+
+    [Fact]
     public void Without_a_level_the_level_and_prerequisite_checks_stay_off()
     {
         var tree = NewTree();

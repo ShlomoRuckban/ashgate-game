@@ -182,7 +182,10 @@ public class TownJoinsTests
         world.Join(2, token, hero);
         world.Run();
 
-        Assert.Equal(2, world.Events.OfType<JoinRefused>().Count(r => r.Result.Refusal == JoinRefusal.AlreadyJoining));
+        var already = world.Events.OfType<JoinRefused>().Where(r => r.Result.Refusal == JoinRefusal.AlreadyJoining).ToList();
+        Assert.Equal(2, already.Count);
+        // The first join goes on, so the glue must not close the connection for these.
+        Assert.All(already, r => Assert.False(r.Close));
         Assert.Equal(2, world.Single<PlayerJoined>().PeerId);
         Assert.Equal(1, world.Check.Checks);
     }
@@ -461,6 +464,65 @@ public class TownJoinsTests
         Assert.DoesNotContain(world.Session.Players, p => p.PlayerId == lease.PlayerId);
     }
 
+    [Theory]
+    [InlineData(BackendFailure.Invalid, 400)]
+    [InlineData(BackendFailure.Invalid, 422)]
+    [InlineData(BackendFailure.Conflict, 409)]
+    public void A_character_whose_writes_stop_while_online_is_removed_and_kept_held(BackendFailure failure, int status)
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, _) = world.Account("ann", hero);
+        world.Join(2, token, hero);
+        world.Run();
+        var lease = world.Single<PlayerJoined>().Lease;
+        GiveOre(lease, world);
+        if (failure == BackendFailure.Conflict) world.Store.ForeignWrite(hero);
+        else world.Store.Inject(hero, StoreCall.SetItems, StoreInjection.Fail(failure, status));
+        var alerts = new List<SaveAlert>();
+        world.Joins.Saves.Alerted += alerts.Add;
+
+        world.Joins.Saves.Save(hero);
+        world.Run(100);
+
+        var expected = failure == BackendFailure.Conflict ? SaveAlertKind.UnexplainedConflict : SaveAlertKind.Refused;
+        Assert.Contains(alerts, a => a.CharacterId == hero && a.Kind == expected);
+        Assert.Equal(new PeerKicked(2, DisconnectReason.ProgressNotSaved), world.Single<PeerKicked>());
+        Assert.Same(lease, world.Single<PlayerDeparted>().Lease);
+        Assert.Equal(LeaseState.Held, lease.State);
+        Assert.Equal(FreezeReason.Leaving, lease.Player.PlayerFreeze);
+        Assert.Null(world.Joins.LeaseOf(2));
+    }
+
+    [Fact]
+    public void A_kicked_connection_cannot_join_again_before_it_closes()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, _) = world.Account("ann", hero);
+        world.Join(1, token, hero);
+        world.Run();
+        var lease = world.Single<PlayerJoined>().Lease;
+        world.Join(2, token, hero);
+        world.Run();
+        Assert.Equal(new PeerKicked(1, DisconnectReason.ReplacedByNewerJoin), world.Single<PeerKicked>());
+        var checks = world.Check.Checks;
+
+        world.Join(1, token, hero);
+        world.Run();
+
+        Assert.Equal(2, lease.PeerId);
+        Assert.Single(world.Events.OfType<PeerKicked>());
+        Assert.Equal(checks, world.Check.Checks);
+
+        // Once it closed, the same connection id may be a new connection, which joins like any other.
+        world.Leave(1);
+        world.Join(1, token, hero);
+        world.Run();
+        Assert.Equal(1, lease.PeerId);
+        Assert.Equal(new PeerKicked(2, DisconnectReason.ReplacedByNewerJoin), world.Events.OfType<PeerKicked>().Last());
+    }
+
     [Fact]
     public void A_shutdown_refuses_joins_being_checked_and_saves_every_player()
     {
@@ -483,6 +545,8 @@ public class TownJoinsTests
         var refusals = world.Events.OfType<JoinRefused>().ToDictionary(r => r.PeerId, r => r.Result.Refusal);
         Assert.Equal(JoinRefusal.ServerStopping, refusals[3]);
         Assert.Equal(JoinRefusal.ServerStopping, refusals[4]);
+        Assert.All(world.Events.OfType<JoinRefused>(), r => Assert.True(r.Close));
+        Assert.Equal(new PeerKicked(2, DisconnectReason.ServerShutdown), world.Single<PeerKicked>());
         Assert.Same(lease, world.Single<PlayerDeparted>().Lease);
         Assert.True(world.Single<LeaseEnded>().Saved);
         Assert.True(world.Joins.ShutdownDone);

@@ -160,6 +160,8 @@ public enum DisconnectReason : byte
     ReplacedByNewerJoin = 6,
     /// <summary>The player's character was deleted while it was online.</summary>
     CharacterGone = 7,
+    /// <summary>The character's writes stopped (refused, or another writer), so nothing the player did would be stored.</summary>
+    ProgressNotSaved = 8,
 }
 
 /// <summary>

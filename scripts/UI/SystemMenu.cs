@@ -21,6 +21,9 @@ public partial class SystemMenu : GatedPanel
 
     public Button QuitButton { get; } = new() { Name = "Quit", Text = "Quit" };
 
+    /// <summary>Back to the login screen, logged out; shown only while playing online (<see cref="Online.WorldEntry.InTown"/>).</summary>
+    public Button LogoutButton { get; } = new() { Name = "Logout", Text = "Log out", Visible = false };
+
     /// <summary>What Quit does; scenarios replace it so the test process isn't ended by the game.</summary>
     public Action? QuitHandler { get; set; }
 
@@ -59,7 +62,18 @@ public partial class SystemMenu : GatedPanel
 
     public override void TakeFocus() => ResumeButton.GrabFocus();
 
-    protected override void ShowPanel(bool shown) => _root.Visible = shown;
+    protected override void ShowPanel(bool shown)
+    {
+        _root.Visible = shown;
+        LogoutButton.Visible = Online.WorldEntry.InTown;
+    }
+
+    private void OnLogoutPressed()
+    {
+        if (!Online.WorldEntry.InTown) return;
+        Close();
+        Online.WorldEntry.Leave(GetTree(), "Logged out.", logout: true);
+    }
 
     protected override void OnClosed()
     {
@@ -98,6 +112,8 @@ public partial class SystemMenu : GatedPanel
         box.AddChild(new Label { Name = "Title", Text = "Menu", HorizontalAlignment = HorizontalAlignment.Center });
         ResumeButton.Pressed += Close;
         box.AddChild(ResumeButton);
+        LogoutButton.Pressed += OnLogoutPressed;
+        box.AddChild(LogoutButton);
         QuitButton.Pressed += () => QuitHandler?.Invoke();
         box.AddChild(QuitButton);
     }

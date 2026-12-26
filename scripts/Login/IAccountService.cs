@@ -17,6 +17,9 @@ public interface IAccountService : IDisposable
     /// <summary>The account the last login returned, or null while logged out.</summary>
     AccountResponse? Account { get; }
 
+    /// <summary>The logged-in session's token for the town's join check, or null while logged out. Never log it or show it.</summary>
+    string? SessionToken { get; }
+
     Task<AccountResult<AccountResponse>> DevLoginAsync(string name, CancellationToken ct);
 
     /// <summary>Logged out afterwards when the answer is Ok or <see cref="BackendFailure.Unauthorized"/>.</summary>

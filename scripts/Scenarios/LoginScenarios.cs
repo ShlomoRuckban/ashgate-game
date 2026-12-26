@@ -249,7 +249,8 @@ public sealed class LoginOfflineRoomScenario : Scenario
 }
 
 /// <summary>Item reads happen only on the select screen: one per selection, and Enter world cancels the one out and
-/// reads nothing more (in the world, item state comes from the game server). Until joining exists it says "not connected".</summary>
+/// reads nothing more (in the world, item state comes from the game server). With no town to reach, the join fails and
+/// says so.</summary>
 public sealed class LoginItemReadsScenario : Scenario
 {
     private FakeAccountService _fake = new();
@@ -282,13 +283,27 @@ public sealed class LoginItemReadsScenario : Scenario
         .Check(16, "once the pick settled, Alt's item read is out", ctx =>
             _fake.Calls(FakeAccountService.Items) == 2 && _fake.Waiting(FakeAccountService.Items) == 1
             && LoginSteps.Screen(ctx).Summary.Text == "Alt: reading items...")
-        .At(17, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
-        .Check(18, "Enter world says not connected and cancelled the item read", ctx =>
-            LoginSteps.Screen(ctx).SelectMessage.Text == LoginScreen.NotConnectedText
+        .At(17, ctx =>
+        {
+#if DEBUG
+            // No town listens there, so the join ends as a failed connect.
+            var connection = Online.WorldEntry.Connection(ctx.Tree)!;
+            connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
+            connection.AnswerTimeoutMs = 500;
+#endif
+            LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
+        }, "press Enter world")
+        .Check(18, "Enter world is joining as Alt with the list locked, and cancelled the item read", ctx =>
+            LoginSteps.Screen(ctx) is { Busy: true, Joining.Name: "Alt" } screen
+            && screen.SelectMessage.Text == $"{LoginScreen.EnteringPrefix}Alt..."
+            && screen.CharacterList.MouseFilter == Control.MouseFilterEnum.Ignore
             && _fake.Cancelled(FakeAccountService.Items) == 1 && _fake.Waiting(FakeAccountService.Items) == 0)
         .At(19, _ => _fake.Release(FakeAccountService.Items), "release item reads")
-        .Check(80, "no item read after Enter world, and the cancelled one says it wasn't read", ctx =>
-            _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Alt: items not read.")
+        .WaitUntil(19, "the join ended: the town couldn't be reached", ctx =>
+            LoginSteps.Screen(ctx) is { Busy: false, Joining: null } screen && screen.SelectMessage.Text == Online.Sessions.ConnectionText.CouldNotConnect, 20)
+        .Check(80, "no item read after Enter world, the cancelled one says it wasn't read, and the list is unlocked", ctx =>
+            _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Alt: items not read."
+            && LoginSteps.Screen(ctx).CharacterList.MouseFilter == Control.MouseFilterEnum.Stop)
         .End(80);
 }
 

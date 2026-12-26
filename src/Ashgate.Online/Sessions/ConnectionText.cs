@@ -27,8 +27,22 @@ public static class ConnectionText
         _ => "Disconnected by the server.",
     };
 
+    public static string JoinRefused(JoinRefusal refusal) => refusal switch
+    {
+        JoinRefusal.BadSession => "Please log in again.",
+        JoinRefusal.NotYourCharacter or JoinRefusal.CharacterGone => "That character is no longer on this account.",
+        JoinRefusal.CheckUnavailable => "The town can't check your login right now. Try again.",
+        JoinRefusal.CharacterUnavailable => "Your character can't be loaded right now. Try again.",
+        JoinRefusal.HeldUntilRestart => "Your last save didn't go through, so this account can't join until the server restarts.",
+        JoinRefusal.ServerStopping => "The server is shutting down.",
+        JoinRefusal.ServerStarting => "The server is starting. Try again shortly.",
+        JoinRefusal.Replaced => "Your account joined the game from somewhere else.",
+        _ => "The town refused the join.",
+    };
+
     public const string Lost = "The connection to the server was lost.";
     public const string CouldNotConnect = "Could not reach the server.";
+    public const string JoinNoAnswer = "The town didn't answer. Try again.";
 
     private static string Short(string version) => version.Length <= 8 ? version : version[..8];
 }

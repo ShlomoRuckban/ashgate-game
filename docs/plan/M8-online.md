@@ -186,14 +186,15 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | Non-ASCII child output: `ChildProcess.Drain` decodes each 4 KiB chunk on its own with `Encoding.UTF8.GetString`, so a multi-byte character split across a chunk edge is corrupted. Fix then: one `Encoding.UTF8.GetDecoder()` per pipe (M8.1c) | M8.3a, M8.3c (the first non-ASCII server text) |
 | A bot's `RoundTripMs` stamps the pong while it serves its connection between frames (about 1 ms late), a release client at the tick's poll (up to a frame, about 16.7 ms, later): a player reads up to a frame more than a bot on the same link (M8.1c) | The first task that shows ping to players |
 | A `Refused` connection (another version, server full, handshake timeout) is never retried automatically (M8.1b) | M8.2e3, M8.5d |
-| `DataVersion.Current` is worked out lazily on the client's main thread at its first connect. It was measured at 143 to 153 ms on a client and 179 ms on a server child, in fresh processes, so the first connect hitches about 9 frames (M8.12 review) | M8.2e2b (work it out during boot or behind a loading screen) |
+| `DataVersion.Current` is worked out lazily on the client's main thread at its first connect. It was measured at 143 to 153 ms on a client and 179 ms on a server child, in fresh processes, so the first connect hitches about 9 frames (M8.12 review) | M8.2e2b1 (worked out behind the login screen, deferred past its first frame; scenario runs keep the lazy first-connect path) |
 | The client's data refusal warning has no cap; that is fine while nothing retries a refused connection automatically (M8.12 review) | M8.2e3 (give it the server's cap once retries arrive) |
 | The server's data refusal warning budget (8 versions per `DataWarnWindowTicks`) is shared by all peers, so one client sending junk versions can keep a real mismatched player from being named in that window (M8.12 review) | M8.2e3 (consider a budget per peer address, or always naming a well-formed 64-hex version) |
 | Child process lines are printed only by `ServerProcess.StopAll`, so a scenario that times out (exit 124) or crashes (exit 139) shows no server output (M8.12 review) | M8.2e3 |
 | A newer join for another character departs the online one before the new one is read, so if that read fails the account has nothing online; and the newest *checked* join wins, not the newest sent (M8.2e1 review). Joins whose checks finish on the same tick are settled by arrival order in M8.2e2a (the newest sent wins); an older join whose check finishes after a newer join went online still kicks the newer one | M8.2e3 (the replace scenario; retries decide whether a failed read gives the old character back; the slow-check case) |
 | Every join check builds a `PlayerTokenClient` with its own `SocketsHttpHandler`, with no cap per backend address; M8.2a asked for a shared-handler factory (M8.2e1 review) | M8.2e3 (a shared handler or a cap once retries exist); M8.2f replaces the check. M8.2a's "rate-limit join checks per connection" is answered in M8.2e1: one check at a time per connection (a second join on it is refused `AlreadyJoining`), and a refusal closes the connection, whose later joins are ignored until it closed |
 | A `TradeBlocked` alert (the other side of a trade stopped writing) leaves the player online with later writes waiting for good; only `NotFound`, `Refused` and `UnexplainedConflict` remove the player (M8.2e1) | M8.7b (the trade glue decides the notice) |
-| The skill state message's `PointsSpent` leaves out `SkillTree.ReservedPoints` (points held by stored skills kept as stored), so a client working out available points from it shows more than the server allows (M8.2e1) | M8.2e2b (the client applies the server's skill state) |
+| The skill state message's `PointsSpent` leaves out `SkillTree.ReservedPoints` (points held by stored skills kept as stored), so a client working out available points from it shows more than the server allows (M8.2e1) | M8.2e2b2 (the skill window against the server's skill state; M8.2e2b1's client shows the state but its windows still act locally until M8.10b) |
+| In town the client's own item session holds the server's items for display only: the waiting chest count the town sends isn't shown (the client's session has no chests, since their contents never reach a client), and the inventory and skill windows still change the local copy (equip, enhance, unlock), which the server never sees; the client applies the state only at Enter world (M8.2e2b1) | M8.10b (the windows send requests and show the chest count) |
 | The server sends no pings yet, so no server-side pong matching exists (M8.1b) | The first task whose server pings |
 | A dead body collides with enemies and gates (M4.6a, a question for SR before M8) | Assumption 15, question 12, M8.6e |
 | `GroundDrop.LandedTick` on a different clock from claims and throws (M6.2b) | M8.6a |
@@ -256,7 +257,7 @@ M8.1a                          ──► M8.1b, M8.10a, M8.3b, M8.4a, M8.5a, M8.
 M8.1b                          ──► M8.1c
 M8.2a                          ──► M8.2b, M8.2d
 M8.2b                          ──► M8.2c
-M8.1c + M8.2c + M8.2d          ──► M8.2e (M8.2e1 needs only M8.2c and M8.10a; M8.2e1 ──► M8.2e2a ──► M8.2e2b ──► M8.2e3)
+M8.1c + M8.2c + M8.2d          ──► M8.2e (M8.2e1 needs only M8.2c and M8.10a; M8.2e1 ──► M8.2e2a ──► M8.2e2b1 ──► M8.2e3, and M8.2e2b1 ──► M8.2e2b2)
 M8.2e (all four parts)         ──► M8.3a, M8.10b (+ M8.10a), M8.8a (+ M8.3c), M8.2f (+ BE-1)
 M8.3a + M8.3b + M8.10b         ──► M8.3c
 M8.4a + M8.3c                  ──► M8.4b
@@ -475,13 +476,37 @@ Issue: #308
 
 Acceptance: the `town_join` scenario (the client logs in with the fake, joins, its HUD shows level 7, the inventory window lists the two items, the server holds one player node with the character's `PlayerId`), and the item reads that stop in town (M8.2e acceptance 1 and 4).
 
+**Split** (M8.2e2b task chat, 2026-12-26): too big for one PR, so it runs as two: the town scene and Enter world first (M8.2e2b1, #308), then the skill window against the server's skill state (M8.2e2b2, #311). Together they cover M8.2e2b's list and acceptance above.
+
+#### M8.2e2b1: The town scene and Enter world
+
+Depends on: M8.2e2a, M8.2d  
+Gate: none  
+Issue: #308
+
+- M8.2e2b's bullets above except the skill window one: the town scene, the server's player node per lease, Enter world, the HUD in town, the #253 join hand-offs, the two refusals handled alike, the rest of M8.2d's list, and joins after `Ready`.
+- The #308 hand-offs from the M8.2e2a review: a refused join shows the refusal, not "Lost connection"; a joined player dropping without a goodbye is saved (a scenario); `SendJoin` checks the token first, and a join answer timeout; an `AlreadyJoining` refusal is never taken as the join's answer; a goodbye sent with the join's answer stops the town from loading (the client acts on a tick's messages only after all of them are handled; the server-side fix is M8.2e3's).
+
+Acceptance: M8.2e2b's.
+
+#### M8.2e2b2: The skill window against the server's skill state
+
+Depends on: M8.2e2b1  
+Gate: none  
+Issue: #311
+
+- M8.2e2b's skill window bullet, and the ledger row on the skill state message's `PointsSpent`. `SkillTree.cs` is a freeze search trigger path (M6.9).
+
+Acceptance: unit tests for each kept-row case; the skill window in town shows the points the server allows (a scenario with a character loaded with a kept row).
+
 ### M8.2e3: Replacing joins, bot logins and the live check
 
-Depends on: M8.2e2b  
+Depends on: M8.2e2b1  
 Gate: none  
 Issue: #305
 
 - Bots log in and join (a bot is a test run that must use the client's join path; a `signal <name>` input line so a scenario can hold a bot), and the scenario where a second join from the same account replaces the first (M8.2e acceptance 2, second half).
+- Two joins of one account whose checks finish before the same `TownJoins.Update` (#308, M8.2e2a review round 4): the older one is attached (sent "joined" and its state) and then kicked in the same tick. Keep only the newest arrival per account among the checks completed that tick and refuse the rest as `Replaced` without attaching them; a `TownJoins` unit test checks the older peer gets no `PlayerJoined`.
 - Retrying a refused or failed join (a `ServerShutdown` goodbye before the welcome is worth retrying; an automatic retry never follows a `ReplacedByNewerJoin` goodbye, or two clients of one account would take the character from each other), with the data refusal warnings capped like the server's and the server's warning budget per peer address; child-process lines printed when a scenario times out or crashes; the backend address in `user://online.json` with the project setting as the fallback.
 - The live check against a local backend (M8.2e acceptance 5).
 - A town-wide cap on join checks in flight, and a join rate limit per peer address (M8.2e2a review round 1, #305; the per-connection budget of extra joins is in M8.2e2a).

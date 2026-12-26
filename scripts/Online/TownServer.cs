@@ -85,6 +85,9 @@ public partial class TownServer : Node
 
     public PeerRegistry? Registry => _registry;
 
+    /// <summary>One <see cref="TownPlayer"/> per online player.</summary>
+    public Node3D Players { get; } = new() { Name = "Players" };
+
     /// <summary>The town's joins and leases; null until the server started.</summary>
     public TownJoins? Joins => _joins;
 
@@ -114,6 +117,7 @@ public partial class TownServer : Node
         // A server needs no frames beyond its ticks; without a cap the headless loop spins a core.
         Engine.MaxFps = Engine.PhysicsTicksPerSecond;
         GetTree().AutoAcceptQuit = false;
+        AddChild(Players);
         var args = OnlineArgs.UserArgs();
         if (Start(args) is { } error)
         {
@@ -337,6 +341,7 @@ public partial class TownServer : Node
                     Send(joined.PeerId, joined.Result);
                     Send(joined.PeerId, joined.Items);
                     Send(joined.PeerId, joined.Skills);
+                    AddPlayerNode(joined.Lease);
                     break;
                 case JoinRefused refused:
                     Send(refused.PeerId, refused.Result);
@@ -355,6 +360,11 @@ public partial class TownServer : Node
                     break;
                 case PlayerDeparted departed:
                     GD.Print($"{Tag} player {departed.Lease.PlayerId} left the town; saving character {departed.Lease.CharacterId}");
+                    if (Players.GetNodeOrNull(TownPlayer.NodeName(departed.Lease.PlayerId)) is { } node)
+                    {
+                        Players.RemoveChild(node);
+                        node.QueueFree();
+                    }
                     break;
                 case LeaseEnded ended:
                     GD.Print($"{Tag} character {ended.Lease.CharacterId} (player {ended.Lease.PlayerId}) "
@@ -362,6 +372,15 @@ public partial class TownServer : Node
                     break;
             }
         }
+    }
+
+    // A resumed lease (a newer join for the same character) keeps the node it has.
+    private void AddPlayerNode(TownLease lease)
+    {
+        var name = TownPlayer.NodeName(lease.PlayerId);
+        if (Players.GetNodeOrNull(name) is not null) return;
+        // The id is set before the node enters the tree, as every player node's is.
+        Players.AddChild(new TownPlayer { Name = name, PlayerId = lease.PlayerId, CharacterId = lease.CharacterId });
     }
 
     private void OnPeerConnected(long id)

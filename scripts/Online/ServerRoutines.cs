@@ -108,6 +108,12 @@ public static class ServerRoutines
                 var joins = server.Joins ?? throw new InvalidOperationException("the server has no joins");
                 return joins.Saves.IsSettled(id) ? "yes" : "no";
             },
+            // "<count> [<player id>:<character id> ...]": the town's player nodes, by player id.
+            ["players"] = (server, _) =>
+            {
+                var nodes = server.Players.GetChildren().OfType<TownPlayer>().Where(p => !p.IsQueuedForDeletion()).OrderBy(p => p.PlayerId).ToList();
+                return string.Join(' ', nodes.Select(p => $"{p.PlayerId}:{p.CharacterId}").Prepend($"{nodes.Count}"));
+            },
             // "stop_ticks": server ticks since the stop began, or "none" before it.
             ["stop_ticks"] = (server, _) => server.TicksSinceStop is { } ticks ? $"{ticks}" : "none",
             // "yes" once the town takes joins (its item ids started), else "no".

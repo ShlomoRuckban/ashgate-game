@@ -1,0 +1,177 @@
+#if DEBUG
+using System;
+using System.Linq;
+using Ashgate.Characters;
+using Ashgate.Login;
+using Ashgate.Online;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Sessions;
+using Ashgate.Testing;
+using Ashgate.UI;
+
+namespace Ashgate.Scenarios;
+
+/// <summary>
+/// Enter world from the game's own login screen (the fake backend) into a town server child with the in-memory store: the
+/// server is seeded with the character and the fake login's session, and the fake account lists the same character.
+/// </summary>
+public abstract class EnterWorldScenario : TownJoinScenario
+{
+    public override string ScenePath => "res://scenes/Main.tscn";
+
+    protected FakeAccountService Fake = new();
+    protected Guid Hero;
+
+    protected static ClientConnection Connection(ScenarioContext ctx) =>
+        WorldEntry.Connection(ctx.Tree) ?? throw new ScenarioSetupError("no OnlineConnection autoload");
+
+    protected static bool InTown(ScenarioContext ctx) =>
+        ctx.Tree.CurrentScene?.SceneFilePath == WorldEntry.TownScene && PlayerController.Local is { } p && p.IsNodeReady();
+
+    /// <summary>
+    /// Starts the town, seeds <paramref name="name"/> on it for <paramref name="account"/>, lists it in the fake account
+    /// (<paramref name="listedId"/>, or the seeded id), points Enter world at the server, logs in and waits for the select view.
+    /// </summary>
+    protected void SetUpAndLogIn(ScenarioScript s, string account, string name, int level, int items, Func<Guid>? listedId = null)
+    {
+        StartTown(s, 0);
+        Seed(s, 1, account, FakeAccountService.TokenOf(account), name, level, items, id => Hero = id);
+        s.At(2, ctx =>
+            {
+                Fake = LoginSteps.Use(new FakeAccountService());
+                Fake.Seed(account, name, level, id: listedId?.Invoke() ?? Hero);
+                Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
+            }, $"the fake account lists {name}, and Enter world goes to the server")
+            .At(3, ctx => LoginSteps.LogIn(ctx, account), $"log in as {account}")
+            .WaitUntil(3, "the select view shows the character with its item read done", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected: not null }
+                && Fake.Calls(FakeAccountService.Items) == 1 && !LoginSteps.Screen(ctx).Summary.Text.Contains("reading"), NetSeconds, setup: true);
+    }
+
+    /// <summary>Presses Enter world and waits until the town is the current scene with its player ready.</summary>
+    protected static void EnterTown(ScenarioScript s, int frame) => s
+        .At(frame, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
+        .WaitUntil(frame, "the town is loaded with the player", InTown, NetSeconds);
+}
+
+/// <summary>
+/// The online join from the game: log in with the fake, Enter world as a level 7 character holding two items, and the town
+/// loads with the player under the server's player id. The HUD shows level 7 and the player's HP, the inventory window lists
+/// the two items, the server holds one player node with that id, and no item read reaches the backend while in town.
+/// </summary>
+public sealed class TownJoinEnterWorldScenario : EnterWorldScenario
+{
+    private int _itemReads;
+    private long _playerId;
+
+    public override string Name => "town_join";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "ann", "Hero", 7, 2);
+        s.At(4, _ => _itemReads = Fake.Calls(FakeAccountService.Items), "count the item reads before Enter world");
+        EnterTown(s, 4);
+        s.Check(5, "joined as Hero under a server player id", ctx =>
+                Connection(ctx).JoinResult is { Joined: true, PlayerId: >= 1, CharacterName: "Hero" } r && r.CharacterId == Hero && (_playerId = r.PlayerId) > 0)
+            .Check(5, "the local player plays under the server's player id", _ => PlayerController.Local!.PlayerId == _playerId)
+            .Check(5, "the player's record is the server's: level 7", _ => PlayerController.Local!.SkillProgress?.Level.Level == 7)
+            .WaitUntil(5, "the level HUD shows level 7", ctx => ctx.Tree.Root.GetNode<LevelHud>("LevelHud").Shown?.Level == 7, NetSeconds)
+            .WaitUntil(5, "the HP HUD shows the player's level 7 HP", ctx =>
+                ctx.Tree.Root.GetNode<HpHud>("HpHud").Shown is { Max: var max } && max == PlayerController.Local!.Life.MaxHp
+                && PlayerController.Local.Life.MaxHpBonus == PlayerController.Local.SkillProgress!.Level.MaxHpBonus, NetSeconds)
+            .At(6, ctx => InventoryBench.Window(ctx).Open(), "open the inventory window")
+            .WaitUntil(6, "the inventory window lists the two items", ctx =>
+                InventoryBench.Window(ctx).Shown is { } shown && shown.Slots.Count(r => r.Item is not null) == 2, NetSeconds)
+            .At(7, ctx => InventoryBench.Window(ctx).Close(), "close it");
+        WaitRoutine(s, 7, () => "players", r => r == $"ok 1 {_playerId}:{Hero}", "the server holds one player node with the character's player id");
+        s.Check(68, "still in town, and no item read reached the backend since Enter world", ctx =>
+                InTown(ctx) && Fake.Calls(FakeAccountService.Items) == _itemReads)
+            .Check(68, "the connection is still joined", ctx => Connection(ctx).Status == ConnectionStatus.Connected)
+            .Screenshot(68, "town")
+            .End(68);
+    }
+}
+
+/// <summary>
+/// Log out from the system menu in town: the login screen comes back on the login view saying "Logged out.", the backend
+/// session is logged out, the local player is gone, and the server saves and lets the character go.
+/// </summary>
+public sealed class TownLogoutScenario : EnterWorldScenario
+{
+    public override string Name => "town_logout";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "bea", "Leaver", 4, 1);
+        EnterTown(s, 4);
+        s.At(5, ctx =>
+            {
+                var menu = (SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group);
+                menu.Open();
+                if (!menu.LogoutButton.Visible) ScenarioContext.Fail("the system menu shows no Log out in town");
+                LoginSteps.Press(menu.LogoutButton);
+            }, "open the system menu and press Log out")
+            .WaitUntil(5, "the login screen is back on the login view, logged out", ctx =>
+                ctx.Tree.CurrentScene?.SceneFilePath == WorldEntry.MainScene
+                && ctx.Tree.CurrentScene.GetNodeOrNull<LoginScreen>("LoginScreen") is { Shown: LoginScreen.View.Login, Busy: false } screen
+                && screen.LoginMessage.Text == "Logged out.", NetSeconds)
+            .Check(6, "the backend session was logged out once", _ => Fake.Calls(FakeAccountService.Logout) == 1 && Fake.Account is null)
+            .Check(6, "no local player is left, and the game is out of the town", _ => PlayerController.Local is null && !WorldEntry.InTown)
+            .Check(6, "the connection said goodbye", ctx => Connection(ctx).Status == ConnectionStatus.Closed)
+            .Check(6, "the system menu hides Log out again", ctx =>
+                ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)) is var menu && (!menu.IsOpen || !menu.LogoutButton.Visible));
+        WaitLeases(s, 7, "0 0 0 0 0", "the player left and its lease ended");
+        WaitRoutine(s, 8, () => "players", r => r == "ok 0", "the server holds no player node");
+        s.WaitUntil(9, "the server saved the character", _ => Server!.LineWith("saved and let go") is not null, NetSeconds)
+            .End(9);
+    }
+}
+
+/// <summary>
+/// The server stops while the player is in town: the shutdown goodbye returns the game to the select view (still logged in,
+/// the list read again) with the goodbye's text, and no player is left.
+/// </summary>
+public sealed class TownServerStopReturnsScenario : EnterWorldScenario
+{
+    public override string Name => "town_server_stop_returns";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "cid", "Stayer", 3, 0);
+        EnterTown(s, 4);
+        s.At(5, _ => Server!.Send("quit"), "stop the server")
+            .WaitUntil(5, "the select view is back with the shutdown text", ctx =>
+                ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen") is { Shown: LoginScreen.View.Select, Busy: false } screen
+                && screen.SelectMessage.Text == ConnectionText.Goodbye(new Disconnect(DisconnectReason.ServerShutdown, "")), NetSeconds)
+            .Check(6, "still logged in: the list was read again, no logout", _ => Fake.Calls(FakeAccountService.List) == 2 && Fake.Calls(FakeAccountService.Logout) == 0)
+            .Check(6, "no local player is left", _ => PlayerController.Local is null && !WorldEntry.InTown)
+            .WaitUntil(6, "the server stopped", _ => !Server!.Running, NetSeconds)
+            .End(6);
+    }
+}
+
+/// <summary>
+/// A join for a character the town's check doesn't give the account (deleted elsewhere): the town refuses it, the select view
+/// says the character is gone and reads the list again, and the screen is unlocked; the game never leaves the select view.
+/// </summary>
+public sealed class TownJoinGoneScenario : EnterWorldScenario
+{
+    private readonly Guid _stale = Guid.NewGuid();
+
+    public override string Name => "town_join_gone";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "dee", "Ghost", 5, 0, () => _stale);
+        s.At(4, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
+            .WaitUntil(4, "the join ended with the gone message and the list read again", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null } screen
+                && screen.SelectMessage.Text == "Ghost is no longer on this account." && Fake.Calls(FakeAccountService.List) == 2, NetSeconds)
+            .Check(5, "the town refused it as not the account's character", ctx => Connection(ctx).JoinResult is { Joined: false, Refusal: JoinRefusal.NotYourCharacter })
+            .Check(5, "the game stayed on the login screen", ctx => ctx.Tree.CurrentScene == ctx.Scene && !WorldEntry.InTown && PlayerController.Local is null)
+            .Check(5, "the connection is closed, not lost", ctx => Connection(ctx).Status is ConnectionStatus.Closed or ConnectionStatus.Refused);
+        WaitLeases(s, 6, "0 0 0 0 0", "no lease and no pending join");
+        s.End(6);
+    }
+}
+#endif

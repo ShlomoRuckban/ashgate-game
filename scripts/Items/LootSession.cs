@@ -104,6 +104,18 @@ public static class LootSession
     /// </summary>
     public static IReadOnlyList<LootDrop> RollDrops(EnemyKindData? kind) => DropsOf(kind).Roll(Current.GroundLoot, Current.Catalog);
 
+    /// <summary>
+    /// A new session holding only <paramref name="playerId"/>'s items as the game server sent them (<paramref name="items"/>,
+    /// their ids kept: the ids start at <paramref name="nextId"/>), for display in the online world. Null, with the session
+    /// left empty, when no save could have that shape (<paramref name="problem"/>).
+    /// </summary>
+    public static PlayerItems? UseServerItems(long playerId, StoredItems items, long nextId, Action<string> log, out string? problem)
+    {
+        Reset();
+        Current.StartIds(nextId);
+        return Current.TryLoad(playerId, items, log, out var loaded, out problem) ? loaded : null;
+    }
+
     /// <summary>Forgets every player's items, the seeds and the overrides (a new session on the loaded items on next use).</summary>
     public static void Reset()
     {

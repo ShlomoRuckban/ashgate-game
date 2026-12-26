@@ -194,6 +194,41 @@ public sealed class TownDisconnectSavedScenario : TownJoinScenario
 }
 
 /// <summary>
+/// A joined client that drops without a goodbye (its transport closed, as on a socket error) is saved and removed too: EXP
+/// gained after the load's writes reaches the store with a newer version once the lease ended.
+/// </summary>
+public sealed class TownDropSavedScenario : TownJoinScenario
+{
+    private const string Token = "token_town_drop_ann";
+    private Guid _hero;
+    private uint _loadVersion;
+    private ClientConnection? _client;
+
+    public override string Name => "town_drop_saved";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0);
+        Seed(s, 1, "ann", Token, "Dropper", 7, 2, id => _hero = id);
+        Connect(s, 2, "Client", c => _client = c);
+        Join(s, 3, () => _client!, Token, () => _hero);
+        s.Check(4, "joined", _ => _client!.JoinResult is { Joined: true });
+        WaitLeases(s, 4, "1 0 0 0 0", "the town holds the player");
+        WaitRoutine(s, 4, () => $"settled {_hero}", r => r == "ok yes", "the load's own writes settled");
+        WaitRoutine(s, 4, () => $"store {_hero}", r => r.Split(' ') is ["ok", var v, "7", "0", "2"] && uint.TryParse(v, out _loadVersion),
+            "the store holds the load's writes, with no EXP");
+        WaitRoutine(s, 5, () => $"add_exp {_hero} 10", r => r == "ok 7 10", "the player gains 10 EXP");
+        s.At(6, _ => _client!.CloseTransportForTest(), "the client's transport closes, with no goodbye")
+            .WaitUntil(6, "the server saw the connection close without a goodbye", _ => Server!.LineWith("left (connection closed)") is not null, NetSeconds)
+            .Check(7, "no goodbye reached the server", _ => Server!.LineWith("left (said goodbye)") is null);
+        WaitLeases(s, 7, "0 0 0 0 0", "the player left and its lease ended");
+        WaitRoutine(s, 8, () => $"store {_hero}", r => r.Split(' ') is ["ok", var v, "7", "10", "2"] && uint.TryParse(v, out var version) && version > _loadVersion,
+            "the leave save stored the 10 EXP with a version above the load's");
+        s.End(9);
+    }
+}
+
+/// <summary>
 /// A stop waits for the saves: with the store's writes held, a quit leaves the server running and says it waits; a second
 /// quit forces the stop, exiting with the forced code and naming the character that may not be saved.
 /// </summary>
@@ -367,6 +402,40 @@ public sealed class TownForceClosedRefusalScenario : TownJoinScenario
         WaitLeases(s, 5, "0 0 0 0 0", "no lease, no pending join, and the town waits for no closing peer");
         WaitRoutine(s, 6, () => "leftovers", r => r == "ok 0 0 0", "the server holds no connection");
         s.End(7);
+    }
+}
+
+/// <summary>
+/// A host name is looked up off the main thread before the connect: "localhost" reaches the server, and a name that doesn't
+/// exist fails as an unreachable server.
+/// </summary>
+public sealed class OnlineConnectHostNameScenario : OnlineScenario
+{
+    private ServerProcess? _server;
+    private ClientConnection? _named;
+    private ClientConnection? _missing;
+
+    public override string Name => "online_connect_host_name";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartServer(s, 0, p => _server = p);
+        s.At(1, ctx =>
+            {
+                _named = AddClient(ctx, "Named");
+                _named.ConnectTo("localhost", _server!.Port);
+                _missing = AddClient(ctx, "Missing");
+                _missing.AnswerTimeoutMs = 5000;
+                _missing.ConnectTo("no-such-host.invalid", _server.Port);
+            }, "connect to localhost, and to a name that doesn't exist")
+            .Check(1, "both start as connecting while the names are looked up", _ =>
+                _named!.Status == ConnectionStatus.Connecting && _missing!.Status == ConnectionStatus.Connecting)
+            .WaitUntil(1, "localhost is welcomed", _ => _named!.Status == ConnectionStatus.Connected
+                || (_named.Status != ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {_named.Status}: {_named.StatusText}") : false), NetSeconds)
+            .WaitUntil(2, "the missing name fails", _ => _missing!.Status == ConnectionStatus.Failed
+                || (_missing.Status != ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {_missing.Status}") : false), NetSeconds)
+            .Check(3, "as could not connect", _ => _missing!.StatusText == ConnectionText.CouldNotConnect)
+            .End(3);
     }
 }
 

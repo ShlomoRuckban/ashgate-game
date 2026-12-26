@@ -85,6 +85,55 @@ public class SkillTreeKeptRowTests
         Assert.False(tree.IsLearned("warrior.lunge"));
     }
 
+    /// <summary>The test tree with Stomp needing Rise at <paramref name="stompNeeds"/> (Lunge needs Rise at rank 2).</summary>
+    private static SkillTree StompNeedsRise(int stompNeeds) => new(SkillTreeTests.Data with
+    {
+        Entries = [.. SkillTreeTests.Data.Entries.Select(e => e.SkillId == "warrior.stomp" ? e with { Prerequisite = new("warrior.rise", stompNeeds) } : e)],
+    }, SkillTreeTests.Skills);
+
+    [Fact]
+    public void A_rank_up_lets_go_a_row_whose_prerequisite_is_still_unmet_before_one_it_now_meets()
+    {
+        // 6 earned, all held: Lunge 5 needs Rise 2, Stomp 1 needs Rise 3. Rise to 2 overspends by 1.
+        var tree = StompNeedsRise(3);
+        Assert.Empty(tree.Problems);
+        Assert.Equal(2, tree.Restore(null, [new LearnedSkill("warrior.lunge", 5), new LearnedSkill("warrior.stomp", 1)], level: 10).Count);
+        var released = Released(tree);
+        Assert.Equal(0, tree.AvailablePoints(6));
+
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 10, 6));
+        Assert.Equal([("warrior.stomp", false)], released);
+        Assert.Equal(["warrior.lunge"], tree.RestoreKept(10, 6));
+        Assert.Equal(5, tree.Find("warrior.lunge")!.Rank);
+        Assert.False(tree.IsLearned("warrior.stomp"));
+    }
+
+    [Fact]
+    public void Among_rows_the_rank_meets_the_smallest_one_that_covers_the_overspend_goes()
+    {
+        // 4 earned, all held: Lunge 3 and Stomp 1 both need Rise 2. Rise to 2 overspends by 1, which Stomp alone covers.
+        var tree = StompNeedsRise(2);
+        Assert.Equal(2, tree.Restore(null, [new LearnedSkill("warrior.lunge", 3), new LearnedSkill("warrior.stomp", 1)], level: 10).Count);
+        var released = Released(tree);
+
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 10, 4));
+        Assert.Equal([("warrior.stomp", false)], released);
+        Assert.Equal(["warrior.lunge"], tree.RestoreKept(10, 4));
+    }
+
+    [Fact]
+    public void When_no_single_row_covers_the_overspend_the_largest_goes_first()
+    {
+        // 1 earned, but Lunge 2 and Stomp 1 (both needing Rise 2) hold 3, as a data change can leave a load. Rise to 2 is then
+        // over by 3: neither covers it, so Lunge (the larger) goes, and Stomp covers the 1 left.
+        var tree = StompNeedsRise(2);
+        tree.Restore(null, [new LearnedSkill("warrior.lunge", 2), new LearnedSkill("warrior.stomp", 1)], level: 10);
+        var released = Released(tree);
+        Assert.Equal(SkillTreeResult.Done, tree.RankUp("warrior.rise", 10, 1));
+        Assert.Equal([("warrior.lunge", false), ("warrior.stomp", false)], released);
+        Assert.Equal(0, tree.AvailablePoints(1));
+    }
+
     [Fact]
     public void With_free_points_the_prerequisite_ranks_up_without_them_and_the_kept_row_is_learned()
     {

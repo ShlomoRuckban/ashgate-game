@@ -131,15 +131,26 @@ public sealed class SkillTree
     /// </summary>
     public event Action<string, bool>? KeptRowReleased;
 
-    // Spent points over what is earned come from the lenders (NeedingAsPrerequisite before the change), in id order: each one goes for good.
-    private void SettleOverspend(IReadOnlyList<string> lenders, int pointsEarned)
+    // Spent points over what is earned come from the lenders (NeedingAsPrerequisite before the change), each dropped one gone
+    // for good. Rows whose prerequisite rank is still unmet go first, since those met now can be learned; within each group the
+    // smallest row that covers what is left goes, or, when none does, the largest, so no row goes that a smaller one could spare.
+    private void SettleOverspend(IReadOnlyList<string> lenders, string skillId, int pointsEarned)
     {
-        foreach (var id in lenders)
+        var rank = Find(skillId)?.Rank ?? 0;
+        var unmet = lenders.Where(id => _entries[id].Prerequisite!.Rank > rank).ToList();
+        foreach (var group in new[] { unmet, lenders.Except(unmet).ToList() })
         {
-            if ((long)PointsSpent + ReservedPoints <= pointsEarned) return;
-            Release(id);
-            Revision++;
-            KeptRowReleased?.Invoke(id, false);
+            while (group.Count > 0)
+            {
+                var over = (long)PointsSpent + ReservedPoints - pointsEarned;
+                if (over <= 0) return;
+                var byHeld = group.OrderBy(id => _reserved[id]).ThenBy(id => id, StringComparer.Ordinal).ToList();
+                var id = byHeld.FirstOrDefault(id => _reserved[id] >= over) ?? byHeld[^1];
+                group.Remove(id);
+                Release(id);
+                Revision++;
+                KeptRowReleased?.Invoke(id, false);
+            }
         }
     }
 
@@ -328,7 +339,7 @@ public sealed class SkillTree
         PointsSpent += Data.PointsPerRank;
         Release(skillId);
         ChangedByPlayer?.Invoke(skillId);
-        SettleOverspend(lenders, pointsEarned);
+        SettleOverspend(lenders, skillId, pointsEarned);
         return result;
     }
 
@@ -353,7 +364,7 @@ public sealed class SkillTree
         PointsSpent += Data.PointsPerRank;
         Release(skillId);
         ChangedByPlayer?.Invoke(skillId);
-        SettleOverspend(lenders, pointsEarned);
+        SettleOverspend(lenders, skillId, pointsEarned);
         return result;
     }
 

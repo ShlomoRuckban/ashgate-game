@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Ashgate.Online.Sessions;
+using Ashgate.Online.Storage;
 
 namespace Ashgate.Online.Hosting;
 
@@ -50,6 +51,9 @@ public sealed record ServerConfig
     public OnlineLimits Limits { get; init; } = new();
     public int StopFlushTicks { get; init; } = DefaultStopFlushTicks;
     public int CloseWaitMs { get; init; } = DefaultCloseWaitMs;
+
+    /// <summary>The save queue's timing and the town's item id start retry, sanitized.</summary>
+    public SaveTuning Save { get; init; } = new();
 }
 
 /// <summary>
@@ -76,11 +80,17 @@ public static class ServerConfigReader
     public const string SpareConnections = "spare_connections";
     public const string StopFlushTicks = "stop_flush_ticks";
     public const string CloseWaitMs = "close_wait_ms";
+    public const string SaveFirstResendDelayTicks = "save_first_resend_delay_ticks";
+    public const string SaveMaxResendDelayTicks = "save_max_resend_delay_ticks";
+    public const string SaveAlertAfterTries = "save_alert_after_tries";
+    public const string SaveShutdownTimeoutTicks = "save_shutdown_timeout_ticks";
+    public const string IdStartRetryTicks = "id_start_retry_ticks";
 
     private static readonly string[] Known =
     [
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
-        SpareConnections, StopFlushTicks, CloseWaitMs,
+        SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
+        SaveShutdownTimeoutTicks, IdStartRetryTicks,
     ];
 
     /// <summary>
@@ -168,6 +178,24 @@ public static class ServerConfigReader
             if (flushMs > close)
                 notes.Add($"{source}: {StopFlushTicks} {flush} ({flushMs} ms) is longer than {CloseWaitMs} {close}; a console close or shutdown can end the stop before the goodbyes are flushed");
 
+            var rawSave = new SaveTuning();
+            if (!ReadInt(root, SaveFirstResendDelayTicks, source, notes, out var firstResend, rawSave.FirstResendDelayTicks, out error)) return Fail(error);
+            if (!ReadInt(root, SaveMaxResendDelayTicks, source, notes, out var maxResend, rawSave.MaxResendDelayTicks, out error)) return Fail(error);
+            if (!ReadInt(root, SaveAlertAfterTries, source, notes, out var alertTries, rawSave.AlertAfterTries, out error)) return Fail(error);
+            if (!ReadInt(root, SaveShutdownTimeoutTicks, source, notes, out var shutdown, rawSave.ShutdownTimeoutTicks, out error)) return Fail(error);
+            if (!ReadInt(root, IdStartRetryTicks, source, notes, out var idRetry, rawSave.IdStartRetryTicks, out error)) return Fail(error);
+            rawSave = new SaveTuning
+            {
+                FirstResendDelayTicks = firstResend, MaxResendDelayTicks = maxResend, AlertAfterTries = alertTries,
+                ShutdownTimeoutTicks = shutdown, IdStartRetryTicks = idRetry,
+            };
+            var save = rawSave.Sanitized();
+            Note(SaveFirstResendDelayTicks, rawSave.FirstResendDelayTicks, save.FirstResendDelayTicks);
+            Note(SaveMaxResendDelayTicks, rawSave.MaxResendDelayTicks, save.MaxResendDelayTicks);
+            Note(SaveAlertAfterTries, rawSave.AlertAfterTries, save.AlertAfterTries);
+            Note(SaveShutdownTimeoutTicks, rawSave.ShutdownTimeoutTicks, save.ShutdownTimeoutTicks);
+            Note(IdStartRetryTicks, rawSave.IdStartRetryTicks, save.IdStartRetryTicks);
+
             return new ServerConfigResult(new ServerConfig
             {
                 Port = port,
@@ -178,6 +206,7 @@ public static class ServerConfigReader
                 Limits = limits,
                 StopFlushTicks = flush,
                 CloseWaitMs = close,
+                Save = save,
             }, null, notes);
         }
 

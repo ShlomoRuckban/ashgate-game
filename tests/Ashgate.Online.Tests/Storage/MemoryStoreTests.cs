@@ -44,4 +44,73 @@ public class MemoryStoreTests
         Assert.Equal((BackendFailure.Invalid, 400), (grown.Failure, grown.Status));
         Assert.Equal(2, store.Stored(id)!.Value.Items.PendingChests.Count);
     }
+    private static ItemState Item(long id, string definition = "gear.test_sword", int level = 0, int count = 1) => new(id, definition, Rarity.Rare, level, count);
+
+    public static TheoryData<string, SkillStateRequest> RefusedSkillWrites() => new()
+    {
+        { "a skillbar entry that isn't learned", new(null, [new("warrior.rise", 1, [])], [new(1, "warrior.cut")], 1) },
+        { "a skill in two slots", new(null, [new("warrior.rise", 1, [])], [new(1, "warrior.rise"), new(2, "warrior.rise")], 1) },
+        { "a modifier listed twice", new(null, [new("warrior.rise", 3, ["wide", "wide"])], [], 1) },
+        { "a skill id with capitals", new(null, [new("Warrior.Rise", 1, [])], [], 1) },
+        { "a skill id part shaped like a rank", new(null, [new("warrior.r2", 1, [])], [], 1) },
+        { "a modifier id shaped like a rank", new(null, [new("warrior.rise", 2, ["h1"])], [], 1) },
+        { "a skill id over 64 characters", new(null, [new("warrior." + new string('a', 60), 1, [])], [], 1) },
+    };
+
+    [Theory]
+    [MemberData(nameof(RefusedSkillWrites))]
+    public async Task A_skill_write_the_backend_refuses_is_refused_with_400_and_nothing_stored(string why, SkillStateRequest write)
+    {
+        var store = new MemoryCharacterStore();
+        var id = Guid.NewGuid();
+        store.AddNew(id, "Tester");
+
+        var result = await store.SetSkillsAsync(id, write);
+
+        Assert.True((result.Failure, result.Status) == (BackendFailure.Invalid, 400), $"{why}: answered {result}");
+        Assert.Equal(1u, store.Stored(id)!.Value.Character.Version);
+    }
+
+    public static TheoryData<string, ItemStateRequest> RefusedItemWrites() => new()
+    {
+        { "a definition id with capitals", new([new(0, Item(1, "Gear.Sword"))], [], [], [], null!, 1) },
+        { "a definition id over 64 characters", new([new(0, Item(1, "gear." + new string('a', 60)))], [], [], [], null!, 1) },
+        { "an equipment slot with capitals", new([], [new("Weapon", Item(1))], [], [], null!, 1) },
+        { "an equipment slot with a dot", new([], [new("main.hand", Item(1))], [], [], null!, 1) },
+        { "worn gear with a count of 2", new([], [new("weapon", Item(1, count: 2))], [], [], null!, 1) },
+        { "a placed rune with a count of 2", new([], [], [new(0, Item(1, "rune.test", count: 2))], [], null!, 1) },
+        { "a placed rune with a level", new([], [], [new(0, Item(1, "rune.test", level: 1))], [], null!, 1) },
+        { "a chest row with a bad id", new([], [], [], [new([new ChestItemState("Bad Id", Rarity.Common, 1)])], null!, 1) },
+    };
+
+    [Theory]
+    [MemberData(nameof(RefusedItemWrites))]
+    public async Task An_item_write_the_backend_refuses_is_refused_with_400_and_nothing_stored(string why, ItemStateRequest write)
+    {
+        var store = new MemoryCharacterStore();
+        var id = Guid.NewGuid();
+        store.AddNew(id, "Tester");
+
+        var result = await store.SetItemsAsync(id, write);
+
+        Assert.True((result.Failure, result.Status) == (BackendFailure.Invalid, 400), $"{why}: answered {result}");
+        Assert.Equal(1u, store.Stored(id)!.Value.Character.Version);
+    }
+
+    [Fact]
+    public async Task Writes_inside_the_backends_limits_are_stored()
+    {
+        var store = new MemoryCharacterStore();
+        var id = Guid.NewGuid();
+        store.AddNew(id, "Tester");
+
+        var skills = await store.SetSkillsAsync(id, new(null, [new("warrior.rise", 3, ["wide", "fast"]), new("warrior.cut", 1, [])],
+            [new(1, "warrior.rise"), new(9, "warrior.cut")], 1));
+        var items = await store.SetItemsAsync(id, new([new(0, Item(1, "material.ore_2", count: 40))], [new("weapon", Item(2, level: 10))],
+            [new(99, Item(3, "rune.storm_circle"))], [new([new ChestItemState("gear.test_sword", Rarity.Mythic, 1)])], null!, 2));
+
+        Assert.Equal(BackendFailure.None, skills.Failure);
+        Assert.Equal(BackendFailure.None, items.Failure);
+        Assert.Equal(3u, store.Stored(id)!.Value.Character.Version);
+    }
 }

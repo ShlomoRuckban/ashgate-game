@@ -155,7 +155,8 @@ public sealed class CharacterRecord
             AdvancedBranch.BranchB => SkillSection.BranchB,
             _ => (SkillSection?)null,
         };
-        // The backend refuses a skill write with a branch below the advanced level, which would stop every write for this character.
+        // The backend refuses a skill write with a branch below its level 10, which would stop every write for this character. The data's
+        // AdvancedLevel stands in for that limit: raising it above BackendLimits.AdvancedClassLevel would clear branches the backend allows.
         if (branch is { } cleared && progress.Level < classRules.Tree.AdvancedLevel)
         {
             // As a level-down does (SkillTree.KeepBranchFor): the branch's skills go, their points refunded.
@@ -218,10 +219,10 @@ public sealed class CharacterRecord
     }
 
     /// <summary>The backend's most worn items in one item write (its <c>ItemLimits.MaxEquipmentSlots</c>).</summary>
-    public const int MaxStoredEquipment = Storage.MemoryCharacterStore.MaxEquipmentSlots;
+    public const int MaxStoredEquipment = Storage.BackendLimits.MaxEquipmentSlots;
 
     /// <summary>The backend's most learned skills in one skill write (its <c>SkillLimits.MaxSkills</c>).</summary>
-    public const int MaxStoredSkills = Storage.MemoryCharacterStore.MaxSkills;
+    public const int MaxStoredSkills = Storage.BackendLimits.MaxSkills;
 
     // A read built by hand (an in-memory store) can have holes the backend client never lets through; refused, not thrown on.
     private static string? ReadProblem(CharacterReads reads)

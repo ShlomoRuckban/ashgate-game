@@ -22,6 +22,8 @@ public sealed class ServerConsole : IDisposable
     private readonly ManualResetEventSlim _stopped = new(false);
     private readonly Process? _parent;
     private volatile string? _stopReason;
+    private volatile string? _lastSignal;
+    private int _signalCount;
 
     /// <param name="closeWaitMs">How long a Windows console close or shutdown holds the process for the clean stop.</param>
     public ServerConsole(int? parentPid, int closeWaitMs)
@@ -61,6 +63,12 @@ public sealed class ServerConsole : IDisposable
         }
     }
 
+    /// <summary>Signals received so far; one after the stop began asks to force it (a hung save can't keep the process up).</summary>
+    public int SignalCount => Volatile.Read(ref _signalCount);
+
+    /// <summary>The name of the last signal received, or null.</summary>
+    public string? LastSignal => _lastSignal;
+
     /// <summary>The next line typed on standard input, if any.</summary>
     public bool TryReadLine(out string line) => _lines.TryDequeue(out line!);
 
@@ -80,6 +88,8 @@ public sealed class ServerConsole : IDisposable
             return PosixSignalRegistration.Create(signal, context =>
             {
                 _stopReason ??= name;
+                _lastSignal = name;
+                Interlocked.Increment(ref _signalCount);
                 context.Cancel = true;
                 // Windows ends the process once a close or shutdown handler returns, cancelled or not: hold it for the clean stop.
                 if (OperatingSystem.IsWindows() && signal is PosixSignal.SIGHUP or PosixSignal.SIGTERM) _stopped.Wait(_closeWaitMs);

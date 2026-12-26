@@ -57,20 +57,9 @@ public sealed record StoreInjection(StoreInjectionKind Kind, BackendFailure Fail
 /// </summary>
 public sealed class MemoryCharacterStore : ICharacterStore
 {
-    /// <summary>The level an advanced class needs (the backend's <c>CharacterLimits.AdvancedClassLevel</c>).</summary>
-    public const int AdvancedClassLevel = 10;
-    public const int MaxLevel = 20;
-    public const int MaxSkills = 64;
-    public const int SkillbarSlots = 9;
-    public const int MaxRank = 10;
-    public const int InventorySlots = 500;
-    public const int RuneBoardSlots = 100;
-    public const int MaxEquipmentSlots = 32;
-    public const int MaxEquipmentSlotLength = 32;
-    public const int MaxItemLevel = 20;
-    public const int MaxCount = 9999;
-    public const long MaxItemId = (1L << 53) - 1;
-    public const int MaxChestRows = InventorySlots;
+    private const int AdvancedClassLevel = BackendLimits.AdvancedClassLevel;
+    private const int MaxLevel = BackendLimits.MaxLevel;
+    private const long MaxItemId = BackendLimits.MaxItemId;
     public const int DefaultMaxPendingChests = 200;
 
     /// <summary>The most entries <see cref="Log"/> keeps; older ones are dropped, so a long-running memory server doesn't grow.</summary>
@@ -99,6 +88,16 @@ public sealed class MemoryCharacterStore : ICharacterStore
     /// <see cref="BackendFailure.Invalid"/> (a character already over a lowered cap can save while its count doesn't grow).
     /// </summary>
     public int MaxPendingChests { get; init; } = DefaultMaxPendingChests;
+
+    /// <summary>
+    /// The next item id answers at least this, so ids below it stay free for characters added later by hand (a server's
+    /// scenario seeds them after its item ids started, and they must be ids the server will never issue).
+    /// </summary>
+    public long FirstItemId
+    {
+        get { lock (_lock) return _nextItemId; }
+        init => _nextItemId = Math.Clamp(value, 1, MaxItemId + 1);
+    }
 
     /// <summary>The calls answered so far, oldest first (at most <see cref="LogLimit"/>).</summary>
     public IReadOnlyList<StoreLogEntry> Log
@@ -246,7 +245,7 @@ public sealed class MemoryCharacterStore : ICharacterStore
     {
         ArgumentNullException.ThrowIfNull(skills);
         var sent = skills with { Skills = [.. skills.Skills], Skillbar = [.. skills.Skillbar] };
-        return Write(StoreCall.SetSkills, id, sent.Version, () => SkillErrors(sent), entry =>
+        return Write(StoreCall.SetSkills, id, sent.Version, () => BackendLimits.SkillErrors(sent), entry =>
         {
             if (sent.AdvancedClass is not null && entry.Character.Level < AdvancedClassLevel)
                 return $"the character is level {entry.Character.Level}; an advanced class needs level 10 or more";
@@ -268,7 +267,7 @@ public sealed class MemoryCharacterStore : ICharacterStore
             Inventory = [.. items.Inventory], Equipment = [.. items.Equipment], RuneBoard = [.. items.RuneBoard],
             PendingChests = [.. items.PendingChests.Select(c => new ChestState([.. c.Contents]))],
         };
-        return Write(StoreCall.SetItems, id, sent.Version, () => ItemErrors(sent), _ => null, (entry, version) =>
+        return Write(StoreCall.SetItems, id, sent.Version, () => BackendLimits.ItemErrors(sent), _ => null, (entry, version) =>
         {
             entry.Items = new ItemStateResponse(sent.Inventory, sent.Equipment, sent.RuneBoard, sent.PendingChests, sent.EnhancementRng, version);
             Restamp(entry, version);
@@ -395,40 +394,4 @@ public sealed class MemoryCharacterStore : ICharacterStore
         : p.Xp < 0 ? "xp can't be negative"
         : p.Currency < 0 ? "currency can't be negative"
         : null;
-
-    private static string? SkillErrors(SkillStateRequest s)
-    {
-        if (s.Skills.Count > MaxSkills) return $"at most {MaxSkills} learned skills";
-        if (s.Skills.Any(k => k is null || string.IsNullOrEmpty(k.SkillId) || k.Modifiers is null)) return "a skill entry is missing";
-        if (s.Skills.Select(k => k.SkillId).Distinct(StringComparer.Ordinal).Count() != s.Skills.Count) return "a skill is listed twice";
-        if (s.Skills.Any(k => k.Rank is < 1 or > MaxRank)) return $"rank must be 1 to {MaxRank}";
-        if (s.Skills.Any(k => k.Modifiers.Count > Math.Clamp(k.Rank, 1, MaxRank) - 1)) return "more modifiers than the rank allows";
-        if (s.Skillbar.Any(b => b is null || string.IsNullOrEmpty(b.SkillId))) return "a skillbar entry is missing";
-        if (s.Skillbar.Any(b => b.Slot is < 1 or > SkillbarSlots)) return $"skillbar slots are 1 to {SkillbarSlots}";
-        if (s.Skillbar.Select(b => b.Slot).Distinct().Count() != s.Skillbar.Count) return "a skillbar slot is listed twice";
-        return null;
-    }
-
-    private string? ItemErrors(ItemStateRequest s)
-    {
-        if (s.Inventory.Any(e => e?.Item is null) || s.Equipment.Any(e => e?.Item is null || string.IsNullOrEmpty(e.Slot)) || s.RuneBoard.Any(e => e?.Item is null))
-            return "an entry is missing";
-        if (s.Inventory.Any(e => e.Slot is < 0 or >= InventorySlots) || s.Inventory.Select(e => e.Slot).Distinct().Count() != s.Inventory.Count)
-            return $"inventory slots are 0 to {InventorySlots - 1}, each listed once";
-        if (s.Equipment.Count > MaxEquipmentSlots) return $"at most {MaxEquipmentSlots} worn items";
-        if (s.Equipment.Any(e => e.Slot.Length > MaxEquipmentSlotLength) || s.Equipment.Select(e => e.Slot).Distinct(StringComparer.Ordinal).Count() != s.Equipment.Count)
-            return $"equipment slot ids are at most {MaxEquipmentSlotLength} characters, each listed once";
-        if (s.RuneBoard.Any(e => e.Slot is < 0 or >= RuneBoardSlots) || s.RuneBoard.Select(e => e.Slot).Distinct().Count() != s.RuneBoard.Count)
-            return $"rune board slots are 0 to {RuneBoardSlots - 1}, each listed once";
-        var items = s.Inventory.Select(e => e.Item).Concat(s.Equipment.Select(e => e.Item)).Concat(s.RuneBoard.Select(e => e.Item)).ToList();
-        if (items.Any(i => i.Id is < 1 or > MaxItemId)) return $"item ids are 1 to {MaxItemId}";
-        if (items.Select(i => i.Id).Distinct().Count() != items.Count) return "an item id is held twice";
-        if (items.Any(i => string.IsNullOrEmpty(i.DefinitionId) || i.Level is < 0 or > MaxItemLevel || i.Count is < 1 or > MaxCount))
-            return "an item's definition, level or count is out of range";
-        if (s.PendingChests.Any(c => c?.Contents is null || c.Contents.Count is 0 or > MaxChestRows || c.Contents.Any(r => r is null || string.IsNullOrEmpty(r.DefinitionId) || r.Count is < 1 or > MaxCount)))
-            return $"a chest holds 1 to {MaxChestRows} rows";
-        if (s.EnhancementRng is { } rng && new[] { rng.S0, rng.S1, rng.S2, rng.S3 }.Count(w => w != 0) < 2)
-            return "a generator state needs at least two non-zero words";
-        return null;
-    }
 }

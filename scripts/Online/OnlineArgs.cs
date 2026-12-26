@@ -13,6 +13,9 @@ public static class OnlineArgs
     /// <summary>The server kind asked for (<c>town</c>), or null for a normal game run.</summary>
     public static string? ServerKind(string[] args) => Array.IndexOf(args, Server) < 0 ? null : ValueAfter(args, Server) ?? "";
 
+    /// <summary>Whether this process runs as a server (any <c>--server</c>, even one without a kind).</summary>
+    public static bool IsServerRun(string[] args) => ServerKind(args) is not null;
+
     public static string? ConfigPath(string[] args) => ValueAfter(args, Config);
 
     public static bool HasConfig(string[] args) => Array.IndexOf(args, Config) >= 0;

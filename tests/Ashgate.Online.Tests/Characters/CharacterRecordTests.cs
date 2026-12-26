@@ -269,7 +269,7 @@ public class CharacterRecordTests
     }
 
     [Fact]
-    public void A_stored_skill_above_the_level_is_kept_as_stored_and_costs_no_points()
+    public void A_stored_skill_above_the_level_is_kept_as_stored_and_holds_back_its_stored_ranks_points()
     {
         var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.cut", 2, [])], [new SkillbarSlot(1, "warrior.cut")], 7);
         var log = new List<string>();
@@ -278,6 +278,8 @@ public class CharacterRecordTests
         Assert.False(record.Tree.IsLearned("warrior.cut"));
         Assert.Equal(0, record.Tree.PointsSpent);
         Assert.Contains(log, l => l.Contains("needs level 3, above level 2"));
+        // Its two stored ranks' points are held back, not refunded, until the player changes the skill.
+        Assert.Equal(2, record.Tree.ReservedPoints);
         var write = record.SkillWrite(7);
         Assert.Contains(write.Skills, s => s.SkillId == "warrior.cut" && s.Rank == 2);
         Assert.Equal([new SkillbarSlot(1, "warrior.cut")], write.Skillbar);

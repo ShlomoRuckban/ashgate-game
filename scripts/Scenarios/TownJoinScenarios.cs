@@ -1,0 +1,272 @@
+#if DEBUG
+using System;
+using System.Linq;
+using Ashgate.Login;
+using Ashgate.Online;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Sessions;
+using Ashgate.Testing;
+
+namespace Ashgate.Scenarios;
+
+/// <summary>
+/// The town's joins over the network, against a server child with the in-memory store: characters and sessions are seeded
+/// through the server's <c>seed</c> routine, and a client connection sends the join itself (the game's Enter world comes later).
+/// </summary>
+public abstract class TownJoinScenario : OnlineScenario
+{
+    protected ServerProcess? Server;
+
+    /// <summary>Starts the server and waits until it takes joins (its item ids started).</summary>
+    protected void StartTown(ScenarioScript s, int frame, string config = MemoryConfig)
+    {
+        StartServer(s, frame, p => Server = p, config);
+        s.WaitUntil(frame, "the town takes joins", RoutineBecomes(() => Server!, "joins_ready", "ok yes"), NetSeconds, setup: true);
+    }
+
+    /// <summary>Seeds a character and its account's session; <paramref name="keep"/> gets the character id.</summary>
+    protected void Seed(ScenarioScript s, int frame, string account, string token, string name, int level, int items, Action<Guid> keep)
+    {
+        var mark = -1;
+        s.At(frame, _ => mark = AskRoutine(Server!, $"seed {account} {token} {name} {level} {items}"), $"seed {name}")
+            .WaitUntil(frame, $"{name} is seeded", _ =>
+            {
+                if (RoutineReply(Server!, mark, "seed") is not { } reply) return false;
+                var parts = reply.Split(' ');
+                if (parts.Length != 3 || parts[0] != "ok" || !Guid.TryParse(parts[2], out var id))
+                    throw new ScenarioSetupError($"seed answered '{reply}'");
+                keep(id);
+                return true;
+            }, NetSeconds, setup: true);
+    }
+
+    /// <summary>Adds a client and waits for the server's welcome.</summary>
+    protected void Connect(ScenarioScript s, int frame, string name, Action<ClientConnection> keep)
+    {
+        ClientConnection? client = null;
+        s.At(frame, ctx =>
+            {
+                client = AddClient(ctx, name);
+                keep(client);
+                client.ConnectTo("127.0.0.1", Server!.Port);
+            }, $"connect {name}")
+            .WaitUntil(frame, $"{name} is welcomed", _ => client!.Status == ConnectionStatus.Connected
+                || (client.Status != ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {client.Status}: {client.StatusText}") : false), NetSeconds);
+    }
+
+    /// <summary>Sends the join and waits for the town's answer.</summary>
+    protected static void Join(ScenarioScript s, int frame, Func<ClientConnection> client, string token, Func<Guid> character)
+    {
+        s.Check(frame, "the join is sent", _ => client().SendJoin(token, character()))
+            .WaitUntil(frame, "the town answered the join", _ => client().JoinResult is not null, NetSeconds);
+    }
+
+    /// <summary>
+    /// Asks the routine <paramref name="command"/> (built when the step runs) until its answer passes <paramref name="accept"/>,
+    /// asking again after each other answer.
+    /// </summary>
+    protected ScenarioScript WaitRoutine(ScenarioScript s, int frame, Func<string> command, Func<string, bool> accept, string description)
+    {
+        var mark = -1;
+        return s.WaitUntil(frame, description, _ =>
+        {
+            var server = Server!;
+            if (!server.Running) throw new ScenarioFailure($"the server exited with code {server.ExitCode}; last lines: {Tail(server)}");
+            var text = command();
+            var name = text.Split(' ')[0];
+            if (mark < 0) mark = AskRoutine(server, text);
+            if (RoutineReply(server, mark, name) is not { } reply) return false;
+            if (accept(reply)) return true;
+            mark = AskRoutine(server, text);
+            return false;
+        }, NetSeconds);
+    }
+
+    protected ScenarioScript WaitLeases(ScenarioScript s, int frame, string expected, string description) =>
+        WaitRoutine(s, frame, () => "leases", r => r == "ok " + expected, $"{description} (leases {expected})");
+}
+
+/// <summary>
+/// A client joins as a level 7 character holding two items: the town answers with the player id, character and name, then
+/// the player's own item and skill state (level 7, the two items), and holds one online lease. The server booted without
+/// the login screen. A second join on the joined connection isn't sent.
+/// </summary>
+public sealed class TownJoinServerScenario : TownJoinScenario
+{
+    private const string Token = "token_town_join_ann";
+    private Guid _hero;
+    private ClientConnection? _client;
+
+    public override string Name => "town_join_server";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0);
+        s.Check(1, "the server boot skipped the login screen", _ => Server!.LineWith(LoginScreen.ServerSkipLine) is not null
+            && Server.LineWith("login screen ready") is null);
+        Seed(s, 1, "ann", Token, "Hero", 7, 2, id => _hero = id);
+        Connect(s, 2, "Client", c => _client = c);
+        Join(s, 3, () => _client!, Token, () => _hero);
+        s.Check(4, "a second join on the same connection isn't sent", _ => !_client!.SendJoin(Token, _hero))
+            .Check(4, "joined as Hero with a server player id", _ => _client!.JoinResult is { Joined: true, PlayerId: >= 1, CharacterName: "Hero" } r && r.CharacterId == _hero)
+            .WaitUntil(4, "the player's item and skill state came", _ => _client!.OwnItems is not null && _client.OwnSkills is not null, NetSeconds)
+            .Check(5, "the skill state says level 7", _ => _client!.OwnSkills!.Level == 7)
+            .Check(5, "the item state lists the two items and no chest", _ => _client!.OwnItems!.Bag.Count == 2 && _client.OwnItems.ChestCount == 0)
+            .Check(5, "the client is still connected", _ => _client!.Status == ConnectionStatus.Connected)
+            .Check(5, "the server logged the town join", _ => Server!.LineWith("joined the town as player") is not null)
+            .At(5, _ => _client!.SendJoinAgainForTest(Token, _hero), "send a second join on the joined connection anyway")
+            .WaitUntil(5, "the client heard the town's refusal of it", _ => _client!.IgnoredJoinAnswers == 1, NetSeconds)
+            .Check(6, "the town refused it and kept the connection", _ => Server!.LineWith("join refused (AlreadyJoining), connection kept") is not null)
+            .Check(6, "the client ignored it: still joined as Hero and connected", _ => _client!.JoinResult is { Joined: true, CharacterName: "Hero" }
+                && _client.Status == ConnectionStatus.Connected);
+        WaitLeases(s, 6, "1 0 0 0 0", "the town holds one online lease");
+        WaitRoutine(s, 7, () => $"reads {_hero}", r => r == "ok 3", "the character was read once (its three parts)");
+        s.End(8);
+    }
+}
+
+/// <summary>
+/// A join for another account's character is refused (the check faked like the backend's) with nothing read, the server
+/// closes the connection, and the town hears that close: no lease, no join pending and no connection it still waits for.
+/// </summary>
+public sealed class TownJoinOtherAccountScenario : TownJoinScenario
+{
+    private const string AnnToken = "token_town_other_ann";
+    private const string BobToken = "token_town_other_bob";
+    private Guid _hers;
+    private Guid _mine;
+    private ClientConnection? _client;
+
+    public override string Name => "town_join_other_account";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0);
+        Seed(s, 1, "ann", AnnToken, "Hers", 5, 1, id => _hers = id);
+        Seed(s, 1, "bob", BobToken, "Mine", 5, 1, id => _mine = id);
+        Connect(s, 2, "Bob", c => _client = c);
+        Join(s, 3, () => _client!, BobToken, () => _hers);
+        s.Check(4, "refused: not the account's character", _ => _client!.JoinResult is { Joined: false, Refusal: JoinRefusal.NotYourCharacter })
+            .WaitUntil(4, "the server closed the connection", _ => _client!.Status is not ConnectionStatus.Connected, NetSeconds)
+            .Check(5, "no state was sent", _ => _client!.OwnItems is null && _client.OwnSkills is null);
+        WaitLeases(s, 5, "0 0 0 0 0", "no lease, no pending join, and the close reached the town");
+        WaitRoutine(s, 6, () => $"reads {_hers}", r => r == "ok 0", "the other account's character was never read");
+        WaitRoutine(s, 7, () => $"reads {_mine}", r => r == "ok 0", "nor bob's own");
+        WaitRoutine(s, 8, () => "leftovers", r => r == "ok 0 0 0", "the server holds no connection");
+        s.End(9);
+    }
+}
+
+/// <summary>A joined client that disconnects is saved (the store's version rose and holds the state) and removed from the town.</summary>
+public sealed class TownDisconnectSavedScenario : TownJoinScenario
+{
+    private const string Token = "token_town_leave_ann";
+    private Guid _hero;
+    private ClientConnection? _client;
+
+    public override string Name => "town_disconnect_saved";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0);
+        Seed(s, 1, "ann", Token, "Leaver", 7, 2, id => _hero = id);
+        WaitRoutine(s, 2, () => $"store {_hero}", r => r == "ok 1 7 0 2", "the store holds version 1 at level 7 with two items");
+        Connect(s, 3, "Client", c => _client = c);
+        Join(s, 4, () => _client!, Token, () => _hero);
+        s.Check(5, "joined", _ => _client!.JoinResult is { Joined: true });
+        WaitLeases(s, 5, "1 0 0 0 0", "the town holds the player");
+        s.At(6, _ => _client!.Quit(), "the client quits");
+        WaitLeases(s, 6, "0 0 0 0 0", "the player left and its lease ended");
+        WaitRoutine(s, 7, () => $"store {_hero}", r => r.StartsWith("ok ", StringComparison.Ordinal) && r.Split(' ') is [_, var v, "7", "0", "2"]
+            && uint.TryParse(v, out var version) && version > 1, "the leave save raised the version and kept level 7 and the two items");
+        s.Check(8, "the server logged the save", _ => Server!.LineWith("saved and let go") is not null)
+            .End(8);
+    }
+}
+
+/// <summary>
+/// A stop waits for the saves: with the store's writes held, a quit leaves the server running and says it waits; a second
+/// quit forces the stop, exiting with the forced code and naming the character that may not be saved.
+/// </summary>
+public sealed class TownStopForcedScenario : TownJoinScenario
+{
+    private const string Token = "token_town_force_ann";
+    private Guid _hero;
+    private ClientConnection? _client;
+
+    public override string Name => "town_stop_forced";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0);
+        Seed(s, 1, "ann", Token, "Stuck", 3, 0, id => _hero = id);
+        Connect(s, 2, "Client", c => _client = c);
+        Join(s, 3, () => _client!, Token, () => _hero);
+        s.Check(4, "joined", _ => _client!.JoinResult is { Joined: true });
+        WaitRoutine(s, 4, () => $"add_exp {_hero} 10", r => r.StartsWith("ok ", StringComparison.Ordinal), "the player gains EXP, so its save has a write");
+        WaitRoutine(s, 4, () => "hold_writes", r => r == "ok holding", "the store holds every write");
+        s.At(5, _ => Server!.Send("quit"), "quit once")
+            .WaitUntil(5, "the server says it waits for the save", _ => Server!.LineWith(TownServer.WaitingLine) is not null, NetSeconds)
+            .WaitUntil(6, "the client got the shutdown goodbye", _ => _client!.Goodbye?.Reason == DisconnectReason.ServerShutdown, NetSeconds);
+        // The leave save is held: the town still holds the lease as leaving while the server runs.
+        WaitLeases(s, 7, "0 1 0 0 0", "the lease waits for its save");
+        s.Check(8, "the server still runs", _ => Server!.Running && Server.LineWith(TownServer.StoppedLine) is null)
+            .At(8, _ => Server!.Send("quit"), "quit again")
+            .WaitUntil(8, "the server exited", _ => !Server!.Running, NetSeconds)
+            .Check(9, "it exited with the forced code", _ => Server!.ExitCode == TownServer.ForcedExitCode)
+            .Check(9, "it named the character that may not be saved", _ => Server!.LineWith("stop forced") is { } line && line.Contains(_hero.ToString()))
+            .End(9);
+    }
+}
+
+/// <summary>A stop whose save doesn't settle within <c>save_shutdown_timeout_ticks</c> stops by itself with the not-saved notice for the character.</summary>
+public sealed class TownStopSaveTimeoutScenario : TownJoinScenario
+{
+    private const string Token = "token_town_timeout_ann";
+    private Guid _hero;
+    private ClientConnection? _client;
+
+    public override string Name => "town_stop_save_timeout";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0, """{ "port": {port}, "store": "memory", "save_shutdown_timeout_ticks": 30 }""");
+        Seed(s, 1, "ann", Token, "Late", 3, 0, id => _hero = id);
+        Connect(s, 2, "Client", c => _client = c);
+        Join(s, 3, () => _client!, Token, () => _hero);
+        s.Check(4, "joined", _ => _client!.JoinResult is { Joined: true });
+        WaitRoutine(s, 4, () => $"add_exp {_hero} 10", r => r.StartsWith("ok ", StringComparison.Ordinal), "the player gains EXP, so its save has a write");
+        WaitRoutine(s, 4, () => "hold_writes", r => r == "ok holding", "the store holds every write");
+        s.At(5, _ => Server!.Send("quit"), "quit once")
+            .WaitUntil(5, "the server exited by itself", _ => !Server!.Running, NetSeconds)
+            .Check(6, "it stopped cleanly", _ => Server!.ExitCode == 0 && Server.Lines.Contains(TownServer.StoppedLine))
+            .Check(6, "it gave the not-saved notice for the character", _ => Server!.LineWith(TownServer.NotSavedLine) is { } line && line.Contains(_hero.ToString()))
+            .Check(6, "it wasn't forced", _ => Server!.LineWith("stop forced") is null)
+            .End(6);
+    }
+}
+
+/// <summary>A connection that fails (no answer in time) ends its session: a later quit keeps the failed status and its text.</summary>
+public sealed class OnlineFailedConnectQuitScenario : OnlineScenario
+{
+    private ClientConnection? _client;
+    private int _port;
+
+    public override string Name => "online_failed_connect_quit";
+
+    public override void Build(ScenarioScript s) => s
+        .At(1, ctx =>
+        {
+            _port = ServerProcess.FreeUdpPort();
+            _client = AddClient(ctx, "Client");
+            _client.AnswerTimeoutMs = 500;
+            _client.ConnectTo("127.0.0.1", _port);
+        }, "connect to a port no server listens on")
+        .WaitUntil(1, "the connection failed", _ => _client!.Status == ConnectionStatus.Failed
+            || (_client.Status != ConnectionStatus.Connecting ? throw new ScenarioFailure($"status {_client.Status}") : false), NetSeconds)
+        .At(2, _ => _client!.Quit(), "quit")
+        .Check(3, "the status is still failed", _ => _client!.Status == ConnectionStatus.Failed)
+        .Check(3, "with the could-not-connect text", _ => _client!.StatusText == ConnectionText.CouldNotConnect)
+        .End(3);
+}
+#endif

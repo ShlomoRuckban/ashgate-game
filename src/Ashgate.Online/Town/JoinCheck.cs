@@ -51,7 +51,17 @@ public sealed class SessionJoinCheck : IJoinCheck
     public async Task<JoinCheckResult> CheckAsync(string sessionToken, Guid characterId, CancellationToken ct)
     {
         if (!PlayerTokenClient.IsUsableToken(sessionToken)) return JoinCheckResult.Refused(JoinRefusal.BadSession, "the token isn't one a session can have");
-        using var client = _create(sessionToken);
+        PlayerTokenClient client;
+        try
+        {
+            client = _create(sessionToken);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // Only the type: a message could quote the token.
+            return JoinCheckResult.Refused(JoinRefusal.CheckUnavailable, $"the token client couldn't be made ({e.GetType().Name})");
+        }
+        using var _ = client;
         var me = await client.GetMeAsync(ct).ConfigureAwait(false);
         if (!me.IsOk) return Failed("account", me);
         var list = await client.ListCharactersAsync(ct).ConfigureAwait(false);

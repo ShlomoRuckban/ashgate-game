@@ -1,5 +1,6 @@
 using Ashgate.Online.Hosting;
 using Ashgate.Online.Sessions;
+using Ashgate.Online.Storage;
 
 namespace Ashgate.Online.Tests.Hosting;
 
@@ -28,7 +29,8 @@ public class ServerConfigTests
         Assert.Null(result.Error);
         Assert.Equal(new ServerConfig(), result.Config);
         foreach (var name in new[] { "port", "bind_address", "backend_url", "key_file", "store", "max_peers", "handshake_timeout_ticks", "leaving_timeout_ticks",
-                     "spare_connections", "stop_flush_ticks", "close_wait_ms" })
+                     "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
+                     "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
     }
 
@@ -41,7 +43,8 @@ public class ServerConfigTests
         var result = Parse($$"""
             { "port": 25000, "bind_address": "*", "backend_url": "http://127.0.0.1:5290", "key_file": "{{AbsoluteKey}}",
               "store": "backend", "max_peers": 8, "handshake_timeout_ticks": 120, "leaving_timeout_ticks": 60,
-              "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000 }
+              "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000, "save_first_resend_delay_ticks": 30,
+              "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 900, "id_start_retry_ticks": 120 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -53,6 +56,7 @@ public class ServerConfigTests
         Assert.Equal(new OnlineLimits { MaxPeers = 8, HandshakeTimeoutTicks = 120, LeavingTimeoutTicks = 60, SpareConnections = 2 }, c.Limits);
         Assert.Equal(30, c.StopFlushTicks);
         Assert.Equal(1000, c.CloseWaitMs);
+        Assert.Equal(new SaveTuning { FirstResendDelayTicks = 30, MaxResendDelayTicks = 600, AlertAfterTries = 3, ShutdownTimeoutTicks = 900, IdStartRetryTicks = 120 }, c.Save);
         Assert.Empty(result.Notes);
     }
 
@@ -107,6 +111,22 @@ public class ServerConfigTests
         Assert.Contains(result.Notes, n => n.Contains($"spare_connections 500 is out of range; using {OnlineLimits.MaxSpareConnections}"));
         Assert.Contains(result.Notes, n => n.Contains($"stop_flush_ticks 0 is out of range; using {ServerConfig.DefaultStopFlushTicks}"));
         Assert.Contains(result.Notes, n => n.Contains($"close_wait_ms 9000 is out of range; using {ServerConfig.MaxCloseWaitMs}"));
+    }
+
+    [Fact]
+    public void Save_timings_out_of_range_are_sanitized_with_a_note()
+    {
+        var result = Parse("""{ "save_first_resend_delay_ticks": 0, "save_alert_after_tries": 5000, "save_shutdown_timeout_ticks": -1, "id_start_retry_ticks": 0 }""");
+        Assert.Null(result.Error);
+        var save = result.Config!.Save;
+        Assert.Equal(SaveTuning.DefaultFirstResendDelayTicks, save.FirstResendDelayTicks);
+        Assert.Equal(SaveTuning.MaxTries, save.AlertAfterTries);
+        Assert.Equal(SaveTuning.DefaultShutdownTimeoutTicks, save.ShutdownTimeoutTicks);
+        Assert.Equal(SaveTuning.DefaultIdStartRetryTicks, save.IdStartRetryTicks);
+        Assert.Contains(result.Notes, n => n.Contains($"save_first_resend_delay_ticks 0 is out of range; using {SaveTuning.DefaultFirstResendDelayTicks}"));
+        Assert.Contains(result.Notes, n => n.Contains($"save_alert_after_tries 5000 is out of range; using {SaveTuning.MaxTries}"));
+        Assert.Contains(result.Notes, n => n.Contains($"save_shutdown_timeout_ticks -1 is out of range; using {SaveTuning.DefaultShutdownTimeoutTicks}"));
+        Assert.Contains(result.Notes, n => n.Contains($"id_start_retry_ticks 0 is out of range; using {SaveTuning.DefaultIdStartRetryTicks}"));
     }
 
     [Theory]

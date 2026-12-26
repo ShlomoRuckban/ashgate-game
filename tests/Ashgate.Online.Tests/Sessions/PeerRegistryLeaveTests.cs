@@ -138,6 +138,23 @@ public class PeerRegistryLeaveTests
         reg.Connect(5, 0);
         Assert.Equal([2, 5], reg.PeerIds.Order());
     }
+
+    [Fact]
+    public void A_peer_ended_quietly_is_leaving_ignores_later_packets_and_is_freed_by_the_leaving_timeout()
+    {
+        var reg = new PeerRegistry(new OnlineLimits { LeavingTimeoutTicks = 30 }, ServerData, _log);
+        Join(reg, 2);
+
+        Assert.True(reg.EndQuietly(2, 10));
+        Assert.False(reg.EndQuietly(2, 11));
+        Assert.False(reg.EndQuietly(9, 11));
+
+        Assert.Equal(PeerState.Leaving, reg.StateOf(2));
+        Assert.Equal(PeerOutcome.None, reg.Receive(2, Bytes(new Ping(1, 1)), 12));
+        Assert.Empty(reg.Expire(39));
+        Assert.Equal([new PeerExpiry(2, null, true)], reg.Expire(40));
+        Assert.Null(reg.StateOf(2));
+    }
 }
 
 public class RefusedPacketLogFlushTests

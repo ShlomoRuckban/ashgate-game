@@ -179,4 +179,16 @@ public class JoinCheckTests
         Assert.Equal(JoinRefusal.NotYourCharacter, fromBackend.Refusal);
         Assert.Equal(fromBackend.Refusal, fromMemory.Refusal);
     }
+
+    [Fact]
+    public async Task A_token_client_that_cant_be_made_refuses_the_join_as_unavailable_without_throwing_or_naming_the_token()
+    {
+        var check = new SessionJoinCheck(token => throw new ArgumentException($"bad options for {token}"));
+
+        var result = await check.CheckAsync(Token, Mine, CancellationToken.None);
+
+        Assert.Equal(JoinRefusal.CheckUnavailable, result.Refusal);
+        Assert.DoesNotContain("SECRET", result.Detail);
+        Assert.Contains(nameof(ArgumentException), result.Detail);
+    }
 }

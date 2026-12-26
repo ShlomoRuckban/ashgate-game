@@ -1,3 +1,4 @@
+using System.Text;
 using Ashgate.BackendClient;
 using Ashgate.Combat.Items;
 using Ashgate.Online.Characters;
@@ -90,15 +91,13 @@ public sealed record LeaseEnded(TownLease Lease, bool Saved, string? Problem) : 
 /// its leave save is out, and for another one the older character leaves first, so it is never read while its save is
 /// pending. A leave (<see cref="Leave"/>) freezes the player (<see cref="FreezeReason.Leaving"/>), saves it and ends the
 /// lease once that save settled; a character whose save can't go through stays held, frozen, and refuses joins until the
-/// server restarts, and one whose writes stop while online is removed with a notice. Item ids start from the store's next id before the first join is taken. Driven by <see cref="Update"/>
+/// server restarts, and one whose writes stop while online is removed with a notice. Item ids start from the store's next id
+/// before the first join is taken; a join before that is refused (<see cref="JoinRefusal.ServerStarting"/>). Driven by <see cref="Update"/>
 /// once per tick from the server's main thread; store and check calls may complete on any thread. Cost: one pass over the
 /// joins being checked per tick, plus the save queue's (estimate, unmeasured).
 /// </summary>
 public sealed class TownJoins : IDisposable
 {
-    /// <summary>5 s at 60 ticks per second: the wait before the next item id start read after a failed one.</summary>
-    public const int IdStartRetryTicks = 5 * 60;
-
     private readonly ICharacterStore _store;
     private readonly IJoinCheck _check;
     private readonly ItemSession _session;
@@ -158,6 +157,9 @@ public sealed class TownJoins : IDisposable
 
     /// <summary>Joins being checked or read now.</summary>
     public int PendingJoins => _pending.Count;
+
+    /// <summary>Kicked or refused connections whose close <see cref="Leave"/> hasn't reported yet; 0 once every one did.</summary>
+    public int ClosingPeers => _closing.Count;
 
     /// <summary>After <see cref="BeginShutdown"/>: every lease's save settled or can't, or the save queue's timeout passed.</summary>
     public bool ShutdownDone => _stopping && Saves.ShutdownDone;
@@ -293,9 +295,10 @@ public sealed class TownJoins : IDisposable
             Log($"item ids start at {ok.Value.NextId}; joins are taken");
             return;
         }
-        _idRetryAt = _tick + IdStartRetryTicks;
+        var retry = Saves.Tuning.IdStartRetryTicks;
+        _idRetryAt = _tick + retry;
         var why = result is null ? Fault(task) : result.IsOk ? $"next id {result.Value?.NextId} is out of range" : result.ToString();
-        Log($"the item id start couldn't be read ({why}); trying again in {IdStartRetryTicks} ticks, joins wait");
+        Log($"the item id start couldn't be read ({why}); trying again in {retry} ticks, joins are refused until then");
     }
 
     private void Checked(Pending pending, Task<JoinCheckResult> task)
@@ -396,6 +399,12 @@ public sealed class TownJoins : IDisposable
             Refuse(pending.PeerId, JoinRefusal.CharacterUnavailable, $"character {id}: the read doesn't match the join, or it is held already");
             return;
         }
+        // The join answer carries the name; one it can't encode would leave the player online with no answer sent.
+        if (reads.Character.Name is not { Length: > 0 } stored || Encoding.UTF8.GetByteCount(stored) > JoinResultMessage.MaxNameBytes)
+        {
+            Refuse(pending.PeerId, JoinRefusal.CharacterUnavailable, $"character {id}: its name is empty or longer than {JoinResultMessage.MaxNameBytes} bytes");
+            return;
+        }
         var playerId = _nextPlayerId++;
         if (!Saves.TryLoad(reads, _rules, _session, playerId, out var record, out var problem))
         {
@@ -471,13 +480,17 @@ public sealed class TownJoins : IDisposable
         Add(new PeerKicked(peerId, reason));
     }
 
-    // Cancelled, not disposed: a call still out may register on its token. Its late answer is never looked at.
     private bool IsCurrent(Pending pending) => _pending.TryGetValue(pending.PeerId, out var current) && ReferenceEquals(current, pending);
 
+    // A late answer is never looked at. The source is disposed once the call it serves ended, since that call may still register on its token.
     private void Drop(Pending pending)
     {
         _pending.Remove(pending.PeerId);
         pending.Cts.Cancel();
+        var call = (Task?)pending.Read ?? pending.Check;
+        if (call is null || call.IsCompleted) pending.Cts.Dispose();
+        else call.ContinueWith(static (_, cts) => ((CancellationTokenSource)cts!).Dispose(), pending.Cts, CancellationToken.None,
+            TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     // Closes the connection, so it is closing like a kicked one: a join sent before the close would otherwise be taken.

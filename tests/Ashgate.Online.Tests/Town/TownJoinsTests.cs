@@ -62,7 +62,7 @@ public class TownJoinsTests
         Assert.Equal(JoinRefusal.ServerStarting, world.Single<JoinRefused>().Result.Refusal);
         Assert.Equal(0, world.Check.Checks);
 
-        world.Run(TownJoins.IdStartRetryTicks);
+        world.Run(SaveTuning.DefaultIdStartRetryTicks);
         Assert.True(world.Joins.Ready);
         Assert.Equal(TownWorld.NextItemId, world.Session.Ids.Next);
         world.Join(3, token, hero);
@@ -217,6 +217,74 @@ public class TownJoinsTests
         Assert.All(already, r => Assert.False(r.Close));
         Assert.Equal(2, world.Single<PlayerJoined>().PeerId);
         Assert.Equal(1, world.Check.Checks);
+    }
+
+    [Fact]
+    public void Each_joins_cancellation_source_is_disposed_once_its_call_ended()
+    {
+        TownWorld.TokenCheck? check = null;
+        using var world = new TownWorld(wrapCheck: inner => check = new TownWorld.TokenCheck(inner));
+        var hero = world.Character("Hero");
+        var other = world.Character("Other");
+        var (token, _) = world.Account("ann", hero);
+        var (late, _) = world.Account("bob", other);
+
+        // A join that settles disposes its source.
+        world.Join(2, token, hero);
+        world.Run();
+        Assert.True(world.Single<PlayerJoined>().Result.Joined);
+        Assert.True(TownWorld.IsDisposed(check!.Tokens[0]));
+
+        // A join dropped mid-check is cancelled at once, and disposed only once its check came back.
+        check.Hold();
+        world.Join(3, late, other);
+        world.Run();
+        world.Leave(3);
+        Assert.True(check.Tokens[1].IsCancellationRequested);
+        Assert.False(TownWorld.IsDisposed(check.Tokens[1]));
+        check.Release();
+        world.RunUntil(() => TownWorld.IsDisposed(check.Tokens[1]));
+        Assert.Equal(0, world.ReadsOf(other));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("A_name_that_is_much_longer_than_32_bytes")]
+    public void A_stored_name_the_join_answer_cant_carry_refuses_the_join_and_loads_nothing(string name)
+    {
+        using var world = new TownWorld();
+        var bad = world.Character(name);
+        var (token, _) = world.Account("ann", bad);
+
+        world.Join(2, token, bad);
+        world.Run();
+
+        Assert.Equal(JoinRefusal.CharacterUnavailable, world.Single<JoinRefused>().Result.Refusal);
+        Assert.Empty(world.Events.OfType<PlayerJoined>());
+        Assert.Empty(world.Joins.Leases);
+        Assert.Empty(world.Session.Players);
+    }
+
+    [Fact]
+    public void Exp_and_level_changes_after_the_leave_save_are_refused_and_the_stored_state_keeps_the_save()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character(level: 7);
+        var (token, _) = world.Account("ann", hero);
+        world.Join(2, token, hero);
+        world.Run();
+        var lease = world.Single<PlayerJoined>().Lease;
+        var revision = lease.Player.Revision;
+
+        world.Leave(2);
+
+        Assert.Null(lease.Player.AddExp(1_000_000));
+        Assert.False(lease.Player.SetLevel(9, 0));
+        Assert.Equal((7, 0L), (lease.Player.Level.Level, lease.Player.Level.Exp));
+        Assert.Equal(revision, lease.Player.Revision);
+        world.RunUntil(() => world.Events.OfType<LeaseEnded>().Any());
+        Assert.True(world.Single<LeaseEnded>().Saved);
+        Assert.Equal((7, 0L), (world.Store.Stored(hero)!.Value.Character.Level, world.Store.Stored(hero)!.Value.Character.Xp));
     }
 
     [Fact]

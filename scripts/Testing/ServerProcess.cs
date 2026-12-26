@@ -211,7 +211,7 @@ public abstract class ChildProcess
         }
     }
 
-    protected static int FreeUdpPort()
+    public static int FreeUdpPort()
     {
         using var probe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         return ((IPEndPoint)probe.Client.LocalEndPoint!).Port;

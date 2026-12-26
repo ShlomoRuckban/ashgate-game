@@ -87,6 +87,20 @@ public partial class ClientConnection : Node
 
     public long RefusedPackets => _log?.Total ?? 0;
 
+    /// <summary>The town's answer to this connection's join, or null before it came. A refusal after a join is ignored (the join goes on).</summary>
+    public JoinResultMessage? JoinResult { get; private set; }
+
+    /// <summary>The player's own item state as the server last sent it, or null.</summary>
+    public ItemStateMessage? OwnItems { get; private set; }
+
+    /// <summary>The player's own level, EXP and skill state as the server last sent it, or null.</summary>
+    public SkillStateMessage? OwnSkills { get; private set; }
+
+    /// <summary>Join answers ignored because this connection had joined already.</summary>
+    public int IgnoredJoinAnswers { get; private set; }
+
+    private bool _joinSent;
+
     /// <summary>How long the hello waits for its answer, in real time (<see cref="ClientConfig.AnswerTimeoutMs"/>).</summary>
     public int AnswerTimeoutMs { get; set; } = ClientConfig.DefaultAnswerTimeoutMs;
 
@@ -157,6 +171,11 @@ public partial class ClientConnection : Node
         _session = new ClientSession(protocol, data, _log);
         _pingSentUs.Clear();
         RoundTripMs = null;
+        JoinResult = null;
+        OwnItems = null;
+        OwnSkills = null;
+        IgnoredJoinAnswers = 0;
+        _joinSent = false;
 #if DEBUG
         _arrived.Clear();
         _outLink = Conditions is { IsNone: false } c ? new ConditionedLink<Held>(c, 1) : null;
@@ -169,6 +188,8 @@ public partial class ClientConnection : Node
         {
             GD.Print($"{Tag} can't connect to {address}:{port} ({err})");
             _peer = null;
+            // Ended, so a later Quit has no goodbye to send and keeps this status.
+            _session.TransportClosed();
             SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
             return;
         }
@@ -190,6 +211,19 @@ public partial class ClientConnection : Node
         if (_pingSentUs.Count >= ClientSession.MaxPendingPings) _pingSentUs.Remove(System.Linq.Enumerable.Min(_pingSentUs.Keys));
         _pingSentUs[ping.Sequence] = Time.GetTicksUsec();
         Send(ping);
+        return true;
+    }
+
+    /// <summary>
+    /// Asks the town to join as <paramref name="characterId"/>, with the login's session token for its check (never logged: the
+    /// message's text hides it). Once per connection; false unless connected and not asked yet.
+    /// </summary>
+    public bool SendJoin(string sessionToken, Guid characterId)
+    {
+        if (Status != ConnectionStatus.Connected || _joinSent) return false;
+        _joinSent = true;
+        Send(new JoinTownMessage(sessionToken, characterId));
+        GD.Print($"{Tag} asked to join as character {characterId}");
         return true;
     }
 
@@ -232,6 +266,9 @@ public partial class ClientConnection : Node
         }
     }
 
+    /// <summary>Test only: sends a join even when one was sent (the town refuses a second join on a joined connection).</summary>
+    public void SendJoinAgainForTest(string sessionToken, Guid characterId) => Send(new JoinTownMessage(sessionToken, characterId));
+
     /// <summary>Test only: closes the transport under the client, as a socket error does (no disconnect signal).</summary>
     public void CloseTransportForTest() => _peer?.Close();
 
@@ -265,6 +302,7 @@ public partial class ClientConnection : Node
         if (Status == ConnectionStatus.Connecting && Time.GetTicksMsec() - _helloSentMs > (ulong)AnswerTimeoutMs)
         {
             GD.Print($"{Tag} no answer from the server within {AnswerTimeoutMs / 1000} s");
+            _session.TransportClosed();
             Close();
             SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
         }
@@ -331,6 +369,7 @@ public partial class ClientConnection : Node
 
     private void OnConnectionFailed()
     {
+        _session?.TransportClosed();
         Close();
         // Defensive: a quit closes the peer at once, so no failure should follow it; if one does, it isn't shown.
         if (Status == ConnectionStatus.Closed) return;
@@ -370,6 +409,23 @@ public partial class ClientConnection : Node
                 break;
             case Pong pong when _pingSentUs.Remove(pong.Sequence, out var sentUs):
                 RoundTripMs = (arrivedUs - sentUs) / 1000.0;
+                break;
+            case JoinResultMessage result when JoinResult is { Joined: true }:
+                // A second join on a joined connection is refused without closing it; the first join goes on.
+                GD.Print($"{Tag} join answer {result.Refusal} ignored: this connection already joined");
+                IgnoredJoinAnswers++;
+                return;
+            case JoinResultMessage result:
+                JoinResult = result;
+                GD.Print(result.Joined
+                    ? $"{Tag} joined the town as player {result.PlayerId} (character {result.CharacterId})"
+                    : $"{Tag} join refused: {result.Refusal}");
+                break;
+            case ItemStateMessage items:
+                OwnItems = items;
+                break;
+            case SkillStateMessage skills:
+                OwnSkills = skills;
                 break;
         }
         if (outcome.Message is { } accepted) MessageReceived?.Invoke(accepted);

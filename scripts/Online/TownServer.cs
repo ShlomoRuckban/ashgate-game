@@ -86,6 +86,9 @@ public partial class TownServer : Node
     public MemoryCharacterStore? MemoryStore { get; private set; }
 
     public MemoryJoinCheck? MemoryCheck { get; private set; }
+
+    /// <summary>Test only: server ticks since the stop began; null before it.</summary>
+    public long? TicksSinceStop => _stopTick is { } since ? _tick - since : null;
 #endif
 
     public long Tick => _tick;

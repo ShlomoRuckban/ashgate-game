@@ -108,6 +108,8 @@ public static class ServerRoutines
                 var joins = server.Joins ?? throw new InvalidOperationException("the server has no joins");
                 return joins.Saves.IsSettled(id) ? "yes" : "no";
             },
+            // "stop_ticks": server ticks since the stop began, or "none" before it.
+            ["stop_ticks"] = (server, _) => server.TicksSinceStop is { } ticks ? $"{ticks}" : "none",
             // "yes" once the town takes joins (its item ids started), else "no".
             ["joins_ready"] = (server, _) => server.Joins?.Ready == true ? "yes" : "no",
             // "add_exp <character id> <amount>": EXP for the online player (a change the next save must write); answers "<level> <exp>".

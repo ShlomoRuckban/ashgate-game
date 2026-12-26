@@ -228,6 +228,43 @@ public sealed class TownStopForcedScenario : TownJoinScenario
     }
 }
 
+/// <summary>
+/// A stop waits for a held save longer than the goodbyes' flush time: more than three times <c>stop_flush_ticks</c> after
+/// the waiting line the server still runs with the lease leaving, and once the writes go through it stops cleanly.
+/// </summary>
+public sealed class TownStopWaitsForSavesScenario : TownJoinScenario
+{
+    private const string Token = "token_town_wait_ann";
+    private const int FlushTicks = 10;
+    private Guid _hero;
+    private ClientConnection? _client;
+
+    public override string Name => "town_stop_waits_for_saves";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartTown(s, 0, $$"""{ "port": {port}, "store": "memory", "stop_flush_ticks": {{FlushTicks}} }""");
+        Seed(s, 1, "ann", Token, "Patient", 3, 0, id => _hero = id);
+        Connect(s, 2, "Client", c => _client = c);
+        Join(s, 3, () => _client!, Token, () => _hero);
+        s.Check(4, "joined", _ => _client!.JoinResult is { Joined: true });
+        WaitRoutine(s, 4, () => $"add_exp {_hero} 10", r => r.StartsWith("ok ", StringComparison.Ordinal), "the player gains EXP, so its save has a write");
+        WaitRoutine(s, 4, () => "hold_writes", r => r == "ok holding", "the store holds every write");
+        s.At(5, _ => Server!.Send("quit"), "quit once")
+            .WaitUntil(5, "the server says it waits for the save", _ => Server!.LineWith(TownServer.WaitingLine) is not null, NetSeconds);
+        WaitRoutine(s, 6, () => "stop_ticks", r => long.TryParse(r.Split(' ')[^1], out var t) && t > 3 * FlushTicks,
+            $"more than {3 * FlushTicks} server ticks passed since the stop began");
+        WaitLeases(s, 7, "0 1 0 0 0", "the lease still waits for its save");
+        s.Check(8, "the server still runs", _ => Server!.Running && Server.LineWith(TownServer.StoppedLine) is null);
+        // Sent without waiting for the answer: the server may exit right after it.
+        s.At(8, _ => AskRoutine(Server!, "release_writes"), "the store lets the writes through")
+            .WaitUntil(9, "the server exited", _ => !Server!.Running, NetSeconds)
+            .Check(10, "it stopped cleanly", _ => Server!.ExitCode == 0 && Server.Lines.Contains(TownServer.StoppedLine))
+            .Check(10, "it gave no not-saved notice", _ => Server!.LineWith(TownServer.NotSavedLine) is null)
+            .End(10);
+    }
+}
+
 /// <summary>A stop whose save doesn't settle within <c>save_shutdown_timeout_ticks</c> stops by itself with the not-saved notice for the character.</summary>
 public sealed class TownStopSaveTimeoutScenario : TownJoinScenario
 {

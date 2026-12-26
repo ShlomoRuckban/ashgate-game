@@ -87,7 +87,10 @@ public partial class ClientConnection : Node
 
     public long RefusedPackets => _log?.Total ?? 0;
 
-    /// <summary>The town's answer to this connection's join, or null before it came. A refusal after a join is ignored (the join goes on).</summary>
+    /// <summary>
+    /// The town's answer to this connection's join, or null before it came. A join answer after the join is ignored: the town
+    /// keeps the connection for up to <c>TownJoins.MaxExtraJoins</c> extra joins and closes it on the next one.
+    /// </summary>
     public JoinResultMessage? JoinResult { get; private set; }
 
     /// <summary>The player's own item state as the server last sent it, or null.</summary>
@@ -411,7 +414,7 @@ public partial class ClientConnection : Node
                 RoundTripMs = (arrivedUs - sentUs) / 1000.0;
                 break;
             case JoinResultMessage result when JoinResult is { Joined: true }:
-                // A second join on a joined connection is refused without closing it; the first join goes on.
+                // An extra join on a joined connection is refused; the first join goes on unless the extra joins closed the connection.
                 GD.Print($"{Tag} join answer {result.Refusal} ignored: this connection already joined");
                 IgnoredJoinAnswers++;
                 return;

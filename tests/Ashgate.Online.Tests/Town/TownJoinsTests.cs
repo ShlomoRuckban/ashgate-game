@@ -220,6 +220,29 @@ public class TownJoinsTests
     }
 
     [Fact]
+    public void Of_two_joins_of_one_account_checked_on_the_same_tick_the_newer_arrival_wins()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, _) = world.Account("ann", hero);
+        var (other, _) = world.Account("bob", world.Character("Other"));
+        // Two joins that left before a check: their freed slots put the later join first in the pending table's order.
+        world.Join(7, other, hero);
+        world.Join(8, other, hero);
+        world.Leave(7);
+        world.Leave(8);
+
+        world.Join(2, token, hero);
+        world.Join(3, token, hero);
+        world.Run();
+
+        Assert.Equal(3, world.Single<PlayerJoined>().PeerId);
+        var refused = Assert.Single(world.Events.OfType<JoinRefused>());
+        Assert.Equal((2, JoinRefusal.Replaced), (refused.PeerId, refused.Result.Refusal));
+        Assert.Empty(world.Events.OfType<PeerKicked>());
+    }
+
+    [Fact]
     public void A_flood_of_extra_joins_from_a_joined_player_gets_a_few_answers_then_closes_the_connection_and_logs_once()
     {
         using var world = new TownWorld();

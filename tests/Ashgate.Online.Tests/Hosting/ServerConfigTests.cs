@@ -32,6 +32,18 @@ public class ServerConfigTests
                      "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
                      "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
+        // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
+        Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
+    }
+
+    [Theory]
+    [InlineData("""{ "close_wait_ms": 1000 }""")]
+    [InlineData("""{ "save_shutdown_timeout_ticks": 600 }""")]
+    public void A_save_timeout_longer_than_the_close_wait_is_told_when_the_file_set_either(string json)
+    {
+        var result = Parse(json);
+        Assert.Null(result.Error);
+        Assert.Single(result.Notes, n => n.Contains("save_shutdown_timeout_ticks") && n.Contains("is longer than close_wait_ms"));
     }
 
     // Absolute on the OS running the test (a drive path is relative on Linux).

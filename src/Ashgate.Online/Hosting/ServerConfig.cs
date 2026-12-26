@@ -198,7 +198,8 @@ public static class ServerConfigReader
             Note(SaveShutdownTimeoutTicks, rawSave.ShutdownTimeoutTicks, save.ShutdownTimeoutTicks);
             Note(IdStartRetryTicks, rawSave.IdStartRetryTicks, save.IdStartRetryTicks);
             var saveMs = (long)save.ShutdownTimeoutTicks * 1000 / OnlineLimits.TicksPerSecond;
-            if (saveMs > close)
+            // Only for values the file set: with both defaults it would print on every start.
+            if (saveMs > close && (Has(root, SaveShutdownTimeoutTicks) || Has(root, CloseWaitMs)))
                 notes.Add($"{source}: {SaveShutdownTimeoutTicks} {save.ShutdownTimeoutTicks} ({saveMs} ms) is longer than {CloseWaitMs} {close}; a console close or shutdown forces the stop shortly before its wait ends, naming the characters still unsaved");
 
             return new ServerConfigResult(new ServerConfig
@@ -238,6 +239,8 @@ public static class ServerConfigReader
         var parts = text.Split('.');
         return parts.Length == 4 && parts.All(p => p.Length is >= 1 and <= 3 && p.All(char.IsAsciiDigit) && (p.Length == 1 || p[0] != '0') && int.Parse(p) <= 255);
     }
+
+    private static bool Has(JsonElement root, string name) => root.TryGetProperty(name, out var e) && e.ValueKind != JsonValueKind.Null;
 
     private static bool ReadInt(JsonElement root, string name, string source, List<string> notes, out int value, int fallback, out string error)
     {

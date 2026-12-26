@@ -120,13 +120,15 @@ public sealed class TownJoins : IDisposable
     private Task<BackendResult<NextItemIdResponse>>? _idStart;
     private long _idRetryAt;
     private long _nextPlayerId = 1;
+    private long _nextArrival;
     private long _tick;
     private bool _stopping;
     private bool _disposed;
 
-    private sealed class Pending(int peerId, Guid characterId, CancellationTokenSource cts, Task<JoinCheckResult> check)
+    private sealed class Pending(int peerId, Guid characterId, CancellationTokenSource cts, Task<JoinCheckResult> check, long arrival)
     {
         public int PeerId { get; } = peerId;
+        public long Arrival { get; } = arrival;
         public Guid CharacterId { get; } = characterId;
         public CancellationTokenSource Cts { get; } = cts;
         public Task<JoinCheckResult>? Check { get; set; } = check;
@@ -219,7 +221,7 @@ public sealed class TownJoins : IDisposable
             return;
         }
         var cts = new CancellationTokenSource();
-        _pending[peerId] = new Pending(peerId, join.CharacterId, cts, Run(() => _check.CheckAsync(join.SessionToken, join.CharacterId, cts.Token)));
+        _pending[peerId] = new Pending(peerId, join.CharacterId, cts, Run(() => _check.CheckAsync(join.SessionToken, join.CharacterId, cts.Token)), _nextArrival++);
     }
 
     /// <summary>
@@ -248,13 +250,13 @@ public sealed class TownJoins : IDisposable
         StartIds();
         _stepping.Clear();
         _stepping.AddRange(_pending.Values);
+        // In arrival order, and every check before any read: of two joins of one account checked on the same tick the newer wins.
+        _stepping.Sort(static (a, b) => a.Arrival.CompareTo(b.Arrival));
         foreach (var pending in _stepping)
-        {
-            if (!IsCurrent(pending)) continue;
-            if (pending.Check is { IsCompleted: true } check) Checked(pending, check);
-            // A read that answered at once finishes the join in the same tick.
+            if (IsCurrent(pending) && pending.Check is { IsCompleted: true } check) Checked(pending, check);
+        // A read that answered at once finishes the join in the same tick.
+        foreach (var pending in _stepping)
             if (IsCurrent(pending) && pending.Read is { IsCompleted: true } read) Loaded(pending, read);
-        }
         _stepping.Clear();
         Saves.Update(tick);
     }

@@ -92,9 +92,10 @@ public sealed class ServerConsole : IDisposable
         {
             return PosixSignalRegistration.Create(signal, context =>
             {
-                _stopReason ??= name;
-                _lastSignal = name;
+                // Counted before the stop reason is set, so the stop that reason starts counts this signal as its own, not a second one.
                 Interlocked.Increment(ref _signalCount);
+                _lastSignal = name;
+                _stopReason ??= name;
                 context.Cancel = true;
                 // Windows ends the process once a close or shutdown handler returns, cancelled or not: hold it for the clean stop.
                 if (OperatingSystem.IsWindows() && signal is PosixSignal.SIGHUP or PosixSignal.SIGTERM) HoldForStop(name);

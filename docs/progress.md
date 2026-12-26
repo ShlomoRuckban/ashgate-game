@@ -65,7 +65,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `town_join_replaced`: same character, no new read, the first game doesn't join again.
   - `town_join_replaced_other_character`: writes held; the first character's save is pending and it is taken back with no read; the bot doesn't join again.
   - `town_join_retry`: one failed check, then a join on attempt 2.
-  - `town_join_retry_budget`: a 20 s budget; the first check fails, the later attempts go to a port that never answers, and the press gives up at 20 s with the list unlocked.
+  - `town_join_retry_budget`: the first check fails, the budget runs out half a second into the 1 s retry wait, and the press gives up there: no second attempt, the list unlocked, the too-long text. A scenario's frames run faster than the network, so the scenario sets the budget's end once the wait has started (`LoginScreen.SetJoinBudgetLeftForTest`), and every other scenario that enters the world sets a budget it never reaches (`LoginSteps.NoEnterWorldBudgetMs`): with the 15 s default, `town_join_retry` was cut during the handshake.
   - `town_join_live`: skipped unless `ASHGATE_BACKEND_URL` and `ASHGATE_BACKEND_SERVER_KEY` are set.
 - **Checks** (logs in the worktree's `build/m8.2e3/`, the numbers on the PR head; the PR body has the commit):
   - Build: 0 warnings.

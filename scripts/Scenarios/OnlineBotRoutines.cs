@@ -236,6 +236,7 @@ public sealed class LoginJoinBot : BotRoutine
                 LoginSteps.Use(new FakeAccountService()).Seed(account, name, level, id: id);
                 var (host, port) = Server();
                 Connection(ctx).ConfiguredTargetForTest = (host, port);
+                Connection(ctx).EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
             }, "list the character in the fake account, and point Enter world at the server")
             .At(1, ctx => LoginSteps.LogIn(ctx, account), "log in")
             .WaitUntil(1, "the select view shows the character with its item read done", ctx =>

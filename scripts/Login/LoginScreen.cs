@@ -60,6 +60,22 @@ public partial class LoginScreen : CanvasLayer
     /// <summary>Seconds since the Enter world press, counted from frame deltas, while the join is out; 0 with none out.</summary>
     public double JoinSeconds => _join is null ? 0 : _joinBudget.SpentSeconds;
 
+    /// <summary>The time budget of the join that is out, in seconds, taken at the press; 0 with none out.</summary>
+    public double JoinBudgetSeconds => _join is null ? 0 : _joinBudget.TotalSeconds;
+
+#if DEBUG
+    /// <summary>
+    /// Test only: the join that is out runs out of budget <paramref name="seconds"/> from now, so a scenario can make it
+    /// run out in a known phase (its frames run faster than the network, so a budget set at the press can't).
+    /// </summary>
+    public void SetJoinBudgetLeftForTest(double seconds)
+    {
+        var spent = _joinBudget.SpentSeconds;
+        _joinBudget = new Online.Sessions.JoinBudget((int)Math.Round((spent + seconds) * 1000));
+        _joinBudget.Advance(spent);
+    }
+#endif
+
     /// <summary>True while a failed attempt waits to be tried again.</summary>
     public bool JoinRetryWaiting => _join is not null && _retryIn > 0;
     private double _activationGraceLeft;

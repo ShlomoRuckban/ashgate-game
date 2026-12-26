@@ -48,6 +48,7 @@ public abstract class EnterWorldScenario : TownJoinScenario
                 if (listedFirst is not null) Fake.Seed(account, listedFirst, 1);
                 Fake.Seed(account, name, level, id: listedId?.Invoke() ?? Hero);
                 Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
+                Connection(ctx).EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
             }, $"the fake account lists {name}, and Enter world goes to the server")
             .At(3, ctx => LoginSteps.LogIn(ctx, account), $"log in as {account}")
             .WaitUntil(3, "the select view shows the character with its item read done", ctx =>
@@ -226,6 +227,7 @@ public sealed class TownJoinLiveScenario : EnterWorldScenario
             {
                 AccountHost.Use(new BackendAccountService(new PlayerBackendClient(new BackendClientOptions { BaseUrl = backend })));
                 Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
+                Connection(ctx).EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
                 LoginSteps.LogIn(ctx, account);
             }, $"use the real backend client and log in as {account}")
             .WaitUntil(1, "the select view is shown", ctx => LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false }, NetSeconds, setup: true)
@@ -323,16 +325,18 @@ public sealed class TownJoinRetryScenario : EnterWorldScenario
 }
 
 /// <summary>
-/// Enter world's time budget covers its retries: the first attempt is refused (a check the town couldn't make) and waits to
-/// try again, the next attempts go to a port that never answers, and the press gives up when the budget (20 s of frame
-/// deltas, set by the scenario) runs out: the connection is closed, the list unlocked and the too-long text shown.
+/// Enter world's time budget covers the waits between retries: the first attempt is refused (a check the town couldn't
+/// make) and waits to try again, the budget runs out half a second into that wait, and the press gives up there: no second
+/// attempt, the list unlocked and the too-long text shown. The scenario sets when the budget runs out once the wait has
+/// started, because its frames run faster than the network.
 /// </summary>
 public sealed class TownJoinRetryBudgetScenario : EnterWorldScenario
 {
-    private const int BudgetMs = 20_000;
-    private const double BudgetSeconds = BudgetMs / 1000.0;
-    private System.Net.Sockets.UdpClient? _silent;
+    private const int PressBudgetMs = 600_000;
+    private const double LeftSeconds = 0.5;
+    private double _setAt;
     private double _lastJoinSeconds;
+    private bool _waitedToTheEnd;
 
     public override string Name => "town_join_retry_budget";
 
@@ -342,37 +346,39 @@ public sealed class TownJoinRetryBudgetScenario : EnterWorldScenario
         WaitRoutine(s, 4, () => "fail_checks 1", r => r == "ok failing 1", "the next join check fails");
         s.At(4, ctx =>
             {
-                Connection(ctx).EnterWorldBudgetMs = BudgetMs;
+                Connection(ctx).EnterWorldBudgetMs = PressBudgetMs;
                 LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
-            }, "press Enter world with a 20 s budget")
+            }, "press Enter world with a 600 s budget")
             .WaitUntil(4, "the first attempt is refused and waits to try again", ctx =>
                 LoginSteps.Screen(ctx) is { JoinRetryWaiting: true, JoinAttempt: 2, Busy: true }, NetSeconds)
+            .Check(5, "the press took the connection's budget", ctx => LoginSteps.Screen(ctx).JoinBudgetSeconds == PressBudgetMs / 1000.0)
             .At(5, ctx =>
             {
-                // The refusal must leave room for at least one more attempt, or the budget isn't tested across a retry.
-                if (LoginSteps.Screen(ctx) is not { JoinRetryWaiting: true } screen || screen.JoinSeconds > BudgetSeconds - 2)
-                    ScenarioContext.SetupError($"the first refusal came too late ({LoginSteps.Screen(ctx).JoinSeconds:0.##} s)");
-                _silent = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
-                Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", ((System.Net.IPEndPoint)_silent.Client.LocalEndPoint!).Port);
-                Connection(ctx).AnswerTimeoutMs = 120_000;
-            }, "the next attempts go to a port that never answers")
+                var screen = LoginSteps.Screen(ctx);
+                if (!screen.JoinRetryWaiting) ScenarioContext.SetupError("the retry wait ended before the budget was set");
+                _setAt = screen.JoinSeconds;
+                screen.SetJoinBudgetLeftForTest(LeftSeconds);
+            }, "the budget runs out half a second from now, inside the 1 s wait")
             .WaitUntil(5, "Enter world gives up", ctx =>
             {
                 if (LoginSteps.Screen(ctx) is not { Joining: not null } screen) return true;
                 _lastJoinSeconds = screen.JoinSeconds;
+                _waitedToTheEnd = screen is { JoinRetryWaiting: true, JoinAttempt: 2 };
                 return false;
             }, NetSeconds)
             .Check(6, "it says it took too long, and the list is unlocked", ctx =>
                 LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null } screen
                 && screen.SelectMessage.Text == ConnectionText.EnterWorldTooLong
                 && screen.CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop && screen.CharacterList.FocusMode == Godot.Control.FocusModeEnum.All)
-            .Check(6, "it gave up at the budget", _ => _lastJoinSeconds is > BudgetSeconds - 3.0 / 60 and < BudgetSeconds)
-            .Check(6, "a later attempt went to the silent port", _ => _silent!.Available > 0)
+            .Check(6, "it gave up when the budget ran out", _ => _lastJoinSeconds - _setAt is > LeftSeconds - 3.0 / 60 and < LeftSeconds)
+            .Check(6, "it was still waiting to try again, so no second attempt started", _ => _waitedToTheEnd)
             .Check(6, "the connection is no longer up or connecting", ctx => Connection(ctx).Status is not (ConnectionStatus.Connecting or ConnectionStatus.Connected))
-            .Check(6, "the game never entered the town", ctx => ctx.Tree.CurrentScene == ctx.Scene && !WorldEntry.InTown && PlayerController.Local is null)
-            .At(6, _ => _silent!.Dispose(), "close the silent port");
+            .Check(6, "the game never entered the town", ctx => ctx.Tree.CurrentScene == ctx.Scene && !WorldEntry.InTown && PlayerController.Local is null);
         WaitLeases(s, 6, "0 0 0 0 0", "no lease and no pending join");
-        s.End(7);
+        s.Check(7, "the town heard one join, the refused one", _ =>
+                Server!.Lines.Count(l => l.Contains("join refused (CheckUnavailable)", StringComparison.Ordinal)) == 1
+                && Server.LineWith("joined the town as player") is null)
+            .End(7);
     }
 }
 

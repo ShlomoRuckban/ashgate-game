@@ -33,7 +33,7 @@ public static class ConnectionText
         JoinRefusal.NotYourCharacter or JoinRefusal.CharacterGone => "That character is no longer on this account.",
         JoinRefusal.CheckUnavailable => "The town can't check your login right now. Try again.",
         JoinRefusal.CharacterUnavailable => "Your character can't be loaded right now. Try again.",
-        JoinRefusal.HeldUntilRestart => "Your last save didn't go through, so this account can't join until the server restarts.",
+        JoinRefusal.HeldUntilRestart => "This character's last save didn't go through, so it can't join until the server restarts. Another character can.",
         JoinRefusal.ServerStopping => "The server is shutting down.",
         JoinRefusal.ServerStarting => "The server is starting. Try again shortly.",
         JoinRefusal.Replaced => "Your account joined the game from somewhere else.",

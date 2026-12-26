@@ -112,7 +112,9 @@ public sealed class TownLogoutScenario : EnterWorldScenario
     public override void Build(ScenarioScript s)
     {
         SetUpAndLogIn(s, "bea", "Leaver", 4, 1);
-        s.At(4, ctx => ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)).Open(), "open the system menu on the select view");
+        s.At(4, ctx => ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)).Open(), "open the system menu on the select view")
+            .Check(4, "the system menu is open, without Log out", ctx => SystemMenu.IsOpenIn(ctx.Tree)
+                && !((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)).LogoutButton.Visible);
         EnterTown(s, 4);
         s.Check(5, "the menu opened before the join closed with the scene change", ctx => !SystemMenu.IsOpenIn(ctx.Tree))
             .At(5, ctx =>
@@ -129,8 +131,11 @@ public sealed class TownLogoutScenario : EnterWorldScenario
             .Check(6, "the backend session was logged out once", _ => Fake.Calls(FakeAccountService.Logout) == 1 && Fake.Account is null)
             .Check(6, "no local player is left, and the game is out of the town", _ => PlayerController.Local is null && !WorldEntry.InTown)
             .Check(6, "the connection said goodbye", ctx => Connection(ctx).Status == ConnectionStatus.Closed)
-            .Check(6, "the system menu hides Log out again", ctx =>
-                ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)) is var menu && (!menu.IsOpen || !menu.LogoutButton.Visible));
+            .Check(6, "the system menu closed with the town", ctx => !SystemMenu.IsOpenIn(ctx.Tree))
+            .At(6, ctx => ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)).Open(), "open the system menu on the login screen")
+            .Check(6, "it is open and hides Log out", ctx =>
+                ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)) is { IsOpen: true } menu && !menu.LogoutButton.Visible)
+            .At(6, ctx => ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)).Close(), "close it");
         WaitLeases(s, 7, "0 0 0 0 0", "the player left and its lease ended");
         WaitRoutine(s, 8, () => "players", r => r == "ok 0", "the server holds no player node");
         s.WaitUntil(9, "the server saved the character", _ => Server!.LineWith("saved and let go") is not null, NetSeconds)
@@ -151,6 +156,8 @@ public sealed class TownServerStopReturnsScenario : EnterWorldScenario
         SetUpAndLogIn(s, "cid", "Stayer", 3, 0);
         EnterTown(s, 4);
         s.At(5, ctx => ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)).Open(), "open the system menu")
+            .Check(5, "the system menu is open in town, with Log out", ctx => SystemMenu.IsOpenIn(ctx.Tree)
+                && ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)).LogoutButton.Visible)
             .At(5, _ => Server!.Send("quit"), "stop the server with the menu open")
             .WaitUntil(5, "the select view is back with the shutdown text", ctx =>
                 ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen") is { Shown: LoginScreen.View.Select, Busy: false } screen

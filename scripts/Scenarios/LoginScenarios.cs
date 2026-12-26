@@ -290,7 +290,35 @@ public sealed class LoginHeldEnterNoJoinScenario : Scenario
                 LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null })
             .Check(66, "no connect was attempted", ctx => Connection(ctx).Status == Online.ConnectionStatus.Idle)
             .Check(66, "the login ran once", _ => _fake.Calls(FakeAccountService.Login) == 1)
-            .End(66);
+            .At(67, ctx =>
+            {
+                var connection = Connection(ctx);
+                connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
+                connection.AnswerTimeoutMs = 500;
+            }, "point Enter world at a closed port")
+            .At(68, _ => Enter(true, false), "a fresh Enter press")
+            .At(69, _ => Enter(false, false), "release it")
+            .Check(69, "the fresh press enters the world as Hero", ctx => LoginSteps.Screen(ctx).Joining?.Name == "Hero")
+            .WaitUntil(70, "that join failed to connect and the list is unlocked", ctx => JoinFailed(ctx), 20)
+            .At(71, ctx => DoubleClickRow0(ctx, false), "click Hero's row")
+            .At(72, ctx => DoubleClickRow0(ctx, true), "double-click Hero's row")
+            .Check(73, "the double-click enters the world as Hero", ctx => LoginSteps.Screen(ctx).Joining?.Name == "Hero")
+            .WaitUntil(74, "that join failed to connect too", ctx => JoinFailed(ctx), 20)
+            .End(75);
+    }
+
+    private static bool JoinFailed(ScenarioContext ctx) =>
+        LoginSteps.Screen(ctx) is { Busy: false, Joining: null } screen
+        && screen.SelectMessage.Text == Online.Sessions.ConnectionText.CouldNotConnect
+        && screen.CharacterList.MouseFilter == Control.MouseFilterEnum.Stop;
+
+    // A press and release at the middle of row 0; the second press of a double-click carries DoubleClick.
+    private static void DoubleClickRow0(ScenarioContext ctx, bool doubleClick)
+    {
+        var list = LoginSteps.Screen(ctx).CharacterList;
+        var at = list.GetGlobalTransformWithCanvas() * list.GetItemRect(0).GetCenter();
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, DoubleClick = doubleClick, Position = at, GlobalPosition = at });
+        Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = at, GlobalPosition = at });
     }
 }
 

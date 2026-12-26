@@ -58,6 +58,11 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - (6) "Next up" and the PR body.
   - Red-first (logs in the worktree's `build/m8.2e2b/r1/red-first/`), each revert failing its scenario: the join timer stopping at the answer (`town_join_state_missing`); echoes allowed to activate (`login_held_enter_no_join`); the menu not closed on Enter (`town_logout`) or on Leave (`town_server_stop_returns`); Offline not logging out (`login_offline_room`); an `AlreadyJoining` refusal taken as the answer (`town_join_extra_before_answer`, at the new wait). Log out pressed outside the town isn't scenario-tested.
   - Checks on 884c054 (changed-files 0, each its own `tools/run-locked.sh` run in order, logs in the worktree's `build/m8.2e2b/r1/`): build 0 warnings, 0 errors; import no `ERROR` lines; unit Online 1049, BackendClient 380 (1 skipped), and Combat's test host crashed after 3153 tests (`unit.log`, exit 1). Rerun once, the `SoloFreezeDensityTests` class alone failed with this PC's known `NullReferenceException` in `InputBuffer` (#297; 10 passed, 1 failed, 1 skipped, `unit-freeze-rerun.log`). This PR changes nothing under `src/Ashgate.Combat` or its tests. Scenarios 601 of 601.
+- **Review round 2** (local review on 96a1fcf):
+  - (1) `login_held_enter_no_join` now proves the echo filter is what blocks: after the echoes, a fresh Enter press enters the world as Hero, and after that join fails to connect (a closed port), a double-click on Hero's row enters it again. That also covers the M8.2d hand-off "double-click or Enter on a character enters the world". Red-first (`build/m8.2e2b/r2/red-first/`): activation blocked entirely fails at the fresh-press check; echoes allowed still fail the no-join check.
+  - (2) The `HeldUntilRestart` text no longer blames the account (the town holds the lease per character): "This character's last save didn't go through, so it can't join until the server restarts. Another character can." PROVENANCE matches. No unit test pins the text.
+  - (3) `town_logout` checks the menu is open at frame 4 (without Log out) before Enter world, and after the return reopens it on the login screen and checks Log out is hidden. `town_server_stop_returns` checks the menu is open in town, with Log out, before the stop.
+  - Checks: R2_CHECKS
 
 ## 2026-12-26: M8.2e2a The town server's joins
 

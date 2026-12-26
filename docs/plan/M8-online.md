@@ -527,7 +527,7 @@ The connection flow SR set on 2026-12-26 (design.md, "Connection flow"): login, 
 - The list comes from the client configuration, with one server for now (a list from the backend later). Player-facing text is a placeholder, recorded in `PROVENANCE.md`.
 - Entering in the town a character was last in waits for a second town (design.md). With one town, Enter world keeps today's spawn point.
 
-Acceptance: a scenario logs in with the fake, sees the server select screen with one server, picks it, sees the character select screen, and Enter world joins that server's town (the `town_join` path). Every existing scenario still passes. Where a return from town lands (server select or character select) and where the debug build's offline button goes are not decided: the task records its choice as a working assumption.
+Acceptance: a scenario logs in with the fake, sees the server select screen with one server, picks it, sees the character select screen, and Enter world joins that server's town (the `town_join` path). Every existing scenario passes, with the ones that go through login updated for the server select step. Where a return from town lands (server select or character select) and where the debug build's offline button goes are not decided: the task records its choice as a working assumption.
 
 ## M8.2f: Verification through the backend's server check
 

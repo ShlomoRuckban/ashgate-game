@@ -240,6 +240,62 @@ public class CharacterRecordTests
     }
 
     [Fact]
+    public void A_branch_stored_below_the_advanced_level_is_cleared_and_its_skills_refunded()
+    {
+        var log = new List<string>();
+        var record = Load(new CharacterReads(Character(level: 9), FullSkills(), FullItems()), NewSession(), log: log);
+
+        Assert.Null(record.Tree.Branch);
+        Assert.False(record.Tree.IsLearned("warrior.wall"));
+        Assert.Contains(log, l => l.Contains("stored branch BranchA at level 9"));
+        // Like a level-down: the branch skill goes with its points, so nothing holds them back.
+        Assert.Equal(0, record.Tree.ReservedPoints);
+        Assert.DoesNotContain(record.KeptSkills, s => s.SkillId == "warrior.wall");
+        var write = record.SkillWrite(7);
+        // The backend refuses a branch below level 10.
+        Assert.Null(write.AdvancedClass);
+        Assert.DoesNotContain(write.Skills, s => s.SkillId == "warrior.wall");
+    }
+
+    [Fact]
+    public void A_stored_skill_the_data_no_longer_has_keeps_holding_its_points()
+    {
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.retired", 3, [])], [], 7);
+        var record = Load(new CharacterReads(Character(level: 5), stored, FullItems()), NewSession());
+
+        // A data change could bring the skill back at its stored rank, so its points stay held.
+        Assert.Equal(3, record.Tree.ReservedPoints);
+        Assert.Contains(record.SkillWrite(7).Skills, s => s.SkillId == "warrior.retired" && s.Rank == 3);
+    }
+
+    [Fact]
+    public void A_stored_skill_above_the_level_is_kept_as_stored_and_costs_no_points()
+    {
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.cut", 2, [])], [new SkillbarSlot(1, "warrior.cut")], 7);
+        var log = new List<string>();
+        var record = Load(new CharacterReads(Character(level: 2), stored, FullItems()), NewSession(), log: log);
+
+        Assert.False(record.Tree.IsLearned("warrior.cut"));
+        Assert.Equal(0, record.Tree.PointsSpent);
+        Assert.Contains(log, l => l.Contains("needs level 3, above level 2"));
+        var write = record.SkillWrite(7);
+        Assert.Contains(write.Skills, s => s.SkillId == "warrior.cut" && s.Rank == 2);
+        Assert.Equal([new SkillbarSlot(1, "warrior.cut")], write.Skillbar);
+    }
+
+    [Fact]
+    public void Restored_skills_costing_more_points_than_the_level_earns_are_kept_with_a_line()
+    {
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.cut", 5, ["wide"])], [], 7);
+        var log = new List<string>();
+        var record = Load(new CharacterReads(Character(level: 3), stored, FullItems()), NewSession(), log: log);
+
+        Assert.Equal(5, record.Tree.Find("warrior.cut")!.Rank);
+        Assert.True(record.Tree.PointsSpent > record.Progress.SkillPointsEarned);
+        Assert.Contains(log, l => l.Contains("above the") && l.Contains("level 3 earns"));
+    }
+
+    [Fact]
     public void A_refused_basic_set_skill_is_written_back_as_stored_until_the_player_changes_it()
     {
         // Rank 9 is past the data's max rank of 5: refused, while the tree learns the basic-set skill at rank 1 anyway.

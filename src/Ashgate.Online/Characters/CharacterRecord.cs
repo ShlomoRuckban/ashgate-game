@@ -155,7 +155,15 @@ public sealed class CharacterRecord
             AdvancedBranch.BranchB => SkillSection.BranchB,
             _ => (SkillSection?)null,
         };
-        var refusedSkills = tree.Restore(branch, restorable.Select(r => r.Skill));
+        // The backend refuses a skill write with a branch below the advanced level, which would stop every write for this character.
+        if (branch is { } cleared && progress.Level < classRules.Tree.AdvancedLevel)
+        {
+            // As a level-down does (SkillTree.KeepBranchFor): the branch's skills go, their points refunded.
+            var dropped = restorable.RemoveAll(r => tree.SkillOf(r.Skill.SkillId)?.Section == cleared);
+            Line($"stored branch {cleared} at level {progress.Level}, below the advanced level {classRules.Tree.AdvancedLevel}: the branch is cleared and its {dropped} stored skills dropped with their points refunded");
+            branch = null;
+        }
+        var refusedSkills = tree.Restore(branch, restorable.Select(r => r.Skill), progress.Level);
         var accepted = restorable.Select(r => r.Skill).Where(s => !refusedSkills.Any(f => ReferenceEquals(f.Skill, s)))
             .Select(s => s.SkillId).ToHashSet(StringComparer.Ordinal);
         var learnedAtLoad = tree.Learned.Select(l => l.SkillId).ToHashSet(StringComparer.Ordinal);
@@ -168,6 +176,9 @@ public sealed class CharacterRecord
             // A refused basic-set skill is learned at rank 1 anyway; its stored row is written back until the player changes it.
             if (!accepted.Contains(skill.SkillId) && learnedAtLoad.Contains(skill.SkillId)) keptOverDefault.TryAdd(skill.SkillId, stored);
         }
+        // Kept: no rank is taken away; the player spends nothing more until the level earns the points.
+        if (tree.PointsSpent + tree.ReservedPoints > progress.SkillPointsEarned)
+            Line($"the restored skills cost {tree.PointsSpent} points and the kept ones {tree.ReservedPoints}, above the {progress.SkillPointsEarned} level {progress.Level} earns; kept, nothing more can be spent until then");
 
         var skillbar = new Skillbar(tree);
         var keptSkillbar = new List<(SkillbarSlot, int)>();
@@ -207,10 +218,10 @@ public sealed class CharacterRecord
     }
 
     /// <summary>The backend's most worn items in one item write (its <c>ItemLimits.MaxEquipmentSlots</c>).</summary>
-    public const int MaxStoredEquipment = 32;
+    public const int MaxStoredEquipment = Storage.MemoryCharacterStore.MaxEquipmentSlots;
 
     /// <summary>The backend's most learned skills in one skill write (its <c>SkillLimits.MaxSkills</c>).</summary>
-    public const int MaxStoredSkills = 64;
+    public const int MaxStoredSkills = Storage.MemoryCharacterStore.MaxSkills;
 
     // A read built by hand (an in-memory store) can have holes the backend client never lets through; refused, not thrown on.
     private static string? ReadProblem(CharacterReads reads)

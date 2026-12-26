@@ -78,6 +78,7 @@ public sealed class MemoryCharacterStore : ICharacterStore
 
     private readonly object _lock = new();
     private readonly Dictionary<Guid, Entry> _characters = [];
+    private readonly Dictionary<Guid, Guid> _owners = [];
     private readonly Dictionary<(Guid, StoreCall), Queue<StoreInjection>> _injections = [];
     private readonly Queue<StoreLogEntry> _log = new();
     private readonly List<TaskCompletionSource> _held = [];
@@ -139,10 +140,22 @@ public sealed class MemoryCharacterStore : ICharacterStore
         return character;
     }
 
-    /// <summary>Deletes a character: every later call for it is <see cref="BackendFailure.NotFound"/>.</summary>
+    /// <summary>Deletes a character: every later call for it is <see cref="BackendFailure.NotFound"/>, and no account lists it.</summary>
     public bool Delete(Guid id)
     {
         lock (_lock) return _characters.Remove(id);
+    }
+
+    /// <summary>Gives <paramref name="characterId"/> to <paramref name="accountId"/>, as the backend's character list sees it.</summary>
+    public void SetOwner(Guid characterId, Guid accountId)
+    {
+        lock (_lock) _owners[characterId] = accountId;
+    }
+
+    /// <summary>The account's stored characters now, as the backend's character list answers (a deleted one is gone).</summary>
+    public IReadOnlyList<Guid> CharactersOf(Guid accountId)
+    {
+        lock (_lock) return [.. _owners.Where(o => o.Value == accountId && _characters.ContainsKey(o.Key)).Select(o => o.Key)];
     }
 
     /// <summary>Another server's progress write: one more XP and a new version, so the holder's version is stale.</summary>

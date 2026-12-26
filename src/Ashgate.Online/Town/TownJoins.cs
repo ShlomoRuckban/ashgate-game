@@ -1,0 +1,500 @@
+using Ashgate.BackendClient;
+using Ashgate.Combat.Items;
+using Ashgate.Online.Characters;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Requests;
+using Ashgate.Online.Storage;
+
+namespace Ashgate.Online.Town;
+
+public enum LeaseState
+{
+    /// <summary>A connection plays the character.</summary>
+    Online,
+
+    /// <summary>The player left; the leave save is out, and the lease ends once it settled.</summary>
+    Leaving,
+
+    /// <summary>The leave save can't go through: the character stays held, unchanged and frozen, until the server restarts.</summary>
+    Held,
+}
+
+/// <summary>
+/// One character the town holds for one account: the loaded record, the one <see cref="ServerPlayer"/> requests act on (made
+/// once per lease, never a second one), the connection playing it, and the account as its latest join checked it (the role
+/// is the one taken at that join).
+/// </summary>
+public sealed class TownLease
+{
+    internal TownLease(JoinedAccount account, CharacterRecord record, ServerPlayer player)
+    {
+        Account = account;
+        Record = record;
+        Player = player;
+    }
+
+    public JoinedAccount Account { get; internal set; }
+
+    public CharacterRecord Record { get; }
+
+    public ServerPlayer Player { get; }
+
+    public Guid CharacterId => Record.CharacterId;
+
+    public long PlayerId => Record.PlayerId;
+
+    /// <summary>The connection playing the character; null once it left.</summary>
+    public int? PeerId { get; internal set; }
+
+    public LeaseState State { get; internal set; } = LeaseState.Online;
+}
+
+/// <summary>Something the town's glue acts on, taken from <see cref="TownJoins.TakeEvents"/> in order.</summary>
+public abstract record TownEvent;
+
+/// <summary>
+/// A join went through: send <see cref="Result"/>, then <see cref="Items"/> and <see cref="Skills"/>, to <see cref="PeerId"/>,
+/// and put the player in the town if it isn't there. <see cref="Resumed"/>: the lease was already held (a newer join for the
+/// same character), so nothing was read or loaded again.
+/// </summary>
+public sealed record PlayerJoined(int PeerId, TownLease Lease, bool Resumed, JoinResultMessage Result, ItemStateMessage Items, SkillStateMessage Skills)
+    : TownEvent;
+
+/// <summary>
+/// A join was refused: send <see cref="Result"/> to <see cref="PeerId"/>, and close it when <see cref="Close"/> (not for a
+/// second join on one connection, whose first join goes on). <see cref="Detail"/> is for the log.
+/// </summary>
+public sealed record JoinRefused(int PeerId, JoinResultMessage Result, string Detail, bool Close = true) : TownEvent;
+
+/// <summary>
+/// The town ends <see cref="PeerId"/>'s connection: send a goodbye with <see cref="Reason"/> and close it. Its joins are
+/// ignored until <see cref="TownJoins.Leave"/> says it closed.
+/// </summary>
+public sealed record PeerKicked(int PeerId, DisconnectReason Reason) : TownEvent;
+
+/// <summary>The player left the town (its node goes); its leave save is out, and <see cref="LeaseEnded"/> follows once it settled.</summary>
+public sealed record PlayerDeparted(TownLease Lease) : TownEvent;
+
+/// <summary>
+/// A lease ended: saved and let go (<see cref="Saved"/>), the character deleted meanwhile, or (with <see cref="LeaseState.Held"/>)
+/// not saved and kept held until the server restarts.
+/// </summary>
+public sealed record LeaseEnded(TownLease Lease, bool Saved, string? Problem) : TownEvent;
+
+/// <summary>
+/// The town's joins and leases. A connection's join (<see cref="Join"/>) is checked (<see cref="IJoinCheck"/>), then the
+/// character is read through the store and loaded into the town's <see cref="ItemSession"/> under a new player id
+/// (<see cref="CharacterSaves.TryLoad"/>), and its one <see cref="ServerPlayer"/> is made from the record and the session's
+/// generator. One character is online per account: a newer checked join for any of the account's characters ends the
+/// older connection (told why); for the same character it takes over the held lease without reading it again, even while
+/// its leave save is out, and for another one the older character leaves first, so it is never read while its save is
+/// pending. A leave (<see cref="Leave"/>) freezes the player (<see cref="FreezeReason.Leaving"/>), saves it and ends the
+/// lease once that save settled; a character whose save can't go through stays held, frozen, and refuses joins until the
+/// server restarts, and one whose writes stop while online is removed with a notice. Item ids start from the store's next id before the first join is taken. Driven by <see cref="Update"/>
+/// once per tick from the server's main thread; store and check calls may complete on any thread. Cost: one pass over the
+/// joins being checked per tick, plus the save queue's (estimate, unmeasured).
+/// </summary>
+public sealed class TownJoins : IDisposable
+{
+    /// <summary>5 s at 60 ticks per second: the wait before the next item id start read after a failed one.</summary>
+    public const int IdStartRetryTicks = 5 * 60;
+
+    private readonly ICharacterStore _store;
+    private readonly IJoinCheck _check;
+    private readonly ItemSession _session;
+    private readonly CharacterRules _rules;
+    private readonly Action<string>? _log;
+    private readonly Dictionary<int, Pending> _pending = [];
+    private readonly Dictionary<int, TownLease> _byPeer = [];
+    private readonly Dictionary<Guid, TownLease> _online = [];
+    private readonly Dictionary<Guid, TownLease> _leases = [];
+    // Kicked or refused-and-closed peers, until Leave says they closed.
+    private readonly HashSet<int> _closing = [];
+    private readonly List<Pending> _stepping = [];
+    private List<TownEvent> _events = [];
+    private Task<BackendResult<NextItemIdResponse>>? _idStart;
+    private long _idRetryAt;
+    private long _nextPlayerId = 1;
+    private long _tick;
+    private bool _stopping;
+    private bool _disposed;
+
+    private sealed class Pending(int peerId, Guid characterId, CancellationTokenSource cts, Task<JoinCheckResult> check)
+    {
+        public int PeerId { get; } = peerId;
+        public Guid CharacterId { get; } = characterId;
+        public CancellationTokenSource Cts { get; } = cts;
+        public Task<JoinCheckResult>? Check { get; set; } = check;
+        public JoinedAccount? Account { get; set; }
+        public Task<CharacterReadOutcome>? Read { get; set; }
+    }
+
+    public TownJoins(ICharacterStore store, IJoinCheck check, ItemSession session, CharacterRules rules, SaveTuning? tuning = null,
+        Action<string>? log = null)
+    {
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+        _check = check ?? throw new ArgumentNullException(nameof(check));
+        _session = session ?? throw new ArgumentNullException(nameof(session));
+        _rules = rules ?? throw new ArgumentNullException(nameof(rules));
+        _log = log;
+        Saves = new CharacterSaves(store, tuning, log);
+        Saves.Released += OnReleased;
+        Saves.Alerted += OnAlerted;
+    }
+
+    public CharacterSaves Saves { get; }
+
+    /// <summary>Item ids are started, so joins are taken.</summary>
+    public bool Ready { get; private set; }
+
+    /// <summary>Every lease held: online, leaving and held ones.</summary>
+    public IReadOnlyCollection<TownLease> Leases => _leases.Values;
+
+    /// <summary>The lease <paramref name="peerId"/> plays, or null.</summary>
+    public TownLease? LeaseOf(int peerId) => _byPeer.GetValueOrDefault(peerId);
+
+    /// <summary>The account's online lease, or null.</summary>
+    public TownLease? OnlineLeaseOf(Guid accountId) => _online.GetValueOrDefault(accountId);
+
+    /// <summary>Joins being checked or read now.</summary>
+    public int PendingJoins => _pending.Count;
+
+    /// <summary>After <see cref="BeginShutdown"/>: every lease's save settled or can't, or the save queue's timeout passed.</summary>
+    public bool ShutdownDone => _stopping && Saves.ShutdownDone;
+
+    /// <summary>What happened since the last call, in order.</summary>
+    public IReadOnlyList<TownEvent> TakeEvents()
+    {
+        if (_events.Count == 0) return [];
+        var taken = _events;
+        _events = [];
+        return taken;
+    }
+
+    /// <summary>
+    /// <paramref name="peerId"/> asks to join. Refused at once while ids aren't started, while stopping, or when the
+    /// connection already joined or is joining; otherwise the check starts, and the answer comes from a later <see cref="Update"/>.
+    /// </summary>
+    public void Join(int peerId, JoinTownMessage join, long tick)
+    {
+        ArgumentNullException.ThrowIfNull(join);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _tick = tick;
+        if (_closing.Contains(peerId))
+        {
+            // Its goodbye or refusal is out; a join from it could take the character back from the connection that replaced it.
+            Log($"peer {peerId} join ignored: the connection was ended or refused and is closing");
+            return;
+        }
+        if (_pending.ContainsKey(peerId) || _byPeer.ContainsKey(peerId))
+        {
+            Add(new JoinRefused(peerId, JoinResultMessage.Refused(JoinRefusal.AlreadyJoining), "a second join on the same connection", Close: false));
+            return;
+        }
+        if (_stopping)
+        {
+            Refuse(peerId, JoinRefusal.ServerStopping, "the server is stopping");
+            return;
+        }
+        if (!Ready)
+        {
+            Refuse(peerId, JoinRefusal.ServerStarting, "item ids aren't started yet");
+            return;
+        }
+        var cts = new CancellationTokenSource();
+        _pending[peerId] = new Pending(peerId, join.CharacterId, cts, Run(() => _check.CheckAsync(join.SessionToken, join.CharacterId, cts.Token)));
+    }
+
+    /// <summary>
+    /// <paramref name="peerId"/>'s connection is gone (a goodbye, a drop, the dead-connection timeout): a join still being
+    /// checked or read is dropped; a joined player leaves (frozen, saved, its lease ended once the save settled).
+    /// </summary>
+    public void Leave(int peerId, long tick)
+    {
+        _tick = tick;
+        _closing.Remove(peerId);
+        if (_pending.TryGetValue(peerId, out var pending))
+        {
+            Drop(pending);
+            return;
+        }
+        if (_byPeer.TryGetValue(peerId, out var lease)) Depart(lease);
+    }
+
+    /// <summary>Takes finished checks and reads, starts the item ids, and advances the save queue.</summary>
+    public void Update(long tick)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _tick = tick;
+        StartIds();
+        _stepping.Clear();
+        _stepping.AddRange(_pending.Values);
+        foreach (var pending in _stepping)
+        {
+            if (!IsCurrent(pending)) continue;
+            if (pending.Check is { IsCompleted: true } check) Checked(pending, check);
+            // A read that answered at once finishes the join in the same tick.
+            if (IsCurrent(pending) && pending.Read is { IsCompleted: true } read) Loaded(pending, read);
+        }
+        _stepping.Clear();
+        Saves.Update(tick);
+    }
+
+    /// <summary>The server stops: joins being checked are refused, every lease's player is frozen and saved (<see cref="ShutdownDone"/> says when it settled).</summary>
+    public void BeginShutdown(long tick)
+    {
+        if (_stopping) return;
+        _stopping = true;
+        _tick = tick;
+        foreach (var pending in _pending.Values.ToList())
+        {
+            Drop(pending);
+            Refuse(pending.PeerId, JoinRefusal.ServerStopping, "the server is stopping");
+        }
+        foreach (var lease in _leases.Values.Where(l => l.State == LeaseState.Online).ToList())
+        {
+            if (lease.PeerId is { } peer)
+            {
+                _byPeer.Remove(peer);
+                Kick(peer, DisconnectReason.ServerShutdown);
+            }
+            lease.PeerId = null;
+            _online.Remove(lease.Account.AccountId);
+            lease.State = LeaseState.Leaving;
+            lease.Player.Freeze(FreezeReason.Leaving);
+            Add(new PlayerDeparted(lease));
+        }
+        Saves.BeginShutdown(tick);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        foreach (var pending in _pending.Values.ToList()) Drop(pending);
+    }
+
+    private void StartIds()
+    {
+        if (Ready) return;
+        if (_idStart is null)
+        {
+            if (_tick < _idRetryAt) return;
+            _idStart = Run(() => _store.GetNextItemIdAsync());
+        }
+        if (!_idStart.IsCompleted) return;
+        var task = _idStart;
+        _idStart = null;
+        var result = task.IsCompletedSuccessfully ? task.Result : null;
+        if (result is { IsOk: true, Value.NextId: >= 1 and <= ItemIdAuthority.MaxNext } ok)
+        {
+            _session.StartIds(ok.Value!.NextId);
+            Ready = true;
+            Log($"item ids start at {ok.Value.NextId}; joins are taken");
+            return;
+        }
+        _idRetryAt = _tick + IdStartRetryTicks;
+        var why = result is null ? Fault(task) : result.IsOk ? $"next id {result.Value?.NextId} is out of range" : result.ToString();
+        Log($"the item id start couldn't be read ({why}); trying again in {IdStartRetryTicks} ticks, joins wait");
+    }
+
+    private void Checked(Pending pending, Task<JoinCheckResult> task)
+    {
+        pending.Check = null;
+        if (!task.IsCompletedSuccessfully)
+        {
+            Drop(pending);
+            Refuse(pending.PeerId, JoinRefusal.CheckUnavailable, $"the join check failed: {Fault(task)}");
+            return;
+        }
+        var check = task.Result;
+        if (check.Account is not { } account)
+        {
+            Drop(pending);
+            Refuse(pending.PeerId, check.Refusal == JoinRefusal.None ? JoinRefusal.CheckUnavailable : check.Refusal, check.Detail ?? "the join check refused it");
+            return;
+        }
+        pending.Account = account;
+
+        // Refused before anything is replaced, so a join for a held character can't take the account's online one away.
+        _leases.TryGetValue(pending.CharacterId, out var held);
+        if (held is { State: LeaseState.Held } || (held is { State: LeaseState.Leaving } && !Saves.CanKeepHeld(held.CharacterId)))
+        {
+            Drop(pending);
+            Refuse(pending.PeerId, JoinRefusal.HeldUntilRestart, $"character {held.CharacterId} wasn't saved or its writes stopped; it stays held until the server restarts");
+            return;
+        }
+
+        // The newest checked join of an account wins: one still being checked or read for it is refused.
+        foreach (var other in _pending.Values.Where(p => p != pending && p.Account?.AccountId == account.AccountId).ToList())
+        {
+            Drop(other);
+            Refuse(other.PeerId, JoinRefusal.Replaced, $"a newer join for account {account.AccountId} came in");
+        }
+        if (_online.TryGetValue(account.AccountId, out var current))
+        {
+            if (current.PeerId is { } old)
+            {
+                _byPeer.Remove(old);
+                current.PeerId = null;
+                Kick(old, DisconnectReason.ReplacedByNewerJoin);
+                Log($"peer {old} replaced by peer {pending.PeerId}: account {account.AccountId} joined again");
+            }
+            if (current.CharacterId != pending.CharacterId) Depart(current);
+        }
+
+        if (held is not null)
+        {
+            Drop(pending);
+            Resume(pending.PeerId, account, held);
+            return;
+        }
+        var id = pending.CharacterId;
+        pending.Read = Run(() => _store.ReadAllAsync(id, ct: pending.Cts.Token));
+    }
+
+    // The held lease goes on with the new connection: no read, no second ServerPlayer.
+    private void Resume(int peerId, JoinedAccount account, TownLease lease)
+    {
+        if (lease.State == LeaseState.Held)
+        {
+            Refuse(peerId, JoinRefusal.HeldUntilRestart, $"character {lease.CharacterId} wasn't saved and stays held until the server restarts");
+            return;
+        }
+        if (lease.State == LeaseState.Leaving)
+        {
+            if (!Saves.KeepHeld(lease.CharacterId))
+            {
+                Refuse(peerId, JoinRefusal.HeldUntilRestart, $"character {lease.CharacterId}'s writes stopped; it stays held until the server restarts");
+                return;
+            }
+            lease.Player.Thaw(FreezeReason.Leaving);
+            lease.State = LeaseState.Online;
+        }
+        Attach(peerId, account, lease);
+        Add(Joined(peerId, lease, resumed: true));
+    }
+
+    private void Loaded(Pending pending, Task<CharacterReadOutcome> task)
+    {
+        Drop(pending);
+        var id = pending.CharacterId;
+        if (!task.IsCompletedSuccessfully)
+        {
+            Refuse(pending.PeerId, JoinRefusal.CharacterUnavailable, $"character {id}: the read failed: {Fault(task)}");
+            return;
+        }
+        var read = task.Result;
+        if (read.Reads is not { } reads)
+        {
+            Refuse(pending.PeerId, read.Failure == BackendFailure.NotFound ? JoinRefusal.CharacterGone : JoinRefusal.CharacterUnavailable,
+                read.Message ?? $"character {id}: the read failed");
+            return;
+        }
+        if (reads.Character.Id != id || _leases.ContainsKey(id))
+        {
+            Refuse(pending.PeerId, JoinRefusal.CharacterUnavailable, $"character {id}: the read doesn't match the join, or it is held already");
+            return;
+        }
+        var playerId = _nextPlayerId++;
+        if (!Saves.TryLoad(reads, _rules, _session, playerId, out var record, out var problem))
+        {
+            Refuse(pending.PeerId, JoinRefusal.CharacterUnavailable, $"character {id} can't be loaded: {problem}");
+            return;
+        }
+        var player = new ServerPlayer(record.Items, record.Progress, record.Tree, record.Skillbar, _session.EnhancementOf(playerId));
+        var lease = new TownLease(pending.Account!, record, player);
+        _leases[id] = lease;
+        Attach(pending.PeerId, pending.Account!, lease);
+        Add(Joined(pending.PeerId, lease, resumed: false));
+    }
+
+    private void Attach(int peerId, JoinedAccount account, TownLease lease)
+    {
+        lease.Account = account;
+        lease.PeerId = peerId;
+        _byPeer[peerId] = lease;
+        _online[account.AccountId] = lease;
+        Log($"peer {peerId} plays character {lease.CharacterId} as player {lease.PlayerId} (account {account.AccountId}, {account.Role})");
+    }
+
+    private static PlayerJoined Joined(int peerId, TownLease lease, bool resumed) => new(peerId, lease, resumed,
+        new JoinResultMessage(JoinRefusal.None, lease.PlayerId, lease.CharacterId, lease.Record.Name),
+        PlayerStateMessages.Items(lease.Player), PlayerStateMessages.Skills(lease.Player));
+
+    // Taken before the save, so a request handled after it can't change what is stored.
+    private void Depart(TownLease lease)
+    {
+        if (lease.PeerId is { } peer) _byPeer.Remove(peer);
+        lease.PeerId = null;
+        if (_online.TryGetValue(lease.Account.AccountId, out var online) && ReferenceEquals(online, lease)) _online.Remove(lease.Account.AccountId);
+        if (lease.State != LeaseState.Online) return;
+        lease.State = LeaseState.Leaving;
+        lease.Player.Freeze(FreezeReason.Leaving);
+        Saves.Release(lease.CharacterId);
+        Add(new PlayerDeparted(lease));
+    }
+
+    private void OnReleased(CharacterRelease release)
+    {
+        if (!_leases.TryGetValue(release.CharacterId, out var lease)) return;
+        if (release.Saved || !Saves.IsHeld(release.CharacterId))
+        {
+            _leases.Remove(release.CharacterId);
+            Add(new LeaseEnded(lease, release.Saved, release.Problem));
+            return;
+        }
+        // Not saved and still held: the frozen player stays, so a rejoin can't load a second copy over it.
+        lease.State = LeaseState.Held;
+        Log($"character {lease.CharacterId} (player {lease.PlayerId}) wasn't saved ({release.Problem}); held, frozen, until the server restarts");
+        Add(new LeaseEnded(lease, false, release.Problem));
+    }
+
+    private void OnAlerted(SaveAlert alert)
+    {
+        // Writing stopped, so nothing more the player does would be stored: deleted (the release lets it go), or refused or
+        // written by someone else (the release keeps it held until restart).
+        var reason = alert.Kind switch
+        {
+            SaveAlertKind.NotFound => DisconnectReason.CharacterGone,
+            SaveAlertKind.Refused or SaveAlertKind.UnexplainedConflict => DisconnectReason.ProgressNotSaved,
+            _ => DisconnectReason.Unknown,
+        };
+        if (reason == DisconnectReason.Unknown || !_leases.TryGetValue(alert.CharacterId, out var lease) || lease.State != LeaseState.Online) return;
+        if (lease.PeerId is { } peer) Kick(peer, reason);
+        Depart(lease);
+    }
+
+    private void Kick(int peerId, DisconnectReason reason)
+    {
+        _closing.Add(peerId);
+        Add(new PeerKicked(peerId, reason));
+    }
+
+    // Cancelled, not disposed: a call still out may register on its token. Its late answer is never looked at.
+    private bool IsCurrent(Pending pending) => _pending.TryGetValue(pending.PeerId, out var current) && ReferenceEquals(current, pending);
+
+    private void Drop(Pending pending)
+    {
+        _pending.Remove(pending.PeerId);
+        pending.Cts.Cancel();
+    }
+
+    // Closes the connection, so it is closing like a kicked one: a join sent before the close would otherwise be taken.
+    private void Refuse(int peerId, JoinRefusal refusal, string detail)
+    {
+        _closing.Add(peerId);
+        Log($"peer {peerId} join refused ({refusal}): {detail}");
+        Add(new JoinRefused(peerId, JoinResultMessage.Refused(refusal), detail));
+    }
+
+    private void Add(TownEvent e) => _events.Add(e);
+
+    private void Log(string line) => _log?.Invoke(line);
+
+    // A call that throws at once still gives a task, so its fault is handled like any other.
+    private static async Task<T> Run<T>(Func<Task<T>> call) => await call().ConfigureAwait(false);
+
+    private static string Fault(Task task) =>
+        task.IsCanceled ? "cancelled" : task.Exception?.InnerException is { } e ? $"{e.GetType().Name}: {e.Message}" : "unknown fault";
+}

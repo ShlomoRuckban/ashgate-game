@@ -3,7 +3,7 @@ namespace Ashgate.Online.Protocol;
 /// <summary>The protocol version. Bump it whenever any message's layout or meaning changes.</summary>
 public static class OnlineProtocol
 {
-    public const ushort Version = 7;
+    public const ushort Version = 8;
 
     /// <summary>A data version is a hash in text form (hex SHA-256 is 64 characters).</summary>
     public const int MaxDataVersionBytes = 64;
@@ -156,6 +156,12 @@ public enum DisconnectReason : byte
     HandshakeTimeout = 4,
     /// <summary>The connection ends because of what the peer sent (no rule closes a connection for this yet).</summary>
     ProtocolError = 5,
+    /// <summary>A newer join for the same account took over: one character online per account.</summary>
+    ReplacedByNewerJoin = 6,
+    /// <summary>The player's character was deleted while it was online.</summary>
+    CharacterGone = 7,
+    /// <summary>The character's writes stopped (refused, or another writer), so nothing the player did would be stored.</summary>
+    ProgressNotSaved = 8,
 }
 
 /// <summary>

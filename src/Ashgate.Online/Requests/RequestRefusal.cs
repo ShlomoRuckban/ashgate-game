@@ -109,6 +109,9 @@ public enum FreezeReason : byte
 
     /// <summary>The archway's ready check and countdown, until the dungeon handoff (M8.5b).</summary>
     DungeonStart = 3,
+
+    /// <summary>The player left and its leave save was taken: nothing after it would be stored. Lifted only if the player comes back before the save settled.</summary>
+    Leaving = 4,
 }
 
 /// <summary>Turns each rule's refusal into the <see cref="RequestRefusal"/> the client is sent.</summary>

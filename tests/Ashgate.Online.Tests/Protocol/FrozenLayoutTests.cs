@@ -57,5 +57,8 @@ public class FrozenLayoutTests
         Assert.Equal(3, (byte)DisconnectReason.ServerFull);
         Assert.Equal(4, (byte)DisconnectReason.HandshakeTimeout);
         Assert.Equal(5, (byte)DisconnectReason.ProtocolError);
+        Assert.Equal(6, (byte)DisconnectReason.ReplacedByNewerJoin);
+        Assert.Equal(7, (byte)DisconnectReason.CharacterGone);
+        Assert.Equal(8, (byte)DisconnectReason.ProgressNotSaved);
     }
 }

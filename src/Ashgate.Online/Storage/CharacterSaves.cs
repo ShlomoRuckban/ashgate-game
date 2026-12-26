@@ -30,6 +30,7 @@ public sealed class CharacterSaves
     private readonly SaveTuning _tuning;
     private readonly Action<string>? _log;
     private readonly Dictionary<Guid, Queue> _queues = [];
+    private readonly List<Queue> _stepping = [];
     // Trades begun here that aren't finished yet; one whose side stopped stays (that side stays held too).
     private readonly List<TradeBarrier> _barriers = [];
     private long _now;
@@ -171,6 +172,21 @@ public sealed class CharacterSaves
         return true;
     }
 
+    /// <summary>
+    /// Calls off <see cref="Release"/> for a character that is still held and writing (the player came back before its last
+    /// write settled): it stays held, and the save already taken goes out as any save does. False when it isn't held, stopped
+    /// writing, or the server is shutting down.
+    /// </summary>
+    public bool KeepHeld(Guid id)
+    {
+        if (!CanKeepHeld(id)) return false;
+        _queues[id].Leaving = false;
+        return true;
+    }
+
+    /// <summary>Whether <see cref="KeepHeld"/> would succeed now, changing nothing.</summary>
+    public bool CanKeepHeld(Guid id) => _shutdownDeadline is null && _queues.TryGetValue(id, out var q) && q.Stop is null;
+
     /// <summary>The server stops: every held character is released, and <see cref="ShutdownDone"/> turns true once each settled, stopped writing or waits for good behind a blocked trade, or after the timeout.</summary>
     public void BeginShutdown(long tick)
     {
@@ -185,7 +201,11 @@ public sealed class CharacterSaves
     public void Update(long tick)
     {
         _now = tick;
-        foreach (var queue in _queues.Values.ToList()) queue.Step();
+        // A step can let its character go (removing it), so the pass runs over a copy kept from tick to tick.
+        _stepping.Clear();
+        _stepping.AddRange(_queues.Values);
+        foreach (var queue in _stepping) queue.Step();
+        _stepping.Clear();
         CheckShutdown();
     }
 
@@ -419,8 +439,11 @@ public sealed class CharacterSaves
             var result = write.Result;
             switch (result.Failure)
             {
+                case BackendFailure.None when Store(result):
+                    return true;
                 case BackendFailure.None:
-                    Store(result);
+                    // A store breaking its own contract must not throw out of the server's tick.
+                    Halt(SaveAlertKind.Refused, $"the {Name} write answered success without its answer; writing stopped");
                     return true;
                 case BackendFailure.Unreachable when result.Status is >= 200 and < 300:
                     // Answered with success, but the body never arrived: stored, with the new version unknown.
@@ -452,7 +475,7 @@ public sealed class CharacterSaves
             }
         }
 
-        private void Store(BackendResult result)
+        private bool Store(BackendResult result)
         {
             switch (result)
             {
@@ -470,9 +493,10 @@ public sealed class CharacterSaves
                     Version = i.Version;
                     break;
                 default:
-                    throw new InvalidOperationException("a successful write without its answer");
+                    return false;
             }
             _request = null;
+            return true;
         }
 
         private bool Settled(Task<CharacterReadOutcome> read)

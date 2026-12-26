@@ -1,7 +1,8 @@
 namespace Ashgate.Online.Storage;
 
 /// <summary>
-/// A two-phase save across two characters (plan assumption 11; <see cref="CharacterSaves.BeginTrade(Guid, Guid)"/>): each
+/// A two-phase save across two characters, so a failed trade save can duplicate an item but never lose one
+/// (<see cref="CharacterSaves.BeginTrade(Guid, Guid)"/>): each
 /// side's first-phase write (both received items added, the given ones still present) was taken when the barrier began, and
 /// no later write of either side (the second phase or any other change) starts until both first-phase writes settled. With
 /// a <see cref="First"/> side, the other side's later writes also wait until a write of <see cref="First"/> after its first

@@ -230,5 +230,9 @@ public class ClientSessionTests
         Assert.Contains("aaaaaaaa", data);
         Assert.Contains("bbbbbbbb", data);
         foreach (var reason in Enum.GetValues<DisconnectReason>()) Assert.NotEmpty(ConnectionText.Goodbye(new Disconnect(reason, "")));
+        // Every reason this build sends has its own text, not the fallback for another version's reasons.
+        var fallback = ConnectionText.Goodbye(new Disconnect(DisconnectReason.Unknown, ""));
+        foreach (var reason in Enum.GetValues<DisconnectReason>().Where(r => r != DisconnectReason.Unknown))
+            Assert.NotEqual(fallback, ConnectionText.Goodbye(new Disconnect(reason, "")));
     }
 }

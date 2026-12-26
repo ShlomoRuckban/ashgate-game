@@ -68,7 +68,7 @@ Town server (M8.1b, ADR 0005), from the editor build or the `Windows Server` exp
 build/windows-server/AshgateServer.exe --headless -- --server town --config <absolute file>   # Ctrl+C stops it cleanly
 ```
 
-Pass `--config` an absolute path: the export reads a relative one from the exe's folder, not from the folder you started it in (checked with Godot 4.8).
+Pass `--config` an absolute path: the export reads a relative one from the exe's folder, not from the folder you started it in (checked with Godot 4.8). The export on the in-memory store starts with a warning: only debug builds can add sessions to it, so every join is refused; players need `backend_url` and `key_file`.
 
 On Windows, Ctrl+C stops a server cleanly only without Godot's console wrapper (`*.console.exe`, including `$GODOT` above): the wrapper has no Ctrl+C handler, so it exits and its job kills the server at once (checked with Godot 4.8). The `Windows Server` preset therefore exports no wrapper; stop an editor-build server with `quit`.
 

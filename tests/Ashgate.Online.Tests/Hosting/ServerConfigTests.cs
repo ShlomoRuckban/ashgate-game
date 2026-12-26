@@ -23,6 +23,28 @@ public class ServerConfigTests
     }
 
     [Fact]
+    public void A_release_build_on_the_memory_store_gets_a_warning_naming_the_backend_settings()
+    {
+        var config = Parse("""{ "port": 25000 }""").Config!;
+        Assert.Equal(StoreKind.Memory, config.Store);
+        var warning = config.StoreWarning(debugBuild: false);
+        Assert.NotNull(warning);
+        Assert.Contains("backend_url", warning);
+        Assert.Contains("key_file", warning);
+        Assert.Contains("every join is refused", warning);
+    }
+
+    [Fact]
+    public void A_debug_build_on_the_memory_store_or_any_build_on_the_backend_gets_no_store_warning()
+    {
+        Assert.Null(Parse("""{ "store": "memory" }""").Config!.StoreWarning(debugBuild: true));
+        var backend = ServerConfigReader.Parse("""{ "backend_url": "http://127.0.0.1:5290", "key_file": "town.key" }""", Source).Config!;
+        Assert.Equal(StoreKind.Backend, backend.Store);
+        Assert.Null(backend.StoreWarning(debugBuild: false));
+        Assert.Null(backend.StoreWarning(debugBuild: true));
+    }
+
+    [Fact]
     public void Every_missing_value_takes_its_fallback_with_a_note()
     {
         var result = Parse("{}");

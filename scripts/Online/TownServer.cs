@@ -39,6 +39,13 @@ public partial class TownServer : Node
     public const int ForcedExitCode = 1;
     private const string Tag = "[server]";
 
+    // The C# DEBUG symbol, not OS.IsDebugBuild: the routines that add memory-store sessions are compiled by it.
+#if DEBUG
+    private const bool IsDebugBuild = true;
+#else
+    private const bool IsDebugBuild = false;
+#endif
+
     private ENetMultiplayerPeer? _peer;
     private PeerRegistry? _registry;
     private RefusedPacketLog? _log;
@@ -165,6 +172,7 @@ public partial class TownServer : Node
             MemoryCheck = memoryCheck;
 #endif
             GD.Print($"{Tag} store: memory (nothing is saved when the server stops)");
+            if (config.StoreWarning(IsDebugBuild) is { } warning) GD.PushWarning($"{Tag} {warning}");
         }
         _joins = new TownJoins(store, check, LootSession.Current, Rules(), config.Save, line => GD.Print($"{Tag} {line}"));
         _joins.Saves.Alerted += OnSaveAlert;

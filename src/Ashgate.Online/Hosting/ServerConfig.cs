@@ -56,6 +56,15 @@ public sealed record ServerConfig
 
     /// <summary>The save queue's timing and the town's item id start retry, sanitized.</summary>
     public SaveTuning Save { get; init; } = new();
+
+    /// <summary>
+    /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
+    /// join would be refused; null when there is nothing to warn about.
+    /// </summary>
+    public string? StoreWarning(bool debugBuild) => !debugBuild && Store == StoreKind.Memory
+        ? "the in-memory store in a release build has no sessions, so every join is refused and nothing is saved. "
+          + $"For players, set {ServerConfigReader.BackendUrl} and {ServerConfigReader.KeyFile} (store \"backend\")."
+        : null;
 }
 
 /// <summary>

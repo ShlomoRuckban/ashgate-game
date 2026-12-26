@@ -127,7 +127,7 @@ public sealed class MemoryJoinCheck(MemoryCharacterStore store) : IJoinCheck
                 return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.CheckUnavailable, "the account read failed: Unreachable (injected)"));
             }
             if (!PlayerTokenClient.IsUsableToken(sessionToken) || !_sessions.TryGetValue(sessionToken, out var account))
-                return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.BadSession, "the account read failed: Unauthorized"));
+                return Task.FromResult(JoinCheckResult.Refused(JoinRefusal.BadSession, "no such session in the in-memory store"));
             return Task.FromResult(_store.CharactersOf(account.AccountId).Contains(characterId)
                 ? JoinCheckResult.Ok(account)
                 : JoinCheckResult.Refused(JoinRefusal.NotYourCharacter, $"account {account.AccountId} has no character {characterId}"));

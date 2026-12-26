@@ -112,8 +112,10 @@ public sealed class TownLogoutScenario : EnterWorldScenario
     public override void Build(ScenarioScript s)
     {
         SetUpAndLogIn(s, "bea", "Leaver", 4, 1);
+        s.At(4, ctx => ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)).Open(), "open the system menu on the select view");
         EnterTown(s, 4);
-        s.At(5, ctx =>
+        s.Check(5, "the menu opened before the join closed with the scene change", ctx => !SystemMenu.IsOpenIn(ctx.Tree))
+            .At(5, ctx =>
             {
                 var menu = (SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group);
                 menu.Open();
@@ -148,14 +150,47 @@ public sealed class TownServerStopReturnsScenario : EnterWorldScenario
     {
         SetUpAndLogIn(s, "cid", "Stayer", 3, 0);
         EnterTown(s, 4);
-        s.At(5, _ => Server!.Send("quit"), "stop the server")
+        s.At(5, ctx => ((SystemMenu)ctx.Tree.GetFirstNodeInGroup(SystemMenu.Group)).Open(), "open the system menu")
+            .At(5, _ => Server!.Send("quit"), "stop the server with the menu open")
             .WaitUntil(5, "the select view is back with the shutdown text", ctx =>
                 ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen") is { Shown: LoginScreen.View.Select, Busy: false } screen
                 && screen.SelectMessage.Text == ConnectionText.Goodbye(new Disconnect(DisconnectReason.ServerShutdown, "")), NetSeconds)
             .Check(6, "still logged in: the list was read again, no logout", _ => Fake.Calls(FakeAccountService.List) == 2 && Fake.Calls(FakeAccountService.Logout) == 0)
             .Check(6, "no local player is left", _ => PlayerController.Local is null && !WorldEntry.InTown)
+            .Check(6, "the system menu closed with the town", ctx => !SystemMenu.IsOpenIn(ctx.Tree))
             .WaitUntil(6, "the server stopped", _ => !Server!.Running, NetSeconds)
             .End(6);
+    }
+}
+
+/// <summary>
+/// The town answers the join but the player's item state never comes: the join times out like an unanswered one, the select
+/// view is unlocked with the no-answer text, and the client's goodbye makes the town save and let the character go.
+/// </summary>
+public sealed class TownJoinStateMissingScenario : EnterWorldScenario
+{
+    public override string Name => "town_join_state_missing";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "eve", "Waiter", 2, 1);
+        WaitRoutine(s, 4, () => "drop_item_state", r => r == "ok dropping", "the next join answer goes without its item state");
+        s.At(4, ctx =>
+            {
+                Connection(ctx).JoinTimeoutMs = 1500;
+                LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
+            }, "press Enter world with a 1.5 s join timeout")
+            .WaitUntil(4, "the town answered the join without the item state", ctx =>
+                Connection(ctx).JoinResult is { Joined: true } && Connection(ctx).OwnItems is null, NetSeconds)
+            .WaitUntil(4, "the server dropped the item state", _ => Server!.LineWith("item state dropped (test)") is not null, NetSeconds)
+            .WaitUntil(5, "the join ended with the no-answer text and the list unlocked", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null } screen
+                && screen.SelectMessage.Text == ConnectionText.JoinNoAnswer
+                && screen.CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop, NetSeconds)
+            .Check(6, "the game never entered the town", ctx => ctx.Tree.CurrentScene == ctx.Scene && !WorldEntry.InTown && PlayerController.Local is null);
+        WaitLeases(s, 6, "0 0 0 0 0", "the town let the character go");
+        s.WaitUntil(7, "the server saved the character", _ => Server!.LineWith("saved and let go") is not null, NetSeconds)
+            .End(7);
     }
 }
 

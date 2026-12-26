@@ -393,9 +393,11 @@ public partial class ClientConnection : Node
             Close();
             SetStatus(ConnectionStatus.Failed, ConnectionText.CouldNotConnect);
         }
-        else if (Status == ConnectionStatus.Connected && _joinSent && JoinResult is null && Time.GetTicksMsec() - _joinSentMs > (ulong)JoinTimeoutMs)
+        // A joined answer without the player's item or skill state is no answer: the game can't show the town without both.
+        else if (Status == ConnectionStatus.Connected && _joinSent && (JoinResult is null || (JoinResult.Joined && (OwnItems is null || OwnSkills is null)))
+                 && Time.GetTicksMsec() - _joinSentMs > (ulong)JoinTimeoutMs)
         {
-            GD.Print($"{Tag} no answer to the join within {JoinTimeoutMs / 1000} s");
+            GD.Print($"{Tag} no full answer to the join within {JoinTimeoutMs / 1000} s (answer {JoinResult is not null}, items {OwnItems is not null}, skills {OwnSkills is not null})");
             if (_session.Quit() is { } bye && _transportUp)
             {
                 Send(bye);

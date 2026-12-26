@@ -138,6 +138,12 @@ public static class ServerRoutines
                 Memory(server).Store.ReleaseHeld();
                 return "released";
             },
+            // The next join answer is sent without the player's item state.
+            ["drop_item_state"] = (server, _) =>
+            {
+                server.DropNextItemState = true;
+                return "dropping";
+            },
             // Every later join check waits until "release_checks".
             ["hold_checks"] = (server, _) =>
             {

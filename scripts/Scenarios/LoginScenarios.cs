@@ -236,6 +236,8 @@ public sealed class LoginOfflineRoomScenario : Scenario
             && ctx.Tree.GetNodesInGroup(PlayerController.Group).Count == 1)
         .Check(16, "closing the screen cancelled the item read", _ =>
             _fake.Cancelled(FakeAccountService.Items) == 1 && _fake.Waiting(FakeAccountService.Items) == 0)
+        .Check(16, "Offline from the select view logged the session out first", _ =>
+            _fake.Calls(FakeAccountService.Logout) == 1 && _fake.Account is null)
         .At(17, _ => _fake.Release(FakeAccountService.Items), "release item reads (none waits)")
         .Check(46, "still in the test room; no further call happened", ctx =>
             ctx.Tree.CurrentScene?.SceneFilePath == LoginScreen.TestRoomScene
@@ -246,6 +248,50 @@ public sealed class LoginOfflineRoomScenario : Scenario
         .Check(1, "a release build has no offline button", ctx => LoginSteps.Screen(ctx).OfflineButton is null)
         .End(1);
 #endif
+}
+
+/// <summary>
+/// The Enter that submits the login, held: its key repeats reach the character list once it has focus, and none of them
+/// enters the world (Godot's ItemList activates on repeats too), well past the activation grace.
+/// </summary>
+public sealed class LoginHeldEnterNoJoinScenario : Scenario
+{
+    private FakeAccountService _fake = new();
+
+    public override string Name => "login_held_enter_no_join";
+
+    private static void Enter(bool pressed, bool echo) =>
+        Input.ParseInputEvent(new InputEventKey { Keycode = Key.Enter, PhysicalKeycode = Key.Enter, Pressed = pressed, Echo = echo });
+
+    private static Online.ClientConnection Connection(ScenarioContext ctx) =>
+        Online.WorldEntry.Connection(ctx.Tree) ?? throw new ScenarioSetupError("no OnlineConnection autoload");
+
+    public override void Build(ScenarioScript s)
+    {
+        s.At(0, _ =>
+            {
+                _fake = LoginSteps.Use(new FakeAccountService());
+                _fake.Seed("tester", "Hero");
+            }, "use the fake backend, answering at once")
+            .At(1, ctx =>
+            {
+                var screen = LoginSteps.Screen(ctx);
+                screen.NameField.Text = "tester";
+                screen.NameField.GrabFocus();
+            }, "type the account name")
+            .At(2, _ => Enter(true, false), "press Enter in the name box")
+            .WaitUntil(2, "the select view shows Hero with the list focused", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected.Name: "Hero" } screen
+                && ctx.Tree.Root.GetViewport().GuiGetFocusOwner() == screen.CharacterList, 5, setup: true)
+            .Check(3, "the connection is idle before the repeats", ctx => Connection(ctx).Status == Online.ConnectionStatus.Idle);
+        for (var i = 0; i < 30; i++) s.At(4 + 2 * i, _ => Enter(true, true), "a key repeat of the held Enter");
+        s.At(64, _ => Enter(false, false), "release Enter")
+            .Check(66, "no join: not joining, not busy, still on the select view", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null })
+            .Check(66, "no connect was attempted", ctx => Connection(ctx).Status == Online.ConnectionStatus.Idle)
+            .Check(66, "the login ran once", _ => _fake.Calls(FakeAccountService.Login) == 1)
+            .End(66);
+    }
 }
 
 /// <summary>Item reads happen only on the select screen: one per selection, and Enter world cancels the one out and

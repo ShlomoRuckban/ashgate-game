@@ -41,8 +41,8 @@ public partial class LoginScreen : CanvasLayer
     public const double DefaultActivationGraceSeconds = 0.3;
 
     /// <summary>
-    /// How long after the select view shows a double-click or Enter on the list is ignored, so the Enter that sent the login
-    /// (or its key repeat) can't also enter the world. Counted from frame deltas.
+    /// How long after the select view shows a double-click or Enter on the list is ignored, so the click or Enter that sent
+    /// the login can't also enter the world (key repeats never do). Counted from frame deltas.
     /// </summary>
     [Export] public double ActivationGraceSeconds { get; set; } = DefaultActivationGraceSeconds;
 
@@ -50,6 +50,7 @@ public partial class LoginScreen : CanvasLayer
     private string? _joinToken;
     private bool _joinAsked;
     private double _activationGraceLeft;
+    private bool _inputEcho;
 
     public LineEdit NameField { get; } = new() { Name = "NameField", PlaceholderText = "Account name", MaxLength = 16 };
     public Button LoginButton { get; } = new() { Name = "LoginButton", Text = "Log in" };
@@ -511,9 +512,13 @@ public partial class LoginScreen : CanvasLayer
         CharacterList.FocusMode = locked ? Control.FocusModeEnum.None : Control.FocusModeEnum.All;
     }
 
+    // _Input sees each event before the GUI does, so this is the event that activated the list.
+    public override void _Input(InputEvent @event) => _inputEcho = @event.IsEcho();
+
     private void OnCharacterActivated(long index)
     {
-        if (_activationGraceLeft > 0 || Busy || index < 0 || index >= _characters.Count || Selected?.Id != _characters[(int)index].Id) return;
+        // ItemList activates on key repeats too (Godot 4.8 item_list.cpp): only a fresh press enters the world.
+        if (_inputEcho || _activationGraceLeft > 0 || Busy || index < 0 || index >= _characters.Count || Selected?.Id != _characters[(int)index].Id) return;
         OnEnterWorldPressed();
     }
 

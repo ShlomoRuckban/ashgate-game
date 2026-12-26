@@ -68,11 +68,16 @@ public partial class SystemMenu : GatedPanel
         LogoutButton.Visible = Online.WorldEntry.InTown;
     }
 
+    /// <summary>Closes the system menu in <paramref name="tree"/> if it is open (a scene change makes its buttons stale).</summary>
+    public static void CloseIn(SceneTree tree)
+    {
+        if (tree.GetFirstNodeInGroup(Group) is SystemMenu menu) menu.Close();
+    }
+
     private void OnLogoutPressed()
     {
-        if (!Online.WorldEntry.InTown) return;
         Close();
-        Online.WorldEntry.Leave(GetTree(), "Logged out.", logout: true);
+        if (Online.WorldEntry.InTown) Online.WorldEntry.Leave(GetTree(), "Logged out.", logout: true);
     }
 
     protected override void OnClosed()

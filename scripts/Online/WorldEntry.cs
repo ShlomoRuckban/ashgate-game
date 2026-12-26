@@ -3,6 +3,7 @@ using Ashgate.Items;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Requests;
 using Ashgate.Skills;
+using Ashgate.UI;
 using Godot;
 
 namespace Ashgate.Online;
@@ -68,6 +69,7 @@ public static class WorldEntry
         player.PlayerId = playerId;
         if (town.GetNodeOrNull<Node3D>("SpawnPoint") is { } spawn) player.Transform = spawn.Transform;
         PlayerId = playerId;
+        SystemMenu.CloseIn(tree);
         var old = tree.CurrentScene;
         tree.Root.AddChild(town);
         tree.CurrentScene = town;
@@ -85,6 +87,7 @@ public static class WorldEntry
         GD.Print($"{Tag} leaving the town{(logout ? " (log out)" : "")}: {message}");
         Connection(tree)?.Quit();
         Reset();
+        SystemMenu.CloseIn(tree);
         Return = (message, logout);
         var err = SceneCache.ChangeTo(tree, MainScene);
         if (err != Error.Ok) GD.PushError($"{Tag} could not open {MainScene}: {err}");

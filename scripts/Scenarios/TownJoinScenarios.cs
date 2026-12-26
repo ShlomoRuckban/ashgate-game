@@ -148,7 +148,9 @@ public sealed class TownJoinExtraBeforeAnswerScenario : TownJoinScenario
         s.Check(3, "the join is sent", _ => _client!.SendJoin(Token, _hero))
             .At(3, _ => _client!.SendJoinAgainForTest(Token, _hero), "send a second join right behind it")
             .WaitUntil(3, "the server refused the second join and kept the connection", _ =>
-                Server!.LineWith("join refused (AlreadyJoining), connection kept") is not null, NetSeconds);
+                Server!.LineWith("join refused (AlreadyJoining), connection kept") is not null, NetSeconds)
+            .WaitUntil(3, "the client heard the refusal and holds no join answer yet", _ =>
+                _client!.IgnoredJoinAnswers == 1 && _client.JoinResult is null, NetSeconds);
         WaitRoutine(s, 3, () => "release_checks", r => r == "ok released", "the join checks answer");
         s.WaitUntil(4, "the client heard both answers", _ =>
             {

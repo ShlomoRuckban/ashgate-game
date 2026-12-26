@@ -68,6 +68,9 @@ public partial class TownServer : Node
 #if DEBUG
     /// <summary>Test only: a shorter data refusal warning window, in ticks.</summary>
     public long? DataWarnWindowOverride { get; set; }
+
+    /// <summary>Test only: the next join answer goes out without the player's item state.</summary>
+    public bool DropNextItemState { get; set; }
 #endif
 
     // Disconnects seen during a poll are applied after that poll's packets, so a goodbye queued before the drop is read.
@@ -339,6 +342,14 @@ public partial class TownServer : Node
                 case PlayerJoined joined:
                     GD.Print($"{Tag} peer {joined.PeerId} joined the town as player {joined.Lease.PlayerId}{(joined.Resumed ? " (resumed)" : "")}");
                     Send(joined.PeerId, joined.Result);
+#if DEBUG
+                    if (DropNextItemState)
+                    {
+                        DropNextItemState = false;
+                        GD.Print($"{Tag} peer {joined.PeerId}: item state dropped (test)");
+                    }
+                    else
+#endif
                     Send(joined.PeerId, joined.Items);
                     Send(joined.PeerId, joined.Skills);
                     AddPlayerNode(joined.Lease);

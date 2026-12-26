@@ -69,7 +69,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - (3) CLAUDE.md lists the client's `join_timeout_ms` (30000, 1000 to 120000).
   - (4) The "not scenario-tested" lines here and in the PR body: only the 0.3 s grace itself is untested; double-click has been covered since round 2.
   - Red-first (`build/m8.2e2b/r3/red-first/`): the carried double-click honoured (`select_ignores_carried_double_click`, at its no-join check); the session kept on `BadSession` (`town_join_bad_session`, at its logout wait).
-  - Checks: R3_CHECKS
+  - Checks: Checks on 2ec487a (changed-files 0, each its own `tools/run-locked.sh` run in order, logs in the worktree's `build/m8.2e2b/r3/`): build 0 warnings, 0 errors; import no `ERROR` lines; unit Online 1049, BackendClient 380 (1 skipped), Combat 3158 (1 skipped); scenarios 603 of 603.
 
 ## 2026-12-26: M8.2e2a The town server's joins
 

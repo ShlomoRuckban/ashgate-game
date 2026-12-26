@@ -69,7 +69,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Build: 0 warnings.
   - Import: no `ERROR` lines.
   - Unit: Online 1081, BackendClient 380 (1 skipped), Combat 3158 (1 skipped).
-  - Scenarios: 608 of 608.
+  - Scenarios: 606 of 608. The two failures, `dungeon_first_room_real_hit` and `midboss_bot_ring`, were Dungeon.tscn crashes with exit 139, this PC's known fault (#297). Both passed on one rerun (`4b-scenarios-139-rerun.log`). The commit before had 608 of 608 (`build/m8.2e3/6f4be0e/`).
   - Live check (`5-live.log`): a throwaway database and backend at backend `origin/dev`, dropped afterwards. `town_join_live` passed, and the backend listed the character with the 25 EXP and a newer version. Neither the database password nor the key appears in the backend log.
   - First full run: `town_join_replaced` and `town_join_replaced_other_character` failed. A server goodbye leaves the connection `Lost`, not `Closed`. The load's own writes had already raised the stored version, and the EXP was added before the writes were held. Both were fixed in the scenarios.
 - **Red-first** (`build/m8.2e3/red-first/`): each revert failed its check.

@@ -46,6 +46,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Retried: a server that can't be reached; a `ServerShutdown`, `ServerFull` or `HandshakeTimeout` goodbye before the town loads; a `ServerStarting`, `ServerStopping`, `CheckUnavailable` or `CharacterUnavailable` refusal.
   - Never retried: `ReplacedByNewerJoin`, `Replaced`, version refusals, join timeouts or lost links.
   - `LoginScreen._ExitTree` quits a join that is still out.
+  - A time budget per press, retries and their waits included: `enter_world_budget_ms` in `user://online.json` (default 15000, clamped to 1000 to 120000; missing or null takes the default), counted from frame deltas (`Sessions/JoinRetry.cs`, `JoinBudget`). When it runs out the attempt says goodbye, the list unlocks and the select view shows "Entering the world took too long. Try again later." A join whose answer and state arrive in that same frame still enters. The default is below `join_timeout_ms` (30000), so a join slower than 15 s now ends at the budget.
 - **Data refusal warnings** (`Diagnostics/DataRefusalWarnings.cs`): capped on the client too. On the server the budget is per peer address (2 versions from one address, 8 per window). The client's line names the version its hello carried.
 - **Other fixes:**
   - `backend_url` in `user://online.json` comes before the project setting.
@@ -64,6 +65,7 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - `town_join_replaced`: same character, no new read, the first game doesn't join again.
   - `town_join_replaced_other_character`: writes held; the first character's save is pending and it is taken back with no read; the bot doesn't join again.
   - `town_join_retry`: one failed check, then a join on attempt 2.
+  - `town_join_retry_budget`: a 20 s budget; the first check fails, the later attempts go to a port that never answers, and the press gives up at 20 s with the list unlocked.
   - `town_join_live`: skipped unless `ASHGATE_BACKEND_URL` and `ASHGATE_BACKEND_SERVER_KEY` are set.
 - **Checks** (logs in the worktree's `build/m8.2e3/`, the numbers on the PR head; the PR body has the commit):
   - Build: 0 warnings.

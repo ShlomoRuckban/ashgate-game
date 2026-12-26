@@ -126,6 +126,9 @@ public partial class ClientConnection : Node
     /// <summary>How long a join waits for the town's answer, in real time (<see cref="ClientConfig.JoinTimeoutMs"/>).</summary>
     public int JoinTimeoutMs { get; set; } = ClientConfig.DefaultJoinTimeoutMs;
 
+    /// <summary>How long one Enter world press may take, retries included (<see cref="ClientConfig.EnterWorldBudgetMs"/>); read by the login screen at the press.</summary>
+    public int EnterWorldBudgetMs { get; set; } = ClientConfig.DefaultEnterWorldBudgetMs;
+
 #if DEBUG
     /// <summary>
     /// Test only: where <see cref="ConnectConfigured"/> connects instead of reading the file (a scenario's server); the timeouts
@@ -190,6 +193,7 @@ public partial class ClientConnection : Node
         foreach (var note in notes) GD.Print($"{Tag} {note}");
         AnswerTimeoutMs = config.AnswerTimeoutMs;
         JoinTimeoutMs = config.JoinTimeoutMs;
+        EnterWorldBudgetMs = config.EnterWorldBudgetMs;
         ConnectTo(config.Address, config.Port);
     }
 

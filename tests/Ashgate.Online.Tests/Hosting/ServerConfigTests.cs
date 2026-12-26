@@ -363,11 +363,11 @@ public class ClientConfigTests
     public void A_file_is_read()
     {
         var config = ClientConfigReader.Parse(
-            """{ "address": "192.0.2.10", "port": 25000, "answer_timeout_ms": 3000, "join_timeout_ms": 45000, "backend_url": "https://backend.example:5277/" }""",
+            """{ "address": "192.0.2.10", "port": 25000, "answer_timeout_ms": 3000, "join_timeout_ms": 45000, "enter_world_budget_ms": 20000, "backend_url": "https://backend.example:5277/" }""",
             Source, out var notes);
         Assert.Equal(new ClientConfig
         {
-            Address = "192.0.2.10", Port = 25000, AnswerTimeoutMs = 3000, JoinTimeoutMs = 45000, BackendUrl = new Uri("https://backend.example:5277/"),
+            Address = "192.0.2.10", Port = 25000, AnswerTimeoutMs = 3000, JoinTimeoutMs = 45000, EnterWorldBudgetMs = 20000, BackendUrl = new Uri("https://backend.example:5277/"),
         }, config);
         Assert.Empty(notes);
     }
@@ -397,6 +397,30 @@ public class ClientConfigTests
         var config = ClientConfigReader.Parse(json, Source, out var notes);
         Assert.Equal(ClientConfig.DefaultJoinTimeoutMs, config.JoinTimeoutMs);
         Assert.Contains(notes, n => n.Contains(expected));
+    }
+
+    [Theory]
+    [InlineData("""{ }""", 15000, "no enter_world_budget_ms; using 15000")]
+    [InlineData("""{ "enter_world_budget_ms": null }""", 15000, "no enter_world_budget_ms; using 15000")]
+    [InlineData("""{ "enter_world_budget_ms": "soon" }""", 15000, "enter_world_budget_ms is not a number of ms; using 15000")]
+    [InlineData("""{ "enter_world_budget_ms": 999 }""", 1000, "enter_world_budget_ms 999 is not a whole 1000 to 120000 ms; using 1000")]
+    [InlineData("""{ "enter_world_budget_ms": -3 }""", 1000, "using 1000")]
+    [InlineData("""{ "enter_world_budget_ms": 120001 }""", 120000, "using 120000")]
+    [InlineData("""{ "enter_world_budget_ms": 1e12 }""", 120000, "using 120000")]
+    [InlineData("""{ "enter_world_budget_ms": 2500.4 }""", 2500, "using 2500")]
+    public void The_enter_world_budget_falls_back_or_is_clamped_with_a_note(string json, int expected, string note)
+    {
+        var config = ClientConfigReader.Parse(json, Source, out var notes);
+        Assert.Equal(expected, config.EnterWorldBudgetMs);
+        Assert.Contains(notes, n => n.Contains(note));
+    }
+
+    [Fact]
+    public void An_enter_world_budget_in_range_is_taken_without_a_note()
+    {
+        var config = ClientConfigReader.Parse("""{ "enter_world_budget_ms": 1000 }""", Source, out var notes);
+        Assert.Equal(1000, config.EnterWorldBudgetMs);
+        Assert.DoesNotContain(notes, n => n.Contains("enter_world_budget_ms"));
     }
 
     [Theory]

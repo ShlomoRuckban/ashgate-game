@@ -52,9 +52,13 @@ public partial class LoginScreen : CanvasLayer
     private int _joinAttempt;
     // Seconds until the next attempt of a join being retried (Online.Sessions.JoinRetry), or 0 when none waits.
     private double _retryIn;
+    private Online.Sessions.JoinBudget _joinBudget = new(0);
 
     /// <summary>The attempt the join that is out is on (1 for the first), or 0 with no join out.</summary>
     public int JoinAttempt => _join is null ? 0 : _joinAttempt;
+
+    /// <summary>Seconds since the Enter world press, counted from frame deltas, while the join is out; 0 with none out.</summary>
+    public double JoinSeconds => _join is null ? 0 : _joinBudget.SpentSeconds;
 
     /// <summary>True while a failed attempt waits to be tried again.</summary>
     public bool JoinRetryWaiting => _join is not null && _retryIn > 0;
@@ -448,6 +452,8 @@ public partial class LoginScreen : CanvasLayer
         SelectMessage.Text = $"{EnteringPrefix}{character.Name}...";
         GD.Print($"[login] entering the world as character {character.Id}");
         connection.ConnectConfigured();
+        // Read after the connect, which reads the client config; the retries' later reads don't change it.
+        _joinBudget = new Online.Sessions.JoinBudget(connection.EnterWorldBudgetMs);
     }
 
     // Run every frame while a join is out, after the frame's packets were handled, so a goodbye sent with the join's answer
@@ -457,6 +463,13 @@ public partial class LoginScreen : CanvasLayer
         if (Online.WorldEntry.Connection(GetTree()) is not { } connection || _join is not { } character)
         {
             EndJoin("The game can't connect to the town.");
+            return;
+        }
+        // A join whose answer and state are all in this frame still enters.
+        if (_joinBudget.Advance(delta) && !(connection is { Status: Online.ConnectionStatus.Connected, JoinResult.Joined: true, OwnItems: not null, OwnSkills: not null }))
+        {
+            GD.Print($"[login] Enter world gave up after {_joinBudget.TotalSeconds:0.###} s, on attempt {_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts}{(_retryIn > 0 ? " (waiting to try again)" : "")}");
+            EndJoin(Online.Sessions.ConnectionText.EnterWorldTooLong);
             return;
         }
         if (_retryIn > 0)

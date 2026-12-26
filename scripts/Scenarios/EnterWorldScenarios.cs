@@ -323,6 +323,60 @@ public sealed class TownJoinRetryScenario : EnterWorldScenario
 }
 
 /// <summary>
+/// Enter world's time budget covers its retries: the first attempt is refused (a check the town couldn't make) and waits to
+/// try again, the next attempts go to a port that never answers, and the press gives up when the budget (20 s of frame
+/// deltas, set by the scenario) runs out: the connection is closed, the list unlocked and the too-long text shown.
+/// </summary>
+public sealed class TownJoinRetryBudgetScenario : EnterWorldScenario
+{
+    private const int BudgetMs = 20_000;
+    private const double BudgetSeconds = BudgetMs / 1000.0;
+    private System.Net.Sockets.UdpClient? _silent;
+    private double _lastJoinSeconds;
+
+    public override string Name => "town_join_retry_budget";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "kim", "Patient", 2, 0);
+        WaitRoutine(s, 4, () => "fail_checks 1", r => r == "ok failing 1", "the next join check fails");
+        s.At(4, ctx =>
+            {
+                Connection(ctx).EnterWorldBudgetMs = BudgetMs;
+                LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
+            }, "press Enter world with a 20 s budget")
+            .WaitUntil(4, "the first attempt is refused and waits to try again", ctx =>
+                LoginSteps.Screen(ctx) is { JoinRetryWaiting: true, JoinAttempt: 2, Busy: true }, NetSeconds)
+            .At(5, ctx =>
+            {
+                // The refusal must leave room for at least one more attempt, or the budget isn't tested across a retry.
+                if (LoginSteps.Screen(ctx) is not { JoinRetryWaiting: true } screen || screen.JoinSeconds > BudgetSeconds - 2)
+                    ScenarioContext.SetupError($"the first refusal came too late ({LoginSteps.Screen(ctx).JoinSeconds:0.##} s)");
+                _silent = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0));
+                Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", ((System.Net.IPEndPoint)_silent.Client.LocalEndPoint!).Port);
+                Connection(ctx).AnswerTimeoutMs = 120_000;
+            }, "the next attempts go to a port that never answers")
+            .WaitUntil(5, "Enter world gives up", ctx =>
+            {
+                if (LoginSteps.Screen(ctx) is not { Joining: not null } screen) return true;
+                _lastJoinSeconds = screen.JoinSeconds;
+                return false;
+            }, NetSeconds)
+            .Check(6, "it says it took too long, and the list is unlocked", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null } screen
+                && screen.SelectMessage.Text == ConnectionText.EnterWorldTooLong
+                && screen.CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop && screen.CharacterList.FocusMode == Godot.Control.FocusModeEnum.All)
+            .Check(6, "it gave up at the budget", _ => _lastJoinSeconds is > BudgetSeconds - 3.0 / 60 and < BudgetSeconds)
+            .Check(6, "a later attempt went to the silent port", _ => _silent!.Available > 0)
+            .Check(6, "the connection is no longer up or connecting", ctx => Connection(ctx).Status is not (ConnectionStatus.Connecting or ConnectionStatus.Connected))
+            .Check(6, "the game never entered the town", ctx => ctx.Tree.CurrentScene == ctx.Scene && !WorldEntry.InTown && PlayerController.Local is null)
+            .At(6, _ => _silent!.Dispose(), "close the silent port");
+        WaitLeases(s, 6, "0 0 0 0 0", "no lease and no pending join");
+        s.End(7);
+    }
+}
+
+/// <summary>
 /// The online join from the game: log in with the fake, Enter world as a level 7 character holding two items, and the town
 /// loads with the player under the server's player id. The HUD shows level 7 and the player's HP, the inventory window lists
 /// the two items, the server holds one player node with that id, and no item read reaches the backend while in town.

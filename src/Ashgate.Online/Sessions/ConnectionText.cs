@@ -45,6 +45,7 @@ public static class ConnectionText
     public const string Lost = "The connection to the server was lost.";
     public const string CouldNotConnect = "Could not reach the server.";
     public const string JoinNoAnswer = "The town didn't answer. Try again.";
+    public const string EnterWorldTooLong = "Entering the world took too long. Try again later.";
 
     private static string Short(string version) => version.Length <= 8 ? version : version[..8];
 }

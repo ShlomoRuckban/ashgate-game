@@ -63,4 +63,30 @@ public class JoinRetryTests
         Assert.Equal(2.0, JoinRetry.DelayAfter(50));
         Assert.Equal(1.0, JoinRetry.DelayAfter(0));
     }
+
+    [Fact]
+    public void The_budget_runs_out_once_its_frames_add_up_to_it()
+    {
+        var budget = new JoinBudget(1000);
+        for (var frame = 1; frame < 60; frame++) Assert.False(budget.Advance(1.0 / 60), $"frame {frame}");
+        Assert.True(budget.Advance(1.0 / 60 + 1e-9));
+        Assert.True(budget.RunOut);
+        Assert.Equal(1.0, budget.TotalSeconds);
+    }
+
+    [Theory]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void A_bad_delta_counts_as_nothing(double delta)
+    {
+        var budget = new JoinBudget(1000);
+        Assert.False(budget.Advance(delta));
+        Assert.Equal(0, budget.SpentSeconds);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-5)]
+    public void A_budget_that_isnt_positive_has_run_out_at_once(int ms) => Assert.True(new JoinBudget(ms).RunOut);
 }

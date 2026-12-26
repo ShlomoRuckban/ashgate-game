@@ -61,3 +61,27 @@ public static class JoinRetry
         _ => false,
     };
 }
+
+/// <summary>
+/// The time one Enter world press may take, its attempts and the waits between them included
+/// (<see cref="Hosting.ClientConfig.EnterWorldBudgetMs"/>). Counted from frame deltas, never the wall clock.
+/// </summary>
+public sealed class JoinBudget
+{
+    /// <param name="milliseconds">The budget; not positive means it has run out at once.</param>
+    public JoinBudget(int milliseconds) => TotalSeconds = Math.Max(0, milliseconds) / 1000.0;
+
+    public double TotalSeconds { get; }
+
+    /// <summary>Seconds counted so far.</summary>
+    public double SpentSeconds { get; private set; }
+
+    public bool RunOut => SpentSeconds >= TotalSeconds;
+
+    /// <summary>Counts one frame's <paramref name="delta"/> (a negative or non-finite one counts as 0) and answers <see cref="RunOut"/>.</summary>
+    public bool Advance(double delta)
+    {
+        if (double.IsFinite(delta) && delta > 0) SpentSeconds += delta;
+        return RunOut;
+    }
+}

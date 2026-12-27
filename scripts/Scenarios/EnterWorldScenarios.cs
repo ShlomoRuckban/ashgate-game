@@ -426,6 +426,56 @@ public sealed class TownJoinBudgetKeepsReasonScenario : EnterWorldScenario
 }
 
 /// <summary>
+/// The give-up text names the current attempt's trouble, not an earlier one's: attempt 1 goes to a port with no server and
+/// fails to connect, attempt 2 goes to the town, which holds its join check, and when the budget runs out with that join
+/// out the text says the town didn't answer, not that the server couldn't be reached. The scenario points the second
+/// attempt at the town during the retry wait, and sets when the budget runs out once the join is sent.
+/// </summary>
+public sealed class TownJoinBudgetReasonIsCurrentScenario : EnterWorldScenario
+{
+    private double _budgetSeconds;
+
+    public override string Name => "town_join_budget_reason_is_current";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "max", "Slow", 2, 0);
+        WaitRoutine(s, 4, () => "hold_checks", r => r == "ok holding", "the town's join checks wait");
+        s.At(4, ctx =>
+            {
+                var connection = Connection(ctx);
+                connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
+                connection.AnswerTimeoutMs = 1000;
+                LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
+            }, "point Enter world at a port with no server and a 1 s hello timeout, and press it")
+            .WaitUntil(4, "the first attempt couldn't connect and waits to try again", ctx =>
+                LoginSteps.Screen(ctx) is { JoinRetryWaiting: true, JoinAttempt: 2 }, NetSeconds)
+            .At(5, ctx =>
+            {
+                if (!LoginSteps.Screen(ctx).JoinRetryWaiting) ScenarioContext.SetupError("the retry wait ended before the town was set");
+                Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
+            }, "the second attempt goes to the town")
+            .WaitUntil(5, "the second attempt sent its join", ctx => LoginSteps.Screen(ctx) is { JoinSent: true, JoinAttempt: 2 }, NetSeconds)
+            .At(6, ctx =>
+            {
+                var screen = LoginSteps.Screen(ctx);
+                if (!screen.JoinSent || Connection(ctx).JoinResult is not null) ScenarioContext.SetupError("the join isn't out any more");
+                screen.SetJoinBudgetLeftForTest(0.5);
+                _budgetSeconds = screen.JoinBudgetSeconds;
+            }, "the budget runs out half a second from now, with the join held by the town")
+            .WaitUntil(6, "Enter world gives up", ctx => LoginSteps.Screen(ctx).Joining is null, NetSeconds)
+            .Check(7, "the text says the town didn't answer, not that the server couldn't be reached", ctx =>
+                LoginSteps.Screen(ctx) is { Busy: false } screen
+                && !screen.SelectMessage.Text.Contains(ConnectionText.CouldNotConnect, StringComparison.Ordinal)
+                && screen.SelectMessage.Text == ConnectionText.GaveUp(ConnectionText.JoinNoAnswer, _budgetSeconds))
+            .Check(7, "the list is unlocked", ctx => LoginSteps.Screen(ctx).CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop);
+        WaitRoutine(s, 7, () => "release_checks", r => r == "ok released", "the held check answers");
+        WaitLeases(s, 7, "0 0 0 0 0", "no lease and no pending join");
+        s.End(8);
+    }
+}
+
+/// <summary>
 /// The online join from the game: log in with the fake, Enter world as a level 7 character holding two items, and the town
 /// loads with the player under the server's player id. The HUD shows level 7 and the player's HP, the inventory window lists
 /// the two items, the server holds one player node with that id, and no item read reaches the backend while in town.

@@ -53,7 +53,8 @@ public partial class LoginScreen : CanvasLayer
     // Seconds until the next attempt of a join being retried (Online.Sessions.JoinRetry), or 0 when none waits.
     private double _retryIn;
     private Online.Sessions.JoinBudget _joinBudget = new(0);
-    // Why the last failed attempt of the join that is out failed, or null before any failed.
+    // What a give-up names: the last failed attempt's reason, or the no-answer text once the current attempt's join is out
+    // (an earlier failure no longer explains the wait then), or null before either.
     private string? _lastJoinFailure;
 
     /// <summary>The attempt the join that is out is on (1 for the first), or 0 with no join out.</summary>
@@ -64,6 +65,9 @@ public partial class LoginScreen : CanvasLayer
 
     /// <summary>The time budget of the join that is out, in seconds, taken at the press; 0 with none out.</summary>
     public double JoinBudgetSeconds => _join is null ? 0 : _joinBudget.TotalSeconds;
+
+    /// <summary>True once the current attempt of the join that is out has sent its join to the town.</summary>
+    public bool JoinSent => _join is not null && _joinAsked;
 
 #if DEBUG
     /// <summary>
@@ -488,7 +492,9 @@ public partial class LoginScreen : CanvasLayer
         if (_joinBudget.Advance(delta) && !(connection is { Status: Online.ConnectionStatus.Connected, JoinResult.Joined: true, OwnItems: not null, OwnSkills: not null }))
         {
             GD.Print($"[login] Enter world gave up after {_joinBudget.TotalSeconds:0.###} s, on attempt {_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts}{(_retryIn > 0 ? " (waiting to try again)" : "")}");
-            EndJoin(Online.Sessions.ConnectionText.GaveUp(_lastJoinFailure, _joinBudget.TotalSeconds));
+            // Connected with the join not sent yet: neither an earlier failure nor the town explains the wait.
+            var reason = connection.Status == Online.ConnectionStatus.Connected && !_joinAsked ? null : _lastJoinFailure;
+            EndJoin(Online.Sessions.ConnectionText.GaveUp(reason, _joinBudget.TotalSeconds));
             return;
         }
         if (_retryIn > 0)
@@ -520,6 +526,7 @@ public partial class LoginScreen : CanvasLayer
                 if (!_joinAsked)
                 {
                     _joinAsked = true;
+                    _lastJoinFailure = Online.Sessions.ConnectionText.JoinNoAnswer;
                     if (!connection.SendJoin(_joinToken!, character.Id)) EndJoin("The join couldn't be sent. Try again.");
                     return;
                 }

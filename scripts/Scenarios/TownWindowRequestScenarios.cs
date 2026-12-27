@@ -95,7 +95,8 @@ public sealed class TownWindowRequestsScenario : EnterWorldScenario
         EnterTown(s, 4);
         s.At(5, ctx => Inv(ctx).Open(), "open the inventory window")
             .WaitUntil(5, "the window shows the server's 4 bag stacks and its 1 waiting chest", ctx =>
-                Inv(ctx).Shown is { } shown && shown.Slots.Count(r => r.Item is not null) == 4 && Inv(ctx).ChestsLabel.Text == "Pending chests: 1", NetSeconds);
+                Inv(ctx).Shown is { } shown && shown.Slots.Count(r => r.Item is not null) == 4 && Inv(ctx).ChestsLabel.Text == "Pending chests: 1", NetSeconds)
+            .Screenshot(5, "m8_10b_chest_line");
 
         // Equip: nothing changes before the town's answer.
         s.At(6, ctx =>
@@ -235,10 +236,12 @@ public sealed class TownWindowRequestRefusedScenario : EnterWorldScenario
                 && TownWindowBench.Items.Inventory.Slots.Count(i => i?.DefinitionId == TownWindowBench.Stone) == 1, NetSeconds)
             .Check(8, "Drop is disabled in town with the reason", ctx =>
                 InventoryBench.Window(ctx).DropButton is { Disabled: true } b && b.TooltipText == "Nothing can be dropped in town")
+            .Screenshot(8, "m8_10b_drop_in_town")
             .At(8, ctx => InventoryBench.Window(ctx).DropSelected(), "drop the stones anyway")
             .WaitUntil(8, "the window shows the town's refusal: nothing drops in town", ctx =>
                 InventoryBench.Window(ctx).Message.Text == $"{stoneName} can't be dropped: {RequestText.DropInTownText}."
                 && TownWindowBench.Items.Inventory.CountOf(TownWindowBench.Stone) == 5, NetSeconds);
+        s.Screenshot(9, "m8_10b_drop_refused");
         WaitRoutine(s, 9, () => $"server_state {Hero}", r => r == _before, "the town's state is unchanged");
         WaitRoutine(s, 9, () => "change_saves_waiting", r => r == "ok 0", "no change waits for a save");
         s.At(10, ctx => InventoryBench.Window(ctx).Close(), "close the window")
@@ -275,6 +278,7 @@ public sealed class TownWindowChestNoRoomScenario : EnterWorldScenario
             .Check(7, "the chest line and the disabled button give the same reason", ctx =>
                 InventoryBench.Window(ctx).ChestsLabel.Text == $"Pending chests: 1 · none can be opened: {reason}"
                 && InventoryBench.Window(ctx).OpenChestButton is { Disabled: true } b && b.TooltipText == reason)
+            .Screenshot(7, "m8_10b_chest_no_room")
             .At(8, ctx => InventoryBench.Window(ctx).Close(), "close the window")
             .End(8);
     }
@@ -339,6 +343,7 @@ public sealed class TownWindowDoubleClickScenario : EnterWorldScenario
             }, "press Enhance again before the answer")
             .Check(7, "one request is out and the window shows the waiting line", ctx =>
                 OwnRequests.Pending == 1 && InventoryBench.Window(ctx).Message.Text == RequestText.WaitingText)
+            .Screenshot(7, "m8_10b_waiting")
             .WaitUntil(7, "the town's answer is shown: success, now +1", ctx => OwnRequests.Pending == 0
                 && InventoryBench.Window(ctx).Message.Text.Contains("success, now +1", StringComparison.Ordinal), NetSeconds);
         s.Check(8, "the client shows one level up and one stone spent", _ =>

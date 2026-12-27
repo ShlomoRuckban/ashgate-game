@@ -56,6 +56,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Local round 2 (006d030): test-runner PASS; plan-reviewer READY; designer one should-fix (the sticky chest refusal), fixed in 9dd7c27; the lows are on #272.
   - Local round 3 (9dd7c27): test-runner PASS (`midboss_perfect_guard` exit 139 on the dungeon load passed on rerun); plan-reviewer READY, with this entry's catch-up (da04a55); designer no code should-fix (the protocol version collision with #324 is handled by merge order); the lows are on #272, one question on #52.
   - pr-reviewer round 1 (da04a55): REQUEST CHANGES, paperwork only (this record, "Next up", the PR title, screenshots), so not counted.
+  - Local round 4 (9df65b6): test-runner PASS (`run_exp_on_final_grade` exit 139 and `boss_quake_knockdown` a frame-0 NullReferenceException on the dungeon load, both passed on rerun); plan-reviewer NEEDS CHANGES (the PROVENANCE row for the screenshots, the chest line shot without the window, task ids in the screenshot labels); designer the same chest line shot. Fixed in 733c6c1 and d3db0f4; the lows are on #272.
+  - Local round 5 (d3db0f4): test-runner PASS (its own full run 624 of 624, CI green); plan-reviewer the review record only; designer nothing to fix, one low on #272.
 
 ## 2026-12-27: M8 twelfth task chat handover
 

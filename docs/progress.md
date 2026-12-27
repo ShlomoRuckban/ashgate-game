@@ -123,6 +123,11 @@ The tenth M8 task chat hands over close to its context limit, at a clean point: 
   - Red-first (`build/m8.2e3/r3/red-first/`, `revert.diff`): with the budget check never firing, `town_join_retry_budget` failed (a later attempt entered the town); with the key not read, 7 `ClientConfigTests` failed.
   - Checks on code commit 2b5ea8d (0 changed files in each `run-locked` line): build 0 warnings; import no `ERROR` lines; unit Online 1097, BackendClient 380 (1 skipped), Combat 3157 (1 skipped) with `SoloFreezeDensityTests` failing on this PC's known fault (#297); scenarios 609 of 609.
   - Merged `origin/dev` after the checks (#319, docs only: `docs/progress.md` and the plan). Dev's "Next up" is kept, and dev's handover entry sits above this one by date. #316 hadn't merged, so the protocol stays 9.
+- **Review round 3** (on 21e14dc; plan-reviewer READY, designer two should-fix, both on the budget):
+  - The 15 s default cut off a slow healthy join, so `join_timeout_ms` could never fire. The default is 35000 now (coordinator's decision), and a unit test holds it above three unanswered hellos with their waits.
+  - Giving up hid the real cause. The text now keeps the last failed attempt's reason and adds "Gave up after N s." New scenario `town_join_budget_keeps_reason`.
+  - Red-first (`build/m8.2e3/r4/red-first/`, `revert.diff`): with the default back at 15 s the new unit test failed; with the old replace-the-text behavior `town_join_budget_keeps_reason` failed.
+  - The round's lows go to #318.
 
 ## 2026-12-26: The connection flow (SR)
 

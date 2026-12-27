@@ -37,9 +37,9 @@ public class PresenceRulesTests
     public void A_sprint_tick_at_the_cap_passes_and_a_teleport_is_cut_back_along_its_direction()
     {
         var step = Tuning.GroundSpeedCap / PresenceRules.TicksPerSecond;
-        Assert.False(PresenceRules.Check(At(0), At(step), 1, Tuning).Clamped);
+        Assert.False(PresenceRules.Check(At(0), At(step), 1, Tuning, Tuning.SlackDistance).Clamped);
 
-        var cut = PresenceRules.Check(At(0), new PresencePose(30, 0, 40, 1.5f, PoseState.Moving, PoseFlags.Holstered), 1, Tuning);
+        var cut = PresenceRules.Check(At(0), new PresencePose(30, 0, 40, 1.5f, PoseState.Moving, PoseFlags.Holstered), 1, Tuning, Tuning.SlackDistance);
         Assert.True(cut.Clamped);
         var allowed = Tuning.GroundSpeedCap * Tuning.SpeedSlack / PresenceRules.TicksPerSecond + Tuning.SlackDistance;
         Assert.Equal(allowed, MathF.Sqrt(cut.Pose.X * cut.Pose.X + cut.Pose.Z * cut.Pose.Z), 4);
@@ -53,17 +53,17 @@ public class PresenceRulesTests
     public void A_dodge_is_held_to_the_dodge_cap_and_the_tick_it_ends_to_the_larger_cap()
     {
         var dodgeStep = Tuning.DodgeSpeedCap / PresenceRules.TicksPerSecond;
-        Assert.False(PresenceRules.Check(At(0, state: PoseState.Dodging), At(dodgeStep, state: PoseState.Dodging), 1, Tuning).Clamped);
-        Assert.True(PresenceRules.Check(At(0, state: PoseState.Moving), At(dodgeStep * 1.5f, state: PoseState.Moving), 1, Tuning).Clamped);
-        Assert.False(PresenceRules.Check(At(0, state: PoseState.Dodging), At(dodgeStep, state: PoseState.Idle), 1, Tuning).Clamped);
+        Assert.False(PresenceRules.Check(At(0, state: PoseState.Dodging), At(dodgeStep, state: PoseState.Dodging), 1, Tuning, Tuning.SlackDistance).Clamped);
+        Assert.True(PresenceRules.Check(At(0, state: PoseState.Moving), At(dodgeStep * 1.5f, state: PoseState.Moving), 1, Tuning, Tuning.SlackDistance).Clamped);
+        Assert.False(PresenceRules.Check(At(0, state: PoseState.Dodging), At(dodgeStep, state: PoseState.Idle), 1, Tuning, Tuning.SlackDistance).Clamped);
     }
 
     [Fact]
     public void Height_is_held_to_the_vertical_cap_on_its_own()
     {
         var fall = Tuning.VerticalSpeedCap / PresenceRules.TicksPerSecond;
-        Assert.False(PresenceRules.Check(At(0, 5), At(0, 5 - fall, state: PoseState.Airborne), 1, Tuning).Clamped);
-        var cut = PresenceRules.Check(At(0, 0), At(0, 10, state: PoseState.Airborne), 1, Tuning);
+        Assert.False(PresenceRules.Check(At(0, 5), At(0, 5 - fall, state: PoseState.Airborne), 1, Tuning, Tuning.SlackDistance).Clamped);
+        var cut = PresenceRules.Check(At(0, 0), At(0, 10, state: PoseState.Airborne), 1, Tuning, Tuning.SlackDistance);
         Assert.True(cut.Clamped && cut.Vertical);
         Assert.Equal(Tuning.VerticalSpeedCap * Tuning.SpeedSlack / PresenceRules.TicksPerSecond + Tuning.SlackDistance, cut.Pose.Y, 4);
     }
@@ -72,8 +72,8 @@ public class PresenceRulesTests
     public void More_ticks_allow_more_distance()
     {
         var tenTicks = Tuning.GroundSpeedCap * 10 / PresenceRules.TicksPerSecond;
-        Assert.False(PresenceRules.Check(At(0), At(tenTicks), 10, Tuning).Clamped);
-        Assert.True(PresenceRules.Check(At(0), At(tenTicks), 5, Tuning).Clamped);
+        Assert.False(PresenceRules.Check(At(0), At(tenTicks), 10, Tuning, Tuning.SlackDistance).Clamped);
+        Assert.True(PresenceRules.Check(At(0), At(tenTicks), 5, Tuning, Tuning.SlackDistance).Clamped);
     }
 
     [Fact]
@@ -183,7 +183,7 @@ public class TownPresenceTests
                 town.Report(1, Report(seq, step * (seq - 1), 8), tick);
             }
         var budget = 6 * t.BudgetRefillRate + t.ArrivalJitterTicks;
-        var most = budget * (t.GroundSpeedCap * t.SpeedSlack / PresenceRules.TicksPerSecond + t.SlackDistance) + 0.001f;
+        var most = budget * t.GroundSpeedCap * t.SpeedSlack / PresenceRules.TicksPerSecond + t.SlackDistance * (1 + 6f / PresenceRules.TicksPerSecond) + 0.001f;
         Assert.True(town.PoseOf(1)!.Value.X <= most, $"{town.PoseOf(1)} past {most}");
         Assert.True(town.Clamps > 0);
 
@@ -192,6 +192,20 @@ public class TownPresenceTests
         paced.Join(1, 11, "Ann", 0);
         paced.Report(1, Report(1, 0, 8), 10);
         for (uint i = 2; i <= 61; i++) Assert.Equal(ReportOutcome.Taken, paced.Report(1, Report(i, step * (i - 1), 8), 9 + i));
+    }
+
+    [Fact]
+    public void The_slack_distance_adds_little_however_many_reports_claim_it()
+    {
+        var t = new PresenceTuning();
+        var town = Town(t);
+        town.Join(1, 11, "Ann", 0);
+        // Ten seconds one report a tick, each 0.30 m on: 18 m/s, over the 12 m/s ground cap times the 1.25 slack.
+        for (uint i = 1; i <= 600; i++) town.Report(1, Report(i, 0.30f * i, 8), i);
+        var x = town.PoseOf(1)!.Value.X;
+        var most = t.GroundSpeedCap * t.SpeedSlack * t.BudgetRefillRate * 10;
+        Assert.True(town.Clamps > 0);
+        Assert.True(x <= most, $"{x} m, over {most} m");
     }
 
     [Fact]

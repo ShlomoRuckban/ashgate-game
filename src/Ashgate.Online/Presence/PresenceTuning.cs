@@ -39,7 +39,10 @@ public sealed record PresenceTuning
     /// <summary>The caps are multiplied by this before a report is judged (estimate).</summary>
     public float SpeedSlack { get; init; } = 1.25f;
 
-    /// <summary>Metres every report may move beyond its capped distance (float rounding, a slide off a wall).</summary>
+    /// <summary>
+    /// Metres a player may move beyond its capped distance (float rounding, a slide off a wall): one bank per player, spent by
+    /// reports and refilled over a second, so it adds at most this many metres a second however many reports are sent.
+    /// </summary>
     public float SlackDistance { get; init; } = 0.05f;
 
     /// <summary>

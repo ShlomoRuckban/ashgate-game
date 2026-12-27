@@ -41,6 +41,9 @@ public sealed class TownPresence
 
         /// <summary>Server ticks of movement not yet claimed by a report.</summary>
         public double TickBudget { get; set; }
+
+        /// <summary>Metres of <see cref="PresenceTuning.SlackDistance"/> not yet spent.</summary>
+        public float SlackBank { get; set; }
         public ReportedInput? LastInput { get; set; }
         public long Clamps { get; set; }
         public long ClampsSinceLine { get; set; }
@@ -98,6 +101,7 @@ public sealed class TownPresence
             known.LastSequence = 0;
             known.LastReportTick = tick;
             known.TickBudget = 0;
+            known.SlackBank = 0;
             known.LastInput = null;
             known.Shown.Clear();
             return;
@@ -125,14 +129,18 @@ public sealed class TownPresence
         {
             ticks = _tuning.MaxGapTicks;
             p.TickBudget = _tuning.ArrivalJitterTicks;
+            p.SlackBank = _tuning.SlackDistance;
         }
         else
         {
             var budget = Math.Min(p.TickBudget + Math.Max(tick - p.LastReportTick, 0) * (double)_tuning.BudgetRefillRate, _tuning.MaxGapTicks);
             ticks = (int)Math.Min(report.Sequence - (long)p.LastSequence, Math.Floor(budget));
             p.TickBudget = budget - ticks;
+            p.SlackBank = Math.Min(p.SlackBank + Math.Max(tick - p.LastReportTick, 0) * _tuning.SlackDistance / PresenceRules.TicksPerSecond,
+                _tuning.SlackDistance);
         }
-        var check = PresenceRules.Check(p.Pose, report.Pose, ticks, _tuning);
+        var check = PresenceRules.Check(p.Pose, report.Pose, ticks, _tuning, p.SlackBank);
+        p.SlackBank -= check.SlackUsed;
         p.Pose = check.Pose;
         p.LastSequence = report.Sequence;
         p.LastReportTick = tick;

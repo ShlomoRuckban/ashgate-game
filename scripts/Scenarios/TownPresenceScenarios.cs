@@ -199,7 +199,8 @@ public sealed class TownPresenceClampScenario : TownPresenceScenario
         s.Check(9, "the server holds the player at most ten ticks of the ground cap from the spawn point, toward the target", _ =>
             {
                 var t = new PresenceTuning();
-                var most = 10 * (t.GroundSpeedCap * t.SpeedSlack / PresenceRules.TicksPerSecond + t.SlackDistance) + 0.01f;
+                // The slack bank is spent once, plus what it refilled while the reports were in flight.
+                var most = 10 * t.GroundSpeedCap * t.SpeedSlack / PresenceRules.TicksPerSecond + 2 * t.SlackDistance + 0.01f;
                 var moved = _held - _spawn;
                 return moved.X > 0 && moved.Length() <= most && Mathf.Abs(moved.Z) < 0.01f;
             })
@@ -302,8 +303,9 @@ public sealed class TownNoCombatScenario : TownPresenceScenario
 /// their own connections, each reporting a pose walking a circle at 60 reports a second of real time. With 4 players and
 /// then 16 it logs one client's ENet bytes a second received and sent (UDP payload, ENet's headers and acknowledgements
 /// included) over 3 s, and the server's presence time a tick. It also logs the
-/// snapshots a second the client got (the server sends 20, assumption 3) and those missing; it only checks that the last
-/// one held all the others.
+/// snapshots a second the client got (the server sends 20, assumption 3) and those missing. It checks that the last one held
+/// all the others, and that none went missing with 16 players: a slow runner sends fewer, but only a lost one leaves a gap
+/// in the server's tick numbers (ENet's throttle dropped them before the server set it not to).
 /// </summary>
 public sealed class TownPresenceCostScenario : TownJoinScenario
 {
@@ -415,6 +417,8 @@ public sealed class TownPresenceCostScenario : TownJoinScenario
                     + $"{_missing - missingAtStart} snapshots missing; server's ENet peer (loss/65536 throttle/32 limit rtt ms): {stats}");
                 // The rate is only reported: on a slower runner the real-time window can see fewer, which is no fault of the town.
                 if (_lastSnapshotPlayers != players - 1) ScenarioContext.Fail($"the last snapshot had {_lastSnapshotPlayers} players, not {players - 1}");
+                if (players == Players && _missing > missingAtStart)
+                    ScenarioContext.Fail($"{_missing - missingAtStart} snapshots sent to the first client never reached it");
             }, $"log the cost with {players} players");
     }
 

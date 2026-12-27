@@ -4,7 +4,7 @@ using Ashgate.Online.Protocol;
 namespace Ashgate.Online.Presence;
 
 /// <summary>A report judged against the speed caps: the pose kept, and the speed and cap when it was clamped.</summary>
-public readonly record struct CapCheck(PresencePose Pose, bool Clamped, float Speed, float Cap, bool Vertical);
+public readonly record struct CapCheck(PresencePose Pose, bool Clamped, float Speed, float Cap, bool Vertical, float SlackUsed);
 
 /// <summary>The engine-free rules of town presence: what a motor's state looks like, and the speed caps a report is held to.</summary>
 public static class PresenceRules
@@ -28,18 +28,19 @@ public static class PresenceRules
 
     /// <summary>
     /// Judges a move from <paramref name="from"/> to <paramref name="to"/> over <paramref name="ticks"/> ticks (0: no move at all): each axis
-    /// group (horizontal, vertical) may cover its cap times the slack for that time, plus the slack distance. The horizontal
+    /// group (horizontal, vertical) may cover its cap times the slack for that time, plus up to <paramref name="slack"/> metres
+    /// (the player's unspent slack distance; <see cref="CapCheck.SlackUsed"/> is what the move took of it). The horizontal
     /// cap is the larger of the two states' caps, so the tick a dodge starts or ends isn't held to the slower one. A move
     /// over a cap is cut back along its own direction to the cap; the facing, state and flags are kept.
     /// </summary>
-    public static CapCheck Check(PresencePose from, PresencePose to, int ticks, PresenceTuning t)
+    public static CapCheck Check(PresencePose from, PresencePose to, int ticks, PresenceTuning t, float slack)
     {
         var seconds = Math.Max(ticks, 0) / (float)TicksPerSecond;
         // The speed a log line shows, over at least one tick.
         var shownSeconds = Math.Max(ticks, 1) / (float)TicksPerSecond;
         var cap = Math.Max(t.HorizontalCap(from.State), t.HorizontalCap(to.State)) * t.SpeedSlack;
-        // No slack without time, or a client sending many reports a tick would get the slack distance from each.
-        var slackDistance = ticks > 0 ? t.SlackDistance : 0;
+        // No slack without time: a report that claims no ticks may not move at all.
+        var slackDistance = ticks > 0 ? Math.Max(slack, 0) : 0;
         var allowed = cap * seconds + slackDistance;
         var dx = to.X - from.X;
         var dz = to.Z - from.Z;
@@ -47,6 +48,7 @@ public static class PresenceRules
         var verticalCap = t.VerticalSpeedCap * t.SpeedSlack;
         var allowedUp = verticalCap * seconds + slackDistance;
         var dy = to.Y - from.Y;
+        var slackUsed = Math.Clamp(Math.Max(horizontal - cap * seconds, MathF.Abs(dy) - verticalCap * seconds), 0, slackDistance);
 
         var kept = to;
         var clamped = false;
@@ -71,6 +73,6 @@ public static class PresenceRules
             }
             clamped = true;
         }
-        return new CapCheck(kept, clamped, speed, capShown, vertical);
+        return new CapCheck(kept, clamped, speed, capShown, vertical, slackUsed);
     }
 }

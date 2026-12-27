@@ -207,12 +207,13 @@ public partial class InventoryWindow : GatedPanel
                 // The server says InventoryFull whenever no chest fits; the free slots tell a full bag from too few of them.
                 var reason = answer.Refusal == RequestRefusal.InventoryFull && Items is { } now ? RoomReason(now) : ItemReason(answer);
                 Message.Text = $"The chest stays shut: {reason}.";
-                if (Items is { } shown) _chestRefusal = (shown, shown.Inventory.Revision, reason);
+                if (answer.Refusal == RequestRefusal.InventoryFull && Items is { } shown) _chestRefusal = (shown, shown.Inventory.Revision, reason);
             }
         });
     }
 
-    // Online the chests' contents never reach the client: the last refusal stands for them until the bag changes.
+    // Online the chests' contents never reach the client: a refusal for room stands for them until the bag changes. Other
+    // refusals (a freeze, the rate limit) lift without a new state, so they show only in the message.
     private (PlayerItems Items, int Revision, string Reason)? _chestRefusal;
 
     private static string RoomReason(PlayerItems items) => items.Inventory.FreeSlots == 0 ? Refusal(ItemRefusal.InventoryFull) : NoRoomForChestText;

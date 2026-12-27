@@ -6,6 +6,7 @@ using Ashgate.Combat.Items;
 using Ashgate.Items;
 using Ashgate.Login;
 using Ashgate.Online;
+using Ashgate.Online.Requests;
 using Ashgate.Testing;
 using Ashgate.UI;
 
@@ -276,6 +277,38 @@ public sealed class TownWindowChestNoRoomScenario : EnterWorldScenario
                 && InventoryBench.Window(ctx).OpenChestButton is { Disabled: true } b && b.TooltipText == reason)
             .At(8, ctx => InventoryBench.Window(ctx).Close(), "close the window")
             .End(8);
+    }
+}
+
+/// <summary>
+/// A chest refused for a freeze doesn't keep Open chest off: with the bag's stones frozen for a trade, Open chest on a chest of
+/// stones says they are held; the thaw sends no state, yet the button is on again and the next press opens the chest.
+/// </summary>
+public sealed class TownChestRefusalNotStickyScenario : EnterWorldScenario
+{
+    public override string Name => "town_chest_refusal_not_sticky";
+
+    public override void Build(ScenarioScript s)
+    {
+        var states = 0;
+        SetUpAndLogIn(s, "tess", "Tova", 5, 0, extra: $"{TownWindowBench.Stone}:5", chests: $"{TownWindowBench.Stone}:3");
+        EnterTown(s, 4);
+        WaitRoutine(s, 5, () => $"freeze_item {Hero} {TownWindowBench.Stone}", r => r == "ok 1", "the town freezes the bag's stone stack");
+        s.At(6, ctx => InventoryBench.Window(ctx).Open(), "open the inventory window")
+            .WaitUntil(6, "the window shows the 1 waiting chest", ctx => InventoryBench.Window(ctx).ChestsLabel.Text == "Pending chests: 1", NetSeconds, setup: true)
+            .At(7, ctx => SkillWindowBench.Press(InventoryBench.Window(ctx).OpenChestButton), "press Open chest")
+            .WaitUntil(7, "the window says the stones are held", ctx => OwnRequests.Pending == 0
+                && InventoryBench.Window(ctx).Message.Text == $"The chest stays shut: it is held ({RequestText.Frozen(FreezeReason.Trade)}).", NetSeconds)
+            .At(8, _ => states = OwnRequests.StatesApplied, "note the states applied so far");
+        WaitRoutine(s, 9, () => $"thaw_item {Hero} {TownWindowBench.Stone}", r => r == "ok 1", "the town thaws the stones");
+        s.Check(11, "the thaw sent no state, and Open chest is on again", ctx =>
+                OwnRequests.StatesApplied == states && InventoryBench.Window(ctx).OpenChestButton.Disabled == false
+                && InventoryBench.Window(ctx).ChestsLabel.Text == "Pending chests: 1")
+            .At(12, ctx => SkillWindowBench.Press(InventoryBench.Window(ctx).OpenChestButton), "press Open chest again")
+            .WaitUntil(12, "the chest opens", ctx => InventoryBench.Window(ctx).Message.Text.StartsWith("Chest opened: ", StringComparison.Ordinal)
+                && OwnRequests.ChestCount == 0, NetSeconds)
+            .At(13, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+            .End(13);
     }
 }
 

@@ -6,6 +6,7 @@ using Ashgate.BackendClient;
 using Ashgate.Combat.Items;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Requests;
 using Ashgate.Online.Sessions;
 using Ashgate.Online.Storage;
 using Ashgate.Online.Town;
@@ -164,6 +165,10 @@ public static class ServerRoutines
                 if (lease.Player.AddExp(amount) is null) throw new InvalidOperationException("refused: the player is leaving");
                 return $"{lease.Player.Level.Level} {lease.Player.Level.Exp}";
             },
+            // "freeze_item <character id> <definition>" and "thaw_item ...": freeze or thaw, for a trade, the online player's bag
+            // items of that definition, sending nothing; answers how many.
+            ["freeze_item"] = (server, args) => FreezeBagItems(server, args, freeze: true),
+            ["thaw_item"] = (server, args) => FreezeBagItems(server, args, freeze: false),
             // Every later character write waits until "release_writes".
             ["hold_writes"] = (server, _) =>
             {
@@ -202,6 +207,18 @@ public static class ServerRoutines
         text is "" or "-"
             ? []
             : [.. text.Split(',').Select(p => p.Split(':') is [var a, var b] ? make(a, b) : throw new ArgumentException($"'{p}' isn't a:b"))];
+
+    private static string FreezeBagItems(TownServer server, string[] args, bool freeze)
+    {
+        if (args.Length != 2 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected <character id> <definition>");
+        var lease = server.Joins?.Leases.FirstOrDefault(l => l.CharacterId == id && l.State == LeaseState.Online)
+            ?? throw new InvalidOperationException("no online lease for that character");
+        var ids = lease.Player.Items.Inventory.Slots.Where(i => i?.DefinitionId == args[1]).Select(i => i!.Id).ToList();
+        foreach (var item in ids)
+            if (freeze) lease.Player.FreezeItem(item, FreezeReason.Trade);
+            else lease.Player.ThawItem(item, FreezeReason.Trade);
+        return $"{ids.Count}";
+    }
 
     // A Warrior at <level> holding the first <count> gear items of the loaded data, then <extra>'s stacks, with <skills>, <bar>
     // and one pending chest per <chests> entry as given, owned by <account> under <token>; answers its id.

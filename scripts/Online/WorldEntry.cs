@@ -29,14 +29,18 @@ public static class WorldEntry
     /// <summary>The character played in town; null outside it.</summary>
     public static Guid? CharacterId { get; private set; }
 
+    /// <summary>The server the town is on; null outside it.</summary>
+    public static Hosting.ServerEntry? Server { get; private set; }
+
     /// <summary>
-    /// What the login screen shows when it next opens after the town (null: nothing), whether it logs out first, and the
-    /// character just played, which the select view selects again.
+    /// What the login screen shows when it next opens after the town (null: nothing), whether it logs out first, the
+    /// character just played, which the select view selects again, and the server it was played on, whose character
+    /// select view the screen opens on.
     /// </summary>
-    public static (string Message, bool Logout, Guid? CharacterId)? Return { get; private set; }
+    public static (string Message, bool Logout, Guid? CharacterId, Hosting.ServerEntry? Server)? Return { get; private set; }
 
     /// <summary>Takes <see cref="Return"/>, so it is shown once.</summary>
-    public static (string Message, bool Logout, Guid? CharacterId)? TakeReturn()
+    public static (string Message, bool Logout, Guid? CharacterId, Hosting.ServerEntry? Server)? TakeReturn()
     {
         var r = Return;
         Return = null;
@@ -47,9 +51,10 @@ public static class WorldEntry
 
     /// <summary>
     /// Loads the town for the joined player: the server's item and skill state into the session holders, then the town scene in
-    /// place of the current one. False, with the reason, if the state can't be shown or the town can't be loaded.
+    /// place of the current one, on <paramref name="server"/>. False, with the reason, if the state can't be shown or the town
+    /// can't be loaded.
     /// </summary>
-    public static bool Enter(SceneTree tree, JoinResultMessage joined, ItemStateMessage items, SkillStateMessage skills, out string? problem)
+    public static bool Enter(SceneTree tree, Hosting.ServerEntry server, JoinResultMessage joined, ItemStateMessage items, SkillStateMessage skills, out string? problem)
     {
         var playerId = joined.PlayerId;
         void Log(string line) => GD.Print($"{Tag} {line}");
@@ -77,6 +82,7 @@ public static class WorldEntry
         if (town.GetNodeOrNull<Node3D>("SpawnPoint") is { } spawn) player.Transform = spawn.Transform;
         PlayerId = playerId;
         CharacterId = joined.CharacterId;
+        Server = server;
         SystemMenu.CloseIn(tree);
         var old = tree.CurrentScene;
         tree.Root.AddChild(town);
@@ -95,9 +101,10 @@ public static class WorldEntry
         GD.Print($"{Tag} leaving the town{(logout ? " (log out)" : "")}: {message}");
         Connection(tree)?.Quit();
         var played = CharacterId;
+        var server = Server;
         Reset();
         SystemMenu.CloseIn(tree);
-        Return = (message, logout, played);
+        Return = (message, logout, played, server);
         var err = SceneCache.ChangeTo(tree, MainScene);
         if (err != Error.Ok) GD.PushError($"{Tag} could not open {MainScene}: {err}");
     }
@@ -106,6 +113,7 @@ public static class WorldEntry
     {
         PlayerId = 0;
         CharacterId = null;
+        Server = null;
         LootSession.Reset();
         SkillSession.Reset();
     }

@@ -19,7 +19,7 @@ namespace Ashgate.Online;
 /// <summary>
 /// The town server (<c>-- --server town</c>, ADR 0005): reads its configuration, listens with ENet, runs the
 /// handshake through <see cref="PeerRegistry"/>, takes joins through <see cref="TownJoins"/> (the store and the join check
-/// from the configuration), prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
+/// from the configuration) and the joined players' item and skill requests through <see cref="TownRequests"/>, prints <c>Ashgate server OK &lt;port&gt;</c> when ready, and stops cleanly on a <c>quit</c> line,
 /// a signal or its parent exiting (<see cref="ServerConsole"/>): the stop waits for every held character's save, and a
 /// second stop request forces it. It polls the <see cref="ENetMultiplayerPeer"/> itself, with no <c>SceneMultiplayer</c>
 /// on top, so every packet reaches the registry with its channel and transfer mode.
@@ -51,6 +51,7 @@ public partial class TownServer : Node
     private RefusedPacketLog? _log;
     private ServerConsole? _console;
     private TownJoins? _joins;
+    private TownRequests? _requests;
     private GameServerBackendClient? _backend;
 
     // Ids ENet holds a connection for (its signals, minus force-closes): the glue never asks ENet about any other.
@@ -99,6 +100,9 @@ public partial class TownServer : Node
 
     /// <summary>The town's joins and leases; null until the server started.</summary>
     public TownJoins? Joins => _joins;
+
+    /// <summary>The players' item and skill requests and the saves they cause; null until the server started.</summary>
+    public TownRequests? Requests => _requests;
 
 #if DEBUG
     /// <summary>Test only: the in-memory store and its join check (null with the backend store), for the scenarios' routines.</summary>
@@ -189,6 +193,7 @@ public partial class TownServer : Node
         }
         _joins = new TownJoins(store, check, LootSession.Current, Rules(), config.Save, line => GD.Print($"{Tag} {line}"), config.Joins);
         _joins.Saves.Alerted += OnSaveAlert;
+        _requests = new TownRequests(_joins, config.Requests);
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
         _registry = new PeerRegistry(config.Limits, DataVersion.Current, _log);
@@ -226,6 +231,7 @@ public partial class TownServer : Node
         _dropped.Clear();
         _joins!.Update(_tick);
         ApplyJoinEvents();
+        _requests!.Update(_tick);
 
         foreach (var expiry in _registry.Expire(_tick))
         {
@@ -435,6 +441,7 @@ public partial class TownServer : Node
         if (outcome.Message is Disconnect) GD.Print($"{Tag} peer {id} left (said goodbye)");
         Apply(id, outcome);
         if (outcome.Message is JoinTownMessage join) _joins!.Join(id, join, _tick, AddressOf(id));
+        else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
         // A goodbye is the player leaving; its connection closes after it.
         else if (outcome.Message is Disconnect) _joins!.Leave(id, _tick);
     }
@@ -459,6 +466,15 @@ public partial class TownServer : Node
         if (!_dataWarnings.ShouldWarn(AddressOf(id) ?? $"peer {id}", clientVersion, _tick, out var withDigests)) return;
         var server = withDigests ? DataVersion.Describe() : $"data version {DataVersion.Current} ({DataVersion.FileCount} files)";
         GD.PushWarning($"{Tag} peer {id} refused: its data version {LogText.Clean(clientVersion)} differs; this server's {server}");
+    }
+
+    /// <summary>A player's item or skill request: the result, then the new state when it changed something.</summary>
+    private void Answer(int id, PlayerRequestMessage request)
+    {
+        if (_requests!.Handle(id, request, _tick) is not { } answer) return;
+        Send(id, answer.Result);
+        if (answer.Items is { } items) Send(id, items);
+        if (answer.Skills is { } skills) Send(id, skills);
     }
 
     /// <summary>The connection's remote IP address, or null when ENet doesn't hold it.</summary>

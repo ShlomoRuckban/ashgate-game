@@ -60,6 +60,9 @@ public sealed record ServerConfig
     /// <summary>The town's caps on joins being checked and on joins per address, sanitized.</summary>
     public Town.JoinLimits Joins { get; init; } = new();
 
+    /// <summary>The item and skill request limits, sanitized.</summary>
+    public Requests.RequestLimits Requests { get; init; } = new();
+
     /// <summary>
     /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
     /// join would be refused; null when there is nothing to warn about.
@@ -99,15 +102,18 @@ public static class ServerConfigReader
     public const string SaveAlertAfterTries = "save_alert_after_tries";
     public const string SaveShutdownTimeoutTicks = "save_shutdown_timeout_ticks";
     public const string IdStartRetryTicks = "id_start_retry_ticks";
+    public const string SaveChangeIntervalTicks = "save_change_interval_ticks";
     public const string MaxPendingJoins = "max_pending_joins";
     public const string JoinsPerAddress = "joins_per_address";
     public const string JoinWindowTicks = "join_window_ticks";
+    public const string MaxRequestsPerSecond = "max_requests_per_second";
 
     private static readonly string[] Known =
     [
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
         SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
-        SaveShutdownTimeoutTicks, IdStartRetryTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
+        SaveShutdownTimeoutTicks, IdStartRetryTicks, SaveChangeIntervalTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
+        MaxRequestsPerSecond,
     ];
 
     /// <summary>
@@ -201,10 +207,11 @@ public static class ServerConfigReader
             if (!ReadInt(root, SaveAlertAfterTries, source, notes, out var alertTries, rawSave.AlertAfterTries, out error)) return Fail(error);
             if (!ReadInt(root, SaveShutdownTimeoutTicks, source, notes, out var shutdown, rawSave.ShutdownTimeoutTicks, out error)) return Fail(error);
             if (!ReadInt(root, IdStartRetryTicks, source, notes, out var idRetry, rawSave.IdStartRetryTicks, out error)) return Fail(error);
+            if (!ReadInt(root, SaveChangeIntervalTicks, source, notes, out var changeSave, rawSave.ChangeSaveIntervalTicks, out error)) return Fail(error);
             rawSave = new SaveTuning
             {
                 FirstResendDelayTicks = firstResend, MaxResendDelayTicks = maxResend, AlertAfterTries = alertTries,
-                ShutdownTimeoutTicks = shutdown, IdStartRetryTicks = idRetry,
+                ShutdownTimeoutTicks = shutdown, IdStartRetryTicks = idRetry, ChangeSaveIntervalTicks = changeSave,
             };
             var save = rawSave.Sanitized();
             Note(SaveFirstResendDelayTicks, rawSave.FirstResendDelayTicks, save.FirstResendDelayTicks);
@@ -212,6 +219,7 @@ public static class ServerConfigReader
             Note(SaveAlertAfterTries, rawSave.AlertAfterTries, save.AlertAfterTries);
             Note(SaveShutdownTimeoutTicks, rawSave.ShutdownTimeoutTicks, save.ShutdownTimeoutTicks);
             Note(IdStartRetryTicks, rawSave.IdStartRetryTicks, save.IdStartRetryTicks);
+            Note(SaveChangeIntervalTicks, rawSave.ChangeSaveIntervalTicks, save.ChangeSaveIntervalTicks);
             var saveMs = (long)save.ShutdownTimeoutTicks * 1000 / OnlineLimits.TicksPerSecond;
             // Only for values the file set: with both defaults it would print on every start.
             if (saveMs > close && (Has(root, SaveShutdownTimeoutTicks) || Has(root, CloseWaitMs)))
@@ -227,9 +235,16 @@ public static class ServerConfigReader
             Note(JoinsPerAddress, rawJoins.JoinsPerAddress, joins.JoinsPerAddress);
             Note(JoinWindowTicks, rawJoins.JoinWindowTicks, joins.JoinWindowTicks);
 
+            var rawRequests = new Requests.RequestLimits();
+            if (!ReadInt(root, MaxRequestsPerSecond, source, notes, out var perSecond, rawRequests.MaxPerSecond, out error)) return Fail(error);
+            rawRequests = new Requests.RequestLimits { MaxPerSecond = perSecond };
+            var requests = rawRequests.Sanitized();
+            Note(MaxRequestsPerSecond, rawRequests.MaxPerSecond, requests.MaxPerSecond);
+
             return new ServerConfigResult(new ServerConfig
             {
                 Joins = joins,
+                Requests = requests,
                 Port = port,
                 BindAddress = bind!,
                 BackendUrl = url,

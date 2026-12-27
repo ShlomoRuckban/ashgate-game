@@ -213,7 +213,14 @@ public partial class RunResultsPanel : RunEndPanel
     /// Enhancement Stone (Common) x9" (placeholder text).
     /// </summary>
     public static string ContentsText(RewardChest chest, ItemCatalog catalog) =>
-        string.Join(", ", chest.Contents.GroupBy(d => (d.DefinitionId, d.Rarity)).Select(g =>
+        ContentsText(chest.Contents.Select(d => (d.DefinitionId, d.Rarity, d.Count)), catalog);
+
+    /// <summary>The items a chest gave (<see cref="ContentsText(RewardChest, ItemCatalog)"/>'s lines, from the issued items).</summary>
+    public static string ContentsText(IEnumerable<ItemInstance> items, ItemCatalog catalog) =>
+        ContentsText(items.Select(i => (i.DefinitionId, i.Rarity, i.Count)), catalog);
+
+    private static string ContentsText(IEnumerable<(string DefinitionId, Rarity Rarity, int Count)> rows, ItemCatalog catalog) =>
+        string.Join(", ", rows.GroupBy(d => (d.DefinitionId, d.Rarity)).Select(g =>
         {
             var (id, rarity) = g.Key;
             var count = g.Sum(d => d.Count);

@@ -190,4 +190,26 @@ public static class RefusalMap
         SkillbarResult.NotSlottable => RequestRefusal.NotSlottable,
         _ => RequestRefusal.Unmapped,
     };
+
+    private static readonly Dictionary<RequestRefusal, ItemRefusal> ItemBack = Back<ItemRefusal>(From);
+    private static readonly Dictionary<RequestRefusal, EnhanceRefusal> EnhanceBack = Back<EnhanceRefusal>(From);
+    private static readonly Dictionary<RequestRefusal, SkillTreeResult> TreeBack = Back<SkillTreeResult>(From);
+    private static readonly Dictionary<RequestRefusal, SkillbarResult> BarBack = Back<SkillbarResult>(From);
+
+    // Each rule maps to its own value, so the way back is one to one.
+    private static Dictionary<RequestRefusal, T> Back<T>(Func<T, RequestRefusal> from) where T : struct, Enum =>
+        Enum.GetValues<T>().Select(v => (From: from(v), Value: v)).Where(p => p.From != RequestRefusal.Unmapped)
+            .GroupBy(p => p.From).ToDictionary(g => g.Key, g => g.First().Value);
+
+    /// <summary>The item rule's reason that maps to <paramref name="refusal"/> (so the client can show the rule's text), or null.</summary>
+    public static ItemRefusal? ToItem(RequestRefusal refusal) => ItemBack.TryGetValue(refusal, out var v) ? v : null;
+
+    /// <summary>The enhancement rule's reason that maps to <paramref name="refusal"/>, or null.</summary>
+    public static EnhanceRefusal? ToEnhance(RequestRefusal refusal) => EnhanceBack.TryGetValue(refusal, out var v) ? v : null;
+
+    /// <summary>The skill tree rule's result that maps to <paramref name="refusal"/>, or null.</summary>
+    public static SkillTreeResult? ToTree(RequestRefusal refusal) => TreeBack.TryGetValue(refusal, out var v) ? v : null;
+
+    /// <summary>The skillbar rule's result that maps to <paramref name="refusal"/>, or null.</summary>
+    public static SkillbarResult? ToSkillbar(RequestRefusal refusal) => BarBack.TryGetValue(refusal, out var v) ? v : null;
 }

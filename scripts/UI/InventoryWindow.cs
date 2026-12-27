@@ -7,6 +7,8 @@ using Ashgate.Combat.Run;
 using Ashgate.Controls;
 using Ashgate.Dungeon;
 using Ashgate.Items;
+using Ashgate.Online;
+using Ashgate.Online.Requests;
 using Godot;
 
 namespace Ashgate.UI;
@@ -14,14 +16,15 @@ namespace Ashgate.UI;
 /// <summary>
 /// Autoload. The inventory window on I (<see cref="InputActions.Inventory"/>): the local player's inventory grid, the equipment
 /// slots, the selected item's stats, and the worn gear's totals after the gear caps with the perfect-guard Wrath roll. Click an
-/// item to select it; Equip, Unequip, Drop (to the floor at the player's feet, through <see cref="GroundDrops.Throw"/>; refused
+/// item to select it; Equip, Unequip, Drop (to the floor at the player's feet, shown through <see cref="GroundDrops.Show"/>; refused
 /// once the run has failed or a run end panel is open, since leaving the dungeon clears the floor), Split and Enhance (gear,
 /// outside a dungeon run, rolled on the player's one enhancement generator for the session)
 /// act on the selection, Drop and Split on the count in the count box. No drag and drop. It is a <see cref="GatedPanel"/>: while
 /// open the cursor shows and gameplay reads no input. I or Esc closes it. It never opens over the skill window, nor the skill
-/// window over it. Worn gear changes go through the player's <see cref="Equipment"/> and the player takes them up at once
-/// (<see cref="PlayerController.SyncItems"/>). The player's pending reward chests (every chest not opened on the results panel)
-/// are counted under the bag and open from there, the oldest that fits first. Placeholder look and text (PROVENANCE.md).
+/// window over it. Every action is a request (<see cref="OwnRequests"/>): in town the server decides and the window shows its
+/// state once it arrives; offline a local handler runs the same rules. Drop is refused in town. The player's pending reward
+/// chests (every chest not opened on the results panel) are counted under the bag and open from there, the oldest that fits
+/// first. Placeholder look and text (PROVENANCE.md).
 /// </summary>
 public partial class InventoryWindow : GatedPanel
 {
@@ -88,7 +91,15 @@ public partial class InventoryWindow : GatedPanel
     /// <summary>Opens the oldest pending reward chest that fits into the inventory.</summary>
     public Button OpenChestButton { get; } = new() { Name = "OpenChest", Text = "Open chest", FocusMode = Control.FocusModeEnum.None };
 
-    private (PendingChests?, int, int) _chestState;
+    private (PendingChests?, int, int, bool, int, int) _chestState;
+
+    /// <summary>How many stored items the town keeps aside past the game data's slot counts; hidden with none.</summary>
+    public Label KeptAsideLabel { get; } = new() { Name = "KeptAside", Visible = false, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+
+    /// <summary>The kept-aside line (placeholder text): stored items kept, not shown, because the data has fewer slots now.</summary>
+    public static string KeptAsideText(int count) =>
+        count == 1 ? "1 stored item is kept aside: the game data has no slot for it now."
+            : $"{count} stored items are kept aside: the game data has no slot for them now.";
 
     /// <summary>The window's panel, which must fit the screen.</summary>
     public PanelContainer Panel { get; } = new() { Name = "Panel", MouseFilter = Control.MouseFilterEnum.Stop };
@@ -179,21 +190,33 @@ public partial class InventoryWindow : GatedPanel
     }
 
     /// <summary>
-    /// Opens the oldest pending reward chest that fits into the inventory (the rules decide; when none fits, the oldest's refusal
-    /// is shown) and says what it held or why it stayed shut.
+    /// Asks to open the oldest pending reward chest that fits into the inventory (the rules decide; when none fits, the oldest's
+    /// refusal is shown) and says what it held or why it stayed shut.
     /// </summary>
     public void OpenOldestChest()
     {
         if (Items is not { } items) return;
-        var index = FirstOpenable(items);
-        var chest = index < items.PendingChests.Chests.Count ? items.PendingChests.Chests[index] : null;
-        var refusal = items.PendingChests.TryOpen(index, items.Inventory, out _);
-        Message.Text = refusal == ItemRefusal.None && chest is not null
-            ? $"Chest opened: {RunResultsPanel.ContentsText(chest, items.Inventory.Catalog)}."
-            : refusal == ItemRefusal.NoSuchChest ? "No chest is waiting."
-            : $"The chest stays shut: {Refusal(refusal)}.";
-        Redraw();
+        var catalog = items.Inventory.Catalog;
+        Request(new OpenChestRequest(null), answer =>
+        {
+            _chestRefusal = null;
+            if (answer.Done) Message.Text = $"Chest opened: {RunResultsPanel.ContentsText(answer.Result.Opened, catalog)}.";
+            else if (answer.Refusal == RequestRefusal.NoSuchChest) Message.Text = "No chest is waiting.";
+            else
+            {
+                // The server says InventoryFull whenever no chest fits; the free slots tell a full bag from too few of them.
+                var reason = answer.Refusal == RequestRefusal.InventoryFull && Items is { } now ? RoomReason(now) : ItemReason(answer);
+                Message.Text = $"The chest stays shut: {reason}.";
+                if (answer.Refusal == RequestRefusal.InventoryFull && Items is { } shown) _chestRefusal = (shown, shown.Inventory.Revision, reason);
+            }
+        });
     }
+
+    // Online the chests' contents never reach the client: a refusal for room stands for them until the bag changes. Other
+    // refusals (a freeze, the rate limit) lift without a new state, so they show only in the message.
+    private (PlayerItems Items, int Revision, string Reason)? _chestRefusal;
+
+    private static string RoomReason(PlayerItems items) => items.Inventory.FreeSlots == 0 ? Refusal(ItemRefusal.InventoryFull) : NoRoomForChestText;
 
     /// <summary>Selects the item in inventory slot <paramref name="slot"/> (0-based); selecting it again clears the selection.</summary>
     public void SelectBag(int slot)
@@ -217,99 +240,115 @@ public partial class InventoryWindow : GatedPanel
         Redraw();
     }
 
-    /// <summary>Wears the selected inventory item and says what happened.</summary>
+    /// <summary>Asks to wear the selected inventory item and says what happened.</summary>
     public void EquipSelected()
     {
-        if (Player is not { } player || Items is not { } items || BagSlotOf(items) is not { } slot) return;
+        if (Items is not { } items || BagSlotOf(items) is not { } slot) return;
         var item = items.Inventory.Slots[slot]!;
-        // The equipment learns the player's level only in SyncItems, so a level reached this tick would refuse the item.
-        player.SyncItems();
-        var refusal = items.Equipment.TryEquip(slot);
-        // Max MP changes at once (M6 plan, assumption 6).
-        player.SyncItems();
-        Message.Text = refusal == ItemRefusal.None
-            ? $"{NameOf(items, item)} is worn ({SlotName(Definition(items, item)?.Slot ?? "")})."
-            : $"{NameOf(items, item)} can't be worn: {Refusal(refusal)}.";
-        Redraw();
+        var name = NameOf(items, item);
+        var slotName = SlotName(Definition(items, item)?.Slot ?? "");
+        Request(new EquipRequest(item.Id), answer => Message.Text = answer.Done
+            ? $"{name} is worn ({slotName})."
+            : $"{name} can't be worn: {ItemReason(answer)}.");
     }
 
-    /// <summary>Takes the selected worn item off into the inventory and says what happened.</summary>
+    /// <summary>Asks to take the selected worn item off into the inventory and says what happened.</summary>
     public void UnequipSelected()
     {
-        if (Player is not { } player || Items is not { } items || WornSlotOf(items) is not { } slot) return;
+        if (Items is not { } items || WornSlotOf(items) is not { } slot) return;
         var item = items.Equipment.In(slot)!;
-        var refusal = items.Equipment.TryUnequip(slot);
-        player.SyncItems();
-        Message.Text = refusal == ItemRefusal.None
-            ? $"{NameOf(items, item)} is back in the inventory."
-            : $"{NameOf(items, item)} can't be taken off: {Refusal(refusal)}.";
-        Redraw();
+        var name = NameOf(items, item);
+        Request(new UnequipRequest(item.Id), answer => Message.Text = answer.Done
+            ? $"{name} is back in the inventory."
+            : $"{name} can't be taken off: {ItemReason(answer)}.");
     }
 
-    /// <summary>Drops the count box's number of the selected inventory item to the floor at the player's feet and says what happened.</summary>
+    /// <summary>Asks to drop the count box's number of the selected inventory item at the player's feet and says what happened.</summary>
     public void DropSelected()
     {
-        if (Player is not { } player || Items is not { } items || BagSlotOf(items) is not { } slot) return;
+        if (Items is not { } items || BagSlotOf(items) is not { } slot) return;
         var item = items.Inventory.Slots[slot]!;
+        var name = NameOf(items, item);
         // Text typed into the count box counts only once applied, and the buttons never take focus from it.
         CountBox.Apply();
-        if (FloorClosing)
-        {
-            Message.Text = $"{NameOf(items, item)} can't be dropped: {FloorClearsText}.";
-            Redraw();
-            return;
-        }
         var count = Mathf.Clamp((int)CountBox.Value, 1, item.Count);
-        var refusal = GroundDrops.Current is { } floor ? floor.Throw(player, slot, count, out _) : ItemRefusal.NoGroundHere;
-        Message.Text = refusal == ItemRefusal.None
-            ? $"{NameOf(items, item)}{(count > 1 ? $" x{count}" : "")} is on the floor."
-            : $"{NameOf(items, item)} can't be dropped: {Refusal(refusal)}.";
-        ResetCount(items);
-        Redraw();
+        Request(new DropRequest(item.Id, count), answer =>
+        {
+            Message.Text = answer.Done
+                ? $"{name}{(count > 1 ? $" x{count}" : "")} is on the floor."
+                : $"{name} can't be dropped: {ItemReason(answer)}.";
+            if (Items is { } now) ResetCount(now);
+        });
     }
 
-    /// <summary>Splits the count box's number off the selected stack into the first free slot and says what happened.</summary>
+    /// <summary>Asks to split the count box's number off the selected stack into the first free slot and says what happened.</summary>
     public void SplitSelected()
     {
         if (Items is not { } items || BagSlotOf(items) is not { } slot) return;
         var item = items.Inventory.Slots[slot]!;
+        var name = NameOf(items, item);
         CountBox.Apply();
         var count = (int)CountBox.Value;
-        var refusal = items.Inventory.TrySplit(slot, count, out var newSlot);
-        Message.Text = refusal switch
+        Request(new SplitRequest(item.Id, count), answer =>
         {
-            ItemRefusal.None => $"{count} {NameOf(items, item)} split into slot {newSlot + 1}.",
-            ItemRefusal.BadCount => $"{NameOf(items, item)} can't be split: {SplitCountText}.",
-            _ => $"{NameOf(items, item)} can't be split: {Refusal(refusal)}.",
-        };
-        ResetCount(items);
-        Redraw();
+            Message.Text = answer.Done ? $"{count} {name} split into slot {answer.Result.Slot + 1}."
+                : answer.Refusal == RequestRefusal.BadCount ? $"{name} can't be split: {SplitCountText}."
+                : $"{name} can't be split: {ItemReason(answer)}.";
+            if (Items is { } now) ResetCount(now);
+        });
     }
 
     /// <summary>
-    /// One enhancement attempt on the selected gear, in the inventory or worn, paid from the inventory and rolled on the player's
-    /// enhancement generator for the session (<see cref="ItemSession.EnhancementOf"/>), and says what happened.
+    /// Asks for one enhancement attempt on the selected gear, in the inventory or worn, paid from the inventory and rolled on the
+    /// player's enhancement generator for the session (<see cref="ItemSession.EnhancementOf"/>), and says what happened.
     /// </summary>
     public void EnhanceSelected()
     {
-        if (Player is not { } player || Items is not { } items || SelectedItem(items) is not { } item) return;
-        var rng = LootSession.Current.EnhancementOf(player.PlayerId);
-        var result = BagSlotOf(items) is { } slot
-            ? Enhancement.TryEnhance(items.Inventory, slot, rng, RunActive)
-            : Enhancement.TryEnhanceWorn(items.Equipment, WornSlotOf(items)!, rng, RunActive);
-        // A worn item's new level reaches max MP and the next skill's numbers at once, as an equip does.
-        player.SyncItems();
-        Message.Text = EnhanceResultText(NameOf(items, item), result, MaterialName(items.Inventory.Catalog));
+        if (Items is not { } items || SelectedItem(items) is not { } item) return;
+        var name = NameOf(items, item);
+        var material = MaterialName(items.Inventory.Catalog);
+        Request(new EnhanceRequest(item.Id), answer => Message.Text = answer.Result.Enhance is { } outcome
+            ? EnhanceResultText(name, outcome, material)
+            : $"{name} can't be enhanced: {RequestText.Enhance(answer.Refusal, answer.Result.Freeze)}.");
+    }
+
+    /// <summary>
+    /// Sends <paramref name="request"/> (<see cref="OwnRequests"/>): <paramref name="shown"/> sets the message from the answer,
+    /// which online comes once the server's new state is shown, and the window redraws.
+    /// </summary>
+    private void Request(PlayerRequest request, System.Action<OwnRequests.Answer> shown)
+    {
+        if (Player is not { } player) return;
+        // One request at a time: a second press would act again on the state the first one is about to change.
+        if (OwnRequests.Pending > 0)
+        {
+            Message.Text = RequestText.WaitingText;
+            return;
+        }
+        var sent = OwnRequests.Send(player, request, new OwnRequests.LocalFacts(RunActive, FloorClosing), answer =>
+        {
+            shown(answer);
+            Redraw();
+        });
+        Message.Text = !sent ? RequestText.NotSentText : OwnRequests.Pending > 0 ? RequestText.WaitingText : Message.Text;
         Redraw();
+    }
+
+    private static string ItemReason(OwnRequests.Answer answer) => RequestText.Item(answer.Refusal, answer.Result.Freeze, Refusal);
+
+    /// <summary>What an attempt the server made did (placeholder text).</summary>
+    public static string EnhanceResultText(string name, EnhanceOutcome outcome, string material)
+    {
+        var text = outcome.Succeeded ? $"success, now +{outcome.LevelAfter}"
+            : outcome.LevelAfter < outcome.LevelBefore ? $"failed, drops to +{outcome.LevelAfter}" : $"failed, stays +{outcome.LevelAfter}";
+        return $"{name} +{outcome.LevelBefore} to +{outcome.LevelBefore + 1}: {text}. Used {outcome.MaterialsUsed} {material}.";
     }
 
     /// <summary>What an attempt did (placeholder text).</summary>
     public static string EnhanceResultText(string name, EnhanceResult result, string material)
     {
         if (!result.Attempted) return $"{name} can't be enhanced: {EnhanceRefusalText(result.Refusal)}.";
-        var outcome = result.Succeeded ? $"success, now +{result.LevelAfter}"
-            : result.LevelAfter < result.LevelBefore ? $"failed, drops to +{result.LevelAfter}" : $"failed, stays +{result.LevelAfter}";
-        return $"{name} +{result.LevelBefore} to +{result.LevelBefore + 1}: {outcome}. Used {result.MaterialsUsed} {material}.";
+        return EnhanceResultText(name, EnhanceOutcome.From(result), material);
     }
 
     /// <summary>Added to the enhance line when the item's levels add only the Wrath roll and the gauge is locked (placeholder text).</summary>
@@ -420,9 +459,6 @@ public partial class InventoryWindow : GatedPanel
 
     private const string SplitCountText = "choose a count that leaves at least one in the stack";
 
-    /// <summary>Why nothing drops once the floor is about to go: leaving the dungeon clears the floor (placeholder text).</summary>
-    private const string FloorClearsText = "the floor clears when you leave";
-
     /// <summary>The Wrath line before the advanced branch unlocks the gauge (placeholder text).</summary>
     public const string WrathLockedText = "Perfect-guard Wrath roll: Wrath gauge locked";
 
@@ -494,10 +530,9 @@ public partial class InventoryWindow : GatedPanel
     /// <summary>Shows the current state; redraws only after a change to the items, the level, the selection, the totals or the count.</summary>
     private void Refresh()
     {
-        if (Player is not { } player) return;
-        // Brings the equipment's level up to date first, so the Equip button never shows the old level for a frame.
-        player.SyncItems();
-        if (player.Items is not { } items) return;
+        if (Player is not { } player || player.Items is not { } items) return;
+        // Only a level the gear hasn't taken yet is synced here (once), so Equip never shows the old level for a frame.
+        SyncLevelIfBehind(player, items);
         if (SelectedId is { } id && !items.Inventory.Holds(id)) SelectedId = null;
         ShowChests(items);
         var state = (items, items.Inventory.Revision, items.Equipment.Revision, items.Equipment.Level, SelectedId, player.ItemTotals,
@@ -516,19 +551,41 @@ public partial class InventoryWindow : GatedPanel
         ShowSelection(items, shown);
     }
 
-    /// <summary>The pending chests line and the Open button, redrawn only after a change to the chests or the inventory.</summary>
+    /// <summary>Syncs the player's items once when the equipment or the board is behind the player's level; else nothing.</summary>
+    internal static void SyncLevelIfBehind(PlayerController player, PlayerItems items)
+    {
+        if (player.SkillProgress?.Level.Level is { } level && (items.Equipment.Level != level || items.RuneBoard.Level != level)) player.SyncItems();
+    }
+
+    /// <summary>
+    /// The pending chests line and the Open button, redrawn only after a change to the chests or the inventory. In town the
+    /// server's chest count is shown (their contents never reach the client), and the server decides at Open which one fits.
+    /// </summary>
     private void ShowChests(PlayerItems items)
     {
         var pending = items.PendingChests;
-        var state = (pending, pending.Revision, items.Inventory.Revision);
+        var state = (pending, pending.Revision, items.Inventory.Revision, OwnRequests.Online, OwnRequests.ChestCount, OwnRequests.KeptAside);
         if (state == _chestState) return;
         _chestState = state;
+        KeptAsideLabel.Text = KeptAsideText(OwnRequests.KeptAside);
+        KeptAsideLabel.Visible = OwnRequests.KeptAside > 0;
+        if (OwnRequests.Online)
+        {
+            var waiting = OwnRequests.ChestCount;
+            var refused = waiting > 0 && _chestRefusal is { } r && ReferenceEquals(r.Items, items) && r.Revision == items.Inventory.Revision ? r.Reason : null;
+            ChestsLabel.Text = waiting == 0 ? "Pending chests: none"
+                : refused is null ? $"Pending chests: {waiting}"
+                : $"Pending chests: {waiting} · none can be opened: {refused}";
+            OpenChestButton.Disabled = waiting == 0 || refused is not null;
+            OpenChestButton.TooltipText = waiting == 0 ? "No chest is waiting" : refused ?? OpenChestTip;
+            return;
+        }
         var count = pending.Chests.Count;
         var index = FirstOpenable(items);
         var refusal = pending.CanOpen(index, items.Inventory);
         // When none fits, room is the reason worth showing if any chest only lacks room; else the oldest's own reason.
         var forRoom = refusal != ItemRefusal.None && Enumerable.Range(0, count).Any(i => pending.CanOpen(i, items.Inventory) == ItemRefusal.InventoryFull);
-        var reason = !forRoom ? Refusal(refusal) : items.Inventory.FreeSlots == 0 ? Refusal(ItemRefusal.InventoryFull) : NoRoomForChestText;
+        var reason = !forRoom ? Refusal(refusal) : RoomReason(items);
         ChestsLabel.Text = count == 0 ? "Pending chests: none"
             : refusal == ItemRefusal.None ? $"Pending chests: {count}"
             : $"Pending chests: {count} · none can be opened: {reason}";
@@ -609,9 +666,9 @@ public partial class InventoryWindow : GatedPanel
         EquipButton.TooltipText = bag is null ? "Select an item in the inventory" : bag.Equip == ItemRefusal.None ? "Wear it" : Refusal(bag.Equip);
         UnequipButton.Disabled = worn is null || worn.Unequip != ItemRefusal.None;
         UnequipButton.TooltipText = worn is null ? "Select a worn item" : worn.Unequip == ItemRefusal.None ? "Back into the inventory" : Refusal(worn.Unequip);
-        DropButton.Disabled = bag is null || FloorClosing;
+        DropButton.Disabled = bag is null || FloorClosing || WorldEntry.InTown;
         DropButton.TooltipText = worn is not null ? "Take it off first" : bag is null ? "Select an item in the inventory"
-            : FloorClosing ? FloorClearsText : "To the floor at your feet";
+            : WorldEntry.InTown ? Capitalized(RequestText.DropInTownText) : FloorClosing ? RequestText.FloorClearsText : "To the floor at your feet";
         if (bag?.Item is { } selected) FollowStack(selected.Count);
         var stack = bag?.Item is { Count: > 1 } s ? s.Count : 0;
         SplitButton.Disabled = stack == 0 || TypedCount() >= stack;
@@ -766,6 +823,9 @@ public partial class InventoryWindow : GatedPanel
         OpenChestButton.SizeFlagsHorizontal = Control.SizeFlags.ShrinkBegin;
         OpenChestButton.Pressed += OpenOldestChest;
         right.AddChild(OpenChestButton);
+        KeptAsideLabel.AddThemeFontSizeOverride("font_size", 13);
+        KeptAsideLabel.Modulate = Amber;
+        right.AddChild(KeptAsideLabel);
         middle.AddChild(right);
 
         box.AddChild(Header("Selected"));

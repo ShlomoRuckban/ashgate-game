@@ -6,6 +6,8 @@ using Ashgate.Combat.Items;
 using Ashgate.Combat.Skills;
 using Ashgate.Controls;
 using Ashgate.Items;
+using Ashgate.Online;
+using Ashgate.Online.Requests;
 using Ashgate.Run;
 using Ashgate.Skills;
 using Godot;
@@ -18,11 +20,11 @@ namespace Ashgate.UI;
 /// and reset buttons. From the advanced level each branch section offers its choose button, confirmed in a second step since
 /// the choice is final; the chosen section opens and the other stays locked. Selecting a learned skill and pressing 1 to 9 puts it in that skillbar slot; each slot has a clear
 /// button. It is a <see cref="GatedPanel"/>: while open the cursor shows and gameplay reads no input. K or Esc closes it
-/// (Esc never opens the menu in the same press); it doesn't open while the inventory window is open. Every change goes through the player's <see cref="SkillTree"/> and
-/// <see cref="Skillbar"/>, which the skillbar HUD and the next skill start read at once. A second tab shows the player's rune
-/// board (<see cref="RuneBoardTab"/>): placing and removing runes goes through the player's <see cref="RuneBoard"/>, refused
-/// during a run, and the player takes the change up at once (<see cref="PlayerController.SyncItems"/>). Placeholder look and
-/// text (PROVENANCE.md).
+/// (Esc never opens the menu in the same press); it doesn't open while the inventory window is open. Every change is a request
+/// (<see cref="OwnRequests"/>): in town the server decides and the window shows its state once it arrives; offline a local
+/// handler runs the same rules on the player's <see cref="SkillTree"/>, <see cref="Skillbar"/> and <see cref="RuneBoard"/>. A
+/// second tab shows the player's rune board (<see cref="RuneBoardTab"/>): placing and removing runes is refused during a run.
+/// Placeholder look and text (PROVENANCE.md).
 /// </summary>
 public partial class SkillWindow : GatedPanel
 {
@@ -208,31 +210,31 @@ public partial class SkillWindow : GatedPanel
 
     private static RuneBoard? Board => PlayerController.Local?.Items?.RuneBoard;
 
-    /// <summary>Places the rune in <paramref name="inventorySlot"/> on the board (refused during a run) and says what happened.</summary>
+    /// <summary>Asks to place the rune in <paramref name="inventorySlot"/> on the board (refused during a run) and says what happened.</summary>
     public void PlaceRune(int inventorySlot)
     {
         if (Board is not { } board) return;
         var item = inventorySlot >= 0 && inventorySlot < board.Inventory.Slots.Count ? board.Inventory.Slots[inventorySlot] : null;
-        var name = item is null ? "That rune" : RuneName(board, item);
-        // The board learns the player's level only in SyncItems, so a level reached this tick would refuse the rune.
-        PlayerController.Local?.SyncItems();
-        var refusal = board.TryPlace(inventorySlot, RunActive, out var boardSlot);
-        PlayerController.Local?.SyncItems();
-        Message.Text = refusal == ItemRefusal.None ? $"{name} is on the board in slot {boardSlot + 1}." : $"{name} can't be placed: {RuneBoardTab.Refusal(refusal)}.";
-        Refresh();
+        if (item is null) return;
+        var name = RuneName(board, item);
+        Request(new PlaceRuneRequest(item.Id), answer => Message.Text = answer.Done
+            ? $"{name} is on the board in slot {answer.Result.Slot + 1}."
+            : $"{name} can't be placed: {RuneReason(answer)}.");
     }
 
-    /// <summary>Takes the rune in board slot <paramref name="boardSlot"/> (0-based) back into the inventory and says what happened.</summary>
+    /// <summary>Asks to take the rune in board slot <paramref name="boardSlot"/> (0-based) back into the inventory and says what happened.</summary>
     public void RemoveRune(int boardSlot)
     {
         if (Board is not { } board) return;
         var item = boardSlot >= 0 && boardSlot < board.Slots.Count ? board.Slots[boardSlot] : null;
-        var name = item is null ? "That rune" : RuneName(board, item);
-        var refusal = board.TryRemove(boardSlot, RunActive);
-        PlayerController.Local?.SyncItems();
-        Message.Text = refusal == ItemRefusal.None ? $"{name} is back in the inventory." : $"{name} can't be removed: {RuneBoardTab.Refusal(refusal)}.";
-        Refresh();
+        if (item is null) return;
+        var name = RuneName(board, item);
+        Request(new RemoveRuneRequest(item.Id), answer => Message.Text = answer.Done
+            ? $"{name} is back in the inventory."
+            : $"{name} can't be removed: {RuneReason(answer)}.");
     }
+
+    private static string RuneReason(OwnRequests.Answer answer) => RequestText.Item(answer.Refusal, answer.Result.Freeze, RuneBoardTab.Refusal);
 
     private static string RuneName(RuneBoard board, ItemInstance item) =>
         board.Inventory.Catalog.TryGet(item.DefinitionId, out var definition) && definition.Name.Length > 0 ? definition.Name : item.DefinitionId;
@@ -246,31 +248,31 @@ public partial class SkillWindow : GatedPanel
         Refresh();
     }
 
-    /// <summary>Puts the selected skill in <paramref name="slot"/> (the 1 to 9 keys) and says what happened.</summary>
+    /// <summary>Asks to put the selected skill in <paramref name="slot"/> (the 1 to 9 keys) and says what happened.</summary>
     public void AssignSelected(int slot)
     {
-        if (Progress is not { } p) return;
+        if (Progress is null) return;
         if (Selected is not { } id)
         {
             Message.Text = "Select a learned skill first, then press 1 to 9.";
             return;
         }
-        Message.Text = p.Bar.Assign(slot, id) switch
-        {
-            SkillbarResult.Done => $"{NameOf(id)} is in slot {slot}.",
-            SkillbarResult.NotSlottable when p.Tree.SkillOf(id)?.IsPassive == true => $"{NameOf(id)} is a passive: it is always active and never goes on the skillbar.",
-            SkillbarResult.NotSlottable => $"{NameOf(id)} can't go on the skillbar: it needs A or D held, so a key can't fire it.",
-            SkillbarResult.NotLearned => $"{NameOf(id)} is not learned.",
-            var refused => $"{NameOf(id)} can't go in slot {slot}: {refused}.",
-        };
-        Refresh();
+        Request(new SetSkillbarSlotRequest(slot, id), answer => Message.Text = answer.Done ? $"{NameOf(id)} is in slot {slot}."
+            : RequestText.Skillbar(answer.Refusal) switch
+            {
+                SkillbarResult.NotSlottable when Progress?.Tree.SkillOf(id)?.IsPassive == true => $"{NameOf(id)} is a passive: it is always active and never goes on the skillbar.",
+                SkillbarResult.NotSlottable => $"{NameOf(id)} can't go on the skillbar: it needs A or D held, so a key can't fire it.",
+                SkillbarResult.NotLearned => $"{NameOf(id)} is not learned.",
+                { } refused => $"{NameOf(id)} can't go in slot {slot}: {refused}.",
+                null => $"{NameOf(id)} can't go in slot {slot}: {RequestText.Server(answer.Refusal, answer.Result.Freeze) ?? answer.Refusal.ToString()}.",
+            });
     }
 
-    private void Unlock(string skillId) => Act(skillId, p => p.Tree.Unlock(skillId, p.Level.Level, p.Level.SkillPointsEarned), "learned");
+    private void Unlock(string skillId) => Act(skillId, new UnlockRequest(skillId), "learned");
 
-    private void RankUp(string skillId) => Act(skillId, p => p.Tree.RankUp(skillId, p.Level.Level, p.Level.SkillPointsEarned), "ranked up");
+    private void RankUp(string skillId) => Act(skillId, new RankUpRequest(skillId), "ranked up");
 
-    private void Pick(string skillId, string modifierId) => Act(skillId, p => p.Tree.Pick(skillId, modifierId), $"takes {SkillCatalog.NameFromId(modifierId)}");
+    private void Pick(string skillId, string modifierId) => Act(skillId, new PickModifierRequest(skillId, modifierId), $"takes {SkillCatalog.NameFromId(modifierId)}");
 
     /// <summary>First step of the branch choice: asks for confirmation, since the choice is final.</summary>
     private void AskBranch(SkillSection branch)
@@ -290,17 +292,15 @@ public partial class SkillWindow : GatedPanel
         Refresh();
     }
 
-    /// <summary>Chooses the branch that waits for confirmation; its section opens and the other one stays locked.</summary>
+    /// <summary>Asks to choose the branch that waits for confirmation; its section opens and the other one stays locked.</summary>
     private void ConfirmBranch()
     {
         if (Progress is not { } p || PendingBranch is not { } branch) return;
         PendingBranch = null;
-        Message.Text = p.Tree.ChooseBranch(branch, p.Level.Level) == SkillTreeResult.Done
-            ? $"{BranchName(p, branch)} chosen: its skills can be learned now."
-            : $"{BranchName(p, branch)}: {Refusal(p.Tree.CanChooseBranch(branch, p.Level.Level))}.";
-        // The Wrath gauge shows, empty, from the tick the branch is chosen.
-        PlayerController.Local?.SyncWrath();
-        Refresh();
+        var name = BranchName(p, branch);
+        Request(new ChooseBranchRequest(branch), answer => Message.Text = (answer.Done
+            ? $"{name} chosen: its skills can be learned now."
+            : $"{name}: {RequestText.Tree(answer.Refusal, answer.Result.Freeze)}.") + KeptRowsText(answer));
     }
 
     private void CancelBranch()
@@ -312,74 +312,109 @@ public partial class SkillWindow : GatedPanel
 
     private static string BranchName(PlayerSkills p, SkillSection branch) => p.Tree.Data.BranchInfo(branch).Name;
 
-    private void ClearSlot(int slot)
+    private void ClearSlot(int slot) =>
+        Request(new ClearSkillbarSlotRequest(slot), answer => Message.Text = answer.Done ? $"Slot {slot} is empty."
+            : answer.Refusal == RequestRefusal.SlotAlreadyEmpty ? $"Slot {slot} was already empty."
+            : $"Slot {slot} can't be cleared: {RequestText.Server(answer.Refusal, answer.Result.Freeze) ?? answer.Refusal.ToString()}.");
+
+    private void Reset() =>
+        Request(new ResetTreeRequest(), answer =>
+        {
+            var held = answer.SkillsAfter.HeldTotal;
+            Message.Text = !answer.Done
+                ? answer.Refusal == RequestRefusal.RunActive ? "Skills can't be reset during a dungeon run."
+                    : $"Skills can't be reset: {RequestText.Tree(answer.Refusal, answer.Result.Freeze)}."
+                : held > 0
+                    ? $"Skills reset: every point is back except the {held} held by stored skills."
+                    : "Skills reset: every point is back.";
+            if (Selected is { } id && Progress is { } p && !p.Tree.IsLearned(id)) Selected = null;
+        });
+
+    private void Act(string skillId, PlayerRequest request, string done) =>
+        Request(request, answer => Message.Text = (answer.Done
+            ? $"{NameOf(skillId)} {done}."
+            : $"{NameOf(skillId)}: {RequestText.Tree(answer.Refusal, answer.Result.Freeze)}.") + KeptRowsText(answer));
+
+    /// <summary>
+    /// Sends <paramref name="request"/> (<see cref="OwnRequests"/>): <paramref name="shown"/> sets the message from the answer,
+    /// which online comes once the server's new state is shown, and the window redraws.
+    /// </summary>
+    private void Request(PlayerRequest request, System.Action<OwnRequests.Answer> shown)
     {
-        if (Progress is not { } p) return;
-        Message.Text = p.Bar.Clear(slot) ? $"Slot {slot} is empty." : $"Slot {slot} was already empty.";
+        if (PlayerController.Local is not { } player) return;
+        // One request at a time: a second press would act again on the state the first one is about to change.
+        if (OwnRequests.Pending > 0)
+        {
+            Message.Text = RequestText.WaitingText;
+            return;
+        }
+        var sent = OwnRequests.Send(player, request, new OwnRequests.LocalFacts(RunActive), answer =>
+        {
+            shown(answer);
+            Refresh();
+        });
+        Message.Text = !sent ? RequestText.NotSentText : OwnRequests.Pending > 0 ? RequestText.WaitingText : Message.Text;
         Refresh();
     }
 
-    private void Reset()
+    // The stored rows the request let go, brought back or replaced, from the server's skill state before and after it.
+    private static string KeptRowsText(OwnRequests.Answer answer)
     {
-        if (Progress is not { } p) return;
-        Message.Text = p.Tree.Reset(RunActive, out _) != SkillTreeResult.Done
-            ? "Skills can't be reset during a dungeon run."
-            : p.Tree.ReservedPoints > 0
-                ? $"Skills reset: every point is back except the {p.Tree.ReservedPoints} held by stored skills."
-                : "Skills reset: every point is back.";
-        PlayerController.Local?.SyncPassives();
-        if (Selected is { } id && !p.Tree.IsLearned(id)) Selected = null;
-        Refresh();
+        var text = "";
+        foreach (var change in answer.KeptRows)
+        {
+            var name = NameOf(change.SkillId);
+            text += " " + change.Kind switch
+            {
+                KeptRowChangeKind.LetGo => LetGoText(name, StoredRank(change.SkillId, change.HeldBefore), change.Freed, change.HeldBefore),
+                KeptRowChangeKind.Restored => RestoredText(name, change.RankNow),
+                _ => ReplacedText(name, StoredRank(change.SkillId, change.HeldBefore), change.RankNow),
+            };
+        }
+        return text;
     }
 
-    private void Act(string skillId, System.Func<PlayerSkills, SkillTreeResult> action, string done)
-    {
-        if (Progress is not { } p) return;
-        // A prerequisite's rank can take a kept row's held points, which lets that row go; the player is told which.
-        var heldBefore = new Dictionary<string, int>(p.Tree.Reserved);
-        var letGo = new List<string>();
-        void OnReleased(string id, bool restored)
-        {
-            if (!restored) letGo.Add(id);
-        }
-        p.Tree.KeptRowReleased += OnReleased;
-        SkillTreeResult result;
-        try
-        {
-            result = action(p);
-        }
-        finally
-        {
-            p.Tree.KeptRowReleased -= OnReleased;
-        }
-        PlayerController.Local?.SyncPassives();
-        Message.Text = result == SkillTreeResult.Done ? $"{NameOf(skillId)} {done}." : $"{NameOf(skillId)}: {Refusal(result)}.";
-        foreach (var id in letGo)
-            Message.Text += " " + LetGoText(NameOf(id), StoredRank(p.Tree, id, heldBefore.GetValueOrDefault(id)));
-        Refresh();
-    }
+    /// <summary>
+    /// The message for a kept row a prerequisite's rank let go: its stored rank, and how many of its held points are free now
+    /// (the rest paid the rank). Placeholder text (PROVENANCE.md).
+    /// </summary>
+    public static string LetGoText(string name, int storedRank, int freed, int held) => freed >= held
+        ? $"{name}'s stored rank {storedRank} was let go: its points are free again."
+        : $"{name}'s stored rank {storedRank} was let go: {freed} of its {held} points are free again.";
 
-    /// <summary>The message for a kept row a prerequisite's rank let go. Placeholder text (PROVENANCE.md).</summary>
-    public static string LetGoText(string name, int storedRank) => $"{name}'s stored rank {storedRank} was let go: its points are free again.";
+    /// <summary>The message for a kept row learned again at its stored rank. Placeholder text (PROVENANCE.md).</summary>
+    public static string RestoredText(string name, int rank) => $"{name} is learned again at its stored rank {rank}.";
+
+    /// <summary>The message for a kept row whose skill was learned anew, replacing the stored rank. Placeholder text (PROVENANCE.md).</summary>
+    public static string ReplacedText(string name, int storedRank, int rank) => $"{name}'s stored rank {storedRank} is replaced by rank {rank}.";
 
     // A kept row holds its ranks' points, a basic-set skill's rank 1 being free.
+    private static int StoredRank(string id, int held) => Progress is { } p ? StoredRank(p.Tree, id, held) : held;
+
     private static int StoredRank(SkillTree tree, string id, int held) =>
         held / System.Math.Max(1, tree.Data.PointsPerRank) + (tree.SkillOf(id)?.Role == SkillRole.BasicSet ? 1 : 0);
 
     /// <summary>
     /// The status of a row kept as stored (one holding points in <see cref="SkillTree.Reserved"/>): its stored rank and what it
-    /// waits on, or null for any other row.
+    /// waits on, or null for any other row. <paramref name="ready"/>: it waits on nothing the window knows, so the server brings
+    /// it back with the next change it makes.
     /// </summary>
-    private static string? StoredStatus(PlayerSkills p, SkillWindowRow row, bool sectionOpen)
+    private static string? StoredStatus(PlayerSkills p, SkillWindowRow row, bool sectionOpen, out bool ready)
     {
+        ready = false;
         if (row.Learned || p.Tree.Reserved.GetValueOrDefault(row.SkillId) is not (> 0 and var held)) return null;
         var waits = new List<string>();
         if (!sectionOpen) waits.Add(WaitsForBranch);
         if (p.Level.Level < row.RequiredLevel) waits.Add(WaitsForLevel(row.RequiredLevel));
         if (row.Prerequisite is { } pre && (p.Tree.Find(pre.SkillId)?.Rank ?? 0) < pre.Rank)
             waits.Add($"needs {NameOf(pre.SkillId)} rank {pre.Rank}");
+        ready = waits.Count == 0;
+        if (ready) waits.Add(ComesBackText);
         return StoredText(StoredRank(p.Tree, row.SkillId, held), waits);
     }
+
+    /// <summary>A kept row that waits on nothing: the server learns it again with its next change. Placeholder text (PROVENANCE.md).</summary>
+    public const string ComesBackText = "comes back with the next update";
 
     /// <summary>A kept row's status, for example "Stored at rank 2 · waits for level 6". Placeholder text (PROVENANCE.md).</summary>
     public static string StoredText(int storedRank, IEnumerable<string> waits) =>
@@ -420,6 +455,8 @@ public partial class SkillWindow : GatedPanel
 
     private static string NameOf(string skillId) => SkillCatalog.Current.NameOf(skillId);
 
+    private static string Capitalized(string text) => text.Length == 0 ? text : char.ToUpperInvariant(text[0]) + text[1..];
+
     /// <summary>Shows the rune board tab's state; rebuilds only after a change to the board, the inventory, the tree, the level, the run or the worn gear.</summary>
     private void RefreshBoard(PlayerSkills p)
     {
@@ -435,8 +472,8 @@ public partial class SkillWindow : GatedPanel
     /// <summary>Shows the current state; rebuilds only what changed since the last call.</summary>
     private void Refresh()
     {
-        // Brings the board's level up to date first, so the Place buttons never show the old level for a frame.
-        PlayerController.Local?.SyncItems();
+        // Only a level the board hasn't taken yet is synced here (once), so Place never shows the old level for a frame.
+        if (PlayerController.Local is { Items: { } items } player) InventoryWindow.SyncLevelIfBehind(player, items);
         if (ShowingRunes && Progress is { } shownFor) RefreshBoard(shownFor);
         if (Progress is not { } p) return;
         // A pending choice the tree no longer allows (a level change, a branch chosen elsewhere) is dropped.
@@ -469,7 +506,14 @@ public partial class SkillWindow : GatedPanel
             };
             nodes.Empty.Visible = section.Rows.Count == 0;
             foreach (var row in section.Rows)
-                _rows[row.SkillId].Show(row, Selected == row.SkillId, section.Open, StoredStatus(p, row, section.Open));
+            {
+                var shownRow = _rows[row.SkillId];
+                shownRow.Show(row, Selected == row.SkillId, section.Open, StoredStatus(p, row, section.Open, out var ready));
+                // An Unlock now would replace the stored rank the server is about to bring back.
+                if (!ready) continue;
+                shownRow.UnlockButton.Disabled = true;
+                shownRow.UnlockButton.TooltipText = Capitalized(ComesBackText);
+            }
         }
         BranchConfirm.Visible = PendingBranch is not null;
         if (PendingBranch is { } asked)

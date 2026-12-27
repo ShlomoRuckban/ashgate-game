@@ -50,10 +50,10 @@ public sealed class TownSkillWindowHeldPointsScenario : EnterWorldScenario
                 SkillWindowBench.Window(ctx).PointsLabel is { TooltipText: SkillWindow.HeldTooltip, MouseFilter: not Godot.Control.MouseFilterEnum.Ignore })
             .Screenshot(7, "skill_window_held")
             .At(8, ctx => SkillWindowBench.Press(SkillWindowBench.Window(ctx).ResetButton), "reset the skills in the window")
-            .Check(9, "the reset gives back the 2 spent points but not the 2 held", ctx =>
+            .WaitUntil(9, "the server's reset gives back the 2 spent points but not the 2 held", ctx =>
                 SkillWindowBench.Window(ctx).PointsLabel.Text == SkillWindow.PointsText(5, 2, 2)
-                && SkillWindowBench.Window(ctx).Message.Text == "Skills reset: every point is back except the 2 held by stored skills.")
-            .Screenshot(9, "skill_window_after_reset")
+                && SkillWindowBench.Window(ctx).Message.Text == "Skills reset: every point is back except the 2 held by stored skills.", NetSeconds)
+            .Screenshot(10, "skill_window_after_reset")
             .At(10, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
             .End(10);
     }
@@ -81,13 +81,15 @@ public sealed class TownSkillWindowLetGoScenario : EnterWorldScenario
             .Check(6, "Rising Strike can still rank up, with Rising Slash's held points", ctx =>
                 SkillWindowBench.Row(ctx, Launcher).RankUpButton is { Disabled: false })
             .At(6, ctx => SkillWindowBench.Press(SkillWindowBench.Row(ctx, Launcher).RankUpButton), "rank Rising Strike up")
-            .Check(7, "the message names Rising Slash and its stored rank 5", ctx =>
-                SkillWindowBench.Window(ctx).Message.Text.Contains(SkillWindow.LetGoText(SkillCatalog.Current.NameOf(Kept), 5), System.StringComparison.Ordinal))
-            .Check(7, "4 points are free and none held", ctx =>
+            .WaitUntil(7, "the server's answer names Rising Slash, its stored rank 5, and 4 of its 5 points free", ctx =>
+                SkillWindowBench.Window(ctx).Message.Text.Contains(SkillWindow.LetGoText(SkillCatalog.Current.NameOf(Kept), 5, 4, 5), System.StringComparison.Ordinal), NetSeconds)
+            .Check(8, "4 points are free and none held", ctx =>
                 SkillWindowBench.Window(ctx).PointsLabel.Text == SkillWindow.PointsText(6, 4, 0))
-            .Screenshot(7, "skill_window_let_go")
-            .At(8, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
-            .End(8);
+            .Check(8, "Rising Strike is rank 2 and Rising Slash is not learned", _ =>
+                PlayerController.Local!.SkillProgress!.Tree.Find(Launcher)?.Rank == 2 && !PlayerController.Local.SkillProgress.Tree.IsLearned(Kept))
+            .Screenshot(8, "skill_window_let_go")
+            .At(9, ctx => SkillWindowBench.Window(ctx).Close(), "close the window")
+            .End(9);
     }
 }
 #endif

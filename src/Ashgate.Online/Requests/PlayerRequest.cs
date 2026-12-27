@@ -140,7 +140,9 @@ public sealed record EnhanceRequest(long ItemId) : PlayerRequest
 
 /// <summary>
 /// Open the pending reward chest at <paramref name="Index"/> (oldest first, 0-based), or with null the oldest one that fits
-/// (the oldest one's refusal when none does), as the inventory window's Open chest button did.
+/// and touches no frozen stack, as the inventory window's Open chest button did. When none does, null answers the frozen
+/// stack's refusal if one stopped a chest that fits, else <see cref="RequestRefusal.InventoryFull"/> if any chest lacks only
+/// room, else the oldest chest's own refusal.
 /// </summary>
 public sealed record OpenChestRequest(int? Index) : PlayerRequest
 {

@@ -64,7 +64,7 @@ public static class ServerRoutines
             // holding the first <items> gear items of the loaded data, owned by a new account whose session is <token>; answers
             // "<account id> <character id>". <skills> is "id:rank,..." stored as given (a row the load keeps as stored included),
             // <bar> "slot:id,...", <extra> "definition:count,..." more bag stacks after the gear, <chests> "definition:count,..."
-            // one pending chest per pair, holding that one stack.
+            // one pending chest per entry, an entry "definition:count+definition:count" holding several stacks.
             ["seed"] = (server, args) =>
             {
                 if (args.Length is < 5 or > 9 || !int.TryParse(args[3], out var level) || !int.TryParse(args[4], out var count) || count < 0)
@@ -72,7 +72,9 @@ public static class ServerRoutines
                 var skills = Pairs(args.Length > 5 ? args[5] : "", (id, rank) => new LearnedSkillState(id, int.Parse(rank), []));
                 var bar = Pairs(args.Length > 6 ? args[6] : "", (slot, id) => new SkillbarSlot(int.Parse(slot), id));
                 var extra = Pairs(args.Length > 7 ? args[7] : "", (id, n) => (Id: id, Count: int.Parse(n)));
-                var chests = Pairs(args.Length > 8 ? args[8] : "", (id, n) => (Id: id, Count: int.Parse(n)));
+                var chests = args.Length > 8 && args[8] is not ("" or "-")
+                    ? args[8].Split(',').Select(c => Pairs(c.Replace('+', ','), (id, n) => (Id: id, Count: int.Parse(n)))).ToList()
+                    : [];
                 var account = new JoinedAccount(Guid.NewGuid(), args[0], AccountRole.Player);
                 return $"{account.AccountId} {SeedCharacter(server, args[1], account, args[2], level, count, skills, bar, extra, chests)}";
             },
@@ -202,9 +204,9 @@ public static class ServerRoutines
             : [.. text.Split(',').Select(p => p.Split(':') is [var a, var b] ? make(a, b) : throw new ArgumentException($"'{p}' isn't a:b"))];
 
     // A Warrior at <level> holding the first <count> gear items of the loaded data, then <extra>'s stacks, with <skills>, <bar>
-    // and one pending chest per <chests> pair as given, owned by <account> under <token>; answers its id.
+    // and one pending chest per <chests> entry as given, owned by <account> under <token>; answers its id.
     private static Guid SeedCharacter(TownServer server, string token, JoinedAccount account, string name, int level, int count,
-        List<LearnedSkillState> skills, List<SkillbarSlot> bar, List<(string Id, int Count)>? extra = null, List<(string Id, int Count)>? chests = null)
+        List<LearnedSkillState> skills, List<SkillbarSlot> bar, List<(string Id, int Count)>? extra = null, List<List<(string Id, int Count)>>? chests = null)
     {
         var (store, check) = Memory(server);
         var catalog = Items.ItemLibrary.Current.Catalog;
@@ -216,8 +218,8 @@ public static class ServerRoutines
         if (SeedItemIds + stacks.Count >= TownServer.MemoryFirstItemId) throw new InvalidOperationException("no seed item ids left");
         var id = Guid.NewGuid();
         var inventory = stacks.Select((g, i) => new InventorySlotState(i, new ItemState(SeedItemIds + i, g.Definition.Id, Rarity(g.Definition.Rarity), 0, g.Count))).ToList();
-        var pending = (chests ?? []).Select(c => new ChestState([new ChestItemState(c.Id,
-            Rarity(catalog.TryGet(c.Id, out var d) ? d.Rarity : throw new ArgumentException($"the data has no item {c.Id}")), c.Count)])).ToList();
+        var pending = (chests ?? []).Select(c => new ChestState([.. c.Select(e => new ChestItemState(e.Id,
+            Rarity(catalog.TryGet(e.Id, out var d) ? d.Rarity : throw new ArgumentException($"the data has no item {e.Id}")), e.Count))])).ToList();
         store.Add(new CharacterResponse(id, name, CharacterClass.Warrior, null, level, 0, 0, DateTimeOffset.UnixEpoch, 1),
             new SkillStateResponse(null, skills, bar, 1), new ItemStateResponse(inventory, [], [], pending, null, 1));
         // The account's earlier characters stay its own: the check reads ownership from the store.

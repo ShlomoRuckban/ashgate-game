@@ -342,13 +342,18 @@ public partial class SkillWindow : GatedPanel
     private void Request(PlayerRequest request, System.Action<OwnRequests.Answer> shown)
     {
         if (PlayerController.Local is not { } player) return;
+        // One request at a time: a second press would act again on the state the first one is about to change.
+        if (OwnRequests.Pending > 0)
+        {
+            Message.Text = RequestText.WaitingText;
+            return;
+        }
         var sent = OwnRequests.Send(player, request, new OwnRequests.LocalFacts(RunActive), answer =>
         {
             shown(answer);
             Refresh();
         });
-        if (sent) return;
-        Message.Text = RequestText.NotSentText;
+        Message.Text = !sent ? RequestText.NotSentText : OwnRequests.Pending > 0 ? RequestText.WaitingText : Message.Text;
         Refresh();
     }
 

@@ -16,6 +16,9 @@ public static class RequestText
     /// <summary>Why nothing drops once the floor is about to go: leaving the dungeon clears the floor (placeholder text).</summary>
     public const string FloorClearsText = "the floor clears when you leave";
 
+    /// <summary>Shown while a request waits for the town's answer, also when another press is ignored meanwhile (placeholder text).</summary>
+    public const string WaitingText = "Waiting for the town...";
+
     /// <summary>A request that couldn't be sent: no connection to the town (placeholder text).</summary>
     public const string NotSentText = "Not sent: there is no connection to the town.";
 

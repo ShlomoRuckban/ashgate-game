@@ -244,4 +244,78 @@ public sealed class TownWindowRequestRefusedScenario : EnterWorldScenario
             .End(10);
     }
 }
+
+/// <summary>
+/// The town refuses every chest with "inventory full" when none fits, so the window tells the cases apart from the bag: with
+/// 39 single stones in a 40-slot bag and one waiting chest of a helm and a shield, Open chest says not enough free slots for
+/// any waiting chest, as offline does, and the button stays disabled with that reason until the bag changes.
+/// </summary>
+public sealed class TownWindowChestNoRoomScenario : EnterWorldScenario
+{
+    private const int Stacks = 39;
+
+    public override string Name => "town_window_chest_no_room";
+
+    public override void Build(ScenarioScript s)
+    {
+        var reason = InventoryWindow.NoRoomForChestText;
+        SetUpAndLogIn(s, "nora", "Nell", 5, 0, extra: string.Join(",", Enumerable.Repeat($"{TownWindowBench.Stone}:1", Stacks)),
+            chests: "gear.worn_helm:1+gear.worn_shield:1");
+        EnterTown(s, 4);
+        s.At(5, ctx => InventoryBench.Window(ctx).Open(), "open the inventory window")
+            .WaitUntil(5, "the window shows the 39 stones with one slot free and the 1 waiting chest", ctx =>
+                InventoryBench.Window(ctx).Shown is { } shown && TownWindowBench.Items.Inventory.FreeSlots == 1
+                && shown.Slots.Count(r => r.Item is not null) == Stacks && InventoryBench.Window(ctx).ChestsLabel.Text == "Pending chests: 1", NetSeconds, setup: true)
+            .At(6, ctx => SkillWindowBench.Press(InventoryBench.Window(ctx).OpenChestButton), "press Open chest")
+            .WaitUntil(6, "the window says no waiting chest has room, not that the bag is full", ctx =>
+                OwnRequests.Pending == 0 && InventoryBench.Window(ctx).Message.Text != RequestText.WaitingText, NetSeconds)
+            .Check(7, "the message names the missing free slots", ctx =>
+                InventoryBench.Window(ctx).Message.Text == $"The chest stays shut: {reason}.")
+            .Check(7, "the chest line and the disabled button give the same reason", ctx =>
+                InventoryBench.Window(ctx).ChestsLabel.Text == $"Pending chests: 1 · none can be opened: {reason}"
+                && InventoryBench.Window(ctx).OpenChestButton is { Disabled: true } b && b.TooltipText == reason)
+            .At(8, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+            .End(8);
+    }
+}
+
+/// <summary>
+/// A second press while a request is out is ignored: Enhance on the +0 gloves pressed on two frames in a row, before the town
+/// answers, sends one request and shows the waiting line; once answered the gloves are +1 and one of the 5 stones is spent.
+/// </summary>
+public sealed class TownWindowDoubleClickScenario : EnterWorldScenario
+{
+    public override string Name => "town_window_double_click";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "dora", "Dita", 5, 2, extra: $"{TownWindowBench.Stone}:5");
+        EnterTown(s, 4);
+        s.At(5, ctx => InventoryBench.Window(ctx).Open(), "open the inventory window")
+            .WaitUntil(5, "the window shows the gloves and the 5 stones", ctx => InventoryBench.Window(ctx).Shown is not null
+                && TownWindowBench.Items.Inventory.CountOf(TownWindowBench.Stone) == 5, NetSeconds, setup: true)
+            .At(6, ctx =>
+            {
+                TownWindowBench.SelectBag(ctx, TownWindowBench.IdOf(TownWindowBench.Gloves));
+                SkillWindowBench.Press(InventoryBench.Window(ctx).EnhanceButton);
+            }, "select the gloves and press Enhance")
+            .At(7, ctx =>
+            {
+                if (OwnRequests.Pending == 0) throw new ScenarioSetupError("the town answered within one frame; the second press can't land while the first is out");
+                SkillWindowBench.Press(InventoryBench.Window(ctx).EnhanceButton);
+            }, "press Enhance again before the answer")
+            .Check(7, "one request is out and the window shows the waiting line", ctx =>
+                OwnRequests.Pending == 1 && InventoryBench.Window(ctx).Message.Text == RequestText.WaitingText)
+            .WaitUntil(7, "the town's answer is shown: success, now +1", ctx => OwnRequests.Pending == 0
+                && InventoryBench.Window(ctx).Message.Text.Contains("success, now +1", StringComparison.Ordinal), NetSeconds);
+        s.Check(8, "the client shows one level up and one stone spent", _ =>
+                TownWindowBench.Items.Inventory.Slots.First(i => i?.DefinitionId == TownWindowBench.Gloves)!.Level == 1
+                && TownWindowBench.Items.Inventory.CountOf(TownWindowBench.Stone) == 4);
+        WaitRoutine(s, 9, () => $"server_state {Hero}", r =>
+            TownWindowBench.Part(r, 0).Contains($":{TownWindowBench.Gloves}:1:+1", StringComparison.Ordinal) && TownWindowBench.Stones(r) == 4,
+            "the town holds the gloves at +1 and 4 stones");
+        s.At(10, ctx => InventoryBench.Window(ctx).Close(), "close the window")
+            .End(10);
+    }
+}
 #endif

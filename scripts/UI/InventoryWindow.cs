@@ -199,11 +199,23 @@ public partial class InventoryWindow : GatedPanel
         var catalog = items.Inventory.Catalog;
         Request(new OpenChestRequest(null), answer =>
         {
-            Message.Text = answer.Done ? $"Chest opened: {RunResultsPanel.ContentsText(answer.Result.Opened, catalog)}."
-                : answer.Refusal == RequestRefusal.NoSuchChest ? "No chest is waiting."
-                : $"The chest stays shut: {ItemReason(answer)}.";
+            _chestRefusal = null;
+            if (answer.Done) Message.Text = $"Chest opened: {RunResultsPanel.ContentsText(answer.Result.Opened, catalog)}.";
+            else if (answer.Refusal == RequestRefusal.NoSuchChest) Message.Text = "No chest is waiting.";
+            else
+            {
+                // The server says InventoryFull whenever no chest fits; the free slots tell a full bag from too few of them.
+                var reason = answer.Refusal == RequestRefusal.InventoryFull && Items is { } now ? RoomReason(now) : ItemReason(answer);
+                Message.Text = $"The chest stays shut: {reason}.";
+                if (Items is { } shown) _chestRefusal = (shown, shown.Inventory.Revision, reason);
+            }
         });
     }
+
+    // Online the chests' contents never reach the client: the last refusal stands for them until the bag changes.
+    private (PlayerItems Items, int Revision, string Reason)? _chestRefusal;
+
+    private static string RoomReason(PlayerItems items) => items.Inventory.FreeSlots == 0 ? Refusal(ItemRefusal.InventoryFull) : NoRoomForChestText;
 
     /// <summary>Selects the item in inventory slot <paramref name="slot"/> (0-based); selecting it again clears the selection.</summary>
     public void SelectBag(int slot)
@@ -306,13 +318,18 @@ public partial class InventoryWindow : GatedPanel
     private void Request(PlayerRequest request, System.Action<OwnRequests.Answer> shown)
     {
         if (Player is not { } player) return;
+        // One request at a time: a second press would act again on the state the first one is about to change.
+        if (OwnRequests.Pending > 0)
+        {
+            Message.Text = RequestText.WaitingText;
+            return;
+        }
         var sent = OwnRequests.Send(player, request, new OwnRequests.LocalFacts(RunActive, FloorClosing), answer =>
         {
             shown(answer);
             Redraw();
         });
-        if (sent) return;
-        Message.Text = RequestText.NotSentText;
+        Message.Text = !sent ? RequestText.NotSentText : OwnRequests.Pending > 0 ? RequestText.WaitingText : Message.Text;
         Redraw();
     }
 
@@ -554,9 +571,12 @@ public partial class InventoryWindow : GatedPanel
         if (OwnRequests.Online)
         {
             var waiting = OwnRequests.ChestCount;
-            ChestsLabel.Text = waiting == 0 ? "Pending chests: none" : $"Pending chests: {waiting}";
-            OpenChestButton.Disabled = waiting == 0;
-            OpenChestButton.TooltipText = waiting == 0 ? "No chest is waiting" : OpenChestTip;
+            var refused = waiting > 0 && _chestRefusal is { } r && ReferenceEquals(r.Items, items) && r.Revision == items.Inventory.Revision ? r.Reason : null;
+            ChestsLabel.Text = waiting == 0 ? "Pending chests: none"
+                : refused is null ? $"Pending chests: {waiting}"
+                : $"Pending chests: {waiting} · none can be opened: {refused}";
+            OpenChestButton.Disabled = waiting == 0 || refused is not null;
+            OpenChestButton.TooltipText = waiting == 0 ? "No chest is waiting" : refused ?? OpenChestTip;
             return;
         }
         var count = pending.Chests.Count;
@@ -564,7 +584,7 @@ public partial class InventoryWindow : GatedPanel
         var refusal = pending.CanOpen(index, items.Inventory);
         // When none fits, room is the reason worth showing if any chest only lacks room; else the oldest's own reason.
         var forRoom = refusal != ItemRefusal.None && Enumerable.Range(0, count).Any(i => pending.CanOpen(i, items.Inventory) == ItemRefusal.InventoryFull);
-        var reason = !forRoom ? Refusal(refusal) : items.Inventory.FreeSlots == 0 ? Refusal(ItemRefusal.InventoryFull) : NoRoomForChestText;
+        var reason = !forRoom ? Refusal(refusal) : RoomReason(items);
         ChestsLabel.Text = count == 0 ? "Pending chests: none"
             : refusal == ItemRefusal.None ? $"Pending chests: {count}"
             : $"Pending chests: {count} · none can be opened: {reason}";

@@ -48,10 +48,10 @@ public abstract class EnterWorldScenario : TownJoinScenario
                 Fake = LoginSteps.Use(new FakeAccountService());
                 if (listedFirst is not null) Fake.Seed(account, listedFirst, 1);
                 Fake.Seed(account, name, level, id: listedId?.Invoke() ?? Hero);
-                Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
+                LoginSteps.UseServer(ctx, Server!.Port);
                 Connection(ctx).EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
-            }, $"the fake account lists {name}, and Enter world goes to the server")
-            .At(3, ctx => LoginSteps.LogIn(ctx, account), $"log in as {account}")
+            }, $"the fake account lists {name}, and the server view lists the server")
+            .At(3, ctx => LoginSteps.LogIn(ctx, account), $"log in as {account} and choose the server")
             .WaitUntil(3, "the select view shows the character with its item read done", ctx =>
                 LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected: not null }
                 && Fake.Calls(FakeAccountService.Items) == 1 && !LoginSteps.Screen(ctx).Summary.Text.Contains("reading"), NetSeconds, setup: true);
@@ -61,6 +61,9 @@ public abstract class EnterWorldScenario : TownJoinScenario
     protected static void EnterTown(ScenarioScript s, int frame) => s
         .At(frame, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
         .WaitUntil(frame, "the town is loaded with the player", InTown, NetSeconds);
+
+    /// <summary>The test server's name at a port no server listens on.</summary>
+    protected static Online.Hosting.ServerEntry DeadServer() => new(LoginSteps.TestServerName, "127.0.0.1", ServerProcess.FreeUdpPort());
 
     /// <summary>The login screen of the current scene (the one the game came back to), or null.</summary>
     protected static LoginScreen? CurrentScreen(ScenarioContext ctx) => ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen");
@@ -227,10 +230,12 @@ public sealed class TownJoinLiveScenario : EnterWorldScenario
             .At(1, ctx =>
             {
                 AccountHost.Use(new BackendAccountService(new PlayerBackendClient(new BackendClientOptions { BaseUrl = backend })));
-                Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
+                LoginSteps.UseServer(ctx, Server!.Port);
                 Connection(ctx).EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
-                LoginSteps.LogIn(ctx, account);
+                LoginSteps.LogInOnly(ctx, account);
             }, $"use the real backend client and log in as {account}")
+            .WaitUntil(1, "the server view is shown", ctx => LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Servers, Busy: false }, NetSeconds, setup: true)
+            .At(1, ctx => LoginSteps.ChooseServer(ctx), "choose the server")
             .WaitUntil(1, "the select view is shown", ctx => LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false }, NetSeconds, setup: true)
             .At(2, ctx => LoginSteps.Create(ctx, name), $"create {name}")
             .WaitUntil(2, "the character is created and selected with its item read done", ctx =>
@@ -315,7 +320,7 @@ public sealed class TownJoinRetryScenario : EnterWorldScenario
         s.At(4, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton), "press Enter world")
             .WaitUntil(4, "the first attempt is refused and waits to try again", ctx =>
                 LoginSteps.Screen(ctx) is { JoinRetryWaiting: true, JoinAttempt: 2, Busy: true } screen
-                && screen.SelectMessage.Text == $"{ConnectionText.JoinRefused(JoinRefusal.CheckUnavailable)} Trying again (2 of {JoinRetry.MaxAttempts})...", NetSeconds)
+                && screen.SelectMessage.Text == LoginSteps.OnTestServer($"{ConnectionText.JoinRefused(JoinRefusal.CheckUnavailable)} Trying again (2 of {JoinRetry.MaxAttempts})..."), NetSeconds)
             .WaitUntil(4, "the second attempt enters the town", InTown, NetSeconds)
             .Check(5, "joined as Again", ctx => Connection(ctx).JoinResult is { Joined: true } r && r.CharacterId == Hero)
             .Check(5, "the server refused the first attempt as a check it couldn't make", _ =>
@@ -373,7 +378,7 @@ public sealed class TownJoinRetryBudgetScenario : EnterWorldScenario
             }, NetSeconds)
             .Check(6, "it says why the first attempt failed and that it gave up, and the list is unlocked", ctx =>
                 LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null } screen
-                && screen.SelectMessage.Text == ConnectionText.GaveUp(ConnectionText.JoinRefused(JoinRefusal.CheckUnavailable), _budgetSeconds)
+                && screen.SelectMessage.Text == LoginSteps.OnTestServer(ConnectionText.GaveUp(ConnectionText.JoinRefused(JoinRefusal.CheckUnavailable), _budgetSeconds))
                 && screen.CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop && screen.CharacterList.FocusMode == Godot.Control.FocusModeEnum.All)
             .Check(6, "it gave up when the budget ran out", _ => _lastJoinSeconds - _setAt is > LeftSeconds - 3.0 / 60 and < LeftSeconds)
             .Check(6, "it was still waiting to try again, so no second attempt started", _ => _waitedToTheEnd)
@@ -403,9 +408,8 @@ public sealed class TownJoinBudgetKeepsReasonScenario : EnterWorldScenario
         SetUpAndLogIn(s, "lou", "Lost", 2, 0);
         s.At(4, ctx =>
             {
-                var connection = Connection(ctx);
-                connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
-                connection.AnswerTimeoutMs = 1000;
+                LoginSteps.Screen(ctx).UseServerForTest(DeadServer());
+                Connection(ctx).AnswerTimeoutMs = 1000;
                 LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
             }, "point Enter world at a port with no server and a 1 s hello timeout, and press it")
             .WaitUntil(4, "the first attempt couldn't connect and the second is due", ctx => LoginSteps.Screen(ctx).JoinAttempt == 2, NetSeconds)
@@ -420,7 +424,7 @@ public sealed class TownJoinBudgetKeepsReasonScenario : EnterWorldScenario
             .Check(6, "the text still says the server couldn't be reached, and that it gave up", ctx =>
                 LoginSteps.Screen(ctx) is { Busy: false } screen
                 && screen.SelectMessage.Text.Contains(ConnectionText.CouldNotConnect, StringComparison.Ordinal)
-                && screen.SelectMessage.Text == ConnectionText.GaveUp(ConnectionText.CouldNotConnect, _budgetSeconds))
+                && screen.SelectMessage.Text == LoginSteps.OnTestServer(ConnectionText.GaveUp(ConnectionText.CouldNotConnect, _budgetSeconds)))
             .Check(6, "the list is unlocked", ctx => LoginSteps.Screen(ctx).CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop)
             .End(6);
     }
@@ -444,9 +448,8 @@ public sealed class TownJoinBudgetReasonIsCurrentScenario : EnterWorldScenario
         WaitRoutine(s, 4, () => "hold_checks", r => r == "ok holding", "the town's join checks wait");
         s.At(4, ctx =>
             {
-                var connection = Connection(ctx);
-                connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
-                connection.AnswerTimeoutMs = 1000;
+                LoginSteps.Screen(ctx).UseServerForTest(DeadServer());
+                Connection(ctx).AnswerTimeoutMs = 1000;
                 LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
             }, "point Enter world at a port with no server and a 1 s hello timeout, and press it")
             .WaitUntil(4, "the first attempt couldn't connect and waits to try again", ctx =>
@@ -454,7 +457,7 @@ public sealed class TownJoinBudgetReasonIsCurrentScenario : EnterWorldScenario
             .At(5, ctx =>
             {
                 if (!LoginSteps.Screen(ctx).JoinRetryWaiting) ScenarioContext.SetupError("the retry wait ended before the town was set");
-                Connection(ctx).ConfiguredTargetForTest = ("127.0.0.1", Server!.Port);
+                LoginSteps.Screen(ctx).UseServerForTest(new Online.Hosting.ServerEntry(LoginSteps.TestServerName, "127.0.0.1", Server!.Port));
             }, "the second attempt goes to the town")
             .WaitUntil(5, "the second attempt sent its join", ctx => LoginSteps.Screen(ctx) is { JoinSent: true, JoinAttempt: 2 }, NetSeconds)
             .At(6, ctx =>
@@ -468,7 +471,7 @@ public sealed class TownJoinBudgetReasonIsCurrentScenario : EnterWorldScenario
             .Check(7, "the text says the town didn't answer, not that the server couldn't be reached", ctx =>
                 LoginSteps.Screen(ctx) is { Busy: false } screen
                 && !screen.SelectMessage.Text.Contains(ConnectionText.CouldNotConnect, StringComparison.Ordinal)
-                && screen.SelectMessage.Text == ConnectionText.GaveUp(ConnectionText.JoinNoAnswer, _budgetSeconds))
+                && screen.SelectMessage.Text == LoginSteps.OnTestServer(ConnectionText.GaveUp(ConnectionText.JoinNoAnswer, _budgetSeconds)))
             .Check(7, "the list is unlocked", ctx => LoginSteps.Screen(ctx).CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop);
         WaitRoutine(s, 7, () => "release_checks", r => r == "ok released", "the held check answers");
         WaitLeases(s, 7, "0 0 0 0 0", "no lease and no pending join");
@@ -594,7 +597,7 @@ public sealed class TownServerStopReturnsScenario : EnterWorldScenario
 
 /// <summary>
 /// Sent back from the town with two characters listed: the select view selects the character just played (the second one),
-/// not the first, so a habitual Enter joins as the same character again.
+/// not the first, so a habitual Enter joins as the same character again, and it is on the server just played on.
 /// </summary>
 public sealed class TownReturnKeepsSelectionScenario : EnterWorldScenario
 {
@@ -619,6 +622,9 @@ public sealed class TownReturnKeepsSelectionScenario : EnterWorldScenario
             .Check(7, "the character just played, Hero, is selected", ctx =>
                 ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen") is { } screen && screen.Selected?.Id == Hero
                 && screen.CharacterList.GetSelectedItems() is [1] && screen.Characters.Select(c => c.Name).SequenceEqual(["Alpha", "Hero"]))
+            .Check(7, "the character view is on the server played on", ctx =>
+                ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen") is { } screen && screen.Server?.Port == Server!.Port
+                && screen.ServerLabel.Text == $"Server: {LoginSteps.TestServerName}")
             .WaitUntil(7, "the server stopped", _ => !Server!.Running, NetSeconds)
             .End(7);
     }
@@ -669,7 +675,7 @@ public sealed class TownJoinStateMissingScenario : EnterWorldScenario
             .WaitUntil(4, "the server dropped the item state", _ => Server!.LineWith("item state dropped (test)") is not null, NetSeconds)
             .WaitUntil(5, "the join ended with the no-answer text and the list unlocked", ctx =>
                 LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null } screen
-                && screen.SelectMessage.Text == ConnectionText.JoinNoAnswer
+                && screen.SelectMessage.Text == LoginSteps.OnTestServer(ConnectionText.JoinNoAnswer)
                 && screen.CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop, NetSeconds)
             .Check(6, "the game never entered the town", ctx => ctx.Tree.CurrentScene == ctx.Scene && !WorldEntry.InTown && PlayerController.Local is null);
         WaitLeases(s, 6, "0 0 0 0 0", "the town let the character go");

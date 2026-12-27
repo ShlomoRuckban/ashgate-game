@@ -350,12 +350,13 @@ public class ClientConfigTests
 {
     private const string Source = "user://online.json";
 
+    private const string Timeouts = """ "answer_timeout_ms": 3000, "join_timeout_ms": 45000, "enter_world_budget_ms": 20000, "backend_url": "https://backend.example:5277/" """;
+
     [Fact]
-    public void No_file_connects_to_localhost_on_the_default_port()
+    public void No_file_lists_one_server_on_localhost_on_the_default_port()
     {
         var config = ClientConfigReader.Parse(null, Source, out var notes);
-        Assert.Equal("127.0.0.1", config.Address);
-        Assert.Equal(OnlinePorts.DefaultTownPort, config.Port);
+        Assert.Equal([new ServerEntry(ClientConfig.DefaultServerName, "127.0.0.1", OnlinePorts.DefaultTownPort)], config.Servers);
         Assert.Single(notes);
     }
 
@@ -363,13 +364,87 @@ public class ClientConfigTests
     public void A_file_is_read()
     {
         var config = ClientConfigReader.Parse(
-            """{ "address": "192.0.2.10", "port": 25000, "answer_timeout_ms": 3000, "join_timeout_ms": 45000, "enter_world_budget_ms": 20000, "backend_url": "https://backend.example:5277/" }""",
+            $$"""{ "servers": [ { "name": "Home", "address": "192.0.2.10", "port": 25000 }, { "name": "Away", "address": "town.example", "port": 25001 } ], {{Timeouts}} }""",
             Source, out var notes);
-        Assert.Equal(new ClientConfig
-        {
-            Address = "192.0.2.10", Port = 25000, AnswerTimeoutMs = 3000, JoinTimeoutMs = 45000, EnterWorldBudgetMs = 20000, BackendUrl = new Uri("https://backend.example:5277/"),
-        }, config);
+        Assert.Equal([new ServerEntry("Home", "192.0.2.10", 25000), new ServerEntry("Away", "town.example", 25001)], config.Servers);
+        Assert.Equal((3000, 45000, 20000, new Uri("https://backend.example:5277/")), (config.AnswerTimeoutMs, config.JoinTimeoutMs, config.EnterWorldBudgetMs, config.BackendUrl));
         Assert.Empty(notes);
+    }
+
+    [Fact]
+    public void An_old_file_with_address_and_port_reads_as_a_one_server_list()
+    {
+        var config = ClientConfigReader.Parse($$"""{ "address": "192.0.2.10", "port": 25000, {{Timeouts}} }""", Source, out var notes);
+        Assert.Equal([new ServerEntry(ClientConfig.DefaultServerName, "192.0.2.10", 25000)], config.Servers);
+        Assert.Empty(notes);
+    }
+
+    [Fact]
+    public void The_server_list_wins_over_old_keys_with_a_note()
+    {
+        var config = ClientConfigReader.Parse("""{ "address": "192.0.2.10", "port": 25000, "servers": [ { "name": "Home", "address": "192.0.2.20", "port": 25002 } ] }""",
+            Source, out var notes);
+        Assert.Equal([new ServerEntry("Home", "192.0.2.20", 25002)], config.Servers);
+        Assert.Contains(notes, n => n.Contains("address and port are ignored, servers is set"));
+    }
+
+    [Theory]
+    [InlineData("""{ "servers": [] }""", "servers has no usable entry")]
+    [InlineData("""{ "servers": {} }""", "servers is not a list")]
+    [InlineData("""{ "servers": "192.0.2.10" }""", "servers is not a list")]
+    [InlineData("""{ "servers": [ 5, null, { "name": "No address" }, { "address": "two words" }, { "address": "192.0.2.10", "port": 0 }, { "address": "192.0.2.10", "port": "x" } ] }""", "servers has no usable entry")]
+    public void An_empty_or_entirely_bad_list_falls_back_to_one_default_server_with_a_note(string json, string expected)
+    {
+        var config = ClientConfigReader.Parse(json, Source, out var notes);
+        Assert.Equal([ClientConfig.DefaultServer], config.Servers);
+        Assert.Contains(notes, n => n.Contains(expected));
+    }
+
+    [Fact]
+    public void Bad_entries_are_left_out_with_a_note_each_and_the_good_ones_kept_in_order()
+    {
+        var config = ClientConfigReader.Parse(
+            """{ "servers": [ { "name": "A", "address": "192.0.2.1", "port": 1 }, 7, { "name": "B", "address": "" }, { "name": "C", "address": "192.0.2.3", "port": 70000 }, { "name": "D", "address": "192.0.2.4" } ] }""",
+            Source, out var notes);
+        Assert.Equal([new ServerEntry("A", "192.0.2.1", 1), new ServerEntry("D", "192.0.2.4", OnlinePorts.DefaultTownPort)], config.Servers);
+        Assert.Contains(notes, n => n.Contains("servers entry 2 is not an object; left out"));
+        Assert.Contains(notes, n => n.Contains("servers entry 3: address is missing or not a host name or IP address; left out"));
+        Assert.Contains(notes, n => n.Contains("servers entry 4: port is not a port (1 to 65535); left out"));
+        Assert.Contains(notes, n => n.Contains($"servers entry 5: no port; using {OnlinePorts.DefaultTownPort}"));
+    }
+
+    [Fact]
+    public void Servers_past_the_cap_are_left_out_with_a_note()
+    {
+        var entries = string.Join(", ", Enumerable.Range(1, ClientConfig.MaxServers + 2).Select(i => $$"""{ "name": "S{{i}}", "address": "192.0.2.{{i}}", "port": 25000 }"""));
+        var config = ClientConfigReader.Parse($$"""{ "servers": [ {{entries}} ] }""", Source, out var notes);
+        Assert.Equal(ClientConfig.MaxServers, config.Servers.Count);
+        Assert.Equal($"S{ClientConfig.MaxServers}", config.Servers[^1].Name);
+        Assert.Contains(notes, n => n.Contains($"more than {ClientConfig.MaxServers} entries"));
+    }
+
+    [Theory]
+    [InlineData("""{ "servers": [ { "address": "192.0.2.1", "port": 1 } ] }""")]
+    [InlineData("""{ "servers": [ { "name": "", "address": "192.0.2.1", "port": 1 } ] }""")]
+    [InlineData("""{ "servers": [ { "name": " \n\t‏ ", "address": "192.0.2.1", "port": 1 } ] }""")]
+    [InlineData("""{ "servers": [ { "name": 5, "address": "192.0.2.1", "port": 1 } ] }""")]
+    public void A_server_without_a_usable_name_is_named_by_its_place_with_a_note(string json)
+    {
+        var config = ClientConfigReader.Parse(json, Source, out var notes);
+        Assert.Equal("Server 1", Assert.Single(config.Servers).Name);
+        Assert.Contains(notes, n => n.Contains("servers entry 1: no usable name; using Server 1"));
+    }
+
+    [Theory]
+    [InlineData("Home\nworld", "Homeworld")]
+    [InlineData("  Home  ", "Home")]
+    [InlineData("‮Home\u0007", "Home")]
+    [InlineData("A name far longer than thirty-two characters", "A name far longer than thirty-tw")]
+    [InlineData("1234567890123456789012345678901\U0001F600", "1234567890123456789012345678901")]
+    public void Server_names_lose_control_and_format_characters_and_are_capped(string name, string expected)
+    {
+        Assert.Equal(expected, ClientConfigReader.CleanName(name));
+        Assert.True(ClientConfigReader.CleanName(name).Length <= ClientConfig.MaxServerNameLength);
     }
 
     [Theory]
@@ -444,7 +519,8 @@ public class ClientConfigTests
     public void Bad_values_fall_back_with_a_note(string json)
     {
         var config = ClientConfigReader.Parse(json, Source, out var notes);
-        Assert.Equal(new ClientConfig(), config);
+        Assert.Equal([ClientConfig.DefaultServer], config.Servers);
+        Assert.Equal(new ClientConfig() with { Servers = config.Servers }, config);
         Assert.NotEmpty(notes);
     }
 }

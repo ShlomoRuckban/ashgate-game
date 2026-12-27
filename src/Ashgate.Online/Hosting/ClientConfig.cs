@@ -2,10 +2,24 @@ using System.Text.Json;
 
 namespace Ashgate.Online.Hosting;
 
+/// <summary>A game world the client can connect to, as the server select screen lists it: the screen shows only the name.</summary>
+public sealed record ServerEntry(string Name, string Address, int Port);
+
 /// <summary>Where the client connects (<c>user://online.json</c>).</summary>
 public sealed record ClientConfig
 {
     public const string DefaultAddress = "127.0.0.1";
+
+    /// <summary>The name of the one server read from the old <c>address</c>/<c>port</c> keys, or of the fallback server.</summary>
+    public const string DefaultServerName = "Local server";
+
+    /// <summary>Server names are user data shown on screen: longer ones are cut.</summary>
+    public const int MaxServerNameLength = 32;
+
+    /// <summary>Servers past this many are left out of the list.</summary>
+    public const int MaxServers = 16;
+
+    public static readonly ServerEntry DefaultServer = new(DefaultServerName, DefaultAddress, OnlinePorts.DefaultTownPort);
 
     /// <summary>The longest host name DNS allows.</summary>
     public const int MaxAddressLength = 253;
@@ -33,8 +47,8 @@ public sealed record ClientConfig
     public const int MinEnterWorldBudgetMs = 1_000;
     public const int MaxEnterWorldBudgetMs = 120_000;
 
-    public string Address { get; init; } = DefaultAddress;
-    public int Port { get; init; } = OnlinePorts.DefaultTownPort;
+    /// <summary>The servers the server select screen lists, in file order; never empty.</summary>
+    public IReadOnlyList<ServerEntry> Servers { get; init; } = [DefaultServer];
     public int AnswerTimeoutMs { get; init; } = DefaultAnswerTimeoutMs;
     public int JoinTimeoutMs { get; init; } = DefaultJoinTimeoutMs;
     public int EnterWorldBudgetMs { get; init; } = DefaultEnterWorldBudgetMs;
@@ -60,6 +74,8 @@ public sealed record ClientConfig
 /// </summary>
 public static class ClientConfigReader
 {
+    public const string Servers = "servers";
+    public const string Name = "name";
     public const string Address = "address";
     public const string Port = "port";
     public const string AnswerTimeoutMs = "answer_timeout_ms";
@@ -73,9 +89,10 @@ public static class ClientConfigReader
         var lines = new List<string>();
         notes = lines;
         var fallback = new ClientConfig();
+        var only = ClientConfig.DefaultServer;
         if (json is null)
         {
-            lines.Add($"no {source}; connecting to {fallback.Address}:{fallback.Port}");
+            lines.Add($"no {source}; connecting to {only.Address}:{only.Port}");
             return fallback;
         }
         JsonDocument doc;
@@ -85,34 +102,21 @@ public static class ClientConfigReader
         }
         catch (JsonException)
         {
-            lines.Add($"{source} is not valid JSON; connecting to {fallback.Address}:{fallback.Port}");
+            lines.Add($"{source} is not valid JSON; connecting to {only.Address}:{only.Port}");
             return fallback;
         }
         using (doc)
         {
             if (doc.RootElement.ValueKind != JsonValueKind.Object)
             {
-                lines.Add($"{source} must hold one JSON object; connecting to {fallback.Address}:{fallback.Port}");
+                lines.Add($"{source} must hold one JSON object; connecting to {only.Address}:{only.Port}");
                 return fallback;
             }
             var root = doc.RootElement;
 
-            var address = fallback.Address;
-            if (!root.TryGetProperty(Address, out var a) || a.ValueKind == JsonValueKind.Null)
-                lines.Add($"{source}: no {Address}; using {address}");
-            else if (a.ValueKind == JsonValueKind.String && a.GetString()?.Trim() is { Length: > 0 and <= ClientConfig.MaxAddressLength } text
-                     && !text.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)))
-                address = text;
-            else
-                lines.Add($"{source}: {Address} is not a host name or IP address; using {address}");
-
-            var port = fallback.Port;
-            if (!root.TryGetProperty(Port, out var p) || p.ValueKind == JsonValueKind.Null)
-                lines.Add($"{source}: no {Port}; using {port}");
-            else if (p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var value) && value is >= 1 and <= 65535)
-                port = value;
-            else
-                lines.Add($"{source}: {Port} is not a port (1 to 65535); using {port}");
+            var servers = root.TryGetProperty(Servers, out var list) && list.ValueKind != JsonValueKind.Null
+                ? ReadServers(list, root, source, lines)
+                : [ReadOldServer(root, source, lines)];
 
             var timeout = fallback.AnswerTimeoutMs;
             if (!root.TryGetProperty(AnswerTimeoutMs, out var t) || t.ValueKind == JsonValueKind.Null)
@@ -148,7 +152,113 @@ public static class ClientConfigReader
                 // The value isn't quoted: a key pasted in by mistake would land in the log.
                 lines.Add($"{source}: {BackendUrl} is not an absolute http or https address without user info, query or fragment; using the game's setting");
 
-            return new ClientConfig { Address = address, Port = port, AnswerTimeoutMs = timeout, JoinTimeoutMs = join, EnterWorldBudgetMs = budget, BackendUrl = backend };
+            return new ClientConfig { Servers = servers, AnswerTimeoutMs = timeout, JoinTimeoutMs = join, EnterWorldBudgetMs = budget, BackendUrl = backend };
         }
+    }
+
+    // A file from before the server list: its address and port are the one server, each falling back on its own.
+    private static ServerEntry ReadOldServer(JsonElement root, string source, List<string> lines)
+    {
+        var fallback = ClientConfig.DefaultServer;
+        var address = fallback.Address;
+        if (!root.TryGetProperty(Address, out var a) || a.ValueKind == JsonValueKind.Null)
+            lines.Add($"{source}: no {Address}; using {address}");
+        else if (TryAddress(a, out var text))
+            address = text;
+        else
+            lines.Add($"{source}: {Address} is not a host name or IP address; using {address}");
+
+        var port = fallback.Port;
+        if (!root.TryGetProperty(Port, out var p) || p.ValueKind == JsonValueKind.Null)
+            lines.Add($"{source}: no {Port}; using {port}");
+        else if (TryPort(p, out var value))
+            port = value;
+        else
+            lines.Add($"{source}: {Port} is not a port (1 to 65535); using {port}");
+        return fallback with { Address = address, Port = port };
+    }
+
+    // A bad entry is left out; a list with no usable entry is the one default server, so the select screen never shows empty.
+    private static IReadOnlyList<ServerEntry> ReadServers(JsonElement list, JsonElement root, string source, List<string> lines)
+    {
+        var fallback = ClientConfig.DefaultServer;
+        if (root.TryGetProperty(Address, out _) || root.TryGetProperty(Port, out _))
+            lines.Add($"{source}: {Address} and {Port} are ignored, {Servers} is set");
+        if (list.ValueKind != JsonValueKind.Array)
+        {
+            lines.Add($"{source}: {Servers} is not a list; using {fallback.Address}:{fallback.Port}");
+            return [fallback];
+        }
+        var servers = new List<ServerEntry>();
+        var index = 0;
+        foreach (var item in list.EnumerateArray())
+        {
+            index++;
+            var at = $"{source}: {Servers} entry {index}";
+            if (servers.Count == ClientConfig.MaxServers)
+            {
+                lines.Add($"{source}: {Servers} holds more than {ClientConfig.MaxServers} entries; the rest are left out");
+                break;
+            }
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                lines.Add($"{at} is not an object; left out");
+                continue;
+            }
+            if (!item.TryGetProperty(Address, out var a) || !TryAddress(a, out var address))
+            {
+                lines.Add($"{at}: {Address} is missing or not a host name or IP address; left out");
+                continue;
+            }
+            var port = fallback.Port;
+            if (!item.TryGetProperty(Port, out var p) || p.ValueKind == JsonValueKind.Null)
+                lines.Add($"{at}: no {Port}; using {port}");
+            else if (TryPort(p, out var value))
+                port = value;
+            else
+            {
+                lines.Add($"{at}: {Port} is not a port (1 to 65535); left out");
+                continue;
+            }
+            var name = item.TryGetProperty(Name, out var n) && n.ValueKind == JsonValueKind.String ? CleanName(n.GetString()) : "";
+            if (name.Length == 0)
+            {
+                name = $"Server {index}";
+                lines.Add($"{at}: no usable {Name}; using {name}");
+            }
+            servers.Add(new ServerEntry(name, address, port));
+        }
+        if (servers.Count > 0) return servers;
+        lines.Add($"{source}: {Servers} has no usable entry; using {fallback.Address}:{fallback.Port}");
+        return [fallback];
+    }
+
+    /// <summary>
+    /// A server name fit to show: control and format characters (line breaks, direction marks) removed, trimmed, and cut to
+    /// <see cref="ClientConfig.MaxServerNameLength"/> characters without splitting a character pair. Empty if nothing is left.
+    /// </summary>
+    public static string CleanName(string? text)
+    {
+        if (text is null) return "";
+        var kept = new System.Text.StringBuilder(text.Length);
+        foreach (var c in text)
+            if (!char.IsControl(c) && char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format) kept.Append(c);
+        var name = kept.ToString().Trim();
+        if (name.Length <= ClientConfig.MaxServerNameLength) return name;
+        var cut = char.IsHighSurrogate(name[ClientConfig.MaxServerNameLength - 1]) ? ClientConfig.MaxServerNameLength - 1 : ClientConfig.MaxServerNameLength;
+        return name[..cut].TrimEnd();
+    }
+
+    private static bool TryAddress(JsonElement value, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? address)
+    {
+        address = value.ValueKind == JsonValueKind.String && value.GetString()?.Trim() is { Length: > 0 and <= ClientConfig.MaxAddressLength } text
+                  && !text.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) ? text : null;
+        return address is not null;
+    }
+
+    private static bool TryPort(JsonElement value, out int port)
+    {
+        port = 0;
+        return value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out port) && port is >= 1 and <= 65535;
     }
 }

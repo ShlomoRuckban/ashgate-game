@@ -235,10 +235,10 @@ public sealed class LoginJoinBot : BotRoutine
                 if (!Guid.TryParse(Arg("--character"), out id) || !int.TryParse(Arg("--level"), out level)) ScenarioContext.SetupError("--character must be a guid and --level a number");
                 LoginSteps.Use(new FakeAccountService()).Seed(account, name, level, id: id);
                 var (host, port) = Server();
-                Connection(ctx).ConfiguredTargetForTest = (host, port);
+                LoginSteps.UseServer(ctx, port, host);
                 Connection(ctx).EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
-            }, "list the character in the fake account, and point Enter world at the server")
-            .At(1, ctx => LoginSteps.LogIn(ctx, account), "log in")
+            }, "list the character in the fake account, and the server on the server view")
+            .At(1, ctx => LoginSteps.LogIn(ctx, account), "log in and choose the server")
             .WaitUntil(1, "the select view shows the character with its item read done", ctx =>
                 Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected: { } selected } screen && selected.Id == id
                 && !screen.Summary.Text.Contains("reading"), NetSeconds, setup: true)

@@ -26,11 +26,40 @@ internal static class LoginSteps
         return fake;
     }
 
+    /// <summary>The name of the one server the scenarios list (<see cref="UseServer"/>).</summary>
+    public const string TestServerName = "Test town";
+
+    /// <summary>A join failure's text as the character view shows it for the test server.</summary>
+    public static string OnTestServer(string text) => LoginScreen.OnServer(new Online.Hosting.ServerEntry(TestServerName, "", 0), text);
+
+#if DEBUG
+    /// <summary>Lists one server, the test town at <paramref name="port"/>, on the server view (before it shows).</summary>
+    public static void UseServer(ScenarioContext ctx, int port, string host = "127.0.0.1") =>
+        (Online.WorldEntry.Connection(ctx.Tree) ?? throw new ScenarioSetupError("no OnlineConnection autoload")).ServersForTest =
+            [new Online.Hosting.ServerEntry(TestServerName, host, port)];
+#endif
+
+    /// <summary>Logs in, and once the server view shows (at once with an answering fake), picks the first server.</summary>
     public static void LogIn(ScenarioContext ctx, string name)
+    {
+        LogInOnly(ctx, name);
+        if (Screen(ctx) is { Shown: LoginScreen.View.Servers, Busy: false }) ChooseServer(ctx);
+    }
+
+    public static void LogInOnly(ScenarioContext ctx, string name)
     {
         var screen = Screen(ctx);
         screen.NameField.Text = name;
         Press(screen.LoginButton);
+    }
+
+    /// <summary>Selects server row <paramref name="index"/> and presses Choose server.</summary>
+    public static void ChooseServer(ScenarioContext ctx, int index = 0)
+    {
+        var screen = Screen(ctx);
+        screen.ServerList.Select(index);
+        screen.ServerList.EmitSignal(ItemList.SignalName.ItemSelected, index);
+        Press(screen.ChooseServerButton);
     }
 
     public static void Create(ScenarioContext ctx, string name)
@@ -177,7 +206,8 @@ public sealed class LoginUnauthorizedScenario : Scenario
         .End(19);
 }
 
-/// <summary>A second login press (and Enter in the name field) while a login is out sends no second call.</summary>
+/// <summary>A second login press (and Enter in the name field) while a login is out sends no second call, and a second
+/// Choose server press (or a row activation) while the list read is out sends no second list read.</summary>
 public sealed class LoginSingleCallScenario : Scenario
 {
     private FakeAccountService _fake = new();
@@ -201,10 +231,24 @@ public sealed class LoginSingleCallScenario : Scenario
             _fake.Calls(FakeAccountService.Login) == 1 && _fake.Waiting(FakeAccountService.Login) == 1
             && LoginSteps.Screen(ctx) is { Busy: true, Shown: LoginScreen.View.Login, LoginButton.Disabled: true })
         .At(5, _ => _fake.Release(FakeAccountService.Login), "let the login answer")
-        .Check(8, "the one login landed on the select view", ctx =>
-            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false }
-            && _fake.Calls(FakeAccountService.Login) == 1 && _fake.Calls(FakeAccountService.List) == 1)
-        .End(9);
+        .Check(8, "the one login landed on the server view, with no list read yet", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Servers, Busy: false }
+            && _fake.Calls(FakeAccountService.Login) == 1 && _fake.Calls(FakeAccountService.List) == 0)
+        .At(9, _ => _fake.Hold(FakeAccountService.List), "hold list reads")
+        .At(9, ctx => LoginSteps.ChooseServer(ctx), "choose the server")
+        .At(10, ctx =>
+        {
+            var screen = LoginSteps.Screen(ctx);
+            LoginSteps.Press(screen.ChooseServerButton);
+            screen.ServerList.EmitSignal(ItemList.SignalName.ItemActivated, 0);
+        }, "press Choose server again and activate the row while the list read is out")
+        .Check(12, "one list read is out, Choose server is disabled, still on the server view", ctx =>
+            _fake.Calls(FakeAccountService.List) == 1 && _fake.Waiting(FakeAccountService.List) == 1
+            && LoginSteps.Screen(ctx) is { Busy: true, Shown: LoginScreen.View.Servers, ChooseServerButton.Disabled: true })
+        .At(13, _ => _fake.Release(FakeAccountService.List), "let the list answer")
+        .Check(16, "the one list read landed on the character view", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false } && _fake.Calls(FakeAccountService.List) == 1)
+        .End(17);
 }
 
 /// <summary>The debug build's offline button opens the test room. It does nothing while a login is out; a call out
@@ -233,6 +277,9 @@ public sealed class LoginOfflineRoomScenario : Scenario
             _fake.Hold(FakeAccountService.Items);
             _fake.Release(FakeAccountService.Login);
         }, "hold item reads and let the login answer")
+        .Check(8, "on the server view, with the offline button there and enabled", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Servers, Busy: false, OfflineButton: { Visible: true, Disabled: false } })
+        .At(8, ctx => LoginSteps.ChooseServer(ctx), "choose the server")
         .Check(9, "on the select view with Hero's item read out", ctx =>
             LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, OfflineButton.Disabled: false }
             && _fake.Waiting(FakeAccountService.Items) == 1)
@@ -257,8 +304,9 @@ public sealed class LoginOfflineRoomScenario : Scenario
 }
 
 /// <summary>
-/// The Enter that submits the login, held: its key repeats reach the character list once it has focus, and none of them
-/// enters the world (Godot's ItemList activates on repeats too), well past the activation grace.
+/// The Enter that submits the login, held: its key repeats reach the server list once it has focus, and none of them picks
+/// the server (Godot's ItemList activates on repeats too), well past the activation grace, so no list read starts. A fresh
+/// Enter picks it; that Enter held, its repeats reach the character list, and none of them enters the world.
 /// </summary>
 public sealed class LoginHeldEnterNoJoinScenario : Scenario
 {
@@ -274,11 +322,17 @@ public sealed class LoginHeldEnterNoJoinScenario : Scenario
 
     public override void Build(ScenarioScript s)
     {
-        s.At(0, _ =>
+        s.At(0, ctx =>
             {
                 _fake = LoginSteps.Use(new FakeAccountService());
                 _fake.Seed("tester", "Hero");
-            }, "use the fake backend, answering at once")
+#if DEBUG
+                // No town listens there, so a join ends as a failed connect.
+                LoginSteps.UseServer(ctx, ServerProcess.FreeUdpPort());
+                Connection(ctx).AnswerTimeoutMs = 500;
+                Connection(ctx).EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
+#endif
+            }, "use the fake backend, answering at once; list one server at a closed port")
             .At(1, ctx =>
             {
                 var screen = LoginSteps.Screen(ctx);
@@ -286,43 +340,47 @@ public sealed class LoginHeldEnterNoJoinScenario : Scenario
                 screen.NameField.GrabFocus();
             }, "type the account name")
             .At(2, _ => Enter(true, false), "press Enter in the name box")
-            .WaitUntil(2, "the select view shows Hero with the list focused", ctx =>
-                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected.Name: "Hero" } screen
-                && ctx.Tree.Root.GetViewport().GuiGetFocusOwner() == screen.CharacterList, 5, setup: true)
-            .Check(3, "the connection is idle before the repeats", ctx => Connection(ctx).Status == Online.ConnectionStatus.Idle);
+            .WaitUntil(2, "the server view shows with the server list focused", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Servers, Busy: false, Servers.Count: 1 } screen
+                && ctx.Tree.Root.GetViewport().GuiGetFocusOwner() == screen.ServerList, 5, setup: true);
         for (var i = 0; i < 30; i++) s.At(4 + 2 * i, _ => Enter(true, true), "a key repeat of the held Enter");
         s.At(64, _ => Enter(false, false), "release Enter")
-            .Check(66, "no join: not joining, not busy, still on the select view", ctx =>
-                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null })
-            .Check(66, "no connect was attempted", ctx => Connection(ctx).Status == Online.ConnectionStatus.Idle)
+            .Check(66, "no pick: still on the server view, not busy, and no list read started", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Servers, Busy: false, Server: null } && _fake.Calls(FakeAccountService.List) == 0)
             .Check(66, "the login ran once", _ => _fake.Calls(FakeAccountService.Login) == 1)
-            .At(67, ctx =>
-            {
-                var connection = Connection(ctx);
-                connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
-                connection.AnswerTimeoutMs = 500;
-                connection.EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
-            }, "point Enter world at a closed port")
-            .At(68, _ => Enter(true, false), "a fresh Enter press")
-            .At(69, _ => Enter(false, false), "release it")
-            .Check(69, "the fresh press enters the world as Hero", ctx => LoginSteps.Screen(ctx).Joining?.Name == "Hero")
-            .WaitUntil(70, "that join failed to connect and the list is unlocked", ctx => JoinFailed(ctx), 20)
-            .At(71, ctx => DoubleClickRow0(ctx, false), "click Hero's row")
-            .At(72, ctx => DoubleClickRow0(ctx, true), "double-click Hero's row")
-            .Check(73, "the double-click enters the world as Hero", ctx => LoginSteps.Screen(ctx).Joining?.Name == "Hero")
-            .WaitUntil(74, "that join failed to connect too", ctx => JoinFailed(ctx), 20)
-            .End(75);
+            .At(67, _ => Enter(true, false), "a fresh Enter press, held")
+            .Check(68, "the fresh press picked the server: the character view shows Hero", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected.Name: "Hero", Server.Name: LoginSteps.TestServerName }
+                && _fake.Calls(FakeAccountService.List) == 1)
+            .WaitUntil(68, "the character list has focus", ctx =>
+                ctx.Tree.Root.GetViewport().GuiGetFocusOwner() == LoginSteps.Screen(ctx).CharacterList, 5, setup: true)
+            .Check(69, "the connection is idle before the repeats", ctx => Connection(ctx).Status == Online.ConnectionStatus.Idle);
+        for (var i = 0; i < 30; i++) s.At(70 + 2 * i, _ => Enter(true, true), "a key repeat of the held Enter");
+        s.At(130, _ => Enter(false, false), "release Enter")
+            .Check(132, "no join: not joining, not busy, still on the select view", ctx =>
+                LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null })
+            .Check(132, "no connect was attempted", ctx => Connection(ctx).Status == Online.ConnectionStatus.Idle)
+            .At(134, _ => Enter(true, false), "a fresh Enter press")
+            .At(135, _ => Enter(false, false), "release it")
+            .Check(135, "the fresh press enters the world as Hero", ctx => LoginSteps.Screen(ctx).Joining?.Name == "Hero")
+            .WaitUntil(136, "that join failed to connect and the list is unlocked", ctx => JoinFailed(ctx), 20)
+            .At(137, ctx => DoubleClickRow0(ctx, false), "click Hero's row")
+            .At(138, ctx => DoubleClickRow0(ctx, true), "double-click Hero's row")
+            .Check(139, "the double-click enters the world as Hero", ctx => LoginSteps.Screen(ctx).Joining?.Name == "Hero")
+            .WaitUntil(140, "that join failed to connect too", ctx => JoinFailed(ctx), 20)
+            .End(141);
     }
 
     private static bool JoinFailed(ScenarioContext ctx) =>
         LoginSteps.Screen(ctx) is { Busy: false, Joining: null } screen
-        && screen.SelectMessage.Text == Online.Sessions.ConnectionText.CouldNotConnect
+        && screen.SelectMessage.Text == LoginSteps.OnTestServer(Online.Sessions.ConnectionText.CouldNotConnect)
         && screen.CharacterList.MouseFilter == Control.MouseFilterEnum.Stop;
 
     // A press and release at the middle of row 0; the second press of a double-click carries DoubleClick.
-    public static void DoubleClickRow0(ScenarioContext ctx, bool doubleClick)
+    public static void DoubleClickRow0(ScenarioContext ctx, bool doubleClick) => DoubleClickRow0(LoginSteps.Screen(ctx).CharacterList, doubleClick);
+
+    public static void DoubleClickRow0(ItemList list, bool doubleClick)
     {
-        var list = LoginSteps.Screen(ctx).CharacterList;
         var at = list.GetGlobalTransformWithCanvas() * list.GetItemRect(0).GetCenter();
         Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = true, DoubleClick = doubleClick, Position = at, GlobalPosition = at });
         Input.ParseInputEvent(new InputEventMouseButton { ButtonIndex = MouseButton.Left, Pressed = false, Position = at, GlobalPosition = at });
@@ -367,14 +425,18 @@ public sealed class LoginItemReadsScenario : Scenario
     private static ItemState Item(long id, string definition, int level) => new(id, definition, BackendRarity.Rare, level, 1);
 
     public override void Build(ScenarioScript s) => s
-        .At(0, _ =>
+        .At(0, ctx =>
         {
             _fake = LoginSteps.Use(new FakeAccountService());
             _fake.Seed("tester", "Hero", level: 7, advancedClass: "BranchA", items: new ItemStateResponse(
                 [], [new EquipmentSlotState("weapon", Item(1, "gear.worn_sword", 3)), new EquipmentSlotState("off_hand", Item(2, "gear.worn_shield", 0))],
                 [], [new ChestState([]), new ChestState([])], null, 3));
             _fake.Seed("tester", "Alt");
-        }, "use the fake backend: Hero (level 7, branch A, two worn items, two chests) and Alt")
+#if DEBUG
+            // No town listens there, so the join ends as a failed connect.
+            LoginSteps.UseServer(ctx, ServerProcess.FreeUdpPort());
+#endif
+        }, "use the fake backend: Hero (level 7, branch A, two worn items, two chests) and Alt; list one server at a closed port")
         .At(1, ctx => LoginSteps.LogIn(ctx, "tester"), "log in")
         .Check(3, "Hero's line and item summary come from one item read", ctx =>
             LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select } screen
@@ -393,9 +455,7 @@ public sealed class LoginItemReadsScenario : Scenario
         .At(17, ctx =>
         {
 #if DEBUG
-            // No town listens there, so the join ends as a failed connect.
             var connection = Online.WorldEntry.Connection(ctx.Tree)!;
-            connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
             connection.AnswerTimeoutMs = 500;
             connection.EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
 #endif
@@ -408,15 +468,17 @@ public sealed class LoginItemReadsScenario : Scenario
             && _fake.Cancelled(FakeAccountService.Items) == 1 && _fake.Waiting(FakeAccountService.Items) == 0)
         .At(19, _ => _fake.Release(FakeAccountService.Items), "release item reads")
         .WaitUntil(19, "the join ended: the town couldn't be reached", ctx =>
-            LoginSteps.Screen(ctx) is { Busy: false, Joining: null } screen && screen.SelectMessage.Text == Online.Sessions.ConnectionText.CouldNotConnect, 20)
+            LoginSteps.Screen(ctx) is { Busy: false, Joining: null } screen
+            && screen.SelectMessage.Text == LoginSteps.OnTestServer(Online.Sessions.ConnectionText.CouldNotConnect), 20)
         .Check(80, "no item read after Enter world, the cancelled one says it wasn't read, and the list is unlocked", ctx =>
             _fake.Calls(FakeAccountService.Items) == 2 && LoginSteps.Screen(ctx).Summary.Text == "Alt: items not read."
             && LoginSteps.Screen(ctx).CharacterList.MouseFilter == Control.MouseFilterEnum.Stop)
         .End(80);
 }
 
-/// <summary>After a login (by Enter in the name field) the select view has keyboard focus: the character list when
-/// there are characters, else the new name field.</summary>
+/// <summary>After a login (by Enter in the name field) the server view has keyboard focus on the server list, its one
+/// server selected; after the pick the character view has it: the character list when there are characters, else the new
+/// name field. Back to servers keeps the login; Log out on either view returns to the login view.</summary>
 public sealed class LoginSelectFocusScenario : Scenario
 {
     private FakeAccountService _fake = new();
@@ -440,15 +502,28 @@ public sealed class LoginSelectFocusScenario : Scenario
         }, "use the fake backend: tester has Hero, empty has none")
         .Check(2, "the name field has focus on the login view", ctx => Focus(ctx) == LoginSteps.Screen(ctx).NameField)
         .At(3, ctx => Enter(ctx, "tester"), "log in as tester with Enter")
-        .Check(5, "the character list has focus", ctx =>
+        .Check(5, "the server list has focus, with its one server selected", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Servers, SelectedServer: not null, ChooseServerButton.Disabled: false } screen
+            && Focus(ctx) == screen.ServerList)
+        .At(5, ctx => LoginSteps.ChooseServer(ctx), "choose the server")
+        .Check(7, "the character list has focus", ctx =>
             LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select } screen && Focus(ctx) == screen.CharacterList)
-        .At(6, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).LogoutButton), "log out")
-        .Check(8, "back on the login view, the name field has focus", ctx =>
-            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login } screen && Focus(ctx) == screen.NameField)
-        .At(9, ctx => Enter(ctx, "empty"), "log in as empty (no characters) with Enter")
-        .Check(11, "the new name field has focus", ctx =>
+        .At(8, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).BackToServersButton), "back to the servers")
+        .Check(10, "the server list has focus again, still logged in", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Servers } screen && Focus(ctx) == screen.ServerList
+            && _fake.Calls(FakeAccountService.Logout) == 0 && _fake.Account is not null)
+        .At(11, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).ServersLogoutButton), "log out from the server view")
+        .Check(13, "back on the login view, logged out, the name field has focus", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login } screen && Focus(ctx) == screen.NameField
+            && screen.LoginMessage.Text == "Logged out." && _fake.Calls(FakeAccountService.Logout) == 1 && _fake.Account is null)
+        .At(14, ctx => Enter(ctx, "empty"), "log in as empty (no characters) with Enter")
+        .At(16, ctx => LoginSteps.ChooseServer(ctx), "choose the server")
+        .Check(18, "the new name field has focus", ctx =>
             LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Characters.Count: 0 } screen && Focus(ctx) == screen.NewNameField)
-        .End(12);
+        .At(19, ctx => LoginSteps.Press(LoginSteps.Screen(ctx).LogoutButton), "log out from the character view")
+        .Check(21, "back on the login view, the name field has focus", ctx =>
+            LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Login } screen && Focus(ctx) == screen.NameField)
+        .End(22);
 }
 
 /// <summary>A create whose answer was lost, with the list re-read failing too: creating the same name again answers
@@ -812,7 +887,7 @@ public sealed class LoginLiveBackendScenario : Scenario
     // A wall-clock budget, not game time: each frame sleeps 10 ms while a call is out, so about 60 s for the whole check.
     private const int Frames = 6000;
 
-    private enum Phase { LogIn, Create, Delete, Confirm, LogOut, Done }
+    private enum Phase { LogIn, Server, Create, Delete, Confirm, LogOut, Done }
 
     private Phase _phase;
     private string _character = "";
@@ -853,7 +928,8 @@ public sealed class LoginLiveBackendScenario : Scenario
             ctx.Log($"live check: {_phase}");
             switch (_phase)
             {
-                case Phase.LogIn: LoginSteps.LogIn(ctx, account); break;
+                case Phase.LogIn: LoginSteps.LogInOnly(ctx, account); break;
+                case Phase.Server: LoginSteps.ChooseServer(ctx); break;
                 case Phase.Create: LoginSteps.Create(ctx, _character); break;
                 case Phase.Delete:
                     LoginSteps.Select(ctx, System.Array.IndexOf(LoginSteps.Names(ctx), _character));
@@ -866,7 +942,8 @@ public sealed class LoginLiveBackendScenario : Scenario
         }
         var reached = _phase switch
         {
-            Phase.LogIn => screen.Shown == LoginScreen.View.Select,
+            Phase.LogIn => screen.Shown == LoginScreen.View.Servers,
+            Phase.Server => screen.Shown == LoginScreen.View.Select,
             Phase.Create => LoginSteps.Names(ctx).Contains(_character) && screen.SelectMessage.Text == $"{_character} was created.",
             Phase.Delete => screen.ConfirmingDelete,
             Phase.Confirm => !LoginSteps.Names(ctx).Contains(_character) && screen.SelectMessage.Text == $"{_character} was deleted.",
@@ -874,7 +951,7 @@ public sealed class LoginLiveBackendScenario : Scenario
             _ => true,
         };
         if (!reached)
-            ScenarioContext.Fail($"live check: {_phase} ended without its result (login: '{screen.LoginMessage.Text}', select: '{screen.SelectMessage.Text}')");
+            ScenarioContext.Fail($"live check: {_phase} ended without its result (login: '{screen.LoginMessage.Text}', servers: '{screen.ServersMessage.Text}', select: '{screen.SelectMessage.Text}')");
         ctx.Log($"live check: {_phase} done");
         _phase++;
         _sent = false;

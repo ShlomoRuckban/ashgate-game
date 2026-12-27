@@ -8,8 +8,10 @@ using Godot;
 namespace Ashgate.Login;
 
 /// <summary>
-/// The boot screens (in <c>Main.tscn</c>): dev login by name, then the account's characters with create, delete (after a
-/// confirm) and Enter world. Talks only to <see cref="AccountHost.Service"/>. One user action is out at a time (a press
+/// The boot screens (in <c>Main.tscn</c>, design.md "Connection flow"): dev login by name, then the server select view
+/// (the servers in <c>user://online.json</c>, shown even with one), then the account's characters with create, delete
+/// (after a confirm) and Enter world, which joins the picked server's town. The character list is read each time the
+/// character view opens. Talks only to <see cref="AccountHost.Service"/>. One user action is out at a time (a press
 /// while one is out does nothing); item reads for the selected character run beside it, the newest replacing the last.
 /// Every call is cancelled when the view changes or the screen leaves the tree, and the cancellation is caught.
 /// An <see cref="BackendFailure.Unauthorized"/> answer returns to the login view; logout returns there whatever it answers.
@@ -27,7 +29,10 @@ public partial class LoginScreen : CanvasLayer
 
     public const string EnteringPrefix = "Entering the world as ";
 
-    public enum View { Login, Select }
+    public enum View { Login, Servers, Select }
+
+    /// <summary>A join failure as the character view shows it: named after the server, so a dead server in a list is clear.</summary>
+    public static string OnServer(Online.Hosting.ServerEntry server, string text) => $"{server.Name}: {text}";
 
     public View Shown { get; private set; } = View.Login;
 
@@ -41,8 +46,9 @@ public partial class LoginScreen : CanvasLayer
     public const double DefaultActivationGraceSeconds = 0.3;
 
     /// <summary>
-    /// How long after the select view shows a double-click or Enter on the list is ignored, so the click or Enter that sent
-    /// the login can't also enter the world (key repeats never do). Counted from frame deltas.
+    /// How long after the server or character view shows a double-click or Enter on its list is ignored, so the click or
+    /// Enter that sent the login (or picked the server) can't also pick a server or enter the world (key repeats never do).
+    /// Counted from frame deltas.
     /// </summary>
     [Export] public double ActivationGraceSeconds { get; set; } = DefaultActivationGraceSeconds;
 
@@ -88,6 +94,35 @@ public partial class LoginScreen : CanvasLayer
     private bool _inputEcho;
     private bool _inputDoubleClick;
     private bool _listClickedFirst;
+    private bool _serverListClickedFirst;
+    private List<Online.Hosting.ServerEntry> _servers = [];
+    private Online.Hosting.ServerEntry? _server;
+
+    /// <summary>The servers the server view lists, in list order.</summary>
+    public IReadOnlyList<Online.Hosting.ServerEntry> Servers => _servers;
+
+    /// <summary>The server picked on the server view, whose town Enter world joins; null before a pick.</summary>
+    public Online.Hosting.ServerEntry? Server => _server;
+
+    public Online.Hosting.ServerEntry? SelectedServer =>
+        ServerList.GetSelectedItems() is [var i] && i < _servers.Count ? _servers[i] : null;
+
+#if DEBUG
+    /// <summary>Test only: the server the next attempt of the join that is out connects to.</summary>
+    public void UseServerForTest(Online.Hosting.ServerEntry server) => _server = server;
+#endif
+
+    public Label ServersAccountLabel { get; } = new() { Name = "ServersAccountLabel" };
+    public ItemList ServerList { get; } = new() { Name = "ServerList", CustomMinimumSize = new Vector2(360, 120) };
+    public Button ChooseServerButton { get; } = new() { Name = "ChooseServerButton", Text = "Choose server" };
+    public Button ServersLogoutButton { get; } = new() { Name = "ServersLogoutButton", Text = "Log out" };
+    public Label ServersMessage { get; } = new() { Name = "ServersMessage", AutowrapMode = TextServer.AutowrapMode.WordSmart };
+
+    /// <summary>On the character view: the picked server's name.</summary>
+    public Label ServerLabel { get; } = new() { Name = "ServerLabel" };
+
+    /// <summary>Back to the server view, still logged in; also ends a join that is out.</summary>
+    public Button BackToServersButton { get; } = new() { Name = "BackToServersButton", Text = "Back to servers" };
 
     public LineEdit NameField { get; } = new() { Name = "NameField", PlaceholderText = "Account name", MaxLength = 16 };
     public Button LoginButton { get; } = new() { Name = "LoginButton", Text = "Log in" };
@@ -122,6 +157,7 @@ public partial class LoginScreen : CanvasLayer
     public bool ConfirmingDelete => _confirmRow.Visible;
 
     private readonly Control _loginView = new() { Name = "LoginView" };
+    private readonly Control _serversView = new() { Name = "ServersView" };
     private readonly Control _selectView = new() { Name = "SelectView" };
     private readonly HBoxContainer _confirmRow = new() { Name = "ConfirmRow", Visible = false };
     private List<CharacterResponse> _characters = [];
@@ -167,18 +203,24 @@ public partial class LoginScreen : CanvasLayer
         ShowLogin("");
         Input.MouseMode = Input.MouseModeEnum.Visible;
         GD.Print($"[login] login screen ready (offline test room button: {(OfflineButton is null ? "no" : "yes")})");
-        if (Online.WorldEntry.TakeReturn() is { } back) Returned(back.Message, back.Logout, back.CharacterId);
+        if (Online.WorldEntry.TakeReturn() is { } back) Returned(back.Message, back.Logout, back.CharacterId, back.Server);
         // Worked out here, behind the screen, instead of at the first connect (a hitch of about 9 frames). Scenario runs skip
         // it: each one boots this screen, and the ones that connect work it out then.
         else if (!Testing.ScenarioRunner.IsTestRun) Callable.From(() => _ = Online.DataVersion.Current).CallDeferred();
     }
 
-    // Back from the town: logged out, or still logged in with the list read again and the character just played selected.
-    private async void Returned(string message, bool logout, Guid? played)
+    // Back from the town: logged out, or still logged in on the server played on, with the list read again and the
+    // character just played selected.
+    private async void Returned(string message, bool logout, Guid? played, Online.Hosting.ServerEntry? server)
     {
         if (Service.Account is null)
         {
             ShowLogin(message);
+            return;
+        }
+        if (!logout && server is null)
+        {
+            ShowServers(Service.Account, message);
             return;
         }
         var ct = _viewCts.Token;
@@ -204,6 +246,7 @@ public partial class LoginScreen : CanvasLayer
                 ShowLogin(list.Failure == BackendFailure.Unauthorized ? LogInAgainText : $"{message} {FailureText(list.Failure)}");
                 return;
             }
+            _server = server;
             ShowSelect(Service.Account!, list.Value!, played);
             SelectMessage.Text = message;
         }
@@ -256,14 +299,37 @@ public partial class LoginScreen : CanvasLayer
         FocusLater(NameField, View.Login);
     }
 
+    // The list is read from the file each time, so an edited file shows without a restart; the last pick stays selected.
+    private void ShowServers(AccountResponse account, string message = "")
+    {
+        SwitchView(View.Servers);
+        _characters = [];
+        CharacterList.Clear();
+        ServersAccountLabel.Text = $"Account: {account.Name}";
+        ServersMessage.Text = message;
+        _serverListClickedFirst = false;
+        StartGrace();
+        _servers = [.. Online.WorldEntry.Connection(GetTree())?.ReadServers() ?? new Online.Hosting.ClientConfig().Servers];
+        ServerList.Clear();
+        foreach (var s in _servers) ServerList.AddItem(s.Name);
+        var index = _server is { } last ? _servers.IndexOf(last) : -1;
+        ServerList.Select(Math.Max(index, 0));
+        UpdateButtons();
+        FocusLater(ServerList, View.Servers);
+    }
+
+    private void StartGrace() =>
+        _activationGraceLeft = double.IsFinite(ActivationGraceSeconds) && ActivationGraceSeconds >= 0 ? ActivationGraceSeconds : DefaultActivationGraceSeconds;
+
     private void ShowSelect(AccountResponse account, IReadOnlyList<CharacterResponse> characters, Guid? select = null)
     {
         SwitchView(View.Select);
         AccountLabel.Text = $"Account: {account.Name}";
+        ServerLabel.Text = $"Server: {_server?.Name}";
         SelectMessage.Text = "";
         _goneRefreshed.Clear();
         _listClickedFirst = false;
-        _activationGraceLeft = double.IsFinite(ActivationGraceSeconds) && ActivationGraceSeconds >= 0 ? ActivationGraceSeconds : DefaultActivationGraceSeconds;
+        StartGrace();
         FillList(characters, select);
         FocusLater(_characters.Count > 0 ? CharacterList : NewNameField, View.Select);
     }
@@ -286,6 +352,7 @@ public partial class LoginScreen : CanvasLayer
         _viewCts = new CancellationTokenSource();
         Shown = view;
         _loginView.Visible = view == View.Login;
+        _serversView.Visible = view == View.Servers;
         _selectView.Visible = view == View.Select;
         HideConfirm();
         if (_join is not null) EndJoin("");
@@ -316,18 +383,8 @@ public partial class LoginScreen : CanvasLayer
                 };
                 return;
             }
-            // The account and its characters are read only from answers that came back.
-            var list = await Service.ListCharactersAsync(ct);
-            if (ct.IsCancellationRequested) return;
-            if (!list.IsOk)
-            {
-                Log("list", list);
-                LoginMessage.Text = list.Failure == BackendFailure.Unauthorized
-                    ? LogInAgainText
-                    : $"Logged in, but the characters couldn't be read. {FailureText(list.Failure)}";
-                return;
-            }
-            ShowSelect(login.Value!, list.Value!);
+            // The account is read only from the answer that came back.
+            ShowServers(login.Value!);
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException) // the service may be disposed at exit first
         {
@@ -336,6 +393,59 @@ public partial class LoginScreen : CanvasLayer
         {
             if (!ct.IsCancellationRequested) SetBusy(false);
         }
+    }
+
+    // The characters are the same on every server: the pick only says whose town Enter world joins. The list is read here,
+    // when the character view opens, so a character deleted elsewhere isn't listed stale and an expired session shows.
+    private async void OnChooseServerPressed()
+    {
+        if (Busy || Shown != View.Servers || SelectedServer is not { } server || Service.Account is not { } account) return;
+        var ct = _viewCts.Token;
+        SetBusy(true);
+        ServersMessage.Text = "Reading characters...";
+        try
+        {
+            var list = await Service.ListCharactersAsync(ct);
+            if (ct.IsCancellationRequested) return;
+            if (!list.IsOk)
+            {
+                Log("list", list);
+                if (list.Failure == BackendFailure.Unauthorized) ShowLogin(LogInAgainText);
+                else ServersMessage.Text = $"The characters couldn't be read. {FailureText(list.Failure)}";
+                return;
+            }
+            _server = server;
+            GD.Print($"[login] server picked: entry {_servers.IndexOf(server) + 1} of {_servers.Count}");
+            ShowSelect(account, list.Value!);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested) SetBusy(false);
+        }
+    }
+
+    private void OnServerActivated(long index)
+    {
+        // The same guards as the character list's: no key repeat, no double-click whose first click came before the view, no
+        // activation inside the grace.
+        if (_inputEcho || (_inputDoubleClick && !_serverListClickedFirst) || _activationGraceLeft > 0 || Busy || index < 0 || index >= _servers.Count
+            || SelectedServer != _servers[(int)index]) return;
+        OnChooseServerPressed();
+    }
+
+    // Still logged in: the characters are the account's on every server. Ends a join that is out (SwitchView).
+    private void OnBackToServersPressed()
+    {
+        if (Shown != View.Select || (Busy && _join is null)) return;
+        if (Service.Account is not { } account)
+        {
+            ShowLogin(LogInAgainText);
+            return;
+        }
+        ShowServers(account);
     }
 
     private async void OnCreatePressed()
@@ -458,6 +568,12 @@ public partial class LoginScreen : CanvasLayer
             ShowLogin(LogInAgainText);
             return;
         }
+        if (_server is null)
+        {
+            if (Service.Account is { } account) ShowServers(account);
+            else ShowLogin(LogInAgainText);
+            return;
+        }
         if (Online.WorldEntry.Connection(GetTree()) is not { } connection)
         {
             GD.PushError($"[login] no connection node at {Online.WorldEntry.ConnectionPath}");
@@ -474,7 +590,7 @@ public partial class LoginScreen : CanvasLayer
         SetBusy(true);
         SelectMessage.Text = $"{EnteringPrefix}{character.Name}...";
         GD.Print($"[login] entering the world as character {character.Id}");
-        connection.ConnectConfigured();
+        connection.Connect(_server);
         // Read after the connect, which reads the client config; the retries' later reads don't change it.
         _joinBudget = new Online.Sessions.JoinBudget(connection.EnterWorldBudgetMs);
     }
@@ -483,7 +599,7 @@ public partial class LoginScreen : CanvasLayer
     // stops the town from loading.
     private void StepJoin(double delta)
     {
-        if (Online.WorldEntry.Connection(GetTree()) is not { } connection || _join is not { } character)
+        if (Online.WorldEntry.Connection(GetTree()) is not { } connection || _join is not { } character || _server is not { } server)
         {
             EndJoin("The game can't connect to the town.");
             return;
@@ -494,7 +610,7 @@ public partial class LoginScreen : CanvasLayer
             GD.Print($"[login] Enter world gave up after {_joinBudget.TotalSeconds:0.###} s, on attempt {_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts}{(_retryIn > 0 ? " (waiting to try again)" : "")}");
             // Connected with the join not sent yet: neither an earlier failure nor the town explains the wait.
             var reason = connection.Status == Online.ConnectionStatus.Connected && !_joinAsked ? null : _lastJoinFailure;
-            EndJoin(Online.Sessions.ConnectionText.GaveUp(reason, _joinBudget.TotalSeconds));
+            EndJoin(OnServer(server, Online.Sessions.ConnectionText.GaveUp(reason, _joinBudget.TotalSeconds)));
             return;
         }
         if (_retryIn > 0)
@@ -504,7 +620,7 @@ public partial class LoginScreen : CanvasLayer
             _retryIn = 0;
             _joinAsked = false;
             GD.Print($"[login] entering the world as character {character.Id}, attempt {_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts}");
-            connection.ConnectConfigured();
+            connection.Connect(server);
             return;
         }
         if (connection.JoinResult is { Joined: false } refused)
@@ -534,7 +650,7 @@ public partial class LoginScreen : CanvasLayer
                 var tree = GetTree();
                 _join = null;
                 _joinToken = null;
-                if (!Online.WorldEntry.Enter(tree, joined, items, skills, out var problem))
+                if (!Online.WorldEntry.Enter(tree, server, joined, items, skills, out var problem))
                 {
                     GD.PushError($"[login] the town can't be shown: {problem}");
                     EndJoin("The town can't be shown. Try again.");
@@ -549,7 +665,7 @@ public partial class LoginScreen : CanvasLayer
                     RetryLater(connection, character, text);
                     return;
                 }
-                EndJoin(text);
+                EndJoin(OnServer(server, text));
                 return;
         }
     }
@@ -571,7 +687,7 @@ public partial class LoginScreen : CanvasLayer
         _retryIn = Online.Sessions.JoinRetry.DelayAfter(_joinAttempt);
         _joinAttempt++;
         _lastJoinFailure = why;
-        SelectMessage.Text = $"{why} Trying again ({_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts})...";
+        SelectMessage.Text = OnServer(_server!, $"{why} Trying again ({_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts})...");
     }
 
     private void JoinRefused(CharacterResponse character, Online.Protocol.JoinRefusal refusal)
@@ -590,7 +706,7 @@ public partial class LoginScreen : CanvasLayer
                 _ = RefreshAfterGone(_viewCts.Token);
                 return;
             default:
-                EndJoin(Online.Sessions.ConnectionText.JoinRefused(refusal));
+                EndJoin(OnServer(_server!, Online.Sessions.ConnectionText.JoinRefused(refusal)));
                 return;
         }
     }
@@ -642,11 +758,13 @@ public partial class LoginScreen : CanvasLayer
             return;
         }
         _inputDoubleClick = press.DoubleClick;
-        if (!press.DoubleClick) _listClickedFirst = OnList(press.Position);
+        if (press.DoubleClick) return;
+        _listClickedFirst = On(CharacterList, press.Position);
+        _serverListClickedFirst = On(ServerList, press.Position);
     }
 
-    private bool OnList(Vector2 viewportPosition) =>
-        new Rect2(Vector2.Zero, CharacterList.Size).HasPoint(CharacterList.GetGlobalTransformWithCanvas().AffineInverse() * viewportPosition);
+    private static bool On(Control control, Vector2 viewportPosition) => control.IsVisibleInTree()
+        && new Rect2(Vector2.Zero, control.Size).HasPoint(control.GetGlobalTransformWithCanvas().AffineInverse() * viewportPosition);
 
     private void OnCharacterActivated(long index)
     {
@@ -663,12 +781,15 @@ public partial class LoginScreen : CanvasLayer
         UpdateButtons();
     }
 
+    // The message line of the view shown, for the calls both logged-in views make.
+    private Label MessageLine => Shown == View.Servers ? ServersMessage : SelectMessage;
+
     private async void OnLogoutPressed()
     {
-        if (Busy || Shown != View.Select) return;
+        if (Busy || Shown == View.Login) return;
         var ct = _viewCts.Token;
         SetBusy(true);
-        SelectMessage.Text = "Logging out...";
+        MessageLine.Text = "Logging out...";
         try
         {
             var result = await Service.LogoutAsync(ct);
@@ -691,12 +812,12 @@ public partial class LoginScreen : CanvasLayer
     private async void OnOfflinePressed()
     {
         if (Busy) return; // a login still out would leave the service logged in behind the test room
-        // From the select view, the session is logged out first: the test room never plays online, so it holds none.
-        if (Shown == View.Select && Service.Account is not null)
+        // From the server or character view, the session is logged out first: the test room never plays online, so it holds none.
+        if (Shown != View.Login && Service.Account is not null)
         {
             var ct = _viewCts.Token;
             SetBusy(true);
-            SelectMessage.Text = "Logging out...";
+            MessageLine.Text = "Logging out...";
             try
             {
                 var result = await Service.LogoutAsync(ct);
@@ -902,6 +1023,10 @@ public partial class LoginScreen : CanvasLayer
         EnterWorldButton.Disabled = Busy || none;
         DeleteButton.Disabled = Busy || none || ConfirmingDelete;
         ConfirmDeleteButton.Disabled = Busy;
+        ChooseServerButton.Disabled = Busy || SelectedServer is null;
+        ServersLogoutButton.Disabled = Busy;
+        // A join may wait on a dead server for long: going back ends it.
+        BackToServersButton.Disabled = Busy && _join is null;
         if (OfflineButton is not null) OfflineButton.Disabled = Busy;
     }
 
@@ -942,7 +1067,7 @@ public partial class LoginScreen : CanvasLayer
         back.SetAnchorsPreset(Control.LayoutPreset.FullRect);
         AddChild(back);
 
-        foreach (var view in new[] { _loginView, _selectView })
+        foreach (var view in new[] { _loginView, _serversView, _selectView })
         {
             view.SetAnchorsPreset(Control.LayoutPreset.FullRect);
             view.MouseFilter = Control.MouseFilterEnum.Ignore;
@@ -966,17 +1091,36 @@ public partial class LoginScreen : CanvasLayer
         NameField.TextSubmitted += _ => OnLoginPressed();
         LoginButton.Pressed += OnLoginPressed;
 
+        var servers = Panel(_serversView, 400);
+        servers.AddChild(Title("Servers"));
+        servers.AddChild(ServersAccountLabel);
+        servers.AddChild(ServerList);
+        var serverActions = new HBoxContainer { Name = "ServerActions" };
+        serverActions.AddThemeConstantOverride("separation", 10);
+        serverActions.AddChild(ChooseServerButton);
+        serverActions.AddChild(ServersLogoutButton);
+        servers.AddChild(serverActions);
+        servers.AddChild(ServersMessage);
+        ServerList.ItemSelected += _ => UpdateButtons();
+        ServerList.EmptyClicked += (_, _) => UpdateButtons();
+        ServerList.ItemActivated += OnServerActivated;
+        ChooseServerButton.Pressed += OnChooseServerPressed;
+        ServersLogoutButton.Pressed += OnLogoutPressed;
+
         var select = Panel(_selectView, 600);
         select.AddChild(Title("Characters"));
         select.AddChild(AccountLabel);
+        select.AddChild(ServerLabel);
         select.AddChild(CharacterList);
         select.AddChild(Summary);
         var actions = new HBoxContainer { Name = "Actions" };
         actions.AddThemeConstantOverride("separation", 10);
         actions.AddChild(EnterWorldButton);
         actions.AddChild(DeleteButton);
+        actions.AddChild(BackToServersButton);
         actions.AddChild(LogoutButton);
         select.AddChild(actions);
+        BackToServersButton.Pressed += OnBackToServersPressed;
         _confirmRow.AddThemeConstantOverride("separation", 10);
         ConfirmLabel.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _confirmRow.AddChild(ConfirmLabel);
@@ -1007,7 +1151,7 @@ public partial class LoginScreen : CanvasLayer
 #if DEBUG
         OfflineButton = new Button { Name = "OfflineButton", Text = "Offline test room" };
         OfflineButton.Pressed += OnOfflinePressed;
-        // Bottom left, outside both panels, so it is there on both views.
+        // Bottom left, outside the panels, so it is there on every view.
         AddChild(OfflineButton);
         OfflineButton.GrowVertical = Control.GrowDirection.Begin;
         OfflineButton.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.BottomLeft, Control.LayoutPresetMode.Minsize, 24);

@@ -35,6 +35,21 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
 
+## 2026-12-27: M8 eleventh task chat handover
+
+The eleventh M8 task chat hands over before its context runs out, at a clean point: no worker or reviewer running.
+- **Merged:** the tenth chat's handover PR #319 (833c0a5) and M8.2e3 (#305, PR #317, 3ee6f58; pr-reviewer round 2 APPROVE). #317's worktree and branches are removed, and its card is Done. dev CI is green (run 52043638528).
+- **M8.2e3 notes:** the CI failure of `town_join_replaced` on 9975ccc was flaky (a rerun of the same commit passed; noted on #318). Review fixes this chat: the Enter world time budget (`enter_world_budget_ms`, default 35000), and the give-up text naming the current attempt's reason. Asked on #52: the 35 s default.
+- **M8.2e2b2, PR #316** (#311), head df62c84, labelled `needs-SR`.
+  - pr-reviewer requested changes in 3 rounds, all PR body or progress.md paperwork (round 1: a "fix #52" closing keyword, the screenshots, the freeze record; round 2: "Next up"; round 3: the body before the merge). The round 3 items are fixed in the body at the same head. The comment on #316 offers SR two options: merge it, or remove the label and let the next chat run pr-reviewer once more on df62c84 and merge on APPROVE.
+  - Done this chat: three screenshots rendered windowed (`docs/screenshots/m8.2e2b2-*.png`). Local rounds 4 to 6: a stored row's status ("Stored at rank N · waits for ..."), the held-points tooltip (`MouseFilter`), and an M8.10b note on the let-go and reset messages. Then the merge with dev after #317 (3ad5fb8: the seed routine resolved keeping both sides, `OnlineProtocol.Version` 10). Merge round: test-runner PASS with CI, plan-reviewer READY, designer nothing to fix. PR CI green on df62c84.
+  - Worktree `.claude/worktrees/agent-ac3743966a9d89de7` (detached at the head; handed to the next chat). Branch `feat/m8.2e2b2-skill-window-server-state`, agent branch `worktree-agent-ac3743966a9d89de7`. Push with `HEAD:refs/heads/<branch>`, fast-forward only. SR's own T3 worktree of this branch stays untouched.
+  - This handover PR edits `docs/progress.md`, so #316 conflicts in it again after this merges. Resolve docs only, keeping both entries. "Next up" must end up saying both are merged and the version is 10. A docs-only merge needs no new logs, but CI and pr-reviewer run again.
+- **Hand-offs posted this chat:** #318 (M8.2e3 lows from rounds 3 to 5, the flaky scenario, pr-reviewer nits), #272 (M8.2e2b2 lows from rounds 4 to 6 and the merge review, including the pre-click let-go warning already asked on #52).
+- **Card states:** #305 Done; #311 In Review; #314 and #318 Todo. Board checked: no closed issue outside Done.
+- **Local fault:** #297 (closed, "live with it") still shows on this PC as `SoloFreezeDensityTests` host crashes and exit-139 dungeon-load crashes. Workers run unit tests with CI's filter and rerun a 139 once.
+- **Next chat:** finish #316 per SR's answer, then M8.2g server select (#314), then M8.3a (#42) and M8.10b (#272).
+
 ## 2026-12-27: M8.2e2b2 review rounds 4 and 5, and the merge
 
 - PR #316 finished its review in the eleventh M8 chat. The task's full entry is "2026-12-26: M8.2e2b2 The skill window against the server's skill state" below, with review rounds 4 and 5 (a stored row's status in the window, the held-points tooltip, the M8.10b note).

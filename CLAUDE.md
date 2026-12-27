@@ -40,7 +40,7 @@ Stop, label the PR (or issue) `needs-SR`, and say why in a comment only when:
 1. The design has to change (design.md would need editing).
 2. Something could cost money (money rule).
 3. A content-rule question you can't settle from `docs/adr/0002`.
-4. `pr-reviewer` still requests changes after 3 rounds that count. A round whose findings are all paperwork (only the PR body or `docs/progress.md`) doesn't count: fix it and run `pr-reviewer` again (SR, 2026-12-27).
+4. `pr-reviewer` still requests changes after 3 rounds that count. A round whose blocking findings are all paperwork (only the PR body or `docs/progress.md`) doesn't count: fix it and run `pr-reviewer` again (SR, 2026-12-27).
 5. A task marked `Gate: SR playtest` in its plan file has an approved PR: label it `sr-playtest` instead, and put what to try in the PR body.
 6. A milestone's release PR is ready.
 7. A decision that would be expensive to undo.

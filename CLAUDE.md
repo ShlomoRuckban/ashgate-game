@@ -40,7 +40,7 @@ Stop, label the PR (or issue) `needs-SR`, and say why in a comment only when:
 1. The design has to change (design.md would need editing).
 2. Something could cost money (money rule).
 3. A content-rule question you can't settle from `docs/adr/0002`.
-4. `pr-reviewer` still requests changes after 3 rounds.
+4. `pr-reviewer` still requests changes after 3 rounds that count. A round whose blocking findings are all paperwork (only the PR body or `docs/progress.md`) doesn't count: fix it and run `pr-reviewer` again (SR, 2026-12-27).
 5. A task marked `Gate: SR playtest` in its plan file has an approved PR: label it `sr-playtest` instead, and put what to try in the PR body.
 6. A milestone's release PR is ready.
 7. A decision that would be expensive to undo.
@@ -192,7 +192,7 @@ Before opening a PR, run them in this order and fix what they find:
 3. `designer`: tries to break the feature (exploits, edge cases, feel problems) against the design pillars.
 
 After opening the PR (and after every push that answers a review):
-4. `pr-reviewer`: reviews the PR on GitHub (diff, body, CI, board card) against the plan flow, the acceptance criteria and the code rules, and posts APPROVE, REQUEST CHANGES or WAITING as a PR comment. On REQUEST CHANGES, fix, push and run it again. Stop after 3 rounds that still request changes and ask SR. On APPROVE, merge under "Merging" (or label `sr-playtest` for gated tasks).
+4. `pr-reviewer`: reviews the PR on GitHub (diff, body, CI, board card) against the plan flow, the acceptance criteria and the code rules, and posts APPROVE, REQUEST CHANGES or WAITING as a PR comment. On REQUEST CHANGES, fix, push and run it again. Stop after 3 counted rounds that still request changes and ask SR; paperwork-only rounds don't count (see "When to stop and ask SR"). On APPROVE, merge under "Merging" (or label `sr-playtest` for gated tasks).
 
 To run a milestone, use the `run-milestone` skill (`/run-milestone M2`). One chat runs about 10 tasks; a bigger milestone continues in a new chat with the same command.
 

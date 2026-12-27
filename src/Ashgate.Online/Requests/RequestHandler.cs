@@ -198,7 +198,12 @@ public sealed class RequestHandler
         return Result(player, r, RefusalMap.From(player.Items.RuneBoard.TryRemove(boardSlot, context.RunActive)));
     }
 
-    private static RequestResult Tree(ServerPlayer player, PlayerRequest r, SkillTreeResult result) => Result(player, r, RefusalMap.From(result));
+    // A rank or a branch can be what a kept row was waiting for.
+    private static RequestResult Tree(ServerPlayer player, PlayerRequest r, SkillTreeResult result)
+    {
+        if (result == SkillTreeResult.Done) player.RestoreKeptSkills();
+        return Result(player, r, RefusalMap.From(result));
+    }
 
     private static RequestResult Reset(ServerPlayer player, ResetTreeRequest r, RequestContext context)
     {

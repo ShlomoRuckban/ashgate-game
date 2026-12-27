@@ -27,15 +27,26 @@ public static class PlayerStateMessages
         return new ItemStateMessage(player.Revision, bag, worn, runes, items.PendingChests.Chests.Count);
     }
 
-    /// <summary>The player's level, EXP and skill state: points spent, branch, learned skills (sorted by id) and the skillbar.</summary>
+    /// <summary>
+    /// The player's level, EXP and skill state: points spent, branch, learned skills (sorted by id), the skillbar, and the
+    /// points kept rows hold: each skill the tree knows by id (sorted), the rest summed.
+    /// </summary>
     public static SkillStateMessage Skills(ServerPlayer player)
     {
         ArgumentNullException.ThrowIfNull(player);
-        var learned = player.Tree.Learned
+        var tree = player.Tree;
+        var learned = tree.Learned
             .OrderBy(l => l.SkillId, StringComparer.Ordinal)
             .Select(l => new LearnedSkillView(l.SkillId, l.Rank, l.Modifiers))
             .ToList();
         var bar = Enumerable.Range(1, SkillbarRules.SlotCount).Select(player.Bar.SkillAt).ToList();
-        return new SkillStateMessage(player.Revision, player.Level.Level, player.Level.Exp, player.Tree.PointsSpent, player.Tree.Branch, learned, bar);
+        var inTree = tree.Data.Entries.Select(e => e.SkillId).ToHashSet(StringComparer.Ordinal);
+        var held = tree.Reserved.Where(r => r.Value > 0 && inTree.Contains(r.Key))
+            .OrderBy(r => r.Key, StringComparer.Ordinal)
+            .Select(r => new HeldPoints(r.Key, r.Value))
+            .ToList();
+        // ReservedPoints is capped, so the rest is what the cap leaves after the known skills' shares.
+        var other = (int)Math.Max(0L, tree.ReservedPoints - held.Sum(h => (long)h.Points));
+        return new SkillStateMessage(player.Revision, player.Level.Level, player.Level.Exp, tree.PointsSpent, tree.Branch, learned, bar, held, other);
     }
 }

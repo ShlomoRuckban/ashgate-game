@@ -45,6 +45,8 @@ public sealed class SkillTree
     private readonly Dictionary<string, ResolvedSkill> _resolved = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _stamps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, int> _reserved = new(StringComparer.Ordinal);
+    // Refused stored rows of known skills that could still be learned as stored (RestoreKept).
+    private readonly Dictionary<string, LearnedSkill> _kept = new(StringComparer.Ordinal);
     private int _learnings;
 
     /// <summary>Builds the tree from <paramref name="data"/> and the class's sanitized <paramref name="skills"/>; sanitizes the tree data.</summary>
@@ -78,28 +80,95 @@ public sealed class SkillTree
     /// <summary>
     /// Points the stored rows <see cref="Restore"/> refused still cost (a known skill's ranks up to its max, the basic set's
     /// rank 1 free; an unknown id's every rank), held while the caller keeps those rows as stored; a skill's share goes once
-    /// the player changes that skill.
+    /// the player changes that skill, once <see cref="RestoreKept"/> learns its row, or once a rank of its prerequisite needs
+    /// those points. A row in the branch not chosen holds nothing: it can never be learned.
     /// </summary>
     public int ReservedPoints => ReservedExcept(null);
+
+    /// <summary>Each held share of <see cref="ReservedPoints"/> by skill id (an id the tree doesn't know included).</summary>
+    public IReadOnlyDictionary<string, int> Reserved => _reserved;
 
     // A stored rank comes from outside; the cap keeps the sums below from overflowing.
     private const int MaxReserved = int.MaxValue / 4;
 
+    // Holds, on a client, what the server reserves for skill ids its tree doesn't know; no skill id is empty.
+    private const string OtherKey = "";
+
     /// <summary>Points left to spend, the reserved ones taken off; 0 when the level was set below what was already spent.</summary>
     public int AvailablePoints(int pointsEarned) => Math.Max(0, pointsEarned - PointsSpent - ReservedPoints);
 
-    // Changing a skill drops its kept row for good, so only the other skills' reservations count against that change.
-    private int AvailableFor(string skillId, int pointsEarned) => Math.Max(0, pointsEarned - PointsSpent - ReservedExcept(skillId));
+    // Changing a skill drops its kept row for good, so only the other skills' reservations count against that change. A
+    // prerequisite below the rank kept rows need may also take their points, else a player with no free points could never fix them.
+    private int AvailableFor(string skillId, int pointsEarned) =>
+        Math.Max(0, pointsEarned - PointsSpent - ReservedExcept(skillId, NeedingAsPrerequisite(skillId)));
 
-    private int ReservedExcept(string? skillId)
+    private int ReservedExcept(string? skillId, IReadOnlyCollection<string>? others = null)
     {
         long sum = 0;
         foreach (var (id, points) in _reserved)
-            if (id != skillId) sum += points;
+            if (id != skillId && others?.Contains(id) != true) sum += points;
         return (int)Math.Min(MaxReserved, sum);
     }
 
-    private void Release(string skillId) => _reserved.Remove(skillId);
+    // The held skills whose tree entry needs skillId as their prerequisite at a rank above its current one, by id.
+    private List<string> NeedingAsPrerequisite(string skillId)
+    {
+        var rank = Find(skillId)?.Rank ?? 0;
+        return [.. _reserved.Keys.Where(id => _entries.TryGetValue(id, out var e) && e.Prerequisite is { } pre && pre.SkillId == skillId && rank < pre.Rank)
+            .Order(StringComparer.Ordinal)];
+    }
+
+    private void Release(string skillId)
+    {
+        _reserved.Remove(skillId);
+        _kept.Remove(skillId);
+    }
+
+    /// <summary>
+    /// Raised with a skill's id when the tree stops holding that skill's kept row without the player changing the skill:
+    /// <paramref name="restored"/> true when <see cref="RestoreKept"/> learned the row as stored, false when a rank of its
+    /// prerequisite took its points (the row is dropped for good). The caller drops the row it keeps as stored.
+    /// </summary>
+    public event Action<string, bool>? KeptRowReleased;
+
+    // Spent points over what is earned come from the lenders (NeedingAsPrerequisite before the change), each dropped one gone
+    // for good. Rows whose prerequisite rank is still unmet go first, since those met now can be learned; within each group the
+    // smallest row that covers what is left goes, or, when none does, the largest, so no row goes that a smaller one could spare.
+    private void SettleOverspend(IReadOnlyList<string> lenders, string skillId, int pointsEarned)
+    {
+        var rank = Find(skillId)?.Rank ?? 0;
+        var unmet = lenders.Where(id => _entries[id].Prerequisite!.Rank > rank).ToList();
+        foreach (var group in new[] { unmet, lenders.Except(unmet).ToList() })
+        {
+            while (group.Count > 0)
+            {
+                var over = (long)PointsSpent + ReservedPoints - pointsEarned;
+                if (over <= 0) return;
+                var byHeld = group.OrderBy(id => _reserved[id]).ThenBy(id => id, StringComparer.Ordinal).ToList();
+                var id = byHeld.FirstOrDefault(id => _reserved[id] >= over) ?? byHeld[^1];
+                group.Remove(id);
+                Release(id);
+                Revision++;
+                KeptRowReleased?.Invoke(id, false);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A client showing the server's state: replaces every reservation with <paramref name="bySkill"/> (ids the tree doesn't
+    /// know left out) plus <paramref name="other"/> points held for skills the tree doesn't know. The client never learns a
+    /// kept row itself; the server's next state does.
+    /// </summary>
+    public void ShowReserved(IReadOnlyDictionary<string, int> bySkill, int other)
+    {
+        ArgumentNullException.ThrowIfNull(bySkill);
+        _reserved.Clear();
+        _kept.Clear();
+        foreach (var (id, points) in bySkill)
+            if (id is not null && _entries.ContainsKey(id) && points > 0) _reserved[id] = Math.Min(points, MaxReserved);
+        if (other > 0) _reserved[OtherKey] = Math.Min(other, MaxReserved);
+        Revision++;
+    }
 
     public LearnedSkill? Find(string skillId) => skillId is null ? null : _learned.GetValueOrDefault(skillId);
 
@@ -265,10 +334,12 @@ public sealed class SkillTree
     {
         var result = CanUnlock(skillId, level, pointsEarned);
         if (result != SkillTreeResult.Done) return result;
+        var lenders = NeedingAsPrerequisite(skillId);
         Set(new LearnedSkill(skillId));
         PointsSpent += Data.PointsPerRank;
         Release(skillId);
         ChangedByPlayer?.Invoke(skillId);
+        SettleOverspend(lenders, skillId, pointsEarned);
         return result;
     }
 
@@ -288,10 +359,12 @@ public sealed class SkillTree
     {
         var result = CanRankUp(skillId, level, pointsEarned);
         if (result != SkillTreeResult.Done) return result;
+        var lenders = NeedingAsPrerequisite(skillId);
         Set(_learned[skillId].WithRank(_learned[skillId].Rank + 1));
         PointsSpent += Data.PointsPerRank;
         Release(skillId);
         ChangedByPlayer?.Invoke(skillId);
+        SettleOverspend(lenders, skillId, pointsEarned);
         return result;
     }
 
@@ -319,7 +392,8 @@ public sealed class SkillTree
 
     /// <summary>
     /// Refunds every point and clears every pick: the basic set goes back to rank 1, every other skill is unlearned.
-    /// The branch stays. Refused while <paramref name="runActive"/>. <paramref name="unlearned"/> lists the skills no
+    /// The branch stays, and so do the kept rows with the points they hold (<see cref="ReservedPoints"/>), since the caller
+    /// still writes those rows back. Refused while <paramref name="runActive"/>. <paramref name="unlearned"/> lists the skills no
     /// longer learned, for the skillbar to clear.
     /// </summary>
     public SkillTreeResult Reset(bool runActive, out IReadOnlyList<string> unlearned)
@@ -367,14 +441,54 @@ public sealed class SkillTree
         return level < Data.AdvancedLevel ? SkillTreeResult.LevelTooLow : SkillTreeResult.Done;
     }
 
-    /// <summary>Chooses the advanced branch: its section becomes learnable and the other one never does.</summary>
+    /// <summary>
+    /// Chooses the advanced branch: its section becomes learnable and the other one never does, so the other branch's kept
+    /// rows stop holding points (the caller still keeps those rows as stored).
+    /// </summary>
     public SkillTreeResult ChooseBranch(SkillSection branch, int level)
     {
         var result = CanChooseBranch(branch, level);
         if (result != SkillTreeResult.Done) return result;
         Branch = branch;
+        foreach (var id in _reserved.Keys.Where(id => _skills.TryGetValue(id, out var s) && IsClosedForGood(s.Section)).ToList()) Release(id);
         Revision++;
         return result;
+    }
+
+    // The branch not chosen, once one is: its skills can never be learned (only the dev console changes the branch).
+    private bool IsClosedForGood(SkillSection section) => section != SkillSection.Base && Branch is not null && section != Branch;
+
+    /// <summary>
+    /// Learns each kept row (a stored row <see cref="Restore"/> refused for the level, a missing prerequisite or a branch not
+    /// chosen yet) that now fits at <paramref name="level"/>, as stored, when the points it holds cover it; checked again until
+    /// nothing more fits, since one row can be another's prerequisite. A server runs it after a level change and after the
+    /// player's tree changes. Returns the ids learned, each also raised through <see cref="KeptRowReleased"/>.
+    /// </summary>
+    public IReadOnlyList<string> RestoreKept(int level, int pointsEarned)
+    {
+        var restored = new List<string>();
+        for (var any = _kept.Count > 0; any;)
+        {
+            any = false;
+            foreach (var (id, row) in _kept.OrderBy(k => k.Key, StringComparer.Ordinal).ToList())
+            {
+                var skill = _skills[id];
+                var entry = _entries[id];
+                if (!IsSectionOpen(skill.Section) || level < entry.RequiredLevel) continue;
+                var basic = skill.Role == SkillRole.BasicSet;
+                if (!basic && entry.Prerequisite is { } pre && (Find(pre.SkillId)?.Rank ?? 0) < pre.Rank) continue;
+                // A basic-set skill is learned at rank 1 for free, so only its stored ranks above 1 cost anything.
+                var cost = (basic ? row.Rank - 1 : row.Rank) * Data.PointsPerRank;
+                if (pointsEarned - (long)PointsSpent - ReservedExcept(id) < cost) continue;
+                Set(row);
+                PointsSpent += cost;
+                Release(id);
+                restored.Add(id);
+                any = true;
+                KeptRowReleased?.Invoke(id, true);
+            }
+        }
+        return restored;
     }
 
     /// <summary>
@@ -421,7 +535,9 @@ public sealed class SkillTree
     /// With <paramref name="level"/> (a server loading a character), a skill whose tree entry needs a higher level is refused
     /// too, and so is a skill whose prerequisite isn't learned at its rank once the rest is restored (checked again until
     /// nothing more is refused, since refusing one can take another's prerequisite away); basic-set skills are always known.
-    /// What the refused rows cost is held as <see cref="ReservedPoints"/>, so a row kept as stored can't have its points spent twice.
+    /// What the refused rows cost is held as <see cref="ReservedPoints"/>, so a row kept as stored can't have its points spent
+    /// twice; a row in the branch not chosen holds nothing. A refused row of a known skill with a valid rank and picks is
+    /// remembered for <see cref="RestoreKept"/>.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="branch"/> is neither null nor a branch.</exception>
     public IReadOnlyList<(LearnedSkill Skill, string Reason)> Restore(SkillSection? branch, IEnumerable<LearnedSkill> stored, int? level = null)
@@ -431,6 +547,7 @@ public sealed class SkillTree
         _learned.Clear();
         _stamps.Clear();
         _reserved.Clear();
+        _kept.Clear();
         PassivesChanged();
         PointsSpent = 0;
         Branch = branch;
@@ -473,6 +590,8 @@ public sealed class SkillTree
             // A row also restored (listed twice) isn't kept; an unknown id's rank counts as plain ranks.
             if (skill.SkillId is null || restored.ContainsKey(skill.SkillId)) continue;
             var known = _skills.TryGetValue(skill.SkillId, out var data);
+            if (known && IsClosedForGood(data!.Section)) continue;
+            if (known && ShapeProblem(skill, data!) is null) _kept.TryAdd(skill.SkillId, skill);
             var free = known && data!.Role == SkillRole.BasicSet ? 1 : 0;
             // A known skill can't cost more than its max rank; an unknown id's max isn't known.
             var rank = known ? Math.Min(skill.Rank, data!.MaxRank) : skill.Rank;
@@ -494,6 +613,11 @@ public sealed class SkillTree
         if (_learned.ContainsKey(skill.SkillId)) return "it is listed twice";
         var data = _skills[skill.SkillId];
         if (!IsSectionOpen(data.Section)) return $"it is in {data.Section}, which isn't the chosen branch";
+        return ShapeProblem(skill, data);
+    }
+
+    private static string? ShapeProblem(LearnedSkill skill, SkillData data)
+    {
         if (skill.Rank < 1 || skill.Rank > data.MaxRank) return $"rank {skill.Rank} must be 1 to {data.MaxRank}";
         var picked = new HashSet<int>();
         foreach (var modifier in skill.Modifiers)

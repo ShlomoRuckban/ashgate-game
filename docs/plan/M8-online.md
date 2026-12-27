@@ -197,7 +197,7 @@ Each hand-off to M8 and where it lands. "Deferred" ones say why.
 | Drop is refused in town only because the town scene has no `GroundDrops`: the message says "no floor here" and the Drop button stays enabled (review hand-off on #305) | M8.10b (disable Drop while `WorldEntry.InTown` with a town message, next to the server's town drop rule) |
 | The M8.2e3 hand-offs with no target task: stop and console handling, client-side lows, test gaps, and PR #317's review round 1 lows (join retry and cap details, the IP in a log line, retry constants in data, the key file left after a failed boot) | #318 |
 | A `TradeBlocked` alert (the other side of a trade stopped writing) leaves the player online with later writes waiting for good; only `NotFound`, `Refused` and `UnexplainedConflict` remove the player (M8.2e1) | M8.7b (the trade glue decides the notice) |
-| The skill state message's `PointsSpent` leaves out `SkillTree.ReservedPoints` (points held by stored skills kept as stored), so a client working out available points from it shows more than the server allows (M8.2e1) | M8.2e2b2 (the skill window against the server's skill state; M8.2e2b1's client shows the state but its windows still act locally until M8.10b) |
+| The skill state message's `PointsSpent` leaves out `SkillTree.ReservedPoints` (points held by stored skills kept as stored), so a client working out available points from it shows more than the server allows (M8.2e1) | Settled by M8.2e2b2: the message carries each known skill's held points and the sum for unknown ids (protocol version 10: 9 on its branch, bumped at the merge with M8.2e3, which also set 9), and the client's tree holds them (`SkillTree.ShowReserved`) |
 | In town the client's own item session holds the server's items for display only: the waiting chest count the town sends isn't shown (the client's session has no chests, since their contents never reach a client), and the inventory and skill windows still change the local copy (equip, enhance, unlock), which the server never sees; the client applies the state only at Enter world (M8.2e2b1) | M8.10b (the windows send requests and show the chest count) |
 | The server sends no pings yet, so no server-side pong matching exists (M8.1b) | The first task whose server pings |
 | A dead body collides with enemies and gates (M4.6a, a question for SR before M8) | Assumption 15, question 12, M8.6e |
@@ -504,6 +504,8 @@ Issue: #311
 
 Acceptance: unit tests for each kept-row case; the skill window in town shows the points the server allows (a scenario with a character loaded with a kept row).
 
+Built (M8.2e2b2 task chat, 2026-12-26): a kept row of a known skill is learned as stored (`SkillTree.RestoreKept`) after a level change and after each tree request, once its level, prerequisite and branch allow it and its held points cover it (the #52 recommendation: restore on the level change); a row in the branch not chosen holds no points, and choosing a branch frees the other one's; a reset keeps the kept rows and their points (working assumption 11 on #52) and the window says why points are held; a rank of a prerequisite may use the points held by kept rows needing it, and a row whose points it needed is dropped for good; the skill state message carries each skill's held points (protocol version 10: 9 on its branch, bumped at the merge with M8.2e3, which also set 9).
+
 ### M8.2e3: Replacing joins, bot logins and the live check
 
 Depends on: M8.2e2b1  
@@ -634,6 +636,7 @@ Gate: none
 - Online, the inventory window (I) and the skill window (K, with the rune board tab) send M8.10a's requests and show the server's state; their button handlers no longer call the rules, and `Refresh()` no longer calls `SyncItems()` every rendered frame (state is applied when the server's state arrives). Offline (debug test room), the windows use the local handler with the same requests.
 - Refusals show where the action was (placeholder text); the full-bag chest notice shows in the inventory window (M8.3c moves it to chat).
 - The town saves after a request that changed a character (assumption 4).
+- **Stored skills' messages** (M8.2e2b2 review): today the skill window's let-go message comes from the local tree's `KeptRowReleased(id, false)` and the reset message's held count from the local `ReservedPoints`; once the handlers stop calling the rules, both must come from the server's state. A let-go is a skill whose `Held` share was in the skill state before a request and is gone after it, without that skill appearing in `Learned`; its stored rank is worked out from that share. The reset message reads the server's held total (`Held` and `HeldOther`). `town_skill_window_let_go` moves to the request path; it isn't deleted.
 
 Acceptance:
 - Online scenario: equip, unequip, split, enhance, open a chest, place and remove a rune, rank up a skill and set a skillbar slot, each from its button, change the server's state and the store's saved state; Drop in town shows the refusal.

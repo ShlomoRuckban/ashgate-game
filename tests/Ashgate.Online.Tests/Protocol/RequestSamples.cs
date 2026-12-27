@@ -52,6 +52,8 @@ internal static class RequestSamples
         new SkillStateMessage(5, 12, 340, 7, SkillSection.BranchA,
             [new LearnedSkillView("warrior.lunge", 3, ["pull"]), new LearnedSkillView("warrior.rise", 1, [])],
             ["warrior.rise", null, null, "warrior.lunge", null, null, null, null, null]),
+        new SkillStateMessage(6, 11, 0, 3, null, [new LearnedSkillView("warrior.rise", 2, [])], new string?[9],
+            [new HeldPoints("warrior.lunge", 4), new HeldPoints("warrior.wall", 1)], 7),
     ];
 
     public static IMessage[] Largest =>
@@ -68,6 +70,7 @@ internal static class RequestSamples
         new SkillStateMessage(long.MaxValue, 20, long.MaxValue, int.MaxValue, SkillSection.BranchB,
             [.. Enumerable.Range(0, SkillStateMessage.MaxLearned).Select(i => new LearnedSkillView(Numbered(i, ItemWire.MaxIdBytes), 255,
                 [.. Enumerable.Range(0, SkillStateMessage.MaxModifiers).Select(m => Numbered(m, ItemWire.MaxIdBytes))]))],
-            [.. Enumerable.Range(0, 9).Select(i => Numbered(i, ItemWire.MaxIdBytes))]),
+            [.. Enumerable.Range(0, 9).Select(i => Numbered(i, ItemWire.MaxIdBytes))],
+            [.. Enumerable.Range(0, SkillStateMessage.MaxHeld).Select(i => new HeldPoints(Numbered(i, ItemWire.MaxIdBytes), int.MaxValue))], int.MaxValue),
     ];
 }

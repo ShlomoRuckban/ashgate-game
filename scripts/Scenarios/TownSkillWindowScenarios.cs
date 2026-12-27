@@ -12,7 +12,7 @@ namespace Ashgate.Scenarios;
 /// The skill window in town against the server's skill state: a level 5 character (4 points earned) stored with Rising
 /// Strike at rank 2 (1 point), Lunge at rank 1 (1 point) on skillbar slot 1, and Rising Slash at rank 2, which needs level
 /// 6, so the server keeps it as stored and holds its 2 points. The window shows the 0 points the server allows with the 2
-/// held, an affordable-looking Unlock stays disabled, the HUD shows the server's skillbar and the level's max MP, and a
+/// held, Rising Slash's row says it is stored at rank 2 and waits for level 6, an affordable-looking Unlock stays disabled, the HUD shows the server's skillbar and the level's max MP, and a
 /// reset in the window gives back every point but the held ones.
 /// </summary>
 public sealed class TownSkillWindowHeldPointsScenario : EnterWorldScenario
@@ -44,6 +44,8 @@ public sealed class TownSkillWindowHeldPointsScenario : EnterWorldScenario
                 SkillWindowBench.Row(ctx, "warrior.hook").UnlockButton is { Disabled: true } b && b.TooltipText == SkillWindow.Refusal(SkillTreeResult.NotEnoughPoints))
             .Check(7, "Rising Slash waits for its level, so Unlock can't replace its stored rank 2", ctx =>
                 SkillWindowBench.Row(ctx, Kept).UnlockButton is { Disabled: true } b && b.TooltipText == SkillWindow.Refusal(SkillTreeResult.LevelTooLow))
+            .Check(7, "Rising Slash's row says it is stored at rank 2 and waits for level 6", ctx =>
+                SkillWindowBench.Row(ctx, Kept).Info.Text.StartsWith(SkillWindow.StoredText(2, [SkillWindow.WaitsForLevel(6)]), System.StringComparison.Ordinal))
             .Screenshot(7, "skill_window_held")
             .At(8, ctx => SkillWindowBench.Press(SkillWindowBench.Window(ctx).ResetButton), "reset the skills in the window")
             .Check(9, "the reset gives back the 2 spent points but not the 2 held", ctx =>

@@ -367,6 +367,31 @@ public partial class SkillWindow : GatedPanel
         held / System.Math.Max(1, tree.Data.PointsPerRank) + (tree.SkillOf(id)?.Role == SkillRole.BasicSet ? 1 : 0);
 
     /// <summary>
+    /// The status of a row kept as stored (one holding points in <see cref="SkillTree.Reserved"/>): its stored rank and what it
+    /// waits on, or null for any other row.
+    /// </summary>
+    private static string? StoredStatus(PlayerSkills p, SkillWindowRow row, bool sectionOpen)
+    {
+        if (row.Learned || p.Tree.Reserved.GetValueOrDefault(row.SkillId) is not (> 0 and var held)) return null;
+        var waits = new List<string>();
+        if (!sectionOpen) waits.Add(WaitsForBranch);
+        if (p.Level.Level < row.RequiredLevel) waits.Add(WaitsForLevel(row.RequiredLevel));
+        if (row.Prerequisite is { } pre && (p.Tree.Find(pre.SkillId)?.Rank ?? 0) < pre.Rank)
+            waits.Add($"needs {NameOf(pre.SkillId)} rank {pre.Rank}");
+        return StoredText(StoredRank(p.Tree, row.SkillId, held), waits);
+    }
+
+    /// <summary>A kept row's status, for example "Stored at rank 2 · waits for level 6". Placeholder text (PROVENANCE.md).</summary>
+    public static string StoredText(int storedRank, IEnumerable<string> waits) =>
+        string.Join(" · ", waits.Prepend($"Stored at rank {storedRank}"));
+
+    /// <summary>Placeholder text (PROVENANCE.md).</summary>
+    public static string WaitsForLevel(int level) => $"waits for level {level}";
+
+    /// <summary>Placeholder text (PROVENANCE.md).</summary>
+    public const string WaitsForBranch = "waits for its branch to be chosen";
+
+    /// <summary>
     /// The points line: the level and the points left, with the points stored skills hold when any do (skills the data can't
     /// use yet, kept with their ranks until they fit or the player changes them). Placeholder text (PROVENANCE.md).
     /// </summary>
@@ -443,7 +468,8 @@ public partial class SkillWindow : GatedPanel
                 var other => Refusal(other),
             };
             nodes.Empty.Visible = section.Rows.Count == 0;
-            foreach (var row in section.Rows) _rows[row.SkillId].Show(row, Selected == row.SkillId, section.Open);
+            foreach (var row in section.Rows)
+                _rows[row.SkillId].Show(row, Selected == row.SkillId, section.Open, StoredStatus(p, row, section.Open));
         }
         BranchConfirm.Visible = PendingBranch is not null;
         if (PendingBranch is { } asked)
@@ -711,11 +737,13 @@ public partial class SkillWindow : GatedPanel
             return i < 0 ? null : _pickButtons[i];
         }
 
-        public void Show(SkillWindowRow row, bool selected, bool sectionOpen)
+        /// <summary>Shows <paramref name="row"/>; <paramref name="stored"/> is a kept row's status, shown instead of the unlock line.</summary>
+        public void Show(SkillWindowRow row, bool selected, bool sectionOpen, string? stored)
         {
             var c = CultureInfo.InvariantCulture;
             var parts = new List<string>();
-            if (row.Learned)
+            if (stored is not null) parts.Add(stored);
+            else if (row.Learned)
             {
                 parts.Add($"Rank {row.Rank}/{row.MaxRank}");
                 if (row.Rank < row.MaxRank) parts.Add(row.PointCost == 1 ? "next rank: 1 point" : $"next rank: {row.PointCost} points");

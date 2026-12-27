@@ -1,3 +1,4 @@
+using Ashgate.Online.Hosting;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
 
@@ -89,4 +90,21 @@ public class JoinRetryTests
     [InlineData(0)]
     [InlineData(-5)]
     public void A_budget_that_isnt_positive_has_run_out_at_once(int ms) => Assert.True(new JoinBudget(ms).RunOut);
+
+    [Fact]
+    public void The_default_budget_outlasts_every_attempt_timing_out_at_the_hello()
+    {
+        // With defaults, a town that never answers ends with its own reason after the last attempt, not at the budget.
+        var allHellosMs = JoinRetry.MaxAttempts * ClientConfig.DefaultAnswerTimeoutMs + JoinRetry.DelaysSeconds.Sum() * 1000;
+        Assert.True(ClientConfig.DefaultEnterWorldBudgetMs > allHellosMs, $"{ClientConfig.DefaultEnterWorldBudgetMs} ms is not more than {allHellosMs} ms");
+    }
+
+    [Fact]
+    public void Giving_up_keeps_the_last_failure_and_adds_the_budget()
+    {
+        Assert.Equal("Could not reach the server. Gave up after 35 s.", ConnectionText.GaveUp(ConnectionText.CouldNotConnect, 35));
+        Assert.Equal("Could not reach the server. Gave up after 1.5 s.", ConnectionText.GaveUp(ConnectionText.CouldNotConnect, 1.5));
+        Assert.Equal(ConnectionText.EnterWorldTooLong, ConnectionText.GaveUp(null, 35));
+        Assert.Equal(ConnectionText.EnterWorldTooLong, ConnectionText.GaveUp(" ", 35));
+    }
 }

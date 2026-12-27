@@ -26,9 +26,10 @@ public sealed record ClientConfig
 
     /// <summary>
     /// How long one Enter world press may take, its retries and their waits included (estimate), counted from frame
-    /// deltas. Below <see cref="DefaultJoinTimeoutMs"/>, so a join slower than this ends here, not at the join timeout.
+    /// deltas. Long enough for a slow healthy join (the town's two backend calls of up to 10 s and a read) and for three
+    /// unanswered hellos with their waits (33 s), so with defaults those end with their own reason.
     /// </summary>
-    public const int DefaultEnterWorldBudgetMs = 15_000;
+    public const int DefaultEnterWorldBudgetMs = 35_000;
     public const int MinEnterWorldBudgetMs = 1_000;
     public const int MaxEnterWorldBudgetMs = 120_000;
 

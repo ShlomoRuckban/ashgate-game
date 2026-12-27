@@ -400,9 +400,9 @@ public class ClientConfigTests
     }
 
     [Theory]
-    [InlineData("""{ }""", 15000, "no enter_world_budget_ms; using 15000")]
-    [InlineData("""{ "enter_world_budget_ms": null }""", 15000, "no enter_world_budget_ms; using 15000")]
-    [InlineData("""{ "enter_world_budget_ms": "soon" }""", 15000, "enter_world_budget_ms is not a number of ms; using 15000")]
+    [InlineData("""{ }""", 35000, "no enter_world_budget_ms; using 35000")]
+    [InlineData("""{ "enter_world_budget_ms": null }""", 35000, "no enter_world_budget_ms; using 35000")]
+    [InlineData("""{ "enter_world_budget_ms": "soon" }""", 35000, "enter_world_budget_ms is not a number of ms; using 35000")]
     [InlineData("""{ "enter_world_budget_ms": 999 }""", 1000, "enter_world_budget_ms 999 is not a whole 1000 to 120000 ms; using 1000")]
     [InlineData("""{ "enter_world_budget_ms": -3 }""", 1000, "using 1000")]
     [InlineData("""{ "enter_world_budget_ms": 120001 }""", 120000, "using 120000")]

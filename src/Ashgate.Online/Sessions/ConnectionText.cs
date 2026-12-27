@@ -47,5 +47,14 @@ public static class ConnectionText
     public const string JoinNoAnswer = "The town didn't answer. Try again.";
     public const string EnterWorldTooLong = "Entering the world took too long. Try again later.";
 
+    /// <summary>
+    /// Enter world ran out of its time budget of <paramref name="seconds"/>: the last failed attempt's text with a note, or
+    /// <see cref="EnterWorldTooLong"/> when no attempt had failed yet.
+    /// </summary>
+    public static string GaveUp(string? lastFailure, double seconds) =>
+        string.IsNullOrWhiteSpace(lastFailure)
+            ? EnterWorldTooLong
+            : $"{lastFailure.TrimEnd()} Gave up after {seconds.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)} s.";
+
     private static string Short(string version) => version.Length <= 8 ? version : version[..8];
 }

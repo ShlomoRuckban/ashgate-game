@@ -327,7 +327,7 @@ public sealed class TownJoinRetryScenario : EnterWorldScenario
 /// <summary>
 /// Enter world's time budget covers the waits between retries: the first attempt is refused (a check the town couldn't
 /// make) and waits to try again, the budget runs out half a second into that wait, and the press gives up there: no second
-/// attempt, the list unlocked and the too-long text shown. The scenario sets when the budget runs out once the wait has
+/// attempt, the list unlocked, and the refusal's text shown with the budget. The scenario sets when the budget runs out once the wait has
 /// started, because its frames run faster than the network.
 /// </summary>
 public sealed class TownJoinRetryBudgetScenario : EnterWorldScenario
@@ -337,6 +337,7 @@ public sealed class TownJoinRetryBudgetScenario : EnterWorldScenario
     private double _setAt;
     private double _lastJoinSeconds;
     private bool _waitedToTheEnd;
+    private double _budgetSeconds;
 
     public override string Name => "town_join_retry_budget";
 
@@ -365,12 +366,13 @@ public sealed class TownJoinRetryBudgetScenario : EnterWorldScenario
                 if (InTown(ctx) || ctx.Tree.CurrentScene != ctx.Scene) ScenarioContext.Fail("a later attempt entered the town");
                 if (LoginSteps.Screen(ctx) is not { Joining: not null } screen) return true;
                 _lastJoinSeconds = screen.JoinSeconds;
+                _budgetSeconds = screen.JoinBudgetSeconds;
                 _waitedToTheEnd = screen is { JoinRetryWaiting: true, JoinAttempt: 2 };
                 return false;
             }, NetSeconds)
-            .Check(6, "it says it took too long, and the list is unlocked", ctx =>
+            .Check(6, "it says why the first attempt failed and that it gave up, and the list is unlocked", ctx =>
                 LoginSteps.Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Joining: null } screen
-                && screen.SelectMessage.Text == ConnectionText.EnterWorldTooLong
+                && screen.SelectMessage.Text == ConnectionText.GaveUp(ConnectionText.JoinRefused(JoinRefusal.CheckUnavailable), _budgetSeconds)
                 && screen.CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop && screen.CharacterList.FocusMode == Godot.Control.FocusModeEnum.All)
             .Check(6, "it gave up when the budget ran out", _ => _lastJoinSeconds - _setAt is > LeftSeconds - 3.0 / 60 and < LeftSeconds)
             .Check(6, "it was still waiting to try again, so no second attempt started", _ => _waitedToTheEnd)
@@ -381,6 +383,45 @@ public sealed class TownJoinRetryBudgetScenario : EnterWorldScenario
                 Server!.Lines.Count(l => l.Contains("join refused (CheckUnavailable)", StringComparison.Ordinal)) == 1
                 && Server.LineWith("joined the town as player") is null)
             .End(7);
+    }
+}
+
+/// <summary>
+/// No town listens at the configured port: the first hello goes unanswered, Enter world waits to try again, and when the
+/// budget runs out the select view still says the server couldn't be reached, with the budget added. The scenario sets
+/// when the budget runs out once the second attempt is due, because its frames run faster than the network.
+/// </summary>
+public sealed class TownJoinBudgetKeepsReasonScenario : EnterWorldScenario
+{
+    private double _budgetSeconds;
+
+    public override string Name => "town_join_budget_keeps_reason";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUpAndLogIn(s, "lou", "Lost", 2, 0);
+        s.At(4, ctx =>
+            {
+                var connection = Connection(ctx);
+                connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
+                connection.AnswerTimeoutMs = 1000;
+                LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
+            }, "point Enter world at a port with no server and a 1 s hello timeout, and press it")
+            .WaitUntil(4, "the first attempt couldn't connect and the second is due", ctx => LoginSteps.Screen(ctx).JoinAttempt == 2, NetSeconds)
+            .At(5, ctx =>
+            {
+                var screen = LoginSteps.Screen(ctx);
+                if (screen.Joining is null) ScenarioContext.SetupError("the join ended before the budget was set");
+                screen.SetJoinBudgetLeftForTest(0.5);
+                _budgetSeconds = screen.JoinBudgetSeconds;
+            }, "the budget runs out half a second from now")
+            .WaitUntil(5, "Enter world gives up", ctx => LoginSteps.Screen(ctx).Joining is null, NetSeconds)
+            .Check(6, "the text still says the server couldn't be reached, and that it gave up", ctx =>
+                LoginSteps.Screen(ctx) is { Busy: false } screen
+                && screen.SelectMessage.Text.Contains(ConnectionText.CouldNotConnect, StringComparison.Ordinal)
+                && screen.SelectMessage.Text == ConnectionText.GaveUp(ConnectionText.CouldNotConnect, _budgetSeconds))
+            .Check(6, "the list is unlocked", ctx => LoginSteps.Screen(ctx).CharacterList.MouseFilter == Godot.Control.MouseFilterEnum.Stop)
+            .End(6);
     }
 }
 

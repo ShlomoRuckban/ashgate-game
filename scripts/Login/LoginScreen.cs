@@ -53,6 +53,8 @@ public partial class LoginScreen : CanvasLayer
     // Seconds until the next attempt of a join being retried (Online.Sessions.JoinRetry), or 0 when none waits.
     private double _retryIn;
     private Online.Sessions.JoinBudget _joinBudget = new(0);
+    // Why the last failed attempt of the join that is out failed, or null before any failed.
+    private string? _lastJoinFailure;
 
     /// <summary>The attempt the join that is out is on (1 for the first), or 0 with no join out.</summary>
     public int JoinAttempt => _join is null ? 0 : _joinAttempt;
@@ -463,6 +465,7 @@ public partial class LoginScreen : CanvasLayer
         _joinAsked = false;
         _joinAttempt = 1;
         _retryIn = 0;
+        _lastJoinFailure = null;
         LockList(true);
         SetBusy(true);
         SelectMessage.Text = $"{EnteringPrefix}{character.Name}...";
@@ -485,7 +488,7 @@ public partial class LoginScreen : CanvasLayer
         if (_joinBudget.Advance(delta) && !(connection is { Status: Online.ConnectionStatus.Connected, JoinResult.Joined: true, OwnItems: not null, OwnSkills: not null }))
         {
             GD.Print($"[login] Enter world gave up after {_joinBudget.TotalSeconds:0.###} s, on attempt {_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts}{(_retryIn > 0 ? " (waiting to try again)" : "")}");
-            EndJoin(Online.Sessions.ConnectionText.EnterWorldTooLong);
+            EndJoin(Online.Sessions.ConnectionText.GaveUp(_lastJoinFailure, _joinBudget.TotalSeconds));
             return;
         }
         if (_retryIn > 0)
@@ -560,6 +563,7 @@ public partial class LoginScreen : CanvasLayer
         connection.Quit();
         _retryIn = Online.Sessions.JoinRetry.DelayAfter(_joinAttempt);
         _joinAttempt++;
+        _lastJoinFailure = why;
         SelectMessage.Text = $"{why} Trying again ({_joinAttempt} of {Online.Sessions.JoinRetry.MaxAttempts})...";
     }
 

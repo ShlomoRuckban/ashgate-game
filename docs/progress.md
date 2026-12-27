@@ -44,7 +44,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 - **Test hooks:** `ClientConnection.ConfiguredTargetForTest` is replaced by `ServersForTest` (the server list itself, so a scenario proves the pick is used) and `LoginScreen.UseServerForTest` (the mid-retry repoint in `town_join_budget_reason_is_current`). `LoginSteps.LogIn` logs in and picks the first server; `LogInOnly` and `ChooseServer` for scenarios that look at the server view.
 - **Scenarios:** new `server_select`, `server_select_uses_pick` (a dead port first, the town second: row 1 ends on "Dead world: Could not reach the server.", row 2 joins), `server_select_back_ends_join`, `server_select_list_failures`, `server_select_ignores_carried_double_click`; `login_held_enter_no_join` now holds Enter on the server list too. Every login scenario is updated for the server step.
 - **Designer's lows on #314 not built:** 8 (one character in two worlds, already asked on #52 as a precondition for a second server), 10's remembered pick in a user file, 11 (dungeons stay off the list; nothing to build yet).
-- **Docs to follow up:** `CLAUDE.md` ("Online", the client paragraph) still describes `address`/`port` as the client's target; not edited by this task's worker.
+- **Docs:** `CLAUDE.md` ("Online", the client paragraph) describes the `servers` list.
+- **Trust:** until M8.2f, Enter world sends the player's backend session token to the picked server's town, so list only servers you run or trust (noted in `CLAUDE.md`); M8.2f must land before a second server goes into any shipped `online.json`.
 
 ## 2026-12-27: M8 eleventh task chat handover
 

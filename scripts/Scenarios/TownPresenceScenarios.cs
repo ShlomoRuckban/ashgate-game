@@ -56,6 +56,8 @@ public sealed class TownTwoPlayersScenario : TownPresenceScenario
     private long _botId;
     private readonly List<(long Ms, PresencePose Pose, bool DodgePose)> _seen = [];
     private long? _reachedMs;
+    private bool _walkShot, _landingShot;
+    private int _dodgeTicks;
 
     public override string Name => "town_two_players";
 
@@ -64,6 +66,21 @@ public sealed class TownTwoPlayersScenario : TownPresenceScenario
         SetUpAndLogIn(s, "ana", "Ana", 1, 0);
         Seed(s, 3, BotAccount, FakeAccountService.TokenOf(BotAccount), "Bo", 1, 0, id => _botHero = id);
         EnterTown(s, 4);
+        s.At(5, ctx =>
+        {
+            // The first frame drawn with the bot's node visible: a missing interpolation reset streaks it in from the origin.
+            Presence(ctx).Others.ChildEnteredTree += child =>
+            {
+                if (child is not RemotePlayer node) return;
+                void Shown()
+                {
+                    if (!node.Visible) return;
+                    node.VisibilityChanged -= Shown;
+                    ctx.Screenshot("remote_first_frame");
+                }
+                node.VisibilityChanged += Shown;
+            };
+        }, "screenshot the first frame the bot's node is drawn");
         s.At(5, _ =>
         {
             _bot = BotProcess.Start("town_walk", out var error, Server!.Port, routineArgs:
@@ -125,10 +142,29 @@ public sealed class TownTwoPlayersScenario : TownPresenceScenario
         s.End(14);
     }
 
+    // Screenshots of the bot's node (screenshot mode only), each taken a tick after the state was seen.
+    private void Shoot(ScenarioContext ctx, RemotePlayer node, PresencePose pose)
+    {
+        if (!_walkShot && pose.State == PoseState.Moving && (pose.Flags & PoseFlags.Holstered) == 0
+            && node.GlobalPosition.DistanceTo(Spawn(ctx)) > 1.5f)
+        {
+            _walkShot = true;
+            ctx.Screenshot("remote_walk");
+        }
+        _dodgeTicks = node.ShowsDodgePose ? _dodgeTicks + 1 : 0;
+        if (_dodgeTicks == 3) ctx.Screenshot("remote_dodge");
+        if (!_landingShot && pose.State == PoseState.Landing)
+        {
+            _landingShot = true;
+            ctx.Screenshot("remote_landing");
+        }
+    }
+
     private void Record(ScenarioContext ctx)
     {
         if (Presence(ctx).Remote(_botId) is not { ShownPose: { } pose } node) return;
         _seen.Add((NowMs(), pose, node.ShowsDodgePose));
+        Shoot(ctx, node, pose);
         // The end pose is known only once the bot stood still for a while: the first pose seen there counts.
         if (_reachedMs is null && _bot!.Report("end") is { } text)
         {

@@ -164,6 +164,8 @@ public sealed class ScenarioScript
     /// <summary>
     /// In screenshot mode, saves a PNG showing the state that a Check on the
     /// same frame sees. Ignored otherwise. Starts at frame 1.
+    /// It is captured when frame N - 1 is drawn, before frame N's At and WaitUntil steps run, so it never shows what
+    /// they do: for a state such a step reaches, put it on a later frame or call ctx.Screenshot from the step.
     /// </summary>
     public ScenarioScript Screenshot(int frame, string label) =>
         Add(new Step(frame, StepKind.Screenshot, label, null, null));

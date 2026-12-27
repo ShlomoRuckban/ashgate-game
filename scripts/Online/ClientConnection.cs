@@ -33,7 +33,7 @@ public enum ConnectionStatus
 
 /// <summary>
 /// The client's connection to a server. The <c>OnlineConnection</c> autoload is one, idle until asked to connect (the
-/// login screen); scenarios add more. It connects to the address in <c>user://online.json</c> (or one given), sends
+/// login screen); scenarios add more. It connects to a server picked from <c>user://online.json</c> (or an address given), sends
 /// the hello with this build's versions, and reports connected, refused (with the reason) or lost through
 /// <see cref="StatusChanged"/>. It polls its own <see cref="ENetMultiplayerPeer"/> (no <c>SceneMultiplayer</c>), and
 /// every packet goes through <see cref="ClientSession"/> with its channel and mode, which refuses anything a server may
@@ -131,10 +131,10 @@ public partial class ClientConnection : Node
 
 #if DEBUG
     /// <summary>
-    /// Test only: where <see cref="ConnectConfigured"/> connects instead of reading the file (a scenario's server); the timeouts
-    /// stay as set.
+    /// Test only: the server list <see cref="ReadServers"/> gives instead of the file's (a scenario's servers); while it is
+    /// set, <see cref="Connect"/> doesn't read the file either, so the timeouts stay as set.
     /// </summary>
-    public (string Address, int Port)? ConfiguredTargetForTest { get; set; }
+    public IReadOnlyList<ServerEntry>? ServersForTest { get; set; }
 
     /// <summary>Test only: send this protocol version instead of the build's (a refusal check).</summary>
     public ushort? ProtocolVersionOverride { get; set; }
@@ -177,25 +177,47 @@ public partial class ClientConnection : Node
 
     public override void _Ready() => SetPhysicsProcess(false);
 
-    /// <summary>Connects to the address and port in <see cref="ConfigPath"/> (or the defaults).</summary>
-    public void ConnectConfigured()
+    /// <summary>The servers in <see cref="ConfigPath"/> for the server select screen (never empty), with the file's notes on them logged.</summary>
+    public IReadOnlyList<ServerEntry> ReadServers()
     {
 #if DEBUG
-        if (ConfiguredTargetForTest is var (testAddress, testPort))
+        if (ServersForTest is { } test) return test;
+#endif
+        var config = ReadConfig(out var notes);
+        foreach (var note in notes)
+            if (!IsTimeoutNote(note) && !note.Contains(ClientConfigReader.BackendUrl, StringComparison.Ordinal)) GD.Print($"{Tag} {note}");
+        return config.Servers;
+    }
+
+    /// <summary>Connects to <paramref name="server"/>, with the timeouts read from <see cref="ConfigPath"/> now (or the defaults).</summary>
+    public void Connect(ServerEntry server)
+    {
+#if DEBUG
+        if (ServersForTest is not null)
         {
-            ConnectTo(testAddress, testPort);
+            ConnectTo(server.Address, server.Port);
             return;
         }
 #endif
-        string? json = null;
-        if (FileAccess.FileExists(ConfigPath)) json = FileAccess.GetFileAsString(ConfigPath);
-        var config = ClientConfigReader.Parse(json, ConfigPath, out var notes);
-        foreach (var note in notes) GD.Print($"{Tag} {note}");
+        var config = ReadConfig(out var notes);
+        foreach (var note in notes)
+            if (IsTimeoutNote(note)) GD.Print($"{Tag} {note}");
         AnswerTimeoutMs = config.AnswerTimeoutMs;
         JoinTimeoutMs = config.JoinTimeoutMs;
         EnterWorldBudgetMs = config.EnterWorldBudgetMs;
-        ConnectTo(config.Address, config.Port);
+        ConnectTo(server.Address, server.Port);
     }
+
+    private static ClientConfig ReadConfig(out IReadOnlyList<string> notes)
+    {
+        string? json = null;
+        if (FileAccess.FileExists(ConfigPath)) json = FileAccess.GetFileAsString(ConfigPath);
+        return ClientConfigReader.Parse(json, ConfigPath, out notes);
+    }
+
+    private static bool IsTimeoutNote(string note) =>
+        note.Contains(ClientConfigReader.AnswerTimeoutMs, StringComparison.Ordinal) || note.Contains(ClientConfigReader.JoinTimeoutMs, StringComparison.Ordinal)
+        || note.Contains(ClientConfigReader.EnterWorldBudgetMs, StringComparison.Ordinal);
 
     /// <summary>Connects to <paramref name="address"/>: an IP address at once, a host name once it is looked up off the main thread.</summary>
     public void ConnectTo(string address, int port)

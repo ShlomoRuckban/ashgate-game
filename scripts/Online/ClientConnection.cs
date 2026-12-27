@@ -163,16 +163,30 @@ public partial class ClientConnection : Node
         ((_outLink?.SubmittedUnreliable ?? 0) + (_inLink?.SubmittedUnreliable ?? 0), (_outLink?.Dropped ?? 0) + (_inLink?.Dropped ?? 0));
 
     /// <summary>
-    /// Test only: sends a ping unreliable on channel 0, for traffic the drop can act on (every message kind travels
-    /// reliable so far). The server refuses it as sent the wrong way, and it is never matched to a pong.
+    /// Test only: sends a pose report (unreliable ordered, its own channel) from a connection that hasn't joined the town, for
+    /// traffic the drop can act on; the town takes no report from a peer with no player in town.
     /// </summary>
     public bool SendUnreliableProbe()
     {
-        if (_session is not { State: ClientState.Joined }
-            || !MessageCodec.TryEncode(new Ping(0, 0), out var bytes, out _)) return false;
-        Put(bytes, PacketDelivery.Unreliable, 0);
+        if (_session is not { State: ClientState.Joined }) return false;
+        var report = new PoseReportMessage(++_probeSequence, new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None),
+            new ReportedInput(_tick, 0, 0, 0, Combat.Input.HeldButtons.None, 0, ValueList<ReportedPress>.Empty));
+        Send(report);
         return true;
     }
+
+    private uint _probeSequence;
+
+    /// <summary>
+    /// Test only: the UDP payload bytes ENet received and sent since the last call (ENet's own headers and acknowledgements
+    /// included), or zeros with no connection.
+    /// </summary>
+    public (double Received, double Sent) TakeTransportBytesForTest() => _peer?.Host is { } host
+        ? (host.PopStatistic(ENetConnection.HostStatistic.ReceivedData), host.PopStatistic(ENetConnection.HostStatistic.SentData))
+        : (0, 0);
+
+    /// <summary>Test only: sends a pose report whatever the connection's state (a cheating client's report, a report before the join).</summary>
+    public void SendPoseReportForTest(PoseReportMessage report) => Send(report);
 #endif
 
     public override void _Ready() => SetPhysicsProcess(false);
@@ -342,6 +356,14 @@ public partial class ClientConnection : Node
         _joinSentMs = Time.GetTicksMsec();
         Send(new JoinTownMessage(sessionToken, characterId));
         GD.Print($"{Tag} asked to join as character {characterId}");
+        return true;
+    }
+
+    /// <summary>Sends the player's pose report (unreliable, its own channel); false unless connected and joined to the town.</summary>
+    public bool SendPoseReport(PoseReportMessage report)
+    {
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
+        Send(report);
         return true;
     }
 

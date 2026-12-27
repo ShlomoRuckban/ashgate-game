@@ -81,6 +81,13 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// <summary>Prefix of the attack ids the resolver knows this character's attacks by (<c>warrior.L1</c>).</summary>
     [Export] public string AttackIdPrefix { get; set; } = "warrior";
 
+    /// <summary>
+    /// False where there is no combat (the town, working assumption 2): clicks, skill keys, Q and F never start an attack, a
+    /// skill, the guard or the down attack, and are dropped as made; moving, jumping, dodging and holstering still work.
+    /// </summary>
+    [ExportGroup("Combat")]
+    [Export] public bool CombatAllowed { get; set; } = true;
+
     /// <summary>The skill <c>S+LMB</c> on the ground starts as the launcher (<c>config/skills/warrior_launcher.tres</c>).</summary>
     [ExportGroup("Skills")]
     [Export] public string LaunchSkillId { get; set; } = "warrior.launcher";
@@ -905,7 +912,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         var input = _input!;
         var frame = input.Frame;
         // A Q press made while the clock is paused (hit-stop) is kept for the next step, with the world tick it was made on.
-        if (GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = WorldClock.Tick;
+        if (CombatAllowed && GuardPressed(frame) && _pendingGuardPressTick < 0) _pendingGuardPressTick = WorldClock.Tick;
         ApplyLevelGains();
         // Every world tick, hit-stop included: a freeze can't stretch the revive window.
         Life.Step();
@@ -941,13 +948,21 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             downAttacks.DropDownAttacks();
             actions.DropHolster();
         }
+        else if (!CombatAllowed)
+        {
+            attacks.DropAttacks();
+            skills.DropKeys();
+            downAttacks.DropDownAttacks();
+        }
         StandsOnFloor = BodyContacts.StandsOnFloor(this, TrainingDummy.EnemiesLayer);
         FloorDistance = StandsOnFloor ? 0f : MeasureFloorDistance();
         var onEnemy = BodyContacts.RestsOn(this, TrainingDummy.EnemiesLayer, out var away);
         var enemyPush = onEnemy ? new System.Numerics.Vector2(away.X, away.Z) * SlideOffEnemySpeed : System.Numerics.Vector2.Zero;
+        // Without combat no hold starts a guard or a long press (the W+Shift charge included).
+        var combat = CombatAllowed;
         LastEvents = _motor.Step(
-            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance,
-                onEnemy, enemyPush, frame.IsHeld(HeldButtons.AttackLeft), frame.IsHeld(HeldButtons.Dodge), frame.HeldSkillSlots),
+            new MotorInput(frame.Move, frame.CameraYaw, frame.IsHeld(HeldButtons.Jump), combat && frame.IsHeld(HeldButtons.Guard), guardPressTick >= 0, FloorDistance,
+                onEnemy, enemyPush, combat && frame.IsHeld(HeldButtons.AttackLeft), combat && frame.IsHeld(HeldButtons.Dodge), combat ? frame.HeldSkillSlots : 0),
             StandsOnFloor,
             actions,
             (float)delta,

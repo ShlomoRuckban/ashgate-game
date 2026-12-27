@@ -65,13 +65,37 @@ public class PeerRegistryLeaveTests
     }
 
     [Fact]
-    public void Every_kind_of_this_protocol_travels_reliable_on_channel_0()
+    public void Every_kind_of_this_protocol_travels_reliable_on_channel_0_but_the_poses_on_their_own_channels()
     {
+        var poses = new Dictionary<MessageKind, int>
+        {
+            [MessageKind.PoseReport] = PresenceChannels.Reports,
+            [MessageKind.TownSnapshot] = PresenceChannels.Snapshots,
+        };
         foreach (var type in MessageCatalog.Protocol.Types)
         {
+            if (poses.TryGetValue(type.Kind, out var channel))
+            {
+                Assert.Equal(PacketDelivery.UnreliableOrdered, type.Delivery);
+                Assert.Equal(channel, type.Channel);
+                continue;
+            }
             Assert.Equal(PacketDelivery.Reliable, type.Delivery);
             Assert.Equal(0, type.Channel);
         }
+        Assert.NotEqual(PresenceChannels.Reports, PresenceChannels.Snapshots);
+    }
+
+    [Fact]
+    public void A_pose_report_sent_reliable_or_on_channel_0_is_refused_as_the_wrong_channel()
+    {
+        var reg = Registry();
+        Join(reg, 2);
+        Assert.True(MessageCodec.TryEncode(new PoseReportMessage(1, default(PresencePose) with { State = PoseState.Idle },
+            new ReportedInput(0, 0, 0, 0, Ashgate.Combat.Input.HeldButtons.None, 0, ValueList<ReportedPress>.Empty)), out var report, out _));
+        Assert.Equal(RefusalReason.WrongChannel, reg.Receive(2, report, PresenceChannels.Reports, PacketDelivery.Reliable, 3).Refusal);
+        Assert.Equal(RefusalReason.WrongChannel, reg.Receive(2, report, 0, PacketDelivery.UnreliableOrdered, 3).Refusal);
+        Assert.IsType<PoseReportMessage>(reg.Receive(2, report, PresenceChannels.Reports, PacketDelivery.UnreliableOrdered, 3).Message);
     }
 
     [Theory]

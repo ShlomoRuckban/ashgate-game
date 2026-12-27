@@ -1,0 +1,356 @@
+using Ashgate.Combat.Movement;
+using Ashgate.Online.Presence;
+using Ashgate.Online.Protocol;
+using Ashgate.Online.Tests.Protocol;
+
+namespace Ashgate.Online.Tests.Presence;
+
+public class PresenceRulesTests
+{
+    private static readonly PresenceTuning Tuning = new();
+
+    private static PresencePose At(float x, float y = 0, float z = 0, PoseState state = PoseState.Moving) => new(x, y, z, 0, state, PoseFlags.None);
+
+    [Theory]
+    [InlineData(MotorState.Grounded, 0f, PoseState.Idle)]
+    [InlineData(MotorState.Grounded, 6f, PoseState.Moving)]
+    [InlineData(MotorState.Airborne, 0f, PoseState.Airborne)]
+    [InlineData(MotorState.Landing, 3f, PoseState.Landing)]
+    [InlineData(MotorState.Dodging, 20f, PoseState.Dodging)]
+    [InlineData(MotorState.Attacking, 0f, PoseState.Other)]
+    [InlineData(MotorState.Guarding, 0f, PoseState.Other)]
+    public void A_motor_state_shows_as_its_pose_state(MotorState motor, float speed, PoseState expected) =>
+        Assert.Equal(expected, PresenceRules.StateOf(motor, speed));
+
+    [Fact]
+    public void The_default_caps_cover_the_fastest_moves_the_shipped_motor_makes()
+    {
+        var move = new MovementTuning();
+        var dodge = new DodgeTuning();
+        Assert.True(Tuning.GroundSpeedCap >= move.SprintSpeed && Tuning.GroundSpeedCap >= move.RunSpeed);
+        Assert.True(Tuning.AirSpeedCap >= move.SprintSpeed);
+        Assert.True(Tuning.DodgeSpeedCap >= dodge.Distance / dodge.InvulnerableTicks * PresenceRules.TicksPerSecond);
+        Assert.True(Tuning.VerticalSpeedCap >= move.MaxFallSpeed && Tuning.VerticalSpeedCap >= MoveMath.JumpSpeed(move.Gravity, move.JumpHeight));
+    }
+
+    [Fact]
+    public void A_sprint_tick_at_the_cap_passes_and_a_teleport_is_cut_back_along_its_direction()
+    {
+        var step = Tuning.GroundSpeedCap / PresenceRules.TicksPerSecond;
+        Assert.False(PresenceRules.Check(At(0), At(step), 1, Tuning).Clamped);
+
+        var cut = PresenceRules.Check(At(0), new PresencePose(30, 0, 40, 1.5f, PoseState.Moving, PoseFlags.Holstered), 1, Tuning);
+        Assert.True(cut.Clamped);
+        var allowed = Tuning.GroundSpeedCap * Tuning.SpeedSlack / PresenceRules.TicksPerSecond + Tuning.SlackDistance;
+        Assert.Equal(allowed, MathF.Sqrt(cut.Pose.X * cut.Pose.X + cut.Pose.Z * cut.Pose.Z), 4);
+        Assert.Equal(0.6f, cut.Pose.X / allowed, 3);
+        Assert.Equal(1.5f, cut.Pose.Yaw);
+        Assert.Equal(PoseFlags.Holstered, cut.Pose.Flags);
+        Assert.Equal(50f * PresenceRules.TicksPerSecond, cut.Speed, 1);
+    }
+
+    [Fact]
+    public void A_dodge_is_held_to_the_dodge_cap_and_the_tick_it_ends_to_the_larger_cap()
+    {
+        var dodgeStep = Tuning.DodgeSpeedCap / PresenceRules.TicksPerSecond;
+        Assert.False(PresenceRules.Check(At(0, state: PoseState.Dodging), At(dodgeStep, state: PoseState.Dodging), 1, Tuning).Clamped);
+        Assert.True(PresenceRules.Check(At(0, state: PoseState.Moving), At(dodgeStep * 1.5f, state: PoseState.Moving), 1, Tuning).Clamped);
+        Assert.False(PresenceRules.Check(At(0, state: PoseState.Dodging), At(dodgeStep, state: PoseState.Idle), 1, Tuning).Clamped);
+    }
+
+    [Fact]
+    public void Height_is_held_to_the_vertical_cap_on_its_own()
+    {
+        var fall = Tuning.VerticalSpeedCap / PresenceRules.TicksPerSecond;
+        Assert.False(PresenceRules.Check(At(0, 5), At(0, 5 - fall, state: PoseState.Airborne), 1, Tuning).Clamped);
+        var cut = PresenceRules.Check(At(0, 0), At(0, 10, state: PoseState.Airborne), 1, Tuning);
+        Assert.True(cut.Clamped && cut.Vertical);
+        Assert.Equal(Tuning.VerticalSpeedCap * Tuning.SpeedSlack / PresenceRules.TicksPerSecond + Tuning.SlackDistance, cut.Pose.Y, 4);
+    }
+
+    [Fact]
+    public void More_ticks_allow_more_distance()
+    {
+        var tenTicks = Tuning.GroundSpeedCap * 10 / PresenceRules.TicksPerSecond;
+        Assert.False(PresenceRules.Check(At(0), At(tenTicks), 10, Tuning).Clamped);
+        Assert.True(PresenceRules.Check(At(0), At(tenTicks), 5, Tuning).Clamped);
+    }
+
+    [Fact]
+    public void Bad_tuning_values_fall_back_with_a_line_each()
+    {
+        var bad = new PresenceTuning { SnapshotIntervalTicks = 0, ViewRange = float.NaN, SpeedSlack = 0.5f, MaxShownPlayers = 1000, GroundSpeedCap = -1 };
+        var fixedUp = bad.Sanitized(out var problems);
+        var d = new PresenceTuning();
+        Assert.Equal(d.SnapshotIntervalTicks, fixedUp.SnapshotIntervalTicks);
+        Assert.Equal(d.ViewRange, fixedUp.ViewRange);
+        Assert.Equal(d.SpeedSlack, fixedUp.SpeedSlack);
+        Assert.Equal(d.MaxShownPlayers, fixedUp.MaxShownPlayers);
+        Assert.Equal(d.GroundSpeedCap, fixedUp.GroundSpeedCap);
+        Assert.Equal(5, problems.Count);
+        d.Sanitized(out var none);
+        Assert.Empty(none);
+    }
+}
+
+public class TownPresenceTests
+{
+    private static readonly PresencePose Spawn = new(0, 0, 8, MathF.PI, PoseState.Idle, PoseFlags.None);
+    private readonly List<string> _lines = [];
+
+    private TownPresence Town(PresenceTuning? tuning = null) => new(tuning ?? new PresenceTuning(), Spawn, _lines.Add);
+
+    private static PoseReportMessage Report(uint seq, float x, float z, PoseState state = PoseState.Moving) =>
+        new(seq, new PresencePose(x, 0, z, 0, state, PoseFlags.None), PresenceSamples.Input(seq));
+
+    private static IEnumerable<IMessage> To(IEnumerable<PresenceSend> sends, int peer) => sends.Where(s => s.PeerId == peer).Select(s => s.Message);
+
+    [Fact]
+    public void A_joined_player_starts_at_the_spawn_and_its_walk_is_kept()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        Assert.Equal(Spawn, town.PoseOf(1));
+        Assert.Equal(ReportOutcome.Taken, town.Report(1, Report(1, 0, 8.1f), 1));
+        Assert.Equal(ReportOutcome.Taken, town.Report(1, Report(2, 0, 8.2f), 2));
+        Assert.Equal(8.2f, town.PoseOf(1)!.Value.Z);
+        Assert.Equal(2, town.InputOf(1)!.Tick);
+        Assert.Equal(0, town.Clamps);
+    }
+
+    [Fact]
+    public void A_report_from_no_player_or_an_older_one_is_not_taken()
+    {
+        var town = Town();
+        Assert.Equal(ReportOutcome.NotInTown, town.Report(5, Report(1, 0, 8), 1));
+        town.Join(1, 11, "Ann", 0);
+        town.Report(1, Report(3, 0, 8.1f), 1);
+        Assert.Equal(ReportOutcome.Stale, town.Report(1, Report(3, 0, 8.3f), 2));
+        Assert.Equal(ReportOutcome.Stale, town.Report(1, Report(2, 0, 8.3f), 2));
+        Assert.Equal(8.1f, town.PoseOf(1)!.Value.Z);
+        Assert.Equal(2, town.StaleReports);
+    }
+
+    [Fact]
+    public void A_teleport_is_clamped_and_the_clamps_are_logged_once_per_interval_with_their_count()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        town.Report(1, Report(1, 0, 8), 1);
+        for (uint i = 2; i <= 31; i++) Assert.Equal(ReportOutcome.Clamped, town.Report(1, Report(i, 100, 8), 1 + i));
+        Assert.Equal(30, town.Clamps);
+        Assert.Equal(30, town.ClampsOf(1));
+        Assert.Single(_lines);
+        Assert.Contains(TownPresence.ClampLine, _lines[0]);
+        Assert.True(town.PoseOf(1)!.Value.X < 10, $"{town.PoseOf(1)}");
+
+        Assert.Equal(ReportOutcome.Clamped, town.Report(1, Report(40, 500, 8), 1 + 31 + 60));
+        Assert.Equal(2, _lines.Count);
+        Assert.Contains("clamped 30 reports since the last line, 31 in all", _lines[1]);
+    }
+
+    [Fact]
+    public void Skipped_sequence_numbers_buy_no_more_distance_than_the_server_time_allows()
+    {
+        var t = new PresenceTuning();
+        var town = Town(t);
+        town.Join(1, 11, "Ann", 0);
+        town.Report(1, Report(1, 0, 8), 10);
+        // 30 numbers skipped, but only one server tick passed: the allowance is 1 + the jitter ticks.
+        var far = t.GroundSpeedCap * t.MaxGapTicks / PresenceRules.TicksPerSecond;
+        Assert.Equal(ReportOutcome.Clamped, town.Report(1, Report(31, far, 8), 11));
+        // With the time passed too, it is taken.
+        var town2 = Town(t);
+        town2.Join(1, 11, "Ann", 0);
+        town2.Report(1, Report(1, 0, 8), 10);
+        Assert.Equal(ReportOutcome.Taken, town2.Report(1, Report(31, far, 8), 40));
+    }
+
+    [Fact]
+    public void A_client_stepping_faster_than_the_server_gets_no_more_distance_than_the_servers_ticks()
+    {
+        var t = new PresenceTuning();
+        var town = Town(t);
+        town.Join(1, 11, "Ann", 0);
+        town.Report(1, Report(1, 0, 8), 10);
+        // Ten reports a server tick, each a legal one-tick step at the ground cap: 60 steps claimed in 6 server ticks.
+        var step = t.GroundSpeedCap / PresenceRules.TicksPerSecond;
+        uint seq = 1;
+        for (var tick = 11; tick <= 16; tick++)
+            for (var i = 0; i < 10; i++)
+            {
+                seq++;
+                town.Report(1, Report(seq, step * (seq - 1), 8), tick);
+            }
+        var budget = 6 + t.ArrivalJitterTicks;
+        var most = budget * (t.GroundSpeedCap * t.SpeedSlack / PresenceRules.TicksPerSecond + t.SlackDistance) + 0.001f;
+        Assert.True(town.PoseOf(1)!.Value.X <= most, $"{town.PoseOf(1)} past {most}");
+        Assert.True(town.Clamps > 0);
+
+        // At the server's pace the same steps are all taken.
+        var paced = Town(t);
+        paced.Join(1, 11, "Ann", 0);
+        paced.Report(1, Report(1, 0, 8), 10);
+        for (uint i = 2; i <= 61; i++) Assert.Equal(ReportOutcome.Taken, paced.Report(1, Report(i, step * (i - 1), 8), 9 + i));
+    }
+
+    [Fact]
+    public void A_newer_join_starts_the_player_at_the_spawn_with_its_numbers_reset()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        town.Join(2, 21, "Bram", 0);
+        town.Report(1, Report(50, 0, 8.1f), 1);
+        Assert.Single(To(town.Update(3), 11).OfType<PlayerShownMessage>());
+        town.Join(1, 12, "Ann", 5);
+        Assert.Equal(Spawn, town.PoseOf(1));
+        Assert.Equal(ReportOutcome.Taken, town.Report(1, Report(1, 0, 8.05f), 6));
+        // The new connection hasn't been shown anyone yet; the old one is sent nothing more.
+        var sends = town.Update(6);
+        Assert.Equal([new PlayerShownMessage(2, "Bram")], To(sends, 12).OfType<PlayerShownMessage>());
+        Assert.Empty(To(sends, 11));
+    }
+
+    [Fact]
+    public void Each_player_is_shown_the_others_then_sent_their_poses_and_told_when_one_leaves()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        town.Join(2, 12, "Bram", 0);
+        town.Report(1, Report(1, 0, 8), 1);
+        town.Report(2, Report(1, 1, 8), 1);
+        var first = town.Update(3);
+        Assert.Equal([new PlayerShownMessage(2, "Bram")], To(first, 11).OfType<PlayerShownMessage>());
+        var snapshot = To(first, 11).OfType<TownSnapshotMessage>().Single();
+        Assert.Equal(3, snapshot.ServerTick);
+        Assert.Equal(new SnapshotEntry(2, town.PoseOf(2)!.Value), Assert.Single(snapshot.Players));
+        Assert.Equal([new PlayerShownMessage(1, "Ann")], To(first, 12).OfType<PlayerShownMessage>());
+        // Shown and hidden come before the snapshot.
+        Assert.IsType<PlayerShownMessage>(To(first, 11).First());
+
+        Assert.Empty(town.Update(4));
+        var second = town.Update(6);
+        Assert.Empty(second.Select(s => s.Message).OfType<PlayerShownMessage>());
+        Assert.Equal(4, town.SnapshotsSent);
+
+        town.Leave(2);
+        var third = town.Update(9);
+        Assert.Equal([new PlayerHiddenMessage(2)], To(third, 11));
+        Assert.Empty(To(third, 12));
+    }
+
+    [Fact]
+    public void A_player_out_of_range_is_hidden_and_shown_again_once_back_within_it()
+    {
+        var t = new PresenceTuning { ViewRange = 10, ViewRangeSlack = 2, MaxGapTicks = 600, ArrivalJitterTicks = 600, GroundSpeedCap = 1000 };
+        var town = Town(t);
+        town.Join(1, 11, "Ann", 0);
+        town.Join(2, 12, "Bram", 0);
+        town.Report(1, Report(1, 0, 8), 1);
+        town.Update(3);
+        // 11 m away: past the range but inside the slack, so still shown.
+        town.Report(2, Report(1, 11, 8), 4);
+        Assert.Empty(To(town.Update(6), 11).OfType<PlayerHiddenMessage>());
+        town.Report(2, Report(2, 13, 8), 7);
+        Assert.Equal([new PlayerHiddenMessage(2)], To(town.Update(9), 11).OfType<PlayerHiddenMessage>());
+        Assert.Empty(To(town.Update(12), 11));
+        town.Report(2, Report(3, 9, 8), 13);
+        Assert.Equal([new PlayerShownMessage(2, "Bram")], To(town.Update(15), 11).OfType<PlayerShownMessage>());
+    }
+
+    [Fact]
+    public void A_snapshot_shows_at_most_the_nearest_players_its_cap_allows()
+    {
+        var t = new PresenceTuning { MaxShownPlayers = 3, MaxGapTicks = 600, GroundSpeedCap = 1000 };
+        var town = Town(t);
+        for (var id = 1; id <= 6; id++) town.Join(id, 10 + id, $"P{id}", 0);
+        for (var id = 1; id <= 6; id++) town.Report(id, Report(1, id - 1, 8), 1);
+        var shown = To(town.Update(3), 11).OfType<TownSnapshotMessage>().Single().Players.Select(p => p.PlayerId);
+        Assert.Equal([2, 3, 4], shown);
+    }
+
+    [Fact]
+    public void A_player_is_sent_no_one_until_its_first_report_says_its_client_is_in_town()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        town.Join(2, 12, "Bram", 0);
+        town.Report(1, Report(1, 0, 8), 1);
+        var before = town.Update(3);
+        Assert.Empty(To(before, 12));
+        Assert.Equal([new PlayerShownMessage(2, "Bram")], To(before, 11).OfType<PlayerShownMessage>());
+        town.Report(2, Report(1, 0, 8.1f), 4);
+        Assert.Equal([new PlayerShownMessage(1, "Ann")], To(town.Update(6), 12).OfType<PlayerShownMessage>());
+    }
+
+    [Fact]
+    public void A_player_alone_is_sent_nothing()
+    {
+        var town = Town();
+        town.Join(1, 11, "Ann", 0);
+        Assert.Empty(town.Update(3));
+    }
+}
+
+public class SnapshotTimelineTests
+{
+    [Fact]
+    public void At_the_servers_pace_the_render_tick_runs_the_delay_behind_the_newest_snapshot()
+    {
+        var timeline = new SnapshotTimeline(6);
+        Assert.True(timeline.Arrive(300));
+        Assert.Equal(294, timeline.RenderTick);
+        for (var tick = 301; tick <= 330; tick++)
+        {
+            timeline.Advance();
+            if (tick % 3 == 0) timeline.Arrive(tick);
+            Assert.Equal(tick - 6, timeline.RenderTick);
+        }
+    }
+
+    [Fact]
+    public void A_client_faster_than_the_server_holds_at_the_newest_snapshot_and_never_goes_back()
+    {
+        var timeline = new SnapshotTimeline(6);
+        timeline.Arrive(300);
+        for (var i = 0; i < 50; i++) timeline.Advance();
+        Assert.Equal(300, timeline.RenderTick);
+        Assert.False(timeline.Arrive(299));
+        Assert.Equal(1, timeline.Stale);
+        timeline.Arrive(303);
+        Assert.Equal(300, timeline.RenderTick);
+        for (var i = 0; i < 10; i++) timeline.Advance();
+        Assert.Equal(303, timeline.RenderTick);
+    }
+
+    [Fact]
+    public void A_track_interpolates_the_position_and_the_facing_the_short_way_and_keeps_the_earlier_state()
+    {
+        var track = new RemoteTrack();
+        Assert.Null(track.Sample(10));
+        track.Add(10, new PresencePose(0, 0, 0, 3.0f, PoseState.Moving, PoseFlags.None));
+        track.Add(13, new PresencePose(3, 1.5f, -3, -3.0f, PoseState.Dodging, PoseFlags.Holstered));
+        var mid = track.Sample(11.5)!.Value;
+        Assert.Equal(1.5f, mid.X, 4);
+        Assert.Equal(0.75f, mid.Y, 4);
+        Assert.Equal(-1.5f, mid.Z, 4);
+        Assert.Equal(PoseState.Moving, mid.State);
+        // From 3.0 to -3.0 the short way passes through ±π, not through 0.
+        Assert.True(MathF.Abs(mid.Yaw) > 3.0f, $"{mid.Yaw}");
+        Assert.Equal(0f, track.Sample(9)!.Value.X);
+        Assert.Equal(PoseState.Dodging, track.Sample(13)!.Value.State);
+        Assert.Equal(3f, track.Sample(20)!.Value.X);
+        Assert.Equal(1, track.Count);
+    }
+
+    [Fact]
+    public void A_track_holds_a_bounded_number_of_samples_and_ignores_an_older_one()
+    {
+        var track = new RemoteTrack();
+        for (var i = 0; i < 100; i++) track.Add(i, new PresencePose(i, 0, 0, 0, PoseState.Idle, PoseFlags.None));
+        Assert.Equal(RemoteTrack.MaxSamples, track.Count);
+        track.Add(50, new PresencePose(-1, 0, 0, 0, PoseState.Idle, PoseFlags.None));
+        Assert.Equal(RemoteTrack.MaxSamples, track.Count);
+        Assert.Equal(99f, track.Sample(1000)!.Value.X);
+    }
+}

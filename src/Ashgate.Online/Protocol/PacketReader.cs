@@ -75,6 +75,17 @@ public sealed class PacketReader(ReadOnlyMemory<byte> packet)
         return true;
     }
 
+    /// <summary>A 4-byte float; NaN or an infinity is <see cref="RefusalReason.OutOfRange"/>.</summary>
+    public bool F32(out float value)
+    {
+        value = 0;
+        if (!Take(4, out var b)) return false;
+        var read = BinaryPrimitives.ReadSingleLittleEndian(b);
+        if (!float.IsFinite(read)) return Fail(RefusalReason.OutOfRange);
+        value = read;
+        return true;
+    }
+
     /// <summary>An enum stored as one byte; a value the enum doesn't define is <see cref="RefusalReason.OutOfRange"/>.</summary>
     public bool Enum8<T>(out T value) where T : struct, Enum
     {

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Ashgate.Characters;
+using Ashgate.Combat.Movement;
 using Ashgate.Controls;
 using Ashgate.Login;
 using Ashgate.Online;
@@ -219,33 +220,10 @@ public sealed class LoginJoinBot : BotRoutine
 
     private static LoginScreen? Screen(ScenarioContext ctx) => ctx.Tree.CurrentScene?.GetNodeOrNull<LoginScreen>("LoginScreen");
 
-    private static ClientConnection Connection(ScenarioContext ctx) =>
-        WorldEntry.Connection(ctx.Tree) ?? throw new ScenarioSetupError("no OnlineConnection autoload");
-
     public override void Build(ScenarioScript s)
     {
-        var account = "";
-        var name = "";
-        var id = Guid.Empty;
-        var level = 1;
-        s.At(0, ctx =>
-            {
-                account = Arg("--account");
-                name = Arg("--name");
-                if (!Guid.TryParse(Arg("--character"), out id) || !int.TryParse(Arg("--level"), out level)) ScenarioContext.SetupError("--character must be a guid and --level a number");
-                LoginSteps.Use(new FakeAccountService()).Seed(account, name, level, id: id);
-                var (host, port) = Server();
-                LoginSteps.UseServer(ctx, port, host);
-                Connection(ctx).EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
-            }, "list the character in the fake account, and the server on the server view")
-            .At(1, ctx => LoginSteps.LogIn(ctx, account), "log in and choose the server")
-            .WaitUntil(1, "the select view shows the character with its item read done", ctx =>
-                Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected: { } selected } screen && selected.Id == id
-                && !screen.Summary.Text.Contains("reading"), NetSeconds, setup: true)
-            .At(2, ctx => LoginSteps.Press(Screen(ctx)!.EnterWorldButton), "press Enter world")
-            .WaitUntil(2, "the town is loaded with the player", ctx =>
-                ctx.Tree.CurrentScene?.SceneFilePath == WorldEntry.TownScene && PlayerController.Local is { } p && p.IsNodeReady(), NetSeconds)
-            .At(3, ctx => Report("joined", Connection(ctx).JoinResult!.PlayerId.ToString(CultureInfo.InvariantCulture)), "report the join")
+        EnterWorld(s);
+        s.At(3, ctx => Report("joined", Connection(ctx).JoinResult!.PlayerId.ToString(CultureInfo.InvariantCulture)), "report the join")
             .WaitUntil(3, $"sent back to the select view, or the scenario's signal {Leave}", ctx =>
             {
                 if (ScenarioRunner.HasSignal(Leave)) return true;
@@ -270,6 +248,130 @@ public sealed class LoginJoinBot : BotRoutine
             }, "report what came after")
             .End(125);
     }
+
+    /// <summary>Frames 0 to 2: logs in with the command line's account and character and enters the world; the town is loaded on frame 3.</summary>
+    public static void EnterWorld(ScenarioScript s)
+    {
+        var account = "";
+        var name = "";
+        var id = Guid.Empty;
+        var level = 1;
+        s.At(0, ctx =>
+            {
+                account = Arg("--account");
+                name = Arg("--name");
+                if (!Guid.TryParse(Arg("--character"), out id) || !int.TryParse(Arg("--level"), out level)) ScenarioContext.SetupError("--character must be a guid and --level a number");
+                LoginSteps.Use(new FakeAccountService()).Seed(account, name, level, id: id);
+                var (host, port) = Server();
+                LoginSteps.UseServer(ctx, port, host);
+                Connection(ctx).EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
+            }, "list the character in the fake account, and the server on the server view")
+            .At(1, ctx => LoginSteps.LogIn(ctx, account), "log in and choose the server")
+            .WaitUntil(1, "the select view shows the character with its item read done", ctx =>
+                Screen(ctx) is { Shown: LoginScreen.View.Select, Busy: false, Selected: { } selected } screen && selected.Id == id
+                && !screen.Summary.Text.Contains("reading"), NetSeconds, setup: true)
+            .At(2, ctx => LoginSteps.Press(Screen(ctx)!.EnterWorldButton), "press Enter world")
+            .WaitUntil(2, "the town is loaded with the player", ctx =>
+                ctx.Tree.CurrentScene?.SceneFilePath == WorldEntry.TownScene && PlayerController.Local is { } p && p.IsNodeReady(), NetSeconds);
+    }
+
+    public static ClientConnection Connection(ScenarioContext ctx) =>
+        WorldEntry.Connection(ctx.Tree) ?? throw new ScenarioSetupError("no OnlineConnection autoload");
+}
+
+/// <summary>
+/// Enters the world as <see cref="LoginJoinBot"/> does and reports <c>joined</c>, waits for the signal <c>walk</c>, then walks a
+/// fixed path in town: forward 1 s, right 0.5 s, a jump, a dodge, then holsters and sprints forward 0.5 s. It reports the
+/// corner (<c>corner x,z</c>), the real time the dodge started (<c>dodge_ms</c>), the end pose once it stood still for half a
+/// second (<c>end x,y,z</c>) with the real time it got there (<c>end_ms</c>), the motor states it went through, and how many
+/// other players it was shown. On the signal <c>leave</c> it says goodbye and reports <c>left</c>.
+/// </summary>
+public sealed class TownWalkBot : BotRoutine
+{
+    public const string Walk = "walk";
+    private const double NetSeconds = 20;
+    private const int Go = 4;
+    private const int Corner = Go + 60;
+    private const int CornerEnd = Corner + 30;
+    private const int JumpAt = CornerEnd + 20;
+    private const int DodgeAt = JumpAt + 70;
+    private const int HolsterAt = DodgeAt + 60;
+    private const int SprintAt = HolsterAt + 40;
+    private const int SprintEnd = SprintAt + 30;
+    private const int SettleTicks = 30;
+    private readonly HashSet<string> _states = [];
+    private Vector3 _last;
+    private long _lastMovedMs;
+    private int _still;
+    private bool _dodgeReported;
+
+    public override string Name => "town_walk";
+    public override string ScenePath => "res://scenes/Main.tscn";
+
+    private static PlayerController Player() => PlayerController.Local ?? throw new ScenarioFailure("no local player");
+
+    private static long NowMs() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+    public override void Build(ScenarioScript s)
+    {
+        LoginJoinBot.EnterWorld(s);
+        s.At(3, ctx => Report("joined", LoginJoinBot.Connection(ctx).JoinResult!.PlayerId.ToString(CultureInfo.InvariantCulture)), "report the join")
+            .WaitUntil(3, $"the scenario's signal {Walk}", _ => ScenarioRunner.HasSignal(Walk), 120)
+            .Press(Go, InputActions.MoveForward)
+            .Release(Corner, InputActions.MoveForward)
+            .Press(Corner, InputActions.MoveRight)
+            .At(Corner, _ => Report("corner", Xz(Player().GlobalPosition)), "report the corner")
+            .Release(CornerEnd, InputActions.MoveRight)
+            .Tap(JumpAt, InputActions.Jump)
+            .Tap(DodgeAt, InputActions.Dodge)
+            .Tap(HolsterAt, InputActions.Holster)
+            .Press(SprintAt, InputActions.MoveForward)
+            .Release(SprintEnd, InputActions.MoveForward);
+        // Every frame of the walk: the states gone through, the dodge's start and the last time the body moved.
+        for (var f = Go; f <= SprintEnd + 1; f++)
+            s.At(f, _ => Watch(), "watch the motor");
+        s.WaitUntil(SprintEnd + 1, "the body stood still for half a second", _ =>
+            {
+                Watch();
+                return _still >= SettleTicks;
+            }, NetSeconds)
+            .At(SprintEnd + 2, ctx =>
+            {
+                var p = Player().GlobalPosition;
+                Report("end", string.Create(CultureInfo.InvariantCulture, $"{p.X:0.000},{p.Y:0.000},{p.Z:0.000}"));
+                Report("end_ms", _lastMovedMs.ToString(CultureInfo.InvariantCulture));
+                Report("states", string.Join(",", _states.Order(StringComparer.Ordinal)));
+                var shown = ctx.Tree.CurrentScene?.GetNodeOrNull<TownPresenceClient>(TownPresenceClient.NodeName)?.ShownIds.Count ?? -1;
+                Report("shown", shown.ToString(CultureInfo.InvariantCulture));
+            }, "report the end of the walk")
+            .WaitUntil(SprintEnd + 2, $"the scenario's signal {LoginJoinBot.Leave}", _ => ScenarioRunner.HasSignal(LoginJoinBot.Leave), 120)
+            .At(SprintEnd + 3, ctx => LoginJoinBot.Connection(ctx).Quit(), "say goodbye")
+            .WaitUntil(SprintEnd + 3, "the connection closed", ctx => LoginJoinBot.Connection(ctx).Status is ConnectionStatus.Closed, NetSeconds)
+            .At(SprintEnd + 4, _ => Report("left", "yes"), "report the leave")
+            .End(SprintEnd + 4);
+    }
+
+    private void Watch()
+    {
+        var player = Player();
+        var motor = player.Motor;
+        _states.Add(motor.Holstered ? $"{motor.State}+holstered" : motor.State.ToString());
+        if (motor.State == MotorState.Dodging && !_dodgeReported)
+        {
+            _dodgeReported = true;
+            Report("dodge_ms", NowMs().ToString(CultureInfo.InvariantCulture));
+        }
+        var p = player.GlobalPosition;
+        if (p.DistanceTo(_last) > 0.0005f)
+        {
+            _last = p;
+            _lastMovedMs = NowMs();
+            _still = 0;
+        }
+        else _still++;
+    }
+
+    private static string Xz(Vector3 p) => string.Create(CultureInfo.InvariantCulture, $"{p.X:0.000},{p.Z:0.000}");
 }
 
 /// <summary>Connects to nothing; reports that it started and then waits (up to 60 s), for a bot a self-test kills.</summary>

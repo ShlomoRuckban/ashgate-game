@@ -44,6 +44,9 @@ public partial class HitPipeline : Node
     /// <summary>Activations the resolver still tracks; should drop back once hitboxes go off.</summary>
     public int OpenActivations => _resolver.OpenActivations;
 
+    /// <summary>Activations opened since start, ended or not.</summary>
+    public int ActivationsBegun { get; private set; }
+
     /// <summary>Claims submitted this tick and not yet resolved (resolved at <see cref="PhysicsPriority"/>).</summary>
     public int PendingClaims => _resolver.PendingCount;
 
@@ -85,7 +88,11 @@ public partial class HitPipeline : Node
     public bool BeginActivation(ulong attackerId, string attackId, long activationId, Team team, BodyPose? fixedSource = null, ulong? sourceId = null,
         AttackSpec? use = null)
     {
-        if (_resolver.BeginActivation(attackerId, attackId, activationId, team, sourceId, fixedSource, use)) return true;
+        if (_resolver.BeginActivation(attackerId, attackId, activationId, team, sourceId, fixedSource, use))
+        {
+            ActivationsBegun++;
+            return true;
+        }
         GD.PushError($"[hits] can't open activation {activationId} of attack '{attackId}' for attacker {attackerId}");
         return false;
     }

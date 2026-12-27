@@ -231,8 +231,7 @@ public partial class ScenarioRunner : Node
 
     public override void _PhysicsProcess(double delta)
     {
-        if (_botRun && _phase is Phase.Loading or Phase.Running) PaceBotFrame();
-        ScenarioChildren.PumpAll();
+        // Before the pacing, so a bot whose parent was killed or that was asked to stop ends even if a handler between frames throws.
         if (_parent is { HasExited: true } && _phase is Phase.Loading or Phase.Running)
         {
             Finish(false, $"the parent process {_parent.Id} exited");
@@ -243,6 +242,12 @@ public partial class ScenarioRunner : Node
             Finish(Outcome.Stopped, $"frame {_context?.Frame ?? 0}: stopped by its scenario");
             return;
         }
+        if (_botRun && _phase is Phase.Loading or Phase.Running && PaceBotFrame() is { } thrown)
+        {
+            Finish(false, $"frame {_context?.Frame ?? 0}: a handler between frames threw {thrown.GetType().Name}: {thrown.Message}");
+            return;
+        }
+        ScenarioChildren.PumpAll();
         switch (_phase)
         {
             case Phase.Loading:
@@ -291,8 +296,11 @@ public partial class ScenarioRunner : Node
         }
     }
 
-    /// <summary>Waits until this bot frame's real-time start, serving its connections meanwhile.</summary>
-    private void PaceBotFrame()
+    /// <summary>
+    /// Waits until this bot frame's real-time start, serving its connections meanwhile; returns what a handler threw (the
+    /// bot then fails instead of spinning without its sleep), or null.
+    /// </summary>
+    private Exception? PaceBotFrame()
     {
         var now = Time.GetTicksUsec();
         // Too far behind (a slow load) starts the clock again instead of racing to catch up.
@@ -304,6 +312,10 @@ public partial class ScenarioRunner : Node
             {
                 BetweenFrames?.Invoke();
             }
+            catch (Exception e)
+            {
+                return e;
+            }
             finally
             {
                 IsBetweenFrames = false;
@@ -311,6 +323,18 @@ public partial class ScenarioRunner : Node
             _sleep!.Sleep(Math.Min(BotSliceUsec, _nextFrameUsec - now));
         }
         _nextFrameUsec += BotFrameUsec;
+        return null;
+    }
+
+    private static readonly HashSet<string> Signals = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// In a bot run: whether its scenario sent <c>signal &lt;name&gt;</c> on standard input, so a routine can hold at a point
+    /// until the scenario checked the server (the <c>login_join</c> bot waits for <c>leave</c>).
+    /// </summary>
+    public static bool HasSignal(string name)
+    {
+        lock (Signals) return Signals.Contains(name);
     }
 
     private void RunFrame()
@@ -569,7 +593,12 @@ public partial class ScenarioRunner : Node
         try
         {
             while (Console.In.ReadLine() is { } line)
-                if (line.Trim() == BotArgs.StopLine) _stopAsked = true;
+            {
+                var text = line.Trim();
+                if (text == BotArgs.StopLine) _stopAsked = true;
+                else if (text.StartsWith(BotArgs.SignalPrefix, StringComparison.Ordinal) && text.Length > BotArgs.SignalPrefix.Length)
+                    lock (Signals) Signals.Add(text[BotArgs.SignalPrefix.Length..]);
+            }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
         {

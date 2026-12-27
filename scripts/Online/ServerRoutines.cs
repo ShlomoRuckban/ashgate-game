@@ -66,18 +66,23 @@ public static class ServerRoutines
             {
                 if (args.Length != 5 || !int.TryParse(args[3], out var level) || !int.TryParse(args[4], out var count) || count < 0)
                     throw new ArgumentException("expected <account> <token> <name> <level> <items>");
-                var (store, check) = Memory(server);
-                var gear = Items.ItemLibrary.Current.Catalog.Items.Where(i => i.Kind == ItemKind.Gear).OrderBy(i => i.Id, StringComparer.Ordinal).Take(count).ToList();
-                if (gear.Count < count) throw new ArgumentException($"the data has only {gear.Count} gear items");
-                if (SeedItemIds + count >= TownServer.MemoryFirstItemId) throw new InvalidOperationException("no seed item ids left");
-                var id = Guid.NewGuid();
-                var inventory = gear.Select((g, i) => new InventorySlotState(i, new ItemState(SeedItemIds + i, g.Id, Enum.Parse<BackendRarity>(g.Rarity.ToString()), 0, 1))).ToList();
-                store.Add(new CharacterResponse(id, args[2], CharacterClass.Warrior, null, level, 0, 0, DateTimeOffset.UnixEpoch, 1),
-                    new SkillStateResponse(null, [], [], 1), new ItemStateResponse(inventory, [], [], [], null, 1));
                 var account = new JoinedAccount(Guid.NewGuid(), args[0], AccountRole.Player);
-                check.Add(args[1], account, [id]);
-                SeedItemIds += count;
-                return $"{account.AccountId} {id}";
+                return $"{account.AccountId} {SeedCharacter(server, args[1], account, args[2], level, count)}";
+            },
+            // "seed_alt <token> <name> <level> <items>": as seed, for another character of the account the session <token> already has.
+            ["seed_alt"] = (server, args) =>
+            {
+                if (args.Length != 4 || !int.TryParse(args[2], out var level) || !int.TryParse(args[3], out var count) || count < 0)
+                    throw new ArgumentException("expected <token> <name> <level> <items>");
+                var account = Memory(server).Check.AccountOf(args[0]) ?? throw new ArgumentException("no account has that session");
+                return $"{account.AccountId} {SeedCharacter(server, args[0], account, args[1], level, count)}";
+            },
+            // "fail_checks <count>": the next <count> join checks answer as an unreachable backend.
+            ["fail_checks"] = (server, args) =>
+            {
+                if (args.Length != 1 || !int.TryParse(args[0], out var count) || count < 1) throw new ArgumentException("expected a count, at least 1");
+                Memory(server).Check.FailNext(count);
+                return $"failing {count}";
             },
             // "store <character id>": "<version> <level> <xp> <inventory stacks>" as the store holds it, or "missing".
             ["store"] = (server, args) =>
@@ -159,6 +164,23 @@ public static class ServerRoutines
 
     // Ids above the other seeded characters' items, as the item ids a store hands out start above every stored one.
     private static long SeedItemIds = 1000;
+
+    // A Warrior at <level> holding the first <count> gear items of the loaded data, owned by <account> under <token>; answers its id.
+    private static Guid SeedCharacter(TownServer server, string token, JoinedAccount account, string name, int level, int count)
+    {
+        var (store, check) = Memory(server);
+        var gear = Items.ItemLibrary.Current.Catalog.Items.Where(i => i.Kind == ItemKind.Gear).OrderBy(i => i.Id, StringComparer.Ordinal).Take(count).ToList();
+        if (gear.Count < count) throw new ArgumentException($"the data has only {gear.Count} gear items");
+        if (SeedItemIds + count >= TownServer.MemoryFirstItemId) throw new InvalidOperationException("no seed item ids left");
+        var id = Guid.NewGuid();
+        var inventory = gear.Select((g, i) => new InventorySlotState(i, new ItemState(SeedItemIds + i, g.Id, Enum.Parse<BackendRarity>(g.Rarity.ToString()), 0, 1))).ToList();
+        store.Add(new CharacterResponse(id, name, CharacterClass.Warrior, null, level, 0, 0, DateTimeOffset.UnixEpoch, 1),
+            new SkillStateResponse(null, [], [], 1), new ItemStateResponse(inventory, [], [], [], null, 1));
+        // The account's earlier characters stay its own: the check reads ownership from the store.
+        check.Add(token, account, [id]);
+        SeedItemIds += count;
+        return id;
+    }
 
     private static (MemoryCharacterStore Store, MemoryJoinCheck Check) Memory(TownServer server) =>
         server.MemoryStore is { } store && server.MemoryCheck is { } check

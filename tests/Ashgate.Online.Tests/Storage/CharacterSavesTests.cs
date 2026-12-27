@@ -344,7 +344,7 @@ public class CharacterSavesTests
         w.Run(1000);
 
         Assert.Equal(2, w.Writes(id).Count());
-        Assert.Equal(SaveAlertKind.Refused, Assert.Single(w.Alerts).Kind);
+        Assert.Equal(SaveAlertKind.Rejected, Assert.Single(w.Alerts).Kind);
         Assert.Contains("a resend", w.Alerts[0].Text);
     }
 
@@ -364,8 +364,9 @@ public class CharacterSavesTests
         w.Run(10);
 
         var alert = Assert.Single(w.Alerts);
-        Assert.Equal(SaveAlertKind.Refused, alert.Kind);
+        Assert.Equal(SaveAlertKind.Rejected, alert.Kind);
         Assert.Contains(expected, alert.Text);
+        Assert.Contains("on every try", alert.Text);
     }
 
     [Fact]

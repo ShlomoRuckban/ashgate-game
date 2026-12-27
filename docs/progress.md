@@ -5,8 +5,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
 ## Next up
 
 - **M8: Online is planned** (M8.0, #39, PR #273 merged): `plan/M8-online.md`, 39 tasks in four orchestrator chats (its "Chat split"), started with `/run-milestone M8`. PR #248 (the contract refresh M8.2a needed) is merged.
-  - **Next:** finish the two open PRs from where "2026-12-27: M8 tenth task chat handover" below leaves them: M8.2e2b2 the skill window (#311, PR #316) and M8.2e3 replacing joins (#305, PR #317). Both bump `OnlineProtocol.Version` to 9 and those lines merge silently at 9, so the second to merge sets it to 10; their branches also conflict in `scripts/Online/ServerRoutines.cs` (the seed routine) and `docs/progress.md`. Then M8.2g server select (#314, after M8.2e3), and M8.3a (#42) and M8.10b (#272) once all of M8.2e is merged. The M8.6 tasks after M8.6a follow SR's answer (B) to plan question 1 and wait only on their dependencies; M8.9b waits on backend BE-4.
-  - **Plan's first chat of tasks** (in progress). Merged: M8.2a (PR #281, f1c4b77), M8.1a (PR #280, df782e4), M8.2b (PR #283, 61b66c1), M8.2d (PR #282, 75b0db3), M8.10a (PR #286, e6968c3), M8.2c (PR #287, 89b0706), M8.1b (PR #284, c447da6, `OnlineProtocol.Version` 7) and M8.1c (#274, PR #298, bots and network conditions; no codec change, the version stays 7) and M8.2e1 (#253, PR #306, join rules, `OnlineProtocol.Version` 8) and M8.2e2a (#304, the town server's joins; no codec change, the version stays 8) and M8.2e2b1 (#308, PR #312, 08c8abb, the town scene and Enter world). M8.2e is split into M8.2e1 (merged; see "2026-12-26: M8.2e1 Join rules" below), M8.2e2a (merged, PR #309, e0cbef1), M8.2e2b1 (merged, PR #312, 08c8abb), M8.2e2b2 (#311, PR #316 in review) and M8.2e3 (#305, PR #317 in review). Not started: M8.2g (#314, after M8.2e3), and M8.3a (#42, after M8.2e). Follow-ups from PR #317's review are in #318 (Todo).
+  - **Next:** M8.2e3 replacing joins (#305, PR #317) is merged; see "2026-12-26: M8.2e3 Replacing joins, bot logins and the live check" below. If M8.2e2b2 the skill window (#311, PR #316) is still open, finish it from where "2026-12-27: M8 tenth task chat handover" below leaves it: both PRs set `OnlineProtocol.Version` to 9 and those lines merge silently at 9, so the second to merge sets it to 10, and the branches conflict in `scripts/Online/ServerRoutines.cs` (the seed routine, keep both changes) and `docs/progress.md`. Next is M8.2g server select (#314, which needed M8.2e3), and M8.3a (#42) and M8.10b (#272) once all of M8.2e is merged. The M8.6 tasks after M8.6a follow SR's answer (B) to plan question 1 and wait only on their dependencies; M8.9b waits on backend BE-4.
+  - **Plan's first chat of tasks** (in progress). Merged: M8.2a (PR #281, f1c4b77), M8.1a (PR #280, df782e4), M8.2b (PR #283, 61b66c1), M8.2d (PR #282, 75b0db3), M8.10a (PR #286, e6968c3), M8.2c (PR #287, 89b0706), M8.1b (PR #284, c447da6, `OnlineProtocol.Version` 7) and M8.1c (#274, PR #298, bots and network conditions; no codec change, the version stays 7) and M8.2e1 (#253, PR #306, join rules, `OnlineProtocol.Version` 8) and M8.2e2a (#304, the town server's joins; no codec change, the version stays 8) and M8.2e2b1 (#308, PR #312, 08c8abb, the town scene and Enter world). M8.2e is split into M8.2e1 (merged; see "2026-12-26: M8.2e1 Join rules" below), M8.2e2a (merged, PR #309, e0cbef1), M8.2e2b1 (merged, PR #312, 08c8abb), M8.2e2b2 (#311, PR #316) and M8.2e3 (#305, PR #317, merged). Not started: M8.2g (#314, after M8.2e3), and M8.3a (#42, after M8.2e). Follow-ups from PR #317's review are in #318 (Todo).
   - **Bug fixes outside the plan:** M8.12 data version mismatch (#300, PR #301, 86d3315) is merged; M8.13 the mismatch's unexplained cause (#302) still waits for a repeat in CI.
   - **Later chats' tasks run early** (the plan allows tasks whose dependencies are merged): M8.3b chat rules (#255, PR #289, 4cb2b69), M8.5a dungeon instance rules (#44, PR #290, ed2a211), M8.7a trade rules (#46, PR #292, 639977e) and M8.4a party rules (#43, PR #291, ee9f85c) are merged. M8.3c, M8.5b, M8.4b and M8.7b build on them.
   - **M8.9a the client under Steam's test app 480** (#48, PR #295, 86d9b85) and **M8.6a one world clock and player ids** (#45, PR #294, b77905f) are merged.
@@ -63,6 +63,75 @@ The tenth M8 task chat hands over close to its context limit, at a clean point: 
   - From #317: a total time budget for Enter world.
 - **Card states:** #308 Done; #305 and #311 In Review; #314, #318 and #260 Todo.
 - **Run note:** a reviewer can wrongly say a docs-only merge needs new logs; check what the merged PR changed.
+
+## 2026-12-26: M8.2e3 Replacing joins, bot logins and the live check
+
+- **Protocol 9:** `DisconnectReason.SaveRefused` and `JoinRefusal.CantBeSaved` are new. #311 runs in parallel: whichever of the two merges second bumps `OnlineProtocol.Version` again if both change it.
+- **Replacing joins** (`TownJoins`): the newest join *sent* wins. An older join of the same account is refused `Replaced`, never attached, when its check finishes in the same `Update` as a newer one's or after a newer one went online (`TownLease.JoinArrival`; two unit tests).
+- **Join caps** (`Town/JoinLimits.cs`, server keys `max_pending_joins` 16, `joins_per_address` 10 and `join_window_ticks` 600): a town-wide cap on join checks in flight, and a join rate limit per peer address. A join refused at a cap gets `CheckUnavailable` and its connection is closed; the first refusal is logged and the rest are counted in one line a second.
+- **A write the backend always refuses:** a 400, 413 or 422 answer, or an item write too big to send, is `SaveAlertKind.Rejected`. The player gets the `SaveRefused` goodbye, and the log says the backend refuses this data on every try. A character whose kept rows already break `BackendLimits` is refused `CantBeSaved` at load, and nothing is held.
+- **Client retries** (`Sessions/JoinRetry.cs`, `LoginScreen`):
+  - 3 attempts per Enter world press, after 1 s and then 2 s.
+  - Retried: a server that can't be reached; a `ServerShutdown`, `ServerFull` or `HandshakeTimeout` goodbye before the town loads; a `ServerStarting`, `ServerStopping`, `CheckUnavailable` or `CharacterUnavailable` refusal.
+  - Never retried: `ReplacedByNewerJoin`, `Replaced`, version refusals, join timeouts or lost links.
+  - `LoginScreen._ExitTree` quits a join that is still out.
+  - A time budget per press, retries and their waits included: `enter_world_budget_ms` in `user://online.json` (default 35000, clamped to 1000 to 120000; missing or null takes the default), counted from frame deltas (`Sessions/JoinRetry.cs`, `JoinBudget`). When it runs out the attempt says goodbye, the list unlocks and the select view shows the last failed attempt's text with "Gave up after N s." added (N the budget), the town's no-answer text with it once the current attempt's join is out, or "Entering the world took too long. Try again later." when neither applies. A join whose answer and state arrive in that same frame still enters. The default (coordinator's decision in round 3) fits a slow healthy join (the town's two backend calls of up to 10 s and a read) and three unanswered hellos with their waits (33 s); a unit test holds it above the latter.
+- **Data refusal warnings** (`Diagnostics/DataRefusalWarnings.cs`): capped on the client too. On the server the budget is per peer address (2 versions from one address, 8 per window). The client's line names the version its hello carried.
+- **Other fixes:**
+  - `backend_url` in `user://online.json` comes before the project setting.
+  - "Waiting for the saves of N" counts only leaving leases.
+  - The force-close line is logged only for a connection ENet held.
+  - `town_stop_forced` and `town_stop_waits_for_saves` use `save_shutdown_timeout_ticks` 36000.
+  - `online_bot_delay` drops its check on the difference between the medians.
+  - `data_files_stay_loaded` runs in the test room and checks every cached config file.
+- **Harness:**
+  - The `login_join` bot logs in on the game's login screen and presses Enter world.
+  - A `signal <name>` stdin line is seen by `ScenarioRunner.HasSignal` in the bot, so a routine can hold until its scenario says go (the `login_join` bot waits for `leave`).
+  - A throwing `BetweenFrames` handler fails a bot.
+  - New server routines `seed_alt` and `fail_checks`.
+  - Child processes write `<kind>-<pid>.log` to `ASHGATE_CHILD_LOG_DIR`. `run-scenarios.sh` shows their last 100 lines on a timeout or crash, all child lines for the first 2 failures and only the last 20 after that, and each ERROR line once.
+- **Scenarios:**
+  - `town_join_replaced`: same character, no new read, the first game doesn't join again.
+  - `town_join_replaced_other_character`: writes held; the first character's save is pending and it is taken back with no read; the bot doesn't join again.
+  - `town_join_retry`: one failed check, then a join on attempt 2.
+  - `town_join_retry_budget`: the first check fails, the budget runs out half a second into the 1 s retry wait, and the press gives up there: no second attempt, the list unlocked, the refusal's text with the budget. A scenario's frames run faster than the network, so the scenario sets the budget's end once the wait has started (`LoginScreen.SetJoinBudgetLeftForTest`), and every other scenario that enters the world sets a budget it never reaches (`LoginSteps.NoEnterWorldBudgetMs`): with a 15 s budget, `town_join_retry` was cut during the handshake.
+  - `town_join_budget_keeps_reason`: no town at the port, a 1 s hello timeout; once the second attempt is due the budget runs out, and the text is still "Could not reach the server." with the budget added.
+  - `town_join_budget_reason_is_current`: attempt 1 can't connect, attempt 2 reaches the town, which holds its check; the budget runs out with the join out, and the text is the no-answer text with the budget added.
+  - `town_join_live`: skipped unless `ASHGATE_BACKEND_URL` and `ASHGATE_BACKEND_SERVER_KEY` are set.
+- **Checks** (first full run, on d85d9ea; logs in the worktree's `build/m8.2e3/`):
+  - Build: 0 warnings.
+  - Import: no `ERROR` lines.
+  - Unit: Online 1081, BackendClient 380 (1 skipped), Combat 3158 (1 skipped).
+  - Scenarios: 606 of 608. The two failures, `dungeon_first_room_real_hit` and `midboss_bot_ring`, were Dungeon.tscn crashes with exit 139, this PC's known fault (#297). Both passed on one rerun (`4b-scenarios-139-rerun.log`). The commit before had 608 of 608 (`build/m8.2e3/6f4be0e/`).
+  - Live check (`5-live.log`): a throwaway database and backend at backend `origin/dev`, dropped afterwards. `town_join_live` passed, and the backend listed the character with the 25 EXP and a newer version. Neither the database password nor the key appears in the backend log.
+  - First full run: `town_join_replaced` and `town_join_replaced_other_character` failed. A server goodbye leaves the connection `Lost`, not `Closed`. The load's own writes had already raised the stored version, and the EXP was added before the writes were held. Both were fixed in the scenarios.
+- **Red-first** (`build/m8.2e3/red-first/`): each revert failed its check.
+  - Unit, 15 tests failing in all: the newest-sent rule removed, the address and pending caps removed, `ReplacedByNewerJoin` made retryable, the per-source warning cap removed, the load's `BackendLimits` check removed, `Rejected` written as `Refused`.
+  - Scenarios: the bot's signal parse broken (`town_join_replaced` timed out waiting for the bot's `left`), the refusal retry removed (`town_join_retry`).
+- **#305 hand-offs left:** listed with their reasons in the PR body (stop and console handling, the questions on #52, join churn beyond the per-address limit, later tasks' items, the small client lows and test gaps).
+- **Review round 1** (on c5c0301; test-runner, plan-reviewer and designer):
+  - Merged `origin/dev` (#315, docs only). Dev's "Next up" wording and its connection flow entry are kept, and this entry stays on top. #316 hadn't merged, so the protocol stays 9.
+  - Fix: a write answered `BadResponse` (a contract or proxy fault) fell into `Took`'s default, which this PR had made `Rejected`. Only `Invalid` and `Rejected` give `Rejected` now. Every other failure is `Refused` with the `ProgressNotSaved` goodbye, as before. New unit test `A_bad_answer_to_a_write_is_not_taken_for_a_data_refusal`; red-first: it fails with the old default (`build/m8.2e3/r2/red-first/`).
+  - The plan ledger's M8.2e3 rows are marked settled, each saying where it was built. The read-failure row records the decision: the client retries `CharacterUnavailable`, and the old character isn't given back.
+  - New ledger rows for the hand-offs this PR leaves: the idle welcomed peer goes to M8.5d, the `ServerPlayer.Level` guard bypass to M8.6g, and drop in town to M8.10b. The untargeted ones go to the follow-up issue #318 (board: Todo): stop and console handling, client lows, test gaps, and the round's lows (a) to (k).
+  - Cheap fixes: `TownJoins`' comment on the newest join, and the unused `BotRoutine.WaitForSignal` is dropped (the bot reads `ScenarioRunner.HasSignal`).
+  - Checks on code commit 27579a4 (`build/m8.2e3/r2/`, 0 changed files in each `run-locked` line):
+    - Build: 0 warnings.
+    - Import: no `ERROR` lines.
+    - Unit: Online 1082, BackendClient 380 (1 skipped), Combat 3158 (1 skipped).
+    - Scenarios: 607 of 608. `player_swap_keeps_combo` hit a `NullReferenceException` at frame 0 while loading Dungeon.tscn. It passed on one rerun (`4b-rerun.log`) and in this branch's three earlier full runs.
+- **Review round 2** (on 9975ccc; test-runner, plan-reviewer READY, designer one should-fix; checks in `build/m8.2e3/r3/`): Enter world's retries could keep the select view locked for about 33 s (town or backend down) to 63 s (slow backend), estimate from the timeouts. Fixed with the time budget per press above (`enter_world_budget_ms`).
+  - Red-first (`build/m8.2e3/r3/red-first/`, `revert.diff`): with the budget check never firing, `town_join_retry_budget` failed (a later attempt entered the town); with the key not read, 7 `ClientConfigTests` failed.
+  - Checks on code commit 2b5ea8d (0 changed files in each `run-locked` line): build 0 warnings; import no `ERROR` lines; unit Online 1097, BackendClient 380 (1 skipped), Combat 3157 (1 skipped) with `SoloFreezeDensityTests` failing on this PC's known fault (#297); scenarios 609 of 609.
+  - Merged `origin/dev` after the checks (#319, docs only: `docs/progress.md` and the plan). Dev's "Next up" is kept, and dev's handover entry sits above this one by date. #316 hadn't merged, so the protocol stays 9.
+- **Review round 3** (on 21e14dc; test-runner, plan-reviewer READY, designer two should-fix, both on the budget):
+  - The 15 s default cut off a slow healthy join, so `join_timeout_ms` could never fire. The default is 35000 now (coordinator's decision), and a unit test holds it above three unanswered hellos with their waits.
+  - Giving up hid the real cause. The text now keeps the last failed attempt's reason and adds "Gave up after N s." New scenario `town_join_budget_keeps_reason`.
+  - Red-first (`build/m8.2e3/r4/red-first/`, `revert.diff`): with the default back at 15 s the new unit test failed; with the old replace-the-text behavior `town_join_budget_keeps_reason` failed.
+  - The round's lows go to #318.
+- **Review round 4** (on 6d69363; test-runner, plan-reviewer READY, designer one should-fix): the give-up text could name an earlier attempt's failure after a later attempt got through (for example "Could not reach the server." while the town was slow to check). Once an attempt sends its join, the give-up names "The town didn't answer. Try again."; connected with the join not yet sent, it shows the plain too-long text. New scenario `town_join_budget_reason_is_current`: attempt 1 at a port with no server, attempt 2 pointed at the town during the retry wait, the town holding its check (`hold_checks`). Red-first (`build/m8.2e3/r5/red-first/`): with the no-answer reason not set on the join, it failed. The round's lows go to #318.
+- **Review round 5** (on 62e543d; test-runner, plan-reviewer READY, designer nothing to fix; its lows go to #318). Checks on 62e543d (`build/m8.2e3/r5/`, 0 changed files in each `run-locked` line): build 0 warnings; import no `ERROR` lines; unit Online 1099, BackendClient 380 (1 skipped), and Combat 3158 (1 skipped) on the rerun (`3b-unit-rerun.log`) after the test host crashed in `SoloFreezeDensityTests` (#297); scenarios 609 of 611, with `boss_bot_lance` and `dungeon_first_room_real_hit` exiting 139 at the dungeon load (#297), both passing on one rerun (`4b-scenarios-139-rerun.log`).
+- **pr-reviewer round 1** (on 62e543d): two paperwork items, fixed in docs only: the PR body brought up to date (the budget, the acceptance table, the r5 checks, review rounds 2 to 5), and this entry (the commit of the first checks, round 5, test-runner in each round, "Next up" for after the merge).
 
 ## 2026-12-26: The connection flow (SR)
 

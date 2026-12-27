@@ -12,6 +12,12 @@ internal static class LoginSteps
 {
     public static LoginScreen Screen(ScenarioContext ctx) => ctx.Get<LoginScreen>("LoginScreen");
 
+    /// <summary>
+    /// An Enter world budget no scenario reaches. The budget counts frame deltas, and a scenario's frames run much faster
+    /// than the network, so the default would end joins that are fine in real time.
+    /// </summary>
+    public const int NoEnterWorldBudgetMs = int.MaxValue;
+
     public static void Press(Button button) => button.EmitSignal(BaseButton.SignalName.Pressed);
 
     public static FakeAccountService Use(FakeAccountService fake)
@@ -295,6 +301,7 @@ public sealed class LoginHeldEnterNoJoinScenario : Scenario
                 var connection = Connection(ctx);
                 connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
                 connection.AnswerTimeoutMs = 500;
+                connection.EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
             }, "point Enter world at a closed port")
             .At(68, _ => Enter(true, false), "a fresh Enter press")
             .At(69, _ => Enter(false, false), "release it")
@@ -390,6 +397,7 @@ public sealed class LoginItemReadsScenario : Scenario
             var connection = Online.WorldEntry.Connection(ctx.Tree)!;
             connection.ConfiguredTargetForTest = ("127.0.0.1", ServerProcess.FreeUdpPort());
             connection.AnswerTimeoutMs = 500;
+            connection.EnterWorldBudgetMs = LoginSteps.NoEnterWorldBudgetMs;
 #endif
             LoginSteps.Press(LoginSteps.Screen(ctx).EnterWorldButton);
         }, "press Enter world")

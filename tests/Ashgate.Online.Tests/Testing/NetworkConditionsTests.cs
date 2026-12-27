@@ -155,6 +155,93 @@ public class NetworkConditionsTests
     }
 
     [Fact]
+    public void On_channel_1_under_jitter_a_reliable_packet_sent_after_a_late_unreliable_ordered_one_leaves_at_its_own_due_time()
+    {
+        for (ulong seed = 0; seed < 200; seed++)
+        {
+            var conditions = new NetworkConditions(50, 40, 0, seed);
+            // The jitter is drawn per packet in order, whatever the delivery: two unreliable packets (never ordered) show
+            // the due times the first and second packet of this seed draw.
+            var draws = LeaveTimes(conditions, [("x1", PacketDelivery.Unreliable), ("x2", PacketDelivery.Unreliable)]);
+            if (draws["x1"] <= draws["x2"]) continue;
+            var left = LeaveTimes(conditions, [("late", PacketDelivery.UnreliableOrdered), ("next", PacketDelivery.Reliable)], out var link);
+            // The reliable one leaves at its own due time, not held back by the late one...
+            Assert.Equal(draws["x2"], left["next"]);
+            // ...and the late one, overtaken on its ENet channel, never arrives.
+            Assert.False(left.ContainsKey("late"));
+            Assert.Equal(1, link.Stale);
+            return;
+        }
+        Assert.Fail("no seed drew a later due time for the first packet");
+    }
+
+    private static Dictionary<string, long> LeaveTimes(NetworkConditions conditions, (string Name, PacketDelivery Mode)[] packets) =>
+        LeaveTimes(conditions, packets, out _);
+
+    // Submits the packets in order at time 0 on channel 1 and records when each leaves (a stale one never does).
+    private static Dictionary<string, long> LeaveTimes(NetworkConditions conditions, (string Name, PacketDelivery Mode)[] packets, out ConditionedLink<string> link)
+    {
+        link = new ConditionedLink<string>(conditions, 0);
+        foreach (var (name, mode) in packets) link.Submit(name, mode, 1, 0);
+        var left = new Dictionary<string, long>();
+        var got = new List<string>();
+        for (long t = 0; t <= 200 * Ms && link.Held > 0; t++)
+        {
+            got.Clear();
+            link.TakeDue(t, got);
+            foreach (var name in got) left[name] = t;
+        }
+        return left;
+    }
+
+    [Fact]
+    public void On_channel_1_an_unreliable_ordered_packet_waits_for_the_reliable_ones_before_it()
+    {
+        var link = new ConditionedLink<string>(new NetworkConditions(0, 0, 0, 1), 0);
+        link.Submit("reliable", PacketDelivery.Reliable, 1, 100);
+        link.Submit("pose", PacketDelivery.UnreliableOrdered, 1, 0);
+        var got = new List<string>();
+        link.TakeDue(0, got);
+        Assert.Empty(got);
+        link.TakeDue(100, got);
+        Assert.Equal(["reliable", "pose"], got);
+        Assert.Equal(0, link.Stale);
+    }
+
+    [Fact]
+    public void On_channel_0_reliable_and_unreliable_ordered_packets_are_not_ordered_against_each_other()
+    {
+        var link = new ConditionedLink<string>(new NetworkConditions(0, 0, 0, 1), 0);
+        link.Submit("reliable", PacketDelivery.Reliable, 0, 100);
+        link.Submit("pose", PacketDelivery.UnreliableOrdered, 0, 0);
+        var got = new List<string>();
+        link.TakeDue(0, got);
+        Assert.Equal(["pose"], got);
+        // A later reliable packet leaving first doesn't make the channel-0 unreliable-ordered one stale either.
+        var other = new ConditionedLink<string>(new NetworkConditions(0, 0, 0, 1), 0);
+        other.Submit("pose", PacketDelivery.UnreliableOrdered, 0, 100);
+        other.Submit("reliable", PacketDelivery.Reliable, 0, 0);
+        var both = new List<string>();
+        other.TakeDue(100, both);
+        Assert.Equal(["reliable", "pose"], both);
+        Assert.Equal(0, other.Stale);
+    }
+
+    [Fact]
+    public void An_unreliable_ordered_packet_overtaken_by_a_later_one_on_its_channel_is_dropped_as_stale()
+    {
+        var link = new ConditionedLink<int>(new NetworkConditions(0, 0, 0, 1), 0);
+        link.Submit(1, PacketDelivery.UnreliableOrdered, 2, 50);
+        link.Submit(2, PacketDelivery.UnreliableOrdered, 2, 10);
+        link.Submit(3, PacketDelivery.UnreliableOrdered, 3, 60);
+        var got = new List<int>();
+        link.TakeDue(100, got);
+        Assert.Equal([2, 3], got);
+        Assert.Equal(1, link.Stale);
+        Assert.Equal(0, link.Dropped);
+    }
+
+    [Fact]
     public void TakeAll_empties_the_link_in_order()
     {
         var link = new ConditionedLink<int>(new NetworkConditions(100, 0, 0, 1), 0);

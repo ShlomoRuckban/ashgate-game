@@ -1,0 +1,22 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/Online/TownPresenceData.cs" id="1_presence"]
+
+[resource]
+script = ExtResource("1_presence")
+SnapshotIntervalTicks = 3
+InterpolationDelayTicks = 6
+ViewRange = 50.0
+ViewRangeSlack = 5.0
+MaxShownPlayers = 32
+GroundSpeedCap = 12.0
+DodgeSpeedCap = 20.0
+AirSpeedCap = 12.0
+VerticalSpeedCap = 30.0
+SpeedSlack = 1.25
+SlackDistance = 0.05
+MaxGapTicks = 30
+ArrivalJitterTicks = 15
+BudgetRefillRate = 1.05
+TimelineEase = 0.1
+ClampLogIntervalTicks = 60

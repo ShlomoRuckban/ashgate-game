@@ -52,6 +52,14 @@ public sealed class PacketWriter
         Advance(8);
     }
 
+    /// <summary>A 4-byte float; NaN or an infinity fails the writer (no message carries one).</summary>
+    public void F32(float value)
+    {
+        if (!float.IsFinite(value)) Fail(RefusalReason.OutOfRange);
+        BinaryPrimitives.WriteSingleLittleEndian(_buffer.GetSpan(4), float.IsFinite(value) ? value : 0f);
+        Advance(4);
+    }
+
     /// <summary>A byte-backed enum as one byte; another backing type or an undefined value fails the writer.</summary>
     public void Enum8<T>(T value) where T : struct, Enum
     {

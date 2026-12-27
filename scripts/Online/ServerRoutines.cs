@@ -197,6 +197,32 @@ public static class ServerRoutines
                 Memory(server).Check.ReleaseHeld();
                 return "released";
             },
+            // "<players> <clamps> <stale reports> <snapshots sent> <reports not in town> <snapshot ticks> <presence microseconds> <server tick>".
+            ["presence"] = (server, _) =>
+            {
+                var presence = server.Presence ?? throw new InvalidOperationException("the server has no town presence");
+                var (ticks, micros) = server.PresenceCost;
+                return $"{presence.Count} {presence.Clamps} {presence.StaleReports} {presence.SnapshotsSent} {server.ReportsNotInTown} {ticks} {micros:F0} {server.Tick}";
+            },
+            // "peer_stats <player id>": ENet's view of the player's connection from the server, "<packet loss> <throttle> <throttle limit>
+            // <round trip ms>"; loss is out of 65536, the throttle out of 32 (below 32, ENet drops that share of unreliable packets).
+            ["peer_stats"] = (server, args) =>
+            {
+                if (args.Length != 1 || !long.TryParse(args[0], out var id)) throw new ArgumentException("expected a player id");
+                var lease = server.Joins?.Leases.FirstOrDefault(l => l.PlayerId == id) ?? throw new InvalidOperationException("no lease for that player");
+                var peer = (lease.PeerId is { } peerId ? server.EnetPeerForTest(peerId) : null) ?? throw new InvalidOperationException("no ENet peer for that player");
+                double Stat(ENetPacketPeer.PeerStatistic which) => peer.GetStatistic(which);
+                return FormattableString.Invariant(
+                    $"{Stat(ENetPacketPeer.PeerStatistic.PacketLoss):F0} {Stat(ENetPacketPeer.PeerStatistic.PacketThrottle):F0} {Stat(ENetPacketPeer.PeerStatistic.PacketThrottleLimit):F0} {Stat(ENetPacketPeer.PeerStatistic.RoundTripTime):F0}");
+            },
+            // "pose <player id>": "<x> <y> <z> <state> <flags> <clamps>" as the server holds the player, or "none".
+            ["pose"] = (server, args) =>
+            {
+                var presence = server.Presence ?? throw new InvalidOperationException("the server has no town presence");
+                if (args.Length != 1 || !long.TryParse(args[0], out var id)) throw new ArgumentException("expected a player id");
+                if (presence.PoseOf(id) is not { } p) return "none";
+                return FormattableString.Invariant($"{p.X:F3} {p.Y:F3} {p.Z:F3} {p.State} {(byte)p.Flags} {presence.ClampsOf(id)}");
+            },
         };
 
     // Ids above the other seeded characters' items, as the item ids a store hands out start above every stored one.

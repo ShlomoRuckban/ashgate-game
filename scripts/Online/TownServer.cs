@@ -7,6 +7,7 @@ using Ashgate.Items;
 using Ashgate.Online.Characters;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Hosting;
+using Ashgate.Online.Presence;
 using Ashgate.Online.Protocol;
 using Ashgate.Online.Sessions;
 using Ashgate.Online.Storage;
@@ -51,8 +52,10 @@ public partial class TownServer : Node
     private RefusedPacketLog? _log;
     private ServerConsole? _console;
     private TownJoins? _joins;
+    private TownPresence? _presence;
     private TownRequests? _requests;
     private GameServerBackendClient? _backend;
+    private readonly System.Diagnostics.Stopwatch _presenceWatch = new();
 
     // Ids ENet holds a connection for (its signals, minus force-closes): the glue never asks ENet about any other.
     private readonly HashSet<int> _connected = [];
@@ -78,11 +81,18 @@ public partial class TownServer : Node
 
     /// <summary>Test only: the next join answer goes out without the player's item state.</summary>
     public bool DropNextItemState { get; set; }
+
+    /// <summary>Test only: ENet's peer for connection <paramref name="id"/> (its statistics), or null.</summary>
+    public ENetPacketPeer? EnetPeerForTest(int id) => _connected.Contains(id) ? _peer?.GetPeer(id) : null;
 #endif
 
     // Disconnects seen during a poll are applied after that poll's packets, so a goodbye queued before the drop is read.
     private readonly List<int> _dropped = [];
     private long _tick;
+
+    // ENet's defaults (ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_ACCELERATION); only the deceleration is 0.
+    private const int ThrottleIntervalMs = 5000;
+    private const int ThrottleAcceleration = 2;
     private long? _stopTick;
     private long? _savedTick;
     private int _signalsAtStop;
@@ -101,6 +111,14 @@ public partial class TownServer : Node
     /// <summary>The town's joins and leases; null until the server started.</summary>
     public TownJoins? Joins => _joins;
 
+    /// <summary>The town's copy of every player's pose; null until the server started.</summary>
+    public TownPresence? Presence => _presence;
+
+    /// <summary>Pose reports from connections with no player in town (not joined yet, or leaving), ignored.</summary>
+    public long ReportsNotInTown { get; private set; }
+
+    /// <summary>Snapshot ticks so far, and the real time their presence updates and sends took in all (microseconds).</summary>
+    public (long Ticks, double Micros) PresenceCost { get; private set; }
     /// <summary>The players' item and skill requests and the saves they cause; null until the server started.</summary>
     public TownRequests? Requests => _requests;
 
@@ -193,6 +211,11 @@ public partial class TownServer : Node
         }
         _joins = new TownJoins(store, check, LootSession.Current, Rules(), config.Save, line => GD.Print($"{Tag} {line}"), config.Joins);
         _joins.Saves.Alerted += OnSaveAlert;
+        var presence = TownPresenceData.Load(Tag);
+        var spawn = TownSpawn();
+        _presence = new TownPresence(presence, spawn, line => GD.Print($"{Tag} {line}"));
+        GD.Print($"{Tag} presence: snapshots every {presence.SnapshotIntervalTicks} ticks, view range {presence.ViewRange:0.#} m, spawn at "
+            + $"({spawn.X:0.##}, {spawn.Y:0.##}, {spawn.Z:0.##})");
         _requests = new TownRequests(_joins, config.Requests);
 
         _log = new RefusedPacketLog(line => GD.Print($"{Tag} {line}"));
@@ -231,6 +254,7 @@ public partial class TownServer : Node
         _dropped.Clear();
         _joins!.Update(_tick);
         ApplyJoinEvents();
+        if (_stopTick is null) SendPresence();
         _requests!.Update(_tick);
 
         foreach (var expiry in _registry.Expire(_tick))
@@ -367,6 +391,7 @@ public partial class TownServer : Node
                     Send(joined.PeerId, joined.Items);
                     Send(joined.PeerId, joined.Skills);
                     AddPlayerNode(joined.Lease);
+                    _presence!.Join(joined.Lease.PlayerId, joined.PeerId, joined.Result.CharacterName, _tick);
                     break;
                 case JoinRefused refused:
                     Send(refused.PeerId, refused.Result);
@@ -385,6 +410,7 @@ public partial class TownServer : Node
                     break;
                 case PlayerDeparted departed:
                     GD.Print($"{Tag} player {departed.Lease.PlayerId} left the town; saving character {departed.Lease.CharacterId}");
+                    _presence!.Leave(departed.Lease.PlayerId);
                     if (Players.GetNodeOrNull(TownPlayer.NodeName(departed.Lease.PlayerId)) is { } node)
                     {
                         Players.RemoveChild(node);
@@ -411,6 +437,9 @@ public partial class TownServer : Node
     private void OnPeerConnected(long id)
     {
         _connected.Add((int)id);
+        // ENet's packet throttle drops unreliable packets for a while when the round trip rises (a busy client): up to a
+        // quarter of the snapshots with 16 players. With no deceleration it stays at "send all", at both ends of the link.
+        _peer!.GetPeer((int)id)?.ThrottleConfigure(ThrottleIntervalMs, ThrottleAcceleration, 0);
         var outcome = _registry!.Connect((int)id, _tick);
         if (outcome.Dropped == PeerState.Joined) GD.Print($"{Tag} peer {id} left (replaced by a new connection with its id)");
         // The old session with this id is gone, and so is anything it joined.
@@ -441,9 +470,53 @@ public partial class TownServer : Node
         if (outcome.Message is Disconnect) GD.Print($"{Tag} peer {id} left (said goodbye)");
         Apply(id, outcome);
         if (outcome.Message is JoinTownMessage join) _joins!.Join(id, join, _tick, AddressOf(id));
+        else if (outcome.Message is PoseReportMessage report) OnPoseReport(id, report);
         else if (outcome.Message is PlayerRequestMessage request) Answer(id, request);
         // A goodbye is the player leaving; its connection closes after it.
         else if (outcome.Message is Disconnect) _joins!.Leave(id, _tick);
+    }
+
+    // Only an online lease's connection reports for its player; a report from any other is ignored.
+    private void OnPoseReport(int id, PoseReportMessage report)
+    {
+        if (_joins!.LeaseOf(id) is not { State: LeaseState.Online } lease || lease.PeerId != id
+            || _presence!.Report(lease.PlayerId, report, _tick) == ReportOutcome.NotInTown) ReportsNotInTown++;
+    }
+
+    /// <summary>On a snapshot tick, sends each player the others near it (shown, hidden, then the snapshot).</summary>
+    private void SendPresence()
+    {
+        _presenceWatch.Restart();
+        var sends = _presence!.Update(_tick);
+        if (sends.Count == 0) return;
+        foreach (var send in sends) Send(send.PeerId, send.Message);
+        _presenceWatch.Stop();
+        PresenceCost = (PresenceCost.Ticks + 1, PresenceCost.Micros + _presenceWatch.Elapsed.TotalMicroseconds);
+    }
+
+    /// <summary>
+    /// The town scene's spawn point (<see cref="WorldEntry.TownScene"/>'s <c>SpawnPoint</c>), read from the scene's state without
+    /// instancing it: where every client puts its player at Enter world. The origin, with a warning, if it can't be read.
+    /// </summary>
+    private static PresencePose TownSpawn()
+    {
+        // Disposed here rather than by the GC's thread.
+        using var state = SceneCache.Load(WorldEntry.TownScene)?.GetState();
+        if (state is not null)
+        {
+            for (var i = 0; i < state.GetNodeCount(); i++)
+            {
+                if (state.GetNodeName(i) != "SpawnPoint") continue;
+                for (var k = 0; k < state.GetNodePropertyCount(i); k++)
+                {
+                    if (state.GetNodePropertyName(i, k) != Node3D.PropertyName.Transform) continue;
+                    var t = state.GetNodePropertyValue(i, k).AsTransform3D();
+                    return new PresencePose(t.Origin.X, t.Origin.Y, t.Origin.Z, t.Basis.GetEuler().Y, PoseState.Idle, PoseFlags.None);
+                }
+            }
+        }
+        GD.PushWarning($"{Tag} {WorldEntry.TownScene} has no readable SpawnPoint; players are judged from the origin");
+        return new PresencePose(0, 0, 0, 0, PoseState.Idle, PoseFlags.None);
     }
 
     private void Apply(int id, PeerOutcome outcome)

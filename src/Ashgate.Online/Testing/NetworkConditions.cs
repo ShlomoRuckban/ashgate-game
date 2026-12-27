@@ -89,11 +89,13 @@ public sealed record NetworkConditions(int OneWayDelayMs, int JitterMs, double U
 
 /// <summary>
 /// One direction of a test link under <see cref="NetworkConditions"/>: packets go in with their delivery and channel
-/// and come out when they are due. Ordered packets (reliable and unreliable-ordered) leave in the order they came in
-/// on their channel; unreliable ones may overtake. That matches ENet only for reliable packets: ENet orders
-/// unreliable-ordered ones against reliable ones only on a Godot channel above 0, and drops a stale one instead of
-/// holding it. The choices are seeded: a drop depends only on the seed and how many unreliable packets came before,
-/// a jitter only on the seed and how many packets came before.
+/// and come out when they are due, ordered as ENet orders them on the ENet channel Godot puts them on. On Godot channel 0
+/// reliable and unreliable-ordered packets use two ENet channels, so they are never ordered against each other; on a
+/// channel of 1 or more they share one. On an ENet channel, reliable packets leave in the order they came in;
+/// an unreliable-ordered packet waits for the reliable ones sent before it, never delays a later one, and is dropped as
+/// stale (<see cref="Stale"/>) when a packet sent after it on its ENet channel left first. Unreliable packets may
+/// overtake anything. The choices are seeded: a drop depends only on the seed and how many unreliable packets came
+/// before, a jitter only on the seed and how many packets came before.
 /// The due times come from the caller's clock (real time in the game), so when a packet leaves is not repeatable.
 /// </summary>
 public sealed class ConditionedLink<T>
@@ -101,8 +103,9 @@ public sealed class ConditionedLink<T>
     private readonly NetworkConditions _conditions;
     private readonly SplitMix _dropRng;
     private readonly SplitMix _jitterRng;
-    private readonly List<(long DueUs, long Order, T Item)> _held = [];
-    private readonly Dictionary<int, long> _lastOrderedDue = [];
+    private readonly List<(long DueUs, long Order, T Item, PacketDelivery Delivery, int Lane)> _held = [];
+    private readonly Dictionary<int, long> _lastReliableDue = [];
+    private readonly Dictionary<int, long> _lastLeftOrder = [];
     private long _order;
 
     /// <param name="salt">Tells the two directions of one link apart, so they don't make the same choices.</param>
@@ -119,8 +122,14 @@ public sealed class ConditionedLink<T>
     public long SubmittedUnreliable { get; private set; }
     public long Dropped { get; private set; }
 
+    /// <summary>Unreliable-ordered packets dropped because a later packet on their ENet channel left first (not in <see cref="Dropped"/>).</summary>
+    public long Stale { get; private set; }
+
     /// <summary>Packets held back, not yet due.</summary>
     public int Held => _held.Count;
+
+    // The ENet channel a packet travels on: Godot channel 0 splits reliable from the rest, channels above 0 share one each.
+    private static int LaneOf(PacketDelivery delivery, int channel) => channel == 0 ? (delivery == PacketDelivery.Reliable ? -1 : -2) : channel;
 
     /// <summary>Takes a packet in at <paramref name="nowUs"/>; false when it is dropped (never for a reliable one).</summary>
     public bool Submit(T item, PacketDelivery delivery, int channel, long nowUs)
@@ -143,35 +152,52 @@ public sealed class ConditionedLink<T>
         }
         // A jitter larger than the delay is cut at no delay, so such a link's spread is lopsided.
         var due = nowUs + Math.Max(delayUs, 0);
+        var lane = LaneOf(delivery, channel);
         if (delivery != PacketDelivery.Unreliable)
         {
-            // Unreliable-ordered packets wait behind the channel's reliable ones here (ENet differs, see the summary).
-            if (_lastOrderedDue.TryGetValue(channel, out var last)) due = Math.Max(due, last);
-            _lastOrderedDue[channel] = due;
+            // Both ordered kinds wait for the reliable packets sent before them; only a reliable one holds back later ones.
+            if (_lastReliableDue.TryGetValue(lane, out var last)) due = Math.Max(due, last);
+            if (delivery == PacketDelivery.Reliable) _lastReliableDue[lane] = due;
         }
-        var entry = (due, _order++, item);
+        var entry = (due, _order++, item, delivery, lane);
         var at = _held.Count;
         while (at > 0 && Later(_held[at - 1], entry)) at--;
         _held.Insert(at, entry);
         return true;
     }
 
-    /// <summary>Moves every packet due by <paramref name="nowUs"/> into <paramref name="into"/>, in order.</summary>
+    /// <summary>Moves every packet due by <paramref name="nowUs"/> into <paramref name="into"/>, in order, leaving out stale ones.</summary>
     public void TakeDue(long nowUs, List<T> into)
     {
         var n = 0;
-        while (n < _held.Count && _held[n].DueUs <= nowUs) into.Add(_held[n++].Item);
+        while (n < _held.Count && _held[n].DueUs <= nowUs) Leave(_held[n++], into);
         _held.RemoveRange(0, n);
     }
 
-    /// <summary>Moves every held packet into <paramref name="into"/> in order, due or not (the link is closing).</summary>
+    /// <summary>Moves every held packet into <paramref name="into"/> in order, due or not (the link is closing), leaving out stale ones.</summary>
     public void TakeAll(List<T> into)
     {
-        foreach (var h in _held) into.Add(h.Item);
+        foreach (var h in _held) Leave(h, into);
         _held.Clear();
     }
 
-    private static bool Later((long DueUs, long Order, T Item) a, (long DueUs, long Order, T Item) b) =>
+    private void Leave((long DueUs, long Order, T Item, PacketDelivery Delivery, int Lane) h, List<T> into)
+    {
+        if (h.Delivery != PacketDelivery.Unreliable)
+        {
+            if (_lastLeftOrder.TryGetValue(h.Lane, out var newest) && h.Order < newest)
+            {
+                // A reliable packet is never overtaken on its lane, so only an unreliable-ordered one gets here.
+                Stale++;
+                return;
+            }
+            _lastLeftOrder[h.Lane] = h.Order;
+        }
+        into.Add(h.Item);
+    }
+
+    private static bool Later((long DueUs, long Order, T Item, PacketDelivery Delivery, int Lane) a,
+        (long DueUs, long Order, T Item, PacketDelivery Delivery, int Lane) b) =>
         a.DueUs > b.DueUs || (a.DueUs == b.DueUs && a.Order > b.Order);
 
     /// <summary>SplitMix64: small, fast and the same on every platform and .NET version.</summary>

@@ -237,6 +237,7 @@ GuardFrames = ExtResource("guard_frames")
 Reactions = ExtResource("player_reactions")
 ReceivedFreezeBudget = ExtResource("freeze_budget")
 LifeData = ExtResource("player_life")
+CombatAllowed = false
 
 [node name="Collision" type="CollisionShape3D" parent="Player"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)

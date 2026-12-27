@@ -48,6 +48,11 @@ public enum MessageKind : byte
     TradeView = 74,
     TradeRefused = 75,
     TradeEnded = 76,
+    // Town presence uses 80 to 89.
+    PoseReport = 80,
+    TownSnapshot = 81,
+    PlayerShown = 82,
+    PlayerHidden = 83,
 }
 
 /// <summary>An engine-free message record that the codec can send.</summary>
@@ -155,6 +160,13 @@ public sealed class MessageCatalog
         new MessageType(MessageKind.TradeView, TradeViewMessage.MaxBytes, MessageDirection.ServerToClient, TradeViewMessage.Read),
         new MessageType(MessageKind.TradeRefused, TradeRefusedMessage.MaxBytes, MessageDirection.ServerToClient, TradeRefusedMessage.Read),
         new MessageType(MessageKind.TradeEnded, TradeEndedMessage.MaxBytes, MessageDirection.ServerToClient, TradeEndedMessage.Read),
+        // A newer pose or snapshot replaces an older one, so neither is resent; each has its own channel.
+        new MessageType(MessageKind.PoseReport, PoseReportMessage.MaxBytes, MessageDirection.ClientToServer, PoseReportMessage.Read,
+            PacketDelivery.UnreliableOrdered, PresenceChannels.Reports),
+        new MessageType(MessageKind.TownSnapshot, TownSnapshotMessage.MaxBytes, MessageDirection.ServerToClient, TownSnapshotMessage.Read,
+            PacketDelivery.UnreliableOrdered, PresenceChannels.Snapshots),
+        new MessageType(MessageKind.PlayerShown, PlayerShownMessage.MaxBytes, MessageDirection.ServerToClient, PlayerShownMessage.Read),
+        new MessageType(MessageKind.PlayerHidden, PlayerHiddenMessage.MaxBytes, MessageDirection.ServerToClient, PlayerHiddenMessage.Read),
     ]);
 
     public IEnumerable<MessageType> Types => _byId.OfType<MessageType>();

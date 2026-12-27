@@ -500,7 +500,9 @@ public partial class TownServer : Node
     /// </summary>
     private static PresencePose TownSpawn()
     {
-        if (SceneCache.Load(WorldEntry.TownScene)?.GetState() is { } state)
+        // Disposed here rather than by the GC's thread.
+        using var state = SceneCache.Load(WorldEntry.TownScene)?.GetState();
+        if (state is not null)
         {
             for (var i = 0; i < state.GetNodeCount(); i++)
             {

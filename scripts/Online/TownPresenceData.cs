@@ -13,6 +13,10 @@ public partial class TownPresenceData : Resource
 
     private static readonly PresenceTuning Defaults = new();
 
+    // Kept for the session, so the loaded file is never owned by its C# wrapper alone: collected, its finalizer frees the
+    // resource on the GC's thread, which crashed a town server (see SceneCache).
+    private static TownPresenceData? _kept;
+
     [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int SnapshotIntervalTicks { get; set; } = Defaults.SnapshotIntervalTicks;
     [Export(PropertyHint.Range, "1,60,1,suffix:ticks")] public int InterpolationDelayTicks { get; set; } = Defaults.InterpolationDelayTicks;
     [Export(PropertyHint.Range, "1,500,1,suffix:m")] public float ViewRange { get; set; } = Defaults.ViewRange;
@@ -58,6 +62,7 @@ public partial class TownPresenceData : Resource
     {
         var data = ResourceLoader.Exists(Path) ? ResourceLoader.Load<TownPresenceData>(Path) : null;
         if (data is null) GD.PushWarning($"{tag} {Path} is missing; using the default town presence numbers");
+        else _kept = data;
         var tuning = (data?.ToTuning() ?? new PresenceTuning()).Sanitized(out var problems);
         foreach (var p in problems) GD.PushWarning($"{tag} {Path}: {p}");
         return tuning;

@@ -1,3 +1,4 @@
+using Ashgate.Combat.Items;
 using Ashgate.Online.Protocol;
 using SkillbarRules = Ashgate.Combat.Skills.Skillbar;
 
@@ -9,7 +10,9 @@ public static class PlayerStateMessages
     /// <summary>
     /// The player's items with the backend's player blanking (assumption 19): bag, worn gear and rune board, each item marked
     /// when it is a loaded one that doesn't fit the current data, and the pending chests as a count only, never their contents;
-    /// nothing of the enhancement generator. Items kept aside past the data's slots (<c>Outside</c>) aren't sent (M8.10b).
+    /// nothing of the enhancement generator. Items kept aside past the data's slots (<c>Outside</c>) are sent as a count only.
+    /// An unusable item the wire can't carry as stored (an empty or too long definition id, a count below 1, a level out of
+    /// range) is sent as <see cref="WireSafe"/> makes it, so one such row can't stop the whole state from being sent.
     /// </summary>
     public static ItemStateMessage Items(ServerPlayer player)
     {
@@ -17,14 +20,38 @@ public static class PlayerStateMessages
         var items = player.Items;
         var bag = new List<SlotItem>();
         for (var i = 0; i < items.Inventory.Slots.Count; i++)
-            if (items.Inventory.Slots[i] is { } item) bag.Add(new SlotItem(i, item, items.Inventory.IsUnusable(i)));
+            if (items.Inventory.Slots[i] is { } item) bag.Add(new SlotItem(i, WireSafe(item), items.Inventory.IsUnusable(i)));
         var worn = new List<WornItem>();
         foreach (var slot in items.Equipment.SlotIds)
-            if (items.Equipment.In(slot) is { } item) worn.Add(new WornItem(slot, item, items.Equipment.IsUnusable(slot)));
+            if (items.Equipment.In(slot) is { } item) worn.Add(new WornItem(slot, WireSafe(item), items.Equipment.IsUnusable(slot)));
         var runes = new List<SlotItem>();
         for (var i = 0; i < items.RuneBoard.Slots.Count; i++)
-            if (items.RuneBoard.Slots[i] is { } item) runes.Add(new SlotItem(i, item, items.RuneBoard.IsUnusable(i)));
-        return new ItemStateMessage(player.Revision, bag, worn, runes, items.PendingChests.Chests.Count);
+            if (items.RuneBoard.Slots[i] is { } item) runes.Add(new SlotItem(i, WireSafe(item), items.RuneBoard.IsUnusable(i)));
+        var keptAside = items.Inventory.Outside.Count + items.Equipment.Outside.Count + items.RuneBoard.Outside.Count;
+        return new ItemStateMessage(player.Revision, bag, worn, runes, items.PendingChests.Chests.Count, Math.Min(keptAside, ushort.MaxValue));
+    }
+
+    /// <summary>The definition id sent for a stored item whose own id the wire can't carry (shown as an unknown item).</summary>
+    public const string UnsendableDefinitionId = "?";
+
+    /// <summary>
+    /// <paramref name="item"/> as the wire can carry it: unchanged when it can, else with the definition id
+    /// <see cref="UnsendableDefinitionId"/>, the count at least 1 and the level clamped into range (only stored items the data
+    /// can't use are ever like this; the stored item itself is unchanged).
+    /// </summary>
+    public static ItemInstance WireSafe(ItemInstance item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+        var idFits = item.DefinitionId is { Length: > 0 } id && System.Text.Encoding.UTF8.GetByteCount(id) <= ItemWire.MaxIdBytes;
+        var fits = idFits && Enum.IsDefined(item.Rarity) && item.Level is >= 0 and <= EnhancementTuning.MaxMaxLevel && item.Count >= 1;
+        if (fits) return item;
+        return item with
+        {
+            DefinitionId = idFits ? item.DefinitionId : UnsendableDefinitionId,
+            Rarity = Enum.IsDefined(item.Rarity) ? item.Rarity : Rarity.Common,
+            Level = Math.Clamp(item.Level, 0, EnhancementTuning.MaxMaxLevel),
+            Count = Math.Max(1, item.Count),
+        };
     }
 
     /// <summary>

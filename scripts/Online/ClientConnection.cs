@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Hosting;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Requests;
 using Ashgate.Online.Sessions;
 #if DEBUG
 using Ashgate.Online.Testing;
@@ -365,6 +366,21 @@ public partial class ClientConnection : Node
         if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return false;
         Send(report);
         return true;
+    }
+
+    private uint _requestSequence;
+
+    /// <summary>
+    /// Sends an item or skill request to the town this connection joined; its sequence (the result answers it), or null
+    /// when not connected and joined.
+    /// </summary>
+    public uint? SendRequest(PlayerRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (Status != ConnectionStatus.Connected || JoinResult is not { Joined: true }) return null;
+        var sequence = ++_requestSequence;
+        Send(new PlayerRequestMessage(sequence, request));
+        return sequence;
     }
 
     /// <summary>Says goodbye and closes.</summary>

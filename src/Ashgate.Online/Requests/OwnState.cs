@@ -71,6 +71,7 @@ public static class OwnState
         tree.ShowReserved(held, (int)Math.Min(int.MaxValue, other));
         if (tree.PointsSpent != state.PointsSpent)
             lines.Add($"points spent show as {tree.PointsSpent}, the server's {state.PointsSpent}");
+        // Holders showing an earlier state start empty too: the restore above gives every learned skill a new stamp, which empties its slot.
         for (var slot = 1; slot <= state.Skillbar.Count && slot <= Skillbar.SlotCount; slot++)
         {
             if (state.Skillbar[slot - 1] is not { } id) continue;
@@ -78,4 +79,61 @@ public static class OwnState
         }
         return lines;
     }
+
+    /// <summary>
+    /// What a request did to the stored rows kept as stored, from the server's skill state before it (<paramref name="before"/>)
+    /// and after it: each skill whose held points were in <paramref name="before"/> and are gone (or fewer) now. A gone row whose
+    /// skill isn't learned now was let go (its points went to <paramref name="request"/>'s rank, or are free again); one whose
+    /// skill is learned now came back at its stored rank, unless <paramref name="request"/> unlocked or ranked up that very
+    /// skill, which replaced the stored rank. The rank-up's cost comes out of the let-go rows' points first, in id order.
+    /// </summary>
+    public static IReadOnlyList<KeptRowChange> KeptRowChanges(SkillStateMessage before, SkillStateMessage after, PlayerRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(before);
+        ArgumentNullException.ThrowIfNull(after);
+        ArgumentNullException.ThrowIfNull(request);
+        var heldAfter = after.Held.ToDictionary(h => h.SkillId, h => h.Points, StringComparer.Ordinal);
+        var learnedAfter = after.Learned.ToDictionary(l => l.SkillId, l => l.Rank, StringComparer.Ordinal);
+        var acted = request switch
+        {
+            UnlockRequest u => u.SkillId,
+            RankUpRequest r => r.SkillId,
+            _ => null,
+        };
+        var cost = Math.Max(0, after.PointsSpent - before.PointsSpent);
+        var changes = new List<KeptRowChange>();
+        foreach (var held in before.Held.OrderBy(h => h.SkillId, StringComparer.Ordinal))
+        {
+            var left = heldAfter.GetValueOrDefault(held.SkillId);
+            if (left >= held.Points) continue;
+            var gone = held.Points - left;
+            if (learnedAfter.TryGetValue(held.SkillId, out var rank))
+            {
+                changes.Add(new KeptRowChange(held.SkillId, held.SkillId == acted ? KeptRowChangeKind.Replaced : KeptRowChangeKind.Restored, held.Points, 0, rank));
+                continue;
+            }
+            var spent = Math.Min(gone, cost);
+            cost -= spent;
+            changes.Add(new KeptRowChange(held.SkillId, KeptRowChangeKind.LetGo, held.Points, gone - spent, 0));
+        }
+        return changes;
+    }
 }
+
+public enum KeptRowChangeKind
+{
+    /// <summary>A prerequisite's rank (or a branch choice) took the row's held points: the stored row is gone for good.</summary>
+    LetGo,
+
+    /// <summary>The row is learned at its stored rank.</summary>
+    Restored,
+
+    /// <summary>The player unlocked or ranked up the skill itself, which replaced the stored rank.</summary>
+    Replaced,
+}
+
+/// <summary>
+/// One stored row a request changed: the points it held before, the points of those now free (a let-go row), and the rank
+/// learned now (a restored or replaced row).
+/// </summary>
+public sealed record KeptRowChange(string SkillId, KeptRowChangeKind Kind, int HeldBefore, int Freed, int RankNow);

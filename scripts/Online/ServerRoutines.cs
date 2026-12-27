@@ -6,6 +6,7 @@ using Ashgate.BackendClient;
 using Ashgate.Combat.Items;
 using Ashgate.Online.Diagnostics;
 using Ashgate.Online.Protocol;
+using Ashgate.Online.Requests;
 using Ashgate.Online.Sessions;
 using Ashgate.Online.Storage;
 using Ashgate.Online.Town;
@@ -60,17 +61,23 @@ public static class ServerRoutines
                 var (connected, closing) = server.TransportCounts;
                 return $"{server.Registry?.Count ?? 0} {connected} {closing}";
             },
-            // "seed <account> <token> <name> <level> <items> [<skills> [<bar>]]": stores a Warrior at <level> holding the first
-            // <items> gear items of the loaded data, owned by a new account whose session is <token>; answers "<account id>
-            // <character id>". <skills> is "id:rank,..." stored as given (a row the load keeps as stored included), <bar> "slot:id,...".
+            // "seed <account> <token> <name> <level> <items> [<skills> [<bar> [<extra> [<chests>]]]]": stores a Warrior at <level>
+            // holding the first <items> gear items of the loaded data, owned by a new account whose session is <token>; answers
+            // "<account id> <character id>". <skills> is "id:rank,..." stored as given (a row the load keeps as stored included),
+            // <bar> "slot:id,...", <extra> "definition:count,..." more bag stacks after the gear, <chests> "definition:count,..."
+            // one pending chest per entry, an entry "definition:count+definition:count" holding several stacks.
             ["seed"] = (server, args) =>
             {
-                if (args.Length is < 5 or > 7 || !int.TryParse(args[3], out var level) || !int.TryParse(args[4], out var count) || count < 0)
-                    throw new ArgumentException("expected <account> <token> <name> <level> <items> [<skills> [<bar>]]");
+                if (args.Length is < 5 or > 9 || !int.TryParse(args[3], out var level) || !int.TryParse(args[4], out var count) || count < 0)
+                    throw new ArgumentException("expected <account> <token> <name> <level> <items> [<skills> [<bar> [<extra> [<chests>]]]]");
                 var skills = Pairs(args.Length > 5 ? args[5] : "", (id, rank) => new LearnedSkillState(id, int.Parse(rank), []));
                 var bar = Pairs(args.Length > 6 ? args[6] : "", (slot, id) => new SkillbarSlot(int.Parse(slot), id));
+                var extra = Pairs(args.Length > 7 ? args[7] : "", (id, n) => (Id: id, Count: int.Parse(n)));
+                var chests = args.Length > 8 && args[8] is not ("" or "-")
+                    ? args[8].Split(',').Select(c => Pairs(c.Replace('+', ','), (id, n) => (Id: id, Count: int.Parse(n)))).ToList()
+                    : [];
                 var account = new JoinedAccount(Guid.NewGuid(), args[0], AccountRole.Player);
-                return $"{account.AccountId} {SeedCharacter(server, args[1], account, args[2], level, count, skills, bar)}";
+                return $"{account.AccountId} {SeedCharacter(server, args[1], account, args[2], level, count, skills, bar, extra, chests)}";
             },
             // "seed_alt <token> <name> <level> <items>": as seed, for another character of the account the session <token> already has.
             ["seed_alt"] = (server, args) =>
@@ -94,6 +101,29 @@ public static class ServerRoutines
                 if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
                 return store.Stored(id) is { } s ? $"{s.Character.Version} {s.Character.Level} {s.Character.Xp} {s.Items.Inventory.Count}" : "missing";
             },
+            // "stored_state <character id>": the stored items and skills as "<bag> | <worn> | <runes> | <chests> | <skills> | <bar>",
+            // each a comma list ("slot:definition:count:+level", "slot:definition:+level", "slot:definition", a count,
+            // "id:rank", "slot:id"), or "missing".
+            ["stored_state"] = (server, args) =>
+            {
+                var (store, _) = Memory(server);
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
+                return store.Stored(id) is { } s
+                    ? Digest(s.Items.Inventory, s.Items.Equipment, s.Items.RuneBoard, s.Items.PendingChests.Count, s.Skills.Skills, s.Skills.Skillbar)
+                    : "missing";
+            },
+            // "server_state <character id>": the online character as the town holds it now, in stored_state's shape, or "missing".
+            ["server_state"] = (server, args) =>
+            {
+                if (args.Length != 1 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected a character id");
+                var lease = server.Joins?.Leases.FirstOrDefault(l => l.CharacterId == id);
+                if (lease is null) return "missing";
+                var items = lease.Record.ItemWrite(0);
+                var skills = lease.Record.SkillWrite(0);
+                return Digest(items.Inventory, items.Equipment, items.RuneBoard, items.PendingChests.Count, skills.Skills, skills.Skillbar);
+            },
+            // "change_saves_waiting": characters changed by requests whose save waits for the save interval.
+            ["change_saves_waiting"] = (server, _) => $"{server.Requests?.Waiting ?? 0}",
             // "reads <character id>": how many character reads the store answered for it.
             ["reads"] = (server, args) =>
             {
@@ -135,6 +165,10 @@ public static class ServerRoutines
                 if (lease.Player.AddExp(amount) is null) throw new InvalidOperationException("refused: the player is leaving");
                 return $"{lease.Player.Level.Level} {lease.Player.Level.Exp}";
             },
+            // "freeze_item <character id> <definition>" and "thaw_item ...": freeze or thaw, for a trade, the online player's bag
+            // items of that definition, sending nothing; answers how many.
+            ["freeze_item"] = (server, args) => FreezeBagItems(server, args, freeze: true),
+            ["thaw_item"] = (server, args) => FreezeBagItems(server, args, freeze: false),
             // Every later character write waits until "release_writes".
             ["hold_writes"] = (server, _) =>
             {
@@ -200,24 +234,54 @@ public static class ServerRoutines
             ? []
             : [.. text.Split(',').Select(p => p.Split(':') is [var a, var b] ? make(a, b) : throw new ArgumentException($"'{p}' isn't a:b"))];
 
-    // A Warrior at <level> holding the first <count> gear items of the loaded data and <skills> and <bar> as given, owned by <account>
-    // under <token>; answers its id.
+    private static string FreezeBagItems(TownServer server, string[] args, bool freeze)
+    {
+        if (args.Length != 2 || !Guid.TryParse(args[0], out var id)) throw new ArgumentException("expected <character id> <definition>");
+        var lease = server.Joins?.Leases.FirstOrDefault(l => l.CharacterId == id && l.State == LeaseState.Online)
+            ?? throw new InvalidOperationException("no online lease for that character");
+        var ids = lease.Player.Items.Inventory.Slots.Where(i => i?.DefinitionId == args[1]).Select(i => i!.Id).ToList();
+        foreach (var item in ids)
+            if (freeze) lease.Player.FreezeItem(item, FreezeReason.Trade);
+            else lease.Player.ThawItem(item, FreezeReason.Trade);
+        return $"{ids.Count}";
+    }
+
+    // A Warrior at <level> holding the first <count> gear items of the loaded data, then <extra>'s stacks, with <skills>, <bar>
+    // and one pending chest per <chests> entry as given, owned by <account> under <token>; answers its id.
     private static Guid SeedCharacter(TownServer server, string token, JoinedAccount account, string name, int level, int count,
-        List<LearnedSkillState> skills, List<SkillbarSlot> bar)
+        List<LearnedSkillState> skills, List<SkillbarSlot> bar, List<(string Id, int Count)>? extra = null, List<List<(string Id, int Count)>>? chests = null)
     {
         var (store, check) = Memory(server);
-        var gear = Items.ItemLibrary.Current.Catalog.Items.Where(i => i.Kind == ItemKind.Gear).OrderBy(i => i.Id, StringComparer.Ordinal).Take(count).ToList();
+        var catalog = Items.ItemLibrary.Current.Catalog;
+        var gear = catalog.Items.Where(i => i.Kind == ItemKind.Gear).OrderBy(i => i.Id, StringComparer.Ordinal).Take(count).ToList();
         if (gear.Count < count) throw new ArgumentException($"the data has only {gear.Count} gear items");
-        if (SeedItemIds + count >= TownServer.MemoryFirstItemId) throw new InvalidOperationException("no seed item ids left");
+        var stacks = gear.Select(g => (Definition: g, Count: 1)).ToList();
+        foreach (var (defId, n) in extra ?? [])
+            stacks.Add((catalog.TryGet(defId, out var d) ? d : throw new ArgumentException($"the data has no item {defId}"), n));
+        if (SeedItemIds + stacks.Count >= TownServer.MemoryFirstItemId) throw new InvalidOperationException("no seed item ids left");
         var id = Guid.NewGuid();
-        var inventory = gear.Select((g, i) => new InventorySlotState(i, new ItemState(SeedItemIds + i, g.Id, Enum.Parse<BackendRarity>(g.Rarity.ToString()), 0, 1))).ToList();
+        var inventory = stacks.Select((g, i) => new InventorySlotState(i, new ItemState(SeedItemIds + i, g.Definition.Id, Rarity(g.Definition.Rarity), 0, g.Count))).ToList();
+        var pending = (chests ?? []).Select(c => new ChestState([.. c.Select(e => new ChestItemState(e.Id,
+            Rarity(catalog.TryGet(e.Id, out var d) ? d.Rarity : throw new ArgumentException($"the data has no item {e.Id}")), e.Count))])).ToList();
         store.Add(new CharacterResponse(id, name, CharacterClass.Warrior, null, level, 0, 0, DateTimeOffset.UnixEpoch, 1),
-            new SkillStateResponse(null, skills, bar, 1), new ItemStateResponse(inventory, [], [], [], null, 1));
+            new SkillStateResponse(null, skills, bar, 1), new ItemStateResponse(inventory, [], [], pending, null, 1));
         // The account's earlier characters stay its own: the check reads ownership from the store.
         check.Add(token, account, [id]);
-        SeedItemIds += count;
+        SeedItemIds += stacks.Count;
         return id;
     }
+
+    private static BackendRarity Rarity(Combat.Items.Rarity rarity) => Enum.Parse<BackendRarity>(rarity.ToString());
+
+    // One line for an item and skill state, the same for the store's and the town's, so a scenario can compare the two.
+    private static string Digest(IEnumerable<InventorySlotState> bag, IEnumerable<EquipmentSlotState> worn, IEnumerable<RuneBoardSlotState> runes,
+        int chests, IEnumerable<LearnedSkillState> skills, IEnumerable<SkillbarSlot> bar) => string.Join(" | ",
+        string.Join(",", bag.OrderBy(b => b.Slot).Select(b => $"{b.Slot}:{b.Item.DefinitionId}:{b.Item.Count}:+{b.Item.Level}")),
+        string.Join(",", worn.OrderBy(w => w.Slot, StringComparer.Ordinal).Select(w => $"{w.Slot}:{w.Item.DefinitionId}:+{w.Item.Level}")),
+        string.Join(",", runes.OrderBy(r => r.Slot).Select(r => $"{r.Slot}:{r.Item.DefinitionId}")),
+        $"{chests}",
+        string.Join(",", skills.OrderBy(k => k.SkillId, StringComparer.Ordinal).Select(k => $"{k.SkillId}:{k.Rank}")),
+        string.Join(",", bar.OrderBy(b => b.Slot).Select(b => $"{b.Slot}:{b.SkillId}")));
 
     private static (MemoryCharacterStore Store, MemoryJoinCheck Check) Memory(TownServer server) =>
         server.MemoryStore is { } store && server.MemoryCheck is { } check

@@ -83,6 +83,8 @@ public static class WorldEntry
         PlayerId = playerId;
         CharacterId = joined.CharacterId;
         Server = server;
+        if (Connection(tree) is { } connection) OwnRequests.Begin(connection, items, skills);
+        else GD.PushWarning($"{Tag} no connection at {ConnectionPath}: the windows' requests can't reach the town");
         SystemMenu.CloseIn(tree);
         var old = tree.CurrentScene;
         tree.Root.AddChild(town);
@@ -111,6 +113,7 @@ public static class WorldEntry
 
     private static void Reset()
     {
+        OwnRequests.End();
         PlayerId = 0;
         CharacterId = null;
         Server = null;

@@ -52,8 +52,8 @@ public class ServerConfigTests
         Assert.Equal(new ServerConfig(), result.Config);
         foreach (var name in new[] { "port", "bind_address", "backend_url", "key_file", "store", "max_peers", "handshake_timeout_ticks", "leaving_timeout_ticks",
                      "spare_connections", "stop_flush_ticks", "close_wait_ms", "save_first_resend_delay_ticks", "save_max_resend_delay_ticks",
-                     "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks", "max_pending_joins", "joins_per_address",
-                     "join_window_ticks" })
+                     "save_alert_after_tries", "save_shutdown_timeout_ticks", "id_start_retry_ticks", "save_change_interval_ticks",
+                     "max_pending_joins", "joins_per_address", "join_window_ticks", "max_requests_per_second" })
             Assert.Contains(result.Notes, n => n.Contains($"no {name}"));
         // The defaults' save timeout is longer than their close wait; that is only told when the file set one of them.
         Assert.DoesNotContain(result.Notes, n => n.Contains("is longer than close_wait_ms"));
@@ -80,7 +80,8 @@ public class ServerConfigTests
               "store": "backend", "max_peers": 8, "handshake_timeout_ticks": 120, "leaving_timeout_ticks": 60,
               "spare_connections": 2, "stop_flush_ticks": 30, "close_wait_ms": 1000, "save_first_resend_delay_ticks": 30,
               "save_max_resend_delay_ticks": 600, "save_alert_after_tries": 3, "save_shutdown_timeout_ticks": 60, "id_start_retry_ticks": 120,
-              "max_pending_joins": 4, "joins_per_address": 6, "join_window_ticks": 300 }
+              "save_change_interval_ticks": 90, "max_pending_joins": 4, "joins_per_address": 6, "join_window_ticks": 300,
+              "max_requests_per_second": 12 }
             """);
         Assert.Null(result.Error);
         var c = result.Config!;
@@ -92,7 +93,12 @@ public class ServerConfigTests
         Assert.Equal(new OnlineLimits { MaxPeers = 8, HandshakeTimeoutTicks = 120, LeavingTimeoutTicks = 60, SpareConnections = 2 }, c.Limits);
         Assert.Equal(30, c.StopFlushTicks);
         Assert.Equal(1000, c.CloseWaitMs);
-        Assert.Equal(new SaveTuning { FirstResendDelayTicks = 30, MaxResendDelayTicks = 600, AlertAfterTries = 3, ShutdownTimeoutTicks = 60, IdStartRetryTicks = 120 }, c.Save);
+        Assert.Equal(new SaveTuning
+        {
+            FirstResendDelayTicks = 30, MaxResendDelayTicks = 600, AlertAfterTries = 3, ShutdownTimeoutTicks = 60, IdStartRetryTicks = 120,
+            ChangeSaveIntervalTicks = 90,
+        }, c.Save);
+        Assert.Equal(new Ashgate.Online.Requests.RequestLimits { MaxPerSecond = 12 }, c.Requests);
         Assert.Equal(new Ashgate.Online.Town.JoinLimits { MaxPendingJoins = 4, JoinsPerAddress = 6, JoinWindowTicks = 300 }, c.Joins);
         Assert.Empty(result.Notes);
     }
@@ -161,6 +167,17 @@ public class ServerConfigTests
         Assert.Contains(result.Notes, n => n.Contains($"spare_connections 500 is out of range; using {OnlineLimits.MaxSpareConnections}"));
         Assert.Contains(result.Notes, n => n.Contains($"stop_flush_ticks 0 is out of range; using {ServerConfig.DefaultStopFlushTicks}"));
         Assert.Contains(result.Notes, n => n.Contains($"close_wait_ms 9000 is out of range; using {ServerConfig.MaxCloseWaitMs}"));
+    }
+
+    [Fact]
+    public void A_change_save_interval_and_a_request_rate_out_of_range_are_sanitized_with_a_note()
+    {
+        var result = Parse("""{ "save_change_interval_ticks": -5, "max_requests_per_second": 100000 }""");
+        Assert.Null(result.Error);
+        Assert.Equal(SaveTuning.DefaultChangeSaveIntervalTicks, result.Config!.Save.ChangeSaveIntervalTicks);
+        Assert.Equal(Ashgate.Online.Requests.RequestLimits.MaxMaxPerSecond, result.Config.Requests.MaxPerSecond);
+        Assert.Contains(result.Notes, n => n.Contains($"save_change_interval_ticks -5 is out of range; using {SaveTuning.DefaultChangeSaveIntervalTicks}"));
+        Assert.Contains(result.Notes, n => n.Contains($"max_requests_per_second 100000 is out of range; using {Ashgate.Online.Requests.RequestLimits.MaxMaxPerSecond}"));
     }
 
     [Fact]

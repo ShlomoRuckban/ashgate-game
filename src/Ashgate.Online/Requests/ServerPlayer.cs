@@ -92,22 +92,30 @@ public sealed class ServerPlayer
     }
 
     /// <summary>
-    /// Gives the equipment and the rune board <see cref="Level"/>'s level if they don't have it yet (a level changed straight on
-    /// the shared <see cref="LevelProgress"/>), raising <see cref="Revision"/>; true when it did.
+    /// Catches up a level changed straight on the shared <see cref="LevelProgress"/>: gives the equipment and the rune board
+    /// <see cref="Level"/>'s level if they don't have it yet, and learns the kept rows a level not restored at yet allows (other
+    /// glue may have set the gear's level already). Raises <see cref="Revision"/> and returns true when either changed something.
     /// </summary>
     internal bool CatchUpItemLevel()
     {
-        if (Items.Equipment.Level == Level.Level && Items.RuneBoard.Level == Level.Level) return false;
+        var gearBehind = Items.Equipment.Level != Level.Level || Items.RuneBoard.Level != Level.Level;
+        if (!gearBehind && _restoredAt == Level.Level) return false;
+        var tree = Tree.Revision;
         SyncItemLevel();
+        if (!gearBehind && Tree.Revision == tree) return false;
         Changed();
         return true;
     }
+
+    // The level the kept rows were last restored at.
+    private int _restoredAt;
 
     private void SyncItemLevel()
     {
         Items.Equipment.SetLevel(Level.Level);
         Items.RuneBoard.SetLevel(Level.Level);
         RestoreKeptSkills();
+        _restoredAt = Level.Level;
     }
 
     /// <summary>Learns the kept skill rows the level and the tree now allow, as stored (<see cref="SkillTree.RestoreKept"/>).</summary>

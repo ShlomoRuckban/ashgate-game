@@ -189,6 +189,17 @@ public partial class GroundDrops : Node3D
         return ItemRefusal.None;
     }
 
+    /// <summary>Where a drop request of <paramref name="player"/> lands now: this floor, the player's feet and the floor area there (null on none).</summary>
+    public Online.Requests.DropSpot SpotFor(PlayerController player)
+    {
+        var feet = player.GlobalPosition;
+        GroundBounds? area = Areas().AreaAt(feet.X, feet.Z, out _) is { } found ? found : null;
+        return new Online.Requests.DropSpot(EnsureFloor(), ToNumerics(feet), area);
+    }
+
+    /// <summary>Settles a drop a request laid on this floor (as <see cref="Throw"/> does) and shows it; returns the settled drop.</summary>
+    public GroundDrop Show(GroundDrop drop) => SettleAndShow(drop);
+
     /// <summary>The drops lying in <paramref name="room"/> (their pick-up room is that room's).</summary>
     public int DropsIn(Room room)
     {

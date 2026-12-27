@@ -158,31 +158,47 @@ public sealed class RequestHandler
         var items = player.Items;
         var pending = items.PendingChests;
         var anyFull = false;
-        var index = r.Index ?? FirstOpenable(items, out anyFull);
+        RequestResult? firstFrozen = null;
+        var index = r.Index ?? FirstOpenable(player, r, out anyFull, out firstFrozen);
+        if (r.Index is null && firstFrozen is not null && index < 0) return firstFrozen;
         // Contents merge into bag stacks of their kind, so a chest that would open must not touch a frozen stack.
-        if (pending.CanOpen(index, items.Inventory) == ItemRefusal.None
-            && FrozenStackOf(player, r, pending.Chests[index].Contents.Select(c => c.DefinitionId)) is { } frozen) return frozen;
+        if (pending.CanOpen(index, items.Inventory) == ItemRefusal.None && FrozenChestStack(player, r, index) is { } frozen) return frozen;
         var refusal = pending.TryOpen(index, items.Inventory, out var opened);
         // The inventory window said "no room" when any chest was refused only for room, whatever the oldest one's reason.
         if (r.Index is null && refusal != ItemRefusal.None && anyFull) refusal = ItemRefusal.InventoryFull;
         return Result(player, r, RefusalMap.From(refusal)) with { Opened = opened };
     }
 
+    private static RequestResult? FrozenChestStack(ServerPlayer player, PlayerRequest r, int index) =>
+        FrozenStackOf(player, r, player.Items.PendingChests.Chests[index].Contents.Select(c => c.DefinitionId));
+
     /// <summary>
-    /// The oldest pending chest that fits, else 0 (the oldest, whose refusal is then shown), as the inventory window chose;
-    /// <paramref name="anyFull"/>: none fits and some chest is refused only for room.
+    /// The oldest pending chest that fits and touches no frozen stack, as the inventory window chose. When none does: 0 (the
+    /// oldest, whose refusal is then shown, or <see cref="ItemRefusal.InventoryFull"/> when <paramref name="anyFull"/>: some
+    /// chest is refused only for room); or -1 when some chest fits but only a frozen stack stops it, whose refusal is <paramref name="firstFrozen"/>.
     /// </summary>
-    private static int FirstOpenable(PlayerItems items, out bool anyFull)
+    private static int FirstOpenable(ServerPlayer player, PlayerRequest r, out bool anyFull, out RequestResult? firstFrozen)
     {
+        var items = player.Items;
         var pending = items.PendingChests;
         anyFull = false;
+        firstFrozen = null;
         for (var i = 0; i < pending.Chests.Count; i++)
         {
             var refusal = pending.CanOpen(i, items.Inventory);
-            if (refusal == ItemRefusal.None) { anyFull = false; return i; }
+            if (refusal == ItemRefusal.None)
+            {
+                if (FrozenChestStack(player, r, i) is { } frozen)
+                {
+                    firstFrozen ??= frozen;
+                    continue;
+                }
+                anyFull = false;
+                return i;
+            }
             anyFull |= refusal == ItemRefusal.InventoryFull;
         }
-        return 0;
+        return firstFrozen is null ? 0 : -1;
     }
 
     private static RequestResult PlaceRune(ServerPlayer player, PlaceRuneRequest r, RequestContext context)
@@ -208,6 +224,8 @@ public sealed class RequestHandler
     private static RequestResult Reset(ServerPlayer player, ResetTreeRequest r, RequestContext context)
     {
         var result = player.Tree.Reset(context.RunActive, out var unlearned);
+        // A kept row that only lacked points fits once the reset frees them.
+        if (result == SkillTreeResult.Done) player.RestoreKeptSkills();
         return Result(player, r, RefusalMap.From(result)) with { Unlearned = unlearned };
     }
 

@@ -460,6 +460,18 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
     /// </summary>
     public void SyncItems()
     {
+        ItemSyncsOutsideTick++;
+        ApplyItems();
+    }
+
+    /// <summary>
+    /// <see cref="SyncItems"/> calls from outside this player's own tick, body build and run start: the windows' and the request
+    /// glue's (after a change), and the dev console's. A window left open with no change adds none.
+    /// </summary>
+    public int ItemSyncsOutsideTick { get; private set; }
+
+    private void ApplyItems()
+    {
         if (_skillProgress is not { } progress || Items is not { } items)
         {
             ItemTotals = ItemTotals.None;
@@ -640,7 +652,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         if (run.StatsOf(EntityId) is null || _skillProgress is not { } progress) return;
         progress.Wrath.OnRunStart();
         SyncWrath();
-        SyncItems();
+        ApplyItems();
         if (Life.IsLiving && progress.User.Mp is { Tuning.RefillOnRunStart: true } mp) mp.Refill();
     }
 
@@ -716,7 +728,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
             wrathFull: () => progress.Wrath.Gauge.IsFull, movementSkillId: movement.FirstOrDefault());
         progress.Wrath.OnNewBody();
         SyncPassives();
-        SyncItems();
+        ApplyItems();
         SyncWrath();
     }
 
@@ -911,7 +923,7 @@ public partial class PlayerController : CharacterBody3D, IDevCheatTarget, IHitta
         Life.Step();
         // Picks up tree changes since the last tick that no caller synced, before any hit this tick reads the HP.
         SyncPassives();
-        SyncItems();
+        ApplyItems();
         SyncWrath();
         UpdateReviveCue();
         // One motor step per gameplay tick: none while the clock is paused.

@@ -467,7 +467,8 @@ public partial class SkillWindow : GatedPanel
     /// <summary>Shows the current state; rebuilds only what changed since the last call.</summary>
     private void Refresh()
     {
-        // No SyncItems here: the player takes item state up when it changes (a request's answer, the server's state, its tick).
+        // Only a level the board hasn't taken yet is synced here (once), so Place never shows the old level for a frame.
+        if (PlayerController.Local is { Items: { } items } player) InventoryWindow.SyncLevelIfBehind(player, items);
         if (ShowingRunes && Progress is { } shownFor) RefreshBoard(shownFor);
         if (Progress is not { } p) return;
         // A pending choice the tree no longer allows (a level change, a branch chosen elsewhere) is dropped.

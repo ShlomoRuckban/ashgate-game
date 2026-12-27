@@ -512,8 +512,9 @@ public partial class InventoryWindow : GatedPanel
     /// <summary>Shows the current state; redraws only after a change to the items, the level, the selection, the totals or the count.</summary>
     private void Refresh()
     {
-        // No SyncItems here: the player takes item state up when it changes (a request's answer, the server's state, its tick).
         if (Player is not { } player || player.Items is not { } items) return;
+        // Only a level the gear hasn't taken yet is synced here (once), so Equip never shows the old level for a frame.
+        SyncLevelIfBehind(player, items);
         if (SelectedId is { } id && !items.Inventory.Holds(id)) SelectedId = null;
         ShowChests(items);
         var state = (items, items.Inventory.Revision, items.Equipment.Revision, items.Equipment.Level, SelectedId, player.ItemTotals,
@@ -530,6 +531,12 @@ public partial class InventoryWindow : GatedPanel
         TotalsLabel.Text = TotalsText(shown.Totals);
         WrathLabel.Text = WrathUnlocked(player) ? WrathText(player.PerfectGuardRange, player.PerfectGuardRangeCapped) : WrathLockedText;
         ShowSelection(items, shown);
+    }
+
+    /// <summary>Syncs the player's items once when the equipment or the board is behind the player's level; else nothing.</summary>
+    internal static void SyncLevelIfBehind(PlayerController player, PlayerItems items)
+    {
+        if (player.SkillProgress?.Level.Level is { } level && (items.Equipment.Level != level || items.RuneBoard.Level != level)) player.SyncItems();
     }
 
     /// <summary>

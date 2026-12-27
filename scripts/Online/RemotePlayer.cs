@@ -64,9 +64,12 @@ public partial class RemotePlayer : Node3D
     /// <summary>Puts the model where <paramref name="pose"/> says, with its look; it stays hidden until the first one.</summary>
     public void Show(PresencePose pose)
     {
+        var first = ShownPose is null;
         ShownPose = pose;
         Position = new Vector3(pose.X, pose.Y, pose.Z);
         Rotation = new Vector3(0, pose.Yaw, 0);
+        // Physics interpolation is on: without this the first frame would draw it sliding in from the origin.
+        if (first) ResetPhysicsInterpolation();
         Visible = true;
         _holster?.Apply((pose.Flags & PoseFlags.Holstered) != 0);
         ShowsDodgePose = pose.State == PoseState.Dodging;

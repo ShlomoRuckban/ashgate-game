@@ -4,15 +4,26 @@ namespace Ashgate.Online.Presence;
 
 /// <summary>
 /// The client's clock for showing the others (engine-free): the server tick it renders them at. Each client tick it
-/// moves on by one, aiming at the newest snapshot's tick plus the client ticks since it came, minus the interpolation
-/// delay; it never goes back and never passes the newest snapshot (no extrapolation). A client running faster than the
-/// server (a scenario) therefore holds at the newest snapshot between them.
+/// moves on by about one, aiming at the newest snapshot's tick plus the client ticks since it came, minus the
+/// interpolation delay. Off that aim it runs up to <c>ease</c> faster or slower until it is back (a late or lost snapshot
+/// bends the pace instead of holding the picture), and jumps only when it fell more than <see cref="SnapTicks"/> behind
+/// (a hitch). It never goes back and never passes the newest snapshot (no extrapolation), so a client running faster than
+/// the server (a scenario) holds at the newest snapshot between them.
 /// </summary>
-public sealed class SnapshotTimeline(int delayTicks)
+public sealed class SnapshotTimeline(int delayTicks, float ease = 0.1f)
 {
+    /// <summary>The pace change per tick of distance from the aim, before the ease's bound.</summary>
+    private const double Gain = 0.1;
+
     private long _ticksSinceNewest;
 
     public int DelayTicks { get; } = Math.Max(delayTicks, 0);
+
+    /// <summary>The most the pace may differ from one tick per client tick.</summary>
+    public double Ease { get; } = Math.Clamp(ease, 0, 0.5);
+
+    /// <summary>Behind the aim by more than this, the render tick jumps to it.</summary>
+    public double SnapTicks => 4.0 * Math.Max(DelayTicks, 1) + 4;
 
     /// <summary>The newest snapshot's server tick, or null before the first.</summary>
     public long? NewestTick { get; private set; }
@@ -34,23 +45,19 @@ public sealed class SnapshotTimeline(int delayTicks)
         if (NewestTick is null) RenderTick = serverTick - DelayTicks;
         NewestTick = serverTick;
         _ticksSinceNewest = 0;
-        Aim();
         return true;
     }
 
     /// <summary>One client tick passed.</summary>
     public void Advance()
     {
-        if (NewestTick is null) return;
+        if (NewestTick is not { } newest) return;
         _ticksSinceNewest++;
-        Aim();
-    }
-
-    private void Aim()
-    {
-        var newest = NewestTick!.Value;
-        var target = Math.Min(newest + _ticksSinceNewest - DelayTicks, newest);
-        RenderTick = Math.Max(RenderTick, target);
+        var aim = newest + _ticksSinceNewest - DelayTicks;
+        var next = aim - RenderTick > SnapTicks
+            ? aim
+            : RenderTick + 1 + Math.Clamp((aim - (RenderTick + 1)) * Gain, -Ease, Ease);
+        RenderTick = Math.Max(RenderTick, Math.Min(next, newest));
     }
 }
 

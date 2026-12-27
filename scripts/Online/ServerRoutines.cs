@@ -170,6 +170,17 @@ public static class ServerRoutines
                 var (ticks, micros) = server.PresenceCost;
                 return $"{presence.Count} {presence.Clamps} {presence.StaleReports} {presence.SnapshotsSent} {server.ReportsNotInTown} {ticks} {micros:F0} {server.Tick}";
             },
+            // "peer_stats <player id>": ENet's view of the player's connection from the server, "<packet loss> <throttle> <throttle limit>
+            // <round trip ms>"; loss is out of 65536, the throttle out of 32 (below 32, ENet drops that share of unreliable packets).
+            ["peer_stats"] = (server, args) =>
+            {
+                if (args.Length != 1 || !long.TryParse(args[0], out var id)) throw new ArgumentException("expected a player id");
+                var lease = server.Joins?.Leases.FirstOrDefault(l => l.PlayerId == id) ?? throw new InvalidOperationException("no lease for that player");
+                var peer = (lease.PeerId is { } peerId ? server.EnetPeerForTest(peerId) : null) ?? throw new InvalidOperationException("no ENet peer for that player");
+                double Stat(ENetPacketPeer.PeerStatistic which) => peer.GetStatistic(which);
+                return FormattableString.Invariant(
+                    $"{Stat(ENetPacketPeer.PeerStatistic.PacketLoss):F0} {Stat(ENetPacketPeer.PeerStatistic.PacketThrottle):F0} {Stat(ENetPacketPeer.PeerStatistic.PacketThrottleLimit):F0} {Stat(ENetPacketPeer.PeerStatistic.RoundTripTime):F0}");
+            },
             // "pose <player id>": "<x> <y> <z> <state> <flags> <clamps>" as the server holds the player, or "none".
             ["pose"] = (server, args) =>
             {

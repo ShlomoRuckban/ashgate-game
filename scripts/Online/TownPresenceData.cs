@@ -26,6 +26,8 @@ public partial class TownPresenceData : Resource
     [Export(PropertyHint.Range, "0,2,0.01,suffix:m")] public float SlackDistance { get; set; } = Defaults.SlackDistance;
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int MaxGapTicks { get; set; } = Defaults.MaxGapTicks;
     [Export(PropertyHint.Range, "1,600,1,suffix:ticks")] public int ArrivalJitterTicks { get; set; } = Defaults.ArrivalJitterTicks;
+    [Export(PropertyHint.Range, "1,2,0.01")] public float BudgetRefillRate { get; set; } = Defaults.BudgetRefillRate;
+    [Export(PropertyHint.Range, "0,0.5,0.01")] public float TimelineEase { get; set; } = Defaults.TimelineEase;
     [Export(PropertyHint.Range, "1,3600,1,suffix:ticks")] public int ClampLogIntervalTicks { get; set; } = Defaults.ClampLogIntervalTicks;
 
     public PresenceTuning ToTuning() => new()
@@ -43,6 +45,8 @@ public partial class TownPresenceData : Resource
         SlackDistance = SlackDistance,
         MaxGapTicks = MaxGapTicks,
         ArrivalJitterTicks = ArrivalJitterTicks,
+        BudgetRefillRate = BudgetRefillRate,
+        TimelineEase = TimelineEase,
         ClampLogIntervalTicks = ClampLogIntervalTicks,
     };
 

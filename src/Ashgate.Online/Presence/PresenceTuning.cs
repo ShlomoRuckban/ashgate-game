@@ -54,6 +54,18 @@ public sealed record PresenceTuning
     /// </summary>
     public int ArrivalJitterTicks { get; init; } = 15;
 
+    /// <summary>
+    /// Each server tick refills this many unclaimed ticks (1 to 2), a little over one, so the budget recovers after early
+    /// reports, a server stall or a client clock running fast; a client stepping faster than the server gains at most this share.
+    /// </summary>
+    public float BudgetRefillRate { get; init; } = 1.05f;
+
+    /// <summary>
+    /// How much faster or slower than one tick per tick (0 to 0.5) the render tick may run to get back to the interpolation
+    /// delay behind the newest snapshot, instead of jumping or holding.
+    /// </summary>
+    public float TimelineEase { get; init; } = 0.1f;
+
     /// <summary>At most one clamp line per player per this many ticks (1 s); the line counts the clamps since the last one.</summary>
     public int ClampLogIntervalTicks { get; init; } = 60;
 
@@ -89,6 +101,13 @@ public sealed record PresenceTuning
             found.Add($"{nameof(SpeedSlack)} {slack} must be 1 or more; using {d.SpeedSlack}");
             slack = d.SpeedSlack;
         }
+        float Between(float value, float min, float max, float fallback, string name)
+        {
+            if (float.IsFinite(value) && value >= min && value <= max) return value;
+            found.Add($"{name} {value} must be {min} to {max}; using {fallback}");
+            return fallback;
+        }
+
         var result = new PresenceTuning
         {
             SnapshotIntervalTicks = Ticks(SnapshotIntervalTicks, d.SnapshotIntervalTicks, 60, nameof(SnapshotIntervalTicks)),
@@ -104,6 +123,8 @@ public sealed record PresenceTuning
             SlackDistance = NonNegative(SlackDistance, d.SlackDistance, nameof(SlackDistance)),
             MaxGapTicks = Ticks(MaxGapTicks, d.MaxGapTicks, 600, nameof(MaxGapTicks)),
             ArrivalJitterTicks = Ticks(ArrivalJitterTicks, d.ArrivalJitterTicks, 600, nameof(ArrivalJitterTicks)),
+            BudgetRefillRate = Between(BudgetRefillRate, 1, 2, d.BudgetRefillRate, nameof(BudgetRefillRate)),
+            TimelineEase = Between(TimelineEase, 0, 0.5f, d.TimelineEase, nameof(TimelineEase)),
             ClampLogIntervalTicks = Ticks(ClampLogIntervalTicks, d.ClampLogIntervalTicks, 60 * 60, nameof(ClampLogIntervalTicks)),
         };
         problems = found;

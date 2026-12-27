@@ -182,7 +182,7 @@ public class TownPresenceTests
                 seq++;
                 town.Report(1, Report(seq, step * (seq - 1), 8), tick);
             }
-        var budget = 6 + t.ArrivalJitterTicks;
+        var budget = 6 * t.BudgetRefillRate + t.ArrivalJitterTicks;
         var most = budget * (t.GroundSpeedCap * t.SpeedSlack / PresenceRules.TicksPerSecond + t.SlackDistance) + 0.001f;
         Assert.True(town.PoseOf(1)!.Value.X <= most, $"{town.PoseOf(1)} past {most}");
         Assert.True(town.Clamps > 0);
@@ -192,6 +192,31 @@ public class TownPresenceTests
         paced.Join(1, 11, "Ann", 0);
         paced.Report(1, Report(1, 0, 8), 10);
         for (uint i = 2; i <= 61; i++) Assert.Equal(ReportOutcome.Taken, paced.Report(1, Report(i, step * (i - 1), 8), 9 + i));
+    }
+
+    [Fact]
+    public void An_honest_sprint_recovers_from_a_server_stall_and_from_reports_arriving_a_tick_early()
+    {
+        var t = new PresenceTuning();
+        var town = Town(t);
+        town.Join(1, 11, "Ann", 0);
+        var step = t.GroundSpeedCap / PresenceRules.TicksPerSecond;
+        uint seq = 0;
+        long tick = 10;
+        void Send(long at) => town.Report(1, Report(++seq, step * seq, 8), at);
+        // Ten seconds one report a tick.
+        for (var i = 0; i < 600; i++) Send(++tick);
+        Assert.Equal(0, town.Clamps);
+        // A 300 ms server stall: 18 reports all handled on the tick after it.
+        tick++;
+        for (var i = 0; i < 18; i++) Send(tick);
+        // Then one a tick again, every 60th arriving on the same tick as the one before (a client clock running fast).
+        for (var i = 1; i <= 1200; i++)
+        {
+            if (i % 60 != 0) tick++;
+            Send(tick);
+        }
+        Assert.Equal(0, town.Clamps);
     }
 
     [Fact]
@@ -306,6 +331,50 @@ public class SnapshotTimelineTests
             if (tick % 3 == 0) timeline.Arrive(tick);
             Assert.Equal(tick - 6, timeline.RenderTick);
         }
+    }
+
+    [Fact]
+    public void Lost_and_jittered_snapshots_bend_the_pace_instead_of_holding_the_picture()
+    {
+        var timeline = new SnapshotTimeline(6);
+        var random = new Random(7);
+        // Snapshots every 3 server ticks, 10 ticks on the way with ±1 tick of jitter, one in five lost.
+        var arrivals = new List<(long At, long Tick)>();
+        for (long tick = 300, n = 0; tick < 3300; tick += 3, n++)
+            if (n % 5 != 4) arrivals.Add((tick + 10 + random.Next(-1, 2), tick));
+        arrivals.Sort((a, b) => a.At != b.At ? a.At.CompareTo(b.At) : a.Tick.CompareTo(b.Tick));
+        var next = 0;
+        var unchanged = 0;
+        var longest = 0;
+        var stood = 0;
+        double? last = null;
+        for (long now = 310; now < 3300; now++)
+        {
+            while (next < arrivals.Count && arrivals[next].At <= now) timeline.Arrive(arrivals[next++].Tick);
+            timeline.Advance();
+            if (last is { } before)
+            {
+                Assert.True(timeline.RenderTick >= before, $"went back at {now}");
+                unchanged = timeline.RenderTick == before ? unchanged + 1 : 0;
+                if (unchanged > 0) stood++;
+                longest = Math.Max(longest, unchanged);
+            }
+            last = timeline.RenderTick;
+        }
+        // A timeline that holds at the newest snapshot and again below it stood still 319 of these 2990 ticks, 2 in a row.
+        Assert.True(longest <= 1 && stood <= 60, $"the render tick stood still {longest} client ticks in a row, {stood} in all");
+        Assert.InRange(timeline.NewestTick!.Value - timeline.RenderTick, 0, 12);
+    }
+
+    [Fact]
+    public void A_render_tick_far_behind_after_a_hitch_jumps_to_the_delay()
+    {
+        var timeline = new SnapshotTimeline(6);
+        timeline.Arrive(300);
+        timeline.Advance();
+        timeline.Arrive(400);
+        timeline.Advance();
+        Assert.Equal(395, timeline.RenderTick);
     }
 
     [Fact]

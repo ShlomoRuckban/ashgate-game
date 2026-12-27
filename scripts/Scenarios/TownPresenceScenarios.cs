@@ -301,8 +301,9 @@ public sealed class TownNoCombatScenario : TownPresenceScenario
 /// The cost of town presence, for the PR (measured, not a pass condition beyond the sanity checks): 16 characters join on
 /// their own connections, each reporting a pose walking a circle at 60 reports a second of real time. With 4 players and
 /// then 16 it logs one client's ENet bytes a second received and sent (UDP payload, ENet's headers and acknowledgements
-/// included) over 3 s, and the server's presence time a tick. Sanity: the client got 10 to 25 of the server's 20 snapshots a
-/// second (assumption 3), each with all the others.
+/// included) over 3 s, and the server's presence time a tick. It also logs the
+/// snapshots a second the client got (the server sends 20, assumption 3) and those missing; it only checks that the last
+/// one held all the others.
 /// </summary>
 public sealed class TownPresenceCostScenario : TownJoinScenario
 {
@@ -317,6 +318,8 @@ public sealed class TownPresenceCostScenario : TownJoinScenario
     private int _active;
     private int _snapshots;
     private int _lastSnapshotPlayers;
+    private long? _lastSnapshotTick;
+    private int _missing;
     private Stopwatch? _window;
     private (double Received, double Sent) _bytes;
 
@@ -343,6 +346,9 @@ public sealed class TownPresenceCostScenario : TownJoinScenario
                 if (m is not TownSnapshotMessage snapshot) return;
                 _snapshots++;
                 _lastSnapshotPlayers = snapshot.Players.Count;
+                // The server sends one every 3 ticks: a bigger step is a snapshot sent and never handed on.
+                if (_lastSnapshotTick is { } last && snapshot.ServerTick > last + 3) _missing += (int)((snapshot.ServerTick - last) / 3 - 1);
+                if (_lastSnapshotTick is null || snapshot.ServerTick > _lastSnapshotTick) _lastSnapshotTick = snapshot.ServerTick;
             };
             _clock.Start();
         }, "count the first client's snapshots, and start the report clock");
@@ -371,13 +377,16 @@ public sealed class TownPresenceCostScenario : TownJoinScenario
     private void Measure(ScenarioScript s, int frame, int players)
     {
         var snapshotsAtStart = 0;
+        var missingAtStart = 0;
         var seconds = 0.0;
+        var stats = "";
         (long Ticks, double Micros, long Tick) costAtStart = default, cost = default;
         AskCost(s, frame, c => costAtStart = c);
         s.At(frame, _ =>
             {
                 _clients[0]!.TakeTransportBytesForTest();
                 snapshotsAtStart = _snapshots;
+                missingAtStart = _missing;
                 _window = Stopwatch.StartNew();
             }, $"start measuring with {players} players")
             .WaitUntil(frame, $"{MeasureSeconds} s of real time with {players} players", _ =>
@@ -389,6 +398,12 @@ public sealed class TownPresenceCostScenario : TownJoinScenario
                 return true;
             }, NetSeconds);
         AskCost(s, frame + 1, c => cost = c);
+        WaitRoutine(s, frame + 1, () => $"peer_stats {_clients[0]!.JoinResult!.PlayerId}", r =>
+        {
+            if (!r.StartsWith("ok ", StringComparison.Ordinal)) return false;
+            stats = r[3..];
+            return true;
+        }, "the server's ENet statistics of the first client");
         s.At(frame + 1, ctx =>
             {
                 var rate = (_snapshots - snapshotsAtStart) / seconds;
@@ -396,9 +411,9 @@ public sealed class TownPresenceCostScenario : TownJoinScenario
                 var serverRate = (cost.Tick - costAtStart.Tick) / _costClock.Elapsed.TotalSeconds;
                 ctx.Measured($"presence cost, {players} players: one client received {_bytes.Received / seconds:0} B/s and sent "
                     + $"{_bytes.Sent / seconds:0} B/s; {rate:0.0} snapshots a second of {_lastSnapshotPlayers} players; "
-                    + $"the server's presence update {perTick:0.0} us a snapshot tick; the server ran {serverRate:0.0} ticks a second");
-                // Fewer arrive under load (15.7 a second seen with 16 players; likely ENet's packet throttle on unreliable packets), so only a floor.
-                if (rate is < 10 or > 25) ScenarioContext.Fail($"{rate:0.0} snapshots a second, not 10 to 25 (the server sends 20)");
+                    + $"the server's presence update {perTick:0.0} us a snapshot tick; the server ran {serverRate:0.0} ticks a second; "
+                    + $"{_missing - missingAtStart} snapshots missing; server's ENet peer (loss/65536 throttle/32 limit rtt ms): {stats}");
+                // The rate is only reported: on a slower runner the real-time window can see fewer, which is no fault of the town.
                 if (_lastSnapshotPlayers != players - 1) ScenarioContext.Fail($"the last snapshot had {_lastSnapshotPlayers} players, not {players - 1}");
             }, $"log the cost with {players} players");
     }

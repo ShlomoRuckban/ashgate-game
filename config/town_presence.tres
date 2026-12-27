@@ -17,4 +17,6 @@ SpeedSlack = 1.25
 SlackDistance = 0.05
 MaxGapTicks = 30
 ArrivalJitterTicks = 15
+BudgetRefillRate = 1.05
+TimelineEase = 0.1
 ClampLogIntervalTicks = 60

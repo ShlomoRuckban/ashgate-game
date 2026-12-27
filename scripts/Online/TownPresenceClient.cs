@@ -48,7 +48,7 @@ public partial class TownPresenceClient : Node
     {
         ProcessPhysicsPriority = PhysicsPriority;
         _tuning = TownPresenceData.Load(Tag);
-        Timeline = new SnapshotTimeline(_tuning.InterpolationDelayTicks);
+        Timeline = new SnapshotTimeline(_tuning.InterpolationDelayTicks, _tuning.TimelineEase);
         // Under a plain node, so the others' positions are world positions.
         AddChild(Others);
         _connection = WorldEntry.Connection(GetTree());

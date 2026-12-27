@@ -40,7 +40,7 @@ public sealed class TownPresence
         public long LastReportTick { get; set; } = tick;
 
         /// <summary>Server ticks of movement not yet claimed by a report.</summary>
-        public long TickBudget { get; set; }
+        public double TickBudget { get; set; }
         public ReportedInput? LastInput { get; set; }
         public long Clamps { get; set; }
         public long ClampsSinceLine { get; set; }
@@ -117,8 +117,9 @@ public sealed class TownPresence
             StaleReports++;
             return ReportOutcome.Stale;
         }
-        // A report moves the player for the ticks its sequence gap claims (lost reports), at most the server ticks not yet
-        // claimed: a client stepping faster than the server, or skipping numbers, gets no more distance than the server's time.
+        // A report moves the player for the ticks its sequence gap claims (lost reports), at most the unclaimed ticks the server's
+        // time refilled (a little faster than it passes): a client stepping faster than the server, or skipping numbers, gets
+        // little more distance than the server's time allows.
         int ticks;
         if (p.LastSequence == 0)
         {
@@ -127,8 +128,8 @@ public sealed class TownPresence
         }
         else
         {
-            var budget = Math.Min(p.TickBudget + Math.Max(tick - p.LastReportTick, 0), _tuning.MaxGapTicks);
-            ticks = (int)Math.Min(report.Sequence - (long)p.LastSequence, budget);
+            var budget = Math.Min(p.TickBudget + Math.Max(tick - p.LastReportTick, 0) * (double)_tuning.BudgetRefillRate, _tuning.MaxGapTicks);
+            ticks = (int)Math.Min(report.Sequence - (long)p.LastSequence, Math.Floor(budget));
             p.TickBudget = budget - ticks;
         }
         var check = PresenceRules.Check(p.Pose, report.Pose, ticks, _tuning);

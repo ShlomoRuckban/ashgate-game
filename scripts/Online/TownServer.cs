@@ -80,11 +80,18 @@ public partial class TownServer : Node
 
     /// <summary>Test only: the next join answer goes out without the player's item state.</summary>
     public bool DropNextItemState { get; set; }
+
+    /// <summary>Test only: ENet's peer for connection <paramref name="id"/> (its statistics), or null.</summary>
+    public ENetPacketPeer? EnetPeerForTest(int id) => _connected.Contains(id) ? _peer?.GetPeer(id) : null;
 #endif
 
     // Disconnects seen during a poll are applied after that poll's packets, so a goodbye queued before the drop is read.
     private readonly List<int> _dropped = [];
     private long _tick;
+
+    // ENet's defaults (ENET_PEER_PACKET_THROTTLE_INTERVAL, ENET_PEER_PACKET_THROTTLE_ACCELERATION); only the deceleration is 0.
+    private const int ThrottleIntervalMs = 5000;
+    private const int ThrottleAcceleration = 2;
     private long? _stopTick;
     private long? _savedTick;
     private int _signalsAtStop;
@@ -425,6 +432,9 @@ public partial class TownServer : Node
     private void OnPeerConnected(long id)
     {
         _connected.Add((int)id);
+        // ENet's packet throttle drops unreliable packets for a while when the round trip rises (a busy client): up to a
+        // quarter of the snapshots with 16 players. With no deceleration it stays at "send all", at both ends of the link.
+        _peer!.GetPeer((int)id)?.ThrottleConfigure(ThrottleIntervalMs, ThrottleAcceleration, 0);
         var outcome = _registry!.Connect((int)id, _tick);
         if (outcome.Dropped == PeerState.Joined) GD.Print($"{Tag} peer {id} left (replaced by a new connection with its id)");
         // The old session with this id is gone, and so is anything it joined.

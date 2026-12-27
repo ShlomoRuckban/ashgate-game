@@ -8,8 +8,14 @@ public enum SaveAlertKind
     /// <summary>The character is gone (deleted while online). Writing stopped; the server removes the player with a notice.</summary>
     NotFound,
 
-    /// <summary>The store refused a write or answered in a way that says nothing about it (400, 422, a bad answer, a fault). Writing stopped.</summary>
+    /// <summary>The store answered a write or its settling read in a way that says nothing about it (a bad answer, a fault, a refused read). Writing stopped.</summary>
     Refused,
+
+    /// <summary>
+    /// The backend refused the write's data (400, 413, 422, or too big to send): the same data is refused on every try and
+    /// after a restart, so the character can't be saved until its data changes. Writing stopped.
+    /// </summary>
+    Rejected,
 
     /// <summary>A write (or the read settling it) is still unsettled after <see cref="SaveTuning.AlertAfterTries"/> tries (a refused server key, 401 or 403, among them); the queue keeps trying.</summary>
     StillUnsettled,

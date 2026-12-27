@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Ashgate.BackendClient;
 using Godot;
 
@@ -44,23 +45,21 @@ public partial class AccountHost : Node
         return new BackendAccountService(new PlayerBackendClient(new BackendClientOptions { BaseUrl = BaseUrl() }));
     }
 
-    /// <summary>The backend's address from <see cref="BaseUrlSetting"/>, or <see cref="DefaultBaseUrl"/> with a warning.</summary>
+    /// <summary>
+    /// The backend's address: <c>backend_url</c> in the client's <c>user://online.json</c> (so a player can be pointed at
+    /// another backend without a new build), else <see cref="BaseUrlSetting"/>, else <see cref="DefaultBaseUrl"/> with a warning.
+    /// </summary>
     public static Uri BaseUrl()
     {
+        string? json = null;
+        if (FileAccess.FileExists(Online.ClientConnection.ConfigPath)) json = FileAccess.GetFileAsString(Online.ClientConnection.ConfigPath);
+        var file = Online.Hosting.ClientConfigReader.Parse(json, Online.ClientConnection.ConfigPath, out var notes);
+        foreach (var note in notes.Where(n => n.Contains(Online.Hosting.ClientConfigReader.BackendUrl, StringComparison.Ordinal))) GD.Print($"[login] {note}");
+        if (file.BackendUrl is { } fromFile) return fromFile;
         var value = ProjectSettings.GetSetting(BaseUrlSetting, DefaultBaseUrl);
-        if (value.VariantType == Variant.Type.String && IsUsable(value.AsString(), out var url)) return url;
+        if (value.VariantType == Variant.Type.String && Online.Hosting.ClientConfig.TryBackendUrl(value.AsString(), out var url)) return url;
         // The value isn't printed: a key pasted into the setting by mistake would land in the log.
         GD.PushWarning($"[login] {BaseUrlSetting} is not an absolute http or https address without user info, query or fragment; using {DefaultBaseUrl}");
         return new Uri(DefaultBaseUrl);
-    }
-
-    private static bool IsUsable(string text, out Uri url)
-    {
-        url = null!;
-        if (!Uri.TryCreate(text, UriKind.Absolute, out var parsed)) return false;
-        if (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps) return false;
-        if (parsed.UserInfo.Length > 0 || parsed.Query.Length > 0 || parsed.Fragment.Length > 0) return false;
-        url = parsed;
-        return true;
     }
 }

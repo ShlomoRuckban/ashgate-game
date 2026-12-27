@@ -57,6 +57,9 @@ public sealed record ServerConfig
     /// <summary>The save queue's timing and the town's item id start retry, sanitized.</summary>
     public SaveTuning Save { get; init; } = new();
 
+    /// <summary>The town's caps on joins being checked and on joins per address, sanitized.</summary>
+    public Town.JoinLimits Joins { get; init; } = new();
+
     /// <summary>
     /// The boot warning for a build that can't add sessions to the in-memory store (only debug builds can), so every
     /// join would be refused; null when there is nothing to warn about.
@@ -96,12 +99,15 @@ public static class ServerConfigReader
     public const string SaveAlertAfterTries = "save_alert_after_tries";
     public const string SaveShutdownTimeoutTicks = "save_shutdown_timeout_ticks";
     public const string IdStartRetryTicks = "id_start_retry_ticks";
+    public const string MaxPendingJoins = "max_pending_joins";
+    public const string JoinsPerAddress = "joins_per_address";
+    public const string JoinWindowTicks = "join_window_ticks";
 
     private static readonly string[] Known =
     [
         Port, BindAddress, BackendUrl, KeyFile, Store, MaxPeers, HandshakeTimeoutTicks, LeavingTimeoutTicks,
         SpareConnections, StopFlushTicks, CloseWaitMs, SaveFirstResendDelayTicks, SaveMaxResendDelayTicks, SaveAlertAfterTries,
-        SaveShutdownTimeoutTicks, IdStartRetryTicks,
+        SaveShutdownTimeoutTicks, IdStartRetryTicks, MaxPendingJoins, JoinsPerAddress, JoinWindowTicks,
     ];
 
     /// <summary>
@@ -211,8 +217,19 @@ public static class ServerConfigReader
             if (saveMs > close && (Has(root, SaveShutdownTimeoutTicks) || Has(root, CloseWaitMs)))
                 notes.Add($"{source}: {SaveShutdownTimeoutTicks} {save.ShutdownTimeoutTicks} ({saveMs} ms) is longer than {CloseWaitMs} {close}; a console close or shutdown forces the stop shortly before its wait ends, naming the characters still unsaved");
 
+            var rawJoins = new Town.JoinLimits();
+            if (!ReadInt(root, MaxPendingJoins, source, notes, out var pendingJoins, rawJoins.MaxPendingJoins, out error)) return Fail(error);
+            if (!ReadInt(root, JoinsPerAddress, source, notes, out var perAddress, rawJoins.JoinsPerAddress, out error)) return Fail(error);
+            if (!ReadInt(root, JoinWindowTicks, source, notes, out var joinWindow, rawJoins.JoinWindowTicks, out error)) return Fail(error);
+            rawJoins = new Town.JoinLimits { MaxPendingJoins = pendingJoins, JoinsPerAddress = perAddress, JoinWindowTicks = joinWindow };
+            var joins = rawJoins.Sanitized();
+            Note(MaxPendingJoins, rawJoins.MaxPendingJoins, joins.MaxPendingJoins);
+            Note(JoinsPerAddress, rawJoins.JoinsPerAddress, joins.JoinsPerAddress);
+            Note(JoinWindowTicks, rawJoins.JoinWindowTicks, joins.JoinWindowTicks);
+
             return new ServerConfigResult(new ServerConfig
             {
+                Joins = joins,
                 Port = port,
                 BindAddress = bind!,
                 BackendUrl = url,

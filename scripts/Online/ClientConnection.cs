@@ -51,15 +51,24 @@ public partial class ClientConnection : Node
     private bool _serverGone;
     private RefusedPacketLog? _log;
 
-    // The file digests go out once per process; later data refusals log the short line.
-    private static bool _dataDescribed;
+    // Capped like the server's, now that Enter world retries: one line per distinct server data version per window, the
+    // window's first with the file digests. Shared by every connection of the process.
+    private static readonly DataRefusalWarnings DataWarnings = new(DataWarnWindowTicks);
 
-    private static void WarnDataRefusal()
+    /// <summary>How long the client's data refusal warnings stay deduplicated: 10 minutes, in 60 Hz ticks of real time.</summary>
+    public const long DataWarnWindowTicks = 10 * 60 * OnlineLimits.TicksPerSecond;
+
+    private void WarnDataRefusal(HelloRefused refused)
     {
-        var data = _dataDescribed ? $"data version {DataVersion.Current} ({DataVersion.FileCount} files)" : DataVersion.Describe();
-        _dataDescribed = true;
+        var now = (long)(Time.GetTicksMsec() * OnlineLimits.TicksPerSecond / 1000);
+        if (!DataWarnings.ShouldWarn("server", refused.ServerDataVersion, now, out var withDigests)) return;
+        // The version this hello carried, which a test override can make differ from the computed one.
+        var sent = _helloDataVersion ?? DataVersion.Current;
+        var data = withDigests ? DataVersion.Describe(LogText.Clean(sent)) : $"data version {LogText.Clean(sent)} ({DataVersion.FileCount} files)";
         GD.PushWarning($"{Tag} refused for its data; this client's {data}");
     }
+
+    private string? _helloDataVersion;
     private ulong _helloSentMs;
     private long _tick;
     private readonly Dictionary<uint, ulong> _pingSentUs = [];
@@ -116,6 +125,9 @@ public partial class ClientConnection : Node
 
     /// <summary>How long a join waits for the town's answer, in real time (<see cref="ClientConfig.JoinTimeoutMs"/>).</summary>
     public int JoinTimeoutMs { get; set; } = ClientConfig.DefaultJoinTimeoutMs;
+
+    /// <summary>How long one Enter world press may take, retries included (<see cref="ClientConfig.EnterWorldBudgetMs"/>); read by the login screen at the press.</summary>
+    public int EnterWorldBudgetMs { get; set; } = ClientConfig.DefaultEnterWorldBudgetMs;
 
 #if DEBUG
     /// <summary>
@@ -181,6 +193,7 @@ public partial class ClientConnection : Node
         foreach (var note in notes) GD.Print($"{Tag} {note}");
         AnswerTimeoutMs = config.AnswerTimeoutMs;
         JoinTimeoutMs = config.JoinTimeoutMs;
+        EnterWorldBudgetMs = config.EnterWorldBudgetMs;
         ConnectTo(config.Address, config.Port);
     }
 
@@ -197,6 +210,7 @@ public partial class ClientConnection : Node
         data = DataVersionOverride ?? data;
 #endif
         _session = new ClientSession(protocol, data, _log);
+        _helloDataVersion = data;
         _pingSentUs.Clear();
         RoundTripMs = null;
         JoinResult = null;
@@ -502,7 +516,7 @@ public partial class ClientConnection : Node
                 break;
             case HelloRefused refused:
                 GD.Print($"{Tag} refused: {refused.Reason} (server protocol {refused.ServerProtocolVersion}, data {LogText.Clean(refused.ServerDataVersion)})");
-                if (refused.Reason == HandshakeRefusal.DataVersion) WarnDataRefusal();
+                if (refused.Reason == HandshakeRefusal.DataVersion) WarnDataRefusal(refused);
                 SetStatus(ConnectionStatus.Refused, ConnectionText.Refused(refused));
                 break;
             case Disconnect bye:

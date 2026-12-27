@@ -290,7 +290,8 @@ public sealed class TownStopForcedScenario : TownJoinScenario
 
     public override void Build(ScenarioScript s)
     {
-        StartTown(s, 0);
+        // The longest shutdown timeout, so a slow run can't end the stop by itself between the two quits.
+        StartTown(s, 0, """{ "port": {port}, "store": "memory", "save_shutdown_timeout_ticks": 36000 }""");
         Seed(s, 1, "ann", Token, "Stuck", 3, 0, id => _hero = id);
         Connect(s, 2, "Client", c => _client = c);
         Join(s, 3, () => _client!, Token, () => _hero);
@@ -326,7 +327,8 @@ public sealed class TownStopWaitsForSavesScenario : TownJoinScenario
 
     public override void Build(ScenarioScript s)
     {
-        StartTown(s, 0, $$"""{ "port": {port}, "store": "memory", "stop_flush_ticks": {{FlushTicks}} }""");
+        // The longest shutdown timeout, so a slow run can't end the stop by itself before the writes are let through.
+        StartTown(s, 0, $$"""{ "port": {port}, "store": "memory", "stop_flush_ticks": {{FlushTicks}}, "save_shutdown_timeout_ticks": 36000 }""");
         Seed(s, 1, "ann", Token, "Patient", 3, 0, id => _hero = id);
         Connect(s, 2, "Client", c => _client = c);
         Join(s, 3, () => _client!, Token, () => _hero);

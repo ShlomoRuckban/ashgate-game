@@ -21,7 +21,8 @@ public sealed class TownWorld : IDisposable
 
     /// <param name="idStart">Injected into the store's first next-id read (null: it answers); the world then doesn't wait for the start.</param>
     /// <param name="wrapCheck">Puts another check around the in-memory one (null: the town uses it as is).</param>
-    public TownWorld(SaveTuning? tuning = null, StoreInjection? idStart = null, Func<MemoryJoinCheck, IJoinCheck>? wrapCheck = null)
+    public TownWorld(SaveTuning? tuning = null, StoreInjection? idStart = null, Func<MemoryJoinCheck, IJoinCheck>? wrapCheck = null,
+        JoinLimits? limits = null)
     {
         var catalog = new ItemCatalog([SaveWorld.Sword, Ore], null,
             new EnhancementTuning { MaterialId = Ore.Id, ChancePercent = [.. Enumerable.Repeat(50, 10)] });
@@ -35,7 +36,7 @@ public sealed class TownWorld : IDisposable
         if (idStart is not null) Store.Inject(Guid.Empty, StoreCall.NextItemId, idStart);
         Reads = new GatedStore(Store);
         Check = new MemoryJoinCheck(Store);
-        Joins = new TownJoins(Reads, wrapCheck?.Invoke(Check) ?? Check, Session, SaveWorld.Rules, tuning, Lines.Add);
+        Joins = new TownJoins(Reads, wrapCheck?.Invoke(Check) ?? Check, Session, SaveWorld.Rules, tuning, Lines.Add, limits);
         if (idStart is not null) return;
         Run();
         Assert.True(Joins.Ready, "setup: the item ids didn't start");
@@ -125,10 +126,26 @@ public sealed class TownWorld : IDisposable
         return id;
     }
 
-    public void Join(int peer, string token, Guid character)
+    public void Join(int peer, string token, Guid character, string? address = null)
     {
-        Joins.Join(peer, new JoinTownMessage(token, character), Tick);
+        Joins.Join(peer, new JoinTownMessage(token, character), Tick, address);
         Events.AddRange(Joins.TakeEvents());
+    }
+
+    /// <summary>A check that holds the calls for <see cref="HeldToken"/> until <see cref="Release"/> and answers every other one as the inner one does.</summary>
+    public sealed class OneTokenGate(IJoinCheck inner) : IJoinCheck
+    {
+        private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public string? HeldToken { get; set; }
+
+        public void Release() => _gate.TrySetResult();
+
+        public async Task<JoinCheckResult> CheckAsync(string sessionToken, Guid characterId, CancellationToken ct)
+        {
+            if (sessionToken == HeldToken) await _gate.Task.ConfigureAwait(false);
+            return await inner.CheckAsync(sessionToken, characterId, CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     public void Leave(int peer)

@@ -649,13 +649,40 @@ public class TownJoinsTests
         world.Joins.Saves.Save(hero);
         world.Run(100);
 
-        var expected = failure == BackendFailure.Conflict ? SaveAlertKind.UnexplainedConflict : SaveAlertKind.Refused;
+        // A data refusal is told apart from "right now": the backend refuses the same data after a restart too.
+        var (expected, reason) = failure == BackendFailure.Conflict
+            ? (SaveAlertKind.UnexplainedConflict, DisconnectReason.ProgressNotSaved)
+            : (SaveAlertKind.Rejected, DisconnectReason.SaveRefused);
         Assert.Contains(alerts, a => a.CharacterId == hero && a.Kind == expected);
-        Assert.Equal(new PeerKicked(2, DisconnectReason.ProgressNotSaved), world.Single<PeerKicked>());
+        Assert.Equal(new PeerKicked(2, reason), world.Single<PeerKicked>());
         Assert.Same(lease, world.Single<PlayerDeparted>().Lease);
         Assert.Equal(LeaseState.Held, lease.State);
         Assert.Equal(FreezeReason.Leaving, lease.Player.PlayerFreeze);
         Assert.Null(world.Joins.LeaseOf(2));
+    }
+
+    [Fact]
+    public void A_bad_answer_to_a_write_is_not_taken_for_a_data_refusal()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, _) = world.Account("ann", hero);
+        world.Join(2, token, hero);
+        world.Run();
+        var lease = world.Single<PlayerJoined>().Lease;
+        Assert.NotNull(lease.Player.AddExp(10));
+        world.Store.Inject(hero, StoreCall.SetProgress, StoreInjection.Fail(BackendFailure.BadResponse, 200));
+        var alerts = new List<SaveAlert>();
+        world.Joins.Saves.Alerted += alerts.Add;
+
+        world.Joins.Saves.Save(hero);
+        world.Run(100);
+
+        // A contract or proxy fault says nothing about the data, so it is "not saved right now", not "refused for good".
+        var alert = Assert.Single(alerts);
+        Assert.Equal(SaveAlertKind.Refused, alert.Kind);
+        Assert.DoesNotContain("on every try", alert.Text, StringComparison.Ordinal);
+        Assert.Equal(new PeerKicked(2, DisconnectReason.ProgressNotSaved), world.Single<PeerKicked>());
     }
 
     [Fact]
@@ -788,5 +815,146 @@ public class TownJoinsTests
         world.Join(3, token, hero);
         world.Run();
         Assert.Equal(promoted, world.Events.OfType<PlayerJoined>().Last().Lease.Account);
+    }
+
+    [Fact]
+    public void Of_two_joins_for_an_online_character_checked_on_the_same_tick_the_older_is_refused_without_being_joined()
+    {
+        using var world = new TownWorld();
+        var hero = world.Character();
+        var (token, _) = world.Account("ann", hero);
+        world.Join(2, token, hero);
+        world.Run();
+        var lease = world.Single<PlayerJoined>().Lease;
+        world.Events.Clear();
+
+        // Both would resume the held lease at once, with no read: the older one must not be sent "joined" and then kicked.
+        world.Join(3, token, hero);
+        world.Join(4, token, hero);
+        world.Run();
+
+        Assert.DoesNotContain(world.Events.OfType<PlayerJoined>(), j => j.PeerId == 3);
+        var joined = world.Single<PlayerJoined>();
+        Assert.Equal((4, true), (joined.PeerId, joined.Resumed));
+        Assert.Same(lease, joined.Lease);
+        var refused = world.Single<JoinRefused>();
+        Assert.Equal((3, JoinRefusal.Replaced, true), (refused.PeerId, refused.Result.Refusal, refused.Close));
+        Assert.Equal(new PeerKicked(2, DisconnectReason.ReplacedByNewerJoin), world.Single<PeerKicked>());
+        Assert.Same(lease, world.Joins.LeaseOf(4));
+    }
+
+    [Fact]
+    public void An_older_join_whose_check_finishes_after_a_newer_one_went_online_is_refused_and_kicks_nobody()
+    {
+        TownWorld.OneTokenGate? gate = null;
+        using var world = new TownWorld(wrapCheck: inner => gate = new TownWorld.OneTokenGate(inner));
+        var hero = world.Character();
+        var (slow, account) = world.Account("ann", hero);
+        var fast = "token_ann_second_device";
+        world.Check.Add(fast, account, [hero]);
+        gate!.HeldToken = slow;
+
+        world.Join(2, slow, hero);
+        world.Join(3, fast, hero);
+        world.Run();
+        var lease = world.Single<PlayerJoined>().Lease;
+        Assert.Equal(3, lease.PeerId);
+
+        gate.Release();
+        world.RunUntil(() => world.Events.OfType<JoinRefused>().Any());
+
+        var refused = world.Single<JoinRefused>();
+        Assert.Equal((2, JoinRefusal.Replaced), (refused.PeerId, refused.Result.Refusal));
+        Assert.Empty(world.Events.OfType<PeerKicked>());
+        Assert.Single(world.Events.OfType<PlayerJoined>());
+        Assert.Same(lease, world.Joins.LeaseOf(3));
+        Assert.Equal(LeaseState.Online, lease.State);
+    }
+
+    [Fact]
+    public void A_flood_of_made_up_joins_never_has_more_checks_out_than_the_cap_and_logs_a_count()
+    {
+        TownWorld.TokenCheck? held = null;
+        using var world = new TownWorld(wrapCheck: inner => held = new TownWorld.TokenCheck(inner), limits: new JoinLimits { MaxPendingJoins = 16 });
+        held!.Hold();
+        var linesBefore = world.Lines.Count;
+
+        for (var peer = 2; peer < 202; peer++)
+        {
+            world.Join(peer, $"token_made_up_{peer}", Guid.NewGuid(), address: $"10.0.{peer / 256}.{peer % 256}");
+            Assert.True(world.Joins.PendingJoins <= 16, $"{world.Joins.PendingJoins} joins pending after peer {peer}");
+        }
+        world.Run(61);
+
+        Assert.Equal(16, world.Joins.PendingJoins);
+        Assert.Equal(16, held.Tokens.Count);
+        var refused = world.Events.OfType<JoinRefused>().ToList();
+        Assert.Equal(184, refused.Count);
+        Assert.All(refused, r => Assert.Equal((JoinRefusal.CheckUnavailable, true), (r.Result.Refusal, r.Close)));
+        // One line for the first refusal and one count line, not a line each.
+        Assert.InRange(world.Lines.Count - linesBefore, 1, 3);
+        Assert.Contains(world.Lines, l => l.Contains("joins refused (CheckUnavailable) at the join caps", StringComparison.Ordinal));
+        held.Release();
+    }
+
+    [Fact]
+    public void Joins_from_one_address_past_its_budget_are_refused_until_the_window_passes()
+    {
+        using var world = new TownWorld(limits: new JoinLimits { JoinsPerAddress = 3, JoinWindowTicks = 600 });
+        var heroes = Enumerable.Range(0, 5).Select(i => world.Character($"Hero{i}")).ToList();
+        var tokens = heroes.Select((h, i) => world.Account($"acc{i}", h).Token).ToList();
+
+        for (var i = 0; i < 4; i++) world.Join(2 + i, tokens[i], heroes[i], address: "203.0.113.5");
+        world.Join(9, tokens[4], heroes[4], address: "198.51.100.7");
+        world.Run();
+
+        var refused = world.Single<JoinRefused>();
+        Assert.Equal((5, JoinRefusal.CheckUnavailable), (refused.PeerId, refused.Result.Refusal));
+        Assert.Equal([2, 3, 4, 9], world.Events.OfType<PlayerJoined>().Select(j => j.PeerId).Order());
+
+        world.Leave(5);
+        world.Run(600);
+        world.Events.Clear();
+        world.Join(10, tokens[3], heroes[3], address: "203.0.113.5");
+        world.Run();
+        Assert.Equal(10, world.Single<PlayerJoined>().PeerId);
+    }
+
+    [Fact]
+    public void A_character_whose_kept_rows_pass_the_backends_limits_is_refused_at_load_and_nothing_is_held()
+    {
+        using var world = new TownWorld();
+        var id = Guid.NewGuid();
+        // 65 skills the tree doesn't know: all kept as stored, so every skill write would pass the backend's 64.
+        world.Store.Add(new CharacterResponse(id, "Hoarder", CharacterClass.Warrior, null, 7, 0, 0, DateTimeOffset.UnixEpoch, 3),
+            new SkillStateResponse(null, [.. Enumerable.Range(0, BackendLimits.MaxSkills + 1).Select(i => new LearnedSkillState($"warrior.old_{i}", 1, []))], [], 3),
+            new ItemStateResponse([], [], [], [], SaveWorld.Generator, 3));
+        var (token, _) = world.Account("ann", id);
+
+        world.Join(2, token, id);
+        world.Run();
+
+        var refused = world.Single<JoinRefused>();
+        Assert.Equal(JoinRefusal.CantBeSaved, refused.Result.Refusal);
+        Assert.Contains($"at most {BackendLimits.MaxSkills} learned skills", refused.Detail);
+        Assert.Empty(world.Joins.Leases);
+        Assert.Null(world.Joins.Saves.RecordOf(id));
+        Assert.Equal(0, world.Writes(id));
+
+        // Nothing is left behind for the player id it was loading under: the next join loads cleanly.
+        var hero = world.Character();
+        var (heroToken, _) = world.Account("bob", hero);
+        world.Join(3, heroToken, hero);
+        world.Run();
+        Assert.Equal(3, world.Single<PlayerJoined>().PeerId);
+    }
+
+    [Fact]
+    public void Join_limits_out_of_range_take_their_fallbacks_or_caps()
+    {
+        var limits = new JoinLimits { MaxPendingJoins = 0, JoinsPerAddress = -5, JoinWindowTicks = int.MaxValue }.Sanitized();
+        Assert.Equal(JoinLimits.DefaultMaxPendingJoins, limits.MaxPendingJoins);
+        Assert.Equal(JoinLimits.DefaultJoinsPerAddress, limits.JoinsPerAddress);
+        Assert.Equal(JoinLimits.MaxJoinWindowTicks, limits.JoinWindowTicks);
     }
 }

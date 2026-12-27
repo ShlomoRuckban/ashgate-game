@@ -60,7 +60,7 @@ public partial class SkillWindow : GatedPanel
     public bool ShowingRunes => RunesPage.Visible;
 
     /// <summary>Level and points available, for example "Level 1 · Skill points: 0".</summary>
-    public Label PointsLabel { get; } = new() { Name = "Points" };
+    public Label PointsLabel { get; } = new() { Name = "Points", MouseFilter = Control.MouseFilterEnum.Pass };
 
     /// <summary>The window's answer to the last action (what changed, or why nothing did).</summary>
     public Label Message { get; } = new() { Name = "Message", AutowrapMode = TextServer.AutowrapMode.WordSmart };
@@ -322,9 +322,11 @@ public partial class SkillWindow : GatedPanel
     private void Reset()
     {
         if (Progress is not { } p) return;
-        Message.Text = p.Tree.Reset(RunActive, out _) == SkillTreeResult.Done
-            ? "Skills reset: every point is back."
-            : "Skills can't be reset during a dungeon run.";
+        Message.Text = p.Tree.Reset(RunActive, out _) != SkillTreeResult.Done
+            ? "Skills can't be reset during a dungeon run."
+            : p.Tree.ReservedPoints > 0
+                ? $"Skills reset: every point is back except the {p.Tree.ReservedPoints} held by stored skills."
+                : "Skills reset: every point is back.";
         PlayerController.Local?.SyncPassives();
         if (Selected is { } id && !p.Tree.IsLearned(id)) Selected = null;
         Refresh();
@@ -333,11 +335,71 @@ public partial class SkillWindow : GatedPanel
     private void Act(string skillId, System.Func<PlayerSkills, SkillTreeResult> action, string done)
     {
         if (Progress is not { } p) return;
-        var result = action(p);
+        // A prerequisite's rank can take a kept row's held points, which lets that row go; the player is told which.
+        var heldBefore = new Dictionary<string, int>(p.Tree.Reserved);
+        var letGo = new List<string>();
+        void OnReleased(string id, bool restored)
+        {
+            if (!restored) letGo.Add(id);
+        }
+        p.Tree.KeptRowReleased += OnReleased;
+        SkillTreeResult result;
+        try
+        {
+            result = action(p);
+        }
+        finally
+        {
+            p.Tree.KeptRowReleased -= OnReleased;
+        }
         PlayerController.Local?.SyncPassives();
         Message.Text = result == SkillTreeResult.Done ? $"{NameOf(skillId)} {done}." : $"{NameOf(skillId)}: {Refusal(result)}.";
+        foreach (var id in letGo)
+            Message.Text += " " + LetGoText(NameOf(id), StoredRank(p.Tree, id, heldBefore.GetValueOrDefault(id)));
         Refresh();
     }
+
+    /// <summary>The message for a kept row a prerequisite's rank let go. Placeholder text (PROVENANCE.md).</summary>
+    public static string LetGoText(string name, int storedRank) => $"{name}'s stored rank {storedRank} was let go: its points are free again.";
+
+    // A kept row holds its ranks' points, a basic-set skill's rank 1 being free.
+    private static int StoredRank(SkillTree tree, string id, int held) =>
+        held / System.Math.Max(1, tree.Data.PointsPerRank) + (tree.SkillOf(id)?.Role == SkillRole.BasicSet ? 1 : 0);
+
+    /// <summary>
+    /// The status of a row kept as stored (one holding points in <see cref="SkillTree.Reserved"/>): its stored rank and what it
+    /// waits on, or null for any other row.
+    /// </summary>
+    private static string? StoredStatus(PlayerSkills p, SkillWindowRow row, bool sectionOpen)
+    {
+        if (row.Learned || p.Tree.Reserved.GetValueOrDefault(row.SkillId) is not (> 0 and var held)) return null;
+        var waits = new List<string>();
+        if (!sectionOpen) waits.Add(WaitsForBranch);
+        if (p.Level.Level < row.RequiredLevel) waits.Add(WaitsForLevel(row.RequiredLevel));
+        if (row.Prerequisite is { } pre && (p.Tree.Find(pre.SkillId)?.Rank ?? 0) < pre.Rank)
+            waits.Add($"needs {NameOf(pre.SkillId)} rank {pre.Rank}");
+        return StoredText(StoredRank(p.Tree, row.SkillId, held), waits);
+    }
+
+    /// <summary>A kept row's status, for example "Stored at rank 2 · waits for level 6". Placeholder text (PROVENANCE.md).</summary>
+    public static string StoredText(int storedRank, IEnumerable<string> waits) =>
+        string.Join(" · ", waits.Prepend($"Stored at rank {storedRank}"));
+
+    /// <summary>Placeholder text (PROVENANCE.md).</summary>
+    public static string WaitsForLevel(int level) => $"waits for level {level}";
+
+    /// <summary>Placeholder text (PROVENANCE.md).</summary>
+    public const string WaitsForBranch = "waits for its branch to be chosen";
+
+    /// <summary>
+    /// The points line: the level and the points left, with the points stored skills hold when any do (skills the data can't
+    /// use yet, kept with their ranks until they fit or the player changes them). Placeholder text (PROVENANCE.md).
+    /// </summary>
+    public static string PointsText(int level, int available, int held) =>
+        held > 0 ? $"Level {level} · Skill points: {available} ({held} held by stored skills)" : $"Level {level} · Skill points: {available}";
+
+    /// <summary>Placeholder text (PROVENANCE.md).</summary>
+    public const string HeldTooltip = "Stored skills this character can't use yet keep their ranks and hold their points, also after a reset.";
 
     /// <summary>Placeholder text for a tree refusal (PROVENANCE.md).</summary>
     public static string Refusal(SkillTreeResult result) => result switch
@@ -385,7 +447,8 @@ public partial class SkillWindow : GatedPanel
         if (!ReferenceEquals(_builtFor, p)) BuildRows(p);
 
         var earned = p.Level.SkillPointsEarned;
-        PointsLabel.Text = $"Level {p.Level.Level} · Skill points: {p.Tree.AvailablePoints(earned)}";
+        PointsLabel.Text = PointsText(p.Level.Level, p.Tree.AvailablePoints(earned), p.Tree.ReservedPoints);
+        PointsLabel.TooltipText = p.Tree.ReservedPoints > 0 ? HeldTooltip : "";
         var view = SkillWindowView.Build(p.Bar, p.Level.Level, earned);
         var advanced = p.Tree.Data.AdvancedLevel;
         foreach (var section in view)
@@ -405,7 +468,8 @@ public partial class SkillWindow : GatedPanel
                 var other => Refusal(other),
             };
             nodes.Empty.Visible = section.Rows.Count == 0;
-            foreach (var row in section.Rows) _rows[row.SkillId].Show(row, Selected == row.SkillId, section.Open);
+            foreach (var row in section.Rows)
+                _rows[row.SkillId].Show(row, Selected == row.SkillId, section.Open, StoredStatus(p, row, section.Open));
         }
         BranchConfirm.Visible = PendingBranch is not null;
         if (PendingBranch is { } asked)
@@ -673,11 +737,13 @@ public partial class SkillWindow : GatedPanel
             return i < 0 ? null : _pickButtons[i];
         }
 
-        public void Show(SkillWindowRow row, bool selected, bool sectionOpen)
+        /// <summary>Shows <paramref name="row"/>; <paramref name="stored"/> is a kept row's status, shown instead of the unlock line.</summary>
+        public void Show(SkillWindowRow row, bool selected, bool sectionOpen, string? stored)
         {
             var c = CultureInfo.InvariantCulture;
             var parts = new List<string>();
-            if (row.Learned)
+            if (stored is not null) parts.Add(stored);
+            else if (row.Learned)
             {
                 parts.Add($"Rank {row.Rank}/{row.MaxRank}");
                 if (row.Rank < row.MaxRank) parts.Add(row.PointCost == 1 ? "next rank: 1 point" : $"next rank: {row.PointCost} points");

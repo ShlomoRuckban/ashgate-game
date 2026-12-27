@@ -60,14 +60,17 @@ public static class ServerRoutines
                 var (connected, closing) = server.TransportCounts;
                 return $"{server.Registry?.Count ?? 0} {connected} {closing}";
             },
-            // "seed <account> <token> <name> <level> <items>": stores a Warrior at <level> holding the first <items> gear items of
-            // the loaded data, owned by a new account whose session is <token>; answers "<account id> <character id>".
+            // "seed <account> <token> <name> <level> <items> [<skills> [<bar>]]": stores a Warrior at <level> holding the first
+            // <items> gear items of the loaded data, owned by a new account whose session is <token>; answers "<account id>
+            // <character id>". <skills> is "id:rank,..." stored as given (a row the load keeps as stored included), <bar> "slot:id,...".
             ["seed"] = (server, args) =>
             {
-                if (args.Length != 5 || !int.TryParse(args[3], out var level) || !int.TryParse(args[4], out var count) || count < 0)
-                    throw new ArgumentException("expected <account> <token> <name> <level> <items>");
+                if (args.Length is < 5 or > 7 || !int.TryParse(args[3], out var level) || !int.TryParse(args[4], out var count) || count < 0)
+                    throw new ArgumentException("expected <account> <token> <name> <level> <items> [<skills> [<bar>]]");
+                var skills = Pairs(args.Length > 5 ? args[5] : "", (id, rank) => new LearnedSkillState(id, int.Parse(rank), []));
+                var bar = Pairs(args.Length > 6 ? args[6] : "", (slot, id) => new SkillbarSlot(int.Parse(slot), id));
                 var account = new JoinedAccount(Guid.NewGuid(), args[0], AccountRole.Player);
-                return $"{account.AccountId} {SeedCharacter(server, args[1], account, args[2], level, count)}";
+                return $"{account.AccountId} {SeedCharacter(server, args[1], account, args[2], level, count, skills, bar)}";
             },
             // "seed_alt <token> <name> <level> <items>": as seed, for another character of the account the session <token> already has.
             ["seed_alt"] = (server, args) =>
@@ -75,7 +78,7 @@ public static class ServerRoutines
                 if (args.Length != 4 || !int.TryParse(args[2], out var level) || !int.TryParse(args[3], out var count) || count < 0)
                     throw new ArgumentException("expected <token> <name> <level> <items>");
                 var account = Memory(server).Check.AccountOf(args[0]) ?? throw new ArgumentException("no account has that session");
-                return $"{account.AccountId} {SeedCharacter(server, args[0], account, args[1], level, count)}";
+                return $"{account.AccountId} {SeedCharacter(server, args[0], account, args[1], level, count, [], [])}";
             },
             // "fail_checks <count>": the next <count> join checks answer as an unreachable backend.
             ["fail_checks"] = (server, args) =>
@@ -165,8 +168,16 @@ public static class ServerRoutines
     // Ids above the other seeded characters' items, as the item ids a store hands out start above every stored one.
     private static long SeedItemIds = 1000;
 
-    // A Warrior at <level> holding the first <count> gear items of the loaded data, owned by <account> under <token>; answers its id.
-    private static Guid SeedCharacter(TownServer server, string token, JoinedAccount account, string name, int level, int count)
+    // "a:b,c:d" as one entry per pair; "" or "-" is none.
+    private static List<T> Pairs<T>(string text, Func<string, string, T> make) =>
+        text is "" or "-"
+            ? []
+            : [.. text.Split(',').Select(p => p.Split(':') is [var a, var b] ? make(a, b) : throw new ArgumentException($"'{p}' isn't a:b"))];
+
+    // A Warrior at <level> holding the first <count> gear items of the loaded data and <skills> and <bar> as given, owned by <account>
+    // under <token>; answers its id.
+    private static Guid SeedCharacter(TownServer server, string token, JoinedAccount account, string name, int level, int count,
+        List<LearnedSkillState> skills, List<SkillbarSlot> bar)
     {
         var (store, check) = Memory(server);
         var gear = Items.ItemLibrary.Current.Catalog.Items.Where(i => i.Kind == ItemKind.Gear).OrderBy(i => i.Id, StringComparer.Ordinal).Take(count).ToList();
@@ -175,7 +186,7 @@ public static class ServerRoutines
         var id = Guid.NewGuid();
         var inventory = gear.Select((g, i) => new InventorySlotState(i, new ItemState(SeedItemIds + i, g.Id, Enum.Parse<BackendRarity>(g.Rarity.ToString()), 0, 1))).ToList();
         store.Add(new CharacterResponse(id, name, CharacterClass.Warrior, null, level, 0, 0, DateTimeOffset.UnixEpoch, 1),
-            new SkillStateResponse(null, [], [], 1), new ItemStateResponse(inventory, [], [], [], null, 1));
+            new SkillStateResponse(null, skills, bar, 1), new ItemStateResponse(inventory, [], [], [], null, 1));
         // The account's earlier characters stay its own: the check reads ownership from the store.
         check.Add(token, account, [id]);
         SeedItemIds += count;

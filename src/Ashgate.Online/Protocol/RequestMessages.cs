@@ -195,10 +195,15 @@ public sealed record LearnedSkillView(string SkillId, int Rank, IReadOnlyList<st
     public IReadOnlyList<string> Modifiers { get; init; } = ValueList<string>.Of(Modifiers);
 }
 
+/// <summary>Points a skill's kept row holds (<c>SkillTree.Reserved</c>), at least 1.</summary>
+public sealed record HeldPoints(string SkillId, int Points);
+
 /// <summary>
 /// A player's level and skill state as the server holds it: level and EXP toward the next level, points spent, the chosen
-/// branch (null before the choice), every learned skill with its rank and picks (sorted by id), and the skillbar's
-/// <see cref="SkillbarRules.SlotCount"/> slots (null: empty).
+/// branch (null before the choice), every learned skill with its rank and picks (sorted by id), the skillbar's
+/// <see cref="SkillbarRules.SlotCount"/> slots (null: empty), and the points held by stored rows kept as stored: each known
+/// skill's share (sorted by id) and the sum for skill ids the tree doesn't know (<paramref name="HeldOther"/>). The points
+/// left to spend are the level's earned points minus <paramref name="PointsSpent"/> and every held point.
 /// </summary>
 public sealed record SkillStateMessage(
     long Revision,
@@ -207,19 +212,29 @@ public sealed record SkillStateMessage(
     int PointsSpent,
     SkillSection? Branch,
     IReadOnlyList<LearnedSkillView> Learned,
-    IReadOnlyList<string?> Skillbar) : IMessage
+    IReadOnlyList<string?> Skillbar,
+    IReadOnlyList<HeldPoints>? Held = null,
+    int HeldOther = 0) : IMessage
 {
     /// <summary>Most learned skills one player can have (a class has fewer than this).</summary>
     public const int MaxLearned = 64;
+
+    /// <summary>Most skills with held points: kept rows of known skills (no more than a class has).</summary>
+    public const int MaxHeld = 64;
 
     public const int MaxModifiers = SkillLimits.MaxMilestonesCap;
 
     private const int IdBytes = 2 + ItemWire.MaxIdBytes;
 
-    public const int MaxBytes = 1 + 8 + 1 + 8 + 4 + 1 + 1 + MaxLearned * (IdBytes + 1 + 1 + MaxModifiers * IdBytes) + SkillbarRules.SlotCount * IdBytes;
+    public const int MaxBytes = 1 + 8 + 1 + 8 + 4 + 1 + 1 + MaxLearned * (IdBytes + 1 + 1 + MaxModifiers * IdBytes) + SkillbarRules.SlotCount * IdBytes
+        + 1 + MaxHeld * (IdBytes + 4) + 4;
 
     public IReadOnlyList<LearnedSkillView> Learned { get; init; } = ValueList<LearnedSkillView>.Of(Learned);
     public IReadOnlyList<string?> Skillbar { get; init; } = ValueList<string?>.Of(Skillbar);
+    public IReadOnlyList<HeldPoints> Held { get; init; } = ValueList<HeldPoints>.Of(Held);
+
+    /// <summary>Every held point: <see cref="Held"/>'s shares and <see cref="HeldOther"/>.</summary>
+    public long HeldTotal => Held.Sum(h => (long)h.Points) + HeldOther;
 
     public MessageKind Kind => MessageKind.SkillState;
 
@@ -244,6 +259,15 @@ public sealed record SkillStateMessage(
             foreach (var modifier in learned.Modifiers) w.Text(modifier, 1, ItemWire.MaxIdBytes);
         }
         foreach (var slot in Skillbar.Take(SkillbarRules.SlotCount)) w.Text(slot ?? "", 0, ItemWire.MaxIdBytes);
+        ItemWire.Count(w, Held.Count, MaxHeld);
+        if (Held.Select(h => h.SkillId).Distinct(StringComparer.Ordinal).Count() != Held.Count || HeldOther < 0) w.Fail(RefusalReason.OutOfRange);
+        foreach (var held in Held)
+        {
+            if (held.Points < 1) w.Fail(RefusalReason.OutOfRange);
+            w.Text(held.SkillId, 1, ItemWire.MaxIdBytes);
+            w.I32(held.Points);
+        }
+        w.I32(HeldOther);
     }
 
     public static IMessage? Read(PacketReader r)
@@ -268,7 +292,19 @@ public sealed record SkillStateMessage(
             if (!r.Text(0, ItemWire.MaxIdBytes, out var slot)) return null;
             bar[i] = slot.Length == 0 ? null : slot;
         }
+        if (!ItemWire.Count(r, MaxHeld, out var heldCount)) return null;
+        var held = new HeldPoints[heldCount];
+        var heldSeen = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < heldCount; i++)
+        {
+            if (!r.Text(1, ItemWire.MaxIdBytes, out var id) || !r.I32(out var share)) return null;
+            if (share < 1 || !heldSeen.Add(id)) { r.Fail(RefusalReason.OutOfRange); return null; }
+            held[i] = new HeldPoints(id, share);
+        }
+        if (!r.I32(out var other)) return null;
+        if (other < 0) { r.Fail(RefusalReason.OutOfRange); return null; }
         SkillSection? section = branch switch { 1 => SkillSection.BranchA, 2 => SkillSection.BranchB, _ => null };
-        return new SkillStateMessage(revision, level, exp, points, section, new ValueList<LearnedSkillView>(learned), new ValueList<string?>(bar));
+        return new SkillStateMessage(revision, level, exp, points, section, new ValueList<LearnedSkillView>(learned), new ValueList<string?>(bar),
+            new ValueList<HeldPoints>(held), other);
     }
 }

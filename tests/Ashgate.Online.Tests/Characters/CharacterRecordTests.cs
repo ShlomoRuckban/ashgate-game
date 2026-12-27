@@ -286,6 +286,29 @@ public class CharacterRecordTests
     }
 
     [Fact]
+    public void Reaching_the_level_in_the_session_learns_the_kept_skill_as_stored_with_its_slot_and_writes_it_once()
+    {
+        var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.cut", 2, [])], [new SkillbarSlot(1, "warrior.cut")], 7);
+        var session = NewSession();
+        var record = Load(new CharacterReads(Character(level: 2), stored, FullItems()), session);
+        var player = new Ashgate.Online.Requests.ServerPlayer(record.Items, record.Progress, record.Tree, record.Skillbar, session.EnhancementOf(record.PlayerId));
+
+        Assert.True(player.SetLevel(3, 0));
+
+        Assert.Equal(2, record.Tree.Find("warrior.cut")?.Rank);
+        Assert.Equal(0, record.Tree.ReservedPoints);
+        Assert.Empty(record.KeptSkills);
+        Assert.Equal("warrior.cut", record.Skillbar.SkillAt(1));
+        var write = record.SkillWrite(7);
+        Assert.Single(write.Skills, s => s.SkillId == "warrior.cut" && s.Rank == 2);
+        Assert.Equal([new SkillbarSlot(1, "warrior.cut")], write.Skillbar);
+
+        // The row is the tree's now: a reset refunds it like any learned skill, and nothing brings the stored row back.
+        Assert.Equal(SkillTreeResult.Done, record.Tree.Reset(false, out _));
+        Assert.DoesNotContain(record.SkillWrite(7).Skills, s => s.SkillId == "warrior.cut");
+    }
+
+    [Fact]
     public void Restored_skills_costing_more_points_than_the_level_earns_are_kept_with_a_line()
     {
         var stored = new SkillStateResponse(null, [new LearnedSkillState("warrior.cut", 5, ["wide"])], [], 7);

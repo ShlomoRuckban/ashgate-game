@@ -9,7 +9,8 @@ namespace Ashgate.Online.Requests;
 /// The server's own state of one player that requests act on: their items (in the server's <see cref="ItemSession"/>), level,
 /// skill tree, skillbar and enhancement generator, plus what the server froze. <see cref="Revision"/> goes up once for each
 /// request or level change that changed something, so the client can tell a new state from the one it has. Level changes
-/// go through <see cref="AddExp"/> or <see cref="SetLevel"/>, which set the equipment's and rune board's level at once; a
+/// go through <see cref="AddExp"/> or <see cref="SetLevel"/>, which set the equipment's and rune board's level at once and
+/// learn the kept skill rows the new level allows (<see cref="SkillTree.RestoreKept"/>); a
 /// level changed straight on <see cref="Level"/> reaches them at the player's next request (<see cref="RequestHandler.Handle"/>).
 /// </summary>
 public sealed class ServerPlayer
@@ -106,7 +107,11 @@ public sealed class ServerPlayer
     {
         Items.Equipment.SetLevel(Level.Level);
         Items.RuneBoard.SetLevel(Level.Level);
+        RestoreKeptSkills();
     }
+
+    /// <summary>Learns the kept skill rows the level and the tree now allow, as stored (<see cref="SkillTree.RestoreKept"/>).</summary>
+    internal void RestoreKeptSkills() => Tree.RestoreKept(Level.Level, Level.SkillPointsEarned);
 
     /// <summary>Freezes item <paramref name="itemId"/> for <paramref name="reason"/>: any request that would change it is refused.</summary>
     public void FreezeItem(long itemId, FreezeReason reason)

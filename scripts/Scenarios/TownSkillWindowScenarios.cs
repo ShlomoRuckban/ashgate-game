@@ -46,6 +46,8 @@ public sealed class TownSkillWindowHeldPointsScenario : EnterWorldScenario
                 SkillWindowBench.Row(ctx, Kept).UnlockButton is { Disabled: true } b && b.TooltipText == SkillWindow.Refusal(SkillTreeResult.LevelTooLow))
             .Check(7, "Rising Slash's row says it is stored at rank 2 and waits for level 6", ctx =>
                 SkillWindowBench.Row(ctx, Kept).Info.Text.StartsWith(SkillWindow.StoredText(2, [SkillWindow.WaitsForLevel(6)]), System.StringComparison.Ordinal))
+            .Check(7, "the points line takes the mouse, so its tooltip about the held points shows", ctx =>
+                SkillWindowBench.Window(ctx).PointsLabel is { TooltipText: SkillWindow.HeldTooltip, MouseFilter: not Godot.Control.MouseFilterEnum.Ignore })
             .Screenshot(7, "skill_window_held")
             .At(8, ctx => SkillWindowBench.Press(SkillWindowBench.Window(ctx).ResetButton), "reset the skills in the window")
             .Check(9, "the reset gives back the 2 spent points but not the 2 held", ctx =>

@@ -60,7 +60,7 @@ public partial class SkillWindow : GatedPanel
     public bool ShowingRunes => RunesPage.Visible;
 
     /// <summary>Level and points available, for example "Level 1 · Skill points: 0".</summary>
-    public Label PointsLabel { get; } = new() { Name = "Points" };
+    public Label PointsLabel { get; } = new() { Name = "Points", MouseFilter = Control.MouseFilterEnum.Pass };
 
     /// <summary>The window's answer to the last action (what changed, or why nothing did).</summary>
     public Label Message { get; } = new() { Name = "Message", AutowrapMode = TextServer.AutowrapMode.WordSmart };

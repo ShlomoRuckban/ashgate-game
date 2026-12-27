@@ -632,6 +632,7 @@ Gate: none
 - Online, the inventory window (I) and the skill window (K, with the rune board tab) send M8.10a's requests and show the server's state; their button handlers no longer call the rules, and `Refresh()` no longer calls `SyncItems()` every rendered frame (state is applied when the server's state arrives). Offline (debug test room), the windows use the local handler with the same requests.
 - Refusals show where the action was (placeholder text); the full-bag chest notice shows in the inventory window (M8.3c moves it to chat).
 - The town saves after a request that changed a character (assumption 4).
+- **Stored skills' messages** (M8.2e2b2 review): today the skill window's let-go message comes from the local tree's `KeptRowReleased(id, false)` and the reset message's held count from the local `ReservedPoints`; once the handlers stop calling the rules, both must come from the server's state. A let-go is a skill whose `Held` share was in the skill state before a request and is gone after it, without that skill appearing in `Learned`; its stored rank is worked out from that share. The reset message reads the server's held total (`Held` and `HeldOther`). `town_skill_window_let_go` moves to the request path; it isn't deleted.
 
 Acceptance:
 - Online scenario: equip, unequip, split, enhance, open a chest, place and remove a rune, rank up a skill and set a skillbar slot, each from its button, change the server's state and the store's saved state; Drop in town shows the refusal.

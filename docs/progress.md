@@ -35,6 +35,12 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - The M4 working assumptions and designer questions are on #52, each phrased so "yes" accepts what was built. A "no" becomes a follow-up task.
   - Left for later (from the task entries): the two per-call physics queries at `scripts/Dev/DevCheats.cs:206` and `scripts/Rooms/Room.cs:473` still rely on the GC (fixed in M5.9). The wall check for the final boss's escape attacks treats the boss room as an empty square. `boss_phases_no_skip` takes its phase 3 screenshot after the kill, so `m4.5c-phase3-eruption.png` comes from `boss_multizone_shapes`.
 
+## 2026-12-28: M8.14 Fix the bot outcome race in scenario waits
+
+- **Bug** (#334, a fix outside the plan file): `town_join_replaced` failed in CI with "the second game passed: bot ... passed". The wait's predicate read `BotProcess.Outcome` up to three times, so a bot exiting between reads turned Passed into a failure.
+- **Fix:** `BotProcess.PassedOrFail()` reads `Outcome` once and builds the failure message from that read (`Describe(outcome)`); used by the three "passed" waits (`EnterWorldScenarios` twice, `TownPresenceScenarios.WaitBotPassed`). The other predicates that read `Outcome` more than once (`WaitForBot`, `WaitForReport`, the town walk wait, `online_bot_killed`'s check, `ScenarioChildren.FirstEndedBot`) read it once too, so a SetupError can't be reported as a FAIL and no message names another outcome.
+- **Red first:** a temporary probe (removed) made `Outcome` return Running and then Passed. The old predicate failed with "bot 0 () passed", the CI message; the new one returned false, then true. Logs in `build/m8.14/` (`red-probe.log`, `green-probe.log`).
+
 ## 2026-12-28: M8 fifteenth task chat handover
 
 The fifteenth M8 task chat hands over after two merges, with context margin: no reviewer running; the M8.5b1 worker has pushed its last change (see PR #332).

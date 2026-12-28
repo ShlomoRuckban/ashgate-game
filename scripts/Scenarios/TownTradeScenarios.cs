@@ -445,10 +445,76 @@ public sealed class TownTradeFullOfferScenario : TownTradeScenario
 }
 
 /// <summary>
+/// A long change note keeps the window usable: both lock, then Bo offers 12 single stones and takes all 12 back. The note
+/// names the first few and counts the rest, the bag still shows at least one row and Lock is on screen.
+/// </summary>
+public sealed class TownTradeTakenBackCapScenario : TownTradeScenario
+{
+    private const string Token = "token_trade_cap_bo";
+    private readonly System.Diagnostics.Stopwatch _since = new();
+    private readonly List<long> _stones = [];
+    private bool _offeredAll;
+
+    public override string Name => "town_trade_taken_back_cap";
+
+    public override void Build(ScenarioScript s)
+    {
+        var count = TradeLimits.DefaultMaxOfferItems;
+        // One gear item stays in the bag, so the bag shows a row to measure.
+        SetUpAndLogIn(s, "ana", "Ana", 5, 1, extra: $"{TownWindowBench.Stone}:5");
+        SeedBot(s, Token, 0, string.Join(",", Enumerable.Repeat($"{TownWindowBench.Stone}:1", count)));
+        EnterTown(s, 4);
+        AddBot(s, Token, 2);
+        s.At(9, _ => _stones.AddRange(Enumerable.Range(0, count).Select(BotItem)), "note the bot's stones");
+        Open(s, 10);
+        s.At(13, ctx => OfferFromBag(ctx, TownWindowBench.IdOf(TownWindowBench.Stone)), "Ana offers her stones")
+            .WaitUntil(13, "the bot sees the stones", _ => BotView is { Theirs.Count: 1 }, NetSeconds);
+        LockFree(s, 14);
+        s.At(14, ctx => SkillWindowBench.Press(Trade(ctx).LockButton), "Ana locks")
+            .Check(14, "the bot locks", _ => Bot!.SendTradeAction(TradeAction.Lock, 0, BotView!.OfferRevision))
+            .WaitUntil(14, "both are locked", ctx => Trade(ctx).View is { MineLocked: true, TheirsLocked: true }, NetSeconds)
+            // One action each 150 ms, after the last one landed: under the rules' 10 actions a second.
+            .WaitUntil(15, $"the bot offered all {count} stones and took them all back", _ =>
+            {
+                if (BotView is not { } view || BotEnded is not null) throw new ScenarioFailure("the trade ended");
+                if (view.Mine.Count == count) _offeredAll = true;
+                if (_offeredAll && view.Mine.Count == 0) return true;
+                if (_since.IsRunning && _since.ElapsedMilliseconds < 150) return false;
+                var mine = view.Mine.Select(i => i.Id).ToHashSet();
+                var sent = _offeredAll
+                    ? Bot!.SendTradeAction(TradeAction.Withdraw, _stones.First(mine.Contains), view.OfferRevision)
+                    : Bot!.SendTradeAction(TradeAction.Offer, _stones.First(id => !mine.Contains(id)), view.OfferRevision);
+                if (!sent) throw new ScenarioFailure("the bot couldn't send its action");
+                _since.Restart();
+                return false;
+            }, NetSeconds * 4)
+            .WaitUntil(16, "Ana sees nothing from Bo", ctx => Trade(ctx).View is { Theirs.Count: 0 }, NetSeconds)
+            .At(17, ChatBench.RequireDefaultScreen, "the screen is the default 1152x648")
+            .Check(17, $"the note names {TradeText.NamedTakenBack} stones and counts the rest; the bag shows a row and Lock is on screen", ctx =>
+            {
+                var w = Trade(ctx);
+                var screen = ctx.Tree.Root.GetVisibleRect();
+                var bag = w.Panel.GetNode<Control>("Box/BagScroll").GetGlobalRect();
+                var row = w.Panel.GetNode("Box/BagScroll").FindChildren("Bag_*", "Button", true, false).OfType<Button>().FirstOrDefault()?.Size.Y
+                    ?? throw new ScenarioFailure("Ana's bag shows no item");
+                Rect2 lockRect = w.LockButton.GetGlobalRect();
+                ctx.Log($"note '{w.OfferNote.Text}' ({w.OfferNote.Size.Y} px); bag {bag}, row {row}; lock {lockRect}; screen {screen}");
+                return w.OfferNote.Text.Contains($" and {count - TradeText.NamedTakenBack} more", StringComparison.Ordinal)
+                    && bag.Size.Y >= row && screen.Encloses(lockRect) && w.LockButton.IsVisibleInTree();
+            })
+            .Screenshot(18, "taken_back_cap")
+            .At(18, ctx => SkillWindowBench.Press(Trade(ctx).CancelButton), "cancel the trade")
+            .WaitUntil(18, "the trade ended for the bot", _ => BotEnded is { Reason: TradeEnd.Cancelled }, NetSeconds)
+            .At(19, _ => Bot?.QueueFree(), "close the bot")
+            .End(20);
+    }
+}
+
+/// <summary>
 /// The trade window never opens under a panel that holds the keys. Ana asks Bo and opens the inventory; when Bo accepts the
-/// inventory closes and the trade window is open on top. Then Bo asks Ana; Ana opens the system menu and accepts from the
-/// prompt: the window waits (a chat line says the trade is open) and the menu keeps the keys. Esc closes the menu, not the
-/// trade: the trade window opens on top and Bo's trade is still open.
+/// inventory closes and the trade window is open on top. Ana cancels, asks Bo again (the town's prompt cooldown is one tick
+/// here) and opens the system menu; Bo accepts: the window waits (a chat line says the trade is open) and the menu keeps the
+/// keys. Esc closes the menu, not the trade: the trade window opens on top and Bo's trade is still open.
 /// </summary>
 public sealed class TownTradeOpensOverWindowsScenario : TownTradeScenario
 {
@@ -460,7 +526,8 @@ public sealed class TownTradeOpensOverWindowsScenario : TownTradeScenario
 
     public override void Build(ScenarioScript s)
     {
-        SetUpAndLogIn(s, "ana", "Ana", 5, 0, extra: $"{TownWindowBench.Stone}:5");
+        SetUpAndLogIn(s, "ana", "Ana", 5, 0, extra: $"{TownWindowBench.Stone}:5",
+            config: """{ "port": {port}, "store": "memory", "trade_prompt_cooldown_ticks": 1 }""");
         SeedBot(s, Token, 1);
         EnterTown(s, 4);
         AddBot(s, Token, 2);
@@ -478,12 +545,13 @@ public sealed class TownTradeOpensOverWindowsScenario : TownTradeScenario
             {
                 BotEnded = null;
                 BotView = null;
+                BotAskedBy = null;
             }, "forget the first trade")
-            .Check(14, "the bot sends /trade Ana", _ => Bot!.SendChat(ChatChannel.Nearby, $"/{TownTrades.CommandName} Ana"))
-            .WaitUntil(14, "Ana has Bo's prompt", ctx => Trade(ctx).PromptButton(BotName, true) is not null, NetSeconds)
+            .At(14, ctx => ChatBench.Say(ctx, $"/trade {BotName}"), "Ana types /trade Bo again")
+            .WaitUntil(14, "the bot was asked by Ana again", _ => BotAskedBy == "Ana", NetSeconds)
             .At(15, ctx => Menu(ctx).Open(), "Ana opens the system menu")
             .Check(16, "the menu is open and on top", ctx => SystemMenu.IsOpenIn(ctx.Tree) && Menu(ctx).IsTop)
-            .At(16, ctx => SkillWindowBench.Press(Trade(ctx).PromptButton(BotName, true)!), "Ana accepts from the prompt")
+            .Check(16, "the bot accepts", _ => Bot!.SendTradeAnswer("Ana", true))
             .WaitUntil(16, "the trade is open, the window waits under the menu and the chat says so", ctx =>
                 BotView is not null && Trade(ctx).View is not null && !Trade(ctx).IsOpen && SystemMenu.IsOpenIn(ctx.Tree) && Menu(ctx).IsTop
                 && ChatBench.Shows(ctx, ChatChannel.System, "", TradeText.Waiting(BotName)), NetSeconds)
@@ -503,8 +571,9 @@ public sealed class TownTradeOpensOverWindowsScenario : TownTradeScenario
 /// <summary>
 /// Prompts draw over the item windows and survive a refused accept. With Ana's inventory open, Bo asks: the prompt shows
 /// above the inventory (its own layer over the window's, the two overlapping), counting down from the town's request
-/// timeout (set to 10 s here). Bo is moved 6 m away (the start range is 5 m) and Ana accepts: the out-of-range line shows and the prompt is back.
-/// Bo is moved back to 2 m and Ana accepts again: the trade opens.
+/// timeout (set to 10 s here), and nothing in it takes a click meant for the window (no Accept while the window holds the
+/// keys). Ana closes the inventory; Bo is moved 6 m away (the start range is 5 m) and Ana accepts: the out-of-range line
+/// shows and the prompt is back. Bo is moved back to 2 m and Ana accepts again: the trade opens.
 /// </summary>
 public sealed class TownTradeRefusedAcceptScenario : TownTradeScenario
 {
@@ -525,7 +594,7 @@ public sealed class TownTradeRefusedAcceptScenario : TownTradeScenario
         s.At(10, ctx => InventoryBench.Window(ctx).Open(), "Ana opens the inventory")
             .Check(11, "the inventory is open", ctx => InventoryWindow.IsOpenIn(ctx.Tree))
             .Check(11, "the bot sends /trade Ana", _ => Bot!.SendChat(ChatChannel.Nearby, $"/{TownTrades.CommandName} Ana"))
-            .WaitUntil(11, "Ana's prompt shows", ctx => Trade(ctx).PromptButton(BotName, true) is not null && Trade(ctx).PromptPanel.IsVisibleInTree(), NetSeconds)
+            .WaitUntil(11, "Ana's prompt shows", ctx => Trade(ctx).Prompts.Any(p => p.Name == BotName) && Trade(ctx).PromptPanel.IsVisibleInTree(), NetSeconds)
             .Check(12, "the prompt draws above the inventory it overlaps, counting down from the town's timeout", ctx =>
             {
                 var inventory = InventoryBench.Window(ctx);
@@ -536,14 +605,28 @@ public sealed class TownTradeRefusedAcceptScenario : TownTradeScenario
                 return InventoryWindow.IsOpenIn(ctx.Tree) && prompt.Intersects(window) && layer > inventory.Layer
                     && left <= TimeoutSeconds && left > TimeoutSeconds - 2;
             })
-            .Screenshot(13, "prompt_over_inventory");
-        Place(s, 13, 6, "6 m");
+            // A rect check, not a real click: every shown control of the prompts that would take a click lies clear of the window.
+            .Check(12, "over the open inventory nothing in the prompts takes a click on the window, and Accept isn't offered", ctx =>
+            {
+                var window = InventoryBench.Window(ctx).Panel.GetGlobalRect();
+                var clickable = Controls(Trade(ctx).PromptPanel).Where(c => c.IsVisibleInTree() && c.MouseFilter != Control.MouseFilterEnum.Ignore)
+                    .Select(c => $"{c.Name} {c.GetGlobalRect()}").ToList();
+                ctx.Log($"clickable prompt controls: {(clickable.Count == 0 ? "none" : string.Join("; ", clickable))}; window {window}");
+                return Controls(Trade(ctx).PromptPanel).Where(c => c.IsVisibleInTree() && c.MouseFilter != Control.MouseFilterEnum.Ignore)
+                    .All(c => !c.GetGlobalRect().Intersects(window)) && Trade(ctx).PromptButton(BotName, true) is null;
+            })
+            .Screenshot(13, "prompt_over_inventory")
+            .At(13, ctx => InventoryBench.Window(ctx).Close(), "Ana closes the inventory")
+            .Check(14, "with the window closed the prompt offers Accept", ctx => Trade(ctx).PromptButton(BotName, true) is not null);
+        Place(s, 14, 6, "6 m");
         s.At(14, ctx => SkillWindowBench.Press(Trade(ctx).PromptButton(BotName, true)!), "Ana accepts")
             .WaitUntil(14, "the out-of-range line shows and the prompt is back", ctx =>
                 ChatBench.Shows(ctx, ChatChannel.System, "", Trade(ctx).RefusalText(TradeRefusal.OutOfRange))
                 && Trade(ctx).PromptButton(BotName, true) is not null && Trade(ctx).View is null, NetSeconds)
             .Check(15, "no trade opened for the bot", _ => BotView is null)
             .Screenshot(16, "accept_refused");
+        // Self and every descendant.
+        static IEnumerable<Control> Controls(Control root) => new[] { root }.Concat(root.FindChildren("*", "Control", true, false).OfType<Control>());
         Place(s, 16, 2, "2 m");
         s.At(17, ctx => SkillWindowBench.Press(Trade(ctx).PromptButton(BotName, true)!), "Ana accepts again")
             .WaitUntil(17, "the trade opened on both sides", ctx => Trade(ctx) is { IsOpen: true, View.PartnerName: BotName } && BotView is not null, NetSeconds)

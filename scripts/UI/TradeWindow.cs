@@ -349,14 +349,18 @@ public partial class TradeWindow : GatedPanel
         var shown = _prompts.Count > 0 && !IsOpen && PlayerController.Local is not null;
         PromptPanel.Visible = shown;
         if (!shown) return;
-        // Rebuilt only when the prompts change; the seconds left are updated in place.
-        var key = _prompts.Aggregate(_prompts.Count, (h, p) => System.HashCode.Combine(h, p.Name));
+        // Over a window that holds the keys the prompts only show: nothing in them takes a click meant for that window.
+        var answerable = PromptsAnswerable;
+        PromptPanel.MouseFilter = answerable ? Control.MouseFilterEnum.Stop : Control.MouseFilterEnum.Ignore;
+        _promptBox.MouseFilter = answerable ? Control.MouseFilterEnum.Pass : Control.MouseFilterEnum.Ignore;
+        // Rebuilt only when the prompts or whether they can be answered change; the seconds left are updated in place.
+        var key = _prompts.Aggregate(System.HashCode.Combine(_prompts.Count, answerable), (h, p) => System.HashCode.Combine(h, p.Name));
         if (key != _promptsShown)
         {
             _promptsShown = key;
             Empty(_promptBox);
-            foreach (var prompt in _prompts) _promptBox.AddChild(PromptRow(prompt));
-            var hint = new Label { Name = "Hint", Text = "Hold Ctrl for the cursor.", Modulate = Dim };
+            foreach (var prompt in _prompts) _promptBox.AddChild(PromptRow(prompt, answerable));
+            var hint = new Label { Name = "Hint", Text = answerable ? "Hold Ctrl for the cursor." : "Close the open window to answer.", Modulate = Dim };
             hint.AddThemeFontSizeOverride("font_size", 12);
             _promptBox.AddChild(hint);
         }
@@ -365,12 +369,16 @@ public partial class TradeWindow : GatedPanel
                 label.Text = $"{TradeText.Asked(p.Name)} ({System.Math.Ceiling(p.SecondsLeft):0} s)";
     }
 
-    private HBoxContainer PromptRow(Prompt prompt)
+    private HBoxContainer PromptRow(Prompt prompt, bool answerable)
     {
-        var row = new HBoxContainer { Name = $"Prompt_{prompt.Name}" };
+        var row = new HBoxContainer
+        {
+            Name = $"Prompt_{prompt.Name}", MouseFilter = answerable ? Control.MouseFilterEnum.Pass : Control.MouseFilterEnum.Ignore,
+        };
         row.SetMeta("name", prompt.Name);
         row.AddThemeConstantOverride("separation", 8);
         row.AddChild(new Label { Name = "Text", Text = TradeText.Asked(prompt.Name), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
+        if (!answerable) return row;
         var accept = new Button { Name = "Accept", Text = "Accept", FocusMode = Control.FocusModeEnum.None };
         accept.Pressed += () => Accept(prompt.Name);
         row.AddChild(accept);
@@ -380,7 +388,10 @@ public partial class TradeWindow : GatedPanel
         return row;
     }
 
-    /// <summary>The Accept or Decline button of <paramref name="name"/>'s prompt, or null.</summary>
+    /// <summary>Whether the prompts take answers: not while another panel holds the keys (the window, menu or chat the player is in).</summary>
+    public bool PromptsAnswerable => !(UiInputGate.Top is GatedPanel { HandlesKeys: true } other && other != this);
+
+    /// <summary>The Accept or Decline button of <paramref name="name"/>'s prompt as shown, or null (no such prompt, or it can't be answered now).</summary>
     public Button? PromptButton(string name, bool accept) => _prompts.All(p => p.Name != name) || !PromptPanel.Visible ? null :
         _promptBox.GetNodeOrNull<HBoxContainer>($"Prompt_{name}")?.GetNodeOrNull<Button>(accept ? "Accept" : "Decline");
 
@@ -523,6 +534,7 @@ public partial class TradeWindow : GatedPanel
         offers.AddChild(Column("TheirsColumn", TheirsStatus, _theirsBox));
         box.AddChild(offers);
         OfferNote.Modulate = new Color(1f, 0.6f, 0.35f);
+        OfferNote.MaxLinesVisible = 2; // the bag and the buttons keep their room whatever the note says
         box.AddChild(OfferNote);
 
         box.AddChild(new Label { Name = "BagHeader", Text = "Your bag (click to offer)", Modulate = Dim });

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Ashgate.Online.Trading;
 
 namespace Ashgate.UI;
@@ -18,10 +19,20 @@ public static class TradeText
     /// <summary>The trade opened while a menu holds the keys; the window shows once it closes.</summary>
     public static string Waiting(string name) => $"The trade with {name} is open. Close the menu to see it.";
 
-    /// <summary>The partner changed its offer after a lock; <paramref name="takenBack"/> names the items it took back since.</summary>
-    public static string OfferChanged(string name, IReadOnlyList<string>? takenBack = null) =>
-        $"{name} changed the offer after a lock{(takenBack is { Count: > 0 } ? $" and took back {string.Join(", ", takenBack)}" : "")}. "
-        + "Check the items marked new before locking again.";
+    /// <summary>Items a note names before it counts the rest, so it stays short.</summary>
+    public const int NamedTakenBack = 3;
+
+    /// <summary>
+    /// The partner changed its offer after a lock; <paramref name="takenBack"/> are the items it took back since, the first
+    /// <see cref="NamedTakenBack"/> named and the rest counted.
+    /// </summary>
+    public static string OfferChanged(string name, IReadOnlyList<string>? takenBack = null)
+    {
+        var back = takenBack is not { Count: > 0 } ? ""
+            : takenBack.Count <= NamedTakenBack ? $" and took back {string.Join(", ", takenBack)}"
+            : $" and took back {string.Join(", ", takenBack.Take(NamedTakenBack))} and {takenBack.Count - NamedTakenBack} more";
+        return $"{name} changed the offer after a lock{back}. Check the items marked new before locking again.";
+    }
 
     /// <summary>
     /// Why the server refused a trade request, answer or action. <paramref name="freeSlotWouldDo"/>: this player's bag would take

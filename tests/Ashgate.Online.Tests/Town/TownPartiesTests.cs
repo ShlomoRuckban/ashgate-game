@@ -33,7 +33,7 @@ public class TownPartiesTests
             Town.Run();
             Registry = new PartyRegistry(limits);
             Chat = new TownChat(Town.Joins, Presence, Registry, mutes: MuteList, log: Log.Add);
-            Parties = new TownParties(Town.Joins, Registry, life, Log.Add);
+            Parties = new TownParties(Town.Joins, Registry, life, LogLine, MuteList);
             Parties.RegisterCommands(Chat);
             foreach (var joined in Town.Events.OfType<PlayerJoined>())
             {
@@ -56,6 +56,15 @@ public class TownPartiesTests
         public TownParties Parties { get; }
 
         public List<string> Log { get; } = [];
+
+        /// <summary>A log line containing this throws, standing in for a bug inside a party command.</summary>
+        public string? ThrowOnLog { get; set; }
+
+        private void LogLine(string line)
+        {
+            Log.Add(line);
+            if (ThrowOnLog is { } text && line.Contains(text, StringComparison.Ordinal)) throw new InvalidOperationException("broken");
+        }
 
         public static int Peer(int index) => 2 + index;
 
@@ -294,5 +303,37 @@ public class TownPartiesTests
         Assert.Equal(PartyText.CommandFailed, SystemText(sends, 0));
         Assert.Contains(w.Log, l => l.Contains("/boom", StringComparison.Ordinal) && l.Contains("broken", StringComparison.Ordinal));
         Assert.Equal(PartyText.NotInTown("Zed"), SystemText(w.Say(0, "/invite Zed"), 0));
+    }
+
+    [Fact]
+    public void A_muted_player_cannot_invite_from_the_prompt_but_can_answer_one()
+    {
+        using var w = new World();
+        w.MuteList.Muted.Add(w.Id(0));
+
+        var invite = w.Command(0, PartyCommand.Invite, w.Id(1), sequence: 5);
+
+        Assert.Equal(new PartyCommandResultMessage(5, PartyCommand.Invite, PartyRefusal.Muted), Assert.Single(invite).Message);
+        Assert.Equal("You are muted.", PartyText.Refusal(PartyRefusal.Muted));
+        w.Say(1, "/invite Ana");
+        Assert.Equal(PartyRefusal.None, Result(w.Command(0, PartyCommand.Accept, w.Id(1))));
+        Assert.Equal(w.Registry.PartyIdOf(w.Id(1)), w.Registry.PartyIdOf(w.Id(0)));
+    }
+
+    [Fact]
+    public void A_prompt_command_that_throws_is_answered_as_failed_and_logged_and_the_server_goes_on()
+    {
+        using var w = new World();
+        // Ana's name is no longer kept, so the invite's notice logs it, and that log line throws.
+        w.Parties.Departed(w.Id(0), w.Town.Tick);
+        w.ThrowOnLog = "no name kept";
+
+        var sends = w.Command(0, PartyCommand.Invite, w.Id(1), sequence: 9);
+
+        Assert.Equal(new PartyCommandResultMessage(9, PartyCommand.Invite, PartyRefusal.Failed), To<PartyCommandResultMessage>(sends, 0).Single());
+        Assert.Equal(PartyText.CommandFailed, PartyText.Refusal(PartyRefusal.Failed));
+        Assert.Contains(w.Log, l => l.Contains("party command Invite", StringComparison.Ordinal) && l.Contains("broken", StringComparison.Ordinal));
+        w.ThrowOnLog = null;
+        Assert.Equal(PartyRefusal.None, Result(w.Command(2, PartyCommand.Invite, w.Id(3))));
     }
 }

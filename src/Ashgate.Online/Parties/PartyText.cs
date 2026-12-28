@@ -45,6 +45,8 @@ public static class PartyText
         PartyRefusal.InviteCooldown => "Wait a little before inviting that player again.",
         PartyRefusal.RateLimited => "Too many party commands. Wait a moment.",
         PartyRefusal.StartLaunching => "The dungeon start is already under way.",
+        PartyRefusal.Muted => "You are muted.",
+        PartyRefusal.Failed => CommandFailed,
         var other => $"The party command was refused ({other}).",
     };
 

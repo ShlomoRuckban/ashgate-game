@@ -228,6 +228,48 @@ public sealed class TownPartyChatScenario : TownPartyScenario
 }
 
 /// <summary>
+/// The party ends while Ana types a party line: Bo, her only member, types <c>/leave</c> with her chat open on party. Enter still
+/// sends it as a party line, which the town refuses ("You are not in a party."), so Di, standing nearby, never gets it; once the
+/// chat closes the channel is nearby again, and Ana's next line does reach Di.
+/// </summary>
+public sealed class TownPartyEndsWhileTypingScenario : TownPartyScenario
+{
+    private const string PartyLine = "for the party only";
+    private const string NearbyLine = "nearby after";
+
+    public override string Name => "town_party_ends_typing";
+
+    public override void Build(ScenarioScript s)
+    {
+        SetUp(s);
+        s.At(11, ctx => ChatBench.Say(ctx, "/invite Bo"), "Ana types /invite Bo")
+            .WaitUntil(11, "Bo got Ana's invite", _ => Bo.HasInviteFrom(AnaId), NetSeconds)
+            .At(12, _ => Bo.Answer(AnaId, accept: true), "Bo accepts")
+            .WaitUntil(12, "Ana and Bo are a party", ctx => Hud(ctx).View.State.Members.Count == 2 && Bo.View.State.Members.Count == 2, NetSeconds)
+            .Check(13, "the chat's party tab is live", ctx => ChatBench.Window(ctx).InParty)
+            .Tap(14, InputActions.Chat)
+            .Tap(16, InputActions.ChatChannel)
+            .Check(17, "the open chat is on party", ctx => ChatBench.Window(ctx) is { IsOpen: true, Channel: ChatChannel.Party })
+            .At(17, _ => ChatBench.Type(PartyLine), "type a party line")
+            .At(18, _ => Bo.Say("/leave"), "Bo types /leave")
+            .WaitUntil(18, "Ana's party ended and the chat knows", ctx => !Hud(ctx).View.InParty && !ChatBench.Window(ctx).InParty && !Bo.View.InParty, NetSeconds)
+            .Check(19, "the open chat still sends what Ana picked", ctx => ChatBench.Window(ctx) is { IsOpen: true, Channel: ChatChannel.Party })
+            .Tap(20, InputActions.Chat)
+            .WaitUntil(21, "the town refused the party line", ctx => ShowsSystem(ctx, ChatWindow.RefusalText(ChatRefusal.NotInParty)), NetSeconds)
+            .Check(22, "the closed chat is back on nearby", ctx => ChatBench.Window(ctx) is { IsOpen: false, Channel: ChatChannel.Nearby })
+            .At(22, ctx => ChatBench.Say(ctx, NearbyLine), "Ana says a nearby line")
+            .WaitUntil(22, "Di got the nearby line", _ => Di.Lines.Any(l => l is { Channel: ChatChannel.Nearby, SenderName: "Ana", Text: NearbyLine }), NetSeconds)
+            .Check(23, "nobody got the party line (one ordered channel: it would have come first)", ctx =>
+            {
+                ctx.Log($"Di's lines: {string.Join(" | ", Di.Lines.Select(l => $"{l.Channel} {l.SenderName}: {l.Text}"))}");
+                return new[] { Bo, Cy, Di }.All(b => b.Lines.All(l => l.Text != PartyLine));
+            });
+        CloseBots(s, 24);
+        s.End(25);
+    }
+}
+
+/// <summary>
 /// Invites the game answers and the lead passing, on a town whose invites run out after 180 ticks (3 s). Di invites Ana: the
 /// prompt shows Di, Ana presses Decline, nobody is in a party. Cy invites Ana and nobody answers: the invite runs out, the
 /// prompt goes, still no party. Bo invites Ana, Ana presses Accept, Bo invites Cy, Cy accepts: a party of 3 led by Bo, which

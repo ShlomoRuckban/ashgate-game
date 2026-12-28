@@ -27,13 +27,17 @@ public sealed class TownParties
     private readonly Dictionary<long, List<PartyInviteMessage>> _invitesTo = [];
 
     /// <param name="life">The life tuning the members' max HP is figured from (its base HP; the level and passives add to it).</param>
-    public TownParties(TownJoins joins, PartyRegistry registry, PlayerLifeTuning? life = null, Action<string>? log = null)
+    /// <param name="mutes">The mutes the town's chat uses: a muted player's invite from the prompt is refused as on the chat.</param>
+    public TownParties(TownJoins joins, PartyRegistry registry, PlayerLifeTuning? life = null, Action<string>? log = null, IMuteLookup? mutes = null)
     {
         _joins = joins ?? throw new ArgumentNullException(nameof(joins));
         Registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _life = (life ?? new PlayerLifeTuning()).Sanitized(out _);
         _log = log;
+        _mutes = mutes;
     }
+
+    private readonly IMuteLookup? _mutes;
 
     public PartyRegistry Registry { get; }
 
@@ -104,14 +108,30 @@ public sealed class TownParties
         if (party != 0) SendStates(Registry.Roster(party));
     }
 
-    /// <summary>A party command from <paramref name="peerId"/>: the result goes back with the same sequence, then what it changed.</summary>
+    /// <summary>
+    /// A party command from <paramref name="peerId"/>: the result goes back with the same sequence, then what it changed. A muted
+    /// player's invite is refused, as on the chat; a command that throws is logged and answered as failed, so the tick goes on.
+    /// </summary>
     public void Handle(int peerId, PartyCommandMessage message, long tick)
     {
         ArgumentNullException.ThrowIfNull(message);
         if (_joins.LeaseOf(peerId) is not { State: LeaseState.Online } lease || lease.PeerId != peerId) return;
-        var refusal = Apply(lease.PlayerId, message.Command, message.Target, tick);
-        _sends.Add(new TownChatSend(peerId, new PartyCommandResultMessage(message.Sequence, message.Command, refusal)));
-        Drain();
+        var at = _sends.Count;
+        PartyRefusal refusal;
+        try
+        {
+            refusal = message.Command == PartyCommand.Invite && _mutes?.IsMuted(lease.PlayerId, tick) == true
+                ? PartyRefusal.Muted
+                : Apply(lease.PlayerId, message.Command, message.Target, tick);
+            Drain();
+        }
+        catch (Exception e)
+        {
+            _log?.Invoke($"party command {message.Command} from player {lease.PlayerId} failed: {e.GetType().Name}: {e.Message}");
+            refusal = PartyRefusal.Failed;
+        }
+        // The answer goes ahead of what the command changed.
+        _sends.Insert(at, new TownChatSend(peerId, new PartyCommandResultMessage(message.Sequence, message.Command, refusal)));
     }
 
     private PartyRefusal Apply(long player, PartyCommand command, long target, long tick) => command switch

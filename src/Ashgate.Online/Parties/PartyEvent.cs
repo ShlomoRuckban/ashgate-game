@@ -49,6 +49,10 @@ public enum PartyRefusal : byte
     RateLimited = 20,
     /// <summary>The start's launch began: answers no longer change it.</summary>
     StartLaunching = 21,
+    /// <summary>The sender is muted (an invite; leaving, removing and answering stay allowed).</summary>
+    Muted = 22,
+    /// <summary>The command failed on the server (logged there); the player may try again.</summary>
+    Failed = 23,
 }
 
 /// <summary>What happened in the party registry. Sent to clients in notices; values never change meaning.</summary>

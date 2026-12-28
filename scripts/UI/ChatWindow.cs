@@ -91,7 +91,10 @@ public partial class ChatWindow : GatedPanel
     /// <summary>Lines handed to the town since the chat was last emptied.</summary>
     public int Sent { get; private set; }
 
-    /// <summary>Whether the player is in a party (set by the party HUD); out of one, party is greyed out and the channel is nearby again.</summary>
+    /// <summary>
+    /// Whether the player is in a party (set by the party HUD); out of one, party is greyed out and the channel is nearby again
+    /// once the input line is closed.
+    /// </summary>
     public bool InParty
     {
         get => _inParty;
@@ -99,7 +102,8 @@ public partial class ChatWindow : GatedPanel
         {
             if (_inParty == value) return;
             _inParty = value;
-            if (!value) TownChannel = ChatChannel.Nearby;
+            // A line typed for the party stays a party line, refused by the town, never sent to whoever stands nearby.
+            if (!value && !IsOpen) TownChannel = ChatChannel.Nearby;
             ShowTabs();
         }
     }
@@ -109,8 +113,8 @@ public partial class ChatWindow : GatedPanel
     /// <summary>In a dungeon every line goes to the party.</summary>
     public static bool InDungeon => DungeonRun.Current is not null;
 
-    /// <summary>The channel the next line goes on.</summary>
-    public ChatChannel Channel => InDungeon ? ChatChannel.Party : InParty ? TownChannel : ChatChannel.Nearby;
+    /// <summary>The channel the next line goes on: in town the one picked with Tab.</summary>
+    public ChatChannel Channel => InDungeon ? ChatChannel.Party : TownChannel;
 
     /// <summary>The chat window in <paramref name="tree"/>, or null.</summary>
     public static ChatWindow? In(SceneTree tree) => tree.GetFirstNodeInGroup(Group) as ChatWindow;
@@ -180,10 +184,11 @@ public partial class ChatWindow : GatedPanel
     public void Submit()
     {
         var text = InputLine.Text;
+        var channel = Channel;
         InputLine.Clear();
         Close();
         if (text.Trim().Length == 0) return;
-        if (!WorldEntry.InTown || _connection is null || !_connection.SendChat(Channel, text))
+        if (!WorldEntry.InTown || _connection is null || !_connection.SendChat(channel, text))
         {
             Add(new ChatLineMessage(ChatChannel.System, "", NoConnectionText));
             return;
@@ -198,10 +203,10 @@ public partial class ChatWindow : GatedPanel
         Close();
     }
 
-    /// <summary>Tab: nearby and party in town when in a party; nothing to switch otherwise.</summary>
+    /// <summary>Tab: nearby and party in town when in a party, or back to nearby from a party that ended; nothing to switch otherwise.</summary>
     public void SwitchChannel()
     {
-        if (InDungeon || !InParty) return;
+        if (InDungeon || (!InParty && TownChannel == ChatChannel.Nearby)) return;
         TownChannel = TownChannel == ChatChannel.Party ? ChatChannel.Nearby : ChatChannel.Party;
         ShowTabs();
     }
@@ -213,6 +218,7 @@ public partial class ChatWindow : GatedPanel
     protected override void ShowPanel(bool shown)
     {
         _inputRow.Visible = shown;
+        if (!shown && !_inParty) TownChannel = ChatChannel.Nearby;
         ShowTabs();
         ApplyLook();
     }

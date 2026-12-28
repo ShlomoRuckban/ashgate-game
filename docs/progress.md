@@ -56,7 +56,8 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - Round 2 (1023b0a): test-runner PASS on logs (CI pending at the time); plan-reviewer READY, 2 lows; designer 1 should-fix (empty chat box on screen in fights) + 4 lows, fixed in e4e8b93.
   - Round 3 (e4e8b93): test-runner PASS on logs; plan-reviewer READY, 1 low; designer 1 should-fix (chat over the results panel) + 2 lows, fixed in 511888c.
   - Round 4 (511888c): test-runner PASS (logs + CI run 52213640383 green); plan-reviewer READY, 2 lows; designer no should-fix, 3 lows. All lows on #256 (comments for rounds 1-4).
-  - pr-reviewer round 1 (511888c): REQUEST CHANGES, paperwork only (screenshots, this record).
+  - pr-reviewer round 1 (511888c): REQUEST CHANGES, paperwork only (screenshots, this record); fixed in 52ec128.
+  - pr-reviewer round 2 (52ec128): REQUEST CHANGES, PROVENANCE row for the screenshots.
 - **Screenshots:** rendered windowed by the orchestrator on 511888c: `docs/screenshots/m8.3c-*.png` (9). The yellow "CHEATS: god mode" text under the strip and input in the two results-screen shots is the debug-only cheat overlay, compiled out of release builds.
 
 ## 2026-12-28: M8 thirteenth task chat handover

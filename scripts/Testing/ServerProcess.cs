@@ -459,9 +459,17 @@ public sealed class BotProcess : ChildProcess
     /// </summary>
     public bool EndedWithoutVerdict => !Running && _verdictKind is null;
 
+    /// <summary>
+    /// For <see cref="ScenarioChildren.StopAll"/>: it printed its PASS line but exited on its own with another code than 0
+    /// (a bot this run killed has -1 and isn't counted).
+    /// </summary>
+    public bool PassedThenExitedNonZero => !Running && _verdictKind == BotOutcome.Passed && ExitCode is not (0 or -1);
+
     public string DescribeGone() => _answeredStop
         ? $"bot {Pid} ({Routine}) was stopped before its routine ended"
-        : $"bot {Pid} ({Routine}) is gone (exit code {ExitCode}) without passing; last lines: {Tail()}";
+        : _verdictKind == BotOutcome.Passed
+            ? $"bot {Pid} ({Routine}) printed PASS but exited with code {ExitCode}; last lines: {Tail()}"
+            : $"bot {Pid} ({Routine}) is gone (exit code {ExitCode}) without passing; last lines: {Tail()}";
 
     /// <summary>The verdict a line starts with (the line's detail can quote other verdict words), or null.</summary>
     private BotOutcome? VerdictKind(string line)
@@ -557,7 +565,8 @@ public static class ScenarioChildren
     /// <summary>
     /// Stops every child; returns the ids still running afterwards (each a scenario error), the first engine error a
     /// child logged without expecting it, and the first bot whose routine failed, couldn't set up or ended without a
-    /// verdict (stopped mid-routine included) without its scenario allowing it (the last output of each is read by the stop).
+    /// verdict (stopped mid-routine included) or printed PASS but exited with another code than 0, without its scenario
+    /// allowing it (the last output of each is read by the stop).
     /// </summary>
     public static (List<int> Left, string? EngineError, (string Description, bool Setup)? FailedBot) StopAll()
     {
@@ -576,6 +585,8 @@ public static class ScenarioChildren
                 failedBot ??= ($"bot {deaf.Pid} ({deaf.Routine}) didn't answer the stop line within {BotStopWaitMs} ms", false);
             else if (p is BotProcess { MayEndEarly: false, EndedWithoutVerdict: true } goneBot)
                 failedBot ??= (goneBot.DescribeGone(), false);
+            else if (p is BotProcess { MayEndEarly: false, PassedThenExitedNonZero: true } crashedBot)
+                failedBot ??= (crashedBot.DescribeGone(), false);
             // The child's output, prefixed so none of its lines reads as this run's own error.
             var lines = p.Lines;
             var shortOutput = lines.Count <= ChildProcess.ShownHead + ChildProcess.ShownTail;

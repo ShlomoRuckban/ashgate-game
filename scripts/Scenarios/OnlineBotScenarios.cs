@@ -277,6 +277,23 @@ public sealed class SelftestOnlineBotFailAtEndScenario : OnlineBotScenario
     }
 }
 
+/// <summary>Expected to fail: a bot that prints PASS but exits with another code than 0 as its scenario ends fails the scenario.</summary>
+public sealed class SelftestOnlineBotPassThenCrashScenario : OnlineBotScenario
+{
+    private BotProcess? _bot;
+
+    public override string Name => "selftest_online_bot_pass_then_crash";
+    public override bool ExpectFailure => true;
+    public override string ExpectedFailDetail => $"printed PASS but exited with code {PassThenCrashBot.ExitCode}";
+
+    public override void Build(ScenarioScript s)
+    {
+        StartBot(s, 0, "pass_then_crash", b => _bot = b);
+        WaitForReport(s, 0, () => _bot!, "x");
+        s.End(0);
+    }
+}
+
 /// <summary>Expected to fail, not to end as an ERROR: a bot's FAIL whose check description reads like an ERROR verdict is still a FAIL.</summary>
 public sealed class SelftestOnlineBotFailLikeErrorScenario : OnlineBotScenario
 {
@@ -407,8 +424,9 @@ public sealed class OnlineBotParentExitScenario : OnlineBotScenario
             .WaitUntil(1, "the bot ended", _ => !_bot!.Running, NetSeconds)
             .Check(2, "it ended because its parent exited", ctx =>
             {
-                ctx.Log(_bot!.Describe());
-                return _bot.Outcome == BotOutcome.Failed && _bot.Verdict!.Contains($"the parent process {_parentPid} exited", StringComparison.Ordinal);
+                var outcome = _bot!.Outcome;
+                ctx.Log(_bot.Describe(outcome));
+                return outcome == BotOutcome.Failed && _bot.Verdict!.Contains($"the parent process {_parentPid} exited", StringComparison.Ordinal);
             })
             .Check(2, "the bot process is gone", _ => ChildProcess.IsGone(_bot!.Pid))
             .End(2);

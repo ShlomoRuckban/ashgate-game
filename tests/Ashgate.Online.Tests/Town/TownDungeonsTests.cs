@@ -472,6 +472,37 @@ public class TownDungeonsTests
     }
 
     [Fact]
+    public void A_dungeon_that_exits_cleanly_before_the_handoff_cancels_the_start_when_its_process_is_gone()
+    {
+        using var w = new World(players: 2);
+        w.Launch();
+        var instance = w.Instance;
+        // A change for each move's save, then the saves held: the moves are slower than the dungeon's token clock.
+        foreach (var i in new[] { 0, 1 })
+            w.Lease(i)!.Player.Items.Inventory.TryAdd(w.Town.Session.Ids.Issue(TownWorld.Ore, Ashgate.Combat.Items.Rarity.Uncommon, 1));
+        w.Town.Store.HoldWrites();
+        w.Ready();
+        w.Step();
+        Assert.All(new[] { 0, 1 }, i => Assert.Equal(LeaseState.Moving, w.Lease(i)!.State));
+        Assert.Empty(Cancels(w));
+
+        // The tokens ran out unused: the dungeon lets both go unloaded, shuts down and exits with nobody held.
+        foreach (var hero in w.Heroes) w.Packet(new PlayerSaved(hero));
+        w.Packet(new ShuttingDown(ShutdownReason.RunOver));
+        w.Dungeons.ProcessExited(instance.Id, w.Town.Tick);
+        w.Dungeons.LinkClosed(Link);
+        w.Take();
+
+        Assert.Equal(InstanceState.Exited, instance.State);
+        // One notice per member, all for the server's cancel.
+        Assert.Equal(2, Cancels(w).Count);
+        Assert.All(Cancels(w), n => Assert.Equal(PartyReason.DungeonUnavailable, n.Reason));
+        Assert.Equal(0, w.Registry.StartIdOf(w.Id(0)));
+        Assert.Empty(w.Errors);
+        w.Town.Store.ReleaseHeld();
+    }
+
+    [Fact]
     public void A_cancel_before_the_handoff_stops_the_process()
     {
         using var w = new World(players: 2);

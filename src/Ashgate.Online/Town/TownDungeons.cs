@@ -365,8 +365,9 @@ public sealed class TownDungeons
     {
         if (instance.NeedsStop) _launcher.Stop(instance.Id);
         if (!_runs.TryGetValue(instance.Id, out var run)) return;
-        if (instance.State == InstanceState.Failed && !run.HandedOff && !run.Cancelled)
-            Cancel(run, PartyReason.DungeonUnavailable, $"{instance} failed ({instance.Failure})");
+        // A clean exit before the handoff (the dungeon let everyone go) ends the start too, not only a failure.
+        if ((instance.State == InstanceState.Failed || instance.ProcessGone) && !run.HandedOff && !run.Cancelled)
+            Cancel(run, PartyReason.DungeonUnavailable, $"{instance} {(instance.State == InstanceState.Failed ? $"failed ({instance.Failure})" : "ended")} before the handoff");
         if (instance.ProcessGone)
         {
             _runs.Remove(instance.Id);

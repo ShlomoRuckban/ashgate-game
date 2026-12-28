@@ -68,9 +68,14 @@ Newest entry on top. Every chat adds an entry before it opens its PR.
   - **Overflow:** a full offer pushed the bag and the buttons off the panel. The offer columns now scroll inside a fixed 150 px. Scenario `town_trade_full_offer`: at 1152x648 with 12 items offered, the panel and Lock are on screen.
   - **Window under another panel:** the trade window opened under another panel and took its keys. On the first view, the inventory and skill windows close (the trade shows the bag). Under any other panel that holds the keys (the system menu, the chat input), the window waits with a chat line and opens once that panel lets go, so Esc reaches the panel the player sees. Scenario `town_trade_opens_over_windows`.
   - Plan ledger rows were added for M8.5b (the online dungeon refusal) and for whichever of M8.4b and M8.7b merges second (the party-frame entry point, protocol 15, the two command-handler catches).
-  - Red-first: RED_R1_PLACEHOLDER
+  - Red-first (on 42116f3):
+    - Log `build/m8.7b/r1-red-marks-scroll-open.log`, one red variant with three reverts (no change marks, no offer scroll, the window opened at once):
+      - `town_trade_offer_changed` fails at frame 19.
+      - `town_trade_full_offer` fails at frame 15: the panel at (196, 94) is 760x638 and Lock is at y 689, past the 648 px screen.
+      - `town_trade_opens_over_windows` fails at frame 12: the inventory stays open.
+    - Log `build/m8.7b/r1-red-rarity.log`, lines without rarity: `town_trade_offer_changed` fails at frame 16.
 - **Agent record:**
-  - Round 1 (58da3d8): test-runner PASS (logs + CI run 52236052750); plan-reviewer READY, 2 should-fix (ledger rows for the online dungeon refusal and the party-frame entry) + 3 lows; designer 3 should-fix (swap bait not visible: no rarity, no offer-changed mark; offer columns overflow at 12 items; the window opens under another panel and takes its keys) + 5 lows, fixed in NEW_HEAD_PLACEHOLDER. Lows on #267.
+  - Round 1 (58da3d8): test-runner PASS (logs + CI run 52236052750); plan-reviewer READY, 2 should-fix (ledger rows for the online dungeon refusal and the party-frame entry) + 3 lows; designer 3 should-fix (swap bait not visible: no rarity, no offer-changed mark; offer columns overflow at 12 items; the window opens under another panel and takes its keys) + 5 lows, fixed in 42116f3. Lows on #267.
 
 ## 2026-12-28: M8 fourteenth task chat handover
 

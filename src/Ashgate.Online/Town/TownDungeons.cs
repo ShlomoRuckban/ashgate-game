@@ -357,9 +357,6 @@ public sealed class TownDungeons
     {
         foreach (var (_, peer) in run.Moved)
             if (peer is { } p) _kicks.Add((p, DisconnectReason.DungeonFailed));
-        // A member whose connection already left for the dungeon is out of the party now: no dungeon will report it left.
-        foreach (var (player, character) in run.Members)
-            if (_joins.Leases.FirstOrDefault(l => l.CharacterId == character) is not { PeerId: not null }) _parties.Departed(player, _tick);
         if (run.Instance.State != InstanceState.Failed) Manager.Fail(run.Instance.Id, InstanceFailure.StartCancelled);
         else if (run.Instance.NeedsStop) _launcher.Stop(run.Instance.Id);
     }
